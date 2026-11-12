@@ -29,7 +29,9 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
+import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.StableTable;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
@@ -39,6 +41,7 @@ import ghcjvm.rts.NativeSegment;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
@@ -116,6 +119,51 @@ public final class Wave10AddrScalarizationCheck {
       emissionCompareMinus();
     } catch (Throwable t) {
       check("w10a: compare/minus runs", false, String.valueOf(t));
+    }
+    try {
+      outlinedIdentityCall();
+    } catch (Throwable t) {
+      check("w10a: outlined call runs", false, String.valueOf(t));
+    }
+    try {
+      outlinedMultiAltInline();
+    } catch (Throwable t) {
+      check("w10a: outlined multi-alt inline runs", false, String.valueOf(t));
+    }
+    try {
+      outlinedMultiAltCall();
+    } catch (Throwable t) {
+      check("w10a: outlined multi-alt call runs", false, String.valueOf(t));
+    }
+    try {
+      outlinedDataToTag();
+    } catch (Throwable t) {
+      check("w10a: outlined dataToTag runs", false, String.valueOf(t));
+    }
+    try {
+      plusCarrierOrder();
+    } catch (Throwable t) {
+      check("w10a: plus carrier order runs", false, String.valueOf(t));
+    }
+    try {
+      strictUnusedClosed();
+    } catch (Throwable t) {
+      check("w10a: strict unused closed runs", false, String.valueOf(t));
+    }
+    try {
+      strictUnusedOpenZeroTransient();
+    } catch (Throwable t) {
+      check("w10a: strict unused open runs", false, String.valueOf(t));
+    }
+    try {
+      strictBranchedClosed();
+    } catch (Throwable t) {
+      check("w10a: strict branched closed runs", false, String.valueOf(t));
+    }
+    try {
+      strictNonAddrCarrier();
+    } catch (Throwable t) {
+      check("w10a: strict non-addr runs", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -439,12 +487,33 @@ public final class Wave10AddrScalarizationCheck {
     return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
   }
 
+  /** Child-first defining loader so verification can resolve the module class itself. */
+  private static final class ProbeLoader extends ClassLoader {
+    ProbeLoader() {
+      super(Wave10AddrScalarizationCheck.class.getClassLoader());
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
   private static void verifyBytes(Compiled c, String tag) {
     byte[] bytes = c.bytes();
     String self = c.cg().className;
     try {
-      ClassFile.of().verify(bytes);
-      check(tag + ": ClassFile.verify passes", true, "");
+      // Full module classes are this-typed (instance blocks and fields),
+      // which the default verifier cannot resolve without the class
+      // definition: define first, then verify against a resolver that
+      // loads it (AllocationCounterFamilyCheck precedent). The returned
+      // error list is asserted empty, never ignored.
+      ProbeLoader loader = new ProbeLoader();
+      loader.define(bytes);
+      java.util.List<VerifyError> errors = ClassFile.of(
+          ClassFile.ClassHierarchyResolverOption.of(
+              ClassHierarchyResolver.ofClassLoading(loader)))
+          .verify(bytes);
+      check(tag + ": ClassFile.verify passes", errors.isEmpty(), "errors=" + errors);
     } catch (Throwable t) {
       check(tag + ": ClassFile.verify passes", false, String.valueOf(t));
     }
@@ -784,6 +853,429 @@ public final class Wave10AddrScalarizationCheck {
       check("w10a: fused minus answers -15", subOut.fiber().w[0] == -15L,
           "w0=" + subOut.fiber().w[0]);
     }
+  }
+
+  // ---------------------------------------------------------- P1 outlined continuations
+
+  /**
+   * P1: {@code case plusAddr# base i of r -> case reader base of _ ->
+   * indexInt8OffAddr# r 0}. The call scrutinee outlines the fused use into
+   * a return block, so fusion must decline and the transient must carry
+   * {@code r} across: answers 42 like unfused {@code plusAddr#}.
+   */
+  private static void outlinedIdentityCall() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident r = lid("r");
+    Ident ig = lid("ig");
+    Ident v = lid("v");
+    Ident st = voidToken(MODULE, "st");
+    Ident a = lid("a");
+    CaseE readerBody = readTail(op("readInt8OffAddr#"),
+        List.of(new VarArg(a), new LitArg(intLit("0")), stateTok(st)),
+        List.of(Rep.INT8), v, Rep.INT8);
+    Bind reader = new Bind(topBinder(gid(MODULE, "reader"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(a, ADDR)), readerBody,
+            INT, false));
+    CaseE index = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE mid = new CaseE(new App(gid(MODULE, "reader"), List.of(new VarArg(base))),
+        localBinder(ig, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), index)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), mid)));
+    Bind f = new Bind(topBinder(gid(MODULE, "ocall"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT)), outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(reader, f))),
+        Map.of(), Map.of(),
+        Map.of(st.key(), new External(st, 0, "", "", List.of(), false)),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: outlined call");
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "ocall", 2, List.of("addr", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {5L},
+          1_000_000L);
+      check("w10a: outlined call runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: outlined call answers 42", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: fused address live across a multi-way case over an inline primop
+   * scrutinee. The dispatch stays in-method, so the answer matches unfused
+   * semantics either way: 42 from the taken literal arm.
+   */
+  private static void outlinedMultiAltInline() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident flag = lid("flag");
+    Ident r = lid("r");
+    Ident t = lid("t");
+    Ident v0 = lid("v0");
+    Ident v1 = lid("v1");
+    CaseE read0 = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v0, Rep.INT8);
+    CaseE read1 = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("1"))),
+        List.of(Rep.INT8), v1, Rep.INT8);
+    CaseE dispatch = new CaseE(
+        new OpE(op("==#"), List.of(new VarArg(flag), new LitArg(intLit("0"))), INT, null),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), read0),
+            new Alt("default", null, null, List.of(), read1)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), dispatch)));
+    Bind f = new Bind(topBinder(gid(MODULE, "omulti"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT), localBinder(flag, INT)),
+            outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: outlined multi-alt inline");
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "omulti", 3, List.of("addr", "int", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {5L, 0L},
+          1_000_000L);
+      check("w10a: outlined multi-alt inline runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: outlined multi-alt inline answers 42", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: fused address live across a multi-way case over a call scrutinee.
+   * The call outlines the alternatives into a return block, so fusion must
+   * decline: the taken arm still answers 42 through the transient.
+   */
+  private static void outlinedMultiAltCall() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident flag = lid("flag");
+    Ident r = lid("r");
+    Ident t = lid("t");
+    Ident v0 = lid("v0");
+    Ident v1 = lid("v1");
+    Ident x = lid("x");
+    Bind idI = new Bind(topBinder(gid(MODULE, "idI"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(x, INT)),
+            new App(x, List.of()), INT, false));
+    CaseE read0 = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v0, Rep.INT8);
+    CaseE read1 = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("1"))),
+        List.of(Rep.INT8), v1, Rep.INT8);
+    CaseE dispatch = new CaseE(new App(gid(MODULE, "idI"), List.of(new VarArg(flag))),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), read0),
+            new Alt("default", null, null, List.of(), read1)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), dispatch)));
+    Bind f = new Bind(topBinder(gid(MODULE, "ocallm"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT), localBinder(flag, INT)),
+            outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(idI, f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: outlined multi-alt call");
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "ocallm", 3, List.of("addr", "int", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {5L, 1L},
+          1_000_000L);
+      check("w10a: outlined multi-alt call runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: outlined multi-alt call answers 42", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: fused address live across a {@code dataToTagSmall#} scrutinee,
+   * which resumes the alternatives in its own return block. Fusion must
+   * decline so the transient carries {@code r}: answers 42.
+   */
+  private static void outlinedDataToTag() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident lx = lid("lx");
+    Ident r = lid("r");
+    Ident t = lid("t");
+    Ident v = lid("v");
+    CaseE index = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE mid = new CaseE(
+        new OpE(op("dataToTagSmall#"), List.of(new VarArg(lx)), List.of(Rep.INT), null),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), index)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), mid)));
+    Bind f = new Bind(topBinder(gid(MODULE, "otag"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT),
+                localBinder(lx, List.of(Rep.LIFTED))),
+            outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: outlined dataToTag");
+    Con taggee = Con.make(Info.constructor("W10A:Ih", 2, new byte[] {Abi.REP_INT}),
+        new long[] {0L}, new Object[0]);
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "otag", 3, List.of("addr", "int", "lifted"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), taggee},
+          new long[] {5L}, 1_000_000L);
+      check("w10a: outlined dataToTag runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: outlined dataToTag answers 42", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  // ---------------------------------------------------------- P3 plus-side order
+
+  /**
+   * P3: {@code eqPlusCarrier} evaluates the plus half first, exactly like
+   * unfused {@code plusAddr#} followed by {@code eqAddr#}: a closed native
+   * base refuses before the other carrier is examined, a non-address base
+   * refuses on the plus side, and only then does a null other carrier
+   * refuse like {@code eqAddr#}. Mixed carriers answer false.
+   */
+  private static void plusCarrierOrder() throws Exception {
+    StableTable.StablePtr sp = StableTable.RUNTIME.mkPtr(new Object());
+    StableTable.StablePtr sp2 = StableTable.RUNTIME.mkPtr(new Object());
+    try (NativeSegment seg = new NativeSegment(64)) {
+      final Addr open = seg.addr(10);
+      expectSame("w10a: eqPlusCarrier open/mixed is false",
+          () -> Addr.eqPlusCarrier(open, 3L, sp), () -> Addr.eqCarrier(open.plus(3L), sp));
+      expectSame("w10a: eqPlusCarrier null other refuses",
+          () -> Addr.eqPlusCarrier(open, 3L, null), () -> Addr.eqCarrier(open.plus(3L), null));
+    }
+    NativeSegment closedSeg = new NativeSegment(16);
+    final Addr closed = closedSeg.addr(4);
+    closedSeg.close();
+    // Closed base refuses identically to unfused plusAddr#, for both object
+    // and null other carriers (the other side is never reached).
+    expectSame("w10a: eqPlusCarrier closed refuses",
+        () -> Addr.eqPlusCarrier(closed, 1L, sp),
+        () -> Addr.eqCarrier(closed.plus(1L), sp));
+    expectSame("w10a: eqPlusCarrier closed/null-other refuses",
+        () -> Addr.eqPlusCarrier(closed, 1L, null),
+        () -> Addr.eqCarrier(closed.plus(1L), null));
+    // A StablePtr base is not an address: the plus side refuses (unfused
+    // plusAddr# on a StablePtr cannot even materialize a transient).
+    String spBase = outcome(() -> Addr.eqPlusCarrier(sp, 1L, sp2));
+    check("w10a: eqPlusCarrier stableptr base refuses",
+        spBase.equals(
+            "java.lang.IllegalStateException:REFUSED: plusAddr# on a non-address carrier"),
+        "got " + spBase);
+    // Compiled shapes: fused eq/ne over a closed base refuse exactly like
+    // unfused plusAddr# + eqAddr#/neAddr#.
+    Ident base = lid("base");
+    Ident other = lid("other");
+    Ident r = lid("r");
+    Ident v = lid("v");
+    CaseE eqInner = new CaseE(
+        new OpE(op("eqAddr#"), List.of(new VarArg(r), new VarArg(other)),
+            List.of(Rep.INT), null),
+        localBinder(v, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(v, List.of()))));
+    CaseE eqOuter = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), eqInner)));
+    Bind eqf = new Bind(topBinder(gid(MODULE, "peq"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(other, ADDR)),
+            eqOuter, INT, false));
+    CaseE neInner = new CaseE(
+        new OpE(op("neAddr#"), List.of(new VarArg(other), new VarArg(r)),
+            List.of(Rep.INT), null),
+        localBinder(v, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(v, List.of()))));
+    CaseE neOuter = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), neInner)));
+    Bind nef = new Bind(topBinder(gid(MODULE, "pne"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(other, ADDR)),
+            neOuter, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(eqf, nef))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: plus carrier order");
+    final Info eqEntry = linkEntry(c, "peq", 2, List.of("addr", "addr"), List.of("int"));
+    expectSame("w10a: fused eq over closed refuses like unfused plus",
+        () -> runToDone(eqEntry, new Object[] {closed, sp}, new long[] {}, 1_000_000L),
+        () -> closed.plus(1L));
+    final Info neEntry = linkEntry(c, "pne", 2, List.of("addr", "addr"), List.of("int"));
+    expectSame("w10a: fused ne over closed refuses like unfused plus",
+        () -> runToDone(neEntry, new Object[] {closed, sp}, new long[] {}, 1_000_000L),
+        () -> closed.plus(1L));
+  }
+
+  // ---------------------------------------------------------- P4 strict validation
+
+  /**
+   * P4: {@code case plusAddr# closedBase 1# of r -> 0#} refuses exactly
+   * like unfused {@code plusAddr#}, even though {@code r} is never used.
+   */
+  private static void strictUnusedClosed() throws Exception {
+    Ident base = lid("base");
+    Ident r = lid("r");
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    Bind f = new Bind(topBinder(gid(MODULE, "sunused"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(base, ADDR)), outer,
+            INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: strict unused closed");
+    NativeSegment closedSeg = new NativeSegment(16);
+    final Addr closed = closedSeg.addr(4);
+    closedSeg.close();
+    final Info entry = linkEntry(c, "sunused", 1, List.of("addr"), List.of("int"));
+    expectSame("w10a: strict unused closed refuses like unfused plus",
+        () -> runToDone(entry, new Object[] {closed}, new long[] {}, 1_000_000L).fiber().w[0],
+        () -> closed.plus(1L));
+  }
+
+  /**
+   * P4: with a valid open {@code Addr} the unused-binder case still
+   * allocates no transient {@code Addr} (the site validation is a static
+   * call) and answers 0.
+   */
+  private static void strictUnusedOpenZeroTransient() throws Exception {
+    Ident base = lid("base");
+    Ident r = lid("r");
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    Bind f = new Bind(topBinder(gid(MODULE, "sunused"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(base, ADDR)), outer,
+            INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: strict unused open");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "sunused").key());
+    String block = "b" + label;
+    check("w10a: strict unused allocates no transient",
+        countInvokeAddr(cm, block, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    check("w10a: strict unused emits case-site validation",
+        countInvokeAddr(cm, block, "validatePlusCarrier") == 1,
+        "calls=" + countInvokeAddr(cm, block, "validatePlusCarrier"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      Info entry = linkEntry(c, "sunused", 1, List.of("addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {},
+          1_000_000L);
+      check("w10a: strict unused runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: strict unused answers 0", out.fiber().w[0] == 0L, "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P4: {@code case plusAddr# closedBase 1# of r -> case flag of { 0# ->
+   * 0#; _ -> indexInt8OffAddr# r 0# }} with {@code flag = 0#} refuses: the
+   * taken branch never reads {@code r}, but the case site still validates.
+   */
+  private static void strictBranchedClosed() throws Exception {
+    Ident base = lid("base");
+    Ident flag = lid("flag");
+    Ident r = lid("r");
+    Ident t = lid("t");
+    Ident v = lid("v");
+    CaseE index = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE dispatch = new CaseE(new App(flag, List.of()),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("default", null, null, List.of(), index)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), dispatch)));
+    Bind f = new Bind(topBinder(gid(MODULE, "sbranch"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(flag, INT)), outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: strict branched closed");
+    NativeSegment closedSeg = new NativeSegment(16);
+    final Addr closed = closedSeg.addr(4);
+    closedSeg.close();
+    final Info entry = linkEntry(c, "sbranch", 2, List.of("addr", "int"), List.of("int"));
+    expectSame("w10a: strict branched closed refuses like unfused plus",
+        () -> runToDone(entry, new Object[] {closed}, new long[] {0L}, 1_000_000L).fiber().w[0],
+        () -> closed.plus(1L));
+  }
+
+  /**
+   * P4: {@code case plusAddr# sp 1# of r -> 0#} with a non-{@code Addr}
+   * carrier refuses on the plus side even though {@code r} is never used.
+   */
+  private static void strictNonAddrCarrier() throws Exception {
+    Ident base = lid("base");
+    Ident r = lid("r");
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    Bind f = new Bind(topBinder(gid(MODULE, "snonaddr"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(base, ADDR)), outer,
+            INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: strict non-addr");
+    final StableTable.StablePtr sp = StableTable.RUNTIME.mkPtr(new Object());
+    final Info entry = linkEntry(c, "snonaddr", 1, List.of("addr"), List.of("int"));
+    String got = outcome(
+        () -> runToDone(entry, new Object[] {sp}, new long[] {}, 1_000_000L).fiber().w[0]);
+    check("w10a: strict non-addr carrier refuses on the plus side",
+        got.equals("java.lang.IllegalStateException:REFUSED: plusAddr# on a non-address carrier"),
+        "got " + got);
   }
 
 }

@@ -42,6 +42,7 @@ import ghcjvm.rts.NativeSegment;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
@@ -224,12 +225,33 @@ public final class Wave10RegionCheck {
     return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
   }
 
+  /** Child-first defining loader so verification can resolve the module class itself. */
+  private static final class ProbeLoader extends ClassLoader {
+    ProbeLoader() {
+      super(Wave10RegionCheck.class.getClassLoader());
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
   private static void verifyBytes(Compiled c, String tag) {
     byte[] bytes = c.bytes();
     String self = c.cg().className;
     try {
-      ClassFile.of().verify(bytes);
-      check(tag + ": ClassFile.verify passes", true, "");
+      // Full module classes are this-typed (instance blocks and fields),
+      // which the default verifier cannot resolve without the class
+      // definition: define first, then verify against a resolver that
+      // loads it (AllocationCounterFamilyCheck precedent). The returned
+      // error list is asserted empty, never ignored.
+      ProbeLoader loader = new ProbeLoader();
+      loader.define(bytes);
+      java.util.List<VerifyError> errors = ClassFile.of(
+          ClassFile.ClassHierarchyResolverOption.of(
+              ClassHierarchyResolver.ofClassLoading(loader)))
+          .verify(bytes);
+      check(tag + ": ClassFile.verify passes", errors.isEmpty(), "errors=" + errors);
     } catch (Throwable t) {
       check(tag + ": ClassFile.verify passes", false, String.valueOf(t));
     }
@@ -696,7 +718,11 @@ public final class Wave10RegionCheck {
           "w0=" + out.fiber().w[0]);
     }
     // A pending async request preempts the tight non-allocating scan at its
-    // fuel-polled backedge (cancel-O0 safety).
+    // fuel-polled backedge (cancel-O0 safety). The fiber first enters the
+    // generated self-tail loop with nothing queued: the host observes
+    // several resumable YIELDs (each a fuel-polled backedge after executing
+    // the loop body) and only then queues cancellation, so the test proves
+    // delivery at a live backedge rather than before loop entry.
     Compiled c2 = compileDoc(scanDoc());
     Info entry2 = linkEntry(c2, "scan", 2, List.of("addr", "int"), List.of("int"));
     int n2 = 20_000;
@@ -710,13 +736,35 @@ public final class Wave10RegionCheck {
       f.pushInfo(Stop.frame(1, 0));
       f.r[0] = seg2.addr(0);
       f.w[0] = n2;
-      f.fuel = 1L;
       AsyncHarness harness = new AsyncHarness();
       f.asyncHarness = harness;
+      f.next = entry2;
+      // Progress proof: three consecutive resumable suspensions. Each YIELD
+      // is a completed backedge iteration of the generated self-tail loop,
+      // so three of them prove the loop body ran repeatedly (iters > 0)
+      // instead of cancelling during entry dispatch. The low budget is
+      // re-armed before every run: a YIELD resets fuel to the fiber
+      // default, so without re-arming the second run would finish the
+      // whole scan without suspending.
+      int spins = 0;
+      int status = -1;
+      while (spins < 3) {
+        f.fuel = 100L;
+        status = Dispatcher.run(f);
+        if (status != Abi.YIELD) {
+          break;
+        }
+        spins++;
+      }
+      check("w10r: async target spins its backedge before cancel",
+          status == Abi.YIELD && spins == 3,
+          "status=" + status + " spins=" + spins + " fault=" + f.faultMessage());
+      if (status != Abi.YIELD) {
+        return;
+      }
       HsException kill = new HsException(HsException.USER, "w10r-cancel");
       harness.throwTo(f, kill, "w10r-scan");
-      f.next = entry2;
-      int status = Dispatcher.run(f);
+      status = Dispatcher.run(f);
       while (status == Abi.YIELD) {
         status = Dispatcher.run(f);
       }

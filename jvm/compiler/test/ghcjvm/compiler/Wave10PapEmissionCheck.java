@@ -38,6 +38,7 @@ import ghcjvm.rts.Pap;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeModel;
@@ -99,6 +100,11 @@ public final class Wave10PapEmissionCheck {
       shardManyPapSites();
     } catch (Throwable t) {
       check("w10p: sharding runs", false, String.valueOf(t));
+    }
+    try {
+      shardWideRepLayouts();
+    } catch (Throwable t) {
+      check("w10p: wide layouts runs", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -187,12 +193,33 @@ public final class Wave10PapEmissionCheck {
     return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
   }
 
+  /** Child-first defining loader so verification can resolve the module class itself. */
+  private static final class ProbeLoader extends ClassLoader {
+    ProbeLoader() {
+      super(Wave10PapEmissionCheck.class.getClassLoader());
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
   private static void verifyBytes(Compiled c, String tag) {
     byte[] bytes = c.bytes();
     String self = c.cg().className;
     try {
-      ClassFile.of().verify(bytes);
-      check(tag + ": ClassFile.verify passes", true, "");
+      // Full module classes are this-typed (instance blocks and fields),
+      // which the default verifier cannot resolve without the class
+      // definition: define first, then verify against a resolver that
+      // loads it (AllocationCounterFamilyCheck precedent). The returned
+      // error list is asserted empty, never ignored.
+      ProbeLoader loader = new ProbeLoader();
+      loader.define(bytes);
+      java.util.List<VerifyError> errors = ClassFile.of(
+          ClassFile.ClassHierarchyResolverOption.of(
+              ClassHierarchyResolver.ofClassLoading(loader)))
+          .verify(bytes);
+      check(tag + ": ClassFile.verify passes", errors.isEmpty(), "errors=" + errors);
     } catch (Throwable t) {
       check(tag + ": ClassFile.verify passes", false, String.valueOf(t));
     }
@@ -548,5 +575,84 @@ public final class Wave10PapEmissionCheck {
         "status=" + out.status() + " fault=" + out.fiber().faultMessage());
     check("w10p: sharded result is a Pap", out.fiber().r[0] instanceof Pap,
         "r0=" + out.fiber().r[0]);
+  }
+
+  // ---------------------------------------------------------- wide rep layouts
+
+  /**
+   * 256 distinct 32-argument PAP layouts (arity 33 applied to 32, one
+   * template per 32-bit lane pattern): the fixed 256-entry chunk would
+   * estimate {@code 256 * (16 + 8*32) = 69,632} worst-case bytes in a
+   * single {@code initPapReps$} helper (over the method cap), while the
+   * cumulative byte budget shards them across small helpers that still
+   * verify, load, and run.
+   */
+  private static void shardWideRepLayouts() throws Exception {
+    int sites = 256;
+    int captured = 32;
+    List<Bind> binds = new ArrayList<>();
+    for (int k = 0; k < sites; k++) {
+      Ident wk = gid(MODULE, "w" + k);
+      List<Binder> formals = new ArrayList<>();
+      for (int j = 0; j < captured; j++) {
+        boolean ref = ((k >> (j % 8)) & 1) == 1;
+        formals.add(localBinder(lid("a" + k + "_" + j), ref ? LIFTED : INT));
+      }
+      formals.add(localBinder(lid("z" + k), INT));
+      binds.add(fun(wk, formals, List.of(Rep.INT), new LitE(intLit("0"))));
+      List<Arg> args = new ArrayList<>();
+      for (int j = 0; j < captured; j++) {
+        boolean ref = ((k >> (j % 8)) & 1) == 1;
+        args.add(ref ? new VarArg(lid("d" + k)) : new LitArg(intLit(String.valueOf(j + 1))));
+      }
+      binds.add(fun(gid(MODULE, "g" + k), List.of(localBinder(lid("d" + k), LIFTED)),
+          List.of(Rep.LIFTED), new App(wk, args)));
+    }
+    binds.add(fun(gid(MODULE, "run"), List.of(localBinder(lid("dummy"), INT)),
+        List.of(Rep.INT), new LitE(intLit("0"))));
+    Compiled c = compileDoc(doc(false, binds, Map.of()));
+    check("w10p: wide layouts compile under the byte budget", true, "");
+    verifyBytes(c, "w10p: wide layouts");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    check("w10p: wide layouts declares hoisted PAP fields",
+        declaresField(cm, "papDescriptors") && declaresField(cm, "papRepTemplates"),
+        "fields missing");
+    // 256 * (16 + 8*32) = 69,632 worst-case bytes shard into three helpers
+    // (~120 + ~120 + ~16 entries at 272 bytes each); every helper stays far
+    // under the exact 60 KiB backstop the build enforces.
+    check("w10p: wide layouts split rep templates across helpers",
+        hasMethod(cm, "initPapReps$0") && hasMethod(cm, "initPapReps$1")
+            && hasMethod(cm, "initPapReps$2") && !hasMethod(cm, "initPapReps$3"),
+        "rep helpers wrong");
+    long repEntries = 0;
+    for (int k = 0; k <= 2; k++) {
+      repEntries += countAastore(cm, "initPapReps$" + k);
+    }
+    check("w10p: wide layouts fill all 256 templates", repEntries == 256,
+        "aastore=" + repEntries);
+    Info entry = linkEntry(c, "run", 1, List.of("int"), List.of("int"));
+    RunOutcome out = runToDone(entry, new Object[] {}, new long[] {0L}, 1_000_000L);
+    check("w10p: wide layouts run to DONE", out.status() == Abi.DONE,
+        "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+    check("w10p: wide layouts answer 0", out.fiber().w[0] == 0L, "w0=" + out.fiber().w[0]);
+    // One site still builds its PAP with the exact template: k = 0 captures
+    // 32 INT lanes (all low bits clear).
+    Info g0 = linkEntry(c, "g0", 1, List.of("lifted"), List.of("lifted"));
+    RunOutcome p0 = runToDone(g0, new Object[] {new Object()}, new long[] {}, 1_000_000L);
+    check("w10p: wide layouts site builds a Pap", p0.status() == Abi.DONE
+        && p0.fiber().r[0] instanceof Pap,
+        "status=" + p0.status() + " r0=" + p0.fiber().r[0]);
+    if (p0.fiber().r[0] instanceof Pap p) {
+      check("w10p: wide layouts site captures 32 words",
+          p.words.length == 32 && p.words[0] == 1L && p.words[31] == 32L,
+          "words=" + java.util.Arrays.toString(p.words));
+      boolean allInt = p.argReps.length == 32;
+      for (byte rep : p.argReps) {
+        allInt &= rep == Abi.REP_INT;
+      }
+      check("w10p: wide layouts site template is all INT", allInt,
+          "reps=" + java.util.Arrays.toString(p.argReps));
+      check("w10p: wide layouts site arityLeft is 1", p.arityLeft == 1, "left=" + p.arityLeft);
+    }
   }
 }

@@ -340,7 +340,14 @@ final class Codegen {
   static final ClassDesc CD_BYTE_ARR_ARR = CD_BYTE_ARR.arrayType();
   static final MethodTypeDesc MT_INIT_PAP_DESCS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
   static final MethodTypeDesc MT_INIT_PAP_REPS = MethodTypeDesc.of(CD_void, CD_BYTE_ARR_ARR);
-  /** Entries per PAP init helper: keeps every helper far under the shard cap. */
+  /**
+   * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
+   * helper is bounded by the cumulative worst-case byte budget below (well
+   * under {@link ClassLimits#SHARD_CODE_MAX}), with the legacy 256-entry cap
+   * retained as a secondary bound so small-entry sharding is unchanged.
+   */
+  static final int PAP_SHARD_BYTES = 32768;
+  /** Entries per PAP init helper: secondary cap behind {@link #PAP_SHARD_BYTES}. */
   static final int PAP_SHARD_ENTRIES = 256;
   static final MethodTypeDesc MT_RUN_RANGE = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INFO_BLOCK =
@@ -414,6 +421,13 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_Object);
   static final MethodTypeDesc MT_ADDR_MINUS_BY_PLUS_CARRIER =
       MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
+  /**
+   * Wave 10-4 P4: zero-allocation strict validation of
+   * {@code case plusAddr#(base, delta)} at the case site
+   * ({@code Addr.validatePlusCarrier}).
+   */
+  static final MethodTypeDesc MT_ADDR_VALIDATE_PLUS_CARRIER =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_WORD =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
@@ -2118,13 +2132,70 @@ final class Codegen {
     });
   }
 
+  /**
+   * Wave 10-4 P2: dynamic shard ranges {@code [lo, hi)} over PAP table
+   * entries, bounded by the cumulative worst-case byte budget ({@link
+   * #PAP_SHARD_BYTES}) and the legacy entry cap ({@link #PAP_SHARD_ENTRIES}),
+   * whichever binds first. A fixed 256-entry chunk overestimates small
+   * entries and underestimates wide ones: 256 distinct 32-argument rep
+   * layouts cost {@code 256 * (16 + 8*32) = 69,632} worst-case bytes in one
+   * shard, over the method cap. The per-entry models match {@link
+   * #checkShardPlan}: 16 bytes per descriptor entry, {@code 16 + 8 * len}
+   * per rep entry, plus the 64-byte method estimate headroom that {@link
+   * ClassLimits#requireShardEstimate} adds. A single over-budget entry still
+   * emits alone (the exact post-build backstop measures it).
+   */
+  private List<int[]> papDescRanges() {
+    List<int[]> out = new ArrayList<>();
+    int n = papDescNames.size();
+    int lo = 0;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES && acc + 16 <= PAP_SHARD_BYTES) {
+        acc += 16;
+        hi++;
+      }
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
+    }
+    return out;
+  }
+
+  private List<int[]> papRepRanges() {
+    List<int[]> out = new ArrayList<>();
+    int n = papRepLayouts.size();
+    int lo = 0;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES) {
+        long entry = 16L + 8L * papRepLayouts.get(hi).length;
+        if (hi > lo && acc + entry > PAP_SHARD_BYTES) {
+          break;
+        }
+        acc += entry;
+        hi++;
+      }
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
+    }
+    return out;
+  }
+
   /** PAP helper shard counts (0 when the table is empty: no field, no helper). */
   private int papDescShards() {
-    return papDescNames.isEmpty() ? 0 : ClassLimits.shardCount(papDescNames.size(), PAP_SHARD_ENTRIES);
+    return papDescRanges().size();
   }
 
   private int papRepShards() {
-    return papRepLayouts.isEmpty() ? 0 : ClassLimits.shardCount(papRepLayouts.size(), PAP_SHARD_ENTRIES);
+    return papRepRanges().size();
   }
 
   /**
@@ -2415,15 +2486,13 @@ final class Codegen {
     }
     // Wave 10-4: PAP site helpers always run through shards (even one), so
     // <init> stays a small dispatcher no matter how many PAP sites exist.
-    int pd = papDescShards();
-    for (int k = 0; k < pd; k++) {
-      int lo = k * PAP_SHARD_ENTRIES;
-      initPapDescsShard(clb, k, lo, Math.min(lo + PAP_SHARD_ENTRIES, papDescNames.size()));
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      initPapDescsShard(clb, k, descRanges.get(k)[0], descRanges.get(k)[1]);
     }
-    int pr = papRepShards();
-    for (int k = 0; k < pr; k++) {
-      int lo = k * PAP_SHARD_ENTRIES;
-      initPapRepsShard(clb, k, lo, Math.min(lo + PAP_SHARD_ENTRIES, papRepLayouts.size()));
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      initPapRepsShard(clb, k, repRanges.get(k)[0], repRanges.get(k)[1]);
     }
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
@@ -2458,28 +2527,31 @@ final class Codegen {
         helpers += 1;
       }
     }
-    // Wave 10-4: PAP helpers (always sharded, even one shard). Descriptor
-    // entries are ldc/invokestatic/aastore; rep entries carry their lane
-    // bytes, so the per-entry bound scales with the shard's longest layout.
-    // The post-build size backstop still measures every helper exactly.
-    int pd = papDescShards();
-    for (int k = 0; k < pd; k++) {
-      int lo = k * PAP_SHARD_ENTRIES;
-      int entries = Math.min(lo + PAP_SHARD_ENTRIES, papDescNames.size()) - lo;
+    // Wave 10-4 P2: PAP helpers (always sharded, even one shard) follow the
+    // same dynamic ranges the emitter uses. The per-shard estimate is the
+    // exact cumulative worst-case bytes (rounded up to a per-entry rate so
+    // the estimate shape stays (entries, bytesPerEntry)): descriptor entries
+    // cost 16 bytes each, rep entries cost 16 + 8 * len. The post-build size
+    // backstop still measures every helper exactly.
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      int entries = descRanges.get(k)[1] - descRanges.get(k)[0];
       ClassLimits.requireShardEstimate(null, "initPapDescs$" + k, entries, 16);
     }
-    helpers += pd;
-    int pr = papRepShards();
-    for (int k = 0; k < pr; k++) {
-      int lo = k * PAP_SHARD_ENTRIES;
-      int hi = Math.min(lo + PAP_SHARD_ENTRIES, papRepLayouts.size());
-      int maxLen = 0;
+    helpers += descRanges.size();
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      int lo = repRanges.get(k)[0];
+      int hi = repRanges.get(k)[1];
+      long total = 0;
       for (int i = lo; i < hi; i++) {
-        maxLen = Math.max(maxLen, papRepLayouts.get(i).length);
+        total += 16L + 8L * papRepLayouts.get(i).length;
       }
-      ClassLimits.requireShardEstimate(null, "initPapReps$" + k, hi - lo, 16 + 8 * maxLen);
+      int count = hi - lo;
+      int perEntry = (int) ((total + count - 1) / count);
+      ClassLimits.requireShardEstimate(null, "initPapReps$" + k, count, perEntry);
     }
-    helpers += pr;
+    helpers += repRanges.size();
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
       for (int k = 0; k < runShards; k++) {
@@ -2495,9 +2567,10 @@ final class Codegen {
   /**
    * Post-build assertion (fail-closed, not a refusal): measures every emitted
    * method's {@code code_length} and applies the JVMS cap, the 60 KiB shard
-   * backstop for {@code initInfos$k}/{@code fillCafs$k} helpers, and the
-   * Stage-2 footprint trigger. Emission drift fails here with an attributed
-   * diagnostic instead of a bare JDK throw.
+   * backstop for {@code initInfos$k}/{@code fillCafs$k}/{@code
+   * initPapDescs$k}/{@code initPapReps$k} helpers, and the Stage-2 footprint
+   * trigger. Emission drift fails here with an attributed diagnostic instead
+   * of a bare JDK throw.
    */
   private void assertBuiltSizes(byte[] bytes) throws Failure {
     try {
@@ -2514,7 +2587,8 @@ final class Codegen {
         }
         int length = attr.codeLength();
         try {
-          if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
+          if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")
+              || name.startsWith("initPapDescs$") || name.startsWith("initPapReps$")) {
             ClassLimits.requireShardCode(null, name, length);
           } else {
             ClassLimits.requireMethodCode(null, length);
@@ -3282,6 +3356,18 @@ final class Codegen {
     live.addAll(freeExpr(let, m, Set.of()));
     live.addAll(freeCont(k, m));
     live.removeIf(v -> !m.locals.containsKey(v.key()) || m.zeroWidth.contains(v.key()));
+    // Wave 10-4 P1: a fused plusAddr# local rides a dead (null) slot in this
+    // method; outlining the remainder into a spill block would resume it in
+    // a child method whose plusAddrs map is empty (INV-STACK-003: no unique
+    // live Haskell state stays only in the outlined frame). Decline the
+    // spill so letInline stays in the current method.
+    if (!m.plusAddrs.isEmpty()) {
+      for (Ident v : live) {
+        if (m.plusAddrs.containsKey(v.key())) {
+          return false;
+        }
+      }
+    }
     List<Ident> words = new ArrayList<>();
     List<Ident> refs = new ArrayList<>();
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
@@ -3546,6 +3632,22 @@ final class Codegen {
     if (!plusUsesFusible(alt.rhs(), env, prot)) {
       return false;
     }
+    // Wave 10-4 P4: strict validation at the case site. Unfused
+    // plusAddr# validates the carrier when the scrutinee runs, even when
+    // the bound transient is never used or only used on an untaken branch;
+    // emit the same zero-allocation validation here so unused or
+    // conditionally used binders refuse identically instead of answering 0.
+    // A chained base (itself plus-bound in this method) needs no fresh
+    // check: the outer case site already validated the root carrier, and
+    // the outer transient is always a genuine Addr, so the unfused inner
+    // plusAddr# over it cannot refuse.
+    if (!m.plusAddrs.containsKey(base.id().key())) {
+      Local baseLocal = m.locals.get(base.id().key());
+      int deltaSlot = wordSlot(delta, m);
+      m.cb.aload(baseLocal.slot());
+      m.cb.lload(deltaSlot);
+      m.cb.invokestatic(CD_ADDR, "validatePlusCarrier", MT_ADDR_VALIDATE_PLUS_CARRIER);
+    }
     Local rl = m.bind(c.binder());
     if (rl != null) {
       // Dead slot: nothing on a fused path reads it (spills save/restore
@@ -3639,6 +3741,29 @@ final class Codegen {
   }
 
   /**
+   * Wave 10-4 P1: whether a case scrutinee lowers inline in the current
+   * method, creating no outlined continuation block. Literals and
+   * constructor applications deliver inline; an inline-bytecode primop
+   * (non-blocking, non-control, handler-free, with a registered spec)
+   * lowers through the plain emitter and delivers inline. Everything else
+   * may outline: calls and foreign/primcall/suspending primops build
+   * return blocks, {@code dataToTag#} and ENTER-seeking cases build return
+   * blocks, and nested cases and lets may outline their own remainders.
+   */
+  private static boolean isInlineScrutinee(Expr s) {
+    return switch (s) {
+      case LitE ignored -> true;
+      case ConE ignored -> true;
+      case OpE sop when "primop".equals(sop.op().k())
+          && !BLOCK_PRIMOPS.contains(sop.op().name())
+          && !Primops.isControlEffect(sop.op().name())
+          && handlers().get(sop.op().name()) == null
+          && Primops.specOrNull(sop.op().name()) != null -> true;
+      default -> false;
+    };
+  }
+
+  /**
    * Whether every use of a plus-bound variable under {@code e} is fusible:
    * designated Addr positions of fused primops (at most one fused operand
    * per op), the exact chain shape ({@code plusAddr#} over a fused base),
@@ -3727,6 +3852,33 @@ final class Codegen {
           Map<String, PlusBinding> inner = new HashMap<>(env);
           inner.put(innerR, new PlusBinding(vb.id().key(), d));
           yield plusUsesFusible(c.alts().get(0).rhs(), inner, protectedKeys(inner));
+        }
+        // Wave 10-4 P1: a fused variable live in any alternative runs in
+        // this method ONLY when the scrutinee lowers inline here AND the
+        // Scrut dispatch stays inline here. Any outlined lowering of the
+        // scrutinee (non-tail call return block, ToBlock join, dataToTag /
+        // foreign / primcall / catch / mask / suspension block, ENTER return
+        // block) resumes the alternatives in a child method whose plusAddrs
+        // map is empty, so the dead slot reads null (INV-STACK-003). A
+        // fused scrutinee feeding a multi-way dispatch may additionally join
+        // the OUTER continuation (materialize), whose free variables can
+        // name fused locals this walk cannot see. Fail closed: demand an
+        // inline scrutinee, a single default alternative, and (for algebraic
+        // or polymorphic dispatch) no ENTER round trip.
+        boolean altsMentionFused =
+            c.alts().stream().anyMatch(a -> exprMentionsFused(a.rhs(), env));
+        boolean scrutMentionsFused = exprMentionsFused(c.scrut(), env);
+        if (altsMentionFused || (scrutMentionsFused && c.alts().size() > 1)) {
+          if (!isInlineScrutinee(c.scrut())) {
+            yield false;
+          }
+          if (c.alts().size() != 1 || !c.alts().get(0).c().equals("default")) {
+            yield false;
+          }
+          String dispatch = c.altType().t();
+          if ((dispatch.equals("alg") || dispatch.equals("poly")) && !isNoEnterCase(c)) {
+            yield false;
+          }
         }
         // Only plus-bound (dead-slot) scrutinee mentions need a fused
         // form; materialized bases/deltas scrutinize normally.
@@ -6637,6 +6789,7 @@ final class Codegen {
    */
   private int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
       throws Failure {
+    requireNoPlusEscape(saved, m, "dataToTag " + name + " return");
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<dataToTag " + name + " return>");
     List<Rep> results = List.of(Rep.LIFTED);
     int[] resultLanes = laneCountsOfReps(results);
@@ -7173,6 +7326,7 @@ final class Codegen {
   /** Return block after ENTER: restore locals, take the evaluated scrutinee, dispatch. */
   private int enterReturnBlock(CaseE c, Cont outer, List<Ident> saved, List<Rep> results, Method m)
       throws Failure {
+    requireNoPlusEscape(saved, m, "enter then case " + c.binder().id().pretty());
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<enter then case " + c.binder().id().pretty() + ">");
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -7590,6 +7744,7 @@ final class Codegen {
    */
   private Cont materialize(Scrut s, Method m, CaseE inner) throws Failure {
     List<Ident> free = List.copyOf(freeCont(s, m));
+    requireNoPlusEscape(free, m, "continuation of " + inner.binder().id().pretty());
     List<Rep> valueReps = valueReps(s);
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
     Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
@@ -7635,8 +7790,31 @@ final class Codegen {
     return new ToBlock(spec.label, free, valueReps);
   }
 
+  /**
+   * Wave 10-4 P1 belt-and-suspenders: a fused {@code plusAddr#} local rides
+   * a dead (null) slot in this method and must never be saved across an
+   * outlined continuation boundary (return block, ToBlock join,
+   * dataToTag/ENTER resume, spill block). The child method's
+   * {@code plusAddrs} map is empty, so any such capture would read null
+   * (INV-STACK-003). The {@link #plusUsesFusible} walk refuses these shapes
+   * before lowering; this guard fails the compile loudly if one ever slips
+   * through instead of emitting a silent null.
+   */
+  private void requireNoPlusEscape(List<Ident> ids, Method m, String what) throws Failure {
+    if (m.plusAddrs.isEmpty()) {
+      return;
+    }
+    for (Ident v : ids) {
+      if (m.plusAddrs.containsKey(v.key())) {
+        throw new Failure(
+            "fused plusAddr# escaped into outlined continuation: " + v.key() + " at " + what);
+      }
+    }
+  }
+
   /** A return block for a non-tail call continuing with {@code k}. */
   private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
+    requireNoPlusEscape(saved, m, "return to " + describe(k));
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);

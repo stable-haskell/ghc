@@ -1457,13 +1457,17 @@ public final class Addr {
     seg.setIntOpen(at, (int) value);
   }
 
-  /** Fused {@code plusAddr#} on this side then {@code eqAddr#}. */
+  /**
+   * Fused {@code plusAddr#} on this side then {@code eqAddr#}. Unfused order
+   * runs the plus half first, so the plus validation (closed owner, managed
+   * anchor) precedes the comparison's own null check.
+   */
   public boolean eqPlus(Addr other, long plusDelta) {
+    plusValidate();
+    long base = effToken(plusDelta);
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
     }
-    plusValidate();
-    long base = effToken(plusDelta);
     if (profile != other.profile) {
       return false;
     }
@@ -1673,19 +1677,25 @@ public final class Addr {
   /**
    * Carrier-aware fused {@code eqAddr#} with the left operand plus-bound:
    * {@code eqPlusCarrier(base, delta, other)} answers {@code
-   * eqCarrier(base.plus(delta), other)}. Non-Addr left carriers are
-   * impossible from {@code plusAddr#} and refuse loudly; mixed carriers
-   * answer false exactly like {@link #eqCarrier}.
+   * eqCarrier(base.plus(delta), other)}. Unfused evaluation order runs the
+   * plus half first, so the plus-side operand validates before the
+   * comparison half: a non-address base refuses like {@code plusAddr#}
+   * (never a silent identity), a closed native owner refuses before the
+   * other carrier is even examined, and only then does a null {@code other}
+   * refuse like {@code eqAddr#}. Mixed carriers answer false exactly like
+   * {@link #eqCarrier}.
    */
   public static boolean eqPlusCarrier(Object base, long plusDelta, Object other) {
-    if (base == null || other == null) {
+    if (!(base instanceof Addr a)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a non-address carrier");
+    }
+    a.plusValidate();
+    a.effToken(plusDelta);
+    if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null carrier");
     }
-    if (base instanceof Addr a && other instanceof Addr b) {
+    if (other instanceof Addr b) {
       return a.eqPlus(b, plusDelta);
-    }
-    if (base instanceof StableTable.StablePtr sa && other instanceof StableTable.StablePtr sb) {
-      return sa.equals(sb);
     }
     return false;
   }
@@ -1718,5 +1728,22 @@ public final class Addr {
       throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
     }
     return minusCarrier(left, ab.plus(plusDelta));
+  }
+
+  /**
+   * Wave 10-4 P4: zero-allocation strict validation of
+   * {@code case plusAddr#(base, delta)}. Exactly the refusal half of {@link
+   * #plus(long)} — non-address carriers refuse, managed addresses without
+   * an opaque anchor refuse, and closed native owners refuse — without
+   * allocating the transient wrapper. Codegen emits this at the case site
+   * so unused or conditionally used binders refuse identically to unfused
+   * {@code plusAddr#} instead of skipping validation.
+   */
+  public static void validatePlusCarrier(Object base, long plusDelta) {
+    if (!(base instanceof Addr a)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a non-address carrier");
+    }
+    a.plusValidate();
+    a.effToken(plusDelta);
   }
 }
