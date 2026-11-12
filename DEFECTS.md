@@ -1544,3 +1544,377 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1aa3b-f2b9-7011-a1ee-d55665624d1e` re-read both stores and the emitter `checkcast` and confirmed, tag CLEAN. Not D-110. Finder was `c808da505d0a`.
 
 Five rounds, each with disjoint parallel slices and all four axes, reviewed the working tree pinned at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. The uncommitted `Codegen.java` algebraic-case hunk in that tree is now `47982ab7f`. Round 1 partitioned `Codegen.java` and `MallocOps.java`. Round 2 covered Admission, Scheduler, Linker, the self-hosted bootstrap, and the plan sidecars. Round 3 covered Fiber, Dispatcher, PAP and catch, weak tracing, both halves of `ByteArray`, thunks, address and StablePtr operations, the posix helpers, and the RTS entry points. Round 4 covered the validator package, `Primops`, compiler `Main` and the source driver, and the foreign-wait, strerror, STM, and iconv lanes. Round 5 re-read stack limits, the prune rule seam, the sidecar gate, admitted labels against emit and `invokeForeign`, the errno cell, and the FFI address paths. The union is `jvm/compiler`, `jvm/rts`, and `jvm/validator`. Open rows are D-069 through D-142 (50 CLEAN, 11 DRY, 11 PERF, 2 YAGNI). A candidate a second reader rejected is not in this list. D-001..D-068 are unchanged.
+
+## Multi-review loop (2026-11-11)
+
+Read-only pass at `54a43b33a`. Product code was not modified. Each open row below was named by one reader, confirmed by two fresh readers who did not see that writeup, then re-read here. A split or a rejected claim is not listed. D-001..D-142 stay as they are.
+
+- [x] **D-143** — **high** — **[CLEAN]** a same-fd relock drops the previous `(dev, ino)` hold
+  - Location: `jvm/rts/src/ghcjvm/rts/PosixFdTable.java:214-239` (`lockFile`)
+  - Context: The same-fd arm returns early only when `existing.dev() == dev && existing.ino() == ino`. A second call for that fd and a different inode skips that arm. The scan then `continue`s when the map key is this fd, so the old record is not treated as a hold. `FD_TO_LOCK.put` replaces the fd entry.
+  - Effect: After `lockFile(5, 1, 1, 1)` and `lockFile(5, 2, 2, 0)`, file `(1, 1)` is no longer in the map. `lockFile(9, 1, 1, 1)` returns 0. Not D-129: that row was the arm that returned success and took no lock. This method records a lock, then drops the previous identity.
+  - Verification: double-verified. Both readers quoted the same-dev test and the `put` at line 238. Re-read here.
+  - Fix direction: On a same-fd, different-inode call, keep the old `(dev, ino)` hold or refuse. Do not replace the only record of that hold.
+  - Add a case: `lockFile(5,1,1,1)` then `lockFile(5,2,2,0)` then `lockFile(9,1,1,1)` returns `-1`.
+  - Resolution (2026-11-12): Refused conflicting same-fd relock on a different `(dev, ino)` in `PosixFdTable.lockFile` while preserving the existing hold (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-144** — **high** — **[CLEAN]** `checkFrameDiscipline` returns before a `pushW` or a bare `reserve`
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:4119-4166` (`newCarrier`, the early return), `jvm/rts/src/ghcjvm/rts/Fiber.java:516-517` (`pushW`)
+  - Context: `newCarrier` is set only for `ApplyFrame` or `Fiber.pushR`. `frame` is also set for `reserve`, `reserveCurrentSegment`, `reserveFailed`, `pushW`, and the pops. The gate is `if (!frame || !newCarrier) return;` before the single-reserve and reserve-before-push refusals.
+  - Effect: A finished method whose only frame op is `pushW`, or a `reserve` whose boolean is popped, never reaches those refusals. `pushW` is `ws[wsp++] = v` with no reserve. The refusal `frame carrier without a reserve or pop role` is unreachable without `newCarrier`.
+  - Verification: double-verified. Both readers quoted the early return and the `newCarrier` set. Re-read here.
+  - Fix direction: Run the reserve and pop rules for every `frame` op, including `pushW` and a bare `reserve`.
+  - Add a case: `verify` of `aload 1; ldc_long 1; invokevirtual Fiber.pushW; aload 1; ldc 0; ldc 1; invokevirtual Fiber.reserve; pop; ldc 0; ireturn` throws `FinishedRefused`.
+  - Resolution (2026-11-12): Enforced `checkFrameDiscipline` reserve/pop rules across all frame ops including `pushW` and bare `reserve` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53, `FinishedModuleReplayCheck` 285/285).
+
+- [x] **D-145** — **high** — **[CLEAN]** the boxed-Double entry does not require the reserve-failure branch
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:2329-2334` (`checkDoubleCaseEntryWindow`), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:1910-1918` (`boxedWordCallFailureWindow`)
+  - Context: The Double entry refuses unless there is one `reserve` and `hasReserveWindow(code, "reserve", 0, 1)`. It does not require `ifne`, `reserveFailed`, and `ireturn`. `boxedWordCallFailureWindow` requires that sequence for the boxed-word entry.
+  - Effect: `reserve` then `pop` still counts as the one `(0, 1)` reserve. A failed reserve falls into the success path and `buildCollection` accepts the entry.
+  - Verification: double-verified. Both readers quoted the `hasReserveWindow` test and the absence of the failure ops. Re-read here.
+  - Fix direction: Require the same untouched failure window on that single `reserve`.
+  - Add a case: a boxed-Double entry whose reserve boolean is `pop`ped is refused before emission.
+  - Resolution (2026-11-12): Required the untouched `ifne`/`reserveFailed`/`ireturn` failure window on boxed-Double entry reserves in `ModuleCodeWriter.checkDoubleCaseEntryWindow` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-146** — **high** — **[CLEAN]** a `control0#` multi case still demands one result
+  - Location: `jvm/compiler/src/ghcjvm/compiler/Admission.java:1777-1785` (op-result bypass), `jvm/compiler/src/ghcjvm/compiler/Admission.java:1852-1866` (multi-alt count), `jvm/compiler/src/ghcjvm/compiler/Primops.java:101-108` (`resultSlots`)
+  - Context: The op-result arm admits a `control0#` bundle other than one lifted lane. The multi-alt arm still sets `want` from `Primops.spec(name).resultSlots()` for every supported scrutinee. `resultSlots` counts non-void reps. The registered `control0#` results are void plus one lifted, so `want` is 1.
+  - Effect: A multi case whose alt has the bundle the op-result arm just admitted (`(# Int#, Double#, Int #)` is three non-void binders) is refused with `expected 1 results` before `ContinuationFamily` sees it. Not D-119: that row is the op-result gate, which this tree bypasses. This row is the alt-binder count below it.
+  - Verification: double-verified. Both readers quoted `resultSlots()` at line 1855 with no `control0#` bypass. Re-read here.
+  - Fix direction: For `control0#`, compare non-void alt binders to `op.resultReps()`, not `spec.resultSlots()`.
+  - Add a case: a multi case on `control0#` with result reps `[int, double, lifted]` and three non-void binders is admitted.
+  - Resolution (2026-11-12): Matched `control0#` multi-case alternative binders against `op.resultReps()` matching `ContinuationFamily.receiver` in `Admission` (`eee845f91`, `DefectsAdmissionWaveCheck` 18/18).
+
+- [x] **D-147** — **high** — **[CLEAN]** an unpublished idle census still raises deadlock
+  - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:1930-1962` (fresh collect), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1976-1986` (raise walk)
+  - Context: The raise walk skips fibers in `idleRetained`. That set is replaced only when `fresh.published()` is true and the pass is not aborted. A null, unpublished, `SNAPSHOT_FAILED`, or thrown collect leaves the previous set, or an empty one, and does not return. The walk then assigns `RtsExceptions.nonTermination()` for a blocked thunk and the MVar and STM payloads for those waits.
+  - Effect: A census that does not publish still injects `blockedIndefinitely` or `nonTermination` into blocked waiters. Not D-088: that row skipped fibers the census had marked retained. This row is the walk when the census did not publish a retained set.
+  - Verification: double-verified. Both readers quoted the `published()` guard and `nonTermination()` at line 1986. Re-read here.
+  - Fix direction: On any non-published collect, or any exception from the collect, return without raising.
+  - Add a case: `serviceIdleAllowUserFfi` with `collectRuntime` returning an unpublished result leaves the blocked MVar waiter `BLOCKED`.
+  - Resolution (2026-11-12): Returned without raising deadlock/nonTermination in `Scheduler` whenever an idle census fails to publish or throws (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-148** — **high** — **[CLEAN]** a scheduling-spine scope does not require `savedW == 0`
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:1634-1636` (`checkSpineScope`), `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:1309-1314` (matched scope skips the generic pop), `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:2739-2741` (`checkSavedRefPopWindows`)
+  - Context: The scope check refuses when `info.savedR() != saved` and does not read `savedW`. A matched scope takes the empty arm and does not call `checkSavedRefPopWindows`. That generic check refuses `info.savedW() != 0` on a stored pop.
+  - Effect: A `RETURN_POINT` with `savedW == 1` and a matching scope passes `verifyWithSpineScopes`. The same method with no scope is refused by the generic one-REF lane.
+  - Verification: double-verified. Both readers quoted `info.savedR() != saved` and the skip of `checkSavedRefPopWindows`. Re-read here.
+  - Fix direction: Refuse the scope unless `info.savedW() == 0`.
+  - Add a case: `verifyWithSpineScopes` on a resume with `savedW=1`, `savedR=1`, and a matching scope throws the saved-lanes refusal.
+  - Resolution (2026-11-12): Refused scheduling-spine scopes with `info.savedW() != 0` in `FinishedModuleReplay.checkSpineScope` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-149** — **high** — **[CLEAN]** `bindingId` is not injective
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:294-298` (`bindingId`)
+  - Context: The key is `unit/module/name;entity;ns;ord;parent` with no escaping. Java string conversion turns a null `parent` into the characters `null`. A semicolon moved from `name` into `entity` produces the same text as the unmoved pair.
+  - Effect: `resolveSpineScope` and the duplicate-scope check compare these strings. A scope built for one binding attaches to the other, and the matched-scope skip in D-148 then applies to the wrong method.
+  - Verification: double-verified. Both readers quoted the concatenation at line 296. Re-read here.
+  - Fix direction: Match `Binding` by structured equality, or length-prefix every field.
+  - Add a case: two bindings that differ only by `parent == null` versus `parent` equal to `"null"` do not share `bindingId`.
+  - Resolution (2026-11-12): Made `FinishedModuleReplay.bindingId` injective via length-prefixed fields and distinct null marker (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-150** — **high** — **[CLEAN]** the boxed-word reserve window is not the failure-checked call
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:1863` (`findInvoke`), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:1892-1893` (`checkBoxedWordCallEntryWindow`), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:2410-2420` (`hasReserveWindow`)
+  - Context: `boxedWordCallFailureWindow` is called on the first `reserve`. `hasReserveWindow` returns true for any later `reserve(0, 1)`. The entry test never requires `reserves == 1`.
+  - Effect: An entry can `reserve(9, 9)` with a normal failure branch, then `reserve(0, 1)`, and pass. The operand window and the failure window are not the same call.
+  - Verification: double-verified. Both readers quoted line 1892 and the split between `findInvoke` and `hasReserveWindow`. Re-read here.
+  - Fix direction: Require exactly one `reserve`, and point the operand window and the failure branch at that index.
+  - Add a case: a boxed-word entry whose first `reserve` is `(9, 9)` and whose later `reserve` is `(0, 1)` is refused.
+  - Resolution (2026-11-12): Required a single `reserve` and bound both operand and failure windows to that exact call in `ModuleCodeWriter.checkBoxedWordCallEntryWindow` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-151** — **high** — **[DRY]** user-FFI `st_size` and `BUFSIZ` are the Darwin literals
+  - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:1911-1912` (`__hscore_bufsiz`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:1935-1940` (`__hscore_st_mode`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:1956-1959` (`__hscore_st_size`), `jvm/rts/src/ghcjvm/rts/PosixTermOps.java:174-178` (Darwin versus Linux layouts)
+  - Context: `__hscore_bufsiz` returns `1024L`. `__hscore_st_mode` reads a short at offset 4. `__hscore_st_size` reads a long at offset 96. `PosixTermOps` Darwin layout is mode 4, size 96, bufsiz 1024. The Linux x86_64 layout is mode 24, size 48, bufsiz 8192. `__hscore_st_mtime` in the same switch calls `PosixTermOps.statMtime`.
+  - Effect: On Linux, user-FFI `st_size` reads the Darwin size offset and `BUFSIZ` is 1024. Not D-077: that row is the open-flag literals. Not D-130: that row is `st_mtime`, which now calls `PosixTermOps`.
+  - Verification: double-verified. Both readers quoted the get at offset 96 and `return 1024L`. Re-read the three arms and both layout rows here.
+  - Fix direction: Route these arms through `PosixTermOps.bufsiz`, `statMode`, and `statSize`.
+  - Add a case: on a Linux layout, the `__hscore_st_size` arm returns the long at `stSizeOff()` (48), not the long at 96.
+  - Resolution (2026-11-12): Routed user-FFI `__hscore_bufsiz`, `__hscore_st_mode`, and `__hscore_st_size` through `PosixTermOps` platform layouts (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-152** — **medium** — **[CLEAN]** scope undo restores `env` and leaves reps and join arity
+  - Location: `jvm/compiler/src/ghcjvm/compiler/Admission.java:1225-1233` (`rollbackScope`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:1900` (`localReps.put`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:1906` (`joinArity.put`)
+  - Context: `rollbackScope` only `put`s or `remove`s keys in `env`. A let writes every binder into `localReps` before the binder is in `env`, and a join writes `joinArity`. Neither map is in the undo log. The case arm writes `localReps` the same way and rolls back only `env`.
+  - Effect: After the inner scope, `argReps` still sees the inner reps while `valueVar` sees the outer local. A join of arity 2 shadowed by a join of arity 1 keeps arity 1, so a later 2-arg jump is rejected.
+  - Verification: double-verified. Both readers quoted `rollbackScope` and the two `put`s. Re-read here.
+  - Fix direction: Push and pop `localReps` and `joinArity` in the same undo log as `env`.
+  - Add a case: outer `x :: Int#`, non-recursive `let x` whose binder reps are `[float]`, RHS `+# x 0#`. Admission accepts the outer `Int#`.
+  - Resolution (2026-11-12): Tracked `localReps` and `joinArity` alongside `env` in `Admission` scope rollback (`eee845f91`, `DefectsAdmissionWaveCheck` 18/18).
+
+- [x] **D-153** — **high** — **[CLEAN]** `pushCompiled` does not have to keep its failure edge
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:1869-1885` (`checkCatchInstallWindows`)
+  - Context: The method requires the two ops before `CatchFrame.pushCompiled` to be `aload 1` and `getfield Fiber.mask`. It does not require the returned boolean to feed `ifne` / `reserveFailed` / `ireturn`. `checkSpinePrefix` in the same file does require that failure edge for its reserve.
+  - Effect: `aload 1; getfield mask; invokestatic pushCompiled; pop` passes. A false return from the reserve inside `pushCompiled` is discarded. The comment says only the mask operand is pinned; the boolean result is the hole that comment does not close.
+  - Verification: double-verified. Both readers quoted the `aload`/`getfield` pair at line 1877 and the missing `ireturn` requirement. Re-read here.
+  - Fix direction: Require the same untouched failure edge `checkSpinePrefix` already requires, and refuse a popped boolean.
+  - Add a case: `verify` of a method that pops the `pushCompiled` boolean throws `FinishedRefused`.
+  - Resolution (2026-11-12): Required the untouched `ifne`/`reserveFailed`/`ireturn` failure edge on `CatchFrame.pushCompiled` in `FinishedModuleReplay.checkCatchInstallWindows` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53, `FinishedModuleSpineCheck` 32/32).
+
+- [x] **D-154** — **high** — **[CLEAN]** a flush that never steps still counts the main drive's `d.more`
+  - Location: `jvm/rts/src/ghcjvm/rts/Main.java:647-651` (flush loop), `jvm/rts/src/ghcjvm/rts/Main.java:764-768` (`flushBreach`)
+  - Context: The flush copies `fd.steps = d.steps` and steps only while `fd.steps < stepCap`, assigning `d.more` inside that condition. When the main drive has already counted `stepCap` successes, the assignment does not run. `DriveState.more` defaults to false, so `fd.more` stays false. `flushBreach` still evaluates `d.more || fd.more`. The main breach at line 585 does not fire when `stopOnRootDone` and the main root is `DONE`, so flush is entered with `d.more` still true from the last main step.
+  - Effect: A clean main that used the whole step budget and finished its root reports a flush breach for a flush fiber that never ran. Not D-114: that row missed a cap crossed inside the foreign wait. This row is the stale main `d.more` when the flush loop runs zero times.
+  - Verification: double-verified. Readers `…80d1b370d022` and `…80ee221aea6a` quoted `d.more || fd.more` at line 766 and the skipped assignment. Re-read here.
+  - Fix direction: Leave `d.more` false until the flush loop itself calls `stepCapability`, or have `flushBreach` ignore `d.more` when `fd.steps` never advanced.
+  - Add a case: main ends at `stepCap` with its root `DONE` and `d.more` true; the flush fiber is queued and never stepped; `flushBreach` is false.
+  - Resolution (2026-11-12): Tracked flush-loop execution independently from stale main-drive `d.more` in `Main.driveFlushLoop`/`flushBreach` (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-155** — **high** — **[CLEAN]** a one-resume spine is not a scheduling group
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:1378` (`isSchedulingGroupCandidate`), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:1209-1230` (caller)
+  - Context: The method returns false when `positions.size() <= 2`, before it reads `spineScopes`. The comment above it says the native envelope proves one entry `FUNCTION` plus resume `RETURN_POINT`s. The caller adds a scheduling group only when this method returns true. A two-position binding then falls through to `checkEntryResumePair`.
+  - Effect: An entry plus one resume, with a non-empty scope list, never calls `checkSchedulingGroup` and is not recorded in `schedulingGroups`.
+  - Verification: double-verified. Readers `01a1cd83-d870-7633-b475-a6734e6a8646` and `…a68dbb0f8154` quoted the `size() <= 2` return. Re-read here.
+  - Fix direction: Admit a size-2 list when the scopes name that entry and that one resume.
+  - Add a case: one `FUNCTION` and one `RETURN_POINT` that share a spine scope are returned in `schedulingGroups`.
+  - Resolution (2026-11-12): Admitted 2-method (`FUNCTION` + 1 `RETURN_POINT`) spine-scoped bindings in `ModuleCodeWriter.isSchedulingGroupCandidate` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-156** — **high** — **[CLEAN]** exact `build` drops every context except a refused private-info list
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:462` (`build` calls `join`), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:482-484` (private-info refuse), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:569-572` (empty lists)
+  - Context: `join` throws only when `privateInfos` is non-empty. It then builds `Parts` with eight `List.of()` values: private, lexical, body literals, constructor layouts, algebraic, local-function, spine scopes, and captured thunks. The collection path validates those lists from the spec. `build` emits from `join`.
+  - Effect: A spec that carries lexical rows, spine scopes, or captured-thunk rows still emits. Those rows are neither refused nor checked.
+  - Verification: double-verified. Readers `…a691506fe8c9` and `…a6a349b460ce` quoted the empty lists at lines 569-572. Re-read `join` and the `Parts` fields here.
+  - Fix direction: Refuse a non-empty lexical, spine, captured-thunk, algebraic, local-function, body-literal, or constructor-layout list on this path, the same way private infos are refused.
+  - Add a case: `build` of a five-method spec with one spine scope throws `FinishedRefused` before emission.
+  - Resolution (2026-11-12): Refused non-empty lexical, body-literal, constructor-layout, algebraic, local-function, spine-scope, and captured-thunk contexts on exact `ModuleCodeWriter.build` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-157** — **high** — **[CLEAN]** a static `fromAddr` stores the payload and then throws on the NUL
+  - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:140-148` (`fromAddr` `STATIC`), `jvm/rts/src/ghcjvm/rts/ByteArray.java:426-429` (`writeInt8` bounds)
+  - Context: For `n > 0` the method `copyFromSegment`s `head` payload bytes, then `writeInt8(off + head, 0)` when `head < n`. `writeInt8` calls `bounds` before the store. The `n == 0` arm returns after a zero-length copy.
+  - Effect: A destination that fits the literal bytes and not the extra NUL keeps those bytes and then throws `IndexOutOfBoundsException`. Not D-141: that row is the zero-length copy, which returns at line 138.
+  - Verification: double-verified. Readers `…a6b132ebd707` and `…a6cc7efc6b56` quoted the `copyFromSegment` at line 141 ahead of `writeInt8`. Re-read here.
+  - Fix direction: Reject `off + n` against the destination length before any payload byte is stored.
+  - Add a case: `fromAddr` of a one-byte static literal plus its NUL into a one-byte `ByteArray` leaves that array unchanged and throws.
+  - Resolution (2026-11-12): Validated destination span including trailing NUL before copying static bytes in `ByteArrayAddrCopyOps.fromAddr` (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-158** — **high** — **[CLEAN]** boxed `bigNatCompare` trims the limb shape the raw compare keeps
+  - Location: `jvm/rts/src/ghcjvm/rts/BigNatOps.java:2348` (`bigNatCompare`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:177-185` (`compareByteArrays`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:161-166` (`compareRawLimbs`)
+  - Context: `compareRawLimbs` returns `Integer.compare(an, bn)` on `nLimbs` with no trim. Its comment says `bigNatCompare` uses that order, so the untrimmed `[0]` from `bigNatXorWord#` compares greater than `[]`. `bigNatCompare` calls `compareByteArrays`, which drops a high zero limb before comparing lengths. The word compares at lines 713-737 call `compareRawLimbs`.
+  - Effect: Boxed `Ordering` reports equal for a one-limb zero and an empty `BigNat#`. `bigNatEq#` on the same arrays reports not equal.
+  - Verification: double-verified. Readers `01a1cd87-084d-7d31-af97-0ff0f9b671a7` and `01a1cd87-084e-7c11-b535-c41dc58a6ea9` quoted `compareByteArrays` at line 2348 and the trim loop. Re-read both helpers here.
+  - Fix direction: Call `compareRawLimbs` from `bigNatCompare`.
+  - Add a case: `bigNatCompare` of a one-limb zero and an empty array selects the `GT` constructor.
+  - Resolution (2026-11-12): Aligned boxed `BigNatOps.bigNatCompare` with `compareRawLimbs` untrimmed limb ordering (`db0bf09a4`, `Wave9BigNatCheck`).
+
+- [x] **D-159** — **high** — **[CLEAN]** a `killThread#` block returns `BLOCK` without clearing `directDepth`
+  - Location: `jvm/compiler/src/ghcjvm/compiler/Codegen.java:4281-4289` (BLOCK return), `jvm/rts/src/ghcjvm/rts/ThrowToBlocker.java:114` (`arrangePark`), `jvm/rts/src/ghcjvm/rts/KillThreadOps.java:160-161`, `jvm/rts/src/ghcjvm/rts/Fiber.java:686` (`park`), `jvm/rts/src/ghcjvm/rts/Fiber.java:1087` (`tryEnterDirect`)
+  - Context: The direct-call BLOCK arm `ireturn`s with no `leaveDirect`. The comment says `park()` already zeroed `directDepth`. `Fiber.park` does that at line 686. `killThread` returns `Abi.BLOCK` when `throwTo` returns `"blocked"`. That path calls `arrangePark`, which sets `FiberState.BLOCKED` and does not assign `directDepth`. `tryEnterDirect` increments `directDepth` before the direct invoke.
+  - Effect: A same-module direct call that blocks in `killThread#` unwinds the Java frames and leaves every grant in `directDepth`. A later `tryEnterDirect` on that fiber still sees them. `Fiber.park` is not on this path, so the zero the comment relies on does not run.
+  - Verification: double-verified. Readers `01a1cd87-084e-7c11-b535-c44c3b68438d` and `01a1cd87-084e-7c11-b535-c458e6d0b596` quoted the BLOCK `ireturn` and the missing `directDepth` store in `arrangePark`. Re-read `killThread`'s `"blocked"` return here.
+  - Fix direction: Zero `directDepth` in `arrangePark` under the same lock, before `BLOCKED`, or have the BLOCK arm's producer be only `Fiber.park`.
+  - Add a case: `tryEnterDirect` then `killThread` against a live target returns `BLOCK` and leaves `directDepth == 0`.
+  - Resolution (2026-11-12): Zeroed `sender.directDepth` in `ThrowToBlocker.arrangePark` before parking `killThread#` (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-160** — **high** — **[CLEAN]** a factory stage store may replace the captured bank array
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/LexicalFinishedChecks.java:774-782` (overwrite gate), `jvm/compiler/src/ghcjvm/compiler/finished/LexicalFinishedChecks.java:878-879` (`checkOfRef1Window`), `jvm/compiler/src/ghcjvm/compiler/finished/LexicalFinishedChecks.java:768-772` (approved read)
+  - Context: An `astore` into a capture-array local is refused only when it is neither the `captureRefs`/`captureWords` result nor a `factoryStages` position. `checkOfRef1Window` records `StagePos(method, staged.slot(), at - 6)` for the scratch `astore` and does not require that slot to be distinct from the capture local. An `aload` of that local is allowed when the index is in `copiedArrayLoads`. `checkOfWord1Ref1Window` records the same kind of stage at `at - 7`.
+  - Effect: A factory window whose scratch `astore` overwrites the `captureRefs` local passes, and the approved constructor `aload` of that local passes with it.
+  - Verification: double-verified. Readers `01a1cd83-d870-7633-b475-a6d3b378ab34` and `01a1cd83-d870-7633-b475-a6ee0fcb799e` quoted the `!copyResult && !factoryStage` test at line 780. Re-read the stage registration here.
+  - Fix direction: Refuse a factory stage slot that is already a capture-array local.
+  - Add a case: an `ofRef1` window whose `at - 6` `astore` uses the `captureRefs` local throws `FinishedRefused`.
+  - Resolution (2026-11-12): Refused factory stage scratch `astore` slots colliding with capture-array locals in `LexicalFinishedChecks` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [ ] **D-161** — **high** — **[CLEAN]** a width-2 case scrutinee is lowered to its first slot
+  - Location: `backend/lowering/lower.py:326-337` (`_value_slot`), `backend/lowering/lower.py:446` (`_lower_case`), `backend/lowering/lower.py:424` (strict-seq alias)
+  - Context: `_value_slot` refuses only an empty dest tuple, then returns `dests[0]`. The branching-case arm sets `src = _value_slot(dests)` and does not refuse `len(dests) != 1`. The strict-seq arm aliases `expr.bound` to the same slot.
+  - Effect: A scrutinee that lowers to two slots, including an unboxed pair, is dispatched and bound on the first slot. The second slot is not the case source.
+  - Verification: double-verified. Readers `01a1cd87-084e-7c11-b535-c46f70ab099e` and `01a1cd87-084e-7c11-b535-c476710f637b` quoted `return dests[0]` at line 337. Re-read the case caller here.
+  - Fix direction: Refuse a value use whose dest tuple length is not 1.
+  - Add a case: lowering `case` of a two-slot scrutinee raises `Refusal` before `OpCase`.
+
+- [x] **D-162** — **medium** — **[CLEAN]** the plan presence proof still takes the group-level decoy
+  - Location: `jvm/compiler/src/ghcjvm/compiler/PlanBridge.java:211-215` (`requireOneBinding`), `jvm/compiler/src/ghcjvm/compiler/WorkerBridge.java:225-229` (`gateSourceShape`)
+  - Context: `requireOneBinding` counts the group when `binder` is a map and the group contains `rhs`. Only the `else` walks `binds`. A group with both is not refused. `gateSourceShape` throws when `binds` is present together with `binder` or `rhs`.
+  - Effect: A group whose `binder`/`rhs` is not the plan worker, and whose real worker sits in `binds`, produces no hit. A group whose `binder` is the worker, with someone else in `binds`, counts as the one hit. Not D-106: that row is the worker shape gate, which now refuses the mix.
+  - Verification: double-verified. Readers `01a1cd91-6119-77b0-ad99-74c2fb40a34a` and `01a1cd91-6119-77b0-ad99-74d9855c0d7b` quoted the `if`/`else if` at line 211. Re-read both gates here.
+  - Fix direction: Accept only `kind: "bind"` groups, walk `binds`, and refuse a group that also has `binder` or `rhs`.
+  - Add a case: a group with the worker only inside `binds` and a different group-level `binder`/`rhs` is refused with `no admitted binding`.
+  - Resolution (2026-11-12): Restricted `PlanBridge.requireOneBinding` to pure `kind: "bind"` groups walking `binds` and refusing mixed `binder`/`rhs` decoys (`36824a026`, `DefectsPlanPruneWaveCheck` 117/117).
+
+- [x] **D-163** — **medium** — **[DRY]** the plan bridge's method-name class is narrower than `PlanVerify`
+  - Location: `jvm/compiler/src/ghcjvm/compiler/PlanBridge.java:165-168`, `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:343-349`
+  - Context: After `PlanVerify.verify`, the bridge requires every character after the leading `b` to pass `Character.isDigit`. `PlanVerify` allows `A–Z`, `a–z`, `_`, and `$` under the same `` `b<label>` `` rule.
+  - Effect: `PlanVerify` accepts `bA`, `b_0`, and `b$x`. `PlanBridge.select` then refuses them with `method name must be b<label>`. `b0` still selects.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7d7eb63c4a4b` and `01a1cd91-611a-7793-ae39-7d8aad5f6b4a` quoted both character tests. Re-read both loops here.
+  - Fix direction: Use `PlanVerify`'s ASCII class for the bridge loop.
+  - Add a case: a plan `PlanVerify` accepts with `"name":"bA"` is selected by `PlanBridge`.
+  - Resolution (2026-11-12): Unified `PlanBridge` method-name validation with `PlanVerify` (`36824a026`, `DefectsPlanPruneWaveCheck` 117/117).
+
+- [x] **D-164** — **high** — **[CLEAN]** a C-finalizer downcall throw after the claim drops the Haskell finalizers
+  - Location: `jvm/rts/src/ghcjvm/rts/Weak.java:511-517` (`finalizeExplicit`), `jvm/rts/src/ghcjvm/rts/WeakTrace.java:638-658` (`drive`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:1211-1212` (`invokeCFinalizer`)
+  - Context: Validation runs before the `LIVE → DEAD` claim. The claim then nulls `action`. `finalizeExplicit` calls `runCFinalizers` before it returns the frozen action. `drive` claims every dead weak, sweeps, runs C finalizers, and only then builds the `PassResult`. `invokeCFinalizer` wraps a downcall failure as `IllegalStateException`. `drive` catches only `UnsupportedRootException`.
+  - Effect: The exception leaves `drive` before `PassResult` is returned, so the `Death` records already claimed in that pass are not handed to the Haskell finalizer spawn. The weaks are already `DEAD` and their actions are null. Not D-099: that row's pre-claim validation is present. This row is the downcall throw after the claim.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7d9406ee6db3` and `01a1cd91-611a-7793-ae39-7da7fec34628` quoted `runCFinalizers` at line 651 ahead of `return new PassResult`. Re-read the claim, the catch, and the `IllegalStateException` wrap here.
+  - Fix direction: Publish the frozen Haskell actions before the C calls, and do not drop those records when a C call throws.
+  - Add a case: one pass kills two weaks; the first C downcall throws; the second weak's Haskell action is still spawned.
+  - Resolution (2026-11-12): Captured Haskell finalizer actions before C finalizers and isolated C-finalizer downcall throws in `Weak`/`WeakTrace` so sibling Haskell finalizers still spawn (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-165** — **medium** — **[CLEAN]** the boxed-word W1 read accepts any `lstore` slot
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:2531-2532` (W1 read), `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java:2568-2569` (saved-word restore)
+  - Context: The incoming W1 read is counted when op `i + 6` is an `lstore`, with no `slot()` test. The bound `local.slot() < 2` applies to the saved-word restore at `pop + 1`, not to this read.
+  - Effect: `lstore 0` is the one accepted W1 read. That store is a long and covers locals 0 and 1.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7db90233a97c` and `01a1cd91-611a-7793-ae39-7dc4cebc71bb` quoted the unguarded `lstore` at line 2532. Re-read both stores here.
+  - Fix direction: Require the W1 `lstore` slot to be at least 2 and inside `maxLocals`.
+  - Add a case: a boxed-word resume whose W1 read is `lstore 0` is refused.
+  - Resolution (2026-11-12): Enforced `slot >= 2` and two-slot `maxLocals` bounds on boxed-word W1 `lstore` reads in `ModuleCodeWriter` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-166** — **medium** — **[CLEAN]** finished-method JSON accepts a leading zero
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/FinishedModuleReplay.java:5591-5628` (`number`)
+  - Context: The comment calls the grammar strict JSON and refuses only a leading plus. The digit loop takes every digit, including a run that starts with `0`. An integral value is `Long.valueOf(raw)`.
+  - Effect: The characters `01` parse as `1`. Not D-105: that row is `PlanJson.number`. This reader is the finished-method parser.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7dd938197832` and `01a1cd91-611a-7793-ae39-7de1a97facde` quoted the digit loop at line 5598 and `Long.valueOf`. Re-read here.
+  - Fix direction: Refuse an integer part that has a leading zero and more than one digit, and refuse a leading plus.
+  - Add a case: `number()` on `01` throws `FinishedRefused`.
+  - Resolution (2026-11-12): Refused leading-zero multi-digit integers and leading plus in `FinishedModuleReplay` strict JSON number parsing (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-167** — **medium** — **[CLEAN]** a `function_id` resume skips the `entry_label` check
+  - Location: `jvm/compiler/src/ghcjvm/compiler/finished/LexicalInfoContext.java:277-281`
+  - Context: A `Resume` looks for an in-thunk parent with the same `functionId`. When none is found and `functionId` is non-null, the loop `continue`s. The comparison `resume.entryLabel() != parentLabel` is the next statement.
+  - Effect: A resume that names a `function_id` and is not inside a thunk is accepted with any `entry_label`, including one that is not the containing entry.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7df56a7e4742` and `01a1cd91-611a-7793-ae39-7e0de7e17b6b` quoted the `continue` at line 278. Re-read here.
+  - Fix direction: Still require `entry_label` to name the owner entry when no in-thunk parent exists.
+  - Add a case: a `function_id` resume whose `entry_label` is not the owner entry throws the entry-label refusal.
+  - Resolution (2026-11-12): Enforced `entry_label == parentLabel` for `function_id` resumes outside thunks in `LexicalInfoContext` (`0cd900f4a`, `DefectsFinishedWaveCheck` 53/53).
+
+- [x] **D-168** — **high** — **[CLEAN]** the `ENTER` switch arm does not consult fuel
+  - Location: `jvm/rts/src/ghcjvm/rts/Dispatcher.java:197-204` (`case Abi.ENTER`), `jvm/rts/src/ghcjvm/rts/Dispatcher.java:97-108` (fast-loop `ENTER`)
+  - Context: For a `Con` or `Pap`, the switch arm sets `status = Abi.CONTINUE` and does not read `f.fuel`. The fast loop in the same method, taken only when `ALLOW_USER_FFI && !f.checking`, sets `YIELD` when `f.fuel <= 0` before continuing. Outside that loop, `code.run` returning `ENTER` is left as `ENTER` by the `CONTINUE`-only rewrite at line 168 and comes back to this arm.
+  - Effect: A zero-fuel `ENTER` of a `Con` or `Pap` on the checking path, or with user FFI off, stays in the dispatch loop instead of yielding.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7e338f060b6e` and `01a1cd91-611a-7793-ae39-7e4a1cc80629` quoted `status = Abi.CONTINUE` at line 204 with no fuel test. Re-read both arms here.
+  - Fix direction: Apply the same `f.fuel <= 0` yield in the switch arm.
+  - Add a case: `runInner` on a fiber with `fuel == 0` and `f.r[0]` a `Con`, status `ENTER`, returns `YIELD`.
+  - Resolution (2026-11-12): Consulted `f.fuel <= 0` in `Dispatcher`'s switch `Abi.ENTER` arm so zero-fuel `Con`/`Pap` entries yield consistently (`1e2dbe9e1`, `Wave9StackUpdateCheck` 121/121).
+
+- [x] **D-169** — **medium** — **[CLEAN]** a missing static data label throws `IllegalStateException`
+  - Location: `jvm/rts/src/ghcjvm/rts/Linker.java:1962-1963` (`labelValue`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:515-518` (`findSymbol`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:895-896` (`resolveLabel`)
+  - Context: With `ghcjvm.allowUserFfi` and `what` equal to `"data"`, `labelValue` returns `MallocOps.resolveLabel(name)` and does not catch. A missing symbol hits `findSymbol`'s `orElseThrow` of `IllegalStateException`. The unknown-label arm below throws `Linker.Refused`.
+  - Effect: A missing data label leaves `labelValue` as an unchecked `IllegalStateException`. Callers that catch `Refused` do not see it. Not D-090: that row is the disabled `libdw` stubs.
+  - Verification: double-verified. Readers `01a1cd91-611a-7793-ae39-7e5698249edc` and `01a1cd91-611a-7793-ae39-7e6aee24302c` quoted the uncaught `resolveLabel` call at line 1963. Re-read `findSymbol` here.
+  - Fix direction: Catch that `IllegalStateException` in `labelValue` and throw `Linker.Refused`.
+  - Add a case: `labelValue` for an unknown data symbol and `allowUserFfi` throws `Linker.Refused`.
+
+Second read-only pass, same commit `54a43b33a`. Product code was not modified. Same confirmation rule as the rows above.
+  - Resolution (2026-11-12): Translated unresolved data-symbol `IllegalStateException` into `Linker.Refused` in `Linker.labelValue` (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-170** — **high** — **[CLEAN]** `EXIT_REQUEST` releases done storage without reverting owned black holes
+  - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:2284-2297` (shared terminal block), `jvm/rts/src/ghcjvm/rts/Scheduler.java:2348-2360` (`EXIT_REQUEST` arm)
+  - Context: The shared block matches `DONE`, `FAULT`, and `EXIT_REQUEST`. It calls `revertOwnedBlackholes` only when `st == Abi.FAULT` and `ghcjvm.allowUserFfi` is set, then `releaseDoneStorage` for every one of those three statuses. The later `EXIT_REQUEST` arm marks `DONE`, traces, and `ackThrowers(f, "dead")`. The later `FAULT` arm calls `revertOwnedBlackholes` again, after the stack is already released.
+  - Effect: An `EXIT_REQUEST` fiber that owns a black hole drops the explicit stack the revert walks. Waiters stay on `BLACKHOLE` thunks. Not D-101: that row is the `FAULT` revert, which this tree does before `releaseDoneStorage`. This row is the same release on `EXIT_REQUEST`.
+  - Verification: double-verified. Readers `01a1cdac-ad24-7133-8542-35efd7eb2999` and `01a1cdac-ad24-7133-8542-35fd7dc66316` quoted the `FAULT`-only revert and `ackThrowers` on the exit arm. Re-read here.
+  - Fix direction: Revert owned black holes before `releaseDoneStorage` on `EXIT_REQUEST` as well as `FAULT`.
+  - Add a case: `allowUserFfi`, a fiber owns a black hole and returns `EXIT_REQUEST`; the waiter is reverted before the stack is released.
+  - Resolution (2026-11-12): Reverted owned blackholes before `releaseDoneStorage` on `Abi.EXIT_REQUEST` as well as `Abi.FAULT` in `Scheduler` (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-171** — **high** — **[CLEAN]** an FFI argument-conversion throw skips `ByteArray` unpin
+  - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:2307-2311` (conversion loop and `pinnedTemp = pinned`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:2352-2363` (`finally`)
+  - Context: The pointer path pins inside `convertArgForRep` into the local `pinned` list. `pinnedTemp = pinned` runs only after every argument returns. The `finally` unpins only when `pinnedTemp != null`. The `catch` wraps the throw as `IllegalStateException`.
+  - Effect: A later argument that throws leaves every array pinned earlier in that call still pinned.
+  - Verification: double-verified. Readers `01a1cdac-ad24-7133-8542-362ab27f2a0f` and `01a1cdac-ad24-7133-8542-363551e4aff1` quoted the assignment after the loop and the `pinnedTemp != null` unpin. Re-read here.
+  - Fix direction: Assign `pinnedTemp = pinned` before the loop, or unpin that local list in `finally` when the assignment never ran.
+  - Add a case: two `ByteArray` arguments, the second conversion throws; the first array's pin count is back to its prior value.
+  - Resolution (2026-11-12): Unpinned already-pinned `ByteArray` arguments in `finally` when a later FFI argument conversion throws in `MallocOps` (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-172** — **high** — **[CLEAN]** a top-level upcall abort that is not `ExitSuccess` or `ExitFailure` returns word 0
+  - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:2698-2701` (`handleUpcall`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:2875-2877` (`evalUpcallClosure`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:2971-2972` (`exitIfUncaughtExitCode`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:3164-3166` (`propagateSubAbort`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:2800` (`unboxUpcallWord`)
+  - Context: A non-`DONE` apply calls `propagateSubAbort` and returns null. `exitIfUncaughtExitCode` returns without `System.exit` when the payload name is neither `ExitSuccess` nor `ExitFailure`. `propagateSubAbort` copies `raised` only when `callingFiber != null`. `unboxUpcallWord` returns `0L` for null. `handleUpcall` returns that 0 as the callback result.
+  - Effect: A foreign export entered with no bound Haskell fiber turns a non-exit Haskell exception into a normal zero result. A nested callback still copies `raised` onto `callingFiber`.
+  - Verification: double-verified. Readers `01a1cdac-ad24-7133-8542-36098a00f199` and `01a1cdac-ad24-7133-8542-3614bc411879` quoted the non-exit `return` and `return 0L`. Re-read here.
+  - Fix direction: On a top-level non-exit abort, fail the upcall instead of unboxing null as 0.
+  - Add a case: `handleUpcall` with `callingFiber == null` and a non-exit `raised` does not return `0L`.
+  - Resolution (2026-11-12): Failed top-level non-exit upcall aborts instead of unboxing `null` as `0L` in `MallocOps.handleUpcall` (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-173** — **medium** — **[CLEAN]** `PlanVerify` accepts a block name `PlanCollection.label` refuses
+  - Location: `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:343-349` (`scalars`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanCollection.java:113-127` (`label`)
+  - Context: After the leading `b`, `scalars` accepts every `0-9` with no integer parse. `label` refuses `name.length() > 2 && name.charAt(1) == '0'` and `value > Integer.MAX_VALUE`, and refuses a non-digit. `PlanCollection` calls `label` on a plan `PlanVerify` has already accepted.
+  - Effect: `b01` and `b2147483648` pass `PlanVerify.verify` and throw `PlanRefused` at collection. Not D-163: that row is `PlanBridge`'s `Character.isDigit` loop against letters, `_`, and `$`. Not D-166: that row is the finished-method JSON number parser.
+  - Verification: double-verified. Readers `01a1cdac-ad24-7133-8542-3643cd1de665` and `01a1cdac-ad24-7133-8542-3656df9445e2` quoted the digit test at line 345 and the leading-zero refusal in `label`. Re-read both loops here.
+  - Fix direction: Use the same canonical decimal rule in `scalars` that `label` already uses.
+  - Add a case: `PlanVerify.verify` of a plan whose method name is `b01` throws `PlanRefused`.
+  - Resolution (2026-11-12): Enforced canonical decimal `b<label>` parsing in `PlanVerify.scalars` matching `PlanCollection.label` (`36824a026`, `DefectsPlanPruneWaveCheck` 117/117, `PlanGlueCheck` 20/20).
+
+- [x] **D-174** — **high** — **[CLEAN]** a one-limb zero `BigNat` divisor throws inside remainder and quotient
+  - Location: `jvm/rts/src/ghcjvm/rts/BigNatOps.java:604-621` (`bigNatRem`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:632-655` (`bigNatQuotRem`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:513-516` (`rem128`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:479-480` (`quot128`), `jvm/rts/src/ghcjvm/rts/BigNatOps.java:43-47` (`nLimbs`)
+  - Context: `nLimbs` is `length() >>> 3` and does not drop a zero limb. `bigNatRem` and `bigNatQuotRem` return false only for `bn == 0`. Their `bn == 1` arms read `bv.readInt64(0)` and call `rem128` or `quot128` with no `d == 0` test. `rem128` calls `Long.remainderUnsigned` when `u1 == 0`. `quot128` calls `Long.divideUnsigned` when `u1 == 0`. `compareByteArrays` trims a high zero, so a positive dividend is not less than a one-limb zero and does not take the early success return. `bigNatRemWord`, `bigNatQuotWord`, and `bigNatQuot`'s one-limb arm (`bigNatQuotWord`) return false when `d == 0`.
+  - Effect: Dividing by an 8-byte zero limb throws from the unsigned divide instead of returning false for `raiseDivZero`. An empty divisor still returns false.
+  - Verification: double-verified. Readers `01a1cdad-5899-74a3-9521-6324e57a2c60` and `01a1cdad-5899-74a3-9521-6334e756831b` quoted the `bn == 1` load and `remainderUnsigned`. Re-read `nLimbs` and both one-limb arms here.
+  - Fix direction: Treat a one-limb zero like `d == 0` in `bigNatRemWord` and return false before `rem128` or `quot128`.
+  - Add a case: `bigNatRem` and `bigNatQuotRem` of a positive dividend and a one-limb zero return false.
+  - Resolution (2026-11-12): Returned `false` before unsigned division on 1-limb zero divisors in `BigNatOps.bigNatRem` and `bigNatQuotRem` (`db0bf09a4`, `Wave9BigNatCheck`).
+
+- [x] **D-175** — **high** — **[CLEAN]** `bigNatSubWordUnsafe` returns true for an untrimmed high zero that is smaller than the word
+  - Location: `jvm/rts/src/ghcjvm/rts/BigNatOps.java:292-325` (`bigNatSubWordUnsafe`)
+  - Context: The method comment returns false when `a < b`. The `n == 0` and `n == 1` arms do that. The `n >= 2` arm's comment says that shape exceeds any single word, then always `pack(out, n)` and `return true`. A high limb of 0 still takes this arm. The borrow stays 1 when every limb underflows.
+  - Effect: Limbs `[5, 0]` minus `6` return true and store the wrapped limbs. The `n == 1` arm of `[5]` minus `6` returns false. Not D-158: that row is boxed compare trimming a shape the raw compare keeps.
+  - Verification: double-verified. Readers `01a1cdad-5899-74a3-9521-634e799ad6d1` and `01a1cdad-5899-74a3-9521-635fe08a2f7e` quoted `return true` after the `n >= 2` loop. Re-read the three arms here.
+  - Fix direction: After the loop, return false when `borrow` is still 1, and trim before deciding that `n >= 2` exceeds a word.
+  - Add a case: `bigNatSubWordUnsafe` of a two-limb array `[5, 0]` and word `6` returns false.
+  - Resolution (2026-11-12): Trimmed effective high zero limbs and checked terminal borrow in `BigNatOps.bigNatSubWordUnsafe` (`db0bf09a4`, `Wave9BigNatCheck`).
+
+- [x] **D-176** — **high** — **[CLEAN]** `finishUpcallFiber` marks `DONE` and does not ack throwTo senders
+  - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:623-628` (`finishUpcallFiber`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:2911-2913` (upcall `finally`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:2336` (`runOne` `ackThrowers`)
+  - Context: `finishUpcallFiber` sets `FiberState.DONE`, removes the fiber from `registry` and `censusEligible`, and returns. `evalUpcallClosure`'s `finally` calls it. The same call is the `finally` of the stable-pointer put and of the shutdown-flush and exit-payload fibers. `runOne`'s `DONE`, `FAULT`, and `EXIT_REQUEST` arms call `ackThrowers(f, "dead")`. None of the `finishUpcallFiber` callers call `ackThrowers` after it.
+  - Effect: A sender parked on that upcall fiber stays `BLOCKED` after the upcall fiber is removed. The root `runOne` path still acks.
+  - Verification: double-verified. Readers `01a1cdad-9af8-7432-958e-38fa32901211` and `01a1cdad-9af8-7432-958e-390c14da32db` quoted the three statements in `finishUpcallFiber` and the missing `ackThrowers`. Re-read the upcall `finally` here.
+  - Fix direction: Ack throwTo senders with `"dead"` inside `finishUpcallFiber` before dropping the registry entry, the same way `runOne` does.
+  - Add a case: a sender parked on an upcall fiber is released with `"dead"` when `finishUpcallFiber` runs.
+  - Resolution (2026-11-12): Acknowledged parked `throwTo` senders with `"dead"` in `Scheduler.finishUpcallFiber` (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-177** — **high** — **[CLEAN]** a cross-scheduler `killThread#` parks on a target that is already dead
+  - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:631-642` (`parkCrossSchedulerThrowTo`), `jvm/rts/src/ghcjvm/rts/KillThreadOps.java:129-134` (only caller), `jvm/rts/src/ghcjvm/rts/Scheduler.java:2748-2749` (`targetDone`)
+  - Context: `parkCrossSchedulerThrowTo` always ends in `ThrowToBlocker.arrangePark(sender, blocker)`. It does not call `targetDone`. The only caller is the cross-scheduler arm of `killThread`, which then returns `Abi.BLOCK`. Same-scheduler `throwTo` returns `"dead"` when `targetDone` is true, and `killThread` then returns `Abi.CONTINUE`. `targetDone` is `DONE` or a non-null fault message.
+  - Effect: With `allowUserFfi` and a resume point, a dead target on another scheduler parks the sender and returns `BLOCK`. Not D-159: that row is `directDepth` left set by `arrangePark` on the `"blocked"` return. This row is the missing dead check on the cross-scheduler park.
+  - Verification: double-verified. Readers `01a1cdad-9af8-7432-958e-391edd45baab` and `01a1cdad-9af8-7432-958e-392939432922` quoted `arrangePark` at line 642 and the caller in `KillThreadOps`. Re-read `targetDone` here.
+  - Fix direction: If `targetDone(target)`, return the dead ack and do not park. Keep `arrangePark` for a live target.
+  - Add a case: cross-scheduler `killThread` of a `DONE` target returns `CONTINUE` and leaves the sender unparked.
+  - Resolution (2026-11-12): Checked `targetDone` before parking cross-scheduler `killThread#` senders in `Scheduler.parkCrossSchedulerThrowTo` (`d5ab51d96`, `Wave9PackagedFastAndSchedDefectsCheck`).
+
+- [x] **D-178** — **high** — **[CLEAN]** owner-death black-hole revert stops after 1024 stack segments
+  - Location: `jvm/rts/src/ghcjvm/rts/Fiber.java:852-868` (`revertOwnedBlackholes`), `jvm/rts/src/ghcjvm/rts/Fiber.java:477-489` (`spillSegment`), `jvm/rts/src/ghcjvm/rts/Abi.java:97` (`DEFAULT_STACK_LIMIT`), `jvm/rts/src/ghcjvm/rts/Abi.java:103` (`INITIAL_STACK`)
+  - Context: The walk is `for (int seg = 0; seg < 1024; seg++)`. Each older bank is reached only through a `SavedSegment` under an underflow frame. `spillSegment` allocates the next bank at `Abi.INITIAL_STACK` (1024 slots) and pushes that link. `reserve` spills a small frame once the current bank would pass 1024 slots. `DEFAULT_STACK_LIMIT` is 64_000_000 slots per lane, and the comment names a depth-1_000_000 program as in bounds.
+  - Effect: An `<update>` frame older than the newest 1024 segments stays `BLACKHOLE` after owner death. Waiters on that thunk are not woken. A stack of small frames about 1_048_576 reference slots deep already has a 1025th segment.
+  - Verification: double-verified. Readers `01a1cdbd-8789-7fd3-b5ba-5e3f6321b50c` and `01a1cdbd-8789-7fd3-b5ba-5e431360354e` quoted the `seg < 1024` bound, `spillSegment`, and `DEFAULT_STACK_LIMIT`. Re-read the spill condition and the underflow link here.
+  - Fix direction: Follow underflow links until the chain ends, or until `stackLimit`, and do not stop at 1024 segments.
+  - Add a case: 1025 spilled segments with an `<update>` only on the oldest; `revertOwnedBlackholes` returns that thunk to `UNEVALUATED`.
+  - Resolution (2026-11-12): Walked all spilled `SavedSegment` links without a 1024-segment cap in `Fiber.revertOwnedBlackholes` (`1e2dbe9e1`, `Wave9StackUpdateCheck` 121/121).
+
+- [x] **D-179** — **high** — **[CLEAN]** a refused `free` in a C finalizer still calls libc `free`
+  - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:1154-1166` (`invokeCFinalizer`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:45-72` (`free`), `jvm/rts/src/ghcjvm/rts/NativeSegment.java:192-203` (`claimCloseForLibcFree`), `jvm/rts/src/ghcjvm/rts/NativeSegment.java:465-469` (`close`)
+  - Context: When the finalizer address is `LIBC_FREE_ADDR`, the method calls `free(ptr)` and on `RuntimeException` falls through to a linker downcall of that same function. `claimCloseForLibcFree` throws `IllegalStateException` while a `NativeOpLease` is active, before the closed CAS. `close` throws `IllegalStateException` when `arena == null`, before any release. `free` also throws `IllegalStateException` if the libc free downcall fails after the claim has already set `closed`.
+  - Effect: A lease refusal or a borrowed pin is ignored, and libc `free` still runs on that pointer. A libc free that already claimed the segment and then threw is invoked a second time. Not D-164: that row is the `IllegalStateException` thrown after a general finalizer downcall, which drops Haskell finalizers. This row is the empty catch that continues into libc `free`.
+  - Verification: double-verified. Readers `01a1cdbd-8789-7fd3-b5ba-5e54670a4f0f` and `01a1cdbd-8789-7fd3-b5ba-5e61f0558863` quoted the catch at line 1164 and the two throws before release. Re-read `free` and both throws here.
+  - Fix direction: On that catch, return. Do not downcall libc `free` after `free` has thrown.
+  - Add a case: a `LIBC_FREE_ADDR` finalizer whose `NativeSegment` has an active lease does not call the native free downcall.
+  - Resolution (2026-11-12): Stopped `MallocOps.invokeCFinalizer` from falling through to raw libc `free` after `MallocOps.free` refuses or throws (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-180** — **high** — **[CLEAN]** reverting an `AP_STACK` claim reruns the wiped thunk body
+  - Location: `jvm/rts/src/ghcjvm/rts/Thunk.java:674-688` (`publish`), `jvm/rts/src/ghcjvm/rts/Thunk.java:738-739` (`publishApStack`), `jvm/rts/src/ghcjvm/rts/Thunk.java:1034-1058` (`enterIndirectee`), `jvm/rts/src/ghcjvm/rts/ThunkUpdate.java:46-50` (`unwind`), `jvm/rts/src/ghcjvm/rts/Thunk.java:804-826` (`revertBlackhole`), `jvm/rts/src/ghcjvm/rts/Thunk.java:893-932` (`beginEvaluation`)
+  - Context: `publish` stores the payload, sets `INDIRECTION`, then sets `envShape = ENV_EMPTY` and clears the captures. `publishApStack` calls `publish`. `enterIndirectee` CASes that indirection to `BLACKHOLE` and pushes `<update>` so the `ApStack` can run. On `STACK_OVERFLOW`, `ThunkUpdate.unwind` calls `revertBlackhole` instead of `publishRaise`. `Fiber.revertOwnedBlackholes` calls the same method. `revertBlackhole` only CASes `BLACKHOLE` to `UNEVALUATED`. The next `enter` sees `UNEVALUATED` and `beginEvaluation` takes the `ENV_EMPTY` arm: `f.r[0] = null` and `f.next = info`.
+  - Effect: The `ApStack` stays in the payload and is not resumed. The original body runs with an empty environment. The comment on the unwind says that revert re-runs the body for every shape. That holds for a thunk whose environment is still stored. It does not hold after `publish` has released the environment.
+  - Verification: double-verified. Readers `01a1cdbd-8789-7fd3-b5ba-5e13d2d124bd` and `01a1cdbd-8789-7fd3-b5ba-5e292864399f` quoted the `UNEVALUATED` CAS at `ThunkUpdate.java:50` and the `ENV_EMPTY` arm. Re-read `publish`, the claim, and `beginEvaluation` here.
+  - Fix direction: When the payload is still an `ApStack`, revert by publishing that `ApStack` again (`INDIRECTION`), not by returning the thunk to `UNEVALUATED`.
+  - Add a case: enter a published `ApStack`, overflow the resumed stack, then enter the thunk again; the `ApStack` runs, and the original info does not.
+  - Resolution (2026-11-12): Republished `INDIRECTION` over an un-entered `ApStack` on `Thunk.revertBlackhole` instead of resetting wiped `AP_STACK` thunks to `UNEVALUATED` (`1e2dbe9e1`, `Wave9StackUpdateCheck` 121/121).
+
+- [x] **D-181** — **high** — **[CLEAN]** metadata prune drops the linker's extra exception and foreign-export roots
+  - Location: `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:620-648` (`roots`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:212-237` (`pruneProgramJar`), `jvm/compiler/src/ghcjvm/compiler/driver/DriverPipeline.java:174-191` (publish), `jvm/rts/src/ghcjvm/rts/Linker.java:541-575` (`reachExtraExceptionRoots`)
+  - Context: `roots` adds the recorded entry and at most one `flushStdHandles` binding. `pruneProgramJar` rewrites every `.link.json` `bindings` list to the closure of those roots. With `--prune-metadata`, `DriverPipeline` publishes that jar. `Linker.reachExtraExceptionRoots`, when `ghcjvm.allowUserFfi` is set, `findEntry`s nine RTS exception CAF pairs and non-`base` `$fstableZC` exports. A missing binding is skipped.
+  - Effect: An exception CAF or foreign export that the main closure does not already name is absent from the published jar. The linker's extra-root walk does not reach it. Not D-092: that closed row is the pruner refusing an unreachable binding the live walk does not check. This row is roots the linker adds only after prune has already deleted them.
+  - Verification: double-verified. Readers `01a1cdbd-8789-7fd3-b5ba-5e76b547cdfd` and `01a1cdbd-8789-7fd3-b5ba-5e83524099ce` quoted `roots` at line 631 and the filtered `.link.json`. Re-read the publish of the pruned jar and the `findEntry` skip here.
+  - Fix direction: Add the same RTS exception CAF identities and non-base `$fstableZC` exports to `roots` before the closure, under the same `allowUserFfi` condition the linker uses.
+  - Add a case: `--prune-metadata` on a program whose main closure does not name `stackOverflow`; the published manifest still contains that CAF, and `findEntry` returns it.
+  - Resolution (2026-11-12): Preserved RTS extra exception CAF pairs and non-`base` `$fstableZC` foreign-export roots in `Pruner.roots` (`36824a026`, `DefectsPlanPruneWaveCheck` 117/117).
+
+- [x] **D-182** — **medium** — **[CLEAN]** a missing constructor id throws `IllegalArgumentException`
+  - Location: `jvm/rts/src/ghcjvm/rts/Linker.java:300-302` (constructor loop), `jvm/rts/src/ghcjvm/rts/Linker.java:280-283` (binding id), `jvm/rts/src/ghcjvm/rts/Linker.java:2018-2019` (`key`), `jvm/rts/src/ghcjvm/rts/Json.java:166-168` (`renderTo`)
+  - Context: A binding with a null `id` throws `Linker.Refused` before `Json.obj`. The comment says a missing id must be `Refused`, not `IllegalArgumentException` from `Json.render(null)`. A constructor does `key(cm.get("id"))` with no null test. `key` is `Json.render`. `renderTo` throws `IllegalArgumentException` for a value that is not a string, a non-negative integer, a boolean, a list, or a map.
+  - Effect: A constructor object with no `id` leaves the linker constructor as `IllegalArgumentException`. Callers that catch `Refused` do not see it.
+  - Verification: double-verified. Readers `01a1cdbf-a32b-7e42-84c5-a722e766ebf1` and `01a1cdbf-a32b-7e42-84c5-a73c6983e12a` quoted `key(cm.get("id"))` at line 302 and the binding `Refused`. Re-read `renderTo`'s final `else` here.
+  - Fix direction: Refuse a null constructor `id` the same way a null binding `id` is refused, before `key`.
+  - Add a case: a manifest whose constructor has no `id` throws `Linker.Refused`.
+  - Resolution (2026-11-12): Refused missing/null constructor `id`s and null keys as `Linker.Refused` before `Json.render` in `Linker` (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
+
+- [x] **D-183** — **high** — **[CLEAN]** Linux aarch64 `st_mtime` reads `st_atime`
+  - Location: `jvm/rts/src/ghcjvm/rts/PosixTermOps.java:180-181` (`LINUX_AARCH64`), `jvm/rts/src/ghcjvm/rts/PosixTermOps.java:257-259` (`stMtimeOff`), `jvm/rts/src/ghcjvm/rts/PosixTermOps.java:473-478` (`statMtime`)
+  - Context: `LINUX_AARCH64` passes `72` as `stMtimeOff`. The file comment pins that layout to glibc's generic `struct stat`: 128 bytes, `st_mode` at 16, `st_size` at 48. glibc 2.42 `sysdeps/unix/sysv/linux/bits/struct_stat.h` places `st_blksize`, `__pad2`, and `st_blocks` after `st_size`, then `st_atim` / `st_atime`, then `st_mtim` / `st_mtime`. Under those pinned sizes, offset 72 is the access time and offset 88 is the modification time. `statMtime` loads a long at `stMtimeOff`. The x86_64 row in the same file uses 88.
+  - Effect: On linux-aarch64, `__hscore_st_mtime` returns the access time. Not D-130: that row routed `st_mtime` through `PosixTermOps`, which this tree does. Not D-151: that row is the Darwin `st_size` and `BUFSIZ` literals in `MallocOps`.
+  - Verification: double-verified. Readers `01a1cdc1-d490-70b0-82e8-925e56db676b` and `01a1cdc1-d490-70b0-82e8-926327c078ca` opened the glibc 2.42 header and quoted offset 72 as `st_atim`. Re-read the layout arguments and `statMtime` here.
+  - Fix direction: Set the aarch64 `stMtimeOff` to 88.
+  - Add a case: on the linux-aarch64 layout, `statMtime` reads the long at 88, not the long at 72.
+  - Resolution (2026-11-12): Fixed `PosixTermOps.LINUX_AARCH64` `stMtimeOff` from `72` (`st_atime`) to `88` (`st_mtime`) (`4f5ab77ba`, `DefectsRtsIoLinkWaveCheck` 76/76).
