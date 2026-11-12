@@ -97,6 +97,7 @@ public final class NioWait implements AutoCloseable {
       }
       service.regs.add(this);
       service.edges.add(edge);
+      service.liveWaiters.incrementAndGet();
     }
 
     /**
@@ -124,7 +125,7 @@ public final class NioWait implements AutoCloseable {
         if (edge.state() != WaitEdge.State.BLOCKED) {
           return CancelResult.LOST;
         }
-        settled = true;
+        svc.markSettledLocked(this);
         edge.tryCancel();
         svc.regs.remove(this);
         svc.pruneEdgeLocked(edge);
@@ -161,7 +162,11 @@ public final class NioWait implements AutoCloseable {
       if (settled) {
         return false;
       }
-      settled = true;
+      if (service != null) {
+        service.markSettledLocked(this);
+      } else {
+        settled = true;
+      }
       // Do not clear blockedOn (Decision 2); owner apply does.
       return edge.tryCancel();
     }
@@ -241,6 +246,25 @@ public final class NioWait implements AutoCloseable {
    * lock.
    */
   private final SelectNowFault selectNowFault;
+
+  /**
+   * Wave 10: live (registered but unsettled) waiter hint for the
+   * zero-registration {@link #poll} fast path. Incremented at {@link
+   * Registration#link}, decremented at every settled transition (readiness
+   * selection, public cancel, owner/async cancel, close selection), all
+   * under {@link RtsLock#LOCK}; the atomic makes the fast-path read
+   * lock-free. A hint only: over-counting merely skips fewer fast paths,
+   * under-counting is still safe because the fast path additionally
+   * requires zero signal credits (every pipe byte pairs with a credit).
+   * Allocation-free on the steady-state path; retains zero guest roots.
+   */
+  private final AtomicInteger liveWaiters = new AtomicInteger();
+  /**
+   * Wave 10: {@link #selectNowTransport} attempts since construction.
+   * Guarded by {@link #transportLock} (every increment runs there); a
+   * diagnostic counter only, allocation-free, retaining zero guest roots.
+   */
+  private long selectNowCalls;
 
   /**
    * Service closed flag. Claimed once (volatile write) at {@link #close}
@@ -481,6 +505,19 @@ public final class NioWait implements AutoCloseable {
     if (closed) {
       return 0;
     }
+    // Wave 10 zero-registration fast path: the selector watches only the
+    // internal wakeup pipe, and every pipe byte pairs with exactly one
+    // signal credit (a full pipe keeps its credit with the selector already
+    // readable, P1-2). With no credits pending and no live waiters,
+    // selectNow() cannot observe anything new, so skip the kernel syscall
+    // entirely. Selected-but-unapplied completions stay in explicitly
+    // traced service state until the owner applies them — nothing here
+    // needs the transport step. A concurrent signal, registration, or
+    // close is picked up by the next ingress poll under the bounded
+    // per-capability cadence, so no wakeup is lost, only deferred.
+    if (pendingSignals.get() == 0 && liveWaiters.get() == 0) {
+      return 0;
+    }
     boolean readable;
     // D005: recorded inside the transport section, acted on only after
     // leaving it. Failing the service closed calls close(), which takes
@@ -553,7 +590,7 @@ public final class NioWait implements AutoCloseable {
         if (!reg.edge.tryAwake()) {
           continue;
         }
-        reg.settled = true;
+        markSettledLocked(reg);
         trace.add("nio-ready");
         chosen.add(reg);
       }
@@ -583,10 +620,43 @@ public final class NioWait implements AutoCloseable {
    */
   private int selectNowTransport() throws IOException {
     SelectNowFault fault = selectNowFault;
+    selectNowCalls++;
     if (fault != null) {
       return fault.selectNow(selector);
     }
     return selector.selectNow();
+  }
+
+  /**
+   * Wave 10: record one settled transition on {@code reg}. Caller holds
+   * {@link RtsLock#LOCK}. Idempotent: an already-settled registration keeps
+   * its state and the live-waiter hint is decremented exactly once.
+   */
+  private void markSettledLocked(Registration reg) {
+    if (!reg.settled) {
+      reg.settled = true;
+      liveWaiters.decrementAndGet();
+    }
+  }
+
+  /**
+   * Wave 10: {@link #selectNowTransport} attempts since construction, for
+   * scheduler-ingress regression probes. Takes only {@link #transportLock};
+   * allocation-free, retains no guest roots.
+   */
+  long selectNowCalls() {
+    synchronized (transportLock) {
+      return selectNowCalls;
+    }
+  }
+
+  /**
+   * Wave 10: current live (registered, unsettled) waiter count, for
+   * scheduler-ingress regression probes. Lock-free read of the hint;
+   * allocation-free, retains no guest roots.
+   */
+  int liveWaiterCount() {
+    return liveWaiters.get();
   }
 
   /**
@@ -704,7 +774,7 @@ public final class NioWait implements AutoCloseable {
         if (reg.settled) {
           continue;
         }
-        reg.settled = true;
+        markSettledLocked(reg);
         reg.edge.tryCancel();
         pending.add(reg);
       }
