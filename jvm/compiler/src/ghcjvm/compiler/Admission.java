@@ -1212,23 +1212,64 @@ public final class Admission {
     final Map<String, List<Rep>> localReps = new HashMap<>();
     LocalFunctions known = LocalFunctions.NONE;
 
-    /** Rollback log entry for the mutable scope map (avoids O(D^2) copies). */
-    private record EnvUndo(String key, Local prev, boolean had) {}
+    /**
+     * Rollback log entry for the mutable scope maps (avoids O(D^2) copies).
+     * D-152: every per-scope map ({@code env}, {@code localReps},
+     * {@code joinArity}) records its previous value here, so exiting an
+     * inner scope restores the exact outer bindings, reps, and join arities
+     * (removing keys that were absent in the outer scope).
+     */
+    private record ScopeUndo(Kind kind, String key, Local prevEnv, boolean hadEnv,
+        List<Rep> prevReps, boolean hadReps, Integer prevArity, boolean hadArity) {
+      enum Kind { ENV, REPS, ARITY }
+    }
 
-    private void putScope(Map<String, Local> env, List<EnvUndo> log, String key, Local val) {
+    private void putScope(Map<String, Local> env, List<ScopeUndo> log, String key, Local val) {
       boolean had = env.containsKey(key);
       Local prev = env.get(key);
-      log.add(new EnvUndo(key, prev, had));
+      log.add(new ScopeUndo(ScopeUndo.Kind.ENV, key, prev, had, null, false, null, false));
       env.put(key, val);
     }
 
-    private void rollbackScope(Map<String, Local> env, List<EnvUndo> log, int mark) {
+    private void putLocalReps(List<ScopeUndo> log, String key, List<Rep> reps) {
+      boolean had = localReps.containsKey(key);
+      List<Rep> prev = localReps.get(key);
+      log.add(new ScopeUndo(ScopeUndo.Kind.REPS, key, null, false, prev, had, null, false));
+      localReps.put(key, reps);
+    }
+
+    private void putJoinArity(List<ScopeUndo> log, String key, int arity) {
+      boolean had = joinArity.containsKey(key);
+      Integer prev = joinArity.get(key);
+      log.add(new ScopeUndo(ScopeUndo.Kind.ARITY, key, null, false, null, false, prev, had));
+      joinArity.put(key, arity);
+    }
+
+    private void rollbackScope(Map<String, Local> env, List<ScopeUndo> log, int mark) {
       for (int i = log.size() - 1; i >= mark; i--) {
-        EnvUndo u = log.remove(i);
-        if (u.had()) {
-          env.put(u.key(), u.prev());
-        } else {
-          env.remove(u.key());
+        ScopeUndo u = log.remove(i);
+        switch (u.kind()) {
+          case ENV -> {
+            if (u.hadEnv()) {
+              env.put(u.key(), u.prevEnv());
+            } else {
+              env.remove(u.key());
+            }
+          }
+          case REPS -> {
+            if (u.hadReps()) {
+              localReps.put(u.key(), u.prevReps());
+            } else {
+              localReps.remove(u.key());
+            }
+          }
+          case ARITY -> {
+            if (u.hadArity()) {
+              joinArity.put(u.key(), u.prevArity());
+            } else {
+              joinArity.remove(u.key());
+            }
+          }
         }
       }
     }
@@ -1851,24 +1892,66 @@ public final class Admission {
           }
           if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
               && Primops.supported(op.op().name())) {
-            // PR-3: multi alt binder count must match non-void primop results.
-            int want = Primops.spec(op.op().name()).resultSlots();
-            for (Alt alt : c.alts()) {
-              int have = 0;
-              for (Binder b : alt.binders()) {
-                if (!isVoidBinder(b)) {
-                  have++;
+            if ("control0#".equals(op.op().name())) {
+              // D-146: control0# is bundle-aware (D-119): the op carries its
+              // own normalized non-void result lanes (the op-result arm above
+              // refuses void/BOXED lanes, and ContinuationFamily lowers the
+              // exact bundle), while the registered Spec is only a
+              // representative shape (resultSlots 1). Compare the flattened
+              // alt binder lanes against the op's actual result bundle,
+              // exactly as ContinuationFamily.receiver(Scrut) derives them:
+              // every binder rep counts, including singleton [VOID] (which
+              // then mismatches the void-free bundle and refuses), while
+              // []-rep State# binders contribute zero lanes and stay
+              // admitted. Binder counts or lanes that mismatch the bundle
+              // are still refused.
+              List<Rep> wantReps = new ArrayList<>();
+              for (Rep lane : op.resultReps()) {
+                if (!lane.isVoid()) {
+                  wantReps.add(lane);
                 }
               }
-              if (have != want) {
-                refuse("primop " + op.op().name() + " multi alternative has " + have
-                    + " binders, expected " + want + " results");
+              // Mirror ContinuationFamily.receiver(Scrut): a non-empty multi
+              // case derives its bundle from the last alternative, which
+              // must be "data" (receiver throws "without a data alternative"
+              // otherwise, e.g. on a default-only multi case). Empty-alts
+              // cases never reach here: emptyAltsDeadEnd above already
+              // refuses non-call scrutinees, and Codegen F3 lowers an empty
+              // case's scrutinee in the outer continuation without building
+              // a Scrut, so no valid empty-alts shape regresses.
+              if (!c.alts().isEmpty() && !c.alts().getLast().c().equals("data")) {
+                refuse("primop control0# multi case without a data alternative");
+              }
+              for (Alt alt : c.alts()) {
+                List<Rep> haveReps = new ArrayList<>();
+                for (Binder b : alt.binders()) {
+                  haveReps.addAll(b.reps());
+                }
+                if (!haveReps.equals(wantReps)) {
+                  refuse("primop control0# multi alternative has binder lanes " + repNames(haveReps)
+                      + ", expected result bundle " + repNames(wantReps));
+                }
+              }
+            } else {
+              // PR-3: multi alt binder count must match non-void primop results.
+              int want = Primops.spec(op.op().name()).resultSlots();
+              for (Alt alt : c.alts()) {
+                int have = 0;
+                for (Binder b : alt.binders()) {
+                  if (!isVoidBinder(b)) {
+                    have++;
+                  }
+                }
+                if (have != want) {
+                  refuse("primop " + op.op().name() + " multi alternative has " + have
+                      + " binders, expected " + want + " results");
+                }
               }
             }
           }
-          List<EnvUndo> caseLog = new ArrayList<>();
+          List<ScopeUndo> caseLog = new ArrayList<>();
           putScope(env, caseLog, c.binder().id().key(), Local.VALUE);
-          localReps.put(c.binder().id().key(), c.binder().reps());
+          putLocalReps(caseLog, c.binder().id().key(), c.binder().reps());
           for (Alt alt : c.alts()) {
             int altMark = caseLog.size();
             if (alt.c().equals("data")) {
@@ -1885,7 +1968,7 @@ public final class Admission {
             for (Binder b : alt.binders()) {
               reps(b.reps(), "alternative binder");
               putScope(env, caseLog, b.id().key(), Local.VALUE);
-              localReps.put(b.id().key(), b.reps());
+              putLocalReps(caseLog, b.id().key(), b.reps());
             }
             expr(alt.rhs(), env);
             rollbackScope(env, caseLog, altMark);
@@ -1895,15 +1978,18 @@ public final class Admission {
         case LetE let -> {
           // R-2: register every binder's reps before funValueCapacity, so a
           // mutual fun-value group is not refused solely because of bind order.
+          // D-152: binder reps and join arities are scope state: log them so
+          // exiting this let restores the exact outer reps and arities.
+          List<ScopeUndo> repLog = new ArrayList<>();
           for (Bind b : let.binds()) {
             reps(b.binder().reps(), "let binder");
-            localReps.put(b.binder().id().key(), b.binder().reps());
+            putLocalReps(repLog, b.binder().id().key(), b.binder().reps());
           }
           List<Local> kinds = new ArrayList<>(let.binds().size());
           for (Bind b : let.binds()) {
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
               kinds.add(Local.JOIN);
-              joinArity.put(b.binder().id().key(), cl.args().size());
+              putJoinArity(repLog, b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
               if (let.rec() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
                 refuse("recursive let-bound constructors");
@@ -1922,7 +2008,7 @@ public final class Admission {
             }
           }
           if (let.rec() || let.noEscape()) {
-            List<EnvUndo> letLog = new ArrayList<>();
+            List<ScopeUndo> letLog = new ArrayList<>();
             for (int i = 0; i < let.binds().size(); i++) {
               putScope(env, letLog, let.binds().get(i).binder().id().key(), kinds.get(i));
             }
@@ -1934,7 +2020,7 @@ public final class Admission {
                   for (Binder a : cl.args()) {
                     reps(a.reps(), let.noEscape() ? "join argument" : "local function argument");
                     putScope(env, letLog, a.id().key(), Local.VALUE);
-                    localReps.put(a.id().key(), a.reps());
+                    putLocalReps(letLog, a.id().key(), a.reps());
                   }
                   if (!let.noEscape() && known.contains(b.binder().id())) {
                     capacity(b.binder().id(), cl.args());
@@ -1960,16 +2046,17 @@ public final class Admission {
             }
             expr(let.body(), env);
             rollbackScope(env, letLog, 0);
+            rollbackScope(env, repLog, 0);
           } else {
             for (Bind b : let.binds()) {
               switch (b.rhs()) {
                 case Closure cl -> {
                   ccs(cl.ccs());
-                  List<EnvUndo> argLog = new ArrayList<>();
+                  List<ScopeUndo> argLog = new ArrayList<>();
                   for (Binder a : cl.args()) {
                     reps(a.reps(), "local function argument");
                     putScope(env, argLog, a.id().key(), Local.VALUE);
-                    localReps.put(a.id().key(), a.reps());
+                    putLocalReps(argLog, a.id().key(), a.reps());
                   }
                   if (known.contains(b.binder().id())) {
                     capacity(b.binder().id(), cl.args());
@@ -1993,12 +2080,13 @@ public final class Admission {
                 }
               }
             }
-            List<EnvUndo> bodyLog = new ArrayList<>();
+            List<ScopeUndo> bodyLog = new ArrayList<>();
             for (int i = 0; i < let.binds().size(); i++) {
               putScope(env, bodyLog, let.binds().get(i).binder().id().key(), kinds.get(i));
             }
             expr(let.body(), env);
             rollbackScope(env, bodyLog, 0);
+            rollbackScope(env, repLog, 0);
           }
         }
         case TickE t -> needFeature("ticks", "tick " + t.tick());
