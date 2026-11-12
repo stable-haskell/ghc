@@ -181,6 +181,25 @@ public final class CompilerAbiCheck {
     if (Wave8ContinuationCheck.run() != 0) {
       FAILURES.add("Wave8ContinuationCheck");
     }
+    if (Wave9BigNatIntrinsicCheck.run() != 0) {
+      FAILURES.add("Wave9BigNatIntrinsicCheck");
+    }
+    try {
+      if (Wave9ListIntrinsicCheck.run() != 0) {
+        FAILURES.add("Wave9ListIntrinsicCheck");
+      }
+    } catch (Exception e) {
+      FAILURES.add("Wave9ListIntrinsicCheck: " + e);
+    }
+    if (Wave9LoopRegionCheck.run() != 0) {
+      FAILURES.add("Wave9LoopRegionCheck");
+    }
+    if (Wave9DirectWorkerCheck.run() != 0) {
+      FAILURES.add("Wave9DirectWorkerCheck");
+    }
+    if (DefectsAdmissionWaveCheck.run() != 0) {
+      FAILURES.add("DefectsAdmissionWaveCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
