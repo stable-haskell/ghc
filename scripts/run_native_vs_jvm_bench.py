@@ -1835,61 +1835,90 @@ def maybe_jfr_rerun(
 
     argv = _launch(delay_s)
     delay_used = delay_s
-    try:
-        proc = subprocess.run(argv, capture_output=True, timeout=600.0)
-        if proc.returncode != 0 or not recording.is_file():
-            _write_meta(argv, recording_exists=recording.is_file(),
-                        status="jfr rerun failed")
-            cell_summary["jfr_note"] = "jfr rerun failed"
-            return
-        dump = subprocess.run(
-            ["jfr", "print", "--json", str(recording)],
-            capture_output=True, timeout=300.0,
-        )
-        payload = json.loads(dump.stdout.decode("utf-8"))
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        _write_meta(argv, recording_exists=recording.is_file(),
-                    status=f"jfr rerun failed: {exc}")
-        try:
-            hot_empty: list = []
-            write_hot_lists(
-                recording.parent, hot_empty, total_samples=None,
-                jfr_json={"events": []},
-            )
-        except OSError:
-            pass
-        cell_summary["jfr_note"] = f"jfr rerun failed: {exc}"
-        return
-    # Safe fallback: a delayed steady-state recording that captured no
-    # samples is retried once without delay so recordings are never empty.
-    try:
-        from jfr_hotlist import jfr_sample_attribution as _attrib
-        _, _, _total = _attrib(payload)
-    except Exception:
-        _total = None
-    if delay_s is not None and (_total or 0) == 0:
-        fallback_used = True
-        delay_used = None
-        argv = _launch(None)
+
+    def _attempt(run_argv: list[str]) -> tuple[
+        dict | list | None, str | None, str | None
+    ]:
+        """Run one diagnostic JVM launch plus ``jfr print``.
+
+        Returns ``(payload, jvm_error, exc_error)`` with exactly one
+        entry set: a payload (possibly sample-free) on success, a plain
+        ``jvm_error`` when the JVM exited non-zero or left no usable
+        recording file, or a detailed ``exc_error`` when ``jfr print``
+        failed or its output did not parse.
+        """
         try:
             proc = subprocess.run(
-                argv, capture_output=True, timeout=600.0
+                run_argv, capture_output=True, timeout=600.0
             )
-            if proc.returncode != 0 or not recording.is_file():
-                _write_meta(argv, recording_exists=recording.is_file(),
-                            status="jfr rerun failed")
-                cell_summary["jfr_note"] = "jfr rerun failed"
-                return
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, None, str(exc)
+        if proc.returncode != 0 or not recording.is_file():
+            return None, "jfr rerun failed", None
+        try:
+            if recording.stat().st_size == 0:
+                return None, None, "empty recording.jfr"
+        except OSError:
+            return None, "jfr rerun failed", None
+        try:
             dump = subprocess.run(
                 ["jfr", "print", "--json", str(recording)],
                 capture_output=True, timeout=300.0,
             )
-            payload = json.loads(dump.stdout.decode("utf-8"))
+            if dump.returncode != 0:
+                return (
+                    None, None,
+                    f"jfr print exited with {dump.returncode}",
+                )
+            return json.loads(dump.stdout.decode("utf-8")), None, None
         except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            return None, None, str(exc)
+
+    payload, jvm_error, exc_error = _attempt(argv)
+    # Safe fallback: when the initial run used a steady-state delay, ANY
+    # failure to obtain non-empty execution samples (non-zero exit,
+    # missing/0-byte recording, jfr print/parse failure, or zero samples)
+    # is retried once without delay so a JVM that exits before the delay
+    # elapses still yields a recording. The partial recording is removed
+    # first so the undelayed rerun starts from a clean file.
+    try:
+        from jfr_hotlist import jfr_sample_attribution as _attrib
+        _, _, _total = (
+            _attrib(payload) if payload is not None else (None, None, 0)
+        )
+    except Exception:
+        _total = 0
+    if (
+        delay_s is not None
+        and delay_s > 0
+        and (payload is None or (_total or 0) == 0)
+    ):
+        fallback_used = True
+        delay_used = None
+        try:
+            recording.unlink()
+        except OSError:
+            pass
+        argv = _launch(None)
+        payload, jvm_error, exc_error = _attempt(argv)
+    if payload is None:
+        if exc_error is not None:
             _write_meta(argv, recording_exists=recording.is_file(),
-                        status=f"jfr rerun failed: {exc}")
-            cell_summary["jfr_note"] = f"jfr rerun failed: {exc}"
-            return
+                        status=f"jfr rerun failed: {exc_error}")
+            try:
+                hot_empty: list = []
+                write_hot_lists(
+                    recording.parent, hot_empty, total_samples=None,
+                    jfr_json={"events": []},
+                )
+            except OSError:
+                pass
+            cell_summary["jfr_note"] = f"jfr rerun failed: {exc_error}"
+        else:
+            _write_meta(argv, recording_exists=recording.is_file(),
+                        status="jfr rerun failed")
+            cell_summary["jfr_note"] = "jfr rerun failed"
+        return
     hot = parse_jfr_hot_methods(payload)
     total = sum(h.samples for h in hot) or None
     write_hot_lists(recording.parent, hot, total_samples=total, jfr_json=payload)

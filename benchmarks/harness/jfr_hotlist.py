@@ -64,6 +64,10 @@ def jfr_launch_argv(
     ``delay_s`` optionally defers the recording start (steady-state
     ``delay=``) so whole-process startup/classloading can be skipped in
     diagnostic reruns only. ``None``/non-positive means no delay.
+    HotSpot ``-XX:StartFlightRecording`` only accepts integer nanotime
+    quantities (``ms``/``ns``/``s``), so the delay is emitted as whole
+    milliseconds (``delay=<N>ms``); sub-millisecond delays round to no
+    delay rather than emitting a rejected decimal quantity.
     """
     flags = (
         f"-XX:StartFlightRecording=name=bench,"
@@ -72,7 +76,9 @@ def jfr_launch_argv(
         f"dumponexit=true,maxsize={maxsize_mb}m"
     )
     if delay_s is not None and delay_s > 0:
-        flags += f",delay={delay_s:.3f}s"
+        delay_ms = int(round(delay_s * 1000))
+        if delay_ms >= 1:
+            flags += f",delay={max(1, delay_ms)}ms"
     return [java, flags]
 
 
@@ -472,6 +478,48 @@ def _is_truthy(value: object) -> bool:
     return False
 
 
+def _method_has_content(method: object) -> bool:
+    """Whether a compilation method payload names a real method.
+
+    ``jdk.CompilationFailure`` often carries no ``method`` field at all;
+    an empty or absent payload must fall back to compileId correlation
+    or ``"<unknown>"`` rather than a blank key.
+    """
+    if isinstance(method, str):
+        return bool(method.strip())
+    if isinstance(method, dict):
+        for name in ("class", "name", "descriptor", "type"):
+            value = method.get(name)
+            if isinstance(value, dict):
+                if value.get("name"):
+                    return True
+            elif value:
+                return True
+    return False
+
+
+def _compile_id_of(event: dict):
+    """compileId for OpenJDK 25 compilation correlation, if present."""
+    value = _first_field(
+        event, ["compileId", "compileID", "compile_id"], None
+    )
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float, str)):
+        return value
+    return None
+
+
+def _is_explicit_failure(value: object) -> bool:
+    """Explicit falsey compilation-success flag (bool or false-like)."""
+    if value is None or _is_truthy(value):
+        return False
+    return (
+        isinstance(value, bool)
+        or str(value).strip().lower() in ("false", "0", "no", "failed")
+    )
+
+
 def _summarize_compilation(jfr_json: dict | None) -> dict:
     """Aggregate jdk.Compilation events by method and compiler phase.
 
@@ -479,7 +527,13 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
     and ``compile_phases``, ``deoptimizations``) keep their exact shape.
     Enrichment retains compilation level/tier, compiler (c1/c2/...),
     OSR, succeeded/failure (``jdk.CompilationFailure``), and
-    ``jdk.Deoptimization`` counts/methods when present.
+    ``jdk.Deoptimization`` counts/methods when present. OpenJDK 25
+    correlation: ``jdk.Compilation`` carries ``compileId`` plus
+    ``method`` (and the historical ``"succeded"`` success spelling),
+    while ``jdk.CompilationFailure`` carries ``compileId`` plus
+    ``failureMessage`` and often no ``method`` at all, so failures are
+    attributed via a compileId -> method map without double-counting a
+    compileId already failed via ``jdk.Compilation``.
     """
     summary: dict = {
         "events": 0,
@@ -490,13 +544,46 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
         "deoptimization_reasons": {},
         "failures": 0,
         "failure_methods": {},
+        "failure_reasons": {},
         "compilers": {},
         "levels": {},
         "osr_compilations": 0,
     }
     if not jfr_json:
         return summary
-    for event in _iter_events(jfr_json):
+    events = _iter_events(jfr_json)
+    # Pass 1 (order-independent): correlate compileId -> method key from
+    # any compilation event carrying both, and note compileIds whose
+    # jdk.Compilation already reports an explicit failure.
+    compile_id_to_method: dict = {}
+    failed_compile_ids: set = set()
+    for event in events:
+        etype = _event_field(event, "type", "")
+        if etype not in (
+            "jdk.Compilation", "jdk.CompilationFailure",
+            "jdk.CompileFailure",
+        ):
+            continue
+        cid = _compile_id_of(event)
+        if cid is not None and _method_has_content(
+            _event_field(event, "method", None)
+        ):
+            compile_id_to_method.setdefault(
+                cid,
+                _compilation_method_key(
+                    _event_field(event, "method", None),
+                ),
+            )
+        if etype == "jdk.Compilation" and _is_explicit_failure(
+            _first_field(
+                event,
+                ["succeeded", "succeded", "success", "successful"],
+                None,
+            )
+        ):
+            if cid is not None:
+                failed_compile_ids.add(cid)
+    for event in events:
         etype = _event_field(event, "type", "")
         if etype == "jdk.Deoptimization":
             summary["deoptimizations"] += 1
@@ -515,9 +602,28 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
             )
             continue
         if etype in ("jdk.CompilationFailure", "jdk.CompileFailure"):
+            cid = _compile_id_of(event)
+            method = _event_field(event, "method", None)
+            if _method_has_content(method):
+                fkey = _compilation_method_key(method)
+            elif cid is not None and cid in compile_id_to_method:
+                fkey = compile_id_to_method[cid]
+            else:
+                fkey = "<unknown>"
+            reason = _first_field(
+                event,
+                ["failureMessage", "failureReason", "reason", "message"],
+                "unknown",
+            )
+            reason = str(reason)
+            summary["failure_reasons"][reason] = (
+                summary["failure_reasons"].get(reason, 0) + 1
+            )
+            if cid is not None and cid in failed_compile_ids:
+                # Already counted via the correlated jdk.Compilation
+                # failure flag; do not double-count the same compileId.
+                continue
             summary["failures"] += 1
-            method = _event_field(event, "method", {})
-            fkey = _compilation_method_key(method)
             summary["failure_methods"][fkey] = (
                 summary["failure_methods"].get(fkey, 0) + 1
             )
@@ -534,19 +640,28 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
         if etype != "jdk.Compilation":
             continue
         succeeded = _first_field(
-            event, ["succeeded", "success", "successful"], None
+            event,
+            ["succeeded", "succeded", "success", "successful"],
+            None,
         )
-        if succeeded is not None and not _is_truthy(succeeded) and (
-            isinstance(succeeded, bool) or str(succeeded).strip().lower()
-            in ("false", "0", "no", "failed")
-        ):
-            # Explicit failure flag on a Compilation event.
+        if _is_explicit_failure(succeeded):
+            # Explicit failure flag on a Compilation event (OpenJDK
+            # spells this field "succeded").
             summary["failures"] += 1
             method = _event_field(event, "method", {})
             fkey = _compilation_method_key(method)
             summary["failure_methods"][fkey] = (
                 summary["failure_methods"].get(fkey, 0) + 1
             )
+            entry = summary["methods"].setdefault(
+                fkey,
+                {
+                    "samples": 0, "compile_phases": {},
+                    "compilers": {}, "levels": {}, "osr": 0,
+                    "failures": 0,
+                },
+            )
+            entry["failures"] = entry.get("failures", 0) + 1
         summary["events"] += 1
         summary["compilations"] += 1
         method = _event_field(event, "method", {})

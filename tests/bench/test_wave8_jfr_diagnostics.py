@@ -13,6 +13,8 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +29,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from jfr_hotlist import (  # noqa: E402
+    _summarize_compilation,
     jfr_launch_argv,
     parse_jfr_hot_methods,
     write_hot_lists,
@@ -320,6 +323,153 @@ class CompilationSummaryEnrichmentTests(unittest.TestCase):
                 self.assertEqual(comp["failures"], 0)
 
 
+class CompilationFailureCorrelationTests(unittest.TestCase):
+    """OpenJDK 25 schema: compileId correlation and "succeded" spelling."""
+
+    def test_succeded_false_plus_failure_correlates_no_double_count(
+        self,
+    ) -> None:
+        # jdk.Compilation carries compileId=42 + method with the
+        # historical "succeded" spelling; jdk.CompilationFailure
+        # carries compileId=42 + failureMessage and NO method field.
+        key = "com/example/Klass.hot()V"
+        payload = {"events": [
+            {"type": "jdk.Compilation",
+             "compileId": 42,
+             "method": {"class": "com/example/Klass", "name": "hot",
+                        "descriptor": "()V"},
+             "succeded": False, "compiler": "c2", "compileLevel": 4},
+            {"type": "jdk.CompilationFailure",
+             "compileId": 42,
+             "failureMessage": "Method too big"},
+        ]}
+        comp = _summarize_compilation(payload)
+        # One logical failure, not two: the correlated CompilationFailure
+        # must not double-count the compileId already failed above.
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get(key), 1)
+        self.assertEqual(comp["methods"][key]["failures"], 1)
+        self.assertEqual(comp["methods"][key]["samples"], 1)
+        self.assertEqual(
+            comp["failure_reasons"].get("Method too big"), 1)
+
+    def test_correlation_is_order_independent(self) -> None:
+        key = "com/example/Klass.hot()V"
+        failure = {"type": "jdk.CompilationFailure",
+                   "compileId": 42,
+                   "failureMessage": "Method too big"}
+        compilation = {"type": "jdk.Compilation",
+                       "compileId": 42,
+                       "method": {"class": "com/example/Klass",
+                                  "name": "hot", "descriptor": "()V"},
+                       "succeded": False}
+        comp = _summarize_compilation(
+            {"events": [failure, compilation]})
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get(key), 1)
+        self.assertEqual(comp["methods"][key]["failures"], 1)
+
+    def test_nested_jdk25_values_shape_correlates(self) -> None:
+        key = "ghcjvm/rts/Fiber.reserve(II)Z"
+        payload = {"recording": {"events": [
+            {"type": "jdk.Compilation",
+             "values": {
+                 "compileId": 7,
+                 "method": {"type": {"name": "ghcjvm/rts/Fiber"},
+                            "name": "reserve",
+                            "descriptor": "(II)Z"},
+                 "succeded": False, "compiler": "c2",
+                 "compileLevel": 4}},
+            {"type": "jdk.CompilationFailure",
+             "values": {"compileId": 7,
+                        "failureMessage": "Branch target too far"}},
+        ]}}
+        comp = _summarize_compilation(payload)
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get(key), 1)
+        self.assertEqual(comp["methods"][key]["failures"], 1)
+        self.assertEqual(
+            comp["failure_reasons"].get("Branch target too far"), 1)
+
+    def test_standalone_failure_with_method(self) -> None:
+        payload = {"events": [
+            {"type": "jdk.CompilationFailure",
+             "method": {"class": "A", "name": "bail",
+                        "descriptor": "()V"},
+             "failureMessage": "too big"},
+        ]}
+        comp = _summarize_compilation(payload)
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get("A.bail()V"), 1)
+        self.assertEqual(comp["methods"]["A.bail()V"]["failures"], 1)
+        self.assertEqual(comp["failure_reasons"].get("too big"), 1)
+
+    def test_standalone_failure_unknown_compile_id(self) -> None:
+        # No method and no correlated Compilation: "<unknown>" fallback.
+        payload = {"events": [
+            {"type": "jdk.CompilationFailure",
+             "compileId": 99,
+             "failureMessage": "Method too big"},
+        ]}
+        comp = _summarize_compilation(payload)
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get("<unknown>"), 1)
+        self.assertEqual(
+            comp["methods"]["<unknown>"]["failures"], 1)
+
+    def test_explicit_method_beats_compile_id_map(self) -> None:
+        # Both present: the event's own method wins over the map.
+        payload = {"events": [
+            {"type": "jdk.Compilation",
+             "compileId": 42,
+             "method": {"class": "A", "name": "mapped",
+                        "descriptor": "()V"},
+             "succeded": True},
+            {"type": "jdk.CompilationFailure",
+             "compileId": 42,
+             "method": {"class": "B", "name": "own",
+                        "descriptor": "()V"},
+             "failureMessage": "too big"},
+        ]}
+        comp = _summarize_compilation(payload)
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get("B.own()V"), 1)
+        self.assertNotIn("A.mapped()V", comp["failure_methods"])
+
+    def test_standalone_succeded_false_counts_method_failure(
+        self,
+    ) -> None:
+        payload = {"events": [
+            {"type": "jdk.Compilation",
+             "compileId": 11,
+             "method": {"class": "A", "name": "hot",
+                        "descriptor": "()V"},
+             "succeded": False},
+        ]}
+        comp = _summarize_compilation(payload)
+        self.assertEqual(comp["failures"], 1)
+        self.assertEqual(comp["failure_methods"].get("A.hot()V"), 1)
+        self.assertEqual(comp["methods"]["A.hot()V"]["failures"], 1)
+        # The compilation itself is still counted.
+        self.assertEqual(comp["compilations"], 1)
+        self.assertEqual(comp["methods"]["A.hot()V"]["samples"], 1)
+
+    def test_success_spellings_count_no_failure(self) -> None:
+        for field, value in (("succeded", True), ("succeeded", True),
+                             ("succeeded", "true"), ("success", 1)):
+            payload = {"events": [
+                {"type": "jdk.Compilation",
+                 "method": {"class": "A", "name": "hot",
+                            "descriptor": "()V"},
+                 field: value},
+            ]}
+            comp = _summarize_compilation(payload)
+            self.assertEqual(comp["failures"], 0, f"{field}={value}")
+            self.assertEqual(comp["failure_methods"], {})
+            self.assertEqual(
+                comp["methods"]["A.hot()V"]["failures"], 0)
+
+
 class JfrLaunchDelayTests(unittest.TestCase):
     def test_delay_flag_opt_in_only(self) -> None:
         base = jfr_launch_argv(
@@ -330,8 +480,54 @@ class JfrLaunchDelayTests(unittest.TestCase):
         delayed = jfr_launch_argv(
             java="java", settings=Path("/tmp/bench.jfc"),
             recording_path=Path("/tmp/r.jfr"), delay_s=1.5)
-        self.assertIn("delay=1.500s", delayed[1])
+        # HotSpot nanotime parsing only accepts integer quantities:
+        # whole milliseconds, never a decimal second quantity.
+        self.assertIn("delay=1500ms", delayed[1])
+        self.assertNotIn("delay=1.500s", delayed[1])
         self.assertIn("dumponexit=true", delayed[1])
+
+    def test_delay_flag_boundaries(self) -> None:
+        kwargs = {
+            "java": "java", "settings": Path("/tmp/bench.jfc"),
+            "recording_path": Path("/tmp/r.jfr"),
+        }
+        for delay in (None, 0.0, -2.5):
+            argv = jfr_launch_argv(delay_s=delay, **kwargs)  # type: ignore[arg-type]
+            self.assertNotIn("delay=", argv[1], f"delay_s={delay}")
+        # Sub-millisecond delays round to zero: omitted, never decimal.
+        argv = jfr_launch_argv(delay_s=0.0004, **kwargs)
+        self.assertNotIn("delay=", argv[1])
+        # One millisecond is the smallest representable delay.
+        argv = jfr_launch_argv(delay_s=0.001, **kwargs)
+        self.assertIn("delay=1ms", argv[1])
+        argv = jfr_launch_argv(delay_s=0.0016, **kwargs)
+        self.assertIn("delay=2ms", argv[1])
+
+    def test_delay_flag_accepted_by_hotspot(self) -> None:
+        """Real JVM smoke test: Temurin 25 must accept the delay flag."""
+        java = shutil.which("java")
+        if java is None:
+            self.skipTest("no java on PATH")
+        settings = HARNESS / "jfr" / "benchmark.jfc"
+        if not settings.is_file():
+            self.skipTest(f"missing JFR settings: {settings}")
+        with tempfile.TemporaryDirectory() as tmp:
+            recording = Path(tmp) / "smoke.jfr"
+            argv = jfr_launch_argv(
+                java=java, settings=settings,
+                recording_path=recording, delay_s=1.5)
+            sfr = next(
+                a for a in argv
+                if a.startswith("-XX:StartFlightRecording="))
+            self.assertIn("delay=1500ms", sfr)
+            proc = subprocess.run(
+                [java, sfr, "-version"],
+                capture_output=True, timeout=120.0,
+            )
+            self.assertEqual(
+                proc.returncode, 0,
+                msg=proc.stderr.decode("utf-8", "replace")[-2000:],
+            )
 
 
 def _run_rerun(*, out_dir: Path, cell_summary: dict,
@@ -619,6 +815,148 @@ class RerunFidelityTests(unittest.TestCase):
                 .read_text(encoding="utf-8"))
             self.assertTrue(meta["jfr_delay_fallback"])
             self.assertIn("hot list written", cell["jfr_note"])
+
+    def _delayed_cell(self) -> dict:
+        # Warmup 30 * 50ms = 1.5s >= 1s threshold -> first launch delayed.
+        return {"benchmark": "fib", "variant": "default",
+                "jvm_mean_ns": 50_000_000.0}
+
+    def _run_delayed(self, out: Path, cell: dict, *,
+                     jvm_effects: list, print_effects: list,
+                     ):
+        """Scripted delayed rerun: effects consumed per JVM/print call."""
+        program = out / "program.jar"
+        program.write_bytes(b"fake-jar")
+        launches: list[list[str]] = []
+        state = {"jvm": 0, "print": 0}
+
+        def fake_run(argv: list[str], **_kw) -> mock.Mock:
+            if argv and argv[0] == "jfr":
+                effect = print_effects[
+                    min(state["print"], len(print_effects) - 1)]
+                state["print"] += 1
+                if isinstance(effect, Exception):
+                    raise effect
+                return mock.Mock(
+                    returncode=effect[0],
+                    stdout=effect[1].encode("utf-8"),
+                )
+            launches.append(list(argv))
+            state["jvm"] += 1
+            effect = jvm_effects[
+                min(state["jvm"] - 1, len(jvm_effects) - 1)]
+            if isinstance(effect, Exception):
+                raise effect
+            recording = (
+                out / "jfr" / "fib-default" / "recording.jfr"
+            )
+            if effect == "missing":
+                if recording.is_file():
+                    recording.unlink()
+            elif effect == "empty":
+                recording.parent.mkdir(parents=True, exist_ok=True)
+                recording.write_bytes(b"")
+            else:
+                recording.parent.mkdir(parents=True, exist_ok=True)
+                recording.write_bytes(b"fake-recording")
+                if effect != "ok":
+                    return mock.Mock(
+                        returncode=effect, stdout=b"", stderr=b"")
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(runner.shutil, "which",
+                              return_value="/usr/bin/jfr"),
+            mock.patch.object(runner.subprocess, "run",
+                              side_effect=fake_run),
+        ):
+            runner.maybe_jfr_rerun(
+                cell_summary=cell, program=program,
+                benchmark_argv=["--variant=default", "--warmup=30",
+                                "--iterations=15"],
+                java="java", out_dir=out, jfr_threshold=10.0,
+                profile="native",
+            )
+        return launches
+
+    def _assert_undelayed_fallback(
+        self, out: Path, cell: dict, launches: list[list[str]]
+    ) -> None:
+        self.assertEqual(len(launches), 2)
+        first_sfr = next(
+            a for a in launches[0]
+            if a.startswith("-XX:StartFlightRecording="))
+        second_sfr = next(
+            a for a in launches[1]
+            if a.startswith("-XX:StartFlightRecording="))
+        self.assertIn("delay=", first_sfr)
+        self.assertNotIn("delay=", second_sfr)
+        meta = json.loads(
+            (out / "jfr" / "fib-default" / "jfr-meta.json")
+            .read_text(encoding="utf-8"))
+        self.assertTrue(meta["jfr_delay_fallback"])
+        self.assertIn("hot list written", cell["jfr_note"])
+
+    def test_missing_recording_triggers_undelayed_fallback(self) -> None:
+        # JVM exits 0 before delay= elapses: no recording.jfr at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cell = self._delayed_cell()
+            launches = self._run_delayed(
+                out, cell,
+                jvm_effects=["missing", "ok"],
+                print_effects=[(0, json.dumps(_sample_payload()))],
+            )
+            self._assert_undelayed_fallback(out, cell, launches)
+
+    def test_nonzero_exit_triggers_undelayed_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cell = self._delayed_cell()
+            launches = self._run_delayed(
+                out, cell,
+                jvm_effects=[1, "ok"],
+                print_effects=[(0, json.dumps(_sample_payload()))],
+            )
+            self._assert_undelayed_fallback(out, cell, launches)
+
+    def test_empty_recording_triggers_undelayed_fallback(self) -> None:
+        # 0-byte recording.jfr from the delayed launch.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cell = self._delayed_cell()
+            launches = self._run_delayed(
+                out, cell,
+                jvm_effects=["empty", "ok"],
+                print_effects=[(0, json.dumps(_sample_payload()))],
+            )
+            self._assert_undelayed_fallback(out, cell, launches)
+
+    def test_corrupt_recording_triggers_undelayed_fallback(self) -> None:
+        # Unparseable `jfr print` output from the delayed recording.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cell = self._delayed_cell()
+            launches = self._run_delayed(
+                out, cell,
+                jvm_effects=["ok", "ok"],
+                print_effects=[(0, "not json{{{"),
+                                (0, json.dumps(_sample_payload()))],
+            )
+            self._assert_undelayed_fallback(out, cell, launches)
+
+    def test_failing_print_triggers_undelayed_fallback(self) -> None:
+        # `jfr print` itself fails on the delayed recording.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            cell = self._delayed_cell()
+            launches = self._run_delayed(
+                out, cell,
+                jvm_effects=["ok", "ok"],
+                print_effects=[(1, ""),
+                                (0, json.dumps(_sample_payload()))],
+            )
+            self._assert_undelayed_fallback(out, cell, launches)
 
     def test_guest_view_filters_startup_noise(self) -> None:
         payload = {"events": [
