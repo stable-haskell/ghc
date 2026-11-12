@@ -13,12 +13,16 @@ import ghcjvm.rts.Linker;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -39,9 +43,13 @@ import java.util.zip.ZipOutputStream;
  * <p>D-181: under {@code ghcjvm.allowUserFfi} (or with an embedded
  * {@code META-INF/native/lib*} entry, which forces that flag on at
  * launch) pruning retains the RTS exception CAFs and non-{@code
- * base} {@code $fstableZC} exports the production Linker reaches;
- * the pruned jar is then loaded through {@link Linker} to prove
- * {@code findEntry} still resolves them.
+ * base} {@code $fstableZC} exports the production Linker reaches —
+ * including a caf-flavoured export, the {@code basement} unit
+ * boundary, and a helper only an extra root references (proving the
+ * closure is transitive) — while ord-bearing and base-family
+ * exports stay pruned; the pruned jar is then loaded through {@link
+ * Linker} and its real extra-root walk to prove {@code
+ * reachExtraExceptionRoots} still resolves them.
  */
 public final class DefectsPlanPruneWaveCheck {
   private DefectsPlanPruneWaveCheck() {}
@@ -349,9 +357,18 @@ public final class DefectsPlanPruneWaveCheck {
     return manifest(module, bindings.toString());
   }
 
+  private static final String EXTRA_LEAF_ID = id("MyLib", "extraLeaf", "mylib");
+
   private static String myLibManifest() {
+    // $fstableZCfoo reaches extraLeaf, which main never names: extraLeaf
+    // survives only when the Pruner closure is transitive through extra
+    // roots. The caf-flavoured $fstableZCcaf is the second accepted export
+    // shape; the ord-bearing and static rows must NOT count as extra roots.
     return manifest("MyLib",
-        binding(id("MyLib", "$fstableZCfoo", "mylib"), "function", "[]") + ","
+        binding(id("MyLib", "$fstableZCfoo", "mylib"), "function",
+            "[" + EXTRA_LEAF_ID + "]") + ","
+            + binding(id("MyLib", "$fstableZCcaf", "mylib"), "caf", "[]") + ","
+            + binding(EXTRA_LEAF_ID, "function", "[]") + ","
             + binding(
                 ordId("MyLib", "$fstableZCord", "mylib", 7), "function", "[]")
             + ","
@@ -361,6 +378,29 @@ public final class DefectsPlanPruneWaveCheck {
   private static String baseLibManifest() {
     return manifest("BaseLib",
         binding(id("BaseLib", "$fstableZCbase", "base"), "function", "[]"));
+  }
+
+  private static String basementLibManifest() {
+    // D-084 boundary: unit "basement" merely starts with "base" but is
+    // neither "base" nor "base-*", so its $fstableZC export IS an extra
+    // root, like the production Linker walk.
+    return manifest("BasementLib",
+        binding(id("BasementLib", "$fstableZCkeep", "basement"), "function",
+            "[]"));
+  }
+
+  private static String base420LibManifest() {
+    // A versioned base unit IS the base library: excluded, like Linker.
+    return manifest("Base420Lib",
+        binding(id("Base420Lib", "$fstableZCold", "base-4.20.0.0"), "function",
+            "[]"));
+  }
+
+  private static String ghcInternalLibManifest() {
+    // The ghc-internal unit is excluded, like Linker.
+    return manifest("GhcInternalLib",
+        binding(id("GhcInternalLib", "$fstableZCguts", "ghc-internal"),
+            "function", "[]"));
   }
 
   private static Path writeProgramJar(Path dir, String fileName, boolean nativeLib)
@@ -381,6 +421,9 @@ public final class DefectsPlanPruneWaveCheck {
               "GHC.Internal.Control.Exception.Base", "nonTermination")));
       entry(out, "MyLib.link.json", utf8(myLibManifest()));
       entry(out, "BaseLib.link.json", utf8(baseLibManifest()));
+      entry(out, "BasementLib.link.json", utf8(basementLibManifest()));
+      entry(out, "Base420Lib.link.json", utf8(base420LibManifest()));
+      entry(out, "GhcInternalLib.link.json", utf8(ghcInternalLibManifest()));
       if (nativeLib) {
         entry(out, "META-INF/native/libffi.so", utf8("native-stub"));
       }
@@ -442,15 +485,25 @@ public final class DefectsPlanPruneWaveCheck {
         all.toString());
     check("D-181 " + tag + " keeps non-base $fstableZC export",
         all.contains("$fstableZCfoo"), all.toString());
+    check("D-181 " + tag + " keeps caf $fstableZC export",
+        all.contains("$fstableZCcaf"), all.toString());
+    check("D-181 " + tag + " keeps basement $fstableZC export",
+        all.contains("$fstableZCkeep"), all.toString());
+    check("D-181 " + tag + " keeps transitive extraLeaf",
+        all.contains("extraLeaf"), all.toString());
     check("D-181 " + tag + " drops dead bindings",
         !all.contains("dead") && !all.contains("$fstableZCstatic"),
         all.toString());
     check("D-181 " + tag + " drops base $fstableZC export",
         !all.contains("$fstableZCbase"), all.toString());
+    check("D-181 " + tag + " drops base-4.20.0.0 $fstableZC export",
+        !all.contains("$fstableZCold"), all.toString());
+    check("D-181 " + tag + " drops ghc-internal $fstableZC export",
+        !all.contains("$fstableZCguts"), all.toString());
     check("D-181 " + tag + " drops ord $fstableZC export",
         !all.contains("$fstableZCord"), all.toString());
     check("D-181 " + tag + " reports kept bindings",
-        stats.get("kept_bindings").toString().equals("12"), String.valueOf(
+        stats.get("kept_bindings").toString().equals("15"), String.valueOf(
             stats.get("kept_bindings")));
   }
 
@@ -477,12 +530,98 @@ public final class DefectsPlanPruneWaveCheck {
     check("D-181 " + tag + " Linker finds all 9 exception CAFs", cafs);
     check("D-181 " + tag + " Linker finds non-base $fstableZC export",
         linker.hasBinding("MyLib", "$fstableZCfoo"));
+    check("D-181 " + tag + " Linker finds caf $fstableZC export",
+        linker.hasBinding("MyLib", "$fstableZCcaf"));
+    check("D-181 " + tag + " Linker finds basement $fstableZC export",
+        linker.hasBinding("BasementLib", "$fstableZCkeep"));
+    check("D-181 " + tag + " Linker finds transitive extraLeaf",
+        linker.hasBinding("MyLib", "extraLeaf"));
     check("D-181 " + tag + " Linker keeps the live leaf",
         linker.hasBinding("Main", "leaf"));
     check("D-181 " + tag + " Linker drops the dead binding",
         !linker.hasBinding("Main", "dead"));
     check("D-181 " + tag + " Linker drops the base $fstableZC export",
         !linker.hasBinding("BaseLib", "$fstableZCbase"));
+    check("D-181 " + tag + " Linker drops the ord $fstableZC export",
+        !linker.hasBinding("MyLib", "$fstableZCord"));
+    check("D-181 " + tag + " Linker drops the base-4.20.0.0 $fstableZC export",
+        !linker.hasBinding("Base420Lib", "$fstableZCold"));
+    check("D-181 " + tag + " Linker drops the ghc-internal $fstableZC export",
+        !linker.hasBinding("GhcInternalLib", "$fstableZCguts"));
+    // Drive the actual link-path walk (the private method every linkRoot /
+    // link entry point calls) instead of only probing findEntry. Full
+    // linkRoot / link instantiation needs Codegen-emitted classes per
+    // module, which this metadata-level wave check does not synthesize, so
+    // the walk itself is the deepest honest link-path probe here.
+    List<String> starts = new ArrayList<>(List.of("Main"));
+    List<String> extras = linkExtraExceptionRoots(linker, starts);
+    Set<String> expected = new HashSet<>();
+    for (String[] pair : EXCEPTION_CAFS) {
+      expected.add(pair[0] + "." + pair[1] + ":caf");
+    }
+    expected.add("MyLib.$fstableZCfoo:function");
+    expected.add("MyLib.$fstableZCcaf:caf");
+    expected.add("BasementLib.$fstableZCkeep:function");
+    check("D-181 " + tag + " link walk resolves 12 production extras",
+        new HashSet<>(extras).equals(expected), extras.toString());
+    for (String dropped : List.of("MyLib.$fstableZCord", "MyLib.$fstableZCstatic",
+        "BaseLib.$fstableZCbase", "Base420Lib.$fstableZCold",
+        "GhcInternalLib.$fstableZCguts")) {
+      boolean absent = true;
+      for (String identity : extras) {
+        absent = absent && !identity.startsWith(dropped + ":");
+      }
+      check("D-181 " + tag + " link walk skips " + dropped, absent,
+          extras.toString());
+    }
+    check("D-181 " + tag + " link walk reaches extra modules",
+        starts.contains("MyLib") && starts.contains("BasementLib"),
+        starts.toString());
+    boolean transitive = false;
+    for (String reached : linkerReachable(linker)) {
+      transitive = transitive || reached.contains("extraLeaf");
+    }
+    check("D-181 " + tag + " link walk transitively reaches extraLeaf",
+        transitive);
+  }
+
+  /**
+   * Invoke the production link-path extra-root walk on a fresh session.
+   * Returns {@code module.name:kind} identities for every extra root the
+   * production Linker would reach (and transitively follow) from the
+   * pruned jar under {@code ghcjvm.allowUserFfi}.
+   */
+  private static List<String> linkExtraExceptionRoots(Linker linker,
+      List<String> starts) throws Exception {
+    Method walk =
+        Linker.class.getDeclaredMethod("reachExtraExceptionRoots", List.class);
+    walk.setAccessible(true);
+    List<?> found = (List<?>) walk.invoke(linker, starts);
+    Method moduleOf = null;
+    Method entryOf = null;
+    List<String> identities = new ArrayList<>();
+    for (Object binding : found) {
+      if (moduleOf == null) {
+        moduleOf = binding.getClass().getDeclaredMethod("module");
+        moduleOf.setAccessible(true);
+        entryOf = binding.getClass().getDeclaredMethod("entry");
+        entryOf.setAccessible(true);
+      }
+      String module = (String) moduleOf.invoke(binding);
+      @SuppressWarnings("unchecked")
+      Map<String, Object> entry = (Map<String, Object>) entryOf.invoke(binding);
+      @SuppressWarnings("unchecked")
+      Map<String, Object> bid = (Map<String, Object>) entry.get("id");
+      identities.add(module + "." + bid.get("name") + ":" + entry.get("kind"));
+    }
+    return identities;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Set<String> linkerReachable(Linker linker) throws Exception {
+    Field reached = Linker.class.getDeclaredField("reachable");
+    reached.setAccessible(true);
+    return new HashSet<>((Set<String>) reached.get(linker));
   }
 
   private static final class PruneResult {
@@ -521,26 +660,53 @@ public final class DefectsPlanPruneWaveCheck {
     } finally {
       restoreFlag(prev);
     }
-    // Flag off, no embedded native library: extras are pruned away.
-    Path plain = writeProgramJar(dir, "plain.jar", false);
-    PruneResult dropped = prune(plain, dir.resolve("plain-pruned.jar"));
-    Map<String, List<String>> names = prunedBindingNames(dropped.pruned);
-    List<String> all = allNames(names);
-    check("D-181 no-flag keeps main closure", all.contains("main")
-        && all.contains("leaf"), all.toString());
-    check("D-181 no-flag drops unreferenced stackOverflow",
-        !all.contains("stackOverflow"), all.toString());
-    check("D-181 no-flag drops unreferenced $fstableZCfoo",
-        !all.contains("$fstableZCfoo"), all.toString());
-    check("D-181 no-flag reports kept bindings",
-        dropped.stats.get("kept_bindings").toString().equals("2"),
-        String.valueOf(dropped.stats.get("kept_bindings")));
+    // Flag off, no embedded native library: extras are pruned away. The
+    // flag is cleared explicitly so an ambient -Dghcjvm.allowUserFfi=true
+    // in the caller JVM cannot invalidate these legs.
+    try {
+      System.clearProperty("ghcjvm.allowUserFfi");
+      Path plain = writeProgramJar(dir, "plain.jar", false);
+      PruneResult dropped = prune(plain, dir.resolve("plain-pruned.jar"));
+      Map<String, List<String>> names = prunedBindingNames(dropped.pruned);
+      List<String> all = allNames(names);
+      check("D-181 no-flag keeps main closure", all.contains("main")
+          && all.contains("leaf"), all.toString());
+      check("D-181 no-flag drops unreferenced stackOverflow",
+          !all.contains("stackOverflow"), all.toString());
+      check("D-181 no-flag drops unreferenced $fstableZCfoo",
+          !all.contains("$fstableZCfoo"), all.toString());
+      check("D-181 no-flag drops unreferenced $fstableZCcaf",
+          !all.contains("$fstableZCcaf"), all.toString());
+      check("D-181 no-flag drops unreferenced $fstableZCkeep",
+          !all.contains("$fstableZCkeep"), all.toString());
+      check("D-181 no-flag drops transitively unreferenced extraLeaf",
+          !all.contains("extraLeaf"), all.toString());
+      check("D-181 no-flag reports kept bindings",
+          dropped.stats.get("kept_bindings").toString().equals("2"),
+          String.valueOf(dropped.stats.get("kept_bindings")));
+    } finally {
+      restoreFlag(prev);
+    }
     // Flag off but an embedded native library forces the flag on at
-    // launch (Main.readArchive), so the extras must survive pruning.
-    Path nativeJar = writeProgramJar(dir, "native.jar", true);
-    PruneResult nativeKept = prune(nativeJar, dir.resolve("native-pruned.jar"));
-    checkExtrasKept(nativeKept.pruned, nativeKept.stats, "embedded-native-lib");
-    checkLinkerResolvesExtras(nativeKept.pruned, "embedded-native-lib");
+    // launch (Main.readArchive), so the extras must survive pruning. Prune
+    // with the flag cleared to prove the embedded-library path; the link
+    // leg below then runs with the flag forced on, like production launch.
+    try {
+      System.clearProperty("ghcjvm.allowUserFfi");
+      Path nativeJar = writeProgramJar(dir, "native.jar", true);
+      PruneResult nativeKept =
+          prune(nativeJar, dir.resolve("native-pruned.jar"));
+      checkExtrasKept(nativeKept.pruned, nativeKept.stats, "embedded-native-lib");
+    } finally {
+      restoreFlag(prev);
+    }
+    try {
+      System.setProperty("ghcjvm.allowUserFfi", "true");
+      checkLinkerResolvesExtras(dir.resolve("native-pruned.jar"),
+          "embedded-native-lib");
+    } finally {
+      restoreFlag(prev);
+    }
   }
 
   private static void restoreFlag(String prev) {
