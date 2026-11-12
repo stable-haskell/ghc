@@ -845,11 +845,24 @@ public final class Thunk implements Blocker {
     // Callers only revert thunks that are still claimed: the dead fiber's
     // UPDATE-frame sweep, and ThunkUpdate.unwind run by the owner."
     owner = null;
-    if (PAYLOAD.getAcquire(this) instanceof ApStack) {
+    if (PAYLOAD.getAcquire(this) instanceof ApStack ap) {
       // D-180: the claim ran over a published suspension (the captured
       // environment was already wiped by publishApStack). Restore
       // INDIRECTION over the intact ApStack so the next enter resumes it,
       // and wake any parked waiters exactly like the UNEVALUATED path.
+      // D-180 P1: when the resumed computation already entered the
+      // suspension (ApStack.Enter set entered=true) before the synchronous
+      // RAISE unwind, the same instance cannot be re-entered (single-entry
+      // invariant). Publish a fresh ApStack over the same immutable frames
+      // so the next enter runs to completion; the old instance stays
+      // entered forever. Only the BLACKHOLE owner reverts, so no other
+      // thread writes PAYLOAD or STATE while state == BLACKHOLE.
+      if (stateAcquire() != BLACKHOLE) {
+        return;
+      }
+      if (ap.isEntered()) {
+        PAYLOAD.setRelease(this, new ApStack(ap.frames()));
+      }
       if (!STATE.compareAndSet(this, BLACKHOLE, INDIRECTION)) {
         return;
       }

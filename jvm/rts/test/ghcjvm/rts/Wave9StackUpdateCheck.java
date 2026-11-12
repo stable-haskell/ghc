@@ -469,12 +469,13 @@ public final class Wave9StackUpdateCheck {
 
   /**
    * D-180 mid-restore STACK_OVERFLOW: a claimed ApStack thunk whose resumed
-   * computation overflows reverts to INDIRECTION over the intact suspension
-   * (the wiped body never runs) instead of UNEVALUATED. The suspension was
-   * partially consumed, so single-entry still faults on re-entry — without
-   * running the body. Full resume after an overflow is covered by
-   * {@link #d180EntryOverflow}, where the entry reserve fails before the
-   * suspension starts.
+   * computation overflows reverts to INDIRECTION over a fresh suspension
+   * (the wiped body never runs) instead of UNEVALUATED. The old ApStack
+   * instance stays entered forever (single-entry invariant); the revert
+   * publishes a new ApStack over the same immutable frames so a roomier
+   * re-entry runs the suspension to completion. Entry overflow (reserve
+   * fails before the suspension starts) is covered by
+   * {@link #d180EntryOverflow}.
    */
   private static void d180BodyOverflow() {
     Con value = con(21);
@@ -500,22 +501,26 @@ public final class Wave9StackUpdateCheck {
     check("d180-overflow: overflow reaches the handler",
         st == Abi.DONE && h.got == RtsExceptions.stackOverflow(),
         "st=" + st + " got=" + h.got + " fault=" + f.faultMessage());
-    check("d180-overflow: ApStack claim reverts to INDIRECTION",
-        t.stateAcquire() == Thunk.INDIRECTION && t.payload() == ap,
-        "state=" + t.stateAcquire() + " payload=" + t.payload());
+    check("d180-overflow: old suspension stays entered",
+        ap.isEntered(),
+        "entered=" + ap.isEntered());
+    Object reverted = t.payload();
+    check("d180-overflow: ApStack claim reverts to INDIRECTION over a fresh suspension",
+        t.stateAcquire() == Thunk.INDIRECTION && reverted instanceof ApStack fresh
+            && fresh != ap && !fresh.isEntered() && fresh.frames().equals(ap.frames()),
+        "state=" + t.stateAcquire() + " payload=" + reverted);
     check("d180-overflow: wiped body never runs", body.count == 0,
         "count=" + body.count);
     Fiber g = new Fiber(Abi.DEFAULT_FUEL, 4096, false);
     g.pushInfo(Stop.frame(0, 0));
     g.next = new EnterThunk(t).entry();
     int st2 = Dispatcher.run(g);
-    check("d180-overflow: consumed suspension keeps single entry",
-        st2 == Abi.FAULT && g.faultMessage() != null
-            && g.faultMessage().contains("entered twice"),
-        "st2=" + st2 + " fault=" + g.faultMessage());
-    check("d180-overflow: re-entry never runs the wiped body",
-        body.count == 0 && t.payload() == ap,
-        "count=" + body.count + " payload=" + t.payload());
+    check("d180-overflow: roomy re-entry runs the suspension to completion",
+        st2 == Abi.DONE && g.r[0] == value,
+        "st2=" + st2 + " r0=" + g.r[0] + " fault=" + g.faultMessage());
+    check("d180-overflow: re-entry updates to the final value without the body",
+        t.stateAcquire() == Thunk.INDIRECTION && t.payload() == value && body.count == 0,
+        "state=" + t.stateAcquire() + " payload=" + t.payload() + " count=" + body.count);
   }
 
   /**
@@ -576,8 +581,15 @@ public final class Wave9StackUpdateCheck {
   /**
    * D-180 owner death: sweeping a fiber that died while claimed over an
    * ApStack restores INDIRECTION; a fresh fiber then resumes the suspension.
+   * Covers both the pre-entry sweep (suspension untouched) and the post-entry
+   * sweep (old instance entered, revert publishes a fresh ApStack).
    */
   private static void d180OwnerDeath() {
+    d180OwnerDeathPreEntry();
+    d180OwnerDeathPostEntry();
+  }
+
+  private static void d180OwnerDeathPreEntry() {
     Con value = con(23);
     Filler40 filler = new Filler40();
     ValueK k = new ValueK(value);
@@ -607,6 +619,55 @@ public final class Wave9StackUpdateCheck {
         st2 == Abi.DONE && g.r[0] == value && body.count == 0,
         "st2=" + st2 + " r0=" + g.r[0] + " body=" + body.count
             + " fault=" + g.faultMessage());
+  }
+
+  /**
+   * D-180 owner death after ApStack entry: the fiber dies after the
+   * suspension was entered (frames restored), so the sweep must publish a
+   * fresh ApStack over the same immutable frames; a second fiber then runs
+   * it to completion without the wiped body.
+   */
+  private static void d180OwnerDeathPostEntry() {
+    Con value = con(24);
+    Filler40 filler = new Filler40();
+    ValueK k = new ValueK(value);
+    ApStack ap = twoFrameAp(filler, k.self());
+    GuardedBody body = new GuardedBody();
+    Thunk t = new Thunk(body.entry(), new long[0], new Object[] {SENTINEL});
+    if (!t.tryClaimForTest()) {
+      check("d180-death-entered: claim", false, "claim failed");
+      return;
+    }
+    t.publishApStack(ap);
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 4096, false);
+    f.pushInfo(Stop.frame(0, 0));
+    int st = t.enter(f);
+    check("d180-death-entered: enter claims over the suspension", st == Abi.CONTINUE
+        && t.stateAcquire() == Thunk.BLACKHOLE,
+        "st=" + st + " state=" + t.stateAcquire());
+    int enterSt = ap.entry().code.run(0, f);
+    check("d180-death-entered: ApStack entry consumes the suspension",
+        enterSt == Abi.RETURN && ap.isEntered(),
+        "enterSt=" + enterSt + " entered=" + ap.isEntered() + " fault=" + f.faultMessage());
+    f.revertOwnedBlackholes();
+    check("d180-death-entered: old suspension stays entered",
+        ap.isEntered(),
+        "entered=" + ap.isEntered());
+    Object reverted = t.payload();
+    check("d180-death-entered: sweep restores INDIRECTION over a fresh suspension",
+        t.stateAcquire() == Thunk.INDIRECTION && reverted instanceof ApStack fresh
+            && fresh != ap && !fresh.isEntered() && fresh.frames().equals(ap.frames()),
+        "state=" + t.stateAcquire() + " payload=" + reverted);
+    Fiber g = new Fiber(Abi.DEFAULT_FUEL, 4096, false);
+    g.pushInfo(Stop.frame(0, 0));
+    g.next = new EnterThunk(t).entry();
+    int st2 = Dispatcher.run(g);
+    check("d180-death-entered: fresh fiber runs the suspension to completion",
+        st2 == Abi.DONE && g.r[0] == value,
+        "st2=" + st2 + " r0=" + g.r[0] + " fault=" + g.faultMessage());
+    check("d180-death-entered: re-entry updates to the final value without the body",
+        t.stateAcquire() == Thunk.INDIRECTION && t.payload() == value && body.count == 0,
+        "state=" + t.stateAcquire() + " payload=" + t.payload() + " count=" + body.count);
   }
 
   /** D-180 minus: a plain (non-ApStack) claim still reverts to UNEVALUATED. */
