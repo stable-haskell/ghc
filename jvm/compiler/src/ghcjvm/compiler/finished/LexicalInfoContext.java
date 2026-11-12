@@ -275,6 +275,14 @@ public record LexicalInfoContext(
             }
           }
           if (parentPathLength < 0 && context.functionId() != null) {
+            // A function-owned resume with no in-thunk parent still names
+            // a declared dispatch target for its owner: the owner entry
+            // itself, or a reserved member-function label. Anything else
+            // is a dangling reference to a foreign entry.
+            if (resume.entryLabel() != parentLabel
+                && !reservedLocals.contains(resume.entryLabel())) {
+              throw refused("lexical resume entry_label does not name its containing entry");
+            }
             continue;
           }
           if (resume.entryLabel() != parentLabel) {

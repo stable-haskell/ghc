@@ -288,14 +288,34 @@ public final class FinishedModuleReplay {
 
   /**
    * Canonical identity string of an owner binding: unit, module, name,
-   * entity, namespace, order, and parent. Scope matching compares these
-   * opaquely; the format carries no semantics beyond equality.
+   * entity, namespace, order, and parent. Every field is length-prefixed
+   * (a null field renders as its own marker, distinct from the four
+   * characters {@code "null"}), so no separator or field value can shift
+   * across a boundary and collide with a different binding. Scope
+   * matching compares these opaquely; the format carries no semantics
+   * beyond equality.
    */
   public static String bindingId(Binding binding) {
     Objects.requireNonNull(binding, "binding");
-    return "binding(" + binding.unit() + "/" + binding.module() + "/"
-        + binding.name() + ";" + binding.entity() + ";" + binding.ns()
-        + ";" + binding.ord() + ";" + binding.parent() + ")";
+    return "binding(" + bindingPart(binding.unit()) + "/"
+        + bindingPart(binding.module()) + "/" + bindingPart(binding.name())
+        + ";" + bindingPart(binding.entity()) + ";" + bindingPart(binding.ns())
+        + ";" + bindingPart(binding.ord()) + ";" + bindingPart(binding.parent())
+        + ")";
+  }
+
+  /**
+   * Length-prefixed rendering of one binding field: {@code null} renders
+   * as the bare {@code null#} marker while any string (including the
+   * four characters {@code "null"}) renders as its length, a hash, and
+   * its exact characters.
+   */
+  private static String bindingPart(Object field) {
+    if (field == null) {
+      return "null#";
+    }
+    String text = String.valueOf(field);
+    return text.length() + "#" + text;
   }
 
   /**
@@ -1635,6 +1655,10 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "scheduling spine scope saved lanes disagree with its info at " + ctx);
     }
+    if (info.savedW() != 0) {
+      throw new FinishedRefused(
+          "scheduling spine scope saved lanes disagree with its info at " + ctx);
+    }
     if (info.incomingR() == 0 ? !scope.incomingBindings().isEmpty()
         : scope.incomingBindings().size() > 2) {
       throw new FinishedRefused(
@@ -1861,10 +1885,13 @@ public final class FinishedModuleReplay {
   /**
    * Catch-handler install provenance: the mask operand of every
    * {@code CatchFrame.pushCompiled} call must be the CURRENT mask read
-   * off the fiber receiver, never a constant or another source. The
-   * triple itself stays admitted in {@link #ADMITTED_STATICS}; only the
-   * top-of-stack operand is pinned, so info and handler operands keep
-   * their generic admission.
+   * off the fiber receiver, never a constant or another source, and the
+   * returned boolean must feed the untouched failure edge (the same
+   * {@code ifne} / {@code reserveFailed} / {@code ireturn} shape the
+   * spine prefix requires) rather than being popped. The triple itself
+   * stays admitted in {@link #ADMITTED_STATICS}; only the top-of-stack
+   * operand and the failure edge are pinned, so info and handler
+   * operands keep their generic admission.
    */
   private static void checkCatchInstallWindows(String ctx, List<Op> code) {
     InvokeOp install = new InvokeOp("invokestatic",
@@ -1881,6 +1908,22 @@ public final class FinishedModuleReplay {
       if (!exact) {
         throw new FinishedRefused(
             "catch install mask is not the current Fiber mask at " + ctx);
+      }
+      if (i + 1 < code.size() && code.get(i + 1) instanceof PopOp) {
+        throw new FinishedRefused(
+            "catch install boolean is popped instead of failure-checked at " + ctx);
+      }
+      boolean edge = i + 5 < code.size()
+          && code.get(i + 1) instanceof IfNeOp branch
+          && code.get(i + 2).equals(new LoadOp("aload", 1))
+          && code.get(i + 3).equals(new InvokeOp("invokevirtual",
+              "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+          && code.get(i + 4) instanceof IReturnOp
+          && code.get(i + 5) instanceof LabelOp ready
+          && branch.target().equals(ready.name());
+      if (!edge) {
+        throw new FinishedRefused(
+            "catch install lacks the untouched reserve failure edge at " + ctx);
       }
     }
   }
@@ -4162,14 +4205,20 @@ public final class FinishedModuleReplay {
       return;
     }
     // Existing standalone operation probes remain a whitelist test. The
-    // reserve role is activated by the new generic-application carriers.
-    if (!frame || !newCarrier) return;
+    // reserve and pop roles run for every frame op: a pushW-only method or
+    // a bare reserve never reaches the new-carrier gate, yet pushW writes
+    // without a reserve and the single-reserve refusal must still fire.
+    // Pop-only resume methods keep passing: they carry pops and no
+    // reserve, so neither refusal below fires for them. A method with no
+    // pushes at all (such as a catch-install failure edge that only reads
+    // the reserve status) carries no frame state and keeps passing too.
+    if (!frame) return;
     boolean hasReserve = !reserves.isEmpty();
     boolean hasPops = !popR.isEmpty() || !popW.isEmpty();
     if (newCarrier && !hasReserve) {
       throw new FinishedRefused("application frame push without a reserve at " + ctx);
     }
-    if (!hasReserve && !hasPops) {
+    if (!hasReserve && !hasPops && !pushes.isEmpty()) {
       throw new FinishedRefused("frame carrier without a reserve or pop role at " + ctx);
     }
     if (hasReserve) {
@@ -5591,12 +5640,24 @@ public final class FinishedModuleReplay {
     private Object number() {
       int start = pos;
       // Strict JSON numbers: an optional leading minus only. A
-      // leading plus (as in +1) is not valid JSON and refuses.
+      // leading plus (as in +1) is not valid JSON and refuses, and an
+      // integer part with a leading zero and more than one digit (as
+      // in 01 or -01) is not valid JSON either; 0, -0, 0.5, -0.5 and
+      // 10 stay valid.
       if (pos < text.length() && text.charAt(pos) == '-') {
         pos++;
+      } else if (pos < text.length() && text.charAt(pos) == '+') {
+        throw new FinishedRefused(
+            "method JSON number has a leading plus near offset " + start);
       }
+      int intStart = pos;
       while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
         pos++;
+      }
+      int intEnd = pos;
+      if (intEnd - intStart > 1 && text.charAt(intStart) == '0') {
+        throw new FinishedRefused(
+            "method JSON number has a leading zero near offset " + start);
       }
       boolean integral = true;
       if (pos < text.length() && text.charAt(pos) == '.') {

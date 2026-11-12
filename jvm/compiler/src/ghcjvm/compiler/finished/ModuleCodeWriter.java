@@ -483,6 +483,37 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "private-info contexts require the collection writer");
     }
+    // The exact five-method path carries no source contexts: any
+    // non-empty list would be silently dropped below, so every list
+    // refuses here the same way private infos do.
+    if (!spec.lexicalInfos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "lexical-info contexts require the collection writer");
+    }
+    if (!spec.bodyLiterals().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "body-literal contexts require the collection writer");
+    }
+    if (!spec.constructorLayouts().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "constructor-layout contexts require the collection writer");
+    }
+    if (!spec.algebraicInfos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "algebraic-info contexts require the collection writer");
+    }
+    if (!spec.localFunctionInfos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "local-function contexts require the collection writer");
+    }
+    if (!spec.spineScopes().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "spine-scope contexts require the collection writer");
+    }
+    if (!spec.capturedThunkInfos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "captured-thunk contexts require the collection writer");
+    }
     if (spec.ownerBinaryName().isBlank()
         || spec.ownerBinaryName().contains("/")
         || spec.ownerBinaryName().contains(";")
@@ -1375,7 +1406,17 @@ public final class ModuleCodeWriter {
   private static boolean isSchedulingGroupCandidate(
       List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
       List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
-    if (positions.size() <= 2 || spineScopes == null || spineScopes.isEmpty()) {
+    if (spineScopes == null || spineScopes.isEmpty()) {
+      return false;
+    }
+    if (positions.size() == 2) {
+      // A one-resume spine is still a scheduling group when the scopes
+      // name that entry (the shared owner binding) and that one resume
+      // (its info descriptor). Anything without such scopes keeps the
+      // legacy entry/resume pair lane.
+      return isTwoPositionSchedulingGroup(methods, positions, spineScopes);
+    }
+    if (positions.size() <= 2) {
       return false;
     }
     java.util.Set<String> scopedOwners = new java.util.HashSet<>();
@@ -1398,6 +1439,42 @@ public final class ModuleCodeWriter {
       }
     }
     return functions == 1;
+  }
+
+  /**
+   * One-entry plus one-resume scheduling selection: exactly one FUNCTION
+   * and one RETURN_POINT with one info each, and the scopes name both the
+   * shared owner binding (the entry) and the resume info descriptor. The
+   * group check downstream still pins entry order, scope coverage, and
+   * frame edges; this gate only decides the lane.
+   */
+  private static boolean isTwoPositionSchedulingGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+    FinishedModuleReplay.FinishedMethod first = methods.get(positions.get(0));
+    FinishedModuleReplay.FinishedMethod second = methods.get(positions.get(1));
+    if (first.infos().size() != 1 || second.infos().size() != 1) {
+      return false;
+    }
+    FinishedModuleReplay.MethodInfo entry = first.infos().get(0);
+    FinishedModuleReplay.MethodInfo resume = second.infos().get(0);
+    if (entry.kind() != FinishedModuleReplay.InfoKind.FUNCTION
+        || resume.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+      return false;
+    }
+    String ownerId = FinishedModuleReplay.bindingId(first.binding());
+    String resumeInfo = FinishedModuleReplay.infoDescriptor(resume);
+    boolean namesEntry = false;
+    boolean namesResume = false;
+    for (FinishedModuleReplay.SpineMethodScope scope : spineScopes) {
+      if (scope.owner().equals(ownerId)) {
+        namesEntry = true;
+        if (scope.entryInfo().equals(resumeInfo)) {
+          namesResume = true;
+        }
+      }
+    }
+    return namesEntry && namesResume;
   }
 
   private static void checkSchedulingGroup(
@@ -1889,7 +1966,12 @@ public final class ModuleCodeWriter {
         staticsEnd = i + 4;
       }
     }
-    if (reserve < 0 || stable >= 0 || !hasReserveWindow(code, "reserve", 0, 1)
+    // The operand window and the failure branch both pin the one and
+    // only reserve: a first (9, 9) reserve with a later (0, 1) reserve
+    // must not satisfy the entry through the later window.
+    if (reserve < 0 || stable >= 0
+        || countInvoke(code, "ghcjvm.rts.Fiber", "reserve") != 1
+        || !hasReserveWindow(code, "reserve", 0, 1)
         || !boxedWordCallFailureWindow(code, reserve, ctx)
         || countInvoke(code, "ghcjvm.rts.Fiber", "pushInfo") != 1
         || countInvoke(code, "ghcjvm.rts.Fiber", "pushW") != 0
@@ -2332,6 +2414,9 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "boxed-Double entry lacks one D# word read, reserve, continuation edge, or word apply at " + ctx);
     }
+    // The single reserve carries the same untouched failure window the
+    // boxed-word entry requires: the popped-boolean shape never emits.
+    boxedWordCallFailureWindow(code, findInvoke(code, "ghcjvm.rts.Fiber", "reserve"), ctx);
   }
 
   private static void checkDoubleCaseResumeWindow(
@@ -2529,7 +2614,11 @@ public final class ModuleCodeWriter {
           && code.get(i + 5).equals(new FinishedModuleReplay.FieldOp(
               "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
           && code.get(i + 6) instanceof FinishedModuleReplay.StoreOp store
-          && store.op().equals("lstore")) {
+          && store.op().equals("lstore") && store.slot() >= 2
+          // A long occupies two local slots, mirroring the saved-word
+          // restore bound below: slot 0, slot 1, or a slot at or past
+          // the frame end never counts as the W1 read.
+          && store.slot() + 1 < method.maxLocals()) {
         w1Reads.add(i);
       }
     }
