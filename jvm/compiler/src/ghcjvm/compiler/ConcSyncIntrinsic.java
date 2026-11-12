@@ -141,6 +141,12 @@ public final class ConcSyncIntrinsic {
    */
   public static boolean emitFastPathIfApplicable(
       Codegen cg, Ident fn, Closure cl, Codegen.Method m) throws Codegen.Failure {
+    // PERF-WAVE W9-2: the GHC.Internal.List lanes live behind their own
+    // intrinsic but share this single Codegen call site (Codegen itself is
+    // untouched); ListIntrinsic gates on its own module first.
+    if (ListIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
+      return true;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {
@@ -305,7 +311,7 @@ public final class ConcSyncIntrinsic {
    * linker's canonical constructor (no allocation, no charge), and the cons
    * entry lets the linker resolve the slot. Mirrors {@code Codegen.allocate}.
    */
-  private static int registerNullary(
+  static int registerNullary(
       Codegen cg, String key, Map<String, Jstg.Constructor> ctors) {
     if (!ctors.containsKey(key)) {
       throw new IllegalStateException("constructor " + key + " has no descriptor");
@@ -317,7 +323,7 @@ public final class ConcSyncIntrinsic {
   }
 
   /** Load one canonical constructor {@code Info} from {@code this.cons[ci]}. */
-  private static void loadConsInfo(CodeBuilder cb, ClassDesc thisClass, int ci) {
+  static void loadConsInfo(CodeBuilder cb, ClassDesc thisClass, int ci) {
     cb.aload(0);
     cb.getfield(thisClass, "cons", CD_INFO_ARR);
     cb.ldc(ci);
@@ -325,7 +331,7 @@ public final class ConcSyncIntrinsic {
   }
 
   /** Load one shared constructor value from {@code this.statics[si]}. */
-  private static void loadStatic(CodeBuilder cb, ClassDesc thisClass, int si) {
+  static void loadStatic(CodeBuilder cb, ClassDesc thisClass, int si) {
     cb.aload(0);
     cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
     cb.ldc(si);
