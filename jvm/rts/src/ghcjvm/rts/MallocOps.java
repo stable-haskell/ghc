@@ -354,24 +354,18 @@ public final class MallocOps {
    * The pre-call mark covers C code that prints and then re-enters Haskell
    * via an upcall before the downcall returns (the post-call mark has not
    * run yet when the upcall entry flushes).
+   *
+   * <p>Both marks are unconditional epoch bumps, even when the cell already
+   * reads dirty. A conditional pre-call mark admits a reordering hole: a
+   * flusher that snapshotted the old sequence and finished {@code
+   * fflush(NULL)} before this call buffered would publish its flushed
+   * sequence over this call's bytes, and a later fd-ordering writer would
+   * then observe a clean cell and emit out of order. The FFI fast path
+   * comes from the single per-carrier context and zero-downcall errno
+   * sync, not from skipping this bump.
    */
   public static void markCStdioDirty() {
     CSTDIO_DIRTY_SEQ.incrementAndGet();
-  }
-
-  /**
-   * Wave 10-5: pre-downcall dirty mark. Skips the atomic bump when the cell
-   * is already dirty (one volatile read instead of a read-modify-write);
-   * the unconditional post-call {@link #markCStdioDirty} still covers this
-   * call's own output, and an upcall entered mid-call still observes the
-   * earlier dirt. The post-call mark must stay unconditional: a concurrent
-   * flush that read its target before this call returned would otherwise
-   * miss this call's bytes (P2-1 sequence requirement).
-   */
-  private static void markCStdioDirtyBeforeCall() {
-    if (!isCStdioDirty()) {
-      markCStdioDirty();
-    }
   }
 
   /** Whether C stdio may hold unflushed bytes from a prior downcall. */
@@ -1910,7 +1904,7 @@ public final class MallocOps {
       }
       // P2-5: mark BEFORE the downcall so C code that prints and then
       // re-enters Haskell via an upcall is already dirty at upcall entry.
-      markCStdioDirtyBeforeCall();
+      markCStdioDirty();
       // Wave 10-5: one ThreadLocal get yields the capture segment and the
       // memoized native errno cell; publish/restore are plain memory
       // stores (zero FFM downcalls). Virtual threads never use the cached
@@ -1961,7 +1955,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       // P2-5: mark BEFORE the downcall (upcall may re-enter first).
-      markCStdioDirtyBeforeCall();
+      markCStdioDirty();
       // Wave 10-5: single per-carrier FFI context; see invokeForeignPlan1L.
       CarrierFfiState ffi = CARRIER_FFI_STATE.get();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
@@ -2432,7 +2426,7 @@ public final class MallocOps {
     }
     // P2-5: mark BEFORE the downcall so C code that prints and then
     // re-enters Haskell via an upcall is already dirty at upcall entry.
-    markCStdioDirtyBeforeCall();
+    markCStdioDirty();
     java.lang.invoke.MethodHandle spreaderMh = plan.spreaderMh();
     String resRep = plan.resRep();
     String[] rawArgReps = plan.rawArgReps();

@@ -162,6 +162,16 @@ public final class Wave10ForeignBoundaryCheck {
     }
   }
 
+  private static long dirtySeq() {
+    try {
+      Field f = MallocOps.class.getDeclaredField("CSTDIO_DIRTY_SEQ");
+      f.setAccessible(true);
+      return ((java.util.concurrent.atomic.AtomicLong) f.get(null)).get();
+    } catch (Throwable t) {
+      return -1L;
+    }
+  }
+
   private static boolean bothErrno(int expected) {
     int dev = DeviceErrno.get();
     int nat = nativeErrnoDirect();
@@ -388,10 +398,14 @@ public final class Wave10ForeignBoundaryCheck {
     Object getpidPlan = MallocOps.resolveDowncallPlan("getpid", "->int32");
     Object closePlan = MallocOps.resolveDowncallPlan("close", "int32->int32");
     Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+    Object dup2Plan = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
     check(
         "w10fb-errno-plans",
-        getpidPlan != null && closePlan != null && absPlan != null,
+        getpidPlan != null && closePlan != null && absPlan != null && dup2Plan != null,
         "a plan did not resolve");
+    if (getpidPlan == null || closePlan == null || absPlan == null || dup2Plan == null) {
+      return;
+    }
     // Poison the native cell first: a later preserving call must overwrite
     // it with the published pre-errno, proving the pre reached C.
     DeviceErrno.set(0);
@@ -420,6 +434,14 @@ public final class Wave10ForeignBoundaryCheck {
     long av = MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -7L);
     check("w10fb-errno-1l-value", av == 7L, "got " + av);
     check("w10fb-errno-1l-preserve", bothErrno(55), "dev=" + DeviceErrno.get());
+    // The 2L path preserves a non-zero pre-errno on success too: dup2(1, 1)
+    // is a no-op success (same fd, still open), so C leaves errno alone and
+    // both cells must keep the published pre-errno.
+    DeviceErrno.set(91);
+    long dv =
+        MallocOps.invokeForeignPlan2L(dup2Plan, "dup2", "int32,int32->int32", 1L, 1L);
+    check("w10fb-errno-2l-value", dv == 1L, "got " + dv);
+    check("w10fb-errno-2l-preserve", bothErrno(91), "dev=" + DeviceErrno.get());
     DeviceErrno.set(55);
     long cv = MallocOps.invokeForeignPlan1L(closePlan, "close", "int32->int32", -1L);
     check("w10fb-errno-1l-fail", cv == -1L, "got " + cv);
@@ -459,11 +481,24 @@ public final class Wave10ForeignBoundaryCheck {
   private static volatile int innerObservedDevice = Integer.MIN_VALUE;
   private static volatile int innerObservedNative = Integer.MIN_VALUE;
   private static volatile int innerEntryFiberCell = Integer.MIN_VALUE;
+  private static volatile boolean innerSawPointerArgs;
   private static volatile Object innerClosePlan;
   private static volatile Object innerGetpidPlan;
 
+  /**
+   * Comparator body for the {@code qsort} round trip: a genuine 2-argument
+   * function matching the C ABI {@code int (*)(const void *, const void
+   * *)}. The two element pointers arrive in {@code f.r[0]} and {@code
+   * f.r[1]} (boxed as {@code R1} address closures by the {@code "Wpp"}
+   * stub). The body ignores them and always answers 0 (equal), so the
+   * array is never reordered while every comparator invocation still runs
+   * the full inner-downcall errno exercise below. A FUNCTION value (not a
+   * thunk) re-enters on every call, so every comparison runs the body
+   * afresh with no update-frame protocol involved.
+   */
   private static final class InnerErrnoCode extends Code {
-    private final Info self = Info.thunk(this, 0, "wave10-inner");
+    private final Info self =
+        Info.blockWithFormal(this, 0, Abi.FUNCTION, "wave10-inner", 0, 2, 2, 0, 1);
 
     Info entry() {
       return self;
@@ -471,6 +506,8 @@ public final class Wave10ForeignBoundaryCheck {
 
     @Override
     public int run(int label, Fiber f) {
+      // The comparator ABI delivered both element pointers.
+      innerSawPointerArgs = f.r[0] instanceof Con.R1 && f.r[1] instanceof Con.R1;
       INNER_CALLS.incrementAndGet();
       try {
         // The fresh upcall fiber observes its own zero cell, not the
@@ -494,10 +531,9 @@ public final class Wave10ForeignBoundaryCheck {
         innerObservedDevice = Integer.MIN_VALUE;
         innerObservedNative = Integer.MIN_VALUE;
       }
-      // RETURN (not DONE) so the pending ThunkUpdate publishes the
-      // indirection: qsort compares repeatedly, and every later comparator
-      // call must observe the finished value instead of parking on an
-      // orphaned black hole.
+      // RETURN (not DONE) answers the comparator result through the Stop
+      // frame the upcall driver pushed; unboxed as int32 by the "W" return
+      // descriptor, so C observes a genuine 0 (equal).
       f.r[0] = new Con.W1(INNER_WORD_INFO, 0L);
       return Abi.RETURN;
     }
@@ -527,6 +563,10 @@ public final class Wave10ForeignBoundaryCheck {
       // The fresh upcall fiber starts from its own zero cell.
       runQsortRound(qsortPlan, arraySeg, 0, 111);
       check("w10fb-nested-inner-ran", INNER_CALLS.get() >= 1, "upcall never ran");
+      check(
+          "w10fb-nested-comparator-args",
+          innerSawPointerArgs,
+          "comparator did not observe two pointer arguments");
       check("w10fb-nested-inner-rc", innerResult == -1L, "got " + innerResult);
       check(
           "w10fb-nested-inner-device",
@@ -567,9 +607,12 @@ public final class Wave10ForeignBoundaryCheck {
 
   /**
    * One genuine C -&gt; Haskell -&gt; C round trip through {@code qsort}
-   * with a fresh comparator stub. A fresh thunk per round is required: the
-   * first evaluation publishes an indirection, so a reused stub would never
-   * run the inner body again.
+   * with a fresh comparator stub. The stub descriptor is the exact
+   * comparator ABI {@code int (*)(const void *, const void *)}: {@code
+   * "Wpp"} (signed int32 result, two pointer arguments). A fresh function
+   * value per round keeps the rounds independent; unlike a one-shot thunk,
+   * a FUNCTION value re-enters on every call, so every comparison runs the
+   * inner body afresh either way.
    */
   private static void runQsortRound(
       Object qsortPlan, NativeSegment arraySeg, int mode, int outerPre) {
@@ -577,10 +620,10 @@ public final class Wave10ForeignBoundaryCheck {
     for (int i = 0; i < 3; i++) {
       arraySeg.setLong(i * 8, vals[i]);
     }
-    Addr typeAddr = cString("L");
+    Addr typeAddr = cString("Wpp");
     InnerErrnoCode code = new InnerErrnoCode();
-    Thunk thunk = new Thunk(code.entry());
-    StableTable.StablePtr hptr = StableTable.RUNTIME.mkPtr(thunk);
+    Pap comparator = Pap.ofFunction(code.entry());
+    StableTable.StablePtr hptr = StableTable.RUNTIME.mkPtr(comparator);
     boolean hptrLive = true;
     Addr stubAddr = null;
     try {
@@ -595,6 +638,7 @@ public final class Wave10ForeignBoundaryCheck {
       hptrLive = false;
       innerMode = mode;
       INNER_CALLS.set(0);
+      innerSawPointerArgs = false;
       innerResult = Long.MIN_VALUE;
       DeviceErrno.set(outerPre);
       Object rc =
@@ -649,6 +693,13 @@ public final class Wave10ForeignBoundaryCheck {
           () -> {
             try {
               for (int i = 0; i < 200; i++) {
+                if (virtual) {
+                  // Unmount/remount across carrier threads every iteration
+                  // so errno isolation is proven across migration, not on
+                  // one pinned carrier.
+                  Thread.yield();
+                  java.util.concurrent.locks.LockSupport.parkNanos(1_000L);
+                }
                 int pre = 1000 + id * 50 + (i % 50);
                 DeviceErrno.set(pre);
                 Object pid =
@@ -729,6 +780,17 @@ public final class Wave10ForeignBoundaryCheck {
     check("w10fb-stdio-drained", !MallocOps.isCStdioDirty(), "still dirty");
     MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -3L);
     check("w10fb-stdio-marked", MallocOps.isCStdioDirty(), "mark missing");
+    // The pre-call mark bumps the epoch even when the cell is already
+    // dirty: a concurrent flusher that snapshotted the old sequence must
+    // not publish over this call's bytes (P1 interleaving). One downcall
+    // contributes exactly its pre and post marks.
+    MallocOps.markCStdioDirty();
+    long d0 = dirtySeq();
+    MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -3L);
+    check(
+        "w10fb-stdio-pre-advances",
+        dirtySeq() == d0 + 2,
+        "seq advanced by " + (dirtySeq() - d0) + ", want 2");
     drainStdio();
     // An fd-ordering call flushes exactly once before running; a pure call
     // never flushes. write(-1, ...) fails EBADF with no side effects.
@@ -786,4 +848,3 @@ public final class Wave10ForeignBoundaryCheck {
     }
   }
 }
-
