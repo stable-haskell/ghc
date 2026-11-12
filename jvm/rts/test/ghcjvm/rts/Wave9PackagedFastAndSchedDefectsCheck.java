@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -85,6 +86,7 @@ public final class Wave9PackagedFastAndSchedDefectsCheck {
     unitTracePreservedWhenFastUnset();
     schedulerTraceDiscardUnderFast();
     jarMainLifecycle();
+    reexecFastRuntimeForwarding();
     mainFastFlags();
     d147UnpublishedIdleNoRaise();
     d154FlushNeverSteppedNoBreach();
@@ -148,6 +150,78 @@ public final class Wave9PackagedFastAndSchedDefectsCheck {
           System.getProperty("ghcjvm.allowUserFfi") == null
               && !Boolean.getBoolean("ghcjvm.allowUserFfi"),
           "allowUserFfi=" + System.getProperty("ghcjvm.allowUserFfi"));
+    } finally {
+      if (prevFast == null) {
+        System.clearProperty("ghcjvm.fastRuntime");
+      } else {
+        System.setProperty("ghcjvm.fastRuntime", prevFast);
+      }
+      if (prevFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prevFfi);
+      }
+    }
+  }
+
+  /**
+   * P2-1: an explicit {@code -Dghcjvm.fastRuntime=...} survives {@link
+   * Reexec}'s genuine-exec argv. Unset stays unset on the child argv (so
+   * {@code JarMain}'s null-implies-true default enables the fast runtime
+   * without granting user FFI); an explicit {@code false} is forwarded
+   * byte-exact (so {@code JarMain} sees non-null and preserves slow mode).
+   * Exercises the real argv generation ({@code Reexec.execArgv}, which
+   * reads the live property via {@code Reexec.selectedFastRuntime}) plus
+   * the exact {@code JarMain.run} null-check conditional.
+   */
+  private static void reexecFastRuntimeForwarding() {
+    String prevFast = System.getProperty("ghcjvm.fastRuntime");
+    String prevFfi = System.getProperty("ghcjvm.allowUserFfi");
+    try {
+      // 1. Unset: Reexec leaves it off the child argv; JarMain's
+      // null-check then defaults to true, still without user FFI.
+      System.clearProperty("ghcjvm.fastRuntime");
+      System.clearProperty("ghcjvm.allowUserFfi");
+      List<String> unsetArgv =
+          Reexec.execArgv("<javaBin>", Path.of("/tmp/x/self.jar"), List.of());
+      check("reexec: unset leaves fastRuntime off child argv",
+          unsetArgv.stream().noneMatch(a -> a.startsWith("-Dghcjvm.fastRuntime=")),
+          "argv=" + unsetArgv);
+      // The exact JarMain.run conditional on the unset child property.
+      if (System.getProperty("ghcjvm.fastRuntime") == null) {
+        System.setProperty("ghcjvm.fastRuntime", "true");
+      }
+      check("reexec: unset child defaults to fastRuntime=true",
+          "true".equals(System.getProperty("ghcjvm.fastRuntime")),
+          "fast=" + System.getProperty("ghcjvm.fastRuntime"));
+      check("reexec: unset child still grants no user FFI",
+          System.getProperty("ghcjvm.allowUserFfi") == null
+              && !Boolean.getBoolean("ghcjvm.allowUserFfi"),
+          "allowUserFfi=" + System.getProperty("ghcjvm.allowUserFfi"));
+      check("reexec: unset child is fast", Main.isFastRuntime(),
+          "Main.isFastRuntime false under defaulted fastRuntime=true");
+
+      // 2. Explicit false: Reexec forwards it; JarMain sees non-null and
+      // preserves slow mode (explicit user opt-out survives re-exec).
+      System.setProperty("ghcjvm.fastRuntime", "false");
+      List<String> falseArgv =
+          Reexec.execArgv("<javaBin>", Path.of("/tmp/x/self.jar"), List.of());
+      check("reexec: explicit false is forwarded",
+          falseArgv.contains("-Dghcjvm.fastRuntime=false"),
+          "argv=" + falseArgv);
+      boolean wouldSet = System.getProperty("ghcjvm.fastRuntime") == null;
+      check("reexec: JarMain preserves explicit false (no force)", !wouldSet,
+          "null-check would overwrite explicit false");
+      check("reexec: explicit false keeps slow runtime", !Main.isFastRuntime(),
+          "fastRuntime=false must not enable fast alone");
+
+      // 3. Blank selections are not forwarded (safe non-blank rule).
+      System.setProperty("ghcjvm.fastRuntime", "  ");
+      List<String> blankArgv =
+          Reexec.execArgv("<javaBin>", Path.of("/tmp/x/self.jar"), List.of());
+      check("reexec: blank value stays off child argv",
+          blankArgv.stream().noneMatch(a -> a.startsWith("-Dghcjvm.fastRuntime=")),
+          "argv=" + blankArgv);
     } finally {
       if (prevFast == null) {
         System.clearProperty("ghcjvm.fastRuntime");
@@ -401,8 +475,12 @@ public final class Wave9PackagedFastAndSchedDefectsCheck {
    * D-154: a flush that never steps must not count the main drive's stale
    * {@code d.more}. Main ends at the cap with its root DONE and stale
    * {@code d.more==true}; the flush fiber is queued but never stepped, so
-   * the breach is false. Actual flush progress (main flush loop via
-   * {@code d.more}, foreign wait via {@code fd.more}) still breaches (D-114).
+   * the breach is false. The PRODUCTION flush drive ({@link
+   * Main#driveFlushLoop}, called by {@code Main.runIo}'s real drive/flush
+   * path) performs the reset itself — the test sets the dirty pre-state
+   * and never touches the flags, so removing the production reset fails
+   * this probe. Actual flush progress (main flush loop via {@code d.more},
+   * foreign wait via {@code fd.more}) still breaches (D-114).
    */
   private static void d154FlushNeverSteppedNoBreach() {
     String prevFfi = System.getProperty("ghcjvm.allowUserFfi");
@@ -410,16 +488,20 @@ public final class Wave9PackagedFastAndSchedDefectsCheck {
     try {
       System.clearProperty("ghcjvm.allowUserFfi");
       System.clearProperty("ghcjvm.fastRuntime");
+      boolean stopOnRootDone = Main.isFastRuntime();
+      check("d154: slow profile for the exhausted-cap probe", !stopOnRootDone,
+          "fast runtime active; 100000-step cap premise broken");
       Scheduler s = new Scheduler(1);
       Fiber root = s.newFiber(0);
       synchronized (RtsLock.LOCK) {
         root.state = FiberState.DONE;
       }
-      // Main drive at cap with stale more=true (last main step had work).
+      // Main drive ended AT the slow cap with stale more=true (its last
+      // step had work): the exact D-154 pre-state.
       Main.DriveState d = new Main.DriveState();
       d.steps = 100000;
       d.more = true;
-      // Flush drive: fresh, queued but never stepped (D-154 reset).
+      // Flush drive: queued but never stepped.
       Main.DriveState fd = new Main.DriveState();
       fd.steps = d.steps;
       Fiber ff = new Fiber(Abi.DEFAULT_FUEL, 64, false);
@@ -430,11 +512,15 @@ public final class Wave9PackagedFastAndSchedDefectsCheck {
         s.caps.get(0).runq.addLast(ff);
         ff.runQueueCap = 0;
       }
-      // The runIo fix resets both flags before the (zero-trip) flush loop.
-      d.more = false;
-      fd.more = false;
+      // THE PRODUCTION flush drive: resets the stale flags, runs the
+      // (zero-trip: fd.steps >= stepCap on entry) flush loop, waits
+      // foreign roots, and folds steps back. No test-side reset anywhere.
+      Main.driveFlushLoop(s, ff, d, fd, 100000, stopOnRootDone, s.exitRequest);
+      check("d154: production drive cleared the stale flags",
+          !d.more && !fd.more,
+          "d.more=" + d.more + " fd.more=" + fd.more);
       check("d154: never-stepped flush is not a breach",
-          !Main.flushBreach(true, d, fd, ff, false, s),
+          !Main.flushBreach(fd.steps >= 100000, d, fd, ff, stopOnRootDone, s),
           "d.more=" + d.more + " fd.more=" + fd.more);
       // Control: actual flush-loop progress still breaches (D-114).
       d.more = true;

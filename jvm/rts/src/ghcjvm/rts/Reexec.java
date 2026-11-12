@@ -57,6 +57,7 @@ import java.util.regex.Pattern;
  * when the manifest/VM grant is broken). A forged marker WITHOUT {@code
  * -Xrs} falls through to the exec path and re-execs exactly once with argv
  * {@code [javaBin, -Xrs, -Dghcjvm.reexec.xrs=true, resourceFlags...,
+ * -Dghcjvm.fastRuntime=<val> (only when explicitly set),
  * -jar, selfJar, ...args]} (validating the jar/args first; invalid input
  * refuses loudly). {@code resourceFlags} are the user's allowlisted caps
  * plus lease defaults ({@code -Xmx1g}, {@code -XX:ActiveProcessorCount=4})
@@ -99,6 +100,19 @@ public final class Reexec {
 
   /** Marker flag word placed in the exec argv. */
   static final String MARKER_FLAG = "-Dghcjvm.reexec.xrs=true";
+
+  /**
+   * Packaged fast-runtime property (Perf Wave 9-6 Part A): {@link JarMain}
+   * enables the pure-performance RTS paths when this property is null
+   * (null-implies-true) and preserves any explicit value. The pre-exec
+   * image must therefore carry an explicit user selection into the exec'd
+   * child, or {@code -Dghcjvm.fastRuntime=false} would be lost and come
+   * back as {@code true}.
+   */
+  static final String FAST_RUNTIME_PROPERTY = "ghcjvm.fastRuntime";
+
+  /** Flag prefix placing an explicit fast-runtime selection on the exec argv. */
+  static final String FAST_RUNTIME_FLAG_PREFIX = "-Dghcjvm.fastRuntime=";
 
   /**
    * Default caps for the exec'd image (declared runtime lease: heap 1g,
@@ -242,7 +256,9 @@ public final class Reexec {
   /**
    * Exec argv begins with the Java binary, {@code -Xrs}, and the verified
    * marker; it then carries reviewed resource flags, selected trace/path
-   * properties, and finally {@code -jar, selfJar, ...args}. Package-private:
+   * properties, an explicit {@code -Dghcjvm.fastRuntime} selection when one
+   * is set (absent otherwise, so the pinned unset shape is unchanged), and
+   * finally {@code -jar, selfJar, ...args}. Package-private:
    * the legacy shape is pinned by {@code ReexecCheck}; production callers go
    * through {@link #ensureGrants}.
    */
@@ -268,7 +284,7 @@ public final class Reexec {
   static List<String> execArgv(
       String javaBin, Path selfJar, List<String> args,
       List<String> resourceFlags, String tracePath, String javaTmpDir, String userHome) {
-    List<String> argv = new ArrayList<>(8 + resourceFlags.size() + args.size());
+    List<String> argv = new ArrayList<>(9 + resourceFlags.size() + args.size());
     argv.add(javaBin);
     argv.add("-Xrs");
     argv.add(MARKER_FLAG);
@@ -283,6 +299,10 @@ public final class Reexec {
     }
     if (userHome != null && !userHome.isBlank()) {
       argv.add("-Duser.home=" + userHome);
+    }
+    String fastRuntime = selectedFastRuntime();
+    if (fastRuntime != null) {
+      argv.add(FAST_RUNTIME_FLAG_PREFIX + fastRuntime);
     }
     argv.add("-jar");
     argv.add(selfJar.toAbsolutePath().toString());
@@ -390,6 +410,33 @@ public final class Reexec {
     if (ownedTmpDir == null || ownedTmpDir.isBlank() || !ownedTmpDir.startsWith("/")) return null;
     if (ownedTmpDir.indexOf('\0') >= 0) return null;
     return ownedTmpDir;
+  }
+
+  /**
+   * Explicit fast-runtime selection to carry into the exec'd image. Reads
+   * the live {@code ghcjvm.fastRuntime} system property and returns the
+   * validated value, or null when unset, blank, or unsafe (the child then
+   * applies {@link JarMain}'s null-implies-true default). Accepts {@code
+   * true}/{@code false} and any other safe single-token value (no
+   * whitespace or ISO control, so the flag stays one argv element with no
+   * shell to split it); anything else is dropped, never forwarded raw.
+   * Package-private for the checks.
+   */
+  static String selectedFastRuntime() {
+    String value = System.getProperty(FAST_RUNTIME_PROPERTY);
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    if ("true".equals(value) || "false".equals(value)) {
+      return value;
+    }
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+        return null;
+      }
+    }
+    return value;
   }
 
   static boolean allowlistedResourceFlag(String arg) {

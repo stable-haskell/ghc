@@ -645,28 +645,7 @@ public final class Main {
             Fiber ff = s.newRoot(0, fuel, stackLimit, checking, flushInfo, false);
             DriveState fd = new DriveState();
             fd.steps = d.steps;
-            // D-154: a flush that never steps must not count the main
-            // drive's stale `d.more`. The main drive may end at stepCap
-            // with its root DONE (stopOnRootDone) and `d.more == true`
-            // from its last step; the flush loop below runs 0 times
-            // (`fd.steps >= stepCap` on entry) and `flushBreach` would
-            // read the stale flag as a flush breach. Reset the shared
-            // terminal flag (and the fresh flush drive flag) so a breach
-            // requires actual flush progress: D-114 still fires when the
-            // cap is crossed inside the flush loop (`d.more`) or its
-            // foreign wait (`fd.more` via awaitForeignRoot).
-            d.more = false;
-            fd.more = false;
-            while (fd.steps < stepCap
-                && s.exitRequest == exitReq
-                && (!stopOnRootDone || ff.state != FiberState.DONE)
-                && (d.more = s.stepCapability(0))) {
-              fd.steps++;
-            }
-            if (!stopOnRootDone || ff.state != FiberState.DONE) {
-              awaitForeignRoot(s, ff, fd, exitReq);
-            }
-            d.steps = fd.steps;
+            driveFlushLoop(s, ff, d, fd, stepCap, stopOnRootDone, exitReq);
             boolean breach = flushBreach(fd.steps >= stepCap, d, fd, ff, stopOnRootDone, s);
             if (breach && mainClean) {
               o.guardBreach = true;
@@ -764,6 +743,42 @@ public final class Main {
    */
   static void awaitForeignRoot(Scheduler s, Fiber f, DriveState d) {
     awaitForeignRoot(s, f, d, null);
+  }
+
+  /**
+   * Post-main shutdown-flush drive: the production flush loop runIo
+   * executes after the main drive (same SR1 step cap, shared
+   * terminal flag). Resets both drive flags, steps the flush fiber to
+   * the cap, waits foreign roots, and folds the flush steps back into
+   * the shared cursor. Package-visible: the real drive/flush path calls
+   * this, and the tier-1 D-154 regression probe enters here (never a
+   * hand-rolled reset) to prove the production code itself clears a
+   * stale main-drive flag before a zero-trip flush loop.
+   */
+  static void driveFlushLoop(Scheduler s, Fiber ff, DriveState d, DriveState fd,
+      int stepCap, boolean stopOnRootDone, RuntimeExitControl.Request exitReq) {
+    // D-154: a flush that never steps must not count the main
+    // drive's stale `d.more`. The main drive may end at stepCap
+    // with its root DONE (stopOnRootDone) and `d.more == true`
+    // from its last step; the flush loop below runs 0 times
+    // (`fd.steps >= stepCap` on entry) and `flushBreach` would
+    // read the stale flag as a flush breach. Reset the shared
+    // terminal flag (and the fresh flush drive flag) so a breach
+    // requires actual flush progress: D-114 still fires when the
+    // cap is crossed inside the flush loop (`d.more`) or its
+    // foreign wait (`fd.more` via awaitForeignRoot).
+    d.more = false;
+    fd.more = false;
+    while (fd.steps < stepCap
+        && s.exitRequest == exitReq
+        && (!stopOnRootDone || ff.state != FiberState.DONE)
+        && (d.more = s.stepCapability(0))) {
+      fd.steps++;
+    }
+    if (!stopOnRootDone || ff.state != FiberState.DONE) {
+      awaitForeignRoot(s, ff, fd, exitReq);
+    }
+    d.steps = fd.steps;
   }
 
   /**
