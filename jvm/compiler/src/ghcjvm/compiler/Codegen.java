@@ -668,12 +668,80 @@ final class Codegen {
   }
 
   /**
-   * Wave 9-3 region support: the inline-primop test for
-   * {@link Wave9Region#trivialScrutinee}. Kept as a forwarder so the
-   * block-primop set stays defined exactly once.
+   * Wave 9-3 region support: the strict scrutinee-primop allowlist for
+   * {@link Wave9Region#trivialScrutinee}. A scrutinee evaluates in a
+   * non-tail continuation, where several primop handlers push a
+   * {@code RETURN_POINT} block (suspending, catching, forking, STM, and
+   * foreign primops among them). The Tail-position {@link #BLOCK_PRIMOPS}
+   * denylist is therefore unsound here: only primops that provably never
+   * allocate a resume block in scrutinee position pass — constructor
+   * pseudo-ops, unhandled primops with a registered spec (plain-emitter
+   * lowering), and handlers from the ten pure straight-line families below
+   * (verified to never call {@code pushReturnFrameIfNeeded} or
+   * {@code newBlock}).
    */
+  private static final Set<String> INLINE_SCRUT_HANDLER_PRIMOPS = new HashSet<>();
+  private static final Object INLINE_SCRUT_LOCK = new Object();
+  private static volatile boolean inlineScrutReady;
+
+  private static void ensureInlineScrutHandlers() {
+    if (!inlineScrutReady) {
+      synchronized (INLINE_SCRUT_LOCK) {
+        if (!inlineScrutReady) {
+          List<PrimopFamilySpi> fams = List.of(new IntFamily(), new WordFamily(),
+              new SizedFamily(), new FloatFamily(), new DoubleFamily(), new CharFamily(),
+              new ByteArrayFamily(), new ArrayFamily(), new MutVarFamily(),
+              new TagToEnumFamily());
+          for (PrimopFamilySpi fam : fams) {
+            INLINE_SCRUT_HANDLER_PRIMOPS.addAll(fam.handlers().keySet());
+          }
+          inlineScrutReady = true;
+        }
+      }
+    }
+  }
+
   static boolean inlineOpForRegion(OpE op) {
-    return isInlineOp(op);
+    String kind = op.op().k();
+    if ("constructor".equals(kind)) {
+      return true;
+    }
+    if (!"primop".equals(kind) || Primops.specOrNull(op.op().name()) == null) {
+      return false;
+    }
+    String name = op.op().name();
+    if (!handlers().containsKey(name)) {
+      return true;
+    }
+    ensureInlineScrutHandlers();
+    return INLINE_SCRUT_HANDLER_PRIMOPS.contains(name);
+  }
+
+  /**
+   * Whether a nullary application names a method-local join or known
+   * function. Such calls outline in scrutinee (non-tail) position — a
+   * {@code LocalFn} call pushes a return block, and a join transfer abandons
+   * the current method — so no mentioning case may carry one as its
+   * scrutinee. Plain locals, top-level functions, and PAP values lower
+   * block-free and stay allowed.
+   */
+  private static boolean namesLocalOrJoinCall(App app, Method m) {
+    String key = app.fun().key();
+    return m.fns.containsKey(key) || m.joins.containsKey(key)
+        || m.known.contains(app.fun());
+  }
+
+  /**
+   * The scrutinee-position form of {@link #namesLocalOrJoinCall}: unwraps
+   * ticks, then refuses a nullary application of a local join or known
+   * function.
+   */
+  private static boolean scrutineeNamesLocalOrJoin(Expr scrut, Method m) {
+    Expr e = scrut;
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e instanceof App a && a.args().isEmpty() && namesLocalOrJoinCall(a, m);
   }
 
   /**
@@ -689,19 +757,19 @@ final class Codegen {
    * continuation blocks ({@code LetE} closures, non-tail calls, or
    * {@code materialize} joins) across the inline fast path and {@code enterThenCase}.
    */
-  private static boolean allocatesNoBlocks(CaseE c, int depth) {
+  private static boolean allocatesNoBlocks(CaseE c, int depth, Method m) {
     if (depth <= 0 || c.alts().size() > 6) {
       return false;
     }
     for (Alt a : c.alts()) {
-      if (!allocatesNoBlocksExpr(a.rhs(), depth - 1)) {
+      if (!allocatesNoBlocksExpr(a.rhs(), depth - 1, m)) {
         return false;
       }
     }
     return true;
   }
 
-  private static boolean allocatesNoBlocksExpr(Expr e, int depth) {
+  private static boolean allocatesNoBlocksExpr(Expr e, int depth, Method m) {
     if (depth <= 0) {
       return false;
     }
@@ -710,49 +778,52 @@ final class Codegen {
       case LitE ignored -> true;
       case ConE ignored -> true;
       case OpE op -> isInlineOp(op);
-      case TickE t -> allocatesNoBlocksExpr(t.body(), depth - 1);
+      case TickE t -> allocatesNoBlocksExpr(t.body(), depth - 1, m);
       case LetE l -> {
         if (l.noEscape()) {
           // Wave 9-3: a bounded intra-method local join lowers inline (no
           // block method in either copy), so it allocates no blocks exactly
           // when its shape, jump positions, and both copies do. The static
-          // predicate is intentionally optimistic about the dynamic cover:
-          // when the region later refuses to commit, both copies outline the
-          // join exactly as before, which stays correct and bounded.
-          yield inlineRegionNoBlocks(l, depth);
+          // predicate is intentionally optimistic about the method-local
+          // state: when the region later refuses to commit, both copies
+          // outline the join exactly as before, which stays correct and
+          // bounded.
+          yield inlineRegionNoBlocks(l, depth, m);
         }
         for (Bind b : l.binds()) {
           if (!(b.rhs() instanceof ConRhs)) {
             yield false;
           }
         }
-        yield allocatesNoBlocksExpr(l.body(), depth - 1);
+        yield allocatesNoBlocksExpr(l.body(), depth - 1, m);
       }
       case CaseE inner -> {
         boolean scrutInline = switch (inner.scrut()) {
-          case App a -> a.args().isEmpty();
+          // P1: a nullary call of a local known function or join outlines
+          // in this (non-tail) position, so it is not an inline scrutinee.
+          case App a -> a.args().isEmpty() && !namesLocalOrJoinCall(a, m);
           case OpE op -> isInlineOp(op);
           case LitE ignored -> true;
           case ConE ignored -> true;
           default -> false;
         };
-        yield scrutInline && allocatesNoBlocks(inner, depth);
+        yield scrutInline && allocatesNoBlocks(inner, depth, m);
       }
     };
   }
 
   /**
    * Wave 9-3: whether a no-escape join group allocates no blocks because it
-   * lowers inline in the current method. The structural plan must hold with
-   * the empty (purely static) cover, every gated case must pass the same
-   * {@link #allocatesNoBlocks} gate the dynamic commit re-checks, and both
-   * the join right-hand side and the body must themselves allocate no
-   * blocks. The local-slot estimator needs no change for the inline shape:
-   * it already charges the outlined cost (free variables plus arguments plus
-   * both copies), which upper-bounds the inline cost (parameter slots plus
-   * both copies), so the {@code smallFrame} budget stays sound.
+   * lowers inline in the current method. The structural plan must hold
+   * purely statically, every mentioning case's scrutinee must be
+   * method-local-block-free, and both the join right-hand side and the body
+   * must themselves allocate no blocks. The local-slot estimator needs no
+   * change for the inline shape: it already charges the outlined cost (free
+   * variables plus arguments plus both copies), which upper-bounds the
+   * inline cost (parameter slots plus both copies), so the {@code smallFrame}
+   * budget stays sound.
    */
-  private static boolean inlineRegionNoBlocks(LetE l, int depth) {
+  private static boolean inlineRegionNoBlocks(LetE l, int depth, Method m) {
     if (depth <= 1) {
       return false;
     }
@@ -760,17 +831,17 @@ final class Codegen {
     if (plan == null) {
       return false;
     }
-    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan, Set.of());
+    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan);
     if (!jumps.ok() || jumps.jumps() == 0) {
       return false;
     }
-    for (CaseE g : plan.gated()) {
-      if (!allocatesNoBlocks(g, depth - 1)) {
+    for (CaseE c : Wave9Region.mentioningCases(plan)) {
+      if (scrutineeNamesLocalOrJoin(c.scrut(), m)) {
         return false;
       }
     }
-    return allocatesNoBlocksExpr(plan.closure().body(), depth - 1)
-        && allocatesNoBlocksExpr(l.body(), depth - 1);
+    return allocatesNoBlocksExpr(plan.closure().body(), depth - 1, m)
+        && allocatesNoBlocksExpr(l.body(), depth - 1, m);
   }
 
   /**
@@ -1285,7 +1356,7 @@ final class Codegen {
           && inlinedCases < 3
           && c.alts().size() <= 6
           && outer instanceof Tail
-          && allocatesNoBlocks(c, 16);
+          && allocatesNoBlocks(c, 16, this);
     }
 
     /**
@@ -2972,10 +3043,12 @@ final class Codegen {
    * the exact same enclosing loop/tail context, so a tail jump back to an
    * enclosing {@code selfTailCall}/{@code selfTailCallJoin} loop target still
    * sees the intra-method loop head. The commit is atomic: every mentioning
-   * case provably dispatches in this method (unconditional shapes, or gated
-   * cases covered by the shared split budget), so no child block method can
-   * reference the method-local label. Returns false without emitting anything
-   * when any gate refuses; the caller then lowers the join as a block.
+   * case provably dispatches in this method with zero enter-then-case
+   * continuation block, every mentioning scrutinee provably emits
+   * block-free, and the inlined copies stay under the let-spill budget, so
+   * no child block method can reference the method-local label. Returns
+   * false without emitting anything when any gate refuses; the caller then
+   * lowers the join as a block.
    */
   private boolean tryInlineRegion(LetE let, Cont k, Method m) throws Failure {
     Wave9Region.RegionPlan plan = Wave9Region.analyze(let);
@@ -2988,15 +3061,23 @@ final class Codegen {
     if (m.inlinedCases + plan.tCount() > 3) {
       return false;
     }
-    for (CaseE g : plan.gated()) {
-      if (!m.canInlineCase(g, k)) {
+    // P2: the inlined copies emit nested lets into this same method, so the
+    // deepest copy must stay under the spill threshold. m.letDepth already
+    // counts this very let (Codegen.let incremented before letInline).
+    if (m.letDepth + plan.maxChildLetDepth() >= LET_SPILL_THRESHOLD) {
+      return false;
+    }
+    // P1: a nullary call of a local known function or join outlines in
+    // scrutinee position, so no mentioning case may carry one.
+    for (CaseE c : Wave9Region.mentioningCases(plan)) {
+      if (scrutineeNamesLocalOrJoin(c.scrut(), m)) {
         return false;
       }
     }
     if (m.inlinedWhnfNodes + plan.nodeTotal() > MAX_PROVEN_METHOD_NODES) {
       return false;
     }
-    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan, Wave9Region.coverFor(plan));
+    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan);
     if (!jumps.ok() || jumps.jumps() == 0) {
       return false;
     }
@@ -6226,6 +6307,14 @@ final class Codegen {
         throw new Failure("empty case alternatives lower as the scrutinee, never dispatch");
       }
       Alt alt = c.alts().get(c.alts().size() - 1);
+      if (alt.c().equals("data") && alt.con() != null) {
+        // Describe the matched constructor so the linker knows it even when
+        // this module never allocates one (same as the alg branch below).
+        if (doc.constructors().get(alt.con().key()) == null) {
+          throw new Failure("constructor " + alt.con() + " has no descriptor");
+        }
+        cons.computeIfAbsent(alt.con().key(), x -> cons.size());
+      }
       int need = 0;
       for (Binder b : alt.binders()) {
         if (!isVoidFormal(b)) {

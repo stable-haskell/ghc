@@ -289,6 +289,12 @@ public final class Primops {
     return s;
   }
 
+  /** The Spec for {@code name}, or {@code null} when no family registered it. */
+  public static Spec specOrNull(String name) {
+    Codegen.ensureHandlers();
+    return SPECS.get(name);
+  }
+
   /** Snapshot of registered primop names (deterministic order for freeze checks). */
   public static List<String> names() {
     return SPECS.keySet().stream().sorted().toList();

@@ -100,6 +100,26 @@ public final class Wave9LoopRegionCheck {
     } catch (Throwable t) {
       check("w9r: negatives run", false, String.valueOf(t));
     }
+    try {
+      boxedJoinRegion();
+    } catch (Throwable t) {
+      check("w9r: boxed join runs", false, String.valueOf(t));
+    }
+    try {
+      callScrutineeRegion();
+    } catch (Throwable t) {
+      check("w9r: worker scrutinee runs", false, String.valueOf(t));
+    }
+    try {
+      yieldScrutineeRegion();
+    } catch (Throwable t) {
+      check("w9r: yield scrutinee runs", false, String.valueOf(t));
+    }
+    try {
+      letDepthSweep();
+    } catch (Throwable t) {
+      check("w9r: let depth sweep runs", false, String.valueOf(t));
+    }
     return FAILURES.size();
   }
 
@@ -700,9 +720,7 @@ public final class Wave9LoopRegionCheck {
     Wave9Region.RegionPlan scrutPlan =
         Wave9Region.analyze(tinyRegion(false, scrutJump));
     check("w9r: scrutinee jumps refuse the region",
-        scrutPlan == null
-            || !Wave9Region.checkJumps(scrutPlan, Wave9Region.coverFor(scrutPlan)).ok(),
-        "");
+        scrutPlan == null || !Wave9Region.checkJumps(scrutPlan).ok(), "");
     // A binder shadowing the join key refuses, so it can never alias a jump.
     CaseE shadowed = new CaseE(new App(lid("other"), List.of()),
         new Binder(j, INT, false), new AltType("prim", 0, null, Rep.INT),
@@ -710,9 +728,7 @@ public final class Wave9LoopRegionCheck {
     Wave9Region.RegionPlan shadowPlan =
         Wave9Region.analyze(tinyRegion(false, shadowed));
     check("w9r: shadowing binders refuse the region",
-        shadowPlan == null
-            || !Wave9Region.checkJumps(shadowPlan, Wave9Region.coverFor(shadowPlan)).ok(),
-        "");
+        shadowPlan == null || !Wave9Region.checkJumps(shadowPlan).ok(), "");
     // Multi-join groups keep the outlined blocks and run exactly.
     Compiled c = compileDoc(twoJoinDoc());
     List<MethodModel> blocks = blockMethods(ClassFile.of().parse(c.bytes()));
@@ -776,6 +792,217 @@ public final class Wave9LoopRegionCheck {
     ctors.put(intBoxCtor().id().key(), intBoxCtor());
     return new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(entry))), ctors,
         Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  // --------------------------------------- senior-review findings (P1 x2, P2)
+
+  /**
+   * P1 #1: {@code let-no-escape j n = n in case boxed of I n -> j n}. The
+   * algebraic case over a possibly-unevaluated scrutinee must never take
+   * the inline region: the fast path emits an {@code enterThenCase} slow
+   * copy in a block method that has no region label. Both inputs run
+   * exactly.
+   */
+  private static Doc boxedJoinDoc() {
+    Ident arg = lid("barg");
+    Ident j = lid("bj");
+    Ident n = lid("bn");
+    Ident wild = lid("bwild");
+    Bind jb = new Bind(localBinder(j, INT),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(n, INT)),
+            new App(n, List.of()), List.of(Rep.INT), false));
+    CaseE dispatch = new CaseE(new App(arg, List.of()),
+        localBinder(wild, LIFTED), new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conId(MODULE, "I"), null, List.of(localBinder(n, INT)),
+            new App(j, List.of(new VarArg(n))))));
+    LetE region = new LetE(true, false, List.of(jb), dispatch);
+    Bind entry = fun(gid(MODULE, "boxedJoin"), List.of(localBinder(arg, LIFTED)),
+        List.of(Rep.INT), region);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(intBoxCtor().id().key(), intBoxCtor());
+    return new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(entry))), ctors,
+        Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static void boxedJoinRegion() throws Exception {
+    Compiled c = compileDoc(boxedJoinDoc());
+    try {
+      Loader.check(c.cg().className, c.cg().className, c.bytes());
+      check("w9r: p1a boxed join passes Loader.check", true, "");
+    } catch (Loader.Rejected rej) {
+      check("w9r: p1a boxed join passes Loader.check", false, String.valueOf(rej));
+    }
+    Info entry = linkEntry(c, "boxedJoin", 1, List.of("lifted"), List.of("int"));
+    RunOutcome con = runToDone(entry, new Object[] {boxOf(7L)}, new long[] {}, 1_000_000L);
+    check("w9r: p1a boxed Con runs to DONE", con.status() == Abi.DONE,
+        "status=" + con.status() + " fault=" + con.fiber().faultMessage());
+    check("w9r: p1a boxed Con answers 7", con.fiber().w[0] == 7L, "w0=" + con.fiber().w[0]);
+    SeedThunk code = new SeedThunk(boxOf(7L));
+    Thunk lazyBox = new Thunk(code.self);
+    RunOutcome thunk = runToDone(entry, new Object[] {lazyBox}, new long[] {}, 1_000_000L);
+    check("w9r: p1a thunk runs to DONE", thunk.status() == Abi.DONE,
+        "status=" + thunk.status() + " fault=" + thunk.fiber().faultMessage());
+    check("w9r: p1a thunk answers 7", thunk.fiber().w[0] == 7L, "w0=" + thunk.fiber().w[0]);
+    check("w9r: p1a thunk evaluates exactly once", code.calls == 1, "calls=" + code.calls);
+  }
+
+  /**
+   * P1 #2a: {@code let-no-escape j n = n in case worker 7 ... of n# -> j n#}.
+   * A non-tail call scrutinee in a primitive case outlines (nine word
+   * arguments defeat the direct-call budget, so the bounce path takes a
+   * return block), so the region must refuse and the join outlines with it.
+   */
+  private static Doc callJoinDoc() {
+    List<Binder> formals = new ArrayList<>();
+    List<Arg> callArgs = new ArrayList<>();
+    for (int k = 0; k < 9; k++) {
+      Ident a = lid("warg" + k);
+      formals.add(localBinder(a, INT));
+      callArgs.add(new LitArg(intLit(k == 0 ? "7" : "0")));
+    }
+    Ident w = gid(MODULE, "wk");
+    Bind worker = fun(w, formals, INT, new App(formals.get(0).id(), List.of()));
+    Ident j = lid("cj");
+    Ident n = lid("cn");
+    Bind jb = new Bind(localBinder(j, INT),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(n, INT)),
+            new App(n, List.of()), List.of(Rep.INT), false));
+    CaseE dispatch = new CaseE(new App(w, callArgs),
+        localBinder(n, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(j, List.of(new VarArg(n))))));
+    LetE region = new LetE(true, false, List.of(jb), dispatch);
+    Bind entry = fun(gid(MODULE, "callJoin"), List.of(localBinder(lid("carg"), LIFTED)),
+        List.of(Rep.INT), region);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(intBoxCtor().id().key(), intBoxCtor());
+    return new Doc("u", MODULE, List.of(),
+        List.of(new BindGroup(false, List.of(worker, entry))), ctors,
+        Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static void callScrutineeRegion() throws Exception {
+    Compiled c = compileDoc(callJoinDoc());
+    try {
+      Loader.check(c.cg().className, c.cg().className, c.bytes());
+      check("w9r: p1b worker scrutinee passes Loader.check", true, "");
+    } catch (Loader.Rejected rej) {
+      check("w9r: p1b worker scrutinee passes Loader.check", false, String.valueOf(rej));
+    }
+    Info entry = linkEntry(c, "callJoin", 1, List.of("lifted"), List.of("int"));
+    RunOutcome out =
+        runToDone(entry, new Object[] {boxOf(0L)}, new long[] {}, 1_000_000L);
+    check("w9r: p1b worker scrutinee runs to DONE", out.status() == Abi.DONE,
+        "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+    check("w9r: p1b worker scrutinee answers 7", out.fiber().w[0] == 7L,
+        "w0=" + out.fiber().w[0]);
+  }
+
+  /**
+   * P1 #2b: {@code let-no-escape j n = n in case yield# s of s' -> j 7#}. A
+   * suspending handler primop in multi scrutinee position pushes a return
+   * frame, so the region must refuse and the join outlines with it.
+   */
+  private static Doc yieldJoinDoc() {
+    Ident st0 = voidToken("W9X", "st");
+    Ident j = lid("yj");
+    Ident s = lid("ys");
+    Ident yn = lid("yn");
+    Bind jb = new Bind(localBinder(j, INT),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(yn, INT)),
+            new App(yn, List.of()), List.of(Rep.INT), false));
+    CaseE dispatch = new CaseE(
+        new OpE(primop("yield#"), List.of(new VarArg(st0)), List.of(), null),
+        voidBinder(s), new AltType("multi", 2, null, null),
+        List.of(new Alt("data", conId(MODULE, "Nil"), null, List.of(),
+            new App(j, List.of(new LitArg(intLit("7")))))));
+    LetE region = new LetE(true, false, List.of(jb), dispatch);
+    Bind entry = fun(gid(MODULE, "yieldJoin"), List.of(localBinder(lid("yarg"), LIFTED)),
+        List.of(Rep.INT), region);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(intBoxCtor().id().key(), intBoxCtor());
+    ctors.put(nilCtor().id().key(), nilCtor());
+    Map<String, External> externals =
+        Map.of(st0.key(), new External(st0, 0, "", "", List.of(), false));
+    return new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(entry))), ctors,
+        Map.of(), externals, new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static void yieldScrutineeRegion() throws Exception {
+    Compiled c = compileDoc(yieldJoinDoc());
+    try {
+      Loader.check(c.cg().className, c.cg().className, c.bytes());
+      check("w9r: p1b yield scrutinee passes Loader.check", true, "");
+    } catch (Loader.Rejected rej) {
+      check("w9r: p1b yield scrutinee passes Loader.check", false, String.valueOf(rej));
+    }
+    Info entry = linkEntry(c, "yieldJoin", 1, List.of("lifted"), List.of("int"));
+    RunOutcome out =
+        runToDone(entry, new Object[] {boxOf(0L)}, new long[] {}, 1_000_000L);
+    check("w9r: p1b yield scrutinee runs to DONE", out.status() == Abi.DONE,
+        "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+    check("w9r: p1b yield scrutinee answers 7", out.fiber().w[0] == 7L,
+        "w0=" + out.fiber().w[0]);
+    check("w9r: p1b yield scrutinee yields at least once", out.yields() >= 1,
+        "yields=" + out.yields());
+  }
+
+  /**
+   * P2 #3: {@code N} enclosing constructor lets around {@code let-no-escape
+   * j n = n in let x = I 7 in j 7#}. Past the spill threshold the inner let
+   * would outline into a child block without the region label; the region
+   * must refuse (or spill first) instead. Boundary sweep around
+   * {@code LET_SPILL_THRESHOLD = 150}.
+   */
+  private static Doc depthDoc(int enclosing) {
+    Ident j = lid("dj");
+    Ident n = lid("dn");
+    Bind jb = new Bind(localBinder(j, INT),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(n, INT)),
+            new App(n, List.of()), List.of(Rep.INT), false));
+    Ident x = lid("dx");
+    Expr body = new LetE(false, false,
+        List.of(new Bind(localBinder(x, LIFTED),
+            new ConRhs("none", conId(MODULE, "I"), List.of(new LitArg(intLit("7"))),
+                List.of()))),
+        new App(j, List.of(new LitArg(intLit("7")))));
+    LetE region = new LetE(true, false, List.of(jb), body);
+    Expr e = region;
+    for (int k = 0; k < enclosing; k++) {
+      Ident v = lid("dw" + k);
+      e = new LetE(false, false,
+          List.of(new Bind(localBinder(v, LIFTED),
+              new ConRhs("none", conId(MODULE, "I"), List.of(new LitArg(intLit("7"))),
+                  List.of()))),
+          e);
+    }
+    Bind entry = fun(gid(MODULE, "depth" + enclosing),
+        List.of(localBinder(lid("darg"), LIFTED)), List.of(Rep.INT), e);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(intBoxCtor().id().key(), intBoxCtor());
+    return new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(entry))),
+        ctors, Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static void letDepthSweep() throws Exception {
+    for (int enclosing : new int[] {148, 149, 150, 151}) {
+      Compiled c = compileDoc(depthDoc(enclosing));
+      try {
+        Loader.check(c.cg().className, c.cg().className, c.bytes());
+        check("w9r: p2 depth " + enclosing + " passes Loader.check", true, "");
+      } catch (Loader.Rejected rej) {
+        check("w9r: p2 depth " + enclosing + " passes Loader.check", false,
+            String.valueOf(rej));
+      }
+      Info entry =
+          linkEntry(c, "depth" + enclosing, 1, List.of("lifted"), List.of("int"));
+      RunOutcome out =
+          runToDone(entry, new Object[] {boxOf(0L)}, new long[] {}, 1_000_000L);
+      check("w9r: p2 depth " + enclosing + " runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w9r: p2 depth " + enclosing + " answers 7", out.fiber().w[0] == 7L,
+          "w0=" + out.fiber().w[0]);
+    }
   }
 
   private record RunOutcome(Fiber fiber, int status, int yields, long pushedBefore) {}
