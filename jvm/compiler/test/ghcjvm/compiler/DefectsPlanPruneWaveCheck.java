@@ -30,10 +30,12 @@ import java.util.zip.ZipOutputStream;
 /**
  * Wave regression for defects D-162, D-163, D-173, and D-181.
  *
- * <p>D-162: a bind group mixing {@code binds} with group-level {@code
- * binder}/{@code rhs} is refused (both decoy directions), while the
- * valid legacy group-level shape and the valid {@code kind=bind}
- * shape keep selecting.
+ * <p>D-162: only {@code kind:"bind"} groups count (walked via {@code
+ * binds}; {@code kind:"string"} stays ignored). Group-level {@code
+ * binder}/{@code rhs} does not exist in JSTG v2, so any group carrying
+ * it (with or without {@code binds}, under any {@code kind}) refuses
+ * with {@code no admitted binding} in both decoy directions, while the
+ * valid {@code kind:"bind"} shape keeps selecting.
  *
  * <p>D-163/D-173: one canonical decimal rule ({@code b0} or {@code
  * b[1-9][0-9]*} within {@code int}) is shared by {@link PlanVerify},
@@ -174,39 +176,76 @@ public final class DefectsPlanPruneWaveCheck {
   // ---- D-162: mixed bind groups refuse ----
 
   private static void d162() throws Exception {
-    String group = "{\"binder\":{\"id\":" + WPLUS_ID + "},\"rhs\":{\"kind\":\"closure\"}}";
     String binds =
         "{\"binds\":[" + entryFor(WPLUS_ID) + "],\"kind\":\"bind\",\"rec\":false}";
     // NB: group keys in canonical (sorted) order: the RTS JSON reader
-    // refuses unsorted keys at parse, so only a sorted mixed group
-    // reaches the D-162 presence gate.
+    // refuses unsorted keys at parse, so only a sorted group reaches
+    // the D-162 presence gate.
+    String legacyGroup =
+        "{\"binder\":{\"id\":" + WPLUS_ID + "},\"rhs\":{\"kind\":\"closure\"}}";
+    String bindKindLegacy = "{\"binder\":{\"id\":" + WPLUS_ID
+        + "},\"kind\":\"bind\",\"rhs\":{\"kind\":\"closure\"}}";
+    String noKindBinds = "{\"binds\":[" + entryFor(WPLUS_ID) + "]}";
+    String wrongKindBinds =
+        "{\"binds\":[" + entryFor(WPLUS_ID) + "],\"kind\":\"rec\"}";
+    String stringGroup = "{\"binder\":{\"id\":" + WOTHER_ID
+        + "},\"bytes\":\"AA==\",\"kind\":\"string\"}";
     String mixedBindsWorker = "{\"binder\":{\"id\":" + WOTHER_ID + "},\"binds\":["
         + entryFor(WPLUS_ID) + "],\"kind\":\"bind\",\"rhs\":{\"kind\":\"closure\"}}";
     String mixedGroupWorker = "{\"binder\":{\"id\":" + WPLUS_ID + "},\"binds\":["
         + entryFor(WOTHER_ID) + "],\"kind\":\"bind\",\"rhs\":{\"kind\":\"closure\"}}";
 
-    String docGroup = "{\"bindings\":[" + group + "]}";
-    check("D-162 group-level binding selects",
-        selectAccepts(planForDoc(docGroup, "wplus", "b0"), docGroup));
     String docBinds = "{\"bindings\":[" + binds + "]}";
     check("D-162 binds-list binding selects",
         selectAccepts(planForDoc(docBinds, "wplus", "b0"), docBinds));
+
+    String docStringPlus = "{\"bindings\":[" + stringGroup + "," + binds + "]}";
+    check("D-162 string group ignored alongside binds selects",
+        selectAccepts(planForDoc(docStringPlus, "wplus", "b0"), docStringPlus));
+    String docStringOnly = "{\"bindings\":[" + stringGroup + "]}";
+    check("D-162 string-only doc counts no bindings",
+        !selectAccepts(planForDoc(docStringOnly, "wplus", "b0"), docStringOnly));
+
+    String docLegacy = "{\"bindings\":[" + legacyGroup + "]}";
+    String refusalLegacy =
+        selectRefusal(planForDoc(docLegacy, "wplus", "b0"), docLegacy);
+    check("D-162 group-level binder/rhs without binds refuses",
+        refusalLegacy != null && refusalLegacy.contains("no admitted binding"),
+        refusalLegacy);
+    String docBindKindLegacy = "{\"bindings\":[" + bindKindLegacy + "]}";
+    String refusalBindKind =
+        selectRefusal(planForDoc(docBindKindLegacy, "wplus", "b0"), docBindKindLegacy);
+    check("D-162 group-level binder/rhs with kind bind refuses",
+        refusalBindKind != null && refusalBindKind.contains("no admitted binding"),
+        refusalBindKind);
+    String docNoKind = "{\"bindings\":[" + noKindBinds + "]}";
+    String refusalNoKind =
+        selectRefusal(planForDoc(docNoKind, "wplus", "b0"), docNoKind);
+    check("D-162 binds with missing kind refuses",
+        refusalNoKind != null && refusalNoKind.contains("no admitted binding"),
+        refusalNoKind);
+    String docWrongKind = "{\"bindings\":[" + wrongKindBinds + "]}";
+    String refusalWrongKind =
+        selectRefusal(planForDoc(docWrongKind, "wplus", "b0"), docWrongKind);
+    check("D-162 binds with wrong kind refuses",
+        refusalWrongKind != null && refusalWrongKind.contains("no admitted binding"),
+        refusalWrongKind);
 
     String docMixedA = "{\"bindings\":[" + mixedBindsWorker + "]}";
     String refusalA =
         selectRefusal(planForDoc(docMixedA, "wplus", "b0"), docMixedA);
     check("D-162 worker only inside binds plus group-level decoy refuses",
-        refusalA != null && refusalA.contains("mixed bind group"), refusalA);
+        refusalA != null && refusalA.contains("no admitted binding"), refusalA);
     String docMixedB = "{\"bindings\":[" + mixedGroupWorker + "]}";
     String refusalB =
         selectRefusal(planForDoc(docMixedB, "wplus", "b0"), docMixedB);
     check("D-162 group-level worker plus binds refuses",
-        refusalB != null && refusalB.contains("mixed bind group"), refusalB);
+        refusalB != null && refusalB.contains("no admitted binding"), refusalB);
 
     String docZero = "{\"bindings\":[]}";
     check("D-162 zero bindings refuses",
         !selectAccepts(planForDoc(docZero, "wplus", "b0"), docZero));
-    String docAmbig = "{\"bindings\":[" + group + "," + group + "]}";
+    String docAmbig = "{\"bindings\":[" + binds + "," + binds + "]}";
     check("D-162 ambiguous binding refuses",
         !selectAccepts(planForDoc(docAmbig, "wplus", "b0"), docAmbig));
   }
@@ -223,8 +262,9 @@ public final class DefectsPlanPruneWaveCheck {
   };
 
   private static void d163d173() throws Exception {
-    String doc = "{\"bindings\":[{\"binder\":{\"id\":" + WPLUS_ID
-        + "},\"rhs\":{\"kind\":\"closure\"}}]}";
+    // JSTG v2 admits bindings only under kind "bind" (D-162).
+    String doc = "{\"bindings\":[{\"binds\":[" + entryFor(WPLUS_ID)
+        + "],\"kind\":\"bind\",\"rec\":false}]}";
     for (String[] row : NAMES) {
       String name = row[0];
       boolean expected = "accept".equals(row[1]);
