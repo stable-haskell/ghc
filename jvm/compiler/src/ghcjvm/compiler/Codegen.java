@@ -742,9 +742,9 @@ final class Codegen {
    * blocks so every method stays far under 64 KiB.
    */
   private static final int MAX_PROVEN_ALTS = 16;
-  /** Per-case shallow node budget for one proven-WHNF inline dispatch. */
+  /** Per-case transitive node budget for one proven-WHNF inline dispatch. */
   private static final int MAX_PROVEN_CASE_NODES = 120;
-  /** Cumulative shallow node budget for proven-WHNF dispatches in one method. */
+  /** Cumulative transitive node budget for proven-WHNF dispatches in one method. */
   private static final int MAX_PROVEN_METHOD_NODES = 400;
 
   /**
@@ -787,83 +787,128 @@ final class Codegen {
   }
 
   /**
-   * P2: shallow cost of one proven-WHNF candidate dispatch. Counts the case
-   * header plus every alternative's binders plus a depth-limited expression
-   * cost for each right-hand side. Nested {@code CaseE} right-hand sides
-   * contribute only their own header plus alternative count (not their
-   * transitive bodies): those bodies are budgeted separately when (and if)
-   * they inline in the same method via the cumulative
-   * {@link Method#inlinedWhnfNodes} budget. Returns {@code budget + 1} as
-   * soon as the count exceeds {@code budget} (fail-closed, no overflow).
+   * P2: transitive cost of one proven-WHNF candidate dispatch. Counts every
+   * expression node that would remain inline in this method if the skip is
+   * taken: the case header, every alternative's binders, the scrutinee, and
+   * every right-hand side — including nested primitive switches, which
+   * always emit inline with no skip charge of their own (a 7-arm outer case
+   * of 1-arm middle cases over 1,000-arm primitive switches consumed all 8
+   * skips yet merged ~400 KiB into one method). Let right-hand sides and
+   * closure bodies are walked too: they are counted even though closures
+   * outline, so the walk can never under-count what an emitter keeps
+   * inline. Nested {@code alg}/{@code poly} cases contribute only their
+   * own header plus alternative/binder counts and their scrutinee (whose
+   * value computation always emits inline here): a nested dispatch that
+   * inlines does so through its OWN {@link #allowProvenSkip} gate (own skip
+   * charge, own transitive vetting, cumulative method budget) or splits via
+   * {@code enterThenCase}/W3-1, so the outer decision sees its fan-out
+   * without double-charging its separately gated body. Every passing skip's
+   * real inline subtree is therefore bounded by the per-case budget, and at
+   * most {@link #MAX_PROVEN_SKIPS} skips share one method. Returns {@code
+   * budget + 1} as soon as the accumulated nodes exceed {@code budget} or
+   * the walk exceeds 32 levels (fail-closed, no overflow: children charge
+   * the remaining budget, so the sentinel propagates unchanged).
    */
-  private static int provenCaseCost(CaseE c, int budget) {
-    int n = 1 + c.alts().size();
+  private static int provenCaseNodes(Expr e, int budget, int depth) {
+    if (depth > 32) {
+      return budget + 1;
+    }
+    int n = 1;
     if (n > budget) {
       return budget + 1;
     }
-    for (Alt a : c.alts()) {
-      n += a.binders().size();
-      if (n > budget) {
-        return budget + 1;
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        n += a.args().size();
+        if (n > budget) {
+          return budget + 1;
+        }
       }
-      n += provenExprCost(a.rhs(), budget - n, 3);
-      if (n > budget) {
-        return budget + 1;
+      case ConE c -> {
+        n += c.args().size();
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      case OpE op -> {
+        n += op.args().size();
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      case TickE t -> {
+        n += provenCaseNodes(t.body(), budget - n, depth + 1);
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      case LetE l -> {
+        n += l.binds().size();
+        if (n > budget) {
+          return budget + 1;
+        }
+        for (Bind b : l.binds()) {
+          switch (b.rhs()) {
+            case ConRhs con -> n += 1 + con.args().size();
+            case Closure cl -> {
+              n += 1 + cl.free().size() + cl.args().size();
+              if (n > budget) {
+                return budget + 1;
+              }
+              n += provenCaseNodes(cl.body(), budget - n, depth + 1);
+            }
+          }
+          if (n > budget) {
+            return budget + 1;
+          }
+        }
+        n += provenCaseNodes(l.body(), budget - n, depth + 1);
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      case CaseE c -> {
+        n += provenCaseNodes(c.scrut(), budget - n, depth + 1);
+        if (n > budget) {
+          return budget + 1;
+        }
+        for (Alt a : c.alts()) {
+          n += 1 + a.binders().size();
+          if (n > budget) {
+            return budget + 1;
+          }
+          if (a.rhs() instanceof CaseE nested
+              && (nested.altType().t().equals("alg") || nested.altType().t().equals("poly"))) {
+            // Separately gated nested dispatch (see above): header fan-out
+            // plus the always-inline scrutinee, never the gated body.
+            n += 1 + nested.alts().size();
+            if (n > budget) {
+              return budget + 1;
+            }
+            for (Alt na : nested.alts()) {
+              n += na.binders().size();
+              if (n > budget) {
+                return budget + 1;
+              }
+            }
+            n += provenCaseNodes(nested.scrut(), budget - n, depth + 1);
+          } else {
+            n += provenCaseNodes(a.rhs(), budget - n, depth + 1);
+          }
+          if (n > budget) {
+            return budget + 1;
+          }
+        }
       }
     }
     return n;
   }
 
-  /** P2: depth-limited expression cost; nested cases count shallowly. */
-  private static int provenExprCost(Expr e, int budget, int depth) {
-    if (budget < 0) {
-      return budget;
-    }
-    if (depth <= 0) {
-      return 1;
-    }
-    if (e instanceof LitE || e instanceof ConE || e instanceof App) {
-      return 1;
-    }
-    if (e instanceof OpE) {
-      return 1;
-    }
-    if (e instanceof TickE t) {
-      return provenExprCost(t.body(), budget, depth);
-    }
-    if (e instanceof LetE l) {
-      int n = 1 + l.binds().size();
-      if (n > budget) {
-        return budget + 1;
-      }
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof ConRhs con) {
-          n += 1 + con.args().size();
-        } else if (b.rhs() instanceof Closure) {
-          n += 2;
-        } else {
-          n += 1;
-        }
-        if (n > budget) {
-          return budget + 1;
-        }
-      }
-      int body = provenExprCost(l.body(), budget - n, depth - 1);
-      n += body;
-      return n > budget ? budget + 1 : n;
-    }
-    if (e instanceof CaseE inner) {
-      // Shallow: this nested dispatch is budgeted on its own if it inlines.
-      int n = 1 + inner.alts().size();
-      return n > budget ? budget + 1 : n;
-    }
-    return budget + 1;
-  }
-
   /**
    * P2: whether a statically proven scrutinee may dispatch inline in this
    * method. Requires the skip-count budget AND the shape budgets: at most
-   * {@link #MAX_PROVEN_ALTS} alternatives, a per-case shallow cost within
+   * {@link #MAX_PROVEN_ALTS} alternatives, a per-case transitive cost within
    * {@link #MAX_PROVEN_CASE_NODES}, and a cumulative per-method cost within
    * {@link #MAX_PROVEN_METHOD_NODES}. On success the caller charges
    * {@code m.provenSkips} and {@code m.inlinedWhnfNodes}; on failure the
@@ -876,7 +921,7 @@ final class Codegen {
     if (c.alts().size() > MAX_PROVEN_ALTS) {
       return false;
     }
-    int cost = provenCaseCost(c, MAX_PROVEN_CASE_NODES);
+    int cost = provenCaseNodes(c, MAX_PROVEN_CASE_NODES, 0);
     if (cost > MAX_PROVEN_CASE_NODES) {
       return false;
     }
@@ -1068,7 +1113,7 @@ final class Codegen {
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
     /**
-     * P2: cumulative shallow node cost of proven-WHNF dispatches inlined
+     * P2: cumulative transitive node cost of proven-WHNF dispatches inlined
      * into this method. Each successful {@link Codegen#allowProvenSkip}
      * charges its case cost here; once the cumulative budget
      * ({@link Codegen#MAX_PROVEN_METHOD_NODES}) is reached, further proven
@@ -5753,7 +5798,7 @@ final class Codegen {
       // unnecessary: dispatch inline with entered=true. No slow path is
       // emitted at all, so neither tail position nor allocatesNoBlocks
       // gates this; the per-method proven skip-count budget PLUS the
-      // alternative-count and shallow/cumulative AST budgets bound
+      // alternative-count and transitive/cumulative AST budgets bound
       // dispatch-header growth (no BlockSpec duplication), so huge
       // multi-hundred-arm switches fall back to enterThenCase return blocks.
       // INV-STACK-001..005: locals stay intact, every path ireturns, and no

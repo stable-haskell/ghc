@@ -85,6 +85,7 @@ public final class Wave8ContinuationCheck {
       recLetConThunkCapture();
       recLetConPapCapture();
       wideNestedSwitchMethodSize();
+      wideNestedPrimSwitchMethodSize();
       thunkFastPathProof();
       joinPapCapturePositive();
     } catch (Throwable t) {
@@ -546,6 +547,38 @@ public final class Wave8ContinuationCheck {
     public int run(int label, Fiber f) {
       f.r[0] = thunk;
       return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * P2 #3: one-frame ApStack resume fixture. Pops its own frame, delivers a
+   * fixed Con, and returns — the ordinary RETURN_POINT contract every
+   * return frame honors (like Stop), so resuming it above the thunk UPDATE
+   * frame publishes the Con into the suspended thunk exactly once.
+   */
+  private static final class ResumeCon extends Code {
+    private final Con value;
+    private final Info self;
+
+    ResumeCon(Con value) {
+      this.value = value;
+      this.self = Info.block(this, 0, Abi.RETURN_POINT, "w8-resume", 0, 0, 0, 0);
+    }
+
+    Info frame() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR(); // this frame
+      f.r[0] = value;
+      return Abi.RETURN;
     }
 
     @Override
@@ -1055,6 +1088,104 @@ public final class Wave8ContinuationCheck {
         "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
   }
 
+  // --------------------------------- P2: nested-primitive blowup
+
+  /**
+   * P2 #1: 7 known-WHNF algebraic arms, each holding a 1-arm known-WHNF
+   * algebraic case whose right-hand side is a primitive DEFAULT leading to
+   * a 1,000-arm primitive switch. Primitive switches always emit inline
+   * (no skip charge, no return block), so the shallow per-case counter
+   * cannot see the ~7,000 hidden alternatives: all 8 skips were consumed
+   * yet one {@code b0} method held 403,354 bytes. The recursive counter
+   * must force the nested dispatches into return blocks so every method
+   * stays far under 64 KiB while the program still runs exactly.
+   */
+  private static void wideNestedPrimSwitchMethodSize() throws Exception {
+    String module = "W8N";
+    int outerArms = 7;
+    int innerArms = 1000;
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Constructor w = wConstructor(module);
+    ctors.put(w.id().key(), w);
+    List<Ident> tags = new ArrayList<>();
+    for (int i = 0; i < innerArms; i++) {
+      Ident ci = conId(module, "C" + i);
+      tags.add(ci);
+      // C500 carries the primitive field the middle switch discriminates on;
+      // every other tag is nullary.
+      List<Rep> fields = i == 500 ? List.of(Rep.INT) : List.of();
+      ctors.put(ci.key(), new Constructor(ci, null, i + 1, fields.size(), fields, null));
+    }
+    Ident oy = lid("oy");
+    Ident iy = lid("iy");
+    Bind bindOy = new Bind(localBinder(oy, LIFTED),
+        new ConRhs("dont-care", tags.get(3), List.of(), List.of()));
+    Bind bindIy = new Bind(localBinder(iy, LIFTED),
+        new ConRhs("dont-care", tags.get(500), List.of(new LitArg(intLit("3"))), List.of()));
+    List<Alt> outerAlts = new ArrayList<>();
+    for (int i = 0; i < outerArms; i++) {
+      List<Alt> bigAlts = new ArrayList<>();
+      for (int j = 0; j < innerArms; j++) {
+        Expr rhs = conW(module, new LitArg(intLit(String.valueOf((long) i * 1000 + j))));
+        bigAlts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(), rhs));
+      }
+      bigAlts.add(new Alt("default", null, null, List.of(),
+          conW(module, new LitArg(intLit("777777")))));
+      Ident f = lid("f" + i);
+      Ident sv = lid("sv" + i);
+      // Primitive DEFAULT leading to the 1,000-arm primitive switch.
+      Expr big = new CaseE(new App(sv, List.of()), localBinder(lid("u" + i), INT),
+          new AltType("prim", 0, null, Rep.INT), bigAlts);
+      Expr mid = primDefault(new App(f, List.of()), sv, big);
+      // 1-arm known-WHNF algebraic case over the middle primitive switch.
+      CaseE inner = new CaseE(new App(iy, List.of()), localBinder(lid("wi" + i), LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", tags.get(500), null, List.of(localBinder(f, INT)), mid)));
+      outerAlts.add(new Alt("data", tags.get(i), null, List.of(), inner));
+    }
+    CaseE outer = new CaseE(new App(oy, List.of()), localBinder(lid("wo"), LIFTED),
+        new AltType("alg", 0, null, null), outerAlts);
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, false, List.of(bindOy),
+            new LetE(false, false, List.of(bindIy), outer)));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, false, List.of(entry), ctors));
+    } catch (Throwable th) {
+      check("w8n: nested-primitive switch compiles", false, String.valueOf(th));
+      return;
+    }
+    check("w8n: nested-primitive switch compiles", true, "");
+    ClassModel cm;
+    try {
+      cm = ClassFile.of().parse(c.bytes());
+    } catch (Throwable th) {
+      check("w8n: nested-primitive switch parses as valid classfile", false, String.valueOf(th));
+      return;
+    }
+    check("w8n: nested-primitive switch parses as valid classfile", true, "");
+    int blocks = blockMethods(cm).size();
+    check("w8n: nested-primitive switch splits into return blocks (never one merged method)",
+        blocks >= 8, "blocks=" + blocks);
+    Info entryInfo;
+    try {
+      entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8n: nested-primitive switch links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo, new Object[0], null, 100000, true);
+    } catch (Throwable th) {
+      check("w8n: nested-primitive switch runs without CCE", false, String.valueOf(th));
+      return;
+    }
+    check("w8n: nested-primitive switch runs exactly",
+        out.status == Abi.DONE && isW(out.value, 3003L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
   // --------------------------------- P2: fast-path execution proof
 
   private static Compiled boxIdentityModule(String module) throws Exception {
@@ -1094,15 +1225,18 @@ public final class Wave8ContinuationCheck {
     Info entry = linkEntry(c, "W8K", "entry", 1, List.of("lifted"), List.of("lifted"));
 
     // Thunk is final, so ENTERs cannot be counted by subclassing. The runtime
-    // proof instead uses three independent observables: (a) body-evaluation
+    // proof instead uses four independent observables: (a) body-evaluation
     // counts (an evaluated indirection runs its body zero times, an
     // unevaluated thunk exactly once — strictly fewer); (b) binder identity
     // (the case binder receives the unwrapped Con payload instance, never
     // the Thunk wrapper); (c) special payloads (a Raising payload raises via
     // ENTER and an ApStack payload is claimed to BLACKHOLE via ENTER —
-    // neither dispatches inline, and neither CCEs). Together with the static
-    // shape (fast-path guards plus one preserved slow path) this proves the
-    // inline path is taken for evaluated Cons and rejected otherwise.
+    // neither dispatches inline, and neither CCEs); (d) the direct
+    // single-step status below (the evaluated step never returns ENTER and
+    // pushes no frame, the unevaluated step returns ENTER plus its frame).
+    // Together with the static shape (fast-path guards plus one preserved
+    // slow path) this proves the inline path is taken for evaluated Cons
+    // and rejected otherwise.
     ValueBody db = new ValueBody(wCon(9L));
     Thunk done = new Thunk(db.self);
     Con payload = wCon(9L);
@@ -1133,6 +1267,51 @@ public final class Wave8ContinuationCheck {
         ((Object) gotLazy) instanceof Con && !(((Object) gotLazy) instanceof Thunk),
         String.valueOf(gotLazy));
 
+    // P2 #2: direct single-step proof that the evaluated indirection takes
+    // the generated inline fast path. Body-call counts alone also pass on
+    // the slow path (Thunk.enter on a settled indirection never re-runs the
+    // body either), so step the generated entry block exactly once with Stop
+    // on the stack: the inline fast path runs the whole case plus arm body
+    // in that one step (Abi.RETURN with the result, no new frame), while the
+    // unevaluated thunk takes the slow path (Abi.ENTER plus its return
+    // frame) on step 1.
+    {
+      ValueBody sdb = new ValueBody(wCon(9L));
+      Thunk sdone = new Thunk(sdb.self);
+      sdone.publish(wCon(9L));
+      Fiber sf = new Fiber(1000, 1 << 20, false);
+      sf.pushInfo(Stop.frame(0, 1));
+      sf.r[0] = sdone;
+      sf.next = entry;
+      int sfirst = entry.code.run(entry.label, sf);
+      check("w8k: evaluated indirection skips ENTER on step 1",
+          sfirst != Abi.ENTER, "firstStatus=" + sfirst);
+      check("w8k: evaluated step 1 returns with the Boxed result (never ENTER)",
+          sfirst == Abi.RETURN && sf.r[0] instanceof Con,
+          "firstStatus=" + sfirst + " r0=" + sf.r[0]);
+      check("w8k: evaluated fast path pushes no RETURN_POINT frame",
+          sf.stackDepthRefs() == 1 && sf.topInfo().kind == Abi.STOP,
+          "refs=" + sf.stackDepthRefs() + " top=" + sf.topInfo().name);
+      check("w8k: evaluated single step never evaluates the body", sdb.calls == 0,
+          "calls=" + sdb.calls);
+    }
+    {
+      ValueBody slb = new ValueBody(wCon(9L));
+      Thunk slazy = new Thunk(slb.self);
+      Fiber uf = new Fiber(1000, 1 << 20, false);
+      uf.pushInfo(Stop.frame(0, 1));
+      uf.r[0] = slazy;
+      uf.next = entry;
+      int ufirst = entry.code.run(entry.label, uf);
+      check("w8k: unevaluated thunk returns ENTER on step 1",
+          ufirst == Abi.ENTER, "firstStatus=" + ufirst);
+      check("w8k: unevaluated slow path pushes its return frame",
+          uf.stackDepthRefs() == 2 && uf.topInfo().kind == Abi.RETURN_POINT,
+          "refs=" + uf.stackDepthRefs() + " top=" + uf.topInfo().name);
+      check("w8k: unevaluated step 1 never evaluates the body yet", slb.calls == 0,
+          "calls=" + slb.calls);
+    }
+
     HsException boom = new HsException(HsException.USER, "w8k-boom");
     Thunk raising = new Thunk(new ValueBody(wCon(1L)).self);
     raising.publishRaise(boom);
@@ -1153,29 +1332,46 @@ public final class Wave8ContinuationCheck {
         (rs == Abi.RAISE || rs == Abi.FAULT) && rf.raised == boom,
         "status=" + rs + " raised=" + rf.raised + " fault=" + rf.faultMessage());
 
-    // ApStack entries never dispatch inline: the same instanceof-Con guard
-    // that rejects RaiseClosure (proven above via the raising run) rejects an
-    // ApStack payload to the slow path. An empty ApStack resumed through a
-    // case would yield no value (degenerate fixture), so the ApStack leg
-    // enters directly: ENTER must claim to BLACKHOLE without any CCE, which
-    // is exactly the slow path the generated guard selects.
+    // P2 #3: ApStack entries never dispatch inline: the same instanceof-Con
+    // guard that rejects RaiseClosure (proven above via the raising run)
+    // rejects an ApStack payload to the slow path. The old revision entered
+    // the suspension directly, bypassing the generated bytecode entirely;
+    // this leg instead routes a genuinely resumable one-frame ApStack
+    // through the compiled entry as r[0]: Dispatcher.run must take the
+    // generated slow Abi.ENTER path (never a CCE), resume the stack above
+    // the thunk UPDATE frame, update the thunk to the resumed Con, and
+    // return the exact CaseE arm output for it.
     Thunk suspended = new Thunk(new ValueBody(wCon(2L)).self);
-    suspended.publishApStack(new ApStack(List.of()));
+    Con resumed = wCon(77L);
+    suspended.publishApStack(new ApStack(
+        List.of(new ApStack.FrameSnap(new ResumeCon(resumed).frame(), new long[0], new Object[0]))));
     check("w8k: apstack fixture is an indirection", suspended.stateAcquire() == Thunk.INDIRECTION,
         "state=" + suspended.stateAcquire());
     Fiber ef = new Fiber(1000, 1 << 20, false);
-    ef.pushInfo(Stop.frame(0, 0));
-    int es;
-    try {
-      es = suspended.enter(ef);
-    } catch (ClassCastException cce) {
-      check("w8k: apstack payload never CCEs", false, String.valueOf(cce));
-      es = -1;
+    ef.pushInfo(Stop.frame(0, 1));
+    ef.r[0] = suspended;
+    ef.next = entry;
+    int es = Dispatcher.run(ef);
+    while (es == Abi.YIELD) {
+      es = Dispatcher.run(ef);
     }
-    check("w8k: apstack payload never CCEs", true, "");
-    check("w8k: apstack payload is claimed via ENTER (slow path, never inline-dispatched)",
-        es == Abi.CONTINUE && suspended.stateAcquire() == Thunk.BLACKHOLE,
-        "status=" + es + " state=" + suspended.stateAcquire());
+    check("w8k: apstack through entry never CCEs",
+        ef.faultMessage() == null || !ef.faultMessage().contains("ClassCastException"),
+        "fault=" + ef.faultMessage());
+    check("w8k: apstack through entry runs exactly",
+        es == Abi.DONE && ef.r[0] instanceof Con,
+        "status=" + es + " r0=" + ef.r[0] + " fault=" + ef.faultMessage());
+    Con gotSuspended = null;
+    try {
+      gotSuspended = unboxOne(ef.r[0], "apstack through entry");
+    } catch (IllegalStateException bad) {
+      check("w8k: apstack through entry returns a Box", false, String.valueOf(bad));
+    }
+    check("w8k: apstack through entry returns the arm output for the resumed Con",
+        gotSuspended == resumed, "got=" + gotSuspended + " resumed=" + resumed);
+    check("w8k: apstack through entry updates the thunk to the resumed Con",
+        suspended.stateAcquire() == Thunk.INDIRECTION && suspended.payload() == resumed,
+        "state=" + suspended.stateAcquire() + " payload=" + suspended.payload());
   }
 
   // --------------------------------- join + Pap capture positives
