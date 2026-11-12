@@ -427,13 +427,17 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 1);
-      refuseIfLiftedIntersect("writeInt8", i, 1);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int wi = i >>> 3;
-        int shift = (i & 7) << 3;
-        words[wi] = (words[wi] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous and the store goes straight to
+        // the heap words. A non-null owner still runs the scan below.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeInt8", i, 1);
+        }
+        store8Heap(words, i, v);
         return;
       }
+      refuseIfLiftedIntersect("writeInt8", i, 1);
       liveSegmentLocked().set(ValueLayout.JAVA_BYTE, (long) i, v);
     }
   }
@@ -442,10 +446,8 @@ public final class ByteArray {
     synchronized (pin) {
       bounds(i, 2);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 16 <= 64) {
-          return (short) (words[i >>> 3] >>> shift);
-        }
+        // W8-4: every alignment (including straddling) via heap words.
+        return load16Heap(words, i);
       }
       return (short) VH_I16_PLAIN.get(liveSegmentLocked(), (long) i);
     }
@@ -455,15 +457,16 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 2);
-      refuseIfLiftedIntersect("writeInt16", i, 2);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 16 <= 64) {
-          int wi = i >>> 3;
-          words[wi] = (words[wi] & ~(0xFFFFL << shift)) | ((v & 0xFFFFL) << shift);
-          return;
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous. Heap words serve every alignment.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeInt16", i, 2);
         }
+        store16Heap(words, i, v);
+        return;
       }
+      refuseIfLiftedIntersect("writeInt16", i, 2);
       VH_I16_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -472,10 +475,8 @@ public final class ByteArray {
     synchronized (pin) {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 32 <= 64) {
-          return (int) (words[i >>> 3] >>> shift);
-        }
+        // W8-4: every alignment (including straddling) via heap words.
+        return load32Heap(words, i);
       }
       return (int) VH_I32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
@@ -485,16 +486,16 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 4);
-      refuseIfLiftedIntersect("writeInt32", i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 32 <= 64) {
-          int wi = i >>> 3;
-          words[wi] =
-              (words[wi] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
-          return;
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous. Heap words serve every alignment.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeInt32", i, 4);
         }
+        store32Heap(words, i, v);
+        return;
       }
+      refuseIfLiftedIntersect("writeInt32", i, 4);
       VH_I32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -502,8 +503,9 @@ public final class ByteArray {
   public long readInt64(int i) {
     synchronized (pin) {
       bounds(i, 8);
-      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
-        return words[i >>> 3];
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        // W8-4: every alignment (including straddling) via heap words.
+        return load64Heap(words, i);
       }
       return (long) VH_I64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
@@ -513,11 +515,16 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 8);
-      refuseIfLiftedIntersect("writeInt64", i, 8);
-      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
-        words[i >>> 3] = v;
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous. Heap words serve every alignment.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeInt64", i, 8);
+        }
+        store64Heap(words, i, v);
         return;
       }
+      refuseIfLiftedIntersect("writeInt64", i, 8);
       VH_I64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -526,11 +533,8 @@ public final class ByteArray {
     synchronized (pin) {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 32 <= 64) {
-          // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
-          return Float.intBitsToFloat((int) (words[i >>> 3] >>> shift));
-        }
+        // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
+        return Float.intBitsToFloat(load32Heap(words, i));
       }
       return (float) VH_F32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
@@ -540,16 +544,16 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 4);
-      refuseIfLiftedIntersect("writeFloat", i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        int shift = (i & 7) << 3;
-        if (shift + 32 <= 64) {
-          int wi = i >>> 3;
-          long bits = Float.floatToRawIntBits(v) & 0xFFFFFFFFL;
-          words[wi] = (words[wi] & ~(0xFFFFFFFFL << shift)) | (bits << shift);
-          return;
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous. Heap words serve every alignment.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeFloat", i, 4);
         }
+        store32Heap(words, i, Float.floatToRawIntBits(v));
+        return;
       }
+      refuseIfLiftedIntersect("writeFloat", i, 4);
       VH_F32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -557,9 +561,9 @@ public final class ByteArray {
   public double readDouble(int i) {
     synchronized (pin) {
       bounds(i, 8);
-      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
-        return Double.longBitsToDouble(words[i >>> 3]);
+        return Double.longBitsToDouble(load64Heap(words, i));
       }
       return (double) VH_F64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
@@ -569,11 +573,16 @@ public final class ByteArray {
     synchronized (pin) {
       mutate();
       bounds(i, 8);
-      refuseIfLiftedIntersect("writeDouble", i, 8);
-      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
-        words[i >>> 3] = Double.doubleToRawLongBits(v);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // proves the intersect scan vacuous. Heap words serve every alignment.
+        if (pin.nativeOwner != null) {
+          refuseIfLiftedIntersect("writeDouble", i, 8);
+        }
+        store64Heap(words, i, Double.doubleToRawLongBits(v));
         return;
       }
+      refuseIfLiftedIntersect("writeDouble", i, 8);
       VH_F64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -1631,9 +1640,89 @@ public final class ByteArray {
       pin.nativeView.put(i, v);
       return;
     }
+    store8Heap(words, i, v);
+  }
+
+  /**
+   * W8-4 heap-words little-endian lanes (any alignment): the single-word bit
+   * lane when the field fits, two-word composition for straddling lanes.
+   * Pure functions of their arguments; callers hold the Pin monitor with
+   * validated bounds on the heap representation, so {@code words[wi+1]}
+   * provably exists whenever a lane straddles (every lane byte is below the
+   * logical length, hence below capacity). Float/Double lanes reuse the
+   * int/long lanes through raw-bit conversion, preserving NaN payloads
+   * exactly like the little-endian VarHandles.
+   */
+  private static void store8Heap(long[] words, int i, int v) {
     int wi = i >>> 3;
     int shift = (i & 7) << 3;
     words[wi] = (words[wi] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
+  }
+
+  private static short load16Heap(long[] words, int i) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 16 <= 64) {
+      return (short) (words[wi] >>> shift);
+    }
+    // Straddling (offset % 8 == 7): low byte at the top of words[wi], high
+    // byte at the bottom of words[wi+1]; little-endian composition.
+    return (short) ((words[wi] >>> 56) | (words[wi + 1] << 8));
+  }
+
+  private static void store16Heap(long[] words, int i, int v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 16 <= 64) {
+      words[wi] = (words[wi] & ~(0xFFFFL << shift)) | ((v & 0xFFFFL) << shift);
+      return;
+    }
+    words[wi] = (words[wi] & ~(0xFFL << 56)) | ((v & 0xFFL) << 56);
+    words[wi + 1] = (words[wi + 1] & ~0xFFL) | ((v >>> 8) & 0xFFL);
+  }
+
+  private static int load32Heap(long[] words, int i) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 32 <= 64) {
+      return (int) (words[wi] >>> shift);
+    }
+    return (int) ((words[wi] >>> shift) | (words[wi + 1] << (64 - shift)));
+  }
+
+  private static void store32Heap(long[] words, int i, int v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 32 <= 64) {
+      words[wi] = (words[wi] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
+      return;
+    }
+    // Low (64-shift) bits into the top of words[wi], remaining (shift-32)
+    // bits into the bottom of words[wi+1]; shift is 40, 48, or 56 here.
+    words[wi] = (words[wi] & ((1L << shift) - 1)) | ((v & 0xFFFFFFFFL) << shift);
+    int hi = shift - 32;
+    long mask = (1L << hi) - 1;
+    words[wi + 1] = (words[wi + 1] & ~mask) | ((((v & 0xFFFFFFFFL) >>> (64 - shift))) & mask);
+  }
+
+  private static long load64Heap(long[] words, int i) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift == 0) {
+      return words[wi];
+    }
+    return (words[wi] >>> shift) | (words[wi + 1] << (64 - shift));
+  }
+
+  private static void store64Heap(long[] words, int i, long v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift == 0) {
+      words[wi] = v;
+      return;
+    }
+    words[wi] = (words[wi] & ((1L << shift) - 1)) | (v << shift);
+    words[wi + 1] = (words[wi + 1] & ~((1L << shift) - 1)) | (v >>> (64 - shift));
   }
 
   /**
