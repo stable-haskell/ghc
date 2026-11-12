@@ -627,6 +627,15 @@ final class Codegen {
   record Join(int label, List<Binder> args, List<Ident> free, boolean rec) {}
 
   /**
+   * Wave 9-3: a join point lowered inline in the current method. Jumps to it
+   * evaluate their arguments, parallel-move them into the parameter slots,
+   * and {@code goto} the region label in the same method: no block method, no
+   * Haskell-stack frame. Labels and slots are valid only in the method that
+   * committed the region; child block methods start with an empty map.
+   */
+  record InlineJoin(Label label, List<Binder> args, List<Local> slots) {}
+
+  /**
    * A local known function in scope (Goal 0005 freeze §7.6): its block, its
    * arguments, and its lifted free variables, passed after the arguments. A
    * tail call within a recursive group is a backedge.
@@ -659,6 +668,23 @@ final class Codegen {
   }
 
   /**
+   * Wave 9-3 region support: the inline-primop test for
+   * {@link Wave9Region#trivialScrutinee}. Kept as a forwarder so the
+   * block-primop set stays defined exactly once.
+   */
+  static boolean inlineOpForRegion(OpE op) {
+    return isInlineOp(op);
+  }
+
+  /**
+   * Wave 9-3 region support: shared no-enter predicate for
+   * {@link Wave9Region}.
+   */
+  static boolean noEnterCaseForRegion(CaseE c) {
+    return isNoEnterCase(c);
+  }
+
+  /**
    * True when inlining {@code c}'s alternatives will not duplicate closure or
    * continuation blocks ({@code LetE} closures, non-tail calls, or
    * {@code materialize} joins) across the inline fast path and {@code enterThenCase}.
@@ -687,7 +713,13 @@ final class Codegen {
       case TickE t -> allocatesNoBlocksExpr(t.body(), depth - 1);
       case LetE l -> {
         if (l.noEscape()) {
-          yield false;
+          // Wave 9-3: a bounded intra-method local join lowers inline (no
+          // block method in either copy), so it allocates no blocks exactly
+          // when its shape, jump positions, and both copies do. The static
+          // predicate is intentionally optimistic about the dynamic cover:
+          // when the region later refuses to commit, both copies outline the
+          // join exactly as before, which stays correct and bounded.
+          yield inlineRegionNoBlocks(l, depth);
         }
         for (Bind b : l.binds()) {
           if (!(b.rhs() instanceof ConRhs)) {
@@ -707,6 +739,38 @@ final class Codegen {
         yield scrutInline && allocatesNoBlocks(inner, depth);
       }
     };
+  }
+
+  /**
+   * Wave 9-3: whether a no-escape join group allocates no blocks because it
+   * lowers inline in the current method. The structural plan must hold with
+   * the empty (purely static) cover, every gated case must pass the same
+   * {@link #allocatesNoBlocks} gate the dynamic commit re-checks, and both
+   * the join right-hand side and the body must themselves allocate no
+   * blocks. The local-slot estimator needs no change for the inline shape:
+   * it already charges the outlined cost (free variables plus arguments plus
+   * both copies), which upper-bounds the inline cost (parameter slots plus
+   * both copies), so the {@code smallFrame} budget stays sound.
+   */
+  private static boolean inlineRegionNoBlocks(LetE l, int depth) {
+    if (depth <= 1) {
+      return false;
+    }
+    Wave9Region.RegionPlan plan = Wave9Region.analyze(l);
+    if (plan == null) {
+      return false;
+    }
+    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan, Set.of());
+    if (!jumps.ok() || jumps.jumps() == 0) {
+      return false;
+    }
+    for (CaseE g : plan.gated()) {
+      if (!allocatesNoBlocks(g, depth - 1)) {
+        return false;
+      }
+    }
+    return allocatesNoBlocksExpr(plan.closure().body(), depth - 1)
+        && allocatesNoBlocksExpr(l.body(), depth - 1);
   }
 
   /**
@@ -1125,6 +1189,13 @@ final class Codegen {
     final CodeBuilder cb;
     final Map<String, Local> locals = new HashMap<>();
     /**
+     * Wave 9-3: joins lowered inline in this method (region label plus
+     * parameter slots). Populated only while a committed region emits;
+     * restored with the lexical scope afterwards. Child block methods keep
+     * this empty: the labels are meaningless outside this method.
+     */
+    final Map<String, InlineJoin> inlineJoins = new HashMap<>();
+    /**
      * Binder representation per local key (Goal 0024 THUNK/PAP seam):
      * populated by {@link #bind} and propagated at every copy/restore
      * site alongside {@link #locals}, so thunk capture sites can prove
@@ -1215,6 +1286,38 @@ final class Codegen {
           && c.alts().size() <= 6
           && outer instanceof Tail
           && allocatesNoBlocks(c, 16);
+    }
+
+    /**
+     * Wave 9-3 tier-2 shared fast path: the same gates as {@link
+     * #canInlineCase} except the no-blocks requirement is replaced by a
+     * small-duplication budget. A case with call- or closure-bearing
+     * alternatives still dispatches inline on an evaluated {@code Con}
+     * scrutinee; both the fast copy and the {@code enterThenCase} slow copy
+     * lower the same alternatives in their own methods, so no block is ever
+     * shared across methods. The charge joins the cumulative per-method
+     * inline budget.
+     */
+    boolean canInlineSharedCase(CaseE c, Cont outer, int[] costOut) {
+      if (!allowInlineCase
+          || inlinedCases >= 3
+          || c.alts().size() > 6
+          || !(outer instanceof Tail)) {
+        return false;
+      }
+      String t = c.altType().t();
+      if (!t.equals("alg") && !t.equals("poly")) {
+        return false;
+      }
+      int cost = Wave9Region.countNodesFull(c, Wave9Region.MAX_SHARED_NODES);
+      if (cost > Wave9Region.MAX_SHARED_NODES) {
+        return false;
+      }
+      if (inlinedWhnfNodes + cost > MAX_PROVEN_METHOD_NODES) {
+        return false;
+      }
+      costOut[0] = cost;
+      return true;
     }
     /** A local function's lifted free variables: passed again when its self tail call yields. */
     List<Local> loopExtra = List.of();
@@ -2861,6 +2964,100 @@ final class Codegen {
     };
   }
 
+  /**
+   * Wave 9-3: try lowering a bounded non-recursive {@code let-no-escape} join
+   * inline in the current method. On commit, jumps to the join evaluate
+   * their arguments, parallel-move them into dedicated parameter slots, and
+   * goto the region label; the join right-hand side runs at that label in
+   * the exact same enclosing loop/tail context, so a tail jump back to an
+   * enclosing {@code selfTailCall}/{@code selfTailCallJoin} loop target still
+   * sees the intra-method loop head. The commit is atomic: every mentioning
+   * case provably dispatches in this method (unconditional shapes, or gated
+   * cases covered by the shared split budget), so no child block method can
+   * reference the method-local label. Returns false without emitting anything
+   * when any gate refuses; the caller then lowers the join as a block.
+   */
+  private boolean tryInlineRegion(LetE let, Cont k, Method m) throws Failure {
+    Wave9Region.RegionPlan plan = Wave9Region.analyze(let);
+    if (plan == null || !(k instanceof Tail) || !m.allowInlineCase) {
+      return false;
+    }
+    if (m.inlineJoins.containsKey(plan.key())) {
+      return false;
+    }
+    if (m.inlinedCases + plan.tCount() > 3) {
+      return false;
+    }
+    for (CaseE g : plan.gated()) {
+      if (!m.canInlineCase(g, k)) {
+        return false;
+      }
+    }
+    if (m.inlinedWhnfNodes + plan.nodeTotal() > MAX_PROVEN_METHOD_NODES) {
+      return false;
+    }
+    Wave9Region.JumpCheck jumps = Wave9Region.checkJumps(plan, Wave9Region.coverFor(plan));
+    if (!jumps.ok() || jumps.jumps() == 0) {
+      return false;
+    }
+    Closure cl = plan.closure();
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
+    Map<String, Join> outerJoins = new HashMap<>(m.joins);
+    Map<String, LocalFn> outerFns = new HashMap<>(m.fns);
+    Set<String> outerZero = new HashSet<>(m.zeroWidth);
+    Map<String, InlineJoin> outerInline = new HashMap<>(m.inlineJoins);
+    Set<Local> outerWhnf = Set.copyOf(m.knownWhnf);
+    List<Local> slots = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        continue;
+      }
+      slots.add(m.alloc(a.reps().get(0).isRef()));
+    }
+    CodeBuilder cb = m.cb;
+    Label storeLabel = cb.newLabel();
+    Label bodyLabel = cb.newLabel();
+    Label endLabel = cb.newLabel();
+    // Layout: the entry jumps over the right-hand side to the body; the body
+    // jumps back to the right-hand side label. No guard goto is emitted after
+    // either copy: every lowering path with a tail continuation provably ends
+    // in ireturn/goto (the same property every block body relies on), and an
+    // unreachable guard branch breaks ClassFile construction.
+    m.inlineJoins.put(plan.key(), new InlineJoin(storeLabel, cl.args(), slots));
+    cb.goto_(bodyLabel);
+    cb.labelBinding(storeLabel);
+    int vi = 0;
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        m.zeroWidth.add(a.id().key());
+        continue;
+      }
+      Local s = slots.get(vi++);
+      m.locals.put(a.id().key(), s);
+      m.repEnv.put(a.id().key(), a.reps().get(0));
+    }
+    expr(cl.body(), k, m);
+    cb.labelBinding(bodyLabel);
+    expr(let.body(), k, m);
+    cb.labelBinding(endLabel);
+    m.locals.clear();
+    m.locals.putAll(outerLocals);
+    m.repEnv.clear();
+    m.repEnv.putAll(outerReps);
+    m.joins.clear();
+    m.joins.putAll(outerJoins);
+    m.fns.clear();
+    m.fns.putAll(outerFns);
+    m.zeroWidth.clear();
+    m.zeroWidth.addAll(outerZero);
+    m.inlineJoins.clear();
+    m.inlineJoins.putAll(outerInline);
+    m.knownWhnf.retainAll(outerWhnf);
+    m.inlinedWhnfNodes += plan.nodeTotal();
+    return true;
+  }
+
   private void letInline(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
       // R-1: recursive groups mix thunks and fun-values; bind every slot,
@@ -2907,6 +3104,11 @@ final class Codegen {
         }
       }
       expr(let.body(), k, m);
+      return;
+    }
+    // Wave 9-3: a bounded non-recursive local join lowers inline in this
+    // method when the region commits; otherwise the join keeps its block.
+    if (tryInlineRegion(let, k, m)) {
       return;
     }
     // Join points: one block each. Their free variables are those of their
@@ -3690,6 +3892,30 @@ final class Codegen {
           return;
         }
         localCall(f, fn, args, k, m);
+        return;
+      }
+      InlineJoin ij = m.inlineJoins.get(f.key());
+      if (ij != null) {
+        // Wave 9-3: a jump to an inline region join stays in this method:
+        // evaluate the arguments, parallel-move them into the region's
+        // parameter slots, and goto the region label. Joins only appear in
+        // tail position, so any other continuation refuses fail-closed.
+        if (!(k instanceof Tail)) {
+          throw new Failure("jump to inline join " + f + " in non-tail continuation");
+        }
+        List<Binder> formals = ij.args();
+        if (args.size() != formals.size()) {
+          throw new Failure("jump to inline join " + f + " has " + args.size()
+              + " arguments, needs " + formals.size());
+        }
+        List<Val> ivals = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+          if (isVoidFormal(formals.get(i))) {
+            continue;
+          }
+          ivals.add(argVal(args.get(i), m));
+        }
+        inlineJoinJump(ij, ivals, m);
         return;
       }
       Join j = m.joins.get(f.key());
@@ -4912,6 +5138,67 @@ final class Codegen {
   }
 
   /**
+   * Wave 9-3: a tail jump to an inline region join. The new arguments are
+   * parallel-copied into the region's parameter slots and control gotos the
+   * region label: no register spill, no fuel poll (this is a straight-line
+   * branch, not a loop backedge), no dispatcher visit. Identity moves need
+   * no code; a destination that a later source still reads goes through a
+   * temporary; every other move is direct.
+   */
+  private void inlineJoinJump(InlineJoin ij, List<Val> vals, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Local> dsts = ij.slots();
+    if (vals.size() != dsts.size()) {
+      throw new Failure("inline join jump arity " + vals.size() + " does not match parameters "
+          + dsts.size());
+    }
+    List<Local> temps = new ArrayList<>();
+    List<Boolean> identity = new ArrayList<>();
+    for (int i = 0; i < vals.size(); i++) {
+      Val v = vals.get(i);
+      Local dst = dsts.get(i);
+      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+        temps.add(null);
+        identity.add(true);
+        continue;
+      }
+      identity.add(false);
+      boolean threatened = false;
+      for (int j = i + 1; j < vals.size(); j++) {
+        Val w = vals.get(j);
+        if (w.local() != null && w.local().slot() == dst.slot() && w.local().ref() == dst.ref()) {
+          threatened = true;
+          break;
+        }
+      }
+      if (threatened) {
+        Local t = m.alloc(v.ref());
+        load(v, cb);
+        store(t, cb);
+        temps.add(t);
+      } else {
+        temps.add(null);
+      }
+    }
+    for (int i = 0; i < vals.size(); i++) {
+      if (identity.get(i) || temps.get(i) != null) {
+        continue;
+      }
+      load(vals.get(i), cb);
+      store(dsts.get(i), cb);
+    }
+    for (int i = 0; i < vals.size(); i++) {
+      Local t = temps.get(i);
+      if (t == null) {
+        continue;
+      }
+      load(new Val(t, null), cb);
+      store(dsts.get(i), cb);
+    }
+    cb.goto_(ij.label());
+  }
+
+  /**
    * W3-2: spill join arguments plus the join's invariant free variables into
    * the register banks, in join parameter order (arguments first, then
    * frees — the order the join block loads them back).
@@ -5658,7 +5945,8 @@ final class Codegen {
    * across the entire method. Emits no bytecode.
    */
   private static void restoreSiblingScope(Method m, Map<String, Local> locals, Map<String, Rep> reps,
-      Map<String, Join> joins, Map<String, LocalFn> fns, Set<String> zeroWidth) {
+      Map<String, Join> joins, Map<String, LocalFn> fns, Set<String> zeroWidth,
+      Map<String, InlineJoin> inlineJoins) {
     m.locals.clear();
     m.locals.putAll(locals);
     m.repEnv.clear();
@@ -5669,6 +5957,8 @@ final class Codegen {
     m.fns.putAll(fns);
     m.zeroWidth.clear();
     m.zeroWidth.addAll(zeroWidth);
+    m.inlineJoins.clear();
+    m.inlineJoins.putAll(inlineJoins);
   }
 
   /**
@@ -5863,7 +6153,13 @@ final class Codegen {
           return;
         }
       }
-      if (m.canInlineCase(c, outer)) {
+      boolean tier1 = m.canInlineCase(c, outer);
+      int[] sharedCost = new int[1];
+      // Wave 9-3 tier-2: the same fast path for cases whose alternatives need
+      // blocks, bounded by the small-duplication budget. Tier-1 keeps
+      // priority; tier-2 additionally charges the cumulative inline budget.
+      boolean tier2 = !tier1 && m.canInlineSharedCase(c, outer, sharedCost);
+      if (tier1 || tier2) {
         // W3-1: evaluated-scrutinee fast path. A scrutinee that is already
         // a WHNF Con skips the spill/ENTER/return-block round trip and
         // dispatches inline with every local intact, so a recursive call in
@@ -5875,6 +6171,9 @@ final class Codegen {
         // keeps the slow path below with its update frames and black-hole
         // semantics (INV-RTS-002). No safe point is crossed on the fast edge.
         m.inlinedCases++;
+        if (tier2) {
+          m.inlinedWhnfNodes += sharedCost[0];
+        }
         Local dispatch = m.alloc(true);
         Label notThunk = cb.newLabel();
         Label check = cb.newLabel();
@@ -6022,6 +6321,7 @@ final class Codegen {
         Map<String, Join> sibJoins = new HashMap<>(m.joins);
         Map<String, LocalFn> sibFns = new HashMap<>(m.fns);
         Set<String> sibZero = new HashSet<>(m.zeroWidth);
+        Map<String, InlineJoin> sibInline = new HashMap<>(m.inlineJoins);
         for (Alt a : alts) {
           Constructor con = doc.constructors().get(a.con().key());
           if (con == null) {
@@ -6037,10 +6337,10 @@ final class Codegen {
           cb.ifne(next);
           readFields(scrut, con, a.binders(), m);
           expr(a.rhs(), outer, m, null);
-          restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero);
+          restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
           cb.labelBinding(next);
         }
-        restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero);
+        restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
         if (slot != null) {
           slot.next = deflt;
           slot.outer = outer;
