@@ -813,6 +813,29 @@ public final class DefectsFinishedWaveCheck {
         List.copyOf(code));
   }
 
+  /**
+   * A doubled entry whose first (9, 9) reserve carries its own intact
+   * failure window ahead of the real (0, 1) reserve: both operand
+   * windows and both failure branches are well-formed, so only the
+   * single-reserve gate refuses it.
+   */
+  private static FinishedModuleReplay.FinishedMethod wordCallEntryIntactDouble(
+      FinishedModuleReplay.Binding bank) {
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(List.of(aload(1), ldc(9), ldc(9),
+        reserve(), ifne("ok1"), aload(1), reserveFailed(), ireturn(), label("ok1")));
+    code.addAll(
+        List.of(aload(1), ldc(0), ldc(1), reserve(), ifne("ok"), aload(1), reserveFailed(),
+            ireturn(), label("ok")));
+    code.addAll(edgeTo(1, OWNER));
+    code.addAll(List.of(aload(1), aload(0),
+        new FinishedModuleReplay.FieldOp("getfield", OWNER, "statics",
+            "[Ljava/lang/Object;"),
+        ldc(0), aaload(), ldcLong(9), applyWord(), ireturn()));
+    return method(bank, "b0", 2,
+        List.of(info(0, FinishedModuleReplay.InfoKind.THUNK, "e", 0, 0, 0, 0, 0, false)),
+        List.copyOf(code));
+  }
+
   private static void d150() {
     FinishedModuleReplay.Binding bank = spineBinding();
     List<FinishedModuleReplay.Binding> bindings = List.of(bank, bank);
@@ -824,6 +847,14 @@ public final class DefectsFinishedWaveCheck {
         List.of(wordCallEntry(bank, true), resume), bindings, 0, List.of(), List.of(con));
     expectRefusedContaining("D-150 boxed-word entry with two reserves refuses",
         () -> ModuleCodeWriter.buildCollection(withStatics(doubled, List.of(bank))),
+        "boxed-word-call entry");
+    // Two intact reserves are refused by the single-reserve gate alone:
+    // both windows and both failure branches are well-formed.
+    ModuleCodeWriter.ModuleSpec intactDoubled = collectionSpec(
+        List.of(wordCallEntryIntactDouble(bank), resume), bindings, 0, List.of(),
+        List.of(con));
+    expectRefusedContaining("D-150 boxed-word entry with two intact reserves refuses",
+        () -> ModuleCodeWriter.buildCollection(withStatics(intactDoubled, List.of(bank))),
         "boxed-word-call entry");
     // The single-reserve entry still builds.
     ModuleCodeWriter.ModuleSpec valid = collectionSpec(
@@ -899,6 +930,11 @@ public final class DefectsFinishedWaveCheck {
         "incoming W1 read");
     expectRefusedContaining("D-165 W1 read past maxLocals refuses",
         () -> ModuleCodeWriter.buildCollection(wordCaseSpec(bank, 9)),
+        "incoming W1 read");
+    // The last slot (maxLocals - 1) cannot hold the two-wide long:
+    // slot 3 with maxLocals 4 needs the out-of-range slot 4.
+    expectRefusedContaining("D-165 W1 read into the last slot refuses",
+        () -> ModuleCodeWriter.buildCollection(wordCaseSpec(bank, 3)),
         "incoming W1 read");
   }
 

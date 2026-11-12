@@ -497,7 +497,9 @@ public final class FinishedModuleSpineCheck {
 
     String install = String.join(",",
         List.of(aload(1), aload(2), aload(3), aload(1), maskGet(),
-            pushCompiled(PUSH_COMPILED), "{\"op\":\"pop\"}", body));
+            pushCompiled(PUSH_COMPILED), branch("ifne", "ok"), aload(1),
+            vc("ghcjvm.rts.Fiber", "reserveFailed", "()I"),
+            "{\"op\":\"ireturn\"}", labelOp("ok"), body));
     String installDoc = docWith(install, INFO0, 4);
     boolean installRoundtrips = false;
     try {

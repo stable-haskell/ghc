@@ -481,6 +481,67 @@ public final class FinishedModuleReplayCheck {
         exact);
   }
 
+  /**
+   * Pins one admitted Fiber frame call that carries the untouched
+   * reserve failure edge: rebuilding through the real Class-File API
+   * must emit exactly one {@code INVOKEVIRTUAL} with the exact target
+   * triple owned by {@code ghcjvm/rts/Fiber}, exactly one
+   * {@code reserveFailed} failure read, and (unless the target is the
+   * reserve itself) exactly one preceding {@code reserve}, with the
+   * {@code (Fiber)I} body ending on {@code IRETURN}. The target-triple
+   * assertion is the same exact check as {@code expectFrameCall};
+   * the edge accounting is additional, never a replacement.
+   */
+  private static void expectFrameCallWithReserveEdge(
+      String field, String fragment, String name, String descriptor) {
+    List<CodeElement> elements = replayElements(fragment);
+    InvokeInstruction match = null;
+    int hits = 0;
+    int reserves = 0;
+    int faileds = 0;
+    int targetAt = -1;
+    int reserveAt = -1;
+    int pos = 0;
+    for (CodeElement e : elements) {
+      if (e instanceof InvokeInstruction in
+          && in.opcode().name().equals("INVOKEVIRTUAL")
+          && in.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")) {
+        if (in.method().name().stringValue().equals(name)
+            && in.method().type().stringValue().equals(descriptor)) {
+          match = in;
+          hits++;
+          targetAt = pos;
+        }
+        if (in.method().name().stringValue().equals("reserve")
+            && in.method().type().stringValue().equals("(II)Z")) {
+          reserves++;
+          if (reserveAt < 0) {
+            reserveAt = pos;
+          }
+        }
+        if (in.method().name().stringValue().equals("reserveFailed")
+            && in.method().type().stringValue().equals("()I")) {
+          faileds++;
+        }
+      }
+      pos++;
+    }
+    List<String> names = instructionNames(elements);
+    boolean edge = faileds == 1 && !names.isEmpty()
+        && names.get(names.size() - 1).equals("IRETURN");
+    if (name.equals("reserve")) {
+      edge = edge && reserves == 1 && hits == 1;
+    } else {
+      edge = edge && reserves == 1 && hits == 1
+          && reserveAt >= 0 && reserveAt < targetAt;
+    }
+    boolean exact = hits == 1 && match != null
+        && match.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+        && edge;
+    check("replay " + field + " calls invokevirtual " + name + " " + descriptor,
+        exact);
+  }
+
   /** Entry point; fails loud with a nonzero exit on any red check. */
   public static void main(String[] args) {
     String good = doc(SAMPLE_CODE);
@@ -1104,19 +1165,27 @@ public final class FinishedModuleReplayCheck {
     // ends on ireturn, never a void return.
     String int0 =
         "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
-    expectFrameCall("reserve",
+    expectFrameCallWithReserveEdge("reserve",
         ALOAD1 + ",{\"op\":\"ldc_int\",\"value\":4},"
             + "{\"op\":\"ldc_int\",\"value\":8},"
             + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
-            + "{\"op\":\"pop\"}," + int0,
+            + "{\"op\":\"ifne\",\"target\":\"rdy\"}," + ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+            + "{\"op\":\"ireturn\"},{\"name\":\"rdy\",\"op\":\"label\"}," + int0,
         "reserve", "(II)Z");
     expectFrameCall("reserveFailed",
         ALOAD1 + ","
             + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
             + "{\"op\":\"ireturn\"}",
         "reserveFailed", "()I");
-    expectFrameCall("pushW",
-        ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":7},"
+    expectFrameCallWithReserveEdge("pushW",
+        ALOAD1 + ",{\"op\":\"ldc_int\",\"value\":0},"
+            + "{\"op\":\"ldc_int\",\"value\":1},"
+            + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+            + "{\"op\":\"ifne\",\"target\":\"rdy\"}," + ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+            + "{\"op\":\"ireturn\"},{\"name\":\"rdy\",\"op\":\"label\"},"
+            + ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":7},"
             + virtualCall("ghcjvm.rts.Fiber", "pushW", "(J)V") + "," + int0,
         "pushW", "(J)V");
     expectFrameCall("popR",
