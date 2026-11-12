@@ -56,6 +56,7 @@ public final class Wave8ThrowToCheck {
     deadTargetNegative();
     shutdownClearsIndex();
     crossSchedulerShutdownUnlinksForeign();
+    crossSchedulerReplacementRepark();
     allowUserFfiToggleStress();
     sameSenderOverlappingCancelPreservesNewer();
     reparkReplacementLeavesNoStale();
@@ -519,6 +520,177 @@ public final class Wave8ThrowToCheck {
         senderSched.unbindCarrier(0);
       } catch (IllegalStateException ignored) {
         // Already unbound before shutdown.
+      }
+    }
+  }
+
+  /**
+   * (+) Cross-scheduler replacement re-park: a sender parked on scheduler A's
+   * target that re-parks onto scheduler B's target without cancelling A's
+   * blocker must leave no stale edge in A's index — checked immediately after
+   * the re-park completes, after B's wait completes, and after the sender
+   * scheduler shuts down. Covers both the {@link ThrowToBlocker#arrangePark}
+   * shape and the generic {@link Fiber#park} plus legacy direct
+   * {@code blockedOn == target} ({@link Scheduler#linkDirectThrowToWait})
+   * shape.
+   */
+  private static void crossSchedulerReplacementRepark() {
+    // Leg 1: arrangePark onto A, then arrangePark onto B.
+    Scheduler schedA = new Scheduler(1);
+    Scheduler schedB = new Scheduler(1);
+    Scheduler senderSched = new Scheduler(1);
+    schedA.bindCarrier(0);
+    schedB.bindCarrier(0);
+    senderSched.bindCarrier(0);
+    try {
+      Fiber targetA = schedA.newFiber(0);
+      Fiber targetB = schedB.newFiber(0);
+      Fiber sender = senderSched.newFiber(0);
+      synchronized (RtsLock.LOCK) {
+        schedA.caps.get(0).runq.clear();
+        schedB.caps.get(0).runq.clear();
+        senderSched.caps.get(0).runq.clear();
+      }
+      targetA.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      targetB.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      AsyncReq reqA = new AsyncReq(0L, ex("xa"), "xa", sender);
+      ThrowToBlocker blockerA =
+          new ThrowToBlocker(
+              schedA, new MessageThrowTo(targetA, sender, ex("xa"), true), reqA, false);
+      ThrowToBlocker.arrangePark(sender, blockerA);
+      check(
+          "xrepark-arrange: first wait indexed in A only",
+          schedA.throwToWaitIndex.size() == 1
+              && schedB.throwToWaitIndex.isEmpty()
+              && senderSched.throwToWaitIndex.isEmpty(),
+          "A=" + schedA.throwToWaitIndex.size()
+              + " B=" + schedB.throwToWaitIndex.size());
+      AsyncReq reqB = new AsyncReq(1L, ex("xb"), "xb", sender);
+      ThrowToBlocker blockerB =
+          new ThrowToBlocker(
+              schedB, new MessageThrowTo(targetB, sender, ex("xb"), true), reqB, false);
+      ThrowToBlocker.arrangePark(sender, blockerB);
+      check(
+          "xrepark-arrange: re-park prunes A immediately, B holds the live wait",
+          schedA.throwToWaitIndex.isEmpty()
+              && schedB.throwToWaitIndex.size() == 1
+              && senderSched.throwToWaitIndex.isEmpty()
+              && sender.blockedOn == blockerB,
+          "A=" + schedA.throwToWaitIndex.size()
+              + " B=" + schedB.throwToWaitIndex.size());
+      schedB.releaseThrowToSender(sender, targetB, "test");
+      check(
+          "xrepark-arrange: B completion leaves both indexes empty",
+          schedA.throwToWaitIndex.isEmpty()
+              && schedB.throwToWaitIndex.isEmpty()
+              && sender.blockedOn == null,
+          "A=" + schedA.throwToWaitIndex.size()
+              + " B=" + schedB.throwToWaitIndex.size()
+              + " blockedOn=" + sender.blockedOn);
+      senderSched.unbindCarrier(0);
+      senderSched.shutdown();
+      check(
+          "xrepark-arrange: sender shutdown keeps both indexes empty",
+          schedA.throwToWaitIndex.isEmpty() && schedB.throwToWaitIndex.isEmpty(),
+          "A=" + schedA.throwToWaitIndex.size()
+              + " B=" + schedB.throwToWaitIndex.size());
+      check(
+          "xrepark-arrange: sender settled",
+          sender.blockedOn == null && sender.state == FiberState.DONE,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+    } finally {
+      try {
+        schedA.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound above; the binding is per-capability-loop.
+      }
+      try {
+        schedB.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound above; the binding is per-capability-loop.
+      }
+      try {
+        senderSched.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound before shutdown.
+      }
+    }
+    // Leg 2: generic Fiber.park onto C, then legacy direct pin onto D.
+    Scheduler schedC = new Scheduler(1);
+    Scheduler schedD = new Scheduler(1);
+    Scheduler senderSched2 = new Scheduler(1);
+    schedC.bindCarrier(0);
+    schedD.bindCarrier(0);
+    senderSched2.bindCarrier(0);
+    try {
+      Fiber targetC = schedC.newFiber(0);
+      Fiber targetD = schedD.newFiber(0);
+      Fiber sender = senderSched2.newFiber(0);
+      synchronized (RtsLock.LOCK) {
+        schedC.caps.get(0).runq.clear();
+        schedD.caps.get(0).runq.clear();
+        senderSched2.caps.get(0).runq.clear();
+      }
+      targetC.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      targetD.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      sender.next = ReEnter.frame();
+      AsyncReq req = new AsyncReq(9L, ex("xc"), "xc", sender);
+      ThrowToBlocker tbC =
+          new ThrowToBlocker(schedC, new MessageThrowTo(targetC, sender, ex("xc"), true), req, false);
+      WaitEdge edge =
+          new WaitEdge(
+              WaitEdge.Kind.THROWTO_SENDER,
+              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+              targetC,
+              sender,
+              sender.id);
+      Fiber.park(sender, tbC, edge);
+      check(
+          "xrepark-direct: generic park indexed in C only",
+          schedC.throwToWaitIndex.size() == 1
+              && schedD.throwToWaitIndex.isEmpty()
+              && senderSched2.throwToWaitIndex.isEmpty(),
+          "C=" + schedC.throwToWaitIndex.size()
+              + " D=" + schedD.throwToWaitIndex.size());
+      synchronized (RtsLock.LOCK) {
+        sender.blockedOn = targetD;
+        sender.waitToken = new Object();
+        sender.state = FiberState.BLOCKED;
+        schedD.linkDirectThrowToWait(targetD, sender);
+      }
+      check(
+          "xrepark-direct: direct re-park prunes C immediately, D holds the live pin",
+          schedC.throwToWaitIndex.isEmpty()
+              && schedD.throwToWaitIndex.size() == 1
+              && senderSched2.throwToWaitIndex.isEmpty(),
+          "C=" + schedC.throwToWaitIndex.size()
+              + " D=" + schedD.throwToWaitIndex.size());
+      check(
+          "xrepark-direct: clear reports REMOVED",
+          sender.clearBlockForAsync() == CancelResult.REMOVED,
+          "");
+      check(
+          "xrepark-direct: clear leaves both indexes empty",
+          schedC.throwToWaitIndex.isEmpty() && schedD.throwToWaitIndex.isEmpty()
+              && sender.blockedOn == null && sender.state == FiberState.READY,
+          "C=" + schedC.throwToWaitIndex.size()
+              + " D=" + schedD.throwToWaitIndex.size()
+              + " blockedOn=" + sender.blockedOn);
+    } finally {
+      try {
+        schedC.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound above; the binding is per-capability-loop.
+      }
+      try {
+        schedD.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound above; the binding is per-capability-loop.
+      }
+      try {
+        senderSched2.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound above; the binding is per-capability-loop.
       }
     }
   }

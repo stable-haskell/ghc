@@ -65,10 +65,15 @@ public final class ThrowToBlocker implements Blocker {
     // sees the waiter or is strictly ordered before the park. Idempotent
     // with arrangePark's explicit link for this same instance, and prunes
     // any stale edge when the sender re-parks: generic Fiber.park with a
-    // ThrowToBlocker indexes exactly like arrangePark. Reentrant under
-    // RtsLock.LOCK (callers already hold it); no new lock, no new order.
+    // ThrowToBlocker indexes exactly like arrangePark. A cross-scheduler
+    // replacement prunes the previous foreign index as well as this one and
+    // unlinks the prior blockedOn through its owning scheduler, before this
+    // registration links. Reentrant under RtsLock.LOCK (callers already hold
+    // it); no new lock, no new order.
     synchronized (RtsLock.LOCK) {
+      Scheduler.pruneReplacedThrowToWait(fiber, this, scheduler.throwToWaitIndex);
       scheduler.throwToWaitIndex.link(message.target(), fiber, this);
+      fiber.lastThrowToWaitIndex = scheduler.throwToWaitIndex;
     }
     if (posted.compareAndSet(false, true)) {
       scheduler.postToOwner(message.target(), message);
@@ -130,6 +135,11 @@ public final class ThrowToBlocker implements Blocker {
               blocker.target(),
               sender,
               sender.id);
+      // Cross-scheduler replacement re-park (Wave 8-1 P2): prune the
+      // sender's previous foreign index and unlink the prior blockedOn
+      // through its owning scheduler before this registration links
+      // (link below repeats this idempotently).
+      Scheduler.pruneReplacedThrowToWait(sender, blocker, blocker.scheduler.throwToWaitIndex);
       blocker.link(sender, edge);
       sender.blockedOn = blocker;
       sender.waitToken = edge;
@@ -138,8 +148,10 @@ public final class ThrowToBlocker implements Blocker {
       // section as the park, so the death drain under the same lock either
       // sees the waiter or is strictly ordered before the park. Idempotent
       // with link above for this same instance; prunes any stale edge when
-      // the sender re-parks from an older wait.
+      // the sender re-parks from an older wait, including a previous foreign
+      // scheduler's index.
       blocker.scheduler.throwToWaitIndex.link(blocker.target(), sender, blocker);
+      sender.lastThrowToWaitIndex = blocker.scheduler.throwToWaitIndex;
     }
   }
 }

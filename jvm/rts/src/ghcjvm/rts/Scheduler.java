@@ -380,6 +380,69 @@ public final class Scheduler implements Waker {
       if (targetSched != null && targetSched != this) {
         targetSched.throwToWaitIndex.unlink(t, sender, t);
       }
+    } else {
+      return;
+    }
+    // Defensive: a wait that ends here must leave no edge for this sender in
+    // a previous foreign index either (a re-parked replacement prunes there
+    // at park time; this closes any orphaned registration the park did not
+    // see). No-op when the sender has no other registration.
+    if (sender != null && sender.lastThrowToWaitIndex != null) {
+      sender.lastThrowToWaitIndex.removeSender(sender);
+    }
+  }
+
+  /**
+   * Cross-scheduler replacement re-park prune (Wave 8-1 P2). Before
+   * {@code sender} registers a new wait on {@code newIndex} (or leaves its
+   * wait set entirely with {@code newIndex == null}), drop every stale edge
+   * for {@code sender} in its previous foreign index
+   * ({@link Fiber#lastThrowToWaitIndex}) as well as {@code newIndex}, and
+   * unlink the prior {@code sender.blockedOn} ({@link ThrowToBlocker} or
+   * legacy direct {@link Fiber} pin) through every scheduler that may hold
+   * it. Idempotent. Caller holds {@link RtsLock#LOCK}.
+   */
+  static void pruneReplacedThrowToWait(Fiber sender, Object newBlocker, ThrowToWaitIndex newIndex) {
+    if (sender == null) {
+      return;
+    }
+    ThrowToWaitIndex last = sender.lastThrowToWaitIndex;
+    if (last != null && last != newIndex) {
+      last.removeSender(sender);
+    }
+    Object old = sender.blockedOn;
+    if (old == null || old == newBlocker) {
+      return;
+    }
+    if (old instanceof ThrowToBlocker tb) {
+      Scheduler owner = tb.owner();
+      ThrowToWaitIndex ownerIdx = owner != null ? owner.throwToWaitIndex : null;
+      if (ownerIdx != null) {
+        ownerIdx.unlink(tb.target(), sender, tb);
+      }
+      Scheduler home = sender.scheduler;
+      ThrowToWaitIndex homeIdx = home != null ? home.throwToWaitIndex : null;
+      if (homeIdx != null && homeIdx != ownerIdx) {
+        homeIdx.unlink(tb.target(), sender, tb);
+      }
+      if (newIndex != null && newIndex != ownerIdx && newIndex != homeIdx) {
+        newIndex.unlink(tb.target(), sender, tb);
+      }
+    } else if (old instanceof Fiber t) {
+      Scheduler home = sender.scheduler;
+      if (home != null) {
+        home.throwToWaitIndex.unlink(t, sender, t);
+      }
+      Scheduler targetSched = t.scheduler;
+      if (targetSched != null && targetSched != home) {
+        targetSched.throwToWaitIndex.unlink(t, sender, t);
+      }
+      if (newIndex != null) {
+        newIndex.unlink(t, sender, t);
+      }
+      if (last != null) {
+        last.unlink(t, sender, t);
+      }
     }
   }
 
@@ -400,7 +463,13 @@ public final class Scheduler implements Waker {
           "linkDirectThrowToWait without a live direct pin for target=" + target.id
               + " sender=" + sender.id);
     }
+    // Cross-scheduler replacement re-park (Wave 8-1 P2): the direct pin was
+    // already published in blockedOn above, so the previous foreign edge is
+    // only reachable through the sender's last index — prune it as well as
+    // this index before linking, and record this index as the last one.
+    pruneReplacedThrowToWait(sender, target, throwToWaitIndex);
     throwToWaitIndex.link(target, sender, target);
+    sender.lastThrowToWaitIndex = throwToWaitIndex;
   }
 
   /**
@@ -2930,6 +2999,13 @@ public final class Scheduler implements Waker {
           Object blocker = f.blockedOn;
           if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
             unlinkThrowToWaiter(blocker, f);
+          }
+          // Replacement re-park (Wave 8-1 P2): the sender may also be
+          // registered in a previous foreign index that blockedOn no longer
+          // names — prune it as well so shutdown settles every wait at once.
+          if (f.lastThrowToWaitIndex != null) {
+            f.lastThrowToWaitIndex.removeSender(f);
+            f.lastThrowToWaitIndex = null;
           }
           f.blockedOn = null;
           f.waitToken = null;

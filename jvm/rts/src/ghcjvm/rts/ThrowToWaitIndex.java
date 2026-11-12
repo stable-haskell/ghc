@@ -53,11 +53,15 @@ import java.util.List;
  * link sites are {@link ThrowToBlocker#link} (covering both {@link
  * ThrowToBlocker#arrangePark} and generic {@link Fiber#park} with a {@code
  * ThrowToBlocker}) and {@link Scheduler#linkDirectThrowToWait} for legacy
- * direct pins; the production unlink sites are {@link ThrowToBlocker#cancel}
- * (revoke wins while blocked), {@link Scheduler} wake/release/clear legs via
- * {@link Scheduler#unlinkThrowToWaiter}, and the death drain itself. A direct
- * {@code blockedOn == target} pin with no index link is invisible to the
- * death drain — direct pins must link through {@link #link}.
+ * direct pins; every link site first prunes the sender's previous foreign
+ * index via {@link Scheduler#pruneReplacedThrowToWait} and records it in
+ * {@link Fiber#lastThrowToWaitIndex}. The production unlink sites are {@link
+ * ThrowToBlocker#cancel} (revoke wins while blocked), {@link Scheduler}
+ * wake/release/clear legs via {@link Scheduler#unlinkThrowToWaiter}, and the
+ * death drain itself; wait-end legs additionally prune the sender's last
+ * foreign index via {@link #removeSender}. A direct {@code blockedOn ==
+ * target} pin with no index link is invisible to the death drain — direct
+ * pins must link through {@link #link}.
  */
 final class ThrowToWaitIndex {
   /**
@@ -293,6 +297,33 @@ final class ThrowToWaitIndex {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Drop every wait edge for {@code sender} in this index, regardless of
+   * target or blocker identity. Used when a sender re-parks onto a different
+   * scheduler's index (or its wait ends): the previous foreign index must not
+   * retain a stale edge for a wait that no longer exists there. Idempotent.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  void removeSender(Fiber sender) {
+    if (sender == null) {
+      return;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.remove(sender);
+    if (owned == null || owned.isEmpty()) {
+      return;
+    }
+    for (WaitEntry e : owned.keySet()) {
+      IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(e.target);
+      if (targets != null) {
+        targets.remove(e);
+        if (targets.isEmpty()) {
+          byTarget.remove(e.target);
+        }
+      }
+      waiterCount--;
     }
   }
 
