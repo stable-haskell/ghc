@@ -1194,5 +1194,290 @@ class WarmColdMergeTests(unittest.TestCase):
                 self.assertIn("[NOISY-HOST]", md)
 
 
+class SvgTrendRotatedLabelTests(unittest.TestCase):
+    """Chart 1 X labels share one rotated baseline per snapshot (P2-1/P2-2)."""
+
+    # Test-side conservative metrics, written independently of the
+    # implementation tables: wide glyphs up to 11.5px, all other ASCII
+    # glyphs 8.0px, non-ASCII codepoints (except "…") 22.0px, with an
+    # 11px-ascent / 4px-descent typographic box.
+    _WIDE = frozenset("WM@%mwOQCGD&#+")
+    _NON_ASCII_ADVANCE = 22.0
+    _ASCENT = 11.0
+    _DESCENT = 4.0
+    # Realistic macOS system-font advances (SF Pro at 11px: "W" ~10.8px,
+    # so "W"*32 spans ~343px; digits ~6.1px; most lowercase ~5.5-7.5px),
+    # used for the optional Darwin cross-check below.
+    _DARWIN_ADVANCE = {
+        "W": 10.8, "M": 10.4, "@": 10.3, "m": 9.2, "w": 8.3,
+    }
+    _DARWIN_DEFAULT_ADVANCE = 7.0
+    _LABEL_RE = (
+        r'<text transform="rotate\((-?[\d.]+),\s*([\d.]+),\s*([\d.]+)\)"'
+        r'[^>]*>(.*?)</text>'
+    )
+
+    def _snapshots(
+        self, n: int,
+        ids: list[str] | None = None,
+        commits: list[str] | None = None,
+    ) -> list[dict]:
+        snaps = []
+        for i in range(n):
+            snap_id = ids[i] if ids is not None else (
+                f"2026-11-12-post-wave{i + 1}-darwin3")
+            snaps.append(dash.make_snapshot(
+                snapshot_id=snap_id,
+                timestamp="2026-11-12T00:00:00Z",
+                commit=commits[i] if commits is not None else f"{123316378 + i}",
+                label="t",
+                warm={"a:v": {
+                    "native_ms": 1.0, "jvm_ms": 10.0 + i,
+                    "ratio": 10.0 + i,
+                }},
+                cold={},
+                tier_map={},
+            ))
+        return snaps
+
+    @classmethod
+    def _advance(cls, ch: str) -> float:
+        if ch == "…":
+            return 8.0
+        if ord(ch) > 127:
+            return cls._NON_ASCII_ADVANCE
+        return 11.5 if ch in cls._WIDE else 8.0
+
+    @classmethod
+    def _measure(cls, text: str) -> float:
+        return sum(cls._advance(c) for c in text)
+
+    def _rotated_labels(self, svg: str) -> list[dict]:
+        import re
+
+        labels = []
+        for match in re.finditer(self._LABEL_RE, svg):
+            inner = re.sub(r"<title>.*?</title>", "", match.group(4))
+            visible = re.sub(r"<[^>]+>", "", inner)
+            labels.append({
+                "angle": float(match.group(1)),
+                "ax": float(match.group(2)),
+                "ay": float(match.group(3)),
+                "visible": visible,
+            })
+        return labels
+
+    @classmethod
+    def _corners(cls, label: dict, width_fn=None) -> list[tuple[float, float]]:
+        """All 4 corners of the rotated typographic box.
+
+        text-anchor="end": the run extends back from the anchor along the
+        baseline; ascent sticks out on the local-up side, descent below.
+        """
+        length = (width_fn or cls._measure)(label["visible"])
+        rad = math.radians(label["angle"])
+        ux, uy = math.cos(rad), math.sin(rad)
+        nx, ny = math.sin(rad), -math.cos(rad)
+        # Perimeter order (ascent side out, descent side back) so the
+        # corners form the rectangle boundary, not a bowtie.
+        corners = []
+        for t in (0.0, length):
+            bx, by = label["ax"] - t * ux, label["ay"] - t * uy
+            corners.append((bx + cls._ASCENT * nx, by + cls._ASCENT * ny))
+        for t in (length, 0.0):
+            bx, by = label["ax"] - t * ux, label["ay"] - t * uy
+            corners.append((bx - cls._DESCENT * nx, by - cls._DESCENT * ny))
+        return corners
+
+    @staticmethod
+    def _rects_overlap(
+        first: list[tuple[float, float]],
+        second: list[tuple[float, float]],
+    ) -> bool:
+        """Separating-axis overlap test for two rotated rectangles."""
+        axes = []
+        for corners in (first, second):
+            for i in range(4):
+                x0, y0 = corners[i]
+                x1, y1 = corners[(i + 1) % 4]
+                ex, ey = x1 - x0, y1 - y0
+                axes.append((-ey, ex))
+        for ax, ay in axes:
+            if ax == 0.0 and ay == 0.0:
+                continue
+            proj_first = [x * ax + y * ay for x, y in first]
+            proj_second = [x * ax + y * ay for x, y in second]
+            if (max(proj_first) <= min(proj_second)
+                    or max(proj_second) <= min(proj_first)):
+                return False
+        return True
+
+    def _assert_labels_valid(
+        self, svg: str, snaps: list[dict],
+    ) -> tuple[float, float, list[dict]]:
+        import re
+
+        view = re.search(r'<svg viewBox="0 0 ([\d.]+) ([\d.]+)"', svg)
+        self.assertIsNotNone(view, "svg_trend must emit a viewBox")
+        assert view is not None
+        width, height = float(view.group(1)), float(view.group(2))
+        self.assertEqual(width, 880.0, "trend viewBox width must stay 880")
+        self.assertEqual(height, 460.0, "trend viewBox height must stay 460")
+        labels = self._rotated_labels(svg)
+        # P2-1: exactly one rotated baseline per snapshot.
+        self.assertEqual(len(labels), len(snaps),
+                         "one rotated X label per snapshot")
+        for label, snap in zip(labels, snaps):
+            self.assertAlmostEqual(label["angle"], -55.0)
+            # Full untruncated id and commit stay in the SVG (in <title>).
+            self.assertIn(str(snap["id"]), svg)
+            self.assertIn(str(snap["commit"]), svg)
+            self.assertIn(
+                f"{snap['id']} @ {snap['commit']}", svg,
+                "full id @ commit must ride in the label <title>",
+            )
+            # P2-2: visible glyph width stays bounded even for "W"*64.
+            self.assertLessEqual(
+                self._measure(label["visible"]), 210.0 + 1e-6,
+                f"visible label {label['visible']!r} exceeds 210px budget",
+            )
+            corners = self._corners(label)
+            for px, py in corners:
+                self.assertGreaterEqual(px, 0.0)
+                self.assertLessEqual(px, width)
+                self.assertGreaterEqual(py, 0.0)
+                self.assertLessEqual(py, height)
+            if sys.platform == "darwin":
+                realistic = lambda text: sum(  # noqa: E731
+                    self._DARWIN_ADVANCE.get(c, self._DARWIN_DEFAULT_ADVANCE)
+                    for c in text)
+                for px, py in self._corners(label, width_fn=realistic):
+                    self.assertGreaterEqual(px, 0.0)
+                    self.assertLessEqual(px, width)
+                    self.assertGreaterEqual(py, 0.0)
+                    self.assertLessEqual(py, height)
+        boxes = [self._corners(label) for label in labels]
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                self.assertFalse(
+                    self._rects_overlap(boxes[i], boxes[j]),
+                    f"rotated labels {i} and {j} overlap",
+                )
+        return width, height, labels
+
+    def test_x_labels_are_rotated_with_ticks(self) -> None:
+        history = _two_snapshot_history()
+        svg = dash.svg_trend(history["snapshots"])
+        self.assertIn('transform="rotate(-55,', svg)
+        self.assertIn('text-anchor="end"', svg)
+        self.assertIn("2026-11-09-pre-wave1", svg)
+        self.assertIn("2026-11-10-post-wave2", svg)
+        self.assertIn("d860ad7db", svg)
+        self.assertIn("000ccf3c7", svg)
+        self.assertIn("2026-11-09-pre-wave1 @ d860ad7db", svg)
+        self.assertIn("2026-11-10-post-wave2 @ 000ccf3c7", svg)
+        # One tick per snapshot plus the x-axis baseline.
+        self.assertGreaterEqual(
+            svg.count('stroke="#9ca3af"'), len(history["snapshots"]) + 1)
+        # One rotated baseline per snapshot (P2-1: no stacked commit line).
+        self.assertEqual(
+            svg.count('transform="rotate(-55,'), len(history["snapshots"]))
+        # Existing content invariants survive the rotation.
+        self.assertIn("aria-label=\"Longitudinal geomean trend", svg)
+        self.assertIn("<circle", svg)
+        self.assertIn("<title>", svg)
+
+    def test_all_snapshot_counts_keep_baselines_disjoint(self) -> None:
+        for n in range(1, 26):
+            with self.subTest(n=n):
+                snaps = self._snapshots(n)
+                svg = dash.svg_trend(snaps)
+                _, _, labels = self._assert_labels_valid(svg, snaps)
+                self.assertEqual(len(labels), n)
+
+    def test_wide_glyph_ids_stay_inside_viewbox(self) -> None:
+        for wide_id in ("W" * 32, "W" * 64):
+            for n in (1, 2, 15, 25):
+                with self.subTest(id_len=len(wide_id), n=n):
+                    snaps = self._snapshots(n, ids=[wide_id] * n)
+                    svg = dash.svg_trend(snaps)
+                    self._assert_labels_valid(svg, snaps)
+
+    def test_non_ascii_ids_stay_inside_viewbox(self) -> None:
+        """Emoji/CJK ids+commits truncate before leaving the viewBox (P2).
+
+        Before the fix every non-ASCII codepoint was charged 8.0px, so
+        "😀" * 13 (13 * 8.0 = 104px <= 122px id budget) passed through
+        untruncated and its rotated box escaped the 460px-high viewBox.
+        Each case is checked twice: against the conservative 22.0px test
+        geometry via _assert_labels_valid, and against true rendered
+        widths (21.0px/emoji, 13.0px/CJK) for the in-viewBox and
+        non-overlap invariants across n=1..25.
+        """
+        cases = (
+            ("😀" * 13, 21.0),
+            ("😀" * 30, 21.0),
+            ("漢字テスト" * 8, 13.0),
+        )
+        for text, true_advance in cases:
+            for n in range(1, 26):
+                with self.subTest(text=text[:4], len=len(text), n=n):
+                    snaps = self._snapshots(
+                        n, ids=[text] * n, commits=[text] * n)
+                    svg = dash.svg_trend(snaps)
+                    width, height, labels = self._assert_labels_valid(
+                        svg, snaps)
+
+                    def true_width(
+                        s: str, _adv: float = true_advance,
+                    ) -> float:
+                        total = 0.0
+                        for c in s:
+                            if c != "…" and ord(c) > 127:
+                                total += _adv
+                            else:
+                                total += self._advance(c)
+                        return total
+
+                    for label in labels:
+                        for px, py in self._corners(
+                            label, width_fn=true_width,
+                        ):
+                            self.assertGreaterEqual(px, 0.0)
+                            self.assertLessEqual(px, width)
+                            self.assertGreaterEqual(py, 0.0)
+                            self.assertLessEqual(py, height)
+                    boxes = [
+                        self._corners(label, width_fn=true_width)
+                        for label in labels
+                    ]
+                    for i in range(len(boxes)):
+                        for j in range(i + 1, len(boxes)):
+                            self.assertFalse(
+                                self._rects_overlap(boxes[i], boxes[j]),
+                                f"true-width labels {i} and {j} overlap",
+                            )
+
+    def test_single_snapshot_centered(self) -> None:
+        (snap,) = self._snapshots(1)
+        svg = dash.svg_trend([snap])
+        self.assertIn('transform="rotate(-55,', svg)
+        self.assertIn(snap["id"], svg)
+        self.assertIn(snap["commit"], svg)
+        self._assert_labels_valid(svg, [snap])
+
+    def test_empty_and_unpaired_fallback(self) -> None:
+        self.assertIn("No paired data", dash.svg_trend([]))
+        dead = [{
+            "id": "2026-11-12-post-wave9-darwin3",
+            "commit": "123316378",
+            "suite_summary": {
+                "geomean_warm_ratio": 0.0,
+                "geomean_cold_ratio": None,
+            },
+        }]
+        self.assertIn("No paired data", dash.svg_trend(dead))
+
+
 if __name__ == "__main__":
     unittest.main()
