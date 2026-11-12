@@ -318,6 +318,54 @@ public final class Scheduler implements Waker {
       new ConcurrentHashMap<>();
 
   /**
+   * O(1) active-{@code throwTo}-wait index (Perf Wave 8, WT 8-1), owned by
+   * this scheduler and guarded by {@link RtsLock#LOCK}. Package-visible so
+   * {@link ThrowToBlocker} links/unlinks in its own critical sections and
+   * checks can observe emptiness; every mutation still takes the lock.
+   */
+  final ThrowToWaitIndex throwToWaitIndex = new ThrowToWaitIndex();
+
+  /**
+   * Last {@code ghcjvm.allowUserFfi} property reference observed, with its
+   * parsed value. Re-reads are reference-compared ({@code ==}), so the
+   * steady-state fast path skips re-parsing while mid-JVM
+   * {@code System.setProperty} toggles (a new reference) are honoured on
+   * the very next call — identical semantics to
+   * {@link Boolean#getBoolean}.
+   */
+  private static volatile String allowUserFfiProp =
+      System.getProperty("ghcjvm.allowUserFfi");
+
+  private static volatile boolean allowUserFfiCached =
+      Boolean.getBoolean("ghcjvm.allowUserFfi");
+
+  static boolean isAllowUserFfi() {
+    String cur = System.getProperty("ghcjvm.allowUserFfi");
+    if (cur != allowUserFfiProp) {
+      allowUserFfiProp = cur;
+      allowUserFfiCached = "true".equalsIgnoreCase(cur);
+    }
+    return allowUserFfiCached;
+  }
+
+  /**
+   * Drop the ({@code target}, {@code sender}) wait-index edge for a wait
+   * that just ended. {@code blocker} is the wait resource the sender was
+   * parked on (a {@link ThrowToBlocker} or a legacy direct target pin);
+   * non-throwTo resources are ignored. Unlinks through the blocker's
+   * owning scheduler, which is where the edge was linked. Idempotent.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  void unlinkThrowToWaiter(Object blocker, Fiber sender) {
+    if (blocker instanceof ThrowToBlocker tb) {
+      Scheduler owner = tb.owner() != null ? tb.owner() : this;
+      owner.throwToWaitIndex.unlink(tb.target(), sender);
+    } else if (blocker instanceof Fiber t) {
+      throwToWaitIndex.unlink(t, sender);
+    }
+  }
+
+  /**
    * GC-trace accessors (Goal 0024 weak family). The snapshot taker
    * enumerates every registered fiber (DONE fibers contribute nothing
    * but stay captured for inbox-target resolution), the in-flight
@@ -623,6 +671,9 @@ public final class Scheduler implements Waker {
   void finishUpcallFiber(Fiber f) {
     synchronized (RtsLock.LOCK) {
       f.state = FiberState.DONE;
+      // Upcall fibers never park on a throwTo wait in production; drop any
+      // edge defensively without touching lane-visible wait state.
+      unlinkThrowToWaiter(f.blockedOn, f);
       registry.remove(f);
       censusEligible.remove(f);
     }
@@ -1267,6 +1318,8 @@ public final class Scheduler implements Waker {
       fiber.blockedOn = null;
       fiber.waitToken = null;
       fiber.state = FiberState.READY;
+      // The wait ended: drop the (target, fiber) wait-index edge, if any.
+      unlinkThrowToWaiter(blocker, fiber);
       enqueueLocked(fiber);
       if (blocker instanceof Blocker b2) {
         b2.afterWake(fiber, token);
@@ -1381,6 +1434,7 @@ public final class Scheduler implements Waker {
         target.blockedOn = null;
         target.waitToken = null;
         target.state = FiberState.READY;
+        unlinkThrowToWaiter(blocker, target);
       }
       target.enqueueAsync(new AsyncReq(0L, msg.exception(), "blocked-indefinitely", null));
       enqueueLocked(target);
@@ -1429,6 +1483,7 @@ public final class Scheduler implements Waker {
       }
       target.blockedOn = null;
       target.waitToken = null;
+      unlinkThrowToWaiter(blocker, target);
       target.w[0] = msg.result();
       if (msg.result() < 0) {
         target.deviceErrno = msg.errno();
@@ -1482,6 +1537,7 @@ public final class Scheduler implements Waker {
       }
       target.blockedOn = null;
       target.waitToken = null;
+      unlinkThrowToWaiter(blocker, target);
       switch (msg.outcome()) {
         case READY -> {}
         case BAD_FD -> {
@@ -1550,6 +1606,7 @@ public final class Scheduler implements Waker {
       }
       target.blockedOn = null;
       target.waitToken = null;
+      unlinkThrowToWaiter(blocker, target);
       String failure = msg.failureText();
       if (failure != null) {
         target.fault(failure);
@@ -1582,6 +1639,7 @@ public final class Scheduler implements Waker {
         target.blockedOn = null;
         target.waitToken = null;
         target.state = FiberState.READY;
+        unlinkThrowToWaiter(blocker, target);
         wokenBlocker = blocker;
         wokenToken = token;
       }
@@ -1625,6 +1683,7 @@ public final class Scheduler implements Waker {
         throwToBlocker = true;
       } else if (sender.blockedOn == target) {
         // Legacy harness that still pins blockedOn to the target Fiber.
+        unlinkThrowToWaiter(sender.blockedOn, sender);
         sender.blockedOn = null;
         if (sender.state == FiberState.BLOCKED) {
           sender.state = FiberState.READY;
@@ -1648,6 +1707,7 @@ public final class Scheduler implements Waker {
     } else if (throwToBlocker) {
       synchronized (RtsLock.LOCK) {
         if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target) {
+          unlinkThrowToWaiter(sender.blockedOn, sender);
           sender.blockedOn = null;
           sender.waitToken = null;
           if (sender.state == FiberState.BLOCKED) {
@@ -1831,7 +1891,7 @@ public final class Scheduler implements Waker {
         lastCensusRetained = java.util.Set.copyOf(retainedSet);
       }
     }
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
+    if (!isAllowUserFfi()
         || result == null
         || result.pass == null
         || result.pass.aborted
@@ -1879,7 +1939,7 @@ public final class Scheduler implements Waker {
   }
 
   boolean serviceIdleAllowUserFfi(Fiber root) {
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
+    if (!isAllowUserFfi()
         || caps.size() != 1
         || root == null
         || root.state != FiberState.BLOCKED
@@ -2286,12 +2346,12 @@ public final class Scheduler implements Waker {
       // the FAULT path: release wipes the explicit stack the revert walks,
       // stranding waiters on BLACKHOLE thunks. The FAULT arm below keeps
       // its own revert (a safe no-op once reverted here).
-      if (st == Abi.FAULT && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      if (st == Abi.FAULT && isAllowUserFfi()) {
         f.revertOwnedBlackholes();
       }
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
-        if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        if (isAllowUserFfi()) {
           f.releaseDoneStorage();
         }
       }
@@ -2405,7 +2465,7 @@ public final class Scheduler implements Waker {
     }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi") || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
+    if (!isAllowUserFfi() || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
       pollIngress();
     } else if (timers != null) {
       timers.fireDue();
@@ -2698,7 +2758,7 @@ public final class Scheduler implements Waker {
    * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
-    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    boolean allowUserFfi = isAllowUserFfi();
     if (allowUserFfi
         && !throwToEverUsed
         && target.deferredAsync == null
@@ -2707,29 +2767,51 @@ public final class Scheduler implements Waker {
       target.deferredLostToken = null;
       return;
     }
-    java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
-    if (target.deferredAsync != null) {
-      drained.add(target.deferredAsync);
-      target.deferredAsync = null;
-    }
-    target.deferredLostToken = null;
-    drained.addAll(target.drainPendingAsync());
-    for (AsyncReq req : drained) {
-      if (req.state() == AsyncReq.State.PENDING) {
-        req.claimReleased();
+    // Death drain of deferred + inbox-pending requests (design §5): claim
+    // RELEASED on unraised requests; wake each request's sender. Allocated
+    // only when something is actually queued, so the common no-async exit
+    // performs zero allocation here.
+    if (target.deferredAsync != null || target.hasPendingAsync()) {
+      java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
+      if (target.deferredAsync != null) {
+        drained.add(target.deferredAsync);
+        target.deferredAsync = null;
       }
-      if (req.sender != null) {
-        releaseThrowToSender(req.sender, target, ack);
-      }
-    }
-    java.util.ArrayList<Fiber> blockedSenders = new java.util.ArrayList<>();
-    synchronized (RtsLock.LOCK) {
-      for (Fiber f : registry) {
-        if (f == target || f.state == FiberState.DONE) {
-          continue;
+      target.deferredLostToken = null;
+      drained.addAll(target.drainPendingAsync());
+      for (AsyncReq req : drained) {
+        if (req.state() == AsyncReq.State.PENDING) {
+          req.claimReleased();
         }
-        if (f.blockedOn == target
-            || (f.blockedOn instanceof ThrowToBlocker tb && tb.target() == target)) {
+        if (req.sender != null) {
+          releaseThrowToSender(req.sender, target, ack);
+        }
+      }
+    } else {
+      target.deferredLostToken = null;
+    }
+    // O(1) waiter drain: every sender parked on target (ThrowToBlocker or
+    // legacy direct pin) is indexed at park time under RtsLock.LOCK, so the
+    // dying target needs one lock acquisition and no registry scan. Link in
+    // arrangePark and DONE publication under the same lock are totally
+    // ordered: a park before DONE is drained here; a DONE before park is
+    // released by the throwTo/targetDone fast path or the owner message
+    // apply. Skipping the lock here would be unsafe (a concurrent link
+    // could be missed); the uncontended O(1) lock is what we keep.
+    java.util.ArrayList<Fiber> blockedSenders = null;
+    synchronized (RtsLock.LOCK) {
+      java.util.List<Fiber> waiters = throwToWaitIndex.removeAll(target);
+      if (waiters != null) {
+        for (Fiber f : waiters) {
+          // Parity with the legacy scan: never release the target itself
+          // and never wake an already-DONE sender (removeAll already
+          // purged their edges from the index).
+          if (f == target || f.state == FiberState.DONE) {
+            continue;
+          }
+          if (blockedSenders == null) {
+            blockedSenders = new java.util.ArrayList<>(waiters.size());
+          }
           blockedSenders.add(f);
         }
       }
@@ -2740,8 +2822,10 @@ public final class Scheduler implements Waker {
         trace.add("throwto-release " + target.id + " " + ack);
       }
     }
-    for (Fiber f : blockedSenders) {
-      releaseThrowToSender(f, target, ack);
+    if (blockedSenders != null) {
+      for (Fiber f : blockedSenders) {
+        releaseThrowToSender(f, target, ack);
+      }
     }
   }
 
@@ -2800,6 +2884,8 @@ public final class Scheduler implements Waker {
           f.state = FiberState.DONE;
         }
       }
+      // All waits settle at once; no edge may outlive the waits it mirrors.
+      throwToWaitIndex.clear();
       for (Capability c : caps) {
         for (Fiber f : c.runq) {
           f.runQueueCap = -1;

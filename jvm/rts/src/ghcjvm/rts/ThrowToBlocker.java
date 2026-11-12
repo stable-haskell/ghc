@@ -39,6 +39,11 @@ public final class ThrowToBlocker implements Blocker {
     return message.target();
   }
 
+  /** Owning scheduler that holds this blocker's wait-index edge. */
+  Scheduler owner() {
+    return scheduler;
+  }
+
   public AsyncReq request() {
     return request;
   }
@@ -75,6 +80,11 @@ public final class ThrowToBlocker implements Blocker {
         if (token instanceof WaitEdge we) {
           we.tryCancel();
         }
+        // Revoke wins while the sender is blocked: the wait ends here (the
+        // cancelling leg unparks the sender in this same critical section),
+        // so drop the (target, sender) wait-index edge promptly. LOST leaves
+        // the edge for the raise/death winner's leg. Idempotent.
+        scheduler.throwToWaitIndex.unlink(message.target(), fiber);
         return CancelResult.REMOVED;
       }
       return CancelResult.LOST;
@@ -112,6 +122,10 @@ public final class ThrowToBlocker implements Blocker {
       sender.blockedOn = blocker;
       sender.waitToken = edge;
       sender.state = FiberState.BLOCKED;
+      // Publish the (target, sender) wait-index edge in the same critical
+      // section as the park, so the death drain under the same lock either
+      // sees the waiter or is strictly ordered before the park.
+      blocker.scheduler.throwToWaitIndex.link(blocker.target(), sender);
     }
   }
 }
