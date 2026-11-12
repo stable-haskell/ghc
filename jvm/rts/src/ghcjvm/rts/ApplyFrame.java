@@ -48,14 +48,29 @@ public final class ApplyFrame extends Code {
   public int run(int label, Fiber f) {
     Object result = f.r[0];
     f.popR(); // this Info
+    // W10-2: saturated shortcut. A PAP with arityLeft == 1 takes the
+    // saturating enter path in Apply.applyWord/Ref/Void without consulting
+    // the drain gate, so entering directly is exactly equivalent while
+    // skipping one dispatch, one drain-gate check and one asPap. Every other
+    // target (thunks, FUNCTION infos needing ofFunction, undersaturated
+    // PAPs that may drain stacked frames) keeps the full Apply path.
     if (isVoid) {
+      if (result instanceof Pap pap && pap.arityLeft == 1) {
+        return Pap.enterWithVoid(f, pap);
+      }
       return Apply.applyVoid(f, result);
     }
     if (word) {
       long w = f.popW();
+      if (result instanceof Pap pap && pap.arityLeft == 1) {
+        return Pap.enterWithWord(f, pap, w);
+      }
       return Apply.applyWord(f, result, w);
     }
     Object arg = f.popR();
+    if (result instanceof Pap pap && pap.arityLeft == 1) {
+      return Pap.enterWithRef(f, pap, arg);
+    }
     return Apply.applyRef(f, result, arg);
   }
 

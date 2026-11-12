@@ -73,8 +73,15 @@ public final class Info {
   private volatile HeapInfo heapInfo;
   /** Cached positive constructorSizeWords result (0 when uncomputed). */
   int cachedConstructorSizeWords;
-  /** Cached zero-capture PAP for FUNCTION descriptors. */
-  Pap cachedFunctionPap;
+  /**
+   * Cached zero-capture PAP for FUNCTION descriptors (W10-2). Volatile:
+   * {@link Pap#ofFunction} reads it on every function-value materialization
+   * (plain hit read, acquire-or-stronger via volatility) and publishes the
+   * first-built PAP with a volatile release, so concurrent racers either see
+   * null (then build an equal PAP, last write wins, both valid) or a safely
+   * published immutable PAP. Never mutated after publication.
+   */
+  volatile Pap cachedFunctionPap;
   /**
    * Precomputed static-pointer identity: true when this descriptor names a
    * {@code GHC.Internal.StaticPtr.StaticPtr} constructor, either unqualified
