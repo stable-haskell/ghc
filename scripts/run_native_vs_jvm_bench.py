@@ -1607,6 +1607,62 @@ def ensure_runtime_program(
     ), str(rec.get("note", rec.get("status", "unknown")))
 
 
+JFR_SHORT_KERNEL_BUDGET_NS = 250_000_000
+JFR_DELAY_WARMUP_THRESHOLD_S = 1.0
+JFR_MAX_DIAGNOSTIC_ITERATIONS = 2000
+
+
+def _jfr_arg_value(argv: list[str], name: str) -> int | None:
+    """Integer value of --name=N in a workload argv, or None."""
+    prefix = f"--{name}="
+    for arg in argv:
+        if arg.startswith(prefix):
+            try:
+                return int(arg[len(prefix):])
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _jfr_set_arg(argv: list[str], name: str, value: object) -> list[str]:
+    """Workload argv with --name=value replaced or appended."""
+    prefix = f"--{name}="
+    out = list(argv)
+    replacement = f"--{name}={value}"
+    for i, arg in enumerate(out):
+        if arg.startswith(prefix):
+            out[i] = replacement
+            return out
+    out.append(replacement)
+    return out
+
+
+def _jfr_merge_extra_args(
+    workload: list[str], extra_args: list[str] | None
+) -> list[str]:
+    """Workload argv plus the timed run's extra args (exact same workload).
+
+    Extra args are authoritative: a --key=value already present with a
+    stale value is replaced, otherwise the arg is appended. Order of the
+    original workload is preserved for backward compatibility.
+    """
+    out = list(workload)
+    for extra in extra_args or []:
+        if extra.startswith("--") and "=" in extra:
+            key = extra.split("=", 1)[0] + "="
+            replaced = False
+            for i, arg in enumerate(out):
+                if arg.startswith(key):
+                    out[i] = extra
+                    replaced = True
+                    break
+            if not replaced:
+                out.append(extra)
+        elif extra not in out:
+            out.append(extra)
+    return out
+
+
 def maybe_jfr_rerun(
     *,
     cell_summary: dict,
@@ -1616,8 +1672,22 @@ def maybe_jfr_rerun(
     out_dir: Path,
     jfr_threshold: float,
     profile: str = "native",
+    extra_args: list[str] | None = None,
+    seed: int | None = None,
+    warmup_iterations: int | None = None,
+    measured_iterations: int | None = None,
 ) -> None:
-    """Best-effort JFR diagnostic rerun for a triggered cell (Section 15)."""
+    """Best-effort JFR diagnostic rerun for a triggered cell (Section 15).
+
+    Diagnostic reruns never affect headline ABBA timing. The diagnostic
+    workload mirrors the timed JVM workload exactly: ``benchmark_argv``
+    plus the timed run's ``extra_args`` and deterministic ``seed`` (a
+    ``--seed`` already in ``benchmark_argv`` wins for backward
+    compatibility). Short kernels scale diagnostic ``--iterations`` toward
+    a 250ms measured budget, and materially measurable warmups use a
+    steady-state JFR ``delay=`` with undelayed fallback, so whole-process
+    startup/classloading never empties the recording.
+    """
     if program is None or program.suffix != ".jar":
         cell_summary["jfr_note"] = "jfr skipped: no JVM program artifact"
         return
@@ -1634,9 +1704,65 @@ def maybe_jfr_rerun(
         / "recording.jfr"
     )
     recording.parent.mkdir(parents=True, exist_ok=True)
-    prefix = jfr_launch_argv(
-        java=java, settings=settings, recording_path=recording
+    # Exact timed-workload fidelity: extra args first, then seed, then
+    # explicit warmup/measured overrides (caller-provided values win).
+    workload = _jfr_merge_extra_args(list(benchmark_argv), extra_args)
+    if seed is not None and _jfr_arg_value(workload, "seed") is None:
+        workload.append(f"--seed={seed}")
+    if not any(a.startswith("--variant=") for a in workload):
+        workload.append(f"--variant={cell_summary['variant']}")
+    if warmup_iterations is not None:
+        workload = _jfr_set_arg(workload, "warmup", warmup_iterations)
+    if measured_iterations is not None:
+        workload = _jfr_set_arg(workload, "iterations", measured_iterations)
+    requested_warmup = _jfr_arg_value(workload, "warmup")
+    requested_iterations = _jfr_arg_value(workload, "iterations")
+    # Phase attribution: estimate timed windows from the cell's
+    # per-iteration mean (fork-statistic mean, ns). Diagnostic-only.
+    per_iter_ns = cell_summary.get("jvm_mean_ns")
+    if not isinstance(per_iter_ns, (int, float)) or not math.isfinite(
+        per_iter_ns
+    ) or per_iter_ns <= 0:
+        per_iter_ns = None
+    estimated_warmup_ns = (
+        int(requested_warmup * per_iter_ns)
+        if requested_warmup is not None and per_iter_ns is not None
+        else None
     )
+    estimated_measured_ns = (
+        int(requested_iterations * per_iter_ns)
+        if requested_iterations is not None and per_iter_ns is not None
+        else None
+    )
+    effective_iterations = requested_iterations
+    scaled = False
+    if (
+        per_iter_ns is not None
+        and requested_iterations is not None
+        and requested_iterations > 0
+        and estimated_measured_ns is not None
+        and estimated_measured_ns < JFR_SHORT_KERNEL_BUDGET_NS
+    ):
+        scaled_target = int(
+            math.ceil(JFR_SHORT_KERNEL_BUDGET_NS / per_iter_ns)
+        )
+        scaled_target = max(scaled_target, requested_iterations + 1)
+        scaled_target = min(scaled_target, JFR_MAX_DIAGNOSTIC_ITERATIONS)
+        if scaled_target > requested_iterations:
+            workload = _jfr_set_arg(
+                workload, "iterations", scaled_target
+            )
+            effective_iterations = scaled_target
+            scaled = True
+            estimated_measured_ns = int(scaled_target * per_iter_ns)
+    delay_s: float | None = None
+    if (
+        estimated_warmup_ns is not None
+        and estimated_warmup_ns
+        >= JFR_DELAY_WARMUP_THRESHOLD_S * 1_000_000_000
+    ):
+        delay_s = estimated_warmup_ns / 1_000_000_000
+        delay_s = min(delay_s, 120.0)
     # Profiled image runs in-process: -Xrs plus the Reexec in-process
     # marker (ghcjvm.rts.Reexec.MARKER_PROPERTY) keep Reexec from
     # replacing the image via execv mid-recording. Mirrors
@@ -1652,24 +1778,152 @@ def maybe_jfr_rerun(
         "--enable-native-access=ALL-UNNAMED",
         "-Xmx1g",
     ]
-    prefix[1:1] = with_reexec_jvm_defaults(jfr_flags)
-    argv = prefix + ["-jar", str(program)] + benchmark_argv
-    try:
-        proc = subprocess.run(argv, capture_output=True, timeout=600.0)
-        if proc.returncode != 0 or not recording.is_file():
-            cell_summary["jfr_note"] = "jfr rerun failed"
-            return
-        dump = subprocess.run(
-            ["jfr", "print", "--json", str(recording)],
-            capture_output=True, timeout=300.0,
+    delay_used: float | None = None
+    fallback_used = False
+
+    def _launch(delay: float | None) -> list[str]:
+        prefix = jfr_launch_argv(
+            java=java, settings=settings, recording_path=recording,
+            delay_s=delay,
         )
-        payload = json.loads(dump.stdout.decode("utf-8"))
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        cell_summary["jfr_note"] = f"jfr rerun failed: {exc}"
+        prefix[1:1] = with_reexec_jvm_defaults(list(jfr_flags))
+        return prefix + ["-jar", str(program)] + workload
+
+    def _write_meta(
+        argv: list[str], *, recording_exists: bool, status: str
+    ) -> None:
+        meta = {
+            "benchmark": cell_summary.get("benchmark"),
+            "variant": cell_summary.get("variant"),
+            "mode": cell_summary.get("mode"),
+            "runtime": cell_summary.get("runtime"),
+            "program": str(program),
+            "argv": list(argv),
+            "workload_argv": list(workload),
+            "extra_args": list(extra_args or []),
+            "seed": (
+                seed if seed is not None
+                else _jfr_arg_value(workload, "seed")
+            ),
+            "warmup_iterations": {
+                "requested": requested_warmup,
+                "effective": requested_warmup,
+            },
+            "measured_iterations": {
+                "requested": requested_iterations,
+                "effective": effective_iterations,
+                "scaled": scaled,
+                "budget_ns": JFR_SHORT_KERNEL_BUDGET_NS,
+            },
+            "per_iteration_mean_ns": per_iter_ns,
+            "estimated_warmup_wall_ns": estimated_warmup_ns,
+            "estimated_measured_wall_ns": estimated_measured_ns,
+            "jfr_delay_s": delay_used,
+            "jfr_delay_fallback": fallback_used,
+            "recording": str(recording),
+            "recording_exists": recording_exists,
+            "settings": str(settings),
+            "profile": profile,
+            "status": status,
+        }
+        try:
+            (recording.parent / "jfr-meta.json").write_text(
+                json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            pass
+
+    argv = _launch(delay_s)
+    delay_used = delay_s
+
+    def _attempt(run_argv: list[str]) -> tuple[
+        dict | list | None, str | None, str | None
+    ]:
+        """Run one diagnostic JVM launch plus ``jfr print``.
+
+        Returns ``(payload, jvm_error, exc_error)`` with exactly one
+        entry set: a payload (possibly sample-free) on success, a plain
+        ``jvm_error`` when the JVM exited non-zero or left no usable
+        recording file, or a detailed ``exc_error`` when ``jfr print``
+        failed or its output did not parse.
+        """
+        try:
+            proc = subprocess.run(
+                run_argv, capture_output=True, timeout=600.0
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, None, str(exc)
+        if proc.returncode != 0 or not recording.is_file():
+            return None, "jfr rerun failed", None
+        try:
+            if recording.stat().st_size == 0:
+                return None, None, "empty recording.jfr"
+        except OSError:
+            return None, "jfr rerun failed", None
+        try:
+            dump = subprocess.run(
+                ["jfr", "print", "--json", str(recording)],
+                capture_output=True, timeout=300.0,
+            )
+            if dump.returncode != 0:
+                return (
+                    None, None,
+                    f"jfr print exited with {dump.returncode}",
+                )
+            return json.loads(dump.stdout.decode("utf-8")), None, None
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            return None, None, str(exc)
+
+    payload, jvm_error, exc_error = _attempt(argv)
+    # Safe fallback: when the initial run used a steady-state delay, ANY
+    # failure to obtain non-empty execution samples (non-zero exit,
+    # missing/0-byte recording, jfr print/parse failure, or zero samples)
+    # is retried once without delay so a JVM that exits before the delay
+    # elapses still yields a recording. The partial recording is removed
+    # first so the undelayed rerun starts from a clean file.
+    try:
+        from jfr_hotlist import jfr_sample_attribution as _attrib
+        _, _, _total = (
+            _attrib(payload) if payload is not None else (None, None, 0)
+        )
+    except Exception:
+        _total = 0
+    if (
+        delay_s is not None
+        and delay_s > 0
+        and (payload is None or (_total or 0) == 0)
+    ):
+        fallback_used = True
+        delay_used = None
+        try:
+            recording.unlink()
+        except OSError:
+            pass
+        argv = _launch(None)
+        payload, jvm_error, exc_error = _attempt(argv)
+    if payload is None:
+        if exc_error is not None:
+            _write_meta(argv, recording_exists=recording.is_file(),
+                        status=f"jfr rerun failed: {exc_error}")
+            try:
+                hot_empty: list = []
+                write_hot_lists(
+                    recording.parent, hot_empty, total_samples=None,
+                    jfr_json={"events": []},
+                )
+            except OSError:
+                pass
+            cell_summary["jfr_note"] = f"jfr rerun failed: {exc_error}"
+        else:
+            _write_meta(argv, recording_exists=recording.is_file(),
+                        status="jfr rerun failed")
+            cell_summary["jfr_note"] = "jfr rerun failed"
         return
     hot = parse_jfr_hot_methods(payload)
     total = sum(h.samples for h in hot) or None
     write_hot_lists(recording.parent, hot, total_samples=total, jfr_json=payload)
+    _write_meta(argv, recording_exists=True,
+                status=f"jfr hot list written ({len(hot)} methods)")
     cell_summary["jfr_note"] = f"jfr hot list written ({len(hot)} methods)"
 
 
@@ -2156,10 +2410,31 @@ def main(argv: list[str] | None = None) -> int:
                 cell_summary["classification"] = "inconclusive"
 
     if args.jfr:
+        # Calibrated parameters live on the (possibly mutated) cell
+        # objects; map them for exact diagnostic-workload fidelity.
+        cell_by_slug = {
+            (c["id"], c["variant"]): c for c in cells
+        }
         for cell_summary in summary["cells"]:
             if not cell_summary.get("jfr_triggered"):
                 continue
             program = programs.get(cell_summary["cell_key"])
+            slug = (
+                cell_summary["benchmark"], cell_summary["variant"]
+            )
+            timed_cell = cell_by_slug.get(slug, {"parameters": {}})
+            timed_extra = cell_param_args(timed_cell)
+            if timed_cell.get("id") == "json-parse-render":
+                timed_extra.append(f"--fixture={json_fixture_path()}")
+            timed_seed_base = calibration["inputs"].get(
+                cell_summary["benchmark"], {}
+            ).get("seed_base", args.seed)
+            try:
+                timed_seed = 1 + (
+                    (int(timed_seed_base) + 104729 * 0) % 2147483646
+                )
+            except (TypeError, ValueError):
+                timed_seed = None
             maybe_jfr_rerun(
                 cell_summary=cell_summary, program=program,
                 benchmark_argv=[
@@ -2170,6 +2445,10 @@ def main(argv: list[str] | None = None) -> int:
                 java=args.java, out_dir=out,
                 jfr_threshold=args.jfr_threshold,
                 profile=args.profile,
+                extra_args=timed_extra,
+                seed=timed_seed,
+                warmup_iterations=args.warmup,
+                measured_iterations=args.iterations,
             )
 
     try:
