@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -31,14 +28,14 @@ import java.util.Objects;
  *       {@link Pap} cloning constructor.</li>
  * </ul>
  *
- * <p>Mode-aware entry point: with {@code -Dghcjvm.fastRuntime=true} (or
- * {@code -Dghcjvm.allowUserFfi=true}, the packaged {@code JarMain}/nofib
- * configuration) {@link #main} runs the fast-mode suite directly; otherwise
- * it verifies the default-mode invariants (closed gate, conservative
- * fallback paths reaching the same Haskell results, active register
- * clearing) and forks an owned child JVM with
- * {@code -Dghcjvm.fastRuntime=true} to verify the fast-mode suite too.
- * Callable from {@link SelfCheck}; returns the failure count.
+ * <p>Mode-aware entry point, 100% pure in-process Java in both modes: with
+ * {@code -Dghcjvm.fastRuntime=true} (or {@code -Dghcjvm.allowUserFfi=true},
+ * the packaged {@code JarMain}/nofib configuration) {@link #main} runs the
+ * fast-mode suite directly; otherwise it verifies the default-mode
+ * invariants (closed gate, conservative fallback paths reaching the same
+ * Haskell results, active register clearing). The Makefile runs this check
+ * in both default mode and with {@code -Dghcjvm.fastRuntime=true} to cover
+ * both suites. Callable from {@link SelfCheck}; returns the failure count.
  */
 public final class Wave9ApplyCheck {
   private Wave9ApplyCheck() {}
@@ -115,8 +112,7 @@ public final class Wave9ApplyCheck {
   }
 
   /**
-   * Runs the default-mode invariants plus an owned fast-mode child JVM.
-   * Returns the failure count.
+   * Runs the default-mode invariants. Returns the failure count.
    */
   public static int runDefaultMode() {
     FAILURES.clear();
@@ -139,11 +135,6 @@ public final class Wave9ApplyCheck {
       defaultRegisterClearing();
     } catch (Throwable t) {
       check("w9-default-clearing-ran", false, t.toString());
-    }
-    try {
-      defaultChildFast();
-    } catch (Throwable t) {
-      check("w9-default-child-ran", false, t.toString());
     }
     return FAILURES.size();
   }
@@ -317,41 +308,6 @@ public final class Wave9ApplyCheck {
       int st = Apply.applyRR(f, pap, "a0", "a1");
       check("w9-default-no-yield", st == Abi.CONTINUE && f.next == fun && f.fuel == 1,
           "status=" + st + " fuel=" + f.fuel);
-    }
-  }
-
-  /**
-   * Forks an owned child JVM with {@code -Dghcjvm.fastRuntime=true} running
-   * this check, so the default-mode invocation also verifies the full
-   * fast-mode suite (91+ checks). Uses {@code java.home/bin/java},
-   * {@code -Xmx256m}, and the inherited classpath.
-   */
-  private static void defaultChildFast() {
-    String javaBin = System.getProperty("java.home")
-        + File.separator + "bin" + File.separator + "java";
-    String cp = System.getProperty("java.class.path");
-    ProcessBuilder pb = new ProcessBuilder(
-        javaBin, "-Xmx256m", "-Dghcjvm.fastRuntime=true", "-cp", cp,
-        "ghcjvm.rts.Wave9ApplyCheck");
-    pb.redirectErrorStream(true);
-    int exit = -1;
-    int okLines = 0;
-    try {
-      Process p = pb.start();
-      try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-        String line;
-        while ((line = br.readLine()) != null) {
-          System.out.println("[fast-child] " + line);
-          if (line.startsWith("ok ")) {
-            okLines++;
-          }
-        }
-      }
-      exit = p.waitFor();
-      boolean ok = exit == 0 && okLines >= 91;
-      check("w9-default-child-fast", ok, "exit=" + exit + " okLines=" + okLines);
-    } catch (Exception e) {
-      check("w9-default-child-fast", false, e.toString());
     }
   }
 
