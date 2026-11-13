@@ -502,6 +502,17 @@ public final class Reexec {
         || allowlistedRangedFlag(arg, "-XX:MaxInlineLevel=", 1, 64)) {
       return true;
     }
+    // Perf Wave 15-4 (JDK 25 Project Leyden, JEP 483/514/515): AOT class
+    // loading/linking, method-profiling, and code-cache flags on dynamic
+    // JVM-GHC JARs. Modes are an exact closed set; cache/configuration
+    // values are single-token relative-or-absolute paths with the
+    // conventional suffixes, fail-closed on whitespace/NUL/control chars,
+    // shell metacharacters, `..` segments, and overlong values.
+    if (allowlistedAotModeFlag(arg)
+        || allowlistedAotPathFlag(arg, "-XX:AOTCache=", ".aot")
+        || allowlistedAotPathFlag(arg, "-XX:AOTConfiguration=", ".aotconf")) {
+      return true;
+    }
     if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;
     try {
       double value = Double.parseDouble(arg.substring(arg.indexOf('=') + 1));
@@ -537,6 +548,68 @@ public final class Reexec {
       return false;
     }
     return value >= minValue && value <= maxValue;
+  }
+
+  /**
+   * Wave 15-4 Project Leyden {@code -XX:AOTMode} allowlist (JEP 483/514/515,
+   * JDK 25): the closed training/assembly/production mode set. Exact match
+   * only — any other spelling (empty, signed, suffixed, whitespace/NUL
+   * padded, or {@code use}, which Temurin 25.0.3 rejects with
+   * "Unrecognized value use for AOTMode. Must be one of the following:
+   * off, record, create, auto, on") refuses. {@code off} is included as
+   * the explicit, fail-safe disable direction. Package-private for the
+   * checks.
+   */
+  static boolean allowlistedAotModeFlag(String arg) {
+    return "-XX:AOTMode=record".equals(arg)
+        || "-XX:AOTMode=create".equals(arg)
+        || "-XX:AOTMode=on".equals(arg)
+        || "-XX:AOTMode=auto".equals(arg)
+        || "-XX:AOTMode=off".equals(arg);
+  }
+
+  /**
+   * Wave 15-4 Project Leyden path allowlist (JEP 483/514/515, JDK 25):
+   * {@code prefix} plus a single-token cache/configuration path with the
+   * conventional {@code suffix} ({@code .aot} / {@code .aotconf}). The
+   * value must be 1..4096 chars, contain no whitespace, NUL, ISO control,
+   * shell metacharacter ({@code ;|&$`'"\\(){}[]<>*?!~#^=} or backtick), and
+   * no {@code ..} segment, so the flag stays one argv element with no shell
+   * to split it and no directory escape. Package-private for the checks.
+   */
+  static boolean allowlistedAotPathFlag(String arg, String prefix, String suffix) {
+    if (arg == null || !arg.startsWith(prefix)) {
+      return false;
+    }
+    if (arg.length() > 4096) {
+      return false;
+    }
+    String path = arg.substring(prefix.length());
+    if (path.length() <= suffix.length() || !path.endsWith(suffix)) {
+      return false;
+    }
+    if (path.contains("..")) {
+      return false;
+    }
+    for (int i = 0; i < arg.length(); i++) {
+      char c = arg.charAt(i);
+      if (Character.isWhitespace(c) || Character.isISOControl(c) || c == '\0') {
+        return false;
+      }
+      switch (c) {
+        case ';', '|', '&', '$', '`', '\'', '"', '\\', '(', ')', '{', '}', '[', ']', '<', '>', '*', '?', '!', '~', '#', '^', '=':
+          // '=' is rejected everywhere: the only '=' is the prefix
+          // separator (prefix itself contains it, so any further '=' is
+          // in the value). All others are shell metacharacters.
+          if (!(c == '=' && i < prefix.length())) {
+            return false;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+    return true;
   }
 
   /**

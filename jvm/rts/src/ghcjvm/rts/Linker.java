@@ -201,6 +201,89 @@ public final class Linker {
   private final Map<String, Object> staticValues = new HashMap<>();
 
   /**
+   * W15-4 lazy cold-shard mode (TODO line 38, item 1).
+   *
+   * <p>A compiled module is one class file (Codegen emits a single class per
+   * module with private {@code runRange$k} method shards inside it), so the
+   * definable shard unit at link time is the module class, not a
+   * {@code runRange$k} method: per-method {@code defineClass} is
+   * inexpressible without Codegen emission changes (out of scope). A
+   * "cold shard" here is therefore a planned-but-unexecuted module class.
+   *
+   * <p>When {@code -Dghcjvm.lazyShards=true}, {@link #plan} still runs the
+   * full check suite <em>including the upfront {@link Loader#verify}</em>
+   * for every planned module (ADR 0012 section 1 unchanged: corrupt shard
+   * bytes are refused with {@link Loader.Rejected} before ANY class is
+   * defined, in both modes), but definition ({@code defineClass} via
+   * {@link Loader#load}) plus reflective construction is deferred for
+   * modules outside the entry closure (secondary roots and their exclusive
+   * dependencies: packaged flush/exception/fstable auxiliaries never
+   * referenced by the entry). The deferred set is exactly
+   * {@code planned - closure(entry seeds)} over the same successor edges
+   * {@link #plan} uses (imports, CAF fills, closure fills, static owners),
+   * so no materialized module can name a deferred one (any such edge would
+   * pull it into the closure); {@link #ownerInfo} still refuses loudly if
+   * that invariant is ever violated. {@link #materializeAuxiliary}
+   * defines and fills the deferred shards on demand; production launchers
+   * keep the default ({@code false}) and observe byte-identical behavior.
+   */
+  public static boolean isLazyShards() {
+    return Boolean.getBoolean("ghcjvm.lazyShards");
+  }
+
+  /**
+   * Eager module set for the in-progress {@link #link} family call, or null
+   * when lazy mode is off (every planned module is eager, exactly as
+   * before). Refreshed by every {@code link} entry point after planning.
+   */
+  private Set<String> lazyEager = null;
+
+  /** Modules {@link Loader#verify} accepted during {@link #plan}, in plan order. */
+  private final Set<String> verifiedShards = new LinkedHashSet<>();
+
+  /** Modules {@link Loader#load} defined during instantiation, in define order. */
+  private final Set<String> definedShards = new LinkedHashSet<>();
+
+  /**
+   * Auxiliary extra roots (exception CAFs, fstable exports) whose owner
+   * module is still deferred in lazy mode; registered by
+   * {@link #materializeAuxiliary}. Empty unless lazy mode deferred some.
+   */
+  private final List<Binding> pendingAuxExtras = new ArrayList<>();
+
+  /** Snapshot of modules verified upfront (both modes verify every planned module). */
+  public Set<String> verifiedShards() {
+    return new LinkedHashSet<>(verifiedShards);
+  }
+
+  /** Snapshot of modules defined so far, in define order. */
+  public Set<String> definedShards() {
+    return new LinkedHashSet<>(definedShards);
+  }
+
+  /** Snapshot of planned-but-not-yet-defined (cold, deferred) modules. */
+  public Set<String> deferredShards() {
+    Set<String> deferred = new LinkedHashSet<>(plans.keySet());
+    deferred.removeAll(instances.keySet());
+    return deferred;
+  }
+
+  /** Number of planned module shards (the link universe for this program). */
+  public int plannedShardCount() {
+    return plans.size();
+  }
+
+  /** Number of modules verified upfront. */
+  public int verifiedShardCount() {
+    return verifiedShards.size();
+  }
+
+  /** Number of module classes defined so far. */
+  public int definedShardCount() {
+    return definedShards.size();
+  }
+
+  /**
    * GC-trace accessor (Goal 0024 weak family). Snapshot of the fully
    * built static values (constructors, addresses, function PAPs) for
    * the snapshot's statics roots. Linker-owned nullary constructor
@@ -508,6 +591,8 @@ public final class Linker {
     checkEntryShape(entry, module, name, arity, argReps, resultReps);
     Map<String, Object> e = entry.entry();
     plan(module);
+    // W15-4: scope the eager set after planning (no-op when lazy is off).
+    beginLazyScope(List.of(module));
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -592,22 +677,57 @@ public final class Linker {
       MallocOps.clearForeignExports();
     }
     for (Binding b : extras) {
-      Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
-      String nm = String.valueOf(id.get("name"));
-      String k = key(b.entry().get("id"));
-      int label = Json.num(b.entry().get("label"), "label");
-      Object kind = b.entry().get("kind");
-      if ("caf".equals(kind)) {
-        Object cell = cafCell("rts extra root " + b.module(), b.module(), k, label);
-        if (nm.startsWith("$fstableZC")) {
-          MallocOps.registerForeignExport(nm, cell);
-        }
-      } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
-        Code code = instances.get(b.module());
-        if (code == null) {
-          throw new Refused("foreign export module " + b.module() + " not instantiated");
-        }
-        MallocOps.registerForeignExport(nm, code.info(label));
+      registerOneExtra(b);
+    }
+  }
+
+  /**
+   * Register one auxiliary extra root (W15-4 extraction of the former
+   * {@link #registerExtraExceptionRoots} loop body, shared with the lazy
+   * auxiliary wave). Unchanged semantics: CAF cells register under the
+   * defining key, fstable functions register their owner's info.
+   */
+  private void registerOneExtra(Binding b) throws Refused, Loader.Rejected, Json.Refused {
+    Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
+    String nm = String.valueOf(id.get("name"));
+    String k = key(b.entry().get("id"));
+    int label = Json.num(b.entry().get("label"), "label");
+    Object kind = b.entry().get("kind");
+    if ("caf".equals(kind)) {
+      Object cell = cafCell("rts extra root " + b.module(), b.module(), k, label);
+      if (nm.startsWith("$fstableZC")) {
+        MallocOps.registerForeignExport(nm, cell);
+      }
+    } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
+      Code code = instances.get(b.module());
+      if (code == null) {
+        throw new Refused("foreign export module " + b.module() + " not instantiated");
+      }
+      MallocOps.registerForeignExport(nm, code.info(label));
+    }
+  }
+
+  /**
+   * Scope auxiliary registration to the lazy mode (W15-4). Eager mode keeps
+   * the exact {@link #registerExtraExceptionRoots} behavior. Lazy mode
+   * clears foreign exports once at initial link (as before), registers
+   * extras whose owner is already materialized, and stashes the rest in
+   * {@link #pendingAuxExtras} for {@link #materializeAuxiliary}.
+   */
+  private void registerAuxExtras(List<Binding> extras)
+      throws Refused, Loader.Rejected, Json.Refused {
+    if (lazyEager == null) {
+      registerExtraExceptionRoots(extras);
+      return;
+    }
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      MallocOps.clearForeignExports();
+    }
+    for (Binding b : extras) {
+      if (instances.containsKey(b.module())) {
+        registerOneExtra(b);
+      } else {
+        pendingAuxExtras.add(b);
       }
     }
   }
@@ -646,12 +766,19 @@ public final class Linker {
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
     planStarts(starts);
+    // W15-4: eager = entry closure plus the returned secondary root's
+    // closure (no-op when lazy is off).
+    if (second != null) {
+      beginLazyScope(List.of(module, second.module()));
+    } else {
+      beginLazyScope(List.of(module));
+    }
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(module);
       fillCafs();
-      registerExtraExceptionRoots(extraExc);
+      registerAuxExtras(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -695,11 +822,18 @@ public final class Linker {
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
     planStarts(starts);
+    // W15-4: eager = entry closure plus the returned secondary root's
+    // closure (no-op when lazy is off).
+    if (second != null) {
+      beginLazyScope(List.of(entry.module(), second.module()));
+    } else {
+      beginLazyScope(List.of(entry.module()));
+    }
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
       fillCafs();
-      registerExtraExceptionRoots(extraExc);
+      registerAuxExtras(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -777,12 +911,19 @@ public final class Linker {
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
     planStarts(starts);
+    // W15-4: eager = entry closure plus the returned secondary root's
+    // closure (no-op when lazy is off).
+    if (second != null) {
+      beginLazyScope(List.of(entry.module(), second.module()));
+    } else {
+      beginLazyScope(List.of(entry.module()));
+    }
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(entry.module());
       fillCafs();
-      registerExtraExceptionRoots(extraExc);
+      registerAuxExtras(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -829,11 +970,18 @@ public final class Linker {
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
     planStarts(starts);
+    // W15-4: eager = entry closure plus the returned secondary root's
+    // closure (no-op when lazy is off).
+    if (second != null) {
+      beginLazyScope(List.of(entry.module(), second.module()));
+    } else {
+      beginLazyScope(List.of(entry.module()));
+    }
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
       fillCafs();
-      registerExtraExceptionRoots(extraExc);
+      registerAuxExtras(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -1127,7 +1275,11 @@ public final class Linker {
     StartupTimings.Scope generatedVerifyPhase =
         StartupTimings.begin("generated_class_load_init");
     try {
+      // W15-4: upfront confinement check runs in BOTH modes (ADR 0012 §1:
+      // corrupt bytes are refused before ANY shard is defined). Lazy mode
+      // defers only defineClass/defineHiddenClass, never this check.
       loader.verify(className, modulePrefix);
+      verifiedShards.add(module);
     } finally {
       generatedVerifyPhase.close();
     }
@@ -1203,41 +1355,179 @@ public final class Linker {
    * order, so every extra-SCC import resolves from an already-constructed
    * instance. Intra-SCC import slots stay blank until {@link #fillCafs}.
    * A plain loop over the recorded order (RC-10): no Java recursion.
+   *
+   * <p>W15-4: in lazy mode ({@link #lazyEager} non-null) modules outside
+   * the eager set are skipped here and defined later by
+   * {@link #materializeAuxiliary}; every skipped module was still verified
+   * upfront in {@link #plan}, and any materialized module naming a skipped
+   * one refuses via {@link #ownerInfo} (fail-closed, never silent).
    */
-  private Code instance(String start) throws Loader.Rejected {
+  private Code instance(String start) throws Refused, Loader.Rejected {
     StartupTimings.Scope generatedPhase =
         StartupTimings.begin("generated_class_load_init");
     try {
       for (List<String> scc : sccOrder) {
         for (String module : scc) {
-          Plan p = plans.get(module);
-          int self = sccOf.get(module);
-          Info[] imports = new Info[p.importModules().length];
-          for (int j = 0; j < imports.length; j++) {
-            String dep = p.importModules()[j];
-            if (dep != null && sccOf.get(dep) != self) {
-              imports[j] = instances.get(dep).info(p.importLabels()[j]);
-            }
+          if (lazyEager != null && !lazyEager.contains(module)) {
+            continue;
           }
-          Class<?> cls = loader.load(p.className(), p.modulePrefix());
-          Code code;
-          try {
-            code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
-                .newInstance(imports, p.statics(), p.constructors());
-          } catch (ReflectiveOperationException e) {
-            throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
-          }
-          // THUNK/PAP seam (contract §5): trust-mark immediately after
-          // construction, before any fiber can observe this instance.
-          code.markTrusted();
-          instances.put(module, code);
-          importTables.put(module, imports);
+          defineModule(module);
         }
       }
-      return instances.get(start);
+      Code code = instances.get(start);
+      if (code == null && lazyEager != null) {
+        throw new Refused("entry module " + start + " was deferred by lazy shards; "
+            + "it must be in the eager entry closure");
+      }
+      return code;
     } finally {
       generatedPhase.close();
     }
+  }
+
+  /**
+   * Define and construct one planned module (W15-4 extraction of the
+   * former {@link #instance} loop body, shared with
+   * {@link #materializeAuxiliary}). Extra-SCC imports resolve from
+   * already-constructed instances; a missing extra-SCC instance is a loud
+   * {@link NullPointerException}-free refusal via the caller's
+   * {@link #ownerInfo} contract — here it surfaces as a refused link
+   * because the eager closure provably contains every such dependency.
+   */
+  private void defineModule(String module) throws Loader.Rejected {
+    if (instances.containsKey(module)) {
+      return;
+    }
+    Plan p = plans.get(module);
+    int self = sccOf.get(module);
+    Info[] imports = new Info[p.importModules().length];
+    for (int j = 0; j < imports.length; j++) {
+      String dep = p.importModules()[j];
+      if (dep != null && sccOf.get(dep) != self) {
+        Code depCode = instances.get(dep);
+        if (depCode == null) {
+          throw new Loader.Rejected(p.className() + ": import " + dep
+              + " was never instantiated (lazy shard not materialized)");
+        }
+        imports[j] = depCode.info(p.importLabels()[j]);
+      }
+    }
+    Class<?> cls = loader.load(p.className(), p.modulePrefix());
+    definedShards.add(module);
+    Code code;
+    try {
+      code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(imports, p.statics(), p.constructors());
+    } catch (ReflectiveOperationException e) {
+      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+    }
+    // THUNK/PAP seam (contract §5): trust-mark immediately after
+    // construction, before any fiber can observe this instance.
+    code.markTrusted();
+    instances.put(module, code);
+    importTables.put(module, imports);
+  }
+
+  /**
+   * Refresh the eager module set after planning (W15-4). Eager mode (flag
+   * off) clears the scope so {@link #instance} and {@link #fillCafs} behave
+   * exactly as before. Lazy mode computes the union of the successor
+   * closures of the required seeds (the entry plus any explicitly returned
+   * secondary root): precisely the modules whose Infos or values a
+   * materialized module may need. Modules outside the closure (packaged
+   * auxiliary roots and their exclusive dependencies) stay verified but
+   * undefined until {@link #materializeAuxiliary}.
+   */
+  private void beginLazyScope(List<String> seeds) {
+    if (!isLazyShards()) {
+      lazyEager = null;
+      return;
+    }
+    Set<String> eager = new HashSet<>();
+    Deque<String> work = new ArrayDeque<>(seeds);
+    while (!work.isEmpty()) {
+      String m = work.pop();
+      if (!eager.add(m)) {
+        continue;
+      }
+      Plan p = plans.get(m);
+      if (p == null) {
+        continue;
+      }
+      for (String dep : p.importModules()) {
+        if (dep != null) {
+          work.push(dep);
+        }
+      }
+      for (CafFill f : p.cafFills()) {
+        work.push(f.module());
+      }
+      for (ClosureFunctionFill f : p.closureFunctions()) {
+        work.push(f.owner());
+      }
+      for (ClosureCafFill c : p.closureCafs()) {
+        work.push(c.owner());
+      }
+      for (String owner : p.staticOwners()) {
+        work.push(owner);
+      }
+    }
+    eager.retainAll(plans.keySet());
+    lazyEager = eager;
+  }
+
+  /**
+   * Define, fill, and register every deferred (cold) shard left over from a
+   * lazy {@link #link} family call, in SCC order, then run the deferred
+   * formal-arity cross-check over the newly materialized modules.
+   *
+   * <p>The deferred set is {@code planned - instantiated}; it is empty (and
+   * this returns 0) when lazy mode is off or when every planned module was
+   * already eager. The deferred wave runs inside its own {@link CafRegistry}
+   * link stage, reuses the same {@link #fillCafs} (which skips already
+   * materialized modules and already built statics), and registers the
+   * {@link #pendingAuxExtras stashed auxiliary roots}. Idempotent: a second
+   * call with nothing deferred returns 0.
+   *
+   * @return the number of newly defined module classes
+   */
+  public int materializeAuxiliary() throws Refused, Loader.Rejected, Json.Refused {
+    // No-op fast path: nothing deferred and no stashed auxiliaries (this
+    // covers eager links and lazy links whose entry closure was everything).
+    Set<String> deferred = deferredShards();
+    List<Binding> pending = new ArrayList<>(pendingAuxExtras);
+    if (deferred.isEmpty() && pending.isEmpty()) {
+      return 0;
+    }
+    int before = definedShards.size();
+    CafRegistry.beginLinkStage();
+    try {
+      StartupTimings.Scope generatedPhase =
+          StartupTimings.begin("generated_class_load_init");
+      try {
+        for (List<String> scc : sccOrder) {
+          for (String module : scc) {
+            if (!deferred.contains(module)) {
+              continue;
+            }
+            defineModule(module);
+          }
+        }
+      } finally {
+        generatedPhase.close();
+      }
+      fillCafs();
+      for (Binding b : pending) {
+        registerOneExtra(b);
+      }
+      pendingAuxExtras.removeAll(pending);
+      checkFormalArity();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStageIfActive();
+      throw t;
+    }
+    return definedShards.size() - before;
   }
 
   /**
@@ -1255,6 +1545,12 @@ public final class Linker {
     List<String> modules = new ArrayList<>(plans.keySet());
     modules.sort(null);
     for (String module : modules) {
+      // W15-4: lazy waves fill only materialized modules; deferred modules
+      // keep their planned statics arrays until materializeAuxiliary fills
+      // them (eager mode: every planned module is materialized, no skip).
+      if (lazyEager != null && !instances.containsKey(module)) {
+        continue;
+      }
       Plan p = plans.get(module);
       int self = sccOf.get(module);
       Info[] imports = importTables.get(module);
@@ -1311,6 +1607,15 @@ public final class Linker {
       }
     }
     for (List<String> group : buildOrder) {
+      // W15-4: build only groups owned by materialized modules (a hot group
+      // can never name a deferred static: that edge would pull the owner
+      // into the eager closure; eager mode: all groups build as before).
+      if (lazyEager != null) {
+        Binding home = bindings.get(group.get(0));
+        if (home == null || !instances.containsKey(home.module())) {
+          continue;
+        }
+      }
       if (group.size() == 1 && !isSelfLoop(group.get(0))) {
         buildStatic(group.get(0), null);
         continue;
