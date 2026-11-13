@@ -21,6 +21,8 @@ import json
 import math
 import os
 import platform as platform_mod
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -704,6 +706,101 @@ def ensure_private_jvm_tmpdir(parent: Path, name: str = "jvm-tmp") -> Path:
     return tmpdir.resolve()
 
 
+#: Environment fallback for ``--jvm-extra-flags`` (used only when the
+#: flag is not passed): a ``shlex``-splittable extra-flag string.
+JVM_EXTRA_FLAGS_ENV = "GHCJVM_BENCH_JVM_EXTRA_FLAGS"
+
+#: Explicit ``-Xmx`` heap cap shape mirrored from ``Reexec.SIZE_FLAG``.
+_JVM_HEAP_FLAG_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+
+
+def parse_jvm_extra_flags(
+    raws: list[str] | str | None,
+) -> list[str]:
+    """Flatten ``--jvm-extra-flags`` values into validated extra JVM flags.
+
+    Each repeatable value is ``shlex``-split (so both ``--jvm-extra-flags
+    "-XX:+UseParallelGC -XX:NewRatio=1"`` and repeated single-token uses
+    work); when ``raws`` is None (flag not passed), the
+    ``GHCJVM_BENCH_JVM_EXTRA_FLAGS`` environment string is split instead
+    (empty/missing means no extra flags). Every token is validated by
+    :py:func:`validate_jvm_extra_flags`; a bad token raises ValueError.
+    """
+    if raws is None:
+        env = os.environ.get(JVM_EXTRA_FLAGS_ENV, "")
+        if not env.strip():
+            return []
+        try:
+            tokens = shlex.split(env)
+        except ValueError as exc:
+            raise ValueError(
+                f"{JVM_EXTRA_FLAGS_ENV} does not shlex-split: {exc}"
+            )
+        return validate_jvm_extra_flags(tokens)
+    if isinstance(raws, str):
+        raws = [raws]
+    tokens: list[str] = []
+    for raw in raws:
+        if not raw.strip():
+            continue
+        try:
+            tokens.extend(shlex.split(raw))
+        except ValueError as exc:
+            raise ValueError(f"--jvm-extra-flags does not shlex-split: {exc}")
+    return validate_jvm_extra_flags(tokens)
+
+
+def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
+    """Fail-closed validation for extra JVM benchmark flags.
+
+    Each token must be a safe single-token JVM flag: it must start with
+    ``-X`` or ``-Djdk.graal.`` and contain no whitespace, NUL, or newline characters.
+    ``-jar``/``-cp`` (and ``-classpath``) injection is refused outright,
+    as is everything else outside the prefix set (``-javaagent:``,
+    ``-Xbootclasspath:``, arbitrary ``-D``, ``-XX:OnOutOfMemoryError=``,
+    whitespace-split or empty tokens). Returns a copy of the flags.
+    """
+    clean: list[str] = []
+    for flag in flags:
+        if not isinstance(flag, str) or not flag:
+            raise ValueError("--jvm-extra-flags refuses empty flag tokens")
+        if (
+            "\0" in flag or "\n" in flag or "\r" in flag
+            or any(c.isspace() for c in flag)
+        ):
+            raise ValueError(
+                "--jvm-extra-flags refuses whitespace/NUL/newline flag tokens"
+            )
+        if (
+            flag in ("-jar", "-cp", "-classpath")
+            or flag.startswith("-jar")
+            or flag.startswith("-cp")
+            or flag.startswith("-classpath")
+            or flag.startswith("-Xbootclasspath")
+            or flag.startswith("-XX:OnOutOfMemoryError")
+            or flag.startswith("--")
+        ):
+            raise ValueError(
+                f"--jvm-extra-flags refuses jar/classpath injection: {flag!r}"
+            )
+        if not (flag.startswith("-X") or flag.startswith("-Djdk.graal.")):
+            raise ValueError(
+                f"--jvm-extra-flags refuses unsafe flag (want -X* or "
+                f"-Djdk.graal.*): {flag!r}"
+            )
+        clean.append(flag)
+    return clean
+
+
+def _jvm_extra_heap_override(extra_flags: list[str]) -> str | None:
+    """Explicit ``-Xmx`` heap cap from extra flags, if any (last wins)."""
+    heap: str | None = None
+    for flag in extra_flags:
+        if _JVM_HEAP_FLAG_RE.match(flag):
+            heap = flag
+    return heap
+
+
 def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
     """Append Reexec's JIT/CPU/header defaults unless explicitly overridden.
 
@@ -732,21 +829,28 @@ def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
     return out
 
 
-def effective_jvm_flags(java: str, profile: str) -> list[str]:
+def effective_jvm_flags(
+    java: str, profile: str, *,
+    jvm_extra_flags: list[str] | None = None,
+) -> list[str]:
     """Effective JVM flags for one campaign launch (provenance record).
 
     Builds the representative ``jvm_runtime_argv`` flag prefix (no tmpdir,
     no program) so ``summary.json`` records the exact VM header/CPU/JIT
     configuration every timed JVM fork executes under, including
-    ``-XX:+UseCompactObjectHeaders`` unless opted out.
+    ``-XX:+UseCompactObjectHeaders`` unless opted out and any
+    ``--jvm-extra-flags`` matrix flags.
     """
-    argv = jvm_runtime_argv(java, Path("program.jar"), profile)
+    argv = jvm_runtime_argv(
+        java, Path("program.jar"), profile, jvm_extra_flags=jvm_extra_flags
+    )
     return argv[1:argv.index("-jar")]
 
 
 def jvm_runtime_argv(
     java: str, program: Path, profile: str,
     *, tmpdir: Path | str | None = None,
+    jvm_extra_flags: list[str] | None = None,
 ) -> list[str]:
     """Launch argv for a JVM program JAR under the campaign profile.
 
@@ -761,7 +865,15 @@ def jvm_runtime_argv(
     ``0700`` directory (see :py:func:`ensure_private_jvm_tmpdir`):
     required for every in-process launch because bypassing Reexec skips
     its owned-TMPDIR forwarding and this JDK ignores ``$TMPDIR``.
+
+    ``jvm_extra_flags`` (already validated) splice before ``-jar`` with
+    explicit overrides respected: an explicit ``-Xmx`` suppresses the
+    default ``-Xmx1g``, and explicit ``ActiveProcessorCount`` /
+    ``UseCompactObjectHeaders`` / ``DontCompileHugeMethods`` polarities
+    suppress their ``with_reexec_jvm_defaults`` counterpart (each
+    dimension independent, mirroring ``Reexec``).
     """
+    extra = validate_jvm_extra_flags(list(jvm_extra_flags or []))
     argv: list[str] = [
         java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
     ]
@@ -770,12 +882,15 @@ def jvm_runtime_argv(
     argv += [
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
+        *extra,
     ]
     # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
     # generated Haskell module methods would run interpreted forever.
     # Defaults land before "-jar" (JVM flags, never program args).
     argv = with_reexec_jvm_defaults(argv)
-    argv += ["-Xmx1g", "-jar", str(program)]
+    if _jvm_extra_heap_override(extra) is None:
+        argv += ["-Xmx1g"]
+    argv += ["-jar", str(program)]
     return argv
 
 
@@ -862,6 +977,7 @@ def run_warm_cell(
     cell_label: str,
     extra_args: list[str] | None = None,
     profile: str = "native",
+    jvm_extra_flags: list[str] | None = None,
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -874,7 +990,10 @@ def run_warm_cell(
         argv = [str(program)]
     else:
         jvm_tmp = ensure_private_jvm_tmpdir(out_dir, f"jvm-tmp-{cell_label}")
-        argv = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
+        argv = jvm_runtime_argv(
+            java, program, profile, tmpdir=jvm_tmp,
+            jvm_extra_flags=jvm_extra_flags,
+        )
     argv += [
         f"--seed={seed_base}",
         f"--variant={cell['variant']}",
@@ -1125,6 +1244,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", default="cold", choices=["cold", "phase", "warm"])
     parser.add_argument("--opt", default="O1", choices=["O0", "O1", "O2"])
     parser.add_argument("--jvm", default="both", choices=["temurin", "graal", "both"])
+    parser.add_argument(
+        "--jvm-extra-flags", action="append", default=None,
+        help="extra JVM flags for every JVM benchmark fork (repeatable; "
+        "each value shlex-split; use the equals form "
+        "--jvm-extra-flags=\"-XX:+UseParallelGC -XX:NewRatio=1\" since "
+        "values start with -; spliced before -jar; explicit -Xmx / "
+        "ActiveProcessorCount / UseCompactObjectHeaders / "
+        f"DontCompileHugeMethods override defaults; env fallback "
+        f"{JVM_EXTRA_FLAGS_ENV} when not passed)",
+    )
     parser.add_argument("--compiler", default="all",
                         choices=["native", "stage1", "ghcd", "stage2", "java-batch", "all"])
     parser.add_argument("--compile", action="store_true", help="run the compile matrix")
@@ -1340,6 +1469,7 @@ def calibrate_cell(
     profile: str = "native",
     max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
     out_dir: Path | None = None,
+    jvm_extra_flags: list[str] | None = None,
 ) -> dict:
     """Run the bounded pilot for one cell and fix its input parameters.
 
@@ -1367,7 +1497,10 @@ def calibrate_cell(
         jvm_tmp = ensure_private_jvm_tmpdir(
             tmp_base, f"jvm-tmp-{cell['id']}-{cell['variant']}-calibrate"
         )
-        base = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
+        base = jvm_runtime_argv(
+            java, program, profile, tmpdir=jvm_tmp,
+            jvm_extra_flags=jvm_extra_flags,
+        )
     else:
         base = [str(program)]
 
@@ -1504,6 +1637,7 @@ def run_perf_diagnostics(
     opt: str,
     out_dir: Path,
     timeout_s: float,
+    jvm_extra_flags: list[str] | None = None,
 ) -> None:
     """Probe every threshold-exceeding cell once --perf is passed.
 
@@ -1529,7 +1663,8 @@ def run_perf_diagnostics(
                     out_dir, f"jvm-tmp-{benchmark}-{variant}-perf"
                 )
                 base_argv = jvm_runtime_argv(
-                    java, jvm_program, profile, tmpdir=probe_tmp
+                    java, jvm_program, profile, tmpdir=probe_tmp,
+                    jvm_extra_flags=jvm_extra_flags,
                 )
             else:
                 base_argv = None
@@ -1716,6 +1851,7 @@ def maybe_jfr_rerun(
     seed: int | None = None,
     warmup_iterations: int | None = None,
     measured_iterations: int | None = None,
+    jvm_extra_flags: list[str] | None = None,
 ) -> None:
     """Best-effort JFR diagnostic rerun for a triggered cell (Section 15).
 
@@ -1811,14 +1947,17 @@ def maybe_jfr_rerun(
     # -XX:StartFlightRecording=... before -jar. The private tmpdir is
     # required: bypassing Reexec skips its owned-TMPDIR forwarding and
     # this JDK ignores $TMPDIR.
+    jfr_extra = validate_jvm_extra_flags(list(jvm_extra_flags or []))
     jfr_tmp = ensure_private_jvm_tmpdir(recording.parent, "tmp")
     jfr_flags: list[str] = [
         "-Xrs", "-Dghcjvm.reexec.xrs=true",
         f"-Djava.io.tmpdir={jfr_tmp}",
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
-        "-Xmx1g",
+        *jfr_extra,
     ]
+    if _jvm_extra_heap_override(jfr_extra) is None:
+        jfr_flags.append("-Xmx1g")
     delay_used: float | None = None
     fallback_used = False
 
@@ -1978,6 +2117,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     mode = MODE_ALIASES[args.mode]
+    try:
+        jvm_extra_flags = parse_jvm_extra_flags(args.jvm_extra_flags)
+    except ValueError as exc:
+        print(f"run_native_vs_jvm_bench: {exc}", file=sys.stderr)
+        return 2
     manifest = load_manifest()
     calibration = load_calibration(args.input_manifest)
     only = [c for c in args.only.split(",") if c] if args.only else []
@@ -2107,6 +2251,7 @@ def main(argv: list[str] | None = None) -> int:
                         java=args.java, seed_base=seed_base,
                         timeout_s=DEFAULT_FORK_TIMEOUT_S,
                         profile=args.profile, out_dir=out,
+                        jvm_extra_flags=jvm_extra_flags,
                     )
                     write_calibration(out, calibrated)
                 extra = cell_param_args(cell)
@@ -2144,6 +2289,7 @@ def main(argv: list[str] | None = None) -> int:
                             cell_label=fork_label,
                             extra_args=prep["extra"],
                             profile=args.profile,
+                            jvm_extra_flags=jvm_extra_flags,
                         )
                         load = host_loadavg_1m()
                         if load is not None:
@@ -2267,6 +2413,7 @@ def main(argv: list[str] | None = None) -> int:
                             base_argv = jvm_runtime_argv(
                                 args.java, prep["program"], args.profile,
                                 tmpdir=fork_tmp,
+                                jvm_extra_flags=jvm_extra_flags,
                             )
                         sample_rec = run_cold_fork(
                             cell, runtime=runtime, base_argv=base_argv,
@@ -2387,12 +2534,15 @@ def main(argv: list[str] | None = None) -> int:
         "mode": mode,
         "opt": args.opt,
         "tier": args.tier,
+        "jvm_extra_flags": list(jvm_extra_flags),
         "environment": {
             "jdk_version": jdk_version,
             "platform": plat,
             "host": host,
             "provenance": full_backend_provenance(),
-            "jvm_flags": effective_jvm_flags(args.java, args.profile),
+            "jvm_flags": effective_jvm_flags(
+                args.java, args.profile, jvm_extra_flags=jvm_extra_flags
+            ),
             "ncpu": ncpu,
             "max_loadavg_1m": (
                 max(campaign_loads) if campaign_loads else None
@@ -2491,6 +2641,7 @@ def main(argv: list[str] | None = None) -> int:
                 seed=timed_seed,
                 warmup_iterations=args.warmup,
                 measured_iterations=args.iterations,
+                jvm_extra_flags=jvm_extra_flags,
             )
 
     try:
@@ -2503,6 +2654,7 @@ def main(argv: list[str] | None = None) -> int:
             summary, programs, java=args.java, profile=args.profile,
             mode=mode, opt=args.opt, out_dir=out,
             timeout_s=DEFAULT_FORK_TIMEOUT_S,
+            jvm_extra_flags=jvm_extra_flags,
         )
 
     json_path = args.json or (out / "summary.json")

@@ -1863,6 +1863,176 @@ def _build_user_dylib(
 # Sandboxed execution and verdicts
 # ---------------------------------------------------------------------------
 
+#: Environment fallback for ``--jvm-extra-flags`` (used only when the
+#: flag is not passed): a ``shlex``-splittable extra-flag string.
+JVM_EXTRA_FLAGS_ENV = "GHCJVM_BENCH_JVM_EXTRA_FLAGS"
+
+#: Explicit ``-Xmx`` heap cap shape (mirrors ``Reexec`` heap caps).
+_JVM_HEAP_FLAG_RE = re.compile(r"-Xmx[0-9]+[kKmMgGtT]?$")
+
+#: Supported JVM variants for ``--jvm``.
+JVM_VARIANTS = ("temurin", "graal")
+
+
+def parse_jvm_extra_flags(
+    raws: list[str] | str | None,
+) -> list[str]:
+    """Flatten ``--jvm-extra-flags`` values into validated extra JVM flags.
+
+    Each repeatable value is ``shlex``-split (so both ``--jvm-extra-flags
+    "-XX:+UseParallelGC -XX:NewRatio=1"`` and repeated single-token uses
+    work); when ``raws`` is None (flag not passed), the
+    ``GHCJVM_BENCH_JVM_EXTRA_FLAGS`` environment string is split instead
+    (empty/missing means no extra flags). Every token is validated by
+    :py:func:`validate_jvm_extra_flags`; a bad token raises ValueError.
+    """
+    if raws is None:
+        env = os.environ.get(JVM_EXTRA_FLAGS_ENV, "")
+        if not env.strip():
+            return []
+        try:
+            tokens = shlex.split(env)
+        except ValueError as exc:
+            raise ValueError(
+                f"{JVM_EXTRA_FLAGS_ENV} does not shlex-split: {exc}"
+            )
+        return validate_jvm_extra_flags(tokens)
+    if isinstance(raws, str):
+        raws = [raws]
+    tokens: list[str] = []
+    for raw in raws:
+        if not raw.strip():
+            continue
+        try:
+            tokens.extend(shlex.split(raw))
+        except ValueError as exc:
+            raise ValueError(f"--jvm-extra-flags does not shlex-split: {exc}")
+    return validate_jvm_extra_flags(tokens)
+
+
+def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
+    """Fail-closed validation for extra JVM nofib flags.
+
+    Each token must be a safe single-token JVM flag: it must start with
+    ``-X`` or ``-Djdk.graal.`` and contain no whitespace, NUL, or newline characters.
+    ``-jar``/``-cp`` (and ``-classpath``) injection is refused outright,
+    as is everything else outside the prefix set (``-javaagent:``,
+    ``-Xbootclasspath:``, arbitrary ``-D``, ``-XX:OnOutOfMemoryError=``,
+    whitespace-split or empty tokens). Returns a copy of the flags.
+    """
+    clean: list[str] = []
+    for flag in flags:
+        if not isinstance(flag, str) or not flag:
+            raise ValueError("--jvm-extra-flags refuses empty flag tokens")
+        if (
+            "\0" in flag or "\n" in flag or "\r" in flag
+            or any(c.isspace() for c in flag)
+        ):
+            raise ValueError(
+                "--jvm-extra-flags refuses whitespace/NUL/newline flag tokens"
+            )
+        if (
+            flag in ("-jar", "-cp", "-classpath")
+            or flag.startswith("-jar")
+            or flag.startswith("-cp")
+            or flag.startswith("-classpath")
+            or flag.startswith("-Xbootclasspath")
+            or flag.startswith("-XX:OnOutOfMemoryError")
+            or flag.startswith("--")
+        ):
+            raise ValueError(
+                f"--jvm-extra-flags refuses jar/classpath injection: {flag!r}"
+            )
+        if not (flag.startswith("-X") or flag.startswith("-Djdk.graal.")):
+            raise ValueError(
+                f"--jvm-extra-flags refuses unsafe flag (want -X* or "
+                f"-Djdk.graal.*): {flag!r}"
+            )
+        clean.append(flag)
+    return clean
+
+
+def _jvm_extra_heap_override(extra_flags: list[str]) -> str | None:
+    """Explicit ``-Xmx`` heap cap from extra flags, if any (last wins)."""
+    heap: str | None = None
+    for flag in extra_flags:
+        if _JVM_HEAP_FLAG_RE.match(flag):
+            heap = flag
+    return heap
+
+
+def _graal_java_candidates(graal_home: Path | None = None) -> list[str]:
+    """Ordered ``bin/java`` candidates for a GraalVM 25 JDK.
+
+    Explicit ``--graal-home`` wins, then ``GRAALVM_HOME``, then pinned
+    Nix store GraalVM trees, then macOS ``/Library/Java/JavaVirtualMachines``.
+    """
+    candidates: list[str] = []
+    if graal_home is not None:
+        candidates.append(str(Path(graal_home) / "bin" / "java"))
+    env_home = os.environ.get("GRAALVM_HOME", "").strip()
+    if env_home:
+        candidates.append(str(Path(env_home) / "bin" / "java"))
+    for pattern in (
+        "/nix/store/*-graalvm*/bin/java",
+        "/nix/store/*graalvm-ce*/bin/java",
+    ):
+        for hit in sorted(glob.glob(pattern)):
+            if hit not in candidates:
+                candidates.append(hit)
+    jvm_dir = Path("/Library/Java/JavaVirtualMachines")
+    try:
+        entries = sorted(jvm_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        java = entry / "Contents" / "Home" / "bin" / "java"
+        if entry.is_dir() and str(java) not in candidates:
+            candidates.append(str(java))
+    return candidates
+
+
+def resolve_graal_java(
+    graal_home: Path | None = None,
+) -> tuple[str | None, Path | None]:
+    """GraalVM 25 launcher plus its home, or ``(None, None)`` when absent.
+
+    Probes :py:func:`_graal_java_candidates` in order; the first candidate
+    that resolves to a real file (or via ``PATH``) wins, mirroring
+    :py:func:`resolve_java`'s home derivation.
+    """
+    for candidate in _graal_java_candidates(graal_home):
+        resolved = shutil.which(candidate) or candidate
+        if Path(resolved).is_file() or shutil.which(candidate):
+            exe = shutil.which(candidate) or candidate
+            home = Path(exe).resolve().parent.parent
+            return exe, (home if home.is_dir() else None)
+    return None, None
+
+
+def resolve_java_for_variant(
+    variant: str,
+    graal_home: Path | None = None,
+    explicit_java: str | None = None,
+) -> tuple[str, Path | None]:
+    """Java launcher plus sandbox home for ``--jvm {temurin,graal}``.
+
+    An explicit ``--java`` always wins. Otherwise ``temurin`` uses
+    :py:func:`resolve_java`, while ``graal`` probes the GraalVM candidates
+    (:py:func:`resolve_graal_java`) and falls back to :py:func:`resolve_java`
+    when no GraalVM tree is installed.
+    """
+    if explicit_java:
+        return resolve_java(explicit_java)
+    if variant == "graal":
+        exe, home = resolve_graal_java(graal_home)
+        if exe is not None:
+            return exe, home
+    elif variant != "temurin":
+        raise ValueError(f"unknown JVM variant: {variant!r}")
+    return resolve_java(None)
+
+
 def resolve_java(explicit: str | None = None) -> tuple[str, Path | None]:
     """Java launcher plus its home for the sandbox ``jdk`` allowlist."""
     candidates: list[str] = []
@@ -1926,17 +2096,44 @@ def jvm_compact_headers_disabled() -> bool:
     )
 
 
-def jvm_ergonomics_flags() -> list[str]:
-    """Reexec-owned JIT/CPU/header defaults preserved for in-process forks."""
-    flags = ["-XX:-DontCompileHugeMethods"]
-    if not jvm_compact_headers_disabled():
+def jvm_ergonomics_flags(
+    extra_flags: list[str] | None = None,
+) -> list[str]:
+    """Reexec-owned JIT/CPU/header defaults preserved for in-process forks.
+
+    Each dimension is independent (mirroring ``Reexec.withJitDefaults`` /
+    ``withDefaultCaps``): an explicit ``DontCompileHugeMethods``,
+    ``UseCompactObjectHeaders``, or ``ActiveProcessorCount`` polarity in
+    ``extra_flags`` suppresses only its own default, so an explicit
+    ``-XX:-UseCompactObjectHeaders`` opt-out is honored, never overridden.
+    """
+    extra = list(extra_flags or [])
+    flags = []
+    if not any("DontCompileHugeMethods" in flag for flag in extra):
+        flags.append("-XX:-DontCompileHugeMethods")
+    if not jvm_compact_headers_disabled() and not any(
+        "UseCompactObjectHeaders" in flag for flag in extra
+    ):
         flags.append(JVM_COMPACT_HEADERS_FLAG)
-    flags.append("-XX:ActiveProcessorCount=4")
+    if not any(
+        flag.startswith("-XX:ActiveProcessorCount=") for flag in extra
+    ):
+        flags.append("-XX:ActiveProcessorCount=4")
     return flags
 
 
-def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
-    """Launch argv for a self-contained JVM program JAR (native profile)."""
+def jvm_argv(
+    java: str, jar: Path, heap: str = "-Xmx1g",
+    *, jvm_extra_flags: list[str] | None = None,
+) -> list[str]:
+    """Launch argv for a self-contained JVM program JAR (native profile).
+
+    ``jvm_extra_flags`` (validated) splice before ``-jar`` with explicit
+    overrides respected: an explicit ``-Xmx`` replaces the ``heap``
+    argument (per-benchmark override or ``-Xmx1g`` default), and explicit
+    ``UseCompactObjectHeaders`` / ``DontCompileHugeMethods`` /
+    ``ActiveProcessorCount`` choices suppress their ergonomics counterpart.
+    """
     # ``-Xrs`` plus the Reexec in-process marker
     # (``ghcjvm.rts.Reexec.MARKER_PROPERTY == "ghcjvm.reexec.xrs"``) keep
     # Reexec from replacing the image via ``execv``, so nofib JVM forks
@@ -1956,13 +2153,19 @@ def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     # to the sandbox ``work/`` dir instead (``{work}`` is substituted per
     # launch by ``jvm_sandbox.launch``, as with
     # ``-XX:ErrorFile={work}/...``).
+    extra = validate_jvm_extra_flags(list(jvm_extra_flags or []))
+    heap_override = _jvm_extra_heap_override(extra)
     return [
         java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
         "-Djava.io.tmpdir={work}",
         *jvm_profile_defines("native"),
         "--enable-native-access=ALL-UNNAMED",
-        *jvm_ergonomics_flags(),
-        heap, "-jar", str(jar),
+        *jvm_ergonomics_flags(extra),
+        *extra,
+        # An explicit -Xmx in the extras already rides along above and
+        # replaces the heap slot; otherwise the heap argument stands.
+        *([] if heap_override is not None else [heap]),
+        "-jar", str(jar),
     ]
 
 
@@ -2287,6 +2490,7 @@ def run_benchmark(
     home: Path,
     run_timeout: float,
     compile_timeout: float,
+    jvm_extra_flags: list[str] | None = None,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
@@ -2468,7 +2672,13 @@ def run_benchmark(
             else:
                 if jvm_readable_list is None or jvm_failed:
                     continue
-                argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
+                argv = [
+                    *jvm_argv(
+                        java, out_jar, jvm_heap,
+                        jvm_extra_flags=jvm_extra_flags,
+                    ),
+                    *run_argv,
+                ]
                 try:
                     fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                     fork_extra = (
@@ -2854,6 +3064,15 @@ def write_report(
                  f"run-timeout={campaign.get('run_timeout')}s, "
                  f"compile-timeout={campaign.get('compile_timeout')}s._")
     lines.append("")
+    jvm_variant = campaign.get("jvm_variant", "temurin")
+    jvm_extra = campaign.get("jvm_extra_flags") or []
+    if jvm_variant != "temurin" or jvm_extra:
+        matrix = f"_JVM matrix: variant={jvm_variant}"
+        if jvm_extra:
+            matrix += f"; extra flags: `{' '.join(jvm_extra)}`"
+        matrix += "._"
+        lines.append(matrix)
+        lines.append("")
     lines.append("## Toolchain pins and provenance (INV-COMP-003)")
     lines.append("")
     lines.append("| Property | Value |")
@@ -3004,7 +3223,18 @@ def run_campaign(args: argparse.Namespace) -> int:
     except CompileRefused as exc:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
-    java, jdk = resolve_java(args.java)
+    try:
+        jvm_extra_flags = parse_jvm_extra_flags(args.jvm_extra_flags)
+    except ValueError as exc:
+        print(f"run_nofib: {exc}", file=sys.stderr)
+        return 2
+    try:
+        java, jdk = resolve_java_for_variant(
+            args.jvm, graal_home=args.graal_home, explicit_java=args.java
+        )
+    except ValueError as exc:
+        print(f"run_nofib: {exc}", file=sys.stderr)
+        return 2
 
     work_root = Path(tempfile.mkdtemp(prefix="nofib-campaign-"))
     home = work_root / "home"
@@ -3036,6 +3266,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                     java=java, jdk=jdk, driver=holder, work_root=work_root,
                     home=home, run_timeout=args.run_timeout,
                     compile_timeout=args.compile_timeout,
+                    jvm_extra_flags=jvm_extra_flags,
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {
@@ -3096,8 +3327,13 @@ def run_campaign(args: argparse.Namespace) -> int:
                 sum(campaign_loads) / len(campaign_loads)
                 if campaign_loads else None
             ),
-            "jvm_flags": jvm_argv("java", Path("program.jar"))[1:],
+            "jvm_flags": jvm_argv(
+                java, Path("program.jar"),
+                jvm_extra_flags=jvm_extra_flags,
+            )[1:],
         },
+        "jvm_variant": args.jvm,
+        "jvm_extra_flags": list(jvm_extra_flags),
         "summary": summary,
         "results": records,
     }
@@ -3134,6 +3370,19 @@ def build_parser() -> argparse.ArgumentParser:
                         help="seconds per compiler invocation")
     parser.add_argument("--ghc", default=None, help="native GHC binary")
     parser.add_argument("--java", default=None, help="java launcher for JVM runs")
+    parser.add_argument("--jvm", default="temurin", choices=list(JVM_VARIANTS),
+                        help="JVM variant for JVM runs (default: temurin)")
+    parser.add_argument("--graal-home", type=Path, default=None,
+                        help="GraalVM 25 home (else GRAALVM_HOME, Nix store, "
+                        "/Library/Java/JavaVirtualMachines)")
+    parser.add_argument("--jvm-extra-flags", action="append", default=None,
+                        help="extra JVM flags for every JVM run (repeatable; "
+                        "each value shlex-split; use the equals form "
+                        "--jvm-extra-flags=\"-XX:+UseZGC\" since values start "
+                        "with -; spliced before -jar; explicit "
+                        "-Xmx / ActiveProcessorCount / UseCompactObjectHeaders / "
+                        "DontCompileHugeMethods override defaults; env fallback "
+                        f"{JVM_EXTRA_FLAGS_ENV} when not passed)")
     parser.add_argument("--out", default=str(ROOT / "docs" / "reports"
                                              / "nofib-baseline.json"),
                         help="JSON results path")

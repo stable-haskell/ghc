@@ -472,6 +472,36 @@ public final class Reexec {
         || "-XX:-UseCompactObjectHeaders".equals(arg)) {
       return true;
     }
+    // Perf Wave 12-1 (JDK 25 JVM/GC/JIT + GraalVM 25 flag matrix): safe,
+    // single-token GC/JIT tuning flags, forwarded only when explicitly
+    // present on the VM input arguments. Fail-closed: every other spelling
+    // (whitespace/NUL, zero/negative/malformed numerics, foreign -D keys,
+    // agents, bootclasspath surgery, OOM hooks) falls through to the
+    // refusal below.
+    if ("-XX:+UseParallelGC".equals(arg)
+        || "-XX:-UseParallelGC".equals(arg)
+        || "-XX:+UseZGC".equals(arg)
+        || "-XX:-UseZGC".equals(arg)
+        || "-XX:+UseG1GC".equals(arg)
+        || "-XX:-UseG1GC".equals(arg)
+        || "-XX:+UseSerialGC".equals(arg)
+        || "-XX:-UseSerialGC".equals(arg)) {
+      return true;
+    }
+    if ("-XX:+UseJVMCICompiler".equals(arg) || "-XX:-UseJVMCICompiler".equals(arg)) {
+      return true;
+    }
+    if ("-Djdk.graal.PartialEscapeAnalysis=true".equals(arg)
+        || "-Djdk.graal.PartialEscapeAnalysis=false".equals(arg)) {
+      return true;
+    }
+    if (allowlistedRangedFlag(arg, "-XX:NewRatio=", 1, 64)
+        || allowlistedRangedFlag(arg, "-XX:SurvivorRatio=", 1, 64)
+        || allowlistedRangedFlag(arg, "-XX:FreqInlineSize=", 1, 8192)
+        || allowlistedRangedFlag(arg, "-XX:MaxInlineSize=", 1, 4096)
+        || allowlistedRangedFlag(arg, "-XX:MaxInlineLevel=", 1, 64)) {
+      return true;
+    }
     if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;
     try {
       double value = Double.parseDouble(arg.substring(arg.indexOf('=') + 1));
@@ -479,6 +509,34 @@ public final class Reexec {
     } catch (NumberFormatException e) {
       return false;
     }
+  }
+
+  /**
+   * Wave 12-1 ranged numeric flag: {@code prefix} followed by a plain
+   * positive decimal integer within [{@code minValue}, {@code maxValue}].
+   * Fail-closed: null, embedded whitespace/NUL/control characters, empty,
+   * signed, non-digit, or out-of-range values all return false.
+   * Package-private for the checks.
+   */
+  static boolean allowlistedRangedFlag(String arg, String prefix, int minValue, int maxValue) {
+    if (arg == null || !arg.startsWith(prefix)) return false;
+    for (int i = 0; i < arg.length(); i++) {
+      char c = arg.charAt(i);
+      if (Character.isWhitespace(c) || Character.isISOControl(c) || c == '\0') return false;
+    }
+    String digits = arg.substring(prefix.length());
+    if (digits.isEmpty() || digits.length() > 10) return false;
+    for (int i = 0; i < digits.length(); i++) {
+      char c = digits.charAt(i);
+      if (c < '0' || c > '9') return false;
+    }
+    int value;
+    try {
+      value = Integer.parseInt(digits);
+    } catch (NumberFormatException e) {
+      return false;
+    }
+    return value >= minValue && value <= maxValue;
   }
 
   /**
