@@ -4,6 +4,8 @@ package ghcjvm.rts;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.DynamicConstantDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -239,11 +241,19 @@ public final class PapSpecializer {
     final ClassKey key;
     final Class<?> clazz;
     final MethodHandle[] sites;
+    /**
+     * W16-2: the bound {@code b<label>$direct} handle held as this hidden
+     * class's live {@code classData} (never a guest heap object: it is bound
+     * to the {@link Code} receiver), or null when this shape has no
+     * exact-typed direct entry and every site uses the register-install tail.
+     */
+    final MethodHandle directEntry;
 
-    Specialization(ClassKey key, Class<?> clazz, MethodHandle[] sites) {
+    Specialization(ClassKey key, Class<?> clazz, MethodHandle[] sites, MethodHandle directEntry) {
       this.key = key;
       this.clazz = clazz;
       this.sites = sites;
+      this.directEntry = directEntry;
     }
 
     MethodHandle siteHandle(int site) {
@@ -257,6 +267,17 @@ public final class PapSpecializer {
   private static final LongAdder SPECIALIZED_INVOCATIONS = new LongAdder();
   private static final AtomicLong NEXT_CLASS_ID = new AtomicLong();
   private static final Object GEN_LOCK = new Object();
+
+  /**
+   * W16-2: single-entry hot-shape fast path. Repeat observations of a fully
+   * hot shape skip every map/atomic profiler op (one volatile read plus
+   * identity compares); misses fall through to the table path. Set exactly
+   * when a shape's counter crosses {@link #HOT_THRESHOLD} (one volatile
+   * write per hot transition, never per call). The key is a storing
+   * {@link HotKey}: a captured dictionary is held weakly, so this fast path
+   * never retains guest heap.
+   */
+  private static volatile HotKey HOT_SHAPE;
 
   /** Set once {@link #MAX_SPECIALIZATIONS} classes exist; later shapes stay unspecialized. */
   private static volatile boolean capExhausted;
@@ -338,6 +359,20 @@ public final class PapSpecializer {
     int cw = pap.wordCount();
     int cr = pap.refCount();
     Object dict = dictionaryOf(pap);
+    // W16-2: stabilized hot-shape fast path: a repeat observation of the
+    // fully hot shape returns here with zero map/atomic profiler ops (one
+    // volatile read plus identity compares). Anything else falls through to
+    // the table path, which no-ops cheaply past the threshold.
+    HotKey hot = HOT_SHAPE;
+    if (hot != null && hot.fun == fun && hot.cw == cw && hot.cr == cr) {
+      Object hd = hot.dict();
+      if (hd == null ? dict == null : hd == dict) {
+        return;
+      }
+    }
+    // W16-2: feed the combinator-clone profiler where r0 is a dictionary
+    // Con whose fields may hold function Paps (never stores guest heap).
+    CombinatorSpecializer.observePap(pap);
     if (dict == null && specFor(fun, cw, cr) != null) {
       // Already specialized on (fun, cw, cr): nothing left to count.
       return;
@@ -377,6 +412,9 @@ public final class PapSpecializer {
     }
     long n = c.incrementAndGet();
     if (n == HOT_THRESHOLD) {
+      // W16-2: arm the stabilized fast path (one volatile write per hot
+      // transition; the storing key holds a captured dictionary weakly).
+      HOT_SHAPE = new HotKey(fun, cw, cr, dict);
       ensureSpecialized(new ClassKey(fun, cw, cr), new HotKey(fun, cw, cr, dict));
     }
   }
@@ -447,10 +485,32 @@ public final class PapSpecializer {
   private static final ClassDesc PAP_CD = ClassDesc.of("ghcjvm.rts.Pap");
   private static final ClassDesc INFO_CD = ClassDesc.of("ghcjvm.rts.Info");
   private static final ClassDesc SPEC_CD = ClassDesc.of("ghcjvm.rts.PapSpecializer");
+  private static final ClassDesc METHODHANDLE_CD = ClassDesc.of("java.lang.invoke.MethodHandle");
+  private static final ClassDesc THROWABLE_CD = ClassDesc.of("java.lang.Throwable");
   private static final ClassDesc OBJECT_CD = ClassDesc.of("java.lang.Object");
   private static final ClassDesc LONG_ARR_CD = ClassDesc.ofDescriptor("[J");
   private static final ClassDesc REF_ARR_CD = ClassDesc.ofDescriptor("[Ljava/lang/Object;");
   private static final ClassDesc INT_CD = ClassDesc.ofDescriptor("I");
+
+  /**
+   * W16-2: the trusted {@code classData} constant loaded by every direct
+   * entrypoint: the bound {@code b<label>$direct} handle for this hidden
+   * class's function. Bound to the {@link Code} receiver, never to guest
+   * heap, so the hidden class pins zero guest objects and unloads cleanly.
+   * C2/GraalVM treat it as a trusted JIT compile-time constant and inline
+   * the callee straight across the call site, for any {@code (tw, tr)} lane
+   * image (not just the fixed scalar trampoline shapes).
+   */
+  private static final DynamicConstantDesc<MethodHandle> CLASS_DATA_MH =
+      DynamicConstantDesc.ofNamed(
+          ConstantDescs.BSM_CLASS_DATA,
+          ConstantDescs.DEFAULT_NAME,
+          ConstantDescs.CD_MethodHandle);
+
+  private static final MethodTypeDesc DRAIN_GATE_MTD =
+      MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)Z");
+  private static final MethodTypeDesc TRY_ENTER_MTD = MethodTypeDesc.ofDescriptor("()Z");
+  private static final MethodTypeDesc LEAVE_MTD = MethodTypeDesc.ofDescriptor("()V");
 
   private static final String[] SITE_DESC = {
     "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;)I",
@@ -496,8 +556,84 @@ public final class PapSpecializer {
     }
   }
 
+  /**
+   * W16-2: the bound {@code b<label>$direct} entry for {@code fun} when its
+   * saturated lane image has an exact-typed handle ({@code entry.type() ==
+   * {@code (Fiber, long * wordArgs, Object * refArgs)int}), else null. The
+   * handle is bound to the {@link Code} receiver, so holding it as hidden
+   * class {@code classData} pins zero guest heap objects.
+   */
+  private static MethodHandle directTargetFor(Info fun) {
+    if (fun == null || fun.wordArgs < 0 || fun.refArgs < 0) {
+      return null;
+    }
+    if (fun.wordArgs > Abi.REGISTER_CAPACITY || fun.refArgs > Abi.REGISTER_CAPACITY) {
+      return null;
+    }
+    MethodHandle e;
+    try {
+      e = fun.directEntry();
+    } catch (RuntimeException | LinkageError ex) {
+      return null;
+    }
+    if (e == null || !e.type().equals(directEntryType(fun.wordArgs, fun.refArgs))) {
+      return null;
+    }
+    return e;
+  }
+
+  /** Exact {@code (Fiber, long * words, Object * refs)int} entry type. */
+  private static MethodType directEntryType(int words, int refs) {
+    Class<?>[] ptypes = new Class<?>[1 + words + refs];
+    ptypes[0] = Fiber.class;
+    Arrays.fill(ptypes, 1, 1 + words, long.class);
+    Arrays.fill(ptypes, 1 + words, ptypes.length, Object.class);
+    return MethodType.methodType(int.class, ptypes);
+  }
+
+  /** Exact {@code invokeExact} descriptor for a {@code (tw, tr)} lane image. */
+  private static MethodTypeDesc directCallDesc(int words, int refs) {
+    StringBuilder sb = new StringBuilder("(Lghcjvm/rts/Fiber;");
+    for (int i = 0; i < words; i++) {
+      sb.append('J');
+    }
+    for (int i = 0; i < refs; i++) {
+      sb.append("Ljava/lang/Object;");
+    }
+    sb.append(")I");
+    return MethodTypeDesc.ofDescriptor(sb.toString());
+  }
+
+  /**
+   * New word-lane local slots per site in descriptor order (longs occupy
+   * two slots). Emitted words-first for the {@code invokeExact} lane image.
+   */
+  private static int[] siteWordSlots(int site) {
+    return switch (site) {
+      case SITE_VOID, SITE_REF, SITE_RR -> new int[0];
+      case SITE_WORD, SITE_WR -> new int[] {2};
+      case SITE_RW -> new int[] {3};
+      case SITE_WW -> new int[] {2, 4};
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  /** New reference-lane local slots per site in descriptor order. */
+  private static int[] siteRefSlots(int site) {
+    return switch (site) {
+      case SITE_VOID, SITE_WORD, SITE_WW -> new int[0];
+      case SITE_REF, SITE_RW -> new int[] {2};
+      case SITE_RR -> new int[] {2, 3};
+      case SITE_WR -> new int[] {4};
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
   private static Specialization synthesize(ClassKey ck) throws Throwable {
     int id = (int) (NEXT_CLASS_ID.getAndIncrement() & 0x7fffffff);
+    // W16-2: resolve the exact-typed direct entry once per shape (cold path
+    // only); saturating sites then invoke it straight from hidden bytecode.
+    MethodHandle targetDirect = directTargetFor(ck.fun());
     ClassDesc name = ClassDesc.of("ghcjvm.rts.PapSpec" + id);
     byte[] bytes =
         ClassFile.of()
@@ -525,26 +661,115 @@ public final class PapSpecializer {
                         SITE_METHOD[s],
                         MethodTypeDesc.ofDescriptor(SITE_DESC[s]),
                         0x0001 | 0x0008,
-                        mb -> mb.withCode(cob -> emitEnter(cob, s, ck.cw(), ck.cr())));
+                        mb ->
+                            mb.withCode(
+                                cob -> emitEnter(cob, s, ck.cw(), ck.cr(), ck.fun(), targetDirect)));
                   }
                 });
     // No ClassOption.STRONG: unloadable as soon as the handles below are collected.
-    MethodHandles.Lookup hidden = MethodHandles.lookup().defineHiddenClass(bytes, true);
+    // W16-2: the direct entry is Code-bound (zero guest heap pinned), so it
+    // is safe live classData; it keeps the hidden class alive exactly while
+    // the specialization's CallSite handles are reachable.
+    MethodHandles.Lookup hidden =
+        targetDirect != null
+            ? MethodHandles.lookup().defineHiddenClassWithClassData(bytes, targetDirect, true)
+            : MethodHandles.lookup().defineHiddenClass(bytes, true);
     Class<?> clazz = hidden.lookupClass();
     MethodHandle[] handles = new MethodHandle[7];
     for (int site = 0; site < 7; site++) {
       handles[site] = hidden.findStatic(clazz, SITE_METHOD[site], SITE_RAW_TYPE[site]);
     }
-    return new Specialization(ck, clazz, handles);
+    return new Specialization(ck, clazz, handles, targetDirect);
   }
 
   /**
-   * Emit one {@code enter*} body: unrolled constant-index installs of the
-   * {@code cw}/{@code cr} captured lanes plus this site's new arguments,
-   * {@code f.next = pap.fun}, then the shared {@link #finishEnter} tail.
-   * Straight-line code: no branches, no loops, no static reads.
+   * Emit one {@code enter*} body. Saturating sites with an exact-typed
+   * {@code $direct} entry ({@code targetDirect != null}) first try the
+   * constant-handle direct invocation below; every other site (and any grant
+   * or gate refusal) takes the shared register-install tail
+   * ({@link #emitEnterFallback}), which replicates the {@link Pap#enterWithVoid}
+   * family lane-clearing/fuel discipline exactly.
    */
-  private static void emitEnter(CodeBuilder cob, int site, int cw, int cr) {
+  private static void emitEnter(
+      CodeBuilder cob, int site, int cw, int cr, Info fun, MethodHandle targetDirect) {
+    int tw = cw + siteNewWords(site);
+    int tr = cr + siteNewRefs(site);
+    boolean direct =
+        targetDirect != null
+            && fun != null
+            && tw == fun.wordArgs
+            && tr == fun.refArgs
+            && tw <= Abi.REGISTER_CAPACITY
+            && tr <= Abi.REGISTER_CAPACITY;
+    if (!direct) {
+      emitEnterFallback(cob, site, cw, cr);
+      return;
+    }
+    // W16-2: guarded direct invocation. The constant MethodHandle loads via
+    // the trusted classData ldc (zero fields on the class, zero <clinit>),
+    // lanes install in exact (Fiber, long * tw, Object * tr) order, and the
+    // BLOCK/exception direct-depth discipline mirrors ApplyBootstrap.tryDirect*:
+    // BLOCK returns immediately without touching f (park already zeroed the
+    // depth and released f); every other status leaves the grant; a Throwable
+    // unwinds the grant (the guarded region covers the post-grant lane loads
+    // as well as the call, exactly like the Java-level try) and rethrows.
+    java.lang.classfile.Label fallback = cob.newLabel();
+    java.lang.classfile.Label leave = cob.newLabel();
+    java.lang.classfile.Label handler = cob.newLabel();
+    java.lang.classfile.Label guardedStart = cob.newLabel();
+    java.lang.classfile.Label guardedEnd = cob.newLabel();
+    cob.aload(0);
+    cob.invokestatic(SPEC_CD, "drainGateOpenForSpec", DRAIN_GATE_MTD);
+    cob.ifeq(fallback);
+    cob.aload(0);
+    cob.invokevirtual(FIBER_CD, "tryEnterDirect", TRY_ENTER_MTD);
+    cob.ifeq(fallback);
+    cob.labelBinding(guardedStart);
+    cob.ldc(CLASS_DATA_MH);
+    cob.aload(0);
+    for (int i = 0; i < cw; i++) {
+      cob.aload(1);
+      pushInt(cob, i);
+      cob.invokevirtual(PAP_CD, "wordAt", WORD_AT_MTD);
+    }
+    for (int ws : siteWordSlots(site)) {
+      cob.lload(ws);
+    }
+    for (int i = 0; i < cr; i++) {
+      cob.aload(1);
+      pushInt(cob, i);
+      cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
+    }
+    for (int rs : siteRefSlots(site)) {
+      cob.aload(rs);
+    }
+    cob.invokevirtual(METHODHANDLE_CD, "invokeExact", directCallDesc(tw, tr));
+    cob.labelBinding(guardedEnd);
+    cob.dup();
+    pushInt(cob, Abi.BLOCK);
+    cob.if_icmpne(leave);
+    // st == BLOCK: return immediately without touching f.
+    cob.ireturn();
+    cob.labelBinding(leave);
+    cob.aload(0);
+    cob.invokevirtual(FIBER_CD, "leaveDirect", LEAVE_MTD);
+    cob.ireturn();
+    cob.labelBinding(handler);
+    cob.aload(0);
+    cob.invokevirtual(FIBER_CD, "leaveDirect", LEAVE_MTD);
+    cob.athrow();
+    cob.labelBinding(fallback);
+    emitEnterFallback(cob, site, cw, cr);
+    cob.exceptionCatch(guardedStart, guardedEnd, handler, THROWABLE_CD);
+  }
+
+  /**
+   * Emit one {@code enter*} register-install body: unrolled constant-index
+   * installs of the {@code cw}/{@code cr} captured lanes plus this site's new
+   * arguments, {@code f.next = pap.fun}, then the shared {@link #finishEnter}
+   * tail. Straight-line code: no branches, no loops, no static reads.
+   */
+  private static void emitEnterFallback(CodeBuilder cob, int site, int cw, int cr) {
     for (int i = 0; i < cw; i++) {
       cob.aload(0);
       cob.getfield(FIBER_CD, "w", LONG_ARR_CD);
@@ -598,6 +823,15 @@ public final class PapSpecializer {
     cob.ireturn();
   }
 
+  /**
+   * W16-2: public gate trampoline for hidden-class bytecode. Same check as
+   * {@link Apply#drainGateOpen}: the async/checking discipline that keeps the
+   * direct path out of the way while any of those guards is armed.
+   */
+  public static boolean drainGateOpenForSpec(Fiber f) {
+    return Apply.drainGateOpen(f);
+  }
+
   /** New-lane kinds in application order for each site (true = word lane). */
   private static boolean[] siteLaneKinds(int site) {
     return switch (site) {
@@ -644,6 +878,19 @@ public final class PapSpecializer {
     return tw <= Abi.REGISTER_CAPACITY && tr <= Abi.REGISTER_CAPACITY;
   }
 
+  /**
+   * W16-2: shared throw policy for the {@code tryEnter*} hooks. The hidden
+   * handler already paired {@code leaveDirect} before a callee throw reaches
+   * here, so unchecked throws propagate exactly like
+   * {@link Apply} direct calls (a callee exception must never be masked as a
+   * register-install {@code MISS}); only linkage-grade failures refuse the
+   * shape.
+   */
+  private static int refused(HotKey key) {
+    REFUSED.add(key);
+    return MISS;
+  }
+
   /** Saturating void apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterVoid(Fiber f, Pap pap) {
     Info fun = pap.fun;
@@ -668,9 +915,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_VOID).invokeExact(f, pap);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -679,6 +927,15 @@ public final class PapSpecializer {
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
+    // W16-2: dictionary-method extraction clone first (stricter guard, direct
+    // combinator chain). MISS falls through to the shared-class path below;
+    // a callee throw propagates (never masked as MISS).
+    if (cw == 0 && cr == 1) {
+      int extracted = CombinatorSpecializer.tryExtractRef(f, pap, arg);
+      if (extracted != MISS) {
+        return extracted;
+      }
+    }
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -698,9 +955,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_REF).invokeExact(f, pap, arg);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -728,9 +986,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_WORD).invokeExact(f, pap, w);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -758,9 +1017,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_RR).invokeExact(f, pap, a0, a1);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -788,9 +1048,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_RW).invokeExact(f, pap, a0, a1);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -818,9 +1079,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_WR).invokeExact(f, pap, a0, a1);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -848,9 +1110,10 @@ public final class PapSpecializer {
       int st = (int) s.siteHandle(SITE_WW).invokeExact(f, pap, a0, a1);
       SPECIALIZED_INVOCATIONS.increment();
       return st;
+    } catch (RuntimeException | Error e) {
+      throw e;
     } catch (Throwable t) {
-      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
-      return MISS;
+      return refused(new HotKey(fun, cw, cr, dictionaryOf(pap)));
     }
   }
 
@@ -1017,6 +1280,18 @@ public final class PapSpecializer {
     return SPECS.containsKey(new ClassKey(fun, cw, cr));
   }
 
+  /**
+   * W16-2: whether the {@code (fun, cw, cr)} specialization invokes the
+   * bound {@code $direct} entry from hidden bytecode (test seam).
+   */
+  public static boolean hasDirectTargetForTests(Info fun, int cw, int cr) {
+    if (fun == null) {
+      return false;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    return s != null && s.directEntry != null;
+  }
+
   /** The hidden class serving {@code (fun, cw, cr)}, or null. */
   public static Class<?> hiddenClassFor(Info fun, int cw, int cr) {
     if (fun == null) {
@@ -1084,6 +1359,7 @@ public final class PapSpecializer {
       SPECIALIZED_INVOCATIONS.reset();
       OVERFLOW_MISSES.set(0);
       LAST_SPEC = null;
+      HOT_SHAPE = null;
       capExhausted = false;
       enabled = Boolean.parseBoolean(System.getProperty("ghcjvm.papSpec", "true"));
     }
