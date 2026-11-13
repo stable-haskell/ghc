@@ -105,6 +105,20 @@ public final class MallocOps {
           "failed to load embedded native library " + entryName + ": " + t, t);
     }
   }
+
+  /** Package-private test seam: prepend a temporary SymbolLookup and flush plan caches. */
+  static void addTestLookupForCheck(java.lang.foreign.SymbolLookup lookup) {
+    EMBEDDED_LOOKUPS.add(0, lookup);
+    cachedUserLookups = null;
+    DOWNCALL_PLANS.clear();
+  }
+
+  /** Package-private test seam: remove a temporary SymbolLookup and flush plan caches. */
+  static void removeTestLookupForCheck(java.lang.foreign.SymbolLookup lookup) {
+    EMBEDDED_LOOKUPS.remove(lookup);
+    cachedUserLookups = null;
+    DOWNCALL_PLANS.clear();
+  }
   private static final java.lang.invoke.MethodHandle MH_FFLUSH = initFflush();
   private static final long LIBC_FREE_ADDR = initLibcFreeAddr();
   /** D-083: cached libc free handle, resolved once at class init. */
@@ -804,10 +818,38 @@ public final class MallocOps {
    * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
    * Catalog #18: arities {@code 0..6} share one adapter.
    */
+  private static char maskWord8GpToChar(long v) {
+    return (char) (v & 0xffL);
+  }
+
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_GP_TO_CHAR;
+  static {
+    try {
+      MH_MASK_WORD8_GP_TO_CHAR =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              MallocOps.class,
+              "maskWord8GpToChar",
+              java.lang.invoke.MethodType.methodType(char.class, long.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   private static java.lang.invoke.MethodHandle unboxedMhFor(
-      java.lang.invoke.MethodHandle mh, String resRep, int arity) {
+      java.lang.invoke.MethodHandle mh,
+      String resRep,
+      String[] rawArgReps,
+      int[] gp,
+      int arity) {
     try {
       java.lang.invoke.MethodHandle h = mh;
+      // Match convertArgForRep on GP-register word8 params (carrier JAVA_CHAR
+      // on aarch64/darwin): mask bits 8..15 before passing to native code.
+      for (int i = 0; i < arity; i++) {
+        if ("word8".equals(rawArgReps[i]) && gp[i] >= 0 && gp[i] < 8) {
+          h = java.lang.invoke.MethodHandles.filterArguments(h, 1 + i, MH_MASK_WORD8_GP_TO_CHAR);
+        }
+      }
       if ("void".equals(resRep)) {
         h =
             java.lang.invoke.MethodHandles.filterReturnValue(
@@ -2002,13 +2044,13 @@ public final class MallocOps {
     java.lang.invoke.MethodHandle fresh6L = null;
     if (unboxedEligible && arity >= 0 && arity <= 6) {
       switch (arity) {
-        case 0 -> fresh0L = unboxedMhFor(fresh, resRep, 0);
-        case 1 -> fresh1L = unboxedMhFor(fresh, resRep, 1);
-        case 2 -> fresh2L = unboxedMhFor(fresh, resRep, 2);
-        case 3 -> fresh3L = unboxedMhFor(fresh, resRep, 3);
-        case 4 -> fresh4L = unboxedMhFor(fresh, resRep, 4);
-        case 5 -> fresh5L = unboxedMhFor(fresh, resRep, 5);
-        case 6 -> fresh6L = unboxedMhFor(fresh, resRep, 6);
+        case 0 -> fresh0L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 0);
+        case 1 -> fresh1L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 1);
+        case 2 -> fresh2L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 2);
+        case 3 -> fresh3L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 3);
+        case 4 -> fresh4L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 4);
+        case 5 -> fresh5L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 5);
+        case 6 -> fresh6L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 6);
         default -> {}
       }
     }

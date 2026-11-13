@@ -647,7 +647,7 @@ public final class Wave11FfiCriticalCheck {
       java.lang.foreign.MemorySegment stub6 = linker.upcallStub(w6, fd6, arena);
       java.lang.invoke.MethodHandle dc6 =
           linker.downcallHandle(stub6, fd6);
-      int[] a6sets = {-9, 1, -2, 3, -4, 5};
+      int[] a6sets = {-9, 1, -2, 3, -4, 0x105};
       long ref6 =
           a6sets[0] * 3L + a6sets[1] * 5L + a6sets[2] * 7L + a6sets[3] * 11L
               + a6sets[4] * 13L + a6sets[5] * 17L;
@@ -669,14 +669,14 @@ public final class Wave11FfiCriticalCheck {
           unboxed6 == (int) ref6, "unboxed=" + unboxed6 + " ref=" + ref6);
       check("w11crit-prime-6l-boxed",
           boxed6L == (int) ref6, "boxed=" + boxed6L + " ref=" + ref6);
-      // Narrowing corruption check: truncating a5 to a byte must differ.
+      // Narrowing corruption check: truncating a5 (0x105 = 261 -> 5) to a byte MUST differ.
       int narrowA5 = (byte) a6sets[5];
       long ref6narrow =
           a6sets[0] * 3L + a6sets[1] * 5L + a6sets[2] * 7L + a6sets[3] * 11L
               + a6sets[4] * 13L + narrowA5 * 17L;
       check("w11crit-prime-6l-narrow-sensitive",
-          a6sets[5] != narrowA5 || ref6narrow == ref6,
-          "narrow fixture degenerate (choose a value outside byte range)");
+          a6sets[5] != narrowA5 && (int) ref6narrow != (int) ref6,
+          "narrow fixture degenerate");
 
       // --- narrow signed: (byte,short,int,byte) sign-extension ---
       java.lang.invoke.MethodHandle wn =
@@ -751,6 +751,62 @@ public final class Wave11FfiCriticalCheck {
           unboxedU == (int) refU, "unboxed=" + unboxedU + " ref=" + refU);
       check("w11crit-prime-unsigned4-boxed",
           boxedUL == (int) refU, "boxed=" + boxedUL + " ref=" + refU);
+
+      // Route stubs through real MallocOps.resolveDowncallPlan + invokeForeignPlan4L/5L/6L
+      // and verify embedded shadow of "abs" forces planIsCritical == false.
+      java.lang.foreign.SymbolLookup testLookup =
+          name ->
+              switch (name) {
+                case "w11_sum4" -> java.util.Optional.of(stub4);
+                case "w11_sum5" -> java.util.Optional.of(stub5);
+                case "w11_sum6" -> java.util.Optional.of(stub6);
+                case "w11_narrow4" -> java.util.Optional.of(stubN);
+                case "w11_unsigned4" -> java.util.Optional.of(stubU);
+                case "abs" -> java.util.Optional.of(stub4);
+                default -> java.util.Optional.empty();
+              };
+      MallocOps.addTestLookupForCheck(testLookup);
+      try {
+        Object plan4 = MallocOps.resolveDowncallPlan("w11_sum4", "int32,int32,int32,int32->int32");
+        Object plan5 = MallocOps.resolveDowncallPlan("w11_sum5", "int32,int32,int32,int32,int32->int32");
+        Object plan6 = MallocOps.resolveDowncallPlan("w11_sum6", "int32,int32,int32,int32,int32,int32->int32");
+        Object planN = MallocOps.resolveDowncallPlan("w11_narrow4", "int8,int16,int32,int8->int32");
+        Object planU = MallocOps.resolveDowncallPlan("w11_unsigned4", "word8,word16,int32,word16->int32");
+        Object shadowedAbs = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+        check("w11crit-shadow-abs-noncritical",
+            shadowedAbs != null && !MallocOps.planIsCritical(shadowedAbs),
+            "shadowed abs remained critical");
+        check("w11crit-prodplan-unboxed-present",
+            MallocOps.hasUnboxed4L(plan4) && MallocOps.hasUnboxed5L(plan5)
+                && MallocOps.hasUnboxed6L(plan6) && MallocOps.hasUnboxed4L(planN)
+                && MallocOps.hasUnboxed4L(planU)
+                && !MallocOps.planIsCritical(plan4) && !MallocOps.planIsCritical(plan6),
+            "prod plan unboxed/critical mismatch");
+        long got4 = MallocOps.invokeForeignPlan4L(plan4, "w11_sum4", "int32,int32,int32,int32->int32",
+            a4sets[0], a4sets[1], a4sets[2], a4sets[3]);
+        long got4s = MallocOps.invokeForeignPlan4L(plan4, "w11_sum4", "int32,int32,int32,int32->int32",
+            a4sets[1], a4sets[0], a4sets[2], a4sets[3]);
+        long got5 = MallocOps.invokeForeignPlan5L(plan5, "w11_sum5", "int32,int32,int32,int32,int32->int32",
+            a5sets[0], a5sets[1], a5sets[2], a5sets[3], a5sets[4]);
+        long got6 = MallocOps.invokeForeignPlan6L(plan6, "w11_sum6", "int32,int32,int32,int32,int32,int32->int32",
+            a6sets[0], a6sets[1], a6sets[2], a6sets[3], a6sets[4], a6sets[5]);
+        long gotN = MallocOps.invokeForeignPlan4L(planN, "w11_narrow4", "int8,int16,int32,int8->int32",
+            0x280L /* (byte)-128 */, 0x1ffffL /* (short)-1 */, ni2, 0x3ffL /* (byte)-1 */);
+        long gotU = MallocOps.invokeForeignPlan4L(planU, "w11_unsigned4", "word8,word16,int32,word16->int32",
+            0x1ffL /* (word8)0xff */, 0x28000L /* (word16)0x8000 */, ui2, 0x3abcdL /* (word16)0xabcd */);
+        check("w11crit-prodplan-4l", got4 == (int) ref4 && got4s == (int) ref4swap && got4 != got4s,
+            "got4=" + got4 + " got4s=" + got4s);
+        check("w11crit-prodplan-5l", got5 == (int) ref5, "got5=" + got5 + " ref=" + (int) ref5);
+        check("w11crit-prodplan-6l", got6 == (int) ref6, "got6=" + got6 + " ref=" + (int) ref6);
+        check("w11crit-prodplan-narrow4", gotN == (int) refN, "gotN=" + gotN + " ref=" + (int) refN);
+        check("w11crit-prodplan-unsigned4", gotU == (int) refU, "gotU=" + gotU + " ref=" + (int) refU);
+      } finally {
+        MallocOps.removeTestLookupForCheck(testLookup);
+      }
+      Object restoredAbs = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+      check("w11crit-restored-abs-critical",
+          restoredAbs != null && MallocOps.planIsCritical(restoredAbs),
+          "restored abs not critical");
       DeviceErrno.set(0);
     }
   }
