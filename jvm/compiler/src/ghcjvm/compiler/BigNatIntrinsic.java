@@ -307,7 +307,9 @@ final class BigNatIntrinsic {
           new OpSpec("naturalToWord", new Lane[]{L}, new Lane[]{W})),
       Map.entry("naturalFromWord#",
           new OpSpec("naturalFromWord", new Lane[]{W}, new Lane[]{L},
-              new Extr[]{Extr.NS})));
+              new Extr[]{Extr.NS})),
+      Map.entry("naturalPowMod",
+          new OpSpec("naturalPowMod", new Lane[]{L, L, L}, new Lane[]{L}, NAT_INFOS)));
 
   /** W6-1: Show workers matched by exact JSTG name. */
   private static final Map<String, OpSpec> SHOW_OPS = Map.ofEntries(
