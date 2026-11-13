@@ -3634,7 +3634,8 @@ final class Codegen {
     if (m.plusAddrs.containsKey(r) || m.zeroWidth.contains(r)) {
       return false;
     }
-    if (m.locals.containsKey(r)) {
+    if (m.locals.containsKey(r) || m.joins.containsKey(r) || m.fns.containsKey(r)
+        || m.inlineJoins.containsKey(r)) {
       return tryShadowedPlusCase(c, alt, k, m);
     }
     Map<String, PlusBinding> env = new HashMap<>(m.plusAddrs);
@@ -3721,7 +3722,9 @@ final class Codegen {
     do {
       fresh = r + "$plus" + (plusShadowFresh++);
     } while (m.locals.containsKey(fresh) || m.plusAddrs.containsKey(fresh)
-        || m.zeroWidth.contains(fresh) || exprMentionsKey(alt.rhs(), fresh));
+        || m.zeroWidth.contains(fresh) || m.joins.containsKey(fresh)
+        || m.fns.containsKey(fresh) || m.inlineJoins.containsKey(fresh)
+        || exprMentionsKey(alt.rhs(), fresh));
     Ident base = c.binder().id();
     Ident freshId =
         new Ident(fresh, base.entity(), base.unit(), base.module(), base.ns(), base.name(),
@@ -3736,6 +3739,9 @@ final class Codegen {
     Set<String> avoid = new HashSet<>(m.locals.keySet());
     avoid.addAll(m.plusAddrs.keySet());
     avoid.addAll(m.zeroWidth);
+    avoid.addAll(m.joins.keySet());
+    avoid.addAll(m.fns.keySet());
+    avoid.addAll(m.inlineJoins.keySet());
     avoid.add(fresh);
     Expr pre = freshenShadowed(alt.rhs(), avoid);
     Expr renamed = renameBound(pre, r, freshId, new HashSet<>());
@@ -3819,7 +3825,7 @@ final class Codegen {
         yield new CaseE(s, c.binder(), c.altType(), alts);
       }
       case LetE l -> {
-        if (l.rec() || l.noEscape()) {
+        if (l.rec()) {
           // Every binder scopes over every right-hand side and the body:
           // a rebinding shadows the transient throughout the whole group.
           for (Bind b : l.binds()) {
@@ -3834,6 +3840,19 @@ final class Codegen {
           List<Bind> binds = new ArrayList<>();
           for (Bind b : l.binds()) {
             binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, inner));
+        }
+        if (l.noEscape()) {
+          // Non-recursive join group: binders scope over the body only;
+          // right-hand sides evaluate in the outer scope.
+          Set<String> inner = new HashSet<>(rebound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, rebound)));
           }
           yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, inner));
         }
@@ -3998,7 +4017,8 @@ final class Codegen {
   private Binder freshenBinder(Binder b, Set<String> taken, Set<String> avoid,
       Map<String, Ident> subst) {
     String key = b.id().key();
-    if (!avoid.contains(key) && subst.values().stream().noneMatch(v -> v.key().equals(key))) {
+    if (!avoid.contains(key) && !subst.containsKey(key)
+        && subst.values().stream().noneMatch(v -> v.key().equals(key))) {
       return b;
     }
     Ident to = rekey(b.id(), mintKey(key, taken));
@@ -4020,10 +4040,11 @@ final class Codegen {
       case TickE t -> new TickE(t.tick(), freshenTree(t.body(), taken, avoid, subst));
       case CaseE c -> {
         Expr s = freshenTree(c.scrut(), taken, avoid, subst);
-        Binder b = freshenBinder(c.binder(), taken, avoid, subst);
+        Map<String, Ident> caseScope = new HashMap<>(subst);
+        Binder b = freshenBinder(c.binder(), taken, avoid, caseScope);
         List<Alt> alts = new ArrayList<>();
         for (Alt a : c.alts()) {
-          Map<String, Ident> arm = new HashMap<>(subst);
+          Map<String, Ident> arm = new HashMap<>(caseScope);
           List<Binder> binders = new ArrayList<>();
           for (Binder f : a.binders()) {
             binders.add(freshenBinder(f, taken, avoid, arm));
@@ -4034,7 +4055,7 @@ final class Codegen {
         yield new CaseE(s, b, c.altType(), alts);
       }
       case LetE l -> {
-        if (l.rec() || l.noEscape()) {
+        if (l.rec()) {
           Map<String, Ident> inner = new HashMap<>(subst);
           List<Binder> binders = new ArrayList<>();
           for (Bind b : l.binds()) {
@@ -4044,6 +4065,20 @@ final class Codegen {
           for (int i = 0; i < l.binds().size(); i++) {
             binds.add(new Bind(binders.get(i),
                 freshenRhs(l.binds().get(i).rhs(), taken, avoid, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds,
+              freshenTree(l.body(), taken, avoid, inner));
+        }
+        if (l.noEscape()) {
+          Map<String, Ident> inner = new HashMap<>(subst);
+          List<Binder> binders = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binders.add(freshenBinder(b.binder(), taken, avoid, inner));
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (int i = 0; i < l.binds().size(); i++) {
+            binds.add(new Bind(binders.get(i),
+                freshenRhs(l.binds().get(i).rhs(), taken, avoid, subst)));
           }
           yield new LetE(l.noEscape(), l.rec(), binds,
               freshenTree(l.body(), taken, avoid, inner));

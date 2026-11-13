@@ -203,6 +203,11 @@ public final class Wave10AddrScalarizationCheck {
     } catch (Throwable t) {
       check("w10a: parity runs", false, String.valueOf(t));
     }
+    try {
+      scrutineeScopeLeak();
+    } catch (Throwable t) {
+      check("w10a: scrutinee scope runs", false, String.valueOf(t));
+    }
     return FAILURES.size();
   }
 
@@ -1713,6 +1718,132 @@ public final class Wave10AddrScalarizationCheck {
           "status=" + out.status() + " fault=" + out.fiber().faultMessage());
       check(tag + " answers 7 + 100 * 3", out.fiber().w[0] == 307L,
           "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * Astra scrutinee-scope: {@code case (case plusAddr# base 5# of x ->
+   * case (case plusAddr# base 6# of x -> x) of tmp2 -> x) of tmp -> k}.
+   * Freshening the inner scrutinee ({@code base + 6}, byte 43) must not
+   * leak its {@code x} mapping into the enclosing {@code tmp2 -> x}
+   * alternative (which must keep the {@code base + 5} address, byte 42).
+   * With outer {@code x} at byte 7, {@code k = read8 x + 100 * read8 tmp}
+   * answers {@code 7 + 100 * 42 = 4207}; extending {@code k} with an extra
+   * {@code base + 6} read ({@code tmp2}, byte 43) answers
+   * {@code 7 + 100 * 42 + 10000 * 43 = 434207}.
+   */
+  private static void scrutineeScopeLeak() throws Exception {
+    Ident base = lid("base");
+    Ident x = lid("x");
+    Ident tmp = lid("tmp");
+    Ident tmp2 = lid("tmp2");
+    Ident v1 = lid("v1");
+    Ident w1 = lid("w1");
+    Ident v2 = lid("v2");
+    Ident w2 = lid("w2");
+    Ident m = lid("m");
+    Ident s = lid("s");
+    Ident v3 = lid("v3");
+    Ident w3 = lid("w3");
+    Ident n = lid("n");
+    Ident f = lid("f");
+    // Inner: case plusAddr# base 6# of x -> x (bare-variable return).
+    CaseE inner2 = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("6"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new App(x, List.of()))));
+    // Mid: case <inner2> of tmp2 -> x (x is the base+5 binder below).
+    CaseE mid = new CaseE(inner2, localBinder(tmp2, ADDR),
+        new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new App(x, List.of()))));
+    // Scrutinee: case plusAddr# base 5# of x -> mid.
+    CaseE scrut = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("5"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), mid)));
+    Expr k = shadowSumTail(x, tmp, v1, w1, v2, w2, m, s);
+    CaseE outer = new CaseE(scrut, localBinder(tmp, ADDR),
+        new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), k)));
+    // Extended tail: x + 100 * tmp + 10000 * tmp2, with tmp2 bound by a
+    // trailing base+6 case in the continuation (byte 43).
+    CaseE addFinal = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(s), new VarArg(n)), INT, null),
+        localBinder(f, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(f, List.of()))));
+    CaseE mulN = new CaseE(
+        new OpE(op("*#"), List.of(new VarArg(w3), new LitArg(intLit("10000"))), INT, null),
+        localBinder(n, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), addFinal)));
+    Expr afterS = indexRead(tmp2, v3, w3, mulN);
+    CaseE addS = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(w1), new VarArg(m)), INT, null),
+        localBinder(s, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), afterS)));
+    CaseE mulM = new CaseE(
+        new OpE(op("*#"), List.of(new VarArg(w2), new LitArg(intLit("100"))), INT, null),
+        localBinder(m, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), addS)));
+    Expr k3 = indexRead(x, v1, w1, indexRead(tmp, v2, w2, mulM));
+    CaseE plus6 = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("6"))),
+            List.of(Rep.ADDR), null),
+        localBinder(tmp2, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), k3)));
+    // Rebuild the scrutinee shape for the second entry (JSTG trees are
+    // immutable, but keep the two entries structurally independent).
+    CaseE inner2b = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("6"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new App(x, List.of()))));
+    CaseE midb = new CaseE(inner2b, localBinder(tmp2, ADDR),
+        new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new App(x, List.of()))));
+    CaseE scrutb = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("5"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), midb)));
+    CaseE outerb = new CaseE(scrutb, localBinder(tmp, ADDR),
+        new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), plus6)));
+    Bind f1 = new Bind(topBinder(gid(MODULE, "shadscrut"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(x, ADDR)), outer, INT, false));
+    Bind f2 = new Bind(topBinder(gid(MODULE, "shadscrut3"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(x, ADDR)), outerb, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f1, f2))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: scrutinee scope");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label1 = c.cg().targetLabels().get(gid(MODULE, "shadscrut").key());
+    String block1 = "b" + label1;
+    check("w10a: scrutinee scope materializes the transients",
+        countInvokeAddr(cm, block1, "plus") == 2,
+        "plus calls=" + countInvokeAddr(cm, block1, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      seg.addr(16).writeInt8Off(0, (byte) 43);
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, "shadscrut", 2, List.of("addr", "addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {}, 1_000_000L);
+      check("w10a: scrutinee scope runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: scrutinee scope answers 7 + 100 * 42", out.fiber().w[0] == 4207L,
+          "w0=" + out.fiber().w[0]);
+      Info entry3 = linkEntry(c, "shadscrut3", 2, List.of("addr", "addr"), List.of("int"));
+      RunOutcome out3 = runToDone(entry3, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {}, 1_000_000L);
+      check("w10a: scrutinee scope 3 runs to DONE", out3.status() == Abi.DONE,
+          "status=" + out3.status() + " fault=" + out3.fiber().faultMessage());
+      check("w10a: scrutinee scope answers 7 + 100 * 42 + 10000 * 43",
+          out3.fiber().w[0] == 434207L, "w0=" + out3.fiber().w[0]);
     }
   }
 
