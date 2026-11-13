@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: Apache-2.0
+// ghcjvm_launcher.c: thin native stub for compiler-emitted executables.
+// The stub `<base>` beside `<base>.jar` resolves a `java` binary,
+// forwards the owned TMPDIR plus baked `-optjvm` flags and runtime
+// `GHC_JVM_EXTRA_JAVA_OPTS`, applies `Reexec`'s per-dimension defaults
+// only when unoverridden, and `execv`s (same PID, true signal death):
+//   java -Xrs -Dghcjvm.reexec.xrs=true [-Djava.io.tmpdir=...] [user opts]
+//     [-Xmx1g] [-XX:ActiveProcessorCount=4] [-XX:-DontCompileHugeMethods]
+//     [-XX:+UseCompactObjectHeaders] -jar <jar> [args...]
+// `Reexec` then sees marker plus real `-Xrs` and continues in process:
+// one JVM. Bare `java -jar` keeps the double-JVM fallback. Refusals
+// exit 5 (`Abi.EXIT_LOAD`). No `system()`, no shell.
+// Build: cc -O2 -std=c11 -Wall -Wextra -Werror
+//   -DGHCJVM_JAR_REL_NAME='"prog.jar"' [-DGHCJVM_DEFAULT_JAVA='"/j/bin/java"']
+//   [-DGHCJVM_BAKED_OPTS='"-Xmx512m ..."'] ghcjvm_launcher.c -o prog
+#define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#ifdef PATH_MAX
+#define LAUNCHER_PATH_MAX PATH_MAX
+#else
+#define LAUNCHER_PATH_MAX 4096
+#endif
+#define LAUNCHER_EXIT_LOAD 5
+enum { MAX_USER_TOKENS = 1024, MAX_ARGV = 4096 };
+#ifndef GHCJVM_JAR_REL_NAME
+#define GHCJVM_JAR_REL_NAME ""
+#endif
+#ifndef GHCJVM_DEFAULT_JAVA
+#define GHCJVM_DEFAULT_JAVA ""
+#endif
+#ifndef GHCJVM_BAKED_OPTS
+#define GHCJVM_BAKED_OPTS ""
+#endif
+static void die(const char *msg) {
+  fprintf(stderr, "ghcjvm-launcher: %s\n", msg != NULL ? msg : "fatal error");
+  exit(LAUNCHER_EXIT_LOAD);
+}
+static int starts_with(const char *s, const char *prefix) {
+  return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+static int is_blank(const char *s) {
+  for (; *s != '\0'; s++) {
+    if (!isspace((unsigned char)*s)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+static int is_exec_file(const char *path) {
+  struct stat st;
+  if (path == NULL || *path == '\0' || stat(path, &st) != 0) {
+    return 0;
+  }
+  return S_ISREG(st.st_mode) && access(path, X_OK) == 0;
+}
+// 0 on success, -1 when `src` does not fit.
+static int copy_bounded(char *dst, size_t cap, const char *src) {
+  size_t len = strlen(src);
+  if (cap == 0 || len >= cap) {
+    return -1;
+  }
+  memcpy(dst, src, len + 1);
+  return 0;
+}
+// PATH search (empty components mean ".", as with execvp).
+static int search_path(const char *name, char *buf, size_t cap) {
+  const char *env = getenv("PATH");
+  const char *p = env != NULL ? env : "";
+  for (;;) {
+    const char *colon = strchr(p, ':');
+    size_t len = colon != NULL ? (size_t)(colon - p) : strlen(p);
+    char cand[LAUNCHER_PATH_MAX];
+    int n;
+    if (len == 0) {
+      n = snprintf(cand, sizeof cand, "./%s", name);
+    } else if (len < sizeof cand) {
+      char dir[LAUNCHER_PATH_MAX];
+      memcpy(dir, p, len);
+      dir[len] = '\0';
+      n = snprintf(cand, sizeof cand, "%s/%s", dir, name);
+    } else {
+      n = -1; // Skip overlong components, never truncate.
+    }
+    if (n >= 0 && (size_t)n < sizeof cand && is_exec_file(cand)) {
+      return copy_bounded(buf, cap, cand) == 0;
+    }
+    if (colon == NULL) {
+      return 0;
+    }
+    p = colon + 1;
+  }
+}
+static void absolutize_cwd(char *buf, size_t cap) {
+  char cwd[LAUNCHER_PATH_MAX];
+  char joined[LAUNCHER_PATH_MAX];
+  int n;
+  if (buf[0] == '/') {
+    return;
+  }
+  if (getcwd(cwd, sizeof cwd) == NULL) {
+    die("cannot read working directory");
+  }
+  n = snprintf(joined, sizeof joined, "%s/%s", cwd, buf);
+  if (n < 0 || (size_t)n >= sizeof joined || copy_bounded(buf, cap, joined) != 0) {
+    die("own executable path too long");
+  }
+}
+// Best-effort own path: macOS dyld, /proc/self/exe on Linux, argv[0].
+static void exe_path_into(char *buf, size_t cap, const char *argv0) {
+#ifdef __APPLE__
+  {
+    uint32_t size = (uint32_t)cap;
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+      absolutize_cwd(buf, cap);
+      return;
+    }
+  }
+#endif
+#ifdef __linux__
+  {
+    ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+    if (n > 0 && (size_t)n < cap - 1) {
+      buf[n] = '\0';
+      return;
+    }
+  }
+#endif
+  if (argv0 != NULL && *argv0 != '\0') {
+    if (strchr(argv0, '/') != NULL) {
+      if (copy_bounded(buf, cap, argv0) != 0) {
+        die("own executable path too long");
+      }
+      absolutize_cwd(buf, cap);
+      return;
+    }
+    if (search_path(argv0, buf, cap)) {
+      absolutize_cwd(buf, cap);
+      return;
+    }
+  }
+  die("cannot resolve own executable path");
+}
+static void jar_path_into(char *buf, size_t cap, const char *argv0) {
+  char exe[LAUNCHER_PATH_MAX];
+  char *slash;
+  int n;
+  if (GHCJVM_JAR_REL_NAME[0] == '\0' || strchr(GHCJVM_JAR_REL_NAME, '/') != NULL) {
+    die("bad baked jar name (empty or not a basename)");
+  }
+  exe_path_into(exe, sizeof exe, argv0);
+  slash = strrchr(exe, '/');
+  if (slash == NULL) {
+    n = snprintf(buf, cap, "%s", GHCJVM_JAR_REL_NAME);
+  } else if (slash == exe) {
+    n = snprintf(buf, cap, "/%s", GHCJVM_JAR_REL_NAME);
+  } else {
+    *slash = '\0';
+    n = snprintf(buf, cap, "%s/%s", exe, GHCJVM_JAR_REL_NAME);
+  }
+  if (n < 0 || (size_t)n >= cap) {
+    die("companion jar path too long");
+  }
+}
+// GHC_JVM_JAVA, $JAVA_HOME/bin/java, compile-time default, PATH.
+static int find_java_into(char *buf, size_t cap) {
+  const char *override = getenv("GHC_JVM_JAVA");
+  const char *home = getenv("JAVA_HOME");
+  char cand[LAUNCHER_PATH_MAX];
+  int n;
+  if (override != NULL && is_exec_file(override)) {
+    return copy_bounded(buf, cap, override) == 0;
+  }
+  if (home != NULL && *home != '\0') {
+    n = snprintf(cand, sizeof cand, "%s/bin/java", home);
+    if (n >= 0 && (size_t)n < sizeof cand && is_exec_file(cand)) {
+      return copy_bounded(buf, cap, cand) == 0;
+    }
+  }
+  if (GHCJVM_DEFAULT_JAVA[0] != '\0' && is_exec_file(GHCJVM_DEFAULT_JAVA)) {
+    return copy_bounded(buf, cap, GHCJVM_DEFAULT_JAVA) == 0;
+  }
+  return search_path("java", buf, cap);
+}
+static size_t count_tokens(const char *s) {
+  size_t n = 0;
+  int in_token = 0;
+  for (; *s != '\0'; s++) {
+    if (isspace((unsigned char)*s)) {
+      in_token = 0;
+    } else if (!in_token) {
+      in_token = 1;
+      n++;
+    }
+  }
+  return n;
+}
+// In-place whitespace split; (size_t)-1 when `out` overflows.
+static size_t split_tokens(char *s, char **out, size_t outcap) {
+  size_t n = 0;
+  int in_token = 0;
+  for (; *s != '\0'; s++) {
+    if (isspace((unsigned char)*s)) {
+      *s = '\0';
+      in_token = 0;
+    } else if (!in_token) {
+      in_token = 1;
+      if (n >= outcap) {
+        return (size_t)-1;
+      }
+      out[n++] = s;
+    }
+  }
+  return n;
+}
+static char *dup_or_die(const char *s) {
+  size_t len = strlen(s);
+  char *copy = (char *)malloc(len + 1);
+  if (copy == NULL) {
+    die("out of memory");
+  }
+  memcpy(copy, s, len + 1);
+  return copy;
+}
+// `-Xmx<digits>[unit]` (Reexec SIZE_FLAG heap shape; -Xms never counts).
+static int is_xmx_cap(const char *t) {
+  const char *p = t + 4;
+  if (!starts_with(t, "-Xmx") || !isdigit((unsigned char)*p)) {
+    return 0;
+  }
+  while (isdigit((unsigned char)*p)) {
+    p++;
+  }
+  if (*p == '\0') {
+    return 1;
+  }
+  return (*p == 'k' || *p == 'K' || *p == 'm' || *p == 'M' || *p == 'g' ||
+          *p == 'G' || *p == 't' || *p == 'T') &&
+      p[1] == '\0';
+}
+// `-XX:MaxRAMPercentage=<0..100]` (Reexec allowlisted range).
+static int is_ram_pct_cap(const char *t) {
+  const char *p;
+  double v;
+  if (!starts_with(t, "-XX:MaxRAMPercentage=")) {
+    return 0;
+  }
+  p = t + strlen("-XX:MaxRAMPercentage=");
+  if (!isdigit((unsigned char)*p)) {
+    return 0;
+  }
+  while (isdigit((unsigned char)*p)) {
+    p++;
+  }
+  if (*p == '.') {
+    if (!isdigit((unsigned char)*++p)) {
+      return 0;
+    }
+    while (isdigit((unsigned char)*p)) {
+      p++;
+    }
+  }
+  if (*p != '\0') {
+    return 0;
+  }
+  v = strtod(t + strlen("-XX:MaxRAMPercentage="), NULL);
+  return v > 0.0 && v <= 100.0;
+}
+// `-XX:ActiveProcessorCount=<1..>`.
+static int is_cpu_cap(const char *t) {
+  const char *p;
+  if (!starts_with(t, "-XX:ActiveProcessorCount=")) {
+    return 0;
+  }
+  p = t + strlen("-XX:ActiveProcessorCount=");
+  if (*p < '1' || *p > '9') {
+    return 0;
+  }
+  for (p++; *p != '\0'; p++) {
+    if (!isdigit((unsigned char)*p)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+int main(int argc, char *argv[]) {
+  char jar[LAUNCHER_PATH_MAX];
+  char java[LAUNCHER_PATH_MAX];
+  char *user_toks[MAX_USER_TOKENS];
+  char *child_argv[MAX_ARGV];
+  const char *env_opts = getenv("GHC_JVM_EXTRA_JAVA_OPTS");
+  const char *tmpdir = getenv("TMPDIR");
+  char *baked_copy;
+  char *env_copy;
+  size_t baked_count;
+  size_t env_count;
+  size_t n_extra;
+  size_t k = 0;
+  size_t i;
+  int want_tmpdir = 0;
+  int want_heap = 1;
+  int want_cpu = 1;
+  int want_huge = 1;
+  int want_compact = 1;
+  int n;
+  struct stat jar_st;
+  if (argc < 1 || argv == NULL || argv[0] == NULL) {
+    die("no argv[0]");
+  }
+  if (env_opts == NULL) {
+    env_opts = "";
+  }
+  baked_count = count_tokens(GHCJVM_BAKED_OPTS);
+  env_count = count_tokens(env_opts);
+  if (baked_count + env_count > MAX_USER_TOKENS) {
+    die("too many JVM options (baked plus GHC_JVM_EXTRA_JAVA_OPTS)");
+  }
+  baked_copy = dup_or_die(GHCJVM_BAKED_OPTS);
+  env_copy = dup_or_die(env_opts);
+  if (split_tokens(baked_copy, user_toks, MAX_USER_TOKENS) == (size_t)-1 ||
+      split_tokens(env_copy, user_toks + baked_count,
+                   MAX_USER_TOKENS - baked_count) == (size_t)-1) {
+    die("too many JVM options (baked plus GHC_JVM_EXTRA_JAVA_OPTS)");
+  }
+  n_extra = baked_count + env_count;
+  jar_path_into(jar, sizeof jar, argv[0]);
+  if (stat(jar, &jar_st) != 0 || !S_ISREG(jar_st.st_mode)) {
+    fprintf(stderr, "ghcjvm-launcher: companion jar not found: %s\n", jar);
+    exit(LAUNCHER_EXIT_LOAD);
+  }
+  if (!find_java_into(java, sizeof java)) {
+    fprintf(stderr,
+            "ghcjvm-launcher: no executable java found "
+            "(GHC_JVM_JAVA, $JAVA_HOME/bin/java, default, PATH)\n");
+    exit(LAUNCHER_EXIT_LOAD);
+  }
+  for (i = 0; i < n_extra; i++) {
+    const char *t = user_toks[i];
+    if (is_xmx_cap(t) || is_ram_pct_cap(t)) {
+      want_heap = 0;
+    }
+    if (is_cpu_cap(t)) {
+      want_cpu = 0;
+    }
+    if (strstr(t, "DontCompileHugeMethods") != NULL) {
+      want_huge = 0;
+    }
+    if (strstr(t, "UseCompactObjectHeaders") != NULL) {
+      want_compact = 0;
+    }
+    if (starts_with(t, "-Djava.io.tmpdir=")) {
+      want_tmpdir = -1;
+    }
+  }
+  // Owned TMPDIR forwarding (mirrors Reexec.orOwnedTmpDir): an absolute
+  // non-blank TMPDIR wins unless -Djava.io.tmpdir= was set explicitly.
+  if (want_tmpdir == 0 && tmpdir != NULL && tmpdir[0] == '/' &&
+      !is_blank(tmpdir)) {
+    want_tmpdir = 1;
+  }
+  child_argv[k++] = java;
+  child_argv[k++] = "-Xrs";
+  child_argv[k++] = "-Dghcjvm.reexec.xrs=true";
+  if (want_tmpdir == 1) {
+    static char tmpdir_flag[LAUNCHER_PATH_MAX + 32];
+    n = snprintf(tmpdir_flag, sizeof tmpdir_flag, "-Djava.io.tmpdir=%s",
+                 tmpdir);
+    if (n < 0 || (size_t)n >= sizeof tmpdir_flag) {
+      die("TMPDIR too long");
+    }
+    child_argv[k++] = tmpdir_flag;
+  }
+  for (i = 0; i < n_extra; i++) {
+    child_argv[k++] = user_toks[i];
+  }
+  if (want_heap) {
+    child_argv[k++] = "-Xmx1g";
+  }
+  if (want_cpu) {
+    child_argv[k++] = "-XX:ActiveProcessorCount=4";
+  }
+  if (want_huge) {
+    child_argv[k++] = "-XX:-DontCompileHugeMethods";
+  }
+  if (want_compact) {
+    child_argv[k++] = "-XX:+UseCompactObjectHeaders";
+  }
+  child_argv[k++] = "-jar";
+  child_argv[k++] = jar;
+  for (i = 1; i < (size_t)argc; i++) {
+    child_argv[k++] = argv[i];
+  }
+  if (k >= MAX_ARGV) {
+    die("argument list too long");
+  }
+  child_argv[k] = NULL;
+  execv(java, child_argv);
+  fprintf(stderr, "ghcjvm-launcher: execv failed for %s: %s\n", java,
+          strerror(errno));
+  exit(LAUNCHER_EXIT_LOAD);
+  return LAUNCHER_EXIT_LOAD;
+}
