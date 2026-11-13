@@ -354,6 +354,15 @@ public final class MallocOps {
    * The pre-call mark covers C code that prints and then re-enters Haskell
    * via an upcall before the downcall returns (the post-call mark has not
    * run yet when the upcall entry flushes).
+   *
+   * <p>Both marks are unconditional epoch bumps, even when the cell already
+   * reads dirty. A conditional pre-call mark admits a reordering hole: a
+   * flusher that snapshotted the old sequence and finished {@code
+   * fflush(NULL)} before this call buffered would publish its flushed
+   * sequence over this call's bytes, and a later fd-ordering writer would
+   * then observe a clean cell and emit out of order. The FFI fast path
+   * comes from the single per-carrier context and zero-downcall errno
+   * sync, not from skipping this bump.
    */
   public static void markCStdioDirty() {
     CSTDIO_DIRTY_SEQ.incrementAndGet();
@@ -721,6 +730,79 @@ public final class MallocOps {
   private static final ThreadLocal<java.lang.foreign.MemorySegment> CAPTURE_STATE_SEGMENT =
       ThreadLocal.withInitial(
           () -> java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT));
+
+  /**
+   * Wave 10-5: single per-carrier FFI context for platform threads (RTS
+   * capability carriers run on platform threads, never virtual ones). On
+   * POSIX the OS thread's {@code errno} address is fixed for the thread
+   * lifetime, so one {@link ThreadLocal#get} per downcall yields both the
+   * {@code captureCallState} segment and the memoized native {@code errno}
+   * cell. Publishing/restoring native {@code errno} is then one memory
+   * store each with zero FFM downcalls; the target call is the only native
+   * transition left.
+   *
+   * <p>Virtual threads never cache the cell here: a virtual thread can
+   * unmount/remount across different OS carriers, so a cached cell would
+   * alias a carrier the thread no longer runs on. Virtual threads still
+   * reuse the cached capture segment (thread-confined plain memory) but
+   * resolve/publish native {@code errno} through {@link #setNativeErrno}.
+   */
+  private static final class CarrierFfiState {
+    /** Thread-confined capture segment (the F4 errno-capture parameter). */
+    final java.lang.foreign.MemorySegment captureState;
+    /**
+     * The OS thread's native {@code errno} cell reinterpreted to 4 bytes,
+     * or {@code null} when resolution failed (falls back to {@link
+     * #setNativeErrno}). Written once per platform thread; only the owning
+     * thread touches it, so no synchronization is needed.
+     */
+    java.lang.foreign.MemorySegment nativeErrnoCell;
+    /** Whether {@link #nativeErrnoCell} resolution was attempted. */
+    boolean errnoCellResolved;
+
+    CarrierFfiState(java.lang.foreign.MemorySegment captureState) {
+      this.captureState = captureState;
+    }
+  }
+
+  private static final ThreadLocal<CarrierFfiState> CARRIER_FFI_STATE =
+      ThreadLocal.withInitial(
+          () ->
+              new CarrierFfiState(
+                  java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT)));
+
+  /**
+   * This platform thread's native {@code errno} cell, resolved once via
+   * {@code __error()}/{@code __errno_location()} and memoized in {@code
+   * st}; {@code null} when unavailable (the caller falls back to {@link
+   * #setNativeErrno}). Never call on a virtual thread.
+   */
+  private static java.lang.foreign.MemorySegment carrierErrnoCell(CarrierFfiState st) {
+    java.lang.foreign.MemorySegment cell = st.nativeErrnoCell;
+    if (cell != null) {
+      return cell;
+    }
+    if (st.errnoCellResolved) {
+      return null;
+    }
+    st.errnoCellResolved = true;
+    try {
+      java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
+      if (mh == null) {
+        return null;
+      }
+      java.lang.foreign.MemorySegment raw =
+          (java.lang.foreign.MemorySegment) mh.invokeExact();
+      if (raw == null || raw.address() == 0L) {
+        return null;
+      }
+      cell = raw.reinterpret(java.lang.foreign.ValueLayout.JAVA_INT.byteSize());
+      st.nativeErrnoCell = cell;
+      return cell;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
 
   private static final java.util.concurrent.ConcurrentHashMap<String, Object> FOREIGN_EXPORTS =
       new java.util.concurrent.ConcurrentHashMap<>();
@@ -1823,15 +1905,30 @@ public final class MallocOps {
       // P2-5: mark BEFORE the downcall so C code that prints and then
       // re-enters Haskell via an upcall is already dirty at upcall entry.
       markCStdioDirty();
+      // Wave 10-5: one ThreadLocal get yields the capture segment and the
+      // memoized native errno cell; publish/restore are plain memory
+      // stores (zero FFM downcalls). Virtual threads never use the cached
+      // cell (carrier migration) and fall back to setNativeErrno.
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
-      setNativeErrno(preErrno);
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
       try {
         long raw = (long) plan.mh1L().invokeExact(errnoState, a0);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
         DeviceErrno.set(postErrno);
         markCStdioDirty();
-        setNativeErrno(postErrno);
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
         return raw & plan.wordResMask();
       } catch (Throwable t) {
         throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -1859,15 +1956,27 @@ public final class MallocOps {
       }
       // P2-5: mark BEFORE the downcall (upcall may re-enter first).
       markCStdioDirty();
+      // Wave 10-5: single per-carrier FFI context; see invokeForeignPlan1L.
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
-      setNativeErrno(preErrno);
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
       try {
         long raw = (long) plan.mh2L().invokeExact(errnoState, a0, a1);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
         DeviceErrno.set(postErrno);
         markCStdioDirty();
-        setNativeErrno(postErrno);
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
         return raw & plan.wordResMask();
       } catch (Throwable t) {
         throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -2419,9 +2528,19 @@ public final class MallocOps {
       // list (F4), and native code fills it with the thread's errno
       // immediately after the target returns, so the read below observes the
       // call's errno without crossing the JVM boundary a second time.
+      // Wave 10-5: single per-carrier FFI context; the pre-adapted
+      // spreader handle is already per-call allocation-free (WT-1B), so the
+      // only per-call array left is the spreader argument vector itself.
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
-      setNativeErrno(preErrno);
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
       capturedArgs[0] = errnoState;
       // WT-1B: the pre-computed exact spreader replaces
       // mh.invokeWithArguments: no per-call MethodType or asSpreader build.
@@ -2436,7 +2555,11 @@ public final class MallocOps {
       int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
       DeviceErrno.set(postErrno);
       markCStdioDirty();
-      setNativeErrno(postErrno);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+      } else {
+        setNativeErrno(postErrno);
+      }
       Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
       Object conv =
           libcHeap != null ? libcHeap : convertResultForRep(resRep, res, args, startIdx, arity);
