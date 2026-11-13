@@ -27,6 +27,15 @@ import java.util.concurrent.atomic.AtomicLong;
  * maps; every accessor transparently covers inline slots plus overflow, so
  * {@code orElse} / {@code catchStm} merge, retry registration, and validation
  * observe the identical merged set as before.
+ *
+ * <p>W17-4: parentless inline-only transactions take single-scan
+ * {@link #read}/{@link #write} fast paths (one {@code indexOf} scan, no
+ * parent walk, no re-scan — transactions touching at most 2 read TVars
+ * and at most 1 written TVar stay on this path end to end), {@link
+ * #validate} skips the union-set/lock-order allocation for roots, and
+ * one reusable resettable root per fiber ({@link #acquire}, stashed by
+ * {@link #finish} into {@link Fiber#stmTxnCache}) removes the per-commit
+ * transaction object.
  */
 public final class StmTxn {
   public enum Outcome {
@@ -78,7 +87,13 @@ public final class StmTxn {
   private static final int INLINE_CAP = 4;
 
   private final StmTxn parent;
-  private final List<String> trace;
+  /**
+   * Trace list. Mutable (W17-4): pooled root transactions are reset and
+   * reused across {@code atomically} runs with different traces, so the
+   * trace is installed by {@link #reset}. The transaction itself is
+   * fiber-private, so no synchronization is needed.
+   */
+  private List<String> trace;
   // Inline log: distinct TVars in insertion order with their first-read
   // snapshots. Slot i carries a pending write (w0..w3) exactly when bit i of
   // writeMask is set. Slots are append-only and hold distinct TVars by ==, so
@@ -123,6 +138,52 @@ public final class StmTxn {
   }
 
   /**
+   * W17-4 per-fiber transaction pool. Returns the fiber's cached reusable
+   * root transaction when present (reset for {@code trace}), else a new
+   * one. Roots are stashed by {@link #finish} on terminal
+   * committed/aborted outcomes; nested ({@code orElse}/{@code catchStm})
+   * children stay heap-allocated. Fiber-private: no sharing, no locks,
+   * survives capability migration.
+   */
+  public static StmTxn acquire(Fiber fiber, List<String> trace) {
+    StmTxn t = fiber.stmTxnCache;
+    if (t != null) {
+      fiber.stmTxnCache = null;
+      t.reset(trace);
+      return t;
+    }
+    return new StmTxn(trace);
+  }
+
+  /**
+   * Reset this transaction to an empty root log over {@code trace}
+   * (W17-4 pooling). The parent chain is untouched: only parentless roots
+   * are ever pooled.
+   */
+  private void reset(List<String> trace) {
+    this.trace = trace;
+    t0 = null;
+    t1 = null;
+    t2 = null;
+    t3 = null;
+    s0 = null;
+    s1 = null;
+    s2 = null;
+    s3 = null;
+    w0 = null;
+    w1 = null;
+    w2 = null;
+    w3 = null;
+    writeMask = 0;
+    inlineSize = 0;
+    overflowReads = null;
+    overflowWrites = null;
+    overflowOrder = null;
+    retryRequested = false;
+    condemned = false;
+  }
+
+  /**
    * GC-trace accessors (Goal 0024 weak family, U-STM-TXN). Snapshot
    * copies of the transaction log for the trace; valid only at a GC
    * safe point with the owning fiber parked (single-threaded log, no
@@ -157,6 +218,24 @@ public final class StmTxn {
   }
 
   public Object read(TVar tv) {
+    // W17-4 small-transaction fast path (the common 1-2 TVar root): the
+    // whole log is inline and parentless, so one indexOf scan decides
+    // hit/write/miss with no parent walk and no re-scan. Transactions
+    // touching at most 2 read TVars and at most 1 written TVar (and every
+    // hit at any inline size) allocate nothing here.
+    if (parent == null && overflowReads == null && overflowWrites == null) {
+      int i = indexOf(tv);
+      if (i >= 0) {
+        note("stm-read");
+        return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapAt(i).value;
+      }
+      if (inlineSize < INLINE_CAP) {
+        TVar.Snapshot snap = tv.snapshot();
+        appendSlot(tv, snap);
+        note("stm-read");
+        return snap.value;
+      }
+    }
     if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
       if (owner == null) {
@@ -375,11 +454,50 @@ public final class StmTxn {
   }
 
   public void write(TVar tv, Object value) {
+    // W17-4 small-transaction fast path: one scan, no parent walk, no
+    // re-scan. A miss with a free inline slot appends and sets the write
+    // bit directly; the 5th distinct TVar falls through to the general
+    // overflow path.
+    if (parent == null && overflowReads == null && overflowWrites == null) {
+      int i = indexOf(tv);
+      if (i >= 0) {
+        setWriteAt(i, value);
+        return;
+      }
+      if (inlineSize < INLINE_CAP) {
+        int j = inlineSize;
+        appendSlot(tv, tv.snapshot());
+        setWriteAt(j, value);
+        return;
+      }
+    }
     if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
       recordRead(tv, owner == null ? tv.snapshot() : owner.snapshotOf(tv));
     }
     putWrite(tv, value);
+  }
+
+  /** Set inline write slot {@code i} (caller found {@code i} via {@link #indexOf}). */
+  private void setWriteAt(int i, Object value) {
+    switch (i) {
+      case 0 -> {
+        w0 = value;
+        writeMask |= 1;
+      }
+      case 1 -> {
+        w1 = value;
+        writeMask |= 2;
+      }
+      case 2 -> {
+        w2 = value;
+        writeMask |= 4;
+      }
+      default -> {
+        w3 = value;
+        writeMask |= 8;
+      }
+    }
   }
 
   public void requestRetry() {
@@ -617,6 +735,12 @@ public final class StmTxn {
     if (hasCondemnedAncestor()) {
       return false;
     }
+    // W17-4: a parentless transaction validates its own reads directly —
+    // chainReadsValid would build a one-element chain plus a union set and
+    // a lock-order list for the identical check.
+    if (parent == null) {
+      return validateReads();
+    }
     return chainReadsValid();
   }
 
@@ -849,6 +973,21 @@ public final class StmTxn {
   }
 
   public Outcome finish(Fiber fiber, boolean asRetry) {
+    Outcome out = finishInner(fiber, asRetry);
+    // W17-4 pool: a parentless root is dropped by every caller on
+    // COMMITTED/ABORTED (Stm.atomically loops with a fresh transaction,
+    // AtomicallyFrame re-enters or parks under a fresh one), so stash it
+    // for acquire(). The log is scrubbed lazily by acquire(), never here:
+    // post-finish log reads (white-box tests, abort-retention checks) must
+    // observe exactly what the pre-pool code left behind. RETRY/CONFLICT
+    // stay uncached (cold paths).
+    if (fiber != null && parent == null && (out == Outcome.COMMITTED || out == Outcome.ABORTED)) {
+      fiber.stmTxnCache = this;
+    }
+    return out;
+  }
+
+  private Outcome finishInner(Fiber fiber, boolean asRetry) {
     if (hasCondemnedAncestor()) {
       note("stm-abort");
       return asRetry || retryRequested ? Outcome.CONFLICT : Outcome.ABORTED;
