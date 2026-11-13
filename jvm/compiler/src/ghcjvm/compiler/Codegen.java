@@ -452,6 +452,68 @@ final class Codegen {
   static final MethodTypeDesc MT_APPLY_WW =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long, CD_long);
   static final MethodTypeDesc MT_APPLY_VOID = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
+  /**
+   * ADR 0012 §1a: unknown generic application leaves Codegen as {@code invokedynamic}
+   * bootstrapped by {@link ghcjvm.rts.ApplyBootstrap} (same stack signatures as the
+   * matching {@code Apply.apply*} entrypoints). {@code CD_APPLY} stays for the RTS
+   * fallback handle and for {@code native-hs/plan-*} callers; generated code no longer
+   * names it directly.
+   */
+  static final ClassDesc CD_APPLY_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.ApplyBootstrap");
+  static final ClassDesc CD_BSM_LOOKUP = ClassDesc.of("java.lang.invoke.MethodHandles$Lookup");
+  static final ClassDesc CD_BSM_TYPE = ClassDesc.of("java.lang.invoke.MethodType");
+  static final ClassDesc CD_BSM_CALLSITE = ClassDesc.of("java.lang.invoke.CallSite");
+  static final MethodTypeDesc MT_BSM =
+      MethodTypeDesc.of(CD_BSM_CALLSITE, CD_BSM_LOOKUP, CD_String, CD_BSM_TYPE);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_VOID =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapVoid", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_REF =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapRef", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_WORD =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapWord", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_RR =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapRR", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_RW =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapRW", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_WR =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapWR", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_WW =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapWW", MT_BSM);
+
+  /** Emit one unknown-application {@code invokedynamic} (ADR 0012 §1a). */
+  static void indyApply(
+      CodeBuilder cb,
+      String name,
+      MethodTypeDesc type,
+      java.lang.constant.DirectMethodHandleDesc bsm) {
+    cb.invokedynamic(java.lang.constant.DynamicCallSiteDesc.of(bsm, name, type));
+  }
+
+  /** Map a pair-apply entrypoint name to its bootstrap. */
+  static java.lang.constant.DirectMethodHandleDesc bsmForApply2(String apply2) {
+    return switch (apply2) {
+      case "applyRR" -> BSM_RR;
+      case "applyRW" -> BSM_RW;
+      case "applyWR" -> BSM_WR;
+      case "applyWW" -> BSM_WW;
+      default -> throw new IllegalArgumentException("unknown pair apply " + apply2);
+    };
+  }
+
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
   static final MethodTypeDesc MT_QUEUE2_VOID_APPLY =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_int);
@@ -7338,9 +7400,9 @@ final class Codegen {
           load(target, cb);
           load(lanes.get(0), cb);
           if (lanes.get(0).ref()) {
-            cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+            indyApply(cb, "applyRef", MT_APPLY_REF, BSM_REF);
           } else {
-            cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+            indyApply(cb, "applyWord", MT_APPLY_WORD, BSM_WORD);
           }
           cb.ireturn();
           return;
@@ -7388,7 +7450,7 @@ final class Codegen {
         load(target, m.cb);
         load(arg, m.cb);
         load(arg1, m.cb);
-        m.cb.invokestatic(CD_APPLY, apply2, apply2Mt);
+        indyApply(m.cb, apply2, apply2Mt, bsmForApply2(apply2));
         m.cb.ireturn();
         return;
       }
@@ -7399,9 +7461,9 @@ final class Codegen {
       load(target, m.cb);
       load(arg, m.cb);
       if (arg.ref()) {
-        m.cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+        indyApply(m.cb, "applyRef", MT_APPLY_REF, BSM_REF);
       } else {
-        m.cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+        indyApply(m.cb, "applyWord", MT_APPLY_WORD, BSM_WORD);
       }
       m.cb.ireturn();
       return;
@@ -7446,7 +7508,7 @@ final class Codegen {
       load(target, cb);
       load(arg, cb);
       load(arg1, cb);
-      cb.invokestatic(CD_APPLY, apply2, apply2Mt);
+      indyApply(cb, apply2, apply2Mt, bsmForApply2(apply2));
       cb.ireturn();
       return;
     }
@@ -7457,9 +7519,9 @@ final class Codegen {
     load(target, cb);
     load(arg, cb);
     if (arg.ref()) {
-      cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+      indyApply(cb, "applyRef", MT_APPLY_REF, BSM_REF);
     } else {
-      cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+      indyApply(cb, "applyWord", MT_APPLY_WORD, BSM_WORD);
     }
     cb.ireturn();
   }
@@ -7517,7 +7579,7 @@ final class Codegen {
     pushReturnFrameIfNeeded(k, m);
     m.cb.aload(1);
     load(target, m.cb);
-    m.cb.invokestatic(CD_APPLY, "applyVoid", MT_APPLY_VOID);
+    indyApply(m.cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
     m.cb.ireturn();
   }
 
@@ -8914,7 +8976,7 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(targetSlot);
-    cb.invokestatic(CD_APPLY, "applyVoid", MT_APPLY_VOID);
+    indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
     cb.ireturn();
   }
 
@@ -9009,7 +9071,7 @@ final class Codegen {
       cb.aload(1);
       cb.aload(h.slot());
       cb.aload(ex.slot());
-      cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+      indyApply(cb, "applyRef", MT_APPLY_REF, BSM_REF);
       cb.ireturn();
     };
     return spec.label;

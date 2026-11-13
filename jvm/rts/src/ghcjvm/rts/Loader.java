@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.classfile.Attributes;
+import java.lang.classfile.BootstrapMethodEntry;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.attribute.BootstrapMethodsAttribute;
 import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.constantpool.DynamicConstantPoolEntry;
+import java.lang.classfile.constantpool.IntegerEntry;
+import java.lang.classfile.constantpool.InvokeDynamicEntry;
+import java.lang.classfile.constantpool.MethodHandleEntry;
 import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.classfile.constantpool.PoolEntry;
@@ -170,6 +177,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/RaiseOps",
       "ghcjvm/rts/ProgramArgv",
       "ghcjvm/rts/S0ManagedSnapshotOps",
+      "ghcjvm/rts/ApplyBootstrap",
       "ghcjvm/rts/BigNatOps");
 
   /** A generated class that failed a check. */
@@ -290,8 +298,16 @@ public final class Loader extends ClassLoader {
         throw new Rejected(internalName + ": has a <clinit>");
       }
     }
+    java.util.ArrayList<InvokeDynamicEntry> indys = new java.util.ArrayList<>();
     for (PoolEntry e : model.constantPool()) {
-      if (e instanceof ClassEntry ce) {
+      if (e instanceof InvokeDynamicEntry indy) {
+        descriptor(internalName, modulePrefix, indy.nameAndType().type().stringValue());
+        indys.add(indy);
+      } else if (e instanceof DynamicConstantPoolEntry) {
+        throw new Rejected(internalName + ": CONSTANT_Dynamic is refused");
+      } else if (e instanceof MethodHandleEntry mh) {
+        checkBootstrapHandle(internalName, mh);
+      } else if (e instanceof ClassEntry ce) {
         allowed(internalName, modulePrefix, ce.asInternalName());
       } else if (e instanceof NameAndTypeEntry nt) {
         descriptor(internalName, modulePrefix, nt.type().stringValue());
@@ -299,9 +315,74 @@ public final class Loader extends ClassLoader {
         descriptor(internalName, modulePrefix, mt.descriptor().stringValue());
       }
     }
+    java.util.Optional<BootstrapMethodsAttribute> bsmAttr =
+        model.findAttribute(Attributes.bootstrapMethods());
+    if (!indys.isEmpty()) {
+      if (bsmAttr.isEmpty()) {
+        throw new Rejected(internalName + ": invokedynamic without BootstrapMethods");
+      }
+      java.util.List<BootstrapMethodEntry> bsms = bsmAttr.get().bootstrapMethods();
+      for (InvokeDynamicEntry indy : indys) {
+        int idx = indy.bootstrapMethodIndex();
+        if (idx < 0 || idx >= bsms.size()) {
+          throw new Rejected(internalName + ": invokedynamic names invalid bootstrap " + idx);
+        }
+      }
+    }
+    if (bsmAttr.isPresent()) {
+      for (BootstrapMethodEntry bsm : bsmAttr.get().bootstrapMethods()) {
+        checkBootstrapHandle(internalName, bsm.bootstrapMethod());
+        for (var arg : bsm.arguments()) {
+          if (!(arg instanceof IntegerEntry)) {
+            throw new Rejected(internalName + ": bootstrap argument must be CONSTANT_Integer, got "
+                + arg.getClass().getSimpleName());
+          }
+        }
+      }
+    }
   }
 
+  /**
+   * ADR 0012 §1a: the only resolvable method handle is a static bootstrap on
+   * {@code ghcjvm/rts/ApplyBootstrap} with an allowlisted name and one of the two
+   * exact bootstrap descriptors. Anything else (LambdaMetafactory, JDK/RTS methods,
+   * guest methods, virtual/interface/special kinds) is refused.
+   */
+  private static void checkBootstrapHandle(String owner, MethodHandleEntry mh) throws Rejected {
+    if (mh.kind() != 6) {
+      throw new Rejected(owner + ": method handle kind must be REF_invokeStatic (6), got "
+          + mh.kind());
+    }
+    String handleOwner = mh.reference().owner().asInternalName();
+    if (!"ghcjvm/rts/ApplyBootstrap".equals(handleOwner)) {
+      throw new Rejected(owner + ": method handle owner must be ghcjvm/rts/ApplyBootstrap, got "
+          + handleOwner);
+    }
+    String name = mh.reference().name().stringValue();
+    if (!ApplyBootstrap.ALLOWED_BOOTSTRAPS.contains(name)) {
+      throw new Rejected(owner + ": method handle names unknown bootstrap " + name);
+    }
+    String desc = mh.reference().type().stringValue();
+    if (!BOOTSTRAP_DESCS.contains(desc)) {
+      throw new Rejected(owner + ": method handle has bad bootstrap descriptor " + desc);
+    }
+  }
+
+  /** The two exact bootstrap descriptors (zero or one int shape flag). */
+  private static final Set<String> BOOTSTRAP_DESCS = Set.of(
+      "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+      "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/CallSite;");
+
   private static void descriptor(String owner, String prefix, String desc) throws Rejected {
+    // ADR 0012 §1a: the two exact bootstrap descriptors name only the bootstrap
+    // linkage types (Lookup/String/MethodType/int/CallSite). They grant no
+    // capability on their own: resolution still needs an allowlisted
+    // MethodHandleEntry/InvokeDynamicEntry/BootstrapMethodEntry, each checked
+    // separately. Exempting the exact strings keeps the emitted ApplyBootstrap
+    // sites loader-clean without allowlisting java/lang/invoke classes.
+    if (BOOTSTRAP_DESCS.contains(desc)) {
+      return;
+    }
     try {
       if (desc.startsWith("(")) {
         MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(desc);

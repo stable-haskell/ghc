@@ -64,6 +64,53 @@ Facts at `3d0c92bc`:
   `java.lang.Object`). The loader checks class entries and descriptors and
   refuses any other reference.
 
+### 1a. `BootstrapMethods` sandboxing and `invokedynamic` `Apply` PIC (amendment)
+
+- Unknown generic application leaves `Codegen` as `invokedynamic` call sites
+  (`applyVoid` / `applyRef` / `applyWord` / `apply2Ref` (`applyRR`) /
+  `applyWordRef` (`applyWR`) / `apply2Word` (`applyWW`) / `applyRefWord`
+  (`applyRW`) shapes) bootstrapped by `ghcjvm.rts.ApplyBootstrap`. The call-site
+  descriptor is the identical stack signature as the matching `Apply.apply*`
+  entrypoint (for example `(Fiber, Object, Object) int` for `applyRef`); the
+  fallback and every fast path return the same status with identical
+  stack/register/exception semantics as `Apply.apply*`.
+- Load-time confinement (`Loader.check`, strict on every profile): `RTS_ALLOWLIST`
+  gains `ghcjvm/rts/ApplyBootstrap`, and additionally
+  - every `CONSTANT_Dynamic` (`DynamicConstantPoolEntry`) is refused;
+  - every `MethodHandleEntry` is refused unless it is `REF_invokeStatic` (6) on
+    owner `ghcjvm/rts/ApplyBootstrap` with a method name in
+    `ApplyBootstrap.ALLOWED_BOOTSTRAPS` and one of the two exact bootstrap
+    descriptors `(Lookup, String, MethodType) CallSite` /
+    `(Lookup, String, MethodType, int) CallSite`;
+  - every `InvokeDynamicEntry` has its `NameAndType` call-site descriptor checked
+    by `descriptor(...)`, the class must carry a `BootstrapMethods` attribute,
+    and its bootstrap index must name a valid `BootstrapMethodEntry`;
+  - every `BootstrapMethodEntry` must name the same
+    `REF_invokeStatic`-on-`ApplyBootstrap` bootstrap with an allowed name and
+    exact descriptor, and every static argument must be an `IntegerEntry`
+    (`CONSTANT_Integer`). `MethodHandle`, `MethodType`, `Class`, `String` and
+    `Dynamic` bootstrap arguments are refused. The two exact bootstrap
+    descriptors are exempt from the generic `descriptor()` class check (they name
+    only linkage types and grant nothing without an allowlisted handle entry).
+    Guest code can therefore never resolve `LambdaMetafactory`, JDK/RTS methods
+    outside `RTS_ALLOWLIST`, or its own methods through a bootstrap or handle.
+- `ApplyBootstrap` returns a `MutableCallSite` implementing a bounded depth-4
+  polymorphic inline cache per unknown-application shape: guards test
+  `(target instanceof Pap p && p.fun == cachedFun && p.wordCount() == cw &&
+  p.refCount() == cr)`; exact saturation installs the captured plus new lanes
+  and returns `CONTINUE` (register path, no `Thunk`/`Con`/shape dispatch),
+  under-saturation extends the `Pap`; misses with depth < 4 prepend a
+  `guardWithTest` entry (plain `setTarget`, no global safepoint: a stale target
+  falls back to `Apply.apply*` with identical semantics); the fifth distinct
+  shape transitions permanently to the megamorphic `Apply.apply*` handle so
+  megamorphic sites never churn C2. Unevaluated `Thunk`, over-saturated `Pap`
+  and blackhole targets always fall through to `Apply.apply*`.
+- The `invokedynamic` linkage is a bounded accelerator under INV-STACK-004: no
+  unique live Haskell state sits only in JVM arguments at the transfer, and the
+  `Rejected alternatives` entry (`MethodHandle`/`invokedynamic` code pointers
+  hide transfers) is superseded for these `Apply` sites only — every transfer
+  remains an `Apply`-semantics status consumed by the dispatcher.
+
 ### 2. The fiber machine
 
 - A `Fiber` holds:
