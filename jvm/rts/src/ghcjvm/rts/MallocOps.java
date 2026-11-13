@@ -90,10 +90,15 @@ public final class MallocOps {
           java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
       try {
         java.nio.file.Files.write(tmp, bytes);
-        EMBEDDED_LOOKUPS.add(
+        java.lang.foreign.SymbolLookup sl =
             java.lang.foreign.SymbolLookup.libraryLookup(
-                tmp, java.lang.foreign.Arena.global()));
+                tmp, java.lang.foreign.Arena.global());
+        EMBEDDED_LOOKUPS.add(sl);
+        // W16-1: retain the image for binary leaf verification (the temp
+        // file is deleted below). Bounded by the embedded library count.
+        EMBEDDED_IMAGES.put(sl, bytes);
         cachedUserLookups = null;
+        cachedUserEntries = null;
         // Library set changed: drop cached downcall plans (D-072).
         DOWNCALL_PLANS.clear();
         exportStubsDirty = true;
@@ -110,13 +115,16 @@ public final class MallocOps {
   static void addTestLookupForCheck(java.lang.foreign.SymbolLookup lookup) {
     EMBEDDED_LOOKUPS.add(0, lookup);
     cachedUserLookups = null;
+    cachedUserEntries = null;
     DOWNCALL_PLANS.clear();
   }
 
   /** Package-private test seam: remove a temporary SymbolLookup and flush plan caches. */
   static void removeTestLookupForCheck(java.lang.foreign.SymbolLookup lookup) {
     EMBEDDED_LOOKUPS.remove(lookup);
+    EMBEDDED_IMAGES.remove(lookup);
     cachedUserLookups = null;
+    cachedUserEntries = null;
     DOWNCALL_PLANS.clear();
   }
   private static final java.lang.invoke.MethodHandle MH_FFLUSH = initFflush();
@@ -821,7 +829,7 @@ public final class MallocOps {
       // Wave 10-5: single per-carrier FFI context; the pre-adapted spreader
       // is already allocation-free, so the only per-call array left is the
       // spreader argument vector itself.
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       errnoState = ffi.captureState;
       preErrno = DeviceErrno.get();
       errnoCell =
@@ -1175,32 +1183,150 @@ public final class MallocOps {
     return false;
   }
 
-  private static java.util.List<java.lang.foreign.SymbolLookup> userLookups() {
-    java.util.List<java.lang.foreign.SymbolLookup> cur = cachedUserLookups;
+  /**
+   * W16-1: one library lookup plus the file it was loaded from ({@code null}
+   * for embedded lookups whose temp files are already unlinked and for the
+   * system default lookup). The file backs {@link StaticCLeafVerifier}
+   * resolution of the exact bytes the loaded symbol runs from.
+   */
+  private record LibEntry(java.lang.foreign.SymbolLookup lookup, java.nio.file.Path file) {}
+
+  private static volatile java.util.List<LibEntry> cachedUserEntries;
+
+  /**
+   * W16-1: raw image bytes for embedded libraries (keyed by the lookup
+   * created in {@link #registerEmbeddedLibrary}). The temp file backing an
+   * embedded {@code libraryLookup} is deleted after loading, so the bytes
+   * are retained here for binary verification. Test-only lookups installed
+   * via {@link #addTestLookupForCheck} have no entry and never verify.
+   */
+  private static final java.util.concurrent.ConcurrentHashMap<
+          java.lang.foreign.SymbolLookup, byte[]>
+      EMBEDDED_IMAGES = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * W16-1: library lookups with their source files, in resolution order
+   * (embedded, {@code ghcjvm.user.libs}, system default). Single source of
+   * truth behind {@link #userLookups()}; flushed wherever the lookup cache
+   * is flushed.
+   */
+  private static java.util.List<LibEntry> userLibEntries() {
+    java.util.List<LibEntry> cur = cachedUserEntries;
     if (cur != null) {
       return cur;
     }
     synchronized (MallocOps.class) {
-      if (cachedUserLookups != null) {
-        return cachedUserLookups;
+      if (cachedUserEntries != null) {
+        return cachedUserEntries;
       }
-      java.util.List<java.lang.foreign.SymbolLookup> list =
-          new java.util.ArrayList<>(EMBEDDED_LOOKUPS);
+      java.util.List<LibEntry> entries = new java.util.ArrayList<>(EMBEDDED_LOOKUPS.size() + 4);
+      for (java.lang.foreign.SymbolLookup l : EMBEDDED_LOOKUPS) {
+        entries.add(new LibEntry(l, null));
+      }
       String prop = System.getProperty("ghcjvm.user.libs", "");
       if (!prop.isEmpty()) {
         for (String part : prop.split(java.io.File.pathSeparator)) {
           String trimmed = part.trim();
           if (!trimmed.isEmpty()) {
-            list.add(
-                java.lang.foreign.SymbolLookup.libraryLookup(
-                    java.nio.file.Path.of(trimmed), java.lang.foreign.Arena.global()));
+            java.nio.file.Path p = java.nio.file.Path.of(trimmed);
+            entries.add(
+                new LibEntry(
+                    java.lang.foreign.SymbolLookup.libraryLookup(
+                        p, java.lang.foreign.Arena.global()),
+                    p));
           }
         }
       }
-      list.add(java.lang.foreign.Linker.nativeLinker().defaultLookup());
-      cachedUserLookups = java.util.List.copyOf(list);
-      return cachedUserLookups;
+      entries.add(
+          new LibEntry(java.lang.foreign.Linker.nativeLinker().defaultLookup(), null));
+      cachedUserEntries = java.util.List.copyOf(entries);
+      java.util.List<java.lang.foreign.SymbolLookup> lookups =
+          new java.util.ArrayList<>(entries.size());
+      for (LibEntry e : entries) {
+        lookups.add(e.lookup());
+      }
+      cachedUserLookups = java.util.List.copyOf(lookups);
+      return cachedUserEntries;
     }
+  }
+
+  private static java.util.List<java.lang.foreign.SymbolLookup> userLookups() {
+    java.util.List<java.lang.foreign.SymbolLookup> cur = cachedUserLookups;
+    if (cur != null) {
+      return cur;
+    }
+    userLibEntries();
+    return cachedUserLookups;
+  }
+
+  /**
+   * W16-1: a resolved symbol plus the source it resolved from: the library
+   * file when the winning lookup is a {@code ghcjvm.user.libs} entry, the
+   * embedded image bytes when it is an embedded lookup, or neither (system
+   * default or foreign wrapper fallback, which never verifies).
+   */
+  private static final class TargetRes {
+    final java.lang.foreign.MemorySegment seg;
+    final java.nio.file.Path file;
+    final byte[] image;
+    final String resolvedName;
+
+    TargetRes(
+        java.lang.foreign.MemorySegment seg,
+        java.nio.file.Path file,
+        byte[] image,
+        String resolvedName) {
+      this.seg = seg;
+      this.file = file;
+      this.image = image;
+      this.resolvedName = resolvedName;
+    }
+  }
+
+  /**
+   * W16-1: resolve {@code name} across the library entries in order,
+   * carrying the winning source. A refusing lookup is skipped (mirrors
+   * {@link #isFromUnshadowedDefaultLookup}); absence returns {@code null}.
+   */
+  private static TargetRes resolveTarget(String name) {
+    if (name == null || name.isEmpty()) {
+      return null;
+    }
+    for (LibEntry e : userLibEntries()) {
+      java.util.Optional<java.lang.foreign.MemorySegment> found;
+      try {
+        found = e.lookup().find(name);
+      } catch (Throwable ignored) {
+        continue;
+      }
+      if (found.isPresent()) {
+        byte[] img = e.file() == null ? EMBEDDED_IMAGES.get(e.lookup()) : null;
+        return new TargetRes(found.get(), e.file(), img, name);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * W16-1: whether the resolved target is a mechanically verified bounded
+   * straight-line errno-free leaf in its own library binary. System-default
+   * and wrapper-fallback resolutions (no file, no image) never verify.
+   */
+  private static boolean isVerifiedUserLeaf(TargetRes target) {
+    if (target == null || target.seg == null || target.resolvedName == null) {
+      return false;
+    }
+    try {
+      if (target.file != null) {
+        return StaticCLeafVerifier.isVerifiedErrnoFreeLeaf(target.file, target.resolvedName);
+      }
+      if (target.image != null) {
+        return StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(target.image, target.resolvedName);
+      }
+    } catch (Throwable ignored) {
+      // Fail closed: unverifiable means standard errno-capturing downcall.
+    }
+    return false;
   }
 
   private static String cleanSymbolName(String symbol) {
@@ -1317,16 +1443,25 @@ public final class MallocOps {
       boolean fdOrdering,
       boolean critical,
       boolean heapCriticalArmed,
-      CriticalHeapLink heapCritical) {}
+      CriticalHeapLink heapCritical,
+      boolean verifiedErrnoFreeLeaf) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
    * handle's leading parameter is always the F4 errno-capture segment,
-   * so the spreader takes exactly {@code arity + 1} boxed words.
+   * so the spreader takes exactly {@code arity + 1} boxed words. W16-1
+   * verified leaves carry no capture segment ({@code noCapture}), so the
+   * spreader takes exactly {@code arity} words.
    */
   private static java.lang.invoke.MethodHandle spreaderFor(
+      java.lang.invoke.MethodHandle mh, int arity, boolean noCapture) {
+    return mh.asType(mh.type().generic()).asSpreader(Object[].class, arity + (noCapture ? 0 : 1));
+  }
+
+  /** WT-1B shape kept for the legacy capture-segment handles. */
+  private static java.lang.invoke.MethodHandle spreaderFor(
       java.lang.invoke.MethodHandle mh, int arity) {
-    return mh.asType(mh.type().generic()).asSpreader(Object[].class, arity + 1);
+    return spreaderFor(mh, arity, false);
   }
 
   /**
@@ -1396,14 +1531,20 @@ public final class MallocOps {
       String resRep,
       String[] rawArgReps,
       int[] gp,
-      int arity) {
+      int arity,
+      boolean noCapture) {
     try {
       java.lang.invoke.MethodHandle h = mh;
       // Match convertArgForRep on GP-register word8 params (carrier JAVA_CHAR
       // on aarch64/darwin): mask bits 8..15 before passing to native code.
+      // W16-1 verified leaves carry no leading capture segment, so the
+      // filter position shifts by one.
+      int segSlots = noCapture ? 0 : 1;
       for (int i = 0; i < arity; i++) {
         if ("word8".equals(rawArgReps[i]) && gp[i] >= 0 && gp[i] < 8) {
-          h = java.lang.invoke.MethodHandles.filterArguments(h, 1 + i, MH_MASK_WORD8_GP_TO_CHAR);
+          h =
+              java.lang.invoke.MethodHandles.filterArguments(
+                  h, segSlots + i, MH_MASK_WORD8_GP_TO_CHAR);
         }
       }
       if ("void".equals(resRep)) {
@@ -1411,71 +1552,18 @@ public final class MallocOps {
             java.lang.invoke.MethodHandles.filterReturnValue(
                 h, java.lang.invoke.MethodHandles.constant(long.class, 0L));
       }
-      return switch (arity) {
-        case 0 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class, java.lang.foreign.MemorySegment.class));
-        case 1 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class));
-        case 2 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class,
-                    long.class));
-        case 3 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class,
-                    long.class,
-                    long.class));
-        case 4 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class));
-        case 5 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class));
-        case 6 ->
-            java.lang.invoke.MethodHandles.explicitCastArguments(
-                h,
-                java.lang.invoke.MethodType.methodType(
-                    long.class,
-                    java.lang.foreign.MemorySegment.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class,
-                    long.class));
-        default -> null;
-      };
+      if (arity < 0 || arity > 6) {
+        return null;
+      }
+      Class<?>[] params = new Class<?>[arity + segSlots];
+      if (!noCapture) {
+        params[0] = java.lang.foreign.MemorySegment.class;
+      }
+      for (int i = 0; i < arity; i++) {
+        params[segSlots + i] = long.class;
+      }
+      return java.lang.invoke.MethodHandles.explicitCastArguments(
+          h, java.lang.invoke.MethodType.methodType(long.class, params));
     } catch (Throwable ignored) {
       return null;
     }
@@ -1512,6 +1600,222 @@ public final class MallocOps {
   /** W11-3: whether the plan's handle was built with {@code critical(false)}. */
   static boolean planIsCritical(Object planObj) {
     return planObj instanceof DowncallPlan p && p.critical();
+  }
+
+  /**
+   * W16-1: whether the plan's C symbol is a statically verified bounded
+   * straight-line errno-free leaf ({@link StaticCLeafVerifier}). Such plans
+   * carry a {@code critical(false)} handle built <em>without</em> {@code
+   * CAPTURE_ERRNO}: the unboxed {@code invokeForeignPlan0L..6L} and {@link
+   * #executePlan} fast paths invoke it directly with no {@link
+   * CarrierFfiState} lookup and no errno publish/capture.
+   */
+  static boolean planIsVerifiedLeaf(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.verifiedErrnoFreeLeaf();
+  }
+
+  /**
+   * W16-1: the verified leaf's capture-free unboxed handle for {@code arity}
+   * ({@code (long x arity) -> long}), or {@code null} when the plan is not
+   * a verified leaf, has no unboxed handle, or the arity is out of range.
+   * Consumed by {@link FfiDowncallBootstrap} for direct {@code
+   * ConstantCallSite} binding.
+   */
+  static java.lang.invoke.MethodHandle planLeafHandle(Object planObj, int arity) {
+    if (!(planObj instanceof DowncallPlan p) || !p.verifiedErrnoFreeLeaf()) {
+      return null;
+    }
+    return switch (arity) {
+      case 0 -> p.mh0L();
+      case 1 -> p.mh1L();
+      case 2 -> p.mh2L();
+      case 3 -> p.mh3L();
+      case 4 -> p.mh4L();
+      case 5 -> p.mh5L();
+      case 6 -> p.mh6L();
+      default -> null;
+    };
+  }
+
+  /**
+   * W16-1: owner-relative {@code memchr} for {@code ByteString.elemIndex}
+   * (TODO line 71). Pure-Java word-SWAR byte scan with zero pinning and
+   * zero FFI: no {@code pin()}, no downcall, no errno traffic.
+   *
+   * <p>Supported owners: {@link ByteArray} (unpinned {@code words[]} and
+   * pinned native views alike, read through the validated scalar lanes),
+   * {@link NativeSegment}, {@link Addr} ({@code NATIVE} and {@code STATIC};
+   * {@code PURE} reads its raw token address, {@code MANAGED} refuses), and
+   * a raw {@code byte[]} (a {@code STATIC} literal).
+   *
+   * <p>The scan covers {@code [baseOffset, baseOffset + len)} of the
+   * owner's bytes and returns the matching offset relative to {@code
+   * baseOffset} ({@code 0..len-1}), or {@code -1L} when absent ({@code
+   * len == 0} answers {@code -1L} without dereferencing). Out-of-span
+   * ranges, negative offsets/lengths, null owners, and unsupported owners
+   * refuse loudly (never wrap, never read past the owner).
+   */
+  public static long memchrOffset(Object owner, long baseOffset, int needleByte, long len) {
+    if (baseOffset < 0L || len < 0L) {
+      throw new IllegalStateException(
+          "REFUSED: memchrOffset with negative base " + baseOffset + " or length " + len);
+    }
+    if (len == 0L) {
+      return -1L;
+    }
+    if (owner == null) {
+      throw new IllegalStateException("REFUSED: memchrOffset with null owner");
+    }
+    int needle = needleByte & 0xFF;
+    if (owner instanceof ByteArray ba) {
+      long span = ba.length();
+      rangeCheck(baseOffset, len, span);
+      return memchrByteArray(ba, baseOffset, needle, len);
+    }
+    if (owner instanceof NativeSegment ns) {
+      if (ns.isClosed()) {
+        throw new IllegalStateException("REFUSED: memchrOffset over a closed segment");
+      }
+      long span = ns.byteSize();
+      rangeCheck(baseOffset, len, span);
+      try {
+        return memchrSegment(ns.segment(), baseOffset, needle, len);
+      } finally {
+        java.lang.ref.Reference.reachabilityFence(ns);
+      }
+    }
+    if (owner instanceof Addr a) {
+      return memchrAddr(a, baseOffset, needle, len);
+    }
+    if (owner instanceof byte[] bytes) {
+      rangeCheck(baseOffset, len, bytes.length);
+      java.lang.foreign.MemorySegment view = java.lang.foreign.MemorySegment.ofArray(bytes);
+      try {
+        return memchrSegment(view, baseOffset, needle, len);
+      } finally {
+        java.lang.ref.Reference.reachabilityFence(bytes);
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: memchrOffset over unsupported owner " + owner.getClass().getName());
+  }
+
+  private static void rangeCheck(long baseOffset, long len, long span) {
+    if (baseOffset > span || len > span - baseOffset) {
+      throw new IllegalStateException(
+          "REFUSED: memchrOffset range [" + baseOffset + ", " + (baseOffset + len) + ") over span "
+              + span);
+    }
+  }
+
+  /** W16-1: {@code memchr} over an {@link Addr}'s owner span. */
+  private static long memchrAddr(Addr a, long baseOffset, int needle, long len) {
+    return switch (a.profile()) {
+      case NATIVE -> {
+        if (!(a.owner instanceof NativeSegment ns)) {
+          throw new IllegalStateException("REFUSED: memchrOffset NATIVE Addr without a segment");
+        }
+        if (ns.isClosed()) {
+          throw new IllegalStateException("REFUSED: memchrOffset over a closed segment");
+        }
+        if (a.token < 0L || a.token > ns.byteSize()) {
+          throw new IllegalStateException("REFUSED: memchrOffset token outside its segment");
+        }
+        long span = ns.byteSize() - a.token;
+        rangeCheck(baseOffset, len, span);
+        try {
+          yield memchrSegment(ns.segment(), a.token + baseOffset, needle, len);
+        } finally {
+          java.lang.ref.Reference.reachabilityFence(ns);
+        }
+      }
+      case STATIC -> {
+        if (!(a.owner instanceof byte[] bytes)) {
+          throw new IllegalStateException("REFUSED: memchrOffset STATIC Addr without bytes");
+        }
+        if (a.token < 0L || a.token > bytes.length) {
+          throw new IllegalStateException("REFUSED: memchrOffset token outside its literal");
+        }
+        long span = bytes.length - a.token;
+        rangeCheck(baseOffset, len, span);
+        java.lang.foreign.MemorySegment view = java.lang.foreign.MemorySegment.ofArray(bytes);
+        try {
+          yield memchrSegment(view, a.token + baseOffset, needle, len);
+        } finally {
+          java.lang.ref.Reference.reachabilityFence(bytes);
+        }
+      }
+      case PURE -> {
+        if (a.token < 0L) {
+          throw new IllegalStateException("REFUSED: memchrOffset over a negative raw address");
+        }
+        // Raw-address span is unbounded: only overflow fails closed.
+        if (len > Long.MAX_VALUE - a.token - baseOffset) {
+          throw new IllegalStateException("REFUSED: memchrOffset range overflows the address");
+        }
+        java.lang.foreign.MemorySegment view =
+            java.lang.foreign.MemorySegment.ofAddress(a.token + baseOffset).reinterpret(len);
+        yield memchrSegment(view, 0L, needle, len);
+      }
+      default ->
+        throw new IllegalStateException(
+            "REFUSED: memchrOffset over a MANAGED Addr (no machine bytes)");
+    };
+  }
+
+  /** W16-1: {@code memchr} over a {@link ByteArray}'s logical bytes. */
+  private static long memchrByteArray(ByteArray ba, long base, int needle, long len) {
+    long repeated = (needle & 0xFFL) * 0x0101010101010101L;
+    long end = base + len;
+    long off = base;
+    while (off + 8L <= end) {
+      long w = ba.readInt64((int) off);
+      long hit = swarHit(w, repeated);
+      if (hit != 0L) {
+        return (off - base) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      off += 8L;
+    }
+    while (off < end) {
+      if ((ba.readInt8((int) off) & 0xFF) == needle) {
+        return off - base;
+      }
+      off++;
+    }
+    return -1L;
+  }
+
+  /** W16-1: {@code memchr} over a memory segment at absolute {@code start}. */
+  private static long memchrSegment(
+      java.lang.foreign.MemorySegment view, long start, int needle, long len) {
+    long repeated = (needle & 0xFFL) * 0x0101010101010101L;
+    long end = start + len;
+    long off = start;
+    while (off + 8L <= end) {
+      long w = view.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, off);
+      long hit = swarHit(w, repeated);
+      if (hit != 0L) {
+        return (off - start) + (Long.numberOfTrailingZeros(hit) >>> 3);
+      }
+      off += 8L;
+    }
+    while (off < end) {
+      if ((view.get(java.lang.foreign.ValueLayout.JAVA_BYTE, off) & 0xFF) == needle) {
+        return off - start;
+      }
+      off++;
+    }
+    return -1L;
+  }
+
+  /**
+   * W16-1: word-SWAR zero-byte detection on {@code w ^ repeated}: the
+   * classic {@code (x - 0x01..01) & ~x & 0x80..80} mask with one bit per
+   * matching lane, or zero when the needle is absent from the word.
+   */
+  private static long swarHit(long w, long repeated) {
+    long x = w ^ repeated;
+    return (x - 0x0101010101010101L) & ~x & 0x8080808080808080L;
   }
 
   /**
@@ -1608,6 +1912,44 @@ public final class MallocOps {
           () ->
               new CarrierFfiState(
                   java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT)));
+
+  /**
+   * W16-1: small direct-mapped thread stripe cache in front of {@link
+   * #CARRIER_FFI_STATE}. The stripe entry is an immutable {@code (thread,
+   * state)} pair matched by reference ({@code entry.thread == current}),
+   * so a hit skips {@code ThreadLocal} hash probing (single-digit
+   * nanoseconds). Entries are replaced wholesale on miss, which keeps the
+   * publication safe under races (a stale slot only costs one {@code
+   * ThreadLocal} hit). At most 64 entries are retained; a dead thread held
+   * by a slot is bounded by the table size and carriers are process-lifetime
+   * platform threads.
+   */
+  private static final int FFI_STRIPE_MASK = 63;
+
+  private static final class CarrierStripe {
+    final Thread thread;
+    final CarrierFfiState state;
+
+    CarrierStripe(Thread thread, CarrierFfiState state) {
+      this.thread = thread;
+      this.state = state;
+    }
+  }
+
+  private static final CarrierStripe[] FFI_STRIPES = new CarrierStripe[64];
+
+  /** W16-1: carrier FFI state with the stripe cache in front. */
+  static CarrierFfiState fastCarrierState() {
+    Thread t = Thread.currentThread();
+    int idx = (System.identityHashCode(t) >>> 4) & FFI_STRIPE_MASK;
+    CarrierStripe s = FFI_STRIPES[idx];
+    if (s != null && s.thread == t) {
+      return s.state;
+    }
+    CarrierFfiState st = CARRIER_FFI_STATE.get();
+    FFI_STRIPES[idx] = new CarrierStripe(t, st);
+    return st;
+  }
 
   /**
    * This platform thread's native {@code errno} cell, resolved once via
@@ -2691,11 +3033,19 @@ public final class MallocOps {
         break;
       }
     }
-    java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
-    if (opt.isEmpty()) {
+    // W16-1: resolve with the winning source attached (D-071 z-decode
+    // fallback preserved: wrapper-spelled names unwrap exactly as before).
+    TargetRes target = resolveTarget(cleanSym);
+    if (target == null && cleanSym.startsWith("ghczuwrapperZC")) {
+      int lastZc = cleanSym.lastIndexOf("ZC");
+      if (lastZc >= 0 && lastZc + 2 < cleanSym.length()) {
+        target = resolveTarget(zDecode(cleanSym.substring(lastZc + 2)));
+      }
+    }
+    if (target == null) {
       return new StaticPlan(null, resRep, rawArgReps);
     }
-    java.lang.foreign.MemorySegment targetSeg = opt.get();
+    java.lang.foreign.MemorySegment targetSeg = target.seg;
     java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
     for (int i = 0; i < arity; i++) {
       paramLayouts[i] = layoutForRep(effReps[i], gp[i]);
@@ -2705,17 +3055,52 @@ public final class MallocOps {
             ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+    boolean planFdOrdering = isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym);
+    // W16-1: static binary-verified errno-free leaf (ADR 0005 amendment).
+    // Grants critical(false) with NO CAPTURE_ERRNO only to user-library
+    // symbols mechanically proven to be bounded straight-line leaves;
+    // everything else (libc, wrappers, unverifiable) keeps the exact
+    // legacy classification below.
+    boolean verifiedLeaf =
+        !isCapiPrintf
+            && !planFdOrdering
+            && !isLibcHeapAllocator(cleanSym)
+            && isVerifiedUserLeaf(target);
     // W11-3: JDK 25 critical(false) leaf fast path (keeps CAPTURE_ERRNO).
     // W11-8 (P1-2): critical only on verified unshadowed defaultLookup()
     // provenance; a shadowed embedded/user symbol with an allowlisted name
     // stays on the plain transition.
     boolean allowCritical = isFromUnshadowedDefaultLookup(cleanSym, targetSeg);
-    Object[] handleAndCritical =
-        downcallHandleWithCritical(
-            linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart, allowCritical);
-    java.lang.invoke.MethodHandle fresh = (java.lang.invoke.MethodHandle) handleAndCritical[0];
-    boolean freshCritical = (Boolean) handleAndCritical[1];
-    java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
+    java.lang.invoke.MethodHandle fresh;
+    boolean freshCritical;
+    if (verifiedLeaf) {
+      java.lang.invoke.MethodHandle leaf = null;
+      try {
+        leaf =
+            linker.downcallHandle(
+                targetSeg, desc, java.lang.foreign.Linker.Option.critical(false));
+      } catch (Throwable ignored) {
+        // Exotic descriptors fall back to the standard handle below.
+      }
+      if (leaf != null) {
+        fresh = leaf;
+        freshCritical = true;
+      } else {
+        verifiedLeaf = false;
+        Object[] handleAndCritical =
+            downcallHandleWithCritical(
+                linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart, allowCritical);
+        fresh = (java.lang.invoke.MethodHandle) handleAndCritical[0];
+        freshCritical = (Boolean) handleAndCritical[1];
+      }
+    } else {
+      Object[] handleAndCritical =
+          downcallHandleWithCritical(
+              linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart, allowCritical);
+      fresh = (java.lang.invoke.MethodHandle) handleAndCritical[0];
+      freshCritical = (Boolean) handleAndCritical[1];
+    }
+    java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity, verifiedLeaf);
     long freshMask = wordResMaskFor(resRep);
     boolean unboxedEligible =
         !isCapiPrintf
@@ -2740,17 +3125,16 @@ public final class MallocOps {
     java.lang.invoke.MethodHandle fresh6L = null;
     if (unboxedEligible && arity >= 0 && arity <= 6) {
       switch (arity) {
-        case 0 -> fresh0L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 0);
-        case 1 -> fresh1L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 1);
-        case 2 -> fresh2L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 2);
-        case 3 -> fresh3L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 3);
-        case 4 -> fresh4L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 4);
-        case 5 -> fresh5L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 5);
-        case 6 -> fresh6L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 6);
+        case 0 -> fresh0L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 0, verifiedLeaf);
+        case 1 -> fresh1L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 1, verifiedLeaf);
+        case 2 -> fresh2L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 2, verifiedLeaf);
+        case 3 -> fresh3L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 3, verifiedLeaf);
+        case 4 -> fresh4L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 4, verifiedLeaf);
+        case 5 -> fresh5L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 5, verifiedLeaf);
+        case 6 -> fresh6L = unboxedMhFor(fresh, resRep, rawArgReps, gp, 6, verifiedLeaf);
         default -> {}
       }
     }
-    boolean planFdOrdering = isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym);
     // W12-2: arm the heap-buffer critical(true) path only for spec-listed
     // unshadowed defaultLookup() leaves with void/scalar returns (never a
     // pointer/Addr return: a heap address handed out as an Addr would dangle
@@ -2791,7 +3175,8 @@ public final class MallocOps {
             planFdOrdering,
             freshCritical,
             heapArmed,
-            new CriticalHeapLink());
+            new CriticalHeapLink(),
+            verifiedLeaf);
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -2906,6 +3291,18 @@ public final class MallocOps {
    */
   public static long invokeForeignPlan1L(Object planObj, String symbol, String sig, long a0) {
     if (planObj instanceof DowncallPlan plan && plan.mh1L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh1L().invokeExact(a0);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       // WT-8-5: the bound-symbol fast path uses the plan-time fd-ordering
       // bit; any other symbol keeps the exact per-call classification.
       // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
@@ -2925,7 +3322,7 @@ public final class MallocOps {
       // memoized native errno cell; publish/restore are plain memory
       // stores (zero FFM downcalls). Virtual threads never use the cached
       // cell (carrier migration) and fall back to setNativeErrno.
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -2958,6 +3355,18 @@ public final class MallocOps {
   public static long invokeForeignPlan2L(
       Object planObj, String symbol, String sig, long a0, long a1) {
     if (planObj instanceof DowncallPlan plan && plan.mh2L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh2L().invokeExact(a0, a1);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       // WT-8-5: the bound-symbol fast path uses the plan-time fd-ordering
       // bit; any other symbol keeps the exact per-call classification.
       // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
@@ -2973,7 +3382,7 @@ public final class MallocOps {
       // P2-5: mark BEFORE the downcall (upcall may re-enter first).
       markCStdioDirty();
       // Wave 10-5: single per-carrier FFI context; see invokeForeignPlan1L.
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3019,6 +3428,18 @@ public final class MallocOps {
    */
   public static long invokeForeignPlan0L(Object planObj, String symbol, String sig) {
     if (planObj instanceof DowncallPlan plan && plan.mh0L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh0L().invokeExact();
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       boolean fdOrdering;
       if (isPlanBoundSymbol(plan, symbol)) {
         fdOrdering = plan.fdOrdering();
@@ -3029,7 +3450,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3065,6 +3486,18 @@ public final class MallocOps {
   public static long invokeForeignPlan3L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2) {
     if (planObj instanceof DowncallPlan plan && plan.mh3L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh3L().invokeExact(a0, a1, a2);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       boolean fdOrdering;
       if (isPlanBoundSymbol(plan, symbol)) {
         fdOrdering = plan.fdOrdering();
@@ -3075,7 +3508,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3111,6 +3544,18 @@ public final class MallocOps {
   public static long invokeForeignPlan4L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3) {
     if (planObj instanceof DowncallPlan plan && plan.mh4L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh4L().invokeExact(a0, a1, a2, a3);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       boolean fdOrdering;
       if (isPlanBoundSymbol(plan, symbol)) {
         fdOrdering = plan.fdOrdering();
@@ -3121,7 +3566,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3157,6 +3602,18 @@ public final class MallocOps {
   public static long invokeForeignPlan5L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3, long a4) {
     if (planObj instanceof DowncallPlan plan && plan.mh5L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh5L().invokeExact(a0, a1, a2, a3, a4);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       boolean fdOrdering;
       if (isPlanBoundSymbol(plan, symbol)) {
         fdOrdering = plan.fdOrdering();
@@ -3167,7 +3624,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3211,6 +3668,18 @@ public final class MallocOps {
       long a4,
       long a5) {
     if (planObj instanceof DowncallPlan plan && plan.mh6L() != null) {
+      // W16-1: verified leaf (capture-free critical handle): invoke
+      // directly with no carrier lookup and no errno publish/capture.
+      if (plan.verifiedErrnoFreeLeaf()) {
+        markCStdioDirty();
+        try {
+          long raw = (long) plan.mh6L().invokeExact(a0, a1, a2, a3, a4, a5);
+          markCStdioDirty();
+          return raw & plan.wordResMask();
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+        }
+      }
       boolean fdOrdering;
       if (isPlanBoundSymbol(plan, symbol)) {
         fdOrdering = plan.fdOrdering();
@@ -3221,7 +3690,7 @@ public final class MallocOps {
         flushCStdioIfNeeded();
       }
       markCStdioDirty();
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      CarrierFfiState ffi = fastCarrierState();
       java.lang.foreign.MemorySegment errnoState = ffi.captureState;
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoCell =
@@ -3666,7 +4135,8 @@ public final class MallocOps {
               isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym),
               false,
               false,
-              new CriticalHeapLink());
+              new CriticalHeapLink(),
+              false);
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
   }
@@ -3723,7 +4193,11 @@ public final class MallocOps {
     int[] gpIndices = plan.gpIndices();
     // WT-1B: the per-call conversion roots start null (the allocation-free
     // path assigns nothing) so the finally below keeps the exact master
-    // behavior for the pointer path and skips it otherwise.
+    // behavior for the pointer path and skips it otherwise. W16-1: a
+    // verified leaf handle takes no leading capture segment (segSlots 0),
+    // so converted arguments pack from index 0 and no errno state exists.
+    boolean leaf = plan.verifiedErrnoFreeLeaf();
+    int segSlots = leaf ? 0 : 1;
     java.util.List<ByteArray> pinnedTemp = null;
     java.util.List<Object> keepAlive = null;
     final Object[] capturedArgs;
@@ -3737,11 +4211,11 @@ public final class MallocOps {
         // argument array itself is allocated per call.
         pinnedTemp = null;
         keepAlive = null;
-        capturedArgs = new Object[arity + 1];
+        capturedArgs = new Object[arity + segSlots];
         for (int i = 0; i < arity; i++) {
           String rep = rawArgReps[startIdx + i];
           if (isCapiPrintf && i >= varargStart) {
-            capturedArgs[i + 1] =
+            capturedArgs[i + segSlots] =
                 switch (rep) {
                   case "int8" -> Integer.valueOf((byte) ((Number) args[startIdx + i]).longValue());
                   case "word8" ->
@@ -3758,7 +4232,7 @@ public final class MallocOps {
                           rep, gpIndices[i], args[startIdx + i], null, null, null);
                 };
           } else {
-            capturedArgs[i + 1] =
+            capturedArgs[i + segSlots] =
                 convertArgForRep(
                     rawArgReps[startIdx + i], gpIndices[i], args[startIdx + i], null, null, null);
           }
@@ -3802,8 +4276,8 @@ public final class MallocOps {
                 convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinned, alive, aliases);
           }
         }
-        capturedArgs = new Object[callArgs.length + 1];
-        System.arraycopy(callArgs, 0, capturedArgs, 1, callArgs.length);
+        capturedArgs = new Object[callArgs.length + segSlots];
+        System.arraycopy(callArgs, 0, capturedArgs, segSlots, callArgs.length);
       }
       // D-052/F4: publish the Haskell errno to the native cell after
       // argument conversion — conversion can allocate native memory or touch
@@ -3816,17 +4290,23 @@ public final class MallocOps {
       // Wave 10-5: single per-carrier FFI context; the pre-adapted
       // spreader handle is already per-call allocation-free (WT-1B), so the
       // only per-call array left is the spreader argument vector itself.
-      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
-      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
-      int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoCell =
-          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
-      if (errnoCell != null) {
-        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
-      } else {
-        setNativeErrno(preErrno);
+      // W16-1: a verified leaf skips the carrier lookup and the whole
+      // errno publish/capture protocol (its handle has no capture segment
+      // and its code provably never reads or writes errno).
+      java.lang.foreign.MemorySegment errnoState = null;
+      java.lang.foreign.MemorySegment errnoCell = null;
+      if (!leaf) {
+        CarrierFfiState ffi = fastCarrierState();
+        errnoState = ffi.captureState;
+        int preErrno = DeviceErrno.get();
+        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+        } else {
+          setNativeErrno(preErrno);
+        }
+        capturedArgs[0] = errnoState;
       }
-      capturedArgs[0] = errnoState;
       // WT-1B: the pre-computed exact spreader replaces
       // mh.invokeWithArguments: no per-call MethodType or asSpreader build.
       Object res = spreaderMh.invokeExact(capturedArgs);
@@ -3837,13 +4317,17 @@ public final class MallocOps {
       // fflush(NULL) per call; the next Haskell output drains it.
       // P2-2: every downcall marks dirty — including fflush(stream),
       // which leaves the other stream buffered.
-      int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-      DeviceErrno.set(postErrno);
-      markCStdioDirty();
-      if (errnoCell != null) {
-        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+      if (!leaf) {
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
       } else {
-        setNativeErrno(postErrno);
+        markCStdioDirty();
       }
       Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
       Object conv =
