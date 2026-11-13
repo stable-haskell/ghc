@@ -1,0 +1,797 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.SpeculationProfiler;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+
+/**
+ * W15-2 Ennals–Peyton Jones optimistic evaluation: static analysis deciding
+ * whether a non-recursive {@code let} thunk may evaluate eagerly with zero
+ * {@code Thunk} allocation.
+ *
+ * <p><b>Critical invariant (bottom preservation):</b> this analysis must never
+ * turn a terminating program into a diverging, raising, or side-effecting
+ * one. Every accepted shape is provably total, terminating, non-throwing and
+ * side-effect-free; every doubted shape stays lazy. In particular the
+ * analysis never accepts division/rem/quot, {@code raise#} and friends,
+ * array/addr reads, FFI/IO/STM/MVar primops, calls (Tier 1), recursion, or
+ * self-references.
+ *
+ * <p>Tier 1 accepts total/cheap trees inline: boxed constructor allocation,
+ * copies of already-evaluated references, and non-looping primitive cases
+ * (at most {@link #TIER1_NODE_BUDGET} nodes) over already-evaluated values or
+ * whitelisted total primops, plus single-constructor selectors whose
+ * scrutinee constructor is statically proven. Tier 2 inlines one level of a
+ * same-module pure helper call under {@link SpeculationProfiler#SPECULATION_BUDGET}
+ * fuel and accepts the site only when the inlined tree is Tier-1 total;
+ * anything else (a partial op, a nested call, an unevaluated inner thunk in
+ * a strict position, fuel exhaustion) aborts cleanly back to the lazy
+ * {@code Thunk} shape.
+ *
+ * <p>This class is pure analysis over JSTG plus small emission prechecks. It
+ * never emits bytecode itself; {@code Codegen} revalidates every accepted
+ * shape at emission and fails the compile on any mismatch, so a classifier
+ * bug can only break compilation, never runtime semantics.
+ */
+public final class OptimisticEval {
+  private OptimisticEval() {}
+
+  /** Tier-1 node budget: non-looping case trees above this size stay lazy. */
+  public static final int TIER1_NODE_BUDGET = 8;
+
+  /**
+   * Master switch, on by default in production compilation, {@code ghcd} and
+   * CLI {@code Codegen}: {@code -Dghcjvm.optimisticEval=false} keeps every
+   * thunk lazy. The legacy {@code -Dghcjvm.noOptimisticEval=true} escape
+   * hatch is honored too. Read dynamically on every classification (never
+   * cached in {@code <clinit>}) so in-JVM harnesses and {@code ghcd} workers
+   * can toggle or A/B both modes in one JVM.
+   */
+  public static boolean isEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.optimisticEval", "true"))
+        && !Boolean.getBoolean("ghcjvm.noOptimisticEval");
+  }
+
+  /** Classification outcome for one thunk right-hand side. */
+  public enum Outcome {
+    /** Provably total/cheap: evaluate inline, no {@code Thunk} allocated. */
+    EAGER_TIER1,
+    /** One-level pure-helper inline proved total within budget: evaluate inline. */
+    EAGER_TIER2,
+    /** Anything else: keep the lazy {@code Thunk} shape. */
+    LAZY
+  }
+
+  /**
+   * Outcome plus a short machine-readable reason, recorded per site for
+   * tests. An eager decision carries the exact tree to emit: the original
+   * body for Tier 1, the inlined tree for Tier 2 (the original call must
+   * never be emitted).
+   */
+  public record Decision(Outcome outcome, String reason, Expr tree) {
+    public boolean eager() {
+      return outcome() != Outcome.LAZY;
+    }
+
+    static Decision tier1(String reason, Expr body) {
+      return new Decision(Outcome.EAGER_TIER1, "tier1:" + reason, body);
+    }
+
+    static Decision tier2(String reason, Expr inlined) {
+      return new Decision(Outcome.EAGER_TIER2, "tier2:" + reason, inlined);
+    }
+
+    static Decision lazy(String reason) {
+      return new Decision(Outcome.LAZY, "lazy:" + reason, null);
+    }
+  }
+
+  /**
+   * Compiler-side context for one classification. All binder keys are
+   * {@link Ident#key()} strings.
+   *
+   * @param selfKey the thunk binder itself (any occurrence aborts to lazy)
+   * @param availableKeys locals bound and initialized at the emission point
+   *     (outer scope plus earlier same-group binds; later siblings excluded)
+   * @param evaluatedKeys the subset of {@code availableKeys} proven WHNF
+   *     (slots in {@code knownWhnf} plus earlier eager slots)
+   * @param refOf bank of each available local (true = reference lane)
+   * @param ctorOf statically proven constructor per binder key (resolved
+   *     through the live slot, so shadowing stays sound), or null when
+   *     unknown; extended as eager slots emit in bind order
+   * @param ctors document constructor descriptors
+   * @param callees same-module admitted top-level FUNCTION bodies by key
+   *     (Tier-2 inline candidates; null when unknown)
+   * @param staticRefs non-local binder keys naming admitted program bindings
+   *     or nullary constructors (a static load stays total)
+   * @param siteKey stable per-site key for speculation accounting
+   */
+  public record Ctx(
+      String selfKey,
+      Set<String> availableKeys,
+      Set<String> evaluatedKeys,
+      Map<String, Boolean> refOf,
+      Function<String, Ident> ctorOf,
+      Map<String, Constructor> ctors,
+      Function<String, Closure> callees,
+      Set<String> staticRefs,
+      String siteKey) {}
+
+  /**
+   * Provably total, terminating, non-throwing, side-effect-free primops.
+   * Integer/word/float/char/double add, sub, mul, neg, abs, bitwise ops,
+   * shifts, comparisons, bit-cast and narrowing/widening conversions. Never
+   * division/rem/quot/mod, never {@code raise#} and friends, never
+   * {@code tagToEnum#} (needs a range proof the emitter cannot reuse), never
+   * float/double-to-int conversions (platform saturation), never array/addr
+   * reads, never FFI/IO/STM/MVar. A use-site guard additionally requires a
+   * usable spec with no custom handler and no control effect, so a name that
+   * does not lower through the plain straight-line emitter can never pass.
+   */
+  private static final Set<String> TOTAL_PRIMOPS = Set.of(
+      "+#", "-#", "*#", "negateInt#", "notI#", "andI#", "orI#", "xorI#",
+      "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#", "int2Word#", "chr#",
+      "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#",
+      "uncheckedShiftL#", "uncheckedShiftRL#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#", "word2Int#",
+      "ord#", "eqChar#", "neChar#",
+      "plusFloat#", "minusFloat#", "timesFloat#", "negateFloat#", "fabsFloat#",
+      "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#",
+      "castFloatToWord32#", "castWord32ToFloat#",
+      "+##", "-##", "*##", "negateDouble#", "fabsDouble#",
+      "==##", "/=##", "<##", "<=##", ">##", ">=##",
+      "castDoubleToWord64#", "castWord64ToDouble#",
+      "plusInt8#", "subInt8#", "timesInt8#", "negateInt8#",
+      "andInt8#", "orInt8#", "xorInt8#", "notInt8#",
+      "uncheckedShiftLInt8#", "uncheckedShiftRAInt8#", "uncheckedShiftRLInt8#",
+      "eqInt8#", "neInt8#", "ltInt8#", "leInt8#", "gtInt8#", "geInt8#",
+      "plusInt16#", "subInt16#", "timesInt16#", "negateInt16#",
+      "andInt16#", "orInt16#", "xorInt16#", "notInt16#",
+      "uncheckedShiftLInt16#", "uncheckedShiftRAInt16#", "uncheckedShiftRLInt16#",
+      "eqInt16#", "neInt16#", "ltInt16#", "leInt16#", "gtInt16#", "geInt16#",
+      "plusInt32#", "subInt32#", "timesInt32#", "negateInt32#",
+      "andInt32#", "orInt32#", "xorInt32#", "notInt32#",
+      "uncheckedShiftLInt32#", "uncheckedShiftRAInt32#", "uncheckedShiftRLInt32#",
+      "eqInt32#", "neInt32#", "ltInt32#", "leInt32#", "gtInt32#", "geInt32#",
+      "plusInt64#", "subInt64#", "timesInt64#", "negateInt64#",
+      "and64#", "or64#", "xor64#", "not64#",
+      "uncheckedIShiftL64#", "uncheckedIShiftRL64#", "uncheckedIShiftRA64#",
+      "eqInt64#", "neInt64#", "ltInt64#", "leInt64#", "gtInt64#", "geInt64#",
+      "plusWord8#", "subWord8#", "timesWord8#",
+      "andWord8#", "orWord8#", "xorWord8#", "notWord8#",
+      "uncheckedShiftLWord8#", "uncheckedShiftRLWord8#",
+      "eqWord8#", "neWord8#", "ltWord8#", "leWord8#", "gtWord8#", "geWord8#",
+      "plusWord16#", "subWord16#", "timesWord16#",
+      "andWord16#", "orWord16#", "xorWord16#", "notWord16#",
+      "uncheckedShiftLWord16#", "uncheckedShiftRLWord16#",
+      "eqWord16#", "neWord16#", "ltWord16#", "leWord16#", "gtWord16#", "geWord16#",
+      "plusWord32#", "subWord32#", "timesWord32#",
+      "andWord32#", "orWord32#", "xorWord32#", "notWord32#",
+      "uncheckedShiftLWord32#", "uncheckedShiftRLWord32#",
+      "eqWord32#", "neWord32#", "ltWord32#", "leWord32#", "gtWord32#", "geWord32#",
+      "plusWord64#", "subWord64#", "timesWord64#",
+      "uncheckedShiftLWord64#", "uncheckedShiftRLWord64#",
+      "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#",
+      "intToInt8#", "intToInt16#", "intToInt32#", "intToInt64#",
+      "int8ToInt#", "int16ToInt#", "int32ToInt#", "int64ToInt#",
+      "wordToWord8#", "wordToWord16#", "wordToWord32#", "wordToWord64#",
+      "word8ToWord#", "word16ToWord#", "word32ToWord#", "word64ToWord#",
+      "int8ToWord8#", "int16ToWord16#", "int32ToWord32#", "int64ToWord64#",
+      "word8ToInt8#", "word16ToInt16#", "word32ToInt32#", "word64ToInt64#",
+      "narrow8Int#", "narrow16Int#", "narrow32Int#",
+      "narrow8Word#", "narrow16Word#", "narrow32Word#");
+
+  /** True for primops the analysis may treat as total straight-line steps. */
+  public static boolean isTotalPrimop(String name) {
+    return TOTAL_PRIMOPS.contains(name);
+  }
+
+  /**
+   * Classify one thunk right-hand side: Tier 1 first, then Tier-2 head-call
+   * speculation, else lazy. Never throws: unexpected shapes stay lazy.
+   */
+  public static Decision classify(Expr body, Ctx ctx) {
+    try {
+      if (!isEnabled()) {
+        return Decision.lazy("disabled");
+      }
+      if (mentions(body, ctx.selfKey())) {
+        return Decision.lazy("self-reference");
+      }
+      int[] fuel = {TIER1_NODE_BUDGET};
+      if (isEagerRef(body, Map.of(), ctx, fuel)) {
+        return Decision.tier1("total-tree", body);
+      }
+      Expr inlined = inlineHeadCall(body, ctx);
+      if (inlined == null) {
+        return Decision.lazy("non-total-shape");
+      }
+      if (mentions(inlined, ctx.selfKey())) {
+        return Decision.lazy("speculation-self");
+      }
+      int[] fuel2 = {SpeculationProfiler.SPECULATION_BUDGET};
+      if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
+        return Decision.tier2("speculated-total", inlined);
+      }
+      return Decision.lazy("speculation-abort");
+    } catch (RuntimeException e) {
+      return Decision.lazy("analysis-error");
+    }
+  }
+
+  /** Value knowledge for case binders inside the analysed tree. */
+  private record Alias(boolean word, String ctorKey) {}
+
+  // ---------------------------------------------------------- Tier-1 trees
+
+  /**
+   * True when {@code e} evaluates to a lifted value with no divergence,
+   * throw, suspension or effects, given {@code env} binder knowledge.
+   * Consumes {@code fuel[0]} per node; exhaustion fails (stays lazy).
+   */
+  private static boolean isEagerRef(Expr e, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof ConE con) {
+      return isEagerCon(con, env, ctx);
+    }
+    if (e instanceof App app) {
+      if (!app.args().isEmpty()) {
+        return false;
+      }
+      Alias a = env.get(app.fun().key());
+      if (a != null) {
+        return !a.word();
+      }
+      if (!app.fun().isLocal()) {
+        return false;
+      }
+      if (!ctx.evaluatedKeys().contains(app.fun().key())) {
+        return false;
+      }
+      Boolean ref = ctx.refOf().get(app.fun().key());
+      return Boolean.TRUE.equals(ref);
+    }
+    if (e instanceof CaseE c) {
+      return isEagerCase(c, env, ctx, fuel);
+    }
+    return false;
+  }
+
+  /** True for a boxed constructor allocation over available arguments. */
+  private static boolean isEagerCon(ConE con, Map<String, Alias> env, Ctx ctx) {
+    Constructor desc = ctx.ctors().get(con.con().key());
+    if (desc == null || desc.unboxed() != null || desc.fieldReps() == null) {
+      return false;
+    }
+    List<Rep> fields = desc.fieldReps();
+    if (con.args().size() != fields.size()) {
+      return false;
+    }
+    for (int i = 0; i < fields.size(); i++) {
+      Rep field = fields.get(i);
+      if (field == null || field.isVoid()) {
+        return false;
+      }
+      if (!checkArg(con.args().get(i), field.isRef(), env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True for an argument usable in an eager position: a literal of matching
+   * bank, an available local of matching bank, or (reference positions only)
+   * a non-local naming an admitted program binding (a static load, total).
+   */
+  private static boolean checkArg(Arg arg, boolean wantRef, Map<String, Alias> env, Ctx ctx) {
+    if (arg instanceof LitArg la) {
+      return litBank(la.lit()) == (wantRef ? 1 : 0);
+    }
+    if (arg instanceof VarArg va) {
+      Alias alias = env.get(va.id().key());
+      if (alias != null) {
+        return alias.word() == !wantRef;
+      }
+      if (va.id().isLocal()) {
+        if (!ctx.availableKeys().contains(va.id().key())) {
+          return false;
+        }
+        Boolean ref = ctx.refOf().get(va.id().key());
+        return ref != null && ref == wantRef;
+      }
+      return wantRef && ctx.staticRefs().contains(va.id().key());
+    }
+    return false;
+  }
+
+  /**
+   * Literal bank: 0 for word lanes (number, char, float, double, single
+   * word-lane rubbish, mirroring {@code Codegen.literal}), 1 for reference
+   * lanes (string, null-addr, label), -1 for anything else.
+   */
+  private static int litBank(Lit lit) {
+    return switch (lit.kind()) {
+      case "number", "char", "float", "double" -> 0;
+      case "string", "null-addr", "label" -> 1;
+      case "rubbish" -> {
+        List<Rep> reps = lit.rubbishReps();
+        boolean wordLane = reps != null && reps.size() == 1 && switch (reps.get(0).kind()) {
+          case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+          default -> false;
+        };
+        yield wordLane ? 0 : -1;
+      }
+      default -> -1;
+    };
+  }
+
+  private static boolean isEagerCase(CaseE c, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    return switch (c.altType().t()) {
+      case "prim" -> isEagerPrimCase(c, env, ctx, fuel);
+      case "alg", "poly" -> isEagerAlgCase(c, env, ctx, fuel);
+      default -> false;
+    };
+  }
+
+  /** Primitive case: total scrutinee, every alternative eagerly total. */
+  private static boolean isEagerPrimCase(CaseE c, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (!isEagerWord(c.scrut(), env, ctx, fuel)) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    if (isValueBinder(c.binder())) {
+      if (c.binder().reps().size() != 1 || c.binder().reps().get(0).isRef()) {
+        return false;
+      }
+      inner.put(c.binder().id().key(), new Alias(true, null));
+    }
+    for (Alt alt : c.alts()) {
+      if (fuel[0]-- <= 0) {
+        return false;
+      }
+      if (!alt.c().equals("lit") && !alt.c().equals("default")) {
+        return false;
+      }
+      if (alt.c().equals("lit") && alt.lit() == null) {
+        return false;
+      }
+      if (!isEagerRef(alt.rhs(), inner, ctx, fuel)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Algebraic case: either a default-only dispatch over an evaluated
+   * reference (evaluating the scrutinee is a no-op), or a single-constructor
+   * selector whose scrutinee constructor is statically proven.
+   */
+  private static boolean isEagerAlgCase(CaseE c, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (!(c.scrut() instanceof App scrut) || !scrut.args().isEmpty()) {
+      return false;
+    }
+    String scrutCtor = scrutCtor(scrut.fun().key(), env, ctx);
+    if (scrutCtor == null && !isEvaluatedRef(scrut.fun().key(), env, ctx)) {
+      return false;
+    }
+    List<Alt> datas = new ArrayList<>();
+    Alt deflt = null;
+    for (Alt alt : c.alts()) {
+      if (alt.c().equals("data")) {
+        datas.add(alt);
+      } else if (alt.c().equals("default")) {
+        if (deflt != null) {
+          return false;
+        }
+        deflt = alt;
+      } else {
+        return false;
+      }
+    }
+    if (datas.isEmpty()) {
+      // Default-only over an evaluated reference: the dispatch is a no-op.
+      if (deflt == null) {
+        return false;
+      }
+      if (!isEvaluatedRef(scrut.fun().key(), env, ctx)) {
+        return false;
+      }
+      Map<String, Alias> inner = new HashMap<>(env);
+      if (isValueBinder(c.binder())) {
+        if (c.binder().reps().size() != 1 || !c.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        inner.put(c.binder().id().key(), new Alias(false, scrutCtor));
+      }
+      return deflt != null && isEagerRef(deflt.rhs(), inner, ctx, fuel);
+    }
+    // Selector: exactly one data alternative for the proven constructor,
+    // right-hand side a copy of one of its field binders.
+    if (datas.size() != 1 || scrutCtor == null) {
+      return false;
+    }
+    Alt data = datas.get(0);
+    if (data.con() == null || !data.con().key().equals(scrutCtor)) {
+      return false;
+    }
+    Constructor desc = ctx.ctors().get(scrutCtor);
+    if (desc == null || desc.fieldReps() == null
+        || data.binders().size() != desc.fieldReps().size()) {
+      return false;
+    }
+    for (int i = 0; i < data.binders().size(); i++) {
+      Binder binder = data.binders().get(i);
+      Rep field = desc.fieldReps().get(i);
+      if (field == null || field.isVoid() || binder.reps().size() != 1
+          || binder.reps().get(0).isVoid()
+          || binder.reps().get(0).isRef() != field.isRef()) {
+        return false;
+      }
+    }
+    if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
+      return false;
+    }
+    boolean field = false;
+    for (Binder binder : data.binders()) {
+      if (binder.id().key().equals(rhs.fun().key())) {
+        if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
+          return false;
+        }
+        field = true;
+      }
+    }
+    if (!field) {
+      return false;
+    }
+    return deflt == null || isEagerRef(deflt.rhs(), env, ctx, fuel);
+  }
+
+  private static boolean isValueBinder(Binder binder) {
+    return !binder.reps().isEmpty()
+        && !(binder.reps().size() == 1 && binder.reps().get(0).isVoid());
+  }
+
+  private static boolean isEvaluatedRef(String key, Map<String, Alias> env, Ctx ctx) {
+    Alias a = env.get(key);
+    if (a != null) {
+      return !a.word();
+    }
+    return ctx.evaluatedKeys().contains(key) && Boolean.TRUE.equals(ctx.refOf().get(key));
+  }
+
+  private static String scrutCtor(String key, Map<String, Alias> env, Ctx ctx) {
+    Alias a = env.get(key);
+    if (a != null) {
+      return a.ctorKey();
+    }
+    Ident id = ctx.ctorOf().apply(key);
+    return id == null ? null : id.key();
+  }
+
+  /**
+   * True when {@code e} evaluates to an unboxed word with no divergence,
+   * throw or effects: an available word local, an alias, a word literal, or
+   * a whitelisted total primop over word arguments.
+   */
+  private static boolean isEagerWord(Expr e, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof App app && app.args().isEmpty()) {
+      Alias a = env.get(app.fun().key());
+      if (a != null) {
+        return a.word();
+      }
+      if (!app.fun().isLocal() || !ctx.availableKeys().contains(app.fun().key())) {
+        return false;
+      }
+      return Boolean.FALSE.equals(ctx.refOf().get(app.fun().key()));
+    }
+    if (e instanceof LitE lit) {
+      return litBank(lit.lit()) == 0;
+    }
+    if (e instanceof OpE op) {
+      return isEagerPrimop(op, env, ctx);
+    }
+    return false;
+  }
+
+  /** True for a whitelisted total primop with word-lane arguments. */
+  private static boolean isEagerPrimop(OpE op, Map<String, Alias> env, Ctx ctx) {
+    if (!"primop".equals(op.op().k()) || !isTotalPrimop(op.op().name())) {
+      return false;
+    }
+    Primops.Spec spec = Primops.specOrNull(op.op().name());
+    if (spec == null || Primops.isControlEffect(op.op().name())) {
+      return false;
+    }
+    if (op.args().size() != spec.arity()) {
+      return false;
+    }
+    for (Rep rep : spec.argReps()) {
+      if (rep.isVoid()) {
+        return false;
+      }
+    }
+    int words = 0;
+    for (int i = 0; i < spec.resultReps().size(); i++) {
+      if (!spec.resultReps().get(i).isVoid()) {
+        words++;
+        if (spec.resultIsRef(i)) {
+          return false;
+        }
+      }
+    }
+    if (words != 1) {
+      return false;
+    }
+    for (int i = 0; i < op.args().size(); i++) {
+      if (!checkArg(op.args().get(i), spec.argIsRef(i), env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------- Tier-2 speculation
+
+  /**
+   * Inline one head call of a same-module admitted helper (saturated, no
+   * void formals, emittable actuals) into the call position, under the
+   * speculation fuel. Returns null when the shape is not a head call or the
+   * inline does not fit the budget: the site aborts cleanly to lazy.
+   */
+  private static Expr inlineHeadCall(Expr body, Ctx ctx) {
+    if (ctx.callees() == null) {
+      return null;
+    }
+    if (body instanceof App app && !app.args().isEmpty()) {
+      Closure callee = ctx.callees().apply(app.fun().key());
+      if (callee == null) {
+        return null;
+      }
+      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx);
+      if (subst == null) {
+        return null;
+      }
+      int[] budget = {SpeculationProfiler.SPECULATION_BUDGET};
+      return substExpr(callee.body(), subst, new ArrayList<>(), budget);
+    }
+    if (body instanceof CaseE c && c.scrut() instanceof App app && !app.args().isEmpty()) {
+      Closure callee = ctx.callees().apply(app.fun().key());
+      if (callee == null) {
+        return null;
+      }
+      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx);
+      if (subst == null) {
+        return null;
+      }
+      List<String> shadow = new ArrayList<>();
+      if (isValueBinder(c.binder())) {
+        shadow.add(c.binder().id().key());
+      }
+      int[] budget = {SpeculationProfiler.SPECULATION_BUDGET};
+      Expr scrut = substExpr(callee.body(), subst, shadow, budget);
+      if (scrut == null) {
+        return null;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), c.alts());
+    }
+    return null;
+  }
+
+  /**
+   * Match callee formals against call actuals. Returns null for
+   * under/oversaturated calls, void formals, unusable actuals, or a callee
+   * result that could not fill a lifted thunk slot.
+   */
+  private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx) {
+    if (callee.args().size() != actuals.size() || callee.args().isEmpty()) {
+      return null;
+    }
+    if (callee.typeReps().size() != 1 || !callee.typeReps().get(0).isRef()) {
+      return null;
+    }
+    Map<String, Arg> subst = new HashMap<>();
+    for (int i = 0; i < callee.args().size(); i++) {
+      Binder formal = callee.args().get(i);
+      if (Codegen.isVoidFormal(formal)) {
+        return null;
+      }
+      if (formal.reps().size() != 1) {
+        return null;
+      }
+      if (!checkArg(actuals.get(i), formal.reps().get(0).isRef(), Map.of(), ctx)) {
+        return null;
+      }
+      subst.put(formal.id().key(), actuals.get(i));
+    }
+    return subst;
+  }
+
+  /**
+   * Substitute formals in a callee body. Inner binders shadow substituted
+   * formals. Returns null past the node budget.
+   */
+  private static Expr substExpr(Expr e, Map<String, Arg> subst, List<String> shadow, int[] budget) {
+    if (budget[0]-- <= 0) {
+      return null;
+    }
+    if (e instanceof App app && app.args().isEmpty()
+        && subst.containsKey(app.fun().key()) && !shadow.contains(app.fun().key())) {
+      Arg actual = subst.get(app.fun().key());
+      if (actual instanceof VarArg va) {
+        return new App(va.id(), List.of());
+      }
+      if (actual instanceof LitArg la) {
+        return new LitE(la.lit());
+      }
+      return null;
+    }
+    if (e instanceof ConE con) {
+      List<Arg> args = new ArrayList<>(con.args().size());
+      for (Arg arg : con.args()) {
+        Arg mapped = substArg(arg, subst, shadow);
+        if (mapped == null) {
+          return null;
+        }
+        args.add(mapped);
+      }
+      return new ConE(con.con(), args, con.argReps());
+    }
+    if (e instanceof OpE op) {
+      List<Arg> args = new ArrayList<>(op.args().size());
+      for (Arg arg : op.args()) {
+        Arg mapped = substArg(arg, subst, shadow);
+        if (mapped == null) {
+          return null;
+        }
+        args.add(mapped);
+      }
+      return new OpE(op.op(), args, op.resultReps(), op.resultTycon());
+    }
+    if (e instanceof App app) {
+      List<Arg> args = new ArrayList<>(app.args().size());
+      for (Arg arg : app.args()) {
+        Arg mapped = substArg(arg, subst, shadow);
+        if (mapped == null) {
+          return null;
+        }
+        args.add(mapped);
+      }
+      return new App(app.fun(), args);
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = substExpr(c.scrut(), subst, shadow, budget);
+      if (scrut == null) {
+        return null;
+      }
+      List<String> inner = new ArrayList<>(shadow);
+      if (isValueBinder(c.binder())) {
+        inner.add(c.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      for (Alt alt : c.alts()) {
+        List<String> altShadow = new ArrayList<>(inner);
+        for (Binder binder : alt.binders()) {
+          if (isValueBinder(binder)) {
+            altShadow.add(binder.id().key());
+          }
+        }
+        Expr rhs = substExpr(alt.rhs(), subst, altShadow, budget);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), alts);
+    }
+    if (e instanceof LitE || e instanceof TickE) {
+      return e;
+    }
+    // LetE and anything else: not inlined (stays lazy on the caller side).
+    return null;
+  }
+
+  private static Arg substArg(Arg arg, Map<String, Arg> subst, List<String> shadow) {
+    if (arg instanceof VarArg va && subst.containsKey(va.id().key())
+        && !shadow.contains(va.id().key())) {
+      return subst.get(va.id().key());
+    }
+    return arg;
+  }
+
+  /** True when {@code key} occurs anywhere in {@code e} (conservative). */
+  private static boolean mentions(Expr e, String key) {
+    return mentions(e, key, new int[] {100000});
+  }
+
+  private static boolean mentions(Expr e, String key, int[] budget) {
+    if (budget[0]-- <= 0) {
+      return true;
+    }
+    if (e instanceof App app) {
+      if (app.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : app.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE con) {
+      for (Arg arg : con.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE op) {
+      for (Arg arg : op.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LitE) {
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (mentions(c.scrut(), key, budget)) {
+        return true;
+      }
+      for (Alt alt : c.alts()) {
+        if (mentions(alt.rhs(), key, budget)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE let) {
+      for (Bind bind : let.binds()) {
+        if (bind.binder().id().key().equals(key)) {
+          return true;
+        }
+        if (bind.rhs() instanceof Closure cl && mentions(cl.body(), key, budget)) {
+          return true;
+        }
+      }
+      return mentions(let.body(), key, budget);
+    }
+    return true;
+  }
+}

@@ -602,6 +602,19 @@ final class Codegen {
   private Set<String> pureCalled = Set.of();
 
   /**
+   * W15-2: per-site optimistic-evaluation outcomes for this emission
+   * (site key to decision reason), for tests and reports. Only non-recursive
+   * {@code let} thunks are classified; recursive groups record a single
+   * lazy marker per bind.
+   */
+  private final Map<String, String> optimisticSites = new LinkedHashMap<>();
+
+  /** Per-site optimistic-evaluation outcomes (site key to decision reason). */
+  Map<String, String> optimisticSiteOutcomes() {
+    return Map.copyOf(optimisticSites);
+  }
+
+  /**
    * Admitted worker-key to entry-block label map of this emission,
    * for the compiler-owned plan-target record. The map reflects the
    * final successful attempt only: each retry round constructs a new
@@ -1646,6 +1659,16 @@ final class Codegen {
      * exact recorded {@link Local} slot skips {@code Abi.ENTER}.
      */
     final Set<Local> knownWhnf = Collections.newSetFromMap(new IdentityHashMap<>());
+    /**
+     * W15-2: statically proven constructor per slot for eagerly-evaluated
+     * bindings (same slot-identity discipline as {@link #knownWhnf}): an
+     * entry means the slot holds a direct {@code Con} of exactly this
+     * constructor, so a selector over the slot needs no tag proof. Entries
+     * are single-assignment per slot (slots are never reused within a
+     * method); map restores never remove them because slot values survive
+     * name-scope restores. Absence of an entry simply keeps the lazy path.
+     */
+    final Map<Local, Ident> optimisticCtors = new IdentityHashMap<>();
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
     /**
@@ -6538,13 +6561,15 @@ final class Codegen {
     List<ThunkPlan> plans = new ArrayList<>();
     // Bind every thunk local first so recursive free refs resolve to slots.
     // Rec groups may already hold slots from preRegisterRecClosures (R-1).
+    // W15-2: BlockSpecs are created in the allocation loop below (lazy binds
+    // only), so eagerly-evaluated binds never consume a block or a label; a
+    // group with no eager bind keeps byte-identical labels.
     for (Bind b : thunks) {
-      BlockSpec spec = newBlock(Abi.THUNK, b.binder().id().pretty());
       Local slot = m.locals.get(b.binder().id().key());
       if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
         slot = m.bind(b.binder());
       }
-      plans.add(new ThunkPlan(b, spec, slot, List.of(), false));
+      plans.add(new ThunkPlan(b, null, slot, List.of(), false));
     }
     List<ThunkPlan> withFree = new ArrayList<>();
     for (ThunkPlan p : plans) {
@@ -6559,16 +6584,51 @@ final class Codegen {
         }
         free.add(v);
       }
-      p.spec().captureWordsFullWidth = captureWordsFullWidth(m, free, p.bind().binder().id());
-      withFree.add(new ThunkPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), false));
+      withFree.add(new ThunkPlan(p.bind(), null, p.slot(), List.copyOf(free), false));
     }
     plans = withFree;
+    // W15-2 optimistic evaluation: per-bind state for the allocation loop.
+    // `available` holds binder keys whose slots are bound AND initialized at
+    // the current emission point (outer scope plus earlier same-group binds
+    // in order); later siblings and sibling constructors/Paps bound
+    // afterwards are excluded, so an eager body can never read an
+    // uninitialized slot.
+    Set<String> available = new LinkedHashSet<>(m.locals.keySet());
+    for (Bind b : thunks) {
+      available.remove(b.binder().id().key());
+    }
+    Map<String, Boolean> optimisticRefOf = new HashMap<>();
+    Set<String> optimisticEvaluated = new HashSet<>();
+    for (Map.Entry<String, Local> e : m.locals.entrySet()) {
+      optimisticRefOf.put(e.getKey(), e.getValue().ref());
+      if (m.knownWhnf.contains(e.getValue())) {
+        optimisticEvaluated.add(e.getKey());
+      }
+    }
+    java.util.function.Function<String, Closure> optimisticCallees = null;
+    if (!let.rec()) {
+      optimisticCallees = key -> {
+        Closure c = topFns.get(key);
+        if (c == null || c.args().isEmpty() || !entryLabel.containsKey(key)) {
+          return null;
+        }
+        Verdict v = verdicts.get(key);
+        if (v == null || v.refusal() != null) {
+          return null;
+        }
+        return c;
+      };
+    }
+    java.util.function.Function<String, Closure> callees = optimisticCallees;
     // Allocate Thunk objects first so recursive free refs can name siblings.
     // A non-recursive let's free variables are already bound and initialized,
     // so its small-shape thunks allocate directly through the flat factories
     // with the environment filled at construction; recursive groups keep
     // `new Thunk` so every sibling reference lands in its slot before any
     // sibling (or Pap) reads it, with environments filled afterwards.
+    // W15-2: a non-recursive thunk whose body classifies total/cheap (Tier 1)
+    // or bounded-speculative-total (Tier 2) evaluates inline here with zero
+    // Thunk allocation instead; every other bind keeps the exact legacy path.
     for (int i = 0; i < plans.size(); i++) {
       ThunkPlan p = plans.get(i);
       CodeBuilder cb = m.cb;
@@ -6578,17 +6638,65 @@ final class Codegen {
       for (Ident v : p.free()) {
         (envLocals.get(v.key()).ref() ? refs : words).add(v);
       }
+      String bindKey = p.bind().binder().id().key();
+      OptimisticEval.Decision optimistic = null;
+      if (!let.rec() && p.slot() != null && p.slot().ref()) {
+        Set<String> staticRefs = new HashSet<>();
+        for (Ident v : p.free()) {
+          if (!v.isLocal()) {
+            try {
+              if (admission.top(v) != null
+                  || doc.constructors().containsKey(Admission.conKeyOfWorker(v))) {
+                staticRefs.add(v.key());
+              }
+            } catch (RuntimeException e) {
+              // Not a resolvable program reference: stays lazy below.
+            }
+          }
+        }
+        java.util.function.Function<String, Ident> ctorOf = key -> {
+          Local found = m.locals.get(key);
+          return found == null ? null : m.optimisticCtors.get(found);
+        };
+        OptimisticEval.Ctx ctx = new OptimisticEval.Ctx(bindKey, Set.copyOf(available),
+            Set.copyOf(optimisticEvaluated), Map.copyOf(optimisticRefOf),
+            ctorOf, doc.constructors(), callees, staticRefs,
+            doc.module() + "::" + bindKey);
+        optimistic = OptimisticEval.classify(((Closure) p.bind().rhs()).body(), ctx);
+        optimisticSites.put(doc.module() + "::" + bindKey, optimistic.reason());
+        if (optimistic.eager()) {
+          Ident produced = emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
+          // W8-3 Cause A: the slot now holds a direct WHNF value, so later
+          // uses skip ENTER through the proven path.
+          m.knownWhnf.add(p.slot());
+          if (produced != null) {
+            m.optimisticCtors.put(p.slot(), produced);
+          }
+          available.add(bindKey);
+          optimisticRefOf.put(bindKey, true);
+          optimisticEvaluated.add(bindKey);
+          plans.set(i, new ThunkPlan(p.bind(), null, p.slot(), p.free(), true));
+          continue;
+        }
+      } else if (p.slot() != null) {
+        optimisticSites.put(doc.module() + "::" + bindKey,
+            let.rec() ? "lazy:recursive-group" : "lazy:non-reference-slot");
+      }
+      BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      spec.captureWordsFullWidth =
+          captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
       if (!let.rec() && isSmallFlatShape(words.size(), refs.size())) {
-        emitFlatThunkAlloc(cb, p, words, refs, envLocals);
+        emitFlatThunkAlloc(cb, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), false), words,
+            refs, envLocals);
         // P1: flat factories still build a Thunk object: never WHNF.
         if (p.slot() != null) {
           m.knownWhnf.remove(p.slot());
         }
-        plans.set(i, new ThunkPlan(p.bind(), p.spec(), p.slot(), p.free(), true));
+        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), true));
       } else {
         cb.new_(CD_THUNK);
         cb.dup();
-        infoLoad(p.spec().label).accept(cb);
+        infoLoad(spec.label).accept(cb);
         cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
         cb.astore(p.slot().slot());
         // P1: Thunk slots never hold WHNF (not even after evaluation: the
@@ -6601,12 +6709,21 @@ final class Codegen {
         // `new Thunk(info)` already initializes the empty environment, so a
         // capture-free plan needs no fill even in a recursive group.
         boolean filled = words.isEmpty() && refs.isEmpty();
-        plans.set(i, new ThunkPlan(p.bind(), p.spec(), p.slot(), p.free(), filled));
+        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), filled));
+      }
+      available.add(bindKey);
+      if (p.slot() != null) {
+        optimisticRefOf.put(bindKey, p.slot().ref());
       }
     }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
     for (ThunkPlan p : plans) {
+      if (p.spec() == null) {
+        // W15-2 eager bind: evaluated inline in the allocation loop above;
+        // no block, no body, no environment to fill.
+        continue;
+      }
       Closure cl = (Closure) p.bind().rhs();
       BlockSpec spec = p.spec();
       List<Rep> paramReps = new ArrayList<>();
@@ -6649,6 +6766,350 @@ final class Codegen {
   /** Flat inline shapes: at most one word lane and two reference lanes. */
   private static boolean isSmallFlatShape(int wordCount, int refCount) {
     return (wordCount == 0 && refCount <= 2) || (wordCount == 1 && refCount <= 1);
+  }
+
+  /**
+   * W15-2: evaluate an optimistic-evaluation bind inline into {@code slot}.
+   * The body was classified total/cheap (Tier 1) or bounded-speculative-total
+   * (Tier 2) by {@link OptimisticEval}; this emits the same straight-line
+   * bytecode the lazy thunk body would execute on first entry, but at
+   * let-entry with zero {@code Thunk} allocation. Returns the produced
+   * constructor when the value is statically a constructor application.
+   * Every accepted shape is revalidated here and fails the compile on any
+   * mismatch, so a classifier bug can only break compilation, never runtime
+   * bottom preservation.
+   */
+  private Ident emitOptimisticEager(Bind b, Local slot, Expr tree, OptimisticEval.Ctx ctx,
+      Method m) throws Failure {
+    return emitEagerRef(tree, slot, ctx, m);
+  }
+
+  /**
+   * W15-2: statically proven constructor for a name in the current scope, or
+   * null. Resolves through the live slot so shadowing and scope restores
+   * stay sound; a miss simply keeps the lazy path.
+   */
+  private Ident optimisticCtorOf(String key, Method m) {
+    Local found = m.locals.get(key);
+    return found == null ? null : m.optimisticCtors.get(found);
+  }
+
+  /**
+   * W15-2: emit a lifted-valued eager tree into {@code slot}. Case binders
+   * are bound as ordinary locals (snapshotted and restored per case below),
+   * so {@link #argVal} and {@link #allocate} work unchanged. Returns the
+   * produced constructor, or null when the constructor is not statically
+   * known.
+   */
+  private Ident emitEagerRef(Expr e, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    if (e instanceof ConE con) {
+      Constructor desc = doc.constructors().get(con.con().key());
+      if (desc == null) {
+        throw new Failure("optimistic constructor " + con.con() + " has no descriptor");
+      }
+      allocate(con.con(), con.args(), m);
+      m.cb.astore(slot.slot());
+      return con.con();
+    }
+    if (e instanceof App app && app.args().isEmpty()) {
+      Local src = m.local(app.fun());
+      if (!src.ref() || !slot.ref()) {
+        throw new Failure("optimistic copy bank mismatch for " + app.fun());
+      }
+      load(new Val(src, null), m.cb);
+      store(slot, m.cb);
+      return optimisticCtorOf(app.fun().key(), m);
+    }
+    if (e instanceof CaseE c) {
+      return emitEagerCase(c, slot, ctx, m);
+    }
+    throw new Failure("optimistic evaluation reached a non-eager shape: " + e);
+  }
+
+  /**
+   * W15-2: emit an eager case tree. Map snapshots around the whole case keep
+   * sibling alternatives and outer scopes sound under shadowing: every name
+   * bound here is invisible outside this subtree.
+   */
+  private Ident emitEagerCase(CaseE c, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    Map<String, Local> savedLocals = new HashMap<>(m.locals);
+    Map<String, Rep> savedReps = new HashMap<>(m.repEnv);
+    try {
+      String t = c.altType().t();
+      if (t.equals("prim")) {
+        return emitEagerPrimCase(c, slot, ctx, m);
+      }
+      if (t.equals("alg") || t.equals("poly")) {
+        return emitEagerAlgCase(c, slot, ctx, m);
+      }
+      throw new Failure("optimistic evaluation reached a " + t + " case");
+    } finally {
+      m.locals.clear();
+      m.locals.putAll(savedLocals);
+      m.repEnv.clear();
+      m.repEnv.putAll(savedReps);
+    }
+  }
+
+  /** W15-2: bind a case binder as an ordinary local when it carries a value. */
+  private Local bindEagerBinder(Binder binder, Method m) throws Failure {
+    if (binder.reps().size() != 1 || binder.reps().get(0).isVoid()) {
+      return null;
+    }
+    return m.bind(binder);
+  }
+
+  /** W15-2: primitive case over a total scrutinee with total alternatives. */
+  private Ident emitEagerPrimCase(CaseE c, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    Local temp = emitEagerWord(c.scrut(), m);
+    Local bound = null;
+    if (c.binder().reps().size() == 1 && !c.binder().reps().get(0).isVoid()) {
+      if (c.binder().reps().get(0).isRef()) {
+        throw new Failure("optimistic primitive case binds a reference");
+      }
+      bound = m.bind(c.binder());
+      load(new Val(temp, null), m.cb);
+      store(bound, m.cb);
+    }
+    List<Alt> lits = new ArrayList<>();
+    Alt deflt = null;
+    for (Alt alt : c.alts()) {
+      if (alt.c().equals("lit")) {
+        if (alt.lit() == null) {
+          throw new Failure("optimistic literal case has no literal");
+        }
+        lits.add(alt);
+      } else if (alt.c().equals("default")) {
+        if (deflt != null) {
+          throw new Failure("optimistic case has two defaults");
+        }
+        deflt = alt;
+      } else {
+        throw new Failure("optimistic primitive case has a " + alt.c() + " alternative");
+      }
+    }
+    boolean single = lits.size() + (deflt == null ? 0 : 1) == 1;
+    Label done = m.cb.newLabel();
+    Ident produced = null;
+    for (Alt alt : lits) {
+      Label next = m.cb.newLabel();
+      compareLiteral(m.cb, temp, alt.lit());
+      m.cb.ifne(next);
+      Ident arm = emitEagerRef(alt.rhs(), slot, ctx, m);
+      if (single) {
+        produced = arm;
+      }
+      m.cb.goto_(done);
+      m.cb.labelBinding(next);
+    }
+    if (deflt != null) {
+      Ident arm = emitEagerRef(deflt.rhs(), slot, ctx, m);
+      produced = single ? arm : null;
+    } else {
+      otherwise(null, null, m);
+    }
+    m.cb.labelBinding(done);
+    return produced;
+  }
+
+  /** W15-2: default-only dispatch over an evaluated reference, or a selector. */
+  private Ident emitEagerAlgCase(CaseE c, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    List<Alt> datas = new ArrayList<>();
+    Alt deflt = null;
+    for (Alt alt : c.alts()) {
+      if (alt.c().equals("data")) {
+        datas.add(alt);
+      } else if (alt.c().equals("default")) {
+        if (deflt != null) {
+          throw new Failure("optimistic case has two defaults");
+        }
+        deflt = alt;
+      } else {
+        throw new Failure("optimistic algebraic case has a " + alt.c() + " alternative");
+      }
+    }
+    if (!(c.scrut() instanceof App scrut) || !scrut.args().isEmpty()) {
+      throw new Failure("optimistic algebraic case has a non-variable scrutinee");
+    }
+    Local src = m.local(scrut.fun());
+    if (!src.ref()) {
+      throw new Failure("optimistic algebraic case scrutinee is not a reference");
+    }
+    if (datas.isEmpty()) {
+      if (deflt == null) {
+        throw new Failure("optimistic algebraic case has no alternative");
+      }
+      Local bound = bindEagerBinder(c.binder(), m);
+      if (bound != null) {
+        if (!bound.ref()) {
+          throw new Failure("optimistic algebraic case binds a word");
+        }
+        load(new Val(src, null), m.cb);
+        store(bound, m.cb);
+        Ident scrutCtor = optimisticCtorOf(scrut.fun().key(), m);
+        if (scrutCtor != null) {
+          m.optimisticCtors.put(bound, scrutCtor);
+        }
+      }
+      return emitEagerRef(deflt.rhs(), slot, ctx, m);
+    }
+    if (datas.size() != 1) {
+      throw new Failure("optimistic selector has several constructors");
+    }
+    Alt data = datas.get(0);
+    Ident ctor = optimisticCtorOf(scrut.fun().key(), m);
+    if (ctor == null || data.con() == null || !data.con().key().equals(ctor.key())) {
+      throw new Failure("optimistic selector has no proven constructor");
+    }
+    Constructor desc = doc.constructors().get(ctor.key());
+    if (desc == null || desc.fieldReps() == null
+        || data.binders().size() != desc.fieldReps().size()) {
+      throw new Failure("optimistic selector has no descriptor");
+    }
+    for (int i = 0; i < data.binders().size(); i++) {
+      Binder binder = data.binders().get(i);
+      Rep field = desc.fieldReps().get(i);
+      if (field == null || field.isVoid() || binder.reps().size() != 1
+          || binder.reps().get(0).isVoid()
+          || binder.reps().get(0).isRef() != field.isRef()) {
+        throw new Failure("optimistic selector field " + i + " mismatches its binder");
+      }
+    }
+    if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
+      throw new Failure("optimistic selector copies no field");
+    }
+    boolean field = false;
+    for (Binder binder : data.binders()) {
+      if (binder.id().key().equals(rhs.fun().key())) {
+        if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
+          throw new Failure("optimistic selector copies a word field");
+        }
+        field = true;
+      }
+    }
+    if (!field) {
+      throw new Failure("optimistic selector copies no field");
+    }
+    // Describe every constructor matched here, so the linker knows it even
+    // when this module never allocates one (mirrors the lazy dispatch).
+    cons.computeIfAbsent(data.con().key(), x -> cons.size());
+    Local tag = m.alloc(false);
+    m.cb.aload(src.slot());
+    m.cb.checkcast(CD_CON);
+    m.cb.getfield(CD_CON, "info", CD_INFO);
+    m.cb.getfield(CD_INFO, "tag", CD_int);
+    m.cb.i2l();
+    m.cb.lstore(tag.slot());
+    Label next = m.cb.newLabel();
+    Label done = m.cb.newLabel();
+    m.cb.lload(tag.slot());
+    m.cb.ldc((long) desc.tag());
+    m.cb.lcmp();
+    m.cb.ifne(next);
+    readFields(src, desc, data.binders(), m);
+    Ident produced = emitEagerRef(data.rhs(), slot, ctx, m);
+    m.cb.goto_(done);
+    m.cb.labelBinding(next);
+    if (deflt != null) {
+      emitEagerRef(deflt.rhs(), slot, ctx, m);
+      produced = null;
+    } else {
+      otherwise(null, null, m);
+    }
+    m.cb.labelBinding(done);
+    return produced;
+  }
+
+  /**
+   * W15-2: emit an unboxed-word eager tree into a fresh local, mirroring the
+   * generic primop path exactly (same emitter, same slot resolution, same
+   * method-limit accounting), so the bytecode matches what the lazy thunk
+   * body would execute on first entry.
+   */
+  private Local emitEagerWord(Expr e, Method m) throws Failure {
+    if (e instanceof App app && app.args().isEmpty()) {
+      Local src = m.local(app.fun());
+      if (src.ref()) {
+        throw new Failure("optimistic word use names a reference");
+      }
+      Local temp = m.alloc(false);
+      load(new Val(src, null), m.cb);
+      store(temp, m.cb);
+      return temp;
+    }
+    if (e instanceof LitE lit) {
+      Val v = literal(lit.lit());
+      if (v.local() != null || v.word() == null) {
+        throw new Failure("optimistic literal has no word value");
+      }
+      Local temp = m.alloc(false);
+      m.cb.ldc(v.word());
+      m.cb.lstore(temp.slot());
+      return temp;
+    }
+    if (e instanceof OpE op) {
+      Primops.Spec spec = Primops.specOrNull(op.op().name());
+      if (spec == null) {
+        throw new Failure("optimistic primop " + op.op().name() + " has no spec");
+      }
+      if (op.args().size() != spec.arity()) {
+        throw new Failure("optimistic primop " + op.op().name() + " arity mismatch");
+      }
+      if (handlers().get(op.op().name()) != null) {
+        throw new Failure("optimistic primop " + op.op().name() + " needs its handler");
+      }
+      if (Primops.isControlEffect(op.op().name())) {
+        throw new Failure("optimistic primop " + op.op().name() + " is a control effect");
+      }
+      for (Rep rep : spec.argReps()) {
+        if (rep.isVoid()) {
+          throw new Failure("optimistic primop " + op.op().name() + " has a void lane");
+        }
+      }
+      int words = 0;
+      for (int i = 0; i < spec.resultReps().size(); i++) {
+        if (!spec.resultReps().get(i).isVoid()) {
+          if (spec.resultIsRef(i)) {
+            throw new Failure("optimistic primop " + op.op().name() + " has a reference result");
+          }
+          words++;
+        }
+      }
+      if (words != 1) {
+        throw new Failure("optimistic primop " + op.op().name() + " has no single word result");
+      }
+      int[] argSlots = new int[spec.argSlots()];
+      int ai = 0;
+      for (int i = 0; i < op.args().size(); i++) {
+        if (spec.argReps().get(i).isVoid()) {
+          continue;
+        }
+        Val v = argVal(op.args().get(i), m);
+        if (v.ref() != spec.argIsRef(i)) {
+          throw new Failure("optimistic primop " + op.op().name() + " argument " + i + " bank mismatch");
+        }
+        if (v.local() != null) {
+          argSlots[ai++] = v.local().slot();
+        } else if (v.word() != null) {
+          Local t = m.alloc(false);
+          m.cb.ldc(v.word());
+          m.cb.lstore(t.slot());
+          argSlots[ai++] = t.slot();
+        } else {
+          throw new Failure("optimistic primop " + op.op().name() + " argument " + i + " has no value");
+        }
+      }
+      ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(),
+          32 + argSlots.length * 8 + 8);
+      Local result = m.alloc(false);
+      spec.emitter().emit(m.cb, argSlots, new int[] {result.slot()});
+      return result;
+    }
+    throw new Failure("optimistic evaluation reached a non-word shape: " + e);
   }
 
   /** Allocate a small-shape non-recursive thunk through a flat factory. */
