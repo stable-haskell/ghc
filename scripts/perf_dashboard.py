@@ -48,6 +48,72 @@ PRE_WAVE1_COMMIT = "d860ad7db"
 PRE_WAVE1_LABEL = "Pre-Wave-1/2 baseline (feat/bench-full-jvm-campaign)"
 PRE_WAVE1_TIMESTAMP = "2026-11-09T00:00:00Z"
 
+# Short ``wave-N`` display labels for snapshot ids.
+#
+# ``<date>-pre-wave1`` (any ``pre-wave*``) renders as ``baseline``;
+# ``.*post-wave(\d+).*`` renders as ``wave-N``. Arbitrary synthetic ids
+# that match neither pattern (e.g. ``"W" * 64`` or Unicode probes in the
+# bounding-box unit tests) pass through unchanged so those tests keep
+# exercising the exact truncation geometry they were written for.
+_PRE_WAVE_RE = re.compile(r"pre-wave\s*(\d*)", re.IGNORECASE)
+_POST_WAVE_RE = re.compile(r"post-wave\s*(\d+)", re.IGNORECASE)
+
+
+def _wave_base_label(snap_id: str) -> str | None:
+    """Base wave label for *snap_id*, or None when it is not wave-like."""
+    if not isinstance(snap_id, str):
+        return None
+    pre = _PRE_WAVE_RE.search(snap_id)
+    if pre:
+        digits = pre.group(1)
+        if digits in ("", "1"):
+            return "baseline"
+        return "wave-0"
+    post = _POST_WAVE_RE.search(snap_id)
+    if post:
+        try:
+            return f"wave-{int(post.group(1))}"
+        except ValueError:
+            return None
+    return None
+
+
+def short_wave_label(
+    snap_id: str, seen_counts: dict[str, int] | None = None
+) -> str:
+    """Ultra-short display label for a snapshot id.
+
+    ``pre-wave1`` -> ``"baseline"``; ``post-waveN`` -> ``"wave-N"``.
+    Ids that match neither pattern return unchanged (fallback for
+    synthetic bounding-box / Unicode unit-test ids).
+
+    When *seen_counts* is supplied, duplicate base labels are
+    disambiguated online: the first keeps the base (``wave-5``), later
+    ones gain an ultra-short letter suffix (``wave-5b``, ``wave-5c``).
+    Non-wave fallback ids never consume counts, so repeated ``"W"*64``
+    probes keep returning the identical string.
+    """
+    base = _wave_base_label(snap_id)
+    if base is None:
+        return snap_id
+    if seen_counts is None:
+        return base
+    count = seen_counts.get(base, 0)
+    seen_counts[base] = count + 1
+    if count == 0:
+        return base
+    return f"{base}{chr(ord('a') + count)}"
+
+
+def snapshot_short_labels(snapshots: list[dict]) -> list[str]:
+    """Short display labels for *snapshots* in order (shared counts)."""
+    seen: dict[str, int] = {}
+    return [
+        short_wave_label(str(s.get("id", "")), seen_counts=seen)
+        for s in snapshots
+    ]
+
+
 # Classifications that never qualify as paired measurements, even with a
 # positive ratio and >= 2 blocks (INV-TEST-002). ``blocked:*`` prefixes are
 # handled by startswith check in _is_bad_classification.
@@ -80,6 +146,148 @@ _MAX_LOG10 = math.log10(2000.0)
 
 _OK_NOFIB_STATUS = "ok (byte-identical)"
 _UNPAIRED_TOKENS = {"n/a", "na", "none", "null", "unresolved", "missing", "—", "-", ""}
+
+# Curated high-level compiler & RTS optimization summaries per wave.
+# Keys are short labels (``baseline``, ``wave-2`` .. ``wave-15``).
+# Renderers look up the disambiguated short label's base (``wave-5b`` ->
+# ``wave-5``) and fall back to ``snap["label"]`` for unknown futures.
+WAVE_OPTIMIZATIONS: dict[str, str] = {
+    "baseline": (
+        "Initial full-backend JVM baseline before optimization waves "
+        "(boxing closures, reflective/table dispatch, `BigInteger` "
+        "conversions, G1GC 12B headers)."
+    ),
+    "wave-2": (
+        "Wave 1 + Wave 2 — direct tail-call loops, basic "
+        "constructor/thunk fast paths, initial RTS dispatch cleanup."
+    ),
+    "wave-3": (
+        "`-XX:-DontCompileHugeMethods` C2 cliff fix, initial primop & "
+        "RTS dispatch specialization, first NoFib baseline (`111/118`)."
+    ),
+    "wave-4": (
+        "Direct intra-module calls, `BigNat` fast paths, `ByteArray` "
+        "bulk copy/compare intrinsics, `MVar`/`Scheduler` contention "
+        "reduction (`112/118` NoFib)."
+    ),
+    "wave-5": (
+        "`-O2` closure optimization, 44 `BigNat` intrinsics, thread "
+        "census & exception unwind fast paths (`114/118` NoFib)."
+    ),
+    "wave-6": (
+        "Flat-capture `Thunk` factories, `BigNat`/`Show` fast paths, "
+        "FFI & `STM` contention improvements on silent host `darwin-3`."
+    ),
+    "wave-7": (
+        "Boot-archive refresh, specialized `Con1`/`Con2` constructors, "
+        "`STM`/`MVar` wakeup fast paths, `ByteArray`/`Addr` bulk primitives."
+    ),
+    "wave-8": (
+        "$O(1)$ `ThrowToWaitIndex`, unboxed `Integer` (`IS`/`NS`) fast "
+        "paths, proven-WHNF skip analysis, FFI `DowncallPlan` caching."
+    ),
+    "wave-9": (
+        "Pure-limb `BigNat` arithmetic, `List`/`ThreadId` intrinsics, "
+        "inline join/case regions, `PAP`/stack drain fast paths, "
+        "packaged `fastRuntime` default."
+    ),
+    "wave-10": (
+        "Capability owner-inbox ingress, 511-rep canonical `PAP`/`Apply`, "
+        "Knuth-D `BigNat` division & $10^{19}$ `Show`, hoisted "
+        "`PAP`/`Addr` scalarization, single-downcall FFI, inline `MVar`."
+    ),
+    "wave-11": (
+        "Scalar `b<N>$direct` entrypoints, `tableswitch`/`lookupswitch` "
+        "`case`, single-cast `readFields`, `Base` `Int` intrinsics, "
+        "zero-box `BigNatOps` + Stein binary GCD + D&C `show`, FFM "
+        "`critical(false)` + arity 0..6 unboxed downcalls, flat-slice "
+        "`ContinuationCapture`, flat 1-2 capture `Pap`/`Apply`, JDK 25 "
+        "`-XX:+UseCompactObjectHeaders`."
+    ),
+    "wave-12": (
+        "JDK 25 GC/JIT matrix (`ParallelGC NewRatio=1`, `ZGC`, GraalVM 25 "
+        "PEA), FFM `critical(true)` zero-pin heap `ByteArray` downcalls, "
+        "basic-block allocation-charge coalescing & nursery buffering, "
+        "hoisted local `fuel` + cold `reserveFailed` outlining + multi-join "
+        "state machines + cross-module `Info` direct entries, 16-24B slim "
+        "`Con` + `CHARLIKE`/`INTLIKE` tables, Montgomery `BigNat` "
+        "`powMod`, thin native C launcher bypassing `Reexec`."
+    ),
+    "wave-13": (
+        "`RtsSwitchPoints` whole-world speculation, `ADR 0022` D2a "
+        "lock-free unpinned `ByteArray` (striped-epoch + exact-width "
+        "`MemorySegment` lanes), `ADR 0012` §1a/§3a `Loader` "
+        "`BootstrapMethods` sandboxing + `invokedynamic` `ApplyBootstrap` "
+        "PIC with bound `$direct` handles + 16-24B slim `Addr` & 2-lane "
+        "`(owner, offset)` `Addr#` ABI, zero-alloc `Apply` saturation."
+    ),
+    "wave-14": (
+        "`ADR 0013` sealed flat-capture `Thunk` + single-word multiplexed "
+        "`stateOrPayload` `VarHandle` + `SP_SINGLE_CAPABILITY` fast "
+        "blackholing, `GOAL-0023` `Capability`-local 256-slot scratch "
+        "registers + unmounted `Fiber` parked handoff slots, "
+        "`SP_NO_PROMPTS` shadow-slot lazy frame materialization + "
+        "`$pure` unboxed leaf workers."
+    ),
+    "wave-15": (
+        "Runtime `defineHiddenClass` `Pap`/dictionary specialization "
+        "(`PapSpecializer`), Ennals–Peyton Jones optimistic evaluation "
+        "(`SpeculationProfiler`), CoW $O(1)$ prompt-segmented one-shot "
+        "stacks, lazy cold-shard loading + JDK 25 Project Leyden "
+        "`-XX:AOTCache` + Valhalla `value class` carrier probe + GraalVM "
+        "Truffle Bytecode-DSL guest engine prototype."
+    ),
+}
+# Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
+WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
+WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
+
+
+def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
+    """Curated summary for a (possibly suffixed) short label.
+
+    ``wave-5b`` resolves via its base ``wave-5``; unknown labels fall
+    back to the snapshot's own ``label`` (or ``""``).
+    """
+    base = short_label
+    if short_label not in WAVE_OPTIMIZATIONS:
+        import re as _re
+
+        m = _re.match(r"^(wave-\d+|baseline)[a-z]$", short_label)
+        if m:
+            base = m.group(1)
+    return WAVE_OPTIMIZATIONS.get(base, fallback_label or "")
+
+
+# Distinct accessible NoFib wave colors, cool-to-warm in snapshot order.
+# The latest wave renders crisp ``#0f766e`` at full opacity / r=4; earlier
+# waves render semi-transparent at r=3. Add more entries if >12 NoFib
+# waves are ever ingested (the accessor wraps around).
+WAVE_NOFIB_COLORS: list[str] = [
+    "#94a3b8",
+    "#60a5fa",
+    "#38bdf8",
+    "#22d3ee",
+    "#2dd4bf",
+    "#34d399",
+    "#a3e635",
+    "#facc15",
+    "#fb923c",
+    "#f87171",
+    "#dc2626",
+    "#0f766e",
+]
+
+NOFIB_CATEGORY_ORDER: list[str] = ["imaginary", "spectral", "shootout", "real"]
+
+
+def wave_nofib_color(index: int, total: int) -> str:
+    """Color for the *index*-th NoFib wave (chronological order)."""
+    if not WAVE_NOFIB_COLORS:
+        return "#0f766e"
+    if total > 0 and index == total - 1:
+        return "#0f766e"
+    return WAVE_NOFIB_COLORS[index % len(WAVE_NOFIB_COLORS)]
 
 
 # --------------------------------------------------------------------------
@@ -1054,9 +1262,11 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
 
     Every ``line [...]`` series holds strictly numeric floats: a series is
     emitted only when all its snapshots have numeric values, so no ``null``
-    token ever reaches the ``xychart-beta`` grammar.
+    token ever reaches the ``xychart-beta`` grammar. Visible x-axis labels
+    use ultra-short ``wave-N`` display names; full ids live in the
+    Snapshots provenance table.
     """
-    labels = [s["id"] for s in snapshots]
+    labels = snapshot_short_labels(snapshots)
     warm = [
         (s.get("suite_summary") or {}).get("log10_geomean_warm_ratio") for s in snapshots
     ]
@@ -1101,8 +1311,11 @@ def mermaid_cell_chart(
     Only cells with a valid numeric ratio in BOTH snapshots are plotted, so
     every ``bar [...]`` array holds strictly numeric floats and no ``null``
     token ever reaches the ``xychart-beta`` grammar. Unpaired/unresolved
-    cells are listed in a note below the block.
+    cells are listed in a note below the block. Header labels use
+    ultra-short ``wave-N`` display names.
     """
+    old_label = short_wave_label(str(old_label))
+    new_label = short_wave_label(str(new_label))
     paired: list[str] = []
     unpaired: list[str] = []
     for cell_id in sorted(set(old) | set(new)):
@@ -1256,6 +1469,9 @@ def render_markdown(history: dict) -> str:
         out += provenance
         out += [""]
     out += ["", "## Longitudinal trend (log10 geomean)", "", mermaid_trend_chart(snapshots), ""]
+    per_wave_md = render_per_wave_markdown(snapshots)
+    if per_wave_md:
+        out += [per_wave_md, ""]
     if len(snapshots) >= 2:
         old, new = snapshots[0], snapshots[-1]
         old_summary = old.get("suite_summary", {})
@@ -1324,39 +1540,9 @@ def render_markdown(history: dict) -> str:
                 f"{delta_txt} |"
             )
         out += [""]
-    for snap in snapshots:
-        nofib = snap.get("nofib_summary")
-        if not nofib:
-            continue
-        out += [
-            f"## nofib log-scale summary (`{snap.get('id')}`)",
-            "",
-            f"{nofib.get('passed')}/{nofib.get('total')} benchmarks "
-            "`ok (byte-identical)`; failed/oracle-mismatched benchmarks are "
-            "excluded, never averaged in.",
-            "",
-            f"Geomean JVM/Native: **{fmt_ratio(nofib.get('geomean_ratio'))}** "
-            f"(log10 "
-            f"{fmt_log10(nofib.get('log10_geomean_ratio'))}); "
-            f"p10 {fmt_ratio(nofib.get('p10_ratio'))}, p50 "
-            f"{fmt_ratio(nofib.get('p50_ratio'))}, p90 "
-            f"{fmt_ratio(nofib.get('p90_ratio'))}.",
-            "",
-            "| Category | Geomean |",
-            "| --- | --- |",
-        ]
-        for cat, geo in (nofib.get("category_geomeans") or {}).items():
-            out.append(f"| {cat} | {fmt_ratio(geo)} |")
-        slowest = nofib.get("slowest") or {}
-        fastest = nofib.get("fastest") or {}
-        out += [
-            "",
-            f"Slowest: `{slowest.get('benchmark')}` ({slowest.get('category')}) "
-            f"at {fmt_ratio(slowest.get('ratio'))}; fastest: "
-            f"`{fastest.get('benchmark')}` ({fastest.get('category')}) at "
-            f"{fmt_ratio(fastest.get('ratio'))}.",
-            "",
-        ]
+    nofib_md = render_nofib_unified_markdown(snapshots)
+    if nofib_md:
+        out += [nofib_md, ""]
     out += [
         "## Method",
         "",
@@ -1471,17 +1657,18 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x.
 
     Each snapshot gets ONE rotated X label on a single baseline angling
-    down-left (-55deg, end-anchored): the (possibly truncated) id plus a
-    smaller commit suffix, with the complete untruncated id and commit
-    in a <title> child so both stay searchable/hoverable. At -55deg the
-    perpendicular clearance between adjacent anchors is
-    dx * sin(55°) ≈ 23.1px at n=25 within width=880, well above the
-    ~15px typographic box height, so all baselines stay disjoint through
-    n=25 with no width scaling. Visible text is truncated to a
-    conservative ≤210px visual width; left/bottom margins grow from the
-    180/160 baselines to cover the full (ascent, descent) bounding box
-    of the longest visible label, keeping every rotated corner inside
-    0..width/height even for "W"*64.
+    down-left (-55deg, end-anchored): the ultra-short ``wave-N`` display
+    name (``baseline``, ``wave-5b``, ...) plus a smaller commit suffix,
+    with the complete untruncated id and commit in a <title> child so
+    both stay searchable/hoverable. Non-wave fallback ids (``"W"*64``,
+    Unicode probes) render unchanged. At -55deg the perpendicular
+    clearance between adjacent anchors is dx * sin(55°) ≈ 23.1px at n=25
+    within width=880, well above the ~15px typographic box height, so all
+    baselines stay disjoint through n=25 with no width scaling. Visible
+    text is truncated to a conservative ≤210px visual width; left/bottom
+    margins grow from the 180/160 baselines to cover the full (ascent,
+    descent) bounding box of the longest visible label, keeping every
+    rotated corner inside 0..width/height even for "W"*64.
     """
     warm = [
         (s.get("suite_summary") or {}).get("geomean_warm_ratio") for s in snapshots
@@ -1492,16 +1679,18 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     nums = [v for v in warm + cold if isinstance(v, (int, float)) and v > 0]
     if not nums:
         return "<svg><text>No paired data</text></svg>"
-    # Visible display strings: truncate the id/commit to a bounded visual
-    # width while the <title> keeps the complete strings verbatim.
+    # Visible display strings: ultra-short wave labels, truncated to a
+    # bounded visual width, while the <title> keeps the complete id and
+    # commit verbatim (searchable/hoverable).
     displays: list[tuple[str, str, str, str]] = []
-    for snap in snapshots:
+    shorts = snapshot_short_labels(snapshots)
+    for snap, short in zip(snapshots, shorts):
         full_id = str(snap.get("id"))
         full_commit = str(snap.get("commit"))
         commit_disp = _rot_truncate(full_commit, _ROT_COMMIT_BUDGET)
         suffix = f" ({commit_disp})"
         id_disp = _rot_truncate(
-            full_id, _ROT_LABEL_MAX_VISUAL - _rot_visual_width(suffix))
+            short, _ROT_LABEL_MAX_VISUAL - _rot_visual_width(suffix))
         displays.append((full_id, full_commit, id_disp, suffix))
     longest = max(
         [_rot_visual_width(id_disp + suffix) for _, _, id_disp, suffix in displays]
@@ -1612,7 +1801,13 @@ def _dumbbell_order(old: dict, new: dict) -> list[str]:
 
 def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                  width: int = 880, row_h: int = 24) -> str:
-    """Per-cell ○ vs ● comparison on a horizontal log axis (1x..2000x+)."""
+    """Per-cell ○ vs ● comparison on a horizontal log axis (1x..2000x+).
+
+    Hover tooltips lead with ultra-short ``wave-N`` names while keeping
+    the full snapshot ids verbatim for searchability.
+    """
+    old_short = short_wave_label(str(old_label))
+    new_short = short_wave_label(str(new_label))
     cell_ids = _dumbbell_order(old, new)
     if not cell_ids:
         return "<svg><text>No paired data</text></svg>"
@@ -1676,14 +1871,16 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#ffffff" '
                 f'stroke="#6b7280" stroke-width="2">'
-                f"<title>{xml_escape(old_label)}: {fmt_ratio(old_ratio)}</title></circle>"
+                f"<title>{xml_escape(old_short)} ({xml_escape(str(old_label))}): "
+                f"{fmt_ratio(old_ratio)}</title></circle>"
             )
         if new_ratio:
             x = _svg_log_x(new_ratio, margin["l"], plot_w, hi=hi)
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{color}" '
                 f'stroke="{color}">'
-                f"<title>{xml_escape(new_label)}: {fmt_ratio(new_ratio)} "
+                f"<title>{xml_escape(new_short)} ({xml_escape(str(new_label))}): "
+                f"{fmt_ratio(new_ratio)} "
                 f"({xml_escape(tip)})</title></circle>"
             )
             parts.append(
@@ -1760,6 +1957,293 @@ def svg_nofib(nofib: dict, width: int = 880) -> str:
     return "".join(parts)
 
 
+def per_wave_rows(snapshots: list[dict]) -> list[dict]:
+    """One row per ingested snapshot: short label + geomeans + summary.
+
+    The curated summary comes from :data:`WAVE_OPTIMIZATIONS` via the
+    disambiguated short label's base (``wave-5b`` -> ``wave-5``) and
+    falls back to ``snap["label"]`` for unknown future waves.
+    """
+    shorts = snapshot_short_labels(snapshots)
+    rows: list[dict] = []
+    for snap, short in zip(snapshots, shorts):
+        summary = snap.get("suite_summary") or {}
+        nofib = snap.get("nofib_summary") or {}
+        rows.append({
+            "wave": short,
+            "id": str(snap.get("id", "")),
+            "commit": str(snap.get("commit", "")),
+            "warm_geomean": summary.get("geomean_warm_ratio"),
+            "cold_geomean": summary.get("geomean_cold_ratio"),
+            "nofib_geomean": nofib.get("geomean_ratio"),
+            "summary": wave_summary_for_label(
+                short, fallback_label=str(snap.get("label", ""))),
+        })
+    return rows
+
+
+def render_per_wave_markdown(snapshots: list[dict]) -> str:
+    """Markdown ``## Per-wave optimizations`` section with geomeans."""
+    rows = per_wave_rows(snapshots)
+    if not rows:
+        return ""
+    lines = [
+        "## Per-wave optimizations",
+        "",
+        "_High-level compiler & RTS optimizations per wave, with that "
+        "wave's ingested warm/cold/NoFib geomeans._",
+        "",
+        "| Wave | Commit | Warm geomean | Cold geomean | NoFib geomean | "
+        "Optimizations |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        lines.append(
+            f"| `{row['wave']}` | `{row['commit']}` | "
+            f"{fmt_ratio(row['warm_geomean'])} | "
+            f"{fmt_ratio(row['cold_geomean'])} | "
+            f"{fmt_ratio(row['nofib_geomean'])} | "
+            f"{row['summary']} |"
+        )
+    lines += ["", f"_Waves: {', '.join(r['wave'] for r in rows)}._", ""]
+    return "\n".join(lines)
+
+
+def render_per_wave_html(snapshots: list[dict]) -> str:
+    """Styled HTML ``Per-wave optimizations`` section with geomeans."""
+    rows = per_wave_rows(snapshots)
+    if not rows:
+        return ""
+    cells = "".join(
+        "<tr>"
+        f"<td><code>{xml_escape(r['wave'])}</code></td>"
+        f"<td><code>{xml_escape(r['commit'])}</code></td>"
+        f"<td class='num'>{fmt_ratio(r['warm_geomean'])}</td>"
+        f"<td class='num'>{fmt_ratio(r['cold_geomean'])}</td>"
+        f"<td class='num'>{fmt_ratio(r['nofib_geomean'])}</td>"
+        f"<td style='text-align:left'>{xml_escape(r['summary'])}</td>"
+        "</tr>"
+        for r in rows
+    )
+    return (
+        "<h2>Per-wave optimizations</h2>"
+        '<p class="legend">High-level compiler &amp; RTS optimizations per '
+        "wave, with that wave's ingested warm/cold/NoFib geomeans. "
+        "Full snapshot ids and commits stay in the Snapshots table above.</p>"
+        "<table><tr><th>Wave</th><th>Commit</th><th>Warm geomean</th>"
+        "<th>Cold geomean</th><th>NoFib geomean</th>"
+        "<th style='text-align:left'>Optimizations</th></tr>"
+        f"{cells}</table>"
+    )
+
+
+def _nofib_bearing(snapshots: list[dict]) -> list[dict]:
+    """Snapshots with a non-empty ``nofib_summary`` (chronological)."""
+    return [s for s in snapshots if isinstance(s.get("nofib_summary"), dict)
+            and (s.get("nofib_summary") or {}).get("benchmarks")]
+
+
+def svg_nofib_merged(snapshots: list[dict], width: int = 880) -> str:
+    """Unified color-coded NoFib distribution across waves.
+
+    Each NoFib-bearing snapshot gets its own color (cool-to-warm,
+    latest crisp ``#0f766e``) and its own horizontal sub-lane inside
+    every category row (``imaginary``, ``spectral``, ``shootout``,
+    ``real``). Per-wave points render at the sub-lane center with a
+    deterministic in-lane jitter; each wave's category geomean renders
+    as a short colored vertical tick with a ``wave`` tooltip.
+    """
+    bearing = _nofib_bearing(snapshots)
+    if not bearing:
+        return "<p class='legend'>No per-benchmark nofib data.</p>"
+    shorts = snapshot_short_labels(bearing)
+    total = len(bearing)
+    per_wave: list[dict] = []
+    for snap in bearing:
+        bench = (snap.get("nofib_summary") or {}).get("benchmarks") or {}
+        by_cat: dict[str, list[tuple[str, float]]] = {}
+        for name, info in bench.items():
+            if not isinstance(info, dict):
+                continue
+            ratio = info.get("ratio")
+            if (isinstance(ratio, (int, float))
+                    and math.isfinite(ratio) and ratio > 0):
+                by_cat.setdefault(
+                    str(info.get("category", "unknown")), []).append(
+                        (str(name), float(ratio)))
+        per_wave.append({"by_cat": by_cat,
+                         "geos": ((snap.get("nofib_summary") or {})
+                                  .get("category_geomeans") or {})})
+    cats = [c for c in NOFIB_CATEGORY_ORDER
+            if any(c in w["by_cat"] for w in per_wave)]
+    rest = sorted({c for w in per_wave for c in w["by_cat"]} - set(cats))
+    cats += rest
+    if not cats:
+        return "<p class='legend'>No per-benchmark nofib data.</p>"
+    all_ratios = [r for w in per_wave for vals in w["by_cat"].values()
+                  for _, r in vals]
+    if not all_ratios:
+        return "<p class='legend'>No per-benchmark nofib data.</p>"
+    lo = math.floor(math.log10(min(all_ratios)))
+    hi = math.ceil(math.log10(max(all_ratios)))
+    if hi <= lo:
+        hi = lo + 1
+    margin = {"l": 110, "r": 60, "t": 30, "b": 30}
+    plot_w = width - margin["l"] - margin["r"]
+    row_h = max(84, 16 + 10 * total)
+    height = margin["t"] + margin["b"] + row_h * len(cats)
+
+    def x_of(ratio: float) -> float:
+        return margin["l"] + (math.log10(ratio) - lo) / (hi - lo) * plot_w
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="merged nofib per-benchmark distribution across waves, '
+        'log axis">'
+    ]
+    for tick in LOG_TICKS_HTML:
+        if not (10 ** lo <= tick <= 10 ** hi):
+            continue
+        x = x_of(tick)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+            f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    lane_h = (row_h - 20) / total
+    for ci, cat in enumerate(cats):
+        y0 = margin["t"] + ci * row_h
+        parts.append(
+            f'<text x="{margin["l"] - 8}" y="{y0 + row_h / 2:.1f}" '
+            'text-anchor="end" font-size="12" '
+            f'fill="#1f2937">{xml_escape(cat)}</text>'
+        )
+        for wi in range(total):
+            color = wave_nofib_color(wi, total)
+            short = shorts[wi]
+            lane_y = y0 + 10 + (wi + 0.5) * lane_h
+            latest = wi == total - 1
+            radius = "4" if latest else "3"
+            opacity = "0.95" if latest else "0.55"
+            pts = sorted(per_wave[wi]["by_cat"].get(cat, []),
+                         key=lambda t: (t[1], t[0]))
+            for name, ratio in pts:
+                digest = int(hashlib.sha256(
+                    f"{short}:{name}".encode()).hexdigest()[:8], 16)
+                span = lane_h * 0.32
+                jy = lane_y - span / 2 + (digest % 1000) / 1000.0 * span
+                full_id = str(bearing[wi].get("id", ""))
+                parts.append(
+                    f'<circle cx="{x_of(ratio):.1f}" cy="{jy:.1f}" '
+                    f'r="{radius}" fill="{color}" opacity="{opacity}">'
+                    f"<title>{xml_escape(short)} {xml_escape(name)} "
+                    f"({xml_escape(full_id)}): "
+                    f"{fmt_ratio(ratio)}</title></circle>"
+                )
+            geo = per_wave[wi]["geos"].get(cat)
+            if isinstance(geo, (int, float)) and geo > 0:
+                gx = x_of(float(geo))
+                parts.append(
+                    f'<line x1="{gx:.1f}" y1="{lane_y - lane_h * 0.42:.1f}" '
+                    f'x2="{gx:.1f}" y2="{lane_y + lane_h * 0.42:.1f}" '
+                    f'stroke="{color}" stroke-width="2.5">'
+                    f"<title>{xml_escape(short)} {xml_escape(cat)} geomean: "
+                    f"{fmt_ratio(geo)}</title></line>"
+                )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def nofib_legend_html(shorts: list[str]) -> str:
+    """Color-coded wave legend for the merged NoFib SVG."""
+    total = len(shorts)
+    return (
+        '<p class="legend">'
+        + "".join(
+            f'<span class="swatch" style="background:{wave_nofib_color(i, total)}">'
+            "</span>"
+            f"{xml_escape(short)}"
+            for i, short in enumerate(shorts)
+        )
+        + " · per-wave category geomean ticks in wave colors "
+        "(latest crisp, earlier translucent)</p>"
+    )
+
+
+def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
+    """Single ``4 · nofib distribution across waves`` Markdown section."""
+    bearing = _nofib_bearing(snapshots)
+    if not bearing:
+        return ""
+    shorts = snapshot_short_labels(bearing)
+    lines = [
+        "## 4 · nofib distribution across waves",
+        "",
+        "_Unified color-coded NoFib distribution: one sub-lane per wave in "
+        "each category row (see HTML chart). Full snapshot ids stay in the "
+        "Snapshots table._",
+        "",
+        "| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | "
+        "imaginary | spectral | shootout | real |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for short, snap in zip(shorts, bearing):
+        nofib = snap.get("nofib_summary") or {}
+        cats = nofib.get("category_geomeans") or {}
+        lines.append(
+            f"| `{short}` | {nofib.get('passed')}/{nofib.get('total')} | "
+            f"{fmt_ratio(nofib.get('geomean_ratio'))} | "
+            f"{fmt_ratio(nofib.get('p10_ratio'))} | "
+            f"{fmt_ratio(nofib.get('p50_ratio'))} | "
+            f"{fmt_ratio(nofib.get('p90_ratio'))} | "
+            f"{fmt_ratio(cats.get('imaginary'))} | "
+            f"{fmt_ratio(cats.get('spectral'))} | "
+            f"{fmt_ratio(cats.get('shootout'))} | "
+            f"{fmt_ratio(cats.get('real'))} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_nofib_unified_html(snapshots: list[dict]) -> str:
+    """Single ``4 · nofib distribution across waves`` HTML section."""
+    bearing = _nofib_bearing(snapshots)
+    if not bearing:
+        return ""
+    shorts = snapshot_short_labels(bearing)
+    rows = "".join(
+        "<tr>"
+        f"<td><code>{xml_escape(short)}</code></td>"
+        f"<td class='num'>{(snap.get('nofib_summary') or {}).get('passed')}/"
+        f"{(snap.get('nofib_summary') or {}).get('total')}</td>"
+        f"<td class='num'>{fmt_ratio((snap.get('nofib_summary') or {}).get('geomean_ratio'))}</td>"
+        f"<td class='num'>{fmt_ratio((snap.get('nofib_summary') or {}).get('p10_ratio'))}</td>"
+        f"<td class='num'>{fmt_ratio((snap.get('nofib_summary') or {}).get('p50_ratio'))}</td>"
+        f"<td class='num'>{fmt_ratio((snap.get('nofib_summary') or {}).get('p90_ratio'))}</td>"
+        + "".join(
+            f"<td class='num'>{fmt_ratio(((snap.get('nofib_summary') or {}).get('category_geomeans') or {}).get(cat))}</td>"
+            for cat in ("imaginary", "spectral", "shootout", "real")
+        )
+        + "</tr>"
+        for short, snap in zip(shorts, bearing)
+    )
+    return (
+        "<h2>4 · nofib distribution across waves</h2>"
+        "<p>Unified NoFib distribution across waves: each wave has its own "
+        "color and sub-lane per category; colored ticks mark per-wave "
+        "category geomeans (latest crisp, earlier translucent). "
+        "Failed/oracle-mismatched benchmarks excluded.</p>"
+        f"{nofib_legend_html(shorts)}"
+        f"{svg_nofib_merged(snapshots)}"
+        "<table><tr><th>Wave</th><th>Passed/Total</th>"
+        "<th>Overall geomean</th><th>p10</th><th>p50</th><th>p90</th>"
+        "<th>imaginary</th><th>spectral</th><th>shootout</th>"
+        "<th>real</th></tr>"
+        f"{rows}</table>"
+    )
+
+
 def render_html(history: dict) -> str:
     """Render the self-contained perf-dashboard.html."""
     snapshots = history.get("snapshots", [])
@@ -1786,6 +2270,9 @@ def render_html(history: dict) -> str:
             + "".join(host_provenance_html_items(snapshots))
             + "</ul>"
         )
+    per_wave_html = render_per_wave_html(snapshots)
+    if per_wave_html:
+        parts.append(per_wave_html)
     if len(snapshots) >= 2:
         old, new = snapshots[0], snapshots[-1]
         old_summary = old.get("suite_summary", {})
@@ -1846,25 +2333,9 @@ def render_html(history: dict) -> str:
                 f"<td class='num'>{delta}</td></tr>"
             )
         parts.append("</table>")
-    for snap in snapshots:
-        nofib = snap.get("nofib_summary")
-        if not nofib:
-            continue
-        cat_rows = "".join(
-            f"<tr><td>{xml_escape(cat)}</td><td class='num'>{fmt_ratio(geo)}</td></tr>"
-            for cat, geo in (nofib.get("category_geomeans") or {}).items()
-        )
-        parts += [
-            f"<h2>4 · nofib distribution ({xml_escape(str(snap.get('id')))}: "
-            f"{nofib.get('passed')}/{nofib.get('total')} ok byte-identical)</h2>",
-            f"<p>Geomean <strong>{fmt_ratio(nofib.get('geomean_ratio'))}</strong>; "
-            f"p10 {fmt_ratio(nofib.get('p10_ratio'))}, p50 "
-            f"{fmt_ratio(nofib.get('p50_ratio'))}, p90 "
-            f"{fmt_ratio(nofib.get('p90_ratio'))}. Black ticks mark category "
-            "geomeans. Failed/oracle-mismatched benchmarks excluded.</p>",
-            svg_nofib(nofib),
-            f"<table><tr><th>Category</th><th>Geomean</th></tr>{cat_rows}</table>",
-        ]
+    nofib_html = render_nofib_unified_html(snapshots)
+    if nofib_html:
+        parts.append(nofib_html)
     parts += ["</main></body></html>"]
     return "\n".join(parts)
 

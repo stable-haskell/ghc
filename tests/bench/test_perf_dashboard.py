@@ -1479,5 +1479,248 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
         self.assertIn("No paired data", dash.svg_trend(dead))
 
 
+class ShortWaveLabelTests(unittest.TestCase):
+    def test_baseline_and_wave_numbers(self) -> None:
+        self.assertEqual(
+            dash.short_wave_label("2026-11-09-pre-wave1"), "baseline")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-10-post-wave2"), "wave-2")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-12-post-wave5-darwin3"), "wave-5")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-13-post-wave12-darwin3"),
+            "wave-12")
+
+    def test_fallback_returns_snap_id_unchanged(self) -> None:
+        for weird in ("W" * 64, "W" * 32, "😀" * 13, "漢字テスト" * 8, "plain-id"):
+            self.assertEqual(dash.short_wave_label(weird), weird)
+
+    def test_duplicate_wave5_disambiguated_ultra_short(self) -> None:
+        seen: dict[str, int] = {}
+        first = dash.short_wave_label(
+            "2026-11-11-post-wave5", seen_counts=seen)
+        second = dash.short_wave_label(
+            "2026-11-12-post-wave5-darwin3", seen_counts=seen)
+        self.assertEqual(first, "wave-5")
+        self.assertNotEqual(second, first)
+        self.assertLessEqual(len(second), len("wave-5") + 1)
+        # Distinct and still ultra-short (e.g. "wave-5b").
+        self.assertTrue(second.startswith("wave-5"))
+        third = dash.short_wave_label(
+            "2026-11-12-post-wave5-darwin3", seen_counts=seen)
+        self.assertNotIn(third, (first, second))
+
+    def test_snapshot_short_labels_share_counts(self) -> None:
+        snaps = [
+            {"id": "2026-11-09-pre-wave1"},
+            {"id": "2026-11-11-post-wave5"},
+            {"id": "2026-11-12-post-wave5-darwin3"},
+            {"id": "2026-11-13-post-wave12-darwin3"},
+        ]
+        self.assertEqual(
+            dash.snapshot_short_labels(snaps),
+            ["baseline", "wave-5", "wave-5b", "wave-12"])
+
+    def test_fallback_duplicates_do_not_consume_counts(self) -> None:
+        seen: dict[str, int] = {}
+        self.assertEqual(
+            dash.short_wave_label("W" * 64, seen_counts=seen), "W" * 64)
+        self.assertEqual(
+            dash.short_wave_label("W" * 64, seen_counts=seen), "W" * 64)
+        self.assertEqual(seen, {})
+
+    def test_svg_trend_visible_short_title_full(self) -> None:
+        history = _two_snapshot_history()
+        svg = dash.svg_trend(history["snapshots"])
+        # Visible short labels render; full ids stay in <title> tooltips.
+        self.assertIn("baseline", svg)
+        self.assertIn("wave-2", svg)
+        self.assertIn("2026-11-09-pre-wave1 @ d860ad7db", svg)
+        self.assertIn("2026-11-10-post-wave2 @ 000ccf3c7", svg)
+
+    def test_mermaid_trend_uses_short_labels(self) -> None:
+        history = _two_snapshot_history()
+        block = dash.mermaid_trend_chart(history["snapshots"])
+        self.assertIn('"baseline"', block)
+        self.assertIn('"wave-2"', block)
+
+    def test_mermaid_cell_and_dumbbell_use_short_labels(self) -> None:
+        history = _two_snapshot_history()
+        old = history["snapshots"][0]["cells"]
+        new = history["snapshots"][1]["cells"]
+        block = dash.mermaid_cell_chart(
+            old, new, "2026-11-09-pre-wave1", "2026-11-10-post-wave2")
+        self.assertIn("baseline vs wave-2", block)
+        svg = dash.svg_dumbbell(
+            old, new, "2026-11-09-pre-wave1", "2026-11-10-post-wave2")
+        self.assertIn("baseline", svg)
+        self.assertIn("wave-2", svg)
+        self.assertIn("2026-11-09-pre-wave1", svg)
+        self.assertIn("2026-11-10-post-wave2", svg)
+
+
+class PerWaveOptimizationsTests(unittest.TestCase):
+    def _history(self) -> dict:
+        history = _two_snapshot_history()
+        # Give the second snapshot a nofib geomean so the per-wave row
+        # exercises all three geomean columns.
+        history["snapshots"][1]["nofib_summary"] = {
+            "benchmarks": {},
+            "passed": 1,
+            "total": 2,
+            "geomean_ratio": 5.0,
+            "category_geomeans": {},
+        }
+        return history
+
+    def test_curated_summaries_cover_baseline_through_wave15(self) -> None:
+        for key in ["baseline", "wave-2", "wave-3", "wave-4", "wave-5",
+                    "wave-6", "wave-7", "wave-8", "wave-9", "wave-10",
+                    "wave-11", "wave-12", "wave-13", "wave-14",
+                    "wave-15"]:
+            self.assertIn(key, dash.WAVE_OPTIMIZATIONS, f"missing {key}")
+            self.assertTrue(
+                dash.WAVE_OPTIMIZATIONS[key].strip(), f"empty {key}")
+        # Spot-check anchored content (commit-linked waves + futures).
+        self.assertIn("boxing closures", dash.WAVE_OPTIMIZATIONS["baseline"])
+        self.assertIn("C2 cliff", dash.WAVE_OPTIMIZATIONS["wave-3"])
+        self.assertIn("Montgomery", dash.WAVE_OPTIMIZATIONS["wave-12"])
+        self.assertIn("RtsSwitchPoints", dash.WAVE_OPTIMIZATIONS["wave-13"])
+        self.assertIn("SP_NO_PROMPTS", dash.WAVE_OPTIMIZATIONS["wave-14"])
+        self.assertIn("PapSpecializer", dash.WAVE_OPTIMIZATIONS["wave-15"])
+
+    def test_wave_summary_lookup_with_suffix_and_fallback(self) -> None:
+        self.assertEqual(
+            dash.wave_summary_for_label("wave-5b", fallback_label="x"),
+            dash.WAVE_OPTIMIZATIONS["wave-5"])
+        self.assertEqual(
+            dash.wave_summary_for_label(
+                "wave-99", fallback_label="future label"), "future label")
+
+    def test_per_wave_rows_carry_geomeans_and_summaries(self) -> None:
+        history = self._history()
+        rows = dash.per_wave_rows(history["snapshots"])
+        self.assertEqual([r["wave"] for r in rows], ["baseline", "wave-2"])
+        self.assertEqual(rows[0]["commit"], "d860ad7db")
+        self.assertIsNotNone(rows[0]["warm_geomean"])
+        self.assertIsNotNone(rows[0]["cold_geomean"])
+        self.assertEqual(rows[1]["nofib_geomean"], 5.0)
+        self.assertIn("boxing closures", rows[0]["summary"])
+
+    def test_markdown_per_wave_section(self) -> None:
+        md = dash.render_markdown(self._history())
+        self.assertIn("## Per-wave optimizations", md)
+        self.assertIn("`baseline`", md)
+        self.assertIn("`wave-2`", md)
+        self.assertIn("`d860ad7db`", md)
+        self.assertIn("`000ccf3c7`", md)
+
+    def test_html_per_wave_section(self) -> None:
+        html = dash.render_html(self._history())
+        self.assertIn("Per-wave optimizations", html)
+        self.assertIn("baseline", html)
+        self.assertIn("wave-2", html)
+        self.assertIn("d860ad7db", html)
+
+
+def _nofib_snap(snap_id: str, ratios: dict[str, tuple[str, float]],
+                passed: int = 4, total: int = 4) -> dict:
+    benchmarks = {
+        name: {"category": cat, "ratio": ratio}
+        for name, (cat, ratio) in ratios.items()
+    }
+    by_cat: dict[str, list[float]] = {}
+    for _name, (cat, ratio) in ratios.items():
+        by_cat.setdefault(cat, []).append(ratio)
+    return {
+        "id": snap_id,
+        "timestamp": "2026-11-10T00:00:00Z",
+        "commit": "c",
+        "label": snap_id,
+        "suite_summary": {},
+        "cells": {},
+        "nofib_summary": {
+            "benchmarks": benchmarks,
+            "passed": passed,
+            "total": total,
+            "geomean_ratio": dash.safe_geomean(
+                [r for _, r in ratios.values()]),
+            "p10_ratio": 1.5,
+            "p50_ratio": 2.5,
+            "p90_ratio": 9.0,
+            "category_geomeans": {
+                cat: dash.safe_geomean(vals)
+                for cat, vals in by_cat.items()
+            },
+        },
+    }
+
+
+class MergedNofibTests(unittest.TestCase):
+    def _history(self) -> dict:
+        ratios_a = {
+            "a1": ("imaginary", 8.0), "a2": ("spectral", 6.0),
+            "a3": ("shootout", 4.0), "a4": ("real", 3.0),
+        }
+        ratios_b = {
+            "a1": ("imaginary", 4.0), "a2": ("spectral", 3.0),
+            "a3": ("shootout", 2.0), "a4": ("real", 1.5),
+        }
+        return {
+            "schema_version": 1, "scale": "log10",
+            "snapshots": [
+                _nofib_snap("2026-11-09-pre-wave1", ratios_a),
+                _nofib_snap("2026-11-10-post-wave3", ratios_b),
+            ],
+        }
+
+    def test_svg_nofib_kept_for_direct_callers(self) -> None:
+        history = self._history()
+        nofib = history["snapshots"][0]["nofib_summary"]
+        svg = dash.svg_nofib(nofib)
+        self.assertIn("<svg", svg)
+        self.assertIn("imaginary", svg)
+
+    def test_svg_nofib_merged_sublanes_and_geomean_ticks(self) -> None:
+        history = self._history()
+        svg = dash.svg_nofib_merged(history["snapshots"])
+        self.assertIn("<svg", svg)
+        # One sub-lane wave color per snapshot + short labels in tooltips.
+        self.assertIn("baseline", svg)
+        self.assertIn("wave-3", svg)
+        self.assertIn("#0f766e", svg)
+        self.assertIn("geomean", svg)
+        # Latest wave renders full-crisp r="4"; earlier waves r="3".
+        self.assertIn('r="4"', svg)
+        self.assertIn('r="3"', svg)
+        # Semi-transparent earlier waves + row-per-category labels.
+        self.assertIn('opacity="0.55"', svg)
+        for cat in ("imaginary", "spectral", "shootout", "real"):
+            self.assertIn(cat, svg)
+
+    def test_unified_markdown_single_section_with_table(self) -> None:
+        md = dash.render_markdown(self._history())
+        self.assertEqual(
+            md.count("## 4 · nofib distribution across waves"), 1)
+        self.assertNotIn("nofib log-scale summary", md)
+        self.assertIn("`baseline`", md)
+        self.assertIn("`wave-3`", md)
+        self.assertIn("Passed/Total", md)
+        self.assertIn("imaginary", md)
+        self.assertIn("4/4", md)
+
+    def test_unified_html_single_section_with_legend_and_table(self) -> None:
+        html = dash.render_html(self._history())
+        self.assertEqual(
+            html.count("<h2>4 · nofib distribution across waves</h2>"), 1)
+        self.assertNotIn("nofib distribution (", html)
+        self.assertIn("baseline", html)
+        self.assertIn("wave-3", html)
+        self.assertIn('<span class="swatch"', html)
+        self.assertIn("Passed/Total", html)
+        self.assertIn("imaginary", html)
+        self.assertIn("4/4", html)
+
+
 if __name__ == "__main__":
     unittest.main()

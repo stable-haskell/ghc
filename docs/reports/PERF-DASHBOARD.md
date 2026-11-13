@@ -36,12 +36,35 @@ _All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, `10x` is `1.0`, `
 ```mermaid
 xychart-beta
     title "JVM/Native geomean ratio trend (log10; parity = 0.0)"
-    x-axis ["2026-11-09-pre-wave1", "2026-11-10-post-wave2", "2026-11-10-post-wave3", "2026-11-11-post-wave4", "2026-11-11-post-wave5", "2026-11-12-post-wave5-darwin3", "2026-11-12-post-wave6-darwin3", "2026-11-12-post-wave7-darwin3", "2026-11-12-post-wave8-darwin3", "2026-11-12-post-wave9-darwin3", "2026-11-13-post-wave10-darwin3", "2026-11-13-post-wave11-darwin3", "2026-11-13-post-wave12-darwin3"]
+    x-axis ["baseline", "wave-2", "wave-3", "wave-4", "wave-5", "wave-5b", "wave-6", "wave-7", "wave-8", "wave-9", "wave-10", "wave-11", "wave-12"]
     y-axis "log10(JVM/Native)" 1.0 --> 2.5
     line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175]
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077]
 ```
 _Lines in order: 1=warm-jit, 2=cold-e2e._
+
+## Per-wave optimizations
+
+_High-level compiler & RTS optimizations per wave, with that wave's ingested warm/cold/NoFib geomeans._
+
+| Wave | Commit | Warm geomean | Cold geomean | NoFib geomean | Optimizations |
+| --- | --- | --- | --- | --- | --- |
+| `baseline` | `d860ad7db` | 67.9x | 40.1x | 12.7x | Initial full-backend JVM baseline before optimization waves (boxing closures, reflective/table dispatch, `BigInteger` conversions, G1GC 12B headers). |
+| `wave-2` | `000ccf3c7` | 56.8x | 26.8x | n/a | Wave 1 + Wave 2 — direct tail-call loops, basic constructor/thunk fast paths, initial RTS dispatch cleanup. |
+| `wave-3` | `a8f18c6ca` | 48.3x | 37.4x | 13.1x | `-XX:-DontCompileHugeMethods` C2 cliff fix, initial primop & RTS dispatch specialization, first NoFib baseline (`111/118`). |
+| `wave-4` | `7d2f20860` | 50.3x | 33.2x | 14.3x | Direct intra-module calls, `BigNat` fast paths, `ByteArray` bulk copy/compare intrinsics, `MVar`/`Scheduler` contention reduction (`112/118` NoFib). |
+| `wave-5` | `9ab3a14d0` | 51.0x | 35.4x | 13.7x | `-O2` closure optimization, 44 `BigNat` intrinsics, thread census & exception unwind fast paths (`114/118` NoFib). |
+| `wave-5b` | `9ab3a14d0` | 24.7x | 19.2x | 7.56x | `-O2` closure optimization, 44 `BigNat` intrinsics, thread census & exception unwind fast paths (`114/118` NoFib). |
+| `wave-6` | `a92d4580f` | 24.7x | 20.0x | 7.15x | Flat-capture `Thunk` factories, `BigNat`/`Show` fast paths, FFI & `STM` contention improvements on silent host `darwin-3`. |
+| `wave-7` | `54a43b33a` | 18.6x | 17.7x | 5.84x | Boot-archive refresh, specialized `Con1`/`Con2` constructors, `STM`/`MVar` wakeup fast paths, `ByteArray`/`Addr` bulk primitives. |
+| `wave-8` | `123316378` | 16.5x | 18.0x | 5.83x | $O(1)$ `ThrowToWaitIndex`, unboxed `Integer` (`IS`/`NS`) fast paths, proven-WHNF skip analysis, FFI `DowncallPlan` caching. |
+| `wave-9` | `b096ae270` | 17.5x | 19.8x | 8.71x | Pure-limb `BigNat` arithmetic, `List`/`ThreadId` intrinsics, inline join/case regions, `PAP`/stack drain fast paths, packaged `fastRuntime` default. |
+| `wave-10` | `fd8a256c0` | 12.5x | 14.6x | 7.03x | Capability owner-inbox ingress, 511-rep canonical `PAP`/`Apply`, Knuth-D `BigNat` division & $10^{19}$ `Show`, hoisted `PAP`/`Addr` scalarization, single-downcall FFI, inline `MVar`. |
+| `wave-11` | `33d78098a` | 11.7x | 15.2x | 6.81x | Scalar `b<N>$direct` entrypoints, `tableswitch`/`lookupswitch` `case`, single-cast `readFields`, `Base` `Int` intrinsics, zero-box `BigNatOps` + Stein binary GCD + D&C `show`, FFM `critical(false)` + arity 0..6 unboxed downcalls, flat-slice `ContinuationCapture`, flat 1-2 capture `Pap`/`Apply`, JDK 25 `-XX:+UseCompactObjectHeaders`. |
+| `wave-12` | `549703040` | 15.0x | 11.9x | 6.81x | JDK 25 GC/JIT matrix (`ParallelGC NewRatio=1`, `ZGC`, GraalVM 25 PEA), FFM `critical(true)` zero-pin heap `ByteArray` downcalls, basic-block allocation-charge coalescing & nursery buffering, hoisted local `fuel` + cold `reserveFailed` outlining + multi-join state machines + cross-module `Info` direct entries, 16-24B slim `Con` + `CHARLIKE`/`INTLIKE` tables, Montgomery `BigNat` `powMod`, thin native C launcher bypassing `Reexec`. |
+
+_Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12._
+
 
 ## Executive summary
 
@@ -97,7 +120,7 @@ self-compile-hello:source_composite ||------------------------------------------
 
 ```mermaid
 xychart-beta
-    title "Per-cell log10(JVM/Native) warm: 2026-11-09-pre-wave1 vs 2026-11-13-post-wave12-darwin3"
+    title "Per-cell log10(JVM/Native) warm: baseline vs wave-12"
     x-axis ["addr-scan-copy", "atomic-primops-cas", "bignum-arith-show:arith", "bignum-arith-show:show", "bytearray-compare-copy:copy", "bytearray-compare-copy:eq", "bytearray-compare-copy:first-diff", "bytearray-compare-copy:last-diff", "bytestring-builder-binary", "carry-overflow", "collatz", "exception-catch-unwind:async", "exception-catch-unwind:cancel-O0", "exception-catch-unwind:sync", "ffi-downcall-upcall:callback", "ffi-downcall-upcall:foreignptr-finalize", "ffi-downcall-upcall:safe-downcall", "ffi-downcall-upcall:unsafe-downcall", "fib", "higher-order-pap:fusion", "higher-order-pap:opaque-pap", "integer-divmod", "json-parse-render", "nqueens", "rb-tree-map", "stm-contended-bank", "tail-sum:int64", "tail-sum:integer-tail", "tak", "thread-enumerate", "thunk-sieve", "word-bitops:direct", "word-bitops:wrapper"]
     y-axis "log10 ratio" -1 --> 3
     bar [1.613, 1.468, 2.721, 2.161, 1.636, 2.091, 1.539, 1.604, 1.788, 1.681, 0.959, 2.600, 2.781, 1.784, 1.115, 2.616, 1.932, 2.572, 1.404, 1.615, 1.899, 1.903, 1.615, 1.357, 1.302, 1.804, 1.475, 1.523, 1.783, 2.935, 1.848, 1.595, 1.731]
@@ -150,185 +173,25 @@ _Unpaired/unresolved cells excluded from the chart (6): `bignum-arith-show:senti
 | `self-compile-hello:source_composite` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `thread-ring:default` | n/a | n/a | n/a | 2.74 | 13.11 | 4.78x | n/a | n/a | n/a |
 
-## nofib log-scale summary (`2026-11-09-pre-wave1`)
+## 4 · nofib distribution across waves
 
-101/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
+_Unified color-coded NoFib distribution: one sub-lane per wave in each category row (see HTML chart). Full snapshot ids stay in the Snapshots table._
 
-Geomean JVM/Native: **12.7x** (log10 1.105); p10 7.85x, p50 13.4x, p90 19.4x.
+| Wave | Passed/Total | Overall geomean | p10 | p50 | p90 | imaginary | spectral | shootout | real |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` | 101/118 | 12.7x | 7.85x | 13.4x | 19.4x | 11.1x | 12.9x | 12.3x | 13.5x |
+| `wave-3` | 106/118 | 13.1x | 7.86x | 13.5x | 20.6x | 11.1x | 13.0x | 14.2x | 14.4x |
+| `wave-4` | 112/118 | 14.3x | 7.88x | 13.6x | 27.6x | 11.1x | 13.0x | 21.6x | 17.2x |
+| `wave-5` | 114/118 | 13.7x | 7.86x | 13.6x | 27.5x | 11.1x | 13.3x | 14.1x | 15.9x |
+| `wave-5b` | 114/118 | 7.56x | 5.41x | 7.50x | 10.2x | 5.95x | 7.47x | 9.36x | 8.23x |
+| `wave-6` | 114/118 | 7.15x | 5.02x | 6.92x | 10.5x | 5.72x | 6.82x | 9.22x | 8.16x |
+| `wave-7` | 114/118 | 5.84x | 4.22x | 5.75x | 8.08x | 4.36x | 5.82x | 7.52x | 6.35x |
+| `wave-8` | 114/118 | 5.83x | 4.24x | 5.74x | 7.98x | 4.69x | 5.73x | 8.00x | 6.20x |
+| `wave-9` | 114/118 | 8.71x | 5.96x | 8.75x | 11.9x | 7.83x | 8.22x | 11.7x | 9.51x |
+| `wave-10` | 114/118 | 7.03x | 5.03x | 6.87x | 9.68x | 5.47x | 7.17x | 10.0x | 7.06x |
+| `wave-11` | 114/118 | 6.81x | 4.89x | 6.80x | 9.12x | 5.68x | 6.69x | 9.13x | 7.16x |
+| `wave-12` | 114/118 | 6.81x | 4.38x | 6.86x | 9.70x | 5.61x | 6.40x | 9.07x | 7.81x |
 
-| Category | Geomean |
-| --- | --- |
-| imaginary | 11.1x |
-| real | 13.5x |
-| shootout | 12.3x |
-| spectral | 12.9x |
-
-Slowest: `eff/VS` (real) at 42.3x; fastest: `eff/S` (real) at 4.25x.
-
-## nofib log-scale summary (`2026-11-10-post-wave3`)
-
-106/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **13.1x** (log10 1.119); p10 7.86x, p50 13.5x, p90 20.6x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 11.1x |
-| real | 14.4x |
-| shootout | 14.2x |
-| spectral | 13.0x |
-
-Slowest: `eff/VS` (real) at 42.3x; fastest: `eff/S` (real) at 4.25x.
-
-## nofib log-scale summary (`2026-11-11-post-wave4`)
-
-112/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **14.3x** (log10 1.154); p10 7.88x, p50 13.6x, p90 27.6x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 11.1x |
-| real | 17.2x |
-| shootout | 21.6x |
-| spectral | 13.0x |
-
-Slowest: `fasta` (shootout) at 273x; fastest: `eff/S` (real) at 4.25x.
-
-## nofib log-scale summary (`2026-11-11-post-wave5`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **13.7x** (log10 1.137); p10 7.86x, p50 13.6x, p90 27.5x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 11.1x |
-| real | 15.9x |
-| shootout | 14.1x |
-| spectral | 13.3x |
-
-Slowest: `symalg` (real) at 80.4x; fastest: `maillist` (real) at 1.22x.
-
-## nofib log-scale summary (`2026-11-12-post-wave5-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **7.56x** (log10 0.878); p10 5.41x, p50 7.50x, p90 10.2x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 5.95x |
-| real | 8.23x |
-| shootout | 9.36x |
-| spectral | 7.47x |
-
-Slowest: `k-nucleotide` (shootout) at 35.1x; fastest: `eff/S` (real) at 2.96x.
-
-## nofib log-scale summary (`2026-11-12-post-wave6-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **7.15x** (log10 0.855); p10 5.02x, p50 6.92x, p90 10.5x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 5.72x |
-| real | 8.16x |
-| shootout | 9.22x |
-| spectral | 6.82x |
-
-Slowest: `k-nucleotide` (shootout) at 34.4x; fastest: `eff/S` (real) at 2.57x.
-
-## nofib log-scale summary (`2026-11-12-post-wave7-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **5.84x** (log10 0.766); p10 4.22x, p50 5.75x, p90 8.08x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 4.36x |
-| real | 6.35x |
-| shootout | 7.52x |
-| spectral | 5.82x |
-
-Slowest: `k-nucleotide` (shootout) at 26.1x; fastest: `eff/S` (real) at 2.50x.
-
-## nofib log-scale summary (`2026-11-12-post-wave8-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **5.83x** (log10 0.766); p10 4.24x, p50 5.74x, p90 7.98x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 4.69x |
-| real | 6.20x |
-| shootout | 8.00x |
-| spectral | 5.73x |
-
-Slowest: `k-nucleotide` (shootout) at 27.5x; fastest: `eff/VSD` (real) at 2.52x.
-
-## nofib log-scale summary (`2026-11-12-post-wave9-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **8.71x** (log10 0.940); p10 5.96x, p50 8.75x, p90 11.9x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 7.83x |
-| real | 9.51x |
-| shootout | 11.7x |
-| spectral | 8.22x |
-
-Slowest: `k-nucleotide` (shootout) at 42.5x; fastest: `eff/S` (real) at 3.29x.
-
-## nofib log-scale summary (`2026-11-13-post-wave10-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **7.03x** (log10 0.847); p10 5.03x, p50 6.87x, p90 9.68x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 5.47x |
-| real | 7.06x |
-| shootout | 10.0x |
-| spectral | 7.17x |
-
-Slowest: `k-nucleotide` (shootout) at 31.4x; fastest: `eff/S` (real) at 2.68x.
-
-## nofib log-scale summary (`2026-11-13-post-wave11-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **6.81x** (log10 0.833); p10 4.89x, p50 6.80x, p90 9.12x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 5.68x |
-| real | 7.16x |
-| shootout | 9.13x |
-| spectral | 6.69x |
-
-Slowest: `k-nucleotide` (shootout) at 33.2x; fastest: `eff/S` (real) at 2.80x.
-
-## nofib log-scale summary (`2026-11-13-post-wave12-darwin3`)
-
-114/118 benchmarks `ok (byte-identical)`; failed/oracle-mismatched benchmarks are excluded, never averaged in.
-
-Geomean JVM/Native: **6.81x** (log10 0.833); p10 4.38x, p50 6.86x, p90 9.70x.
-
-| Category | Geomean |
-| --- | --- |
-| imaginary | 5.61x |
-| real | 7.81x |
-| shootout | 9.07x |
-| spectral | 6.40x |
-
-Slowest: `k-nucleotide` (shootout) at 25.9x; fastest: `eff/S` (real) at 2.51x.
 
 ## Method
 
