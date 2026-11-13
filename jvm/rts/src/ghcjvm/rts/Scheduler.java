@@ -2606,8 +2606,6 @@ public final class Scheduler implements Waker {
    *
    * @return true if a fiber was dispatched or a pending STM retry reblocked
    */
-  private int pollTick;
-
   public boolean stepCapability(int capId) {
     if (stopped) {
       return false;
@@ -2627,7 +2625,24 @@ public final class Scheduler implements Waker {
     }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
-    if (!isFastRuntime() || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
+    // Wave 10: apply already-posted owner wakes BEFORE deciding the run
+    // queue is empty, so a putMVar#/throwTo wake sitting in c.inbox becomes
+    // runnable without an unconditional pollIngress() -> NioWait selectNow()
+    // kernel syscall. Owner-activity protection, recursive-carrier refusal
+    // (above), migration ownership, exact-token wakes, and owner cleanup
+    // all live in the drain/apply path, unchanged.
+    if (c.inboxPending) {
+      drainOwnerInbox(c);
+    }
+    boolean runqEmpty;
+    synchronized (RtsLock.LOCK) {
+      runqEmpty = c.runq.isEmpty();
+    }
+    if (runqEmpty) {
+      // Genuine idle: full ingress (timers + NIO) before the idle return,
+      // so timers, NIO readiness, signals, and throwTo can never starve.
+      pollIngress();
+    } else if (!isFastRuntime() || ((c.ingressTick++ & 63) == 0)) {
       pollIngress();
     } else if (timers != null) {
       timers.fireDue();
@@ -2705,8 +2720,19 @@ public final class Scheduler implements Waker {
       }
       return false;
     }
-    pollIngress();
     Thread self = Thread.currentThread();
+    // Wave 10: apply already-posted owner wakes on caps owned by this
+    // thread BEFORE the global ingress poll, so queued wakes become
+    // runnable without a spurious NioWait selectNow() syscall. Only
+    // self-owned caps are drained here (the drain discipline requires
+    // the owning carrier); foreign-owned caps are drained by their owner
+    // and unbound caps by the per-capability bind-and-drain below.
+    for (Capability c : caps) {
+      if (c.inboxPending && c.carrier == self) {
+        drainOwnerInbox(c);
+      }
+    }
+    pollIngress();
     for (int i = 0; i < caps.size(); i++) {
       int idx = (rr + i) % caps.size();
       Capability c = caps.get(idx);

@@ -48,6 +48,16 @@ public final class Capability {
    */
   volatile boolean inboxPending;
 
+  /**
+   * Wave 10: per-capability ingress cadence counter for the runnable fast
+   * path. Read and stepped only by the owning carrier inside {@link
+   * Scheduler#stepCapability} / {@link Scheduler#step}, so no
+   * synchronization is needed (it replaces the old shared per-scheduler
+   * tick, which was unsynchronized across capabilities). Overflow wraps
+   * harmlessly; the bounded cadence is preserved.
+   */
+  int ingressTick;
+
   /** Inbox deque that raises {@link Capability#inboxPending} on insertion. */
   private final class PendingInbox extends ArrayDeque<Message> {
     private static final long serialVersionUID = 1L;
