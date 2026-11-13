@@ -31,10 +31,9 @@ public final class ContinuationOps {
   }
 
   private static Pap function(ContinuationCapture capture) {
-    // The capture is immutable; ordinary Pap construction copies the env.
+    // The capture is immutable; the adopted env arrays are freshly built.
     // The public function has exactly two remaining formals: REF then VOID.
-    return new Pap(PAP, RESUME, new long[0], new Object[] {capture},
-        new byte[] {Abi.REP_REF}, 2);
+    return Pap.ofR1(PAP, RESUME, capture, new byte[] {Abi.REP_REF}, 2);
   }
 
   /**
@@ -57,7 +56,7 @@ public final class ContinuationOps {
     Pap continuation = function(capture); // all payload/env allocation precedes detach
     // One rooted Pap carries both live values at the unmask poll. Its env uses
     // the existing Pap edge protocol, with no separate administrative carrier.
-    Pap work = new Pap(PAP, HANDLER_WORK, new long[0], new Object[] {handler, continuation},
+    Pap work = Pap.ofR2(PAP, HANDLER_WORK, handler, continuation,
         new byte[] {Abi.REP_REF, Abi.REP_REF}, 1);
     capture.detach(f);
     f.clearResultBank();
@@ -102,10 +101,10 @@ public final class ContinuationOps {
       }
       if (label == 1) {
         if (!(f.r[0] instanceof Pap work) || work.fun != HANDLER_WORK
-            || work.refs.length != 2) {
+            || work.refCount() != 2) {
           return f.fault("continuation handler stage has no rooted work");
         }
-        return applyHandler(f, work.refs[0], work.refs[1]);
+        return applyHandler(f, work.refAt(0), work.refAt(1));
       }
       if (label == 2) {
         Object action = f.r[0];

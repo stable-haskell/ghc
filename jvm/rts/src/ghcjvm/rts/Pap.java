@@ -321,6 +321,139 @@ public final class Pap {
   }
 
   /**
+   * W11-0 seam: read the captured lanes through methods instead of the
+   * {@link #words}/{@link #refs} fields. Backed by the arrays today; W11-5
+   * switches the storage to flat fields behind these exact methods. The
+   * fields stay public because recursive {@code unsafeSharingEnv} groups
+   * still share them.
+   */
+  public int wordCount() {
+    return words.length;
+  }
+
+  /** W11-0 seam: captured word-lane argument at {@code index}. */
+  public long wordAt(int index) {
+    return words[index];
+  }
+
+  /** W11-0 seam: number of captured reference-lane arguments. */
+  public int refCount() {
+    return refs.length;
+  }
+
+  /** W11-0 seam: captured reference-lane argument at {@code index}. */
+  public Object refAt(int index) {
+    return refs[index];
+  }
+
+  /** W11-0 seam: bulk copy of the captured word lane into {@code dst}. */
+  public void copyWordsInto(long[] dst, int dstPos) {
+    if (words.length > 0) {
+      System.arraycopy(words, 0, dst, dstPos, words.length);
+    }
+  }
+
+  /** W11-0 seam: bulk copy of the captured reference lane into {@code dst}. */
+  public void copyRefsInto(Object[] dst, int dstPos) {
+    if (refs.length > 0) {
+      System.arraycopy(refs, 0, dst, dstPos, refs.length);
+    }
+  }
+
+  private static void checkSmallCapture(
+      Info info, Info fun, byte[] argReps, int arityLeft, int expectReps) {
+    if (info == null || info.kind != Abi.PAP) {
+      throw new IllegalArgumentException("PAP requires a PAP Info");
+    }
+    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
+      throw new IllegalArgumentException(
+          "PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
+    }
+    if (argReps == null) {
+      throw new IllegalArgumentException("PAP requires non-null env arrays");
+    }
+    if (argReps.length != expectReps) {
+      throw new IllegalArgumentException("argReps length must equal words+refs");
+    }
+  }
+
+  /**
+   * W11-0 seam: a PAP with no captured arguments ({@code arityLeft} formals
+   * left). Delegates to {@link #adopt} with the shared empty arrays; W11-5
+   * switches the body to zero-array flat storage.
+   */
+  public static Pap of0(Info info, Info fun, int arityLeft) {
+    checkSmallCapture(info, fun, EMPTY_REPS, arityLeft, 0);
+    return adopt(info, fun, EMPTY_WORDS, EMPTY_REFS, EMPTY_REPS, arityLeft);
+  }
+
+  /**
+   * W11-0 seam: one captured word. {@code argReps} is stored by reference
+   * (never mutated or cloned): pass an immutable template such as {@link
+   * #canonicalReps}. W11-5 switches the body to flat storage.
+   */
+  public static Pap ofW1(Info info, Info fun, long w0, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 1);
+    return adopt(info, fun, new long[] {w0}, EMPTY_REFS, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: two captured words; see {@link #ofW1}. */
+  public static Pap ofW2(
+      Info info, Info fun, long w0, long w1, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    return adopt(info, fun, new long[] {w0, w1}, EMPTY_REFS, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: one captured reference; see {@link #ofW1}. */
+  public static Pap ofR1(Info info, Info fun, Object r0, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 1);
+    return adopt(info, fun, EMPTY_WORDS, new Object[] {r0}, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: two captured references; see {@link #ofW1}. */
+  public static Pap ofR2(
+      Info info, Info fun, Object r0, Object r1, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    return adopt(info, fun, EMPTY_WORDS, new Object[] {r0, r1}, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: one captured word plus one reference; see {@link #ofW1}. */
+  public static Pap ofW1R1(
+      Info info, Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    return adopt(info, fun, new long[] {w0}, new Object[] {r0}, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: one captured word plus two references; see {@link #ofW1}. */
+  public static Pap ofW1R2(
+      Info info, Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 3);
+    return adopt(info, fun, new long[] {w0}, new Object[] {r0, r1}, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: two captured words plus one reference; see {@link #ofW1}. */
+  public static Pap ofW2R1(
+      Info info, Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 3);
+    return adopt(info, fun, new long[] {w0, w1}, new Object[] {r0}, argReps, arityLeft);
+  }
+
+  /** W11-0 seam: two captured words plus two references; see {@link #ofW1}. */
+  public static Pap ofW2R2(
+      Info info,
+      Info fun,
+      long w0,
+      long w1,
+      Object r0,
+      Object r1,
+      byte[] argReps,
+      int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, 4);
+    return adopt(
+        info, fun, new long[] {w0, w1}, new Object[] {r0, r1}, argReps, arityLeft);
+  }
+
+  /**
    * A function value: a PAP with no captured arguments and {@code arityLeft}
    * equal to the function's formal arity (RepArity, voids included — ADR 0018
    * §1). Faults on formal arity 0 ("entered, never a value", R-7).

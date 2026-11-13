@@ -1269,7 +1269,12 @@ public final class WeakTrace {
       throw new UnsupportedRootException("constructor of unknown shape");
     }
     if (o instanceof Pap p) {
-      for (Object ref : p.refs) {
+      // W11-0 seam: read through accessors. R4-scan: every slot costs a scan
+      // unit (like HsArray/FrameSnap above), so a null-filled PAP aborts
+      // instead of walking unbilled; the offer then charges the edge.
+      for (int i = 0, n = p.refCount(); i < n; i++) {
+        ledger.beforeScan();
+        Object ref = p.refAt(i);
         if (ref == null) {
           throw new UnsupportedRootException("Pap with a null captured reference");
         }

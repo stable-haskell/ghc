@@ -1986,6 +1986,76 @@ public final class MallocOps {
     return unboxPlanWordResult(res, symbol);
   }
 
+  /**
+   * W11-0 seam: shared empty argument vector for the zero-arity plan call
+   * below. Zero-length, so sharing is safe even if a callee retains the
+   * array: no element can ever be written through it.
+   */
+  private static final Object[] EMPTY_FOREIGN_ARGS = new Object[0];
+
+  /**
+   * W11-0 seam for W11-1/W11-3: zero-arity plan call with a word result.
+   * Delegates to the boxed path for now; W11-3 replaces the body with a
+   * zero-allocation {@code MethodHandle.invokeExact} path.
+   */
+  public static long invokeForeignPlan0L(Object planObj, String symbol, String sig) {
+    Object res = invokeForeignPlan(planObj, symbol, sig, EMPTY_FOREIGN_ARGS);
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /**
+   * W11-0 seam for W11-1/W11-3: three-argument plan call with a word result.
+   * Delegates to the boxed path for now; W11-3 replaces the body with a
+   * zero-allocation {@code MethodHandle.invokeExact} path.
+   */
+  public static long invokeForeignPlan3L(
+      Object planObj, String symbol, String sig, long a0, long a1, long a2) {
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /**
+   * W11-0 seam for W11-1/W11-3: four-argument plan call with a word result.
+   * Delegates to the boxed path for now; W11-3 replaces the body with a
+   * zero-allocation {@code MethodHandle.invokeExact} path.
+   */
+  public static long invokeForeignPlan4L(
+      Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3) {
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /**
+   * W11-0 seam for W11-1/W11-3: five-argument plan call with a word result.
+   * Delegates to the boxed path for now; W11-3 replaces the body with a
+   * zero-allocation {@code MethodHandle.invokeExact} path.
+   */
+  public static long invokeForeignPlan5L(
+      Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3, long a4) {
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3, a4});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /**
+   * W11-0 seam for W11-1/W11-3: six-argument plan call with a word result.
+   * Delegates to the boxed path for now; W11-3 replaces the body with a
+   * zero-allocation {@code MethodHandle.invokeExact} path.
+   */
+  public static long invokeForeignPlan6L(
+      Object planObj,
+      String symbol,
+      String sig,
+      long a0,
+      long a1,
+      long a2,
+      long a3,
+      long a4,
+      long a5) {
+    Object res =
+        invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3, a4, a5});
+    return unboxPlanWordResult(res, symbol);
+  }
+
   private static long unboxPlanWordResult(Object res, String symbol) {
     if (res == null) {
       return 0L;

@@ -185,7 +185,7 @@ final class ListOps {
     if (p.arityLeft != 2 || p.fun == null || !EQ_THREAD_ID_METHOD.equals(p.fun.name)) {
       return false;
     }
-    return p.words.length == 0 && p.refs.length == 0;
+    return p.wordCount() == 0 && p.refCount() == 0;
   }
 
   /**

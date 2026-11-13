@@ -133,6 +133,80 @@ public final class Fiber implements Stack {
     return new StackView(ws, rs, wsp, rsp, committedW, committedR);
   }
 
+  /**
+   * W11-0 seam for W11-4 bulk continuation slices: true when no spilled
+   * segment is attached (nothing in {@code committedW}/{@code committedR}),
+   * so the whole live stack sits in the current banks.
+   */
+  boolean isTopSegmentOnly() {
+    return committedW == 0 && committedR == 0;
+  }
+
+  /**
+   * W11-0 seam for W11-4: drop a prepared top slice ({@code dropWords} word
+   * slots, {@code dropRefs} reference slots) that a continuation capture
+   * already copied out. The expected depths pin the owner: any drift (another
+   * push/pop after prepare) refuses loudly instead of detaching the wrong
+   * extent. Every dropped reference slot is nulled (INV-HEAP-002).
+   *
+   * <p>{@code rhw} is left untouched: dropping only lowers {@code rsp}, so
+   * {@code rhw >= rsp} still holds and every slot at or above {@code rhw} is
+   * still null, keeping the live-extent invariant strict.
+   */
+  void detachTopSlice(int expectedOldWsp, int expectedOldRsp, int dropWords, int dropRefs) {
+    if (dropWords < 0
+        || dropRefs < 0
+        || wsp != expectedOldWsp
+        || rsp != expectedOldRsp
+        || dropWords > wsp
+        || dropRefs > rsp) {
+      throw new IllegalStateException("continuation owner changed stack after prepare");
+    }
+    if (dropRefs > 0) {
+      Arrays.fill(rs, rsp - dropRefs, rsp, null);
+    }
+    wsp -= dropWords;
+    rsp -= dropRefs;
+  }
+
+  /**
+   * W11-0 seam for W11-4: push back a captured top slice. Reserves first
+   * (which may grow or spill the banks), then copies both lanes into the
+   * (possibly fresh) current segment. When {@code outerMaskWordOffset >= 0},
+   * the destination word at {@code wsp + outerMaskWordOffset} is overwritten
+   * with {@code invokerMask} (the caller's {@code wsSlice} is never
+   * mutated). Returns false without mutating anything when the reserve
+   * refuses; otherwise updates both pointers, raises {@code rhw} past the new
+   * references like {@link #pushR}, accounts {@code framesInSlice}, and
+   * returns true.
+   */
+  boolean restoreTopSlice(
+      long[] wsSlice, Object[] rsSlice, int framesInSlice, int outerMaskWordOffset, long invokerMask) {
+    if (outerMaskWordOffset >= 0 && outerMaskWordOffset >= wsSlice.length) {
+      throw new IllegalArgumentException(
+          "restoreTopSlice mask offset outside slice: " + outerMaskWordOffset);
+    }
+    if (!reserve(wsSlice.length, rsSlice.length)) {
+      return false;
+    }
+    if (wsSlice.length > 0) {
+      System.arraycopy(wsSlice, 0, ws, wsp, wsSlice.length);
+    }
+    if (outerMaskWordOffset >= 0) {
+      ws[wsp + outerMaskWordOffset] = invokerMask;
+    }
+    if (rsSlice.length > 0) {
+      System.arraycopy(rsSlice, 0, rs, rsp, rsSlice.length);
+    }
+    wsp += wsSlice.length;
+    rsp += rsSlice.length;
+    if (rsp > rhw) {
+      rhw = rsp;
+    }
+    framesPushed += framesInSlice;
+    return true;
+  }
+
   /** The Info to run next. */
   public Info next;
 

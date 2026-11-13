@@ -173,17 +173,17 @@ public final class CafEntryOps {
       Info fun = pap.fun;
       if (fun.kind == Abi.FUNCTION
           && pap.arityLeft == 1
-          && pap.words.length == fun.wordArgs
-          && pap.refs.length == fun.refArgs) {
+          && pap.wordCount() == fun.wordArgs
+          && pap.refCount() == fun.refArgs) {
         return Apply.applyVoid(f, v);
       }
       return f.fault(
           "CAF root evaluated to a malformed PAP action: arityLeft "
               + pap.arityLeft
               + ", captured "
-              + pap.words.length
+              + pap.wordCount()
               + " word + "
-              + pap.refs.length
+              + pap.refCount()
               + " ref, function "
               + fun.name
               + " ("

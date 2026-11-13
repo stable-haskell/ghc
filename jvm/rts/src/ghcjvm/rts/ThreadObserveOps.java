@@ -291,7 +291,7 @@ public final class ThreadObserveOps {
     if (!(mapper instanceof Pap pap)) {
       return false;
     }
-    if (pap.arityLeft != 1 || pap.words.length != 0 || pap.refs.length != 0) {
+    if (pap.arityLeft != 1 || pap.wordCount() != 0 || pap.refCount() != 0) {
       return false;
     }
     Info fun = pap.fun;
