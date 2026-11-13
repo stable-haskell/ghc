@@ -43,6 +43,73 @@ public abstract class Code {
   /** Run block {@code label} on {@code f} and return its status. */
   public abstract int run(int label, Fiber f);
 
+  /**
+   * W12-0/W12-4 cross-module direct-entry hooks: generated subclasses override
+   * these with {@code tableswitch} dispatch into scalar {@code b<N>$direct}
+   * methods, bypassing {@link Fiber#w}/{@link Fiber#r} array traffic while
+   * allowing C2 receiver-type-profiled inlining across dynamically linked
+   * modules. Hand-written {@link Code} subclasses fall back to {@link #run}.
+   */
+  public int runDirect0(int label, Fiber f) {
+    return run(label, f);
+  }
+
+  public int runDirectW1(int label, Fiber f, long w0) {
+    f.w[0] = w0;
+    return run(label, f);
+  }
+
+  public int runDirectW2(int label, Fiber f, long w0, long w1) {
+    f.w[0] = w0;
+    f.w[1] = w1;
+    return run(label, f);
+  }
+
+  public int runDirectW3(int label, Fiber f, long w0, long w1, long w2) {
+    f.w[0] = w0;
+    f.w[1] = w1;
+    f.w[2] = w2;
+    return run(label, f);
+  }
+
+  public int runDirectR1(int label, Fiber f, Object r0) {
+    f.r[0] = r0;
+    return run(label, f);
+  }
+
+  public int runDirectR2(int label, Fiber f, Object r0, Object r1) {
+    f.r[0] = r0;
+    f.r[1] = r1;
+    return run(label, f);
+  }
+
+  public int runDirectR3(int label, Fiber f, Object r0, Object r1, Object r2) {
+    f.r[0] = r0;
+    f.r[1] = r1;
+    f.r[2] = r2;
+    return run(label, f);
+  }
+
+  public int runDirectW1R1(int label, Fiber f, long w0, Object r0) {
+    f.w[0] = w0;
+    f.r[0] = r0;
+    return run(label, f);
+  }
+
+  public int runDirectW2R1(int label, Fiber f, long w0, long w1, Object r0) {
+    f.w[0] = w0;
+    f.w[1] = w1;
+    f.r[0] = r0;
+    return run(label, f);
+  }
+
+  public int runDirectW1R2(int label, Fiber f, long w0, Object r0, Object r1) {
+    f.w[0] = w0;
+    f.r[0] = r0;
+    f.r[1] = r1;
+    return run(label, f);
+  }
+
   /** The descriptor of block {@code label}. */
   public abstract Info info(int label);
 

@@ -1814,4 +1814,35 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException("unaligned atomic lane " + i + " width " + width);
     }
   }
+
+  /** W12-0/W12-2 package-private Pin monitor accessor for FFM critical(true) heap views. */
+  Object pinMonitor() {
+    return pin;
+  }
+
+  /** W12-0/W12-2 global tie-breaker monitor matching {@link #copy}/{@link #compare} lock order. */
+  static Object pinOrderTie() {
+    return PIN_ORDER_TIE;
+  }
+
+  /**
+   * W12-0/W12-2 zero-copy heap {@link MemorySegment} over {@link #words} for
+   * bounded {@code Linker.Option.critical(true)} leaf calls, or {@code null}
+   * when pinned, frozen (unless {@code allowFrozen}), or outside {@code [0, maxBytes]}.
+   * Caller MUST hold {@code synchronized (pinMonitor())}.
+   */
+  MemorySegment criticalHeapViewLocked(int maxBytes, boolean allowFrozen) {
+    if (pin.pinned || pin.nativeView != null) {
+      return null;
+    }
+    if (!allowFrozen && frozen) {
+      return null;
+    }
+    int len = logical.value;
+    if (len < 0 || len > maxBytes) {
+      return null;
+    }
+    MemorySegment view = heapView;
+    return len == capacity ? view : view.asSlice(0, len);
+  }
 }

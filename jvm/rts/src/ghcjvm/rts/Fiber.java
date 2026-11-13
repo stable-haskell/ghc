@@ -67,6 +67,25 @@ public final class Fiber implements Stack {
       new java.util.concurrent.atomic.AtomicLong();
   /** When enabled, negative {@link #allocCounter} raises {@code AllocationLimitExceeded}. */
   public volatile boolean allocLimitEnabled;
+  /**
+   * W12-0/W12-4 carrier-local nursery allocation buffer (bytes not yet flushed
+   * into {@link #allocCounter}). Subtracted by {@link
+   * AllocationCounterOps#readCurrent} and added by {@link
+   * AllocationCounterOps#setCurrent} via {@code currentOffset(f)}, and flushed
+   * at safe points, {@link #park}, and {@link Dispatcher#run} exit.
+   */
+  long unchargedAllocBytes;
+  /** True while owned and executing inside {@link Dispatcher#run}. */
+  boolean nurseryBufferingActive;
+
+  /** Flush buffered nursery charges into {@link #allocCounter} while owned. */
+  void flushNurseryAlloc() {
+    long u = unchargedAllocBytes;
+    if (u != 0L) {
+      unchargedAllocBytes = 0L;
+      allocCounter.getAndAdd(-u);
+    }
+  }
   private int wsp;
   private int rsp;
   /**
@@ -110,6 +129,8 @@ public final class Fiber implements Stack {
   private static final Object[] EMPTY_REFS_0 = new Object[0];
 
   void releaseDoneStorage() {
+    flushNurseryAlloc();
+    nurseryBufferingActive = false;
     wsp = 0;
     rsp = 0;
     rhw = 0;
@@ -780,6 +801,8 @@ public final class Fiber implements Stack {
     // Abi.BLOCK, so unwinding direct frames must not call leaveDirect() on a
     // BLOCK status (the depth is already zero here).
     fiber.directDepth = 0;
+    fiber.flushNurseryAlloc();
+    fiber.nurseryBufferingActive = false;
     // Cross-scheduler replacement re-park (Wave 8-1 P2): before overwriting
     // blockedOn, prune any stale throwTo edge for this sender in its previous
     // foreign index and unlink the prior wait through its owning scheduler.

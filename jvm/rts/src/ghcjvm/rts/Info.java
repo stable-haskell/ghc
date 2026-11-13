@@ -91,6 +91,15 @@ public final class Info {
    * {@code String.endsWith} on every constructor allocation.
    */
   public final boolean isStaticPtrCon;
+  /** Precomputed canonical {@code GHC.Internal.Types.I#} constructor identity (W12-0/W12-5). */
+  public final boolean isIntLikeCon;
+  /** Precomputed canonical {@code GHC.Internal.Types.C#} constructor identity (W12-0/W12-5). */
+  public final boolean isCharLikeCon;
+  /** Per-descriptor static box table for {@code INTLIKE}/{@code CHARLIKE} (W12-0/W12-5). */
+  volatile Con.W1[] boxedStaticCache;
+  /** Lazily bound or linker-attached scalar {@code b<label>$direct} handle (W12-0/W12-4). */
+  private volatile java.lang.invoke.MethodHandle directEntry;
+  private volatile boolean directEntryResolved;
 
   /**
    * Constructor heap identity: the canonical info-table image addresses
@@ -334,6 +343,14 @@ public final class Info {
     this.captureWordsFullWidth = captureWordsFullWidth;
     this.isStaticPtrCon = "GHC.Internal.StaticPtr.StaticPtr".equals(name)
         || (name != null && name.endsWith(":GHC.Internal.StaticPtr.StaticPtr"));
+    this.isIntLikeCon =
+        kind == Abi.CONSTRUCTOR
+            && ("GHC.Internal.Types.I#".equals(name)
+                || (name != null && name.endsWith(":GHC.Internal.Types.I#")));
+    this.isCharLikeCon =
+        kind == Abi.CONSTRUCTOR
+            && ("GHC.Internal.Types.C#".equals(name)
+                || (name != null && name.endsWith(":GHC.Internal.Types.C#")));
     this.fieldReps = fieldReps.clone();
     if (semanticReps != null && semanticReps.length != fieldReps.length) {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");
@@ -471,7 +488,110 @@ public final class Info {
         && code == null
         && cachedFunctionPap == null
         && heapInfo == null
-        && heapInfoSupplier == null;
+        && heapInfoSupplier == null
+        && directEntry == null
+        && !directEntryResolved
+        && boxedStaticCache == null;
+  }
+
+  /**
+   * Attach an explicit bound scalar {@code b<label>$direct} handle on a
+   * {@link Abi#FUNCTION} descriptor (W12-0/W12-4).
+   */
+  public void attachDirectEntry(java.lang.invoke.MethodHandle mh) {
+    if (mh == null) {
+      throw new NullPointerException("Info.attachDirectEntry null");
+    }
+    this.directEntry = mh;
+    this.directEntryResolved = true;
+  }
+
+  /**
+   * Return the bound scalar {@code (Fiber, long * wordArgs, Object * refArgs)int}
+   * {@code b<label>$direct} {@link java.lang.invoke.MethodHandle} for this
+   * {@link Abi#FUNCTION} descriptor, lazily resolving it on {@link #code} when
+   * present, or {@code null} when this block has no public {@code $direct}
+   * entrypoint.
+   */
+  public java.lang.invoke.MethodHandle directEntry() {
+    java.lang.invoke.MethodHandle h = this.directEntry;
+    if (h != null || this.directEntryResolved) {
+      return h;
+    }
+    if (kind != Abi.FUNCTION || code == null || wordArgs < 0 || refArgs < 0) {
+      this.directEntryResolved = true;
+      return null;
+    }
+    synchronized (this) {
+      h = this.directEntry;
+      if (h != null || this.directEntryResolved) {
+        return h;
+      }
+      Class<?>[] ptypes = new Class<?>[1 + wordArgs + refArgs];
+      ptypes[0] = Fiber.class;
+      for (int i = 0; i < wordArgs; i++) {
+        ptypes[1 + i] = long.class;
+      }
+      for (int i = 0; i < refArgs; i++) {
+        ptypes[1 + wordArgs + i] = Object.class;
+      }
+      java.lang.invoke.MethodHandle bound = null;
+      try {
+        bound =
+            java.lang.invoke.MethodHandles.publicLookup()
+                .findVirtual(
+                    code.getClass(),
+                    "b" + label + "$direct",
+                    java.lang.invoke.MethodType.methodType(int.class, ptypes))
+                .bindTo(code);
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        bound = null;
+      }
+      this.directEntry = bound;
+      this.directEntryResolved = true;
+      return bound;
+    }
+  }
+
+  /** W12-0/W12-4 cross-module scalar entry trampolines delegating to {@link Code#runDirect0}.. */
+  public int invokeDirect0(Fiber f) {
+    return code.runDirect0(label, f);
+  }
+
+  public int invokeDirectW1(Fiber f, long w0) {
+    return code.runDirectW1(label, f, w0);
+  }
+
+  public int invokeDirectW2(Fiber f, long w0, long w1) {
+    return code.runDirectW2(label, f, w0, w1);
+  }
+
+  public int invokeDirectW3(Fiber f, long w0, long w1, long w2) {
+    return code.runDirectW3(label, f, w0, w1, w2);
+  }
+
+  public int invokeDirectR1(Fiber f, Object r0) {
+    return code.runDirectR1(label, f, r0);
+  }
+
+  public int invokeDirectR2(Fiber f, Object r0, Object r1) {
+    return code.runDirectR2(label, f, r0, r1);
+  }
+
+  public int invokeDirectR3(Fiber f, Object r0, Object r1, Object r2) {
+    return code.runDirectR3(label, f, r0, r1, r2);
+  }
+
+  public int invokeDirectW1R1(Fiber f, long w0, Object r0) {
+    return code.runDirectW1R1(label, f, w0, r0);
+  }
+
+  public int invokeDirectW2R1(Fiber f, long w0, long w1, Object r0) {
+    return code.runDirectW2R1(label, f, w0, w1, r0);
+  }
+
+  public int invokeDirectW1R2(Fiber f, long w0, Object r0, Object r1) {
+    return code.runDirectW1R2(label, f, w0, r0, r1);
   }
 
   @Override

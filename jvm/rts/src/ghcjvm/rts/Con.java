@@ -811,4 +811,20 @@ public abstract class Con {
       return w[i];
     }
   }
+
+  /**
+   * W12-0/W12-5 canonical {@code GHC.Internal.Types.I#} boxing seam; W12-5 wires
+   * the {@code INTLIKE} ({@code -128..255}) per-descriptor static table.
+   */
+  public static Con boxInt(Info info, long w0) {
+    return new W1(info, w0);
+  }
+
+  /**
+   * W12-0/W12-5 canonical {@code GHC.Internal.Types.C#} boxing seam; W12-5 wires
+   * the {@code CHARLIKE} ({@code 0..255}) per-descriptor static table.
+   */
+  public static Con boxChar(Info info, long w0) {
+    return new W1(info, w0);
+  }
 }
