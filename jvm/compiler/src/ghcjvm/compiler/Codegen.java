@@ -174,6 +174,16 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_2L =
       MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_0L =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_3L =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_4L = MethodTypeDesc.of(CD_long, CD_Object,
+      CD_String, CD_String, CD_long, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_5L = MethodTypeDesc.of(CD_long, CD_Object,
+      CD_String, CD_String, CD_long, CD_long, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_6L = MethodTypeDesc.of(CD_long, CD_Object,
+      CD_String, CD_String, CD_long, CD_long, CD_long, CD_long, CD_long, CD_long);
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
@@ -569,7 +579,22 @@ final class Codegen {
      * allocation site from binder reps; default false.
      */
     boolean captureWordsFullWidth;
+    boolean bodyEmitted;
+    boolean directEmitted;
     java.util.function.Consumer<CodeBuilder> body;
+    /**
+     * W11-1 scalar entry gate: an intra-module FUNCTION entry whose physical
+     * lanes fit ({@code wordArgs <= 4 && refArgs <= 4}, voids excluded) and
+     * which no substitution lane (worker/plan/frame/collection) replaces.
+     * Fixed in the entry-label pass so callers ordered before the callee see
+     * the same gate the emitter honors; order-independent by construction.
+     */
+    boolean directCapable;
+    /** W11-1 scalar body of {@code b<label>$direct}; null unless emitted. */
+    java.util.function.Consumer<CodeBuilder> directBody;
+    /** Physical lanes of the {@code $direct} signature (words then refs). */
+    int directWords;
+    int directRefs;
     /** The top-level binding this block belongs to. */
     final Ident owner;
 
@@ -1673,6 +1698,15 @@ final class Codegen {
               spec.wordArgs = lanes[0];
               spec.refArgs = lanes[1];
               spec.formalArity = cl.args().size();
+              // W11-1 scalar $direct gate (order-independent): lanes fit, the
+              // body fits the small-frame budget (directCallBudgetOk refuses
+              // any other callee, so a wider body could never take the fast
+              // path), and no substitution lane replaces this entry (mirrors
+              // the second pass selection exactly).
+              spec.directCapable = lanes[0] <= 4
+                  && lanes[1] <= 4
+                  && isSmallFrameTarget(cl)
+                  && !substituted(b.binder().id());
             }
           }
         }
@@ -1712,7 +1746,14 @@ final class Codegen {
     try {
       // D6 / W1.10: refuse oversized method tables before ClassFile.build.
       String ownerPretty = owner == null ? null : owner.pretty();
-      ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3); // b* + <init> + run + info
+      // W11-1: every directCapable entry emits one extra $direct method.
+      int directCount = 0;
+      for (BlockSpec b : blocks) {
+        if (b.directCapable) {
+          directCount++;
+        }
+      }
+      ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3 + directCount); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -1773,6 +1814,29 @@ final class Codegen {
       }
       owner = b.owner;
       clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      b.bodyEmitted = true;
+    }
+    // W11-1 scalar entries: emitted after the fixpoint above so every b<N>
+    // exists. Lowering a $direct body creates return blocks (their bodies
+    // are set synchronously at creation, so this index loop reaches a
+    // fixpoint that emits them too); $direct methods themselves reference
+    // only by name, so order within the class is irrelevant.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.directBody != null && !b.directEmitted) {
+        b.directEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label + "$direct",
+            directMt(b.directWords, b.directRefs), ClassFile.ACC_PRIVATE, b.directBody);
+      }
+      if (b.body == null) {
+        throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
+      }
+      if (!b.bodyEmitted) {
+        b.bodyEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      }
     }
     if (!failures.isEmpty()) {
       throw new RuntimeException(failures.get(0));
@@ -2626,6 +2690,38 @@ final class Codegen {
 
   // =========================================================== entry blocks
 
+  /**
+   * W11-1: whether a substitution lane replaces this entry in the second pass
+   * (worker, plan, frame, or collection member). Mirrors the second-pass
+   * selection exactly; used by the first pass so the {@code $direct} gate is
+   * order-independent.
+   */
+  private boolean substituted(Ident id) {
+    if (planSel != null && PlanBridge.matches(planSel, id)) {
+      return true;
+    }
+    if (frameSel != null && FrameBridge.matches(frameSel, id)) {
+      return true;
+    }
+    if (collectionSel != null && PlanCollectionBridge.memberFor(collectionSel, id) != null) {
+      return true;
+    }
+    return workerSub != null && WorkerBridge.matches(workerSub, id);
+  }
+
+  /** Method type of a scalar {@code $direct} entry: {@code (Fiber, words.., refs..) -> int}. */
+  private static MethodTypeDesc directMt(int words, int refs) {
+    ClassDesc[] params = new ClassDesc[1 + words + refs];
+    params[0] = CD_FIBER;
+    for (int i = 0; i < words; i++) {
+      params[1 + i] = CD_long;
+    }
+    for (int i = 0; i < refs; i++) {
+      params[1 + words + i] = CD_Object;
+    }
+    return MethodTypeDesc.of(CD_int, params);
+  }
+
   private void entryBlock(Ident fn, Closure cl) {
     entryBlock(fn, cl, null);
   }
@@ -2643,6 +2739,91 @@ final class Codegen {
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     spec.formalArity = cl.args().size();
+    if (spec.directCapable) {
+      // W11-1 scalar entry: b<N> is a thin wrapper that reads the registers
+      // and tail-calls b<N>$direct; the whole body lives in $direct, so the
+      // frame budget, fuel/backedge polls, stack reserves and slot
+      // initialization are identical on both paths by construction (the
+      // wrapper never yields: registers are fully read before the call).
+      spec.directWords = lanes[0];
+      spec.directRefs = lanes[1];
+      spec.body = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.smallFrame = isSmallFrameTarget(cl);
+        m.allowInlineCase = true;
+        List<Local> params = new ArrayList<>();
+        int wi = 0;
+        int ri = 0;
+        for (Binder a : cl.args()) {
+          Local l = m.bind(a);
+          params.add(l);
+          if (l == null) {
+            continue;
+          }
+          if (l.ref()) {
+            loadTakeR(cb, ri++);
+            cb.astore(l.slot());
+          } else {
+            loadW(cb, wi++);
+            cb.lstore(l.slot());
+          }
+        }
+        cb.aload(0);
+        cb.aload(1);
+        for (Local l : params) {
+          if (l != null && !l.ref()) {
+            cb.lload(l.slot());
+          }
+        }
+        for (Local l : params) {
+          if (l != null && l.ref()) {
+            cb.aload(l.slot());
+          }
+        }
+        cb.invokevirtual(
+            thisClass, "b" + spec.label + "$direct", directMt(spec.directWords, spec.directRefs));
+        cb.ireturn();
+      });
+      spec.directBody = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.smallFrame = isSmallFrameTarget(cl);
+        m.allowInlineCase = true;
+        // Scalar parameters arrive as JVM arguments (this=0, fiber=1,
+        // words first, then refs): rebind the formals to those slots,
+        // keeping formal order in the loop parameters.
+        List<Binder> formals = cl.args();
+        List<Local> bound = new ArrayList<>(formals.size());
+        for (Binder a : formals) {
+          bound.add(m.bind(a));
+        }
+        List<Local> params = new ArrayList<>(formals.size());
+        for (int i = 0; i < formals.size(); i++) {
+          params.add(null);
+        }
+        int s = 2;
+        for (int i = 0; i < formals.size(); i++) {
+          Local l = bound.get(i);
+          if (l != null && !l.ref()) {
+            Local p = new Local(s, false);
+            s += 2;
+            m.locals.put(formals.get(i).id().key(), p);
+            params.set(i, p);
+          }
+        }
+        for (int i = 0; i < formals.size(); i++) {
+          Local l = bound.get(i);
+          if (l != null && l.ref()) {
+            Local p = new Local(s, true);
+            s += 1;
+            m.locals.put(formals.get(i).id().key(), p);
+            params.set(i, p);
+          }
+        }
+        m.next = s;
+        emitFunctionTail(fn, cl, sub, spec, m, params);
+      });
+      return;
+    }
     spec.body = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
       m.smallFrame = isSmallFrameTarget(cl);
@@ -2664,20 +2845,30 @@ final class Codegen {
           cb.lstore(l.slot());
         }
       }
-      m.loopHead = cb.newLabel();
-      m.loopFunction = fn;
-      m.loopParams = params;
-      m.loopLabel = spec.label;
-      m.loopArity = cl.args().size();
-      cb.labelBinding(m.loopHead);
-      if (sub == null) {
-        BigNatIntrinsic.emitFastPathIfApplicable(this, doc.unit(), doc.module(), fn, cl, m);
-        ConcSyncIntrinsic.emitFastPathIfApplicable(this, fn, cl, m);
-        expr(cl.body(), new Tail(), m);
-      } else {
-        emitWorkerBody(fn, cl, sub, m);
-      }
+      emitFunctionTail(fn, cl, sub, spec, m, params);
     });
+  }
+
+  /**
+   * W11-1: the function body shared by {@code b<N>} (register prologue) and
+   * {@code b<N>$direct} (scalar parameters). Loop anchors, fast-path
+   * intrinsics and the STG body are identical; only parameter intake differs.
+   */
+  private void emitFunctionTail(Ident fn, Closure cl, WorkerBridge.Sub sub, BlockSpec spec,
+      Method m, List<Local> params) throws Failure {
+    m.loopHead = m.cb.newLabel();
+    m.loopFunction = fn;
+    m.loopParams = params;
+    m.loopLabel = spec.label;
+    m.loopArity = cl.args().size();
+    m.cb.labelBinding(m.loopHead);
+    if (sub == null) {
+      BigNatIntrinsic.emitFastPathIfApplicable(this, doc.unit(), doc.module(), fn, cl, m);
+      ConcSyncIntrinsic.emitFastPathIfApplicable(this, fn, cl, m);
+      expr(cl.body(), new Tail(), m);
+    } else {
+      emitWorkerBody(fn, cl, sub, m);
+    }
   }
 
   /**
@@ -5961,6 +6152,10 @@ final class Codegen {
       m.cb.ireturn();
       return;
     }
+    // W11-1 cross-module arithmetic fast path (quotInt/remInt/divInt/modInt).
+    if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
       selfTailCall(vals, m);
       return;
@@ -6038,6 +6233,13 @@ final class Codegen {
     }
     int arityLeft = callee.args().size() - args.size();
     CodeBuilder cb = m.cb;
+    // W11-1: small captures (nw <= 2 && nr <= 2) build through the flat
+    // Pap.of* overloads directly: no array allocation, no seal. Larger
+    // captures and recursive letrec groups keep unsafeSharingEnv + fill +
+    // seal below.
+    if (nw <= 2 && nr <= 2) {
+      return undersatPapFlat(id, own, callee, vals, arityLeft, m);
+    }
     // Wave 10-4: the PAP descriptor is hoisted to the module instance
     // (initialized once in <init>), not looked up per allocation.
     loadPapDescriptor(cb, papDescriptorIndex(id.pretty() + "/pap"));
@@ -6116,6 +6318,72 @@ final class Codegen {
       }
     }
     cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
+    return new Val(pap, null);
+  }
+
+  /**
+   * W11-1 flat small-capture PAP: {@code nw <= 2 && nr <= 2} builds through
+   * the matching {@code Pap.of*} overload with no array allocation and no
+   * seal (the arguments are fully built before the call, and the hoisted
+   * {@code argReps} template is immutable and stored by reference). Values
+   * ride words-then-refs; the template keeps capture (formal) order exactly
+   * like the {@code unsafeSharingEnv} path above.
+   */
+  private Val undersatPapFlat(Ident id, boolean own, Closure callee, List<Val> vals, int arityLeft,
+      Method m) throws Failure {
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    List<Val> words = new ArrayList<>(nw);
+    List<Val> refs = new ArrayList<>(nr);
+    for (Val v : vals) {
+      (v.ref() ? refs : words).add(v);
+    }
+    CodeBuilder cb = m.cb;
+    loadPapDescriptor(cb, papDescriptorIndex(id.pretty() + "/pap"));
+    if (own) {
+      infoLoad(entryLabel.get(id.key())).accept(cb);
+    } else {
+      importLoad(id, callee).accept(cb);
+    }
+    for (Val w : words) {
+      load(w, cb);
+    }
+    for (Val r : refs) {
+      load(r, cb);
+    }
+    List<ClassDesc> params = new ArrayList<>();
+    params.add(CD_INFO);
+    params.add(CD_INFO);
+    for (int i = 0; i < nw; i++) {
+      params.add(CD_long);
+    }
+    for (int i = 0; i < nr; i++) {
+      params.add(CD_Object);
+    }
+    String ofName = nw == 0 && nr == 0
+        ? "of0"
+        : "of" + (nw == 0 ? "" : "W" + nw) + (nr == 0 ? "" : "R" + nr);
+    if (!ofName.equals("of0")) {
+      List<Byte> repTemplate = new ArrayList<>(nw + nr);
+      for (Val v : vals) {
+        repTemplate.add(v.ref() ? Abi.REP_REF : Abi.REP_INT);
+      }
+      loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
+      params.add(CD_byte.arrayType());
+    }
+    params.add(CD_int);
+    cb.ldc(arityLeft);
+    cb.invokestatic(
+        CD_PAP, ofName, MethodTypeDesc.of(CD_PAP, params.toArray(new ClassDesc[0])));
+    Local pap = m.alloc(true);
+    cb.astore(pap.slot());
     return new Val(pap, null);
   }
 
@@ -6628,6 +6896,171 @@ final class Codegen {
   }
 
   /**
+   * W11-1 cross-module arithmetic fast path for
+   * {@code ghc-internal:GHC.Internal.Base} {@code quotInt}/{@code remInt}/
+   * {@code divInt}/{@code modInt} (verified boxed {@code Int -> Int -> Int}:
+   * two lifted formals, lifted result, bodies forcing both {@code I#} boxes
+   * before the primop). When both call-site values are evaluated {@code I#}
+   * boxes with a nonzero, non-overflowing divisor, the quotient/remainder is
+   * computed inline and a fresh {@code I#} is delivered to the continuation;
+   * otherwise the normal imported call runs, forcing thunks and raising
+   * {@code divZeroError} exactly as GHC. Fail-closed: any shape surprise
+   * (arity, reps, missing {@code I#} descriptor, non-reference values)
+   * returns false and the normal path runs unchanged.
+   */
+  private boolean emitBaseArithCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
+      Cont k, Method m) throws Failure {
+    int op;
+    if ("quotInt".equals(f.name())) {
+      op = 0;
+    } else if ("remInt".equals(f.name())) {
+      op = 1;
+    } else if ("divInt".equals(f.name())) {
+      op = 2;
+    } else if ("modInt".equals(f.name())) {
+      op = 3;
+    } else {
+      return false;
+    }
+    if (!"ghc-internal".equals(f.unit()) || !"GHC.Internal.Base".equals(f.module())) {
+      return false;
+    }
+    if (top.arity() != 2 || callee.args().size() != 2 || vals.size() != 2) {
+      return false;
+    }
+    for (Binder a : callee.args()) {
+      if (a.reps().size() != 1 || a.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    if (callee.typeReps() != null) {
+      List<Rep> results = new ArrayList<>();
+      for (Rep r : callee.typeReps()) {
+        if (!r.isVoid()) {
+          results.add(r);
+        }
+      }
+      if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    Val av = vals.get(0);
+    Val bv = vals.get(1);
+    if (!av.ref() || !bv.ref() || av.local() == null || bv.local() == null) {
+      return false;
+    }
+    Constructor icon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Types".equals(c.id().module())
+          && "I#".equals(c.id().name())
+          && "d".equals(c.id().ns())) {
+        icon = c;
+        break;
+      }
+    }
+    if (icon == null
+        || icon.unboxed() != null
+        || icon.fieldReps() == null
+        || !icon.fieldReps().equals(List.of(Rep.INT))) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc w1 = shapeClass(Con.shape(1, 0));
+    int ci = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
+    Label fallback = cb.newLabel();
+    Local infoI = m.alloc(true);
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+    cb.astore(infoI.slot());
+    // Fast-path guard: both values are I# boxes (info identity, so a Word#
+    // box with the same W1 shape cannot alias), the divisor is nonzero, and
+    // the MIN_VALUE / -1 overflow pair bails to the reference body.
+    Local xa = av.local();
+    Local xb = bv.local();
+    cb.aload(xa.slot());
+    cb.instanceOf(w1);
+    cb.ifeq(fallback);
+    cb.aload(xa.slot());
+    cb.checkcast(w1);
+    cb.getfield(w1, "info", CD_INFO);
+    cb.aload(infoI.slot());
+    cb.if_acmpne(fallback);
+    cb.aload(xb.slot());
+    cb.instanceOf(w1);
+    cb.ifeq(fallback);
+    cb.aload(xb.slot());
+    cb.checkcast(w1);
+    cb.getfield(w1, "info", CD_INFO);
+    cb.aload(infoI.slot());
+    cb.if_acmpne(fallback);
+    cb.aload(xa.slot());
+    cb.checkcast(w1);
+    cb.getfield(w1, "w0", CD_long);
+    cb.aload(xb.slot());
+    cb.checkcast(w1);
+    cb.getfield(w1, "w0", CD_long);
+    Local xs = m.alloc(false);
+    Local ys = m.alloc(false);
+    cb.lstore(ys.slot());
+    cb.lstore(xs.slot());
+    cb.lload(ys.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifeq(fallback);
+    cb.lload(xs.slot());
+    cb.ldc(Long.MIN_VALUE);
+    cb.lcmp();
+    Label noOverflow = cb.newLabel();
+    cb.ifne(noOverflow);
+    cb.lload(ys.slot());
+    cb.ldc(-1L);
+    cb.lcmp();
+    cb.ifeq(fallback);
+    cb.labelBinding(noOverflow);
+    cb.lload(xs.slot());
+    cb.lload(ys.slot());
+    if (op == 0) {
+      cb.ldiv();
+    } else if (op == 1) {
+      cb.lrem();
+    } else if (op == 2) {
+      cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
+          MethodTypeDesc.of(CD_long, CD_long, CD_long));
+    } else {
+      cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
+          MethodTypeDesc.of(CD_long, CD_long, CD_long));
+    }
+    cb.lstore(xs.slot());
+    cb.new_(w1);
+    cb.dup();
+    cb.aload(infoI.slot());
+    cb.lload(xs.slot());
+    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+    emitConstructorCharge(List.of(Rep.INT), m);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    // The fast path always terminates in deliver (every continuation ends in
+    // ireturn; a Scrut case with a null slot cannot fall through), so no
+    // join point follows: a dead goto or an end-dangling label would be
+    // rewritten by the class builder (athrow + Throwable handler), which the
+    // loader refuses.
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(fallback);
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(importLoad(f, callee), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    } else {
+      call(vals, importLoad(f, callee), k, m);
+    }
+    return true;
+  }
+
+  /**
    * Whether a top-level function body fits the W4-1 whole-method frame
    * budget: the entry prologue ({@code this}, formals, free variables) fits
    * 16 slots and the body's entire slot demand across all branches fits the
@@ -6738,8 +7171,31 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-    writeArgs(vals, m);
-    setNext(infoLoad(targetLabel), m);
+    // W11-1 scalar $direct: when the target has a scalar entry with matching
+    // lanes, grant depth/fuel/inbox clearance BEFORE touching the registers,
+    // then pass the values as JVM arguments (zero f.w[]/f.r[] stores, zero
+    // f.next store, zero takeR nulling). The bounce lane materializes the
+    // registers exactly like the legacy path. tryDirectReturn/leaveDirect
+    // and both post-BLOCK immediate returns below are untouched.
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    boolean direct = targetLabel >= 0
+        && targetLabel < blocks.size()
+        && blocks.get(targetLabel).kind == Abi.FUNCTION
+        && blocks.get(targetLabel).directCapable
+        && nw == blocks.get(targetLabel).wordArgs
+        && nr == blocks.get(targetLabel).refArgs;
+    if (!direct) {
+      writeArgs(vals, m);
+      setNext(infoLoad(targetLabel), m);
+    }
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
         MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
@@ -6748,7 +7204,21 @@ final class Codegen {
     Local st = m.alloc(false);
     cb.aload(0);
     cb.aload(1);
-    cb.invokevirtual(thisClass, "b" + targetLabel, MT_BLOCK);
+    if (direct) {
+      for (Val v : vals) {
+        if (!v.ref()) {
+          load(v, cb);
+        }
+      }
+      for (Val v : vals) {
+        if (v.ref()) {
+          load(v, cb);
+        }
+      }
+      cb.invokevirtual(thisClass, "b" + targetLabel + "$direct", directMt(nw, nr));
+    } else {
+      cb.invokevirtual(thisClass, "b" + targetLabel, MT_BLOCK);
+    }
     cb.istore(st.slot());
     // P1 BLOCK isolation: park() already zeroed directDepth before linking,
     // and the post-park prohibition forbids touching f while unwinding, so a
@@ -6785,6 +7255,11 @@ final class Codegen {
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(bounce);
+    if (direct) {
+      // Bounce lane: materialize the registers exactly like the legacy path.
+      writeArgs(vals, m);
+      setNext(infoLoad(targetLabel), m);
+    }
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
   }
@@ -8144,6 +8619,16 @@ final class Codegen {
         expr(deflt.rhs(), outer, m, null);
       }
       case "prim" -> {
+        // W11-1: dense literal dispatch through a JVM switch (no per-arm
+        // compare chain). Only integer/word/char keys switch; float/double
+        // (value equality: -0.0 == 0.0, NaN matches nothing) and every other
+        // literal keeps the legacy chain, as does any duplicate or
+        // out-of-int32-range key (first-match semantics preserved exactly).
+        List<Long> primKeys = switchKeys(alts);
+        if (primKeys != null) {
+          emitPrimSwitch(scrut, alts, primKeys, deflt, outer, m, slot);
+          break;
+        }
         for (Alt a : alts) {
           Label next = cb.newLabel();
           compareLiteral(cb, scrut, a.lit());
@@ -8166,6 +8651,24 @@ final class Codegen {
         // GHC leaves a single-method dictionary as a bare function Pap
         // forced and bound as-is here (T5913/T7126 superclass selection).
         // A checkcast would fault on such values.
+        // W11-1: dense tag dispatch through a JVM switch (three or more
+        // data alternatives, distinct tags). Duplicate tags keep the legacy
+        // first-match chain; the DEFAULT-only case above is untouched (Pap
+        // single-method dictionary: no checkcast, T5913/T7126).
+        List<Integer> switchTags = algSwitchTags(alts);
+        if (switchTags != null) {
+          // W3-1 sibling scoping: snapshot before the first alternative;
+          // each arm restores it identically to the legacy chain.
+          Map<String, Local> sibLocals = new HashMap<>(m.locals);
+          Map<String, Rep> sibReps = new HashMap<>(m.repEnv);
+          Map<String, Join> sibJoins = new HashMap<>(m.joins);
+          Map<String, LocalFn> sibFns = new HashMap<>(m.fns);
+          Set<String> sibZero = new HashSet<>(m.zeroWidth);
+          Map<String, InlineJoin> sibInline = new HashMap<>(m.inlineJoins);
+          emitAlgSwitch(scrut, alts, switchTags, sibLocals, sibReps, sibJoins, sibFns, sibZero,
+              sibInline, deflt, outer, m, slot);
+          break;
+        }
         Local tag = m.alloc(false);
         if (!alts.isEmpty()) {
           cb.aload(scrut.slot());
@@ -8214,6 +8717,205 @@ final class Codegen {
         otherwise(deflt, outer, m);
       }
       default -> throw new Failure("alternative type " + t);
+    }
+  }
+
+  /**
+   * W11-1: switch keys for a {@code prim} case, or null when the legacy
+   * compare chain must run. Applies only with three or more alternatives,
+   * only to integer/word/char literals (never float/double/string/addr),
+   * only when every key fits int32 (so no 64-bit truncation alias), and
+   * only without duplicate keys (first-match semantics preserved exactly).
+   */
+  private static List<Long> switchKeys(List<Alt> alts) throws Failure {
+    if (alts.size() < 3) {
+      return null;
+    }
+    List<Long> keys = new ArrayList<>(alts.size());
+    Set<Long> seen = new HashSet<>();
+    for (Alt a : alts) {
+      if (a.lit() == null
+          || (!"number".equals(a.lit().kind()) && !"char".equals(a.lit().kind()))) {
+        return null;
+      }
+      long key = literal(a.lit()).word();
+      if (key != (long) (int) key || !seen.add(key)) {
+        return null;
+      }
+      keys.add(key);
+    }
+    return keys;
+  }
+
+  /**
+   * W11-1: constructor tags for an {@code alg} switch, or null when the
+   * legacy compare chain must run (fewer than three alternatives or any
+   * duplicate tag). Missing descriptors refuse exactly like the legacy path.
+   * Every matched constructor is registered for the linker, as before.
+   */
+  private List<Integer> algSwitchTags(List<Alt> alts) throws Failure {
+    if (alts.size() < 3) {
+      return null;
+    }
+    List<Integer> tags = new ArrayList<>(alts.size());
+    Set<Integer> seen = new HashSet<>();
+    for (Alt a : alts) {
+      Constructor con = doc.constructors().get(a.con().key());
+      if (con == null) {
+        throw new Failure("constructor " + a.con() + " has no descriptor");
+      }
+      // Describe every constructor matched here, so the linker knows it
+      // even when this module never allocates one.
+      cons.computeIfAbsent(a.con().key(), x -> cons.size());
+      if (!seen.add(con.tag())) {
+        return null;
+      }
+      tags.add(con.tag());
+    }
+    return tags;
+  }
+
+  /**
+   * W11-1: emit a JVM switch over the given int case keys. The 64-bit
+   * aliasing guard runs first: a scrutinee outside int32 range jumps
+   * straight to the default with zero false matches. Each arm binds and
+   * lowers exactly like the legacy chain (same sibling-scope restores);
+   * every arm ends at the common tail so otherwise-tail chaining keeps the
+   * exact fallthrough shape of the legacy sequence. Dense spans use
+   * {@code tableswitch}, sparse ones {@code lookupswitch}.
+   */
+  private void emitPrimSwitch(Local scrut, List<Alt> alts, List<Long> keys, Alt deflt, Cont outer,
+      Method m, ChainSlot slot) throws Failure {
+    CodeBuilder cb = m.cb;
+    cb.lload(scrut.slot());
+    cb.dup2();
+    cb.l2i();
+    cb.i2l();
+    cb.lcmp();
+    Label defL = cb.newLabel();
+    cb.ifne(defL);
+    cb.lload(scrut.slot());
+    cb.l2i();
+    List<Label> arms = new ArrayList<>(alts.size());
+    for (int i = 0; i < alts.size(); i++) {
+      arms.add(cb.newLabel());
+    }
+    List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(alts.size());
+    for (int i = 0; i < alts.size(); i++) {
+      cases.add(java.lang.classfile.instruction.SwitchCase.of((int) (long) keys.get(i), arms.get(i)));
+    }
+    emitSwitch(cb, keys, defL, cases);
+    // The common tail exists only for the otherwise-tail (slot) chain, where
+    // arm bodies fall through at runtime and must skip the sibling arms. In
+    // the normal case every arm terminates (or loops back), so no join point
+    // is emitted at all: a dead goto or a label dangling at the end of the
+    // method would be rewritten by the class builder (athrow + Throwable
+    // handler), which the loader refuses.
+    Label tail = slot != null ? cb.newLabel() : null;
+    for (int i = 0; i < alts.size(); i++) {
+      cb.labelBinding(arms.get(i));
+      expr(alts.get(i).rhs(), outer, m, null);
+      if (tail != null) {
+        cb.goto_(tail);
+      }
+    }
+    cb.labelBinding(defL);
+    if (slot != null) {
+      slot.next = deflt;
+      slot.outer = outer;
+      slot.advanced = true;
+      // The arms above jump here; the otherwise driver emits the stashed
+      // level next, so this empty tail sits mid-method, never at its end.
+      cb.labelBinding(tail);
+      return;
+    }
+    otherwise(deflt, outer, m);
+  }
+
+  /**
+   * W11-1: emit a JVM switch over constructor tags. The tag stays an int
+   * (no {@code i2l}); the DEFAULT-only case never reaches here, so this
+   * checkcast runs only when a data alternative matched the legacy shape.
+   * Registration, field reads, sibling-scope restores and the tail/default
+   * shape mirror the legacy chain exactly.
+   */
+  private void emitAlgSwitch(Local scrut, List<Alt> alts, List<Integer> tags,
+      Map<String, Local> sibLocals, Map<String, Rep> sibReps, Map<String, Join> sibJoins,
+      Map<String, LocalFn> sibFns, Set<String> sibZero, Map<String, InlineJoin> sibInline,
+      Alt deflt, Cont outer, Method m, ChainSlot slot) throws Failure {
+    CodeBuilder cb = m.cb;
+    cb.aload(scrut.slot());
+    cb.checkcast(CD_CON);
+    cb.getfield(CD_CON, "info", CD_INFO);
+    cb.getfield(CD_INFO, "tag", CD_int);
+    List<Label> arms = new ArrayList<>(alts.size());
+    for (int i = 0; i < alts.size(); i++) {
+      arms.add(cb.newLabel());
+    }
+    List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>(alts.size());
+    for (int i = 0; i < alts.size(); i++) {
+      cases.add(java.lang.classfile.instruction.SwitchCase.of(tags.get(i), arms.get(i)));
+    }
+    Label defL = cb.newLabel();
+    List<Long> longs = new ArrayList<>(tags.size());
+    for (int tag : tags) {
+      longs.add((long) tag);
+    }
+    emitSwitch(cb, longs, defL, cases);
+    // As in the prim switch: the common tail exists only for the
+    // otherwise-tail chain; normally every arm terminates and no join point
+    // is emitted.
+    Label tail = slot != null ? cb.newLabel() : null;
+    for (int i = 0; i < alts.size(); i++) {
+      Alt a = alts.get(i);
+      cb.labelBinding(arms.get(i));
+      Constructor con = doc.constructors().get(a.con().key());
+      if (con == null) {
+        throw new Failure("constructor " + a.con() + " has no descriptor");
+      }
+      readFields(scrut, con, a.binders(), m);
+      expr(a.rhs(), outer, m, null);
+      restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
+      if (tail != null) {
+        cb.goto_(tail);
+      }
+    }
+    restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
+    cb.labelBinding(defL);
+    if (slot != null) {
+      slot.next = deflt;
+      slot.outer = outer;
+      slot.advanced = true;
+      // The arms above jump here and the driver continues after, so this
+      // join point never dangles at the end of the method.
+      cb.labelBinding(tail);
+      return;
+    }
+    otherwise(deflt, outer, m);
+  }
+
+  /**
+   * W11-1: dense spans ({@code max - min <= 2 * size + 4}, overflow-safe in
+   * long arithmetic) use {@code tableswitch}, sparse ones
+   * {@code lookupswitch}. Callers pass keys in arm order alongside matching
+   * case labels.
+   */
+  private static void emitSwitch(CodeBuilder cb, List<Long> keys, Label defL,
+      List<java.lang.classfile.instruction.SwitchCase> cases) {
+    long min = Long.MAX_VALUE;
+    long max = Long.MIN_VALUE;
+    for (long key : keys) {
+      if (key < min) {
+        min = key;
+      }
+      if (key > max) {
+        max = key;
+      }
+    }
+    if (max - min <= 2L * keys.size() + 4) {
+      cb.tableswitch(defL, cases);
+    } else {
+      cb.lookupswitch(defL, cases);
     }
   }
 
@@ -10445,14 +11147,17 @@ final class Codegen {
     }
     String sigStr = sig.toString();
     Integer planIdx = planIndexFor(label, sigStr, o);
-    // One- and two-word-argument calls with a word result take the unboxed
-    // plan overloads (no caller-side array or boxing); every other static
-    // shape takes the boxed plan call. Pointer arguments and reference/void
-    // results always take the boxed path.
+    // W11-1: zero- to six-word-argument calls with a word result take the
+    // unboxed plan overloads (no caller-side array or boxing); void results
+    // take them too and the long answer is discarded. Every other static
+    // shape takes the boxed plan call. Pointer arguments and reference
+    // results always take the boxed path. Float/double lanes ride the word
+    // lane here exactly as before; MallocOps falls back to the boxed path
+    // cleanly when no unboxed handle exists for the signature.
     boolean unboxed = planIdx != null
-        && hasResult
         && !refResult
-        && (n == 1 || n == 2)
+        && n >= 0
+        && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
     if (planIdx != null) {
       emitLazyPlanLoad(cb, planIdx, label, sigStr);
@@ -10486,13 +11191,17 @@ final class Codegen {
       for (Val v : vals) {
         load(v, cb);
       }
-      cb.invokestatic(CD_MALLOCOPS,
-          n == 1 ? "invokeForeignPlan1L" : "invokeForeignPlan2L",
-          n == 1 ? MT_MALLOCOPS_INVOKE_PLAN_1L : MT_MALLOCOPS_INVOKE_PLAN_2L);
+      String[] unboxedNames = {"invokeForeignPlan0L", "invokeForeignPlan1L", "invokeForeignPlan2L",
+          "invokeForeignPlan3L", "invokeForeignPlan4L", "invokeForeignPlan5L",
+          "invokeForeignPlan6L"};
+      MethodTypeDesc[] unboxedMts = {MT_MALLOCOPS_INVOKE_PLAN_0L, MT_MALLOCOPS_INVOKE_PLAN_1L,
+          MT_MALLOCOPS_INVOKE_PLAN_2L, MT_MALLOCOPS_INVOKE_PLAN_3L, MT_MALLOCOPS_INVOKE_PLAN_4L,
+          MT_MALLOCOPS_INVOKE_PLAN_5L, MT_MALLOCOPS_INVOKE_PLAN_6L};
+      cb.invokestatic(CD_MALLOCOPS, unboxedNames[n], unboxedMts[n]);
       // Two-slot values cannot ride the swap dance below (it would not
       // verify): stash the long first so the status check runs on an empty
       // stack. The early return forgets the stashed long; the success path
-      // reloads and delivers it.
+      // reloads and delivers it (or drops it for a void result).
       unboxedTmp = m.alloc(false);
       cb.lstore(unboxedTmp.slot());
     }
@@ -10511,10 +11220,14 @@ final class Codegen {
       cb.ireturn();
       cb.labelBinding(postCallOk);
       cb.pop();
-      cb.lload(unboxedTmp.slot());
-      Local out = m.alloc(false);
-      cb.lstore(out.slot());
-      deliver(List.of(new Val(out, null)), k, m);
+      if (!hasResult) {
+        deliver(List.of(), k, m);
+      } else {
+        cb.lload(unboxedTmp.slot());
+        Local out = m.alloc(false);
+        cb.lstore(out.slot());
+        deliver(List.of(new Val(out, null)), k, m);
+      }
       return;
     }
     if (!hasResult) {
@@ -13396,18 +14109,41 @@ final class Codegen {
     }
     Con.Shape shape = Con.shape(words, refs);
     ClassDesc cls = shapeClass(shape);
+    // W11-1: with two or more bound fields, cast once into a typed scrutinee
+    // local instead of repeating checkcast per field. Binding order is
+    // unchanged (m.bind runs in exact binder order); zero or one bound field
+    // keeps the legacy shape with no extra local.
+    List<Local> bound = new ArrayList<>(binders.size());
+    int live = 0;
+    for (Binder b : binders) {
+      Local l = m.bind(b);
+      bound.add(l);
+      if (l != null) {
+        live++;
+      }
+    }
+    Local typedScrut = null;
+    if (live >= 2) {
+      typedScrut = m.alloc(true);
+      cb.aload(scrut.slot());
+      cb.checkcast(cls);
+      cb.astore(typedScrut.slot());
+    }
     int wi = 0;
     int ri = 0;
     for (int i = 0; i < binders.size(); i++) {
-      Binder b = binders.get(i);
       boolean ref = reps.get(i).isRef();
       int index = ref ? ri++ : wi++;
-      Local l = m.bind(b);
+      Local l = bound.get(i);
       if (l == null) {
         continue;
       }
-      cb.aload(scrut.slot());
-      cb.checkcast(cls);
+      if (typedScrut != null) {
+        cb.aload(typedScrut.slot());
+      } else {
+        cb.aload(scrut.slot());
+        cb.checkcast(cls);
+      }
       if (shape == Con.Shape.N) {
         cb.ldc(index);
         cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
