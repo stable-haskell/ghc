@@ -119,10 +119,10 @@ public final class AllocationCounterCheck {
     check("other-initial-zero",
         AllocationCounterOps.readCurrent(current) == 0L
             && AllocationCounterOps.readCurrent(other) == 0L);
-    current.w[0] = SENTINEL;
-    current.r[0] = new Object();
+    current.writeHandoffWord(0, SENTINEL);
+    current.writeHandoffRef(0, new Object());
     Object targetRef = new Object();
-    other.r[0] = targetRef;
+    other.writeHandoffRef(0, targetRef);
     int cw = current.stackDepthWords();
     int cr = current.stackDepthRefs();
     int ow = other.stackDepthWords();
@@ -131,9 +131,9 @@ public final class AllocationCounterCheck {
     check("other-status", status == Abi.RETURN);
     check("other-installs", AllocationCounterOps.readOther(current, peer) == 42L);
     check("other-current-untouched", AllocationCounterOps.readCurrent(current) == 0L);
-    check("other-w0-preserved", current.w[0] == SENTINEL);
-    check("other-clears-current-refs", current.r[0] == null);
-    check("other-target-registers-untouched", other.r[0] == targetRef);
+    check("other-w0-preserved", current.readHandoffWord(0) == SENTINEL);
+    check("other-clears-current-refs", current.readHandoffRef(0) == null);
+    check("other-target-registers-untouched", other.readHandoffRef(0) == targetRef);
     check("other-stack-untouched",
         current.stackDepthWords() == cw && current.stackDepthRefs() == cr
             && other.stackDepthWords() == ow && other.stackDepthRefs() == oref);
@@ -153,9 +153,9 @@ public final class AllocationCounterCheck {
       String name, Fiber current, Fiber other, Object carrier, long currentMark, long otherMark) {
     AllocationCounterOps.setCurrent(current, currentMark);
     AllocationCounterOps.setCurrent(other, otherMark);
-    current.w[0] = SENTINEL;
+    current.writeHandoffWord(0, SENTINEL);
     Object stale = new Object();
-    current.r[0] = stale;
+    current.writeHandoffRef(0, stale);
     int cw = current.stackDepthWords();
     int cr = current.stackDepthRefs();
     int status = AllocationCounterOps.setOther(current, 1234L, carrier);
@@ -167,8 +167,8 @@ public final class AllocationCounterCheck {
     // Pure refusal: no counter contact happened.
     check(name + " current untouched", AllocationCounterOps.readCurrent(current) == currentMark);
     check(name + " other untouched", AllocationCounterOps.readCurrent(other) == otherMark);
-    check(name + " w0 preserved", current.w[0] == SENTINEL);
-    check(name + " refs preserved", current.r[0] == stale);
+    check(name + " w0 preserved", current.readHandoffWord(0) == SENTINEL);
+    check(name + " refs preserved", current.readHandoffRef(0) == stale);
     check(name + " stack untouched",
         current.stackDepthWords() == cw && current.stackDepthRefs() == cr);
   }

@@ -839,6 +839,10 @@ public final class W1SchedAcceptBridge {
     MVar m = new MVar(s.trace);
     Fiber parent = s.newRoot(0, 1000L, 64, false, ContinueResume.frame(), false);
     parent.next = ContinueResume.frame();
+    // W14-4: MVar.take runs on the caller (the resume-install writes the
+    // caller's own lanes), so mount the fresh root by hand before parking
+    // it whitebox-style; the park detaches again (cf. Wave14CapabilityScratchCheck).
+    parent.mount(s.caps.get(0));
     require(m.take(parent) == Abi.BLOCK,
         "FAIL " + tag + ": take on empty must BLOCK");
     Fiber child = s.newFiber(0);
@@ -869,9 +873,9 @@ public final class W1SchedAcceptBridge {
     int exit = Main.mapIoOutcome("canceldrive-" + tag + ".jar", parent, o, false);
     require(exit == Abi.EXIT_OK,
         "FAIL " + tag + ": root must complete via the MVar put, exit=" + exit
-            + " state=" + parent.state + " r0=" + parent.r[0]);
-    require(parent.state == FiberState.DONE && Integer.valueOf(7).equals(parent.r[0]),
-        "FAIL " + tag + ": parent must observe 7, state=" + parent.state + " r0=" + parent.r[0]);
+            + " state=" + parent.state + " r0=" + parent.readHandoffRef(0));
+    require(parent.state == FiberState.DONE && Integer.valueOf(7).equals(parent.readHandoffRef(0)),
+        "FAIL " + tag + ": parent must observe 7, state=" + parent.state + " r0=" + parent.readHandoffRef(0));
     require(child.state == FiberState.DONE,
         "FAIL " + tag + ": child must resume to DONE, state=" + child.state);
     require(d.steps == 2,

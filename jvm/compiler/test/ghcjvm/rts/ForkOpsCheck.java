@@ -97,7 +97,7 @@ public final class ForkOpsCheck {
       check("plain-cap-and-flags-" + mask,
           child.capId == 0 && !child.capabilityLocked && !child.osBound);
       check("fresh-child-state-" + mask,
-          child.state == FiberState.RUNNING && child.next != null && child.r[0] != null
+          child.state == FiberState.RUNNING && child.next != null && child.readHandoffRef(0) != null
               && child.yieldToScheduler && child.asyncHarness == scheduler.caps.get(0).async
               && child.label == null && child.deviceErrno == 0
               && child.blockedOn == null && child.waitToken == null
@@ -175,7 +175,9 @@ public final class ForkOpsCheck {
     Fiber root = scheduler.newRoot(0, 100_000, 1000, true, entry, false);
     root.popR();
     root.pushInfo(Stop.frame(1, 0));
-    System.arraycopy(wordArgs, 0, root.w, 0, wordArgs.length);
+    for (int i = 0; i < wordArgs.length; i++) {
+      root.writeHandoffWord(i, wordArgs[i]);
+    }
     Throwable primary = null;
     try {
       boolean complete = false;
@@ -193,7 +195,7 @@ public final class ForkOpsCheck {
       check("compiled-entry-and-child-done", complete && fibers.size() == 2
           && fibers.stream().allMatch(f -> f.state == FiberState.DONE
               && f.faultMessage() == null && f.raised == null));
-      return root.w[0];
+      return root.readHandoffWord(0);
     } catch (RuntimeException | Error failure) {
       primary = failure;
       throw failure;

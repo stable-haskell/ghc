@@ -51,10 +51,10 @@ public final class StrerrorHaskellBridge {
     boolean bound = false;
     try {
       Fiber fiber = scheduler.newRoot(0, 100_000, 1024, true, entry, false);
-      fiber.w[0] = errno;
-      fiber.w[1] = input;
-      fiber.r[0] = Addr.nativeAddr(buffer, 0);
-      fiber.r[1] = live;
+      fiber.writeHandoffWord(0, errno);
+      fiber.writeHandoffWord(1, input);
+      fiber.writeHandoffRef(0, Addr.nativeAddr(buffer, 0));
+      fiber.writeHandoffRef(1, live);
       Capture capture = new Capture(live, input);
       if (!fiber.reserve(2, 2)) throw new AssertionError("capture frame reserve failed");
       fiber.pushW(0);

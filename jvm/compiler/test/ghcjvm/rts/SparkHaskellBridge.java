@@ -36,7 +36,7 @@ public final class SparkHaskellBridge {
         Fiber fiber = scheduler.newRoot(0, 100_000, 1024, true, entry, false);
         fiber.popR();
         fiber.pushInfo(Stop.frame(1, 0));
-        fiber.w[0] = selector;
+        fiber.writeHandoffWord(0, selector);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         int steps = 0;
         while (fiber.state != FiberState.DONE && System.nanoTime() < deadline && steps < 100_000) {
@@ -58,7 +58,7 @@ public final class SparkHaskellBridge {
           throw new AssertionError("compiled spark entry fault on selector " + selector + ": "
               + fiber.faultMessage());
         }
-        rows.add(selector + " " + fiber.w[0]);
+        rows.add(selector + " " + fiber.readHandoffWord(0));
       }
       return List.copyOf(rows);
     } finally {

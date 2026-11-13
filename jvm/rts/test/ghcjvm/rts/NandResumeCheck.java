@@ -112,9 +112,10 @@ public final class NandResumeCheck {
           && fiber.yields == 1, "status=" + scheduler.rootDispatchStatus(fiber)
               + " yields=" + fiber.yields);
       check("array loss retains retry state", fiber.next == NandResume.arrayFrame()
-          && fiber.r[0] == array && fiber.w[0] == operand && fiber.w[1] == 0
-          && fiber.w[2] == firstValue && fiber.liveExtentViolation(fiber.next) == null,
-          "next=" + fiber.next + " witness=" + fiber.w[2]);
+          && fiber.readHandoffRef(0) == array && fiber.readHandoffWord(0) == operand
+          && fiber.readHandoffWord(1) == 0 && fiber.readHandoffWord(2) == firstValue
+          && fiber.liveExtentViolation(fiber.next) == null,
+          "next=" + fiber.next + " witness=" + fiber.readHandoffWord(2));
       check("array loss did not mutate", ByteArrayOps.atomicReadWord(array, 0) == firstValue,
           "value changed");
       check("array retry adds no frames", fiber.stackDepthWords() == initialWords
@@ -124,8 +125,8 @@ public final class NandResumeCheck {
       ByteArrayOps.atomicWriteWord(array, 0, secondValue);
       check("array second dispatch scheduled", scheduler.stepCapability(0), "no dispatch");
       check("array second loss uses new witness", scheduler.rootDispatchStatus(fiber) == Abi.YIELD
-          && fiber.w[2] == secondValue && fiber.yields == 2,
-          "status=" + scheduler.rootDispatchStatus(fiber) + " witness=" + fiber.w[2]);
+          && fiber.readHandoffWord(2) == secondValue && fiber.yields == 2,
+          "status=" + scheduler.rootDispatchStatus(fiber) + " witness=" + fiber.readHandoffWord(2));
       check("array second retry adds no frames", fiber.stackDepthWords() == initialWords
           && fiber.stackDepthRefs() == initialRefs + 1,
           fiber.stackDepthWords() + "W/" + fiber.stackDepthRefs() + "R");
@@ -139,7 +140,7 @@ public final class NandResumeCheck {
               + " old=" + completion.observed);
       check("array success stores NAND", ByteArrayOps.atomicReadWord(array, 0) == wanted,
           "want=" + wanted + " got=" + ByteArrayOps.atomicReadWord(array, 0));
-      check("array success clears carrier", fiber.r[0] == null,
+      check("array success clears carrier", fiber.readHandoffRef(0) == null,
           "carrier remained in result bank");
       check("array caller frame popped once", fiber.stackDepthWords() == 0
           && fiber.stackDepthRefs() == 0,

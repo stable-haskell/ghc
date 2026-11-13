@@ -76,13 +76,13 @@ public final class Nand2HaskellBridge {
         Fiber fiber = scheduler.newRoot(0, 100_000, 1000, true, nand2Entry, false);
         fiber.popR();
         fiber.pushInfo(Stop.frame(1, 0));
-        fiber.w[0] = selector;
+        fiber.writeHandoffWord(0, selector);
         driveToDone(scheduler, fiber, selector);
         if (fiber.faultMessage() != null || fiber.raised != null) {
           throw new AssertionError("nand2 arm " + selector + " did not finish cleanly: "
               + fiber.summary());
         }
-        rows.add(selector + " " + fiber.w[0]);
+        rows.add(selector + " " + fiber.readHandoffWord(0));
       }
       return List.copyOf(rows);
     } catch (RuntimeException | Error failure) {

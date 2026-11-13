@@ -280,3 +280,39 @@ async/STM legs, thunk unit legs (`FlatThunkPerfCheck`,
 `UnpackThunkPapCheck`, `HeapClosureCaptureCheck`), plus the new
 `Wave14SlimThunkCheck` (budgets, waiter wakeup, L4 revert, ApStack
 re-claim + D-180 restore, uniform clearing, collision round-trips).
+
+## Amendment (2026-11-13): W14-4 single-slot 24 B Thunk (`slot0` + `Env`)
+
+W14-1 §A6 deferred shedding the base array lanes until Codegen is
+rewired to factories. W14-4 does it without the rewire: the two base
+fields (`long[] words; Object[] refs`, 8 B) are replaced by one
+inherited `protected Object slot0` with three disjoint contents —
+`null` (zero-capture), a thin reference (the `R1` shape and
+`setEnvRef1` knot payloads), or a private `Env(long[], Object[])` (the
+general shape). `R1` adds no fields, `R2`/`W1R1` reuse `slot0` for
+their first ref, `W1` keeps only its word, `N` adds nothing.
+
+### B1. Byte math (`-XX:+UseCompactObjectHeaders`: 8 B header, 8 B rows)
+
+Base: 8 (hdr) + 4 (`info`) + 4 (`stateOrPayload`) + 4 (`slot0`) + 1
+(`caf`) = 21 B → **24 B**. The old second array lane pushed the same
+sum to 25 B → 32 B. Asserted by `Wave14SlimThunkCheck` (now run with
+`-XX:+UseCompactObjectHeaders`): base/CAF/`R1`/`N` ≤ 24 B, `R2`/`W1`/
+`W1R1` ≤ 32 B, general shape (object + `Env` + arrays) ≤ 112 B total —
+a 50%–62.5% reduction from the 64 B baseline. `public final boolean
+caf` stays (the §A2 readers are still outside owned paths), and the
+`Caf`-subclass follow-up from §A6 stays open.
+
+### B2. Why the knot environment survives L4 revert
+
+The pre-evaluation knot environment (`new Thunk(info)` + `setEnv*`,
+the shape the backend still emits for recursive lets) lives in
+`slot0`, outside the multiplexed `stateOrPayload` slot. The claim
+installs the owner in `stateOrPayload` while `loadEnv` copies the slot
+into the fiber registers at claim time; an owner-death revert restores
+`UNEVALUATED` without touching `slot0`, so the next claimant
+re-evaluates with the knot intact. Only a final non-revert `publish`
+clears the slot (`clearEnv`), preserving the §A3 uniform-clearing
+rule. The `knotTyingLeg` pins thin/general loads plus revert
+preservation; the §A7 legs (waiter wakeup, revert, ApStack re-claim +
+D-180, clearing, collisions) are unchanged.

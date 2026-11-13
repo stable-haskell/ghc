@@ -34,7 +34,7 @@ public final class VecIntDivSelectBridge implements AutoCloseable {
     Fiber root = scheduler.newRoot(0, 100_000, 1000, true, entry, false);
     root.popR();
     root.pushInfo(Stop.frame(1, 0));
-    root.w[0] = selector;
+    root.writeHandoffWord(0, selector);
     for (int round = 0; round < 500; round++) {
       scheduler.stepCapability(0);
       if (root.state == FiberState.DONE) {
@@ -51,7 +51,7 @@ public final class VecIntDivSelectBridge implements AutoCloseable {
     if (root.raised != null) {
       throw new AssertionError("FAIL select entry raised: selector=" + selector);
     }
-    return root.w[0];
+    return root.readHandoffWord(0);
   }
 
   @Override public void close() {

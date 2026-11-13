@@ -105,15 +105,15 @@ public final class IconvHaskellBridge {
       Fiber fiber = scheduler.newRoot(0, 100_000, 1024, true, entry, false);
       // Physical banks follow the compiled O1 worker: W=(handle,inputLen,outCapacity),
       // R=(four pointer/count cells,input,output). The logical void argument has no slot.
-      fiber.w[0] = descriptor;
-      fiber.w[1] = inputLength;
-      fiber.w[2] = outputCapacity;
-      fiber.r[0] = inPtrCell;
-      fiber.r[1] = inLeftCell;
-      fiber.r[2] = outPtrCell;
-      fiber.r[3] = outLeftCell;
-      fiber.r[4] = input;
-      fiber.r[5] = output;
+      fiber.writeHandoffWord(0, descriptor);
+      fiber.writeHandoffWord(1, inputLength);
+      fiber.writeHandoffWord(2, outputCapacity);
+      fiber.writeHandoffRef(0, inPtrCell);
+      fiber.writeHandoffRef(1, inLeftCell);
+      fiber.writeHandoffRef(2, outPtrCell);
+      fiber.writeHandoffRef(3, outLeftCell);
+      fiber.writeHandoffRef(4, input);
+      fiber.writeHandoffRef(5, output);
 
       Capture capture = new Capture();
       if (!fiber.reserve(5, 1)) throw new AssertionError("capture frame reserve failed");

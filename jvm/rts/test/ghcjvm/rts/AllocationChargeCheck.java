@@ -199,9 +199,9 @@ public final class AllocationChargeCheck {
       // Install sentinels after the setter (the setter clears stale refs;
       // the charge must not touch registers at all).
       AllocationCounterOps.setCurrent(f, 0L);
-      f.w[0] = SENTINEL;
+      f.writeHandoffWord(0, SENTINEL);
       Object ref = new Object();
-      f.r[0] = ref;
+      f.writeHandoffRef(0, ref);
       long yields = f.yields;
       long fuel = f.fuel;
       boolean yieldFlag = f.yieldToScheduler;
@@ -222,8 +222,8 @@ public final class AllocationChargeCheck {
       chargeExtreme(f, Long.MAX_VALUE, Long.MAX_VALUE, 0L, tag + "-max-self");
       // Nothing but the counter moved: no yield, park, fault, or
       // register/stack/scheduler contact.
-      check(tag + "-w0", f.w[0] == SENTINEL);
-      check(tag + "-ref", f.r[0] == ref);
+      check(tag + "-w0", f.readHandoffWord(0) == SENTINEL);
+      check(tag + "-ref", f.readHandoffRef(0) == ref);
       check(tag + "-fault", f.faultMessage() == null);
       check(tag + "-yield-flag", f.yieldToScheduler == yieldFlag);
       check(tag + "-yields", f.yields == yields);

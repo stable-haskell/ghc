@@ -49,7 +49,7 @@ public final class CatchStmHaskellBridge implements AutoCloseable {
     Fiber fiber = scheduler.newRoot(0, FUEL, STACK_LIMIT, true, entry, false);
     fiber.popR();
     fiber.pushInfo(Stop.frame(1, 0));
-    fiber.w[0] = dummy;
+    fiber.writeHandoffWord(0, dummy);
     long deadline = System.nanoTime() + DEADLINE_NANOS;
     int steps = 0;
     while (fiber.state != FiberState.DONE
@@ -73,7 +73,7 @@ public final class CatchStmHaskellBridge implements AutoCloseable {
       throw new AssertionError("FAIL catchstm entry " + entry.name + " raised: "
           + fiber.raised);
     }
-    return fiber.w[0];
+    return fiber.readHandoffWord(0);
   }
 
   @Override public void close() {

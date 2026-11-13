@@ -10,18 +10,25 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * An updatable thunk (Goal 0006; ADR 0013; W1.7 Hello subset; W14-1 slim).
+ * An updatable thunk (Goal 0006; ADR 0013; W1.7 Hello subset; W14-1 slim,
+ * W14-4 24B).
  *
- * <p>Sealed flat-capture hierarchy. The base class is the 0-capture shape
- * (dynamic thunk or CAF cell, distinguished by {@link #caf}); the five
- * subclasses hold the captured environment inline with no array allocation:
- * {@link R1} (one ref), {@link R2} (two refs), {@link W1} (one word),
- * {@link W1R1} (one word plus one ref), and {@link N} (general
- * {@code long[]}/{@code Object[]} lanes, inherited from the base). The
- * {@code new Thunk(info)} constructor and the {@code setEnv*} family keep
- * working on the base class through the array lanes (recursive-let
- * knot-tying; the compiler backend still emits them), while the
- * {@code of*} factories return the slim subclass instances.
+ * <p>Sealed flat-capture hierarchy over a single inherited {@code slot0}
+ * reference. The base class is the 0-capture shape (dynamic thunk or CAF
+ * cell, distinguished by {@link #caf}); the subclasses reuse the one
+ * inherited slot: {@link R1} stores its ref in {@code slot0} (no new
+ * fields), {@link R2} reuses {@code slot0} for its first ref, {@link W1}
+ * adds only its word, {@link W1R1} reuses {@code slot0} for its ref, and
+ * {@link N} adds nothing (the general environment lives in the slot as an
+ * {@link Env}). The {@code new Thunk(info)} constructor and the
+ * {@code setEnv*} family keep working on the base class through the same
+ * slot (recursive-let knot-tying; the compiler backend still emits them),
+ * while the {@code of*} factories return the slim subclass instances.
+ *
+ * <p>Under {@code -XX:+UseCompactObjectHeaders} every shape is one header
+ * plus four references-or-words and the CAF bit: base/CAF/{@link R1}/
+ * {@link N} are 24B, {@link R2}/{@link W1}/{@link W1R1} are 32B (a
+ * 50%&ndash;62.5% reduction from the 64B pre-W14-1 cell).
  *
  * <p>States are multiplexed in the single {@code stateOrPayload} reference,
  * managed by {@code STATE_OR_PAYLOAD}. Disjoint runtime types in the slot:
@@ -191,17 +198,37 @@ public sealed class Thunk implements Blocker
   private Object stateOrPayload;
 
   /**
-   * General captured-environment lanes. The base class (recursive-let
-   * knot-tying via {@code new Thunk(info)} plus {@code setEnv*}, and the
-   * general {@link N} shape) stores the environment here; the flat
-   * subclasses ({@link R1}/{@link R2}/{@link W1}/{@link W1R1}) inherit these
-   * lanes empty and read their own inline fields instead. Empty lanes
-   * canonicalize to the shared instances, so zero-capture thunks retain no
-   * arrays.
+   * The single captured-environment slot (W14-4). Three disjoint contents:
+   * {@code null} (zero-capture), a thin reference (the {@link R1} shape and
+   * {@code setEnvRef1} knot payloads: the one captured ref inline, no
+   * array), or an {@link Env} (the general shape: recursive-let
+   * knot-tying, {@code setEnv*} multi-lane payloads, and {@link N}).
+   * Never an array directly, so {@code instanceof Env} cleanly separates
+   * the general environment from a thin ref.
+   *
+   * <p>This one reference is the whole W14-4 size win: it reuses the base
+   * object's padding (8B header + 3 refs + 1 bit = 21B, still 24B), gives
+   * {@link R1} its capture for free, and survives owner-death revert
+   * (only a final non-revert {@link #publish} clears it) because it lives
+   * outside the multiplexed {@code stateOrPayload} slot.
    */
-  private long[] words;
+  protected Object slot0;
 
-  private Object[] refs;
+  /**
+   * General captured environment (W14-4). Allocated only for genuinely
+   * multi-lane payloads; flat payloads stay thin in {@link #slot0} with no
+   * allocation. Immutable after construction; the lanes follow the same
+   * empty-canonicalization and clone rules the base arrays always had.
+   */
+  private static final class Env {
+    final long[] words;
+    final Object[] refs;
+
+    Env(long[] words, Object[] refs) {
+      this.words = words;
+      this.refs = refs;
+    }
+  }
 
   private static final long[] EMPTY_WORDS = new long[0];
   private static final Object[] EMPTY_REFS = new Object[0];
@@ -224,8 +251,7 @@ public sealed class Thunk implements Blocker
     }
     this.info = info;
     this.caf = caf;
-    this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
+    this.slot0 = null;
     this.stateOrPayload = UNEVAL_SENTINEL;
   }
 
@@ -235,11 +261,29 @@ public sealed class Thunk implements Blocker
     }
     this.info = info;
     this.caf = caf;
-    this.words =
-        words == null || words.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
-    this.refs =
-        refs == null || refs.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
+    this.slot0 = canonicalEnv(words, refs);
     this.stateOrPayload = UNEVAL_SENTINEL;
+  }
+
+  /**
+   * Canonicalize a general environment into the {@link #slot0} content
+   * (W14-4): empty to {@code null}, a lone reference to itself (thin, no
+   * allocation), anything wider to an {@link Env}. Non-empty lanes keep
+   * the constructor's copy rules (canonical empties, clones unless the
+   * fast runtime aliases).
+   */
+  private static Object canonicalEnv(long[] words, Object[] refs) {
+    int nw = words == null ? 0 : words.length;
+    int nr = refs == null ? 0 : refs.length;
+    if (nw == 0 && nr == 0) {
+      return null;
+    }
+    if (nw == 0 && nr == 1) {
+      return refs[0];
+    }
+    long[] w = nw == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
+    Object[] r = nr == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
+    return new Env(w, r);
   }
 
   /**
@@ -398,22 +442,21 @@ public sealed class Thunk implements Blocker
   private static final Info HOLDER_INFO = Info.thunk(HolderCode.CODE, 0, "<link-holder>");
 
   // ------------------------------------------------------------------
-  // Sealed flat-capture subclasses (W14-1). Each holds exactly its shape's
-  // environment inline; the inherited array lanes stay canonical-empty.
-  // The observable environment ({@link #refs()}, {@link #refAt}, ...) is
-  // gated on the slot: once {@link #publish} stores the final value the
-  // slot leaves BLACKHOLE and the lanes report empty, matching the
-  // cleared base lanes. Pre-publication (UNEVALUATED or BLACKHOLE) the
-  // inline fields are live.
+  // Sealed flat-capture subclasses (W14-1, W14-4 slot0). Each reuses the
+  // single inherited {@link #slot0}: R1 stores its ref there (no new
+  // fields), R2/W1R1 reuse it for their first ref, W1 adds only its word,
+  // N adds nothing. The observable environment ({@link #refs()},
+  // {@link #refAt}, ...) is gated on the slot: once {@link #publish}
+  // stores the final value the slot leaves BLACKHOLE and the lanes report
+  // empty, matching the cleared base slot. Pre-publication (UNEVALUATED
+  // or BLACKHOLE) the inline fields are live.
   // ------------------------------------------------------------------
 
   /**
-   * Single-reference-capture thunk. Slimmest non-empty shape: one inline
-   * reference, no arrays.
+   * Single-reference-capture thunk. Slimmest non-empty shape: its ref is
+   * the inherited {@link #slot0}, no new fields, no arrays (24B).
    */
   public static final class R1 extends Thunk {
-    Object r0;
-
     /** Dynamic single-reference thunk for direct instantiation or factories. */
     public R1(Info info, Object r0) {
       this(info, r0, false);
@@ -421,7 +464,7 @@ public sealed class Thunk implements Blocker
 
     R1(Info info, Object r0, boolean caf) {
       super(info, caf);
-      this.r0 = r0;
+      this.slot0 = r0;
     }
 
     private boolean envLive() {
@@ -442,7 +485,7 @@ public sealed class Thunk implements Blocker
     @Override
     public Object refAt(int i) {
       if (envLive() && i == 0) {
-        return r0;
+        return slot0;
       }
       throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
     }
@@ -454,7 +497,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     public Object[] refs() {
-      return envLive() ? new Object[] {r0} : EMPTY_REFS;
+      return envLive() ? new Object[] {slot0} : EMPTY_REFS;
     }
 
     @Override
@@ -464,18 +507,18 @@ public sealed class Thunk implements Blocker
 
     @Override
     void loadEnv(Fiber f) {
-      f.r[0] = r0;
+      f.r[0] = slot0;
     }
 
     @Override
     void clearEnv() {
-      r0 = null;
+      slot0 = null;
     }
 
     @Override
     public void setEnvRef1(Object r0) {
       requireUnclaimed();
-      this.r0 = r0;
+      this.slot0 = r0;
     }
 
     @Override
@@ -484,7 +527,7 @@ public sealed class Thunk implements Blocker
       int nw = words == null ? 0 : words.length;
       int nr = refs == null ? 0 : refs.length;
       if (nw == 0 && nr == 1) {
-        this.r0 = refs[0];
+        this.slot0 = refs[0];
         return;
       }
       throw new IllegalStateException(
@@ -513,9 +556,8 @@ public sealed class Thunk implements Blocker
     }
   }
 
-  /** Two-reference-capture thunk. */
+  /** Two-reference-capture thunk (32B: {@link #slot0} plus one ref). */
   public static final class R2 extends Thunk {
-    Object r0;
     Object r1;
 
     /** Dynamic two-reference thunk for direct instantiation or factories. */
@@ -525,7 +567,7 @@ public sealed class Thunk implements Blocker
 
     R2(Info info, Object r0, Object r1, boolean caf) {
       super(info, caf);
-      this.r0 = r0;
+      this.slot0 = r0;
       this.r1 = r1;
     }
 
@@ -548,7 +590,7 @@ public sealed class Thunk implements Blocker
     public Object refAt(int i) {
       if (envLive()) {
         if (i == 0) {
-          return r0;
+          return slot0;
         }
         if (i == 1) {
           return r1;
@@ -564,7 +606,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     public Object[] refs() {
-      return envLive() ? new Object[] {r0, r1} : EMPTY_REFS;
+      return envLive() ? new Object[] {slot0, r1} : EMPTY_REFS;
     }
 
     @Override
@@ -574,20 +616,20 @@ public sealed class Thunk implements Blocker
 
     @Override
     void loadEnv(Fiber f) {
-      f.r[0] = r0;
+      f.r[0] = slot0;
       f.r[1] = r1;
     }
 
     @Override
     void clearEnv() {
-      r0 = null;
+      slot0 = null;
       r1 = null;
     }
 
     @Override
     public void setEnvRef2(Object r0, Object r1) {
       requireUnclaimed();
-      this.r0 = r0;
+      this.slot0 = r0;
       this.r1 = r1;
     }
 
@@ -597,7 +639,7 @@ public sealed class Thunk implements Blocker
       int nw = words == null ? 0 : words.length;
       int nr = refs == null ? 0 : refs.length;
       if (nw == 0 && nr == 2) {
-        this.r0 = refs[0];
+        this.slot0 = refs[0];
         this.r1 = refs[1];
         return;
       }
@@ -627,7 +669,7 @@ public sealed class Thunk implements Blocker
     }
   }
 
-  /** Single-word-capture thunk. */
+  /** Single-word-capture thunk (32B: {@link #slot0} is null, one word). */
   public static final class W1 extends Thunk {
     long w0;
 
@@ -734,7 +776,6 @@ public sealed class Thunk implements Blocker
   /** One-word plus one-reference capture thunk. */
   public static final class W1R1 extends Thunk {
     long w0;
-    Object r0;
 
     /** Dynamic one-word one-reference thunk for direct instantiation or factories. */
     public W1R1(Info info, long w0, Object r0) {
@@ -744,7 +785,7 @@ public sealed class Thunk implements Blocker
     W1R1(Info info, long w0, Object r0, boolean caf) {
       super(info, caf);
       this.w0 = w0;
-      this.r0 = r0;
+      this.slot0 = r0;
     }
 
     private boolean envLive() {
@@ -765,7 +806,7 @@ public sealed class Thunk implements Blocker
     @Override
     public Object refAt(int i) {
       if (envLive() && i == 0) {
-        return r0;
+        return slot0;
       }
       throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
     }
@@ -780,7 +821,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     public Object[] refs() {
-      return envLive() ? new Object[] {r0} : EMPTY_REFS;
+      return envLive() ? new Object[] {slot0} : EMPTY_REFS;
     }
 
     @Override
@@ -791,20 +832,20 @@ public sealed class Thunk implements Blocker
     @Override
     void loadEnv(Fiber f) {
       f.w[0] = w0;
-      f.r[0] = r0;
+      f.r[0] = slot0;
     }
 
     @Override
     void clearEnv() {
       w0 = 0L;
-      r0 = null;
+      slot0 = null;
     }
 
     @Override
     public void setEnvWord1Ref1(long w0, Object r0) {
       requireUnclaimed();
       this.w0 = w0;
-      this.r0 = r0;
+      this.slot0 = r0;
     }
 
     @Override
@@ -814,7 +855,7 @@ public sealed class Thunk implements Blocker
       int nr = refs == null ? 0 : refs.length;
       if (nw == 1 && nr == 1) {
         this.w0 = words[0];
-        this.r0 = refs[0];
+        this.slot0 = refs[0];
         return;
       }
       throw new IllegalStateException(
@@ -844,11 +885,12 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * General-shape thunk: carries the environment in the inherited array
-   * lanes. The marker subclass exists so the sealed taxonomy is complete
-   * and so generated code can one day instantiate the general shape
-   * directly ({@code new Thunk$N}); {@link #of} with a non-flat
-   * environment returns this shape.
+   * General-shape thunk (24B): carries the environment in the inherited
+   * {@link #slot0} as an {@link Env}, adding no fields of its own. The
+   * marker subclass exists so the sealed taxonomy is complete and so
+   * generated code can one day instantiate the general shape directly
+   * ({@code new Thunk$N}); {@link #of} with a non-flat environment
+   * returns this shape.
    */
   public static final class N extends Thunk {
     /** Dynamic general-shape thunk for direct instantiation or factories. */
@@ -878,57 +920,51 @@ public sealed class Thunk implements Blocker
 
   /**
    * Install free variables after construction (recursive let groups allocate
-   * thunks first, then fill environments that name siblings). Array lanes
-   * canonicalize empties to the shared instances and clone non-empty lanes
-   * exactly like the constructors (unless the fast runtime aliases).
+   * thunks first, then fill environments that name siblings). The payload
+   * canonicalizes exactly like the constructors: empty to {@code null}, a
+   * lone reference thin, anything wider to an {@link Env} (cloned unless
+   * the fast runtime aliases).
    */
   public void setEnv(long[] words, Object[] refs) {
     requireUnclaimed();
-    long[] w = (words == null || words.length == 0) ? EMPTY_WORDS : words;
-    Object[] r = (refs == null || refs.length == 0) ? EMPTY_REFS : refs;
-    this.words = w.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? w : w.clone());
-    this.refs = r.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? r : r.clone());
+    this.slot0 = canonicalEnv(words, refs);
   }
 
   /**
    * Install a single-reference environment after construction. Pre-publication
-   * only: refuses once the thunk has been entered. Clears every other lane.
+   * only: refuses once the thunk has been entered. The ref sits thin in
+   * {@link #slot0}: no array allocation.
    */
   public void setEnvRef1(Object r0) {
     requireUnclaimed();
-    this.words = EMPTY_WORDS;
-    this.refs = new Object[] {r0};
+    this.slot0 = r0;
   }
 
   /**
    * Install a two-reference environment after construction. Pre-publication
-   * only: refuses once the thunk has been entered. Clears every other lane.
+   * only: refuses once the thunk has been entered.
    */
   public void setEnvRef2(Object r0, Object r1) {
     requireUnclaimed();
-    this.words = EMPTY_WORDS;
-    this.refs = new Object[] {r0, r1};
+    this.slot0 = new Env(EMPTY_WORDS, new Object[] {r0, r1});
   }
 
   /**
    * Install a single-word environment after construction. Pre-publication
-   * only: refuses once the thunk has been entered. Clears every other lane.
+   * only: refuses once the thunk has been entered.
    */
   public void setEnvWord1(long w0) {
     requireUnclaimed();
-    this.words = new long[] {w0};
-    this.refs = EMPTY_REFS;
+    this.slot0 = new Env(new long[] {w0}, EMPTY_REFS);
   }
 
   /**
    * Install a one-word plus one-reference environment after construction.
-   * Pre-publication only: refuses once the thunk has been entered. Clears
-   * every other lane.
+   * Pre-publication only: refuses once the thunk has been entered.
    */
   public void setEnvWord1Ref1(long w0, Object r0) {
     requireUnclaimed();
-    this.words = new long[] {w0};
-    this.refs = new Object[] {r0};
+    this.slot0 = new Env(new long[] {w0}, new Object[] {r0});
   }
 
   /** Acquire-read the state, decoded from the multiplexed slot. */
@@ -951,19 +987,30 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The general
-   * lanes are written once (cloned) in the constructors and never mutated
-   * afterwards except by clearing on final publish, so the live views are
-   * safe to read at a GC safe point; callers must neither mutate nor
-   * retain them past the pass. {@link #blackholeOwner} is a plain read of
-   * the claim, valid only at a safe point (single-cap pass first).
+   * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The slot is
+   * written once (knot-tying, then immutable) and never mutated afterwards
+   * except by clearing on final publish, so the live views are safe to
+   * read at a GC safe point; callers must neither mutate nor retain them
+   * past the pass. {@link #blackholeOwner} is a plain read of the claim,
+   * valid only at a safe point (single-cap pass first).
    */
   public Object[] refs() {
-    return refs;
+    Object s = slot0;
+    if (s instanceof Env e) {
+      return e.refs;
+    }
+    if (s != null) {
+      return new Object[] {s};
+    }
+    return EMPTY_REFS;
   }
 
   public long[] words() {
-    return words;
+    Object s = slot0;
+    if (s instanceof Env e) {
+      return e.words;
+    }
+    return EMPTY_WORDS;
   }
 
   /**
@@ -971,7 +1018,11 @@ public sealed class Thunk implements Blocker
    * Zero-allocation on every shape.
    */
   public int refCount() {
-    return refs.length;
+    Object s = slot0;
+    if (s instanceof Env e) {
+      return e.refs.length;
+    }
+    return s == null ? 0 : 1;
   }
 
   /**
@@ -980,8 +1031,13 @@ public sealed class Thunk implements Blocker
    * {@code i}-th reference. Zero-allocation.
    */
   public Object refAt(int i) {
-    if (i >= 0 && i < refs.length) {
-      return refs[i];
+    Object s = slot0;
+    if (s instanceof Env e) {
+      if (i >= 0 && i < e.refs.length) {
+        return e.refs[i];
+      }
+    } else if (s != null && i == 0) {
+      return s;
     }
     throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
   }
@@ -991,7 +1047,11 @@ public sealed class Thunk implements Blocker
    * Zero-allocation.
    */
   public int wordCount() {
-    return words.length;
+    Object s = slot0;
+    if (s instanceof Env e) {
+      return e.words.length;
+    }
+    return 0;
   }
 
   /**
@@ -1000,29 +1060,44 @@ public sealed class Thunk implements Blocker
    * {@code i}-th word. Zero-allocation.
    */
   public long wordAt(int i) {
-    if (i >= 0 && i < words.length) {
-      return words[i];
+    Object s = slot0;
+    if (s instanceof Env e) {
+      if (i >= 0 && i < e.words.length) {
+        return e.words[i];
+      }
     }
     throw new IndexOutOfBoundsException("thunk carries no word field " + i);
   }
 
-  /** Load the captured environment onto the fiber registers on entry. */
+  /**
+   * Load the captured environment onto the fiber registers on entry. The
+   * claim already installed the owner in the multiplexed slot; the
+   * environment rides along in {@link #slot0} untouched, so an owner-death
+   * revert back to UNEVALUATED keeps it intact for the next claimant and
+   * only a final non-revert {@link #publish} clears it (INV-HEAP-002).
+   */
   void loadEnv(Fiber f) {
-    for (int i = 0; i < words.length; i++) {
-      f.w[i] = words[i];
-    }
-    for (int i = 0; i < refs.length; i++) {
-      f.r[i] = refs[i];
-    }
-    if (refs.length == 0) {
+    Object s = slot0;
+    if (s instanceof Env e) {
+      for (int i = 0; i < e.words.length; i++) {
+        f.w[i] = e.words[i];
+      }
+      for (int i = 0; i < e.refs.length; i++) {
+        f.r[i] = e.refs[i];
+      }
+      if (e.refs.length == 0) {
+        f.r[0] = null;
+      }
+    } else if (s != null) {
+      f.r[0] = s;
+    } else {
       f.r[0] = null;
     }
   }
 
-  /** Release the captured environment lanes on final publish (INV-HEAP-002). */
+  /** Release the captured environment slot on final publish (INV-HEAP-002). */
   void clearEnv() {
-    words = EMPTY_WORDS;
-    refs = EMPTY_REFS;
+    slot0 = null;
   }
 
   public Fiber blackholeOwner() {

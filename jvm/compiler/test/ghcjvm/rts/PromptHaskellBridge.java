@@ -97,7 +97,7 @@ public final class PromptHaskellBridge implements AutoCloseable {
       // Replace the startup lifted-result stop with our exact Int# receiver.
       root.popR();
       root.pushInfo(result.frame);
-      root.w[0] = selector;
+      root.writeHandoffWord(0, selector);
       for (int round = 0; round < MAX_DISPATCHES; round++) {
         if (!scheduler.stepCapability(0)) {
           throw failure(selector, "no runnable root before receiving a result");

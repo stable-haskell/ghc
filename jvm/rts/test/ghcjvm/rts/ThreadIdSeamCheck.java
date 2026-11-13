@@ -130,7 +130,7 @@ public final class ThreadIdSeamCheck {
       check("alloc.unlocked-" + m, !c.capabilityLocked, "locked");
       check("alloc.unbound-" + m, !c.osBound, "osBound set by fork# path");
       check("alloc.entry-" + m, c.next == BOOT_INFO, "next not installed");
-      check("alloc.action-" + m, c.r[0] == action, "r[0] not installed");
+      check("alloc.action-" + m, c.readHandoffRef(0) == action, "r[0] not installed");
       check("alloc.running-" + m, c.state == FiberState.RUNNING, "state=" + c.state);
       check("alloc.owner-" + m, c.scheduler == s, "scheduler not set");
       check("alloc.yield-" + m, c.yieldToScheduler, "no deferred switch");
@@ -343,7 +343,7 @@ public final class ThreadIdSeamCheck {
           if (f.next != BOOT_INFO) {
             violations.add("entry fiber " + f.id);
           }
-          if (f.r[0] != action) {
+          if (f.readHandoffRef(0) != action) {
             violations.add("action fiber " + f.id);
           }
           if (f.mask != Abi.MASKED_INTERRUPTIBLE) {
@@ -563,7 +563,7 @@ public final class ThreadIdSeamCheck {
     Weak.resetForTest();
     Fiber root = newRoot(s);
     root.next = BOOT_INFO;
-    root.r[0] = holder;
+    root.writeHandoffRef(0, holder);
     Weak.mkNoFinalizer(mut, label, box("v"));
     RootSnapshot transSnap = new RootSnapshot.Builder()
         .addFiber(root).addFiber(child).addFiber(parked).build();
@@ -596,7 +596,7 @@ public final class ThreadIdSeamCheck {
     done.label = doneLabel;
     done.raised = new HsException("died", payload);
     done.next = BOOT_INFO;
-    done.r[0] = marker;
+    done.writeHandoffRef(0, marker);
     done.state = FiberState.DONE;
     ThreadId doneHolder = done.threadId;
     Weak.mkNoFinalizer(mut, doneLabel, box("v1"));
@@ -733,9 +733,9 @@ public final class ThreadIdSeamCheck {
       chain.add(f);
     }
     for (int i = 0; i + 1 < n; i++) {
-      chain.get(i).r[0] = chain.get(i + 1).threadId;
+      chain.get(i).writeHandoffRef(0, chain.get(i + 1).threadId);
     }
-    chain.get(n - 1).r[0] = box("tail");
+    chain.get(n - 1).writeHandoffRef(0, box("tail"));
     ByteArray lastLabel = chain.get(n - 1).label;
     Weak.resetForTest();
     Weak.mkNoFinalizer(mut, lastLabel, box("v"));
@@ -768,8 +768,8 @@ public final class ThreadIdSeamCheck {
     c1.label = new ByteArray(4);
     Fiber c2 = condChild(s, parent, box("r"));
     c2.label = new ByteArray(4);
-    c1.r[0] = c2.threadId;
-    c2.r[0] = c1.threadId;
+    c1.writeHandoffRef(0, c2.threadId);
+    c2.writeHandoffRef(0, c1.threadId);
     Weak.mkNoFinalizer(mut, c1.label, box("v1"));
     Weak.mkNoFinalizer(mut, c2.label, box("v2"));
     RootSnapshot cycSnap = new RootSnapshot.Builder()
@@ -787,9 +787,9 @@ public final class ThreadIdSeamCheck {
       loose.add(f);
     }
     for (int i = 0; i + 1 < 64; i++) {
-      loose.get(i).r[0] = loose.get(i + 1).threadId;
+      loose.get(i).writeHandoffRef(0, loose.get(i + 1).threadId);
     }
-    loose.get(63).r[0] = box("tail");
+    loose.get(63).writeHandoffRef(0, box("tail"));
     Weak.mkNoFinalizer(mut, loose.get(63).label, box("v"));
     RootSnapshot.Builder looseBuilder = new RootSnapshot.Builder().addFiber(parked);
     for (Fiber f : loose) {
@@ -869,7 +869,7 @@ public final class ThreadIdSeamCheck {
     done.label = new ByteArray(4);
     done.raised = new HsException("died", payload);
     done.next = BOOT_INFO;
-    done.r[0] = box("marker");
+    done.writeHandoffRef(0, box("marker"));
     done.state = FiberState.DONE;
     ThreadId doneH = done.threadId;
     Weak.mkNoFinalizer(mut, doneH, box("v1"));

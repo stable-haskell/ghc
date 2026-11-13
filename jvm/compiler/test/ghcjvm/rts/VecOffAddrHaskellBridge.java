@@ -28,7 +28,7 @@ public final class VecOffAddrHaskellBridge {
       Fiber fiber = scheduler.newRoot(0, 100_000, 1024, true, entry, false);
       fiber.popR();
       fiber.pushInfo(Stop.frame(1, 0));
-      fiber.w[0] = arg;
+      fiber.writeHandoffWord(0, arg);
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
       int steps = 0;
       while (fiber.state != FiberState.DONE
@@ -53,7 +53,7 @@ public final class VecOffAddrHaskellBridge {
         throw new AssertionError("compiled vec-offaddr arm " + arg + " raised: "
             + fiber.raised);
       }
-      return fiber.w[0];
+      return fiber.readHandoffWord(0);
     } finally {
       if (bound) scheduler.unbindCarrier(0);
       scheduler.shutdown();

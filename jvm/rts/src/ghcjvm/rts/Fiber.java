@@ -1180,9 +1180,20 @@ public final class Fiber implements Stack {
     writeHandoffWord(0, v);
   }
 
-  /** Slot-indexed reference handoff write (W14-2; see {@link #writeHandoffRef0}). */
+  /**
+   * Slot-indexed reference handoff write (W14-2; see {@link #writeHandoffRef0}).
+   *
+   * <p>W14-4: staging a slot at/above 2 on a fiber whose overflow bank is
+   * absent (a fresh scheduled fiber that never mounted, e.g. a test
+   * staging a multi-argument entry before the first dispatch) allocates
+   * the bank instead of throwing. The grown bank is seeded from the
+   * parked slots, so earlier slot-0/1 stages survive regardless of
+   * staging order, and the mount restores the full staged prefix. A
+   * present-but-short bank still refuses (genuine parked-extent
+   * violation); slots at/above {@link #REG_CAPACITY} are rejected.
+   */
   public void writeHandoffRef(int slot, Object v) {
-    if (slot < 0) {
+    if (slot < 0 || slot >= REG_CAPACITY) {
       throw new IllegalArgumentException("handoff slot " + slot);
     }
     if (isMounted()) {
@@ -1196,6 +1207,10 @@ public final class Fiber implements Stack {
     } else if (savedR != null && slot < savedR.length) {
       savedR[slot] = v;
       return;
+    } else if (savedR == null) {
+      savedR = grownRefBank(slot);
+      savedR[slot] = v;
+      return;
     } else {
       throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
     }
@@ -1204,9 +1219,12 @@ public final class Fiber implements Stack {
     }
   }
 
-  /** Slot-indexed word handoff write (W14-2; see {@link #writeHandoffWord0}). */
+  /**
+   * Slot-indexed word handoff write (W14-2; see {@link #writeHandoffWord0}).
+   * W14-4 fresh-fiber overflow allocation: see {@link #writeHandoffRef}.
+   */
   public void writeHandoffWord(int slot, long v) {
-    if (slot < 0) {
+    if (slot < 0 || slot >= REG_CAPACITY) {
       throw new IllegalArgumentException("handoff slot " + slot);
     }
     if (isMounted()) {
@@ -1220,12 +1238,49 @@ public final class Fiber implements Stack {
     } else if (savedW != null && slot < savedW.length) {
       savedW[slot] = v;
       return;
+    } else if (savedW == null) {
+      savedW = grownWordBank(slot);
+      savedW[slot] = v;
+      return;
     } else {
       throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
     }
     if (savedW != null && slot < savedW.length) {
       savedW[slot] = v;
     }
+  }
+
+  /**
+   * Allocate the overflow bank for fresh-fiber staging (W14-4; caller
+   * holds no lock beyond what the handoff writer holds). The bank covers
+   * {@code [0, slot]}, seeded from the parked slots so slot-0/1 stages
+   * made before or after survive; any pre-existing bank content is
+   * overlaid (slot-0/1 owner writes always mirror into the bank, so the
+   * overlay cannot go stale).
+   */
+  private Object[] grownRefBank(int slot) {
+    Object[] grown = new Object[slot + 1];
+    if (savedR != null) {
+      System.arraycopy(savedR, 0, grown, 0, Math.min(savedR.length, grown.length));
+    }
+    grown[0] = parkR0;
+    if (grown.length > 1) {
+      grown[1] = parkR1;
+    }
+    return grown;
+  }
+
+  /** Word-lane counterpart of {@link #grownRefBank}. */
+  private long[] grownWordBank(int slot) {
+    long[] grown = new long[slot + 1];
+    if (savedW != null) {
+      System.arraycopy(savedW, 0, grown, 0, Math.min(savedW.length, grown.length));
+    }
+    grown[0] = parkW0;
+    if (grown.length > 1) {
+      grown[1] = parkW1;
+    }
+    return grown;
   }
 
   /**
@@ -1251,6 +1306,42 @@ public final class Fiber implements Stack {
       return savedR[slot];
     }
     throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+  }
+
+  /** Parked reference read of slot 0 (W14-4 convenience; see {@link #readHandoffRef}). */
+  public Object readHandoffRef0() {
+    return readHandoffRef(0);
+  }
+
+  /**
+   * Parked word read (W14-4): the mounted array lane when bound, or the
+   * parked slots / overflow banks when queued or parked. Word-lane
+   * counterpart of {@link #readHandoffRef}; lets whitebox checks inspect
+   * a yielded or finished scheduled fiber's staged value without
+   * touching capability scratch.
+   */
+  public long readHandoffWord(int slot) {
+    if (slot < 0 || slot >= REG_CAPACITY) {
+      throw new IllegalArgumentException("handoff slot " + slot);
+    }
+    if (isMounted()) {
+      return w[slot];
+    }
+    if (slot == 0) {
+      return parkW0;
+    }
+    if (slot == 1) {
+      return parkW1;
+    }
+    if (savedW != null && slot < savedW.length) {
+      return savedW[slot];
+    }
+    throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+  }
+
+  /** Parked word read of slot 0 (W14-4 convenience; see {@link #readHandoffWord}). */
+  public long readHandoffWord0() {
+    return readHandoffWord(0);
   }
 
   /**

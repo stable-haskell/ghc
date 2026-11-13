@@ -5,18 +5,23 @@ import java.lang.management.ManagementFactory;
 import java.util.List;
 
 /**
- * W14-1 slim-Thunk regression check (ADR 0013 amendment): the sealed
- * flat-capture hierarchy stays within its allocation budget, and the
- * multiplexed {@code stateOrPayload} machine preserves the waiter,
+ * W14-1 slim-Thunk regression check (ADR 0013 amendment; W14-4 24B): the
+ * sealed single-slot hierarchy stays within its allocation budget, and
+ * the multiplexed {@code stateOrPayload} machine preserves the waiter,
  * revert, re-claim, clearing, and collision-carrier behavior.
  *
  * <p>Size legs measure allocated bytes per instance via
- * {@link ThreadMXBean#getThreadAllocatedBytes} and assert generous upper
- * bounds (loose across object-header modes; today's 64-byte objects fail
- * them). Functional legs cover contended waiter wakeup, L4 revert,
- * ApStack re-claim plus D-180 restore, captured-environment clearing on
- * final publish (and its deliberate absence on ApStack publish), and
- * BoxedPayload round-trips for collision values.
+ * {@link ThreadMXBean#getThreadAllocatedBytes} and assert the exact
+ * {@code -XX:+UseCompactObjectHeaders} budgets: 24 B for base/CAF/
+ * {@code R1}/{@code N}, 32 B for {@code R2}/{@code W1}/{@code W1R1} (any
+ * added field spills to the next 8 B row and fails). Run this check with
+ * {@code -XX:+UseCompactObjectHeaders}; under default headers the same
+ * objects measure 32 B. Functional legs cover contended waiter wakeup,
+ * L4 revert, ApStack re-claim plus D-180 restore, captured-environment
+ * clearing on final publish (and its deliberate absence on ApStack
+ * publish), BoxedPayload round-trips for collision values, and
+ * recursive-let knot-tying through the base {@code setEnv*} family
+ * (thin and general payloads, plus L4-revert preservation).
  */
 public final class Wave14SlimThunkCheck {
   private Wave14SlimThunkCheck() {}
@@ -39,6 +44,7 @@ public final class Wave14SlimThunkCheck {
     apStackReclaimLeg();
     clearingLeg();
     collisionLeg();
+    knotTyingLeg();
     if (fails != 0) {
       System.err.println("slim-thunk: " + fails + " failure(s)");
       System.exit(1);
@@ -69,8 +75,10 @@ public final class Wave14SlimThunkCheck {
   }
 
   // ------------------------------------------------------------------
-  // Allocation budgets. Bounds hold under both compact (8B) and default
-  // (12B) object headers; the pre-W14-1 64B objects exceed every one.
+  // Allocation budgets (W14-4). Exact under -XX:+UseCompactObjectHeaders
+  // (8B header, 8B rows): base/CAF/R1/N are one header + 4 slots + the CAF
+  // bit = 21B -> 24B; R2/W1/W1R1 add one more slot = 25/29B -> 32B. The
+  // pre-W14-1 64B objects exceed every one.
   // ------------------------------------------------------------------
 
   private interface ThunkMaker {
@@ -150,15 +158,15 @@ public final class Wave14SlimThunkCheck {
             + nEmpty
             + " caf="
             + caf);
-    check("size.base", base <= 40, "base 0-capture allocated " + base + "B");
-    check("size.of0", of0 <= 40, "of0 allocated " + of0 + "B");
-    check("size.r1", r1 <= 40, "R1 allocated " + r1 + "B (arrays would add 16B+)");
-    check("size.r2", r2 <= 48, "R2 allocated " + r2 + "B");
-    check("size.w1", w1 <= 48, "W1 allocated " + w1 + "B");
-    check("size.w1r1", w1r1 <= 56, "W1R1 allocated " + w1r1 + "B");
-    check("size.n-obj", nEmpty <= 40, "N object allocated " + nEmpty + "B");
-    check("size.n-total", nGeneral <= 160, "general shape total " + nGeneral + "B");
-    check("size.caf", caf <= 40, "CAF cell allocated " + caf + "B");
+    check("size.base", base <= 24, "base 0-capture allocated " + base + "B");
+    check("size.of0", of0 <= 24, "of0 allocated " + of0 + "B");
+    check("size.r1", r1 <= 24, "R1 allocated " + r1 + "B (arrays would add 16B+)");
+    check("size.r2", r2 <= 32, "R2 allocated " + r2 + "B");
+    check("size.w1", w1 <= 32, "W1 allocated " + w1 + "B");
+    check("size.w1r1", w1r1 <= 32, "W1R1 allocated " + w1r1 + "B");
+    check("size.n-obj", nEmpty <= 24, "N object allocated " + nEmpty + "B");
+    check("size.n-total", nGeneral <= 112, "general shape total " + nGeneral + "B");
+    check("size.caf", caf <= 24, "CAF cell allocated " + caf + "B");
   }
 
   // ------------------------------------------------------------------
@@ -248,6 +256,59 @@ public final class Wave14SlimThunkCheck {
         "boxed.null",
         u.stateAcquire() == Thunk.INDIRECTION && u.payload() == null,
         "null value did not round-trip");
+  }
+
+  /**
+   * Recursive-let knot-tying through the base {@code setEnv*} family
+   * (W14-4): the compiler backend emits {@code new Thunk(info)} plus
+   * {@code setEnv*} for recursive groups, so the base slot must load the
+   * thin and general payloads onto the registers at claim time — and an
+   * L4 owner-death revert must preserve the knot for re-entry (the env
+   * lives outside the multiplexed slot; only a final publish clears it).
+   */
+  private static void knotTyingLeg() {
+    Info info = thunkInfo();
+    Object payload = new Object();
+    // Thin knot payload: no array, loads straight into r[0].
+    Thunk thin = new Thunk(info);
+    thin.setEnvRef1(payload);
+    check(
+        "knot.thin-shape",
+        thin.refCount() == 1 && thin.wordCount() == 0 && thin.refAt(0) == payload,
+        "thin knot shape refCount=" + thin.refCount());
+    Fiber f = freshFiber();
+    check("knot.thin-claim", thin.enter(f) == Abi.CONTINUE, "thin knot claim failed");
+    check("knot.thin-loaded", f.r[0] == payload, "thin knot env did not reach r[0]");
+    // General knot payload: Env lanes for words and refs.
+    Thunk gen = new Thunk(info);
+    gen.setEnv(new long[] {7L, 8L}, new Object[] {payload});
+    check(
+        "knot.gen-shape",
+        gen.refCount() == 1 && gen.wordCount() == 2 && gen.wordAt(0) == 7L
+            && gen.wordAt(1) == 8L && gen.refAt(0) == payload,
+        "general knot shape words=" + gen.wordCount() + " refs=" + gen.refCount());
+    Fiber g = freshFiber();
+    check("knot.gen-claim", gen.enter(g) == Abi.CONTINUE, "general knot claim failed");
+    check(
+        "knot.gen-loaded",
+        g.w[0] == 7L && g.w[1] == 8L && g.r[0] == payload,
+        "general knot env did not reach the registers");
+    // L4 owner-death revert over a knot thunk keeps the env for re-entry.
+    Thunk knot = new Thunk(info);
+    knot.setEnv(new long[] {9L}, new Object[] {payload});
+    check("knot.revert-claim", knot.tryClaimForTest(), "knot claim failed");
+    check("knot.revert", knot.revertOwnerDeathForTest(), "knot revert failed");
+    check(
+        "knot.revert-env-kept",
+        knot.stateAcquire() == Thunk.UNEVALUATED && knot.refCount() == 1
+            && knot.wordCount() == 1 && knot.wordAt(0) == 9L && knot.refAt(0) == payload,
+        "revert lost the knot env");
+    Fiber h = freshFiber();
+    check("knot.reenter", knot.enter(h) == Abi.CONTINUE, "knot re-entry did not claim");
+    check(
+        "knot.reenter-loaded",
+        h.w[0] == 9L && h.r[0] == payload,
+        "re-entered knot env did not reach the registers");
   }
 
   private static final class ConstBody extends Code {

@@ -1777,13 +1777,12 @@ public final class BigNatBridgePerfCheck {
   }
 
   private static Thunk blackholedThunk() {
+    // W14-4: the W14-1 `int state` field is gone (multiplexed slot); stage
+    // BLACKHOLE through the test-claim hook, which installs the
+    // waiter-less contended marker that decodes as BLACKHOLE with no owner.
     Thunk t = unevaluatedThunk();
-    try {
-      java.lang.reflect.Field state = Thunk.class.getDeclaredField("state");
-      state.setAccessible(true);
-      state.setInt(t, Thunk.BLACKHOLE);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("BigNatBridgePerfCheck: cannot stage BLACKHOLE", e);
+    if (!t.tryClaimForTest()) {
+      throw new AssertionError("BigNatBridgePerfCheck: cannot stage BLACKHOLE");
     }
     return t;
   }

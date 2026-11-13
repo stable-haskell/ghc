@@ -215,10 +215,10 @@ public final class KillThreadHaskellBridge {
       }
     }
     fiber.pushInfo(new CaptureCode(capture, catchSelf).info(0));
-    fiber.r[0] = target;
-    fiber.r[1] = exception;
-    fiber.r[2] = live;
-    fiber.w[0] = value;
+    fiber.writeHandoffRef(0, target);
+    fiber.writeHandoffRef(1, exception);
+    fiber.writeHandoffRef(2, live);
+    fiber.writeHandoffWord(0, value);
     fiber.next = entry;
   }
 
