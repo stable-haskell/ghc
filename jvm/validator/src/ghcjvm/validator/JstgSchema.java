@@ -46,6 +46,27 @@ final class JstgSchema {
     return m();
   }
 
+  /**
+   * W17-1 (Revision 4): one binds[] entry ({@code {binder, rhs}} plus the optional
+   * 2.3-draft optimization facts). Shared by top-level {@code bindItem}
+   * binds and {@code letExpr} binds so both levels accept the same
+   * normalized attributes.
+   */
+  private static Map<String, Object> optBindsItem() {
+    return m(
+        "type", "object",
+        "additionalProperties", false,
+        "required", l("binder", "rhs"),
+        "properties",
+            m(
+                "binder", any(),
+                "rhs", any(),
+                "tag_sig", ref("optTagSig"),
+                "one_shot", ref("optOneShot"),
+                "strictness", ref("optStrictness"),
+                "cpr", ref("optCpr")));
+  }
+
   private static Map<String, Object> str() {
     return m("type", "string");
   }
@@ -173,6 +194,28 @@ final class JstgSchema {
 
     defs.put("ccs", m("enum", l("current", "dont-care", "caf", "singleton")));
     defs.put("tickKind", m("enum", l("prof", "hpc", "breakpoint", "source")));
+    // W17-1 (Revision 4): normalized 2.3-draft optimization facts. Structural
+    // shape only; the version gate (2.3-only keys) and cross-field rules
+    // (strictness/one_shot arity, closure-only placement) are semantic rules
+    // in Semantics plus Reader/Admission (V-opt).
+    defs.put(
+        "optTagSig",
+        m(
+            "enum",
+            l(
+                "unknown",
+                "whnf",
+                "con_tag_1",
+                "con_tag_2",
+                "con_tag_3",
+                "con_tag_4",
+                "con_tag_5",
+                "con_tag_6",
+                "con_tag_7",
+                "con_tag_8")));
+    defs.put("optOneShot", m("type", "array", "items", m("type", "boolean")));
+    defs.put("optStrictness", m("type", "array", "items", m("enum", l("S", "L", "A"))));
+    defs.put("optCpr", m("enum", l("none", "flat_con")));
     defs.put("conv", m("enum", l("ccall", "capi", "stdcall", "prim", "javascript")));
     defs.put("safety", m("enum", l("safe", "interruptible", "unsafe")));
 
@@ -194,6 +237,9 @@ final class JstgSchema {
 
     // Stripped: the item oneOf is dropped; the walk dispatches on kind.
     defs.put("item", any());
+    // W17-1: top-level binds carry the optional 2.3-draft optimization
+    // facts (tag_sig, one_shot, strictness, cpr); the 2.3-only version gate
+    // is a semantic rule (Semantics V-opt), not a structural one.
     defs.put(
         "bindItem",
         m(
@@ -208,12 +254,7 @@ final class JstgSchema {
                         m(
                             "type", "array",
                             "minItems", 1L,
-                            "items",
-                                m(
-                                    "type", "object",
-                                    "additionalProperties", false,
-                                    "required", l("binder", "rhs"),
-                                    "properties", m("binder", any(), "rhs", any()))))));
+                            "items", optBindsItem()))));
     defs.put(
         "stringItem",
         m(
@@ -324,12 +365,7 @@ final class JstgSchema {
                         m(
                             "type", "array",
                             "minItems", 1L,
-                            "items",
-                                m(
-                                    "type", "object",
-                                    "additionalProperties", false,
-                                    "required", l("binder", "rhs"),
-                                    "properties", m("binder", any(), "rhs", any()))),
+                            "items", optBindsItem()),
                     "body", any())));
     defs.put(
         "tickExpr",
@@ -609,7 +645,7 @@ final class JstgSchema {
         "properties",
             m(
                 "format", m("const", "jstg"),
-                "version", m("enum", l("2.0-draft", "2.1-draft", "2.2-draft")),
+                "version", m("enum", l("2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft")),
                 "producer",
                     m(
                         "type", "object",
@@ -659,7 +695,13 @@ final class JstgSchema {
                         "properties",
                             m(
                                 "jstg_abi",
-                                    m("enum", l("jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft")),
+                                    m(
+                                        "enum",
+                                        l(
+                                            "jstg-2.0-draft",
+                                            "jstg-2.1-draft",
+                                            "jstg-2.2-draft",
+                                            "jstg-2.3-draft")),
                                 "machine_model", m("const", "jvm64"),
                                 "profile_id", str(),
                                 "source_profile", str(),

@@ -37,7 +37,7 @@ rule-ordered findings, plus versioned evidence when the document is valid.
 ## Bindings
 
 - Schema: `jstg-v2.schema.json`
-  `28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11`
+  `840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd`
   (see `Validator.SCHEMA_SHA256`). If that file changes, re-port this package;
   never validate against the stale contract.
 - Oracle sources read (not modified): `jstg2/validate.py`

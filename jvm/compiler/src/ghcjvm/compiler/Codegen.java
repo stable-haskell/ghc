@@ -7738,6 +7738,15 @@ final class Codegen {
         // (ClassCastException at the case checkcast). A value that is not a
         // thunk (Con, Pap, Addr#, ...) is already WHNF and returns raw.
         Local l = m.local(f);
+        // W17-1: provably-WHNF binders (frontend tag_sig plus intra-module
+        // Con/case propagation, see ImportDirectLowering) skip the Thunk
+        // probe: they take the RETURN path directly with identical results.
+        if (ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
+          writeResults(List.of(new Val(l, null)), m);
+          m.cb.ldc(Abi.RETURN);
+          m.cb.ireturn();
+          return;
+        }
         Label doEnter = m.cb.newLabel();
         m.cb.aload(l.slot());
         m.cb.dup();
@@ -7799,6 +7808,15 @@ final class Codegen {
         // (ClassCastException at the case checkcast). A value that is not a
         // thunk (Con, Pap, Addr#, ...) is already WHNF and returns raw.
         Local l = sv.local();
+        // W17-1: provably-WHNF binders (frontend tag_sig plus intra-module
+        // Con/case propagation, see ImportDirectLowering) skip the Thunk
+        // probe: they take the RETURN path directly with identical results.
+        if (ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
+          writeResults(List.of(new Val(l, null)), m);
+          m.cb.ldc(Abi.RETURN);
+          m.cb.ireturn();
+          return;
+        }
         Label doEnter = m.cb.newLabel();
         m.cb.aload(l.slot());
         m.cb.dup();
@@ -9112,13 +9130,21 @@ final class Codegen {
     }
     MethodTypeDesc invokeMt = invokeDirectMt(nw, nr);
     java.util.function.Consumer<CodeBuilder> target = importLoad(f, callee);
+    // W17-1: 2.3-draft callers link cross-module $direct calls through
+    // per-callsite invokedynamic ImportBootstrap (ADR 0012 §1c); older
+    // callers keep the Info.invokeDirect* path byte-identically (the site
+    // is null unless the caller document is 2.3-draft).
+    java.lang.constant.DynamicCallSiteDesc importSite =
+        ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
         MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     Local st = m.alloc(false);
-    target.accept(cb);
+    if (importSite == null) {
+      target.accept(cb);
+    }
     cb.aload(1);
     for (Val v : vals) {
       if (!v.ref()) {
@@ -9130,7 +9156,11 @@ final class Codegen {
         load(v, cb);
       }
     }
-    cb.invokevirtual(CD_INFO, invokeName, invokeMt);
+    if (importSite == null) {
+      cb.invokevirtual(CD_INFO, invokeName, invokeMt);
+    } else {
+      cb.invokedynamic(importSite);
+    }
     cb.istore(st.slot());
     // P1 BLOCK isolation (same contract as the same-module path): park()
     // already zeroed directDepth before linking, and the post-park

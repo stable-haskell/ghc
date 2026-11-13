@@ -1214,12 +1214,17 @@ public final class Linker {
   }
 
   /**
-   * R-7 (ADR 0018 §1): cross-check every reachable function binding's
-   * {@link Info#formalArity} against its manifest {@code arity}. The entry
+   * R-7 (ADR 0018 §1) plus W17-1 export publication (ADR 0012 §1c):
+   * cross-check every reachable function binding's {@link Info#formalArity}
+   * against its manifest {@code arity}, then publish every reachable
+   * exported {@code FUNCTION} binding's {@link Info} into {@link
+   * ImportBootstrap} keyed by {@code (unit, module, symbol)}. The entry
    * check and the import check already compare manifest arities; this pass
    * guards the cross-module path against a skewed count by tying the defining
    * module's {@link Info} to the same manifest number (transitively covering
-   * imports).
+   * imports). Publication only ever adds entries for bindings this method
+   * just validated, so per-callsite {@code invokedynamic ImportBootstrap}
+   * linkage resolves exclusively through RTS-validated registrations.
    */
   private void checkFormalArity() throws Refused, Json.Refused {
     for (String k : reachable) {
@@ -1255,6 +1260,66 @@ public final class Linker {
         throw new Refused("binding " + pretty(e.get("id")) + " has formal arity " + info.formalArity
             + " but manifest arity " + manifestArity);
       }
+    }
+    publishImportDirects();
+  }
+
+  /**
+   * W17-1 (ADR 0012 §1c): publish every reachable exported {@code FUNCTION}
+   * binding's {@link Info} into {@link ImportBootstrap}. Only no-{@code ord}
+   * bindings whose identity module matches their declaring manifest (the N1
+   * rule) and whose owner instance materialized a {@code FUNCTION} info are
+   * published; every other shape is skipped. Publication never fails a link:
+   * the strict validation above already ran, so an anomaly here can only be
+   * a publish-side skew, which the {@code invokedynamic} fallback covers by
+   * relinking (or refusing fail-closed).
+   */
+  private void publishImportDirects() {
+    for (String k : reachable) {
+      Binding b = bindings.get(k);
+      if (b == null) {
+        continue;
+      }
+      Map<String, Object> e = b.entry();
+      if (!"function".equals(e.get("kind"))) {
+        continue;
+      }
+      Code code = instances.get(b.module());
+      if (code == null) {
+        continue;
+      }
+      Object idRaw = e.get("id");
+      if (!(idRaw instanceof Map)) {
+        continue;
+      }
+      @SuppressWarnings("unchecked")
+      Map<String, Object> id = (Map<String, Object>) idRaw;
+      if (id.containsKey("ord")) {
+        continue;
+      }
+      Object unit = id.get("unit");
+      Object mod = id.get("module");
+      Object name = id.get("name");
+      if (!(unit instanceof String u) || !(mod instanceof String m) || !(name instanceof String n)) {
+        continue;
+      }
+      if (!b.module().equals(m)) {
+        continue;
+      }
+      Object labelRaw = e.get("label");
+      if (!(labelRaw instanceof Number)) {
+        continue;
+      }
+      Info info;
+      try {
+        info = code.info(((Number) labelRaw).intValue());
+      } catch (RuntimeException ex) {
+        continue;
+      }
+      if (info == null || info.kind != Abi.FUNCTION) {
+        continue;
+      }
+      ImportBootstrap.register(u, m, n, info);
     }
   }
 

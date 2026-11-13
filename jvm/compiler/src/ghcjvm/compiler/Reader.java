@@ -32,6 +32,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.OptFacts;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
@@ -101,9 +102,15 @@ public final class Reader {
     // Revision 3 (SHOW-A1-SDR): the reader also accepts 2.2-draft, and keeps
     // 2.1-draft explicitly so the set stays {2.0, 2.1, 2.2} when Abi.JSTG_ABI
     // moves to jstg-2.2-draft with the exporter slice.
+    // Revision 4 (W17-1): the reader also accepts 2.3-draft explicitly.
+    // Abi.JSTG_ABI stays pinned (CompilerAbiCheck pins jstg-2.2-draft on
+    // pre-2.3 fixtures), so the new version is a literal, not the ABI.
     String version = str(get(top, "version", "document"), "version");
     String abiVersion = ghcjvm.rts.Abi.JSTG_ABI.substring("jstg-".length());
-    if (!"2.0-draft".equals(version) && !"2.1-draft".equals(version) && !"2.2-draft".equals(version)
+    if (!"2.0-draft".equals(version)
+        && !"2.1-draft".equals(version)
+        && !"2.2-draft".equals(version)
+        && !"2.3-draft".equals(version)
         && !abiVersion.equals(version)) {
       throw new Refused("V1.2: unsupported version " + version);
     }
@@ -148,8 +155,12 @@ public final class Reader {
       requires.add(feature);
     }
     List<Item> items = new ArrayList<>();
+    // W17-1: per-binding 2.3-draft optimization facts, keyed by binder key.
+    // Registered with the compiled document (see ImportDirectLowering) so
+    // Admission and Codegen can consume them without changing the Doc model.
+    Map<String, Jstg.OptFacts> optFacts = new LinkedHashMap<>();
     for (Object o : arr(get(top, "bindings", "document"), "bindings")) {
-      items.add(item(obj(o, "binding item"), version));
+      items.add(item(obj(o, "binding item"), version, optFacts));
     }
     Map<String, Constructor> cons = new LinkedHashMap<>();
     for (Object o : arr(get(top, "constructors", "document"), "constructors")) {
@@ -177,15 +188,18 @@ public final class Reader {
       boolean deadEnd = deadEnd(m, version, "V9.4", "external");
       externals.put(id.key(), new External(id, num(get(m, "arity", "external"), "arity"), str(get(m, "lf", "external"), "lf"), str(get(m, "details", "external"), "details"), reps, deadEnd));
     }
-    return new Doc(
-        str(get(module, "unit", "module"), "unit"),
-        str(get(module, "name", "module"), "name"),
-        List.copyOf(requires),
-        List.copyOf(items),
-        Map.copyOf(cons),
-        Map.copyOf(tycons),
-        Map.copyOf(externals),
-        iface);
+    Doc out =
+        new Doc(
+            str(get(module, "unit", "module"), "unit"),
+            str(get(module, "name", "module"), "name"),
+            List.copyOf(requires),
+            List.copyOf(items),
+            Map.copyOf(cons),
+            Map.copyOf(tycons),
+            Map.copyOf(externals),
+            iface);
+    ImportDirectLowering.registerDoc(out, version, optFacts);
+    return out;
   }
 
   private static String hash(Object o) throws Refused {
@@ -248,7 +262,7 @@ public final class Reader {
     if (!Boolean.TRUE.equals(m.get("dead_end"))) {
       throw new Refused(rule + ": dead_end is true when present on " + what);
     }
-    if (!"2.2-draft".equals(version)) {
+    if (!"2.2-draft".equals(version) && !"2.3-draft".equals(version)) {
       throw new Refused("V6.4: dead_end is present on version " + version + "; the key needs 2.2-draft");
     }
     return true;
@@ -337,26 +351,118 @@ public final class Reader {
     return new Binder(ident(get(m, "id", "binder")), reps(get(m, "reps", "binder")), exported);
   }
 
-  private static Item item(Map<String, Object> m, String version) throws Refused {
+  private static Item item(Map<String, Object> m, String version, Map<String, OptFacts> sink)
+      throws Refused {
     String kind = str(get(m, "kind", "item"), "kind");
     return switch (kind) {
-      case "bind" -> new BindGroup(bool(get(m, "rec", "bind"), "rec"), binds(get(m, "binds", "bind"), version));
+      case "bind" -> new BindGroup(
+          bool(get(m, "rec", "bind"), "rec"), binds(get(m, "binds", "bind"), version, sink));
       case "string" -> new StringItem(binder(get(m, "binder", "string")),
           stringBytes(get(m, "bytes", "string"), "V5.1: string item bytes"));
       default -> throw new Refused("V5.1: unknown item kind " + kind);
     };
   }
 
-  private static List<Bind> binds(Object o, String version) throws Refused {
+  private static List<Bind> binds(Object o, String version, Map<String, OptFacts> sink)
+      throws Refused {
     List<Bind> out = new ArrayList<>();
     for (Object b : arr(o, "binds")) {
       Map<String, Object> m = obj(b, "bind");
-      out.add(new Bind(binder(get(m, "binder", "bind")), rhs(obj(get(m, "rhs", "bind"), "rhs"), version)));
+      // W17-1: a binds[] entry carries exactly binder/rhs plus the optional
+      // 2.3-draft facts; anything else is refused fail-closed (V-opt).
+      allowedKeys(
+          m,
+          Set.of("binder", "rhs", "tag_sig", "one_shot", "strictness", "cpr"),
+          "V-opt",
+          "bind");
+      Binder bd = binder(get(m, "binder", "bind"));
+      Rhs r = rhs(obj(get(m, "rhs", "bind"), "rhs"), version, sink);
+      out.add(new Bind(bd, r));
+      OptFacts facts = optFacts(m, version, r, bd.id().pretty());
+      if (facts != null) {
+        sink.put(bd.id().key(), facts);
+      }
     }
     return List.copyOf(out);
   }
 
-  private static Rhs rhs(Map<String, Object> m, String version) throws Refused {
+  /**
+   * W17-1 (Revision 4): parse the optional 2.3-draft optimization facts on
+   * one binds[] entry. Null when the entry carries none. The keys are
+   * refused on older documents, and every present value is validated
+   * strictly: {@code tag_sig}/{@code cpr} enums, {@code one_shot} booleans
+   * and {@code strictness} tokens with lengths exactly matching the closure
+   * argument count (closure RHS only; {@code one_shot}/{@code strictness} on
+   * a constructor RHS is refused).
+   */
+  private static OptFacts optFacts(Map<String, Object> m, String version, Rhs r, String what)
+      throws Refused {
+    boolean hasOpt =
+        m.containsKey("tag_sig") || m.containsKey("one_shot") || m.containsKey("strictness")
+            || m.containsKey("cpr");
+    if (!hasOpt) {
+      return null;
+    }
+    if (!"2.3-draft".equals(version)) {
+      throw new Refused(
+          "V-opt: optimization facts (tag_sig/one_shot/strictness/cpr) on " + what
+              + " need 2.3-draft, not " + version);
+    }
+    String tagSig = null;
+    if (m.containsKey("tag_sig")) {
+      tagSig = str(get(m, "tag_sig", "bind"), "tag_sig");
+      if (!ImportDirectLowering.TAG_SIGS.contains(tagSig)) {
+        throw new Refused("V-opt: unknown tag_sig " + tagSig + " on " + what);
+      }
+    }
+    String cpr = null;
+    if (m.containsKey("cpr")) {
+      cpr = str(get(m, "cpr", "bind"), "cpr");
+      if (!"none".equals(cpr) && !"flat_con".equals(cpr)) {
+        throw new Refused("V-opt: unknown cpr " + cpr + " on " + what);
+      }
+    }
+    List<Boolean> oneShot = null;
+    List<String> strictness = null;
+    if (m.containsKey("one_shot") || m.containsKey("strictness")) {
+      if (!(r instanceof Closure cl)) {
+        throw new Refused("V-opt: one_shot/strictness on " + what + " need a closure RHS");
+      }
+      int nargs = cl.args().size();
+      if (m.containsKey("one_shot")) {
+        List<Object> raw = arr(get(m, "one_shot", "bind"), "one_shot");
+        List<Boolean> flags = new ArrayList<>();
+        for (Object f : raw) {
+          flags.add(bool(f, "one_shot"));
+        }
+        if (flags.size() != nargs) {
+          throw new Refused("V-opt: one_shot has length " + flags.size() + " but " + what
+              + " has " + nargs + " closure arguments");
+        }
+        oneShot = List.copyOf(flags);
+      }
+      if (m.containsKey("strictness")) {
+        List<Object> raw = arr(get(m, "strictness", "bind"), "strictness");
+        List<String> toks = new ArrayList<>();
+        for (Object t : raw) {
+          String tok = str(t, "strictness");
+          if (!"S".equals(tok) && !"L".equals(tok) && !"A".equals(tok)) {
+            throw new Refused("V-opt: unknown strictness token " + tok + " on " + what);
+          }
+          toks.add(tok);
+        }
+        if (toks.size() != nargs) {
+          throw new Refused("V-opt: strictness has length " + toks.size() + " but " + what
+              + " has " + nargs + " closure arguments");
+        }
+        strictness = List.copyOf(toks);
+      }
+    }
+    return new OptFacts(tagSig, oneShot, strictness, cpr);
+  }
+
+  private static Rhs rhs(Map<String, Object> m, String version, Map<String, OptFacts> sink)
+      throws Refused {
     String kind = str(get(m, "kind", "rhs"), "kind");
     String ccs = str(get(m, "ccs", "rhs"), "ccs");
     return switch (kind) {
@@ -370,7 +476,7 @@ public final class Reader {
         for (Object a : arr(get(m, "args", "closure"), "args")) {
           args.add(binder(a));
         }
-        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure"), version),
+        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure"), version, sink),
             m.containsKey("type_reps") ? reps(m.get("type_reps")) : null, deadEnd(m, version, "V5.3", "closure rhs"));
       }
       case "con" -> {
@@ -447,7 +553,7 @@ public final class Reader {
     };
   }
 
-  private static Expr expr(Object o, String version) throws Refused {
+  private static Expr expr(Object o, String version, Map<String, OptFacts> sink) throws Refused {
     Map<String, Object> m = obj(o, "expression");
     String e = str(get(m, "e", "expression"), "e");
     switch (e) {
@@ -521,21 +627,22 @@ public final class Reader {
               c.equals("data") ? ident(get(con, "con", "data alt")) : null,
               c.equals("lit") ? lit(get(con, "lit", "lit alt")) : null,
               List.copyOf(bs),
-              expr(get(am, "rhs", "alt"), version)));
+              expr(get(am, "rhs", "alt"), version, sink)));
         }
         // SHOW-A1 V6.4'c: the empty-alts shape needs 2.2-draft.
         // (Replaces the SAC-1 blanket refusal: 2.0/2.1 still refuse here.)
-        if (alts.isEmpty() && !"2.2-draft".equals(version)) {
+        // W17-1: 2.3-draft keeps the Revision 3 shape.
+        if (alts.isEmpty() && !"2.2-draft".equals(version) && !"2.3-draft".equals(version)) {
           throw new Refused("V6.4: alts is empty on version " + version + "; the empty-alts shape needs 2.2-draft");
         }
-        return new CaseE(expr(get(m, "scrut", "case"), version), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
+        return new CaseE(expr(get(m, "scrut", "case"), version, sink), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
       }
       case "let":
       case "let-no-escape": {
         allowedKeys(m, Set.of("binds", "body", "e", "rec"), "V6.1", e);
         boolean noEscape = e.equals("let-no-escape");
         boolean rec = bool(get(m, "rec", e), "rec");
-        List<Bind> bs = binds(get(m, "binds", e), version);
+        List<Bind> bs = binds(get(m, "binds", e), version, sink);
         // V6.5: a non-recursive let has exactly one bind (jstg2).
         if (!rec && bs.size() != 1) {
           throw new Refused("V6.5: a non-recursive " + e + " has exactly one element in binds, not " + bs.size());
@@ -548,7 +655,7 @@ public final class Reader {
             }
           }
         }
-        return new LetE(noEscape, rec, bs, expr(get(m, "body", e), version));
+        return new LetE(noEscape, rec, bs, expr(get(m, "body", e), version, sink));
       }
       case "tick": {
         allowedKeys(m, Set.of("body", "e", "tick"), "V6.1", "tick");
@@ -556,7 +663,7 @@ public final class Reader {
         if (!TICK_KINDS.contains(tick)) {
           throw new Refused("V6.1: unknown tick kind " + tick);
         }
-        return new TickE(tick, expr(get(m, "body", "tick"), version));
+        return new TickE(tick, expr(get(m, "body", "tick"), version, sink));
       }
       default:
         throw new Refused("V6.1: unknown expression " + e);
