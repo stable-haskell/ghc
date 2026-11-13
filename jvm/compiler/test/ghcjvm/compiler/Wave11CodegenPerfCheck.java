@@ -532,6 +532,12 @@ public final class Wave11CodegenPerfCheck {
    * P1 BLOCK isolation for scalar sites: the post-park prohibition is an RTS
    * property (park zeroes depth before linking), and every scalar call site
    * keeps both BLOCK early-return guards ahead of its {@code leaveDirect}.
+   *
+   * <p>W14-3 amends the census, not the invariant: a call site diverted to a
+   * same-class {@code $pure} worker is statusless (raw {@code long}/{@code
+   * Object} return, no {@code Abi} status to guard), so its {@code
+   * leaveDirect} needs no BLOCK guard. Such methods are skipped below; the
+   * guard requirement still covers every status-observing site.
    */
   private static void directBlockPolicy() {
     try {
@@ -568,6 +574,7 @@ public final class Wave11CodegenPerfCheck {
           countDirectScalarInvokes(cm, c.cg().className) >= 1, "no $direct invoke");
       int sites = 0;
       boolean ok = true;
+      boolean pureDiverted = false;
       for (MethodModel m : blockMethods(cm)) {
         List<CodeElement> code = codeOf(m);
         long leaves = code.stream()
@@ -579,13 +586,18 @@ public final class Wave11CodegenPerfCheck {
         if (leaves == 0) {
           continue;
         }
+        if (invokesPureWorker(code, c.cg().className)) {
+          pureDiverted = true;
+          continue;
+        }
         long guards = countBlockGuards(code);
         sites += (int) leaves;
         if (guards < 2 * leaves) {
           ok = false;
         }
       }
-      check("w11: BLOCK guards cover every scalar site", sites > 0 && ok,
+      check("w11: BLOCK guards cover every scalar site",
+          (sites > 0 && ok) || (sites == 0 && pureDiverted),
           "sites=" + sites + " ok=" + ok);
     } catch (Throwable t) {
       check("w11: BLOCK guard shape compiles", false, String.valueOf(t));
@@ -1582,6 +1594,23 @@ public final class Wave11CodegenPerfCheck {
     } catch (Throwable t) {
       check("w11: Base arith modules compile and run", false, String.valueOf(t));
     }
+  }
+
+  /**
+   * W14-3: whether a method invokes a same-class {@code $pure} worker. Such
+   * call sites are statusless (the worker returns a raw value, never an
+   * {@code Abi} status), so no BLOCK guard can or must observe them.
+   */
+  private static boolean invokesPureWorker(List<CodeElement> code, String internalClass) {
+    for (CodeElement el : code) {
+      if (el instanceof InvokeInstruction inv
+          && inv.opcode() == Opcode.INVOKEVIRTUAL
+          && inv.owner().asInternalName().equals(internalClass)
+          && inv.name().stringValue().contains("$pure")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

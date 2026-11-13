@@ -576,6 +576,23 @@ final class Codegen {
   // Tables the class and the manifest share, in index order.
   private final List<BlockSpec> blocks = new ArrayList<>();
   private final Map<String, Integer> entryLabel = new HashMap<>();
+  /**
+   * W14-3: same-module top-level {@code FUNCTION} closures by identity key,
+   * collected in the entry-label pass for the shadow/{@code $pure} purity
+   * fixpoint ({@link PureWorkerLowering#analyze}).
+   */
+  private final Map<String, Closure> topFns = new LinkedHashMap<>();
+  /**
+   * W14-3: purity verdicts by identity key. Empty until the entry-label pass
+   * completes; consulted by the call-site chooser and {@code $pure} emission.
+   */
+  private Map<String, PureWorkerLowering.Verdict> pureVerdicts = Map.of();
+  /**
+   * W14-3: same-module call targets (identity keys). {@code $pure} workers
+   * are only emitted for called leaves, so uncalled entries stay
+   * byte-identical.
+   */
+  private Set<String> pureCalled = Set.of();
 
   /**
    * Admitted worker-key to entry-block label map of this emission,
@@ -657,6 +674,20 @@ final class Codegen {
     /** Physical lanes of the {@code $direct} signature (words then refs). */
     int directWords;
     int directRefs;
+    /**
+     * W14-3: body of {@code b<label>$pure}, the fuel-free unboxed worker for
+     * a pure-stack leaf whose signature fits the raw convention; null unless
+     * emitted. The worker takes unboxed JVM arguments and returns a raw
+     * {@code long} or {@code Object} with zero {@code f.w}/{@code f.r}
+     * traffic and no explicit-stack touch.
+     */
+    java.util.function.Consumer<CodeBuilder> pureBody;
+    /** Formal reps in order for the {@code $pure} signature. */
+    List<Rep> pureParams;
+    /** True when the {@code $pure} result is a word ({@code long}). */
+    boolean pureWordResult;
+    /** Set once the {@code $pure} method is emitted. */
+    boolean pureEmitted;
     /**
      * W13-4 2-lane {@code (Object owner, long offset)} {@code Addr#} entry:
      * true when this entry's formals are exactly 1-2 {@code Addr#} formals
@@ -1842,11 +1873,22 @@ final class Codegen {
                   && lanes[1] <= 4
                   && isSmallFrameTarget(cl)
                   && !substituted(b.binder().id());
+              // W14-3: collect same-module FUNCTION closures for the
+              // shadow/$pure purity fixpoint (run after this pass).
+              topFns.put(b.binder().id().key(), cl);
             }
           }
         }
       }
     }
+    // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
+    // after the entry-label pass (all callees visible) and before emission
+    // (verdicts gate the shadow/$pure call sites and worker emission).
+    pureVerdicts = PureWorkerLowering.analyze(topFns, key -> {
+      Constructor kc = doc.constructors().get(key);
+      return kc == null ? null : kc.fieldReps();
+    });
+    pureCalled = PureWorkerLowering.calledKeys(topFns);
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -1888,6 +1930,14 @@ final class Codegen {
           directCount++;
         }
       }
+      // W14-3: every pure-leaf entry with a fitting signature emits one
+      // extra $pure method.
+      int pureCount = 0;
+      for (BlockSpec b : blocks) {
+        if (b.pureBody != null) {
+          pureCount++;
+        }
+      }
       // W12-4: one runDirect* override per scalar shape with a directCapable
       // entry (at most RUN_DIRECT_SHAPES.length; computed from the same
       // entry pass, so the pre-check stays exact).
@@ -1912,7 +1962,8 @@ final class Codegen {
         }
       }
       ClassLimits.requireMethodCount(ownerPretty,
-          blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount); // b* + <init> + run + info
+          blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount
+              + pureCount); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -2001,6 +2052,18 @@ final class Codegen {
         b.bodyEmitted = true;
         owner = b.owner;
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      }
+    }
+    // W14-3: $pure unboxed workers. Pure bodies create no blocks (the
+    // emitter lowers straight-line values only), so one pass suffices; the
+    // list cannot grow here.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.pureBody != null && !b.pureEmitted) {
+        b.pureEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureWordResult),
+            ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureBody);
       }
     }
     // W12-4: cross-module scalar entry overrides. The block list ran to a
@@ -3329,6 +3392,9 @@ final class Codegen {
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     spec.formalArity = cl.args().size();
+    if (sub == null) {
+      emitPureEntry(fn, cl, spec);
+    }
     if (spec.directCapable) {
       // W11-1 scalar entry: b<N> is a thin wrapper that reads the registers
       // and tail-calls b<N>$direct; the whole body lives in $direct, so the
@@ -7183,6 +7249,39 @@ final class Codegen {
       }
       return;
     }
+    // W14-3: pure-stack leaf call sites. A leaf callee pushes no frame on
+    // any path, so the caller may keep its frame lazy (shadow slots): at
+    // most one frame materializes per cascade and the layout stays
+    // order-correct. Raw-signature leaves run as $pure invokes with zero
+    // register traffic; other leaves run through $direct with an inline
+    // continuation. Recursive callees keep the eager $direct path below.
+    PureWorkerLowering.Verdict pv =
+        pureVerdicts.getOrDefault(f.key(), PureWorkerLowering.Verdict.NONE);
+    if (own && entryLabel.containsKey(f.key()) && pv.leaf()
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+      int lab = entryLabel.get(f.key());
+      BlockSpec target = blocks.get(lab);
+      List<Rep> callResults = valueReps(k);
+      int anw = 0;
+      int anr = 0;
+      for (Val av : vals) {
+        if (av.ref()) {
+          anr++;
+        } else {
+          anw++;
+        }
+      }
+      boolean direct =
+          target.directCapable && anw == target.directWords && anr == target.directRefs;
+      if (pv.pureSig() && callResults.size() == 1 && !callResults.get(0).isVoid()) {
+        pureLeafCall(lab, vals, k, m);
+        return;
+      }
+      if (direct) {
+        shadowLeafCall(lab, vals, k, m);
+        return;
+      }
+    }
     if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(callee, vals, k, m)) {
       // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
       // The return frame, argument registers and f.next are materialized
@@ -8443,6 +8542,321 @@ final class Codegen {
     setNext(target, m);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
+  }
+
+  /**
+   * W14-3: method type of a {@code b<N>$pure} worker entry: {@code (Fiber,
+   * formals in order) -> long} for word results, {@code -> Object} for
+   * reference results.
+   */
+  private static MethodTypeDesc pureMt(List<Rep> params, boolean wordResult) {
+    List<ClassDesc> ps = new ArrayList<>();
+    ps.add(CD_FIBER);
+    for (Rep r : params) {
+      ps.add(r.isRef() ? CD_Object : CD_long);
+    }
+    return MethodTypeDesc.of(wordResult ? CD_long : CD_Object, ps.toArray(new ClassDesc[0]));
+  }
+
+  /**
+   * W14-3: attach the {@code $pure} worker body for a pure-stack leaf whose
+   * signature fits the raw convention. Skipped for substituted entries (the
+   * worker/plan lane owns the body) and for thunk-kind bindings (their
+   * closures are not in the FUNCTION fixpoint, so no verdict exists).
+   */
+  private void emitPureEntry(Ident fn, Closure cl, BlockSpec spec) {
+    PureWorkerLowering.Verdict v =
+        pureVerdicts.getOrDefault(fn.key(), PureWorkerLowering.Verdict.NONE);
+    if (!v.leaf() || !v.pureSig() || !pureCalled.contains(fn.key())) {
+      return;
+    }
+    List<Rep> params = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      params.add(a.reps().get(0));
+    }
+    spec.pureParams = List.copyOf(params);
+    spec.pureWordResult = v.wordResult();
+    spec.pureBody = cb -> guarded(() -> {
+      Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+      int s = 2;
+      for (Binder a : cl.args()) {
+        Local p = new Local(s, a.reps().get(0).isRef());
+        s += p.ref() ? 1 : 2;
+        m.locals.put(a.id().key(), p);
+        m.repEnv.put(a.id().key(), a.reps().get(0));
+      }
+      m.next = s;
+      PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult());
+    });
+  }
+
+  /** W14-3: constructor metadata and table allocation for {@code $pure} emission. */
+  private PureWorkerLowering.Ctx pureCtx() {
+    return new PureWorkerLowering.Ctx() {
+      @Override
+      public ClassDesc thisClass() {
+        return Codegen.this.thisClass;
+      }
+
+      @Override
+      public int consIndex(String key) {
+        return cons.computeIfAbsent(key, x -> cons.size());
+      }
+
+      @Override
+      public int conTag(String key) throws Failure {
+        Constructor kc = doc.constructors().get(key);
+        if (kc == null) {
+          throw new Failure("pure worker: unknown constructor " + key);
+        }
+        return kc.tag();
+      }
+
+      @Override
+      public List<Rep> conFields(String key) throws Failure {
+        Constructor kc = doc.constructors().get(key);
+        if (kc == null || kc.fieldReps() == null) {
+          throw new Failure("pure worker: unknown constructor " + key);
+        }
+        return kc.fieldReps();
+      }
+    };
+  }
+
+  /**
+   * W14-3: emit the explicit-frame push sequence (saved words, saved refs,
+   * return {@code Info}) shared by the lazy-frame slow paths. Identical to
+   * the eager {@code directCall} prologue; the fast path skips it entirely
+   * and the slow path runs it only when the status cannot continue inline.
+   */
+  private void emitPushFrame(List<Ident> saved, int returnLabel, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+  }
+
+  /**
+   * W14-3: extra frame-budget check for inlined continuations. The eager path
+   * fits the continuation once (in its return block); the lazy fast path
+   * inlines it a second time at the call site, so the continuation must fit
+   * twice over. Failing sites keep the eager path.
+   */
+  private boolean shadowDoubleFit(Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int base = 2 + 2 * saved.size() + 2 * results.size();
+    return contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - 2 * base) >= 0;
+  }
+
+  /**
+   * W14-3: non-tail call to a pure-stack leaf with a raw-signature fit. The
+   * caller reserves its frame (stack-limit check only; nothing is written),
+   * and while {@code SP_NO_PROMPTS} holds the callee runs as a raw {@code
+   * $pure} invoke with zero register traffic:
+   *
+   * <pre>
+   * reserve(nw, nr + 1);                                    // limit check only
+   * if (!Info.isNoPrompts()) goto eager;                   // prompt era: eager
+   * if (!f.tryEnterDirect()) goto eager;                   // depth/fuel/inbox
+   * if (f.fuel &lt;= 1) { f.leaveDirect(); goto eager; }   // prompt dispatch
+   * raw = this.b&lt;target&gt;$pure(f, args...);           // zero f.w/f.r
+   * f.leaveDirect();
+   * &lt;bind raw to a local, deliver the continuation inline&gt;
+   * eager: &lt;materialize the frame and registers, run the entry&gt;
+   * </pre>
+   *
+   * <p>The leaf pushes no frame on any path (no calls, so no reserve, no
+   * nested yield/raise frame), therefore at most the caller's own frame
+   * materializes per dispatcher-to-dispatcher cascade and the
+   * bottom-to-top layout stays order-correct by construction. Any
+   * non-{@code RETURN} outcome is impossible from {@code $pure} itself; the
+   * eager fallback covers the guard/grant/fuel edges with the standard
+   * register path.
+   */
+  private void pureLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc(1L);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifgt(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    cb.aload(0);
+    cb.aload(1);
+    for (Val v : vals) {
+      load(v, cb);
+    }
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$pure",
+        pureMt(target.pureParams, target.pureWordResult));
+    Local out = m.alloc(results.get(0).isRef());
+    store(out, cb);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W14-3: non-tail call to a pure-stack leaf without a raw-signature fit
+   * (several results, wide lanes). The caller reserves its frame (limit
+   * check only) and while {@code SP_NO_PROMPTS} holds the callee runs
+   * through its {@code $direct} entry; on {@code Abi.RETURN} with fuel to
+   * spare the continuation is delivered inline with the frame still
+   * unwritten:
+   *
+   * <pre>
+   * reserve(nw, nr + 1);                                    // limit check only
+   * if (!Info.isNoPrompts()) goto eager;                   // prompt era: eager
+   * if (!f.tryEnterDirect()) { materialize; bounce; }      // depth/fuel/inbox
+   * st = this.b&lt;target&gt;$direct(f, args...);
+   * if (st == BLOCK) return BLOCK;                         // unreachable: leaf
+   * if (st != RETURN || f.fuel &lt;= 1) { materialize; f.leaveDirect(); return st; }
+   * f.leaveDirect();
+   * &lt;bind results from registers, deliver the continuation inline&gt;
+   * </pre>
+   *
+   * <p>Soundness is single-materialization: the leaf callee pushes nothing
+   * on any path, so the slow path pushes exactly one frame (the caller's)
+   * and order is trivially correct. A {@code BLOCK} status returns
+   * immediately with no stack touch (the same isolation as {@code
+   * directCall}); the leaf verdict excludes every parking operation, so the
+   * edge is unreachable in practice.
+   */
+  private void shadowLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    Label bounce = cb.newLabel();
+    cb.ifeq(bounce);
+    Local st = m.alloc(false);
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    cb.aload(0);
+    cb.aload(1);
+    for (Val v : vals) {
+      if (!v.ref()) {
+        load(v, cb);
+      }
+    }
+    for (Val v : vals) {
+      if (v.ref()) {
+        load(v, cb);
+      }
+    }
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$direct", directMt(nw, nr));
+    cb.istore(st.slot());
+    // BLOCK isolation (same contract as directCall): park() already zeroed
+    // directDepth before linking, so return immediately with no stack touch.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label notBlock = cb.newLabel();
+    cb.if_icmpne(notBlock);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(notBlock);
+    cb.iload(st.slot());
+    cb.ldc(Abi.RETURN);
+    Label slowmat = cb.newLabel();
+    cb.if_icmpne(slowmat);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc(1L);
+    cb.lcmp();
+    cb.ifle(slowmat);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Counter c = new Counter();
+    List<Val> rvals = new ArrayList<>();
+    for (Rep r : results) {
+      Local l = m.alloc(r.isRef());
+      loadParam(cb, l, c);
+      rvals.add(new Val(l, null));
+    }
+    deliver(rvals, k, m);
+    cb.labelBinding(slowmat);
+    emitPushFrame(saved, returnLabel, m);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
+    emitPushFrame(saved, returnLabel, m);
+    writeArgs(vals, m);
+    setNext(infoLoad(targetLabel), m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
   }
 
   private static ClassDesc ghcjvm_boolean() {
