@@ -6,7 +6,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -24,11 +23,18 @@ import java.util.concurrent.atomic.AtomicReference;
  * warm fast-vs-slow throughput report for
  * {@code readInt8}/{@code writeInt8}/{@code copy}/{@code compare}.
  *
- * <p>Wave 13-4 adds the single-carrier Scheduler Tier-0 leg: a {@code
- * Scheduler(1)} capability-0 run registers its carrier thread, proving the
- * zero-epoch lane is taken there (exact values, sub-epoch band, clean
- * release), while every standalone leg keeps the null registration and
- * therefore exercises EPOCH quiescence.
+ * <p>Wave 13-fix replaces the Tier-0 bypass with two regression legs, both
+ * running with the {@code SP_NO_PIN_OR_SHRINK} guard live: a disjoint
+ * sub-word stress (one thread hammers {@code writeInt8(0)} on the lock-free
+ * fast path while another runs {@code writeBytes(1, .., 15)} over the same
+ * 8-byte word, proving exact-width heap stores never clobber neighboring
+ * bytes) and a registered-carrier lifecycle race (a registered carrier
+ * hammers {@code writeInt8} while a second thread invalidates the
+ * single-capability speculation plus pins/shrinks the array, proving every
+ * fast op enrolls in the striped epoch so no store lands after the
+ * pin-copy/shrink-zero: zero lost updates, zero shrink-tail resurrections).
+ * Every leg keeps the null registration except the lifecycle race, which
+ * registers and releases its carrier explicitly.
  *
  * <p>Run: {@code timeout 300 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.Wave13ByteArrayLockFreeCheck}. Prints one ok line per check
@@ -59,7 +65,8 @@ public final class Wave13ByteArrayLockFreeCheck {
     b3ShrinkVsWritersStress();
     b4NarrowCoverTransition();
     disjointFastLanes();
-    singleCarrierSchedulerTier0();
+    disjointSubWordClobberStress();
+    registeredCarrierLifecycleRace();
     throughputReport();
     System.out.println("wave13-bytearray-lockfree " + checks);
   }
@@ -564,98 +571,277 @@ public final class Wave13ByteArrayLockFreeCheck {
   }
 
   // ------------------------------------------------------------------
-  // W13-4: single-carrier Scheduler Tier-0 leg.
+  // W13-fix P1: disjoint sub-word clobber stress.
   //
-  // A Scheduler(1) capability-0 run registers its carrier thread while the
-  // single-capability speculation holds, so scalar ops on that thread take
-  // the zero-epoch Tier-0 lane instead of the two EPOCH barriers. This leg
-  // proves the gate is actually taken on the carrier (not merely fast),
-  // values stay exact, the per-op cost stays in the sub-epoch band, and
-  // the registration is released when capability 0 finishes (later ops
-  // degrade to the epoch path). All earlier legs run with a null
-  // registration, which is why they exercise EPOCH quiescence above.
+  // Thread A hammers ba.writeInt8(0, v) on the lock-free fast path while
+  // thread B concurrently runs ba.writeBytes(1, pattern[0..15]) over bytes
+  // 1..15 of the same 16-byte array: byte 0 shares words[0] with B's bytes
+  // 1..7 (and words[1] holds bytes 8..15) at disjoint indices. Every heap
+  // store is an exact-width segment lane (never a whole-word RMW), so no
+  // store can overwrite a neighboring byte: A's immediate read-back must
+  // always observe its own value, B's read-back must always observe the
+  // pattern, and the final image is exact. 60k iterations per thread.
   // ------------------------------------------------------------------
 
-  private static void singleCarrierSchedulerTier0() throws Throwable {
+  private static void disjointSubWordClobberStress() throws Throwable {
     RtsSwitchPoints.resetForTests();
-    Scheduler s = new Scheduler(1);
-    ByteArray ba = new ByteArray(4_096);
-    for (int i = 0; i < 4_096; i++) {
-      ba.writeInt8(i, (byte) (i * 31 + 7));
+    ByteArray ba = new ByteArray(16);
+    byte[] pattern = new byte[15];
+    for (int j = 0; j < 15; j++) {
+      pattern[j] = (byte) (0xA0 + j);
     }
+    int iters = 60_000;
     AtomicReference<Throwable> fault = new AtomicReference<>();
-    AtomicBoolean gateTaken = new AtomicBoolean(false);
-    AtomicLong writeNs = new AtomicLong(-1);
-    AtomicLong readNs = new AtomicLong(-1);
-    Thread carrier = new Thread(() -> {
+    CountDownLatch start = new CountDownLatch(1);
+    Thread writer = new Thread(() -> {
       try {
-        s.bindCarrier(0);
-        try {
-          // The Tier-0 gate must hold for every op below: this thread is
-          // the registered single carrier, single-capability holds
-          // (Scheduler(1) never invalidates), and no pin/shrink ran here.
-          if (!(Thread.currentThread() == RtsSwitchPoints.singleCarrierThread()
-              && RtsSwitchPoints.isSingleCapability()
-              && RtsSwitchPoints.isNoPinOrShrink())) {
-            throw new AssertionError("tier-0 gate not taken on carrier");
+        start.await();
+        for (int k = 0; k < iters; k++) {
+          byte v = (byte) k;
+          ba.writeInt8(0, v);
+          byte got = ba.readInt8(0);
+          if (got != v) {
+            throw new AssertionError(
+                "byte 0 clobbered at iter " + k + ": wrote " + v + " read " + got);
           }
-          gateTaken.set(true);
-          int iters = 2_000_000;
-          for (int k = 0; k < 200_000; k++) {
-            ba.writeInt8(k & 0xFFF, (byte) k);
-            sink = ba.readInt8(k & 0xFFF);
-          }
-          long t0 = System.nanoTime();
-          for (int k = 0; k < iters; k++) {
-            ba.writeInt8(k & 0xFFF, (byte) k);
-          }
-          long t1 = System.nanoTime();
-          long sum = 0;
-          for (int k = 0; k < iters; k++) {
-            sum += ba.readInt8(k & 0xFFF);
-          }
-          long t2 = System.nanoTime();
-          sink = sum;
-          writeNs.set((t1 - t0) / iters);
-          readNs.set((t2 - t1) / iters);
-          // Exactness on the Tier-0 lane: a full deterministic pattern.
-          for (int i = 0; i < 4_096; i++) {
-            ba.writeInt8(i, (byte) (i * 3 + 1));
-          }
-          for (int i = 0; i < 4_096; i++) {
-            if (ba.readInt8(i) != (byte) (i * 3 + 1)) {
-              throw new AssertionError("tier-0 value corrupted at " + i);
-            }
-          }
-        } finally {
-          s.unbindCarrier(0);
         }
-      } catch (Throwable thrown) {
-        fault.compareAndSet(null, thrown);
+      } catch (Throwable t) {
+        fault.compareAndSet(null, t);
       }
     });
-    carrier.setDaemon(true);
-    carrier.start();
-    carrier.join(120_000);
+    writer.setDaemon(true);
+    Thread bulk = new Thread(() -> {
+      try {
+        start.await();
+        for (int k = 0; k < iters; k++) {
+          ba.writeBytes(1, pattern);
+          for (int j = 0; j < 15; j++) {
+            byte got = ba.readInt8(1 + j);
+            if (got != pattern[j]) {
+              throw new AssertionError(
+                  "byte " + (1 + j) + " clobbered at iter " + k + ": read " + got);
+            }
+          }
+        }
+      } catch (Throwable t) {
+        fault.compareAndSet(null, t);
+      }
+    });
+    bulk.setDaemon(true);
+    writer.start();
+    bulk.start();
+    start.countDown();
+    writer.join(120_000);
+    bulk.join(120_000);
     if (fault.get() != null) {
-      throw new AssertionError("single-carrier tier-0 fault", fault.get());
+      throw new AssertionError("disjoint sub-word fault", fault.get());
     }
-    check("single-carrier finished", !carrier.isAlive());
-    check("tier-0 gate taken on carrier", gateTaken.get());
-    check("tier-0 registration released after unbind",
-        RtsSwitchPoints.singleCarrierThread() == null);
-    check("guard still true (no pin/shrink)", RtsSwitchPoints.isNoPinOrShrink());
-    double w = writeNs.get();
-    double r = readNs.get();
-    System.out.println(String.format(
-        "w13-tier0 writeInt8 %.2fns/op readInt8 %.2fns/op", w, r));
-    // Sub-epoch band: the slow pin-monitor path costs an order of magnitude
-    // more per op on normal hardware, so this bound catches a silent Tier-0
-    // miss (e.g. epoch barriers accidentally retained). The primary proof
-    // that the Tier-0 lane is taken is the gate assertion above; the bound
-    // stays generous so loaded gate machines do not flake on timing noise.
-    check("tier-0 write sub-epoch (ns/op=" + w + ")", w >= 0 && w < 8.0);
-    check("tier-0 read sub-epoch (ns/op=" + r + ")", r >= 0 && r < 8.0);
+    if (writer.isAlive() || bulk.isAlive()) {
+      throw new AssertionError("disjoint sub-word stuck");
+    }
+    // No pin/shrink ran anywhere in this leg: the guard must still hold,
+    // proving every op above took the lock-free fast path.
+    check("disjoint sub-word guard live", RtsSwitchPoints.isNoPinOrShrink());
+    check("disjoint sub-word byte 0 exact", ba.readInt8(0) == (byte) (iters - 1));
+    boolean bulkExact = true;
+    for (int j = 0; j < 15; j++) {
+      if (ba.readInt8(1 + j) != pattern[j]) {
+        bulkExact = false;
+      }
+    }
+    check("disjoint sub-word bytes 1..15 exact", bulkExact);
+  }
+
+  // ------------------------------------------------------------------
+  // W13-fix P1: registered-carrier lifecycle race.
+  //
+  // A carrier thread registered via RtsSwitchPoints.registerSingleCarrier
+  // (the same registration Scheduler.bindCarrier(0) installs) hammers
+  // ba.writeInt8 while a second thread simulates an off-carrier
+  // callback/embedder: it invalidates the single-capability speculation and
+  // then pins (phase P) or shrinks (phase S) the array mid-burst. Every
+  // fast op enrolls in the striped epoch, so pin()/shrink() drain the
+  // in-flight stores before the pin-copy/shrink-zero: phase P ends with
+  // zero lost updates (every byte equals the writer's last value) and phase
+  // S ends with zero shrink-tail resurrections (the dropped tail reads all
+  // zero although pre-shrink stores to it were in flight during the zero).
+  // An unenrolled (Tier-0-bypass) store would land in abandoned heap
+  // storage after the pin-copy or after the shrink-zero and fail loudly.
+  // ------------------------------------------------------------------
+
+  private static void registeredCarrierLifecycleRace() throws Throwable {
+    registeredCarrierPinRace();
+    registeredCarrierShrinkRace();
+  }
+
+  private static void registeredCarrierPinRace() throws Throwable {
+    int rounds = 300;
+    for (int round = 0; round < rounds; round++) {
+      RtsSwitchPoints.resetForTests();
+      final int tag = round;
+      ByteArray ba = new ByteArray(512);
+      AtomicReference<Throwable> fault = new AtomicReference<>();
+      AtomicBoolean started = new AtomicBoolean(false);
+      Thread writer = new Thread(() -> {
+        try {
+          RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+          try {
+            started.set(true);
+            // Single pass with a round-unique pattern: each byte is written
+            // exactly once, so a store lost to the racing pin-copy cannot
+            // be healed by a later pass and is always detected below. The
+            // periodic yields widen the race window (a descheduled carrier
+            // resumes its in-flight store later); the epoch drain in pin()
+            // retires enrolled stores first, so an exact image always
+            // remains. The pass is long enough (512 stores plus yields) to
+            // overlap the invalidator's safepoints with high probability.
+            for (int i = 0; i < 512; i++) {
+              ba.writeInt8(i, (byte) (tag + i));
+              if ((i & 63) == 63) {
+                Thread.yield();
+              }
+            }
+          } finally {
+            RtsSwitchPoints.clearSingleCarrier(Thread.currentThread());
+          }
+        } catch (Throwable t) {
+          fault.compareAndSet(null, t);
+        }
+      });
+      writer.setDaemon(true);
+      Thread inval = new Thread(() -> {
+        try {
+          while (!started.get()) {
+            Thread.onSpinWait();
+          }
+          // Off-carrier callback: end single-capability speculation, then
+          // pin mid-burst (pin() itself also ends no-pin-or-shrink and
+          // drains the epoch before copying heap words to native).
+          RtsSwitchPoints.invalidateSingleCapability();
+          ba.pin();
+        } catch (Throwable t) {
+          fault.compareAndSet(null, t);
+        }
+      });
+      inval.setDaemon(true);
+      writer.start();
+      inval.start();
+      writer.join(30_000);
+      inval.join(30_000);
+      if (fault.get() != null) {
+        throw new AssertionError("pin race round " + round + " fault", fault.get());
+      }
+      if (writer.isAlive() || inval.isAlive()) {
+        throw new AssertionError("pin race round " + round + " stuck");
+      }
+      for (int i = 0; i < 512; i++) {
+        if (ba.readInt8(i) != (byte) (round + i)) {
+          throw new AssertionError(
+              "pin race round " + round + " lost update at " + i);
+        }
+      }
+      if (RtsSwitchPoints.isNoPinOrShrink()) {
+        throw new AssertionError("pin race round " + round + " guard survived pin()");
+      }
+    }
+    check("registered-carrier pin race: 300 rounds zero lost updates", true);
+  }
+
+  private static void registeredCarrierShrinkRace() throws Throwable {
+    int rounds = 100;
+    for (int round = 0; round < rounds; round++) {
+      RtsSwitchPoints.resetForTests();
+      ByteArray ba = new ByteArray(64);
+      byte[] last = new byte[64];
+      AtomicReference<Throwable> fault = new AtomicReference<>();
+      AtomicBoolean stop = new AtomicBoolean(false);
+      Thread writer = new Thread(() -> {
+        try {
+          RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+          try {
+            // Continuous full-range burst; the shrink below cuts the range
+            // to [0, 32), after which out-of-range writes throw and the
+            // writer restricts itself to the live prefix. Nothing ever
+            // writes the dropped tail again, so any post-zero store to it
+            // (a shrink-tail resurrection) persists and is detected below.
+            int limit = 64;
+            byte v = 0;
+            while (!stop.get()) {
+              v++;
+              for (int i = 0; i < limit; i++) {
+                try {
+                  ba.writeInt8(i, (byte) (v + i));
+                  last[i] = (byte) (v + i);
+                  // Widen the race window: a descheduled carrier resumes
+                  // its in-flight store later (the resurrection the epoch
+                  // drain in shrink() must prevent).
+                  if ((i & 63) == 63) {
+                    Thread.yield();
+                  }
+                } catch (IndexOutOfBoundsException shrunk) {
+                  limit = 32;
+                  break;
+                }
+              }
+            }
+          } finally {
+            RtsSwitchPoints.clearSingleCarrier(Thread.currentThread());
+          }
+        } catch (Throwable t) {
+          fault.compareAndSet(null, t);
+        }
+      });
+      writer.setDaemon(true);
+      Thread inval = new Thread(() -> {
+        try {
+          // Strike mid-burst: the writer has been hammering long enough to
+          // hold in-flight fast stores when the shrink lands.
+          Thread.sleep(2);
+          // Off-carrier callback: end single-capability speculation, then
+          // shrink mid-burst (shrink() itself also ends no-pin-or-shrink
+          // and drains the epoch before zeroing the dropped tail).
+          RtsSwitchPoints.invalidateSingleCapability();
+          ba.shrink(32);
+          stop.set(true);
+        } catch (Throwable t) {
+          fault.compareAndSet(null, t);
+        }
+      });
+      inval.setDaemon(true);
+      writer.start();
+      inval.start();
+      writer.join(30_000);
+      inval.join(30_000);
+      if (fault.get() != null) {
+        throw new AssertionError("shrink race round " + round + " fault", fault.get());
+      }
+      if (writer.isAlive() || inval.isAlive()) {
+        throw new AssertionError("shrink race round " + round + " stuck");
+      }
+      if (ba.length() != 32) {
+        throw new AssertionError("shrink race round " + round + " length=" + ba.length());
+      }
+      for (int i = 0; i < 32; i++) {
+        if (ba.readInt8(i) != last[i]) {
+          throw new AssertionError(
+              "shrink race round " + round + " lost update at " + i);
+        }
+      }
+      // The tail is out of logical bounds now; payload() snapshots the full
+      // storage capacity (shrink keeps capacity, zeroing the dropped tail),
+      // so any nonzero byte here is a store that landed after the zero.
+      byte[] tail = ba.payload();
+      for (int i = 32; i < 64; i++) {
+        if (tail[i] != 0) {
+          throw new AssertionError(
+              "shrink race round " + round + " tail resurrected at " + i);
+        }
+      }
+      if (RtsSwitchPoints.isNoPinOrShrink()) {
+        throw new AssertionError("shrink race round " + round + " guard survived shrink()");
+      }
+    }
+    check("registered-carrier shrink race: 100 rounds zero loss, zero resurrection", true);
   }
 
   // ------------------------------------------------------------------

@@ -523,22 +523,13 @@ public final class ByteArray {
    * and re-checks {@link #usePinViewLocked()}.
    */
   public byte readInt8(int i) {
-    // W13-4 Tier-0: on the registered single-carrier thread with both
-    // speculations live, no other thread can pin()/shrink()/resize() this
-    // array mid-op (same-thread sequentiality plus the guest RTS
-    // carrier-only lifecycle contract), so the two epoch barriers are dead
-    // weight: serve the fast view directly. Everywhere else (registration
-    // null, multi-carrier, post-invalidation) the epoch path below applies
-    // unchanged; misses fall through to the guarded slow path identically.
-    if (RtsSwitchPoints.isSingleCarrierFast()) {
-      MemorySegment fast = heapViewFast();
-      if (fast != null) {
-        int len = logical.value;
-        if (i >= 0 && (long) i + 1 <= len) {
-          return fast.get(ValueLayout.JAVA_BYTE, (long) i);
-        }
-      }
-    } else if (RtsSwitchPoints.isNoPinOrShrink()) {
+    // W13-fix: no Tier-0 epoch bypass. Every lock-free unpinned fast path
+    // enrolls in the striped epoch first and re-checks the guard: after a
+    // carrier passes the single-capability gate, an off-carrier FFM callback
+    // or external Java thread can still invalidate SP_SINGLE_CAPABILITY and
+    // pin or shrink this array, and only the epoch drain in pin()/shrink()/
+    // resize() retires the in-flight store before the copy/zero runs.
+    if (RtsSwitchPoints.isNoPinOrShrink()) {
       // D2a: single-byte segment load inside the epoch (lifecycle quiescence
       // drains in-epoch ops before any pin-copy/shrink-zero, so the access
       // cannot land late; the post-enter re-check rejects late entrants).
@@ -569,19 +560,9 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
-    // W13-4 Tier-0: same single-carrier reasoning as readInt8 above; the
-    // frozen check is preserved (a frozen alias never takes the Tier-0 store
-    // lane, exactly like the epoch lane below).
-    if (RtsSwitchPoints.isSingleCarrierFast()) {
-      MemorySegment fast = heapViewFast();
-      if (fast != null && !frozen) {
-        int len = logical.value;
-        if (i >= 0 && (long) i + 1 <= len) {
-          fast.set(ValueLayout.JAVA_BYTE, (long) i, v);
-          return;
-        }
-      }
-    } else if (RtsSwitchPoints.isNoPinOrShrink()) {
+    // W13-fix: no Tier-0 epoch bypass (see readInt8 above). The frozen check
+    // is preserved (a frozen alias never takes the fast store lane).
+    if (RtsSwitchPoints.isNoPinOrShrink()) {
       // D2a: single-byte segment store inside the epoch (quiescence-drained
       // before any pin-copy/shrink-zero, so the store cannot land late).
       int slot = epochSlot();
@@ -607,11 +588,14 @@ public final class ByteArray {
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
         // proves the intersect scan vacuous and the store goes straight to
-        // the heap words. A non-null owner still runs the scan below.
+        // the heap segment. A non-null owner still runs the scan below.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt8", i, 1);
         }
-        store8Heap(words, i, v);
+        // W13-fix: exact-width single-byte segment store, never a whole-word
+        // words[] RMW, so a concurrent lock-free fast-path store to a
+        // neighboring byte in the same word cannot be clobbered.
+        heapView().set(ValueLayout.JAVA_BYTE, (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeInt8", i, 1);
@@ -673,11 +657,12 @@ public final class ByteArray {
       bounds(i, 2);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
-        // proves the intersect scan vacuous. Heap words serve every alignment.
+        // proves the intersect scan vacuous. Heap segment serves every alignment.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt16", i, 2);
         }
-        store16Heap(words, i, v);
+        // W13-fix: exact-width 16-bit lane store, never a whole-word RMW.
+        VH_I16_PLAIN.set(heapView(), (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeInt16", i, 2);
@@ -739,11 +724,12 @@ public final class ByteArray {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
-        // proves the intersect scan vacuous. Heap words serve every alignment.
+        // proves the intersect scan vacuous. Heap segment serves every alignment.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt32", i, 4);
         }
-        store32Heap(words, i, v);
+        // W13-fix: exact-width 32-bit lane store, never a whole-word RMW.
+        VH_I32_PLAIN.set(heapView(), (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeInt32", i, 4);
@@ -805,11 +791,13 @@ public final class ByteArray {
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
-        // proves the intersect scan vacuous. Heap words serve every alignment.
+        // proves the intersect scan vacuous. Heap segment serves every alignment.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt64", i, 8);
         }
-        store64Heap(words, i, v);
+        // W13-fix: exact-width 64-bit lane store, never a words[] RMW that
+        // could clobber a concurrent fast-path byte in an adjacent word.
+        VH_I64_PLAIN.set(heapView(), (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeInt64", i, 8);
@@ -871,11 +859,12 @@ public final class ByteArray {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
-        // proves the intersect scan vacuous. Heap words serve every alignment.
+        // proves the intersect scan vacuous. Heap segment serves every alignment.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeFloat", i, 4);
         }
-        store32Heap(words, i, Float.floatToRawIntBits(v));
+        // W13-fix: exact-width float lane store, never a whole-word RMW.
+        VH_F32_PLAIN.set(heapView(), (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeFloat", i, 4);
@@ -937,11 +926,12 @@ public final class ByteArray {
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
-        // proves the intersect scan vacuous. Heap words serve every alignment.
+        // proves the intersect scan vacuous. Heap segment serves every alignment.
         if (pin.nativeOwner != null) {
           refuseIfLiftedIntersect("writeDouble", i, 8);
         }
-        store64Heap(words, i, Double.doubleToRawLongBits(v));
+        // W13-fix: exact-width double lane store, never a words[] RMW.
+        VH_F64_PLAIN.set(heapView(), (long) i, v);
         return;
       }
       refuseIfLiftedIntersect("writeDouble", i, 8);
@@ -2192,31 +2182,33 @@ public final class ByteArray {
     return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
   }
 
-  /** Requires the shared Pin monitor. */
+  /**
+   * Requires the shared Pin monitor. Heap stores are exact-width single-byte
+   * segment stores (never a whole-word {@code words[]} RMW), so a concurrent
+   * lock-free fast-path store to a neighboring byte cannot be clobbered.
+   */
   private void store8Locked(int i, byte v) {
     if (usePinViewLocked()) {
       pin.nativeView.put(i, v);
       return;
     }
-    store8Heap(words, i, v);
+    heapView().set(ValueLayout.JAVA_BYTE, (long) i, v);
   }
 
   /**
-   * W8-4 heap-words little-endian lanes (any alignment): the single-word bit
-   * lane when the field fits, two-word composition for straddling lanes.
+   * W8-4 heap-words little-endian read lanes (any alignment): the single-word
+   * bit lane when the field fits, two-word composition for straddling lanes.
    * Pure functions of their arguments; callers hold the Pin monitor with
    * validated bounds on the heap representation, so {@code words[wi+1]}
    * provably exists whenever a lane straddles (every lane byte is below the
    * logical length, hence below capacity). Float/Double lanes reuse the
    * int/long lanes through raw-bit conversion, preserving NaN payloads
-   * exactly like the little-endian VarHandles.
+   * exactly like the little-endian VarHandles. Reads never mutate, so the
+   * {@code words[]} bit lanes stay race-clean next to exact-width segment
+   * stores. (W13-fix: heap <em>stores</em> never use whole-word RMW lanes;
+   * every heap-backed store goes through an exact-width {@link #heapView()}
+   * lane, so disjoint bytes in one word cannot clobber each other.)
    */
-  private static void store8Heap(long[] words, int i, int v) {
-    int wi = i >>> 3;
-    int shift = (i & 7) << 3;
-    words[wi] = (words[wi] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
-  }
-
   private static short load16Heap(long[] words, int i) {
     int wi = i >>> 3;
     int shift = (i & 7) << 3;
@@ -2228,17 +2220,6 @@ public final class ByteArray {
     return (short) ((words[wi] >>> 56) | (words[wi + 1] << 8));
   }
 
-  private static void store16Heap(long[] words, int i, int v) {
-    int wi = i >>> 3;
-    int shift = (i & 7) << 3;
-    if (shift + 16 <= 64) {
-      words[wi] = (words[wi] & ~(0xFFFFL << shift)) | ((v & 0xFFFFL) << shift);
-      return;
-    }
-    words[wi] = (words[wi] & ~(0xFFL << 56)) | ((v & 0xFFL) << 56);
-    words[wi + 1] = (words[wi + 1] & ~0xFFL) | ((v >>> 8) & 0xFFL);
-  }
-
   private static int load32Heap(long[] words, int i) {
     int wi = i >>> 3;
     int shift = (i & 7) << 3;
@@ -2248,21 +2229,6 @@ public final class ByteArray {
     return (int) ((words[wi] >>> shift) | (words[wi + 1] << (64 - shift)));
   }
 
-  private static void store32Heap(long[] words, int i, int v) {
-    int wi = i >>> 3;
-    int shift = (i & 7) << 3;
-    if (shift + 32 <= 64) {
-      words[wi] = (words[wi] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
-      return;
-    }
-    // Low (64-shift) bits into the top of words[wi], remaining (shift-32)
-    // bits into the bottom of words[wi+1]; shift is 40, 48, or 56 here.
-    words[wi] = (words[wi] & ((1L << shift) - 1)) | ((v & 0xFFFFFFFFL) << shift);
-    int hi = shift - 32;
-    long mask = (1L << hi) - 1;
-    words[wi + 1] = (words[wi + 1] & ~mask) | ((((v & 0xFFFFFFFFL) >>> (64 - shift))) & mask);
-  }
-
   private static long load64Heap(long[] words, int i) {
     int wi = i >>> 3;
     int shift = (i & 7) << 3;
@@ -2270,17 +2236,6 @@ public final class ByteArray {
       return words[wi];
     }
     return (words[wi] >>> shift) | (words[wi + 1] << (64 - shift));
-  }
-
-  private static void store64Heap(long[] words, int i, long v) {
-    int wi = i >>> 3;
-    int shift = (i & 7) << 3;
-    if (shift == 0) {
-      words[wi] = v;
-      return;
-    }
-    words[wi] = (words[wi] & ((1L << shift) - 1)) | (v << shift);
-    words[wi + 1] = (words[wi + 1] & ~((1L << shift) - 1)) | (v >>> (64 - shift));
   }
 
   /**

@@ -522,23 +522,58 @@ public final class Wave13SlimAddrCheck {
           return Info.blockWithFormal(this, label, Abi.FUNCTION, "slim-addr2", 2, 2, 4, 0, 0);
         }
       };
-      // Single-Addr# shape: (Addr#, Int#) -> ... stages owner/w0 + w1.
+      // Single-Addr# shape: (Addr#, Int#) -> ... boxes the lane into f.r[0],
+      // stages w0 into f.w[0] (W13-fix: raw owner/offset staging is gone).
       int st1 = code.runDirectAddrW1(7, f, seg, 8L, 42L);
-      check("lane.tramp-addrw1", st1 == Abi.RETURN && f.r[0] == seg && f.w[0] == 8L && f.w[1] == 42L,
-          "st=" + st1);
-      // Double-Addr# shape: (Addr#, Addr#, Int#) -> ...
+      check("lane.tramp-addrw1",
+          st1 == Abi.RETURN && f.r[0] instanceof Addr a1 && a1.owner == seg && a1.token == 8L
+              && f.w[0] == 42L,
+          "st=" + st1 + " r0=" + f.r[0] + " w0=" + f.w[0]);
+      // Double-Addr# shape: (Addr#, Addr#, Int#) -> ... boxes both lanes.
       try (NativeSegment segB = new NativeSegment(64)) {
         int st2 = code.runDirectAddr2W1(9, f, seg, 8L, segB, 16L, 7L);
         check("lane.tramp-addr2w1",
-            st2 == Abi.RETURN && f.r[0] == seg && f.r[1] == segB
-                && f.w[0] == 8L && f.w[1] == 16L && f.w[2] == 7L,
+            st2 == Abi.RETURN && f.r[0] instanceof Addr a2 && a2.owner == seg && a2.token == 8L
+                && f.r[1] instanceof Addr b2 && b2.owner == segB && b2.token == 16L
+                && f.w[0] == 7L,
             "st=" + st2);
         Info info = Info.blockWithFormal(code, 11, Abi.FUNCTION, "slim-addr2-info", 2, 2, 4, 0, 0);
         int st3 = info.invokeDirectAddrW1(f, seg, 8L, 1L);
-        check("lane.info-addrw1", st3 == Abi.RETURN && f.r[0] == seg && f.w[0] == 8L, "st=" + st3);
+        check("lane.info-addrw1",
+            st3 == Abi.RETURN && f.r[0] instanceof Addr a3 && a3.owner == seg && a3.token == 8L
+                && f.w[0] == 1L,
+            "st=" + st3);
         int st4 = info.invokeDirectAddr2W1(f, seg, 8L, segB, 16L, 2L);
-        check("lane.info-addr2w1", st4 == Abi.RETURN && f.r[1] == segB && f.w[1] == 16L,
+        check("lane.info-addr2w1",
+            st4 == Abi.RETURN && f.r[0] instanceof Addr a4 && a4.owner == seg && a4.token == 8L
+                && f.r[1] instanceof Addr b4 && b4.owner == segB && b4.token == 16L
+                && f.w[0] == 2L,
             "st=" + st4);
+        // W13-fix: the default fallbacks box (owner, offset) into f.r[0]
+        // (and f.r[1] for Addr2) with w0 in f.w[0], exactly matching the
+        // boxed b<N> prologue the generated b<N>$addr2 adapters target.
+        int st5 = code.runDirectAddr(12, f, seg, 24L);
+        check("lane.tramp-addr",
+            st5 == Abi.RETURN && f.r[0] instanceof Addr a5 && a5.owner == seg && a5.token == 24L,
+            "st=" + st5 + " r0=" + f.r[0]);
+        int st6 = code.runDirectAddr2(13, f, seg, 24L, segB, 32L);
+        check("lane.tramp-addr2",
+            st6 == Abi.RETURN && f.r[0] instanceof Addr a6 && a6.owner == seg && a6.token == 24L
+                && f.r[1] instanceof Addr b6 && b6.owner == segB && b6.token == 32L,
+            "st=" + st6);
+        Info infoAddr =
+            Info.blockWithFormal(code, 14, Abi.FUNCTION, "slim-addr-info", 1, 1, 3, 0, 0);
+        int st7 = infoAddr.invokeDirectAddr(f, seg, 24L);
+        check("lane.info-addr",
+            st7 == Abi.RETURN && f.r[0] instanceof Addr a7 && a7.owner == seg && a7.token == 24L,
+            "st=" + st7);
+        Info infoAddr2 =
+            Info.blockWithFormal(code, 15, Abi.FUNCTION, "slim-addr2-only-info", 1, 2, 4, 0, 0);
+        int st8 = infoAddr2.invokeDirectAddr2(f, seg, 24L, segB, 32L);
+        check("lane.info-addr2",
+            st8 == Abi.RETURN && f.r[0] instanceof Addr a8 && a8.owner == seg && a8.token == 24L
+                && f.r[1] instanceof Addr b8 && b8.owner == segB && b8.token == 32L,
+            "st=" + st8);
       }
       // Unboxed return lane: produce -> registers -> consume/clear.
       Fiber g = freshFiber();

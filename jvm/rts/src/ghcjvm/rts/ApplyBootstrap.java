@@ -462,10 +462,13 @@ public final class ApplyBootstrap {
   // callee inlines across the site. Returns {@code Integer.MIN_VALUE} when
   // direct is unavailable (async/checking gate, no $direct entry, grant
   // refused, or shape beyond the scalar trampolines) so the caller takes the
-  // allocation-free register path. Mirrors {@code Apply.tryDirectPap}: a
-  // {@code BLOCK} status returns immediately (park already zeroed the direct
-  // depth; {@link Fiber#leaveDirect} is a guarded no-op there); every other
-  // status leaves the grant before returning.
+  // allocation-free register path. Mirrors {@code Apply.tryDirectVoid} and
+  // siblings: a {@code BLOCK} status returns immediately WITHOUT touching
+  // the fiber (park already zeroed the direct depth AND released the fiber
+  // to another capability, so even the guarded {@link Fiber#leaveDirect}
+  // no-op is an illegal cross-capability touch after BLOCK); every other
+  // status leaves the grant before returning, and a {@code Throwable}
+  // unwinds the grant before propagating.
 
   private static int tryDirectVoid(Fiber f, Pap p, Info fun) {
     int tw = p.wordCount();
@@ -476,41 +479,48 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: a BLOCK status returns without touching f (park already
+    // zeroed the depth and released the fiber to another capability, which
+    // may resume it concurrently); every other status leaves the grant.
+    int st;
     try {
       if (tw == 0 && tr == 0) {
-        return fun.invokeDirect0(f);
-      }
-      if (tr == 0 && tw >= 1 && tw <= 3) {
+        st = fun.invokeDirect0(f);
+      } else if (tr == 0 && tw >= 1 && tw <= 3) {
         if (tw == 1) {
-          return fun.invokeDirectW1(f, p.wordAt(0));
+          st = fun.invokeDirectW1(f, p.wordAt(0));
+        } else if (tw == 2) {
+          st = fun.invokeDirectW2(f, p.wordAt(0), p.wordAt(1));
+        } else {
+          st = fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), p.wordAt(2));
         }
-        if (tw == 2) {
-          return fun.invokeDirectW2(f, p.wordAt(0), p.wordAt(1));
-        }
-        return fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), p.wordAt(2));
-      }
-      if (tw == 0 && tr >= 1 && tr <= 3) {
+      } else if (tw == 0 && tr >= 1 && tr <= 3) {
         if (tr == 1) {
-          return fun.invokeDirectR1(f, p.refAt(0));
+          st = fun.invokeDirectR1(f, p.refAt(0));
+        } else if (tr == 2) {
+          st = fun.invokeDirectR2(f, p.refAt(0), p.refAt(1));
+        } else {
+          st = fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), p.refAt(2));
         }
-        if (tr == 2) {
-          return fun.invokeDirectR2(f, p.refAt(0), p.refAt(1));
-        }
-        return fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), p.refAt(2));
+      } else if (tw == 1 && tr == 1) {
+        st = fun.invokeDirectW1R1(f, p.wordAt(0), p.refAt(0));
+      } else if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), p.refAt(0));
+      } else if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), p.refAt(1));
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tw == 1 && tr == 1) {
-        return fun.invokeDirectW1R1(f, p.wordAt(0), p.refAt(0));
-      }
-      if (tw == 2 && tr == 1) {
-        return fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), p.refAt(0));
-      }
-      if (tw == 1 && tr == 2) {
-        return fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), p.refAt(1));
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectRef(Fiber f, Pap p, Info fun, Object arg) {
@@ -523,30 +533,36 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       if (tw == 0 && tr == 1) {
-        return fun.invokeDirectR1(f, arg);
-      }
-      if (tw == 0 && tr == 2) {
-        return fun.invokeDirectR2(f, p.refAt(0), arg);
-      }
-      if (tw == 0 && tr == 3) {
-        return fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), arg);
-      }
-      if (tw == 1 && tr == 1) {
-        return fun.invokeDirectW1R1(f, p.wordAt(0), arg);
-      }
-      if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectR1(f, arg);
+      } else if (tw == 0 && tr == 2) {
+        st = fun.invokeDirectR2(f, p.refAt(0), arg);
+      } else if (tw == 0 && tr == 3) {
+        st = fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), arg);
+      } else if (tw == 1 && tr == 1) {
+        st = fun.invokeDirectW1R1(f, p.wordAt(0), arg);
+      } else if (tw == 1 && tr == 2) {
         // Saturation (tr == cr + 1) pins cr == 1 here.
-        return fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), arg);
+        st = fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), arg);
+      } else if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), arg);
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tw == 2 && tr == 1) {
-        return fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), arg);
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectWord(Fiber f, Pap p, Info fun, long arg) {
@@ -559,30 +575,36 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       if (tr == 0 && tw == 1) {
-        return fun.invokeDirectW1(f, arg);
-      }
-      if (tr == 0 && tw == 2) {
-        return fun.invokeDirectW2(f, p.wordAt(0), arg);
-      }
-      if (tr == 0 && tw == 3) {
-        return fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), arg);
-      }
-      if (tw == 1 && tr == 1) {
-        return fun.invokeDirectW1R1(f, arg, p.refAt(0));
-      }
-      if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW1(f, arg);
+      } else if (tr == 0 && tw == 2) {
+        st = fun.invokeDirectW2(f, p.wordAt(0), arg);
+      } else if (tr == 0 && tw == 3) {
+        st = fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), arg);
+      } else if (tw == 1 && tr == 1) {
+        st = fun.invokeDirectW1R1(f, arg, p.refAt(0));
+      } else if (tw == 2 && tr == 1) {
         // Saturation (tw == cw + 1) pins cw == 1 here.
-        return fun.invokeDirectW2R1(f, p.wordAt(0), arg, p.refAt(0));
+        st = fun.invokeDirectW2R1(f, p.wordAt(0), arg, p.refAt(0));
+      } else if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectW1R2(f, arg, p.refAt(0), p.refAt(1));
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tw == 1 && tr == 2) {
-        return fun.invokeDirectW1R2(f, arg, p.refAt(0), p.refAt(1));
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectRR(Fiber f, Pap p, Info fun, Object a0, Object a1) {
@@ -595,22 +617,31 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       // Saturation (tr == cr + 2) pins the captured ref count per branch:
       // tr == 2 -> cr == 0, tr == 3 -> cr == 1; tw == cw likewise.
       if (tw == 0 && tr == 2) {
-        return fun.invokeDirectR2(f, a0, a1);
+        st = fun.invokeDirectR2(f, a0, a1);
+      } else if (tw == 0 && tr == 3) {
+        st = fun.invokeDirectR3(f, p.refAt(0), a0, a1);
+      } else if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectW1R2(f, p.wordAt(0), a0, a1);
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tw == 0 && tr == 3) {
-        return fun.invokeDirectR3(f, p.refAt(0), a0, a1);
-      }
-      if (tw == 1 && tr == 2) {
-        return fun.invokeDirectW1R2(f, p.wordAt(0), a0, a1);
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectRW(Fiber f, Pap p, Info fun, Object a0, long a1) {
@@ -623,21 +654,30 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       if (tw == 1 && tr == 1) {
-        return fun.invokeDirectW1R1(f, a1, a0);
-      }
-      if (tw == 2 && tr == 1) {
-        return fun.invokeDirectW2R1(f, p.wordAt(0), a1, a0);
-      }
-      if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectW1R1(f, a1, a0);
+      } else if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW2R1(f, p.wordAt(0), a1, a0);
+      } else if (tw == 1 && tr == 2) {
         // Saturation pins cw == 0, cr == 1: one new word, one captured ref, one new ref.
-        return fun.invokeDirectW1R2(f, a1, p.refAt(0), a0);
+        st = fun.invokeDirectW1R2(f, a1, p.refAt(0), a0);
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectWR(Fiber f, Pap p, Info fun, long a0, Object a1) {
@@ -650,20 +690,29 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       if (tw == 1 && tr == 1) {
-        return fun.invokeDirectW1R1(f, a0, a1);
+        st = fun.invokeDirectW1R1(f, a0, a1);
+      } else if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW2R1(f, p.wordAt(0), a0, a1);
+      } else if (tw == 1 && tr == 2) {
+        st = fun.invokeDirectW1R2(f, a0, p.refAt(0), a1);
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tw == 2 && tr == 1) {
-        return fun.invokeDirectW2R1(f, p.wordAt(0), a0, a1);
-      }
-      if (tw == 1 && tr == 2) {
-        return fun.invokeDirectW1R2(f, a0, p.refAt(0), a1);
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   private static int tryDirectWW(Fiber f, Pap p, Info fun, long a0, long a1) {
@@ -676,23 +725,406 @@ public final class ApplyBootstrap {
     if (!f.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
+    // W13-fix: BLOCK never touches f (see tryDirectVoid); other statuses
+    // leave the grant, exceptions unwind it.
+    int st;
     try {
       // Saturation (tw == cw + 2) pins the captured word count per branch:
       // tw == 2 -> cw == 0, tw == 3 -> cw == 1. The (1,1)/(1,2) scalar
       // shapes need fewer than two new words and are unreachable here.
       if (tr == 0 && tw == 2) {
-        return fun.invokeDirectW2(f, a0, a1);
+        st = fun.invokeDirectW2(f, a0, a1);
+      } else if (tr == 0 && tw == 3) {
+        st = fun.invokeDirectW3(f, p.wordAt(0), a0, a1);
+      } else if (tw == 2 && tr == 1) {
+        st = fun.invokeDirectW2R1(f, a0, a1, p.refAt(0));
+      } else {
+        f.leaveDirect();
+        return Integer.MIN_VALUE;
       }
-      if (tr == 0 && tw == 3) {
-        return fun.invokeDirectW3(f, p.wordAt(0), a0, a1);
-      }
-      if (tw == 2 && tr == 1) {
-        return fun.invokeDirectW2R1(f, a0, a1, p.refAt(0));
-      }
-      return Integer.MIN_VALUE;
-    } finally {
+    } catch (Throwable t) {
       f.leaveDirect();
+      throw t;
     }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  // --------------------------------------------- bound-entry direct targets
+  //
+  // W13-fix: when the PIC entry builder sees a saturating scalar shape whose
+  // {@code Info} already exposes a bound {@code b<label>$direct} entry
+  // ({@code fun.directEntry() != null}, a {@code MethodHandle} of exact type
+  // {@code (Fiber, long * words, Object * refs)int} bound to the concrete
+  // {@code Code} receiver), the guard's target handle invokes that entry
+  // directly instead of routing through {@code fun.invokeDirect*} into the
+  // megamorphic {@code Code.runDirect*} dispatch, so C2/GraalVM inlines the
+  // constant callee across the {@code invokedynamic} site. The per-site
+  // {@code direct*} methods below are the guard targets: the {@code entry}
+  // handle arrives bound as a trailing constant (exactly like {@code fun}),
+  // captured lanes unpack with zero-alloc accessor reads, and the
+  // direct-depth bracket skips {@code leaveDirect()} on {@code Abi.BLOCK}
+  // (never touches the fiber after park) while unwinding the grant on any
+  // {@code Throwable}. Non-saturating shapes and grant/gate refusals take
+  // the same fallbacks as the sibling {@code fast*} methods with identical
+  // semantics. Eligibility (saturation, scalar shape, exact entry type) is
+  // decided once per shape in {@link #addLocked}; the hot path re-checks
+  // only the PIC guard.
+
+  /** Exact-type invocation of a bound {@code $direct} entry: no lanes. */
+  private static int callDirect(Fiber f, MethodHandle entry) throws Throwable {
+    return (int) entry.invokeExact(f);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: one word lane. */
+  private static int callDirect(Fiber f, long w0, MethodHandle entry) throws Throwable {
+    return (int) entry.invokeExact(f, w0);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: two word lanes. */
+  private static int callDirect(Fiber f, long w0, long w1, MethodHandle entry) throws Throwable {
+    return (int) entry.invokeExact(f, w0, w1);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: three word lanes. */
+  private static int callDirect(Fiber f, long w0, long w1, long w2, MethodHandle entry)
+      throws Throwable {
+    return (int) entry.invokeExact(f, w0, w1, w2);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: one reference lane. */
+  private static int callDirect(Fiber f, Object r0, MethodHandle entry) throws Throwable {
+    return (int) entry.invokeExact(f, r0);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: two reference lanes. */
+  private static int callDirect(Fiber f, Object r0, Object r1, MethodHandle entry)
+      throws Throwable {
+    return (int) entry.invokeExact(f, r0, r1);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: three reference lanes. */
+  private static int callDirect(Fiber f, Object r0, Object r1, Object r2, MethodHandle entry)
+      throws Throwable {
+    return (int) entry.invokeExact(f, r0, r1, r2);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: word + reference. */
+  private static int callDirect(Fiber f, long w0, Object r0, MethodHandle entry) throws Throwable {
+    return (int) entry.invokeExact(f, w0, r0);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: two words + reference. */
+  private static int callDirect(Fiber f, long w0, long w1, Object r0, MethodHandle entry)
+      throws Throwable {
+    return (int) entry.invokeExact(f, w0, w1, r0);
+  }
+
+  /** Exact-type invocation of a bound {@code $direct} entry: word + two references. */
+  private static int callDirect(Fiber f, long w0, Object r0, Object r1, MethodHandle entry)
+      throws Throwable {
+    return (int) entry.invokeExact(f, w0, r0, r1);
+  }
+
+  /**
+   * Bound-entry saturation for the void site: the guard proved the shape, so
+   * {@code (cw, cr)} is the full lane image. Falls back to {@link Apply} on
+   * any mismatch and to the register-free enter path when the grant or the
+   * async/checking gate refuses, exactly like {@link #fastVoid}.
+   */
+  static int directVoid(Fiber f, Object target, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyVoid(f, target);
+    }
+    if (cw != fun.wordArgs || cr != fun.refArgs) {
+      return Apply.applyVoid(f, target);
+    }
+    if (!isDirectShape(cw, cr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      if (cw == 0 && cr == 0) {
+        st = callDirect(f, entry);
+      } else if (cr == 0 && cw >= 1 && cw <= 3) {
+        if (cw == 1) {
+          st = callDirect(f, p.wordAt(0), entry);
+        } else if (cw == 2) {
+          st = callDirect(f, p.wordAt(0), p.wordAt(1), entry);
+        } else {
+          st = callDirect(f, p.wordAt(0), p.wordAt(1), p.wordAt(2), entry);
+        }
+      } else if (cw == 0 && cr >= 1 && cr <= 3) {
+        if (cr == 1) {
+          st = callDirect(f, p.refAt(0), entry);
+        } else if (cr == 2) {
+          st = callDirect(f, p.refAt(0), p.refAt(1), entry);
+        } else {
+          st = callDirect(f, p.refAt(0), p.refAt(1), p.refAt(2), entry);
+        }
+      } else if (cw == 1 && cr == 1) {
+        st = callDirect(f, p.wordAt(0), p.refAt(0), entry);
+      } else if (cw == 2 && cr == 1) {
+        st = callDirect(f, p.wordAt(0), p.wordAt(1), p.refAt(0), entry);
+      } else if (cw == 1 && cr == 2) {
+        st = callDirect(f, p.wordAt(0), p.refAt(0), p.refAt(1), entry);
+      } else {
+        f.leaveDirect();
+        return Pap.enterWithVoid(f, p);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the reference site (one new reference lane). */
+  static int directRef(
+      Fiber f, Object target, Object arg, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyRef(f, target, arg);
+    }
+    int tw = cw;
+    int tr = cr + 1;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyRef(f, target, arg);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      if (tw == 0 && tr == 1) {
+        st = callDirect(f, arg, entry);
+      } else if (tw == 0 && tr == 2) {
+        st = callDirect(f, p.refAt(0), arg, entry);
+      } else if (tw == 0 && tr == 3) {
+        st = callDirect(f, p.refAt(0), p.refAt(1), arg, entry);
+      } else if (tw == 1 && tr == 1) {
+        st = callDirect(f, p.wordAt(0), arg, entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, p.wordAt(0), p.refAt(0), arg, entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, p.wordAt(0), p.wordAt(1), arg, entry);
+      } else {
+        f.leaveDirect();
+        return Pap.enterWithRef(f, p, arg);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the word site (one new word lane). */
+  static int directWord(
+      Fiber f, Object target, long arg, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyWord(f, target, arg);
+    }
+    int tw = cw + 1;
+    int tr = cr;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyWord(f, target, arg);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      if (tr == 0 && tw == 1) {
+        st = callDirect(f, arg, entry);
+      } else if (tr == 0 && tw == 2) {
+        st = callDirect(f, p.wordAt(0), arg, entry);
+      } else if (tr == 0 && tw == 3) {
+        st = callDirect(f, p.wordAt(0), p.wordAt(1), arg, entry);
+      } else if (tw == 1 && tr == 1) {
+        st = callDirect(f, arg, p.refAt(0), entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, p.wordAt(0), arg, p.refAt(0), entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, arg, p.refAt(0), p.refAt(1), entry);
+      } else {
+        f.leaveDirect();
+        return Pap.enterWithWord(f, p, arg);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the RR site (two new reference lanes). */
+  static int directRR(
+      Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyRR(f, target, a0, a1);
+    }
+    int tw = cw;
+    int tr = cr + 2;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyRR(f, target, a0, a1);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return enterRRRegisters(f, p, fun, a0, a1);
+    }
+    int st;
+    try {
+      if (tw == 0 && tr == 2) {
+        st = callDirect(f, a0, a1, entry);
+      } else if (tw == 0 && tr == 3) {
+        st = callDirect(f, p.refAt(0), a0, a1, entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+      } else {
+        f.leaveDirect();
+        return enterRRRegisters(f, p, fun, a0, a1);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the RW site (one new reference, one new word). */
+  static int directRW(
+      Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyRW(f, target, a0, a1);
+    }
+    int tw = cw + 1;
+    int tr = cr + 1;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyRW(f, target, a0, a1);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return enterRWRegisters(f, p, fun, a0, a1);
+    }
+    int st;
+    try {
+      if (tw == 1 && tr == 1) {
+        st = callDirect(f, a1, a0, entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, p.wordAt(0), a1, a0, entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, a1, p.refAt(0), a0, entry);
+      } else {
+        f.leaveDirect();
+        return enterRWRegisters(f, p, fun, a0, a1);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the WR site (one new word, one new reference). */
+  static int directWR(
+      Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyWR(f, target, a0, a1);
+    }
+    int tw = cw + 1;
+    int tr = cr + 1;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyWR(f, target, a0, a1);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return enterWRRegisters(f, p, fun, a0, a1);
+    }
+    int st;
+    try {
+      if (tw == 1 && tr == 1) {
+        st = callDirect(f, a0, a1, entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, a0, p.refAt(0), a1, entry);
+      } else {
+        f.leaveDirect();
+        return enterWRRegisters(f, p, fun, a0, a1);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the WW site (two new word lanes). */
+  static int directWW(
+      Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+      return Apply.applyWW(f, target, a0, a1);
+    }
+    int tw = cw + 2;
+    int tr = cr;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyWW(f, target, a0, a1);
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return enterWWRegisters(f, p, fun, a0, a1);
+    }
+    int st;
+    try {
+      if (tr == 0 && tw == 2) {
+        st = callDirect(f, a0, a1, entry);
+      } else if (tr == 0 && tw == 3) {
+        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, a0, a1, p.refAt(0), entry);
+      } else {
+        f.leaveDirect();
+        return enterWWRegisters(f, p, fun, a0, a1);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
   }
 
   // ------------------------------------------------- register fallbacks
@@ -790,6 +1222,9 @@ public final class ApplyBootstrap {
         MethodType.methodType(
             boolean.class, Fiber.class, Object.class, Info.class, int.class, int.class),
         "fastVoid", MethodType.methodType(int.class, Fiber.class, Object.class, Info.class),
+        "directVoid",
+        MethodType.methodType(int.class, Fiber.class, Object.class, Info.class, int.class,
+            int.class, MethodHandle.class),
         "applyVoid",
         MethodType.methodType(int.class, Fiber.class, Object.class));
     return result;
@@ -802,6 +1237,9 @@ public final class ApplyBootstrap {
             Info.class, int.class, int.class),
         "fastRef",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Info.class),
+        "directRef",
+        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Info.class,
+            int.class, int.class, MethodHandle.class),
         "applyRef",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
     return result;
@@ -814,6 +1252,9 @@ public final class ApplyBootstrap {
             Info.class, int.class, int.class),
         "fastWord",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Info.class),
+        "directWord",
+        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Info.class,
+            int.class, int.class, MethodHandle.class),
         "applyWord",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
     return result;
@@ -828,6 +1269,9 @@ public final class ApplyBootstrap {
         "fastRR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, Object.class, Info.class),
+        "directRR",
+        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Object.class,
+            Info.class, int.class, int.class, MethodHandle.class),
         "applyRR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, Object.class));
@@ -843,6 +1287,9 @@ public final class ApplyBootstrap {
         "fastRW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, long.class, Info.class),
+        "directRW",
+        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, long.class,
+            Info.class, int.class, int.class, MethodHandle.class),
         "applyRW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, long.class));
@@ -858,6 +1305,9 @@ public final class ApplyBootstrap {
         "fastWR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, Object.class, Info.class),
+        "directWR",
+        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Object.class,
+            Info.class, int.class, int.class, MethodHandle.class),
         "applyWR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, Object.class));
@@ -873,6 +1323,9 @@ public final class ApplyBootstrap {
         "fastWW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, long.class, Info.class),
+        "directWW",
+        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, long.class,
+            Info.class, int.class, int.class, MethodHandle.class),
         "applyWW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, long.class));
@@ -891,14 +1344,17 @@ public final class ApplyBootstrap {
 
   private static void noteShape(
       Pic st, Object target, String testName, MethodType testType, String fastName,
-      MethodType fastType, String applyName, MethodType applyType)
+      MethodType fastType, String directName, MethodType directType, String applyName,
+      MethodType applyType)
       throws Throwable {
     Shape shape = shapeOf(target);
     if (shape == null) {
       return;
     }
     synchronized (st) {
-      addLocked(st, shape, testName, testType, fastName, fastType, applyName, applyType);
+      addLocked(
+          st, shape, testName, testType, fastName, fastType, directName, directType, applyName,
+          applyType);
     }
   }
 
@@ -908,7 +1364,8 @@ public final class ApplyBootstrap {
    */
   private static void addLocked(
       Pic st, Shape shape, String testName, MethodType testType, String fastName,
-      MethodType fastType, String applyName, MethodType applyType)
+      MethodType fastType, String directName, MethodType directType, String applyName,
+      MethodType applyType)
       throws Throwable {
     if (st.megamorphic) {
       return;
@@ -938,14 +1395,82 @@ public final class ApplyBootstrap {
     // inline the Haskell function straight across invokedynamic). Each entry
     // binds its own fun: the shared unbound handle is specialized per entry
     // when the chain is rebuilt below.
+    // W13-fix: when the cached shape saturates the callee with a scalar lane
+    // image and the callee already exposes a bound $direct entry of the
+    // exact lane type, the guard target binds that entry handle (a constant
+    // bound to the concrete Code receiver's b<label>$direct) into the
+    // sibling direct* method instead of routing through fun.invokeDirect*
+    // into the megamorphic Code.runDirect* dispatch. The direct-depth
+    // bracket there skips leaveDirect() on Abi.BLOCK. Anything else keeps
+    // the W13-4 fast handle with identical semantics.
     MethodHandle fast = lookup.findStatic(ApplyBootstrap.class, fastName, fastType);
     int fastBindPos = fastType.parameterCount() - 1;
+    MethodHandle direct = lookup.findStatic(ApplyBootstrap.class, directName, directType);
     MethodHandle chain = st.fallback;
     for (int i = st.entries.size() - 1; i >= 0; i--) {
       Entry e = st.entries.get(i);
-      MethodHandle boundFast = MethodHandles.insertArguments(fast, fastBindPos, e.fun());
-      chain = MethodHandles.guardWithTest(e.test(), boundFast, chain);
+      MethodHandle boundTarget = directTargetFor(
+          fastName, fast, fastBindPos, direct, directType, e);
+      chain = MethodHandles.guardWithTest(e.test(), boundTarget, chain);
     }
     st.site.setTarget(chain);
+  }
+
+  /**
+   * W13-fix: the guard target for one cached entry: the bound-entry
+   * {@code direct*} handle when the entry saturates a scalar direct shape
+   * with an exact-typed {@code $direct} handle available, else the bound
+   * {@code fast*} handle. Decided once per shape at cache time; the hot path
+   * only re-checks the PIC guard.
+   */
+  private static MethodHandle directTargetFor(
+      String fastName, MethodHandle fast, int fastBindPos, MethodHandle direct,
+      MethodType directType, Entry e) {
+    MethodHandle entry = e.fun().directEntry();
+    int[] lanes = saturatedLanes(fastName, e.cw(), e.cr());
+    if (entry != null
+        && lanes != null
+        && lanes[0] == e.fun().wordArgs
+        && lanes[1] == e.fun().refArgs
+        && isDirectShape(lanes[0], lanes[1])
+        && entry.type().equals(expectedEntryType(lanes[0], lanes[1]))) {
+      return MethodHandles.insertArguments(
+          direct, directType.parameterCount() - 4, e.fun(), e.cw(), e.cr(), entry);
+    }
+    return MethodHandles.insertArguments(fast, fastBindPos, e.fun());
+  }
+
+  /**
+   * W13-fix: the full saturated lane image for a cached shape on the named
+   * fast site, or null for an unknown site. Void adds no lanes; ref/word add
+   * one; RR/RW/WR/WW add two.
+   */
+  private static int[] saturatedLanes(String fastName, int cw, int cr) {
+    return switch (fastName) {
+      case "fastVoid" -> new int[] {cw, cr};
+      case "fastRef" -> new int[] {cw, cr + 1};
+      case "fastWord" -> new int[] {cw + 1, cr};
+      case "fastRR" -> new int[] {cw, cr + 2};
+      case "fastRW", "fastWR" -> new int[] {cw + 1, cr + 1};
+      case "fastWW" -> new int[] {cw + 2, cr};
+      default -> null;
+    };
+  }
+
+  /**
+   * W13-fix: the exact {@code (Fiber, long * words, Object * refs)int} type
+   * of a bound {@code b<label>$direct} entry for a saturated lane image
+   * (words-first, matching {@code Info.directEntry()} resolution).
+   */
+  private static MethodType expectedEntryType(int words, int refs) {
+    Class<?>[] ptypes = new Class<?>[1 + words + refs];
+    ptypes[0] = Fiber.class;
+    for (int i = 0; i < words; i++) {
+      ptypes[1 + i] = long.class;
+    }
+    for (int i = 0; i < refs; i++) {
+      ptypes[1 + words + i] = Object.class;
+    }
+    return MethodType.methodType(int.class, ptypes);
   }
 }

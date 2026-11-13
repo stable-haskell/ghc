@@ -5,15 +5,22 @@ import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
 import ghcjvm.rts.Apply;
 import ghcjvm.rts.ApplyBootstrap;
+import ghcjvm.rts.Blocker;
+import ghcjvm.rts.CancelResult;
 import ghcjvm.rts.Code;
+import ghcjvm.rts.ContinueResume;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
+import ghcjvm.rts.FiberState;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Interruptibility;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
 import ghcjvm.rts.Pap;
+import ghcjvm.rts.RtsLock;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
+import ghcjvm.rts.WaitEdge;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.CodeBuilder;
@@ -39,6 +46,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Wave 13-2 check: ADR 0012 §1a {@code BootstrapMethods} sandboxing plus the
@@ -144,6 +155,11 @@ public final class Wave13IndyPicAndLoaderCheck {
       check("w13: pic over/under runs", false, String.valueOf(t));
     }
     try {
+      picDirectParkBlock();
+    } catch (Throwable t) {
+      check("w13: pic direct park/block runs", false, String.valueOf(t));
+    }
+    try {
       picMicrobench();
     } catch (Throwable t) {
       check("w13: pic microbench runs", false, String.valueOf(t));
@@ -152,6 +168,16 @@ public final class Wave13IndyPicAndLoaderCheck {
   }
 
   public static void main(String[] args) {
+    // The bound-entry and direct-grant legs below exercise the saturating
+    // Pap fast paths (Apply.tryDirect*, ApplyBootstrap fast*/direct*),
+    // which honor the async/checking drain gate: that gate opens only when
+    // the RTS fast runtime is enabled. Enable it before any RTS class
+    // initializes (no RTS class is touched before run() below), so the
+    // direct branches are actually taken. Legs without a $direct callee
+    // (CalleeProbe shapes) provably keep the register path either way, and
+    // the compiler-emission legs use checking fibers (gate closed), so no
+    // existing leg changes behavior.
+    System.setProperty("ghcjvm.fastRuntime", "true");
     int n = run();
     System.out.println("wave13-indy-pic-and-loader-checks " + checks);
     if (n != 0) {
@@ -448,6 +474,75 @@ public final class Wave13IndyPicAndLoaderCheck {
       for (int i = 1; i < f.r.length; i++) {
         f.r[i] = null;
       }
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  /** Minimal test blocker: links are recorded, cancel is a loss. */
+  private static final class RecordingBlocker implements Blocker {
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {}
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      return CancelResult.LOST;
+    }
+  }
+
+  /**
+   * W13-fix: a $direct-capable callee whose scalar entry parks. Must be
+   * public (with a public entry method) so {@link Info#directEntry()}
+   * resolves the bound {@code b0$direct} handle through the public lookup.
+   * The entry parks the fiber (which zeroes the direct depth and releases
+   * the fiber), interlocks with the simulated thief capability while the
+   * BLOCK return is in flight, then answers {@link Abi#BLOCK}.
+   */
+  public static final class ParkProbe extends Code {
+    final CountDownLatch parked = new CountDownLatch(1);
+    final CountDownLatch thiefEntered = new CountDownLatch(1);
+    final CountDownLatch releaseThief = new CountDownLatch(1);
+    final Blocker blocker = new RecordingBlocker();
+
+    /** Scalar entry for label 0, shape (0 words, 1 ref). */
+    public int b0$direct(Fiber f, Object r0) {
+      f.next = ContinueResume.frame();
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.TIMER, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, blocker, f, 77L);
+      synchronized (RtsLock.LOCK) {
+        Fiber.park(f, blocker, edge);
+      }
+      parked.countDown();
+      // Hold the BLOCK return until the simulated thief capability holds a
+      // direct grant on this parked fiber: a stale leaveDirect() after
+      // BLOCK would steal that grant (visible as depth 0 below), while the
+      // fixed bracket never touches the fiber.
+      await(thiefEntered, "thief never entered");
+      return Abi.BLOCK;
+    }
+
+    private static void await(CountDownLatch latch, String what) {
+      try {
+        if (!latch.await(30, TimeUnit.SECONDS)) {
+          throw new IllegalStateException(what);
+        }
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(ie);
+      }
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
       return Abi.RETURN;
     }
 
@@ -795,6 +890,88 @@ public final class Wave13IndyPicAndLoaderCheck {
         picSt3 == Abi.RETURN && f3.r[0] instanceof Pap grown
             && grown.arityLeft == base.arityLeft - 1,
         "status=" + picSt3 + " r0=" + f3.r[0]);
+  }
+
+  /**
+   * W13-fix: a $direct-capable function invoked through the
+   * {@code invokedynamic} {@link ApplyBootstrap} PIC that parks. The second
+   * call hits the bound-entry guard target (the $direct handle bound into
+   * the PIC, not the megamorphic runDirect dispatch): the entry parks the
+   * fiber and returns {@link Abi#BLOCK}. While that BLOCK return is in
+   * flight, a simulated thief capability enters a direct grant on the
+   * parked fiber; the fixed bracket never touches the fiber after BLOCK,
+   * so the thief's grant (depth 1) survives the return, and the fiber
+   * stays BLOCKED with depth exactly as park left it (0 before the thief
+   * enters, never negative). A stale {@code leaveDirect()} after BLOCK
+   * would steal the thief's grant and fail the depth assertions.
+   */
+  private static void picDirectParkBlock() throws Throwable {
+    ParkProbe probe = new ParkProbe();
+    Info fun = Info.blockWithFormal(probe, 0, Abi.FUNCTION, "w13-park", 0, 1, 1, 0, 0);
+    // The bound $direct entry must resolve with the exact (Fiber, Object)int
+    // lane type: without it the PIC keeps the runDirect fallback and this
+    // leg could never observe the bound-entry BLOCK path.
+    java.lang.invoke.MethodHandle entry = fun.directEntry();
+    check("w13: park probe exposes bound $direct",
+        entry != null
+            && entry.type()
+                .equals(MethodType.methodType(int.class, Fiber.class, Object.class)),
+        "entry=" + (entry == null ? "null" : entry.type()));
+    Pap pap = Pap.ofFunction(fun);
+    MethodHandles.Lookup lookup = MethodHandles.lookup();
+    CallSite site = ApplyBootstrap.bootstrapRef(lookup, "applyRef",
+        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+    var invoker = site.dynamicInvoker();
+    Object arg = new Object();
+    // First call: the fallback runs Apply (register path through the default
+    // runDirectR1 trampoline, which answers RETURN) and caches the
+    // saturating (fun, 0, 0) shape; the PIC target for that shape binds the
+    // $direct entry resolved above.
+    Fiber f1 = freshFiber();
+    int st1 = (int) invoker.invoke(f1, (Object) pap, arg);
+    check("w13: park first call returns", st1 == Abi.RETURN, "status=" + st1);
+    check("w13: park first call unwinds depth", f1.directDepth == 0,
+        "depth=" + f1.directDepth);
+    // Second call: the guard hits the bound-entry target, which parks and
+    // answers BLOCK. The thief enters a direct grant on the parked fiber
+    // while the BLOCK return is in flight.
+    Fiber f2 = freshFiber();
+    AtomicReference<Throwable> thiefFault = new AtomicReference<>();
+    AtomicBoolean thiefGranted = new AtomicBoolean(false);
+    Thread thief = new Thread(() -> {
+      try {
+        if (!probe.parked.await(30, TimeUnit.SECONDS)) {
+          throw new IllegalStateException("park never happened");
+        }
+        thiefGranted.set(f2.tryEnterDirect());
+        probe.thiefEntered.countDown();
+        if (!probe.releaseThief.await(30, TimeUnit.SECONDS)) {
+          throw new IllegalStateException("release never happened");
+        }
+        f2.leaveDirect();
+      } catch (Throwable t) {
+        thiefFault.compareAndSet(null, t);
+        probe.thiefEntered.countDown();
+      }
+    });
+    thief.setDaemon(true);
+    thief.start();
+    int st2 = (int) invoker.invoke(f2, (Object) pap, arg);
+    check("w13: park bound-entry call blocks", st2 == Abi.BLOCK, "status=" + st2);
+    check("w13: park leaves fiber blocked", f2.state == FiberState.BLOCKED,
+        "state=" + f2.state);
+    // The thief's grant must be intact: nothing may touch the fiber after
+    // BLOCK (a stale leaveDirect would have stolen it back to 0).
+    check("w13: thief grant taken", thiefGranted.get(), "grant refused");
+    check("w13: thief grant survives BLOCK", f2.directDepth == 1,
+        "depth=" + f2.directDepth);
+    probe.releaseThief.countDown();
+    thief.join(30_000);
+    if (thiefFault.get() != null) {
+      throw new AssertionError("thief fault", thiefFault.get());
+    }
+    check("w13: thief unwound cleanly", !thief.isAlive() && f2.directDepth == 0,
+        "alive=" + thief.isAlive() + " depth=" + f2.directDepth);
   }
 
   /** Warm microbenchmark: opaque-Pap loop through the PIC vs Apply.applyRef. */

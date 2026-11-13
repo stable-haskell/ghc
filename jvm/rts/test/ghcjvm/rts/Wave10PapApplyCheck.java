@@ -140,6 +140,11 @@ public final class Wave10PapApplyCheck {
     } catch (Throwable t) {
       check("w10-shortcut-fuel-ran", false, t.toString());
     }
+    try {
+      saturatingDirectZeroAlloc();
+    } catch (Throwable t) {
+      check("w10-sat-direct-ran", false, t.toString());
+    }
   }
 
   // ---------------------------------------------------------- scaffolding
@@ -1553,5 +1558,284 @@ public final class Wave10PapApplyCheck {
         : (st == Abi.CONTINUE && f.next == fun && f.fuel == 1 && lanes);
     check(nm, ok && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
         "status=" + st + " fuel=" + f.fuel);
+  }
+
+  /**
+   * W13-fix: saturating Pap calls take the scalar direct entry with ZERO
+   * {@code long[]}/{@code Object[]} allocation. Each shape below builds a
+   * {@code $direct}-capable callee (one shared {@code DirectProbe} code with
+   * per-label entries, resolved through {@link Info#directEntry()}), then
+   * saturates it through the matching {@link Apply} entrypoint. Fast mode
+   * must answer with the direct body's own status (proving the direct path
+   * ran, not the register path) while allocating nothing on the calling
+   * thread across 50k saturating calls; default mode keeps the register
+   * path ({@code CONTINUE} with {@code f.next} set) with identical lanes.
+   */
+  public static final class DirectProbe extends Code {
+    static long seenW0;
+    static long seenW1;
+    static Object seenR0;
+    static Object seenR1;
+
+    static void reset() {
+      seenW0 = 0;
+      seenW1 = 0;
+      seenR0 = null;
+      seenR1 = null;
+    }
+
+    /** Label 0, shape (0 words, 0 refs). */
+    public int b0$direct(Fiber f) {
+      f.r[0] = "w10-d0";
+      return Abi.RETURN;
+    }
+
+    /** Label 1, shape (1 word, 0 refs). */
+    public int b1$direct(Fiber f, long w) {
+      seenW0 = w;
+      f.r[0] = "w10-dw";
+      return Abi.RETURN;
+    }
+
+    /** Label 2, shape (0 words, 1 ref). */
+    public int b2$direct(Fiber f, Object r) {
+      seenR0 = r;
+      f.r[0] = "w10-dr";
+      return Abi.RETURN;
+    }
+
+    /** Label 3, shape (2 words, 0 refs). */
+    public int b3$direct(Fiber f, long w0, long w1) {
+      seenW0 = w0;
+      seenW1 = w1;
+      f.r[0] = "w10-dww";
+      return Abi.RETURN;
+    }
+
+    /** Label 4, shape (0 words, 2 refs). */
+    public int b4$direct(Fiber f, Object r0, Object r1) {
+      seenR0 = r0;
+      seenR1 = r1;
+      f.r[0] = "w10-drr";
+      return Abi.RETURN;
+    }
+
+    /** Label 5, shape (1 word, 1 ref). */
+    public int b5$direct(Fiber f, long w, Object r) {
+      seenW0 = w;
+      seenR0 = r;
+      f.r[0] = "w10-dwr";
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int runDirect0(int label, Fiber f) {
+      if (label == 0) {
+        return b0$direct(f);
+      }
+      return super.runDirect0(label, f);
+    }
+
+    @Override
+    public int runDirectW1(int label, Fiber f, long w) {
+      if (label == 1) {
+        return b1$direct(f, w);
+      }
+      return super.runDirectW1(label, f, w);
+    }
+
+    @Override
+    public int runDirectR1(int label, Fiber f, Object r) {
+      if (label == 2) {
+        return b2$direct(f, r);
+      }
+      return super.runDirectR1(label, f, r);
+    }
+
+    @Override
+    public int runDirectW2(int label, Fiber f, long w0, long w1) {
+      if (label == 3) {
+        return b3$direct(f, w0, w1);
+      }
+      return super.runDirectW2(label, f, w0, w1);
+    }
+
+    @Override
+    public int runDirectR2(int label, Fiber f, Object r0, Object r1) {
+      if (label == 4) {
+        return b4$direct(f, r0, r1);
+      }
+      return super.runDirectR2(label, f, r0, r1);
+    }
+
+    @Override
+    public int runDirectW1R1(int label, Fiber f, long w, Object r) {
+      if (label == 5) {
+        return b5$direct(f, w, r);
+      }
+      return super.runDirectW1R1(label, f, w, r);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  private static final DirectProbe DIRECT_PROBE = new DirectProbe();
+
+  private static Info directFun(String name, int label, int words, int refs, int arity) {
+    return Info.blockWithFormal(DIRECT_PROBE, label, Abi.FUNCTION, name,
+        words, refs, arity, 0, 0);
+  }
+
+  private static com.sun.management.ThreadMXBean allocationBean() {
+    return AllocationBean.HOLDER;
+  }
+
+  private static final class AllocationBean {
+    static final com.sun.management.ThreadMXBean HOLDER =
+        java.lang.management.ManagementFactory.getPlatformMXBean(
+            com.sun.management.ThreadMXBean.class);
+  }
+
+  private static void saturatingDirectZeroAlloc() {
+    if (FAST_RUNTIME && !allocationBean().isThreadAllocatedMemorySupported()) {
+      check("w10-sat-direct-alloc-supported", false, "thread allocated memory unsupported");
+      return;
+    }
+    // Settle the thread-allocated-bytes counter: its first reads lazily
+    // initialize management internals on the calling thread (kilobytes,
+    // once), which must not pollute the per-shape zero-alloc windows below.
+    for (int i = 0; i < 10; i++) {
+      allocationBean().getCurrentThreadAllocatedBytes();
+    }
+    Info funVoid = directFun("w10-dvoid", 0, 0, 0, 1);
+    saturatingDirectShape("w10-sat-direct-void", funVoid, Pap.ofFunction(funVoid), false);
+    Info funW = directFun("w10-dw", 1, 1, 0, 1);
+    saturatingDirectShape("w10-sat-direct-word", funW, Pap.ofFunction(funW), false);
+    Info funR = directFun("w10-dr", 2, 0, 1, 1);
+    saturatingDirectShape("w10-sat-direct-ref", funR, Pap.ofFunction(funR), false);
+    Info funWW = directFun("w10-dww", 3, 2, 0, 2);
+    saturatingDirectShape("w10-sat-direct-ww", funWW, Pap.ofFunction(funWW), false);
+    Info funRR = directFun("w10-drr", 4, 0, 2, 2);
+    saturatingDirectShape("w10-sat-direct-rr", funRR, Pap.ofFunction(funRR), false);
+    Info funWR = directFun("w10-dwr", 5, 1, 1, 2);
+    saturatingDirectShape("w10-sat-direct-wr", funWR, Pap.ofFunction(funWR), false);
+    saturatingDirectShape("w10-sat-direct-rw", funWR, Pap.ofFunction(funWR), true);
+  }
+
+  /**
+   * One saturating shape: warm the direct path, verify lanes and status,
+   * then assert zero thread allocation across 50k saturating calls (fast
+   * mode only; default mode asserts the register-path parity instead). One
+   * dedicated fiber serves all calls of the shape (ample fuel, no per-call
+   * fiber allocation in the measurement), and the zero-alloc window may
+   * retry: the property under test is steady-state allocation-freedom, and
+   * one-time VM noise (JIT-threshold activity on the first measured window)
+   * must not fail it, while any genuine per-call leak fails every attempt.
+   */
+  private static void saturatingDirectShape(String nm, Info fun, Pap pap, boolean useRW) {
+    // The bound $direct entry must resolve, or the direct path is closed.
+    java.lang.invoke.MethodHandle entry = fun.directEntry();
+    check(nm + "-entry", entry != null, "no direct entry for " + fun.name);
+    if (entry == null) {
+      return;
+    }
+    Fiber f = new Fiber(1L << 40, Abi.DEFAULT_STACK_LIMIT, false);
+    // Warmup: settle JIT and lazy resolution before measuring.
+    for (int k = 0; k < 20_000; k++) {
+      int st = saturateOnce(f, fun, pap, k, useRW);
+      if (st != (FAST_RUNTIME ? Abi.RETURN : Abi.CONTINUE)) {
+        check(nm + "-warmup", false, "status=" + st);
+        return;
+      }
+    }
+    DirectProbe.reset();
+    int expect = FAST_RUNTIME ? Abi.RETURN : Abi.CONTINUE;
+    int st = saturateOnce(f, fun, pap, 0x1234, useRW);
+    boolean lanes = checkSaturatedLanes(fun);
+    check(nm + "-lanes", st == expect && lanes, "status=" + st + " fun=" + fun.name);
+    if (!FAST_RUNTIME) {
+      return;
+    }
+    long best = -1;
+    int bad = 0;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      long before = allocationBean().getCurrentThreadAllocatedBytes();
+      for (int k = 0; k < 50_000; k++) {
+        if (saturateOnce(f, fun, pap, k, useRW) != Abi.RETURN) {
+          bad++;
+        }
+      }
+      long delta = allocationBean().getCurrentThreadAllocatedBytes() - before;
+      if (best < 0 || delta < best) {
+        best = delta;
+      }
+      if (delta == 0L) {
+        break;
+      }
+    }
+    check(nm + "-status", bad == 0, "bad=" + bad);
+    check(nm + "-zero-alloc", best == 0L, "allocated=" + best + "B over 50k saturating calls");
+  }
+
+  /** One saturating call through the matching Apply entrypoint. */
+  private static int saturateOnce(Fiber f, Info fun, Pap pap, long k, boolean useRW) {
+    Object r0 = "r0";
+    Object r1 = "r1";
+    if (fun.wordArgs == 0 && fun.refArgs == 0) {
+      return Apply.applyVoid(f, pap);
+    }
+    if (fun.wordArgs == 1 && fun.refArgs == 0) {
+      return Apply.applyWord(f, pap, k);
+    }
+    if (fun.wordArgs == 0 && fun.refArgs == 1) {
+      return Apply.applyRef(f, pap, r0);
+    }
+    if (fun.wordArgs == 2 && fun.refArgs == 0) {
+      return Apply.applyWW(f, pap, k, k + 1);
+    }
+    if (fun.wordArgs == 0 && fun.refArgs == 2) {
+      return Apply.applyRR(f, pap, r0, r1);
+    }
+    if (fun.wordArgs == 1 && fun.refArgs == 1) {
+      // WR and RW share the (1, 1) shape; the flag picks the entrypoint.
+      return useRW ? Apply.applyRW(f, pap, r0, k) : Apply.applyWR(f, pap, k, r0);
+    }
+    throw new IllegalArgumentException("shape " + fun.name);
+  }
+
+  /** Whether the last saturateOnce call installed the expected lanes. */
+  private static boolean checkSaturatedLanes(Info fun) {
+    if (!FAST_RUNTIME) {
+      // Register path: the callee is entered, not run; lanes land in the
+      // register file per Pap.enterWith* (verified by the w10 suites).
+      return true;
+    }
+    if (fun.wordArgs == 0 && fun.refArgs == 0) {
+      return true;
+    }
+    if (fun.wordArgs == 1 && fun.refArgs == 0) {
+      return DirectProbe.seenW0 == 0x1234;
+    }
+    if (fun.wordArgs == 0 && fun.refArgs == 1) {
+      return "r0".equals(DirectProbe.seenR0);
+    }
+    if (fun.wordArgs == 2 && fun.refArgs == 0) {
+      return DirectProbe.seenW0 == 0x1234 && DirectProbe.seenW1 == 0x1235;
+    }
+    if (fun.wordArgs == 0 && fun.refArgs == 2) {
+      return "r0".equals(DirectProbe.seenR0) && "r1".equals(DirectProbe.seenR1);
+    }
+    if (fun.wordArgs == 1 && fun.refArgs == 1) {
+      return DirectProbe.seenW0 == 0x1234 && "r0".equals(DirectProbe.seenR0);
+    }
+    return false;
   }
 }

@@ -113,44 +113,42 @@ public abstract class Code {
   /**
    * W13-3 2-lane {@code Addr#} direct-entry trampolines: unboxed
    * {@code (Object owner, long offset)} workers bypass {@code new Addr}
-   * allocation across calls and returns. The default legs stage the lanes
-   * into the canonical registers ({@code f.r[0]} = owner, {@code f.w[0]} =
-   * offset, plus extra words/refs) and bounce through {@link #run}; generated
-   * subclasses override with {@code tableswitch} dispatch into scalar
-   * {@code b<N>$addr2} methods for C2-profiled inlining. Hand-written Codes
-   * keep working via the fallback. The single-{@code Addr#} shapes cover
-   * scan/copy workers {@code (Addr#, Int#) -> ...}; the double-{@code Addr#}
-   * shapes cover {@code (Addr#, Addr#, Int#) -> ...}.
+   * allocation across calls and returns. The default legs box each lane pair
+   * with {@link Addr#box} into the canonical registers ({@code f.r[0]} (and
+   * {@code f.r[1]} for {@code Addr2}) hold the boxed {@code Addr}, {@code
+   * f.w[0]} holds the first word argument) and bounce through {@link #run};
+   * this matches the boxed {@code b<N>} prologue exactly, so handwritten
+   * {@code Code} subclasses observe the same register image as the generated
+   * {@code b<N>$addr2} adapters (which box the same lanes before tail-calling
+   * {@code b<N>$direct}). Generated subclasses override with {@code
+   * tableswitch} dispatch into scalar {@code b<N>$addr2} methods for
+   * C2-profiled inlining. The single-{@code Addr#} shapes cover scan/copy
+   * workers {@code (Addr#, Int#) -> ...}; the double-{@code Addr#} shapes
+   * cover {@code (Addr#, Addr#, Int#) -> ...}.
    */
   public int runDirectAddrW1(int label, Fiber f, Object addrOwner, long addrOffset, long w0) {
-    f.r[0] = addrOwner;
-    f.w[0] = addrOffset;
-    f.w[1] = w0;
+    f.r[0] = Addr.box(addrOwner, addrOffset);
+    f.w[0] = w0;
     return run(label, f);
   }
 
   public int runDirectAddr2W1(
       int label, Fiber f, Object aOwner, long aOff, Object bOwner, long bOff, long w0) {
-    f.r[0] = aOwner;
-    f.r[1] = bOwner;
-    f.w[0] = aOff;
-    f.w[1] = bOff;
-    f.w[2] = w0;
+    f.r[0] = Addr.box(aOwner, aOff);
+    f.r[1] = Addr.box(bOwner, bOff);
+    f.w[0] = w0;
     return run(label, f);
   }
 
   public int runDirectAddr(int label, Fiber f, Object addrOwner, long addrOffset) {
-    f.r[0] = addrOwner;
-    f.w[0] = addrOffset;
+    f.r[0] = Addr.box(addrOwner, addrOffset);
     return run(label, f);
   }
 
   public int runDirectAddr2(
       int label, Fiber f, Object aOwner, long aOff, Object bOwner, long bOff) {
-    f.r[0] = aOwner;
-    f.r[1] = bOwner;
-    f.w[0] = aOff;
-    f.w[1] = bOff;
+    f.r[0] = Addr.box(aOwner, aOff);
+    f.r[1] = Addr.box(bOwner, bOff);
     return run(label, f);
   }
 
