@@ -74,6 +74,23 @@ public final class Info {
   /** Cached positive constructorSizeWords result (0 when uncomputed). */
   int cachedConstructorSizeWords;
   /**
+   * W16-4: precomputed guest-logical allocation charge in bytes for one
+   * freshly allocated value of this descriptor, so RTS intrinsics (such as
+   * {@code BigNatOps}) read a single final {@code long} instead of
+   * recomputing field-width math on every allocation:
+   * {@code 16L + 8L * ((long) Math.max(0, wordFields) + (long)
+   * Math.max(0, refFields))}. For {@link Abi#CONSTRUCTOR} descriptors the
+   * field counts come from the constructor's field representations
+   * (reference lanes count as reference fields, every other lane counts as
+   * one word field, using the additive semantic tags when available and the
+   * raw lane bytes otherwise); for every other descriptor the entry widths
+   * ({@code wordArgs}/{@code refArgs}) play the same role. Matches the
+   * constructor charge arithmetic ({@code 8L *
+   * HeapClosureOps.constructorSizeWords} on the word-width shapes the RTS
+   * allocates, e.g. {@code IS}/{@code IP}/{@code IN}/{@code (:)}/{@code C#}).
+   */
+  public final long chargeBytes;
+  /**
    * Cached zero-capture PAP for FUNCTION descriptors (W10-2). Volatile:
    * {@link Pap#ofFunction} reads it on every function-value materialization
    * (plain hit read, acquire-or-stronger via volatility) and publishes the
@@ -356,6 +373,40 @@ public final class Info {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");
     }
     this.semanticReps = semanticReps == null ? null : semanticReps.clone();
+    this.chargeBytes = chargeBytesOf(kind, wordArgs, refArgs, this.fieldReps, this.semanticReps);
+  }
+
+  /**
+   * W16-4: the {@link #chargeBytes} formula. Constructor descriptors count
+   * reference fields (closure lanes) versus word fields (every other lane);
+   * every other descriptor counts its entry widths.
+   */
+  private static long chargeBytesOf(
+      int kind, int wordArgs, int refArgs, byte[] fieldReps, String[] semanticReps) {
+    final int wordFields;
+    final int refFields;
+    if (kind == Abi.CONSTRUCTOR) {
+      int refs = 0;
+      int total = fieldReps == null ? 0 : fieldReps.length;
+      for (int i = 0; i < total; i++) {
+        boolean isRef;
+        if (semanticReps != null && i < semanticReps.length && semanticReps[i] != null) {
+          String s = semanticReps[i];
+          isRef = "lifted".equals(s) || "unlifted".equals(s) || "boxed".equals(s);
+        } else {
+          isRef = fieldReps[i] == Abi.REP_REF;
+        }
+        if (isRef) {
+          refs++;
+        }
+      }
+      refFields = refs;
+      wordFields = total - refs;
+    } else {
+      wordFields = wordArgs;
+      refFields = refArgs;
+    }
+    return 16L + 8L * ((long) Math.max(0, wordFields) + (long) Math.max(0, refFields));
   }
 
   /**

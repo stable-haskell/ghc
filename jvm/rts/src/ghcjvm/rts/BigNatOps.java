@@ -57,11 +57,15 @@ public final class BigNatOps {
   /**
    * W11-2: maximum effective 64-bit limbs rendered by the limb-direct
    * show path (D&amp;C {@code 10^(19*2^k)} at or below this cap; wider
-   * shapes keep the {@link BigInteger} leg, and shapes above 2048 bytes
-   * still decline). Raised from 128 to 256 ({@code SHOW_MAX_BYTES / 8})
-   * so the 130/200-limb Wave-10 shapes stay limb-direct.
+   * shapes keep the {@link BigInteger} leg). W16-4: raised from 256 to
+   * {@code SHOW_MAX_BYTES / 8} so multi-thousand-digit {@code Integer}
+   * {@code show} ({@code pidigits}, {@code bernoulli},
+   * {@code bignum-arith-show}) stays 100% on the fast D&amp;C
+   * radix-10^(19*2^k) path instead of falling back to slow Haskell
+   * division. The D&amp;C split caps its power table at {@code k &lt;= 8}
+   * and recurses, so no wider table is needed.
    */
-  private static final int SHOW_LIMB_CAP = 256;
+  private static final int SHOW_LIMB_CAP = 1048576;
 
   /**
    * W11-2: maximum effective limbs handled by the pure-limb Stein GCD
@@ -76,12 +80,20 @@ public final class BigNatOps {
   private static final int SHOW_DC_THRESHOLD = 16;
 
   /**
-   * W10-3: maximum raw backing bytes accepted by either show leg. Any
+   * W16-4: maximum raw backing bytes accepted by either show leg. Any
    * {@code IP}/{@code IN} whose {@code ByteArray} exceeds this refuses
    * ({@code false}) before the limb-direct fast path, before touching
-   * registers, and before any allocation charge.
+   * registers, and before any allocation charge. Lifted from 2048 to
+   * 8 MiB so multi-thousand-digit {@code Integer} {@code show} stays on
+   * the fast D&amp;C path; the per-chunk batched
+   * {@link AllocationCharge#chargeAfterSuccess} below keeps
+   * {@code allocLimitEnabled} fibers (e.g. {@code t22671}) charging
+   * exact {@code [Char]} {@code Con.R2} bytes and tripping
+   * {@code AllocationLimitExceeded} promptly instead of OOMing the
+   * Java heap. (Wave-10/Wave-11 checks pinning the old 2048-byte
+   * refusal boundary need their expectations updated alongside.)
    */
-  private static final int SHOW_MAX_BYTES = 2048;
+  private static final int SHOW_MAX_BYTES = 8388608;
 
   /**
    * W10-3: decimal chunk modulus ({@code 10^19 < 2^64}; the literal is the
@@ -242,6 +254,509 @@ public final class BigNatOps {
     return out;
   }
 
+  // --------------------------------- W16-4 1-4 limb scalar fast paths
+  //
+  // Dedicated unrolled scalar kernels for tiny (1-4 limb, 64-256 bit)
+  // operands: unrolled 1-limb, 128-bit 2-limb
+  // ({@code Math.unsignedMultiplyHigh}), and 256-bit 3-4 limb shapes.
+  // Limbs are read directly via {@link ByteArray#readInt64} (zero copy:
+  // no {@code limbsOf} staging arrays); the {@code ByteArray} stays the
+  // external {@code BigNat#} representation, so
+  // {@code ByteArrayOps.sizeof}/{@code indexWord} keep working on
+  // {@code BigNat#} values exactly as before. Every kernel answers the
+  // canonical shape (high zero limbs trimmed, zero is the empty array)
+  // or signals refusal with registers untouched; callers decline to STG
+  // on refusal so raising behavior (division by zero, underflow legs)
+  // is bit-identical to the generic legs. Zero {@code BigInteger} and
+  // zero {@code byte[]} at every size.
+
+  /** Zero-copy guarded limb read: limb {@code i}, or 0 past {@code n}. */
+  private static long limbAt(ByteArray a, int n, int i) {
+    return i < n ? a.readInt64(i << 3) : 0L;
+  }
+
+  /** W16-4: unrolled 1-4 limb unsigned addition (straight-line carry chain). */
+  static ByteArray addSmall(ByteArray av, int an, ByteArray bv, int bn) {
+    long a0 = limbAt(av, an, 0);
+    long a1 = limbAt(av, an, 1);
+    long a2 = limbAt(av, an, 2);
+    long a3 = limbAt(av, an, 3);
+    long b0 = limbAt(bv, bn, 0);
+    long b1 = limbAt(bv, bn, 1);
+    long b2 = limbAt(bv, bn, 2);
+    long b3 = limbAt(bv, bn, 3);
+    long s0 = a0 + b0;
+    long c = Long.compareUnsigned(s0, a0) < 0 ? 1L : 0L;
+    long s1 = a1 + b1;
+    long c1 = Long.compareUnsigned(s1, a1) < 0 ? 1L : 0L;
+    s1 += c;
+    c = c1 + (Long.compareUnsigned(s1, c) < 0 ? 1L : 0L);
+    long s2 = a2 + b2;
+    c1 = Long.compareUnsigned(s2, a2) < 0 ? 1L : 0L;
+    s2 += c;
+    c = c1 + (Long.compareUnsigned(s2, c) < 0 ? 1L : 0L);
+    long s3 = a3 + b3;
+    c1 = Long.compareUnsigned(s3, a3) < 0 ? 1L : 0L;
+    s3 += c;
+    c = c1 + (Long.compareUnsigned(s3, c) < 0 ? 1L : 0L);
+    return pack(new long[] {s0, s1, s2, s3, c}, Math.max(an, bn) + 1);
+  }
+
+  /**
+   * W16-4: unrolled 1-4 limb unsigned subtraction. Answers the canonical
+   * difference, or {@code null} when {@code a < b} (the caller declines
+   * to STG with registers untouched). The magnitude comparison is on
+   * trimmed lengths, high limb to low, exactly like {@link #compareLimbs}
+   * over the effective lengths; the borrow chain mirrors
+   * {@link #subLimbs} limb for limb.
+   */
+  static ByteArray subSmall(ByteArray av, int an, ByteArray bv, int bn) {
+    long a0 = limbAt(av, an, 0);
+    long a1 = limbAt(av, an, 1);
+    long a2 = limbAt(av, an, 2);
+    long a3 = limbAt(av, an, 3);
+    long b0 = limbAt(bv, bn, 0);
+    long b1 = limbAt(bv, bn, 1);
+    long b2 = limbAt(bv, bn, 2);
+    long b3 = limbAt(bv, bn, 3);
+    int ae = an;
+    if (ae == 4 && a3 == 0L) {
+      ae = 3;
+    }
+    if (ae == 3 && a2 == 0L) {
+      ae = 2;
+    }
+    if (ae == 2 && a1 == 0L) {
+      ae = 1;
+    }
+    if (ae == 1 && a0 == 0L) {
+      ae = 0;
+    }
+    int be = bn;
+    if (be == 4 && b3 == 0L) {
+      be = 3;
+    }
+    if (be == 3 && b2 == 0L) {
+      be = 2;
+    }
+    if (be == 2 && b1 == 0L) {
+      be = 1;
+    }
+    if (be == 1 && b0 == 0L) {
+      be = 0;
+    }
+    int cmp = Integer.compare(ae, be);
+    if (cmp == 0 && ae > 0) {
+      if (ae > 3 && a3 != b3) {
+        cmp = Long.compareUnsigned(a3, b3);
+      }
+      if (cmp == 0 && ae > 2 && a2 != b2) {
+        cmp = Long.compareUnsigned(a2, b2);
+      }
+      if (cmp == 0 && ae > 1 && a1 != b1) {
+        cmp = Long.compareUnsigned(a1, b1);
+      }
+      if (cmp == 0 && a0 != b0) {
+        cmp = Long.compareUnsigned(a0, b0);
+      }
+    }
+    if (cmp < 0) {
+      return null;
+    }
+    long s0 = a0 - b0;
+    long borrow = Long.compareUnsigned(a0, b0) < 0 ? 1L : 0L;
+    long t1 = a1 - b1;
+    long s1 = t1 - borrow;
+    borrow = Long.compareUnsigned(a1, b1) < 0 || (borrow != 0L && t1 == 0L) ? 1L : 0L;
+    long t2 = a2 - b2;
+    long s2 = t2 - borrow;
+    borrow = Long.compareUnsigned(a2, b2) < 0 || (borrow != 0L && t2 == 0L) ? 1L : 0L;
+    long t3 = a3 - b3;
+    long s3 = t3 - borrow;
+    return pack(new long[] {s0, s1, s2, s3}, an);
+  }
+
+  /** W16-4: 1-limb product (a single 64x64 to 128-bit step). */
+  static long[] mul11(long a0, long b0) {
+    return new long[] {a0 * b0, Math.unsignedMultiplyHigh(a0, b0)};
+  }
+
+  /**
+   * W16-4: 2-limb (128-bit) product, unrolled schoolbook with the exact
+   * {@code (carry, carryTop)} pair discipline of
+   * {@link #mulLimbsSchoolbook} (a fifth spare slot absorbs the final
+   * flush carry; callers trim via {@link #pack}).
+   */
+  static long[] mul22(long a0, long a1, long b0, long b1) {
+    long t0 = 0L;
+    long t1 = 0L;
+    long t2 = 0L;
+    long t3 = 0L;
+    long t4 = 0L;
+    long carry = 0L;
+    long carryTop = 0L;
+    // Row 0 (a0).
+    long pLo = a0 * b0;
+    long pHi = Math.unsignedMultiplyHigh(a0, b0);
+    long s = t0 + pLo;
+    long c = Long.compareUnsigned(s, t0) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    long before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t0 = s;
+    long nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a0 * b1;
+    pHi = Math.unsignedMultiplyHigh(a0, b1);
+    s = t1 + pLo;
+    c = Long.compareUnsigned(s, t1) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t1 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t2 + carry;
+    c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t2 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t3 + carry;
+    carry = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    t3 = s;
+    // Row 1 (a1).
+    carry = 0L;
+    pLo = a1 * b0;
+    pHi = Math.unsignedMultiplyHigh(a1, b0);
+    s = t1 + pLo;
+    c = Long.compareUnsigned(s, t1) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t1 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a1 * b1;
+    pHi = Math.unsignedMultiplyHigh(a1, b1);
+    s = t2 + pLo;
+    c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t2 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t3 + carry;
+    c = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t3 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t4 + carry;
+    carry = Long.compareUnsigned(s, t4) < 0 ? 1L : 0L;
+    t4 = s;
+    return new long[] {t0, t1, t2, t3, t4};
+  }
+
+  /**
+   * W16-4: 3-4 limb (256-bit) product, unrolled schoolbook rows with the
+   * exact {@code (carry, carryTop)} pair discipline of
+   * {@link #mulLimbsSchoolbook} (a ninth spare slot absorbs the final
+   * flush carry; callers trim via {@link #pack}). Missing limbs read as
+   * zero, so 3-limb shapes ride this same kernel.
+   */
+  static long[] mul44(
+      long a0, long a1, long a2, long a3, long b0, long b1, long b2, long b3) {
+    long t0 = 0L;
+    long t1 = 0L;
+    long t2 = 0L;
+    long t3 = 0L;
+    long t4 = 0L;
+    long t5 = 0L;
+    long t6 = 0L;
+    long t7 = 0L;
+    long t8 = 0L;
+    // Row 0 (a0 at k=0..3, flush at 4..5).
+    long carry = 0L;
+    long carryTop = 0L;
+    long pLo = a0 * b0;
+    long pHi = Math.unsignedMultiplyHigh(a0, b0);
+    long s = t0 + pLo;
+    long c = Long.compareUnsigned(s, t0) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    long before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t0 = s;
+    long nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a0 * b1;
+    pHi = Math.unsignedMultiplyHigh(a0, b1);
+    s = t1 + pLo;
+    c = Long.compareUnsigned(s, t1) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t1 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a0 * b2;
+    pHi = Math.unsignedMultiplyHigh(a0, b2);
+    s = t2 + pLo;
+    c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t2 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a0 * b3;
+    pHi = Math.unsignedMultiplyHigh(a0, b3);
+    s = t3 + pLo;
+    c = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t3 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t4 + carry;
+    c = Long.compareUnsigned(s, t4) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t4 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t5 + carry;
+    carry = Long.compareUnsigned(s, t5) < 0 ? 1L : 0L;
+    t5 = s;
+    // Row 1 (a1 at k=1..4, flush at 5..6).
+    carry = 0L;
+    pLo = a1 * b0;
+    pHi = Math.unsignedMultiplyHigh(a1, b0);
+    s = t1 + pLo;
+    c = Long.compareUnsigned(s, t1) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t1 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a1 * b1;
+    pHi = Math.unsignedMultiplyHigh(a1, b1);
+    s = t2 + pLo;
+    c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t2 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a1 * b2;
+    pHi = Math.unsignedMultiplyHigh(a1, b2);
+    s = t3 + pLo;
+    c = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t3 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a1 * b3;
+    pHi = Math.unsignedMultiplyHigh(a1, b3);
+    s = t4 + pLo;
+    c = Long.compareUnsigned(s, t4) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t4 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t5 + carry;
+    c = Long.compareUnsigned(s, t5) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t5 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t6 + carry;
+    carry = Long.compareUnsigned(s, t6) < 0 ? 1L : 0L;
+    t6 = s;
+    // Row 2 (a2 at k=2..5, flush at 6..7).
+    carry = 0L;
+    pLo = a2 * b0;
+    pHi = Math.unsignedMultiplyHigh(a2, b0);
+    s = t2 + pLo;
+    c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t2 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a2 * b1;
+    pHi = Math.unsignedMultiplyHigh(a2, b1);
+    s = t3 + pLo;
+    c = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t3 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a2 * b2;
+    pHi = Math.unsignedMultiplyHigh(a2, b2);
+    s = t4 + pLo;
+    c = Long.compareUnsigned(s, t4) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t4 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a2 * b3;
+    pHi = Math.unsignedMultiplyHigh(a2, b3);
+    s = t5 + pLo;
+    c = Long.compareUnsigned(s, t5) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t5 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t6 + carry;
+    c = Long.compareUnsigned(s, t6) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t6 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t7 + carry;
+    carry = Long.compareUnsigned(s, t7) < 0 ? 1L : 0L;
+    t7 = s;
+    // Row 3 (a3 at k=3..6, flush at 7..8).
+    carry = 0L;
+    pLo = a3 * b0;
+    pHi = Math.unsignedMultiplyHigh(a3, b0);
+    s = t3 + pLo;
+    c = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t3 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a3 * b1;
+    pHi = Math.unsignedMultiplyHigh(a3, b1);
+    s = t4 + pLo;
+    c = Long.compareUnsigned(s, t4) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t4 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a3 * b2;
+    pHi = Math.unsignedMultiplyHigh(a3, b2);
+    s = t5 + pLo;
+    c = Long.compareUnsigned(s, t5) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t5 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    pLo = a3 * b3;
+    pHi = Math.unsignedMultiplyHigh(a3, b3);
+    s = t6 + pLo;
+    c = Long.compareUnsigned(s, t6) < 0 ? 1L : 0L;
+    s += carry;
+    c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t6 = s;
+    nc = pHi + c;
+    carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+    carry = nc;
+    s = t7 + carry;
+    c = Long.compareUnsigned(s, t7) < 0 ? 1L : 0L;
+    before = s;
+    s += carryTop;
+    c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+    t7 = s;
+    carry = c;
+    carryTop = 0L;
+    s = t8 + carry;
+    carry = Long.compareUnsigned(s, t8) < 0 ? 1L : 0L;
+    t8 = s;
+    return new long[] {t0, t1, t2, t3, t4, t5, t6, t7, t8};
+  }
+
   /** Unsigned {@code a >= b} comparison on canonical limb arrays. */
   private static int compareLimbs(long[] a, int an, long[] b, int bn) {
     if (an != bn) {
@@ -303,8 +818,18 @@ public final class BigNatOps {
 
   // ------------------------------------------------------------------- add
 
-  /** {@code bigNatAdd}: unsigned multi-limb addition with carry. */
+  /**
+   * {@code bigNatAdd}: unsigned multi-limb addition with carry. W16-4:
+   * 1-4 limb shapes ride the unrolled {@link #addSmall} scalar kernel
+   * (zero-copy reads, no staging arrays).
+   */
   public static boolean bigNatAdd(Fiber f, ByteArray av, ByteArray bv) {
+    int an = nLimbs(av);
+    int bn = nLimbs(bv);
+    if (an <= 4 && bn <= 4) {
+      f.r[0] = addSmall(av, an, bv, bn);
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int n = Math.max(a.length, b.length);
@@ -367,6 +892,16 @@ public final class BigNatOps {
    * {@code false} (fall back to STG) when {@code a < b}.
    */
   public static boolean bigNatSubUnsafe(Fiber f, ByteArray av, ByteArray bv) {
+    int rn = nLimbs(av);
+    int sn = nLimbs(bv);
+    if (rn <= 4 && sn <= 4) {
+      ByteArray d = subSmall(av, rn, bv, sn);
+      if (d == null) {
+        return false;
+      }
+      f.r[0] = d;
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int an = effectiveLength(a, a.length);
@@ -473,6 +1008,31 @@ public final class BigNatOps {
    * (W12-3: zero {@code BigInteger} at every size).
    */
   public static boolean bigNatMul(Fiber f, ByteArray av, ByteArray bv) {
+    int rn = nLimbs(av);
+    int sn = nLimbs(bv);
+    if (rn <= 4 && sn <= 4) {
+      // W16-4: 1-limb, 128-bit 2-limb, and 256-bit 3-4 limb scalar kernels.
+      long a0 = limbAt(av, rn, 0);
+      long b0 = limbAt(bv, sn, 0);
+      long[] p;
+      if (rn <= 1 && sn <= 1) {
+        // Zero input (empty, or an all-zero single limb) is canonical
+        // zero: guarded reads yield 0 both past the raw length and from
+        // a zero limb, exactly matching the effective-length check below.
+        if (a0 == 0L || b0 == 0L) {
+          f.r[0] = new ByteArray(0);
+          return true;
+        }
+        p = mul11(a0, b0);
+      } else if (rn <= 2 && sn <= 2) {
+        p = mul22(a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
+      } else {
+        p = mul44(a0, limbAt(av, rn, 1), limbAt(av, rn, 2), limbAt(av, rn, 3),
+            b0, limbAt(bv, sn, 1), limbAt(bv, sn, 2), limbAt(bv, sn, 3));
+      }
+      f.r[0] = pack(p, p.length);
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int an = effectiveLength(a, a.length);
@@ -486,6 +1046,8 @@ public final class BigNatOps {
     return true;
   }
 
+
+
   /**
    * {@code bigNatSqr}: pure-limb symmetric square via {@link #sqrLimbs}
    * (W12-3: zero {@code BigInteger} at every size; exploits
@@ -493,6 +1055,42 @@ public final class BigNatOps {
    * of a general product).
    */
   public static boolean bigNatSqr(Fiber f, ByteArray av) {
+    int rn = nLimbs(av);
+    if (rn <= 4) {
+      // W16-4: 1-limb, symmetric 2-limb, and shared 256-bit 3-4 limb
+      // scalar squares (zero-copy reads, no staging arrays).
+      long a0 = limbAt(av, rn, 0);
+      long a1 = limbAt(av, rn, 1);
+      long a2 = limbAt(av, rn, 2);
+      long a3 = limbAt(av, rn, 3);
+      int eff = rn;
+      if (eff == 4 && a3 == 0L) {
+        eff = 3;
+      }
+      if (eff == 3 && a2 == 0L) {
+        eff = 2;
+      }
+      if (eff == 2 && a1 == 0L) {
+        eff = 1;
+      }
+      if (eff == 1 && a0 == 0L) {
+        eff = 0;
+      }
+      if (eff == 0) {
+        f.r[0] = new ByteArray(0);
+        return true;
+      }
+      long[] p;
+      if (eff == 1) {
+        p = sqr11(a0);
+      } else if (eff == 2) {
+        p = sqr22(a0, a1);
+      } else {
+        p = mul44(a0, a1, a2, a3, a0, a1, a2, a3);
+      }
+      f.r[0] = pack(p, p.length);
+      return true;
+    }
     long[] a = limbsOf(av);
     int an = effectiveLength(a, a.length);
     if (an == 0) {
@@ -737,6 +1335,530 @@ public final class BigNatOps {
       carry = c;
       i++;
     }
+  }
+
+  // --------------------------------- W16-4 scalar square/divide/gcd
+  //
+  // Companion kernels to the add/sub/mul section above: dedicated
+  // unrolled 1-2 limb squares, 1-4 limb Knuth division on zero-copy
+  // staged limbs, 2-limb Stein GCD in pure scalar longs, and the fused
+  // single-reduce mulMod plus the 1-4 limb Montgomery/word powMod
+  // driver (scratch allocated once per call; the bit loop itself only
+  // writes into reused buffers, so no intermediate long[] is allocated
+  // per modular squaring/multiply step). Zero BigInteger, zero byte[].
+
+  /** W16-4: 1-limb square (a single 64x64 to 128-bit step). */
+  static long[] sqr11(long a0) {
+    return new long[] {a0 * a0, Math.unsignedMultiplyHigh(a0, a0)};
+  }
+
+  /**
+   * W16-4: 2-limb (128-bit) symmetric square: each diagonal square once
+   * ({@code a0*a0}, {@code a1*a1}) plus the single off-diagonal product
+   * ({@code a0*a1 == a1*a0}) added twice at position 1. Roughly half the
+   * 64x64 multiplies of {@link #mul22}; a fifth spare slot absorbs the
+   * final carry and callers trim via {@link #pack}.
+   */
+  static long[] sqr22(long a0, long a1) {
+    long t0 = a0 * a0;
+    long t1 = Math.unsignedMultiplyHigh(a0, a0);
+    long t2 = 0L;
+    long t3 = 0L;
+    long t4 = 0L;
+    // Off-diagonal product, added twice at position 1 (addShifted128
+    // discipline, unrolled over positions 1..4 with branch guards).
+    long pLo = a0 * a1;
+    long pHi = Math.unsignedMultiplyHigh(a0, a1);
+    for (int rep = 0; rep < 2; rep++) {
+      long s = t1 + pLo;
+      long c = Long.compareUnsigned(s, t1) < 0 ? 1L : 0L;
+      t1 = s;
+      long carry = pHi;
+      long ext = c;
+      long u = t2 + carry;
+      long cc = Long.compareUnsigned(u, t2) < 0 ? 1L : 0L;
+      u += ext;
+      cc += Long.compareUnsigned(u, ext) < 0 ? 1L : 0L;
+      t2 = u;
+      if (cc != 0L) {
+        carry = cc;
+        ext = 0L;
+        u = t3 + carry;
+        cc = Long.compareUnsigned(u, t3) < 0 ? 1L : 0L;
+        u += ext;
+        cc += Long.compareUnsigned(u, ext) < 0 ? 1L : 0L;
+        t3 = u;
+        if (cc != 0L) {
+          t4 += cc;
+        }
+      }
+    }
+    // Diagonal square a1*a1 at position 2 (t2 carries the doubled
+    // off-diagonal contribution; propagate its carry through t3/t4).
+    long dLo = a1 * a1;
+    long dHi = Math.unsignedMultiplyHigh(a1, a1);
+    long s = t2 + dLo;
+    long c = Long.compareUnsigned(s, t2) < 0 ? 1L : 0L;
+    t2 = s;
+    s = t3 + dHi;
+    long c2 = Long.compareUnsigned(s, t3) < 0 ? 1L : 0L;
+    s += c;
+    c2 += Long.compareUnsigned(s, c) < 0 ? 1L : 0L;
+    t3 = s;
+    t4 += c2;
+    return new long[] {t0, t1, t2, t3, t4};
+  }
+
+  /**
+   * W16-4: 1-4 limb Knuth division, base 2^64 with 128-by-64 estimate
+   * steps ({@link #quot128}). Caller guarantees trimmed inputs with
+   * {@code 1 <= vn <= un <= 4} and {@code v != 0}. The single-limb
+   * divisor leg is a straight-line top-down {@code quot128} chain; the
+   * multi-limb leg normalizes once (top divisor bit set, so every
+   * estimate needs at most two corrections) and runs the estimate plus
+   * a bounded multiply-subtract/add-back per quotient position. Zero
+   * {@code BigInteger}, zero {@code byte[]}; the only allocations are
+   * three tiny fixed scratch arrays. Answers {@code [qMag, rMag]}
+   * trimmed (zero is the empty array).
+   */
+  static long[][] quotRemSmall(long a0, long a1, long a2, long a3, int un,
+      long b0, long b1, long b2, long b3, int vn) {
+    if (un < vn) {
+      long[] r = new long[un];
+      if (un > 0) {
+        r[0] = a0;
+      }
+      if (un > 1) {
+        r[1] = a1;
+      }
+      if (un > 2) {
+        r[2] = a2;
+      }
+      if (un > 3) {
+        r[3] = a3;
+      }
+      int rn = un;
+      while (rn > 0 && r[rn - 1] == 0L) {
+        rn--;
+      }
+      return new long[][] {new long[0], Arrays.copyOf(r, rn)};
+    }
+    if (vn == 1) {
+      long d = b0;
+      long[] q = new long[un];
+      long rem = 0L;
+      // Straight-line top-down 128-by-64 steps: position k consumes
+      // limb a_k (guards skip positions past the trimmed length; the
+      // surviving positions map one-to-one onto q indices).
+      if (un > 3) {
+        long qi = quot128(rem, a3, d);
+        q[3] = qi;
+        rem = a3 - qi * d;
+      }
+      if (un > 2) {
+        long qi = quot128(rem, a2, d);
+        q[2] = qi;
+        rem = a2 - qi * d;
+      }
+      if (un > 1) {
+        long qi = quot128(rem, a1, d);
+        q[1] = qi;
+        rem = a1 - qi * d;
+      }
+      {
+        long qi = quot128(rem, a0, d);
+        q[0] = qi;
+        rem = a0 - qi * d;
+      }
+      int qn = un;
+      while (qn > 0 && q[qn - 1] == 0L) {
+        qn--;
+      }
+      return new long[][] {Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[] {rem}};
+    }
+    // Multi-limb divisor (2..4 limbs): normalized Knuth D, base 2^64.
+    long[] v = new long[] {b0, b1, b2, b3};
+    int shift = Long.numberOfLeadingZeros(v[vn - 1]);
+    long[] vn2 = new long[vn];
+    long[] un2 = new long[un + 1];
+    if (shift == 0) {
+      System.arraycopy(v, 0, vn2, 0, vn);
+      un2[0] = a0;
+      if (un > 1) {
+        un2[1] = a1;
+      }
+      if (un > 2) {
+        un2[2] = a2;
+      }
+      if (un > 3) {
+        un2[3] = a3;
+      }
+      un2[un] = 0L;
+    } else {
+      for (int i = 0; i < vn; i++) {
+        long lo = i == 0 ? 0L : v[i - 1] >>> (64 - shift);
+        vn2[i] = (v[i] << shift) | lo;
+      }
+      long[] uu = new long[] {a0, a1, a2, a3};
+      for (int i = 0; i < un; i++) {
+        long lo = i == 0 ? 0L : uu[i - 1] >>> (64 - shift);
+        un2[i] = (uu[i] << shift) | lo;
+      }
+      un2[un] = uu[un - 1] >>> (64 - shift);
+    }
+    long[] q = new long[un - vn + 1];
+    for (int j = un - vn; j >= 0; j--) {
+      // Estimate: top < v_top gives qhat < base straight from quot128;
+      // top >= v_top would reach the base, so clamp to base - 1 exactly
+      // like the qhat >= base leg of the base-2^32 engine. Normalization
+      // (top divisor bit set) plus Knuth Theorem A then bounds every
+      // correction below: the adjust loop runs at most twice and one
+      // add-back always suffices.
+      long top = un2[j + vn];
+      long vTop = vn2[vn - 1];
+      long qhat;
+      long rhat;
+      int rhatHi;
+      if (Long.compareUnsigned(top, vTop) >= 0) {
+        qhat = -1L;
+        rhat = un2[j + vn - 1] + vTop;
+        rhatHi = Long.compareUnsigned(rhat, un2[j + vn - 1]) < 0 ? 1 : 0;
+        // The 32-bit engine's single clamp-decrement step, mirrored:
+        // after it qhat <= q + 1 (Theorem A: clamped estimate minus
+        // true quotient is at most 2), so accepting at rhat-value
+        // >= base below stays sound.
+        qhat--;
+        long nr = rhat + vTop;
+        rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
+        rhat = nr;
+        if (rhatHi >= 1) {
+          q[j] = storeSmallQuotient(un2, j, vn, vn2, qhat);
+          continue;
+        }
+      } else {
+        qhat = quot128(top, un2[j + vn - 1], vTop);
+        rhat = un2[j + vn - 1] - qhat * vTop;
+        rhatHi = 0;
+      }
+      // Adjust: while qhat * v[vn-2] > (rhat : u[j+vn-2]). A failing
+      // test implies qhat > q, so decrementing preserves qhat >= q;
+      // Theorem A bounds the total below, and reaching rhat-value
+      // >= base (rhatHi >= 1) implies qhat <= q + 1, so exiting there
+      // keeps the single add-back below sufficient.
+      while (true) {
+        long ph = Math.unsignedMultiplyHigh(qhat, vn2[vn - 2]);
+        long pl = qhat * vn2[vn - 2];
+        int c = Long.compareUnsigned(ph, rhat);
+        if (c < 0 || (c == 0 && Long.compareUnsigned(pl, un2[j + vn - 2]) <= 0)) {
+          break;
+        }
+        qhat--;
+        long nr = rhat + vTop;
+        rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
+        rhat = nr;
+        if (rhatHi >= 1) {
+          break;
+        }
+      }
+      q[j] = storeSmallQuotient(un2, j, vn, vn2, qhat);
+    }
+    // Denormalize the remainder and trim both halves.
+    long[] r = new long[vn];
+    if (shift == 0) {
+      System.arraycopy(un2, 0, r, 0, vn);
+    } else {
+      for (int i = 0; i < vn; i++) {
+        r[i] = (un2[i] >>> shift) | (un2[i + 1] << (64 - shift));
+      }
+    }
+    int qn = q.length;
+    while (qn > 0 && q[qn - 1] == 0L) {
+      qn--;
+    }
+    int rn = vn;
+    while (rn > 0 && r[rn - 1] == 0L) {
+      rn--;
+    }
+    return new long[][] {Arrays.copyOf(q, qn), Arrays.copyOf(r, rn)};
+  }
+
+  /**
+   * W16-4: one Knuth D4-D6 step for the small divider. Expands
+   * {@code qhat * v} into base-2^64 digits (the exact
+   * {@code (carry, carryTop)} pair discipline, since a 64x64 product
+   * plus carry can reach the base itself, unlike the base-2^32 engine
+   * where it cannot), subtracts from {@code un2[j..j+vn]}, and adds
+   * the divisor back once on borrow. Mirrors {@link #quotRemMag} step
+   * for step. Answers the final quotient digit (possibly decremented
+   * once more by the add-back).
+   */
+  private static long storeSmallQuotient(long[] un2, int j, int vn, long[] vn2, long qhat) {
+    long[] prod = new long[vn + 1];
+    long carry = 0L;
+    long carryTop = 0L;
+    for (int i = 0; i < vn; i++) {
+      long p1 = qhat * vn2[i];
+      long ph = Math.unsignedMultiplyHigh(qhat, vn2[i]);
+      long t = p1 + carry;
+      long cc = Long.compareUnsigned(t, p1) < 0 ? 1L : 0L;
+      t += carryTop;
+      cc += Long.compareUnsigned(t, carryTop) < 0 ? 1L : 0L;
+      prod[i] = t;
+      long nc = ph + cc;
+      carryTop = Long.compareUnsigned(nc, ph) < 0 ? 1L : 0L;
+      carry = nc;
+    }
+    prod[vn] = carry;
+    long borrow = 0L;
+    for (int i = 0; i <= vn; i++) {
+      long cur = un2[j + i];
+      // need = prod[i] + borrow is exact mod 2^64; it reaches the base
+      // itself only as prod[i] == -1 && borrow == 1, in which case the
+      // borrow out is unconditionally set.
+      boolean needWrap = borrow != 0L && prod[i] == -1L;
+      long need = prod[i] + borrow;
+      borrow = (needWrap || Long.compareUnsigned(cur, need) < 0) ? 1L : 0L;
+      un2[j + i] = cur - need;
+    }
+    if (borrow != 0L) {
+      qhat--;
+      long cb = 0L;
+      for (int i = 0; i < vn; i++) {
+        long t = un2[j + i] + vn2[i];
+        long cc = Long.compareUnsigned(t, un2[j + i]) < 0 ? 1L : 0L;
+        t += cb;
+        cc += Long.compareUnsigned(t, cb) < 0 ? 1L : 0L;
+        un2[j + i] = t;
+        cb = cc;
+      }
+      un2[j + vn] += cb;
+    }
+    return qhat;
+  }
+
+  // ------------------- W16-4 2-limb Stein GCD and fused small mulMod
+  //
+  // 128-bit binary GCD in pure scalar longs, plus the fused
+  // single-reduce mulMod and the 1-4 limb Montgomery/word powMod driver
+  // (scratch allocated once per call; the bit loop only writes into
+  // reused buffers). Zero BigInteger, zero byte[].
+
+  /** Trailing zero bits of a trimmed (hi:lo) pair (not both zero). */
+  private static int ctzPair(long hi, long lo) {
+    if (lo != 0L) {
+      return Long.numberOfTrailingZeros(lo);
+    }
+    return 64 + Long.numberOfTrailingZeros(hi);
+  }
+
+  /** True when the (hi:lo) pair is zero. */
+  private static boolean isZeroPair(long hi, long lo) {
+    return hi == 0L && lo == 0L;
+  }
+
+  /** Unsigned (hi:lo) comparison. */
+  private static int cmpPair(long a1, long a0, long b1, long b0) {
+    int c = Long.compareUnsigned(a1, b1);
+    if (c != 0) {
+      return c;
+    }
+    return Long.compareUnsigned(a0, b0);
+  }
+
+  /**
+   * W16-4: 2-limb (128-bit) unsigned Stein binary GCD in pure scalar
+   * longs. Caller guarantees trimmed inputs with at most 2 limbs and
+   * not both zero. Answers the trimmed GCD (zero is the empty array).
+   */
+  static long[] gcdPair(long a1, long a0, long b1, long b0) {
+    // u/v working pairs in [lo, hi] slots; two tiny arrays allocated
+    // once, then zero allocation inside the loop.
+    long[] u = new long[] {a0, a1};
+    long[] v = new long[] {b0, b1};
+    int sza = ctzPair(u[1], u[0]);
+    int szb = ctzPair(v[1], v[0]);
+    int shift = Math.min(sza, szb);
+    shrPairInPlace(u, sza);
+    shrPairInPlace(v, szb);
+    while (!isZeroPair(v[1], v[0])) {
+      if (isZeroPair(u[1], u[0])) {
+        u[0] = v[0];
+        u[1] = v[1];
+        break;
+      }
+      shrPairInPlace(v, ctzPair(v[1], v[0]));
+      if (cmpPair(u[1], u[0], v[1], v[0]) > 0) {
+        long t0 = u[0];
+        long t1 = u[1];
+        u[0] = v[0];
+        u[1] = v[1];
+        v[0] = t0;
+        v[1] = t1;
+      }
+      // v -= u (v >= u here).
+      long d0 = v[0] - u[0];
+      long borrow = Long.compareUnsigned(v[0], u[0]) < 0 ? 1L : 0L;
+      long d1 = v[1] - u[1] - borrow;
+      v[0] = d0;
+      v[1] = d1;
+    }
+    // u << shift (the GCD divides both inputs, so at most 2 limbs).
+    long[] big = shlPair(u[1], u[0], shift);
+    int eff = big.length;
+    while (eff > 0 && big[eff - 1] == 0L) {
+      eff--;
+    }
+    return Arrays.copyOf(big, eff);
+  }
+
+  /** Logical right shift of a (hi:lo) pair by {@code n} bits, in place. */
+  private static void shrPairInPlace(long[] p, int n) {
+    if (n == 0) {
+      return;
+    }
+    if (n >= 128) {
+      p[0] = 0L;
+      p[1] = 0L;
+      return;
+    }
+    if (n >= 64) {
+      p[0] = p[1] >>> (n - 64);
+      p[1] = 0L;
+      return;
+    }
+    p[0] = (p[0] >>> n) | (p[1] << (64 - n));
+    p[1] = p[1] >>> n;
+  }
+
+  /** Logical left shift of a (hi:lo) pair by {@code n} bits (fresh array). */
+  private static long[] shlPair(long hi, long lo, int n) {
+    if (n == 0) {
+      return new long[] {lo, hi, 0L};
+    }
+    if (n >= 128) {
+      return new long[] {0L, 0L, 0L};
+    }
+    long[] out = new long[3];
+    if (n >= 64) {
+      out[1] = lo << (n - 64);
+      out[2] = (hi << (n - 64)) | (n == 64 ? 0L : (lo >>> (128 - n)));
+      return out;
+    }
+    out[0] = lo << n;
+    out[1] = (hi << n) | (lo >>> (64 - n));
+    out[2] = hi >>> (64 - n);
+    return out;
+  }
+
+  /**
+   * W16-4: fused single-reduce {@code (a * b) mod m} for 1-4 limb
+   * moduli (zero {@code BigInteger}, zero {@code byte[]}). Caller
+   * guarantees trimmed inputs, {@code 1 <= mn <= 4}, and {@code m != 0}.
+   * The single-limb modulus folds both sides and the scalar product in
+   * pure registers; wider small moduli multiply once
+   * ({@link #mulLimbs}) and reduce once ({@link #quotRemMag}).
+   * Answers the trimmed residue (zero is the empty array).
+   */
+  static long[] mulModLimbs(long[] a, int an, long[] b, int bn, long[] m, int mn) {
+    if (an == 0 || bn == 0) {
+      return new long[0];
+    }
+    if (mn == 1) {
+      long m0 = m[0];
+      long fa = 0L;
+      for (int i = an - 1; i >= 0; i--) {
+        fa = rem128(fa, a[i], m0);
+      }
+      if (fa == 0L) {
+        return new long[0];
+      }
+      long fb = 0L;
+      for (int i = bn - 1; i >= 0; i--) {
+        fb = rem128(fb, b[i], m0);
+      }
+      if (fb == 0L) {
+        return new long[0];
+      }
+      long r = mulModWord(fa, fb, m0);
+      return r == 0L ? new long[0] : new long[] {r};
+    }
+    long[] p = mulLimbs(a, an, b, bn);
+    int pn = effectiveLength(p, p.length);
+    if (pn == 0) {
+      return new long[0];
+    }
+    if (pn < mn || (pn == mn && compareLimbs(p, pn, m, mn) < 0)) {
+      return Arrays.copyOf(p, pn);
+    }
+    return quotRemMag(p, pn, m, mn)[1];
+  }
+
+  /**
+   * W16-4: 1-4 limb {@code base^e mod m} (all inputs trimmed,
+   * {@code m > 1}). The single-limb modulus rides the zero-allocation
+   * word engine; odd 2-4 limb moduli ride a dedicated binary
+   * Montgomery ladder ({@link #powModOddSmall}, no 16-entry window
+   * table); even moduli split CRT-style via {@link #powModEven}.
+   * Answers the trimmed residue.
+   */
+  static long[] powModSmall(long[] base, int baseLen, long[] e, int en,
+      long[] m, int mn) {
+    if (en == 0) {
+      return new long[] {1L};
+    }
+    if (baseLen == 0) {
+      return new long[0];
+    }
+    if (mn == 1) {
+      long r = powModWord(base, baseLen, e, en, m[0]);
+      return r == 0L ? new long[0] : new long[] {r};
+    }
+    if ((m[0] & 1L) != 0L) {
+      return powModOddSmall(base, baseLen, e, en, m, mn);
+    }
+    return powModEven(base, baseLen, e, en, m, mn);
+  }
+
+  /**
+   * W16-4: odd 2-4 limb Montgomery binary ladder. Scratch buffers are
+   * allocated once; the bit loop itself only writes into reused
+   * buffers (zero intermediate {@code long[]} allocation per modular
+   * squaring/multiply step). Caller guarantees {@code 0 < base < m},
+   * {@code e > 0}, odd {@code m}, {@code 2 <= mn <= 4}.
+   */
+  static long[] powModOddSmall(long[] base, int baseLen, long[] e, int en,
+      long[] m, int mn) {
+    int k = mn;
+    long n0inv = montN0Inv(m[0]);
+    long[] r2big = new long[2 * k + 1];
+    r2big[2 * k] = 1L;
+    long[] r2raw = quotRemMag(r2big, 2 * k + 1, m, k)[1];
+    long[] r2 = padLimbs(r2raw, r2raw.length, k);
+    long[] one = new long[k];
+    one[0] = 1L;
+    long[] t = new long[2 * k + 1];
+    long[] bMon = new long[k];
+    montMulInto(bMon, padLimbs(base, baseLen, k), r2, m, k, n0inv, t);
+    long[] acc = new long[k];
+    long[] tmp = new long[k];
+    montMulInto(acc, one, r2, m, k, n0inv, t);
+    int totalBits = ((en - 1) << 6) + (64 - Long.numberOfLeadingZeros(e[en - 1]));
+    for (int bit = totalBits - 1; bit >= 0; bit--) {
+      montSqrInto(tmp, acc, m, k, n0inv, t);
+      long[] swap = acc;
+      acc = tmp;
+      tmp = swap;
+      if (((e[bit >>> 6] >>> (bit & 63)) & 1L) != 0L) {
+        montMulInto(tmp, acc, bMon, m, k, n0inv, t);
+        swap = acc;
+        acc = tmp;
+        tmp = swap;
+      }
+    }
+    long[] res = new long[k];
+    montMulInto(res, acc, one, m, k, n0inv, t);
+    int rn = effectiveLength(res, k);
+    return Arrays.copyOf(res, rn);
   }
 
   // ------------------------------------------------------- word quot / rem
@@ -1041,13 +2163,23 @@ public final class BigNatOps {
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
+    int an = nLimbs(av);
+    if (an <= 4 && bn <= 4) {
+      // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
+      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
+          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
+          limbAt(bv, bn, 3), effLen(bv, bn));
+      f.r[0] = pack(qr[0], qr[0].length);
+      return true;
+    }
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an = effectiveLength(ma, ma.length);
+    int an2 = effectiveLength(ma, ma.length);
     int bnn = effectiveLength(mb, mb.length);
-    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an, mb, bnn);
+    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an2, mb, bnn);
       f.r[0] = pack(qr[0], qr[0].length);
       return true;
     }
@@ -1078,13 +2210,23 @@ public final class BigNatOps {
       f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
+    int an = nLimbs(av);
+    if (an <= 4 && bn <= 4) {
+      // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
+      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
+          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
+          limbAt(bv, bn, 3), effLen(bv, bn));
+      f.r[0] = pack(qr[1], qr[1].length);
+      return true;
+    }
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an = effectiveLength(ma, ma.length);
+    int an2 = effectiveLength(ma, ma.length);
     int bnn = effectiveLength(mb, mb.length);
-    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an, mb, bnn);
+    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an2, mb, bnn);
       f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
@@ -1125,13 +2267,24 @@ public final class BigNatOps {
       f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
+    int an = nLimbs(av);
+    if (an <= 4 && bn <= 4) {
+      // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
+      long[][] qr = quotRemSmall(limbAt(av, an, 0), limbAt(av, an, 1),
+          limbAt(av, an, 2), limbAt(av, an, 3), effLen(av, an),
+          limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2),
+          limbAt(bv, bn, 3), effLen(bv, bn));
+      f.r[0] = pack(qr[0], qr[0].length);
+      f.r[1] = pack(qr[1], qr[1].length);
+      return true;
+    }
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
-    int an = effectiveLength(ma, ma.length);
+    int an2 = effectiveLength(ma, ma.length);
     int bnn = effectiveLength(mb, mb.length);
-    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
-      long[][] qr = quotRemMag(ma, an, mb, bnn);
+    if (an2 <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an2, mb, bnn);
       f.r[0] = pack(qr[0], qr[0].length);
       f.r[1] = pack(qr[1], qr[1].length);
       return true;
@@ -1311,6 +2464,53 @@ public final class BigNatOps {
       long y = bn == 0 ? 0L : bv.readInt64(0);
       f.r[0] = pack(new long[]{gcdWordUnsigned(x, y)}, 1);
       return true;
+    }
+    if (an <= 2 && bn <= 2) {
+      // W16-4: 2-limb (128-bit) Stein binary GCD in pure scalar longs
+      // (zero-copy reads, no staging arrays, no BigInteger).
+      long a0 = limbAt(av, an, 0);
+      long a1 = limbAt(av, an, 1);
+      long b0 = limbAt(bv, bn, 0);
+      long b1 = limbAt(bv, bn, 1);
+      int ae = an;
+      if (ae == 2 && a1 == 0L) {
+        ae = 1;
+      }
+      if (ae == 1 && a0 == 0L) {
+        ae = 0;
+      }
+      int be = bn;
+      if (be == 2 && b1 == 0L) {
+        be = 1;
+      }
+      if (be == 1 && b0 == 0L) {
+        be = 0;
+      }
+      long[] g;
+      if (ae <= 1 && be <= 1) {
+        g = new long[] {gcdWordUnsigned(a0, b0)};
+      } else {
+        g = gcdPair(a1, a0, b1, b0);
+      }
+      f.r[0] = pack(g, g.length);
+      return true;
+    }
+    if (an <= 4 && bn <= 4) {
+      // W16-4: 3-4 limb shapes ride the pure-limb Stein engine on
+      // zero-copy staged limbs (no limbsOf traffic, no BigInteger).
+      long[] g = gcdLimbsPure(
+          new long[] {
+            limbAt(av, an, 0), limbAt(av, an, 1), limbAt(av, an, 2), limbAt(av, an, 3)
+          },
+          4,
+          new long[] {
+            limbAt(bv, bn, 0), limbAt(bv, bn, 1), limbAt(bv, bn, 2), limbAt(bv, bn, 3)
+          },
+          4);
+      if (g != null) {
+        f.r[0] = pack(g, g.length);
+        return true;
+      }
     }
     if (an <= GCD_LIMB_CAP && bn <= GCD_LIMB_CAP) {
       long[] ma = limbsOf(av);
@@ -1948,6 +3148,12 @@ public final class BigNatOps {
     }
     if (baseLen == 0) {
       return new long[0];
+    }
+    if (mn <= 4) {
+      // W16-4: 1-4 limb fused small-modulus driver (word engine for a
+      // single limb, dedicated binary Montgomery ladder without the
+      // 16-entry window table for odd 2-4 limbs, CRT split for even).
+      return powModSmall(base, baseLen, e, en, m, mn);
     }
     if (mn == 1) {
       long r = powModWord(base, baseLen, e, en, m[0]);
@@ -2763,12 +3969,49 @@ public final class BigNatOps {
    * Manifest-linked constructors carry semantic field tags (never an
    * optional {@code heapInfo}), so the measurable-size gate is
    * {@link Info#hasSemanticFieldReps}: semantic-only descriptors charge,
-   * legacy descriptors without semantic tags charge nothing.
+   * legacy descriptors without semantic tags charge nothing. W16-4: the
+   * byte count is the precomputed {@link Info#chargeBytes} (one final
+   * {@code long} load; equal to
+   * {@code 8L * HeapClosureOps.constructorSizeWords} on every
+   * word-width shape the RTS allocates) instead of recomputing
+   * field-width math on every allocation.
    */
   private static void chargeCon(Fiber f, Info info) {
     if (info != null && info.hasSemanticFieldReps()) {
-      AllocationCharge.chargeAfterSuccess(f, 8L * HeapClosureOps.constructorSizeWords(info));
+      AllocationCharge.chargeAfterSuccess(f, info.chargeBytes);
     }
+  }
+
+  /**
+   * W16-4: tiny inlineable {@code IS} boxing seam for the compiler's
+   * inlined {@code IS(a) op IS(b)} speculation and every RTS
+   * {@code IS} fast path. Values in {@code -128..255} hit the
+   * per-descriptor static table (zero fresh {@code Con.W1} allocation,
+   * exactly like {@code INTLIKE}/{@code CHARLIKE}; safe because
+   * {@code W1} carriers are immutable and shared boxes are excluded
+   * from static-marking/ownership by {@code Con.isSharedStaticBox});
+   * out-of-range payloads allocate a fresh {@code W1}. Both legs take
+   * the exact one-constructor {@link #chargeCon} debit, so
+   * {@code allocLimitEnabled} fibers still trip promptly.
+   */
+  public static Con boxIS(Fiber f, long x, Info infoIS) {
+    if (infoIS != null && x >= -128L && x <= 255L) {
+      Con.W1[] cache = infoIS.boxedStaticCache;
+      if (cache == null || cache.length != 384) {
+        Con.W1[] fresh = new Con.W1[384];
+        for (int i = 0; i < fresh.length; i++) {
+          fresh[i] = new Con.W1(infoIS, (long) i - 128L);
+        }
+        infoIS.boxedStaticCache = fresh;
+        cache = fresh;
+      }
+      Con c = cache[(int) x + 128];
+      chargeCon(f, infoIS);
+      return c;
+    }
+    Con c = new Con.W1(infoIS, x);
+    chargeCon(f, infoIS);
+    return c;
   }
 
   /**
@@ -2778,9 +4021,7 @@ public final class BigNatOps {
    */
   public static Con packInteger(Fiber f, BigInteger val, Info infoIS, Info infoIP, Info infoIN) {
     if (val.bitLength() <= 63) {
-      Con c = new Con.W1(infoIS, val.longValue());
-      chargeCon(f, infoIS);
-      return c;
+      return boxIS(f, val.longValue(), infoIS);
     }
     if (val.signum() > 0) {
       Con c = new Con.R1(infoIP, fromBigInteger(val));
@@ -3210,11 +4451,13 @@ public final class BigNatOps {
     return out;
   }
 
-  /** One freshly allocated {@code IS} cell. */
+  /**
+   * One {@code IS} cell. W16-4: routes through {@link #boxIS} so
+   * {@code -128..255} hits the shared per-descriptor table with the
+   * exact one-constructor charge preserved.
+   */
   private static Con newIS(Fiber f, long x, Info infoIS) {
-    Con c = new Con.W1(infoIS, x);
-    chargeCon(f, infoIS);
-    return c;
+    return boxIS(f, x, infoIS);
   }
 
   /** One freshly allocated {@code NS} cell. */
@@ -3845,9 +5088,10 @@ public final class BigNatOps {
       long x = smallWord(ca);
       long y = smallWord(cb);
       try {
-        Con c = new Con.W1(infoIS, Math.addExact(x, y));
-        chargeCon(f, infoIS);
-        f.r[0] = c;
+        // W16-4: boxIS handles the INTLIKE -128..255 shared-box hit plus
+        // the exact allocCounter charge (no allocLimitEnabled bypass: the
+        // charge lands on every leg, so limits still trip promptly).
+        f.r[0] = boxIS(f, Math.addExact(x, y), infoIS);
         return true;
       } catch (ArithmeticException overflow) {
         // Fall through to the zero-box limb leg.
@@ -3873,9 +5117,8 @@ public final class BigNatOps {
       long x = smallWord(ca);
       long y = smallWord(cb);
       try {
-        Con c = new Con.W1(infoIS, Math.subtractExact(x, y));
-        chargeCon(f, infoIS);
-        f.r[0] = c;
+        // W16-4: boxIS (shared-box hit + exact charge; see integerAdd).
+        f.r[0] = boxIS(f, Math.subtractExact(x, y), infoIS);
         return true;
       } catch (ArithmeticException overflow) {
         // Fall through to the zero-box limb leg.
@@ -3902,9 +5145,8 @@ public final class BigNatOps {
       long x = smallWord(ca);
       long y = smallWord(cb);
       try {
-        Con c = new Con.W1(infoIS, Math.multiplyExact(x, y));
-        chargeCon(f, infoIS);
-        f.r[0] = c;
+        // W16-4: boxIS (shared-box hit + exact charge; see integerAdd).
+        f.r[0] = boxIS(f, Math.multiplyExact(x, y), infoIS);
         return true;
       } catch (ArithmeticException overflow) {
         // Fall through to the zero-box limb leg.
@@ -4477,9 +5719,7 @@ public final class BigNatOps {
     if (isSmallWord(ca)) {
       long x = smallWord(ca);
       if (x != Long.MIN_VALUE) {
-        Con c = new Con.W1(infoIS, -x);
-        chargeCon(f, infoIS);
-        f.r[0] = c;
+        f.r[0] = boxIS(f, -x, infoIS);
         return true;
       }
     }
@@ -4506,9 +5746,7 @@ public final class BigNatOps {
     if (isSmallWord(ca)) {
       long x = smallWord(ca);
       if (x != Long.MIN_VALUE) {
-        Con c = new Con.W1(infoIS, x < 0L ? -x : x);
-        chargeCon(f, infoIS);
-        f.r[0] = c;
+        f.r[0] = boxIS(f, x < 0L ? -x : x, infoIS);
         return true;
       }
     }
@@ -4947,16 +6185,13 @@ public final class BigNatOps {
    * needed: non-negative words pack as {@code IS}, the rest as {@code IP}.
    */
   public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP) {
-    Con c;
-    Info use;
     if (w >= 0L) {
-      c = new Con.W1(infoIS, w);
-      use = infoIS;
-    } else {
-      c = new Con.R1(infoIP, fromBigInteger(unsignedWordToBigInteger(w)));
-      use = infoIP;
+      // W16-4: boxIS (shared-box hit + exact charge).
+      f.r[0] = boxIS(f, w, infoIS);
+      return true;
     }
-    chargeCon(f, use);
+    Con c = new Con.R1(infoIP, fromBigInteger(unsignedWordToBigInteger(w)));
+    chargeCon(f, infoIP);
     f.r[0] = c;
     return true;
   }
@@ -4964,6 +6199,160 @@ public final class BigNatOps {
   /** {@code integerFromWord#}: 3-{@code Info} form delegates to the 2-{@code Info} form. */
   public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP, Info infoIN) {
     return integerFromWord(f, w, infoIS, infoIP);
+  }
+
+  // -------------------------------------------------------------- W16-4 Ratio
+  //
+  // GHC.Internal.Real (Data.Ratio) intrinsics: reduce, (%), $wreduce
+  // and $w% (verified against the pinned JSTG in
+  // .build/boot-archive/docs/GHC.Internal.Real.jstg.json: reduce and %
+  // take (dictionary, numerator, denominator) lifted and answer one
+  // lifted value (the :% constructor application); $wreduce and $w%
+  // are the workers answering the unboxed reduced pair as two lifted
+  // values). The dictionary argument is consumed positionally; the
+  // Integer shape is enforced by exact constructor-Info identity on
+  // both operands (polymorphic callers with another Integral instance
+  // carry different constructors and decline to STG).
+
+  /**
+   * True for exactly the evaluated {@code Integer} shapes of the given
+   * constructors (W1/tag-1 for {@code IS}, canonical R1/tag-2-or-3
+   * {@code ByteArray} magnitudes for {@code IP}/{@code IN}); anything
+   * else (thunks, {@code I#}, malformed limbs) is rejected.
+   */
+  private static boolean isIntegerCon(Con c, Info infoIS, Info infoIP, Info infoIN) {
+    if (c == null || c.info == null) {
+      return false;
+    }
+    if (c.info == infoIS) {
+      return c instanceof Con.W1 && c.info.tag == 1;
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      if (c.info == infoIP && c.info.tag == 2) {
+        return ba.length() != 0 && (ba.length() & 7) == 0 && effLen(ba, ba.length() >>> 3) != 0;
+      }
+      if (c.info == infoIN && c.info.tag == 3) {
+        return ba.length() != 0 && (ba.length() & 7) == 0 && effLen(ba, ba.length() >>> 3) != 0;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W16-4: reduced {@code (numerator, denominator)} pair, or
+   * {@code null} when STG must run instead (thunk/malformed operands,
+   * or a zero denominator so {@code RatioZeroDenominatorError} raises
+   * exactly as before). The fast path answers {@code IS(n)} by
+   * {@code IS(d)} with a 64-bit Stein binary gcd in pure
+   * {@code long} registers (sign-normalized so {@code d > 0}; never
+   * touching {@code BigNat}); {@code Long.MIN_VALUE} and all
+   * {@code IP}/{@code IN} shapes run the pure-limb {@code BigNat} GCD
+   * plus exact quotients below, {@code BigInteger} only past the caps.
+   * Registers are untouched on every {@code null} path.
+   */
+  private static Con[] reducedPair(Fiber f, Object xn, Object xd,
+      Info infoIS, Info infoIP, Info infoIN) {
+    Con cn = unwrapEvaluatedCon(xn);
+    Con cd = unwrapEvaluatedCon(xd);
+    if (!isIntegerCon(cn, infoIS, infoIP, infoIN)
+        || !isIntegerCon(cd, infoIS, infoIP, infoIN)) {
+      return null;
+    }
+    int sd = intSignOfValid(cd);
+    if (sd == 0) {
+      return null;
+    }
+    int sn = intSignOfValid(cn);
+    if (sn == 0) {
+      // 0/d normalizes to 0 :% 1.
+      return new Con[] {boxIS(f, 0L, infoIS), boxIS(f, 1L, infoIS)};
+    }
+    if (cn instanceof Con.W1 wn
+        && cd instanceof Con.W1 wd
+        && cn.info == infoIS
+        && cd.info == infoIS) {
+      long n = wn.w0;
+      long d = wd.w0;
+      if (n != Long.MIN_VALUE && d != Long.MIN_VALUE) {
+        long an = n < 0L ? -n : n;
+        long ad = d < 0L ? -d : d;
+        long g = gcdWordUnsigned(an, ad);
+        long rn = n / g;
+        long rd = d / g;
+        if (rd < 0L) {
+          rn = -rn;
+          rd = -rd;
+        }
+        return new Con[] {boxIS(f, rn, infoIS), boxIS(f, rd, infoIS)};
+      }
+      // Long.MIN_VALUE falls through to the pure-limb path below.
+    }
+    long[] mn = magLimbsCons(cn);
+    long[] md = magLimbsCons(cd);
+    int ne = effectiveLength(mn, mn.length);
+    int de = effectiveLength(md, md.length);
+    final long[] qn;
+    final long[] qd;
+    if (ne <= GCD_LIMB_CAP
+        && de <= GCD_LIMB_CAP
+        && ne <= QUOTREM_LIMB_CAP
+        && de <= QUOTREM_LIMB_CAP) {
+      long[] gg = gcdLimbsPure(mn, ne, md, de);
+      if (gg == null) {
+        gg = limbsOf(fromBigInteger(
+            toBigInteger(pack(mn, ne)).gcd(toBigInteger(pack(md, de)))));
+      }
+      int ge = effectiveLength(gg, gg.length);
+      qn = quotRemMag(mn, ne, gg, ge)[0];
+      qd = quotRemMag(md, de, gg, ge)[0];
+    } else {
+      BigInteger bign = toBigInteger(pack(mn, ne));
+      BigInteger bigd = toBigInteger(pack(md, de));
+      BigInteger gg = bign.gcd(bigd);
+      qn = limbsOf(fromBigInteger(bign.divide(gg)));
+      qd = limbsOf(fromBigInteger(bigd.divide(gg)));
+    }
+    int snum = sn * sd;
+    Con numCon = packSignedLimbs(f, snum, qn, infoIS, infoIP, infoIN);
+    Con denCon = packSignedLimbs(f, 1, qd, infoIS, infoIP, infoIN);
+    return new Con[] {numCon, denCon};
+  }
+
+  /**
+   * W16-4: {@code GHC.Internal.Real.reduce} and {@code (%)} (both take
+   * the {@code Integral} dictionary plus numerator and denominator and
+   * answer the {@code :%} application). Answers the canonical
+   * {@code Ratio} with the fast {@code IS}/{@code IS} long-register
+   * path above; declines ({@code false}, registers untouched) on
+   * thunks, non-{@code Integer} constructors, and zero denominators.
+   */
+  public static boolean rationalReduce(Fiber f, Object dict, Object xn, Object xd,
+      Info infoIS, Info infoIP, Info infoIN, Info infoRatio) {
+    Con[] pr = reducedPair(f, xn, xd, infoIS, infoIP, infoIN);
+    if (pr == null) {
+      return false;
+    }
+    Con c = new Con.R2(infoRatio, pr[0], pr[1]);
+    chargeCon(f, infoRatio);
+    f.r[0] = c;
+    return true;
+  }
+
+  /**
+   * W16-4: {@code GHC.Internal.Real.$wreduce} and {@code $w%} (the
+   * workers answering the unboxed reduced pair as two lifted values
+   * in {@code f.r[0]}/{@code f.r[1]}). Same fast paths and refusal
+   * parity as {@link #rationalReduce}.
+   */
+  public static boolean rationalReducePair(Fiber f, Object dict, Object xn, Object xd,
+      Info infoIS, Info infoIP, Info infoIN) {
+    Con[] pr = reducedPair(f, xn, xd, infoIS, infoIP, infoIN);
+    if (pr == null) {
+      return false;
+    }
+    f.r[0] = pr[0];
+    f.r[1] = pr[1];
+    return true;
   }
 
   // ---------------------------------------------------------------- Natural
@@ -5762,53 +7151,69 @@ public final class BigNatOps {
    * W11-2: build the {@code [Char]} spine directly from ASCII bytes without
    * an intermediate Java {@code String}. Per-call cache covers {@code 0..9}
    * plus {@code '-'}, {@code '('}, {@code ')'} (no global map, no root leak).
-   * Single batched charge at the end, same exact total as {@link #prependDigits}.
+   * W16-4: the per-call cache is filled via the shared {@code CHARLIKE}
+   * static boxes ({@link Con#boxChar}: zero fresh {@code C#} allocation
+   * on a char-like hit, cutting {@code [Char]} heap allocation in half;
+   * non-{@code C#} descriptors behave exactly as before), the guest
+   * charge stays the exact {@code nChars * (charBytes + consBytes)}
+   * total (read via {@link Info#chargeBytes} in one load per
+   * descriptor), and the debit lands per 1024-char chunk so
+   * {@code allocLimitEnabled} fibers observe it promptly instead of
+   * OOMing the Java heap on huge shows.
    */
   private static Object prependDigitsFromAscii(
       Fiber f, byte[] buf, int off, int len, Object tail, Info infoCons, Info infoChar) {
-    Con.W1[] digitCache = new Con.W1[10];
-    Con.W1 dashCache = null;
-    Con.W1 openCache = null;
-    Con.W1 closeCache = null;
+    Con[] digitCache = new Con[10];
+    Con dashCache = null;
+    Con openCache = null;
+    Con closeCache = null;
     Object out = tail;
+    long chBytes = (infoChar != null && infoChar.hasSemanticFieldReps()) ? infoChar.chargeBytes : 0L;
+    long consBytes = (infoCons != null && infoCons.hasSemanticFieldReps()) ? infoCons.chargeBytes : 0L;
+    long perChar = chBytes + consBytes;
+    long acc = 0L;
+    int sinceChunk = 0;
     for (int i = off + len - 1; i >= off; i--) {
       byte b = buf[i];
-      Con.W1 ch;
+      Con ch;
       if (b >= '0' && b <= '9') {
         int d = b - '0';
         ch = digitCache[d];
         if (ch == null) {
-          ch = new Con.W1(infoChar, (long) b);
+          ch = Con.boxChar(infoChar, (long) b);
           digitCache[d] = ch;
         }
       } else if (b == '-') {
         if (dashCache == null) {
-          dashCache = new Con.W1(infoChar, (long) '-');
+          dashCache = Con.boxChar(infoChar, (long) '-');
         }
         ch = dashCache;
       } else if (b == '(') {
         if (openCache == null) {
-          openCache = new Con.W1(infoChar, (long) '(');
+          openCache = Con.boxChar(infoChar, (long) '(');
         }
         ch = openCache;
       } else if (b == ')') {
         if (closeCache == null) {
-          closeCache = new Con.W1(infoChar, (long) ')');
+          closeCache = Con.boxChar(infoChar, (long) ')');
         }
         ch = closeCache;
       } else {
-        ch = new Con.W1(infoChar, (long) (b & 0xFF));
+        ch = Con.boxChar(infoChar, (long) (b & 0xFF));
       }
       Con cell = new Con.R2(infoCons, ch, out);
       out = cell;
+      if (perChar != 0L) {
+        acc += perChar;
+        if (++sinceChunk == 1024) {
+          AllocationCharge.chargeAfterSuccess(f, acc);
+          acc = 0L;
+          sinceChunk = 0;
+        }
+      }
     }
-    long chBytes = (infoChar != null && infoChar.hasSemanticFieldReps())
-        ? 8L * HeapClosureOps.constructorSizeWords(infoChar) : 0L;
-    long consBytes = (infoCons != null && infoCons.hasSemanticFieldReps())
-        ? 8L * HeapClosureOps.constructorSizeWords(infoCons) : 0L;
-    long total = (long) len * (chBytes + consBytes);
-    if (total != 0L) {
-      AllocationCharge.chargeAfterSuccess(f, total);
+    if (acc != 0L) {
+      AllocationCharge.chargeAfterSuccess(f, acc);
     }
     return out;
   }
