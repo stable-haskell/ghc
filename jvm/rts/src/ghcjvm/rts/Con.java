@@ -112,16 +112,18 @@ public abstract class Con {
 
   /**
    * Owning compact region carrier once this constructor is copied into
-   * one (Goal 0028 compact seam), else null. Written once at copy time
-   * under the copy session, read by region-membership tracing
-   * ({@code Con -> region -> members}); the edge points region-ward
-   * only and creates no global roots. Gated by {@link #anyCompactOwners}
-   * for zero overhead off the seam.
+   * one (Goal 0028 compact seam), else null. Region copies built by
+   * {@link #makeOwned} (the {@code CompactOwned} subclasses) carry the
+   * owner in a strong per-member field, so any live member retains the
+   * whole region across arbitrary {@code System.gc()} cycles; this base
+   * implementation keeps the weak side table only as a fallback for
+   * direct unit-test writes on non-{@code CompactOwned} instances.
+   * Gated by {@link #anyCompactOwners} for zero overhead off the seam.
    *
    * @return the owning region carrier, or null when this constructor was
    *     never copied into a region (or its region was collected)
    */
-  public final Object compactOwner() {
+  public Object compactOwner() {
     if (!anyCompactOwners) {
       return null;
     }
@@ -135,9 +137,11 @@ public abstract class Con {
    * Never records a shared {@code INTLIKE}/{@code CHARLIKE} cache entry
    * (see {@link #isSharedStaticBox}): copies into a region are always
    * freshly constructed carriers (freshness is enforced by {@link
-   * CompactGraphStorage#addMember}).
+   * #makeOwned} and {@link CompactGraphStorage#addMember}). Overridden
+   * by the {@code CompactOwned} subclasses to write the strong
+   * per-member owner field.
    */
-  public final void setCompactOwner(Object region) {
+  public void setCompactOwner(Object region) {
     if (isSharedStaticBox(this)) {
       return;
     }
@@ -420,6 +424,38 @@ public abstract class Con {
   }
 
   /**
+   * Build a region-owned copy of the shape the field counts select (Goal
+   * 0028 compact seam; used by {@link CompactCopySession}). Unlike {@link
+   * #make}, this ALWAYS allocates a fresh {@code CompactOwned} carrier
+   * with a strong per-member {@code owner} edge at {@code owner}: it never
+   * aliases the {@link #of0} singleton or the {@code INTLIKE}/{@code
+   * CHARLIKE} static boxes, so shared static boxes stay 100% pristine
+   * (never marked, never owned) while every copied member — including
+   * {@code I# 7} and {@code C# 'A'} — is a distinct owned carrier with
+   * the same canonical {@link Info}.
+   */
+  static Con makeOwned(Info info, long[] w, Object[] r, Object owner) {
+    long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
+    Object[] refs = (r == null || r.length == 0) ? EMPTY_REFS : r;
+    return switch (shape(words.length, refs.length)) {
+      case C0 -> new CompactOwned.C0(info, owner);
+      case W1 -> new CompactOwned.W1(info, words[0], owner);
+      case W2 -> new CompactOwned.W2(info, words[0], words[1], owner);
+      case R1 -> new CompactOwned.R1(info, refs[0], owner);
+      case R2 -> new CompactOwned.R2(info, refs[0], refs[1], owner);
+      case R3 -> new CompactOwned.R3(info, refs[0], refs[1], refs[2], owner);
+      case R4 -> new CompactOwned.R4(info, refs[0], refs[1], refs[2], refs[3], owner);
+      case W1R1 -> new CompactOwned.W1R1(info, words[0], refs[0], owner);
+      case W1R2 -> new CompactOwned.W1R2(info, words[0], refs[0], refs[1], owner);
+      case W2R1 -> new CompactOwned.W2R1(info, words[0], words[1], refs[0], owner);
+      case W2R2 -> new CompactOwned.W2R2(info, words[0], words[1], refs[0], refs[1], owner);
+      case W2R3 -> new CompactOwned.W2R3(info, words[0], words[1], refs[0], refs[1], refs[2],
+          owner);
+      case N -> new CompactOwned.ConN(info, words, refs, owner);
+    };
+  }
+
+  /**
    * Anonymous descriptor for the tag-keyed factories below: constructor
    * kind, the given tag, pointer lanes first (one {@link Abi#REP_REF}
    * per reference field) then word lanes (one {@link Abi#REP_WORD} per
@@ -529,7 +565,7 @@ public abstract class Con {
   }
 
   /** No fields. */
-  public static final class C0 extends Con {
+  public static sealed class C0 extends Con permits CompactOwned.C0 {
     public C0(Info info) {
       super(info);
     }
@@ -556,7 +592,7 @@ public abstract class Con {
   }
 
   /** One word field. */
-  public static final class W1 extends Con {
+  public static sealed class W1 extends Con permits CompactOwned.W1 {
     public final long w0;
 
     public W1(Info info, long w0) {
@@ -589,7 +625,7 @@ public abstract class Con {
   }
 
   /** Two word fields. */
-  public static final class W2 extends Con {
+  public static sealed class W2 extends Con permits CompactOwned.W2 {
     public final long w0;
     public final long w1;
 
@@ -626,7 +662,7 @@ public abstract class Con {
   }
 
   /** One reference field. */
-  public static final class R1 extends Con {
+  public static sealed class R1 extends Con permits CompactOwned.R1 {
     public final Object r0;
 
     public R1(Info info, Object r0) {
@@ -659,7 +695,7 @@ public abstract class Con {
   }
 
   /** Two reference fields. */
-  public static final class R2 extends Con {
+  public static sealed class R2 extends Con permits CompactOwned.R2 {
     public final Object r0;
     public final Object r1;
 
@@ -695,7 +731,7 @@ public abstract class Con {
   }
 
   /** One word field and one reference field. */
-  public static final class W1R1 extends Con {
+  public static sealed class W1R1 extends Con permits CompactOwned.W1R1 {
     public final long w0;
     public final Object r0;
 
@@ -733,7 +769,7 @@ public abstract class Con {
   }
 
   /** Three reference fields. */
-  public static final class R3 extends Con {
+  public static sealed class R3 extends Con permits CompactOwned.R3 {
     public final Object r0;
     public final Object r1;
     public final Object r2;
@@ -772,7 +808,7 @@ public abstract class Con {
   }
 
   /** Four reference fields. */
-  public static final class R4 extends Con {
+  public static sealed class R4 extends Con permits CompactOwned.R4 {
     public final Object r0;
     public final Object r1;
     public final Object r2;
@@ -814,7 +850,7 @@ public abstract class Con {
   }
 
   /** One word field and two reference fields. */
-  public static final class W1R2 extends Con {
+  public static sealed class W1R2 extends Con permits CompactOwned.W1R2 {
     public final long w0;
     public final Object r0;
     public final Object r1;
@@ -855,7 +891,7 @@ public abstract class Con {
   }
 
   /** Two word fields and one reference field. */
-  public static final class W2R1 extends Con {
+  public static sealed class W2R1 extends Con permits CompactOwned.W2R1 {
     public final long w0;
     public final long w1;
     public final Object r0;
@@ -897,7 +933,7 @@ public abstract class Con {
   }
 
   /** Two word fields and two reference fields. */
-  public static final class W2R2 extends Con {
+  public static sealed class W2R2 extends Con permits CompactOwned.W2R2 {
     public final long w0;
     public final long w1;
     public final Object r0;
@@ -942,7 +978,7 @@ public abstract class Con {
   }
 
   /** Two word fields and three reference fields. */
-  public static final class W2R3 extends Con {
+  public static sealed class W2R3 extends Con permits CompactOwned.W2R3 {
     public final long w0;
     public final long w1;
     public final Object r0;
@@ -990,7 +1026,7 @@ public abstract class Con {
   }
 
   /** Any other shape. The arrays are never written after construction. */
-  public static final class ConN extends Con {
+  public static sealed class ConN extends Con permits CompactOwned.ConN {
     private final long[] w;
     private final Object[] r;
 

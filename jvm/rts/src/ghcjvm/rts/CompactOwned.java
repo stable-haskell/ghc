@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Strong per-member compact-region owners (Goal 0028 compact seam, W12 fix).
+ *
+ * <p>Each nested class extends exactly one {@link Con} shape ({@link Con.C0}
+ * through {@link Con.ConN}) with a single additional field, a {@code
+ * volatile} strong reference to the owning region carrier. The copy session
+ * ({@link CompactCopySession}) builds every region copy through {@link
+ * Con#makeOwned}, so each copied member retains {@code CompactRegion ->
+ * CompactGraphStorage -> all sibling members} across arbitrary {@code
+ * System.gc()} cycles for as long as ANY member (or the region) is
+ * reachable, and the whole {@code {region, storage, members}} cycle is
+ * collected in one pass once nothing roots it.
+ *
+ * <p>Zero overhead for ordinary programs: {@link Con} itself keeps exactly
+ * one instance field ({@code info}), and normal allocation paths ({@link
+ * Con#make}, {@link Con#boxInt}, {@link Con#boxChar}, {@link Con#of0}) never
+ * load or instantiate this class, so HotSpot CHA keeps the base shapes
+ * monomorphic leaf classes with their 16-24B layout.
+ */
+final class CompactOwned {
+  private CompactOwned() {}
+
+  /** Nullary region copy; the 16B {@link Con.C0} shape plus one owner edge. */
+  static final class C0 extends Con.C0 {
+    private volatile Object owner;
+
+    C0(Info info, Object owner) {
+      super(info);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** One-word region copy; the 24B {@link Con.W1} shape plus one owner edge. */
+  static final class W1 extends Con.W1 {
+    private volatile Object owner;
+
+    W1(Info info, long w0, Object owner) {
+      super(info, w0);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Two-word region copy. */
+  static final class W2 extends Con.W2 {
+    private volatile Object owner;
+
+    W2(Info info, long w0, long w1, Object owner) {
+      super(info, w0, w1);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** One-reference region copy; the 16B {@link Con.R1} shape plus one owner edge. */
+  static final class R1 extends Con.R1 {
+    private volatile Object owner;
+
+    R1(Info info, Object r0, Object owner) {
+      super(info, r0);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Two-reference region copy; the 24B {@link Con.R2} shape plus one owner edge. */
+  static final class R2 extends Con.R2 {
+    private volatile Object owner;
+
+    R2(Info info, Object r0, Object r1, Object owner) {
+      super(info, r0, r1);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Three-reference region copy. */
+  static final class R3 extends Con.R3 {
+    private volatile Object owner;
+
+    R3(Info info, Object r0, Object r1, Object r2, Object owner) {
+      super(info, r0, r1, r2);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Four-reference region copy. */
+  static final class R4 extends Con.R4 {
+    private volatile Object owner;
+
+    R4(Info info, Object r0, Object r1, Object r2, Object r3, Object owner) {
+      super(info, r0, r1, r2, r3);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** One-word plus one-reference region copy. */
+  static final class W1R1 extends Con.W1R1 {
+    private volatile Object owner;
+
+    W1R1(Info info, long w0, Object r0, Object owner) {
+      super(info, w0, r0);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** One-word plus two-reference region copy. */
+  static final class W1R2 extends Con.W1R2 {
+    private volatile Object owner;
+
+    W1R2(Info info, long w0, Object r0, Object r1, Object owner) {
+      super(info, w0, r0, r1);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Two-word plus one-reference region copy. */
+  static final class W2R1 extends Con.W2R1 {
+    private volatile Object owner;
+
+    W2R1(Info info, long w0, long w1, Object r0, Object owner) {
+      super(info, w0, w1, r0);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Two-word plus two-reference region copy. */
+  static final class W2R2 extends Con.W2R2 {
+    private volatile Object owner;
+
+    W2R2(Info info, long w0, long w1, Object r0, Object r1, Object owner) {
+      super(info, w0, w1, r0, r1);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Two-word plus three-reference region copy. */
+  static final class W2R3 extends Con.W2R3 {
+    private volatile Object owner;
+
+    W2R3(Info info, long w0, long w1, Object r0, Object r1, Object r2, Object owner) {
+      super(info, w0, w1, r0, r1, r2);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** General-shape region copy. */
+  static final class ConN extends Con.ConN {
+    private volatile Object owner;
+
+    ConN(Info info, long[] w, Object[] r, Object owner) {
+      super(info, w, r);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+}

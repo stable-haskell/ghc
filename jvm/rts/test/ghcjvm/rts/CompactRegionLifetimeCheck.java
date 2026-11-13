@@ -251,11 +251,85 @@ public final class CompactRegionLifetimeCheck {
         ? "probe4 FAIL" : "probe4 PASS");
   }
 
+  /**
+   * Copy two disconnected graphs into one region, then drop every direct
+   * local to the region and its storage. Forced {@code System.gc()} cycles
+   * must NOT collect the region while any member is rooted: with the
+   * strong per-member owner edge, rooting ONLY {@code copiedB} keeps the
+   * {@code Weak} on {@code copiedA} live, and dropping {@code copiedB}
+   * lets the whole cycle die.
+   */
+  private static Con[] copyDisconnectedPair() {
+    Object region = CompactRegionOps.newRegion(0);
+    // Attached storage dies with this frame: only the returned members
+    // (and, through their owner edges, the region) survive.
+    new CompactGraphStorage(region);
+    Con copiedA = copyInto(region, Con.make(NODE, new long[0], new Object[] {leaf(31)}));
+    Con copiedB = copyInto(region, Con.make(NODE, new long[0], new Object[] {leaf(32)}));
+    return new Con[] {copiedA, copiedB};
+  }
+
+  private static void probeStrongOwnerSurvivesGc() throws Exception {
+    Weak.resetForTest();
+    Con[] pair = copyDisconnectedPair();
+    Con copiedA = pair[0];
+    Con copiedB = pair[1];
+    for (int round = 0; round < 5; round++) {
+      System.gc();
+      try {
+        Thread.sleep(20);
+      } catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    check("probe5.owner-survives-gc", copiedB.compactOwner() != null,
+        "owner collected while a member is reachable");
+
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Object val = box("v5");
+    int mk = Weak.mkNoFinalizer(mut, copiedA, val);
+    check("probe5.mk", mk == Abi.RETURN, "status=" + mk);
+    Weak w = (Weak) mut.r[0];
+    RootSnapshot snap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(copiedB)).build();
+    WeakTrace.PassResult pass = WeakTrace.runPass(parked, snap);
+    check("probe5.no-abort", !pass.aborted, String.valueOf(pass.abortReason));
+    check("probe5.sibling-alive", !pass.aborted && pass.deaths == 0,
+        "deaths=" + pass.deaths);
+    int d = Weak.deRef(mut, w);
+    check("probe5.deref-live", d == Abi.RETURN && mut.w[0] == 1 && mut.r[0] == val,
+        "w0=" + mut.w[0]);
+
+    copiedB = null;
+    pair[1] = null;
+    snap = new RootSnapshot.Builder().addFiber(parked).build();
+    for (int round = 0; round < 5; round++) {
+      System.gc();
+      try {
+        Thread.sleep(20);
+      } catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    WeakTrace.PassResult pass2 = WeakTrace.runPass(parked, snap);
+    check("probe5.unrooted-no-abort", !pass2.aborted, String.valueOf(pass2.abortReason));
+    check("probe5.unrooted-dies", !pass2.aborted && pass2.deaths == 1,
+        "deaths=" + pass2.deaths);
+    int d2 = Weak.deRef(mut, w);
+    check("probe5.deref-dead",
+        d2 == Abi.RETURN && mut.w[0] == 0 && mut.r[0] == Weak.DUMMY, "w0=" + mut.w[0]);
+    System.out.println(FAILURES.stream().anyMatch(s -> s.startsWith("probe5."))
+        ? "probe5 FAIL" : "probe5 PASS");
+  }
+
   public static void main(String[] args) throws Exception {
     probeSiblingRetention();
     probeDirectRegionRoot();
     probeDropRootsCollects();
     probeNonMemberNegative();
+    probeStrongOwnerSurvivesGc();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);

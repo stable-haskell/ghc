@@ -224,20 +224,46 @@ def find_cc(test: unittest.TestCase) -> str:
     raise AssertionError("unreachable")
 
 
+def c_escape(s: str) -> str:
+    """C string-literal body escape (mirrors PureCompilerMain.escapeCDef)."""
+    out: list[str] = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def compile_launcher(
     cc: str,
     src: Path,
     out: Path,
     jar_rel: str,
-    baked: str = "",
+    baked: list[str] | None = None,
     default_java: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Compile the launcher exactly as the driver does (argv, no shell)."""
+    """Compile the launcher exactly as the driver does (argv, no shell).
+
+    ``baked`` is one C string literal per ``-optjvm`` flag (exact
+    boundaries, never re-split); the driver passes the same shape via
+    ``-DGHCJVM_BAKED_ARGS``.
+    """
     args = [
         cc, str(src), "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
         f'-DGHCJVM_JAR_REL_NAME="{jar_rel}"',
-        f'-DGHCJVM_BAKED_OPTS="{baked}"',
     ]
+    if baked:
+        macro = ", ".join(f'"{c_escape(flag)}"' for flag in baked) + ","
+        args.append(f"-DGHCJVM_BAKED_ARGS={macro}")
     if default_java:
         args.append(f'-DGHCJVM_DEFAULT_JAVA="{default_java}"')
     args += ["-o", str(out)]
@@ -592,7 +618,7 @@ class ThinLauncherDirect(unittest.TestCase):
         jar, _ = build_probe_jar(self, self.base, javac)
         exe = self.base / "probe"
         proc = compile_launcher(
-            cc, LAUNCHER_C, exe, jar.name, baked="-Xmx256m -XX:ActiveProcessorCount=8"
+            cc, LAUNCHER_C, exe, jar.name, baked=["-Xmx256m", "-XX:ActiveProcessorCount=8"]
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         proc = subprocess.run(
@@ -610,6 +636,59 @@ class ThinLauncherDirect(unittest.TestCase):
         self.assertNotIn("-XX:ActiveProcessorCount=4", inputs)
         self.assertIn("-XX:-DontCompileHugeMethods", inputs)
         self.assertIn("-XX:+UseCompactObjectHeaders", inputs)
+
+    def test_many_program_args_no_overflow(self) -> None:
+        # 5000 program arguments pass through verbatim: child_argv is
+        # heap-allocated with overflow-checked capacity, so no fixed
+        # stack array can smash on a large argc.
+        cc = find_cc(self)
+        javac = find_javac(self)
+        jar, _ = build_probe_jar(self, self.base, javac)
+        exe = self.base / "probe"
+        proc = compile_launcher(cc, LAUNCHER_C, exe, jar.name)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        many = [f"arg-{i:05d}" for i in range(5000)]
+        proc = subprocess.run(
+            [str(exe), *many], cwd=self.base, env=self.launcher_env(),
+            capture_output=True, text=True, timeout=RUN_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        probe = parse_probe_stdout(proc.stdout)
+        self.assertEqual(probe.get("reexec"), "CONTINUE")
+        self.assertEqual(probe.get("nargs"), "5000")
+        self.assertEqual(probe.get("arg0"), "arg-00000")
+        self.assertEqual(probe.get("arg2500"), "arg-02500")
+        self.assertEqual(probe.get("arg4999"), "arg-04999")
+
+    def test_baked_optjvm_space_preserved(self) -> None:
+        # A baked -optjvm flag containing a space stays ONE JVM argument:
+        # the driver bakes one C string literal per flag and the stub
+        # never re-splits on whitespace.
+        cc = find_cc(self)
+        javac = find_javac(self)
+        jar, _ = build_probe_jar(self, self.base, javac)
+        exe = self.base / "probe"
+        spaced = "-Djava.io.tmpdir=/tmp/dir with spaces"
+        proc = compile_launcher(
+            cc, LAUNCHER_C, exe, jar.name, baked=[spaced, "-Xmx256m"]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        env = self.launcher_env()
+        env.pop("TMPDIR", None)
+        proc = subprocess.run(
+            [str(exe)], cwd=self.base, env=env,
+            capture_output=True, text=True, timeout=RUN_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        probe = parse_probe_stdout(proc.stdout)
+        self.assertEqual(probe.get("reexec"), "CONTINUE")
+        n = int(probe["ninput"])
+        inputs = [probe[f"input{j}"] for j in range(n)]
+        self.assertIn(spaced, inputs)
+        self.assertEqual(inputs.count(spaced), 1)
+        self.assertIn("-Xmx256m", inputs)
+        self.assertNotIn("-Xmx1g", inputs)
+        self.assertEqual(probe.get("tmpdir"), "/tmp/dir with spaces")
 
     def test_missing_java_refuses_exit_5(self) -> None:
         cc = find_cc(self)
@@ -910,6 +989,33 @@ class ThinLauncherDriver(unittest.TestCase):
         self.assertNotIn("-Xmx1g", flags)
         self.assertIn("-Xrs", flags)
         self.assertIn(MARKER_FLAG, flags)
+
+    def test_launcher_relative_output_paths(self) -> None:
+        # `-o bin/hello` from a parent cwd writes bin/hello(.jar) exactly
+        # there (not bin/bin/hello): outputs are canonicalized before the
+        # C compiler runs with its own working directory.
+        drv = need_chain(self)
+        parent = self.base / "parent"
+        (parent / "bin").mkdir(parents=True)
+        (parent / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
+        proc = self.invoke(
+            drv, ["-fjvm-launcher", "-o", "bin/hello", "Main.hs"],
+            cwd=parent, timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        jar = parent / "bin" / "hello.jar"
+        exe = parent / "bin" / "hello"
+        self.assertTrue(jar.is_file(), f"missing companion {jar}")
+        self.assertTrue(exe.is_file(), f"missing stub {exe}")
+        self.assertTrue(os.access(exe, os.X_OK), f"stub not executable: {exe}")
+        self.assertFalse(
+            (parent / "bin" / "bin").exists(), "stub doubled the output dir"
+        )
+        proc = subprocess.run(
+            [str(exe)], cwd=parent, env=dict(self.env),
+            capture_output=True, text=True, timeout=RUN_TIMEOUT,
+        )
+        self.check_hello_run(proc, self)
 
 
 if __name__ == "__main__":

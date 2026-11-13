@@ -348,7 +348,11 @@ public final class Wave12SlimConCheck {
     check("slim.expiry-live-owner", live.compactOwner() == liveRegion, "live edge lost");
   }
 
-  /** Real copyInto of scalar boxes: members are fresh, shared boxes stay pristine. */
+  /**
+   * Real copyInto of scalar boxes: every copy is a fresh owned carrier
+   * (never the shared {@code INTLIKE}/{@code CHARLIKE} box), recorded as
+   * a member with its region edge, while the shared boxes stay pristine.
+   */
   private static void compactScalarPin() {
     Object region = CompactRegionOps.newRegion(0);
     CompactGraphStorage storage = new CompactGraphStorage(region);
@@ -357,21 +361,38 @@ public final class Wave12SlimConCheck {
     int status = CompactGraphOps.copyInto(f, region, src, CompactGraphOps.FLAG_SHARING);
     check("slim.copy-status", status == Abi.RETURN, "status=" + status);
     Object result = f.r[0];
-    check("slim.copy-shared-result", result == Con.boxInt(INT_INFO, 7L), "not the shared box");
-    check("slim.copy-result-unowned", CompactGraphOps.regionOf(result) == null, "shared owned?!");
+    check("slim.copy-fresh",
+        result instanceof Con.W1 && result != Con.boxInt(INT_INFO, 7L),
+        "copy aliased the shared box");
+    check("slim.copy-payload",
+        result instanceof Con.W1 w && w.w0 == 7L, "payload drift");
+    check("slim.copy-owned", CompactGraphOps.regionOf(result) == region, "copy unowned");
+    check("slim.copy-member",
+        result instanceof Con c && storage.isMember(c), "copy not recorded");
     check("slim.copy-member-count", storage.memberCount() == 1,
         "members=" + storage.memberCount());
-    check("slim.copy-member-fresh", !storage.isMember((Con) result), "shared recorded?!");
     check("slim.copy-shared-pristine",
-        !((Con) result).isGuestStatic() && ((Con) result).compactOwner() == null, "tainted?!");
+        Con.boxInt(INT_INFO, 7L).compactOwner() == null
+            && !Con.boxInt(INT_INFO, 7L).isGuestStatic(),
+        "shared box tainted");
 
     Con csrc = new Con.W1(CHAR_INFO, 65L);
     Fiber g = new Fiber(1000, 1000, false);
     int gstatus = CompactGraphOps.copyInto(g, region, csrc, CompactGraphOps.FLAG_SHARING);
     check("slim.copy-char-status", gstatus == Abi.RETURN, "status=" + gstatus);
-    check("slim.copy-char-shared", g.r[0] == Con.boxChar(CHAR_INFO, 65L), "not the shared box");
+    check("slim.copy-char-fresh",
+        g.r[0] instanceof Con.W1 && g.r[0] != Con.boxChar(CHAR_INFO, 65L),
+        "char copy aliased the shared box");
+    check("slim.copy-char-owned", CompactGraphOps.regionOf(g.r[0]) == region,
+        "char copy unowned");
+    check("slim.copy-char-member",
+        g.r[0] instanceof Con c && storage.isMember(c), "char copy not recorded");
     check("slim.copy-char-members", storage.memberCount() == 2,
         "members=" + storage.memberCount());
+    check("slim.copy-char-pristine",
+        Con.boxChar(CHAR_INFO, 65L).compactOwner() == null
+            && !Con.boxChar(CHAR_INFO, 65L).isGuestStatic(),
+        "shared char box tainted");
   }
 
   public static void main(String[] args) throws Exception {

@@ -19,7 +19,7 @@ import CabalJvmSources
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, forM)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sortOn)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.ByteString as BS
 import System.Directory
@@ -1019,7 +1019,7 @@ launcherCSource = unlines
   , "// exit 5 (`Abi.EXIT_LOAD`). No `system()`, no shell."
   , "// Build: cc -O2 -std=c11 -Wall -Wextra -Werror"
   , "//   -DGHCJVM_JAR_REL_NAME='\"prog.jar\"' [-DGHCJVM_DEFAULT_JAVA='\"/j/bin/java\"']"
-  , "//   [-DGHCJVM_BAKED_OPTS='\"-Xmx512m ...\"'] ghcjvm_launcher.c -o prog"
+  , "//   [-DGHCJVM_BAKED_ARGS='\"-Xmx512m\", ...'] ghcjvm_launcher.c -o prog"
   , "#define _POSIX_C_SOURCE 200809L"
   , "#include <ctype.h>"
   , "#include <errno.h>"
@@ -1038,16 +1038,22 @@ launcherCSource = unlines
   , "#define LAUNCHER_PATH_MAX 4096"
   , "#endif"
   , "#define LAUNCHER_EXIT_LOAD 5"
-  , "enum { MAX_USER_TOKENS = 1024, MAX_ARGV = 4096 };"
+  , "enum { MAX_USER_TOKENS = 1024 };"
   , "#ifndef GHCJVM_JAR_REL_NAME"
   , "#define GHCJVM_JAR_REL_NAME \"\""
   , "#endif"
   , "#ifndef GHCJVM_DEFAULT_JAVA"
   , "#define GHCJVM_DEFAULT_JAVA \"\""
   , "#endif"
-  , "#ifndef GHCJVM_BAKED_OPTS"
-  , "#define GHCJVM_BAKED_OPTS \"\""
+  , "// Baked `-optjvm` flags with exact per-flag boundaries: the driver passes"
+  , "// `-DGHCJVM_BAKED_ARGS='\"flag1\", \"flag2\",'` (each flag one C string"
+  , "// literal, C-escaped, with a trailing comma; empty when no flags were"
+  , "// given). The array below is always NULL-terminated and is never re-split"
+  , "// on whitespace, so an embedded space survives inside a single JVM flag."
+  , "#ifndef GHCJVM_BAKED_ARGS"
+  , "#define GHCJVM_BAKED_ARGS /* empty */"
   , "#endif"
+  , "static const char *const GHCJVM_BAKED_ARGV[] = { GHCJVM_BAKED_ARGS NULL };"
   , "static void die(const char *msg) {"
   , "  fprintf(stderr, \"ghcjvm-launcher: %s\\n\", msg != NULL ? msg : \"fatal error\");"
   , "  exit(LAUNCHER_EXIT_LOAD);"
@@ -1238,6 +1244,28 @@ launcherCSource = unlines
   , "  memcpy(copy, s, len + 1);"
   , "  return copy;"
   , "}"
+  , "// Baked `-optjvm` element count (the array is NULL-terminated)."
+  , "static size_t baked_argc(void) {"
+  , "  size_t n = 0;"
+  , "  while (GHCJVM_BAKED_ARGV[n] != NULL) {"
+  , "    n++;"
+  , "  }"
+  , "  return n;"
+  , "}"
+  , "// Overflow-checked addition for the `child_argv` capacity."
+  , "static size_t checked_add(size_t a, size_t b) {"
+  , "  if (a > SIZE_MAX - b) {"
+  , "    die(\"argument list too long\");"
+  , "  }"
+  , "  return a + b;"
+  , "}"
+  , "// Bounds-checked push: every store verifies `*k < cap` first."
+  , "static void push_arg(char **vec, size_t cap, size_t *k, char *arg) {"
+  , "  if (*k >= cap) {"
+  , "    die(\"argument list too long\");"
+  , "  }"
+  , "  vec[(*k)++] = arg;"
+  , "}"
   , "// `-Xmx<digits>[unit]` (Reexec SIZE_FLAG heap shape; -Xms never counts)."
   , "static int is_xmx_cap(const char *t) {"
   , "  const char *p = t + 4;"
@@ -1303,14 +1331,15 @@ launcherCSource = unlines
   , "  char jar[LAUNCHER_PATH_MAX];"
   , "  char java[LAUNCHER_PATH_MAX];"
   , "  char *user_toks[MAX_USER_TOKENS];"
-  , "  char *child_argv[MAX_ARGV];"
+  , "  char **child_argv;"
   , "  const char *env_opts = getenv(\"GHC_JVM_EXTRA_JAVA_OPTS\");"
   , "  const char *tmpdir = getenv(\"TMPDIR\");"
-  , "  char *baked_copy;"
   , "  char *env_copy;"
   , "  size_t baked_count;"
   , "  size_t env_count;"
   , "  size_t n_extra;"
+  , "  size_t cap;"
+  , "  size_t prog_count;"
   , "  size_t k = 0;"
   , "  size_t i;"
   , "  int want_tmpdir = 0;"
@@ -1326,16 +1355,16 @@ launcherCSource = unlines
   , "  if (env_opts == NULL) {"
   , "    env_opts = \"\";"
   , "  }"
-  , "  baked_count = count_tokens(GHCJVM_BAKED_OPTS);"
+  , "  baked_count = baked_argc();"
   , "  env_count = count_tokens(env_opts);"
-  , "  if (baked_count + env_count > MAX_USER_TOKENS) {"
-  , "    die(\"too many JVM options (baked plus GHC_JVM_EXTRA_JAVA_OPTS)\");"
+  , "  if (env_count > MAX_USER_TOKENS) {"
+  , "    die(\"too many JVM options (GHC_JVM_EXTRA_JAVA_OPTS)\");"
   , "  }"
-  , "  baked_copy = dup_or_die(GHCJVM_BAKED_OPTS);"
   , "  env_copy = dup_or_die(env_opts);"
-  , "  if (split_tokens(baked_copy, user_toks, MAX_USER_TOKENS) == (size_t)-1 ||"
-  , "      split_tokens(env_copy, user_toks + baked_count,"
-  , "                   MAX_USER_TOKENS - baked_count) == (size_t)-1) {"
+  , "  if (split_tokens(env_copy, user_toks, MAX_USER_TOKENS) == (size_t)-1) {"
+  , "    die(\"too many JVM options (GHC_JVM_EXTRA_JAVA_OPTS)\");"
+  , "  }"
+  , "  if (baked_count > SIZE_MAX - env_count) {"
   , "    die(\"too many JVM options (baked plus GHC_JVM_EXTRA_JAVA_OPTS)\");"
   , "  }"
   , "  n_extra = baked_count + env_count;"
@@ -1351,7 +1380,8 @@ launcherCSource = unlines
   , "    exit(LAUNCHER_EXIT_LOAD);"
   , "  }"
   , "  for (i = 0; i < n_extra; i++) {"
-  , "    const char *t = user_toks[i];"
+  , "    const char *t ="
+  , "        i < baked_count ? GHCJVM_BAKED_ARGV[i] : user_toks[i - baked_count];"
   , "    if (is_xmx_cap(t) || is_ram_pct_cap(t)) {"
   , "      want_heap = 0;"
   , "    }"
@@ -1374,9 +1404,21 @@ launcherCSource = unlines
   , "      !is_blank(tmpdir)) {"
   , "    want_tmpdir = 1;"
   , "  }"
-  , "  child_argv[k++] = java;"
-  , "  child_argv[k++] = \"-Xrs\";"
-  , "  child_argv[k++] = \"-Dghcjvm.reexec.xrs=true\";"
+  , "  // Fixed slots: java, -Xrs, marker, tmpdir?, heap?, cpu?, huge?,"
+  , "  // compact?, -jar, jar (10) plus baked/env extras, program args,"
+  , "  // and the terminating NULL. Overflow-checked, heap-allocated, so an"
+  , "  // arbitrary program argc can never smash a fixed stack array."
+  , "  prog_count = (argc > 1) ? (size_t)(argc - 1) : 0;"
+  , "  cap = checked_add(10, n_extra);"
+  , "  cap = checked_add(cap, prog_count);"
+  , "  cap = checked_add(cap, 1);"
+  , "  child_argv = (char **)calloc(cap, sizeof *child_argv);"
+  , "  if (child_argv == NULL) {"
+  , "    die(\"out of memory\");"
+  , "  }"
+  , "  push_arg(child_argv, cap, &k, java);"
+  , "  push_arg(child_argv, cap, &k, \"-Xrs\");"
+  , "  push_arg(child_argv, cap, &k, \"-Dghcjvm.reexec.xrs=true\");"
   , "  if (want_tmpdir == 1) {"
   , "    static char tmpdir_flag[LAUNCHER_PATH_MAX + 32];"
   , "    n = snprintf(tmpdir_flag, sizeof tmpdir_flag, \"-Djava.io.tmpdir=%s\","
@@ -1384,32 +1426,32 @@ launcherCSource = unlines
   , "    if (n < 0 || (size_t)n >= sizeof tmpdir_flag) {"
   , "      die(\"TMPDIR too long\");"
   , "    }"
-  , "    child_argv[k++] = tmpdir_flag;"
+  , "    push_arg(child_argv, cap, &k, tmpdir_flag);"
   , "  }"
-  , "  for (i = 0; i < n_extra; i++) {"
-  , "    child_argv[k++] = user_toks[i];"
+  , "  for (i = 0; i < baked_count; i++) {"
+  , "    push_arg(child_argv, cap, &k, (char *)GHCJVM_BAKED_ARGV[i]);"
+  , "  }"
+  , "  for (i = 0; i < env_count; i++) {"
+  , "    push_arg(child_argv, cap, &k, user_toks[i]);"
   , "  }"
   , "  if (want_heap) {"
-  , "    child_argv[k++] = \"-Xmx1g\";"
+  , "    push_arg(child_argv, cap, &k, \"-Xmx1g\");"
   , "  }"
   , "  if (want_cpu) {"
-  , "    child_argv[k++] = \"-XX:ActiveProcessorCount=4\";"
+  , "    push_arg(child_argv, cap, &k, \"-XX:ActiveProcessorCount=4\");"
   , "  }"
   , "  if (want_huge) {"
-  , "    child_argv[k++] = \"-XX:-DontCompileHugeMethods\";"
+  , "    push_arg(child_argv, cap, &k, \"-XX:-DontCompileHugeMethods\");"
   , "  }"
   , "  if (want_compact) {"
-  , "    child_argv[k++] = \"-XX:+UseCompactObjectHeaders\";"
+  , "    push_arg(child_argv, cap, &k, \"-XX:+UseCompactObjectHeaders\");"
   , "  }"
-  , "  child_argv[k++] = \"-jar\";"
-  , "  child_argv[k++] = jar;"
+  , "  push_arg(child_argv, cap, &k, \"-jar\");"
+  , "  push_arg(child_argv, cap, &k, jar);"
   , "  for (i = 1; i < (size_t)argc; i++) {"
-  , "    child_argv[k++] = argv[i];"
+  , "    push_arg(child_argv, cap, &k, argv[i]);"
   , "  }"
-  , "  if (k >= MAX_ARGV) {"
-  , "    die(\"argument list too long\");"
-  , "  }"
-  , "  child_argv[k] = NULL;"
+  , "  push_arg(child_argv, cap, &k, NULL);"
   , "  execv(java, child_argv);"
   , "  fprintf(stderr, \"ghcjvm-launcher: execv failed for %s: %s\\n\", java,"
   , "          strerror(errno));"
@@ -1484,61 +1526,73 @@ findLauncherCC spec = do
 
 -- | Compile the thin native stub for an already-linked JAR: bakes the
 -- JAR basename plus any @-optjvm@ flags, then @cc -O2 -std=c11
--- -Wall -Wextra -Werror -o <exePath>@. The default @-o@ output is
--- byte-identical pure JAR; only the stub is new.
+-- -Wall -Wextra -Werror -o <exePath>@. Each @-optjvm@ flag becomes one
+-- @GHCJVM_BAKED_ARGV@ element (C string literals, trailing comma, never
+-- re-split on whitespace). The default @-o@ output is byte-identical pure
+-- JAR; only the stub is new.
 buildThinLauncher :: PureEnvelopeToJarSpec -> Options -> FilePath -> FilePath -> IO (Either JobError ())
 buildThinLauncher spec opts jarPath exePath
   | null (takeFileName jarPath) =
       return (Left (JobUsage "-fjvm-launcher needs a file -o (not a directory)"))
   | otherwise = do
-      srcResult <- findLauncherCSource
-      case srcResult of
-        Left why -> return (Left (JobFailed why))
-        Right (cSrc, staged) -> do
-          ccResult <- findLauncherCC spec
-          case ccResult of
-            Left why -> do
-              cleanupStaged staged cSrc
-              return (Left (JobFailed why))
-            Right ccExe -> do
-              mDefJava <- lookupEnv "GHCJVM_DEFAULT_JAVA"
-              let defJavaArgs = case mDefJava of
-                    Just s | not (null (trim s)) ->
-                      ["-DGHCJVM_DEFAULT_JAVA=\"" ++ escapeCDef (trim s) ++ "\""]
-                    _ -> []
-                  cArgs =
-                    [ cSrc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror"
-                    , "-DGHCJVM_JAR_REL_NAME=\"" ++ escapeCDef (takeFileName jarPath) ++ "\""
-                    , "-DGHCJVM_BAKED_OPTS=\"" ++ escapeCDef (unwords (optOptJvm opts)) ++ "\""
-                    ] ++ defJavaArgs ++ ["-o", exePath]
-              mkResult <- try (createDirectoryIfMissing True (exeDir exePath)) :: IO (Either IOException ())
-              case mkResult of
-                Left err -> do
+      absExeResult <- try (makeAbsolute exePath) :: IO (Either IOException FilePath)
+      case absExeResult of
+        Left err -> return (Left (JobFailed ("cannot resolve launcher output path: " ++ show err)))
+        Right absExe -> do
+          srcResult <- findLauncherCSource
+          case srcResult of
+            Left why -> return (Left (JobFailed why))
+            Right (cSrc, staged) -> do
+              ccResult <- findLauncherCC spec
+              case ccResult of
+                Left why -> do
                   cleanupStaged staged cSrc
-                  return (Left (JobFailed ("cannot create launcher output dir: " ++ show err)))
-                Right _ -> do
-                  oldPath <- lookupEnv "PATH"
-                  let combined = case oldPath of
-                        Just parent | not (null parent) ->
-                          petjFrontendToolsDir spec ++ ":" ++ parent
-                        _ -> petjFrontendToolsDir spec
-                      cp = (Process.proc ccExe cArgs)
-                        { Process.env = Just [("PATH", combined)]
-                        , Process.cwd = Just (exeDir exePath)
-                        , Process.close_fds = True
-                        }
-                  procResult <- try (Process.readCreateProcessWithExitCode cp "") ::
-                    IO (Either IOException (ExitCode, String, String))
-                  cleanupStaged staged cSrc
-                  case procResult of
-                    Left err -> return (Left (JobFailed ("launcher C compilation failed to spawn: " ++ show err)))
-                    Right (ExitSuccess, _, _) -> do
-                      exeExists <- doesFileExist exePath
-                      case exeExists of
-                        True -> return (Right ())
-                        False -> return (Left (JobFailed ("launcher C compilation produced no stub at " ++ exePath)))
-                    Right (_, _, errText) ->
-                      return (Left (JobFailed ("launcher C compilation failed: " ++ errText)))
+                  return (Left (JobFailed why))
+                Right ccExe -> do
+                  mDefJava <- lookupEnv "GHCJVM_DEFAULT_JAVA"
+                  let defJavaArgs = case mDefJava of
+                        Just s | not (null (trim s)) ->
+                          ["-DGHCJVM_DEFAULT_JAVA=\"" ++ escapeCDef (trim s) ++ "\""]
+                        _ -> []
+                      bakedArgs = case optOptJvm opts of
+                        [] -> []
+                        flags ->
+                          [ "-DGHCJVM_BAKED_ARGS="
+                            ++ intercalate ", " (map (\f -> "\"" ++ escapeCDef f ++ "\"") flags)
+                            ++ ","
+                          ]
+                      cArgs =
+                        [ cSrc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror"
+                        , "-DGHCJVM_JAR_REL_NAME=\"" ++ escapeCDef (takeFileName jarPath) ++ "\""
+                        ] ++ bakedArgs ++ defJavaArgs ++ ["-o", absExe]
+                  mkResult <- try (createDirectoryIfMissing True (exeDir absExe)) :: IO (Either IOException ())
+                  case mkResult of
+                    Left err -> do
+                      cleanupStaged staged cSrc
+                      return (Left (JobFailed ("cannot create launcher output dir: " ++ show err)))
+                    Right _ -> do
+                      oldPath <- lookupEnv "PATH"
+                      let combined = case oldPath of
+                            Just parent | not (null parent) ->
+                              petjFrontendToolsDir spec ++ ":" ++ parent
+                            _ -> petjFrontendToolsDir spec
+                          cp = (Process.proc ccExe cArgs)
+                            { Process.env = Just [("PATH", combined)]
+                            , Process.cwd = Just (exeDir absExe)
+                            , Process.close_fds = True
+                            }
+                      procResult <- try (Process.readCreateProcessWithExitCode cp "") ::
+                        IO (Either IOException (ExitCode, String, String))
+                      cleanupStaged staged cSrc
+                      case procResult of
+                        Left err -> return (Left (JobFailed ("launcher C compilation failed to spawn: " ++ show err)))
+                        Right (ExitSuccess, _, _) -> do
+                          exeExists <- doesFileExist absExe
+                          case exeExists of
+                            True -> return (Right ())
+                            False -> return (Left (JobFailed ("launcher C compilation produced no stub at " ++ absExe)))
+                        Right (_, _, errText) ->
+                          return (Left (JobFailed ("launcher C compilation failed: " ++ errText)))
   where
     exeDir :: FilePath -> FilePath
     exeDir path = case takeDirectory path of
@@ -2373,26 +2427,42 @@ runLinkJob spec mCache clientCwd opts mStdin = do
                             if optJvmLauncher opts
                               then launcherPaths outJar
                               else (outJar, outJar)
-                      linkResult <-
-                        if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
-                          then linkRowsMode spec mCache clientCwd opts mStdin jarPath
-                            javaFiles cabalClassPairs jarInputs classPaths
-                          else linkEnvelopesMode spec mCache clientCwd opts mStdin jarPath
-                      case linkResult of
-                        Left err -> return (Left err)
-                        Right ok
-                          | not (optJvmLauncher opts) -> return (Right ok)
-                          | null exePath ->
-                              return (Left (JobUsage "-fjvm-launcher needs a file -o with a non-empty name"))
-                          | otherwise -> do
-                              jarExists <- doesFileExist jarPath
-                              if not jarExists
-                                then return (Left (JobUsage "-fjvm-launcher produced no JAR to wrap (a JSTG stop without -o writes no JAR; pass -o or drop the stop)"))
-                                else do
-                                  buildResult <- buildThinLauncher spec opts jarPath exePath
-                                  case buildResult of
-                                    Left err -> return (Left err)
-                                    Right _ -> return (Right ok)
+                      -- Canonicalize both outputs against the client cwd
+                      -- BEFORE linking or invoking the C compiler: the
+                      -- stub compile runs with its own working directory,
+                      -- so a relative @-o bin/hello@ must already be
+                      -- absolute here (else the stub lands at
+                      -- @bin/bin/hello@).
+                      absPathsResult <- try (
+                        do
+                          absJar <- makeAbsolute (resolveClientPath clientCwd jarPath)
+                          absExe <- makeAbsolute (resolveClientPath clientCwd exePath)
+                          return (absJar, absExe)
+                        ) :: IO (Either IOException (FilePath, FilePath))
+                      case absPathsResult of
+                        Left err ->
+                          return (Left (JobFailed ("cannot resolve launcher output paths: " ++ show err)))
+                        Right (absJarPath, absExePath) -> do
+                          linkResult <-
+                            if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
+                              then linkRowsMode spec mCache clientCwd opts mStdin absJarPath
+                                javaFiles cabalClassPairs jarInputs classPaths
+                              else linkEnvelopesMode spec mCache clientCwd opts mStdin absJarPath
+                          case linkResult of
+                            Left err -> return (Left err)
+                            Right ok
+                              | not (optJvmLauncher opts) -> return (Right ok)
+                              | null absExePath ->
+                                  return (Left (JobUsage "-fjvm-launcher needs a file -o with a non-empty name"))
+                              | otherwise -> do
+                                  jarExists <- doesFileExist absJarPath
+                                  if not jarExists
+                                    then return (Left (JobUsage "-fjvm-launcher produced no JAR to wrap (a JSTG stop without -o writes no JAR; pass -o or drop the stop)"))
+                                    else do
+                                      buildResult <- buildThinLauncher spec opts absJarPath absExePath
+                                      case buildResult of
+                                        Left err -> return (Left err)
+                                        Right _ -> return (Right ok)
 
 -- | Run the compiler once the repository root and spec are known.
 runCompiler :: PureEnvelopeToJarSpec -> Options -> IO ()

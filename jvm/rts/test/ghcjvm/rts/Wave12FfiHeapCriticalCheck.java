@@ -68,6 +68,11 @@ public final class Wave12FfiHeapCriticalCheck {
       check("w12heap-memcpy-ran", false, t.toString());
     }
     try {
+      interiorNativeScope();
+    } catch (Throwable t) {
+      check("w12heap-interior-ran", false, t.toString());
+    }
+    try {
       refusals();
     } catch (Throwable t) {
       check("w12heap-refuse-ran", false, t.toString());
@@ -398,6 +403,50 @@ public final class Wave12FfiHeapCriticalCheck {
     long hits5 = MallocOps.heapCriticalHits();
     callLong("memcmp", "addr,addr,word64->int32", shrunk, filled(128, 51), 65L);
     check("w12heap-shrunk-oob-fallback", heapHitsSame(hits5), "n > logical took critical path");
+  }
+
+  // ---------------------------------------------------------- interior native scope retention
+
+  private static void interiorNativeScope() {
+    // Arena.ofAuto()-backed storage with an interior (tok > 0) Addr: the
+    // heap-critical slice must keep the base scope attached (never
+    // MemorySegment.ofAddress), so the backing survives System.gc() after
+    // every external local is dropped, and memcpy from the interior copies
+    // exact bytes into a heap ByteArray.
+    byte[] pattern = new byte[64];
+    for (int i = 0; i < pattern.length; i++) {
+      pattern[i] = (byte) ((i * 31 + 9) & 0xff);
+    }
+    NativeSegment seg = NativeSegment.readOnlyBytes(pattern);
+    Addr interior = seg.addr(0).plus(17L);
+    seg = null;
+    for (int round = 0; round < 5; round++) {
+      System.gc();
+      try {
+        Thread.sleep(20L);
+      } catch (InterruptedException ignored) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    java.lang.foreign.MemorySegment view = MallocOps.criticalNativeArg(interior, 32L);
+    check("w12heap-interior-arg", view != null, "interior native arg missed");
+    if (view != null) {
+      check("w12heap-interior-scope",
+          view.scope() != java.lang.foreign.Arena.global().scope(),
+          "interior view dropped its scope: " + view.scope());
+      check("w12heap-interior-span", view.byteSize() >= 32L, "span=" + view.byteSize());
+    }
+    ByteArray dst = filled(32, 0);
+    callObj("memcpy", "addr,addr,word64->void", dst, interior, 32L);
+    boolean exact = true;
+    for (int i = 0; i < 32; i++) {
+      if (ByteArrayOps.indexWord8(dst, i) != (pattern[17 + i] & 0xffL)) {
+        exact = false;
+        break;
+      }
+    }
+    check("w12heap-interior-memcpy", exact, "interior memcpy bytes wrong");
+    check("w12heap-interior-dst-unpinned", !dst.isPinned(), "interior memcpy pinned dst");
   }
 
   // ---------------------------------------------------------- refusal/fallback invariants

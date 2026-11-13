@@ -312,6 +312,51 @@ class GraalResolutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             nofib.resolve_java_for_variant("bogus")
 
+    def test_graal_missing_raises(self) -> None:
+        # No GraalVM anywhere: resolving the graal variant refuses loudly
+        # instead of silently relabeling Temurin output as "graal".
+        with mock.patch.object(
+            nofib,
+            "_graal_java_candidates",
+            return_value=["/nonexistent-graal-xyz/bin/java"],
+        ):
+            with self.assertRaises(RuntimeError):
+                nofib.resolve_java_for_variant("graal")
+
+    def test_non_graal_jvm_entries_ignored(self) -> None:
+        # macOS JVM entries without "graal" in the bundle name (e.g.
+        # temurin-25.jdk) never become GraalVM candidates.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "JavaVirtualMachines"
+            (fake_root / "temurin-25.jdk" / "Contents" / "Home" / "bin").mkdir(
+                parents=True
+            )
+            (fake_root / "graalvm-25.jdk" / "Contents" / "Home" / "bin").mkdir(
+                parents=True
+            )
+            real_iterdir = Path.iterdir
+
+            def fake_iterdir(self: Path):  # type: ignore[no-self-use]
+                if self == Path("/Library/Java/JavaVirtualMachines"):
+                    return iter(
+                        [fake_root / "temurin-25.jdk", fake_root / "graalvm-25.jdk"]
+                    )
+                return real_iterdir(self)
+
+            with (
+                mock.patch.object(Path, "iterdir", fake_iterdir),
+                mock.patch.dict(os.environ, {}, clear=False),
+                mock.patch("glob.glob", return_value=[]),
+            ):
+                os.environ.pop("GRAALVM_HOME", None)
+                candidates = nofib._graal_java_candidates(None)
+        self.assertTrue(
+            all("temurin" not in entry for entry in candidates), candidates
+        )
+        self.assertTrue(
+            any("graalvm-25.jdk" in entry for entry in candidates), candidates
+        )
+
 
 class NofibMetadataTests(unittest.TestCase):
     def _campaign(self, **overrides: object) -> dict:

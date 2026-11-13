@@ -427,13 +427,16 @@ public final class MallocOps {
    * heap-critical path, or {@code null} to miss back to the legacy path (which
    * then converts or refuses exactly as today). A Java null or PURE zero token
    * is C NULL (only valid with {@code n == 0}); a live open {@link NativeSegment}
-   * owner contributes its base plus token after an in-bounds check of {@code n}
-   * against the remaining owner span, with the D-109/D-137 native-touched mark
-   * applied exactly as {@link #toNativeAddress} does. STATIC string carriers
-   * need an Arena copy and closed owners throw in the legacy converter, so both
-   * miss here and keep legacy behavior bit-for-bit.
+   * owner contributes an interior {@code asSlice} view at the token offset after
+   * an in-bounds check of {@code n} against the remaining owner span, with the
+   * D-109/D-137 native-touched mark applied exactly as {@link #toNativeAddress}
+   * does. The slice (never {@code MemorySegment.ofAddress}) keeps {@code base}'s
+   * scope attached, so the backing storage stays alive across the call even for
+   * interior tokens. STATIC string carriers need an Arena copy and closed owners
+   * throw in the legacy converter, so both miss here and keep legacy behavior
+   * bit-for-bit. Package-visible for the W12 interior-scope check.
    */
-  private static java.lang.foreign.MemorySegment criticalNativeArg(Object arg, long n) {
+  static java.lang.foreign.MemorySegment criticalNativeArg(Object arg, long n) {
     if (arg == null) {
       return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
     }
@@ -449,25 +452,31 @@ public final class MallocOps {
           if (ns.isClosed()) {
             return null;
           }
-          long size = ns.byteSize();
-          long tok = a.token;
-          if (tok < 0L) {
-            return null;
-          }
-          // Overflow-safe: size is Long.MAX_VALUE for unbounded borrows, so
-          // the subtraction stays meaningful for interior tokens too.
-          long remain = size - tok;
-          if (remain < 0L || n > remain) {
-            return null;
-          }
           try {
             ns.markNativeTouched();
           } catch (RuntimeException ignored) {
           }
           java.lang.foreign.MemorySegment base = ns.segment();
-          return tok == 0L
-              ? base
-              : java.lang.foreign.MemorySegment.ofAddress(base.address() + tok);
+          // Bound the token against the live base extent first: a zero-length
+          // base admits only tok == 0, so asSlice below never runs past the
+          // end (overflow-safe: no addition, only comparisons).
+          long size = base.byteSize();
+          long tok = a.token;
+          if (tok < 0L || tok > size) {
+            return null;
+          }
+          if (n > size - tok) {
+            return null;
+          }
+          if (tok == 0L) {
+            return base;
+          }
+          // Interior slice keeps base's scope (and arena) attached: the
+          // storage stays alive exactly while the slice is reachable. An
+          // ofAddress view would silently drop that edge.
+          java.lang.foreign.MemorySegment slice = base.asSlice(tok);
+          java.lang.ref.Reference.reachabilityFence(ns);
+          return slice;
         } catch (RuntimeException e) {
           return null;
         }
@@ -839,6 +848,10 @@ public final class MallocOps {
       throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
     } finally {
       // INV-FFI-002: the heap slices stay reachable through call completion.
+      // The spreader argument vector (and the native segments derived from
+      // it) is fenced too: an interior native Addr must keep its backing
+      // storage alive across the critical call even after the guest drops
+      // every other reference.
       java.lang.ref.Reference.reachabilityFence(p0);
       if (p1seg != null) {
         java.lang.ref.Reference.reachabilityFence(p1seg);
@@ -849,6 +862,9 @@ public final class MallocOps {
       if (ba1 != null && ba1 != ba0) {
         java.lang.ref.Reference.reachabilityFence(ba1);
       }
+      java.lang.ref.Reference.reachabilityFence(args);
+      java.lang.ref.Reference.reachabilityFence(s0nat);
+      java.lang.ref.Reference.reachabilityFence(s1nat);
     }
     if (capturesErrno) {
       // F4: read the captured cell before any helper that might touch errno.

@@ -1986,6 +1986,10 @@ def _graal_java_candidates(graal_home: Path | None = None) -> list[str]:
     except OSError:
         entries = []
     for entry in entries:
+        # Only GraalVM bundles are candidates here: a Temurin (or other
+        # non-Graal) entry must never resolve as the "graal" variant.
+        if "graal" not in entry.name.lower():
+            continue
         java = entry / "Contents" / "Home" / "bin" / "java"
         if entry.is_dir() and str(java) not in candidates:
             candidates.append(str(java))
@@ -2019,16 +2023,21 @@ def resolve_java_for_variant(
 
     An explicit ``--java`` always wins. Otherwise ``temurin`` uses
     :py:func:`resolve_java`, while ``graal`` probes the GraalVM candidates
-    (:py:func:`resolve_graal_java`) and falls back to :py:func:`resolve_java`
-    when no GraalVM tree is installed.
+    (:py:func:`resolve_graal_java`) and refuses loudly when no GraalVM tree
+    is installed (silently relabeling Temurin output as ``graal`` is a
+    mislabeling bug, never a fallback).
     """
     if explicit_java:
         return resolve_java(explicit_java)
     if variant == "graal":
         exe, home = resolve_graal_java(graal_home)
-        if exe is not None:
-            return exe, home
-    elif variant != "temurin":
+        if exe is None:
+            raise RuntimeError(
+                "GraalVM launcher not found for --jvm graal; "
+                "pass --graal-home or set GRAALVM_HOME"
+            )
+        return exe, home
+    if variant != "temurin":
         raise ValueError(f"unknown JVM variant: {variant!r}")
     return resolve_java(None)
 
@@ -3232,7 +3241,7 @@ def run_campaign(args: argparse.Namespace) -> int:
         java, jdk = resolve_java_for_variant(
             args.jvm, graal_home=args.graal_home, explicit_java=args.java
         )
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
 

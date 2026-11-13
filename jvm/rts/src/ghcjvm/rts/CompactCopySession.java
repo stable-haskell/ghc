@@ -437,14 +437,17 @@ public final class CompactCopySession {
         refs[j] = kids[next++];
       }
     }
-    Con copy = Con.make(build.src.info, build.words, refs);
-    storage.addMember(copy);
-    added.add(copy);
+    // Always a fresh CompactOwned carrier (never a shared INTLIKE/CHARLIKE
+    // box): the published, memoized, and recorded copy is exactly the member
+    // the storage owns, so compactContains#/regionOf see the same object.
+    Con owned = Con.makeOwned(build.src.info, build.words, refs, storage.region());
+    storage.addMember(owned);
+    added.add(owned);
     if (build.holder != null) {
-      build.holder.publish(copy);
-      memo.put(build.src, copy);
+      build.holder.publish(owned);
+      memo.put(build.src, owned);
     }
-    values.push(copy);
+    values.push(owned);
   }
 
   private void finish() {
