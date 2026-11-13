@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -20,6 +23,27 @@ import java.util.function.Consumer;
  * capture uses a contiguous flat-slice representation ({@code wsSlice} plus
  * {@code rsSlice}, exactly two allocations) with no per-frame objects. The
  * multi-segment {@code Frame[]} path is retained as the underflow fallback.
+ *
+ * <p>W15-3: prompt-segmented copy-on-write sub-segments. A flat slice is
+ * proven {@link #isPureFramesOnly() pure} at capture time: the capture scan
+ * rejects every mutable or structural frame ({@code ThunkUpdate},
+ * {@code AtomicallyFrame}, {@code CatchRetryFrame}, {@code CatchStmFrame},
+ * {@code STOP}, non-{@code RETURN_POINT} kinds, segment links) before it can
+ * enter the slice, so the only resident frames are pure {@code RETURN_POINT}
+ * frames ({@code ApplyFrame}, {@code MaskFrame}, {@code CatchFrame},
+ * {@code PromptFrame}, compiled code frames). A pure slice carries a linear
+ * one-shot claim ({@code consumed} {@code 0 -> 1} via {@link VarHandle}):
+ * the first resumption splices the immutable backing slices straight onto
+ * the target fiber with one bulk copy per lane and zero intermediate object
+ * cloning; every later (multi-shot) resumption copy-on-writes, cloning both
+ * slices so the retained backing stays bit-identical. Capture buffers come
+ * from a one-slot carrier-local exact-size pool; {@link #tryRecycle} returns
+ * a linearly consumed capture's buffers to the pool (owner-local quiescence
+ * required; a recycled capture faults loudly on any later restore instead of
+ * resuming garbage). Full bank adoption without any copy would need a
+ * dedicated {@code Fiber} seam and stays out of scope: the linear path is one
+ * {@code System.arraycopy} per lane, which is the minimum the current
+ * {@code Fiber} API admits.
  */
 public final class ContinuationCapture {
   /** A target guard, not a portable native result for an invalid capture. */
@@ -47,9 +71,122 @@ public final class ContinuationCapture {
   private static final long[] EMPTY_WORDS = new long[0];
   private static final Object[] EMPTY_REFS = new Object[0];
 
+  /**
+   * W15-3 linear one-shot claim: {@code 0} while no resumption has happened,
+   * {@code 1} once the linear fast path (or any legacy restore) has been
+   * claimed. Updated only by {@link VarHandle} {@code compareAndExchange},
+   * so two racing first resumptions deterministically split into one linear
+   * winner and copy-on-write losers.
+   */
+  private volatile int consumed;
+  /**
+   * W15-3 pool lifecycle: {@code 0} while the backing slices are live,
+   * {@code 1} once {@link #tryRecycle} has handed them to the slice pool.
+   * A recycled capture never resumes again: {@link #restore} faults loudly.
+   */
+  private volatile int recycled;
+
+  private static final VarHandle CONSUMED;
+  private static final VarHandle RECYCLED;
+
+  static {
+    try {
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      CONSUMED = lookup.findVarHandle(ContinuationCapture.class, "consumed", int.class);
+      RECYCLED = lookup.findVarHandle(ContinuationCapture.class, "recycled", int.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /**
+   * W15-3 one-slot carrier-local slice handoff. The {@code eff/*} state loops
+   * alternate capture and linear resume at a fixed handler depth, so the
+   * slice sizes repeat exactly; an exact-size-only cache turns the steady
+   * state into zero allocations per transition. Oversized or mismatched
+   * buffers bypass the pool instead of pinning garbage.
+   */
+  private static final int MAX_POOLED_SLOTS = 512;
+  private static final AtomicLong POOL_HITS = new AtomicLong();
+  private static final AtomicLong POOL_MISSES = new AtomicLong();
+
+  private static final class SliceSlot {
+    long[] ws;
+    Object[] rs;
+  }
+
+  private static final ThreadLocal<SliceSlot> SLICE_SLOT =
+      ThreadLocal.withInitial(SliceSlot::new);
+
+  private static long[] takePooledWords(int need) {
+    if (need <= 0 || need > MAX_POOLED_SLOTS) {
+      return null;
+    }
+    SliceSlot slot = SLICE_SLOT.get();
+    long[] buf = slot.ws;
+    if (buf != null && buf.length == need) {
+      slot.ws = null;
+      POOL_HITS.incrementAndGet();
+      return buf;
+    }
+    POOL_MISSES.incrementAndGet();
+    return null;
+  }
+
+  private static Object[] takePooledRefs(int need) {
+    if (need <= 0 || need > MAX_POOLED_SLOTS) {
+      return null;
+    }
+    SliceSlot slot = SLICE_SLOT.get();
+    Object[] buf = slot.rs;
+    if (buf != null && buf.length == need) {
+      slot.rs = null;
+      POOL_HITS.incrementAndGet();
+      return buf;
+    }
+    POOL_MISSES.incrementAndGet();
+    return null;
+  }
+
+  private static void offerPooled(long[] ws, Object[] rs) {
+    SliceSlot slot = SLICE_SLOT.get();
+    if (ws != null && ws.length > 0 && ws.length <= MAX_POOLED_SLOTS && slot.ws == null) {
+      slot.ws = ws;
+    }
+    if (rs != null && rs.length > 0 && rs.length <= MAX_POOLED_SLOTS && slot.rs == null) {
+      slot.rs = rs;
+    }
+  }
+
+  /** W15-3 pool telemetry for the {@code eff/VS}-style benchmark. */
+  public static long slicePoolHits() {
+    return POOL_HITS.get();
+  }
+
+  /** W15-3 pool telemetry for the {@code eff/VS}-style benchmark. */
+  public static long slicePoolMisses() {
+    return POOL_MISSES.get();
+  }
+
+  /** Test-only: drop this carrier's pooled buffers for deterministic deltas. */
+  static void clearSlicePoolForTest() {
+    SliceSlot slot = SLICE_SLOT.get();
+    slot.ws = null;
+    slot.rs = null;
+  }
+
   private final Frame[] frames; // null when the flat slice is active; top first otherwise
-  private final long[] flatWs; // null unless the flat slice is active; never mutated
-  private final Object[] flatRs; // null unless the flat slice is active; never mutated
+  private final long[] flatWs; // null unless the flat slice is active; never mutated after capture
+  private final Object[] flatRs; // null unless the flat slice is active; nulled only by tryRecycle
+  /**
+   * W15-3 capture-time proof: true when the slice provably holds no mutable
+   * or structural frames (no {@code ThunkUpdate} blackhole-reclaim slots, no
+   * atomically/retry barriers, no {@code STOP}, no segment links). Flat
+   * slices are always pure: the capture scan rejects every such frame before
+   * it can enter. The legacy {@code Frame[]} fallback stays conservative
+   * ({@code false}) and always resumes through the copying path.
+   */
+  private final boolean pureFramesOnly;
   private final int words;
   private final int refs; // includes one Info per frame
   private final int outer; // top-first frame index; -1 means no mask change (legacy path)
@@ -65,6 +202,7 @@ public final class ContinuationCapture {
     this.frames = frames;
     this.flatWs = null;
     this.flatRs = null;
+    this.pureFramesOnly = false; // conservative: the fallback always copies per frame
     this.words = words;
     this.refs = refs;
     this.outer = outer;
@@ -78,10 +216,11 @@ public final class ContinuationCapture {
 
   private ContinuationCapture(long[] flatWs, Object[] flatRs, int words, int refs,
       int flatCount, int flatOuterOff, int expectedWsp, int expectedRsp,
-      int capturedMask, int abortMask) {
+      int capturedMask, int abortMask, boolean pureFramesOnly) {
     this.frames = null;
     this.flatWs = flatWs;
     this.flatRs = flatRs;
+    this.pureFramesOnly = pureFramesOnly;
     this.words = words;
     this.refs = refs;
     this.outer = -1;
@@ -91,6 +230,59 @@ public final class ContinuationCapture {
     this.expectedRsp = expectedRsp;
     this.capturedMask = capturedMask;
     this.abortMask = abortMask;
+  }
+
+  /**
+   * W15-3 capture-time purity proof for this slice. When true, the slice
+   * holds only pure {@code RETURN_POINT} frames and the first resumption may
+   * take the linear zero-clone fast path; later resumptions copy-on-write.
+   */
+  public boolean isPureFramesOnly() {
+    return pureFramesOnly;
+  }
+
+  /** W15-3: true while no resumption has claimed the linear one-shot path. */
+  public boolean isLinearUnconsumed() {
+    return consumed == 0;
+  }
+
+  /** W15-3: true once {@link #tryRecycle} has handed the slices to the pool. */
+  public boolean isRecycled() {
+    return recycled != 0;
+  }
+
+  /**
+   * W15-3: claim the linear one-shot resumption ({@code 0 -> 1}). The winner
+   * splices the immutable backing slices directly; every loser (and every
+   * later resumption) copy-on-writes. Racy first claims split deterministically.
+   */
+  boolean tryClaimLinear() {
+    return ((int) CONSUMED.compareAndExchange(this, 0, 1)) == 0;
+  }
+
+  /**
+   * W15-3: return this capture's slice buffers to the carrier-local pool.
+   * Only succeeds after the linear one-shot resumption was claimed (so the
+   * alternating capture/resume state loops recycle exactly the captures they
+   * provably used once) and only once. The reference lane is nulled before
+   * pooling so the cache never becomes a semantic heap root
+   * ({@code INV-HEAP-002}); a recycled capture faults on any later
+   * {@link #restore} instead of resuming pooled garbage.
+   *
+   * <p>Caller contract: only call when no concurrent or future restore can
+   * observe this capture (owner-local quiescence). Multi-shot continuations
+   * must never be recycled.
+   */
+  public boolean tryRecycle() {
+    if (((int) CONSUMED.get(this)) != 1
+        || ((int) RECYCLED.compareAndExchange(this, 0, 1)) != 0) {
+      return false;
+    }
+    if (frames == null && flatRs != null) {
+      Arrays.fill(flatRs, null);
+      offerPooled(flatWs, flatRs);
+    }
+    return true;
   }
 
   /** True when this capture uses the contiguous flat-slice representation. */
@@ -264,13 +456,34 @@ public final class ContinuationCapture {
           int wStart = w;
           int rStart = r;
           int outerOff = absOuterW < 0 ? -1 : absOuterW - wStart;
-          long[] wsSlice =
-              totalW == 0 ? EMPTY_WORDS : Arrays.copyOfRange(ws, wStart, view.wsp);
-          Object[] rsSlice =
-              totalR == 0 ? EMPTY_REFS : Arrays.copyOfRange(rs, rStart, view.rsp);
+          // W15-3: reuse the carrier-local pool on exact-size hits so the
+          // alternating capture/resume state loops allocate nothing steady
+          // state. Every loop iteration above either rejected a mutable or
+          // structural frame or skipped a pure RETURN_POINT frame, which is
+          // exactly the pureFramesOnly proof the linear fast path requires.
+          long[] wsSlice;
+          if (totalW == 0) {
+            wsSlice = EMPTY_WORDS;
+          } else {
+            wsSlice = takePooledWords((int) totalW);
+            if (wsSlice == null) {
+              wsSlice = new long[(int) totalW];
+            }
+            System.arraycopy(ws, wStart, wsSlice, 0, (int) totalW);
+          }
+          Object[] rsSlice;
+          if (totalR == 0) {
+            rsSlice = EMPTY_REFS;
+          } else {
+            rsSlice = takePooledRefs((int) totalR);
+            if (rsSlice == null) {
+              rsSlice = new Object[(int) totalR];
+            }
+            System.arraycopy(rs, rStart, rsSlice, 0, (int) totalR);
+          }
           return new ContinuationCapture(wsSlice, rsSlice, (int) totalW, (int) totalR,
               frameCount, outerOff, view.wsp, view.rsp,
-              outerOff < 0 ? -1 : currentMask, outerSavedMask);
+              outerOff < 0 ? -1 : currentMask, outerSavedMask, true);
         }
       }
       if (info.kind == Abi.STOP || info == ThunkUpdate.frame()
@@ -390,8 +603,21 @@ public final class ContinuationCapture {
     }
   }
 
-  /** Reserve the entire geometry once; no captured frame is installed on failure. */
+  /**
+   * Reserve the entire geometry once; no captured frame is installed on failure.
+   *
+   * <p>W15-3: a pure slice whose linear claim wins ({@code 0 -> 1}) splices
+   * the immutable backing slices straight onto the fiber — one bulk copy per
+   * lane, zero intermediate object cloning. Every other resumption (a lost
+   * linear race, or any second resumption of the same capture)
+   * copy-on-writes: both lanes are cloned first, so the retained backing
+   * stays bit-identical no matter how the resumed stacks are later mutated.
+   * A recycled capture faults instead of resuming pooled garbage.
+   */
   int restore(Fiber f) {
+    if (isRecycled()) {
+      return f.fault("continuation slice recycled after linear one-shot");
+    }
     if (frames == null) {
       if ((long) f.stackDepthWords() + words > Integer.MAX_VALUE
           || (long) f.stackDepthRefs() + refs > Integer.MAX_VALUE) {
@@ -401,7 +627,13 @@ public final class ContinuationCapture {
       if (!validMask(invokerMask)) {
         return f.fault("continuation invoker has invalid masking state");
       }
-      if (!f.restoreTopSlice(flatWs, flatRs, flatCount, flatOuterOff, invokerMask)) {
+      long[] ws = flatWs;
+      Object[] rs = flatRs;
+      if (!(pureFramesOnly && tryClaimLinear())) {
+        ws = ws.clone();
+        rs = rs.clone();
+      }
+      if (!f.restoreTopSlice(ws, rs, flatCount, flatOuterOff, invokerMask)) {
         return f.reserveFailed();
       }
       return Abi.CONTINUE;
@@ -414,6 +646,9 @@ public final class ContinuationCapture {
     if (!validMask(invokerMask)) {
       return f.fault("continuation invoker has invalid masking state");
     }
+    // Legacy fallback: per-frame pushes already copy, but still record the
+    // claim so the pool protocol (and tryRecycle) observes every resumption.
+    CONSUMED.compareAndExchange(this, 0, 1);
     if (!f.reserve(words, refs)) {
       return f.reserveFailed();
     }
@@ -444,6 +679,11 @@ public final class ContinuationCapture {
    */
   void forEachSavedReference(Consumer<Object> visit) {
     Objects.requireNonNull(visit, "saved-reference visitor");
+    if (isRecycled()) {
+      // Pooled buffers were nulled on recycle and may already serve another
+      // capture: a recycled capture retains nothing and visits nothing.
+      return;
+    }
     if (frames == null) {
       int r = flatRs.length;
       while (r > 0) {
