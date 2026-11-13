@@ -164,6 +164,66 @@ Facts at `3d0c92bc`:
   obligations. Fuel 64 and the 256-frame cap stay protected inputs for that
   goal.
 
+### 3a. Slim Addr carrier and 2-lane (Object owner, long offset) `Addr#` passing (amendment, 2026-11-13)
+
+§3 reserves address results; this amendment admits `Addr#` arguments and
+results in both lanes of the ABI. It does not change frames, jumps, fuel,
+safe points, or the dispatcher loop: a 2-lane transfer carries the same
+Haskell value as the boxed transfer, only split across two JVM lanes.
+
+- **Slim carrier.** An `Addr` is 16–24 bytes: the stable `(owner, token)`
+  pair plus lazily computed views (no eager `MemorySegment`, no per-read
+  wrapper). `Addr.profile()` is a bijection on the owner: `null` →
+  `PURE`, a static marker → `STATIC`, an `Addr.Anchor` → `MANAGED`, a
+  `NativeSegment` → `NATIVE`. The profile decides validation, reachability
+  and storage selection; no other field participates.
+- **`NULL_ADDR` singleton.** The null address is one shared `PURE` instance
+  with a zero token. Zero words load as null without registration, and the
+  singleton keeps the null test a reference comparison on every path.
+- **Closed flag.** `NativeSegment` close state is a plain `volatile int`
+  (0 open, 1 closed) closed with a static `VarHandle` CAS, replacing the
+  separate `AtomicBoolean` heap object. One volatile read sits on the hot
+  path; no extra object or pointer chase per byte read/write.
+- **`WeakTrace` leaves.** Reachability never traverses into an owner:
+  `Addr.Anchor` is administrative and non-semantic (an address-only
+  reference keeps nothing alive); a `NATIVE` `Addr` offers only its
+  `NativeSegment`; `MANAGED`/`PURE`/`STATIC` stop by construction. Raw
+  `byte[]` words behind an address are value storage, never object graphs,
+  so the tracer treats them as leaves as well.
+- **2-lane call discipline.** An `Addr#` argument may travel unboxed as
+  `(Object owner, long offset)`: generated `b<N>$addr2` workers take the
+  lane pairs, box each once via `Addr.box` (whose null/pure singleton fast
+  path keeps the steady state allocation-free), and tail-call the entry's
+  own `b<N>$direct`, so the Haskell body is shared verbatim with the boxed
+  paths. `Code.runDirectAddr*` overrides switch on the label into the
+  matching `$addr2` worker with zero register traffic; labels without a
+  2-lane entry fall back to `super` (lane staging plus `run`). Standard
+  `b<N>`, `$direct` and the `Info` entrypoints are byte-identical for
+  `Pap` and boot-archive callers.
+- **2-lane return discipline.** An `Addr#` result may travel back unboxed in
+  the `(retAddrOwner, retAddrOffset)` fiber scratch triple, which is also
+  staged into the canonical `r[0]`/`w[0]` registers so the live extent and
+  `WeakTrace` observe the owner through the ordinary register scan. The
+  scratch never survives a safe point unless the `$addr2` consumer already
+  moved it; `clearResultBank` drops it with the registers.
+- **Hot primops.** Intraprocedural `plusAddr#` chains keep the Wave 10
+  scalarization (fused base plus folded delta, no intermediate box), and
+  the single-fused `read`/`write`/`compare`/`minus` rows keep the
+  `Addr.*Plus` helpers, which already avoid the transient box with no
+  unbox traffic at all. Unfused operands keep the boxed emitters: their
+  locals are boxed `Addr` objects with no lanes available, so neither
+  helper applies. (A two-sided 2-lane emitter for doubly plus-bound
+  compares was probed and reverted: the case/block machinery never
+  delivers both transients to one primop block, so the single-fused path
+  always sees at most one fused operand and the walk keeps refusing two.)
+- **Single-carrier lane (Tier-0).** `RtsSwitchPoints` holds the one
+  registered single-carrier thread, claimed when capability 0 binds under
+  the single-capability speculation and released when it unbinds (also
+  dropped before `SwitchPoint.invalidateAll` when speculation ends, and on
+  `resetForTests`). On that thread, with both speculations live,
+  `ByteArray` scalar ops skip the epoch barriers: no other thread can run
+  guest lifecycle ops mid-op. Everywhere else the epoch applies unchanged.
+
 ### 4. Java stack depth
 
 - At every block entry, the Java stack holds the dispatcher, `Code.run`, the

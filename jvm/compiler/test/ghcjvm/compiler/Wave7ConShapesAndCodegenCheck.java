@@ -38,6 +38,7 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Field;
 import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -593,6 +594,87 @@ public final class Wave7ConShapesAndCodegenCheck {
     return out;
   }
 
+  /**
+   * W13-4: {@code invokedynamic} generic-apply call-site names bootstrapped by
+   * {@code ghcjvm.rts.ApplyBootstrap} (ADR 0012 §1a). Codegen no longer emits
+   * {@code invokestatic ghcjvm/rts/Apply.apply*}; it emits {@code invokedynamic
+   * applyRR/RW/WR/WW/Ref/Word} bootstrapped by the matching {@code
+   * bootstrapRR/RW/WR/WW/Ref/Word}. The returned names use the same
+   * {@code apply*} vocabulary as {@link #applyCalls} so shape assertions stay
+   * exact: only sites whose bootstrap owner is {@code
+   * ghcjvm/rts/ApplyBootstrap} are listed.
+   */
+  private static List<String> indyApplyCalls(byte[] bytes) throws Exception {
+    List<String> out = new ArrayList<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      for (Instruction ins : instructions(m)) {
+        if (ins instanceof InvokeDynamicInstruction indy) {
+          java.lang.constant.DirectMethodHandleDesc bsm = indy.bootstrapMethod();
+          if (bsm != null
+              && bsm.owner().equals(ClassDesc.of("ghcjvm.rts.ApplyBootstrap"))) {
+            out.add(indy.name().stringValue());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W13-4: bootstrap method names ({@code bootstrapRR} etc) behind the
+   * {@link #indyApplyCalls} sites, in the same order. Lets each shape leg pin
+   * the exact expected bootstrap ({@code applyRR <-> bootstrapRR}) instead of
+   * accepting any {@code ApplyBootstrap} site.
+   */
+  private static List<String> indyBootstrapNames(byte[] bytes) throws Exception {
+    List<String> out = new ArrayList<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      for (Instruction ins : instructions(m)) {
+        if (ins instanceof InvokeDynamicInstruction indy) {
+          java.lang.constant.DirectMethodHandleDesc bsm = indy.bootstrapMethod();
+          if (bsm != null
+              && bsm.owner().equals(ClassDesc.of("ghcjvm.rts.ApplyBootstrap"))) {
+            out.add(bsm.methodName());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W13-4: exact-shape assertion across both linkages. Passes only when the
+   * expected {@code apply*} shape is present via the legacy {@code Apply}
+   * static call or via the {@code ApplyBootstrap} {@code invokedynamic} site
+   * with its exact matching bootstrap; never weaker than the pre-indy check.
+   */
+  private static boolean hasApplyShape(
+      List<String> staticCalls, List<String> indyCalls, List<String> bootstraps,
+      String applyName, String bootstrapName) {
+    if (staticCalls.contains(applyName)) {
+      return true;
+    }
+    for (int i = 0; i < indyCalls.size(); i++) {
+      if (indyCalls.get(i).equals(applyName)
+          && i < bootstraps.size()
+          && bootstraps.get(i).equals(bootstrapName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** W13-4: neither linkage may carry any of the refused {@code apply*} shapes. */
+  private static boolean hasNoApplyShapes(
+      List<String> staticCalls, List<String> indyCalls, String... refused) {
+    for (String r : refused) {
+      if (staticCalls.contains(r) || indyCalls.contains(r)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static List<Long> ldcLongs(byte[] bytes) throws Exception {
     List<Long> out = new ArrayList<>();
     for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
@@ -740,7 +822,10 @@ public final class Wave7ConShapesAndCodegenCheck {
     verifyClass("apprun", bytes);
     new Loader(classesOnly(files)).verify("hs/main/" + module, "hs/main/" + module);
     List<String> calls = applyCalls(bytes, "ghcjvm/rts/Apply");
-    check("apprun.emit-rr", calls.contains("applyRR"), String.valueOf(calls));
+    List<String> indy = indyApplyCalls(bytes);
+    List<String> bsms = indyBootstrapNames(bytes);
+    check("apprun.emit-rr", hasApplyShape(calls, indy, bsms, "applyRR", "bootstrapRR"),
+        String.valueOf(calls) + " indy=" + indy + " bsm=" + bsms);
     Info entry = new Linker(files).link(module, "go", formals.size(),
         List.of("lifted", "lifted", "lifted"), List.of("lifted"));
     CalleeProbe probe = new CalleeProbe();
@@ -781,10 +866,13 @@ public final class Wave7ConShapesAndCodegenCheck {
     verifyClass("w7appnt", bytes);
     new Loader(classesOnly(files)).verify("hs/main/" + module, "hs/main/" + module);
     List<String> calls = applyCalls(bytes, "ghcjvm/rts/Apply");
-    check("appnt.emit-wr", calls.contains("applyWR"), String.valueOf(calls));
+    List<String> indy = indyApplyCalls(bytes);
+    List<String> bsms = indyBootstrapNames(bytes);
+    check("appnt.emit-wr", hasApplyShape(calls, indy, bsms, "applyWR", "bootstrapWR"),
+        String.valueOf(calls) + " indy=" + indy + " bsm=" + bsms);
     check("appnt.no-1arg",
-        calls.stream().noneMatch(n -> n.equals("applyRef") || n.equals("applyWord")),
-        String.valueOf(calls));
+        hasNoApplyShapes(calls, indy, "applyRef", "applyWord"),
+        String.valueOf(calls) + " indy=" + indy);
   }
 
   private static void assertApplyEmission(String module, List<String> lanes, String want)
@@ -807,11 +895,15 @@ public final class Wave7ConShapesAndCodegenCheck {
     verifyClass(module.toLowerCase(), bytes);
     new Loader(classesOnly(files)).verify("hs/main/" + module, "hs/main/" + module);
     List<String> calls = applyCalls(bytes, "ghcjvm/rts/Apply");
-    check(module.toLowerCase() + ".emit-" + want.toLowerCase(), calls.contains(want),
-        String.valueOf(calls));
+    List<String> indy = indyApplyCalls(bytes);
+    List<String> bsms = indyBootstrapNames(bytes);
+    String wantBootstrap = "bootstrap" + want.substring("apply".length());
+    check(module.toLowerCase() + ".emit-" + want.toLowerCase(),
+        hasApplyShape(calls, indy, bsms, want, wantBootstrap),
+        String.valueOf(calls) + " indy=" + indy + " bsm=" + bsms);
     check(module.toLowerCase() + ".no-1arg",
-        calls.stream().noneMatch(n -> n.equals("applyRef") || n.equals("applyWord")),
-        String.valueOf(calls));
+        hasNoApplyShapes(calls, indy, "applyRef", "applyWord"),
+        String.valueOf(calls) + " indy=" + indy);
   }
 
   private static final class CalleeProbe extends Code {
@@ -919,11 +1011,13 @@ public final class Wave7ConShapesAndCodegenCheck {
     verifyClass("appvoid", bytes);
     new Loader(classesOnly(files)).verify("hs/main/" + module, "hs/main/" + module);
     List<String> calls = applyCalls(bytes, "ghcjvm/rts/Apply");
-    check("appvoid.head-ref", calls.contains("applyRef"), String.valueOf(calls));
+    List<String> indy = indyApplyCalls(bytes);
+    List<String> bsms = indyBootstrapNames(bytes);
+    check("appvoid.head-ref", hasApplyShape(calls, indy, bsms, "applyRef", "bootstrapRef"),
+        String.valueOf(calls) + " indy=" + indy + " bsm=" + bsms);
     check("appvoid.no-2arg",
-        calls.stream().noneMatch(n -> n.equals("applyRR") || n.equals("applyRW")
-            || n.equals("applyWR") || n.equals("applyWW")),
-        String.valueOf(calls));
+        hasNoApplyShapes(calls, indy, "applyRR", "applyRW", "applyWR", "applyWW"),
+        String.valueOf(calls) + " indy=" + indy);
     List<String> frames = applyCalls(bytes, "ghcjvm/rts/ApplyFrame");
     check("appvoid.void-frame", frames.contains("voidFrame"), String.valueOf(frames));
   }

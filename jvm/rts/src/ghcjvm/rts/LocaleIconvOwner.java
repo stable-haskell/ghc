@@ -22,13 +22,13 @@ import java.util.Map;
  *   <li>{@link PointerCells#produce(Addr, Addr)}: the RTS-constructed
  *   counterpart of the two pointer cells pinned {@code Iconv.hs} builds via
  *   {@code with} ({@code iconvRecode:177-182}). Haskell-created cells carry
- *   no pointee ownership — init pokes compile to RAW {@code writeAddrOffAddr#}
- *   ({@link OffAddrPointerOps#writeAddrOff}, which installs no F-A2 metadata
- *   by contract), so {@link Addr#readAddrOff(long)} refuses them. This
- *   producer performs the identical raw store and then adds the trusted
- *   same-package F-A2 registration ({@link Addr#installPointerCells}) the
- *   Haskell path cannot, retaining cell owners and pointee owners for the
- *   session lifetime.</li>
+ *   no pointee ownership beyond the typed store itself — init pokes compile
+ *   to {@code writeAddrOffAddr#} ({@link OffAddrPointerOps#writeAddrOff}, an
+ *   installing F-A2 store since Goal 0024 Iconv18), so {@link
+ *   Addr#readAddrOff(long)} loads them back. This producer performs the
+ *   identical typed store and then publishes the trusted same-package F-A2
+ *   registration ({@link Addr#installPointerCells}), retaining cell owners
+ *   and pointee owners for the session lifetime.</li>
  * </ol>
  *
  * <p>Explicitly out of scope: the two {@code size_t} count cells (width and

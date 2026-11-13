@@ -5468,6 +5468,9 @@ rts-wave-perf-check: rts-build-fast compiler-build-fast rts-test-build-fast ## R
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave12FfiHeapCriticalCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave12BigNatPowModCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave12SlimConCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave13SwitchPointsCheck </dev/null
+	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave13ByteArrayLockFreeCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave13SlimAddrCheck </dev/null
 
 .PHONY: compiler-wave-perf-check
 compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
@@ -5489,6 +5492,7 @@ compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave11CodegenPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave12CodegenAndAllocPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave12CodegenAndAllocPerfCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave13IndyPicAndLoaderCheck </dev/null
 
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)

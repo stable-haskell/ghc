@@ -4061,6 +4061,15 @@ public final class MallocOps {
   @SuppressWarnings("unused")
   private static Object handleUpcall(
       Object closureOrHptr, boolean isStablePtr, String typeDesc, Object[] rawArgs) {
+    // W13-4: an off-carrier FFM callback entering while another thread holds
+    // the single-carrier Tier-0 lane ends single-capability speculation, so
+    // the carrier's zero-epoch ByteArray ops degrade to the epoch path from
+    // here on. A re-entrant upcall on the carrier thread itself keeps the
+    // lane (same-thread sequentiality still holds).
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
     // P2-5: C ran immediately before this upcall entry; mark then drain.
     markCStdioDirty();
     flushCStdioIfNeeded();

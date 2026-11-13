@@ -657,6 +657,21 @@ final class Codegen {
     /** Physical lanes of the {@code $direct} signature (words then refs). */
     int directWords;
     int directRefs;
+    /**
+     * W13-4 2-lane {@code (Object owner, long offset)} {@code Addr#} entry:
+     * true when this entry's formals are exactly 1-2 {@code Addr#} formals
+     * plus at most one word formal (voids skipped), matching one of the four
+     * {@code Code.runDirectAddr*} shapes. The unboxed worker is purely
+     * additive ({@code b<N>$addr2} boxes its lanes and tail-calls
+     * {@code b<N>$direct}); {@code b<N>}, {@code $direct} and the
+     * {@code Info} entrypoints stay byte-identical for
+     * {@code Pap}/boot-archive callers.
+     */
+    boolean addr2Capable;
+    /** Number of {@code Addr#} formals in 2-lane order (1-2 when capable). */
+    int addr2Addrs;
+    /** Number of word formals after the addresses (0-1 when capable). */
+    int addr2Words;
     /** The top-level binding this block belongs to. */
     final Ident owner;
 
@@ -1882,8 +1897,22 @@ final class Codegen {
           runDirectCount++;
         }
       }
+      // W13-4: one b<N>$addr2 adapter per addr2Capable entry plus one
+      // runDirectAddr* override per matched (addresses, words) shape.
+      int addr2Count = 0;
+      for (BlockSpec b : blocks) {
+        if (b.addr2Capable) {
+          addr2Count++;
+        }
+      }
+      int runDirectAddrCount = 0;
+      for (int[] shape : RUN_DIRECT_ADDR_SHAPES) {
+        if (hasAddr2Shape(shape[0], shape[1])) {
+          runDirectAddrCount++;
+        }
+      }
       ClassLimits.requireMethodCount(ownerPretty,
-          blocks.size() + 3 + directCount + runDirectCount); // b* + <init> + run + info
+          blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -1977,6 +2006,21 @@ final class Codegen {
     // W12-4: cross-module scalar entry overrides. The block list ran to a
     // fixpoint above, so the per-shape label sets below are exact.
     emitRunDirectOverrides(clb);
+    // W13-4: additive 2-lane Addr# adapters plus their runDirectAddr*
+    // overrides. The block list is final here, so both the per-entry worker
+    // set and the per-shape override sets are exact. Standard b<N>/$direct
+    // methods emitted above are untouched.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.addr2Capable) {
+        owner = b.owner;
+        clb.withMethodBody(AddrAbiLowering.addr2WorkerName(b.label),
+            addr2WorkerMt(b.addr2Addrs, b.addr2Words),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL,
+            cb -> emitAddr2Adapter(cb, b));
+      }
+    }
+    emitRunDirectAddrOverrides(clb);
     if (!failures.isEmpty()) {
       throw new RuntimeException(failures.get(0));
     }
@@ -2872,6 +2916,15 @@ final class Codegen {
     {0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {0, 2}, {0, 3}, {1, 1}, {2, 1}, {1, 2},
   };
 
+  /**
+   * W13-4: 2-lane {@code Addr#} shapes with a {@code Code.runDirectAddr*}
+   * override and a matching {@code b<N>$addr2} worker: {@code (addresses,
+   * words)} where addresses is 1-2 and words is 0-1.
+   */
+  private static final int[][] RUN_DIRECT_ADDR_SHAPES = {
+    {1, 0}, {2, 0}, {1, 1}, {2, 1},
+  };
+
   /** Whether any directCapable entry has exactly {@code (words, refs)} lanes. */
   private boolean hasDirectShape(int words, int refs) {
     for (BlockSpec b : blocks) {
@@ -2930,6 +2983,103 @@ final class Codegen {
       return "invokeDirectW1R2";
     }
     return null;
+  }
+
+  /**
+   * W13-4: classify entry formals into a 2-lane {@code Addr#} shape. Returns
+   * {@code {nAddr, nWord}} when the formals are exactly 1-2 single-rep
+   * {@code Addr#} formals plus at most one single-word formal (void formals
+   * skipped, formal order arbitrary), matching one of the four
+   * {@code Code.runDirectAddr*} shapes; null otherwise. The 2-lane worker
+   * binds the addresses in formal order ({@code o1/t1} is the first
+   * {@code Addr#} formal), so the adapter is order-independent.
+   */
+  static int[] addr2Shape(List<Binder> formals) {
+    int nAddr = 0;
+    int nWord = 0;
+    for (Binder b : formals) {
+      if (isVoidFormal(b)) {
+        continue;
+      }
+      List<Rep> reps = b.reps();
+      if (reps.size() != 1) {
+        return null;
+      }
+      Rep r = reps.get(0);
+      if (r == Rep.ADDR) {
+        nAddr++;
+      } else if (!r.isRef() && !r.isVoid()) {
+        nWord++;
+      } else {
+        return null;
+      }
+    }
+    if (nWord > 1 || nAddr < 1 || nAddr > 2) {
+      return null;
+    }
+    if (!((nAddr == 1 && nWord == 0) || (nAddr == 2 && nWord == 0)
+        || (nAddr == 1 && nWord == 1) || (nAddr == 2 && nWord == 1))) {
+      return null;
+    }
+    return new int[] {nAddr, nWord};
+  }
+
+  /** The {@code Code.runDirectAddr*} override name for an (addresses, words) shape. */
+  private static String runDirectAddrName(int addrs, int words) {
+    if (addrs == 1 && words == 0) {
+      return "runDirectAddr";
+    }
+    if (addrs == 2 && words == 0) {
+      return "runDirectAddr2";
+    }
+    if (addrs == 1 && words == 1) {
+      return "runDirectAddrW1";
+    }
+    if (addrs == 2 && words == 1) {
+      return "runDirectAddr2W1";
+    }
+    throw new IllegalArgumentException("no runDirectAddr shape for " + addrs + " addrs, " + words + " words");
+  }
+
+  /** Method type of a {@code Code.runDirectAddr*} override: {@code (int, Fiber, (Object, long) * addrs, long * words) -> int}. */
+  private static MethodTypeDesc runDirectAddrMt(int addrs, int words) {
+    ClassDesc[] params = new ClassDesc[2 + addrs * 2 + words];
+    params[0] = CD_int;
+    params[1] = CD_FIBER;
+    int i = 2;
+    for (int a = 0; a < addrs; a++) {
+      params[i++] = CD_Object;
+      params[i++] = CD_long;
+    }
+    for (int w = 0; w < words; w++) {
+      params[i++] = CD_long;
+    }
+    return MethodTypeDesc.of(CD_int, params);
+  }
+
+  /** Method type of a {@code b<N>$addr2} worker: {@code (Fiber, (Object, long) * addrs, long * words) -> int}. */
+  private static MethodTypeDesc addr2WorkerMt(int addrs, int words) {
+    ClassDesc[] params = new ClassDesc[1 + addrs * 2 + words];
+    params[0] = CD_FIBER;
+    int i = 1;
+    for (int a = 0; a < addrs; a++) {
+      params[i++] = CD_Object;
+      params[i++] = CD_long;
+    }
+    for (int w = 0; w < words; w++) {
+      params[i++] = CD_long;
+    }
+    return MethodTypeDesc.of(CD_int, params);
+  }
+
+  /** Whether any {@code addr2Capable} entry has exactly the (addresses, words) shape. */
+  private boolean hasAddr2Shape(int addrs, int words) {
+    for (BlockSpec b : blocks) {
+      if (b.addr2Capable && b.addr2Addrs == addrs && b.addr2Words == words) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Method type of a {@code Code.runDirect*} override: {@code (int, Fiber, words.., refs..) -> int}. */
@@ -3035,6 +3185,133 @@ final class Codegen {
     }
   }
 
+  /**
+   * W13-4: emit one {@code Code.runDirectAddr*} override per 2-lane shape
+   * with an {@code addr2Capable} entry. Each override switches on the label
+   * into the matching public {@code b<N>$addr2} adapter with zero
+   * {@code f.w[]}/{@code f.r[]} traffic; labels without a 2-lane entry of
+   * that shape fall back to {@code super} (lane staging plus {@code run}),
+   * so hand-built callees keep working. Same safe-point discipline as the
+   * scalar overrides: these run only under a {@link Fiber#tryEnterDirect}
+   * grant held by the caller.
+   */
+  private void emitRunDirectAddrOverrides(ClassBuilder clb) {
+    for (int[] shape : RUN_DIRECT_ADDR_SHAPES) {
+      int na = shape[0];
+      int nw = shape[1];
+      List<BlockSpec> matching = new ArrayList<>();
+      for (BlockSpec b : blocks) {
+        if (b.addr2Capable && b.addr2Addrs == na && b.addr2Words == nw) {
+          matching.add(b);
+        }
+      }
+      if (matching.isEmpty()) {
+        continue;
+      }
+      String name = runDirectAddrName(na, nw);
+      MethodTypeDesc mt = runDirectAddrMt(na, nw);
+      clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
+        Label bad = cb.newLabel();
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+        List<Label> targets = new ArrayList<>();
+        for (BlockSpec b : matching) {
+          Label t = cb.newLabel();
+          targets.add(t);
+          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, t));
+        }
+        cb.iload(1);
+        cb.tableswitch(bad, cases);
+        for (int i = 0; i < matching.size(); i++) {
+          // Per-label arm: (this, fiber, lanes) into b<N>$addr2. The label
+          // int is the dispatch key, never a call argument.
+          cb.labelBinding(targets.get(i));
+          cb.aload(0);
+          cb.aload(2);
+          loadAddr2Scalars(cb, na, nw);
+          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$addr2",
+              addr2WorkerMt(na, nw));
+          cb.ireturn();
+        }
+        // Fallback: (this, label, fiber, lanes) into super, which stages
+        // the lanes into the registers and bounces through run.
+        cb.labelBinding(bad);
+        cb.aload(0);
+        cb.iload(1);
+        cb.aload(2);
+        loadAddr2Scalars(cb, na, nw);
+        cb.invokespecial(CD_CODE, name, mt);
+        cb.ireturn();
+      });
+    }
+  }
+
+  /**
+   * Load the 2-lane scalars of a {@code runDirectAddr*} frame. The frame is
+   * {@code (int label, Fiber fiber, (owner, offset) * addrs, words..)}, so
+   * the first scalar lives in slot 3. Shared by the per-label arms (which
+   * add their own receiver prefix) and the {@code super} fallback.
+   */
+  private static void loadAddr2Scalars(CodeBuilder cb, int addrs, int words) {
+    int s = 3;
+    for (int a = 0; a < addrs; a++) {
+      cb.aload(s++);
+      cb.lload(s);
+      s += 2;
+    }
+    for (int w = 0; w < words; w++) {
+      cb.lload(s);
+      s += 2;
+    }
+  }
+
+  /**
+   * W13-4: emit the body of a {@code b<N>$addr2} adapter. The worker takes
+   * the entry's addresses as {@code (Object owner, long offset)} lane pairs
+   * (then word formals), boxes each pair once via {@code Addr.box} (whose
+   * null/pure singleton fast path keeps the steady state allocation-free),
+   * and tail-calls the entry's own {@code b<N>$direct} in scalar
+   * (words-first) order. The Haskell body is shared verbatim with the
+   * boxed paths: no semantic divergence is possible by construction.
+   */
+  private void emitAddr2Adapter(CodeBuilder cb, BlockSpec b) {
+    int addrs = b.addr2Addrs;
+    int words = b.addr2Words;
+    // Param slots: this=0, fiber=1, then (owner, offset) per address, then words.
+    int s = 2;
+    int[] owners = new int[addrs];
+    int[] offsets = new int[addrs];
+    for (int a = 0; a < addrs; a++) {
+      owners[a] = s++;
+      offsets[a] = s;
+      s += 2;
+    }
+    int[] wordSlots = new int[words];
+    for (int w = 0; w < words; w++) {
+      wordSlots[w] = s;
+      s += 2;
+    }
+    // Box each lane pair into a scratch ref local past the params.
+    int scratch = s;
+    for (int a = 0; a < addrs; a++) {
+      cb.aload(owners[a]);
+      cb.lload(offsets[a]);
+      AddrAbiLowering.emitBoxAddr(cb);
+      cb.astore(scratch + a);
+    }
+    // Tail-call the entry's own $direct in scalar (words-first) order.
+    cb.aload(0);
+    cb.aload(1);
+    for (int w = 0; w < words; w++) {
+      cb.lload(wordSlots[w]);
+    }
+    for (int a = 0; a < addrs; a++) {
+      cb.aload(scratch + a);
+    }
+    cb.invokevirtual(thisClass, "b" + b.label + "$direct",
+        directMt(b.directWords, b.directRefs));
+    cb.ireturn();
+  }
+
   private void entryBlock(Ident fn, Closure cl) {
     entryBlock(fn, cl, null);
   }
@@ -3060,6 +3337,16 @@ final class Codegen {
       // wrapper never yields: registers are fully read before the call).
       spec.directWords = lanes[0];
       spec.directRefs = lanes[1];
+      // W13-4 2-lane Addr# worker: when the formals match one of the four
+      // Code.runDirectAddr* shapes, the additive b<N>$addr2 adapter (lanes
+      // -> box -> $direct) is emitted alongside. b<N>, $direct and the Info
+      // entrypoints are untouched: Pap and boot-archive callers keep working.
+      int[] addr2 = addr2Shape(cl.args());
+      if (addr2 != null) {
+        spec.addr2Capable = true;
+        spec.addr2Addrs = addr2[0];
+        spec.addr2Words = addr2[1];
+      }
       spec.body = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.smallFrame = isSmallFrameTarget(cl);
@@ -5196,7 +5483,11 @@ final class Codegen {
           }
         }
         // Two fused operands would need two transients or a two-sided
-        // helper: refuse so the caller materializes normally.
+        // helper: refuse so the caller materializes normally. (W13-4
+        // probed a two-sided 2-lane emitter here and reverted it: the
+        // case/block machinery never delivers both transients to one
+        // primop block, so the permission would be dead and the single
+        // path must keep seeing at most one fused operand.)
         yield fused <= 1;
       }
       case TickE t -> plusUsesFusible(t.body(), env, prot, scope);
@@ -5483,8 +5774,8 @@ final class Codegen {
     ClassLimits.requireMethodCode(
         owner == null ? op.op().name() : owner.pretty(), 64 + args.size() * 8);
     String name = op.op().name();
-    // Narrow/wide group dispatch first (element scaling lives in the helper).
     if (isReadGroup(name)) {
+      // Narrow/wide group dispatch first (element scaling lives in the helper).
       emitFusedRead(name, args, resolved, m);
     } else if (isWriteGroup(name)) {
       emitFusedWrite(name, args, resolved, m);

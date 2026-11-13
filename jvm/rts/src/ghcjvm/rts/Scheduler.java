@@ -1113,6 +1113,13 @@ public final class Scheduler implements Waker {
       RtsSwitchPoints.invalidateSingleCapability();
     }
     caps.get(capId).casBind(Thread.currentThread());
+    if (capId == 0 && RtsSwitchPoints.isSingleCapability()) {
+      // W13-4: capability 0 starting under the single speculation claims
+      // the ByteArray zero-epoch Tier-0 lane for this carrier thread.
+      // casBind above throws on contention, so reaching here proves this
+      // thread owns capability 0.
+      RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+    }
   }
 
   /**
@@ -1125,11 +1132,22 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("capId");
     }
     caps.get(capId).casUnbind(Thread.currentThread());
+    if (capId == 0) {
+      // W13-4: leaving capability 0 releases the Tier-0 lane when this
+      // thread still holds it (idempotent; a stolen/replaced registration
+      // is left alone by thread-identity check).
+      RtsSwitchPoints.clearSingleCarrier(Thread.currentThread());
+    }
   }
 
   /** Clear carrier if {@code self} still owns it. */
   private void unbindCarrier(Capability c, Thread self) {
     c.casUnbind(self);
+    if (c.id == 0) {
+      // W13-4: idle-step releases of capability 0 also drop the Tier-0
+      // lane; the next bind re-claims it while the speculation holds.
+      RtsSwitchPoints.clearSingleCarrier(self);
+    }
   }
 
   /** Release any other capabilities still held by {@code self} (RR move). */

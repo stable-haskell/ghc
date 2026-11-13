@@ -184,10 +184,31 @@ public final class Wave3CodegenPerfCheck {
   }
 
   private static List<MethodModel> blockMethods(ClassModel cm) {
+    // Block methods are exactly b<N>: the scalar entry adapters (Wave 11)
+    // and the 2-lane entry adapters (Wave 13) share the b<N> prefix but
+    // are entry adapters, not outlined blocks.
     List<MethodModel> out = new ArrayList<>();
     for (MethodModel m : cm.methods()) {
       String name = m.methodName().stringValue();
-      if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+      if (name.matches("b[0-9]+")) {
+        out.add(m);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Body-carrying methods for loop-feature scans: exact b<N> blocks plus
+   * their scalar-entry twins. A direct-capable entry runs its whole body
+   * (backedge, fuel poll, Con dispatch) in the twin while b<N> stays a thin
+   * wrapper, so feature scans must see both spellings. Counts still use
+   * blockMethods: adapters are not outlined blocks.
+   */
+  private static List<MethodModel> blockBodies(ClassModel cm) {
+    List<MethodModel> out = new ArrayList<>();
+    for (MethodModel m : cm.methods()) {
+      String name = m.methodName().stringValue();
+      if (name.matches("b[0-9]+") || name.matches("b[0-9]+[$]direct")) {
         out.add(m);
       }
     }
@@ -343,7 +364,7 @@ public final class Wave3CodegenPerfCheck {
       check("w31: sum loop is two blocks", blocks.size() == 2,
           "blocks=" + blocks.size());
       MethodModel loop = null;
-      for (MethodModel b : blocks) {
+      for (MethodModel b : blockBodies(cm)) {
         if (hasGoto(b) && hasFuelPoll(b)) {
           loop = b;
         }
@@ -488,7 +509,7 @@ public final class Wave3CodegenPerfCheck {
       check("w32: join module is three blocks", blocks.size() == 3,
           "blocks=" + blocks.size());
       List<MethodModel> loopBlocks = new ArrayList<>();
-      for (MethodModel b : blocks) {
+      for (MethodModel b : blockBodies(cm)) {
         if (hasGoto(b) && hasFuelPoll(b)) {
           loopBlocks.add(b);
         }

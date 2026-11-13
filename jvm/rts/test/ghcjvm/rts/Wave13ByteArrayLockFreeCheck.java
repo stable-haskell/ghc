@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -22,6 +23,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * fixed seed), a B4 narrow-cover-CAS vs plain-write transition leg, and a
  * warm fast-vs-slow throughput report for
  * {@code readInt8}/{@code writeInt8}/{@code copy}/{@code compare}.
+ *
+ * <p>Wave 13-4 adds the single-carrier Scheduler Tier-0 leg: a {@code
+ * Scheduler(1)} capability-0 run registers its carrier thread, proving the
+ * zero-epoch lane is taken there (exact values, sub-epoch band, clean
+ * release), while every standalone leg keeps the null registration and
+ * therefore exercises EPOCH quiescence.
  *
  * <p>Run: {@code timeout 300 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.Wave13ByteArrayLockFreeCheck}. Prints one ok line per check
@@ -52,6 +59,7 @@ public final class Wave13ByteArrayLockFreeCheck {
     b3ShrinkVsWritersStress();
     b4NarrowCoverTransition();
     disjointFastLanes();
+    singleCarrierSchedulerTier0();
     throughputReport();
     System.out.println("wave13-bytearray-lockfree " + checks);
   }
@@ -553,6 +561,101 @@ public final class Wave13ByteArrayLockFreeCheck {
       }
     }
     check("disjoint fast lanes clean", lanesClean);
+  }
+
+  // ------------------------------------------------------------------
+  // W13-4: single-carrier Scheduler Tier-0 leg.
+  //
+  // A Scheduler(1) capability-0 run registers its carrier thread while the
+  // single-capability speculation holds, so scalar ops on that thread take
+  // the zero-epoch Tier-0 lane instead of the two EPOCH barriers. This leg
+  // proves the gate is actually taken on the carrier (not merely fast),
+  // values stay exact, the per-op cost stays in the sub-epoch band, and
+  // the registration is released when capability 0 finishes (later ops
+  // degrade to the epoch path). All earlier legs run with a null
+  // registration, which is why they exercise EPOCH quiescence above.
+  // ------------------------------------------------------------------
+
+  private static void singleCarrierSchedulerTier0() throws Throwable {
+    RtsSwitchPoints.resetForTests();
+    Scheduler s = new Scheduler(1);
+    ByteArray ba = new ByteArray(4_096);
+    for (int i = 0; i < 4_096; i++) {
+      ba.writeInt8(i, (byte) (i * 31 + 7));
+    }
+    AtomicReference<Throwable> fault = new AtomicReference<>();
+    AtomicBoolean gateTaken = new AtomicBoolean(false);
+    AtomicLong writeNs = new AtomicLong(-1);
+    AtomicLong readNs = new AtomicLong(-1);
+    Thread carrier = new Thread(() -> {
+      try {
+        s.bindCarrier(0);
+        try {
+          // The Tier-0 gate must hold for every op below: this thread is
+          // the registered single carrier, single-capability holds
+          // (Scheduler(1) never invalidates), and no pin/shrink ran here.
+          if (!(Thread.currentThread() == RtsSwitchPoints.singleCarrierThread()
+              && RtsSwitchPoints.isSingleCapability()
+              && RtsSwitchPoints.isNoPinOrShrink())) {
+            throw new AssertionError("tier-0 gate not taken on carrier");
+          }
+          gateTaken.set(true);
+          int iters = 2_000_000;
+          for (int k = 0; k < 200_000; k++) {
+            ba.writeInt8(k & 0xFFF, (byte) k);
+            sink = ba.readInt8(k & 0xFFF);
+          }
+          long t0 = System.nanoTime();
+          for (int k = 0; k < iters; k++) {
+            ba.writeInt8(k & 0xFFF, (byte) k);
+          }
+          long t1 = System.nanoTime();
+          long sum = 0;
+          for (int k = 0; k < iters; k++) {
+            sum += ba.readInt8(k & 0xFFF);
+          }
+          long t2 = System.nanoTime();
+          sink = sum;
+          writeNs.set((t1 - t0) / iters);
+          readNs.set((t2 - t1) / iters);
+          // Exactness on the Tier-0 lane: a full deterministic pattern.
+          for (int i = 0; i < 4_096; i++) {
+            ba.writeInt8(i, (byte) (i * 3 + 1));
+          }
+          for (int i = 0; i < 4_096; i++) {
+            if (ba.readInt8(i) != (byte) (i * 3 + 1)) {
+              throw new AssertionError("tier-0 value corrupted at " + i);
+            }
+          }
+        } finally {
+          s.unbindCarrier(0);
+        }
+      } catch (Throwable thrown) {
+        fault.compareAndSet(null, thrown);
+      }
+    });
+    carrier.setDaemon(true);
+    carrier.start();
+    carrier.join(120_000);
+    if (fault.get() != null) {
+      throw new AssertionError("single-carrier tier-0 fault", fault.get());
+    }
+    check("single-carrier finished", !carrier.isAlive());
+    check("tier-0 gate taken on carrier", gateTaken.get());
+    check("tier-0 registration released after unbind",
+        RtsSwitchPoints.singleCarrierThread() == null);
+    check("guard still true (no pin/shrink)", RtsSwitchPoints.isNoPinOrShrink());
+    double w = writeNs.get();
+    double r = readNs.get();
+    System.out.println(String.format(
+        "w13-tier0 writeInt8 %.2fns/op readInt8 %.2fns/op", w, r));
+    // Sub-epoch band: the slow pin-monitor path costs an order of magnitude
+    // more per op on normal hardware, so this bound catches a silent Tier-0
+    // miss (e.g. epoch barriers accidentally retained). The primary proof
+    // that the Tier-0 lane is taken is the gate assertion above; the bound
+    // stays generous so loaded gate machines do not flake on timing noise.
+    check("tier-0 write sub-epoch (ns/op=" + w + ")", w >= 0 && w < 8.0);
+    check("tier-0 read sub-epoch (ns/op=" + r + ")", r >= 0 && r < 8.0);
   }
 
   // ------------------------------------------------------------------

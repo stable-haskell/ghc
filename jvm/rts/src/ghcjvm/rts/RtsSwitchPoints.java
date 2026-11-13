@@ -98,6 +98,56 @@ public final class RtsSwitchPoints {
     return singleCapabilityActive;
   }
 
+  /**
+   * W13-4 single-carrier fast path: the one thread allowed to take the
+   * zero-epoch Tier-0 lane in {@code ByteArray} scalar ops. Set only while a
+   * Scheduler capability-0 run holds the single-capability speculation on
+   * this thread (see {@code Scheduler.bindCarrier}); null everywhere else:
+   * standalone multi-threaded unit tests, carriers {@code >= 1}, FFM
+   * upcalls on foreign threads, and bound threads never register. A single
+   * carrier cannot {@code pin()} or {@code shrink()} while itself
+   * mid-{@code readInt8}/{@code writeInt8} (same-thread sequentiality), so
+   * the epoch barriers are dead weight there; the epoch still guards every
+   * other thread, including all standalone-test threads (registration null).
+   *
+   * <p>Contract: the registration is non-null only during Scheduler runs,
+   * where {@code pin()}/{@code shrink()}/{@code resize()} are guest RTS ops
+   * executing only on capability carriers. An off-carrier raw Java thread
+   * mutating lifecycle state during a registered run is outside the guest
+   * contract (no happens-before exists for it even under the epoch).
+   */
+  private static volatile Thread singleCarrierThread;
+
+  /** The registered single-carrier thread, or null outside Scheduler runs. */
+  static Thread singleCarrierThread() {
+    return singleCarrierThread;
+  }
+
+  /** Claim the Tier-0 lane (capability 0 start under single speculation). */
+  static void registerSingleCarrier(Thread t) {
+    singleCarrierThread = t;
+  }
+
+  /** Release the Tier-0 lane when the carrier still holds it (idempotent). */
+  static void clearSingleCarrier(Thread t) {
+    if (singleCarrierThread == t) {
+      singleCarrierThread = null;
+    }
+  }
+
+  /**
+   * W13-4 Tier-0 gate: true only on the registered single-carrier thread
+   * while both the single-capability and the no-pin-or-shrink speculations
+   * hold. The loser of any registration race fails the thread-identity
+   * check and takes the epoch path, so the gate fails safe toward the
+   * epoch everywhere except the one registered carrier.
+   */
+  static boolean isSingleCarrierFast() {
+    return Thread.currentThread() == singleCarrierThread
+        && isSingleCapability()
+        && isNoPinOrShrink();
+  }
+
   /** True while no {@code ByteArray} has ever been pinned-from-unpinned or shrunk. */
   public static boolean isNoPinOrShrink() {
     return noPinOrShrink;
@@ -153,6 +203,12 @@ public final class RtsSwitchPoints {
         return;
       }
       singleCapabilityActive = false;
+      // W13-4: drop the Tier-0 registration BEFORE the SwitchPoint flips,
+      // so no thread can observe (single valid, stale carrier) afterwards.
+      // Runs before starting capability >= 2 and before off-carrier FFM
+      // upcall / bound-thread entry; the loser of any registration race
+      // fails the thread-identity check and takes the epoch path.
+      singleCarrierThread = null;
       SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleCapability});
     }
   }
@@ -220,6 +276,9 @@ public final class RtsSwitchPoints {
    */
   static void resetForTests() {
     synchronized (LOCK) {
+      // W13-4: standalone unit-test threads never register, so the Tier-0
+      // lane starts closed on every reset (epoch quiescence by default).
+      singleCarrierThread = null;
       singleCapabilityActive = true;
       noPinOrShrink = true;
       noCompactRegions = true;

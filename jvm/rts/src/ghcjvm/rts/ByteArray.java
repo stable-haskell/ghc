@@ -523,10 +523,25 @@ public final class ByteArray {
    * and re-checks {@link #usePinViewLocked()}.
    */
   public byte readInt8(int i) {
-    // D2a: single-byte segment load inside the epoch (lifecycle quiescence
-    // drains in-epoch ops before any pin-copy/shrink-zero, so the access
-    // cannot land late; the post-enter re-check rejects late entrants).
-    if (RtsSwitchPoints.isNoPinOrShrink()) {
+    // W13-4 Tier-0: on the registered single-carrier thread with both
+    // speculations live, no other thread can pin()/shrink()/resize() this
+    // array mid-op (same-thread sequentiality plus the guest RTS
+    // carrier-only lifecycle contract), so the two epoch barriers are dead
+    // weight: serve the fast view directly. Everywhere else (registration
+    // null, multi-carrier, post-invalidation) the epoch path below applies
+    // unchanged; misses fall through to the guarded slow path identically.
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      MemorySegment fast = heapViewFast();
+      if (fast != null) {
+        int len = logical.value;
+        if (i >= 0 && (long) i + 1 <= len) {
+          return fast.get(ValueLayout.JAVA_BYTE, (long) i);
+        }
+      }
+    } else if (RtsSwitchPoints.isNoPinOrShrink()) {
+      // D2a: single-byte segment load inside the epoch (lifecycle quiescence
+      // drains in-epoch ops before any pin-copy/shrink-zero, so the access
+      // cannot land late; the post-enter re-check rejects late entrants).
       int slot = epochSlot();
       EPOCH.getAndIncrement(slot);
       try {
@@ -554,9 +569,21 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
-    // D2a: single-byte segment store inside the epoch (quiescence-drained
-    // before any pin-copy/shrink-zero, so the store cannot land late).
-    if (RtsSwitchPoints.isNoPinOrShrink()) {
+    // W13-4 Tier-0: same single-carrier reasoning as readInt8 above; the
+    // frozen check is preserved (a frozen alias never takes the Tier-0 store
+    // lane, exactly like the epoch lane below).
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      MemorySegment fast = heapViewFast();
+      if (fast != null && !frozen) {
+        int len = logical.value;
+        if (i >= 0 && (long) i + 1 <= len) {
+          fast.set(ValueLayout.JAVA_BYTE, (long) i, v);
+          return;
+        }
+      }
+    } else if (RtsSwitchPoints.isNoPinOrShrink()) {
+      // D2a: single-byte segment store inside the epoch (quiescence-drained
+      // before any pin-copy/shrink-zero, so the store cannot land late).
       int slot = epochSlot();
       EPOCH.getAndIncrement(slot);
       try {

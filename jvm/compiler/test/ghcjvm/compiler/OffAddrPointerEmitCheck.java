@@ -44,15 +44,17 @@ import java.util.Set;
  * (index reads call {@code Addr.readAddrOff}; Word8As views call {@code
  * OffAddrPointerOps}; {@code addr2Int#} is a lone {@code getfield token}
  * with zero invokes; {@code int2Addr#} is a lone {@code Addr.pure} call),
- * and behavior is run: zero-cell null loads, unregistered/stale refusals
- * with exact messages, Word8As scale probes, write-then-read honesty,
- * bit-exact coercion roundtrips, and fail-closed negatives on every
- * emitter.
+ * and behavior is run: zero-cell null loads, raw-poke unregistered
+ * refusals with exact messages, Word8As scale probes, installing-store
+ * write-then-read honesty (registered roundtrip with exact owner and
+ * offset), bit-exact coercion roundtrips, and fail-closed negatives on
+ * every emitter.
  *
- * <p>Registered-cell roundtrips need the package-private install API, so
- * they live in {@code ghcjvm.rts.OffAddrPointerCheck} (same underlying
- * methods this check pins the emitters to); this check covers everything
- * reachable without registration. Refusal fixtures and the inline
+ * <p>Registered-cell roundtrips via the explicit install API live in
+ * {@code ghcjvm.rts.OffAddrPointerCheck} (same underlying methods this
+ * check pins the emitters to); typed stores register inline since Goal
+ * 0024 Iconv18, so this check also covers their write-then-read
+ * roundtrip. Refusal fixtures and the inline
  * admission battery are regime-aware: pre-integration every admission
  * refuses naming the missing support, post-integration malformed shapes
  * refuse as shape mismatches.
@@ -430,26 +432,22 @@ public final class OffAddrPointerEmitCheck {
         NativeSegment target = new NativeSegment(16)) {
       fill(seg, 0);
       Addr base = seg.addr(0);
-      // Emitted element write stores absolute bits; the emitted read then
-      // refuses (guest words are untrusted).
+      // Emitted element write stores absolute bits and registers the typed
+      // cell (installing F-A2 store since Goal 0024 Iconv18); the emitted
+      // read loads it back with exact owner and offset. Raw words poked
+      // past the typed store still refuse (unregisteredRefusals below).
       writeAddr(s.writeAddr(), base, 1, target.addr(4));
       check("honest-elem-bits", seg.getLong(8) == target.baseAddress() + 4);
-      try {
-        readAddr(s.indexAddr(), base, 1);
-        throw new AssertionError("elem written word loaded without registration");
-      } catch (IllegalStateException e) {
-        check("honest-elem-stale", e.getMessage() != null
-            && e.getMessage().contains("unregistered pointer cell"));
-      }
+      Addr elem = readAddr(s.indexAddr(), base, 1);
+      check("honest-elem-registered owner=" + elem.owner + " token=" + elem.token,
+          elem.profile() == Addr.Profile.NATIVE
+              && elem.owner == target && elem.token == 4);
       writeAddr(s.writeWord8(), base, 16, target.addr(0));
       check("honest-at-bits", seg.getLong(16) == target.baseAddress());
-      try {
-        readAddr(s.readWord8(), base, 16);
-        throw new AssertionError("at written word loaded without registration");
-      } catch (IllegalStateException e) {
-        check("honest-at-stale", e.getMessage() != null
-            && e.getMessage().contains("unregistered pointer cell"));
-      }
+      Addr at = readAddr(s.readWord8(), base, 16);
+      check("honest-at-registered owner=" + at.owner + " token=" + at.token,
+          at.profile() == Addr.Profile.NATIVE
+              && at.owner == target && at.token == 0);
       // Null writes store zero and read back null on both views.
       writeAddr(s.writeAddr(), base, 0, Addr.nullAddr());
       check("honest-elem-null", seg.getLong(0) == 0

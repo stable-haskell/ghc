@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Addr;
 import ghcjvm.rts.Apply;
 import ghcjvm.rts.ApplyBootstrap;
 import ghcjvm.rts.Code;
@@ -52,6 +53,11 @@ import java.util.Map;
  * megamorphic stability (6 shapes, stable target after transition), thunk
  * fall-through, over/under-saturation parity with {@link Apply}, and a warm
  * {@code invokedynamic} vs {@code Apply.applyRef} microbenchmark.
+ *
+ * <p>Wave 13-4 adds the {@code b<N>$addr2} 2-lane worker leg: an
+ * {@code (Addr#, Int#)} entry emits the unboxed worker plus the
+ * {@code Code.runDirectAddrW1} override, and the override dispatches to the
+ * same value as the boxed {@code Info} path.
  */
 public final class Wave13IndyPicAndLoaderCheck {
   private Wave13IndyPicAndLoaderCheck() {}
@@ -106,6 +112,11 @@ public final class Wave13IndyPicAndLoaderCheck {
       indyEmissionAndRun();
     } catch (Throwable t) {
       check("w13: indy emission runs", false, String.valueOf(t));
+    }
+    try {
+      addr2WorkerAndOverride();
+    } catch (Throwable t) {
+      check("w13: addr2 worker runs", false, String.valueOf(t));
     }
     try {
       picMononorphic();
@@ -558,6 +569,63 @@ public final class Wave13IndyPicAndLoaderCheck {
     List<String> legacy = staticApplyCalls(bytes);
     check("w13: " + module.toLowerCase() + " has no invokestatic Apply",
         legacy.isEmpty(), String.valueOf(legacy));
+  }
+
+  /**
+   * W13-4: an {@code (Addr#, Int#)} entry emits the 2-lane
+   * {@code b<N>$addr2} worker and the {@code Code.runDirectAddrW1}
+   * override; the override dispatches to the same token as the boxed
+   * {@code Info} path while {@code b<N>}, {@code $direct} and the
+   * {@code Info} entrypoint stay intact for {@code Pap}/boot-archive
+   * callers. The body ({@code addr2Int#}) reads only the address lanes,
+   * so the word formal proves the words-last worker ordering.
+   */
+  private static void addr2WorkerAndOverride() throws Exception {
+    String module = "W13Addr2";
+    List<Object> formals = List.of(formal("a", List.of("addr")),
+        formal("w", List.of("int")));
+    Object body = Map.of("e", "op",
+        "op", Map.of("k", "primop", "name", "addr2Int#"),
+        "args", List.of(var("a")), "result_reps", List.of("int"));
+    Map<String, Object> doc = document(module,
+        List.of(topBind(module, "go", formals, body, List.of("int"))));
+    Path work = Files.createTempDirectory("w13-addr2-");
+    Map<String, byte[]> files = compile(work, module, doc);
+    byte[] bytes = classBytes(files, module);
+    String tag = "w13.addr2";
+    verifyClass(tag, bytes);
+    String internal = "hs/main/" + module;
+    new Loader(classesOnly(files)).verify(internal, internal);
+    List<String> methods = new ArrayList<>();
+    List<String> addr2 = new ArrayList<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      String name = m.methodName().stringValue();
+      methods.add(name);
+      if (name.endsWith("$addr2")) {
+        addr2.add(name);
+      }
+    }
+    check(tag + ".addr2-worker", addr2.size() == 1, String.valueOf(methods));
+    check(tag + ".direct-override", methods.contains("runDirectAddrW1"),
+        String.valueOf(methods));
+    check(tag + ".boxed-entrypoints-intact",
+        methods.stream().anyMatch(n -> n.endsWith("$direct"))
+            && methods.stream().anyMatch(n -> n.startsWith("b") && !n.contains("$")),
+        String.valueOf(methods));
+    // Runtime parity: the override runs the body straight to the token;
+    // the boxed Info path answers identically.
+    Info entry = new Linker(files).link(module, "go", formals.size(),
+        List.of("addr", "int"), List.of("int"));
+    Addr addr = Addr.pure(12345L);
+    RunOutcome boxed = runEntry(entry, new Object[] {addr}, new long[] {7L});
+    check(tag + ".boxed-done", boxed.status == Abi.DONE, "status=" + boxed.status);
+    check(tag + ".boxed-token", boxed.fiber.w[0] == 12345L,
+        "w0=" + boxed.fiber.w[0]);
+    Fiber f = new Fiber(1000, 1 << 20, true);
+    f.pushInfo(Stop.frame(0, 1));
+    int st = entry.code.runDirectAddrW1(entry.label, f, null, 12345L, 7L);
+    check(tag + ".direct-returns", st == Abi.RETURN, "status=" + st);
+    check(tag + ".direct-token", f.w[0] == 12345L, "w0=" + f.w[0]);
   }
 
   // ------------------------------------------------------- PIC behaviour
