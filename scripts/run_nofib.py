@@ -1996,19 +1996,40 @@ def _graal_java_candidates(graal_home: Path | None = None) -> list[str]:
     return candidates
 
 
+def _probe_is_graal_java(exe: str) -> bool:
+    """Return True iff ``exe -version`` identifies a GraalVM runtime."""
+    try:
+        proc = subprocess.run(
+            [exe, "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+    except OSError:
+        return False
+    except subprocess.SubprocessError:
+        return False
+    combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+    return proc.returncode == 0 and "graal" in combined
+
+
 def resolve_graal_java(
     graal_home: Path | None = None,
 ) -> tuple[str | None, Path | None]:
     """GraalVM 25 launcher plus its home, or ``(None, None)`` when absent.
 
     Probes :py:func:`_graal_java_candidates` in order; the first candidate
-    that resolves to a real file (or via ``PATH``) wins, mirroring
-    :py:func:`resolve_java`'s home derivation.
+    that resolves to a real file (or via ``PATH``) and identifies itself as
+    GraalVM under ``java -version`` wins.
     """
     for candidate in _graal_java_candidates(graal_home):
         resolved = shutil.which(candidate) or candidate
         if Path(resolved).is_file() or shutil.which(candidate):
             exe = shutil.which(candidate) or candidate
+            if not _probe_is_graal_java(exe):
+                continue
             home = Path(exe).resolve().parent.parent
             return exe, (home if home.is_dir() else None)
     return None, None
@@ -2021,24 +2042,29 @@ def resolve_java_for_variant(
 ) -> tuple[str, Path | None]:
     """Java launcher plus sandbox home for ``--jvm {temurin,graal}``.
 
-    An explicit ``--java`` always wins. Otherwise ``temurin`` uses
+    An explicit ``--java`` wins, subject to runtime identity verification
+    when ``variant == 'graal'``. Otherwise ``temurin`` uses
     :py:func:`resolve_java`, while ``graal`` probes the GraalVM candidates
-    (:py:func:`resolve_graal_java`) and refuses loudly when no GraalVM tree
-    is installed (silently relabeling Temurin output as ``graal`` is a
-    mislabeling bug, never a fallback).
+    (:py:func:`resolve_graal_java`) and refuses loudly when no verified
+    GraalVM runtime is installed.
     """
+    if variant not in ("temurin", "graal"):
+        raise ValueError(f"unknown JVM variant: {variant!r}")
     if explicit_java:
-        return resolve_java(explicit_java)
+        exe, home = resolve_java(explicit_java)
+        if variant == "graal" and not _probe_is_graal_java(exe):
+            raise RuntimeError(
+                f"--java {exe!r} is not a GraalVM runtime (refusing --jvm graal)"
+            )
+        return exe, home
     if variant == "graal":
         exe, home = resolve_graal_java(graal_home)
         if exe is None:
             raise RuntimeError(
-                "GraalVM launcher not found for --jvm graal; "
-                "pass --graal-home or set GRAALVM_HOME"
+                "verified GraalVM launcher not found for --jvm graal; "
+                "pass --graal-home or set GRAALVM_HOME to a real GraalVM tree"
             )
         return exe, home
-    if variant != "temurin":
-        raise ValueError(f"unknown JVM variant: {variant!r}")
     return resolve_java(None)
 
 

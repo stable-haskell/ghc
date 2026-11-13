@@ -266,11 +266,13 @@ class NofibArgvTests(unittest.TestCase):
 
 
 class GraalResolutionTests(unittest.TestCase):
-    def _fake_graal_home(self, parent: Path) -> Path:
+    def _fake_graal_home(self, parent: Path, banner: str = "OpenJDK Runtime Environment GraalVM CE 25.0.2") -> Path:
         home = parent / "graalvm-25"
         java = home / "bin" / "java"
         java.parent.mkdir(parents=True, exist_ok=True)
-        java.write_text("#!/bin/sh\nexec /usr/bin/true \"$@\"\n")
+        java.write_text(
+            f"#!/bin/sh\nif [ \"$1\" = \"-version\" ]; then echo \"{banner}\" >&2; exit 0; fi\nexec /usr/bin/true \"$@\"\n"
+        )
         java.chmod(0o755)
         return home
 
@@ -293,15 +295,31 @@ class GraalResolutionTests(unittest.TestCase):
                 exe, _ = nofib.resolve_graal_java(None)
             self.assertEqual(exe, str(home / "bin" / "java"))
 
-    def test_explicit_java_wins_over_graal(self) -> None:
+    def test_explicit_java_wins_over_graal_when_verified(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            home = self._fake_graal_home(Path(tmp))
+            home = self._fake_graal_home(Path(tmp) / "a")
+            explicit = self._fake_graal_home(Path(tmp) / "b") / "bin" / "java"
             exe, _ = nofib.resolve_java_for_variant(
-                "graal", graal_home=home, explicit_java="java"
+                "graal", graal_home=home, explicit_java=str(explicit)
             )
-            # Explicit --java routes through resolve_java, not the home.
-            plain, _ = nofib.resolve_java("java")
-            self.assertEqual(exe, plain)
+            self.assertEqual(exe, str(explicit))
+            with self.assertRaises(RuntimeError):
+                nofib.resolve_java_for_variant(
+                    "graal", graal_home=home, explicit_java="/usr/bin/true"
+                )
+
+    def test_fake_non_graal_home_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            zulu = self._fake_graal_home(
+                Path(tmp), banner="OpenJDK Runtime Environment Zulu25.30"
+            )
+            with mock.patch.object(
+                nofib,
+                "_graal_java_candidates",
+                return_value=[str(zulu / "bin" / "java")],
+            ):
+                with self.assertRaises(RuntimeError):
+                    nofib.resolve_java_for_variant("graal", graal_home=zulu)
 
     def test_temurin_uses_resolve_java(self) -> None:
         exe, _ = nofib.resolve_java_for_variant("temurin")
