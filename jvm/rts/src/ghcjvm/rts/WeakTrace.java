@@ -82,6 +82,12 @@ import java.util.List;
  * coordinator scheduling ahead of the synchronous newest-first C finalizers,
  * and clears the holder fields at this safe point. An abort or a budget
  * breach performs zero deaths and clears nothing.
+ *
+ * <p>Candidates arrive stripe by stripe from the intrusive registry (no
+ * global order is assumed); finalizer-free deaths carry no C-finalizer
+ * backing (the record maps it to an immutable empty list) and the ephemeron
+ * {@code key -> value} edge is still propagated while the key is live, so
+ * {@code deRefWeak#} observes the same {@code LIVE -> DEAD} transitions.
  */
 public final class WeakTrace {
   /**
@@ -919,9 +925,17 @@ public final class WeakTrace {
         continue;
       }
       int before = marked.size();
+      // Ephemeron edge: the value stays reachable while the key is, even
+      // for no-finalizer weaks (deRefWeak# observes the value), so the
+      // value is always traced here.
       traceStrong(w.value(), marked, ledger, ctx);
-      if (w.action() != null) {
-        traceStrong(w.action(), marked, ledger, ctx);
+      // No-finalizer fast path: skip the action read entirely when the
+      // weak carries no Haskell action and no attached C finalizer.
+      if (w.hasAnyFinalizer()) {
+        Object action = w.action();
+        if (action != null) {
+          traceStrong(action, marked, ledger, ctx);
+        }
       }
       changed |= marked.size() > before;
     }
