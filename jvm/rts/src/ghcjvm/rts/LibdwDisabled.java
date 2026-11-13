@@ -152,7 +152,7 @@ public final class LibdwDisabled {
 
   private static void requireFunction(Object fn, long token, String what) {
     if (!(fn instanceof Addr a)
-        || a.profile != Addr.Profile.PURE
+        || a.profile() != Addr.Profile.PURE
         || a.token != token) {
       throw new IllegalStateException(
           "REFUSED: LibdwDisabled " + what + " invoked through an unknown function address");

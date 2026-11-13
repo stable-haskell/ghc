@@ -220,7 +220,7 @@ public final class StackDecodeItbl {
    */
   public static ImagePair lookupImageByKey(Addr key) {
     Objects.requireNonNull(key, "null IPE key");
-    if (key.profile != Addr.Profile.NATIVE || key.token != KEY_OFFSET_BYTES) {
+    if (key.profile() != Addr.Profile.NATIVE || key.token != KEY_OFFSET_BYTES) {
       return null;
     }
     if (!(key.owner instanceof NativeSegment seg) || seg.isClosed()) {

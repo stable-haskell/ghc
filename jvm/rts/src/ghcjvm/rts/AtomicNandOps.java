@@ -91,7 +91,7 @@ public final class AtomicNandOps {
    * {@link Addr#casWord} (early return, never a divergent message).
    */
   private static void refuseIfReadOnly(Addr address, String operation) {
-    if (address.profile != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment seg)) {
+    if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment seg)) {
       return;
     }
     if (seg.isClosed()) {

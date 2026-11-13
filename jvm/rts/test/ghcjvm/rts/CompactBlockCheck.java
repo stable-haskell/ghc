@@ -141,12 +141,12 @@ public final class CompactBlockCheck {
 
   private static boolean isNullAddr(Object value) {
     return value instanceof Addr addr
-        && addr.profile == Addr.Profile.PURE
+        && addr.profile() == Addr.Profile.PURE
         && addr.token == 0L;
   }
 
   private static long pureToken(Object value) {
-    if (!(value instanceof Addr addr) || addr.profile != Addr.Profile.PURE) {
+    if (!(value instanceof Addr addr) || addr.profile() != Addr.Profile.PURE) {
       throw new AssertionError("not a pure Addr: " + value);
     }
     return addr.token;
@@ -401,7 +401,7 @@ public final class CompactBlockCheck {
     check("first status", CompactBlockOps.firstBlock(f, region) == Abi.RETURN);
     Object first = f.r[0];
     check("first handle is pure", first instanceof Addr
-        && ((Addr) first).profile == Addr.Profile.PURE);
+        && ((Addr) first).profile() == Addr.Profile.PURE);
     check("first handle nonzero", pureToken(first) != 0L);
     eq("first utilized", f.w[0], 104L);
     f = fiber();
@@ -575,7 +575,7 @@ public final class CompactBlockCheck {
 
   private static long importBytes(Object handle) {
     Addr addr = (Addr) handle;
-    check("import handle native", addr.profile == Addr.Profile.NATIVE && addr.token == 0L);
+    check("import handle native", addr.profile() == Addr.Profile.NATIVE && addr.token == 0L);
     return ((NativeSegment) addr.owner).byteSize();
   }
 

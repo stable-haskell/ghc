@@ -466,7 +466,7 @@ public final class CompactBlockEmitCheck {
     f.r[0] = region;
     expectDone("first tail", f);
     check("first tail handle", f.r[0] instanceof Addr
-        && ((Addr) f.r[0]).profile == Addr.Profile.PURE && ((Addr) f.r[0]).token != 0L);
+        && ((Addr) f.r[0]).profile() == Addr.Profile.PURE && ((Addr) f.r[0]).token != 0L);
     check("first tail utilized", f.w[0] == 104L);
 
     Generated nonTail = emit("FirstBlock", op, fullArgs(op), prologue, false, 0, 1,
@@ -540,7 +540,7 @@ public final class CompactBlockEmitCheck {
     f.r[0] = Addr.nullAddr();
     expectDone("alloc tail", f);
     check("alloc tail native", f.r[0] instanceof Addr
-        && ((Addr) f.r[0]).profile == Addr.Profile.NATIVE && ((Addr) f.r[0]).token == 0L
+        && ((Addr) f.r[0]).profile() == Addr.Profile.NATIVE && ((Addr) f.r[0]).token == 0L
         && ((NativeSegment) ((Addr) f.r[0]).owner).byteSize() == 4096L);
 
     Prologue constPrologue = cb -> loadRef(cb, 0, 4);

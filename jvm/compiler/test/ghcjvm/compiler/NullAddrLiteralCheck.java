@@ -93,7 +93,7 @@ public final class NullAddrLiteralCheck {
 
   private static boolean pureZero(Object value) {
     return value instanceof Addr addr
-        && addr.profile == Addr.Profile.PURE && addr.token == 0L && addr.owner == null;
+        && addr.profile() == Addr.Profile.PURE && addr.token == 0L && addr.owner == null;
   }
 
   private static Fiber run(Info entry, Object reference, int words, int refs) {

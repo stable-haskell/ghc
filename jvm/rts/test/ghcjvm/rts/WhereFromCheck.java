@@ -103,7 +103,7 @@ public final class WhereFromCheck {
     check("keys-distinct-owners",
         kHit.owner != kMiss.owner && kHit.owner != kOut.owner && kMiss.owner != kOut.owner);
     check("kHitStruct-token-0",
-        kHitStruct.profile == Addr.Profile.NATIVE && kHitStruct.token == 0);
+        kHitStruct.profile() == Addr.Profile.NATIVE && kHitStruct.token == 0);
   }
 
   /**

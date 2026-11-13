@@ -594,6 +594,27 @@ public final class Info {
     return code.runDirectW1R2(label, f, w0, r0, r1);
   }
 
+  /** W13-3 2-lane {@code (Addr#, Int#)} entry delegating to {@link Code#runDirectAddrW1}. */
+  public int invokeDirectAddrW1(Fiber f, Object addrOwner, long addrOffset, long w0) {
+    return code.runDirectAddrW1(label, f, addrOwner, addrOffset, w0);
+  }
+
+  /** W13-3 2-lane {@code (Addr#, Addr#, Int#)} entry delegating to {@link Code#runDirectAddr2W1}. */
+  public int invokeDirectAddr2W1(
+      Fiber f, Object aOwner, long aOff, Object bOwner, long bOff, long w0) {
+    return code.runDirectAddr2W1(label, f, aOwner, aOff, bOwner, bOff, w0);
+  }
+
+  /** W13-3 2-lane single-{@code Addr#} entry delegating to {@link Code#runDirectAddr}. */
+  public int invokeDirectAddr(Fiber f, Object addrOwner, long addrOffset) {
+    return code.runDirectAddr(label, f, addrOwner, addrOffset);
+  }
+
+  /** W13-3 2-lane double-{@code Addr#} entry delegating to {@link Code#runDirectAddr2}. */
+  public int invokeDirectAddr2(Fiber f, Object aOwner, long aOff, Object bOwner, long bOff) {
+    return code.runDirectAddr2(label, f, aOwner, aOff, bOwner, bOff);
+  }
+
   @Override
   public String toString() {
     return name;

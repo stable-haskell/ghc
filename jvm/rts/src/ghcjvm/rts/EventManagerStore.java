@@ -51,11 +51,11 @@ public final class EventManagerStore {
     if (carrier == null) {
       candidate = null;
     } else if (carrier instanceof Addr a) {
-      if (a.profile == Addr.Profile.PURE && a.token == 0L) {
+      if (a.profile() == Addr.Profile.PURE && a.token == 0L) {
         candidate = null;
       } else {
         throw new IllegalStateException(
-            "REFUSED: " + what + " non-stable carrier " + a.profile + "/" + a.token);
+            "REFUSED: " + what + " non-stable carrier " + a.profile() + "/" + a.token);
       }
     } else if (carrier instanceof StableTable.StablePtr sp) {
       candidate = sp;

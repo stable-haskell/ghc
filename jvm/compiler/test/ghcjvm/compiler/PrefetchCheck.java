@@ -534,7 +534,7 @@ public final class PrefetchCheck {
       }
     }
     check(name + " pipeline no-op (" + OFFSETS.length + " offsets, "
-        + addr.profile + ":" + addr.token + ")" + detail, ok);
+        + addr.profile() + ":" + addr.token + ")" + detail, ok);
   }
 
   private static void valueExec(Path work, String name, int level) throws Exception {

@@ -47,7 +47,7 @@ public final class AlignedPinnedByteArrayCheck {
   }
 
   private static MemorySegment span(String name, Addr address, int bytes, long alignment) {
-    check(name + " native carrier", address.profile == Addr.Profile.NATIVE
+    check(name + " native carrier", address.profile() == Addr.Profile.NATIVE
         && address.owner instanceof NativeSegment && address.token == 0);
     NativeSegment owner = (NativeSegment) address.owner;
     MemorySegment segment = owner.segment();

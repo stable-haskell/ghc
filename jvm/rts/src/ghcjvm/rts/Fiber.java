@@ -37,6 +37,22 @@ public final class Fiber implements Stack {
   public final Object[] r = new Object[Abi.REGISTER_CAPACITY];
 
   /**
+   * W13-3 unboxed single-{@code Addr#} return lane: {@code (retAddrOwner,
+   * retAddrOffset)} carries an {@code Addr#} result without allocating a
+   * wrapper. Canonical {@code $addr2} ABI ALSO stages the lanes into
+   * {@code r[0]} (owner) + {@code w[0]} (offset) so the value stays visible
+   * to the live-register extent and to {@link WeakTrace} through the
+   * ordinary {@code r[]} scan (owner leaves: NativeSegment/Anchor/byte[],
+   * never the raw referent per INV-HEAP-002/005). This scratch triple is
+   * cleared at safe points ({@link #clearResultBank}, {@link
+   * #releaseDoneStorage}) unless consumed in the same straight-line region,
+   * so it never constitutes a heap root across a GC safe point.
+   */
+  public Object retAddrOwner;
+  public long retAddrOffset;
+  public boolean hasUnboxedAddrReturn;
+
+  /**
    * Initial explicit-stack bank size, in slots per lane. Short-lived
    * fibers start here instead of at the full segment quantum and grow on
    * demand through {@link #reserve}; the spill quantum stays {@link
@@ -143,6 +159,9 @@ public final class Fiber implements Stack {
     rs = EMPTY_REFS_0;
     Arrays.fill(r, null);
     Arrays.fill(w, 0L);
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
   }
 
   /**
@@ -1437,6 +1456,56 @@ public final class Fiber implements Stack {
    */
   public void clearResultBank() {
     java.util.Arrays.fill(r, null);
+    // W13-3: the unboxed Addr return scratch never survives a safe point
+    // unless the $addr2 consumer already moved it into r[0]/w[0].
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
+  }
+
+  /**
+   * W13-3: produce an unboxed {@code Addr#} return. Stages the lanes into
+   * both the scratch triple and the canonical {@code r[0]}/{@code w[0]}
+   * registers so the live extent and {@link WeakTrace} observe the owner
+   * through the ordinary register scan.
+   */
+  public void produceUnboxedAddrReturn(Object owner, long offset) {
+    retAddrOwner = owner;
+    retAddrOffset = offset;
+    hasUnboxedAddrReturn = true;
+    r[0] = owner;
+    w[0] = offset;
+  }
+
+  /** W13-3: consume the unboxed {@code Addr#} return owner, clearing the scratch triple. */
+  public Object consumeUnboxedAddrOwner() {
+    if (!hasUnboxedAddrReturn) {
+      throw new IllegalStateException("no unboxed Addr# return to consume");
+    }
+    Object o = retAddrOwner;
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
+    return o;
+  }
+
+  /** W13-3: consume the unboxed {@code Addr#} return offset, clearing the scratch triple. */
+  public long consumeUnboxedAddrOffset() {
+    if (!hasUnboxedAddrReturn) {
+      throw new IllegalStateException("no unboxed Addr# return to consume");
+    }
+    long off = retAddrOffset;
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
+    return off;
+  }
+
+  /** W13-3: discard a dead unboxed {@code Addr#} return (safe-point clear). */
+  public void clearUnboxedAddrReturn() {
+    retAddrOwner = null;
+    retAddrOffset = 0L;
+    hasUnboxedAddrReturn = false;
   }
 
   /**

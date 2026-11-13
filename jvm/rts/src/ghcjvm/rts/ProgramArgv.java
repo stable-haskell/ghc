@@ -279,12 +279,12 @@ public final class ProgramArgv implements AutoCloseable {
       throw new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
           + out.getClass().getName() + " (a NATIVE Addr, null, or nullAddr# is required)");
     }
-    if (a.profile == Addr.Profile.PURE && a.token == 0L) {
+    if (a.profile() == Addr.Profile.PURE && a.token == 0L) {
       return null;
     }
-    if (a.profile != Addr.Profile.NATIVE) {
+    if (a.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException("REFUSED: getProgArgv " + which + " cell is a "
-          + a.profile + " Addr (a NATIVE Addr, null, or nullAddr# is required)");
+          + a.profile() + " Addr (a NATIVE Addr, null, or nullAddr# is required)");
     }
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException(

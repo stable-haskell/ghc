@@ -43,7 +43,7 @@ public final class NativePointerStoreCheck {
       OffAddrPointerOps.writeAddrOff(base, 0, target.addr(4));
       Addr loaded = base.readAddrOff(0);
       check("native-store-registers-owner-and-offset",
-          loaded.profile == Addr.Profile.NATIVE && loaded.owner == target && loaded.token == 4);
+          loaded.profile() == Addr.Profile.NATIVE && loaded.owner == target && loaded.token == 4);
       check("native-store-target-remains-readable", loaded.readInt64OffAt(0) == 0x1020304050607080L);
     }
   }

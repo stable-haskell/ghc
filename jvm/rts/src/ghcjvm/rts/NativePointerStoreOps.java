@@ -36,16 +36,16 @@ public final class NativePointerStoreOps {
   private static void write(Addr base, long byteOffset, Addr value, String operation) {
     if (base == null) throw new IllegalStateException("REFUSED: " + operation + " with null base Addr");
     if (value == null) throw new IllegalStateException("REFUSED: " + operation + " with null value Addr");
-    if (base.profile == Addr.Profile.STATIC) {
+    if (base.profile() == Addr.Profile.STATIC) {
       throw new IllegalStateException("REFUSED: " + operation + " on a static Addr# byte region");
     }
-    if (base.profile != Addr.Profile.NATIVE) {
+    if (base.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException("REFUSED: " + operation + " requires a NATIVE destination");
     }
-    if (value.profile == Addr.Profile.STATIC) {
+    if (value.profile() == Addr.Profile.STATIC) {
       throw new IllegalStateException("REFUSED: " + operation + " with a STATIC target Addr");
     }
-    if (value.profile == Addr.Profile.MANAGED) {
+    if (value.profile() == Addr.Profile.MANAGED) {
       // HEAPADDR-PROFILE: a managed identity address has no native
       // bits to store. Refuse BEFORE any mutation or cell contact
       // (the NATIVE branch below would otherwise ClassCast the opaque
@@ -76,7 +76,7 @@ public final class NativePointerStoreOps {
 
       NativeSegment.PointerCell newCell = null;
       long bits;
-      if (value.profile == Addr.Profile.PURE) {
+      if (value.profile() == Addr.Profile.PURE) {
         bits = value.token;
       } else {
         NativeSegment target = (NativeSegment) value.owner;

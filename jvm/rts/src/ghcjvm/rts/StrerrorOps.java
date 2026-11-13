@@ -252,7 +252,7 @@ public final class StrerrorOps {
     if (buf == null) {
       throw new IllegalStateException("REFUSED: StrerrorOps strerror with null Addr");
     }
-    if (buf.profile != Addr.Profile.NATIVE) {
+    if (buf.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException("REFUSED: StrerrorOps strerror address is not a NATIVE Addr");
     }
     if (!(buf.owner instanceof NativeSegment seg) || seg.isClosed()) {

@@ -134,7 +134,7 @@ public final class NarrowAddrCasOps {
     if (address == null) {
       throw new IllegalStateException("REFUSED: " + operation + " on null Addr");
     }
-    if (address.profile != Addr.Profile.NATIVE) {
+    if (address.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException("REFUSED: " + operation + " requires NATIVE Addr");
     }
     if (!(address.owner instanceof NativeSegment segment)) {
@@ -176,7 +176,7 @@ public final class NarrowAddrCasOps {
     if (address == null) {
       throw new IllegalStateException("REFUSED: " + operation + " on null Addr");
     }
-    if (address.profile != Addr.Profile.NATIVE) {
+    if (address.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException("REFUSED: " + operation + " requires NATIVE Addr");
     }
     if (!(address.owner instanceof NativeSegment segment)) {

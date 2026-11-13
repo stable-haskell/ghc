@@ -110,10 +110,10 @@ public final class ByteArrayAddrCopyOps {
       throw new IndexOutOfBoundsException("fromAddr negative length: " + len);
     }
     int n = checkedLen(len);
-    if (s.profile == Addr.Profile.PURE) {
+    if (s.profile() == Addr.Profile.PURE) {
       throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
     }
-    if (s.profile == Addr.Profile.STATIC) {
+    if (s.profile() == Addr.Profile.STATIC) {
       // No staging: bulk-copy the literal part straight into the
       // destination, then the single NUL terminator when covered.
       byte[] payload = (byte[]) s.owner;
@@ -175,12 +175,12 @@ public final class ByteArrayAddrCopyOps {
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */
   private static NativeSegment checkedNativeDst(Addr d, int n) {
-    if (d.profile == Addr.Profile.STATIC) {
+    if (d.profile() == Addr.Profile.STATIC) {
       throw new IllegalStateException("REFUSED: toAddr on a static Addr# byte region");
     }
-    if (d.profile != Addr.Profile.NATIVE) {
+    if (d.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + d.profile + " want NATIVE");
+          "REFUSED: wrong-profile Addr op: have " + d.profile() + " want NATIVE");
     }
     if (!(d.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: toAddr dst owner closed or missing");

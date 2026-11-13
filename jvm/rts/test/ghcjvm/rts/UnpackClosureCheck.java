@@ -121,7 +121,7 @@ public final class UnpackClosureCheck {
     Addr structAddr = (Addr) f.r[0];
     ByteArray bytes = (ByteArray) f.r[1];
     HsArray array = (HsArray) f.r[2];
-    check(name + " struct native", structAddr.profile == Addr.Profile.NATIVE);
+    check(name + " struct native", structAddr.profile() == Addr.Profile.NATIVE);
     check(name + " struct token", structAddr.token == 0);
     check(name + " struct ptrs", u32(structAddr, 0) == ptrs);
     check(name + " struct nptrs", u32(structAddr, 4) == nptrs);

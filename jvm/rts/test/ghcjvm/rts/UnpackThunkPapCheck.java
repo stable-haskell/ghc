@@ -440,7 +440,7 @@ public final class UnpackThunkPapCheck {
     for (int i = 0; i < wantOffsets.length; i++) {
       check(name + " heap offset " + i, gotOffsets[i] == wantOffsets[i]);
     }
-    check(name + " struct native", structAddr.profile == Addr.Profile.NATIVE);
+    check(name + " struct native", structAddr.profile() == Addr.Profile.NATIVE);
     check(name + " struct token", structAddr.token == 0);
     check(name + " struct is heap struct", structAddr == heap.structAddr());
     check(name + " struct ptrs", u32(structAddr, 0) == ptrs);

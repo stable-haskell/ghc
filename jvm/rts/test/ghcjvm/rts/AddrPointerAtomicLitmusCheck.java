@@ -91,7 +91,7 @@ public final class AddrPointerAtomicLitmusCheck {
             for (int k = 0; k < OBS_SPINS; k++) {
               try {
                 Addr witness = AddrPointerAtomicOps.casAddr(base, expectNull, v1);
-                if (witness.profile == Addr.Profile.NATIVE && witness.token == 0) {
+                if (witness.profile() == Addr.Profile.NATIVE && witness.token == 0) {
                   if (witness.owner == t0) {
                     sawPrior[0]++;
                   } else if (witness.owner == t1) {
@@ -125,7 +125,7 @@ public final class AddrPointerAtomicLitmusCheck {
             }
             try {
               Addr witness = AddrPointerAtomicOps.exchangeAddr(bases[i], v1);
-              if (!(witness.profile == Addr.Profile.NATIVE
+              if (!(witness.profile() == Addr.Profile.NATIVE
                   && witness.token == 0 && witness.owner == t0)) {
                 writerAnomaly[0]++;
               }

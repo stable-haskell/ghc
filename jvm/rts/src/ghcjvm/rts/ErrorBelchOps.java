@@ -177,10 +177,10 @@ public final class ErrorBelchOps {
           + (addr == null ? "null" : "a " + addr.getClass().getName())
           + " (a STATIC or NATIVE Addr is required)");
     }
-    if (a.profile == Addr.Profile.STATIC) {
+    if (a.profile() == Addr.Profile.STATIC) {
       return readStatic(a, which);
     }
-    if (a.profile == Addr.Profile.NATIVE) {
+    if (a.profile() == Addr.Profile.NATIVE) {
       return readNative(a, which);
     }
     throw fault("errorBelch2 " + which + " is a PURE Addr (no observable bytes)");

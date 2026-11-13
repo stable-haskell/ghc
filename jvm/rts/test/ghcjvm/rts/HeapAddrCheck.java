@@ -121,8 +121,8 @@ public final class HeapAddrCheck {
     Addr m1 = HeapAddrOps.fromValue(original);
     Addr m2 = HeapAddrOps.fromValue(original);
     check(name + " managed-zero",
-        m1.profile == Addr.Profile.MANAGED && m1.token == 0L
-            && m2.profile == Addr.Profile.MANAGED && m2.token == 0L);
+        m1.profile() == Addr.Profile.MANAGED && m1.token == 0L
+            && m2.profile() == Addr.Profile.MANAGED && m2.token == 0L);
     check(name + " same-original-equal", m1.eq(m2) && Addr.eqCarrier(m1, m2));
     check(name + " inverse-identical",
         HeapAddrOps.toValue(m1) == original && HeapAddrOps.toValue(m2) == original);
@@ -264,15 +264,18 @@ public final class HeapAddrCheck {
     Addr m = HeapAddrOps.fromValue(original);
     expectUnwrapRefused("unwrap.displaced-plus", m.plus(8L));
     expectUnwrapRefused("unwrap.displaced-minus", m.plus(-1L));
-    // Invalid provenance: a MANAGED address without the opaque anchor
-    // (unforgeable through the public API) refuses through the restricted
-    // accessor instead of casting or accepting.
+    // Invalid provenance: a non-MANAGED address (unforgeable as MANAGED
+    // without the opaque anchor through the public API) refuses through the
+    // restricted accessor instead of casting or accepting. W13-3 slim: the
+    // profile is derived from the owner, so the legacy (MANAGED, Object)
+    // mismatch is unrepresentable; a STATIC owner and a PURE null owner
+    // exercise the same non-MANAGED refusal with the addrToAny# needle.
     Constructor<Addr> ctor =
-        Addr.class.getDeclaredConstructor(Addr.Profile.class, long.class, Object.class);
+        Addr.class.getDeclaredConstructor(long.class, Object.class);
     ctor.setAccessible(true);
-    Addr badAnchor = ctor.newInstance(Addr.Profile.MANAGED, 0L, new Object());
+    Addr badAnchor = ctor.newInstance(0L, new byte[0]);
     expectUnwrapRefused("unwrap.bad-provenance", badAnchor);
-    Addr nullAnchor = ctor.newInstance(Addr.Profile.MANAGED, 0L, null);
+    Addr nullAnchor = ctor.newInstance(0L, (Object) null);
     expectUnwrapRefused("unwrap.null-provenance", nullAnchor);
     // Non-Addr carriers refuse at the status entry (the pure inverse takes
     // Addr, so these never reach it — no checkcast, no silent accept).

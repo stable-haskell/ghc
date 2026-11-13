@@ -505,10 +505,10 @@ public final class PosixTermCheck {
         Addr base = seg.addr(baseOff);
         Addr cc = PosixTermOps.ccAddr(base);
         boolean identity =
-            cc.profile == Addr.Profile.NATIVE && cc.owner == seg
+            cc.profile() == Addr.Profile.NATIVE && cc.owner == seg
                 && cc.token == baseOff + PosixTermOps.ccOff();
         check("ccAddr.identity@" + baseOff, identity,
-            "profile=" + cc.profile + " token=" + cc.token);
+            "profile=" + cc.profile() + " token=" + cc.token);
         // Writes through the retained owner land in the c_cc array.
         int len = PosixTermOps.ccLen();
         cc.writeInt8Off(0, (byte) 0x41);

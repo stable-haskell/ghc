@@ -539,7 +539,7 @@ public final class H2aCStringCheck {
       f.next = entry;
       int status = Dispatcher.run(f);
       check("h2a-link-done-" + label, status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
-      boolean isLit = f.r[0] instanceof Addr a && a.profile == Addr.Profile.STATIC
+      boolean isLit = f.r[0] instanceof Addr a && a.profile() == Addr.Profile.STATIC
           && Arrays.equals(a.staticPayload(), lit);
       check("h2a-link-result-is-literal-" + label, isLit, "r0=" + f.r[0]);
       if (f.r[0] instanceof Addr a) {

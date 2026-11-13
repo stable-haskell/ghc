@@ -100,30 +100,83 @@ public final class Addr {
   // release/acquire publication, no static registry, nothing here to root.
   // Entries hold only target segments, offsets, and expected bits.
 
-  public final Profile profile;
   public final long token; // pure identity or native offset
-  public final Object owner; // NativeSegment or null for pure
+  public final Object owner; // NativeSegment or null for pure; profile() is derived (W13-3 slim)
 
-  private Addr(Profile profile, long token, Object owner) {
-    this.profile = profile;
+  private Addr(long token, Object owner) {
     this.token = token;
     this.owner = owner;
   }
 
+  /**
+   * W13-3 slim {@code Addr} (32B -&gt; 16-24B): the profile is derived from the
+   * owner in exact 1-to-1 bijection (null -&gt; PURE, NativeSegment -&gt; NATIVE,
+   * byte[] -&gt; STATIC, Anchor -&gt; MANAGED). No per-instance profile field.
+   */
+  public Profile profile() {
+    return profileOf(owner);
+  }
+
+  /**
+   * W13-3 2-lane profile projection: the profile of an unboxed
+   * {@code (Object owner, long offset)} {@code Addr#} lane pair without
+   * allocating an {@code Addr}. Unknown owners refuse loudly (never null).
+   */
+  public static Profile profileOf(Object owner) {
+    if (owner == null) {
+      return Profile.PURE;
+    }
+    if (owner instanceof NativeSegment) {
+      return Profile.NATIVE;
+    }
+    if (owner instanceof byte[]) {
+      return Profile.STATIC;
+    }
+    if (owner instanceof Anchor) {
+      return Profile.MANAGED;
+    }
+    throw new IllegalStateException(
+        "REFUSED: Addr with unknown owner " + owner.getClass().getName());
+  }
+
+  /** Preallocated pure-zero singleton: {@code nullAddr()} and {@code pure(0L)} allocate 0 bytes. */
+  private static final Addr NULL_ADDR = new Addr(0L, null);
+
+  /**
+   * W13-3 2-lane reboxing: rebuild an {@code Addr} from an unboxed
+   * {@code (Object owner, long offset)} pair without consulting any profile
+   * field (the owner bijection is exact). Pure and null use the singleton
+   * fast path; native revalidates the open owner; static/managed wrap the
+   * owner directly (no copy, no registry). Used by {@code $addr2} return
+   * legs and Pap/boot-archive callers that still need a boxed value.
+   */
+  public static Addr box(Object owner, long token) {
+    if (owner == null) {
+      return pure(token);
+    }
+    if (owner instanceof NativeSegment seg) {
+      return nativeAddr(seg, token);
+    }
+    return new Addr(token, owner);
+  }
+
   public static Addr pure(long token) {
-    return new Addr(Profile.PURE, token, null);
+    if (token == 0L) {
+      return NULL_ADDR;
+    }
+    return new Addr(token, null);
   }
 
   public static Addr nativeAddr(NativeSegment seg, long offset) {
     if (seg == null || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: nativeAddr on closed or null segment");
     }
-    return new Addr(Profile.NATIVE, offset, seg);
+    return new Addr(offset, seg);
   }
 
-  /** GHC {@code nullAddr#} — pure zero token (not a native null). */
+  /** GHC {@code nullAddr#} — pure zero token (not a native null). Zero-alloc singleton. */
   public static Addr nullAddr() {
-    return pure(0L);
+    return NULL_ADDR;
   }
 
   /**
@@ -137,7 +190,7 @@ public final class Addr {
     if (referent == null) {
       throw new IllegalStateException("REFUSED: managedAddr with null referent");
     }
-    return new Addr(Profile.MANAGED, 0L, new Anchor(referent));
+    return new Addr(0L, new Anchor(referent));
   }
 
   /**
@@ -147,7 +200,7 @@ public final class Addr {
    * loudly (never a {@code ClassCastException}, never null).
    */
   static Object anchorReferent(Addr a) {
-    if (a == null || a.profile != Profile.MANAGED || !(a.owner instanceof Anchor anchor)) {
+    if (a == null || a.profile() != Profile.MANAGED || !(a.owner instanceof Anchor anchor)) {
       throw new IllegalStateException(
           "REFUSED: anchorReferent requires a MANAGED Addr with an opaque anchor");
     }
@@ -161,7 +214,7 @@ public final class Addr {
    */
   public static Addr staticBytes(byte[] payload) {
     byte[] copy = payload == null ? new byte[0] : payload.clone();
-    return new Addr(Profile.STATIC, 0L, copy);
+    return new Addr(0L, copy);
   }
 
   /**
@@ -172,8 +225,8 @@ public final class Addr {
    * [0, len]}.
    */
   public byte[] staticPayload() {
-    if (profile != Profile.STATIC) {
-      throw new IllegalStateException("REFUSED: staticPayload on " + profile + " Addr");
+    if (profile() != Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: staticPayload on " + profile() + " Addr");
     }
     byte[] bytes = (byte[]) owner;
     if (token < 0 || token > bytes.length) {
@@ -201,14 +254,14 @@ public final class Addr {
    */
   long wordBits() {
     refuseIfStatic("wordBits");
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       // Central guard: a managed identity address has no machine word.
       // Never fall back to the token (that would fabricate native bits
       // for remAddr#/compares/stores/CAS); refuse loudly instead.
       throw new IllegalStateException(
           "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       return ((NativeSegment) owner).baseAddress() + token;
     }
@@ -223,34 +276,34 @@ public final class Addr {
    */
   public Addr plus(long bytes) {
     if (bytes == 0L) {
-      // W8-4: Addr is immutable (profile, token, owner are final), so a zero
+      // W8-4: Addr is immutable (token, owner are final; profile derived), so a zero
       // displacement is identity-safe. Validate exactly as the general path
       // (anchor shape, open native owner) but avoid allocating a wrapper.
-      if (profile == Profile.MANAGED && !(owner instanceof Anchor)) {
+      if (profile() == Profile.MANAGED && !(owner instanceof Anchor)) {
         throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
       }
-      if (profile == Profile.NATIVE) {
+      if (profile() == Profile.NATIVE) {
         requireOpenOwner();
       }
       return this;
     }
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       // Explicit managed branch: the anchor is preserved (a PURE
       // fallback would silently drop it via a null owner). Nonzero
       // offsets cannot invert (addrToAny# requires zero offset).
       if (!(owner instanceof Anchor anchor)) {
         throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
       }
-      return new Addr(Profile.MANAGED, token + bytes, anchor);
+      return new Addr(token + bytes, anchor);
     }
-    if (profile == Profile.STATIC) {
-      return new Addr(Profile.STATIC, token + bytes, owner);
+    if (profile() == Profile.STATIC) {
+      return new Addr(token + bytes, owner);
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
-      return new Addr(Profile.NATIVE, token + bytes, owner);
+      return new Addr(token + bytes, owner);
     }
-    return new Addr(Profile.PURE, token + bytes, null);
+    return new Addr(token + bytes, null);
   }
 
   /**
@@ -264,14 +317,14 @@ public final class Addr {
     if (other == null) {
       throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
     }
-    if (other.profile == Profile.STATIC) {
+    if (other.profile() == Profile.STATIC) {
       throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
     }
-    if (this.profile != other.profile) {
+    if (this.profile() != other.profile()) {
       throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + other.profile);
+          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + other.profile());
     }
-    if (profile == Profile.NATIVE
+    if (profile() == Profile.NATIVE
         && owner != other.owner
         && Boolean.getBoolean("ghcjvm.allowUserFfi")
         && owner instanceof NativeSegment seg1
@@ -308,7 +361,7 @@ public final class Addr {
     // D-135: same profile and (for native) same owner on every profile;
     // unrelated owners still refuse via requireCompatible.
     requireCompatible(other, "minusAddr#");
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       return wordBits() - other.wordBits();
     }
     return token - other.token;
@@ -351,7 +404,7 @@ public final class Addr {
     if (modulus == 0L) {
       throw new IllegalStateException("REFUSED: remAddr# by zero");
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
     }
     return Long.remainderUnsigned(wordBits(), modulus);
@@ -370,10 +423,10 @@ public final class Addr {
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
     }
-    if (profile != other.profile) {
+    if (profile() != other.profile()) {
       return false;
     }
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       // Original-object identity plus token (never a token-value
       // fallback: distinct wrappers of the same original compare
       // equal, structurally equal originals do not).
@@ -382,10 +435,10 @@ public final class Addr {
       }
       return anchor.referent == otherAnchor.referent && token == other.token;
     }
-    if (profile == Profile.STATIC) {
+    if (profile() == Profile.STATIC) {
       return owner == other.owner && token == other.token;
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       if (!(other.owner instanceof NativeSegment oseg) || oseg.isClosed()) {
         throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
@@ -496,6 +549,10 @@ public final class Addr {
     if (width <= 0) {
       return;
     }
+    // W13-3: inlineable 1-volatile-read fast path for the common no-table case.
+    if (!seg.hasLiftedCells()) {
+      return;
+    }
     NativeSegment.StablePtrCellTable t = seg.liftedCells();
     if (t == null || t.cells().isEmpty()) {
       return;
@@ -531,7 +588,7 @@ public final class Addr {
    * stay refused; pure and managed addresses stay refused.
    */
   public byte readInt8Off(long offset) {
-    if (profile == Profile.STATIC) {
+    if (profile() == Profile.STATIC) {
       long at;
       try {
         at = Math.addExact(token, offset);
@@ -1105,7 +1162,7 @@ public final class Addr {
    * have no ordering over memory that can change.
    */
   public char readCharOff(long offset) {
-    if (profile == Profile.STATIC && owner instanceof byte[] bytes) {
+    if (profile() == Profile.STATIC && owner instanceof byte[] bytes) {
       long i;
       try {
         i = Math.addExact(token, offset);
@@ -1121,7 +1178,7 @@ public final class Addr {
       }
       return (char) (bytes[(int) i] & 0xff);
     }
-    if (profile == Profile.NATIVE && owner instanceof NativeSegment seg) {
+    if (profile() == Profile.NATIVE && owner instanceof NativeSegment seg) {
       if (seg.isClosed()) {
         throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
       }
@@ -1146,19 +1203,19 @@ public final class Addr {
       return (char) (seg.getByteOpen(i) & 0xff);
     }
     throw new IllegalStateException(
-        "REFUSED: indexCharOffAddr# on a " + profile + " Addr (STATIC literal or read-only NATIVE only)");
+        "REFUSED: indexCharOffAddr# on a " + profile() + " Addr (STATIC literal or read-only NATIVE only)");
   }
 
   private void refuseIfStatic(String op) {
-    if (profile == Profile.STATIC) {
+    if (profile() == Profile.STATIC) {
       throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
     }
   }
 
   private void require(Profile want) {
-    if (profile != want) {
+    if (profile() != want) {
       throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + profile + " want " + want);
+          "REFUSED: wrong-profile Addr op: have " + profile() + " want " + want);
     }
   }
 
@@ -1183,8 +1240,12 @@ public final class Addr {
     // allowUserFfi: a store over a registered StablePtr cell leaves a ghost
     // carrier where GHC observes the new bytes.
     if (width <= 0
-        || profile != Profile.NATIVE
+        || profile() != Profile.NATIVE
         || !(owner instanceof NativeSegment seg)) {
+      return;
+    }
+    // W13-3: inlineable fast path (one volatile read) for buffers with no lifted cells.
+    if (!seg.hasLiftedCells()) {
       return;
     }
     NativeSegment.StablePtrCellTable t = seg.liftedCells();
@@ -1203,18 +1264,18 @@ public final class Addr {
     if (other == null) {
       throw new IllegalStateException("REFUSED: " + op + " with null Addr");
     }
-    if (profile != other.profile) {
+    if (profile() != other.profile()) {
       throw new IllegalStateException(
-          "REFUSED: " + op + " cross-profile: " + profile + " vs " + other.profile);
+          "REFUSED: " + op + " cross-profile: " + profile() + " vs " + other.profile());
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       if (owner != other.owner) {
         throw new IllegalStateException(
             "REFUSED: " + op + " across distinct NativeSegment owners");
       }
     }
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       // Matching profile alone must not fall through to a blind token
       // diff: managed subtraction is defined only within one anchored
       // original (callers needing numeric words already refused in
@@ -1244,10 +1305,10 @@ public final class Addr {
 
   /** Plus-half validation of {@link #plus(long)}, shared by every fused method. */
   private void plusValidate() {
-    if (profile == Profile.MANAGED && !(owner instanceof Anchor)) {
+    if (profile() == Profile.MANAGED && !(owner instanceof Anchor)) {
       throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
     }
   }
@@ -1280,11 +1341,11 @@ public final class Addr {
   /** {@link #wordBits()} evaluated at an effective token (identical refusals). */
   private long wordBitsAt(long base) {
     refuseIfStatic("wordBits");
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       throw new IllegalStateException(
           "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       return ((NativeSegment) owner).baseAddress() + base;
     }
@@ -1295,7 +1356,7 @@ public final class Addr {
   public byte readInt8OffPlus(long plusDelta, long offset) {
     plusValidate();
     long base = effToken(plusDelta);
-    if (profile == Profile.STATIC) {
+    if (profile() == Profile.STATIC) {
       long at;
       try {
         at = Math.addExact(base, offset);
@@ -1468,19 +1529,19 @@ public final class Addr {
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
     }
-    if (profile != other.profile) {
+    if (profile() != other.profile()) {
       return false;
     }
-    if (profile == Profile.MANAGED) {
+    if (profile() == Profile.MANAGED) {
       if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
         throw new IllegalStateException("REFUSED: eqAddr# on a MANAGED Addr without an opaque anchor");
       }
       return anchor.referent == otherAnchor.referent && base == other.token;
     }
-    if (profile == Profile.STATIC) {
+    if (profile() == Profile.STATIC) {
       return owner == other.owner && base == other.token;
     }
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       if (!(other.owner instanceof NativeSegment oseg) || oseg.isClosed()) {
         throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
@@ -1579,14 +1640,14 @@ public final class Addr {
     if (other == null) {
       throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
     }
-    if (other.profile == Profile.STATIC) {
+    if (other.profile() == Profile.STATIC) {
       throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
     }
-    if (this.profile != other.profile) {
+    if (this.profile() != other.profile()) {
       throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + other.profile);
+          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + other.profile());
     }
-    if (profile == Profile.NATIVE
+    if (profile() == Profile.NATIVE
         && owner != other.owner
         && Boolean.getBoolean("ghcjvm.allowUserFfi")
         && owner instanceof NativeSegment seg1
@@ -1615,7 +1676,7 @@ public final class Addr {
       }
     }
     requireCompatible(other, "minusAddr#");
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       return wordBitsAt(base) - other.wordBits();
     }
     return base - other.token;
@@ -1632,14 +1693,14 @@ public final class Addr {
     base.plusValidate();
     long bEff = base.effToken(plusDelta);
     refuseIfStatic("minusAddr#");
-    if (base.profile == Profile.STATIC) {
+    if (base.profile() == Profile.STATIC) {
       throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
     }
-    if (this.profile != base.profile) {
+    if (this.profile() != base.profile()) {
       throw new IllegalStateException(
-          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + base.profile);
+          "REFUSED: minusAddr# cross-profile: " + this.profile() + " vs " + base.profile());
     }
-    if (profile == Profile.NATIVE
+    if (profile() == Profile.NATIVE
         && owner != base.owner
         && Boolean.getBoolean("ghcjvm.allowUserFfi")
         && owner instanceof NativeSegment seg1
@@ -1668,7 +1729,7 @@ public final class Addr {
       }
     }
     requireCompatible(base, "minusAddr#");
-    if (profile == Profile.NATIVE) {
+    if (profile() == Profile.NATIVE) {
       return wordBits() - base.wordBitsAt(bEff);
     }
     return token - bEff;
@@ -1746,4 +1807,578 @@ public final class Addr {
     a.plusValidate();
     a.effToken(plusDelta);
   }
+
+  // ---------------------------------------------------------- W13-3 2-lane
+  // (Object owner, long offset) unboxed Addr# ABI. Every method below is the
+  // zero-alloc static counterpart of the instance lane with the identical
+  // refusal diagnostics, Anchor opacity (INV-HEAP-005: owner is Addr.Anchor,
+  // never the raw referent), and WeakTrace non-root rules (ADR 0019). The
+  // instance methods above remain the boxing adapters; codegen and the
+  // AddrAbiLowering helpers call these directly so Addr# arguments and
+  // results travel as (owner, offset) without allocating new Addr wrappers.
+  // Owner bijection: null <-> PURE, NativeSegment <-> NATIVE,
+  // byte[] <-> STATIC, Anchor <-> MANAGED (see profileOf).
+
+  private static void refuseIfStaticOwner(Object owner, String op) {
+    if (profileOf(owner) == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+    }
+  }
+
+  private static void requireOwner(Object owner, Profile want) {
+    Profile have = profileOf(owner);
+    if (have != want) {
+      throw new IllegalStateException(
+          "REFUSED: wrong-profile Addr op: have " + have + " want " + want);
+    }
+  }
+
+  private static void requireOpenOwnerStatic(Object owner) {
+    if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
+    }
+  }
+
+  private static NativeSegment openNativeStatic(Object owner, String op) {
+    refuseIfStaticOwner(owner, op);
+    requireOwner(owner, Profile.NATIVE);
+    if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
+    }
+    return seg;
+  }
+
+  private static void plusValidateStatic(Object owner) {
+    if (profileOf(owner) == Profile.MANAGED && !(owner instanceof Anchor)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+    }
+    if (profileOf(owner) == Profile.NATIVE) {
+      requireOpenOwnerStatic(owner);
+    }
+  }
+
+  private static long wordBitsStatic(Object owner, long token) {
+    refuseIfStaticOwner(owner, "wordBits");
+    if (profileOf(owner) == Profile.MANAGED) {
+      throw new IllegalStateException(
+          "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
+    }
+    if (profileOf(owner) == Profile.NATIVE) {
+      requireOpenOwnerStatic(owner);
+      return ((NativeSegment) owner).baseAddress() + token;
+    }
+    return token;
+  }
+
+  private static long byteAddressStatic(long base, long offset) {
+    try {
+      return Math.addExact(base, offset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+  }
+
+  private static long elementAddressStatic(long base, long index, long width) {
+    long scaled;
+    try {
+      scaled = Math.multiplyExact(index, width);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+    }
+    return byteAddressStatic(base, scaled);
+  }
+
+  private static void requireCompatibleStatic(Object o1, long t1, Object o2, long t2, String op) {
+    Profile p1 = profileOf(o1);
+    Profile p2 = profileOf(o2);
+    if (p1 != p2) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " cross-profile: " + p1 + " vs " + p2);
+    }
+    if (p1 == Profile.NATIVE) {
+      requireOpenOwnerStatic(o1);
+      if (o1 != o2) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " across distinct NativeSegment owners");
+      }
+      if (!(o2 instanceof NativeSegment seg2) || seg2.isClosed()) {
+        // Matches the instance path: the other owner must also be open;
+        // requireCompatible on lanes reports the same distinct-owner refusal
+        // when identities differ, and the closed check fires via wordBits.
+        throw new IllegalStateException(
+            "REFUSED: " + op + " across distinct NativeSegment owners");
+      }
+    }
+    if (p1 == Profile.MANAGED) {
+      if (!(o1 instanceof Anchor anchor) || !(o2 instanceof Anchor otherAnchor)) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " on a MANAGED Addr without an opaque anchor");
+      }
+      if (anchor.referent != otherAnchor.referent) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
+      }
+    }
+  }
+
+  private static void refuseIfLiftedIntersectStatic(Object owner, String op, long at, long width) {
+    if (width <= 0
+        || profileOf(owner) != Profile.NATIVE
+        || !(owner instanceof NativeSegment seg)) {
+      return;
+    }
+    if (!seg.hasLiftedCells()) {
+      return;
+    }
+    NativeSegment.StablePtrCellTable t = seg.liftedCells();
+    if (t == null || t.cells().isEmpty()) {
+      return;
+    }
+    for (long cell : t.cells().keySet()) {
+      if (at < cell + 8 && cell < at + width) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+      }
+    }
+  }
+
+  /** 2-lane {@code plusAddr#}: validates like {@link #plus(long)}, returns the new offset (owner unchanged). */
+  public static long plusAddr(Object owner, long token, long bytes) {
+    plusValidateStatic(owner);
+    if (profileOf(owner) == Profile.MANAGED && !(owner instanceof Anchor)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+    }
+    return token + bytes;
+  }
+
+  /** 2-lane {@code minusAddr#} with identical diagnostics to {@link #minus(Addr)}. */
+  public static long minusAddr(Object o1, long t1, Object o2, long t2) {
+    refuseIfStaticOwner(o1, "minusAddr#");
+    if (profileOf(o2) == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+    }
+    Profile p1 = profileOf(o1);
+    Profile p2 = profileOf(o2);
+    if (p1 != p2) {
+      throw new IllegalStateException(
+          "REFUSED: minusAddr# cross-profile: " + p1 + " vs " + p2);
+    }
+    if (p1 == Profile.NATIVE
+        && o1 != o2
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && o1 instanceof NativeSegment seg1
+        && o2 instanceof NativeSegment seg2
+        && !seg1.isClosed()
+        && !seg2.isClosed()) {
+      long w1 = wordBitsStatic(o1, t1);
+      long w2 = wordBitsStatic(o2, t2);
+      long base1;
+      long base2;
+      try {
+        base1 = seg1.baseAddress();
+        base2 = seg2.baseAddress();
+      } catch (IllegalStateException e) {
+        requireCompatibleStatic(o1, t1, o2, t2, "minusAddr#");
+        return t1 - t2;
+      }
+      long size1 = seg1.byteSize();
+      long size2 = seg2.byteSize();
+      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
+        return w1 - w2;
+      }
+    }
+    requireCompatibleStatic(o1, t1, o2, t2, "minusAddr#");
+    if (p1 == Profile.NATIVE) {
+      return wordBitsStatic(o1, t1) - wordBitsStatic(o2, t2);
+    }
+    return t1 - t2;
+  }
+
+  /** 2-lane {@code eqAddr#} with identical semantics to {@link #eq(Addr)}. */
+  public static boolean eqAddr(Object o1, long t1, Object o2, long t2) {
+    Profile p1 = profileOf(o1);
+    Profile p2 = profileOf(o2);
+    if (p1 != p2) {
+      return false;
+    }
+    if (p1 == Profile.MANAGED) {
+      if (!(o1 instanceof Anchor anchor) || !(o2 instanceof Anchor otherAnchor)) {
+        throw new IllegalStateException("REFUSED: eqAddr# on a MANAGED Addr without an opaque anchor");
+      }
+      return anchor.referent == otherAnchor.referent && t1 == t2;
+    }
+    if (p1 == Profile.STATIC) {
+      return o1 == o2 && t1 == t2;
+    }
+    if (p1 == Profile.NATIVE) {
+      requireOpenOwnerStatic(o1);
+      if (!(o2 instanceof NativeSegment oseg) || oseg.isClosed()) {
+        throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
+      }
+      return wordBitsStatic(o1, t1) == wordBitsStatic(o2, t2);
+    }
+    return t1 == t2;
+  }
+
+  /** 2-lane {@code ltAddr#} (unsigned). */
+  public static boolean ltAddr(Object o1, long t1, Object o2, long t2) {
+    refuseIfStaticOwner(o1, "ltAddr#");
+    requireCompatibleStatic(o1, t1, o2, t2, "ltAddr#");
+    return Long.compareUnsigned(wordBitsStatic(o1, t1), wordBitsStatic(o2, t2)) < 0;
+  }
+
+  /** 2-lane {@code leAddr#} (unsigned). */
+  public static boolean leAddr(Object o1, long t1, Object o2, long t2) {
+    refuseIfStaticOwner(o1, "leAddr#");
+    requireCompatibleStatic(o1, t1, o2, t2, "leAddr#");
+    return Long.compareUnsigned(wordBitsStatic(o1, t1), wordBitsStatic(o2, t2)) <= 0;
+  }
+
+  /** 2-lane {@code gtAddr#} (unsigned). */
+  public static boolean gtAddr(Object o1, long t1, Object o2, long t2) {
+    refuseIfStaticOwner(o1, "gtAddr#");
+    requireCompatibleStatic(o1, t1, o2, t2, "gtAddr#");
+    return Long.compareUnsigned(wordBitsStatic(o1, t1), wordBitsStatic(o2, t2)) > 0;
+  }
+
+  /** 2-lane {@code geAddr#} (unsigned). */
+  public static boolean geAddr(Object o1, long t1, Object o2, long t2) {
+    refuseIfStaticOwner(o1, "geAddr#");
+    requireCompatibleStatic(o1, t1, o2, t2, "geAddr#");
+    return Long.compareUnsigned(wordBitsStatic(o1, t1), wordBitsStatic(o2, t2)) >= 0;
+  }
+
+  /** 2-lane {@code remAddr#} (unsigned). */
+  public static long remAddr(Object owner, long token, long modulus) {
+    refuseIfStaticOwner(owner, "remAddr#");
+    if (modulus == 0L) {
+      throw new IllegalStateException("REFUSED: remAddr# by zero");
+    }
+    if (profileOf(owner) == Profile.NATIVE) {
+      requireOpenOwnerStatic(owner);
+    }
+    return Long.remainderUnsigned(wordBitsStatic(owner, token), modulus);
+  }
+
+  /** 2-lane {@code readInt8OffAddr#} (signed byte, STATIC NUL-terminated). */
+  public static byte readInt8Off(Object owner, long base, long offset) {
+    if (profileOf(owner) == Profile.STATIC) {
+      long at;
+      try {
+        at = Math.addExact(base, offset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("static addr+offset overflow");
+      }
+      byte[] bytes = (byte[]) owner;
+      if (at < 0 || at > bytes.length) {
+        throw new IndexOutOfBoundsException(
+            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+      }
+      if (at == bytes.length) {
+        return (byte) 0;
+      }
+      return bytes[(int) at];
+    }
+    NativeSegment seg = openNativeStatic(owner, "readInt8OffAddr#");
+    return seg.getByteOpen(byteAddressStatic(base, offset));
+  }
+
+  /** 2-lane {@code readWord8OffAddr#} (unsigned byte). */
+  public static long readWord8Off(Object owner, long base, long offset) {
+    return Byte.toUnsignedLong(readInt8Off(owner, base, offset));
+  }
+
+  /** 2-lane immutable {@code indexInt8OffAddr#} (same STATIC/NUL rule as {@link #readInt8Off(Object,long,long)}). */
+  public static byte indexInt8OffAddr(Object owner, long base, long offset) {
+    return readInt8Off(owner, base, offset);
+  }
+
+  /** 2-lane {@code indexCharOffAddr#} (STATIC or read-only NATIVE, NUL-terminated). */
+  public static char indexCharOffAddr(Object owner, long base, long offset) {
+    return readCharOff(owner, base, offset);
+  }
+
+  /** 2-lane {@code readCharOffAddr#} body shared with {@link #indexCharOffAddr}. */
+  public static char readCharOff(Object owner, long base, long offset) {
+    if (profileOf(owner) == Profile.STATIC && owner instanceof byte[] bytes) {
+      long i;
+      try {
+        i = Math.addExact(base, offset);
+      } catch (ArithmeticException overflow) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
+      }
+      if (i < 0 || i > bytes.length) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");
+      }
+      if (i == bytes.length) {
+        return '\0';
+      }
+      return (char) (bytes[(int) i] & 0xff);
+    }
+    if (profileOf(owner) == Profile.NATIVE && owner instanceof NativeSegment seg) {
+      if (seg.isClosed()) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
+      }
+      if (!seg.segmentOpen().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
+      }
+      long i;
+      try {
+        i = Math.addExact(base, offset);
+      } catch (ArithmeticException overflow) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
+      }
+      long size = seg.byteSize();
+      if (i < 0 || i > size) {
+        throw new IllegalStateException(
+            "REFUSED: indexCharOffAddr# at " + i + " over a read-only NATIVE span of " + size + " bytes");
+      }
+      if (i == size) {
+        return '\0';
+      }
+      return (char) (seg.getByteOpen(i) & 0xff);
+    }
+    throw new IllegalStateException(
+        "REFUSED: indexCharOffAddr# on a " + profileOf(owner) + " Addr (STATIC literal or read-only NATIVE only)");
+  }
+
+  /** 2-lane {@code readWideCharOffAddr#} (index in 4-byte words). */
+  public static long readWideCharOff(Object owner, long base, long index) {
+    NativeSegment seg = openNativeStatic(owner, "readWideCharOffAddr#");
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(base, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return seg.getIntOpen(at) & 0xffffffffL;
+  }
+
+  /** 2-lane {@code readInt16OffAddr#} (element index, width 2). */
+  public static long readInt16Off(Object owner, long base, long index) {
+    NativeSegment seg = openNativeStatic(owner, "readInt16OffAddr#");
+    return seg.getShortOpen(elementAddressStatic(base, index, 2));
+  }
+
+  /** 2-lane 16-bit load at a raw byte offset. */
+  public static long readInt16OffAt(Object owner, long base, long offset) {
+    NativeSegment seg = openNativeStatic(owner, "readInt16OffAddr#");
+    return seg.getShortOpen(byteAddressStatic(base, offset));
+  }
+
+  /** 2-lane signed 32-bit load at a raw byte offset. */
+  public static long readInt32Off(Object owner, long base, long offset) {
+    NativeSegment seg = openNativeStatic(owner, "readInt32OffAddr#");
+    return seg.getIntOpen(byteAddressStatic(base, offset));
+  }
+
+  /** 2-lane 32-bit load alias for {@code readInt32OffAddr#} byte-offset form. */
+  public static long readInt32OffAt(Object owner, long base, long offset) {
+    return readInt32Off(owner, base, offset);
+  }
+
+  /** 2-lane {@code readInt64OffAddr#} (element index, width 8). */
+  public static long readInt64Off(Object owner, long base, long index) {
+    NativeSegment seg = openNativeStatic(owner, "readInt64OffAddr#");
+    return seg.getLongOpen(elementAddressStatic(base, index, 8));
+  }
+
+  /** 2-lane 64-bit load at a raw byte offset. */
+  public static long readInt64OffAt(Object owner, long base, long offset) {
+    NativeSegment seg = openNativeStatic(owner, "readInt64OffAddr#");
+    return seg.getLongOpen(byteAddressStatic(base, offset));
+  }
+
+  /** 2-lane {@code writeInt8OffAddr#}. */
+  public static void writeInt8Off(Object owner, long base, long offset, byte v) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt8OffAddr#");
+    long at = byteAddressStatic(base, offset);
+    refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
+    seg.setByteOpen(at, v);
+  }
+
+  /** 2-lane 16-bit element store. */
+  public static void writeInt16Off(Object owner, long base, long index, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt16OffAddr#");
+    long at = elementAddressStatic(base, index, 2);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShortOpen(at, (short) value);
+  }
+
+  /** 2-lane 16-bit store at a raw byte offset. */
+  public static void writeInt16OffAt(Object owner, long base, long offset, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt16OffAddr#");
+    long at = byteAddressStatic(base, offset);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShortOpen(at, (short) value);
+  }
+
+  /** 2-lane 32-bit store at a raw byte offset. */
+  public static void writeInt32Off(Object owner, long base, long offset, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt32OffAddr#");
+    long at = byteAddressStatic(base, offset);
+    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
+    seg.setIntOpen(at, (int) value);
+  }
+
+  /** 2-lane 32-bit store alias for {@code writeInt32OffAddr#} byte-offset form. */
+  public static void writeInt32OffAt(Object owner, long base, long offset, long value) {
+    writeInt32Off(owner, base, offset, value);
+  }
+
+  /** 2-lane 64-bit element store. */
+  public static void writeInt64Off(Object owner, long base, long index, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt64OffAddr#");
+    long at = elementAddressStatic(base, index, 8);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLongOpen(at, value);
+  }
+
+  /** 2-lane 64-bit store at a raw byte offset. */
+  public static void writeInt64OffAt(Object owner, long base, long offset, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeInt64OffAddr#");
+    long at = byteAddressStatic(base, offset);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLongOpen(at, value);
+  }
+
+  /** 2-lane {@code writeWideCharOffAddr#} (index in 4-byte words). */
+  public static void writeWideCharOff(Object owner, long base, long index, long value) {
+    NativeSegment seg = openNativeStatic(owner, "writeWideCharOffAddr#");
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(base, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    refuseLiftedOn(seg, "writeWideCharOffAddr#", at, 4);
+    seg.setIntOpen(at, (int) value);
+  }
+
+  /**
+   * 2-lane byte-offset {@code readAddrOffAddr#} at absolute offset {@code at}:
+   * returns the boxed target (null word returns the zero-alloc
+   * {@link #nullAddr()} singleton). Identical span, lifted-cell,
+   * publication, and refusal contract to {@link #readAddrOff(long)}.
+   */
+  public static Addr readAddrOffAt(Object owner, long at) {
+    if (profileOf(owner) == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# on a static Addr# byte region");
+    }
+    requireOwner(owner, Profile.NATIVE);
+    requireOpenOwnerStatic(owner);
+    NativeSegment src = (NativeSegment) owner;
+    long size = src.byteSize();
+    if (at < 0 || at > size - 8) {
+      throw new IndexOutOfBoundsException("readAddrOffAddr# cell out of span: " + at);
+    }
+    NativeSegment.StablePtrCellTable lifted = src.liftedCells();
+    if (lifted != null) {
+      for (long other : lifted.cells().keySet()) {
+        if (at < other + 8 && other < at + 8) {
+          throw new IllegalStateException(
+              "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at " + other);
+        }
+      }
+    }
+    boolean hasTable = src.hasPointerCells();
+    NativeSegment.PointerCellTable table = hasTable ? src.pointerCells() : null;
+    long bits = src.getLongOpen(at);
+    if (bits == 0L) {
+      return nullAddr();
+    }
+    NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
+    if (cell == null) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
+        return NativeSegment.borrowExternal(
+                java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
+            .addr(0);
+      }
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
+    }
+    NativeSegment target = cell.target();
+    if (target.isClosed()) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
+    }
+    long targetSize = target.byteSize();
+    long targetOff = cell.targetOffset();
+    if (targetOff < 0 || targetOff > targetSize) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# target offset out of span: " + targetOff);
+    }
+    long current;
+    try {
+      current = Math.addExact(target.baseAddress(), targetOff);
+    } catch (ArithmeticException e) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
+    }
+    if (bits != cell.expectedBits() || bits != current) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# stale or unregistered pointer word at " + at);
+    }
+    return nativeAddr(target, targetOff);
+  }
+
+  /** 2-lane element-indexed {@code readAddrOffAddr#}. */
+  public static Addr readAddrOff(Object owner, long base, long index) {
+    refuseIfStaticOwner(owner, "readAddrOffAddr#");
+    requireOwner(owner, Profile.NATIVE);
+    requireOpenOwnerStatic(owner);
+    long scaled;
+    try {
+      scaled = Math.multiplyExact(index, 8L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    long at;
+    try {
+      at = Math.addExact(base, scaled);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return readAddrOffAt(owner, at);
+  }
+
+  /** 2-lane byte-offset {@code readAddrOffAddr#} from a base plus a byte offset. */
+  public static Addr readAddrOffByteOffset(Object owner, long base, long byteOffset) {
+    refuseIfStaticOwner(owner, "readAddrOffAddr#");
+    requireOwner(owner, Profile.NATIVE);
+    requireOpenOwnerStatic(owner);
+    long at;
+    try {
+      at = Math.addExact(base, byteOffset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return readAddrOffAt(owner, at);
+  }
+
+  /** Opaque referent behind a 2-lane MANAGED owner (INV-HEAP-005: never the raw referent in the lane). */
+  static Object anchorReferentOwner(Object owner) {
+    if (!(owner instanceof Anchor anchor)) {
+      throw new IllegalStateException(
+          "REFUSED: anchorReferent requires a MANAGED Addr with an opaque anchor");
+    }
+    return anchor.referent;
+  }
+
 }

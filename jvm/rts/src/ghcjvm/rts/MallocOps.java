@@ -43,7 +43,7 @@ public final class MallocOps {
    * is a silent no-op. See the class note for double-free and non-malloc behavior.
    */
   public static void free(Addr ptr) {
-    if (ptr == null || (ptr.profile == Addr.Profile.PURE && ptr.token == 0L)) {
+    if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
       return;
     }
     if (!(ptr.owner instanceof NativeSegment seg)) {
@@ -441,13 +441,13 @@ public final class MallocOps {
       return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
     }
     if (arg instanceof Addr a) {
-      if (a.profile == Addr.Profile.PURE) {
+      if (a.profile() == Addr.Profile.PURE) {
         if (a.token == 0L) {
           return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
         }
         return java.lang.foreign.MemorySegment.ofAddress(a.token);
       }
-      if (a.profile == Addr.Profile.NATIVE && a.owner instanceof NativeSegment ns) {
+      if (a.profile() == Addr.Profile.NATIVE && a.owner instanceof NativeSegment ns) {
         try {
           if (ns.isClosed()) {
             return null;
@@ -905,7 +905,7 @@ public final class MallocOps {
       return true;
     }
     if (arg instanceof Addr a) {
-      return a.profile == Addr.Profile.PURE && a.token == 0L;
+      return a.profile() == Addr.Profile.PURE && a.token == 0L;
     }
     if (arg instanceof Number n) {
       return n.longValue() == 0L;
@@ -1973,7 +1973,7 @@ public final class MallocOps {
       return aliased;
     }
     if (arg instanceof Addr a) {
-      if (a.profile == Addr.Profile.PURE) {
+      if (a.profile() == Addr.Profile.PURE) {
         java.lang.foreign.MemorySegment seg =
             a.token == 0L
                 ? java.lang.foreign.MemorySegment.NULL
@@ -1981,7 +1981,7 @@ public final class MallocOps {
         aliases.put(arg, seg);
         return seg;
       }
-      if (a.profile == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
+      if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
         // Copy through a downcall-scoped auto arena retained in
         // keepAlive (same bytes as NativeSegment.readOnlyCString, whose
         // internal auto arena would be unreachable during the call).
@@ -2101,7 +2101,7 @@ public final class MallocOps {
 
   private static String readCStringArg(Object arg) {
     if (arg instanceof Addr a) {
-      if (a.profile == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
+      if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
         int start = (int) a.token;
         int end = start;
         while (end < bytes.length && bytes[end] != 0) {
@@ -2152,7 +2152,7 @@ public final class MallocOps {
    * thread's errno.
    */
   static void invokeCFinalizer(Addr fp, Addr ptr, long flag, Addr env) {
-    if (fp == null || (fp.profile == Addr.Profile.PURE && fp.token == 0L)) {
+    if (fp == null || (fp.profile() == Addr.Profile.PURE && fp.token == 0L)) {
       return;
     }
     java.lang.foreign.MemorySegment fnSeg = toNativeAddress(fp);
@@ -2160,7 +2160,7 @@ public final class MallocOps {
       return;
     }
     if (LIBC_FREE_ADDR != 0L && fnSeg.address() == LIBC_FREE_ADDR) {
-      if (ptr == null || (ptr.profile == Addr.Profile.PURE && ptr.token == 0L)) {
+      if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
         return;
       }
       if (ptr.owner instanceof NativeSegment seg && seg.segment().address() + ptr.token == 0L) {
@@ -2350,7 +2350,7 @@ public final class MallocOps {
       Object raw = args[idx];
       NativeSegment seg = null;
       if (raw instanceof Addr addr) {
-        if (addr.profile != Addr.Profile.NATIVE || !(addr.owner instanceof NativeSegment ns)) {
+        if (addr.profile() != Addr.Profile.NATIVE || !(addr.owner instanceof NativeSegment ns)) {
           continue;
         }
         seg = ns;

@@ -15,10 +15,10 @@ public final class MemMoveOps {
     NativeOpLease dstLease = null;
     NativeOpLease srcLease = null;
     try {
-      if (dst != null && dst.profile == Addr.Profile.NATIVE) {
+      if (dst != null && dst.profile() == Addr.Profile.NATIVE) {
         dstLease = NativeOpLease.acquireSpan(dst, unsignedSize);
       }
-      if (src != null && src.profile == Addr.Profile.NATIVE) {
+      if (src != null && src.profile() == Addr.Profile.NATIVE) {
         srcLease = NativeOpLease.acquireSpan(src, unsignedSize);
       }
       AddrCopyOps.copy(src, dst, unsignedSize);

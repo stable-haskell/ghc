@@ -31,7 +31,7 @@ public final class CStringOps {
     if (address == null) {
       throw refused("cstring with null Addr");
     }
-    if (address.profile == Addr.Profile.STATIC) {
+    if (address.profile() == Addr.Profile.STATIC) {
       if (!(address.owner instanceof byte[] payload)) {
         throw refused("cstring with malformed STATIC owner");
       }
@@ -49,8 +49,8 @@ public final class CStringOps {
       }
       return strictUtf8(payload, (int) start, i - (int) start);
     }
-    if (address.profile != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
-      throw refused("cstring requires STATIC or NATIVE Addr, got " + address.profile);
+    if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
+      throw refused("cstring requires STATIC or NATIVE Addr, got " + address.profile());
     }
 
     // A zero-span lease validates the base and pins the owner without
@@ -144,7 +144,7 @@ public final class CStringOps {
     if (address == null) {
       throw refused("strlen with null Addr");
     }
-    if (address.profile == Addr.Profile.STATIC) {
+    if (address.profile() == Addr.Profile.STATIC) {
       if (!(address.owner instanceof byte[] payload)) {
         throw refused("strlen with malformed STATIC owner");
       }
@@ -158,8 +158,8 @@ public final class CStringOps {
       }
       return (long) i - start;
     }
-    if (address.profile != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
-      throw refused("strlen requires STATIC or NATIVE Addr, got " + address.profile);
+    if (address.profile() != Addr.Profile.NATIVE || !(address.owner instanceof NativeSegment owner)) {
+      throw refused("strlen requires STATIC or NATIVE Addr, got " + address.profile());
     }
 
     // A zero-span lease validates the base and pins the owner without

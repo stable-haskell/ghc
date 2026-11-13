@@ -360,10 +360,10 @@ public final class OffAddrPointerEmitCheck {
       // registration needed for the zero rule).
       Addr a = readAddr(s.indexAddr(), base, 0);
       check("zero-indexAddr-null", a.eq(Addr.nullAddr())
-          && a.profile == Addr.Profile.PURE && a.token == 0);
+          && a.profile() == Addr.Profile.PURE && a.token == 0);
       Addr b = readAddr(s.readWord8(), base, 0);
       check("zero-readWord8-null", b.eq(Addr.nullAddr())
-          && b.profile == Addr.Profile.PURE && b.token == 0);
+          && b.profile() == Addr.Profile.PURE && b.token == 0);
       Addr c = readAddr(s.indexWord8(), base, 8);
       check("zero-indexWord8-null", c.eq(Addr.nullAddr()));
       Addr d = readAddr(s.indexAddr(), seg.addr(8), 1);
@@ -495,7 +495,7 @@ public final class OffAddrPointerEmitCheck {
     for (int k = 0; k < corners.length; k++) {
       Addr got = int2Addr(s.int2Addr(), corners[k]);
       check("coerce-int2addr-" + k,
-          got.profile == Addr.Profile.PURE && got.token == corners[k] && got.owner == null);
+          got.profile() == Addr.Profile.PURE && got.token == corners[k] && got.owner == null);
     }
     // addr2Int#: pure tokens read back exactly (roundtrip both orders).
     for (int k = 0; k < corners.length; k++) {

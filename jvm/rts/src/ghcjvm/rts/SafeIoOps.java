@@ -130,7 +130,7 @@ public final class SafeIoOps {
     // downcall revalidates anyway; this is the loud capability-side refusal.)
     if (!write
         && buf != null
-        && buf.profile == Addr.Profile.NATIVE
+        && buf.profile() == Addr.Profile.NATIVE
         && buf.owner instanceof NativeSegment seg
         && !seg.isClosed()
         && seg.segment().isReadOnly()) {

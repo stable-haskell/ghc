@@ -963,9 +963,9 @@ public final class PosixTermOps {
     if (a == null) {
       throw new IllegalStateException("REFUSED: " + op + " with null Addr");
     }
-    if (a.profile != Addr.Profile.NATIVE) {
+    if (a.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: " + op + " needs a native Addr, have " + a.profile);
+          "REFUSED: " + op + " needs a native Addr, have " + a.profile());
     }
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: " + op + " owner closed or missing");
@@ -993,7 +993,7 @@ public final class PosixTermOps {
    * other non-native Addr is refused.
    */
   private static MemorySegment sliceOrNull(Addr a, long size, String op, String what) {
-    if (a == null || (a.profile == Addr.Profile.PURE && a.token == 0L)) {
+    if (a == null || (a.profile() == Addr.Profile.PURE && a.token == 0L)) {
       return MemorySegment.NULL;
     }
     return sliceOf(a, size, op, what);
@@ -1021,7 +1021,7 @@ public final class PosixTermOps {
    * through, otherwise the {@link #sliceOfOutput} guards apply.
    */
   private static MemorySegment sliceOrNullOutput(Addr a, long size, String op, String what) {
-    if (a == null || (a.profile == Addr.Profile.PURE && a.token == 0L)) {
+    if (a == null || (a.profile() == Addr.Profile.PURE && a.token == 0L)) {
       return MemorySegment.NULL;
     }
     return sliceOfOutput(a, size, op, what);

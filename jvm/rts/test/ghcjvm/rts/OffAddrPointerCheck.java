@@ -165,12 +165,12 @@ public final class OffAddrPointerCheck {
       OffAddrPointerOps.writeAddrOff(base, 0, target.addr(0));
       Addr gotElem = base.readAddrOff(0);
       check("elem-written-registered",
-          gotElem.profile == Addr.Profile.NATIVE && gotElem.owner == target
+          gotElem.profile() == Addr.Profile.NATIVE && gotElem.owner == target
               && gotElem.token == 0);
       OffAddrPointerOps.writeAddrOffAt(base, 8, target.addr(4));
       Addr gotAt = OffAddrPointerOps.readAddrOffAt(base, 8);
       check("at-written-registered",
-          gotAt.profile == Addr.Profile.NATIVE && gotAt.owner == target && gotAt.token == 4);
+          gotAt.profile() == Addr.Profile.NATIVE && gotAt.owner == target && gotAt.token == 4);
       OffAddrPointerOps.writeAddrOff(base, 2, Addr.pure(0x1234L));
       expectMsg("pure-written-unregistered", IllegalStateException.class,
           "unregistered pointer cell", () -> base.readAddrOff(2));
@@ -195,11 +195,11 @@ public final class OffAddrPointerCheck {
       Addr base = seg.addr(0);
       Addr viaElem = base.readAddrOff(1);
       check("registered-elem-profile",
-          viaElem.profile == Addr.Profile.NATIVE && viaElem.token == 4 && viaElem.owner == target);
+          viaElem.profile() == Addr.Profile.NATIVE && viaElem.token == 4 && viaElem.owner == target);
       check("registered-elem-bytes", viaElem.readInt64OffAt(0) == 0x0A0B0C0D0E0F1011L);
       Addr viaAt = OffAddrPointerOps.readAddrOffAt(base, 8);
       check("registered-at-matches-elem",
-          viaAt.profile == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
+          viaAt.profile() == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
       // Zero cell with a live table still maps to null.
       check("registered-zero-null", base.readAddrOff(2).eq(Addr.nullAddr()));
       check("registered-at-zero-null",

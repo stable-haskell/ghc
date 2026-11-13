@@ -279,7 +279,7 @@ public final class AddrPointerAtomicCheck {
   }
 
   private static boolean isNull(Addr a) {
-    return a.profile == Addr.Profile.PURE && a.token == 0;
+    return a.profile() == Addr.Profile.PURE && a.token == 0;
   }
 
   private static void exchangeGroup() throws Throwable {
@@ -308,11 +308,11 @@ public final class AddrPointerAtomicCheck {
       xchg(xg, base, t1.addr(0));
       Addr prior = xchg(xg, base, t2.addr(0));
       check("xchg-chain-prior-t1",
-          prior.profile == Addr.Profile.NATIVE && prior.token == 0 && prior.owner == t1);
+          prior.profile() == Addr.Profile.NATIVE && prior.token == 0 && prior.owner == t1);
       check("xchg-chain-cell-now-t2", seg.getLong(0) == t2.baseAddress());
       Addr back = base.readAddrOff(0);
       check("xchg-chain-readback-t2",
-          back.profile == Addr.Profile.NATIVE && back.token == 0 && back.owner == t2);
+          back.profile() == Addr.Profile.NATIVE && back.token == 0 && back.owner == t2);
     }
   }
 

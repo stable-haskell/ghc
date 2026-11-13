@@ -3946,7 +3946,7 @@ public final class CompilerAbiCheck {
     Object[] statics = (Object[]) st.get(entry.code);
     List<byte[]> payloads = new ArrayList<>();
     for (Object o : statics) {
-      if (o instanceof Addr a && a.profile == Addr.Profile.STATIC) {
+      if (o instanceof Addr a && a.profile() == Addr.Profile.STATIC) {
         payloads.add(a.staticPayload());
       }
     }

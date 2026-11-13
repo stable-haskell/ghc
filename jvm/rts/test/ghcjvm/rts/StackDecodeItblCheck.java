@@ -295,8 +295,8 @@ public final class StackDecodeItblCheck {
           at + " pair shape",
           structAddr != null
               && keyAddr != null
-              && structAddr.profile == Addr.Profile.NATIVE
-              && keyAddr.profile == Addr.Profile.NATIVE
+              && structAddr.profile() == Addr.Profile.NATIVE
+              && keyAddr.profile() == Addr.Profile.NATIVE
               && structAddr.token == 0
               && keyAddr.token == StackDecodeItbl.KEY_OFFSET_BYTES
               && structAddr.owner == keyAddr.owner
@@ -463,7 +463,7 @@ public final class StackDecodeItblCheck {
     }
     check(
         "stack struct shape",
-        structAddr.profile == Addr.Profile.NATIVE
+        structAddr.profile() == Addr.Profile.NATIVE
             && structAddr.token == 0
             && ((NativeSegment) structAddr.owner).byteSize() == StackDecodeItbl.STD_ITBL_BYTES);
     check(

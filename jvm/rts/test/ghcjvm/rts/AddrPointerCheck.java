@@ -131,7 +131,7 @@ public final class AddrPointerCheck {
       for (int i = 0; i < fields.length; i++) {
         Addr got = base.readAddrOff(cells[i] / 8);
         check("seven-cell-" + i + "-profile",
-            got.profile == Addr.Profile.NATIVE && got.token == 0);
+            got.profile() == Addr.Profile.NATIVE && got.token == 0);
         check("seven-cell-" + i + "-bytes", cString(got, 64).equals(want[i]));
       }
       // In-span nonzero word with no registration refuses (no range search).
@@ -156,7 +156,7 @@ public final class AddrPointerCheck {
         // Zero word maps to nullAddr after the span checks.
         Addr zero = src.addr(0).readAddrOff(1);
         check("zero-is-null", zero.eq(Addr.nullAddr())
-            && zero.profile == Addr.Profile.PURE && zero.token == 0);
+            && zero.profile() == Addr.Profile.PURE && zero.token == 0);
         // Negative in-span index: token 16 + index -2 -> cell 0.
         Addr neg = src.addr(16).readAddrOff(-2);
         check("negative-in-span", neg.token == 3 && neg.readInt8Off(0) == (byte) 0x05);

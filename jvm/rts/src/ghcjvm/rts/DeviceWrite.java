@@ -177,14 +177,14 @@ public final class DeviceWrite {
   }
 
   private static byte[] payload(Object addr, long count) {
-    if (addr instanceof Addr a && a.profile == Addr.Profile.STATIC) {
+    if (addr instanceof Addr a && a.profile() == Addr.Profile.STATIC) {
       byte[] p = a.staticPayload();
       if (Long.compareUnsigned(count, p.length) > 0) {
         throw fault("write count " + Long.toUnsignedString(count) + " past payload of " + p.length);
       }
       return Arrays.copyOf(p, (int) count);
     }
-    if (addr instanceof Addr a && a.profile == Addr.Profile.NATIVE) {
+    if (addr instanceof Addr a && a.profile() == Addr.Profile.NATIVE) {
       if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
         throw fault("write native Addr owner closed or missing");
       }

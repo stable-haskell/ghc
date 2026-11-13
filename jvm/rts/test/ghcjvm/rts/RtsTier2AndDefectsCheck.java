@@ -1109,12 +1109,12 @@ public final class RtsTier2AndDefectsCheck {
       ByteArrayPointerOps.writeAddrArray(carrier, 0, Addr.pure(0x12345678L));
       Addr back = ByteArrayPointerOps.readAddrArray(carrier, 0);
       check("d134-unpinned-read",
-          back.profile == Addr.Profile.PURE && back.token == 0x12345678L,
-          "read back: " + back.profile + "/" + back.token);
+          back.profile() == Addr.Profile.PURE && back.token == 0x12345678L,
+          "read back: " + back.profile() + "/" + back.token);
       Addr at = ByteArrayPointerOps.indexAddrArray(carrier, 0);
       check("d134-unpinned-index",
-          at.profile == Addr.Profile.PURE && at.token == 0x12345678L,
-          "indexed: " + at.profile + "/" + at.token);
+          at.profile() == Addr.Profile.PURE && at.token == 0x12345678L,
+          "indexed: " + at.profile() + "/" + at.token);
     } finally {
       if (prev == null) {
         System.clearProperty("ghcjvm.allowUserFfi");
@@ -1143,7 +1143,7 @@ public final class RtsTier2AndDefectsCheck {
         check("f2-untouched-refused", threw, "untouched word decoded");
         seg.markNativeTouched();
         Addr got = base.readAddrOff(0);
-        check("f2-touched-native", got != null && got.profile == Addr.Profile.NATIVE,
+        check("f2-touched-native", got != null && got.profile() == Addr.Profile.NATIVE,
             "touched must decode NATIVE, got " + got);
       } finally {
         seg.close();
@@ -1452,7 +1452,7 @@ public final class RtsTier2AndDefectsCheck {
           new Object[] {dest, cell.addr(0), 8L});
       Addr base = ByteArrayOps.mutableByteArrayContents(dest);
       Addr got = base.readAddrOff(0);
-      check("d125-cwritten-native", got != null && got.profile == Addr.Profile.NATIVE,
+      check("d125-cwritten-native", got != null && got.profile() == Addr.Profile.NATIVE,
           "C-written cell did not decode NATIVE, got " + got);
     } finally {
       cell.close();

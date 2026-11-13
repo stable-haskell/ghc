@@ -343,7 +343,7 @@ public final class IconvOps {
     if (addr == null) {
       throw new IllegalStateException("REFUSED: IconvOps " + what + " with null Addr");
     }
-    if (addr.profile != Addr.Profile.NATIVE) {
+    if (addr.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
           "REFUSED: IconvOps " + what + " address is not a NATIVE Addr");
     }
@@ -438,7 +438,7 @@ public final class IconvOps {
     cell.refuseIfLiftedIntersect("IconvOps " + op + " cell", cell.token, 8);
     Addr pointee = cell.readAddrOff(0);
     long word = seg.getLong(cell.token);
-    if (pointee.profile != Addr.Profile.NATIVE) {
+    if (pointee.profile() != Addr.Profile.NATIVE) {
       if (word != 0L) {
         throw new IllegalStateException(
             "REFUSED: IconvOps " + op + " observed a torn pointer word");
@@ -567,7 +567,7 @@ public final class IconvOps {
     if (pointee == null) {
       throw new IllegalStateException("REFUSED: IconvOps " + op + " with null pointee Addr");
     }
-    if (pointee.profile != Addr.Profile.NATIVE) {
+    if (pointee.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
           "REFUSED: IconvOps "
               + op

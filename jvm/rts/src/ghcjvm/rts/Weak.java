@@ -418,7 +418,7 @@ public final class Weak {
       return f.fault("REFUSED: addCFinalizerToWeak# env pointer is not an Addr");
     }
     boolean userNativeCFin =
-        Boolean.getBoolean("ghcjvm.allowUserFfi") && fn.profile == Addr.Profile.NATIVE;
+        Boolean.getBoolean("ghcjvm.allowUserFfi") && fn.profile() == Addr.Profile.NATIVE;
     if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin) {
       return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
           + " (only the two no-libdw finalizers)");
@@ -562,7 +562,7 @@ public final class Weak {
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
       try {
-        if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
+        if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile() == Addr.Profile.NATIVE) {
           MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
           continue;
         }
@@ -594,7 +594,7 @@ public final class Weak {
    */
   static void validateCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile() == Addr.Profile.NATIVE) {
         continue;
       }
       if (c.flag != 0) {
@@ -622,12 +622,12 @@ public final class Weak {
   }
 
   private static boolean isPoolRelease(Addr a) {
-    return a.profile == Addr.Profile.PURE
+    return a.profile() == Addr.Profile.PURE
         && a.token == LibdwDisabled.poolReleaseAddress().token;
   }
 
   private static boolean isBacktraceFree(Addr a) {
-    return a.profile == Addr.Profile.PURE
+    return a.profile() == Addr.Profile.PURE
         && a.token == LibdwDisabled.backtraceFreeAddress().token;
   }
 

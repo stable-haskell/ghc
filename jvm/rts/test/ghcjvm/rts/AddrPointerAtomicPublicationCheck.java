@@ -61,7 +61,7 @@ public final class AddrPointerAtomicPublicationCheck {
 
   private static boolean isNativeTo(Addr value, NativeSegment owner, long offset) {
     return value != null
-        && value.profile == Addr.Profile.NATIVE
+        && value.profile() == Addr.Profile.NATIVE
         && value.owner == owner
         && value.token == offset;
   }
@@ -100,7 +100,7 @@ public final class AddrPointerAtomicPublicationCheck {
       Addr base = src.addr(0);
       Addr witness = AddrPointerAtomicOps.casAddr(base, Addr.nullAddr(), t1.addr(0));
       check("cas-null-rb-witness-null",
-          witness.profile == Addr.Profile.PURE && witness.token == 0);
+          witness.profile() == Addr.Profile.PURE && witness.token == 0);
       check("cas-null-rb-typed-readback-new-target", isNativeTo(base.readAddrOff(0), t1, 0));
     }
   }

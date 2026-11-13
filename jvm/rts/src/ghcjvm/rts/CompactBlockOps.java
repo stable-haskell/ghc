@@ -508,7 +508,7 @@ public final class CompactBlockOps {
 
   /** Resolve a group handle, or null for anything else (never throws for domain input). */
   private static GroupHandle groupHandleOrNull(Object block) {
-    if (!(block instanceof Addr addr) || addr.profile != Addr.Profile.PURE) {
+    if (!(block instanceof Addr addr) || addr.profile() != Addr.Profile.PURE) {
       return null;
     }
     return GROUPS.get(addr.token);
@@ -516,7 +516,7 @@ public final class CompactBlockOps {
 
   /** Whether {@code block} is the base of a live import segment. */
   private static boolean isLiveImportBase(Object block) {
-    if (!(block instanceof Addr addr) || addr.profile != Addr.Profile.NATIVE || addr.token != 0L) {
+    if (!(block instanceof Addr addr) || addr.profile() != Addr.Profile.NATIVE || addr.token != 0L) {
       return false;
     }
     if (!(addr.owner instanceof NativeSegment segment) || segment.isClosed()) {
@@ -529,7 +529,7 @@ public final class CompactBlockOps {
 
   private static boolean isNullAddr(Object block) {
     return block instanceof Addr addr
-        && addr.profile == Addr.Profile.PURE
+        && addr.profile() == Addr.Profile.PURE
         && addr.token == 0L;
   }
 
@@ -550,7 +550,7 @@ public final class CompactBlockOps {
     if (!(block instanceof Addr addr)) {
       return "non-Addr " + block.getClass().getName();
     }
-    return switch (addr.profile) {
+    return switch (addr.profile()) {
       case PURE -> addr.token == 0L ? "nullAddr#"
           : "pure token 0x" + Long.toHexString(addr.token) + " (unknown compact-block token)";
       case NATIVE -> addr.token != 0L

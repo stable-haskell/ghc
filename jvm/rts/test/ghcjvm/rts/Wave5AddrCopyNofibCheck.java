@@ -104,7 +104,7 @@ public final class Wave5AddrCopyNofibCheck {
   private static void allocaShape() {
     ByteArray perm = pinned10();
     Addr base = ByteArrayOps.mutableByteArrayContents(perm);
-    check("alloca-native", base.profile == Addr.Profile.NATIVE);
+    check("alloca-native", base.profile() == Addr.Profile.NATIVE);
     check("alloca-token-zero", base.token == 0L);
     check("alloca-span-exact-10", ((NativeSegment) base.owner).byteSize() == 10L);
     Addr p1 = base.plus(1);

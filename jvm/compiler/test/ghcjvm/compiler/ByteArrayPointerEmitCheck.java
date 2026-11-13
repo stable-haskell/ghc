@@ -291,10 +291,10 @@ public final class ByteArrayPointerEmitCheck {
     // registration needed for the zero rule).
     Addr a = readAddr(s.indexAddr(), frozen, 0);
     check("zero-indexAddr-null", a.eq(Addr.nullAddr())
-        && a.profile == Addr.Profile.PURE && a.token == 0);
+        && a.profile() == Addr.Profile.PURE && a.token == 0);
     Addr b = readAddr(s.readAddr(), mutable, 0);
     check("zero-readAddr-null", b.eq(Addr.nullAddr())
-        && b.profile == Addr.Profile.PURE && b.token == 0);
+        && b.profile() == Addr.Profile.PURE && b.token == 0);
     Addr c = readAddr(s.readWord8(), mutable, 8);
     check("zero-readWord8-null", c.eq(Addr.nullAddr()));
     Addr d = readAddr(s.indexWord8(), frozen, 8);

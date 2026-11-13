@@ -413,7 +413,7 @@ public final class ByteArray {
   }
 
   boolean sharesNativeOwner(Addr addr) {
-    if (addr == null || addr.profile != Addr.Profile.NATIVE) {
+    if (addr == null || addr.profile() != Addr.Profile.NATIVE) {
       return false;
     }
     synchronized (pin) {

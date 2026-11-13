@@ -49,7 +49,7 @@ public final class FdWrite {
     if (fd != 1L) {
       throw fault("write fd " + fd + " is not 1");
     }
-    if (!(addr instanceof Addr a) || a.profile != Addr.Profile.STATIC) {
+    if (!(addr instanceof Addr a) || a.profile() != Addr.Profile.STATIC) {
       throw fault("write address is not a STATIC Addr");
     }
     // The suffix visible at the address's token offset; an out-of-range

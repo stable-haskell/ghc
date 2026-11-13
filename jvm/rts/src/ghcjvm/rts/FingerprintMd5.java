@@ -318,9 +318,9 @@ public final class FingerprintMd5 {
     if (a == null) {
       throw new IllegalStateException("REFUSED: " + op + " with null Addr");
     }
-    if (a.profile != Addr.Profile.NATIVE) {
+    if (a.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: " + op + " needs a native Addr, have " + a.profile);
+          "REFUSED: " + op + " needs a native Addr, have " + a.profile());
     }
     if (!(a.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: " + op + " owner closed or missing");

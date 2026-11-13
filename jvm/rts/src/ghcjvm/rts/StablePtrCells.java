@@ -544,13 +544,13 @@ public final class StablePtrCells {
       throw new IllegalStateException(
           "REFUSED: " + op + " with null base Addr");
     }
-    if (base.profile == Addr.Profile.STATIC) {
+    if (base.profile() == Addr.Profile.STATIC) {
       throw new IllegalStateException(
           "REFUSED: " + op + " on a static Addr# byte region");
     }
-    if (base.profile != Addr.Profile.NATIVE) {
+    if (base.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: " + op + " wrong-profile Addr op: have " + base.profile + " want NATIVE");
+          "REFUSED: " + op + " wrong-profile Addr op: have " + base.profile() + " want NATIVE");
     }
     if (!(base.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException(

@@ -386,7 +386,7 @@ public final class TraceSink {
    * counter goes up (empty result).
    */
   private static Optional<byte[]> scanString(Addr a, String op) {
-    switch (a.profile) {
+    switch (a.profile()) {
       case STATIC:
         return scanStatic(a);
       case NATIVE:
@@ -395,7 +395,7 @@ public final class TraceSink {
         throw new IllegalStateException(
             "REFUSED: " + op + " on a PURE Addr (opaque token, no bytes)");
       default:
-        throw new IllegalStateException("REFUSED: " + op + " on " + a.profile + " Addr");
+        throw new IllegalStateException("REFUSED: " + op + " on " + a.profile() + " Addr");
     }
   }
 
@@ -449,7 +449,7 @@ public final class TraceSink {
    * MAX_PAYLOAD_BYTES}): exactly {@code len} bytes are read.
    */
   private static byte[] readBinary(Addr a, long len, String op) {
-    switch (a.profile) {
+    switch (a.profile()) {
       case STATIC:
         return copyStatic(a, len, op);
       case NATIVE:
@@ -458,7 +458,7 @@ public final class TraceSink {
         throw new IllegalStateException(
             "REFUSED: " + op + " on a PURE Addr (opaque token, no bytes)");
       default:
-        throw new IllegalStateException("REFUSED: " + op + " on " + a.profile + " Addr");
+        throw new IllegalStateException("REFUSED: " + op + " on " + a.profile() + " Addr");
     }
   }
 

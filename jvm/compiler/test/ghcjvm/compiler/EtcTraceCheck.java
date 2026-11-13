@@ -503,7 +503,7 @@ public final class EtcTraceCheck {
     if (a == null) {
       return "null";
     }
-    return a.profile + ":" + a.token;
+    return a.profile() + ":" + a.token;
   }
 
   // Registered mode: Spec pins + pipeline admission + exec + refusals. -------

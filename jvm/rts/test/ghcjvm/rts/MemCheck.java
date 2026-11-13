@@ -582,7 +582,7 @@ public final class MemCheck {
         seg.setByte(0, (byte) (40 + i));
         check("seg-rw " + i, seg.getByte(0) == (byte) (40 + i), "");
         Addr a = seg.addr(0);
-        check("seg-addr " + i, a.profile == Addr.Profile.NATIVE && a.asNativeOffset() == 0, "");
+        check("seg-addr " + i, a.profile() == Addr.Profile.NATIVE && a.asNativeOffset() == 0, "");
       }
     }
     NativeSegment seg = new NativeSegment(8);
@@ -776,9 +776,9 @@ public final class MemCheck {
    */
   private static void nullAddrLiteral() {
     Addr z = Addr.nullAddr();
-    check("nulladdr-pure-zero", z.profile == Addr.Profile.PURE && z.asPureToken() == 0L, "");
+    check("nulladdr-pure-zero", z.profile() == Addr.Profile.PURE && z.asPureToken() == 0L, "");
     check("nulladdr-self-eq", z.eq(Addr.nullAddr()), "");
-    check("nulladdr-not-static", z.profile != Addr.Profile.STATIC, "");
+    check("nulladdr-not-static", z.profile() != Addr.Profile.STATIC, "");
     // HELLO-NULLADDR-M2: the census `"lit"# == nullPtr` shape answers 0
     // (false) like native, in both orders; null equals only null.
     Addr lit = Addr.staticBytes(new byte[] {'l', 'i', 't'});

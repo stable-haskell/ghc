@@ -263,7 +263,7 @@ public final class StackDecodeBitmapPoolCheck {
     check(
         name + " addr shape",
         wordsAddr != null
-            && wordsAddr.profile == Addr.Profile.NATIVE
+            && wordsAddr.profile() == Addr.Profile.NATIVE
             && wordsAddr.token == 0
             && ((NativeSegment) wordsAddr.owner).byteSize() == (long) expectWords.length * 8);
     boolean wordsOk = true;

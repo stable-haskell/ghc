@@ -92,9 +92,9 @@ public final class IpeOps {
       return false;
     }
     Objects.requireNonNull(outBufAddr, "null IPE out buffer");
-    if (outBufAddr.profile != Addr.Profile.NATIVE) {
+    if (outBufAddr.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: lookupIPE out buffer must be a NATIVE Addr, have " + outBufAddr.profile);
+          "REFUSED: lookupIPE out buffer must be a NATIVE Addr, have " + outBufAddr.profile());
     }
     if (!(outBufAddr.owner instanceof NativeSegment out) || out.isClosed()) {
       throw new IllegalStateException("REFUSED: lookupIPE out buffer owner closed or missing");

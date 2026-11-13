@@ -299,7 +299,7 @@ public final class PosixFdOps {
     if (buf == null) {
       throw new IllegalStateException("REFUSED: PosixFdOps " + what + " with null Addr");
     }
-    if (buf.profile != Addr.Profile.NATIVE) {
+    if (buf.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
           "REFUSED: PosixFdOps " + what + " address is not a NATIVE Addr");
     }

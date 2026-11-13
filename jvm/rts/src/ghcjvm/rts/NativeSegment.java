@@ -4,10 +4,11 @@ package ghcjvm.rts;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native storage through JDK FFM (Goal 0011 / ADR 0005). Allocated segments
@@ -36,8 +37,22 @@ public final class NativeSegment implements AutoCloseable {
   private final boolean libcHeapBorrow;
   /** D-109/D-137: set when C may have written through this owner (downcall arg or external borrow). */
   private volatile boolean nativeTouched;
-  /** CAS close: concurrent closers must not double-close the arena (MM-6). */
-  private final AtomicBoolean closed = new AtomicBoolean(false);
+  /**
+   * W13-3 slim close flag: a plain volatile int (0 open, 1 closed) with a
+   * static VarHandle CAS, replacing the separate AtomicBoolean heap object
+   * (JFR 11.9% isClosed hotspot). One volatile read on the hot path, no
+   * extra object or pointer chase per byte read/write.
+   */
+  private volatile int closed;
+  private static final VarHandle VH_CLOSED;
+  static {
+    try {
+      VH_CLOSED =
+          MethodHandles.lookup().findVarHandle(NativeSegment.class, "closed", int.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
   /** Storage-only atomic envelope + gate for this owner's allocation. */
   private final AtomicStorage atomicStorage;
 
@@ -163,16 +178,16 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   boolean markClosedExternal() {
-    return externalBorrow && closed.compareAndSet(false, true);
+    return externalBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
   }
 
   boolean markClosedLibcHeap() {
-    return libcHeapBorrow && closed.compareAndSet(false, true);
+    return libcHeapBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
   }
 
   /** D-111/D-137: mark the old realloc input closed without freeing (C already handled it). */
   boolean markClosedForRealloc() {
-    return closed.compareAndSet(false, true);
+    return VH_CLOSED.compareAndSet(this, 0, 1);
   }
 
   /**
@@ -191,7 +206,7 @@ public final class NativeSegment implements AutoCloseable {
    */
   boolean claimCloseForLibcFree() {
     synchronized (this) {
-      if (closed.get()) {
+      if (closed != 0) {
         return false;
       }
       int leased = NativeOpLease.leasedCount(this);
@@ -199,7 +214,7 @@ public final class NativeSegment implements AutoCloseable {
         throw new IllegalStateException(
             "NativeSegment.close while NativeOpLease active (" + leased + " leases)");
       }
-      return closed.compareAndSet(false, true);
+      return VH_CLOSED.compareAndSet(this, 0, 1);
     }
   }
 
@@ -315,6 +330,15 @@ public final class NativeSegment implements AutoCloseable {
     return pointerCells;
   }
 
+  /**
+   * W13-3 inlineable fast guard: whether a pointer-cell table is installed
+   * (one volatile read of {@code pointerCells == null}). Normal byte/word
+   * buffers with zero stored lifted pointers skip method/table work.
+   */
+  boolean hasPointerCells() {
+    return pointerCells != null;
+  }
+
   /** Release-publish a completed immutable table for this source owner. */
   void setPointerCells(PointerCellTable table) {
     pointerCells = table;
@@ -342,6 +366,15 @@ public final class NativeSegment implements AutoCloseable {
   /** Acquire the published lifted table (null when none installed). */
   StablePtrCellTable liftedCells() {
     return liftedCells;
+  }
+
+  /**
+   * W13-3 inlineable fast guard: whether a lifted-cell table is installed
+   * (one volatile read of {@code liftedCells == null}). Normal byte/word
+   * buffers skip the lifted scan in one instruction.
+   */
+  boolean hasLiftedCells() {
+    return liftedCells != null;
   }
 
   /** Release-publish a completed immutable lifted table for this source owner. */
@@ -514,11 +547,11 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   public boolean isClosed() {
-    return closed.get();
+    return closed != 0;
   }
 
   private void requireOpen() {
-    if (closed.get()) {
+    if (closed != 0) {
       throw new IllegalStateException("use-after-close");
     }
   }
@@ -540,7 +573,7 @@ public final class NativeSegment implements AutoCloseable {
       throw new IllegalStateException(
           "REFUSED: NativeSegment close with " + leased + " in-flight safe-io leases");
     }
-    if (closed.compareAndSet(false, true)) {
+    if (VH_CLOSED.compareAndSet(this, 0, 1)) {
       try {
         arena.close();
       } catch (RuntimeException | Error failure) {
@@ -549,7 +582,7 @@ public final class NativeSegment implements AutoCloseable {
         // so access and a later close retry remain possible. If close invalidated
         // the scope before a cleanup failure, keep the owner revoked.
         if (arena.scope().isAlive()) {
-          closed.set(false);
+          VH_CLOSED.setRelease(this, 0);
         }
         throw failure;
       }

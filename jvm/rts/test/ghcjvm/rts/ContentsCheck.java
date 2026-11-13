@@ -36,7 +36,7 @@ public final class ContentsCheck {
   }
 
   private static NativeSegment owner(Addr address) {
-    check("native owner", address.profile == Addr.Profile.NATIVE && address.owner instanceof NativeSegment);
+    check("native owner", address.profile() == Addr.Profile.NATIVE && address.owner instanceof NativeSegment);
     return (NativeSegment) address.owner;
   }
 

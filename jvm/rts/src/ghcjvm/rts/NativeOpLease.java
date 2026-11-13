@@ -170,7 +170,7 @@ public final class NativeOpLease {
     if (buf == null) {
       throw new IllegalStateException("REFUSED: NativeOpLease acquire with null Addr");
     }
-    if (buf.profile != Addr.Profile.NATIVE) {
+    if (buf.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
           "REFUSED: NativeOpLease acquire address is not a NATIVE Addr");
     }

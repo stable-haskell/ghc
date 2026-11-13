@@ -85,7 +85,7 @@ public final class StackDecodeFacadeCheck {
       require(chunkWords == StackDecodeLayout.chunkWords(cursor), "facade chunk size matches layout");
       require(chunkWords > 0 && chunkWords <= 0xffff_ffffL, "chunk size is zero-extended Word32");
       Addr chunkImage = StackDecodeFacade.getStackInfoTableAddr(chunk);
-      require(chunkImage.profile == Addr.Profile.NATIVE && chunkImage.token == 0,
+      require(chunkImage.profile() == Addr.Profile.NATIVE && chunkImage.token == 0,
           "STACK image is a native struct base");
       require(chunkImage.readInt32OffAt(0) == 0 && chunkImage.readInt32OffAt(4) == 0
           && chunkImage.readInt32OffAt(8) == StackDecodeItbl.TAG_STACK
@@ -231,7 +231,7 @@ public final class StackDecodeFacadeCheck {
       require(largeProbe.w[0] == payload, "large lane size " + name);
       Addr wordsAddr = (Addr) largeProbe.r[0];
       long spanWords = payload / 64 + 1;
-      require(wordsAddr.profile == Addr.Profile.NATIVE && wordsAddr.token == 0,
+      require(wordsAddr.profile() == Addr.Profile.NATIVE && wordsAddr.token == 0,
           "large addr shape " + name);
       for (long k = 0; k < spanWords; k++) {
         long expect = bitmapWord(view.wordCount(), k);
@@ -265,7 +265,7 @@ public final class StackDecodeFacadeCheck {
     checkPublishedBanks(probe, true, true, false, false, "itable banks " + name);
     Addr structAddr = (Addr) probe.r[0];
     Addr keyAddr = (Addr) probe.r[1];
-    require(structAddr.profile == Addr.Profile.NATIVE && keyAddr.profile == Addr.Profile.NATIVE
+    require(structAddr.profile() == Addr.Profile.NATIVE && keyAddr.profile() == Addr.Profile.NATIVE
         && structAddr.token == 0 && keyAddr.token == StackDecodeItbl.KEY_OFFSET_BYTES
         && structAddr.owner == keyAddr.owner && !structAddr.eq(keyAddr)
         && keyAddr.eq(structAddr.plus(StackDecodeItbl.KEY_OFFSET_BYTES)),

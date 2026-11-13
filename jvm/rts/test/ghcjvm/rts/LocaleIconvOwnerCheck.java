@@ -39,7 +39,7 @@ public final class LocaleIconvOwnerCheck {
     byte[] want = new byte[] {'U', 'T', 'F', '-', '8', 0};
 
     Addr a = LocaleIconvOwner.localeEncodingAddr();
-    check("locale-native-profile", a.profile == Addr.Profile.NATIVE);
+    check("locale-native-profile", a.profile() == Addr.Profile.NATIVE);
 
     // The pinned consumer reads with the mutable family; both families observe.
     byte[] got = new byte[6];

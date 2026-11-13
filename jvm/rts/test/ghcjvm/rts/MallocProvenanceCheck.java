@@ -170,8 +170,8 @@ public final class MallocProvenanceCheck {
               "memchr", "addr,int32,word64->addr", new Object[] {p, (long) 'Q', 16L});
       check("provenance-miss-is-addr", res instanceof Addr, "got " + res);
       if (res instanceof Addr q) {
-        check("provenance-miss-is-null", q.profile == Addr.Profile.PURE && q.token == 0L,
-            "profile=" + q.profile + " token=" + q.token);
+        check("provenance-miss-is-null", q.profile() == Addr.Profile.PURE && q.token == 0L,
+            "profile=" + q.profile() + " token=" + q.token);
       }
     } finally {
       MallocOps.free(p);
@@ -258,7 +258,7 @@ public final class MallocProvenanceCheck {
           MallocOps.invokeForeign(
               "memchr", "addr,int32,word64->addr", new Object[] {p, (long) 'Q', 128L});
       check("provenance-calloc-miss-is-null",
-          miss instanceof Addr q && q.profile == Addr.Profile.PURE && q.token == 0L,
+          miss instanceof Addr q && q.profile() == Addr.Profile.PURE && q.token == 0L,
           "got " + miss);
     } finally {
       MallocOps.free(p);

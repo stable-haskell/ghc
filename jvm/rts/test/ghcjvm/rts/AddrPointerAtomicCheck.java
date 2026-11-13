@@ -75,12 +75,12 @@ public final class AddrPointerAtomicCheck {
       Addr base = src.addr(0);
       Addr prior = AddrPointerAtomicOps.exchangeAddr(base, t1.addr(0));
       check("xchg-prior-profile",
-          prior.profile == Addr.Profile.NATIVE && prior.token == 0 && prior.owner == t0);
+          prior.profile() == Addr.Profile.NATIVE && prior.token == 0 && prior.owner == t0);
       check("xchg-cell-now-update", src.getLong(0) == t1.baseAddress());
       // Adjacent registered cell untouched: still reconstructs exactly.
       Addr adj = base.readAddrOff(1);
       check("xchg-adjacent-untouched",
-          adj.profile == Addr.Profile.NATIVE && adj.token == 0 && adj.owner == t2);
+          adj.profile() == Addr.Profile.NATIVE && adj.token == 0 && adj.owner == t2);
     }
   }
 
@@ -90,7 +90,7 @@ public final class AddrPointerAtomicCheck {
       Addr base = src.addr(0);
       Addr prior = AddrPointerAtomicOps.exchangeAddr(base, t1.addr(0));
       check("xchg-zero-prior-null",
-          prior.profile == Addr.Profile.PURE && prior.token == 0);
+          prior.profile() == Addr.Profile.PURE && prior.token == 0);
       check("xchg-zero-cell-now-update", src.getLong(0) == t1.baseAddress());
     }
   }
@@ -103,7 +103,7 @@ public final class AddrPointerAtomicCheck {
       Addr base = src.addr(0);
       Addr witness = AddrPointerAtomicOps.casAddr(base, t0.addr(0), t1.addr(0));
       check("cas-win-witness",
-          witness.profile == Addr.Profile.NATIVE && witness.token == 0 && witness.owner == t0);
+          witness.profile() == Addr.Profile.NATIVE && witness.token == 0 && witness.owner == t0);
       check("cas-win-cell-now-update", src.getLong(0) == t1.baseAddress());
     }
     // Null-to-target on an unregistered zero cell: raw 0 matches, witness is null.
@@ -112,7 +112,7 @@ public final class AddrPointerAtomicCheck {
       Addr base = src.addr(0);
       Addr witness = AddrPointerAtomicOps.casAddr(base, Addr.nullAddr(), t1.addr(0));
       check("cas-null-win-witness-null",
-          witness.profile == Addr.Profile.PURE && witness.token == 0);
+          witness.profile() == Addr.Profile.PURE && witness.token == 0);
       check("cas-null-win-cell-now-update", src.getLong(0) == t1.baseAddress());
     }
   }
@@ -126,7 +126,7 @@ public final class AddrPointerAtomicCheck {
       long before = src.getLong(0);
       Addr witness = AddrPointerAtomicOps.casAddr(base, t9.addr(0), t9.addr(0));
       check("cas-loss-witness-prior",
-          witness.profile == Addr.Profile.NATIVE && witness.token == 0 && witness.owner == t0);
+          witness.profile() == Addr.Profile.NATIVE && witness.token == 0 && witness.owner == t0);
       check("cas-loss-no-store", src.getLong(0) == before);
       // Operand-order mutant kill: (expect=current-as-update, update=current)
       // with a wrong expect loses and stores nothing.
@@ -294,7 +294,7 @@ public final class AddrPointerAtomicCheck {
         Addr base = src.addr(8);
         Addr prior = AddrPointerAtomicOps.exchangeAddr(base, t1.addr(0));
         check("lifted-disjoint-zero-prior-null",
-            prior.profile == Addr.Profile.PURE && prior.token == 0);
+            prior.profile() == Addr.Profile.PURE && prior.token == 0);
         check("lifted-disjoint-carrier-identical",
             StablePtrCells.readStablePtrOffAddr(src.addr(0), 0) == carrier);
       } finally {
@@ -501,14 +501,14 @@ public final class AddrPointerAtomicCheck {
       Addr baseA = seg.addr(laneA);
       Addr prior = AddrPointerAtomicOps.exchangeAddr(baseA, t1.addr(0));
       check(tag + "-xchg-prior-null",
-          prior.profile == Addr.Profile.PURE && prior.token == 0);
+          prior.profile() == Addr.Profile.PURE && prior.token == 0);
       check(tag + "-xchg-cell-now-update", seg.getLong(laneA) == t1.baseAddress());
       check(tag + "-xchg-only-lane-changed",
           outsideUnchanged(before, snapshot(seg), laneA, 8));
       Addr baseB = seg.addr(laneB);
       Addr witness = AddrPointerAtomicOps.casAddr(baseB, Addr.nullAddr(), t2.addr(0));
       check(tag + "-cas-null-win-witness-null",
-          witness.profile == Addr.Profile.PURE && witness.token == 0);
+          witness.profile() == Addr.Profile.PURE && witness.token == 0);
       check(tag + "-cas-null-win-cell-now-update", seg.getLong(laneB) == t2.baseAddress());
       byte[] after = snapshot(seg);
       check(tag + "-lanes-hold-updates",

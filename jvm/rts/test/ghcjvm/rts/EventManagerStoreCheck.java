@@ -69,7 +69,7 @@ public final class EventManagerStoreCheck {
   }
 
   private static boolean isNullAddr(Object o) {
-    return o instanceof Addr a && a.profile == Addr.Profile.PURE && a.token == 0L;
+    return o instanceof Addr a && a.profile() == Addr.Profile.PURE && a.token == 0L;
   }
 
   private static void refuses(String name, Runnable action, String needle) {

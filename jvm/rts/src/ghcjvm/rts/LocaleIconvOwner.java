@@ -130,9 +130,9 @@ public final class LocaleIconvOwner {
         throw new IllegalStateException(
             "REFUSED: iconv " + role + " pointee is a null Addr");
       }
-      if (pointee.profile != Addr.Profile.NATIVE) {
+      if (pointee.profile() != Addr.Profile.NATIVE) {
         throw new IllegalStateException(
-            "REFUSED: iconv " + role + " pointee must be NATIVE, have " + pointee.profile);
+            "REFUSED: iconv " + role + " pointee must be NATIVE, have " + pointee.profile());
       }
       if (!(pointee.owner instanceof NativeSegment seg) || seg.isClosed()) {
         throw new IllegalStateException(

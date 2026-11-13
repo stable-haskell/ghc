@@ -320,7 +320,7 @@ public final class HeapAddrFamilyCheck {
     check("generated any returns DONE " + tail, Dispatcher.run(f) == Abi.DONE
         && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0);
     check("generated any delivers managed " + tail,
-        f.r[0] instanceof Addr addr && addr.profile == Addr.Profile.MANAGED
+        f.r[0] instanceof Addr addr && addr.profile() == Addr.Profile.MANAGED
             && addr.token == 0L && HeapAddrOps.toValue(addr) == original);
     if (!tail) {
       check("generated any join ran", f.w[0] == 1L);

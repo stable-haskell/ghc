@@ -298,11 +298,11 @@ public final class ByteArrayPointerCheck {
       Addr.installPointerCells(src, Map.of(8L, new Addr.PointerTarget(target, 4)));
       Addr viaElem = ByteArrayPointerOps.readAddrArray(carrier, 1);
       check("registered-elem-profile",
-          viaElem.profile == Addr.Profile.NATIVE && viaElem.token == 4 && viaElem.owner == target);
+          viaElem.profile() == Addr.Profile.NATIVE && viaElem.token == 4 && viaElem.owner == target);
       check("registered-elem-bytes", viaElem.readInt64OffAt(0) == 0x0A0B0C0D0E0F1011L);
       Addr viaAt = ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8);
       check("registered-at-matches-elem",
-          viaAt.profile == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
+          viaAt.profile() == Addr.Profile.NATIVE && viaAt.token == 4 && viaAt.owner == target);
       // Zero cell with a live table still maps to null.
       check("registered-zero-null",
           ByteArrayPointerOps.readAddrArray(carrier, 2).eq(Addr.nullAddr()));
@@ -314,10 +314,10 @@ public final class ByteArrayPointerCheck {
       fsrc.setLong(0, target.baseAddress());
       Addr.installPointerCells(fsrc, Map.of(0L, new Addr.PointerTarget(target, 0)));
       Addr viaIndex = ByteArrayPointerOps.indexAddrArray(frozen, 0);
-      check("registered-index-profile", viaIndex.profile == Addr.Profile.NATIVE
+      check("registered-index-profile", viaIndex.profile() == Addr.Profile.NATIVE
           && viaIndex.token == 0 && viaIndex.owner == target);
       Addr viaIndexAt = ByteArrayPointerOps.indexWord8ArrayAsAddr(frozen, 0);
-      check("registered-indexAt-matches", viaIndexAt.profile == Addr.Profile.NATIVE
+      check("registered-indexAt-matches", viaIndexAt.profile() == Addr.Profile.NATIVE
           && viaIndexAt.token == 0 && viaIndexAt.owner == target);
       check("registered-index-zero-null",
           ByteArrayPointerOps.indexAddrArray(frozen, 1).eq(Addr.nullAddr()));

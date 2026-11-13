@@ -82,9 +82,9 @@ public final class HeapAddrOps {
     if (addr == null) {
       throw new IllegalStateException("REFUSED: addrToAny# with null Addr");
     }
-    if (addr.profile != Addr.Profile.MANAGED) {
+    if (addr.profile() != Addr.Profile.MANAGED) {
       throw new IllegalStateException(
-          "REFUSED: addrToAny# requires a MANAGED Addr, got " + addr.profile);
+          "REFUSED: addrToAny# requires a MANAGED Addr, got " + addr.profile());
     }
     if (addr.token != 0L) {
       throw new IllegalStateException(

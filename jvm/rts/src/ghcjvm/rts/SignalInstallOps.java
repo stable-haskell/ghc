@@ -66,11 +66,11 @@ public final class SignalInstallOps {
           "REFUSED: SignalInstallOps installNullMask mask must be the PURE null Addr, got "
               + (mask == null ? "Java null" : mask.getClass().getName()));
     }
-    if (addr.profile != Addr.Profile.PURE || addr.token != 0L) {
+    if (addr.profile() != Addr.Profile.PURE || addr.token != 0L) {
       throw new IllegalStateException(
           "REFUSED: SignalInstallOps installNullMask mask must be the PURE null Addr"
               + " (token 0), got "
-              + addr.profile
+              + addr.profile()
               + " token "
               + addr.token);
     }

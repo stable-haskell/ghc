@@ -1058,6 +1058,12 @@ public final class WeakTrace {
     if (o instanceof Weak || o instanceof ByteArray || o instanceof NativeSegment) {
       return;
     }
+    if (o instanceof byte[]) {
+      // W13-3 2-lane: a static-bytes owner sitting directly in f.r[]/f.rs[]
+      // is a non-semantic static leaf (same rule as a STATIC Addr, which
+      // stops without offering bytes). Never a root, never traversed.
+      return;
+    }
     if (o instanceof PromptTag) {
       return;
     }
@@ -1121,7 +1127,7 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Addr a) {
-      if (a.profile == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg) {
+      if (a.profile() == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg) {
         offer(work, seg, marked, ledger);
       }
       // MANAGED/PURE/STATIC stop here by construction: only NATIVE

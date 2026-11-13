@@ -60,7 +60,7 @@ public final class LibdwDisabledCheck {
     for (int i = 0; i < 100; i++) {
       Addr got = LibdwDisabled.poolTake();
       allNull &= got != null && got.eq(Addr.nullAddr());
-      allNull &= got.profile == Addr.Profile.PURE && got.token == 0L;
+      allNull &= got.profile() == Addr.Profile.PURE && got.token == 0L;
     }
     check("take.repeated-null", allNull, "poolTake strayed from NULL");
     boolean clearOk = true;
@@ -189,16 +189,16 @@ public final class LibdwDisabledCheck {
     Addr free = LibdwDisabled.backtraceFreeAddress();
     check("funptr.release-nonnull",
         release != null && !release.eq(Addr.nullAddr())
-            && release.profile == Addr.Profile.PURE && release.asPureToken() != 0L,
-        String.valueOf(release == null ? null : release.profile));
+            && release.profile() == Addr.Profile.PURE && release.asPureToken() != 0L,
+        String.valueOf(release == null ? null : release.profile()));
     check("funptr.free-nonnull",
         free != null && !free.eq(Addr.nullAddr())
-            && free.profile == Addr.Profile.PURE && free.asPureToken() != 0L,
-        String.valueOf(free == null ? null : free.profile));
-    boolean notData = release.profile != Addr.Profile.STATIC
-        && release.profile != Addr.Profile.NATIVE
-        && free.profile != Addr.Profile.STATIC
-        && free.profile != Addr.Profile.NATIVE;
+            && free.profile() == Addr.Profile.PURE && free.asPureToken() != 0L,
+        String.valueOf(free == null ? null : free.profile()));
+    boolean notData = release.profile() != Addr.Profile.STATIC
+        && release.profile() != Addr.Profile.NATIVE
+        && free.profile() != Addr.Profile.STATIC
+        && free.profile() != Addr.Profile.NATIVE;
     check("funptr.not-data", notData, "a finalizer poses as data bytes");
     check("funptr.release-not-deref",
         refuses(() -> release.readInt8Off(0)), "release dereferenced as data");

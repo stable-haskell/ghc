@@ -188,7 +188,7 @@ public final class IpeCheck {
     Addr[] p1 = keyPair(stopA);
     k1struct = p1[0];
     k1 = p1[1];
-    check("k1-native-token-16", k1.profile == Addr.Profile.NATIVE && k1.token == 16);
+    check("k1-native-token-16", k1.profile() == Addr.Profile.NATIVE && k1.token == 16);
     check("k1-resolves", StackDecodeItbl.lookupImageByKey(k1) != null);
     Addr[] p1b = keyPair(stopA);
     check("k1-canonical-same-owner", p1b[1].owner == k1.owner);
@@ -200,7 +200,7 @@ public final class IpeCheck {
     check("k3-resolves", StackDecodeItbl.lookupImageByKey(k3) != null);
     check(
         "keys-distinct-owners", k1.owner != k2.owner && k1.owner != k3.owner && k2.owner != k3.owner);
-    check("k1struct-token-0", k1struct.profile == Addr.Profile.NATIVE && k1struct.token == 0);
+    check("k1struct-token-0", k1struct.profile() == Addr.Profile.NATIVE && k1struct.token == 0);
     check("struct-token-misses-registry", StackDecodeItbl.lookupImageByKey(k1struct) == null);
   }
 
@@ -349,7 +349,7 @@ public final class IpeCheck {
       Addr loaded = outBuf.readAddrOff(STRING_CELLS[i] / 8);
       byte[] expect = StackDecodeItbl.encodeCString(fields[i]);
       check(tag + "-cell" + i + "-native-token0",
-          loaded.profile == Addr.Profile.NATIVE && loaded.token == 0);
+          loaded.profile() == Addr.Profile.NATIVE && loaded.token == 0);
       check(tag + "-cell" + i + "-exact-bytes",
           Arrays.equals(rawBytes(loaded, expect.length), expect));
       check(tag + "-cell" + i + "-nul-terminated",

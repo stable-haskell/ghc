@@ -165,12 +165,12 @@ public final class AddrPointerAtomicOps {
     if (address == null) {
       throw new IllegalStateException("REFUSED: " + op + " on null Addr");
     }
-    if (address.profile == Addr.Profile.STATIC) {
+    if (address.profile() == Addr.Profile.STATIC) {
       throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
     }
-    if (address.profile != Addr.Profile.NATIVE) {
+    if (address.profile() != Addr.Profile.NATIVE) {
       throw new IllegalStateException(
-          "REFUSED: wrong-profile Addr op: have " + address.profile + " want NATIVE");
+          "REFUSED: wrong-profile Addr op: have " + address.profile() + " want NATIVE");
     }
     if (!(address.owner instanceof NativeSegment preSeg) || preSeg.isClosed()) {
       throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
@@ -266,7 +266,7 @@ public final class AddrPointerAtomicOps {
    * before the RMW.
    */
   private static UpdateWord updateWord(Addr update, String op) {
-    if (update.profile == Addr.Profile.PURE) {
+    if (update.profile() == Addr.Profile.PURE) {
       return new UpdateWord(update.token, null, 0L);
     }
     // NATIVE-or-STATIC: wordBits refuses static literals and closed

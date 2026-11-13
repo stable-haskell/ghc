@@ -271,9 +271,9 @@ public final class OffAddr16Check {
         try {
           if (writer) write(mh, addr, 0, 1);
           else read(mh, addr, 0);
-          throw new AssertionError("profile did not refuse: " + name + " / " + addr.profile);
+          throw new AssertionError("profile did not refuse: " + name + " / " + addr.profile());
         } catch (IllegalStateException expected) {
-          check("profile-" + name + "-" + addr.profile, true);
+          check("profile-" + name + "-" + addr.profile(), true);
         }
       }
     }

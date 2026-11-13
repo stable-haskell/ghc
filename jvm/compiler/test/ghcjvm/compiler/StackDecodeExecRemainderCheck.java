@@ -221,7 +221,7 @@ public final class StackDecodeExecRemainderCheck {
     check("remainder itbladdr completes", status == Abi.DONE && f.faultMessage() == null);
     check("remainder itbladdr identity", f.r[0] == expected);
     check("remainder itbladdr tag STACK",
-        f.r[0] instanceof Addr got && got.profile == Addr.Profile.NATIVE
+        f.r[0] instanceof Addr got && got.profile() == Addr.Profile.NATIVE
             && got.readInt32OffAt(8) == StackDecodeItbl.TAG_STACK);
   }
 
@@ -261,7 +261,7 @@ public final class StackDecodeExecRemainderCheck {
     check("remainder itbls bank order", f.r[0] == s0 && f.r[1] == s1);
     check("remainder itbls key rule",
         f.r[0] instanceof Addr struct && f.r[1] instanceof Addr key
-            && struct.profile == Addr.Profile.NATIVE && key.owner == struct.owner
+            && struct.profile() == Addr.Profile.NATIVE && key.owner == struct.owner
             && key.token == struct.token + StackDecodeItbl.KEY_OFFSET_BYTES);
     check("remainder itbls registry hit",
         f.r[1] instanceof Addr key && StackDecodeItbl.lookupImageByKey(key) != null);
@@ -307,7 +307,7 @@ public final class StackDecodeExecRemainderCheck {
     check("remainder large completes", status == Abi.DONE && f.faultMessage() == null);
     check("remainder large size", f.w[0] == size && size > StackDecodeItbl.SMALL_BITMAP_MAX);
     check("remainder large image lane",
-        f.r[0] instanceof Addr got && got.profile == Addr.Profile.NATIVE);
+        f.r[0] instanceof Addr got && got.profile() == Addr.Profile.NATIVE);
     // Large images are never canonicalized, so the differential compares
     // span bytes, not identities: floor(n/64)+1 words per the frozen span.
     boolean spanOk = f.r[0] instanceof Addr && image != null;
