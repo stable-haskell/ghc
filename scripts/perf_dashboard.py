@@ -140,6 +140,9 @@ LOG_TICKS_MD = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0, 2000.0)
 LOG_TICKS_HTML = (
     1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0,
 )
+# Sub-parity ticks for the dumbbell chart so 0.5x/0.25x cells sit inside
+# the plot region instead of overlapping the row titles.
+LOG_TICKS_DUMBELL = (0.25, 0.5) + LOG_TICKS_HTML
 # Top of the log axis: log10(2000) so cells above 1000x (e.g. 1201.46x)
 # map strictly above the 1000x tick instead of clamping onto it.
 _MAX_LOG10 = math.log10(2000.0)
@@ -1583,6 +1586,7 @@ svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
   margin: 0 4px -1px 12px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; background: #f3f4f6; padding: 1px 4px; border-radius: 3px; }
 """
 
 
@@ -1600,6 +1604,37 @@ def _svg_log_hi(old: dict, new: dict) -> float:
             if isinstance(ratio, (int, float)) and ratio > 0:
                 hi = max(hi, math.log10(float(ratio)))
     return hi
+
+
+def _svg_log_lo(old: dict, new: dict) -> float:
+    """Axis left bound for the dumbbell chart: below parity (1x).
+
+    Defaults to ``log10(0.5)`` when the smallest observed positive ratio
+    stays at or above ``0.55x``, otherwise ``log10(0.25)`` so the
+    ``0.25x``/``0.50x`` ticks render with breathing room. When any
+    observed positive ratio sits within ``0.05`` dex of the bound, the
+    bound drops to the next lower half-dex
+    (``floor((log10(min) - 0.05) * 2) / 2``) so every circle and value
+    label stays right of the row titles.
+    """
+    min_ratio: float | None = None
+    for store in (old, new):
+        for entry in store.values():
+            ratio = entry.get("warm_ratio")
+            if (
+                isinstance(ratio, (int, float))
+                and not isinstance(ratio, bool)
+                and math.isfinite(ratio)
+                and ratio > 0
+            ):
+                if min_ratio is None or float(ratio) < min_ratio:
+                    min_ratio = float(ratio)
+    if min_ratio is None:
+        return math.log10(0.5)
+    lo = math.log10(0.5) if min_ratio >= 0.55 else math.log10(0.25)
+    if math.log10(min_ratio) < lo + 0.05:
+        lo = math.floor((math.log10(min_ratio) - 0.05) * 2) / 2
+    return lo
 
 
 # Conservative rotated X-label metrics (11px label font; macOS SF Pro
@@ -1812,6 +1847,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
     if not cell_ids:
         return "<svg><text>No paired data</text></svg>"
     hi = _svg_log_hi(old, new)
+    lo = _svg_log_lo(old, new)
     margin = {"l": 250, "r": 90, "t": 34, "b": 30}
     plot_w = width - margin["l"] - margin["r"]
     height = margin["t"] + margin["b"] + row_h * len(cell_ids)
@@ -1819,17 +1855,29 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         f'<svg viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Per-cell warm ratio dumbbell chart, log axis">'
     ]
-    for tick in LOG_TICKS_HTML:
-        x = _svg_log_x(tick, margin["l"], plot_w, hi=hi)
-        parts.append(
-            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
-            f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
-            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
-            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
-        )
+    for tick in LOG_TICKS_DUMBELL:
+        if not (10 ** lo - 1e-9 <= tick <= 10 ** hi + 1e-9):
+            continue
+        x = _svg_log_x(tick, margin["l"], plot_w, lo=lo, hi=hi)
+        if tick == 1.0:
+            parts.append(
+                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+                f'y2="{height - margin["b"] + 6}" stroke="#9ca3af" '
+                f'stroke-dasharray="3,3"/>'
+                f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+                f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+            )
+        else:
+            parts.append(
+                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+                f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+                f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+                f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+            )
     parts.append(
         f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
-        f'fill="#4b5563">1x native parity (left) → slower on JVM (right), log scale</text>'
+        f'fill="#4b5563">&lt;1x faster than native (left) \u00b7 1x parity '
+        f"(dashed) \u2192 slower on JVM (right), log scale</text>"
     )
     for i, cell_id in enumerate(cell_ids):
         y = margin["t"] + i * row_h + row_h / 2
@@ -1857,8 +1905,8 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                 color = "#0f766e"
             elif ratio_gain < 0.95:
                 color = "#b91c1c"
-            x1 = _svg_log_x(old_ratio, margin["l"], plot_w, hi=hi)
-            x2 = _svg_log_x(new_ratio, margin["l"], plot_w, hi=hi)
+            x1 = _svg_log_x(old_ratio, margin["l"], plot_w, lo=lo, hi=hi)
+            x2 = _svg_log_x(new_ratio, margin["l"], plot_w, lo=lo, hi=hi)
             parts.append(
                 f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" '
                 f'stroke="{color}" stroke-width="2" opacity="0.6"/>'
@@ -1867,7 +1915,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         else:
             tip = "unpaired in one snapshot"
         if old_ratio:
-            x = _svg_log_x(old_ratio, margin["l"], plot_w, hi=hi)
+            x = _svg_log_x(old_ratio, margin["l"], plot_w, lo=lo, hi=hi)
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#ffffff" '
                 f'stroke="#6b7280" stroke-width="2">'
@@ -1875,7 +1923,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                 f"{fmt_ratio(old_ratio)}</title></circle>"
             )
         if new_ratio:
-            x = _svg_log_x(new_ratio, margin["l"], plot_w, hi=hi)
+            x = _svg_log_x(new_ratio, margin["l"], plot_w, lo=lo, hi=hi)
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{color}" '
                 f'stroke="{color}">'
@@ -1957,6 +2005,258 @@ def svg_nofib(nofib: dict, width: int = 880) -> str:
     return "".join(parts)
 
 
+# --------------------------------------------------------------------------
+# Inline code/math formatting for the Optimizations column
+# --------------------------------------------------------------------------
+
+_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+_MATH_SPAN_RE = re.compile(r"\$([^$]+)\$")
+
+_LATEX_REPLACEMENTS: list[tuple[str, str]] = [
+    ("\\leq", "\u2264"),
+    ("\\geq", "\u2265"),
+    ("\\cdot", "\u00b7"),
+    ("\\times", "\u00d7"),
+    ("\\le", "\u2264"),
+    ("\\ge", "\u2265"),
+    ("\\approx", "\u2248"),
+    ("\\pm", "\u00b1"),
+    ("\\Delta", "\u0394"),
+    ("\\mu", "\u00b5"),
+]
+
+_SUPERSCRIPT_MAP: dict[str, str] = {
+    "0": "\u2070",
+    "1": "\u00b9",
+    "2": "\u00b2",
+    "3": "\u00b3",
+    "4": "\u2074",
+    "5": "\u2075",
+    "6": "\u2076",
+    "7": "\u2077",
+    "8": "\u2078",
+    "9": "\u2079",
+    "+": "\u207a",
+    "-": "\u207b",
+    "=": "\u207c",
+    "(": "\u207d",
+    ")": "\u207e",
+    "n": "\u207f",
+    "k": "\u1d4f",
+}
+
+
+def _apply_latex_replacements(text: str) -> str:
+    for old, new in _LATEX_REPLACEMENTS:
+        text = text.replace(old, new)
+    return text
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Index of the `}` matching `text[open_idx] == '{'`, or -1."""
+    depth = 0
+    for j in range(open_idx, len(text)):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return j
+    return -1
+
+
+def _render_math_html(inner: str) -> str:
+    out: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            out.append(xml_escape("".join(buf)))
+            buf.clear()
+
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "^":
+            if i + 1 < len(inner) and inner[i + 1] == "{":
+                end = _find_matching_brace(inner, i + 1)
+                if end != -1:
+                    flush()
+                    out.append(f"<sup>{_render_math_html(inner[i + 2:end])}</sup>")
+                    i = end + 1
+                    continue
+                flush()
+                i += 2
+                continue
+            if i + 1 < len(inner):
+                flush()
+                out.append(f"<sup>{xml_escape(inner[i + 1])}</sup>")
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "_":
+            if i + 1 < len(inner) and inner[i + 1] == "{":
+                end = _find_matching_brace(inner, i + 1)
+                if end != -1:
+                    flush()
+                    out.append(f"<sub>{_render_math_html(inner[i + 2:end])}</sub>")
+                    i = end + 1
+                    continue
+                flush()
+                i += 2
+                continue
+            if i + 1 < len(inner):
+                flush()
+                out.append(f"<sub>{xml_escape(inner[i + 1])}</sub>")
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch in ("`", "$"):
+            i += 1
+            continue
+        if ch in ("{", "}"):
+            # Lone braces outside ^/_{} delimiters carry no meaning; drop.
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    flush()
+    html = "".join(out)
+    stripped = html.lstrip()
+    if stripped.startswith("O("):
+        idx = html.find("O(")
+        html = html[:idx] + "<i>O</i>(" + html[idx + 2:]
+    return html
+
+
+def _format_math_html(content: str) -> str:
+    return _render_math_html(_apply_latex_replacements(content))
+
+
+def _format_plain_html(segment: str) -> str:
+    parts = _MATH_SPAN_RE.split(segment)
+    out: list[str] = []
+    for idx, piece in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(_format_math_html(piece))
+        else:
+            cleaned = piece.replace("`", "").replace("$", "")
+            out.append(xml_escape(cleaned))
+    return "".join(out)
+
+
+def format_inline_html(text: str) -> str:
+    """Render an optimization summary as safe inline HTML.
+
+    Single-backtick code spans become ``<code>`` (``$`` inside code is
+    literal); ``$...$`` math becomes ``<i>O</i>`` / ``<sup>`` / ``<sub>``
+    with LaTeX operators mapped to Unicode. No raw backticks or
+    ``$...$`` wrappers leak through.
+    """
+    text = text.replace("``", "")
+    parts = _CODE_SPAN_RE.split(text)
+    out: list[str] = []
+    for idx, piece in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(f"<code>{xml_escape(piece)}</code>")
+        else:
+            out.append(_format_plain_html(piece))
+    return "".join(out)
+
+
+def _render_math_markdown(inner: str) -> str:
+    out: list[str] = []
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "^":
+            if i + 1 < len(inner) and inner[i + 1] == "{":
+                end = _find_matching_brace(inner, i + 1)
+                if end != -1:
+                    sub = _render_math_markdown(inner[i + 2:end])
+                    if sub and all(c in _SUPERSCRIPT_MAP for c in sub):
+                        out.append("".join(_SUPERSCRIPT_MAP[c] for c in sub))
+                    else:
+                        out.append(f"^({sub})")
+                    i = end + 1
+                    continue
+                i += 2
+                continue
+            if i + 1 < len(inner):
+                nxt = inner[i + 1]
+                if nxt in _SUPERSCRIPT_MAP:
+                    out.append(_SUPERSCRIPT_MAP[nxt])
+                else:
+                    out.append(f"^{nxt}")
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "_":
+            if i + 1 < len(inner) and inner[i + 1] == "{":
+                end = _find_matching_brace(inner, i + 1)
+                if end != -1:
+                    sub = _render_math_markdown(inner[i + 2:end])
+                    if len(sub) == 1:
+                        out.append(f"_{sub}")
+                    else:
+                        out.append(f"_({sub})")
+                    i = end + 1
+                    continue
+                i += 2
+                continue
+            if i + 1 < len(inner):
+                out.append(f"_{inner[i + 1]}")
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch in ("`", "$"):
+            i += 1
+            continue
+        if ch in ("{", "}"):
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _format_math_markdown(content: str) -> str:
+    return _render_math_markdown(_apply_latex_replacements(content))
+
+
+def _format_plain_markdown(segment: str) -> str:
+    parts = _MATH_SPAN_RE.split(segment)
+    out: list[str] = []
+    for idx, piece in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(_format_math_markdown(piece))
+        else:
+            out.append(piece.replace("`", "").replace("$", ""))
+    return "".join(out)
+
+
+def format_inline_markdown(text: str) -> str:
+    """Render an optimization summary as plain Markdown text.
+
+    Code spans are preserved verbatim; ``$...$`` math becomes plain /
+    Unicode text (``$O(1)$`` -> ``O(1)``, ``$10^{19}$`` -> ``10¹⁹``) so
+    no ``$`` math delimiters remain.
+    """
+    text = text.replace("``", "")
+    parts = _CODE_SPAN_RE.split(text)
+    out: list[str] = []
+    for idx, piece in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(f"`{piece}`")
+        else:
+            out.append(_format_plain_markdown(piece))
+    return "".join(out)
+
+
 def per_wave_rows(snapshots: list[dict]) -> list[dict]:
     """One row per ingested snapshot: short label + geomeans + summary.
 
@@ -2003,7 +2303,7 @@ def render_per_wave_markdown(snapshots: list[dict]) -> str:
             f"{fmt_ratio(row['warm_geomean'])} | "
             f"{fmt_ratio(row['cold_geomean'])} | "
             f"{fmt_ratio(row['nofib_geomean'])} | "
-            f"{row['summary']} |"
+            f"{format_inline_markdown(row['summary'])} |"
         )
     lines += ["", f"_Waves: {', '.join(r['wave'] for r in rows)}._", ""]
     return "\n".join(lines)
@@ -2021,7 +2321,7 @@ def render_per_wave_html(snapshots: list[dict]) -> str:
         f"<td class='num'>{fmt_ratio(r['warm_geomean'])}</td>"
         f"<td class='num'>{fmt_ratio(r['cold_geomean'])}</td>"
         f"<td class='num'>{fmt_ratio(r['nofib_geomean'])}</td>"
-        f"<td style='text-align:left'>{xml_escape(r['summary'])}</td>"
+        f"<td style='text-align:left'>{format_inline_html(r['summary'])}</td>"
         "</tr>"
         for r in rows
     )

@@ -1722,5 +1722,170 @@ class MergedNofibTests(unittest.TestCase):
         self.assertIn("4/4", html)
 
 
+class InlineFormattingTests(unittest.TestCase):
+    """Optimizations column: code spans and $...$ math render inline."""
+
+    def _wave_snapshots(self) -> list[dict]:
+        waves = [
+            "baseline", "wave-2", "wave-3", "wave-4", "wave-5",
+            "wave-6", "wave-7", "wave-8", "wave-9", "wave-10",
+            "wave-11", "wave-12", "wave-13", "wave-14", "wave-15",
+        ]
+        snaps: list[dict] = []
+        for i, wave in enumerate(waves):
+            if wave == "baseline":
+                sid = "2026-11-09-pre-wave1"
+            else:
+                sid = "2026-11-10-post-wave" + wave.split("-")[1]
+            snaps.append({
+                "id": sid,
+                "timestamp": f"2026-11-{10 + i:02d}T00:00:00Z",
+                "commit": f"c{i:07d}",
+                "label": wave,
+                "suite_summary": {},
+                "cells": {},
+            })
+        return snaps
+
+    def test_format_inline_html_edge_cases(self) -> None:
+        self.assertEqual(
+            dash.format_inline_html("$O(1)$ `ThrowToWaitIndex`"),
+            "<i>O</i>(1) <code>ThrowToWaitIndex</code>",
+        )
+        self.assertEqual(
+            dash.format_inline_html("$10^{19}$"), "10<sup>19</sup>"
+        )
+        self.assertEqual(
+            dash.format_inline_html("$10^{19 \\cdot 2^k}$"),
+            "10<sup>19 \u00b7 2<sup>k</sup></sup>",
+        )
+        self.assertEqual(
+            dash.format_inline_html("Scalar `b<N>$direct` entrypoints"),
+            "Scalar <code>b&lt;N&gt;$direct</code> entrypoints",
+        )
+        self.assertEqual(
+            dash.format_inline_html("`$direct` and `$pure`"),
+            "<code>$direct</code> and <code>$pure</code>",
+        )
+        self.assertEqual(dash.format_inline_html("a `` b"), "a  b")
+        self.assertNotIn("`", dash.format_inline_html("a `` b"))
+        # Stray delimiters in malformed input never leak.
+        self.assertNotIn("`", dash.format_inline_html("`unclosed"))
+        self.assertNotIn("$", dash.format_inline_html("$O(1"))
+        # Subscripts and leading big-O with operators.
+        self.assertIn(
+            "<sub>", dash.format_inline_html("$x_i$ and $x_{ij}$"))
+        self.assertNotIn("$", dash.format_inline_html("$x_i$"))
+        self.assertIn(
+            "<i>O</i>(1)", dash.format_inline_html("$O(1)$"))
+
+    def test_format_inline_markdown_edge_cases(self) -> None:
+        self.assertEqual(
+            dash.format_inline_markdown("$O(1)$ `ThrowToWaitIndex`"),
+            "O(1) `ThrowToWaitIndex`",
+        )
+        self.assertEqual(
+            dash.format_inline_markdown("$10^{19}$"), "10\u00b9\u2079"
+        )
+        md = dash.format_inline_markdown("$10^{19 \\cdot 2^k}$")
+        self.assertNotIn("$", md)
+        self.assertIn("\u00b7", md)
+        self.assertEqual(
+            dash.format_inline_markdown("Scalar `b<N>$direct` x `$pure`"),
+            "Scalar `b<N>$direct` x `$pure`",
+        )
+        self.assertNotIn("$O(", dash.format_inline_markdown("$O(1)$"))
+        self.assertNotIn(
+            "$10^{", dash.format_inline_markdown("$10^{19}$"))
+
+    def test_per_wave_html_has_no_raw_code_or_math(self) -> None:
+        html = dash.render_per_wave_html(self._wave_snapshots())
+        self.assertNotIn("`", html)
+        self.assertNotIn("$O(", html)
+        self.assertNotIn("$10", html)
+        for token in (
+            "<code>BigInteger</code>",
+            "<code>b&lt;N&gt;$direct</code>",
+            "<code>$pure</code>",
+            "<i>O</i>(1)",
+            "10<sup>19</sup>",
+        ):
+            self.assertIn(token, html)
+
+    def test_per_wave_markdown_has_no_raw_math(self) -> None:
+        md = dash.render_per_wave_markdown(self._wave_snapshots())
+        self.assertNotIn("$O(", md)
+        self.assertNotIn("$10^{", md)
+        for token in ("`b<N>$direct`", "`$pure`"):
+            self.assertIn(token, md)
+
+    def test_all_wave_summaries_format_cleanly(self) -> None:
+        for summary in dash.WAVE_OPTIMIZATIONS.values():
+            html = dash.format_inline_html(summary)
+            self.assertNotIn("`", html)
+            self.assertNotIn("$O(", html)
+            self.assertNotIn("$10", html)
+            md = dash.format_inline_markdown(summary)
+            self.assertNotIn("$O(", md)
+            self.assertNotIn("$10^{", md)
+
+
+class DumbbellSubParityTests(unittest.TestCase):
+    """Sub-parity cells stay inside the plot region, right of row titles."""
+
+    def _positions(self, svg: str) -> tuple[list[float], list[float]]:
+        import re
+
+        circles = [
+            float(m) for m in re.findall(r'<circle cx="([0-9.]+)"', svg)
+        ]
+        texts = [
+            float(m)
+            for m in re.findall(r'<text x="([0-9.]+)"[^>]*>', svg)
+        ]
+        return circles, texts
+
+    def test_sub_parity_geometry_and_ordering(self) -> None:
+        import re
+
+        for new_ratio in (0.61, 0.15):
+            old = {"collatz:default": {"warm_ratio": 9.10}}
+            new = {"collatz:default": {"warm_ratio": new_ratio}}
+            svg = dash.svg_dumbbell(old, new, "pre", "post")
+            circles = [
+                float(m)
+                for m in re.findall(r'<circle cx="([0-9.]+)"', svg)
+            ]
+            self.assertGreaterEqual(len(circles), 2)
+            for cx in circles:
+                self.assertGreaterEqual(
+                    cx, 250.0, f"circle at {cx} overlaps row titles")
+            # Value labels (per-cell ratio text) also stay right of titles.
+            labels = [
+                float(m) for m in re.findall(
+                    r'<text x="([0-9.]+)"[^>]*>[0-9.]+x</text>', svg)
+            ]
+            self.assertTrue(labels)
+            for x in labels:
+                self.assertGreaterEqual(
+                    x, 250.0, f"value label at {x} overlaps row titles")
+            lo = dash._svg_log_lo(old, new)
+            hi = dash._svg_log_hi(old, new)
+            x_sub = dash._svg_log_x(new_ratio, 250.0, 540.0, lo=lo, hi=hi)
+            x_par = dash._svg_log_x(1.0, 250.0, 540.0, lo=lo, hi=hi)
+            x_big = dash._svg_log_x(9.10, 250.0, 540.0, lo=lo, hi=hi)
+            self.assertLess(x_sub, x_par)
+            self.assertLess(x_par, x_big)
+
+    def test_parity_line_emphasized_and_lo_below_parity(self) -> None:
+        old = {"collatz:default": {"warm_ratio": 9.10}}
+        new = {"collatz:default": {"warm_ratio": 0.61}}
+        self.assertLess(dash._svg_log_lo(old, new), 0.0)
+        svg = dash.svg_dumbbell(old, new, "pre", "post")
+        self.assertIn('stroke="#9ca3af" stroke-dasharray="3,3"', svg)
+        self.assertIn("parity", svg)
+        self.assertIn("dashed", svg)
+
+
 if __name__ == "__main__":
     unittest.main()
