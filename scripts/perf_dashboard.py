@@ -225,10 +225,10 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`(owner, offset)` `Addr#` ABI, zero-alloc `Apply` saturation."
     ),
     "wave-14": (
-        "`ADR 0013` sealed flat-capture `Thunk` + single-word multiplexed "
-        "`stateOrPayload` `VarHandle` + `SP_SINGLE_CAPABILITY` fast "
-        "blackholing, `GOAL-0023` `Capability`-local 256-slot scratch "
-        "registers + unmounted `Fiber` parked handoff slots, "
+        "`ADR 0013` 24-32B sealed flat-capture `Thunk` + single-word "
+        "multiplexed `stateOrPayload` `VarHandle` CAS + "
+        "`SP_SINGLE_CAPABILITY`, `GOAL-0023` `Capability`-local 256-slot "
+        "scratch registers + unmounted `Fiber` parked handoff slots, "
         "`SP_NO_PROMPTS` shadow-slot lazy frame materialization + "
         "`$pure` unboxed leaf workers."
     ),
