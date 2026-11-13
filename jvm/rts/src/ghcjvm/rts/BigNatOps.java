@@ -43,11 +43,25 @@ public final class BigNatOps {
   private static final int QUOTREM_LIMB_CAP = 256;
 
   /**
-   * W10-3: maximum effective 64-bit limbs rendered by the limb-direct
-   * {@code 10^19} decimal-chunk show path; wider shapes keep the
-   * {@link BigInteger} leg (and shapes above 2048 bytes still decline).
+   * W11-2: maximum effective 64-bit limbs rendered by the limb-direct
+   * show path (D&amp;C {@code 10^(19*2^k)} at or below this cap; wider
+   * shapes keep the {@link BigInteger} leg, and shapes above 2048 bytes
+   * still decline). Raised from 128 to 256 ({@code SHOW_MAX_BYTES / 8})
+   * so the 130/200-limb Wave-10 shapes stay limb-direct.
    */
-  private static final int SHOW_LIMB_CAP = 128;
+  private static final int SHOW_LIMB_CAP = 256;
+
+  /**
+   * W11-2: maximum effective limbs handled by the pure-limb Stein GCD
+   * ({@link #gcdLimbsPure}); wider shapes fall back to {@link BigInteger}.
+   */
+  private static final int GCD_LIMB_CAP = 1024;
+
+  /**
+   * W11-2: limb count at or above which the D&amp;C show split engages;
+   * smaller magnitudes use the single-{@code 10^19}-chunk base case.
+   */
+  private static final int SHOW_DC_THRESHOLD = 16;
 
   /**
    * W10-3: maximum raw backing bytes accepted by either show leg. Any
@@ -64,6 +78,58 @@ public final class BigNatOps {
   private static final long DEC_CHUNK = 0x8AC7230489E80000L;
 
   private static final long MASK32 = 0xFFFF_FFFFL;
+
+  /**
+   * W11-2: ASCII digit pairs {@code 00..99} (200 bytes) for branch-free
+   * two-digits-at-a-time decimal formatting without {@code Long.toString}.
+   */
+  private static final byte[] DIGIT_PAIRS = new byte[200];
+  static {
+    for (int i = 0; i < 100; i++) {
+      DIGIT_PAIRS[2 * i] = (byte) ('0' + i / 10);
+      DIGIT_PAIRS[2 * i + 1] = (byte) ('0' + i % 10);
+    }
+  }
+
+  /**
+   * W11-2: limb powers {@code P_k = 10^(19*2^k)} for {@code k = 0..8}
+   * (19, 38, 76, 152, 304, 608, 1216, 2432, 4864 digits) as trimmed
+   * little-endian {@code long[]} magnitudes for the D&amp;C show split
+   * (covers up to 2048 bytes ~= 4932 decimal digits with {@code k <= 8}).
+   * Computed once via {@link BigInteger} (class-init only, never on hot paths).
+   */
+  private static final long[][] POW10_LIMBS = buildPow10Limbs();
+  private static long[][] buildPow10Limbs() {
+    long[][] out = new long[9][];
+    for (int k = 0; k < out.length; k++) {
+      int digits = 19 * (1 << k);
+      BigInteger p = BigInteger.TEN.pow(digits);
+      byte[] be = p.toByteArray();
+      int start = 0;
+      while (start < be.length && be[start] == 0) {
+        start++;
+      }
+      int len = be.length - start;
+      int n = (len + 7) >>> 3;
+      long[] limbs = new long[n];
+      for (int i = 0; i < n; i++) {
+        int bytePos = be.length - (i + 1) * 8;
+        long v = 0L;
+        for (int b = 0; b < 8; b++) {
+          int idx = bytePos + b;
+          int bv = (idx < start) ? 0 : (be[idx] & 0xFF);
+          v = (v << 8) | bv;
+        }
+        limbs[i] = v;
+      }
+      int eff = limbs.length;
+      while (eff > 0 && limbs[eff - 1] == 0L) {
+        eff--;
+      }
+      out[k] = Arrays.copyOf(limbs, eff);
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------ conversions
 
@@ -906,20 +972,182 @@ public final class BigNatOps {
 
   // ----------------------------------------------------------------- gcd/pow
 
-  /** {@code bigNatGcd}: Euclid on words, {@link BigInteger} above one limb. */
+  // ---------------- W11-2 pure-limb Stein binary GCD (no BigInteger)
+  //
+  // Directly over mutable little-endian working copies. Strips common
+  // factors of 2, then iterates subtract-and-strip with an unsigned
+  // single-limb fast finish. Bit-for-bit equivalent to BigInteger.gcd.
+
+  /** Unsigned 64-bit Stein/Euclidean GCD (both inputs treated unsigned). */
+  static long gcdWordUnsigned(long u, long v) {
+    if (u == 0L) {
+      return v;
+    }
+    if (v == 0L) {
+      return u;
+    }
+    int shift = Long.numberOfTrailingZeros(u | v);
+    u >>>= Long.numberOfTrailingZeros(u);
+    do {
+      v >>>= Long.numberOfTrailingZeros(v);
+      if (Long.compareUnsigned(u, v) > 0) {
+        long t = u;
+        u = v;
+        v = t;
+      }
+      v = v - u;
+    } while (v != 0L);
+    return u << shift;
+  }
+
+  /** Trailing zero bits of a trimmed limb array (caller guarantees non-zero). */
+  private static int ctzLimbs(long[] a, int n) {
+    for (int i = 0; i < n; i++) {
+      long limb = a[i];
+      if (limb != 0L) {
+        return (i << 6) + Long.numberOfTrailingZeros(limb);
+      }
+    }
+    return n << 6;
+  }
+
+  /** Logical right shift of a trimmed limb array by {@code n} bits. */
+  private static long[] shrLimbsCopy(long[] a, int n, int shift) {
+    int wordShift = shift >>> 6;
+    int bitShift = shift & 63;
+    if (wordShift >= n) {
+      return new long[0];
+    }
+    int rn = n - wordShift;
+    long[] out = new long[rn];
+    if (bitShift == 0) {
+      System.arraycopy(a, wordShift, out, 0, rn);
+    } else {
+      for (int i = 0; i < rn; i++) {
+        long lo = a[i + wordShift] >>> bitShift;
+        long hi = (i + wordShift + 1 < n) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
+        out[i] = lo | hi;
+      }
+    }
+    int eff = rn;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return eff == rn ? out : Arrays.copyOf(out, eff);
+  }
+
+  /**
+   * Pure-limb Stein GCD of trimmed magnitudes, or {@code null} when either
+   * side exceeds {@link #GCD_LIMB_CAP} (caller falls back to BigInteger).
+   * Zero inputs yield the other side trimmed (gcd(0,0) is empty).
+   */
+  static long[] gcdLimbsPure(long[] a, int an, long[] b, int bn) {
+    while (an > 0 && a[an - 1] == 0L) {
+      an--;
+    }
+    while (bn > 0 && b[bn - 1] == 0L) {
+      bn--;
+    }
+    if (an == 0) {
+      return Arrays.copyOf(b, bn);
+    }
+    if (bn == 0) {
+      return Arrays.copyOf(a, an);
+    }
+    if (an > GCD_LIMB_CAP || bn > GCD_LIMB_CAP) {
+      return null;
+    }
+    long[] u = Arrays.copyOf(a, an);
+    long[] v = Arrays.copyOf(b, bn);
+    int ulen = an;
+    int vlen = bn;
+    int tzU = ctzLimbs(u, ulen);
+    int tzV = ctzLimbs(v, vlen);
+    int shift = Math.min(tzU, tzV);
+    u = shrLimbsCopy(u, ulen, tzU);
+    ulen = u.length;
+    v = shrLimbsCopy(v, vlen, tzV);
+    vlen = v.length;
+    // Both odd now (or empty only if input was zero, handled above).
+    while (true) {
+      if (ulen == 0) {
+        long[] res = shiftLeftLimbs(v, shift);
+        int eff = res.length;
+        while (eff > 0 && res[eff - 1] == 0L) {
+          eff--;
+        }
+        return Arrays.copyOf(res, eff);
+      }
+      if (vlen == 0) {
+        long[] res = shiftLeftLimbs(u, shift);
+        int eff = res.length;
+        while (eff > 0 && res[eff - 1] == 0L) {
+          eff--;
+        }
+        return Arrays.copyOf(res, eff);
+      }
+      if (ulen == 1 && vlen == 1) {
+        long g = gcdWordUnsigned(u[0], v[0]);
+        long[] res = shiftLeftLimbs(new long[]{g}, shift);
+        int eff = res.length;
+        while (eff > 0 && res[eff - 1] == 0L) {
+          eff--;
+        }
+        return Arrays.copyOf(res, eff);
+      }
+      int cmp = compareLimbs(u, ulen, v, vlen);
+      if (cmp == 0) {
+        long[] res = shiftLeftLimbs(Arrays.copyOf(u, ulen), shift);
+        int eff = res.length;
+        while (eff > 0 && res[eff - 1] == 0L) {
+          eff--;
+        }
+        return Arrays.copyOf(res, eff);
+      }
+      if (cmp > 0) {
+        // u = (u - v) stripped.
+        long[] d = subMag(Arrays.copyOf(u, ulen), Arrays.copyOf(v, vlen));
+        int dl = d.length;
+        while (dl > 0 && d[dl - 1] == 0L) {
+          dl--;
+        }
+        int tz = ctzLimbs(d, dl);
+        u = shrLimbsCopy(d, dl, tz);
+        ulen = u.length;
+      } else {
+        long[] d = subMag(Arrays.copyOf(v, vlen), Arrays.copyOf(u, ulen));
+        int dl = d.length;
+        while (dl > 0 && d[dl - 1] == 0L) {
+          dl--;
+        }
+        int tz = ctzLimbs(d, dl);
+        v = shrLimbsCopy(d, dl, tz);
+        vlen = v.length;
+      }
+    }
+  }
+
+  /**
+   * {@code bigNatGcd}: W11-2 pure-limb Stein binary GCD at or below
+   * {@link #GCD_LIMB_CAP}; wider shapes keep the {@link BigInteger} leg.
+   */
   public static boolean bigNatGcd(Fiber f, ByteArray av, ByteArray bv) {
     int an = nLimbs(av);
     int bn = nLimbs(bv);
     if (an <= 1 && bn <= 1) {
       long x = an == 0 ? 0L : av.readInt64(0);
       long y = bn == 0 ? 0L : bv.readInt64(0);
-      while (y != 0L) {
-        long t = Long.remainderUnsigned(x, y);
-        x = y;
-        y = t;
-      }
-      f.r[0] = pack(new long[]{x}, 1);
+      f.r[0] = pack(new long[]{gcdWordUnsigned(x, y)}, 1);
       return true;
+    }
+    if (an <= GCD_LIMB_CAP && bn <= GCD_LIMB_CAP) {
+      long[] ma = limbsOf(av);
+      long[] mb = limbsOf(bv);
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null) {
+        f.r[0] = pack(g, g.length);
+        return true;
+      }
     }
     f.r[0] = fromBigInteger(toBigInteger(av).gcd(toBigInteger(bv)));
     return true;
@@ -1835,6 +2063,176 @@ public final class BigNatOps {
     return n;
   }
 
+  // ---------------- W11-2 zero-box Integer decoding (no IntView heap alloc)
+  //
+  // Every helper below inspects the unwrapped {@link Con} directly via stack
+  // primitives (tag 1 = IS, 2 = IP, 3 = IN). They replicate {@link #intView}
+  // refusal rules exactly (wrong tag, non-ByteArray payload, ragged/empty
+  // backing, zero magnitude) and never touch fiber registers or the
+  // allocation counter; callers return false untouched on invalid shapes.
+
+  /** True for exactly the shapes {@link #intView} accepts. */
+  private static boolean isValidIntCon(Con c) {
+    if (c == null || c.info == null) {
+      return false;
+    }
+    if (c instanceof Con.W1) {
+      return c.info.tag == 1;
+    }
+    if (c instanceof Con.R1 r) {
+      int tag = c.info.tag;
+      if ((tag != 2 && tag != 3) || !(r.r0 instanceof ByteArray ba)) {
+        return false;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return false;
+      }
+      return effLen(ba, ba.length() >>> 3) != 0;
+    }
+    return false;
+  }
+
+  /** Sign of a valid {@code Integer} Con: -1/0/1. Call only after validation. */
+  private static int intSignOfValid(Con c) {
+    if (c instanceof Con.W1 w) {
+      return Long.signum(w.w0);
+    }
+    return c.info.tag == 2 ? 1 : -1;
+  }
+
+  /** True for IS or single-effective-limb IP/IN. Call only after validation. */
+  private static boolean intSmallOfValid(Con c) {
+    if (c instanceof Con.W1) {
+      return true;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    return effLen(ba, ba.length() >>> 3) == 1;
+  }
+
+  /** Unsigned magnitude of a small valid Con. Call only when small. */
+  private static long intSmallMagOfValid(Con c) {
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      if (x >= 0L) {
+        return x;
+      }
+      return x == Long.MIN_VALUE ? Long.MIN_VALUE : -x;
+    }
+    return ((ByteArray) ((Con.R1) c).r0).readInt64(0);
+  }
+
+  /** Backing array of a non-small valid Con, else null. */
+  private static ByteArray intBigBaOfValid(Con c) {
+    if (c instanceof Con.W1) {
+      return null;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    if (effLen(ba, ba.length() >>> 3) == 1) {
+      return null;
+    }
+    return ba;
+  }
+
+  /** Trimmed limb count of a valid Con (0 for IS). */
+  private static int intEffOfValid(Con c) {
+    if (c instanceof Con.W1) {
+      return 0;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    return effLen(ba, ba.length() >>> 3);
+  }
+
+  /** Raw limb count of a valid Con (0 for IS). */
+  private static int intRawOfValid(Con c) {
+    if (c instanceof Con.W1) {
+      return 0;
+    }
+    return ((ByteArray) ((Con.R1) c).r0).length() >>> 3;
+  }
+
+  /** Unsigned magnitude limbs of a valid Con (trimmed, zero is empty). */
+  private static long[] magLimbsCons(Con c) {
+    if (c instanceof Con.W1 w) {
+      long x = w.w0;
+      if (x == 0L) {
+        return new long[0];
+      }
+      long u = x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+      return new long[]{u};
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    int eff = effLen(ba, ba.length() >>> 3);
+    if (eff == 1) {
+      return new long[]{ba.readInt64(0)};
+    }
+    long[] out = new long[eff];
+    for (int i = 0; i < eff; i++) {
+      out[i] = ba.readInt64(i << 3);
+    }
+    return out;
+  }
+
+  /** Zero-box unsigned {@code |a|} vs {@code |b|} (both valid). */
+  private static int compareMagCons(Con a, Con b) {
+    boolean aSmall = intSmallOfValid(a);
+    boolean bSmall = intSmallOfValid(b);
+    if (aSmall && bSmall) {
+      return Long.compareUnsigned(intSmallMagOfValid(a), intSmallMagOfValid(b));
+    }
+    if (aSmall) {
+      return -1;
+    }
+    if (bSmall) {
+      return 1;
+    }
+    int aEff = intEffOfValid(a);
+    int bEff = intEffOfValid(b);
+    if (aEff != bEff) {
+      return aEff < bEff ? -1 : 1;
+    }
+    ByteArray aBa = intBigBaOfValid(a);
+    ByteArray bBa = intBigBaOfValid(b);
+    for (int i = aEff - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(aBa.readInt64(i << 3), bBa.readInt64(i << 3));
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
+  /** Zero-box canonical-input check (mirrors {@link #isCanonicalInt}). */
+  private static boolean isCanonicalIntCon(Con c) {
+    if (c instanceof Con.W1) {
+      return true;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    int raw = ba.length() >>> 3;
+    int eff = effLen(ba, raw);
+    if (eff == 1) {
+      long u = ba.readInt64(0);
+      if (c.info.tag == 2) {
+        return raw == 1 && Long.compareUnsigned(u, Long.MIN_VALUE) >= 0;
+      }
+      return raw == 1 && Long.compareUnsigned(u, Long.MIN_VALUE) > 0;
+    }
+    return raw == eff;
+  }
+
+  /** Zero-box signed comparison of two valid Cons. */
+  private static int compareIntCons(Con a, Con b) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (aSign != bSign) {
+      return Integer.compare(aSign, bSign);
+    }
+    if (aSign == 0) {
+      return 0;
+    }
+    int cmp = compareMagCons(a, b);
+    return aSign > 0 ? cmp : -cmp;
+  }
+
   /** Unsigned {@code |a|} vs {@code |b|}: {@code -1}/{@code 0}/{@code 1}. */
   private static int compareMag(boolean aSmall, long au, ByteArray aBa, int aEff,
       boolean bSmall, long bu, ByteArray bBa, int bEff) {
@@ -2286,6 +2684,229 @@ public final class BigNatOps {
     return packSignedLimbs(f, a.sign * b.sign, mulSchoolbook(ma, mb), infoIS, infoIP, infoIN);
   }
 
+  // ---------------- W11-2 zero-box Con-based arithmetic (no IntView alloc)
+  //
+  // Mirrors of the IntView legs above over unwrapped Cons. Call only after
+  // {@link #isValidIntCon} on both sides; they never allocate an IntView and
+  // preserve the same commit/charge discipline (null path touches nothing).
+
+  private static Con doAddLimbsCon(Fiber f, Con a, Con b,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    long[] ma = magLimbsCons(a);
+    long[] mb = magLimbsCons(b);
+    int sign;
+    long[] mag;
+    if (aSign == 0) {
+      sign = bSign;
+      mag = mb;
+    } else if (bSign == 0) {
+      sign = aSign;
+      mag = ma;
+    } else if (aSign == bSign) {
+      sign = aSign;
+      mag = addMag(ma, mb);
+    } else {
+      int cmp = compareMagCons(a, b);
+      if (cmp == 0) {
+        return newIS(f, 0L, infoIS);
+      }
+      if (cmp > 0) {
+        sign = aSign;
+        mag = subMag(ma, mb);
+      } else {
+        sign = bSign;
+        mag = subMag(mb, ma);
+      }
+    }
+    return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
+  }
+
+  private static Con doSubLimbsCon(Fiber f, Con a, Con b,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    int nbSign = -bSign;
+    long[] ma = magLimbsCons(a);
+    long[] mb = magLimbsCons(b);
+    int sign;
+    long[] mag;
+    if (aSign == 0) {
+      sign = nbSign;
+      mag = mb;
+    } else if (bSign == 0) {
+      sign = aSign;
+      mag = ma;
+    } else if (aSign == nbSign) {
+      sign = aSign;
+      mag = addMag(ma, mb);
+    } else {
+      int cmp = compareMagCons(a, b);
+      if (cmp == 0) {
+        return newIS(f, 0L, infoIS);
+      }
+      if (cmp > 0) {
+        sign = aSign;
+        mag = subMag(ma, mb);
+      } else {
+        sign = nbSign;
+        mag = subMag(mb, ma);
+      }
+    }
+    return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
+  }
+
+  private static Con tryMulLimbsCon(Fiber f, Con a, Con b,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (aSign == 0 || bSign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    long[] ma = magLimbsCons(a);
+    long[] mb = magLimbsCons(b);
+    if (ma.length > SCHOOLBOOK_LIMB_CAP || mb.length > SCHOOLBOOK_LIMB_CAP) {
+      return null;
+    }
+    return packSignedLimbs(f, aSign * bSign, mulSchoolbook(ma, mb), infoIS, infoIP, infoIN);
+  }
+
+  private static Con[] truncShortCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (bSign == 0) {
+      return null;
+    }
+    int cmp = compareMagCons(a, b);
+    if (cmp < 0) {
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        if (!isCanonicalIntCon(a)) {
+          return null;
+        }
+        r = a;
+      }
+      Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (cmp == 0) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, aSign == bSign ? 1L : -1L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (aSign > 0 && bSign > 0) {
+      long[] ma = magLimbsCons(a);
+      long[] mb = magLimbsCons(b);
+      long[] d = subMag(ma, mb);
+      if (compareLimbs(d, effectiveLength(d, d.length), mb, effectiveLength(mb, mb.length)) < 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 1L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, 1, d, infoIS, infoIP, infoIN) : null;
+        return new Con[]{q, r};
+      }
+    }
+    return null;
+  }
+
+  private static Con[] floorShortCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (bSign == 0) {
+      return null;
+    }
+    int cmp = compareMagCons(a, b);
+    if (cmp < 0) {
+      if (aSign == 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? a : null;
+        return new Con[]{q, r};
+      }
+      if (aSign == bSign) {
+        Con r = null;
+        if ((need & NEED_R) != 0) {
+          if (!isCanonicalIntCon(a)) {
+            return null;
+          }
+          r = a;
+        }
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+        return new Con[]{q, r};
+      }
+      Con q = (need & NEED_Q) != 0 ? newIS(f, -1L, infoIS) : null;
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        long[] m = subMag(magLimbsCons(b), magLimbsCons(a));
+        r = packSignedLimbs(f, bSign, m, infoIS, infoIP, infoIN);
+      }
+      return new Con[]{q, r};
+    }
+    if (cmp == 0) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, aSign == bSign ? 1L : -1L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (aSign > 0 && bSign > 0) {
+      long[] ma = magLimbsCons(a);
+      long[] mb = magLimbsCons(b);
+      long[] d = subMag(ma, mb);
+      if (compareLimbs(d, effectiveLength(d, d.length), mb, effectiveLength(mb, mb.length)) < 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 1L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, 1, d, infoIS, infoIP, infoIN) : null;
+        return new Con[]{q, r};
+      }
+    }
+    return null;
+  }
+
+  private static Con[] truncKnuthCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (bSign == 0 || aSign == 0) {
+      return null;
+    }
+    long[] ma = magLimbsCons(a);
+    long[] mb = magLimbsCons(b);
+    if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
+      return null;
+    }
+    long[][] qr = quotRemMag(ma, ma.length, mb, mb.length);
+    int qs = qr[0].length == 0 ? 0 : (aSign == bSign ? 1 : -1);
+    int rs = qr[1].length == 0 ? 0 : aSign;
+    Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qr[0], infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, qr[1], infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
+  private static Con[] floorKnuthCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (bSign == 0 || aSign == 0) {
+      return null;
+    }
+    long[] ma = magLimbsCons(a);
+    long[] mb = magLimbsCons(b);
+    if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
+      return null;
+    }
+    long[][] qr = quotRemMag(ma, ma.length, mb, mb.length);
+    if (qr[1].length == 0 || aSign == bSign) {
+      int qs = qr[0].length == 0 ? 0 : (aSign == bSign ? 1 : -1);
+      int rs = qr[1].length == 0 ? 0 : aSign;
+      Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qr[0], infoIS, infoIP, infoIN) : null;
+      Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, qr[1], infoIS, infoIP, infoIN) : null;
+      return new Con[]{q, r};
+    }
+    Con q = (need & NEED_Q) != 0
+        ? packSignedLimbs(f, -1, addOneMag(qr[0]), infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0
+        ? packSignedLimbs(f, bSign, subMag(mb, qr[1]), infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
   /**
    * W9-1: {@code Natural} division shortcut ({@code [quot, rem]} with only
    * the {@code need} slots filled), or {@code null} to use the
@@ -2345,25 +2966,14 @@ public final class BigNatOps {
         f.r[0] = c;
         return true;
       } catch (ArithmeticException overflow) {
-        // Fall through to BigInteger.
+        // Fall through to the zero-box limb leg.
       }
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box limb leg: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con sum = doAddLimbs(f, va, vb, infoIS, infoIP, infoIN);
-    if (sum != null) {
-      f.r[0] = sum;
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
-      return false;
-    }
-    f.r[0] = packInteger(f, av.add(bv), infoIS, infoIP, infoIN);
+    f.r[0] = doAddLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2384,26 +2994,14 @@ public final class BigNatOps {
         f.r[0] = c;
         return true;
       } catch (ArithmeticException overflow) {
-        // Fall through to BigInteger.
+        // Fall through to the zero-box limb leg.
       }
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box limb leg: no IntView allocation (negation folded in).
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    IntView nb = new IntView(-vb.sign, vb.small, vb.u, vb.limbs, vb.eff, vb.rawLen, vb.con);
-    Con diff = doAddLimbs(f, va, nb, infoIS, infoIP, infoIN);
-    if (diff != null) {
-      f.r[0] = diff;
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
-      return false;
-    }
-    f.r[0] = packInteger(f, av.subtract(bv), infoIS, infoIP, infoIN);
+    f.r[0] = doSubLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2425,15 +3023,14 @@ public final class BigNatOps {
         f.r[0] = c;
         return true;
       } catch (ArithmeticException overflow) {
-        // Fall through to BigInteger.
+        // Fall through to the zero-box limb leg.
       }
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box limb leg: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con prod = tryMulLimbs(f, va, vb, infoIS, infoIP, infoIN);
+    Con prod = tryMulLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
     if (prod != null) {
       f.r[0] = prod;
       return true;
@@ -2470,17 +3067,16 @@ public final class BigNatOps {
       }
       // MIN_VALUE / -1 overflows long: BigInteger yields IP(2^63).
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = truncShort(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] s = truncShortCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       return true;
     }
-    Con[] k = truncKnuth(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       return true;
@@ -2514,17 +3110,16 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = truncShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] s = truncShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
       return true;
     }
-    Con[] k = truncKnuth(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[1];
       return true;
@@ -2561,17 +3156,16 @@ public final class BigNatOps {
       }
       // floor(-2^63 / -1) is 2^63: an IP, via BigInteger.
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = floorShort(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] s = floorShortCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       return true;
     }
-    Con[] k = floorKnuth(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, NEED_Q, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       return true;
@@ -2605,17 +3199,16 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = floorShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] s = floorShortCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
       return true;
     }
-    Con[] k = floorKnuth(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[1];
       return true;
@@ -2681,18 +3274,17 @@ public final class BigNatOps {
         return true;
       }
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = truncShort(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] s = truncShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
       return true;
     }
-    Con[] k = truncKnuth(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = truncKnuthCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       f.r[1] = k[1];
@@ -2734,18 +3326,17 @@ public final class BigNatOps {
         return true;
       }
     }
-    IntView va = intView(ca);
-    IntView vb = intView(cb);
-    if (va == null || vb == null) {
+    // W11-2 zero-box legs: no IntView allocation.
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con[] s = floorShort(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] s = floorShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
       return true;
     }
-    Con[] k = floorKnuth(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    Con[] k = floorKnuthCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       f.r[1] = k[1];
@@ -2762,9 +3353,41 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerGcd}: always non-negative. */
+  /**
+   * {@code integerGcd}: always non-negative. W11-2 zero-box pure-limb Stein
+   * GCD (single-limb word finish); wider shapes keep the BigInteger leg.
+   * Refusal (invalid shape) leaves registers and the counter untouched.
+   */
   public static boolean integerGcd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return false;
+    }
+    int aSign = intSignOfValid(ca);
+    int bSign = intSignOfValid(cb);
+    if (aSign == 0 && bSign == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    if (aSign == 0) {
+      f.r[0] = packSignedLimbs(f, 1, magLimbsCons(cb), infoIS, infoIP, infoIN);
+      return true;
+    }
+    if (bSign == 0) {
+      f.r[0] = packSignedLimbs(f, 1, magLimbsCons(ca), infoIS, infoIP, infoIN);
+      return true;
+    }
+    long[] ma = magLimbsCons(ca);
+    long[] mb = magLimbsCons(cb);
+    if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null) {
+        f.r[0] = packSignedLimbs(f, g.length == 0 ? 0 : 1, g, infoIS, infoIP, infoIN);
+        return true;
+      }
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -2774,9 +3397,39 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerLcm}: {@code 0} when either side is zero. */
+  /**
+   * {@code integerLcm}: {@code 0} when either side is zero. W11-2: GCD via
+   * the pure-limb leg; the divide/multiply stays limb-direct at or below the
+   * Knuth/schoolbook caps, else BigInteger.
+   */
   public static boolean integerLcm(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return false;
+    }
+    int aSign = intSignOfValid(ca);
+    int bSign = intSignOfValid(cb);
+    if (aSign == 0 || bSign == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    long[] ma = magLimbsCons(ca);
+    long[] mb = magLimbsCons(cb);
+    if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null && g.length != 0
+          && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
+        long[][] qr = quotRemMag(ma, ma.length, g, g.length);
+        // qr[0] = |a|/gcd, exact.
+        if (qr[1].length == 0
+            && qr[0].length <= SCHOOLBOOK_LIMB_CAP && mb.length <= SCHOOLBOOK_LIMB_CAP) {
+          f.r[0] = packSignedLimbs(f, 1, mulSchoolbook(qr[0], mb), infoIS, infoIP, infoIN);
+          return true;
+        }
+      }
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -2792,10 +3445,44 @@ public final class BigNatOps {
     return true;
   }
 
+  // W11-2 non-negative magnitude bitwise (zero-box, no BigInteger).
+  private static long[] andMagNonNeg(long[] a, long[] b) {
+    int n = Math.min(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = a[i] & b[i];
+    }
+    return out;
+  }
+
+  private static long[] orMagNonNeg(long[] a, long[] b) {
+    int n = Math.max(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      long x = i < a.length ? a[i] : 0L;
+      long y = i < b.length ? b[i] : 0L;
+      out[i] = x | y;
+    }
+    return out;
+  }
+
+  private static long[] xorMagNonNeg(long[] a, long[] b) {
+    int n = Math.max(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      long x = i < a.length ? a[i] : 0L;
+      long y = i < b.length ? b[i] : 0L;
+      out[i] = x ^ y;
+    }
+    return out;
+  }
+
   /**
    * {@code integerAnd}: two's-complement infinite bitwise AND. PERF-WAVE
    * W8-2: {@code IS} operands always stay in 64 bits, so the result is
    * unconditionally {@code IS} (no {@link BigInteger} allocation).
+   * W11-2: non-negative multi-limb stays limb-direct (zero-box); negatives
+   * keep the BigInteger leg.
    */
   public static boolean integerAnd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -2805,6 +3492,19 @@ public final class BigNatOps {
       Con c = new Con.W1(infoIS, smallWord(ca) & smallWord(cb));
       chargeCon(f, infoIS);
       f.r[0] = c;
+      return true;
+    }
+    // W11-2 zero-box: validate via direct Con inspection (no IntView alloc).
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return false;
+    }
+    if (intSignOfValid(ca) >= 0 && intSignOfValid(cb) >= 0) {
+      long[] mag = andMagNonNeg(magLimbsCons(ca), magLimbsCons(cb));
+      int eff = mag.length;
+      while (eff > 0 && mag[eff - 1] == 0L) {
+        eff--;
+      }
+      f.r[0] = packSignedLimbs(f, eff == 0 ? 0 : 1, mag, infoIS, infoIP, infoIN);
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2819,6 +3519,7 @@ public final class BigNatOps {
   /**
    * {@code integerOr}: two's-complement infinite bitwise OR. PERF-WAVE
    * W8-2: {@code IS} fast path, result always {@code IS}.
+   * W11-2: non-negative multi-limb stays limb-direct (zero-box).
    */
   public static boolean integerOr(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -2828,6 +3529,18 @@ public final class BigNatOps {
       Con c = new Con.W1(infoIS, smallWord(ca) | smallWord(cb));
       chargeCon(f, infoIS);
       f.r[0] = c;
+      return true;
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return false;
+    }
+    if (intSignOfValid(ca) >= 0 && intSignOfValid(cb) >= 0) {
+      long[] mag = orMagNonNeg(magLimbsCons(ca), magLimbsCons(cb));
+      int eff = mag.length;
+      while (eff > 0 && mag[eff - 1] == 0L) {
+        eff--;
+      }
+      f.r[0] = packSignedLimbs(f, eff == 0 ? 0 : 1, mag, infoIS, infoIP, infoIN);
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2845,6 +3558,7 @@ public final class BigNatOps {
    * {@code tail-sum:integer-tail} hot loop (W8 profile): previously every
    * iteration allocated two {@link BigInteger} operands plus the {@code xor}
    * magnitude array; now only the charged {@code IS} result on {@code IS} inputs.
+   * W11-2: non-negative multi-limb stays limb-direct (zero-box).
    */
   public static boolean integerXor(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -2854,6 +3568,18 @@ public final class BigNatOps {
       Con c = new Con.W1(infoIS, smallWord(ca) ^ smallWord(cb));
       chargeCon(f, infoIS);
       f.r[0] = c;
+      return true;
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return false;
+    }
+    if (intSignOfValid(ca) >= 0 && intSignOfValid(cb) >= 0) {
+      long[] mag = xorMagNonNeg(magLimbsCons(ca), magLimbsCons(cb));
+      int eff = mag.length;
+      while (eff > 0 && mag[eff - 1] == 0L) {
+        eff--;
+      }
+      f.r[0] = packSignedLimbs(f, eff == 0 ? 0 : 1, mag, infoIS, infoIP, infoIN);
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2881,11 +3607,16 @@ public final class BigNatOps {
         return true;
       }
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W11-2 zero-box limb-direct negate (no IntView, no BigInteger).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.r[0] = packInteger(f, av.negate(), infoIS, infoIP, infoIN);
+    int s = intSignOfValid(ca);
+    if (s == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    f.r[0] = packSignedLimbs(f, -s, magLimbsCons(ca), infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2905,11 +3636,16 @@ public final class BigNatOps {
         return true;
       }
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W11-2 zero-box limb-direct abs (no IntView, no BigInteger).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.r[0] = packInteger(f, av.abs(), infoIS, infoIP, infoIN);
+    int s = intSignOfValid(ca);
+    if (s >= 0) {
+      f.r[0] = packSignedLimbs(f, s, magLimbsCons(ca), infoIS, infoIP, infoIN);
+      return true;
+    }
+    f.r[0] = packSignedLimbs(f, 1, magLimbsCons(ca), infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2925,11 +3661,13 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W11-2 zero-box: sign without BigInteger.
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.r[0] = packInteger(f, BigInteger.valueOf(av.signum()), infoIS, infoIP, infoIN);
+    Con c = new Con.W1(infoIS, (long) intSignOfValid(ca));
+    chargeCon(f, infoIS);
+    f.r[0] = c;
     return true;
   }
 
@@ -2946,11 +3684,25 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W11-2 zero-box: ~x == -x-1 via limb-direct add (no BigInteger).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.r[0] = packInteger(f, av.not(), infoIS, infoIP, infoIN);
+    int s = intSignOfValid(ca);
+    long[] mag = magLimbsCons(ca);
+    if (s >= 0) {
+      // ~x = -(x+1).
+      long[] inc = addOneMag(mag);
+      f.r[0] = packSignedLimbs(f, inc.length == 0 ? 0 : -1, inc, infoIS, infoIP, infoIN);
+      return true;
+    }
+    // x negative: ~x = |x|-1 (non-negative).
+    long[] dec = subMag(mag, new long[]{1L});
+    int eff = dec.length;
+    while (eff > 0 && dec[eff - 1] == 0L) {
+      eff--;
+    }
+    f.r[0] = packSignedLimbs(f, eff == 0 ? 0 : 1, dec, infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2961,15 +3713,15 @@ public final class BigNatOps {
    */
   public static boolean integerSqr(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
-    IntView va = intView(ca);
-    if (va == null) {
+    // W11-2 zero-box (no IntView alloc).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    if (va.sign == 0) {
+    if (intSignOfValid(ca) == 0) {
       f.r[0] = newIS(f, 0L, infoIS);
       return true;
     }
-    long[] ma = magLimbsInt(va);
+    long[] ma = magLimbsCons(ca);
     if (ma.length <= SCHOOLBOOK_LIMB_CAP) {
       f.r[0] = packSignedLimbs(f, 1, mulSchoolbook(ma, ma), infoIS, infoIP, infoIN);
       return true;
@@ -3005,17 +3757,17 @@ public final class BigNatOps {
       }
     }
     // W10-3: limb-direct arithmetic shift left (a sign-preserving magnitude
-    // shift); zero stays zero.
-    IntView va = intView(ca);
-    if (va == null) {
+    // shift); zero stays zero. W11-2 zero-box (no IntView alloc).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    if (va.sign == 0) {
+    int vaSign = intSignOfValid(ca);
+    if (vaSign == 0) {
       f.r[0] = newIS(f, 0L, infoIS);
       return true;
     }
-    f.r[0] = packSignedLimbs(f, va.sign,
-        shiftLeftLimbs(magLimbsInt(va), (int) n), infoIS, infoIP, infoIN);
+    f.r[0] = packSignedLimbs(f, vaSign,
+        shiftLeftLimbs(magLimbsCons(ca), (int) n), infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -3042,16 +3794,17 @@ public final class BigNatOps {
     // W10-3: limb-direct arithmetic shift right. Non-negative values shift
     // the magnitude logically; negative values floor, so a dropped non-zero
     // bit rounds the shifted magnitude one further from zero.
-    IntView va = intView(ca);
-    if (va == null) {
+    // W11-2 zero-box (no IntView alloc).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    if (va.sign == 0) {
+    int vaSign = intSignOfValid(ca);
+    if (vaSign == 0) {
       f.r[0] = newIS(f, 0L, infoIS);
       return true;
     }
-    long[] mag = magLimbsInt(va);
-    if (va.sign > 0) {
+    long[] mag = magLimbsCons(ca);
+    if (vaSign > 0) {
       f.r[0] = packSignedLimbs(f, 1,
           shiftRightLimbs(mag, (int) n), infoIS, infoIP, infoIN);
       return true;
@@ -3064,7 +3817,7 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerEq#}: {@code Int#} {@code 1}/{@code 0} in {@code f.w[0]}. */
+  /** {@code integerEq#}: {@code Int#} {@code 1}/{@code 0} in {@code f.w[0]}. W11-2 zero-box limb-direct. */
   public static boolean integerEq(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3072,16 +3825,14 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) == smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.equals(bv) ? 1L : 0L;
+    f.w[0] = compareIntCons(ca, cb) == 0 ? 1L : 0L;
     return true;
   }
 
-  /** {@code integerNe#}. */
+  /** {@code integerNe#}. W11-2 zero-box limb-direct. */
   public static boolean integerNe(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3089,16 +3840,14 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) != smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.equals(bv) ? 0L : 1L;
+    f.w[0] = compareIntCons(ca, cb) == 0 ? 0L : 1L;
     return true;
   }
 
-  /** {@code integerLt#}. */
+  /** {@code integerLt#}. W11-2 zero-box limb-direct. */
   public static boolean integerLt(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3106,16 +3855,14 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) < smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.compareTo(bv) < 0 ? 1L : 0L;
+    f.w[0] = compareIntCons(ca, cb) < 0 ? 1L : 0L;
     return true;
   }
 
-  /** {@code integerLe#}. */
+  /** {@code integerLe#}. W11-2 zero-box limb-direct. */
   public static boolean integerLe(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3123,16 +3870,14 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) <= smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.compareTo(bv) <= 0 ? 1L : 0L;
+    f.w[0] = compareIntCons(ca, cb) <= 0 ? 1L : 0L;
     return true;
   }
 
-  /** {@code integerGt#}. */
+  /** {@code integerGt#}. W11-2 zero-box limb-direct. */
   public static boolean integerGt(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3140,16 +3885,14 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) > smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.compareTo(bv) > 0 ? 1L : 0L;
+    f.w[0] = compareIntCons(ca, cb) > 0 ? 1L : 0L;
     return true;
   }
 
-  /** {@code integerGe#}. */
+  /** {@code integerGe#}. W11-2 zero-box limb-direct. */
   public static boolean integerGe(Fiber f, Object a, Object b) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3157,12 +3900,10 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca) >= smallWord(cb) ? 1L : 0L;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.w[0] = av.compareTo(bv) >= 0 ? 1L : 0L;
+    f.w[0] = compareIntCons(ca, cb) >= 0 ? 1L : 0L;
     return true;
   }
 
@@ -3179,16 +3920,15 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) == smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    // W11-2 zero-box limb-direct (no IntView, no BigInteger).
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.equals(bv) ? trueCon : falseCon;
+    f.r[0] = compareIntCons(ca, cb) == 0 ? trueCon : falseCon;
     return true;
   }
 
-  /** {@code integerNe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
+  /** {@code integerNe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. W11-2 zero-box. */
   public static boolean integerNeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3196,16 +3936,14 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) != smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.equals(bv) ? falseCon : trueCon;
+    f.r[0] = compareIntCons(ca, cb) == 0 ? falseCon : trueCon;
     return true;
   }
 
-  /** {@code integerLt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
+  /** {@code integerLt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. W11-2 zero-box. */
   public static boolean integerLtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3213,16 +3951,14 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) < smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.compareTo(bv) < 0 ? trueCon : falseCon;
+    f.r[0] = compareIntCons(ca, cb) < 0 ? trueCon : falseCon;
     return true;
   }
 
-  /** {@code integerLe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
+  /** {@code integerLe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. W11-2 zero-box. */
   public static boolean integerLeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3230,16 +3966,14 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) <= smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.compareTo(bv) <= 0 ? trueCon : falseCon;
+    f.r[0] = compareIntCons(ca, cb) <= 0 ? trueCon : falseCon;
     return true;
   }
 
-  /** {@code integerGt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
+  /** {@code integerGt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. W11-2 zero-box. */
   public static boolean integerGtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3247,16 +3981,14 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) > smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.compareTo(bv) > 0 ? trueCon : falseCon;
+    f.r[0] = compareIntCons(ca, cb) > 0 ? trueCon : falseCon;
     return true;
   }
 
-  /** {@code integerGe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
+  /** {@code integerGe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. W11-2 zero-box. */
   public static boolean integerGeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
@@ -3264,16 +3996,14 @@ public final class BigNatOps {
       f.r[0] = smallWord(ca) >= smallWord(cb) ? trueCon : falseCon;
       return true;
     }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    f.r[0] = av.compareTo(bv) >= 0 ? trueCon : falseCon;
+    f.r[0] = compareIntCons(ca, cb) >= 0 ? trueCon : falseCon;
     return true;
   }
 
-  /** {@code integerCompare} (boxed {@code Ordering}). */
+  /** {@code integerCompare} (boxed {@code Ordering}). W11-2 zero-box limb-direct. */
   public static boolean integerCompare(
       Fiber f, Object a, Object b, Object ltCon, Object eqCon, Object gtCon) {
     Con ca = unwrapEvaluatedCon(a);
@@ -3282,12 +4012,11 @@ public final class BigNatOps {
     if (isSmallWord(ca) && isSmallWord(cb)) {
       c = Long.compare(smallWord(ca), smallWord(cb));
     } else {
-      BigInteger av = integerValue(a);
-      BigInteger bv = integerValue(b);
-      if (av == null || bv == null) {
+      // W11-2 zero-box: no IntView, no BigInteger.
+      if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
         return false;
       }
-      c = av.compareTo(bv);
+      c = compareIntCons(ca, cb);
     }
     f.r[0] = c < 0 ? ltCon : (c == 0 ? eqCon : gtCon);
     return true;
@@ -3304,17 +4033,25 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca);
       return true;
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W11-2 zero-box low-bits without BigInteger: positive low is mag[0],
+    // negative low is -mag[0] (two's-complement truncation).
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.w[0] = av.longValue();
+    int s = intSignOfValid(ca);
+    if (s == 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    long lo = magLimbsCons(ca)[0];
+    f.w[0] = s > 0 ? lo : -lo;
     return true;
   }
 
   /**
    * {@code integerToWord#}: low 64 bits. PERF-WAVE W8-2: {@code IS} fast
    * path (identical low-64-bit parity to {@link #integerToInt}).
+   * W11-2 zero-box limb-direct.
    */
   public static boolean integerToWord(Fiber f, Object a) {
     Con ca = unwrapEvaluatedCon(a);
@@ -3322,11 +4059,16 @@ public final class BigNatOps {
       f.w[0] = smallWord(ca);
       return true;
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    if (!isValidIntCon(ca)) {
       return false;
     }
-    f.w[0] = av.longValue();
+    int s = intSignOfValid(ca);
+    if (s == 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    long lo = magLimbsCons(ca)[0];
+    f.w[0] = s > 0 ? lo : -lo;
     return true;
   }
 
@@ -3589,8 +4331,70 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalGcd}. */
+  // W11-2 zero-box Natural magnitude helpers (no NatView alloc).
+  private static boolean isValidNatCon(Con c) {
+    if (c == null || c.info == null) {
+      return false;
+    }
+    if (c instanceof Con.W1) {
+      return c.info.tag == 1;
+    }
+    if (c instanceof Con.R1 r) {
+      if (c.info.tag != 2 || !(r.r0 instanceof ByteArray ba)) {
+        return false;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return false;
+      }
+      return effLen(ba, ba.length() >>> 3) != 0;
+    }
+    return false;
+  }
+
+  private static long[] magLimbsNatCons(Con c) {
+    if (c instanceof Con.W1 w) {
+      long u = w.w0;
+      if (u == 0L) {
+        return new long[0];
+      }
+      return new long[]{u};
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    int eff = effLen(ba, ba.length() >>> 3);
+    if (eff == 1) {
+      long u = ba.readInt64(0);
+      if (u == 0L) {
+        return new long[0];
+      }
+      return new long[]{u};
+    }
+    long[] out = new long[eff];
+    for (int i = 0; i < eff; i++) {
+      out[i] = ba.readInt64(i << 3);
+    }
+    return out;
+  }
+
+  /** {@code naturalGcd}. W11-2 pure-limb Stein GCD (no NatView alloc). */
   public static boolean naturalGcd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (!isValidNatCon(ca) || !isValidNatCon(cb)) {
+      return false;
+    }
+    long[] ma = magLimbsNatCons(ca);
+    long[] mb = magLimbsNatCons(cb);
+    if (ma.length == 0 && mb.length == 0) {
+      f.r[0] = newNS(f, 0L, infoNS);
+      return true;
+    }
+    if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null) {
+        f.r[0] = packUnsignedLimbs(f, g, infoNS, infoNB);
+        return true;
+      }
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -3600,8 +4404,31 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalLcm}: {@code 0} when either side is zero. */
+  /** {@code naturalLcm}: {@code 0} when either side is zero. W11-2 pure-limb GCD + limb-direct divide/multiply. */
   public static boolean naturalLcm(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (!isValidNatCon(ca) || !isValidNatCon(cb)) {
+      return false;
+    }
+    long[] ma = magLimbsNatCons(ca);
+    long[] mb = magLimbsNatCons(cb);
+    if (ma.length == 0 || mb.length == 0) {
+      f.r[0] = newNS(f, 0L, infoNS);
+      return true;
+    }
+    if (ma.length <= GCD_LIMB_CAP && mb.length <= GCD_LIMB_CAP) {
+      long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
+      if (g != null && g.length != 0
+          && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
+        long[][] qr = quotRemMag(ma, ma.length, g, g.length);
+        if (qr[1].length == 0
+            && qr[0].length <= SCHOOLBOOK_LIMB_CAP && mb.length <= SCHOOLBOOK_LIMB_CAP) {
+          f.r[0] = packUnsignedLimbs(f, mulSchoolbook(qr[0], mb), infoNS, infoNB);
+          return true;
+        }
+      }
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -4033,43 +4860,117 @@ public final class BigNatOps {
    * Prepend the decimal digits of {@code digits} right-to-left onto
    * {@code tail}. W9-1: one cached {@code C#} closure per digit value per
    * call (a 4096-bit {@code show} renders 1,234 digits, the T22671 sentinel
-   * 315,653) instead of one fresh {@code C#} allocation per digit. Every
-   * digit still charges one {@code C#} cell plus one {@code (:)} cell, so
-   * allocation parity with the unshared shape is exact; only the object
-   * count drops.
+   * 315,653) instead of one fresh {@code C#} allocation per digit.
+   * W11-2: single batched {@link AllocationCharge#chargeAfterSuccess} at the
+   * end (exact {@code nChars * (charBytes + consBytes)} with semantic gating);
+   * object sharing unchanged so {@code Wave9BigNatCheck charge-tostr-debit}
+   * still passes.
    */
   private static Object prependDigits(
       Fiber f, String digits, Object tail, Info infoCons, Info infoChar) {
+    int n = digits.length();
     Con.W1[] cache = new Con.W1[10];
     Object out = tail;
-    for (int i = digits.length() - 1; i >= 0; i--) {
+    for (int i = n - 1; i >= 0; i--) {
       int d = digits.charAt(i) - '0';
       Con.W1 ch = cache[d];
       if (ch == null) {
         ch = new Con.W1(infoChar, (long) ('0' + d));
         cache[d] = ch;
       }
-      chargeCon(f, infoChar);
+      // Charges batched below; cells still built per digit.
       Con cell = new Con.R2(infoCons, ch, out);
-      chargeCon(f, infoCons);
       out = cell;
+    }
+    long chBytes = (infoChar != null && infoChar.hasSemanticFieldReps())
+        ? 8L * HeapClosureOps.constructorSizeWords(infoChar) : 0L;
+    long consBytes = (infoCons != null && infoCons.hasSemanticFieldReps())
+        ? 8L * HeapClosureOps.constructorSizeWords(infoCons) : 0L;
+    long total = (long) n * (chBytes + consBytes);
+    if (total != 0L) {
+      AllocationCharge.chargeAfterSuccess(f, total);
     }
     return out;
   }
 
   /**
-   * W10-3: decimal rendering of a trimmed unsigned magnitude via
-   * {@code 10^19} chunks (one {@link #quot128} pass per chunk per limb, no
-   * {@link BigInteger}, no byte reversal). The most significant chunk prints
-   * unpadded; every following chunk is zero-padded to 19 digits.
+   * W11-2: build the {@code [Char]} spine directly from ASCII bytes without
+   * an intermediate Java {@code String}. Per-call cache covers {@code 0..9}
+   * plus {@code '-'}, {@code '('}, {@code ')'} (no global map, no root leak).
+   * Single batched charge at the end, same exact total as {@link #prependDigits}.
    */
-  static String decimalStringFromMag(long[] mag) {
-    int eff = mag.length;
+  private static Object prependDigitsFromAscii(
+      Fiber f, byte[] buf, int off, int len, Object tail, Info infoCons, Info infoChar) {
+    Con.W1[] digitCache = new Con.W1[10];
+    Con.W1 dashCache = null;
+    Con.W1 openCache = null;
+    Con.W1 closeCache = null;
+    Object out = tail;
+    for (int i = off + len - 1; i >= off; i--) {
+      byte b = buf[i];
+      Con.W1 ch;
+      if (b >= '0' && b <= '9') {
+        int d = b - '0';
+        ch = digitCache[d];
+        if (ch == null) {
+          ch = new Con.W1(infoChar, (long) b);
+          digitCache[d] = ch;
+        }
+      } else if (b == '-') {
+        if (dashCache == null) {
+          dashCache = new Con.W1(infoChar, (long) '-');
+        }
+        ch = dashCache;
+      } else if (b == '(') {
+        if (openCache == null) {
+          openCache = new Con.W1(infoChar, (long) '(');
+        }
+        ch = openCache;
+      } else if (b == ')') {
+        if (closeCache == null) {
+          closeCache = new Con.W1(infoChar, (long) ')');
+        }
+        ch = closeCache;
+      } else {
+        ch = new Con.W1(infoChar, (long) (b & 0xFF));
+      }
+      Con cell = new Con.R2(infoCons, ch, out);
+      out = cell;
+    }
+    long chBytes = (infoChar != null && infoChar.hasSemanticFieldReps())
+        ? 8L * HeapClosureOps.constructorSizeWords(infoChar) : 0L;
+    long consBytes = (infoCons != null && infoCons.hasSemanticFieldReps())
+        ? 8L * HeapClosureOps.constructorSizeWords(infoCons) : 0L;
+    long total = (long) len * (chBytes + consBytes);
+    if (total != 0L) {
+      AllocationCharge.chargeAfterSuccess(f, total);
+    }
+    return out;
+  }
+
+  /** Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via {@link #DIGIT_PAIRS}. */
+  private static void write19(byte[] buf, int off, long v) {
+    for (int i = 18; i >= 1; i -= 2) {
+      int pair = (int) Long.remainderUnsigned(v, 100L);
+      v = Long.divideUnsigned(v, 100L);
+      buf[off + i - 1] = DIGIT_PAIRS[2 * pair];
+      buf[off + i] = DIGIT_PAIRS[2 * pair + 1];
+    }
+    buf[off] = (byte) ('0' + (int) v);
+  }
+
+  /**
+   * W11-2 base case: {@code 10^19} chunks formatted with {@link #DIGIT_PAIRS}
+   * directly into a pre-sized ASCII buffer (no {@code Long.toString},
+   * {@code StringBuilder}, or reversal allocs).
+   */
+  private static byte[] decimalBytesBase(long[] mag, int len) {
+    int eff = len;
     while (eff > 0 && mag[eff - 1] == 0L) {
       eff--;
     }
     if (eff == 0) {
-      return "0";
+      return new byte[]{(byte) '0'};
     }
     long[] w = Arrays.copyOf(mag, eff);
     long[] chunks = new long[2 * eff + 2];
@@ -4088,35 +4989,143 @@ public final class BigNatOps {
         top--;
       }
     }
-    StringBuilder sb = new StringBuilder(Long.toUnsignedString(chunks[nc - 1]));
-    for (int i = nc - 2; i >= 0; i--) {
-      String s = Long.toUnsignedString(chunks[i]);
-      for (int k = s.length(); k < 19; k++) {
-        sb.append('0');
-      }
-      sb.append(s);
+    // Minimal digits of the top chunk via a 19-digit scratch + strip.
+    byte[] scratch = new byte[19];
+    write19(scratch, 0, chunks[nc - 1]);
+    int first = 0;
+    while (first < 18 && scratch[first] == (byte) '0') {
+      first++;
     }
-    return sb.toString();
+    int topLen = 19 - first;
+    int total = topLen + (nc - 1) * 19;
+    byte[] out = new byte[total];
+    System.arraycopy(scratch, first, out, 0, topLen);
+    int pos = topLen;
+    for (int i = nc - 2; i >= 0; i--) {
+      write19(out, pos, chunks[i]);
+      pos += 19;
+    }
+    return out;
+  }
+
+  /** Render {@code mag} as exactly {@code exactDigits} ASCII digits (zero-padded left). */
+  private static byte[] decimalBytesBasePadded(long[] mag, int len, int exactDigits) {
+    byte[] min = decimalBytesBase(mag, len);
+    if (min.length == exactDigits) {
+      return min;
+    }
+    if (min.length > exactDigits) {
+      return min;
+    }
+    byte[] out = new byte[exactDigits];
+    int pad = exactDigits - min.length;
+    Arrays.fill(out, 0, pad, (byte) '0');
+    System.arraycopy(min, 0, out, pad, min.length);
+    return out;
+  }
+
+  /**
+   * W11-2 divide-and-conquer decimal rendering: split {@code mag = high * P_k +
+   * low} with Knuth-D ({@link #quotRemMag}), recurse on {@code high}, pad
+   * {@code low} to exactly {@code 19 * 2^k} digits. {@code O(M(n) log n)}.
+   */
+  private static byte[] decimalBytesDC(long[] mag, int len) {
+    int eff = len;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return new byte[]{(byte) '0'};
+    }
+    if (eff < SHOW_DC_THRESHOLD) {
+      return decimalBytesBase(mag, eff);
+    }
+    int log2 = 31 - Integer.numberOfLeadingZeros(eff);
+    int k = log2 - 1;
+    if (k < 0) {
+      k = 0;
+    }
+    if (k > 8) {
+      k = 8;
+    }
+    long[] p = POW10_LIMBS[k];
+    while (k > 0 && p.length >= eff) {
+      k--;
+      p = POW10_LIMBS[k];
+    }
+    if (p.length >= eff) {
+      return decimalBytesBase(mag, eff);
+    }
+    long[][] qr = quotRemMag(mag, eff, p, p.length);
+    long[] high = qr[0];
+    long[] low = qr[1];
+    int highEff = effectiveLength(high, high.length);
+    if (highEff == 0) {
+      return decimalBytesBase(mag, eff);
+    }
+    byte[] highBytes = decimalBytesDC(high, highEff);
+    int lowDigits = 19 * (1 << k);
+    byte[] lowBytes = decimalBytesBasePadded(low, low.length, lowDigits);
+    byte[] out = new byte[highBytes.length + lowBytes.length];
+    System.arraycopy(highBytes, 0, out, 0, highBytes.length);
+    System.arraycopy(lowBytes, 0, out, highBytes.length, lowBytes.length);
+    return out;
+  }
+
+  /**
+   * W11-2: decimal rendering of a trimmed unsigned magnitude. Base case uses
+   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; larger magnitudes
+   * ({@code >= 16} limbs) split via precomputed {@code 10^(19*2^k)} powers
+   * and Knuth-D (no {@code BigInteger}, no {@code Long.toString}).
+   */
+  static String decimalStringFromMag(long[] mag) {
+    int eff = mag.length;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return "0";
+    }
+    byte[] bytes = eff < SHOW_DC_THRESHOLD
+        ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
+    return new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+  }
+
+  /** W11-2: ASCII decimal bytes of a trimmed magnitude (no intermediate String). */
+  static byte[] decimalBytesFromMag(long[] mag) {
+    int eff = mag.length;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return new byte[]{(byte) '0'};
+    }
+    return eff < SHOW_DC_THRESHOLD
+        ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
   }
 
   /**
    * {@code $fShowInteger_integerToString'}: prepend the decimal digits of a
    * non-negative {@code Integer} onto the (never forced) tail {@code cs}.
    * Negative inputs and oversized limb arrays return {@code false}.
-   * W10-3: magnitudes at or below {@link #SHOW_LIMB_CAP} render via the
-   * limb-direct {@link #decimalStringFromMag} path.
+   * W11-2 zero-box limb-direct show (no IntView, no String): ASCII bytes
+   * straight into the {@code [Char]} spine with a single batched charge.
+   * {@code SHOW_MAX_BYTES} refusal is unchanged (no register/charge mutation).
    */
   public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
     if (limbsTooBig(n, SHOW_MAX_BYTES)) {
       return false;
     }
-    IntView v = intView(unwrapEvaluatedCon(n));
-    if (v != null && v.sign >= 0) {
-      long[] mag = magLimbsInt(v);
+    Con c = unwrapEvaluatedCon(n);
+    if (c != null && isValidIntCon(c) && intSignOfValid(c) >= 0) {
+      long[] mag = magLimbsCons(c);
       if (mag.length <= SHOW_LIMB_CAP) {
-        f.r[0] = prependDigits(f, decimalStringFromMag(mag), cs, infoCons, infoChar);
+        byte[] bytes = decimalBytesFromMag(mag);
+        f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
         return true;
       }
+    } else if (c != null && isValidIntCon(c) && intSignOfValid(c) < 0) {
+      return false;
     }
     BigInteger bv = integerValue(n);
     if (bv == null || bv.signum() < 0 || limbsTooBig(n, SHOW_MAX_BYTES)) {
@@ -4130,32 +5139,51 @@ public final class BigNatOps {
    * {@code $w$cshowsPrec2}: decimal digits of {@code n} onto the (never
    * forced) tail {@code r}, parenthesizing negatives when {@code p > 6}.
    * Oversized limb arrays return {@code false}.
-   * W10-3: magnitudes at or below {@link #SHOW_LIMB_CAP} render via the
-   * limb-direct {@link #decimalStringFromMag} path.
+   * W11-2 zero-box limb-direct show (no IntView, no String): ASCII bytes
+   * (digits plus {@code '-', '(' , ')'} in one buffer) straight into the
+   * {@code [Char]} spine with per-call digit caching and a single batched
+   * charge. {@code SHOW_MAX_BYTES} refusal is unchanged.
    */
   public static boolean cshowsPrec2(
       Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
     if (limbsTooBig(n, SHOW_MAX_BYTES)) {
       return false;
     }
-    IntView v = intView(unwrapEvaluatedCon(n));
-    String digits = null;
-    boolean neg = false;
-    if (v != null) {
-      long[] mag = magLimbsInt(v);
+    Con c = unwrapEvaluatedCon(n);
+    if (c != null && isValidIntCon(c)) {
+      long[] mag = magLimbsCons(c);
       if (mag.length <= SHOW_LIMB_CAP) {
-        neg = v.sign < 0;
-        digits = decimalStringFromMag(mag);
+        boolean neg = intSignOfValid(c) < 0;
+        byte[] digits = decimalBytesFromMag(mag);
+        if (!neg) {
+          f.r[0] = prependDigitsFromAscii(f, digits, 0, digits.length, r, infoCons, infoChar);
+          return true;
+        }
+        if (p > 6) {
+          byte[] buf = new byte[digits.length + 3];
+          buf[0] = (byte) '(';
+          buf[1] = (byte) '-';
+          System.arraycopy(digits, 0, buf, 2, digits.length);
+          buf[buf.length - 1] = (byte) ')';
+          f.r[0] = prependDigitsFromAscii(f, buf, 0, buf.length, r, infoCons, infoChar);
+          return true;
+        }
+        byte[] buf = new byte[digits.length + 1];
+        buf[0] = (byte) '-';
+        System.arraycopy(digits, 0, buf, 1, digits.length);
+        f.r[0] = prependDigitsFromAscii(f, buf, 0, buf.length, r, infoCons, infoChar);
+        return true;
       }
+    } else if (c != null && !isValidIntCon(c)) {
+      // Invalid shape (but unwrapped): fall through to the BigInteger refusal leg below,
+      // which returns false without touching registers.
     }
-    if (digits == null) {
-      BigInteger bv = integerValue(n);
-      if (bv == null || limbsTooBig(n, SHOW_MAX_BYTES)) {
-        return false;
-      }
-      neg = bv.signum() < 0;
-      digits = neg ? bv.negate().toString() : bv.toString();
+    BigInteger bv = integerValue(n);
+    if (bv == null || limbsTooBig(n, SHOW_MAX_BYTES)) {
+      return false;
     }
+    boolean neg = bv.signum() < 0;
+    String digits = neg ? bv.negate().toString() : bv.toString();
     Object tail = r;
     if (neg && p > 6) {
       tail = consChar(f, ')', tail, infoCons, infoChar);
