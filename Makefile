@@ -5473,6 +5473,17 @@ rts-wave-perf-check: rts-build-fast compiler-build-fast rts-test-build-fast ## R
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave13SlimAddrCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave14SlimThunkCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave14CapabilityScratchCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15HiddenClassPapSpecCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15CowPromptStackCheck </dev/null
+	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
+	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
+
+.PHONY: rts-wave15-check
+rts-wave15-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 15 RTS checks (hidden-class Pap spec, CoW prompt stacks, Leyden/valhalla/Truffle)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15HiddenClassPapSpecCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15CowPromptStackCheck </dev/null
+	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
+	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
 
 .PHONY: compiler-wave-perf-check
 compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
@@ -5496,6 +5507,12 @@ compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave12CodegenAndAllocPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave13IndyPicAndLoaderCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
+
+.PHONY: compiler-wave15-check
+compiler-wave15-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 15 compiler check (optimistic let evaluation, default enabled)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
 
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)
