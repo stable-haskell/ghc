@@ -32,8 +32,20 @@ public final class BigNatOps {
   /** Canonical zero: the shared empty 0-byte array (never written through). */
   private static final ByteArray ZERO = new ByteArray(0);
 
-  /** Maximum limb count handled by the {@code long[]} schoolbook multiply. */
-  private static final int SCHOOLBOOK_LIMB_CAP = 128;
+  /**
+   * W12-3: Karatsuba threshold in 64-bit limbs. Operand pairs whose longer
+   * side reaches this size (and whose shorter side has at least two limbs)
+   * use {@link #mulLimbsKaratsuba}; everything smaller uses the schoolbook
+   * engine. Both legs are pure {@code long[]} (zero {@code BigInteger}).
+   */
+  private static final int KARATSUBA_THRESHOLD = 32;
+
+  /**
+   * W12-3: maximum effective 64-bit limbs per side handled by the pure-limb
+   * Montgomery/CRT {@code powMod} engine; wider shapes keep the
+   * {@link BigInteger} leg (same convention as {@link #QUOTREM_LIMB_CAP}).
+   */
+  private static final int POWMOD_LIMB_CAP = 256;
 
   /**
    * W10-3: maximum effective 64-bit limbs per side handled by the
@@ -456,42 +468,39 @@ public final class BigNatOps {
 
   // ------------------------------------------------------------------- mul
 
-  /** {@code bigNatMul}: schoolbook for small sizes, BigInteger above. */
+  /**
+   * {@code bigNatMul}: pure-limb schoolbook/Karatsuba via {@link #mulLimbs}
+   * (W12-3: zero {@code BigInteger} at every size).
+   */
   public static boolean bigNatMul(Fiber f, ByteArray av, ByteArray bv) {
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
-    if (a.length == 0 || b.length == 0) {
+    int an = effectiveLength(a, a.length);
+    int bn = effectiveLength(b, b.length);
+    if (an == 0 || bn == 0) {
       f.r[0] = new ByteArray(0);
       return true;
     }
-    if (a.length <= SCHOOLBOOK_LIMB_CAP && b.length <= SCHOOLBOOK_LIMB_CAP) {
-      long[] p = mulSchoolbook(a, b);
-      f.r[0] = pack(p, p.length);
-    } else {
-      // W5-2: install the canonical BigInteger product directly instead of
-      // round-tripping BigInteger -> ByteArray -> long[] -> ByteArray.
-      f.r[0] = fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv)));
-    }
+    long[] p = mulLimbs(a, an, b, bn);
+    f.r[0] = pack(p, p.length);
     return true;
   }
 
   /**
-   * {@code bigNatSqr}: converts {@code av} once (the old delegation through
-   * {@code bigNatMul} converted it twice) and squares the single value.
+   * {@code bigNatSqr}: pure-limb symmetric square via {@link #sqrLimbs}
+   * (W12-3: zero {@code BigInteger} at every size; exploits
+   * {@code a[i]*a[j] == a[j]*a[i]} for roughly half the 64x64 multiplies
+   * of a general product).
    */
   public static boolean bigNatSqr(Fiber f, ByteArray av) {
     long[] a = limbsOf(av);
-    if (a.length == 0) {
+    int an = effectiveLength(a, a.length);
+    if (an == 0) {
       f.r[0] = new ByteArray(0);
       return true;
     }
-    if (a.length <= SCHOOLBOOK_LIMB_CAP) {
-      long[] p = mulSchoolbook(a, a);
-      f.r[0] = pack(p, p.length);
-    } else {
-      BigInteger bi = toBigInteger(av);
-      f.r[0] = fromBigInteger(bi.multiply(bi));
-    }
+    long[] p = sqrLimbs(a, an);
+    f.r[0] = pack(p, p.length);
     return true;
   }
 
@@ -518,21 +527,45 @@ public final class BigNatOps {
   }
 
   /**
-   * Exact schoolbook multiply. The per-step carry is a full 64-bit value
-   * plus a one-bit overflow extension: {@code pHi <= 2^64 - 2} always (the
-   * largest 64x64-bit product is {@code (2^64-1)^2}), so {@code pHi + c}
-   * with {@code c <= 3} wraps at most once and {@code (carry, carryTop)}
-   * always represents the true carry exactly.
+   * W12-3: pure-limb 64-bit multiply dispatcher. Trims high zero limbs,
+   * answers the empty array for a zero side, uses the schoolbook engine
+   * below {@link #KARATSUBA_THRESHOLD} (or for a degenerate 0/1-limb short
+   * side, where schoolbook is optimal) and Karatsuba above it. Zero
+   * {@code BigInteger} and zero {@code byte[]} at every size; every
+   * 64x64-bit product goes through {@link Math#unsignedMultiplyHigh}
+   * (a single {@code umulh} on {@code aarch64}).
    */
-  static long[] mulSchoolbook(long[] a, long[] b) {
-    int n = a.length;
-    int m = b.length;
-    long[] acc = new long[n + m];
-    for (int i = 0; i < n; i++) {
+  static long[] mulLimbs(long[] a, int alen, long[] b, int blen) {
+    while (alen > 0 && a[alen - 1] == 0L) {
+      alen--;
+    }
+    while (blen > 0 && b[blen - 1] == 0L) {
+      blen--;
+    }
+    if (alen == 0 || blen == 0) {
+      return new long[0];
+    }
+    if (Math.max(alen, blen) < KARATSUBA_THRESHOLD || Math.min(alen, blen) < 2) {
+      return mulLimbsSchoolbook(a, alen, b, blen);
+    }
+    return mulLimbsKaratsuba(a, alen, b, blen);
+  }
+
+  /**
+   * Exact schoolbook multiply of the first {@code alen}/{@code blen} limbs.
+   * The per-step carry is a full 64-bit value plus a one-bit overflow
+   * extension: {@code pHi <= 2^64 - 2} always (the largest 64x64-bit
+   * product is {@code (2^64-1)^2}), so {@code pHi + c} with {@code c <= 3}
+   * wraps at most once and {@code (carry, carryTop)} always represents
+   * the true carry exactly.
+   */
+  static long[] mulLimbsSchoolbook(long[] a, int alen, long[] b, int blen) {
+    long[] acc = new long[alen + blen];
+    for (int i = 0; i < alen; i++) {
       long carry = 0;
       long carryTop = 0;
       int k = i;
-      for (int j = 0; j < m; j++, k++) {
+      for (int j = 0; j < blen; j++, k++) {
         long pLo = a[i] * b[j];
         long pHi = Math.unsignedMultiplyHigh(a[i], b[j]);
         long s = acc[k] + pLo;
@@ -565,6 +598,145 @@ public final class BigNatOps {
       }
     }
     return acc;
+  }
+
+  /**
+   * Exact schoolbook multiply (kept for the pre-W12 call shape; routes to
+   * the {@link #mulLimbs} dispatcher, so large operands use Karatsuba).
+   */
+  static long[] mulSchoolbook(long[] a, long[] b) {
+    return mulLimbs(a, a.length, b, b.length);
+  }
+
+  /**
+   * W12-3: add the unsigned 128-bit {@code (hi:lo)} at {@code acc[k]} with
+   * carry propagation. The incoming {@code (hi, carryOut)} pair is always
+   * exact: the low add wraps at most twice (extension {@code <= 2}) and the
+   * propagated carry stays tiny, so the loop terminates inside a buffer
+   * sized for the true sum. No allocation.
+   */
+  private static void addShifted128(long[] acc, int k, long lo, long hi) {
+    long s = acc[k] + lo;
+    long c = Long.compareUnsigned(s, acc[k]) < 0 ? 1L : 0L;
+    acc[k] = s;
+    long carry = hi;
+    long ext = c;
+    int j = k + 1;
+    while (true) {
+      long t = acc[j] + carry;
+      long cc = Long.compareUnsigned(t, acc[j]) < 0 ? 1L : 0L;
+      t += ext;
+      cc += Long.compareUnsigned(t, ext) < 0 ? 1L : 0L;
+      acc[j] = t;
+      if (cc == 0L) {
+        return;
+      }
+      carry = cc;
+      ext = 0L;
+      j++;
+    }
+  }
+
+  /**
+   * W12-3: pure-limb symmetric square of the first {@code alen} limbs.
+   * Adds each diagonal square once and each off-diagonal product twice
+   * ({@code a[i]*a[j] == a[j]*a[i]}), roughly halving the 64x64 multiplies
+   * of a general product. Exact by construction (every partial is added
+   * with {@link #addShifted128} into a buffer sized for the true square).
+   */
+  static long[] sqrLimbs(long[] a, int alen) {
+    while (alen > 0 && a[alen - 1] == 0L) {
+      alen--;
+    }
+    if (alen == 0) {
+      return new long[0];
+    }
+    long[] acc = new long[alen + alen];
+    for (int i = 0; i < alen; i++) {
+      long ai = a[i];
+      addShifted128(acc, 2 * i, ai * ai, Math.unsignedMultiplyHigh(ai, ai));
+      for (int j = i + 1; j < alen; j++) {
+        long lo = ai * a[j];
+        long hi = Math.unsignedMultiplyHigh(ai, a[j]);
+        addShifted128(acc, i + j, lo, hi);
+        addShifted128(acc, i + j, lo, hi);
+      }
+    }
+    return acc;
+  }
+
+  /**
+   * W12-3: subtractive Karatsuba multiply of the first {@code alen}/
+   * {@code blen} limbs (both trimmed, non-zero; caller guarantees the
+   * threshold shape). Splits at half the longer side,
+   * {@code a = aLo + aHi * B}, {@code b = bLo + bHi * B}:
+   * {@code z0 = aLo*bLo}, {@code z2 = aHi*bHi},
+   * {@code mid = z0 + z2 - s*|aHi-aLo|*|bHi-bLo|} where {@code s} is the
+   * sign of the difference product, and answers
+   * {@code z0 + mid*B + z2*B^2}. Recurses through {@link #mulLimbs} so
+   * small parts drop back to schoolbook. Zero {@code BigInteger}.
+   */
+  static long[] mulLimbsKaratsuba(long[] a, int alen, long[] b, int blen) {
+    int h = Math.max(alen, blen) >>> 1;
+    int aLoN = Math.min(h, alen);
+    int bLoN = Math.min(h, blen);
+    int aHiN = alen - aLoN;
+    int bHiN = blen - bLoN;
+    long[] z0 = mulLimbs(a, aLoN, b, bLoN);
+    long[] z2 = (aHiN == 0 || bHiN == 0)
+        ? new long[0]
+        : mulLimbs(Arrays.copyOfRange(a, aLoN, alen), aHiN,
+            Arrays.copyOfRange(b, bLoN, blen), bHiN);
+    // |aHi - aLo| and |bHi - bLo| with their signs.
+    long[] aLo = Arrays.copyOf(a, aLoN);
+    long[] aHi = Arrays.copyOfRange(a, aLoN, alen);
+    long[] bLo = Arrays.copyOf(b, bLoN);
+    long[] bHi = Arrays.copyOfRange(b, bLoN, blen);
+    int cA = compareLimbs(aHi, effectiveLength(aHi, aHiN), aLo, effectiveLength(aLo, aLoN));
+    int cB = compareLimbs(bHi, effectiveLength(bHi, bHiN), bLo, effectiveLength(bLo, bLoN));
+    long[] dA = cA >= 0 ? subMag(aHi, aLo) : subMag(aLo, aHi);
+    long[] dB = cB >= 0 ? subMag(bHi, bLo) : subMag(bLo, bHi);
+    long[] z1 = mulLimbs(dA, dA.length, dB, dB.length);
+    // mid = z0 + z2 - s*z1, s = sign(cA)*sign(cB).
+    long[] sum = addMag(z0, z2);
+    int s = Integer.signum(cA) * Integer.signum(cB);
+    long[] mid;
+    if (s == 0) {
+      mid = sum;
+    } else if (s > 0) {
+      mid = subMag(sum, z1);
+    } else {
+      mid = addMag(sum, z1);
+    }
+    // out = z0 + mid*B + z2*B^2 (B = 2^(64h)).
+    int z0n = effectiveLength(z0, z0.length);
+    int midn = effectiveLength(mid, mid.length);
+    int z2n = effectiveLength(z2, z2.length);
+    long[] out = new long[alen + blen];
+    System.arraycopy(z0, 0, out, 0, z0n);
+    addShiftedArray(out, h, mid, midn);
+    addShiftedArray(out, 2 * h, z2, z2n);
+    return out;
+  }
+
+  /**
+   * W12-3: add {@code src[0..n)} at limb offset {@code off} of {@code dst}
+   * with carry propagation (no allocation). The buffer must be sized for
+   * the true sum (all Karatsuba call sites use {@code alen + blen}).
+   */
+  private static void addShiftedArray(long[] dst, int off, long[] src, int n) {
+    long carry = 0L;
+    int i = 0;
+    while (i < n || carry != 0L) {
+      long w = i < n ? src[i] : 0L;
+      long s = dst[off + i] + w;
+      long c = Long.compareUnsigned(s, dst[off + i]) < 0 ? 1L : 0L;
+      s += carry;
+      c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+      dst[off + i] = s;
+      carry = c;
+      i++;
+    }
   }
 
   // ------------------------------------------------------- word quot / rem
@@ -1155,19 +1327,31 @@ public final class BigNatOps {
 
   /**
    * {@code bigNatPowMod}: {@code false} when {@code m == 0}; {@code m == 1}
-   * maps every base to the canonical zero.
+   * maps every base to the canonical zero. W12-3: pure-limb engine
+   * ({@link #powModLimbs}); only shapes above {@link #POWMOD_LIMB_CAP} keep
+   * the {@link BigInteger} leg. Registers stay untouched on the
+   * {@code m == 0} refusal (untrimmed all-zero moduli refuse too).
    */
   public static boolean bigNatPowMod(Fiber f, ByteArray bv, ByteArray ev, ByteArray mv) {
-    int mn = nLimbs(mv);
+    long[] m = limbsOf(mv);
+    int mn = effectiveLength(m, m.length);
     if (mn == 0) {
       return false;
     }
-    if (mn == 1 && mv.readInt64(0) == 1L) {
+    if (mn == 1 && m[0] == 1L) {
       f.r[0] = new ByteArray(0);
       return true;
     }
-    f.r[0] = fromBigInteger(
-        toBigInteger(bv).modPow(toBigInteger(ev), toBigInteger(mv)));
+    long[] b = limbsOf(bv);
+    long[] e = limbsOf(ev);
+    long[] r = powModLimbs(b, effectiveLength(b, b.length),
+        e, effectiveLength(e, e.length), m, mn);
+    if (r == null) {
+      f.r[0] = fromBigInteger(
+          toBigInteger(bv).modPow(toBigInteger(ev), toBigInteger(mv)));
+      return true;
+    }
+    f.r[0] = pack(r, r.length);
     return true;
   }
 
@@ -1692,7 +1876,8 @@ public final class BigNatOps {
    * {@code bigNatPowModWord#}: a {@code Word#} result with GHC's leg order
    * (zero modulus raises via the STG fallback, {@code m == 1} answers
    * {@code 0}, zero exponent answers {@code 1}, zero/one base answer
-   * {@code 0}/{@code 1}).
+   * {@code 0}/{@code 1}). W12-3: the general leg is the scalar pure-limb
+   * {@link #powModWord} (zero {@code BigInteger}).
    */
   public static boolean bigNatPowModWord(Fiber f, ByteArray bv, ByteArray ev, long m) {
     if (m == 0L) {
@@ -1702,25 +1887,685 @@ public final class BigNatOps {
       f.w[0] = 0L;
       return true;
     }
-    if (nLimbs(ev) == 0) {
+    long[] e = limbsOf(ev);
+    int en = effectiveLength(e, e.length);
+    if (en == 0) {
       f.w[0] = 1L;
       return true;
     }
-    if (nLimbs(bv) == 0) {
+    long[] b = limbsOf(bv);
+    int bn = effectiveLength(b, b.length);
+    if (bn == 0) {
       f.w[0] = 0L;
       return true;
     }
-    if (nLimbs(bv) == 1 && bv.readInt64(0) == 1L) {
+    if (bn == 1 && b[0] == 1L) {
       f.w[0] = 1L;
       return true;
     }
-    f.w[0] = toBigInteger(bv).modPow(toBigInteger(ev), unsigned(m)).longValue();
+    f.w[0] = powModWord(b, bn, e, en, m);
     return true;
   }
 
-  /** Unsigned view of a 64-bit word as a non-negative {@link BigInteger}. */
-  private static BigInteger unsigned(long w) {
-    return unsignedWordToBigInteger(w);
+  // ------------------------------------------- W12-3 pure-limb powMod core
+  //
+  // Zero-{@code BigInteger}/{@code byte[]} modular exponentiation over
+  // little-endian {@code long[]} limbs. Three modulus shapes:
+  // <ul>
+  //   <li>single limb: scalar 128-by-64 reduction ({@link #rem128}) in pure
+  //       {@code long} registers, zero heap allocation in the loop;</li>
+  //   <li>odd multi-limb: Montgomery CIOS-profile multiply/square
+  //       ({@link Math#unsignedMultiplyHigh}) over scratch buffers allocated
+  //       once, 4-bit fixed window for {@code >= 64}-bit exponents, binary
+  //       left-to-right below;</li>
+  //   <li>even multi-limb: CRT split {@code m = 2^tz * mOdd} with Garner
+  //       recombination, exact for every positive modulus.</li>
+  // </ul>
+  // Shapes above {@link #POWMOD_LIMB_CAP} per side decline with {@code null}
+  // so entry points keep their exact {@link BigInteger} fallback.
+
+  /**
+   * W12-3: pure-limb {@code b^e mod m} (all inputs trimmed, {@code m > 1}).
+   * Answers the trimmed residue, or {@code null} above
+   * {@link #POWMOD_LIMB_CAP} (caller keeps the {@code BigInteger} leg).
+   */
+  static long[] powModLimbs(long[] b, int bn, long[] e, int en, long[] m, int mn) {
+    if (bn > POWMOD_LIMB_CAP || en > POWMOD_LIMB_CAP || mn > POWMOD_LIMB_CAP) {
+      return null;
+    }
+    if (en == 0) {
+      return new long[]{1L};
+    }
+    long[] base;
+    int baseLen;
+    if (bn < mn || (bn == mn && compareLimbs(b, bn, m, mn) < 0)) {
+      base = Arrays.copyOf(b, bn);
+      baseLen = bn;
+    } else {
+      long[][] qr = quotRemMag(b, bn, m, mn);
+      base = qr[1];
+      baseLen = base.length;
+    }
+    if (baseLen == 0) {
+      return new long[0];
+    }
+    if (mn == 1) {
+      long r = powModWord(base, baseLen, e, en, m[0]);
+      return r == 0L ? new long[0] : new long[]{r};
+    }
+    if ((m[0] & 1L) != 0L) {
+      return powModOdd(base, baseLen, e, en, m, mn);
+    }
+    return powModEven(base, baseLen, e, en, m, mn);
+  }
+
+  /**
+   * W12-3: scalar 128-by-64 unsigned {@code b^e mod m0} ({@code m0 > 1},
+   * {@code e > 0}) in pure {@code long} registers: 128-bit products via
+   * {@link Math#unsignedMultiplyHigh}, reduction via {@link #rem128}.
+   * Zero heap allocation, including across the whole exponent loop.
+   */
+  static long powModWord(long[] b, int bn, long[] e, int en, long m0) {
+    long base = 0L;
+    for (int i = bn - 1; i >= 0; i--) {
+      base = rem128(base, b[i], m0);
+    }
+    if (base == 0L) {
+      return 0L;
+    }
+    int topBit = 63 - Long.numberOfLeadingZeros(e[en - 1]);
+    long acc = 1L;
+    for (int i = en - 1; i >= 0; i--) {
+      long word = e[i];
+      int lo = (i == en - 1) ? topBit : 63;
+      for (int bit = lo; bit >= 0; bit--) {
+        acc = mulModWord(acc, acc, m0);
+        if (((word >>> bit) & 1L) != 0L) {
+          acc = mulModWord(acc, base, m0);
+        }
+      }
+    }
+    return acc;
+  }
+
+  /** W12-3: {@code (x * y) mod m0} for {@code x, y < m0} (both may be 0/1). */
+  private static long mulModWord(long x, long y, long m0) {
+    if (x == 0L || y == 0L) {
+      return 0L;
+    }
+    if (x == 1L) {
+      return y;
+    }
+    if (y == 1L) {
+      return x;
+    }
+    return rem128(Math.unsignedMultiplyHigh(x, y), x * y, m0);
+  }
+
+  /**
+   * W12-3: 64-bit Montgomery constant {@code n0' = -m0^-1 mod 2^64} for odd
+   * {@code m0}: Newton-Raphson {@code x *= 2 - m0 * x} doubles the correct
+   * bits each round, so six rounds from {@code x = 1} (correct mod 2) land
+   * exactly on {@code m0^-1 mod 2^64}; the negation gives
+   * {@code m0 * n0' == -1 (mod 2^64)}.
+   */
+  private static long montN0Inv(long m0) {
+    long x = 1L;
+    for (int i = 0; i < 6; i++) {
+      x *= 2L - m0 * x;
+    }
+    return -x;
+  }
+
+  /**
+   * W12-3: schoolbook multiply of two {@code k}-limb values into the zeroed
+   * {@code t} ({@code t.length >= 2 * k}); no allocation. Same exact
+   * {@code (carry, carryTop)} pair as {@link #mulLimbsSchoolbook}.
+   */
+  private static void mulInto(long[] t, long[] a, long[] b, int k) {
+    for (int i = 0; i < k; i++) {
+      long carry = 0L;
+      long carryTop = 0L;
+      int q = i;
+      for (int j = 0; j < k; j++, q++) {
+        long pLo = a[i] * b[j];
+        long pHi = Math.unsignedMultiplyHigh(a[i], b[j]);
+        long s = t[q] + pLo;
+        long c = Long.compareUnsigned(s, t[q]) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        long before = s;
+        s += carryTop;
+        c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+        t[q] = s;
+        long nc = pHi + c;
+        carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      long s = t[q] + carry;
+      long c = Long.compareUnsigned(s, t[q]) < 0 ? 1L : 0L;
+      long before = s;
+      s += carryTop;
+      c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+      t[q] = s;
+      carry = c;
+      q++;
+      while (carry != 0L && q < t.length) {
+        s = t[q] + carry;
+        carry = Long.compareUnsigned(s, t[q]) < 0 ? 1L : 0L;
+        t[q] = s;
+        q++;
+      }
+    }
+  }
+
+  /**
+   * W12-3: symmetric square of a {@code k}-limb value into the zeroed
+   * {@code t} ({@code t.length >= 2 * k}); roughly half the 64x64 multiplies
+   * of {@link #mulInto}. No allocation.
+   */
+  private static void sqrInto(long[] t, long[] a, int k) {
+    for (int i = 0; i < k; i++) {
+      long ai = a[i];
+      addShifted128(t, 2 * i, ai * ai, Math.unsignedMultiplyHigh(ai, ai));
+      for (int j = i + 1; j < k; j++) {
+        long lo = ai * a[j];
+        long hi = Math.unsignedMultiplyHigh(ai, a[j]);
+        addShifted128(t, i + j, lo, hi);
+        addShifted128(t, i + j, lo, hi);
+      }
+    }
+  }
+
+  /**
+   * W12-3: Montgomery reduction of the {@code 2 * k}-limb value in
+   * {@code t} ({@code t.length >= 2 * k + 1}; value {@code < m * R} where
+   * {@code R = 2^(64 * k)}) into {@code out} ({@code k} limbs, value
+   * {@code < m}). The inner carry pair is provably single-word
+   * ({@code carryTop} stays {@code 0}: the column total is at most
+   * {@code 2^128 - 1}); the final conditional subtract runs in place with
+   * no allocation.
+   */
+  private static void montReduceInto(long[] out, long[] t, long[] m, int k, long n0inv) {
+    for (int i = 0; i < k; i++) {
+      long u = t[i] * n0inv;
+      long carry = 0L;
+      long carryTop = 0L;
+      for (int j = 0; j < k; j++) {
+        long pLo = u * m[j];
+        long pHi = Math.unsignedMultiplyHigh(u, m[j]);
+        long s = t[i + j] + pLo;
+        long c = Long.compareUnsigned(s, t[i + j]) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        long before = s;
+        s += carryTop;
+        c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+        t[i + j] = s;
+        long nc = pHi + c;
+        carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      int p = i + k;
+      long s = t[p] + carry;
+      long c = Long.compareUnsigned(s, t[p]) < 0 ? 1L : 0L;
+      long before = s;
+      s += carryTop;
+      c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+      t[p] = s;
+      int q = p + 1;
+      while (c != 0L && q < t.length) {
+        long w = t[q] + c;
+        c = Long.compareUnsigned(w, t[q]) < 0 ? 1L : 0L;
+        t[q] = w;
+        q++;
+      }
+    }
+    // Candidate t[k..2k] (k+1 limbs) is < 2m; fold it into k limbs in place.
+    while (montGe(t, k, m, k)) {
+      long borrow = 0L;
+      for (int j = 0; j < k; j++) {
+        long mj = m[j];
+        long s = t[k + j] - mj - borrow;
+        borrow = Long.compareUnsigned(t[k + j], mj) < 0
+            || (borrow != 0L && t[k + j] - mj == 0L) ? 1L : 0L;
+        t[k + j] = s;
+      }
+      t[2 * k] -= borrow;
+    }
+    System.arraycopy(t, k, out, 0, k);
+  }
+
+  /** W12-3: {@code t[off..off+k] >= m[0..k)} as unsigned (k+1 vs k limbs). */
+  private static boolean montGe(long[] t, int off, long[] m, int k) {
+    if (t[off + k] != 0L) {
+      return true;
+    }
+    for (int j = k - 1; j >= 0; j--) {
+      int c = Long.compareUnsigned(t[off + j], m[j]);
+      if (c != 0) {
+        return c > 0;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * W12-3: Montgomery multiply {@code out = a * b * R^-1 mod m}
+   * ({@code a, b < m}, {@code k}-limb, zero-padded). Scratch {@code t}
+   * ({@code >= 2 * k + 1}) is zeroed and reused; no allocation per call.
+   */
+  private static void montMulInto(
+      long[] out, long[] a, long[] b, long[] m, int k, long n0inv, long[] t) {
+    Arrays.fill(t, 0L);
+    mulInto(t, a, b, k);
+    montReduceInto(out, t, m, k, n0inv);
+  }
+
+  /**
+   * W12-3: Montgomery square {@code out = a * a * R^-1 mod m}; symmetric
+   * square into scratch, otherwise like {@link #montMulInto}.
+   */
+  private static void montSqrInto(
+      long[] out, long[] a, long[] m, int k, long n0inv, long[] t) {
+    Arrays.fill(t, 0L);
+    sqrInto(t, a, k);
+    montReduceInto(out, t, m, k, n0inv);
+  }
+
+  /** W12-3: zero-padded copy of trimmed {@code src} to exactly {@code k} limbs. */
+  private static long[] padLimbs(long[] src, int n, int k) {
+    long[] out = new long[k];
+    System.arraycopy(src, 0, out, 0, Math.min(n, k));
+    return out;
+  }
+
+  /** W12-3: 4-bit nibble {@code j} (0 = least) of the trimmed exponent. */
+  private static int expNibble(long[] e, int en, int j) {
+    int bit = j << 2;
+    int wi = bit >>> 6;
+    int sh = bit & 63;
+    long w = wi < en ? e[wi] : 0L;
+    long nib = (w >>> sh) & 0xFL;
+    if (sh > 60 && wi + 1 < en) {
+      nib |= (e[wi + 1] << (64 - sh)) & 0xFL;
+    }
+    return (int) nib;
+  }
+
+  /**
+   * W12-3: odd multi-limb modulus ({@code m} odd, {@code k = mn >= 2},
+   * {@code 0 < base < m}, {@code e > 0}): Montgomery ladder with a 4-bit
+   * fixed window for {@code >= 64}-bit exponents and binary left-to-right
+   * below. Scratch buffers are allocated once; the bit loop itself only
+   * writes into them (zero allocation per bit/window).
+   */
+  static long[] powModOdd(
+      long[] base, int baseLen, long[] e, int en, long[] m, int mn) {
+    int k = mn;
+    long n0inv = montN0Inv(m[0]);
+    // R^2 mod m (R = 2^(64k)): reduce 2^(128k) with pure-limb Knuth-D.
+    long[] r2big = new long[2 * k + 1];
+    r2big[2 * k] = 1L;
+    long[] r2raw = quotRemMag(r2big, 2 * k + 1, m, k)[1];
+    long[] r2 = padLimbs(r2raw, r2raw.length, k);
+    long[] one = new long[k];
+    one[0] = 1L;
+    long[] t = new long[2 * k + 1];
+    long[] bMon = new long[k];
+    montMulInto(bMon, padLimbs(base, baseLen, k), r2, m, k, n0inv, t);
+    long[] oneMon = new long[k];
+    montMulInto(oneMon, one, r2, m, k, n0inv, t);
+    long[] acc = new long[k];
+    long[] tmp = new long[k];
+    if (en == 1) {
+      // Binary left-to-right for < 64-bit exponents.
+      System.arraycopy(oneMon, 0, acc, 0, k);
+      int topBit = 63 - Long.numberOfLeadingZeros(e[0]);
+      for (int bit = topBit; bit >= 0; bit--) {
+        montSqrInto(tmp, acc, m, k, n0inv, t);
+        long[] swap = acc;
+        acc = tmp;
+        tmp = swap;
+        if (((e[0] >>> bit) & 1L) != 0L) {
+          montMulInto(tmp, acc, bMon, m, k, n0inv, t);
+          swap = acc;
+          acc = tmp;
+          tmp = swap;
+        }
+      }
+    } else {
+      // 4-bit fixed window.
+      long[][] tab = new long[16][];
+      tab[0] = oneMon;
+      tab[1] = bMon;
+      for (int i = 2; i < 16; i++) {
+        tab[i] = new long[k];
+        montMulInto(tab[i], tab[i - 1], bMon, m, k, n0inv, t);
+      }
+      int totalBits = ((en - 1) << 6) + (64 - Long.numberOfLeadingZeros(e[en - 1]));
+      int nNib = (totalBits + 3) >>> 2;
+      System.arraycopy(tab[expNibble(e, en, nNib - 1)], 0, acc, 0, k);
+      for (int j = nNib - 2; j >= 0; j--) {
+        for (int s = 0; s < 4; s++) {
+          montSqrInto(tmp, acc, m, k, n0inv, t);
+          long[] swap = acc;
+          acc = tmp;
+          tmp = swap;
+        }
+        int nib = expNibble(e, en, j);
+        if (nib != 0) {
+          montMulInto(tmp, acc, tab[nib], m, k, n0inv, t);
+          long[] swap = acc;
+          acc = tmp;
+          tmp = swap;
+        }
+      }
+    }
+    // Out of Montgomery form: acc * 1 * R^-1.
+    long[] res = new long[k];
+    montMulInto(res, acc, one, m, k, n0inv, t);
+    int rn = effectiveLength(res, k);
+    return Arrays.copyOf(res, rn);
+  }
+
+  /**
+   * W12-3: even multi-limb modulus ({@code m} even, {@code k = mn >= 2}):
+   * CRT split {@code m = 2^tz * mOdd}. {@code r1 = b^e mod mOdd} rides the
+   * odd engine, {@code r2 = b^e mod 2^tz} is truncated binary
+   * exponentiation on low limbs, and Garner recombination
+   * ({@code result = r1 + mOdd * (((r2 - r1) * mOdd^-1) mod 2^tz)}) is
+   * exact for every positive modulus. Pure {@code long[]} limbs throughout.
+   */
+  static long[] powModEven(
+      long[] base, int baseLen, long[] e, int en, long[] m, int mn) {
+    int tz = 0;
+    while (tz >>> 6 < mn && m[tz >>> 6] == 0L) {
+      tz += 64;
+    }
+    tz += Long.numberOfTrailingZeros(m[tz >>> 6]);
+    int l = (tz + 63) >>> 6;
+    long topMask = (tz & 63) == 0 ? -1L : (1L << (tz & 63)) - 1L;
+    long[] mOdd = shrLimbsCopy(Arrays.copyOf(m, mn), mn, tz);
+    int k1 = mOdd.length;
+    // r1 = b^e mod mOdd (mOdd == 1 handled as zero).
+    long[] r1;
+    if (k1 == 0) {
+      r1 = new long[0];
+    } else {
+      long[] b1;
+      int b1n;
+      if (baseLen < k1 || (baseLen == k1 && compareLimbs(base, baseLen, mOdd, k1) < 0)) {
+        b1 = Arrays.copyOf(base, baseLen);
+        b1n = baseLen;
+      } else {
+        long[][] qr = quotRemMag(base, baseLen, mOdd, k1);
+        b1 = qr[1];
+        b1n = b1.length;
+      }
+      if (b1n == 0) {
+        r1 = new long[0];
+      } else if (k1 == 1) {
+        long r = powModWord(b1, b1n, e, en, mOdd[0]);
+        r1 = r == 0L ? new long[0] : new long[]{r};
+      } else {
+        r1 = powModOdd(b1, b1n, e, en, mOdd, k1);
+      }
+    }
+    long[] r2 = powMod2Pow(base, baseLen, e, en, tz, l, topMask);
+    if (k1 == 0) {
+      return r2;
+    }
+    // Garner: t = ((r2 - r1) * mOdd^-1) mod 2^tz; result = r1 + mOdd * t.
+    long[] r1m = new long[l];
+    System.arraycopy(r1, 0, r1m, 0, Math.min(r1.length, l));
+    if (l > 0) {
+      r1m[l - 1] &= topMask;
+    }
+    long[] diff = subModPow2(r2, r1m, l, topMask);
+    long[] inv = invModPow2(mOdd, k1, l, topMask);
+    long[] tt = lowMul(diff, l, inv, l, l);
+    if (l > 0) {
+      tt[l - 1] &= topMask;
+    }
+    long[] prod = mulLimbs(mOdd, k1, tt, l);
+    long[] res = addMag(r1, prod);
+    int rn = effectiveLength(res, res.length);
+    return Arrays.copyOf(res, rn);
+  }
+
+  /**
+   * W12-3: {@code b^e mod 2^tz} on {@code l}-limb low parts
+   * ({@code e > 0}, {@code tz >= 1}). An even base with
+   * {@code v2(b) * e >= tz} is {@code 0} immediately; otherwise truncated
+   * binary right-to-left exponentiation with top-limb masking.
+   */
+  private static long[] powMod2Pow(
+      long[] base, int baseLen, long[] e, int en, int tz, int l, long topMask) {
+    long[] bb = new long[l];
+    System.arraycopy(base, 0, bb, 0, Math.min(baseLen, l));
+    if (l > 0) {
+      bb[l - 1] &= topMask;
+    }
+    int eff = effectiveLength(bb, l);
+    if (eff == 0) {
+      return new long[0];
+    }
+    if (eff == 1 && bb[0] == 1L) {
+      return new long[]{1L};
+    }
+    // Even-base shortcut: bit tz (or higher) of b^e is set iff v2(b)*e >= tz.
+    int v2 = 0;
+    while (v2 >>> 6 < eff && bb[v2 >>> 6] == 0L) {
+      v2 += 64;
+    }
+    v2 += Long.numberOfTrailingZeros(bb[v2 >>> 6]);
+    if (v2 > 0) {
+      long need = (tz + v2 - 1) / v2;
+      if (en > 1 || Long.compareUnsigned(e[0], need) >= 0) {
+        return new long[0];
+      }
+    }
+    long[] acc = new long[l];
+    acc[0] = 1L;
+    int totalBits = ((en - 1) << 6) + (64 - Long.numberOfLeadingZeros(e[en - 1]));
+    for (int bit = 0; bit < totalBits; bit++) {
+      if (((e[bit >>> 6] >>> (bit & 63)) & 1L) != 0L) {
+        acc = lowMul(acc, l, bb, l, l);
+        acc[l - 1] &= topMask;
+      }
+      bb = lowMul(bb, l, bb, l, l);
+      bb[l - 1] &= topMask;
+    }
+    int rn = effectiveLength(acc, l);
+    return Arrays.copyOf(acc, rn);
+  }
+
+  /**
+   * W12-3: low {@code p} limbs of {@code a * b} (truncated schoolbook;
+   * exact in the kept limbs). Allocates the {@code p}-limb result.
+   */
+  private static long[] lowMul(long[] a, int alen, long[] b, int blen, int p) {
+    long[] full = mulLimbs(a, Math.min(alen, a.length), b, Math.min(blen, b.length));
+    if (full.length >= p) {
+      return Arrays.copyOf(full, p);
+    }
+    long[] out = new long[p];
+    System.arraycopy(full, 0, out, 0, full.length);
+    return out;
+  }
+
+  /**
+   * W12-3: {@code (a - b) mod 2^tz} for {@code l}-limb {@code a, b} already
+   * reduced mod {@code 2^tz} ({@code l = ceil(tz/64)}, top masked). The
+   * limb wraparound already adds {@code 2^(64*l) == 0 (mod 2^tz)}, so the
+   * final top mask is the whole reduction in both the borrow and no-borrow
+   * cases. No allocation beyond the result.
+   */
+  private static long[] subModPow2(long[] a, long[] b, int l, long topMask) {
+    long[] d = new long[l];
+    long borrow = 0L;
+    for (int i = 0; i < l; i++) {
+      long ai = i < a.length ? a[i] : 0L;
+      long bi = i < b.length ? b[i] : 0L;
+      d[i] = ai - bi - borrow;
+      borrow = Long.compareUnsigned(ai, bi) < 0
+          || (borrow != 0L && ai - bi == 0L) ? 1L : 0L;
+    }
+    if (l > 0) {
+      d[l - 1] &= topMask;
+    }
+    return d;
+  }
+
+  /**
+   * W12-3: {@code mOdd^-1 mod 2^(64*l)} for odd {@code mOdd} via Hensel
+   * Newton lifting ({@code x *= 2 - m*x}, precision doubling each round).
+   * Exact for every {@code l >= 1}.
+   */
+  private static long[] invModPow2(long[] mOdd, int k1, int l, long topMask) {
+    long y = 1L;
+    long m0 = mOdd[0];
+    for (int i = 0; i < 6; i++) {
+      y *= 2L - m0 * y;
+    }
+    long[] x = new long[]{y};
+    int p = 1;
+    while (p < l) {
+      int p2 = Math.min(p << 1, l);
+      long[] mT = new long[p2];
+      System.arraycopy(mOdd, 0, mT, 0, Math.min(k1, p2));
+      long[] t = lowMul(mT, p2, x, p, p2);
+      // u = 2 - t (mod 2^(64*p2)).
+      long[] u = new long[p2];
+      long borrow = 0L;
+      for (int i = 0; i < p2; i++) {
+        long ti = i < t.length ? t[i] : 0L;
+        long want = (i == 0) ? 2L : 0L;
+        u[i] = want - ti - borrow;
+        borrow = Long.compareUnsigned(want, ti) < 0
+            || (borrow != 0L && want - ti == 0L) ? 1L : 0L;
+      }
+      x = lowMul(x, p, u, p2, p2);
+      p = p2;
+    }
+    long[] out = new long[l];
+    System.arraycopy(x, 0, out, 0, Math.min(x.length, l));
+    if (l > 0) {
+      out[l - 1] &= topMask;
+    }
+    return out;
+  }
+
+  /**
+   * W12-3: positive {@link BigInteger} for trimmed magnitude limbs
+   * (fallback-leg only, so the snapshots never re-read a carrier).
+   */
+  private static BigInteger limbsToBigInteger(long[] mag, int n) {
+    while (n > 0 && mag[n - 1] == 0L) {
+      n--;
+    }
+    if (n == 0) {
+      return BigInteger.ZERO;
+    }
+    byte[] be = new byte[n << 3];
+    for (int i = 0; i < n; i++) {
+      long v = mag[i];
+      int o = be.length - (i + 1) * 8;
+      for (int k = 0; k < 8; k++) {
+        be[o + k] = (byte) (v >>> (56 - 8 * k));
+      }
+    }
+    return new BigInteger(1, be);
+  }
+
+  /**
+   * {@code naturalPowMod}: {@code b^e mod m} for {@link Con} {@code Natural}
+   * carriers. Refuses (untouched registers, STG fallback) on invalid shapes
+   * or {@code m == 0}; {@code m == 1} answers {@code NS(0)}. W12-3:
+   * pure-limb engine at or below {@link #POWMOD_LIMB_CAP}, exact
+   * {@code BigInteger} fallback above. Exactly one constructor charge on
+   * success (like {@link #packNatural}).
+   */
+  public static boolean naturalPowMod(
+      Fiber f, Object b, Object e, Object m, Info infoNS, Info infoNB) {
+    Con cb = unwrapEvaluatedCon(b);
+    Con ce = unwrapEvaluatedCon(e);
+    Con cm = unwrapEvaluatedCon(m);
+    if (!isValidNatCon(cb) || !isValidNatCon(ce) || !isValidNatCon(cm)) {
+      return false;
+    }
+    long[] mb = magLimbsNatCons(cb);
+    long[] me = magLimbsNatCons(ce);
+    long[] mm = magLimbsNatCons(cm);
+    if (mm.length == 0) {
+      return false;
+    }
+    if (mm.length == 1 && mm[0] == 1L) {
+      f.r[0] = newNS(f, 0L, infoNS);
+      return true;
+    }
+    long[] r = powModLimbs(mb, mb.length, me, me.length, mm, mm.length);
+    if (r == null) {
+      BigInteger want = limbsToBigInteger(mb, mb.length)
+          .modPow(limbsToBigInteger(me, me.length), limbsToBigInteger(mm, mm.length));
+      f.r[0] = packNatural(f, want, infoNS, infoNB);
+      return true;
+    }
+    f.r[0] = packUnsignedLimbs(f, r, infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code integerPowMod}: {@code b^e mod m} for {@link Con} {@code Integer}
+   * carriers with a non-negative residue. Refuses (untouched registers, STG
+   * fallback) on invalid shapes, negative exponents, or {@code m <= 0};
+   * {@code m == 1} answers {@code IS(0)}. A negative base with an odd
+   * exponent wraps around the modulus ({@code m - r}); every other sign
+   * combination matches {@code |b|^e mod m} bit-for-bit with
+   * {@link BigInteger#modPow}. W12-3: pure-limb engine at or below
+   * {@link #POWMOD_LIMB_CAP}, exact fallback above. Exactly one constructor
+   * charge on success.
+   */
+  public static boolean integerPowMod(
+      Fiber f, Object b, Object e, Object m, Info infoIS, Info infoIP, Info infoIN) {
+    Con cb = unwrapEvaluatedCon(b);
+    Con ce = unwrapEvaluatedCon(e);
+    Con cm = unwrapEvaluatedCon(m);
+    if (!isValidIntCon(cb) || !isValidIntCon(ce) || !isValidIntCon(cm)) {
+      return false;
+    }
+    if (intSignOfValid(ce) < 0) {
+      return false;
+    }
+    if (intSignOfValid(cm) <= 0) {
+      return false;
+    }
+    long[] mm = magLimbsCons(cm);
+    if (mm.length == 1 && mm[0] == 1L) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    long[] mb = magLimbsCons(cb);
+    long[] me = magLimbsCons(ce);
+    long[] r = powModLimbs(mb, mb.length, me, me.length, mm, mm.length);
+    if (r == null) {
+      BigInteger want = limbsToBigInteger(mb, mb.length)
+          .modPow(limbsToBigInteger(me, me.length), limbsToBigInteger(mm, mm.length));
+      if (intSignOfValid(cb) < 0 && me.length > 0 && (me[0] & 1L) != 0L
+          && want.signum() != 0) {
+        want = limbsToBigInteger(mm, mm.length).subtract(want);
+      }
+      f.r[0] = packInteger(f, want, infoIS, infoIP, infoIN);
+      return true;
+    }
+    int rn = effectiveLength(r, r.length);
+    if (intSignOfValid(cb) < 0 && me.length > 0 && (me[0] & 1L) != 0L && rn != 0) {
+      f.r[0] = packSignedLimbs(f, 1, subMag(mm, r), infoIS, infoIP, infoIN);
+      return true;
+    }
+    f.r[0] = packSignedLimbs(f, rn == 0 ? 0 : 1, r, infoIS, infoIP, infoIN);
+    return true;
   }
 
   // ------------------------------------------------- Integer/Natural/Show
@@ -2710,9 +3555,9 @@ public final class BigNatOps {
   /**
    * W9-1: limb-direct {@code a * b} given evaluated views. W10-3: also serves
    * the overflowing {@code IS}*`IS` shapes the exact-arithmetic small leg
-   * declines (a single-limb schoolbook product). Returns {@code null} only
-   * when either side exceeds the schoolbook cap (the {@code BigInteger} leg
-   * owns those). Never touches registers or charges on the {@code null} path.
+   * declines (a single-limb schoolbook product). W12-3: pure-limb at every
+   * size via {@link #mulLimbs} (schoolbook/Karatsuba, zero
+   * {@code BigInteger}); never returns {@code null}.
    */
   private static Con tryMulLimbs(Fiber f, IntView a, IntView b,
       Info infoIS, Info infoIP, Info infoIN) {
@@ -2721,10 +3566,8 @@ public final class BigNatOps {
     }
     long[] ma = magLimbsInt(a);
     long[] mb = magLimbsInt(b);
-    if (ma.length > SCHOOLBOOK_LIMB_CAP || mb.length > SCHOOLBOOK_LIMB_CAP) {
-      return null;
-    }
-    return packSignedLimbs(f, a.sign * b.sign, mulSchoolbook(ma, mb), infoIS, infoIP, infoIN);
+    return packSignedLimbs(f, a.sign * b.sign,
+        mulLimbs(ma, ma.length, mb, mb.length), infoIS, infoIP, infoIN);
   }
 
   // ---------------- W11-2 zero-box Con-based arithmetic (no IntView alloc)
@@ -2809,10 +3652,8 @@ public final class BigNatOps {
     }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
-    if (ma.length > SCHOOLBOOK_LIMB_CAP || mb.length > SCHOOLBOOK_LIMB_CAP) {
-      return null;
-    }
-    return packSignedLimbs(f, aSign * bSign, mulSchoolbook(ma, mb), infoIS, infoIP, infoIN);
+    return packSignedLimbs(f, aSign * bSign,
+        mulLimbs(ma, ma.length, mb, mb.length), infoIS, infoIP, infoIN);
   }
 
   private static Con[] truncShortCon(Fiber f, Con a, Con b, int need,
@@ -3069,21 +3910,12 @@ public final class BigNatOps {
         // Fall through to the zero-box limb leg.
       }
     }
-    // W11-2 zero-box limb leg: no IntView allocation.
+    // W11-2 zero-box limb leg: no IntView allocation. W12-3: pure-limb at
+    // every size (schoolbook/Karatsuba), so the BigInteger leg is gone.
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
     }
-    Con prod = tryMulLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
-    if (prod != null) {
-      f.r[0] = prod;
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    BigInteger bv = integerValue(b);
-    if (av == null || bv == null) {
-      return false;
-    }
-    f.r[0] = packInteger(f, av.multiply(bv), infoIS, infoIP, infoIN);
+    f.r[0] = tryMulLimbsCon(f, ca, cb, infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -3465,10 +4297,11 @@ public final class BigNatOps {
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
         long[][] qr = quotRemMag(ma, ma.length, g, g.length);
-        // qr[0] = |a|/gcd, exact.
-        if (qr[1].length == 0
-            && qr[0].length <= SCHOOLBOOK_LIMB_CAP && mb.length <= SCHOOLBOOK_LIMB_CAP) {
-          f.r[0] = packSignedLimbs(f, 1, mulSchoolbook(qr[0], mb), infoIS, infoIP, infoIN);
+        // qr[0] = |a|/gcd, exact. W12-3: the multiply is unbounded
+        // pure-limb, so no schoolbook cap gates it.
+        if (qr[1].length == 0) {
+          f.r[0] = packSignedLimbs(f, 1,
+              mulLimbs(qr[0], qr[0].length, mb, mb.length), infoIS, infoIP, infoIN);
           return true;
         }
       }
@@ -3751,8 +4584,9 @@ public final class BigNatOps {
 
   /**
    * {@code integerSqr}. W10-3: limb-direct schoolbook square at or below the
-   * cap (the repeated squaring inside {@code (^)} over 4096-bit magnitudes);
-   * wider shapes keep the {@link BigInteger} leg.
+   * cap (the repeated squaring inside {@code (^)} over 4096-bit magnitudes).
+   * W12-3: pure-limb symmetric square ({@link #sqrLimbs}) at every size;
+   * the {@link BigInteger} leg is gone.
    */
   public static boolean integerSqr(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -3765,15 +4599,7 @@ public final class BigNatOps {
       return true;
     }
     long[] ma = magLimbsCons(ca);
-    if (ma.length <= SCHOOLBOOK_LIMB_CAP) {
-      f.r[0] = packSignedLimbs(f, 1, mulSchoolbook(ma, ma), infoIS, infoIP, infoIN);
-      return true;
-    }
-    BigInteger av = integerValue(a);
-    if (av == null) {
-      return false;
-    }
-    f.r[0] = packInteger(f, av.multiply(av), infoIS, infoIP, infoIN);
+    f.r[0] = packSignedLimbs(f, 1, sqrLimbs(ma, ma.length), infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -4212,7 +5038,8 @@ public final class BigNatOps {
 
   /**
    * {@code naturalMul}. W9-1: {@code NS} fast path when the unsigned product
-   * fits in 64 bits; otherwise the {@code NB} leg via {@code BigInteger}.
+   * fits in 64 bits. W12-3: every other shape rides the pure-limb
+   * {@link #mulLimbs} engine (schoolbook/Karatsuba, zero {@code BigInteger}).
    */
   public static boolean naturalMul(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
     Con ca = unwrapEvaluatedCon(a);
@@ -4231,12 +5058,14 @@ public final class BigNatOps {
           new long[]{x * y, Math.unsignedMultiplyHigh(x, y)}, infoNS, infoNB);
       return true;
     }
-    BigInteger av = naturalValue(a);
-    BigInteger bv = naturalValue(b);
-    if (av == null || bv == null) {
+    // W12-3: every NB shape rides the pure-limb engine (zero BigInteger).
+    if (!isValidNatCon(ca) || !isValidNatCon(cb)) {
       return false;
     }
-    f.r[0] = packNatural(f, av.multiply(bv), infoNS, infoNB);
+    long[] ma = magLimbsNatCons(ca);
+    long[] mb = magLimbsNatCons(cb);
+    f.r[0] = packUnsignedLimbs(f,
+        mulLimbs(ma, ma.length, mb, mb.length), infoNS, infoNB);
     return true;
   }
 
@@ -4465,9 +5294,10 @@ public final class BigNatOps {
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
         long[][] qr = quotRemMag(ma, ma.length, g, g.length);
-        if (qr[1].length == 0
-            && qr[0].length <= SCHOOLBOOK_LIMB_CAP && mb.length <= SCHOOLBOOK_LIMB_CAP) {
-          f.r[0] = packUnsignedLimbs(f, mulSchoolbook(qr[0], mb), infoNS, infoNB);
+        // W12-3: the multiply is unbounded pure-limb, so no cap gates it.
+        if (qr[1].length == 0) {
+          f.r[0] = packUnsignedLimbs(f,
+              mulLimbs(qr[0], qr[0].length, mb, mb.length), infoNS, infoNB);
           return true;
         }
       }
@@ -4554,8 +5384,8 @@ public final class BigNatOps {
   }
 
   /**
-   * {@code naturalSqr}. W10-3: limb-direct schoolbook square at or below the
-   * cap; wider shapes keep the {@link BigInteger} leg.
+   * {@code naturalSqr}. W12-3: pure-limb symmetric square ({@link #sqrLimbs})
+   * at every size; the {@link BigInteger} leg is gone.
    */
   public static boolean naturalSqr(Fiber f, Object a, Info infoNS, Info infoNB) {
     NatView va = natView(unwrapEvaluatedCon(a));
@@ -4563,15 +5393,7 @@ public final class BigNatOps {
       return false;
     }
     long[] ma = magLimbsNat(va);
-    if (ma.length <= SCHOOLBOOK_LIMB_CAP) {
-      f.r[0] = packUnsignedLimbs(f, mulSchoolbook(ma, ma), infoNS, infoNB);
-      return true;
-    }
-    BigInteger av = naturalValue(a);
-    if (av == null) {
-      return false;
-    }
-    f.r[0] = packNatural(f, av.multiply(av), infoNS, infoNB);
+    f.r[0] = packUnsignedLimbs(f, sqrLimbs(ma, ma.length), infoNS, infoNB);
     return true;
   }
 
