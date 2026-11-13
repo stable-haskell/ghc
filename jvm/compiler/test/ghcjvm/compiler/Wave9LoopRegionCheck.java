@@ -90,10 +90,24 @@ public final class Wave9LoopRegionCheck {
     } catch (Throwable t) {
       check("w9r: fill fuel/async runs", false, String.valueOf(t));
     }
+    // The shared-spine frame pins assert the pre-W15 lazy lowering shapes
+    // that optimistic evaluation mandatorily eliminates, so this fixture
+    // compiles with the feature off (assertions untouched); every other
+    // suite here runs with the default on.
+    String spinePrev = System.getProperty("ghcjvm.optimisticEval");
     try {
-      evaluatedSpineShared();
-    } catch (Throwable t) {
-      check("w9r: spine runs", false, String.valueOf(t));
+      System.setProperty("ghcjvm.optimisticEval", "false");
+      try {
+        evaluatedSpineShared();
+      } catch (Throwable t) {
+        check("w9r: spine runs", false, String.valueOf(t));
+      }
+    } finally {
+      if (spinePrev == null) {
+        System.clearProperty("ghcjvm.optimisticEval");
+      } else {
+        System.setProperty("ghcjvm.optimisticEval", spinePrev);
+      }
     }
     try {
       negatives();

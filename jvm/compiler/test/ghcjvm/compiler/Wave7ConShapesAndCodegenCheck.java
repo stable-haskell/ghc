@@ -1506,7 +1506,22 @@ public final class Wave7ConShapesAndCodegenCheck {
   // ------------------------------------------------- regression
 
   private static void regression() {
-    int wave6 = Wave6FlatThunkCodegenCheck.run();
+    // The Wave 6 flat-thunk mechanism pins intentionally assert the pre-W15
+    // lazy Thunk factory shapes that optimistic evaluation mandatorily
+    // eliminates, so they compile with the feature off (assertions
+    // untouched); every other suite here runs with the default on.
+    String prev = System.getProperty("ghcjvm.optimisticEval");
+    int wave6;
+    try {
+      System.setProperty("ghcjvm.optimisticEval", "false");
+      wave6 = Wave6FlatThunkCodegenCheck.run();
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.optimisticEval");
+      } else {
+        System.setProperty("ghcjvm.optimisticEval", prev);
+      }
+    }
     check("regression.wave6", wave6 == 0, "failures=" + wave6);
     int direct = DirectCallAndLoopPerfCheck.run();
     check("regression.direct", direct == 0, "failures=" + direct);
