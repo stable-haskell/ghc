@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_long;
@@ -24,15 +25,22 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Con;
+import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * W14-3: shadow-slot lazy frames + {@code $pure} unboxed workers.
@@ -73,17 +81,84 @@ import java.util.function.Function;
  * arguments, performs no {@code f.w}/{@code f.r} traffic, touches no
  * explicit stack, and consumes no fuel itself (bounded straight-line code
  * needs no safe point; the caller's {@code tryEnterDirect} grant accounts
- * the call). Self/mutually recursive pure functions are deliberately
- * <em>not</em> {@code $pure} (a raw {@code long}/{@code Object} return has
- * no status channel for the fuel/depth-bailout unwind, and {@code Fiber}
- * bailout state is W14-2-owned): they run through {@code $direct}.
+ * the call).
+ *
+ * <p>W16-5a adds depth-bounded {@code $pureRec} workers for self/mutually
+ * recursive pure scalar SCCs ({@code tak}, {@code fib}, {@code ack},
+ * {@code even}/{@code odd}). A raw {@code long}/{@code Object} return has
+ * no status channel, so the worker takes two extra parameters — an explicit
+ * {@code int depth} countdown and a shared {@code int[2]} cell
+ * ({@code [abort, totalSteps]}) — and every bailout (depth exhaustion, fuel
+ * quantum with a pending async/yield/multi-capability gate, or the total
+ * step cap) sets the abort flag and returns a dummy value. The root
+ * callsite checks the flag and runs the normal explicit-stack path, so the
+ * Java call stack never grows beyond {@code MAX_PURE_DEPTH} frames and
+ * {@code StackOverflowError} never implements Haskell stack overflow
+ * (INV-STACK-001/004/005). Self-tail calls loop in constant Java stack;
+ * mutual-tail calls pass {@code depth - 1}; non-tail calls pass
+ * {@code depth - 1} plus the shared abort cell. Only SCCs with a caller
+ * outside the SCC get workers (an SCC called only from itself keeps the
+ * eager {@code $direct} path, which keeps uncalled leaves and
+ * self-contained recursion modules byte-identical).
  */
 final class PureWorkerLowering {
   private PureWorkerLowering() {}
 
+  /**
+   * W16-5a bound: maximum Java-frame nesting of one {@code $pureRec}
+   * speculation. Non-tail and mutual-tail calls pass {@code depth - 1} and
+   * bail out at zero, so the worker's own frames stay bounded while the
+   * explicit-stack fallback handles deeper recursion exactly.
+   */
+  static final int MAX_PURE_DEPTH = 64;
+
+  /**
+   * W16-5a bound: steps between fuel/async/capability polls inside a {@code
+   * $pureRec} worker. Every recursive call and self-tail loop-back
+   * decrements {@code f.fuel}; at zero the worker polls the abort gates and
+   * either replenishes a fresh quantum or bails out to the explicit stack.
+   */
+  static final int PURE_QUANTUM = 4096;
+
+  /**
+   * W16-5a bound: total replenished {@code $pureRec} steps per root call
+   * (tracked in the shared abort cell). A divergent worker still diverges,
+   * but only after bounded speculation; async delivery stays prompt because
+   * every quantum boundary polls the gates.
+   */
+  static final int PURE_MAX_STEPS = 1 << 26;
+
+  /**
+   * W16-5a bound: minimum {@code f.fuel} for entering a {@code $pureRec}
+   * worker at a root callsite. A nearly-drained fiber is due a dispatcher
+   * turn, so the callsite takes the eager path instead of speculating.
+   */
+  static final int PURE_MIN_FUEL = 64;
+
+  /**
+   * W16-5a figure: explicit-stack headroom (word and reference slots each)
+   * a {@code $pureRec} abort unwind may need. No probe is emitted for it
+   * (see the {@code pureRecCall} notes): {@code Fiber.reserve} pollutes
+   * {@code raised}/{@code fault} on failure with no Loader-clean clear, so
+   * the callsite enters freely and the eager fallback's own reserves raise
+   * the exact Haskell overflow on a genuinely small {@code -K} limit
+   * (INV-STACK-005).
+   */
+  static final int PURE_HEADROOM = 512;
+
+  /**
+   * W16-5a kill switch: when {@code -Dghcjvm.noPureWorker=true}, callsites
+   * skip {@code $pureRec} workers and compile straight to the eager
+   * explicit-stack path. Read by the compiler process (generated code may
+   * not reference {@code java/lang/System}), so A/B measurement compiles
+   * the module twice.
+   */
+  static final String NO_PURE_WORKER_PROPERTY = "ghcjvm.noPureWorker";
+
   /** Verdict for one same-module top-level {@code FUNCTION} closure. */
-  record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult) {
-    static final Verdict NONE = new Verdict(false, false, false, false);
+  record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult,
+      boolean pureRec) {
+    static final Verdict NONE = new Verdict(false, false, false, false, false);
   }
 
   /**
@@ -105,18 +180,189 @@ final class PureWorkerLowering {
     return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
   }
 
-  /** Integer arithmetic lowered inline (wrapping two's complement). */
-  private static final Set<String> ARITH_OPS = Set.of("+#", "-#", "*#");
+  /** W16-5a: shape categories of the total scalar primops admitted in {@code $pure}. */
+  private enum PrimCat {
+    /** Lane-preserving binary ALU/bitop (two same-lane args, one same-lane result). */
+    BINARY,
+    /** Two same-lane args, one {@code INT} (1/0) result. */
+    CMP,
+    /** One value-lane arg plus one {@code INT} shift count, one value-lane result. */
+    SHIFT,
+    /** One arg, identity-bitwise conversion between word lanes. */
+    CONV,
+    /** One arg, arithmetic negation or bitwise complement. */
+    NEGNOT,
+    /** One arg, population/zero-count, byte-swap, or bit-reversal. */
+    BITOP
+  }
 
-  /** Integer comparison lowered inline (result 1/0 as a word). */
-  private static final Set<String> CMP_OPS = Set.of("==#", "/=#", "<#", "<=#", ">#", ">=#");
+  /** W16-5a: admission shape of one {@code $pure} primop. */
+  private record PrimDef(PrimCat cat, Rep.Kind in0, Rep.Kind in1, Rep.Kind out, int bits) {}
+
+  private static PrimDef def(PrimCat cat, Rep.Kind in0, Rep.Kind in1, Rep.Kind out) {
+    return new PrimDef(cat, in0, in1, out, 0);
+  }
+
+  private static PrimDef bitop(Rep.Kind in, Rep.Kind out, int bits) {
+    return new PrimDef(PrimCat.BITOP, in, Rep.Kind.INT, out, bits);
+  }
+
+  /**
+   * W16-5a: every total scalar primop admitted in {@code $pure} workers.
+   * Names and lane shapes mirror {@code Primops} (which owns the authoritative
+   * {@code Spec} table) exactly:
+   * <ul>
+   *   <li>64-bit lanes use the {@code sizedSpecs} 64-bit names:
+   *   {@code plusInt64#}, {@code and64#}, {@code uncheckedIShiftL64#},
+   *   {@code eqInt64#}, {@code plusWord64#}, {@code uncheckedShiftL64#},
+   *   {@code eqWord64#}, the six 64-bit conversions, and the five
+   *   {@code Word64} bitops. The {@code andWord64#}/{@code orWord64#}/
+   *   {@code xorWord64#}/{@code notWord64#} and
+   *   {@code uncheckedShiftLWord64#}/{@code uncheckedShiftRLWord64#}
+   *   spellings are <em>not</em> in {@code Primops} (64-bit word bitops are
+   *   {@code and64#} etc., shifts are {@code uncheckedShiftL64#} etc.), so
+   *   they stay rejected here.</li>
+   *   <li>Narrow bitops ({@code popCnt8#}, {@code clz16#}, {@code ctz32#},
+   *   {@code byteSwap16#}, {@code bitReverse32#}, ...) use the
+   *   {@code WordFamily} mask-then-operate semantics, reproduced bit-for-bit
+   *   in the emitter below.</li>
+   *   <li>Division, remainder, and overflow-carry primops stay rejected (a
+   *   zero divisor would raise, which needs the explicit-stack path).</li>
+   * </ul>
+   */
+  private static final Map<String, PrimDef> PURE_PRIMOPS = Map.ofEntries(
+      Map.entry("+#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("-#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("*#", def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("==#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("/=#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("<#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("<=#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry(">#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry(">=#", def(PrimCat.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftL#",
+          def(PrimCat.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftRA#",
+          def(PrimCat.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftRL#",
+          def(PrimCat.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("plusInt64#",
+          def(PrimCat.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("subInt64#",
+          def(PrimCat.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("timesInt64#",
+          def(PrimCat.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("negateInt64#", def(PrimCat.NEGNOT, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("and64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("or64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("xor64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("not64#", def(PrimCat.NEGNOT, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("uncheckedIShiftL64#",
+          def(PrimCat.SHIFT, Rep.Kind.INT64, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("uncheckedIShiftRA64#",
+          def(PrimCat.SHIFT, Rep.Kind.INT64, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("uncheckedIShiftRL64#",
+          def(PrimCat.SHIFT, Rep.Kind.INT64, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("eqInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("neInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("ltInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("leInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("gtInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("geInt64#", def(PrimCat.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("plusWord64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("subWord64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("timesWord64#",
+          def(PrimCat.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("uncheckedShiftL64#",
+          def(PrimCat.SHIFT, Rep.Kind.WORD64, Rep.Kind.INT, Rep.Kind.WORD64)),
+      Map.entry("uncheckedShiftRL64#",
+          def(PrimCat.SHIFT, Rep.Kind.WORD64, Rep.Kind.INT, Rep.Kind.WORD64)),
+      Map.entry("eqWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("neWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("ltWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("leWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("gtWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("geWord64#", def(PrimCat.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("intToInt64#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("int64ToInt#", def(PrimCat.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("int64ToWord64#",
+          def(PrimCat.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.WORD64)),
+      Map.entry("wordToWord64#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD64)),
+      Map.entry("word64ToWord#", def(PrimCat.CONV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD)),
+      Map.entry("word64ToInt64#",
+          def(PrimCat.CONV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT64)),
+      Map.entry("popCnt#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 64)),
+      Map.entry("popCnt8#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 8)),
+      Map.entry("popCnt16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
+      Map.entry("popCnt32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
+      Map.entry("popCnt64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD, 64)),
+      Map.entry("clz#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 64)),
+      Map.entry("clz8#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 8)),
+      Map.entry("clz16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
+      Map.entry("clz32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
+      Map.entry("clz64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD, 64)),
+      Map.entry("ctz#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 64)),
+      Map.entry("ctz8#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 8)),
+      Map.entry("ctz16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
+      Map.entry("ctz32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
+      Map.entry("ctz64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD, 64)),
+      Map.entry("byteSwap#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 64)),
+      Map.entry("byteSwap16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
+      Map.entry("byteSwap32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
+      Map.entry("byteSwap64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD64, 64)),
+      Map.entry("bitReverse#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 64)),
+      Map.entry("bitReverse8#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 8)),
+      Map.entry("bitReverse16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
+      Map.entry("bitReverse32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
+      Map.entry("bitReverse64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD64, 64)));
+
+  /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
+  private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(
+      Map.entry("+#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
+      Map.entry("-#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
+      Map.entry("*#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
+      Map.entry("plusInt64#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
+      Map.entry("subInt64#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
+      Map.entry("timesInt64#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
+      Map.entry("plusWord64#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
+      Map.entry("subWord64#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
+      Map.entry("timesWord64#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
+      Map.entry("and64#", (Consumer<CodeBuilder>) CodeBuilder::land),
+      Map.entry("or64#", (Consumer<CodeBuilder>) CodeBuilder::lor),
+      Map.entry("xor64#", (Consumer<CodeBuilder>) CodeBuilder::lxor));
+
+  /** W16-5a: shift primop to JVM shift (the count is narrowed to int first). */
+  private static final Map<String, Consumer<CodeBuilder>> SHIFT_EMIT = Map.of(
+      "uncheckedIShiftL#", CodeBuilder::lshl,
+      "uncheckedIShiftRA#", CodeBuilder::lshr,
+      "uncheckedIShiftRL#", CodeBuilder::lushr,
+      "uncheckedIShiftL64#", CodeBuilder::lshl,
+      "uncheckedIShiftRA64#", CodeBuilder::lshr,
+      "uncheckedIShiftRL64#", CodeBuilder::lushr,
+      "uncheckedShiftL64#", CodeBuilder::lshl,
+      "uncheckedShiftRL64#", CodeBuilder::lushr);
 
   /**
    * Analyze every closure. {@code conFields} maps a constructor identity key
-   * to its admitted physical field reps (null when unknown).
+   * to its admitted physical field reps (null when unknown). {@code callers}
+   * maps every admitted top-level closure key (FUNCTION and THUNK/CAF alike)
+   * to its body; it feeds the external-caller gate for {@code $pureRec} (a
+   * recursive SCC called only from itself keeps the eager path, so
+   * self-contained recursion modules stay byte-identical). {@code blocked}
+   * names closures replaced by a substitution lane (worker/plan/frame/
+   * collection sidecars own their bodies, so no {@code $pureRec} worker may
+   * be emitted for or into them).
    */
   static Map<String, Verdict> analyze(
-      Map<String, Closure> fns, Function<String, List<Rep>> conFields) {
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> blocked) {
     Map<String, Boolean> pure = new LinkedHashMap<>();
     Map<String, Boolean> leaf = new LinkedHashMap<>();
     Map<String, Boolean> sig = new LinkedHashMap<>();
@@ -155,23 +401,240 @@ final class PureWorkerLowering {
     // declared result lane. A body whose value lane disagrees with the
     // declared result (degenerate by design, e.g. negative signature
     // tests) must not reach the emitter: drop the leaf bit so the call
-    // sites keep the register-based paths.
+    // sites keep the register-based paths. The $pureRec emitter shares the
+    // value evaluator, so candidates get the same gate.
+    Map<String, Rep> bodyLane = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      Scan probe = new Scan(fns, pure, conFields);
+      bodyLane.put(e.getKey(), probe.laneOf(e.getValue().body(), probe.scopeFor(e.getValue())));
+    }
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       if (!leaf.get(e.getKey())) {
         continue;
       }
       Rep declared = singleResult(e.getValue());
-      Scan probe = new Scan(fns, pure, conFields);
-      Rep bodyLane = probe.laneOf(e.getValue().body(), probe.scopeFor(e.getValue()));
-      if (bodyLane == null || declared == null || bodyLane.isRef() != declared.isRef()) {
+      Rep lane = bodyLane.get(e.getKey());
+      if (lane == null || declared == null || lane.isRef() != declared.isRef()) {
         leaf.put(e.getKey(), false);
       }
     }
+    Map<String, Boolean> rec = pureRecScc(fns, callers, pure, leaf, sig, bodyLane, blocked, conFields);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
-      out.put(k, new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k)));
+      out.put(k, new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), rec.get(k)));
     }
     return out;
+  }
+
+  /**
+   * W16-5a: admit depth-bounded {@code $pureRec} workers for self/mutually
+   * recursive pure scalar SCCs. A member is admitted when its body is pure,
+   * its signature fits the raw convention with a word (non-reference)
+   * result lane, its value lane agrees with the declared result, it is not
+   * blocked by a substitution lane, it sits on a call cycle, every call
+   * target is either a pure leaf (same-module raw {@code $pure} worker) or
+   * a fellow admitted SCC member, and the SCC has at least one caller
+   * outside itself (otherwise the SCC keeps the eager {@code $direct} path
+   * and no worker is emitted).
+   */
+  private static Map<String, Boolean> pureRecScc(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Map<String, Boolean> pure,
+      Map<String, Boolean> leaf,
+      Map<String, Boolean> sig,
+      Map<String, Rep> bodyLane,
+      Predicate<String> blocked,
+      Function<String, List<Rep>> conFields) {
+    Map<String, Boolean> rec = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      rec.put(k, false);
+    }
+    // Forward call edges restricted to same-module FUNCTION targets.
+    Map<String, Set<String>> succ = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), fns, edges);
+      succ.put(e.getKey(), edges);
+    }
+    // Candidate nodes for the SCC pass: pure, raw signature, lane-agreed,
+    // unblocked. Everything else can never host a worker.
+    Set<String> nodes = new HashSet<>();
+    for (String k : fns.keySet()) {
+      if (!Boolean.TRUE.equals(pure.get(k)) || !Boolean.TRUE.equals(sig.get(k))) {
+        continue;
+      }
+      if (blocked.test(k)) {
+        continue;
+      }
+      Rep declared = singleResult(fns.get(k));
+      Rep lane = bodyLane.get(k);
+      if (lane == null || declared == null || lane.isRef() != declared.isRef()) {
+        continue;
+      }
+      // W16-5a: $pureRec admits word lanes only (raw long registers). A
+      // reference result would thread live lifted closures through
+      // speculative Java locals that the abort path discards, and absorbing
+      // explicit-stack frames would break protected oracles that count them
+      // (Wave14 ping/pong materializes every frame); lifted recursion keeps
+      // the eager $direct path, for which $pure leaves already cover refs.
+      if (lane.isRef()) {
+        continue;
+      }
+      nodes.add(k);
+    }
+    Map<String, Integer> comp = strongComponents(nodes, succ);
+    Map<Integer, Integer> compSize = new HashMap<>();
+    for (int c : comp.values()) {
+      compSize.put(c, compSize.getOrDefault(c, 0) + 1);
+    }
+    // A member is cyclic when its component is non-trivial or it calls itself.
+    Map<String, Boolean> cyclic = new LinkedHashMap<>();
+    for (String k : nodes) {
+      boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
+      cyclic.put(k, selfLoop || compSize.getOrDefault(comp.get(k), 0) > 1);
+    }
+    // Greatest fixpoint: a cyclic candidate stays admitted exactly when every
+    // call target is a pure raw-signature leaf or a fellow admitted member.
+    Map<String, Boolean> admit = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      admit.put(k, nodes.contains(k) && Boolean.TRUE.equals(cyclic.get(k)));
+    }
+    changedFixpoint(fns, succ, leaf, sig, blocked, comp, admit);
+    if (!admit.containsValue(true)) {
+      return rec;
+    }
+    // External-caller gate at SCC granularity: an SCC is emitted when any
+    // member has a caller outside the SCC (a THUNK/CAF caller, a driver, or
+    // a member of another SCC). A self-contained SCC keeps eager $direct.
+    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : callers.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), fns, edges);
+      callerSucc.put(e.getKey(), edges);
+    }
+    Map<Integer, Boolean> compExternal = new HashMap<>();
+    for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
+      for (String t : e.getValue()) {
+        if (!Boolean.TRUE.equals(admit.get(t))) {
+          continue;
+        }
+        Integer tc = comp.get(t);
+        Integer cc = comp.get(e.getKey());
+        if (tc == null || cc == null || !tc.equals(cc)) {
+          compExternal.put(tc, true);
+        }
+      }
+    }
+    for (String k : fns.keySet()) {
+      if (Boolean.TRUE.equals(admit.get(k))
+          && Boolean.TRUE.equals(compExternal.get(comp.get(k)))) {
+        rec.put(k, true);
+      }
+    }
+    return rec;
+  }
+
+  /** Greatest-fixpoint pruning for {@code $pureRec} admission (see above). */
+  private static void changedFixpoint(
+      Map<String, Closure> fns,
+      Map<String, Set<String>> succ,
+      Map<String, Boolean> leaf,
+      Map<String, Boolean> sig,
+      Predicate<String> blocked,
+      Map<String, Integer> comp,
+      Map<String, Boolean> admit) {
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String m : fns.keySet()) {
+        if (!Boolean.TRUE.equals(admit.get(m))) {
+          continue;
+        }
+        for (String t : succ.getOrDefault(m, Set.of())) {
+          boolean ok;
+          Integer cm = comp.get(m);
+          Integer ct = comp.get(t);
+          if (cm != null && cm.equals(ct)) {
+            ok = Boolean.TRUE.equals(admit.get(t));
+          } else {
+            ok = Boolean.TRUE.equals(leaf.get(t))
+                && Boolean.TRUE.equals(sig.get(t))
+                && !blocked.test(t);
+          }
+          if (!ok) {
+            admit.put(m, false);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Iterative Tarjan SCC over {@code nodes} following {@code succ} edges
+   * (targets outside {@code nodes} are ignored). Returns the component id
+   * per node. Iterative so large modules cannot overflow the analyzer's own
+   * Java stack.
+   */
+  private static Map<String, Integer> strongComponents(
+      Set<String> nodes, Map<String, Set<String>> succ) {
+    Map<String, Integer> index = new HashMap<>();
+    Map<String, Integer> low = new HashMap<>();
+    Map<String, Integer> comp = new HashMap<>();
+    Deque<String> stack = new ArrayDeque<>();
+    Set<String> onStack = new HashSet<>();
+    int[] next = {0};
+    int[] ncomp = {0};
+    record Frame(String v, java.util.Iterator<String> it) {}
+    for (String root : nodes) {
+      if (index.containsKey(root)) {
+        continue;
+      }
+      index.put(root, next[0]);
+      low.put(root, next[0]);
+      next[0]++;
+      stack.push(root);
+      onStack.add(root);
+      Deque<Frame> work = new ArrayDeque<>();
+      work.push(new Frame(root, succ.getOrDefault(root, Set.of()).iterator()));
+      while (!work.isEmpty()) {
+        Frame f = work.peek();
+        if (f.it().hasNext()) {
+          String w = f.it().next();
+          if (!nodes.contains(w)) {
+            continue;
+          }
+          if (!index.containsKey(w)) {
+            index.put(w, next[0]);
+            low.put(w, next[0]);
+            next[0]++;
+            stack.push(w);
+            onStack.add(w);
+            work.push(new Frame(w, succ.getOrDefault(w, Set.of()).iterator()));
+          } else if (onStack.contains(w)) {
+            low.put(f.v(), Math.min(low.get(f.v()), index.get(w)));
+          }
+        } else {
+          work.pop();
+          if (!work.isEmpty()) {
+            String parent = work.peek().v();
+            low.put(parent, Math.min(low.get(parent), low.get(f.v())));
+          }
+          if (low.get(f.v()).equals(index.get(f.v()))) {
+            int c = ncomp[0]++;
+            String w;
+            do {
+              w = stack.pop();
+              onStack.remove(w);
+              comp.put(w, c);
+            } while (!w.equals(f.v()));
+          }
+        }
+      }
+    }
+    return comp;
   }
 
   /** Single non-void result rep of a closure, or null. */
@@ -506,32 +969,40 @@ final class PureWorkerLowering {
       return false;
     }
 
+    /** Lane of an argument's kind, or null when not a plain value. */
+    private Rep.Kind argKind(Arg a, Map<String, Rep> scope) {
+      Rep r = argRep(a, scope);
+      return r == null || r.isVoid() ? null : r.kind();
+    }
+
     boolean primOp(OpE op, Map<String, Rep> scope) {
       if (!"primop".equals(op.op().k())) {
         return false;
       }
-      boolean arith = ARITH_OPS.contains(op.op().name());
-      boolean cmp = CMP_OPS.contains(op.op().name());
-      if (!arith && !cmp) {
+      PrimDef def = PURE_PRIMOPS.get(op.op().name());
+      if (def == null) {
         return false;
       }
       if (op.resultReps() == null || op.resultReps().size() != 1) {
         return false;
       }
       Rep res = op.resultReps().get(0);
-      if (res == null || res.isVoid() || !isWordKind(res.kind())) {
+      if (res == null || res.isVoid() || res.kind() != def.out()) {
         return false;
       }
-      if (op.args() == null || op.args().size() != 2) {
+      if (op.args() == null) {
         return false;
       }
-      for (Arg a : op.args()) {
-        Rep r = argRep(a, scope);
-        if (r == null || r.isVoid() || !isWordKind(r.kind()) || r.kind() != res.kind()) {
-          return false;
-        }
-      }
-      return true;
+      return switch (def.cat()) {
+        case BINARY, CMP -> op.args().size() == 2
+            && argKind(op.args().get(0), scope) == def.in0()
+            && argKind(op.args().get(1), scope) == def.in1();
+        case SHIFT -> op.args().size() == 2
+            && argKind(op.args().get(0), scope) == def.in0()
+            && argKind(op.args().get(1), scope) == Rep.Kind.INT;
+        case CONV, NEGNOT, BITOP -> op.args().size() == 1
+            && argKind(op.args().get(0), scope) == def.in0();
+      };
     }
 
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
@@ -700,8 +1171,29 @@ final class PureWorkerLowering {
   // ---------------------------------------------------------- $pure emission
 
   /**
+   * W16-5a: how a {@code $pureRec} worker reaches one same-module callee.
+   *
+   * @param label the callee's block label
+   * @param params the callee's raw formal reps in order
+   * @param wordResult true when the callee returns a raw word ({@code long})
+   * @param recursive true for a fellow SCC member ({@code $pureRec} with
+   *     depth/flag), false for a pure leaf (plain {@code $pure})
+   */
+  record RecTarget(int label, List<Rep> params, boolean wordResult, boolean recursive) {}
+
+  /**
+   * W16-5a: linkage of one {@code $pureRec} worker: its own identity key,
+   * formals (mutable locals for self-tail loop-back), the depth countdown
+   * and shared abort-cell locals, one scratch int local for the quantum
+   * path, and whether the result is a word.
+   */
+  record RecInfo(String selfKey, List<Rep> formalReps, List<Codegen.Local> formals,
+      Codegen.Local depth, Codegen.Local flag, Codegen.Local tmp, boolean wordResult) {}
+
+  /**
    * Codegen-provided construction context: constructor metadata plus index
-   * allocation in the module's {@code cons} table.
+   * allocation in the module's {@code cons} table, plus {@code $pureRec}
+   * call-target resolution.
    */
   interface Ctx {
     ClassDesc thisClass();
@@ -711,6 +1203,17 @@ final class PureWorkerLowering {
     int conTag(String key) throws Codegen.Failure;
 
     List<Rep> conFields(String key) throws Codegen.Failure;
+
+    /**
+     * W16-5a: resolve a same-module call target inside a {@code $pureRec}
+     * worker: the fellow SCC member's (or pure leaf's) block label, raw
+     * formal lanes, and result lane. Null when the target has no raw worker
+     * (the analysis guarantees every admitted worker's targets resolve, so
+     * the emitter fails loudly on null instead of emitting an unsound call).
+     */
+    default RecTarget recTarget(String key) {
+      return null;
+    }
   }
 
   /**
@@ -731,11 +1234,46 @@ final class PureWorkerLowering {
     }
   }
 
+  /**
+   * W16-5a: emit the body of a {@code b<N>$pureRec} worker. The method
+   * signature is {@code (Fiber, formals.., int depth, int[] abort) ->
+   * long/Object}. The body runs in tail position from a loop header: tail
+   * calls within the SCC either loop back (self) or invoke the sibling
+   * worker with {@code depth - 1} (mutual); non-tail calls pass
+   * {@code depth - 1} and propagate the abort flag. Every abort path jumps
+   * to the shared block at the end, which sets the flag and returns a
+   * dummy value, so the root callsite can run the explicit-stack fallback.
+   */
+  static void emitPureRec(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
+      throws Codegen.Failure {
+    Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
+    Emitter emitter = new Emitter(m, ctx, env);
+    emitter.rec = info;
+    emitter.loopHead = m.cb.newLabel();
+    emitter.abortLab = m.cb.newLabel();
+    m.cb.labelBinding(emitter.loopHead);
+    emitter.tail(cl.body());
+    m.cb.labelBinding(emitter.abortLab);
+    emitter.emitAbort();
+  }
+
+  /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
+  private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
+  private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
+
   /** Value evaluator: leaves exactly one word/ref value on the stack. */
   private static final class Emitter {
     final Codegen.Method m;
     final Ctx ctx;
     final Map<String, Codegen.Local> env;
+    /** W16-5a: non-null while emitting a {@code $pureRec} worker body. */
+    RecInfo rec;
+    /** W16-5a: loop header for self-tail backedges. */
+    Label loopHead;
+    /** W16-5a: shared abort block (sets the flag, returns a dummy value). */
+    Label abortLab;
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -802,10 +1340,14 @@ final class PureWorkerLowering {
       }
       if (e instanceof App app && app.args().isEmpty()) {
         Codegen.Local l = env.get(app.fun().key());
-        if (l == null) {
+        if (l != null) {
+          loadLocal(l);
+          return;
+        }
+        if (rec == null) {
           throw new Codegen.Failure("pure worker: local " + app.fun() + " is not in scope");
         }
-        loadLocal(l);
+        callValue(app);
         return;
       }
       if (e instanceof ConE c) {
@@ -816,15 +1358,271 @@ final class PureWorkerLowering {
         primOp(op);
         return;
       }
+      if (e instanceof App app) {
+        if (rec == null) {
+          throw new Codegen.Failure("pure worker: unsupported expression");
+        }
+        callValue(app);
+        return;
+      }
       if (e instanceof LetE l) {
-        let(l);
+        let(l, false);
         return;
       }
       if (e instanceof CaseE c) {
-        kase(c);
+        kase(c, false);
         return;
       }
       throw new Codegen.Failure("pure worker: unsupported expression");
+    }
+
+    /**
+     * W16-5a: evaluate {@code e} in tail position of a {@code $pureRec}
+     * worker: the value produced becomes the method result. Tail calls to
+     * the worker itself loop back to the method header in constant Java
+     * stack; every other shape evaluates and returns.
+     */
+    void tail(Expr e) throws Codegen.Failure {
+      if (rec == null) {
+        throw new Codegen.Failure("pure worker: tail needs $pureRec linkage");
+      }
+      if (e instanceof App app && app.args().isEmpty()) {
+        Codegen.Local l = env.get(app.fun().key());
+        if (l != null) {
+          loadLocal(l);
+          returnResult();
+          return;
+        }
+        callTail(app);
+        return;
+      }
+      if (e instanceof App app) {
+        callTail(app);
+        return;
+      }
+      if (e instanceof TickE t) {
+        tail(t.body());
+        return;
+      }
+      if (e instanceof LetE l) {
+        let(l, true);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        kase(c, true);
+        return;
+      }
+      value(e);
+      returnResult();
+    }
+
+    /** W16-5a: return the stack top as the {@code $pureRec} method result. */
+    void returnResult() {
+      if (rec.wordResult()) {
+        m.cb.lreturn();
+      } else {
+        m.cb.areturn();
+      }
+    }
+
+    /** W16-5a: return a dummy value on an abort unwind (flag already set). */
+    void returnDummy() {
+      if (rec.wordResult()) {
+        m.cb.lconst_0();
+        m.cb.lreturn();
+      } else {
+        m.cb.aconst_null();
+        m.cb.areturn();
+      }
+    }
+
+    /** W16-5a: shared abort block: set the flag, return a dummy value. */
+    void emitAbort() {
+      loadLocal(rec.flag());
+      m.cb.ldc(0);
+      m.cb.ldc(1);
+      m.cb.iastore();
+      returnDummy();
+    }
+
+    /**
+     * W16-5a: non-tail call to a same-module raw worker. Fellow SCC members
+     * run as {@code $pureRec} with {@code depth - 1} and the shared abort
+     * cell (Java nesting stays bounded); pure leaves run as plain {@code
+     * $pure}. On return the abort flag decides: set means a nested call
+     * bailed out, so unwind with a dummy value at once instead of
+     * re-executing exponentially on the way out.
+     */
+    void callValue(App app) throws Codegen.Failure {
+      RecTarget t = ctx.recTarget(app.fun().key());
+      if (t == null) {
+        throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
+      }
+      fuelQuantum();
+      if (t.recursive()) {
+        depthCheck();
+        m.cb.aload(0);
+        m.cb.aload(1);
+        for (Arg a : app.args()) {
+          loadArg(a);
+        }
+        m.cb.iload(rec.depth().slot());
+        m.cb.ldc(1);
+        m.cb.isub();
+        loadLocal(rec.flag());
+        m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
+            Codegen.pureRecMt(t.params(), t.wordResult()));
+        flagPropagate();
+        return;
+      }
+      m.cb.aload(0);
+      m.cb.aload(1);
+      for (Arg a : app.args()) {
+        loadArg(a);
+      }
+      m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
+          Codegen.pureMt(t.params(), t.wordResult()));
+    }
+
+    /**
+     * W16-5a: tail call to a same-module raw worker. A self-tail call copies
+     * the actuals into the formals in parallel and jumps back to the loop
+     * header (constant Java stack); a mutual-tail call invokes the sibling
+     * with {@code depth - 1} and returns its value; a leaf call evaluates
+     * and returns. A sibling abort propagates through the already-set flag.
+     */
+    void callTail(App app) throws Codegen.Failure {
+      RecTarget t = ctx.recTarget(app.fun().key());
+      if (t == null) {
+        throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
+      }
+      if (!t.recursive()) {
+        m.cb.aload(0);
+        m.cb.aload(1);
+        for (Arg a : app.args()) {
+          loadArg(a);
+        }
+        m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
+            Codegen.pureMt(t.params(), t.wordResult()));
+        returnResult();
+        return;
+      }
+      if (app.fun().key().equals(rec.selfKey())) {
+        if (app.args().size() != rec.formals().size()) {
+          throw new Codegen.Failure("pure worker: self-tail arity mismatch");
+        }
+        List<Codegen.Local> tmps = new ArrayList<>();
+        for (int i = 0; i < app.args().size(); i++) {
+          Codegen.Local tmp = m.alloc(rec.formalReps().get(i).isRef());
+          loadArg(app.args().get(i));
+          storeLocal(tmp);
+          tmps.add(tmp);
+        }
+        fuelQuantum();
+        for (int i = 0; i < tmps.size(); i++) {
+          loadLocal(tmps.get(i));
+          storeLocal(rec.formals().get(i));
+        }
+        m.cb.goto_(loopHead);
+        return;
+      }
+      fuelQuantum();
+      depthCheck();
+      m.cb.aload(0);
+      m.cb.aload(1);
+      for (Arg a : app.args()) {
+        loadArg(a);
+      }
+      m.cb.iload(rec.depth().slot());
+      m.cb.ldc(1);
+      m.cb.isub();
+      loadLocal(rec.flag());
+      m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
+          Codegen.pureRecMt(t.params(), t.wordResult()));
+      returnResult();
+    }
+
+    /**
+     * W16-5a: consume one unit of fiber fuel for a recursive step and poll
+     * the abort gates when the quantum runs out. The gates bail out to the
+     * explicit-stack path on any condition that needs the RTS: checking
+     * mode, committed async delivery, allocation limits, or a scheduler
+     * yield request. Otherwise the fiber is replenished and the shared
+     * total cap is charged; breaching it bails out too.
+     *
+     * <p>Only {@code Fiber} fields are polled here. The global {@code
+     * RtsSwitchPoints} predicates ({@code isNoAsyncThrow}, {@code
+     * isSingleCapability}) are deliberately NOT consulted: generated code
+     * may not reference that class (the Loader allowlist rejects it, ADR
+     * 0012 sandboxing), and the worker needs neither. It touches no
+     * capability state (no banks, no scheduler, no allocation), so a
+     * capability transition mid-flight cannot corrupt it; a cross-fiber
+     * {@code throwTo} enqueued mid-flight is delivered at the next
+     * Dispatcher safe point once speculation ends, exactly like the
+     * existing bounded {@code $direct} accelerator (which likewise polls
+     * only at entry). Entry still takes {@code tryEnterDirect} (inbox, fuel
+     * and depth) plus the prompt era, and every quantum still polls the
+     * per-fiber flags below.
+     */
+    void fuelQuantum() {
+      m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
+      m.cb.lconst_1();
+      m.cb.lsub();
+      m.cb.putfield(CD_FIBER, "fuel", CD_long);
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      Label cont = m.cb.newLabel();
+      m.cb.ifgt(cont);
+      abortIfSet("checking");
+      abortIfSet("deliveringAsync");
+      abortIfSet("allocLimitEnabled");
+      abortIfSet("yieldToScheduler");
+      m.cb.aload(1);
+      m.cb.ldc((long) PURE_QUANTUM);
+      m.cb.putfield(CD_FIBER, "fuel", CD_long);
+      loadLocal(rec.flag());
+      m.cb.ldc(1);
+      m.cb.iaload();
+      m.cb.ldc(PURE_QUANTUM);
+      m.cb.iadd();
+      m.cb.istore(rec.tmp().slot());
+      loadLocal(rec.flag());
+      m.cb.ldc(1);
+      m.cb.iload(rec.tmp().slot());
+      m.cb.iastore();
+      m.cb.iload(rec.tmp().slot());
+      m.cb.ldc(PURE_MAX_STEPS);
+      m.cb.isub();
+      m.cb.ifgt(abortLab);
+      m.cb.labelBinding(cont);
+    }
+
+    /** W16-5a: bail out to the shared abort block when a fiber flag is set. */
+    void abortIfSet(String field) {
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, field, CD_boolean);
+      m.cb.ifne(abortLab);
+    }
+
+    /** W16-5a: bail out when the depth countdown is exhausted. */
+    void depthCheck() {
+      m.cb.iload(rec.depth().slot());
+      m.cb.ifle(abortLab);
+    }
+
+    /** W16-5a: after a non-tail recursive call, unwind at once if it bailed out. */
+    void flagPropagate() {
+      Label ok = m.cb.newLabel();
+      loadLocal(rec.flag());
+      m.cb.ldc(0);
+      m.cb.iaload();
+      m.cb.ifeq(ok);
+      returnDummy();
+      m.cb.labelBinding(ok);
     }
 
     void con(String key, List<Arg> args) throws Codegen.Failure {
@@ -882,50 +1680,148 @@ final class PureWorkerLowering {
 
     void primOp(OpE op) throws Codegen.Failure {
       String name = op.op().name();
-      Rep.Kind kind = op.resultReps().get(0).kind();
-      boolean unsigned = kind == Rep.Kind.WORD;
-      boolean cmp = CMP_OPS.contains(name);
-      if (cmp && unsigned) {
-        Codegen.Local a = m.alloc(false);
-        Codegen.Local b = m.alloc(false);
-        loadArg(op.args().get(0));
-        storeLocal(a);
-        loadArg(op.args().get(1));
-        storeLocal(b);
-        loadLocal(a);
-        m.cb.ldc(Long.MIN_VALUE);
-        m.cb.lxor();
-        loadLocal(b);
-        m.cb.ldc(Long.MIN_VALUE);
-        m.cb.lxor();
-        m.cb.lcmp();
-        cmpBranch(name);
-        return;
+      PrimDef def = PURE_PRIMOPS.get(name);
+      if (def == null) {
+        throw new Codegen.Failure("pure worker: bad primop " + name);
       }
-      loadArg(op.args().get(0));
-      loadArg(op.args().get(1));
-      switch (name) {
-        case "+#" -> m.cb.ladd();
-        case "-#" -> m.cb.lsub();
-        case "*#" -> m.cb.lmul();
-        case "==#", "/=#", "<#", "<=#", ">#", ">=#" -> {
-          m.cb.lcmp();
+      switch (def.cat()) {
+        case BINARY -> {
+          Consumer<CodeBuilder> emit = BINARY_EMIT.get(name);
+          if (emit == null) {
+            throw new Codegen.Failure("pure worker: bad primop " + name);
+          }
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          emit.accept(m.cb);
+        }
+        case SHIFT -> {
+          Consumer<CodeBuilder> emit = SHIFT_EMIT.get(name);
+          if (emit == null) {
+            throw new Codegen.Failure("pure worker: bad primop " + name);
+          }
+          // The shift count is an Int# lane; the JVM takes an int.
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          m.cb.l2i();
+          emit.accept(m.cb);
+        }
+        case CONV -> {
+          // Conversions between word lanes are bitwise identities.
+          loadArg(op.args().get(0));
+        }
+        case NEGNOT -> {
+          loadArg(op.args().get(0));
+          if (name.equals("negateInt64#")) {
+            m.cb.lneg();
+          } else if (name.equals("not64#")) {
+            m.cb.ldc(-1L);
+            m.cb.lxor();
+          } else {
+            throw new Codegen.Failure("pure worker: bad primop " + name);
+          }
+        }
+        case CMP -> {
+          // Unsigned lanes (WORD, WORD64) bias by MIN_VALUE so a signed
+          // lcmp orders them; signed lanes (INT, INT64) compare directly.
+          boolean unsigned =
+              def.in0() == Rep.Kind.WORD || def.in0() == Rep.Kind.WORD64;
+          if (unsigned) {
+            Codegen.Local a = m.alloc(false);
+            Codegen.Local b = m.alloc(false);
+            loadArg(op.args().get(0));
+            storeLocal(a);
+            loadArg(op.args().get(1));
+            storeLocal(b);
+            loadLocal(a);
+            m.cb.ldc(Long.MIN_VALUE);
+            m.cb.lxor();
+            loadLocal(b);
+            m.cb.ldc(Long.MIN_VALUE);
+            m.cb.lxor();
+            m.cb.lcmp();
+          } else {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            m.cb.lcmp();
+          }
           cmpBranch(name);
         }
-        default -> throw new Codegen.Failure("pure worker: bad primop " + name);
+        case BITOP -> bitOp(op, def);
       }
+    }
+
+    /**
+     * W16-5a: bit-manipulation primops, mirroring {@code WordFamily} and
+     * {@code Word64Ops} bit-for-bit: narrow inputs are masked first (a
+     * no-op at 64 bits), narrow zero-counts use the sentinel/mask form, and
+     * narrow shuffles shift the reversed full-width value down.
+     */
+    void bitOp(OpE op, PrimDef def) throws Codegen.Failure {
+      String name = op.op().name();
+      int bits = def.bits();
+      loadArg(op.args().get(0));
+      if (name.startsWith("popCnt")) {
+        narrow(bits);
+        m.cb.invokestatic(CD_JLONG, "bitCount", MT_J_LONG_INT);
+        m.cb.i2l();
+      } else if (name.startsWith("clz") || name.startsWith("ctz")) {
+        boolean leading = name.startsWith("clz");
+        if (bits == 64) {
+          m.cb.invokestatic(CD_JLONG,
+              leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_LONG_INT);
+          m.cb.i2l();
+        } else {
+          narrow(bits);
+          if (!leading) {
+            // The sentinel makes a zero low-width input count exactly its width.
+            m.cb.ldc(1L << bits);
+            m.cb.lor();
+          }
+          m.cb.invokestatic(CD_JLONG,
+              leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_LONG_INT);
+          if (leading) {
+            // Discard the leading zeros introduced above the input width.
+            m.cb.bipush(64 - bits);
+            m.cb.isub();
+          }
+          m.cb.i2l();
+        }
+      } else if (name.startsWith("byteSwap")) {
+        m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
+        if (bits < 64) {
+          m.cb.bipush(64 - bits);
+          m.cb.lushr();
+        }
+      } else if (name.startsWith("bitReverse")) {
+        m.cb.invokestatic(CD_JLONG, "reverse", MT_J_LONG_LONG);
+        if (bits < 64) {
+          m.cb.bipush(64 - bits);
+          m.cb.lushr();
+        }
+      } else {
+        throw new Codegen.Failure("pure worker: bad primop " + name);
+      }
+    }
+
+    /** W16-5a: re-establish the canonical form of a narrow word-lane value. */
+    void narrow(int bits) {
+      if (bits == 64) {
+        return;
+      }
+      m.cb.ldc((1L << bits) - 1);
+      m.cb.land();
     }
 
     void cmpBranch(String name) throws Codegen.Failure {
       Label isTrue = m.cb.newLabel();
       Label end = m.cb.newLabel();
       switch (name) {
-        case "==#" -> m.cb.ifeq(isTrue);
-        case "/=#" -> m.cb.ifne(isTrue);
-        case "<#" -> m.cb.iflt(isTrue);
-        case "<=#" -> m.cb.ifle(isTrue);
-        case ">#" -> m.cb.ifgt(isTrue);
-        case ">=#" -> m.cb.ifge(isTrue);
+        case "==#", "eqInt64#", "eqWord64#" -> m.cb.ifeq(isTrue);
+        case "/=#", "neInt64#", "neWord64#" -> m.cb.ifne(isTrue);
+        case "<#", "ltInt64#", "ltWord64#" -> m.cb.iflt(isTrue);
+        case "<=#", "leInt64#", "leWord64#" -> m.cb.ifle(isTrue);
+        case ">#", "gtInt64#", "gtWord64#" -> m.cb.ifgt(isTrue);
+        case ">=#", "geInt64#", "geWord64#" -> m.cb.ifge(isTrue);
         default -> throw new Codegen.Failure("pure worker: bad comparison " + name);
       }
       m.cb.ldc(0L);
@@ -953,7 +1849,7 @@ final class PureWorkerLowering {
       void run() throws Codegen.Failure;
     }
 
-    void let(LetE l) throws Codegen.Failure {
+    void let(LetE l, boolean tail) throws Codegen.Failure {
       if (l.rec()) {
         throw new Codegen.Failure("pure worker: recursive let");
       }
@@ -974,7 +1870,11 @@ final class PureWorkerLowering {
         prevs.add(env.put(b.binder().id().key(), t));
       }
       try {
-        value(l.body());
+        if (tail) {
+          tail(l.body());
+        } else {
+          value(l.body());
+        }
       } finally {
         for (int i = 0; i < keys.size(); i++) {
           if (prevs.get(i) == null) {
@@ -986,19 +1886,19 @@ final class PureWorkerLowering {
       }
     }
 
-    void kase(CaseE c) throws Codegen.Failure {
+    void kase(CaseE c, boolean tail) throws Codegen.Failure {
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
       if (scrutRep == null || scrutRep.isVoid()) {
         throw new Codegen.Failure("pure worker: bad case scrutinee type");
       }
       if (!scrutRep.isRef()) {
-        wordCase(c);
+        wordCase(c, tail);
         return;
       }
-      dataCase(c);
+      dataCase(c, tail);
     }
 
-    void wordCase(CaseE c) throws Codegen.Failure {
+    void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
       value(c.scrut());
       Codegen.Local t = m.alloc(false);
       storeLocal(t);
@@ -1028,32 +1928,44 @@ final class PureWorkerLowering {
       m.cb.goto_(dflt);
       for (int i = 0; i < lits.size(); i++) {
         m.cb.labelBinding(arms.get(i));
-        altBody(c, lits.get(i), t);
-        m.cb.goto_(end);
+        altBody(c, lits.get(i), t, tail);
+        if (!tail) {
+          m.cb.goto_(end);
+        }
       }
       m.cb.labelBinding(dflt);
       for (Alt a : c.alts()) {
         if ("default".equals(a.c())) {
-          altBody(c, a, t);
+          altBody(c, a, t, tail);
           break;
         }
       }
+      // Tail arms return or loop back, so the join is unreachable on that
+      // path; bind it anyway to keep the label table well-formed.
       m.cb.labelBinding(end);
     }
 
-    void altBody(CaseE c, Alt a, Codegen.Local scrut) throws Codegen.Failure {
+    void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
         Codegen.Local t = m.alloc(c.binder().reps().get(0).isRef());
         loadLocal(scrut);
         storeLocal(t);
-        scoped(c.binder().id().key(), t, () -> value(a.rhs()));
+        if (tail) {
+          scoped(c.binder().id().key(), t, () -> tail(a.rhs()));
+        } else {
+          scoped(c.binder().id().key(), t, () -> value(a.rhs()));
+        }
         return;
       }
-      value(a.rhs());
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
     }
 
-    void dataCase(CaseE c) throws Codegen.Failure {
+    void dataCase(CaseE c, boolean tail) throws Codegen.Failure {
       value(c.scrut());
       Codegen.Local t = m.alloc(true);
       storeLocal(t);
@@ -1076,7 +1988,7 @@ final class PureWorkerLowering {
         throw new Codegen.Failure("pure worker: multi-constructor case needs a default");
       }
       if (datas.size() == 1 && dflt == null) {
-        dataArm(c, t, datas.get(0));
+        dataArm(c, t, datas.get(0), tail);
         m.cb.labelBinding(end);
         return;
       }
@@ -1098,17 +2010,20 @@ final class PureWorkerLowering {
       }
       for (int i = 0; i < datas.size(); i++) {
         m.cb.labelBinding(arms.get(i));
-        dataArm(c, t, datas.get(i));
-        m.cb.goto_(end);
+        dataArm(c, t, datas.get(i), tail);
+        if (!tail) {
+          m.cb.goto_(end);
+        }
       }
       m.cb.labelBinding(dfltLabel);
       if (dflt != null) {
-        altBody(c, dflt, t);
+        altBody(c, dflt, t, tail);
       }
+      // Tail arms return or loop back; bind the join to keep labels well-formed.
       m.cb.labelBinding(end);
     }
 
-    void dataArm(CaseE c, Codegen.Local scrut, Alt a) throws Codegen.Failure {
+    void dataArm(CaseE c, Codegen.Local scrut, Alt a, boolean tail) throws Codegen.Failure {
       List<Rep> fields = ctx.conFields(a.con().key());
       if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
         throw new Codegen.Failure("pure worker: bad data alternative");
@@ -1153,7 +2068,11 @@ final class PureWorkerLowering {
         prevs.add(env.put(c.binder().id().key(), t));
       }
       try {
-        value(a.rhs());
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
       } finally {
         for (int i = 0; i < added.size(); i++) {
           if (prevs.get(i) == null) {
