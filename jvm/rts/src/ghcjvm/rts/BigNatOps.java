@@ -1864,10 +1864,53 @@ public final class BigNatOps {
   /** True when an {@code IP}/{@code IN}/{@code NB} limb array is oversized. */
   private static boolean limbsTooBig(Object obj, int maxBytes) {
     Con c = unwrapEvaluatedCon(obj);
+    return limbsTooBigCon(c, maxBytes);
+  }
+
+  /**
+   * W11-8 (P2-6): single-snapshot oversize check on an already-unwrapped
+   * {@link Con}. Never re-reads the (possibly thunk-published) input object,
+   * so a concurrent {@code Thunk -> INDIRECTION} publication cannot change
+   * the verdict between the check and the conversion.
+   */
+  private static boolean limbsTooBigCon(Con c, int maxBytes) {
     if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
       return ba.length() > maxBytes;
     }
     return false;
+  }
+
+  /**
+   * W11-8 (P2-6): evaluated {@code Integer} value of an already-unwrapped
+   * {@link Con} snapshot, or {@code null} for any invalid shape. Same
+   * acceptance as {@link #integerValue(Object)} without re-unwrapping the
+   * input object.
+   */
+  private static BigInteger integerValueCon(Con c) {
+    if (c == null || c.info == null) {
+      return null;
+    }
+    if (c instanceof Con.W1 w) {
+      if (c.info.tag != 1) {
+        return null;
+      }
+      return BigInteger.valueOf(w.w0);
+    }
+    if (c instanceof Con.R1 r) {
+      int tag = c.info.tag;
+      if ((tag != 2 && tag != 3) || !(r.r0 instanceof ByteArray ba)) {
+        return null;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return null;
+      }
+      BigInteger mag = toBigInteger(ba);
+      if (mag.signum() == 0) {
+        return null;
+      }
+      return tag == 2 ? mag : mag.negate();
+    }
+    return null;
   }
 
   /**
@@ -5113,22 +5156,29 @@ public final class BigNatOps {
    * {@code SHOW_MAX_BYTES} refusal is unchanged (no register/charge mutation).
    */
   public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
-    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
+    // W11-8 (P2-6): single-snapshot unwrap. A concurrent Thunk -> INDIRECTION
+    // publication between a pre-check and a second unwrap could flip a null
+    // (unevaluated, refuse) into an evaluated oversized Con (or vice versa);
+    // all inspection below uses this one snapshot, never re-reading n.
+    Con c = unwrapEvaluatedCon(n);
+    if (c == null) {
       return false;
     }
-    Con c = unwrapEvaluatedCon(n);
-    if (c != null && isValidIntCon(c) && intSignOfValid(c) >= 0) {
+    if (limbsTooBigCon(c, SHOW_MAX_BYTES)) {
+      return false;
+    }
+    if (isValidIntCon(c) && intSignOfValid(c) >= 0) {
       long[] mag = magLimbsCons(c);
       if (mag.length <= SHOW_LIMB_CAP) {
         byte[] bytes = decimalBytesFromMag(mag);
         f.r[0] = prependDigitsFromAscii(f, bytes, 0, bytes.length, cs, infoCons, infoChar);
         return true;
       }
-    } else if (c != null && isValidIntCon(c) && intSignOfValid(c) < 0) {
+    } else if (isValidIntCon(c) && intSignOfValid(c) < 0) {
       return false;
     }
-    BigInteger bv = integerValue(n);
-    if (bv == null || bv.signum() < 0 || limbsTooBig(n, SHOW_MAX_BYTES)) {
+    BigInteger bv = integerValueCon(c);
+    if (bv == null || bv.signum() < 0) {
       return false;
     }
     f.r[0] = prependDigits(f, bv.toString(), cs, infoCons, infoChar);
@@ -5146,11 +5196,15 @@ public final class BigNatOps {
    */
   public static boolean cshowsPrec2(
       Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
-    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
+    // W11-8 (P2-6): single-snapshot unwrap; see integerToString above.
+    Con c = unwrapEvaluatedCon(n);
+    if (c == null) {
       return false;
     }
-    Con c = unwrapEvaluatedCon(n);
-    if (c != null && isValidIntCon(c)) {
+    if (limbsTooBigCon(c, SHOW_MAX_BYTES)) {
+      return false;
+    }
+    if (isValidIntCon(c)) {
       long[] mag = magLimbsCons(c);
       if (mag.length <= SHOW_LIMB_CAP) {
         boolean neg = intSignOfValid(c) < 0;
@@ -5174,12 +5228,12 @@ public final class BigNatOps {
         f.r[0] = prependDigitsFromAscii(f, buf, 0, buf.length, r, infoCons, infoChar);
         return true;
       }
-    } else if (c != null && !isValidIntCon(c)) {
+    } else {
       // Invalid shape (but unwrapped): fall through to the BigInteger refusal leg below,
       // which returns false without touching registers.
     }
-    BigInteger bv = integerValue(n);
-    if (bv == null || limbsTooBig(n, SHOW_MAX_BYTES)) {
+    BigInteger bv = integerValueCon(c);
+    if (bv == null) {
       return false;
     }
     boolean neg = bv.signum() < 0;

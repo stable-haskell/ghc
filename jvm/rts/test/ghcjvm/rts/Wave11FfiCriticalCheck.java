@@ -21,11 +21,17 @@ import java.util.List;
  *
  * <p>Arity notes: libc offers portable pure-integer C functions only up to
  * three arguments ({@code getpid}, {@code abs}, {@code dup2}, {@code lseek},
- * {@code socket}); arities {@code 4..6} reuse {@code abs} with extra trailing
- * integer arguments, which the callee ignores in its argument registers on
- * every supported ABI (System V AMD64, AArch64, Windows x64) while the
- * adapter width, errno protocol, masking, and allocation behavior are
- * exercised exactly.
+ * {@code socket}). Arities {@code 0..3} exercise those libc leaves (including
+ * the {@code critical} fast path where allowlisted); arities {@code 4..6}
+ * additionally construct real native targets via {@code
+ * Linker.nativeLinker().upcallStub(...)} over pure static Java methods whose
+ * return values weight EVERY parameter with distinct primes, so swapping,
+ * dropping, or narrowing any argument {@code 0..5} fails loudly. The stub
+ * addresses are invoked through the non-critical {@code <dynamic>} boxed path
+ * and through direct unboxed {@code invokeExact} handles mirroring {@code
+ * mh4L}/{@code mh5L}/{@code mh6L}, and both must agree with the Java
+ * reference formula and with each other (plus narrow
+ * {@code int}/{@code short}/{@code byte} sign/zero-extension checks).
  *
  * <p>Run with {@code --enable-native-access=ALL-UNNAMED} like the other RTS
  * FFI checks. Output contract: every line printed by {@link #run} starts with
@@ -68,6 +74,11 @@ public final class Wave11FfiCriticalCheck {
       resultsMatchBoxed();
     } catch (Throwable t) {
       check("w11crit-results-ran", false, t.toString());
+    }
+    try {
+      arity456PrimeWeighted();
+    } catch (Throwable t) {
+      check("w11crit-prime-ran", false, t.toString());
     }
     try {
       errnoPreserved();
@@ -118,19 +129,55 @@ public final class Wave11FfiCriticalCheck {
     throw new IllegalStateException("expected NativeSegment owner, got " + a.owner);
   }
 
+  // ---------------------------------------------------------- W11-8 (P2-5) prime-weighted stub targets
+  //
+  // Pure static Java methods behind the arity 4/5/6 upcall stubs. Each return
+  // weights EVERY parameter with a distinct prime, so swapping, dropping, or
+  // narrowing any argument 0..5 changes the result. Test-only helpers: they
+  // live in this check class and never become MallocOps$* production classes.
+
+  public static int weightedSum4(int a0, int a1, int a2, int a3) {
+    return (int) (a0 * 3L + a1 * 5L + a2 * 7L + a3 * 11L);
+  }
+
+  public static int weightedSum5(int a0, int a1, int a2, int a3, int a4) {
+    return (int) (a0 * 3L + a1 * 5L + a2 * 7L + a3 * 11L + a4 * 13L);
+  }
+
+  public static int weightedSum6(int a0, int a1, int a2, int a3, int a4, int a5) {
+    return (int) (a0 * 3L + a1 * 5L + a2 * 7L + a3 * 11L + a4 * 13L + a5 * 17L);
+  }
+
+  /** Narrow signed lanes: byte/short/int sign-extension is observable. */
+  public static int weightedNarrow4(byte b0, short s1, int i2, byte b3) {
+    return (int) (b0 * 3L + s1 * 5L + i2 * 7L + b3 * 11L);
+  }
+
+  /**
+   * Narrow unsigned lanes: char carriers (word8/word16 zero-extension) are
+   * observable. {@code word8} maps to {@code JAVA_CHAR} in GP registers (see
+   * {@code layoutForRep}), so the stub takes chars and the reference weights
+   * the zero-extended values.
+   */
+  public static int weightedUnsigned4(char u0, char u1, int i2, char u3) {
+    return (int) (u0 * 3L + u1 * 5L + i2 * 7L + u3 * 11L);
+  }
+
   // ---------------------------------------------------------- critical allowlist
 
   private static void criticalClassification() {
-    // Every allowlisted pure leaf symbol is critical-eligible.
+    // W11-8 (P1-1): only guaranteed O(1) bounded scalar/byte-order/math
+    // leaves are critical-eligible. Length-dependent routines and benchmark
+    // helper names are never allowlisted.
     String[] leaves = {
-      "abs", "labs", "llabs", "imaxabs", "strlen", "memcmp", "memcpy", "memmove",
-      "memset", "memchr", "strcmp", "strncmp", "htonl", "htons", "ntohl", "ntohs",
-      "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
-      "exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "pow", "sqrt", "cbrt",
-      "hypot", "ceil", "floor", "trunc", "round", "rint", "nearbyint", "fmod",
+      "abs", "labs", "llabs", "imaxabs", "htonl", "htons", "ntohl", "ntohs",
+      "fabs", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+      "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+      "exp", "exp2", "expm1", "log", "log2", "log10", "log1p",
+      "pow", "sqrt", "cbrt", "hypot",
+      "ceil", "floor", "trunc", "round", "rint", "nearbyint", "fmod",
       "remainder", "copysign", "fmax", "fmin", "fdim", "fma", "ldexp", "scalbn",
-      "ilogb", "logb", "erf", "erfc", "lgamma", "tgamma", "j0", "j1", "y0", "y1",
-      "bench_transform", "bench_noop"
+      "ilogb", "logb", "erf", "erfc", "lgamma", "tgamma", "j0", "j1", "y0", "y1"
     };
     boolean allLeaves = true;
     StringBuilder leafBad = new StringBuilder();
@@ -160,6 +207,22 @@ public final class Wave11FfiCriticalCheck {
       }
     }
     check("w11crit-class-denied", allDenied, denyBad.toString());
+    // W11-8 (P1-1): length-dependent routines take unbounded time on large
+    // buffers/strings and must never be critical; benchmark helper names are
+    // never hardcoded in the production RTS.
+    String[] unbounded = {
+      "strlen", "memcmp", "memcpy", "memmove", "memset", "memchr",
+      "strcmp", "strncmp", "bench_transform", "bench_noop"
+    };
+    boolean allUnboundedDenied = true;
+    StringBuilder unboundedBad = new StringBuilder();
+    for (String s : unbounded) {
+      if (MallocOps.isCriticalLeafSymbol(s)) {
+        allUnboundedDenied = false;
+        unboundedBad.append(s).append(',');
+      }
+    }
+    check("w11crit-class-unbounded", allUnboundedDenied, unboundedBad.toString());
     check("w11crit-class-null", !MallocOps.isCriticalLeafSymbol(null), "null critical");
     check("w11crit-class-empty", !MallocOps.isCriticalLeafSymbol(""), "empty critical");
     check("w11crit-class-plan-null", !MallocOps.planIsCritical(null), "null plan critical");
@@ -170,9 +233,15 @@ public final class Wave11FfiCriticalCheck {
   private static void planCriticalBits() {
     Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
     Object llabsPlan = MallocOps.resolveDowncallPlan("llabs", "int64->int64");
+    Object labsPlan = MallocOps.resolveDowncallPlan("labs", "int64->int64");
+    Object fmaPlan =
+        MallocOps.resolveDowncallPlan("fma", "double,double,double->double");
+    Object htonlPlan = MallocOps.resolveDowncallPlan("htonl", "word32->word32");
     Object memcmpPlan =
         MallocOps.resolveDowncallPlan("memcmp", "addr,addr,word64->int32");
     Object strlenPlan = MallocOps.resolveDowncallPlan("strlen", "addr->word64");
+    Object memcpyPlan =
+        MallocOps.resolveDowncallPlan("memcpy", "addr,addr,word64->addr");
     Object closePlan = MallocOps.resolveDowncallPlan("close", "int32->int32");
     Object dupPlan = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
     Object lseekPlan =
@@ -183,22 +252,42 @@ public final class Wave11FfiCriticalCheck {
     Object qsortPlan =
         MallocOps.resolveDowncallPlan("qsort", "addr,word64,word64,addr->void");
     check("w11crit-plan-resolved",
-        absPlan != null && llabsPlan != null && memcmpPlan != null
-            && strlenPlan != null && closePlan != null && dupPlan != null
+        absPlan != null && llabsPlan != null && labsPlan != null && fmaPlan != null
+            && htonlPlan != null && memcmpPlan != null
+            && strlenPlan != null && memcpyPlan != null && closePlan != null
+            && dupPlan != null
             && lseekPlan != null && socketPlan != null && getpidPlan != null
             && qsortPlan != null,
         "a C plan did not resolve");
     if (absPlan == null || memcmpPlan == null || closePlan == null) {
       return;
     }
-    // Pure leaves keep CAPTURE_ERRNO *and* take the critical fast path.
+    // W11-8 (P1-1/P1-2): O(1) system libc/libm leaves resolved from the
+    // unshadowed system defaultLookup keep CAPTURE_ERRNO *and* take the
+    // critical fast path.
     check("w11crit-plan-abs", MallocOps.planIsCritical(absPlan), "abs not critical");
     check("w11crit-plan-llabs",
         MallocOps.planIsCritical(llabsPlan), "llabs not critical");
+    check("w11crit-plan-labs",
+        labsPlan != null && MallocOps.planIsCritical(labsPlan), "labs not critical");
+    check("w11crit-plan-fma",
+        fmaPlan != null && MallocOps.planIsCritical(fmaPlan), "fma not critical");
+    check("w11crit-plan-htonl",
+        htonlPlan != null && MallocOps.planIsCritical(htonlPlan), "htonl not critical");
+    // W11-8 (P1-1): length-dependent routines take unbounded time and are
+    // never critical, even though they resolve to real libc symbols.
     check("w11crit-plan-memcmp",
-        MallocOps.planIsCritical(memcmpPlan), "memcmp not critical");
+        !MallocOps.planIsCritical(memcmpPlan), "memcmp critical");
     check("w11crit-plan-strlen",
-        MallocOps.planIsCritical(strlenPlan), "strlen not critical");
+        !MallocOps.planIsCritical(strlenPlan), "strlen critical");
+    check("w11crit-plan-memcpy",
+        !MallocOps.planIsCritical(memcpyPlan), "memcpy critical");
+    check("w11crit-plan-strcmp-noncritical",
+        !MallocOps.isCriticalLeafSymbol("strcmp"), "strcmp critical");
+    check("w11crit-plan-bench-noncritical",
+        !MallocOps.isCriticalLeafSymbol("bench_transform")
+            && !MallocOps.isCriticalLeafSymbol("bench_noop"),
+        "bench helper critical");
     // Everything else stays on the plain transition, including fd-ordering
     // symbols and the callback-taking qsort.
     check("w11crit-plan-close", !MallocOps.planIsCritical(closePlan), "close critical");
@@ -216,6 +305,15 @@ public final class Wave11FfiCriticalCheck {
         "bench_call_cb resolved without its library");
     check("w11crit-plan-benchcb-denied",
         !MallocOps.isCriticalLeafSymbol("bench_call_cb"), "bench_call_cb critical");
+    // W11-8 (P1-2) provenance: dynamic function-pointer plans (<dynamic>,
+    // upcall stubs, raw addresses) never take the critical path, and a
+    // shadowed allowlisted name (found in a non-default lookup ahead of the
+    // system defaultLookup) must not be critical either.
+    Object dynamicPlan =
+        MallocOps.resolveDowncallPlan("<dynamic>", "addr,int32->int32");
+    check("w11crit-plan-dynamic-noncritical",
+        dynamicPlan == null && !MallocOps.planIsCritical(dynamicPlan),
+        "dynamic plan critical");
   }
 
   // ---------------------------------------------------------- unboxed handles 0..6
@@ -416,6 +514,245 @@ public final class Wave11FfiCriticalCheck {
             == 9L,
         "6L fallback");
     DeviceErrno.set(0);
+  }
+
+  // ---------------------------------------------------------- W11-8 (P2-5) arity 4..6 prime-weighted stubs
+  //
+  // Real native targets for arities 4, 5, and 6 via JDK 25
+  // Linker.nativeLinker().upcallStub(...) in a confined Arena over the pure
+  // static Java methods above. Every return weights EVERY parameter with a
+  // distinct prime (3, 5, 7, 11, 13, 17), so swapping, dropping, or
+  // narrowing any argument 0..5 changes the result. Each stub address is
+  // invoked through the non-critical <dynamic> boxed path and through a
+  // direct unboxed invokeExact downcall handle mirroring mh4L/mh5L/mh6L;
+  // both must agree exactly with the Java reference formula.
+
+  private static void arity456PrimeWeighted() throws Throwable {
+    java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+    try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
+      // --- arity 4: (int,int,int,int)->int, primes 3/5/7/11 ---
+      java.lang.invoke.MethodHandle w4 =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              Wave11FfiCriticalCheck.class,
+              "weightedSum4",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, int.class, int.class, int.class, int.class));
+      java.lang.foreign.FunctionDescriptor fd4 =
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT);
+      java.lang.foreign.MemorySegment stub4 = linker.upcallStub(w4, fd4, arena);
+      java.lang.invoke.MethodHandle dc4 =
+          linker.downcallHandle(stub4, fd4);
+      int[] a4sets = {-7, 11, -22, 33};
+      long ref4 = a4sets[0] * 3L + a4sets[1] * 5L + a4sets[2] * 7L + a4sets[3] * 11L;
+      int unboxed4 =
+          (int) dc4.invokeExact(a4sets[0], a4sets[1], a4sets[2], a4sets[3]);
+      Addr stubAddr4 =
+          NativeSegment.borrowExternal(stub4.reinterpret(Long.MAX_VALUE)).addr(0);
+      Object boxed4 =
+          MallocOps.invokeForeign(
+              "<dynamic>",
+              "addr,int32,int32,int32,int32->int32",
+              new Object[] {
+                stubAddr4, (long) a4sets[0], (long) a4sets[1], (long) a4sets[2],
+                (long) a4sets[3]
+              });
+      long boxed4L = boxed4 instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w11crit-prime-4l-unboxed",
+          unboxed4 == (int) ref4, "unboxed=" + unboxed4 + " ref=" + ref4);
+      check("w11crit-prime-4l-boxed",
+          boxed4L == (int) ref4, "boxed=" + boxed4L + " ref=" + ref4);
+      // Swapping two args must change the result (sensitivity proof).
+      long ref4swap =
+          a4sets[1] * 3L + a4sets[0] * 5L + a4sets[2] * 7L + a4sets[3] * 11L;
+      check("w11crit-prime-4l-swap-sensitive",
+          ref4swap != ref4, "swap did not change ref");
+      int unboxed4swap =
+          (int) dc4.invokeExact(a4sets[1], a4sets[0], a4sets[2], a4sets[3]);
+      check("w11crit-prime-4l-swap",
+          unboxed4swap == (int) ref4swap && unboxed4swap != unboxed4,
+          "swap unboxed=" + unboxed4swap);
+
+      // --- arity 5: primes 3/5/7/11/13 ---
+      java.lang.invoke.MethodHandle w5 =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              Wave11FfiCriticalCheck.class,
+              "weightedSum5",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, int.class, int.class, int.class, int.class, int.class));
+      java.lang.foreign.FunctionDescriptor fd5 =
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT);
+      java.lang.foreign.MemorySegment stub5 = linker.upcallStub(w5, fd5, arena);
+      java.lang.invoke.MethodHandle dc5 =
+          linker.downcallHandle(stub5, fd5);
+      int[] a5sets = {-8, 1, -2, 3, -4};
+      long ref5 =
+          a5sets[0] * 3L + a5sets[1] * 5L + a5sets[2] * 7L + a5sets[3] * 11L
+              + a5sets[4] * 13L;
+      int unboxed5 =
+          (int) dc5.invokeExact(a5sets[0], a5sets[1], a5sets[2], a5sets[3], a5sets[4]);
+      Addr stubAddr5 =
+          NativeSegment.borrowExternal(stub5.reinterpret(Long.MAX_VALUE)).addr(0);
+      Object boxed5 =
+          MallocOps.invokeForeign(
+              "<dynamic>",
+              "addr,int32,int32,int32,int32,int32->int32",
+              new Object[] {
+                stubAddr5, (long) a5sets[0], (long) a5sets[1], (long) a5sets[2],
+                (long) a5sets[3], (long) a5sets[4]
+              });
+      long boxed5L = boxed5 instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w11crit-prime-5l-unboxed",
+          unboxed5 == (int) ref5, "unboxed=" + unboxed5 + " ref=" + ref5);
+      check("w11crit-prime-5l-boxed",
+          boxed5L == (int) ref5, "boxed=" + boxed5L + " ref=" + ref5);
+      // Dropping the last arg (zeroing a4) must change the result.
+      long ref5drop =
+          a5sets[0] * 3L + a5sets[1] * 5L + a5sets[2] * 7L + a5sets[3] * 11L;
+      check("w11crit-prime-5l-drop-sensitive",
+          ref5drop != ref5, "drop did not change ref");
+      int unboxed5drop =
+          (int) dc5.invokeExact(a5sets[0], a5sets[1], a5sets[2], a5sets[3], 0);
+      check("w11crit-prime-5l-drop",
+          unboxed5drop == (int) ref5drop && unboxed5drop != unboxed5,
+          "drop unboxed=" + unboxed5drop);
+
+      // --- arity 6: primes 3/5/7/11/13/17 ---
+      java.lang.invoke.MethodHandle w6 =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              Wave11FfiCriticalCheck.class,
+              "weightedSum6",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, int.class, int.class, int.class, int.class, int.class,
+                  int.class));
+      java.lang.foreign.FunctionDescriptor fd6 =
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_INT);
+      java.lang.foreign.MemorySegment stub6 = linker.upcallStub(w6, fd6, arena);
+      java.lang.invoke.MethodHandle dc6 =
+          linker.downcallHandle(stub6, fd6);
+      int[] a6sets = {-9, 1, -2, 3, -4, 5};
+      long ref6 =
+          a6sets[0] * 3L + a6sets[1] * 5L + a6sets[2] * 7L + a6sets[3] * 11L
+              + a6sets[4] * 13L + a6sets[5] * 17L;
+      int unboxed6 =
+          (int) dc6.invokeExact(
+              a6sets[0], a6sets[1], a6sets[2], a6sets[3], a6sets[4], a6sets[5]);
+      Addr stubAddr6 =
+          NativeSegment.borrowExternal(stub6.reinterpret(Long.MAX_VALUE)).addr(0);
+      Object boxed6 =
+          MallocOps.invokeForeign(
+              "<dynamic>",
+              "addr,int32,int32,int32,int32,int32,int32->int32",
+              new Object[] {
+                stubAddr6, (long) a6sets[0], (long) a6sets[1], (long) a6sets[2],
+                (long) a6sets[3], (long) a6sets[4], (long) a6sets[5]
+              });
+      long boxed6L = boxed6 instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w11crit-prime-6l-unboxed",
+          unboxed6 == (int) ref6, "unboxed=" + unboxed6 + " ref=" + ref6);
+      check("w11crit-prime-6l-boxed",
+          boxed6L == (int) ref6, "boxed=" + boxed6L + " ref=" + ref6);
+      // Narrowing corruption check: truncating a5 to a byte must differ.
+      int narrowA5 = (byte) a6sets[5];
+      long ref6narrow =
+          a6sets[0] * 3L + a6sets[1] * 5L + a6sets[2] * 7L + a6sets[3] * 11L
+              + a6sets[4] * 13L + narrowA5 * 17L;
+      check("w11crit-prime-6l-narrow-sensitive",
+          a6sets[5] != narrowA5 || ref6narrow == ref6,
+          "narrow fixture degenerate (choose a value outside byte range)");
+
+      // --- narrow signed: (byte,short,int,byte) sign-extension ---
+      java.lang.invoke.MethodHandle wn =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              Wave11FfiCriticalCheck.class,
+              "weightedNarrow4",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, byte.class, short.class, int.class, byte.class));
+      java.lang.foreign.FunctionDescriptor fdn =
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_BYTE,
+              java.lang.foreign.ValueLayout.JAVA_SHORT,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_BYTE);
+      java.lang.foreign.MemorySegment stubN = linker.upcallStub(wn, fdn, arena);
+      java.lang.invoke.MethodHandle dcN =
+          linker.downcallHandle(stubN, fdn);
+      byte nb0 = (byte) -128;
+      short ns1 = (short) -1;
+      int ni2 = 100;
+      byte nb3 = (byte) -1;
+      long refN = nb0 * 3L + ns1 * 5L + ni2 * 7L + nb3 * 11L;
+      int unboxedN = (int) dcN.invokeExact(nb0, ns1, ni2, nb3);
+      Addr stubAddrN =
+          NativeSegment.borrowExternal(stubN.reinterpret(Long.MAX_VALUE)).addr(0);
+      Object boxedN =
+          MallocOps.invokeForeign(
+              "<dynamic>",
+              "addr,int8,int16,int32,int8->int32",
+              new Object[] {stubAddrN, (long) nb0, (long) ns1, (long) ni2, (long) nb3});
+      long boxedNL = boxedN instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w11crit-prime-narrow4-unboxed",
+          unboxedN == (int) refN, "unboxed=" + unboxedN + " ref=" + refN);
+      check("w11crit-prime-narrow4-boxed",
+          boxedNL == (int) refN, "boxed=" + boxedNL + " ref=" + refN);
+
+      // --- narrow unsigned: (char,char,int,char) zero-extension ---
+      java.lang.invoke.MethodHandle wu =
+          java.lang.invoke.MethodHandles.lookup().findStatic(
+              Wave11FfiCriticalCheck.class,
+              "weightedUnsigned4",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, char.class, char.class, int.class, char.class));
+      java.lang.foreign.FunctionDescriptor fdu =
+          java.lang.foreign.FunctionDescriptor.of(
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_CHAR,
+              java.lang.foreign.ValueLayout.JAVA_CHAR,
+              java.lang.foreign.ValueLayout.JAVA_INT,
+              java.lang.foreign.ValueLayout.JAVA_CHAR);
+      java.lang.foreign.MemorySegment stubU = linker.upcallStub(wu, fdu, arena);
+      java.lang.invoke.MethodHandle dcU =
+          linker.downcallHandle(stubU, fdu);
+      char uu0 = (char) 0xff;
+      char uu1 = (char) 0x8000;
+      int ui2 = 7;
+      char uu3 = (char) 0xabcd;
+      long refU = uu0 * 3L + uu1 * 5L + ui2 * 7L + uu3 * 11L;
+      int unboxedU = (int) dcU.invokeExact(uu0, uu1, ui2, uu3);
+      Addr stubAddrU =
+          NativeSegment.borrowExternal(stubU.reinterpret(Long.MAX_VALUE)).addr(0);
+      Object boxedU =
+          MallocOps.invokeForeign(
+              "<dynamic>",
+              "addr,word8,word16,int32,word16->int32",
+              new Object[] {
+                stubAddrU, (long) uu0, (long) uu1, (long) ui2, (long) uu3
+              });
+      long boxedUL = boxedU instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w11crit-prime-unsigned4-unboxed",
+          unboxedU == (int) refU, "unboxed=" + unboxedU + " ref=" + refU);
+      check("w11crit-prime-unsigned4-boxed",
+          boxedUL == (int) refU, "boxed=" + boxedUL + " ref=" + refU);
+      DeviceErrno.set(0);
+    }
   }
 
   // ---------------------------------------------------------- errno

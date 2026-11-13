@@ -166,19 +166,28 @@ public final class MallocOps {
   }
 
   /**
-   * W11-3: strict, sound allowlist of guaranteed short-running leaf C
-   * functions for the JDK 25 {@code Linker.Option.critical(false)} fast
-   * downcall (no safepoint {@code _thread_in_Java -> _thread_in_native}
-   * transition). A {@code critical} target MUST be a pure non-blocking
-   * leaf: never block, never take unbounded time, never invoke an upcall
-   * back into Java (calling back into Java from a {@code critical}
-   * downcall crashes/aborts HotSpot).
+   * W11-3: strict, sound allowlist of guaranteed {@code O(1)} bounded
+   * scalar/byte-order/math leaf C functions for the JDK 25 {@code
+   * Linker.Option.critical(false)} fast downcall (no safepoint {@code
+   * _thread_in_Java -> _thread_in_native} transition). A {@code critical}
+   * target MUST be a pure non-blocking leaf: never block, never take
+   * unbounded time, never invoke an upcall back into Java (calling back
+   * into Java from a {@code critical} downcall crashes/aborts HotSpot).
    *
-   * <p>The allowlist is exact: pure libc/libm arithmetic, string/memory
-   * inspection, byte-order, and math leaf symbols plus the pure leaf C
-   * helpers from {@code benchmarks/suite/tier3/ffi-downcall-upcall}
-   * ({@code bench_transform}, {@code bench_noop}). {@code bench_call_cb}
-   * is deliberately absent: it invokes a callback into Java.
+   * <p>The allowlist is exact: guaranteed {@code O(1)} libc/libm scalar,
+   * byte-order, and math leaves only. Length-dependent routines ({@code
+   * strlen}, {@code memcmp}, {@code memcpy}, {@code memmove}, {@code
+   * memset}, {@code memchr}, {@code strcmp}, {@code strncmp}) take
+   * unbounded time on large buffers/strings, delay JVM safepoints and GC,
+   * and are never critical. Benchmark helper names ({@code
+   * bench_transform}, {@code bench_noop}) are never hardcoded in the
+   * production RTS. {@code bench_call_cb} is deliberately absent: it
+   * invokes a callback into Java.
+   *
+   * <p>W11-8 (P1-1/P1-2): {@code critical(false)} additionally requires
+   * verified unshadowed {@code defaultLookup()} provenance (see {@link
+   * #isFromUnshadowedDefaultLookup}): a shadowed or dynamic/upcall target
+   * is never critical even when its name is allowlisted.
    *
    * <p>Deny-first: any symbol containing a blocking/callback/allocating
    * substring, any fd-ordering symbol, any libc-heap allocator, or any
@@ -187,19 +196,17 @@ public final class MallocOps {
   private static final java.util.Set<String> CRITICAL_LEAF_SYMBOLS =
       java.util.Set.of(
           "abs", "labs", "llabs", "imaxabs",
-          "strlen", "memcmp", "memcpy", "memmove", "memset", "memchr",
-          "strcmp", "strncmp",
           "htonl", "htons", "ntohl", "ntohs",
+          "fabs",
           "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
-          "sinh", "cosh", "tanh",
+          "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
           "exp", "exp2", "expm1", "log", "log2", "log10", "log1p",
           "pow", "sqrt", "cbrt", "hypot",
           "ceil", "floor", "trunc", "round", "rint", "nearbyint",
           "fmod", "remainder", "copysign", "fmax", "fmin", "fdim", "fma",
           "ldexp", "scalbn", "ilogb", "logb",
           "erf", "erfc", "lgamma", "tgamma",
-          "j0", "j1", "y0", "y1",
-          "bench_transform", "bench_noop");
+          "j0", "j1", "y0", "y1");
 
   /** W11-3: substrings that disqualify a symbol from {@code critical}. */
   private static final String[] CRITICAL_DENY_SUBSTRINGS = {
@@ -235,11 +242,53 @@ public final class MallocOps {
   }
 
   /**
+   * W11-8 (P1-2): whether {@code targetSeg} is the unshadowed system
+   * {@code defaultLookup()} resolution of {@code resolvedName}: none of the
+   * non-default lookups in {@link #userLookups()} (embedded libraries and
+   * {@code ghcjvm.user.libs}, i.e. indices {@code 0 .. size - 2}) may
+   * contain the name, and {@code Linker.nativeLinker().defaultLookup()}
+   * must resolve to the same address. An embedded or user library that
+   * shadows {@code abs}/{@code sin} (which may block or re-enter Haskell)
+   * must never take the {@code critical(false)} fast path. No nested class
+   * is introduced: the check compares lookup membership and addresses
+   * directly.
+   */
+  private static boolean isFromUnshadowedDefaultLookup(
+      String resolvedName, java.lang.foreign.MemorySegment targetSeg) {
+    if (resolvedName == null || resolvedName.isEmpty() || targetSeg == null) {
+      return false;
+    }
+    try {
+      java.util.List<java.lang.foreign.SymbolLookup> lookups = userLookups();
+      for (int i = 0; i + 1 < lookups.size(); i++) {
+        try {
+          if (lookups.get(i).find(resolvedName).isPresent()) {
+            return false;
+          }
+        } catch (Throwable ignored) {
+          // A refusing lookup is not a shadow: keep checking.
+        }
+      }
+      java.util.Optional<java.lang.foreign.MemorySegment> def =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(resolvedName);
+      return def.isPresent() && def.get().address() == targetSeg.address();
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  /**
    * W11-3: downcall handle with the JDK 25 {@code critical(false)} fast
    * path for allowlisted leaf symbols. Always keeps {@link #CAPTURE_ERRNO};
    * variadic (CAPI-printf) shapes never go critical. Any {@code
    * IllegalArgumentException} (or linkage error) on an exotic descriptor
    * falls back to the plain handle, so semantics never change.
+   *
+   * <p>W11-8 (P1-2): {@code critical(false)} is used only when {@code
+   * allowCritical} holds (verified unshadowed {@code defaultLookup()}
+   * provenance via {@link #isFromUnshadowedDefaultLookup}) in addition to
+   * the allowlist. Dynamic function-pointer plans ({@code <dynamic>},
+   * upcall stubs, raw addresses) always pass {@code allowCritical == false}.
    *
    * @return a two-element array {@code [handle, criticalUsed]}
    */
@@ -249,8 +298,9 @@ public final class MallocOps {
       java.lang.foreign.FunctionDescriptor desc,
       String cleanSym,
       boolean isCapiPrintf,
-      int varargStart) {
-    if (!isCapiPrintf && isCriticalLeafSymbol(cleanSym)) {
+      int varargStart,
+      boolean allowCritical) {
+    if (!isCapiPrintf && allowCritical && isCriticalLeafSymbol(cleanSym)) {
       try {
         java.lang.invoke.MethodHandle mh =
             linker.downcallHandle(
@@ -1918,8 +1968,13 @@ public final class MallocOps {
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
     // W11-3: JDK 25 critical(false) leaf fast path (keeps CAPTURE_ERRNO).
+    // W11-8 (P1-2): critical only on verified unshadowed defaultLookup()
+    // provenance; a shadowed embedded/user symbol with an allowlisted name
+    // stays on the plain transition.
+    boolean allowCritical = isFromUnshadowedDefaultLookup(cleanSym, targetSeg);
     Object[] handleAndCritical =
-        downcallHandleWithCritical(linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart);
+        downcallHandleWithCritical(
+            linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart, allowCritical);
     java.lang.invoke.MethodHandle fresh = (java.lang.invoke.MethodHandle) handleAndCritical[0];
     boolean freshCritical = (Boolean) handleAndCritical[1];
     java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
@@ -2826,6 +2881,9 @@ public final class MallocOps {
           "void".equals(resRep)
               ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
               : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
+      // W11-8 (P1-2): dynamic function-pointer targets (raw addresses,
+      // upcall stubs) always use the plain transition: allowCritical is
+      // identically false here, so critical(false) is never attempted.
       java.lang.invoke.MethodHandle fresh =
           linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
       selectedPlan =
