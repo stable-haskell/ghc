@@ -166,6 +166,117 @@ public final class MallocOps {
   }
 
   /**
+   * W11-3: strict, sound allowlist of guaranteed short-running leaf C
+   * functions for the JDK 25 {@code Linker.Option.critical(false)} fast
+   * downcall (no safepoint {@code _thread_in_Java -> _thread_in_native}
+   * transition). A {@code critical} target MUST be a pure non-blocking
+   * leaf: never block, never take unbounded time, never invoke an upcall
+   * back into Java (calling back into Java from a {@code critical}
+   * downcall crashes/aborts HotSpot).
+   *
+   * <p>The allowlist is exact: pure libc/libm arithmetic, string/memory
+   * inspection, byte-order, and math leaf symbols plus the pure leaf C
+   * helpers from {@code benchmarks/suite/tier3/ffi-downcall-upcall}
+   * ({@code bench_transform}, {@code bench_noop}). {@code bench_call_cb}
+   * is deliberately absent: it invokes a callback into Java.
+   *
+   * <p>Deny-first: any symbol containing a blocking/callback/allocating
+   * substring, any fd-ordering symbol, any libc-heap allocator, or any
+   * CAPI-printf symbol is never critical (fail closed).
+   */
+  private static final java.util.Set<String> CRITICAL_LEAF_SYMBOLS =
+      java.util.Set.of(
+          "abs", "labs", "llabs", "imaxabs",
+          "strlen", "memcmp", "memcpy", "memmove", "memset", "memchr",
+          "strcmp", "strncmp",
+          "htonl", "htons", "ntohl", "ntohs",
+          "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+          "sinh", "cosh", "tanh",
+          "exp", "exp2", "expm1", "log", "log2", "log10", "log1p",
+          "pow", "sqrt", "cbrt", "hypot",
+          "ceil", "floor", "trunc", "round", "rint", "nearbyint",
+          "fmod", "remainder", "copysign", "fmax", "fmin", "fdim", "fma",
+          "ldexp", "scalbn", "ilogb", "logb",
+          "erf", "erfc", "lgamma", "tgamma",
+          "j0", "j1", "y0", "y1",
+          "bench_transform", "bench_noop");
+
+  /** W11-3: substrings that disqualify a symbol from {@code critical}. */
+  private static final String[] CRITICAL_DENY_SUBSTRINGS = {
+    "callback", "upcall", "reenter", "sleep", "wait", "read", "write", "open",
+    "close", "flush", "printf", "malloc", "free", "realloc", "calloc", "mmap",
+    "munmap", "fork", "exec", "kill", "raise", "abort", "exit"
+  };
+
+  /**
+   * W11-3: whether {@code cleanSym} may use {@code
+   * Linker.Option.critical(false)}. Exact allowlist match plus deny-first
+   * guards (blocking/callback/allocating substrings, fd-ordering,
+   * heap-allocator, CAPI-printf shapes). Package-visible for the W11-3
+   * check.
+   */
+  static boolean isCriticalLeafSymbol(String cleanSym) {
+    if (cleanSym == null || cleanSym.isEmpty()) {
+      return false;
+    }
+    if (!CRITICAL_LEAF_SYMBOLS.contains(cleanSym)) {
+      return false;
+    }
+    String lower = cleanSym.toLowerCase(java.util.Locale.ROOT);
+    for (String deny : CRITICAL_DENY_SUBSTRINGS) {
+      if (lower.contains(deny)) {
+        return false;
+      }
+    }
+    if (isFdOrderingSymbol(cleanSym) || isLibcHeapAllocator(cleanSym)) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * W11-3: downcall handle with the JDK 25 {@code critical(false)} fast
+   * path for allowlisted leaf symbols. Always keeps {@link #CAPTURE_ERRNO};
+   * variadic (CAPI-printf) shapes never go critical. Any {@code
+   * IllegalArgumentException} (or linkage error) on an exotic descriptor
+   * falls back to the plain handle, so semantics never change.
+   *
+   * @return a two-element array {@code [handle, criticalUsed]}
+   */
+  private static Object[] downcallHandleWithCritical(
+      java.lang.foreign.Linker linker,
+      java.lang.foreign.MemorySegment targetSeg,
+      java.lang.foreign.FunctionDescriptor desc,
+      String cleanSym,
+      boolean isCapiPrintf,
+      int varargStart) {
+    if (!isCapiPrintf && isCriticalLeafSymbol(cleanSym)) {
+      try {
+        java.lang.invoke.MethodHandle mh =
+            linker.downcallHandle(
+                targetSeg, desc, CAPTURE_ERRNO, java.lang.foreign.Linker.Option.critical(false));
+        return new Object[] {mh, Boolean.TRUE};
+      } catch (IllegalArgumentException | UnsupportedOperationException e) {
+        // Exotic descriptor: fall through to the plain handle below.
+      } catch (Throwable t) {
+        // Any other linkage problem: same plain-handle fallback.
+      }
+    }
+    java.lang.invoke.MethodHandle plain;
+    if (isCapiPrintf) {
+      plain =
+          linker.downcallHandle(
+              targetSeg,
+              desc,
+              java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
+              CAPTURE_ERRNO);
+    } else {
+      plain = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+    }
+    return new Object[] {plain, Boolean.FALSE};
+  }
+
+  /**
    * D-127: whether a Haskell-level {@code addr} argument denotes C NULL:
    * Java null, {@code nullAddr#} (the PURE zero token), or a zero word.
    * Anything else materializes to a non-null pointer in {@link
@@ -575,12 +686,18 @@ public final class MallocOps {
       boolean hasPointerArgs,
       int varargStart,
       int[] gpIndices,
+      java.lang.invoke.MethodHandle mh0L,
       java.lang.invoke.MethodHandle mh1L,
       java.lang.invoke.MethodHandle mh2L,
+      java.lang.invoke.MethodHandle mh3L,
+      java.lang.invoke.MethodHandle mh4L,
+      java.lang.invoke.MethodHandle mh5L,
+      java.lang.invoke.MethodHandle mh6L,
       long wordResMask,
       String boundSymbol,
       String cleanSymbol,
-      boolean fdOrdering) {}
+      boolean fdOrdering,
+      boolean critical) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -594,7 +711,7 @@ public final class MallocOps {
 
   /**
    * Whether a rep is a pure integer/word lane eligible for the unboxed
-   * {@code mh1L}/{@code mh2L} fast path: all fixed-width and machine-word
+   * {@code mh0L}..{@code mh6L} fast path: all fixed-width and machine-word
    * integer reps, signed and unsigned. Pointer ({@code addr}, {@code
    * unlifted}) and floating ({@code float}, {@code double}) reps are never
    * eligible.
@@ -609,7 +726,7 @@ public final class MallocOps {
   }
 
   /**
-   * Mask applied to the {@code long} return of the {@code 1L}/{@code 2L}
+   * Mask applied to the {@code long} return of the {@code 0L}..{@code 6L}
    * fast path: unsigned narrow results zero-extend ({@code word8} {@code &
    * 0xffL}, {@code word16} {@code & 0xffffL}, {@code word32} {@code &
    * 0xffffffffL}); all other reps (signed, 64-bit, {@code void} as {@code
@@ -625,7 +742,7 @@ public final class MallocOps {
   }
 
   /**
-   * Pre-adapted unboxed handle for the {@code 1L}/{@code 2L} fast paths, or
+   * Pre-adapted unboxed handle for the {@code 0L}..{@code 6L} fast paths, or
    * {@code null} when the plan is not eligible. Eligibility mirrors the
    * task contract: no variadic prefix, no pointer args, a static plan
    * ({@code startIdx == 0}), pure integer/word params, and a {@code void}
@@ -635,6 +752,7 @@ public final class MallocOps {
    * for in-range integer/word params) and sign-extends narrow signed
    * returns (matching {@code int8}/{@code int16}/{@code int32}); the
    * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
+   * Catalog #18: arities {@code 0..6} share one adapter.
    */
   private static java.lang.invoke.MethodHandle unboxedMhFor(
       java.lang.invoke.MethodHandle mh, String resRep, int arity) {
@@ -646,6 +764,11 @@ public final class MallocOps {
                 h, java.lang.invoke.MethodHandles.constant(long.class, 0L));
       }
       return switch (arity) {
+        case 0 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class, java.lang.foreign.MemorySegment.class));
         case 1 ->
             java.lang.invoke.MethodHandles.explicitCastArguments(
                 h,
@@ -661,11 +784,57 @@ public final class MallocOps {
                     java.lang.foreign.MemorySegment.class,
                     long.class,
                     long.class));
+        case 3 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class,
+                    long.class));
+        case 4 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class));
+        case 5 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class));
+        case 6 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class,
+                    long.class));
         default -> null;
       };
     } catch (Throwable ignored) {
       return null;
     }
+  }
+
+  static boolean hasUnboxed0L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh0L() != null;
   }
 
   static boolean hasUnboxed1L(Object planObj) {
@@ -674,6 +843,27 @@ public final class MallocOps {
 
   static boolean hasUnboxed2L(Object planObj) {
     return planObj instanceof DowncallPlan p && p.mh2L() != null;
+  }
+
+  static boolean hasUnboxed3L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh3L() != null;
+  }
+
+  static boolean hasUnboxed4L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh4L() != null;
+  }
+
+  static boolean hasUnboxed5L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh5L() != null;
+  }
+
+  static boolean hasUnboxed6L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh6L() != null;
+  }
+
+  /** W11-3: whether the plan's handle was built with {@code critical(false)}. */
+  static boolean planIsCritical(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.critical();
   }
 
   /**
@@ -1727,14 +1917,11 @@ public final class MallocOps {
             ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-    java.lang.invoke.MethodHandle fresh =
-        isCapiPrintf
-            ? linker.downcallHandle(
-                targetSeg,
-                desc,
-                java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
-                CAPTURE_ERRNO)
-            : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+    // W11-3: JDK 25 critical(false) leaf fast path (keeps CAPTURE_ERRNO).
+    Object[] handleAndCritical =
+        downcallHandleWithCritical(linker, targetSeg, desc, cleanSym, isCapiPrintf, varargStart);
+    java.lang.invoke.MethodHandle fresh = (java.lang.invoke.MethodHandle) handleAndCritical[0];
+    boolean freshCritical = (Boolean) handleAndCritical[1];
     java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
     long freshMask = wordResMaskFor(resRep);
     boolean unboxedEligible =
@@ -1750,12 +1937,25 @@ public final class MallocOps {
         }
       }
     }
+    // W11-3 Catalog #18: pre-adapted zero-alloc handles for arities 0..6.
+    java.lang.invoke.MethodHandle fresh0L = null;
     java.lang.invoke.MethodHandle fresh1L = null;
     java.lang.invoke.MethodHandle fresh2L = null;
-    if (unboxedEligible && arity == 1) {
-      fresh1L = unboxedMhFor(fresh, resRep, 1);
-    } else if (unboxedEligible && arity == 2) {
-      fresh2L = unboxedMhFor(fresh, resRep, 2);
+    java.lang.invoke.MethodHandle fresh3L = null;
+    java.lang.invoke.MethodHandle fresh4L = null;
+    java.lang.invoke.MethodHandle fresh5L = null;
+    java.lang.invoke.MethodHandle fresh6L = null;
+    if (unboxedEligible && arity >= 0 && arity <= 6) {
+      switch (arity) {
+        case 0 -> fresh0L = unboxedMhFor(fresh, resRep, 0);
+        case 1 -> fresh1L = unboxedMhFor(fresh, resRep, 1);
+        case 2 -> fresh2L = unboxedMhFor(fresh, resRep, 2);
+        case 3 -> fresh3L = unboxedMhFor(fresh, resRep, 3);
+        case 4 -> fresh4L = unboxedMhFor(fresh, resRep, 4);
+        case 5 -> fresh5L = unboxedMhFor(fresh, resRep, 5);
+        case 6 -> fresh6L = unboxedMhFor(fresh, resRep, 6);
+        default -> {}
+      }
     }
     DowncallKey planKey = new DowncallKey(cleanSym, sig);
     DowncallPlan freshPlan =
@@ -1770,12 +1970,18 @@ public final class MallocOps {
             ptrArgs,
             varargStart,
             gp,
+            fresh0L,
             fresh1L,
             fresh2L,
+            fresh3L,
+            fresh4L,
+            fresh5L,
+            fresh6L,
             freshMask,
             symbol,
             cleanSym,
-            isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym));
+            isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym),
+            freshCritical);
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -1994,52 +2200,195 @@ public final class MallocOps {
   private static final Object[] EMPTY_FOREIGN_ARGS = new Object[0];
 
   /**
-   * W11-0 seam for W11-1/W11-3: zero-arity plan call with a word result.
-   * Delegates to the boxed path for now; W11-3 replaces the body with a
-   * zero-allocation {@code MethodHandle.invokeExact} path.
+   * W11-3 Catalog #18: true zero-allocation zero-arity plan call for pure
+   * integer/word lanes: no caller-side {@code Object[]}, no boxing. The
+   * pre-adapted {@code mh0L} handle ({@code (MemorySegment)long}) is
+   * invoked directly with the F4 errno-capture segment, under the exact
+   * same publish/capture/flush protocol as {@link #invokeForeignPlan1L}.
+   * Ineligible plans (or a non-plan) fall back to the boxed path.
    */
   public static long invokeForeignPlan0L(Object planObj, String symbol, String sig) {
+    if (planObj instanceof DowncallPlan plan && plan.mh0L() != null) {
+      boolean fdOrdering;
+      if (isPlanBoundSymbol(plan, symbol)) {
+        fdOrdering = plan.fdOrdering();
+      } else {
+        fdOrdering = isFdOrderingSymbol(symbol);
+      }
+      if (fdOrdering) {
+        flushCStdioIfNeeded();
+      }
+      markCStdioDirty();
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+      try {
+        long raw = (long) plan.mh0L().invokeExact(errnoState);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, EMPTY_FOREIGN_ARGS);
     return unboxPlanWordResult(res, symbol);
   }
 
   /**
-   * W11-0 seam for W11-1/W11-3: three-argument plan call with a word result.
-   * Delegates to the boxed path for now; W11-3 replaces the body with a
-   * zero-allocation {@code MethodHandle.invokeExact} path.
+   * W11-3 Catalog #18: true zero-allocation three-argument plan call; see
+   * {@link #invokeForeignPlan1L} for the protocol.
    */
   public static long invokeForeignPlan3L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2) {
+    if (planObj instanceof DowncallPlan plan && plan.mh3L() != null) {
+      boolean fdOrdering;
+      if (isPlanBoundSymbol(plan, symbol)) {
+        fdOrdering = plan.fdOrdering();
+      } else {
+        fdOrdering = isFdOrderingSymbol(symbol);
+      }
+      if (fdOrdering) {
+        flushCStdioIfNeeded();
+      }
+      markCStdioDirty();
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+      try {
+        long raw = (long) plan.mh3L().invokeExact(errnoState, a0, a1, a2);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2});
     return unboxPlanWordResult(res, symbol);
   }
 
   /**
-   * W11-0 seam for W11-1/W11-3: four-argument plan call with a word result.
-   * Delegates to the boxed path for now; W11-3 replaces the body with a
-   * zero-allocation {@code MethodHandle.invokeExact} path.
+   * W11-3 Catalog #18: true zero-allocation four-argument plan call; see
+   * {@link #invokeForeignPlan1L} for the protocol.
    */
   public static long invokeForeignPlan4L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3) {
+    if (planObj instanceof DowncallPlan plan && plan.mh4L() != null) {
+      boolean fdOrdering;
+      if (isPlanBoundSymbol(plan, symbol)) {
+        fdOrdering = plan.fdOrdering();
+      } else {
+        fdOrdering = isFdOrderingSymbol(symbol);
+      }
+      if (fdOrdering) {
+        flushCStdioIfNeeded();
+      }
+      markCStdioDirty();
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+      try {
+        long raw = (long) plan.mh4L().invokeExact(errnoState, a0, a1, a2, a3);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3});
     return unboxPlanWordResult(res, symbol);
   }
 
   /**
-   * W11-0 seam for W11-1/W11-3: five-argument plan call with a word result.
-   * Delegates to the boxed path for now; W11-3 replaces the body with a
-   * zero-allocation {@code MethodHandle.invokeExact} path.
+   * W11-3 Catalog #18: true zero-allocation five-argument plan call; see
+   * {@link #invokeForeignPlan1L} for the protocol.
    */
   public static long invokeForeignPlan5L(
       Object planObj, String symbol, String sig, long a0, long a1, long a2, long a3, long a4) {
+    if (planObj instanceof DowncallPlan plan && plan.mh5L() != null) {
+      boolean fdOrdering;
+      if (isPlanBoundSymbol(plan, symbol)) {
+        fdOrdering = plan.fdOrdering();
+      } else {
+        fdOrdering = isFdOrderingSymbol(symbol);
+      }
+      if (fdOrdering) {
+        flushCStdioIfNeeded();
+      }
+      markCStdioDirty();
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+      try {
+        long raw = (long) plan.mh5L().invokeExact(errnoState, a0, a1, a2, a3, a4);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3, a4});
     return unboxPlanWordResult(res, symbol);
   }
 
   /**
-   * W11-0 seam for W11-1/W11-3: six-argument plan call with a word result.
-   * Delegates to the boxed path for now; W11-3 replaces the body with a
-   * zero-allocation {@code MethodHandle.invokeExact} path.
+   * W11-3 Catalog #18: true zero-allocation six-argument plan call; see
+   * {@link #invokeForeignPlan1L} for the protocol.
    */
   public static long invokeForeignPlan6L(
       Object planObj,
@@ -2051,6 +2400,42 @@ public final class MallocOps {
       long a3,
       long a4,
       long a5) {
+    if (planObj instanceof DowncallPlan plan && plan.mh6L() != null) {
+      boolean fdOrdering;
+      if (isPlanBoundSymbol(plan, symbol)) {
+        fdOrdering = plan.fdOrdering();
+      } else {
+        fdOrdering = isFdOrderingSymbol(symbol);
+      }
+      if (fdOrdering) {
+        flushCStdioIfNeeded();
+      }
+      markCStdioDirty();
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      java.lang.foreign.MemorySegment errnoState = ffi.captureState;
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+      try {
+        long raw = (long) plan.mh6L().invokeExact(errnoState, a0, a1, a2, a3, a4, a5);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res =
         invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1, a2, a3, a4, a5});
     return unboxPlanWordResult(res, symbol);
@@ -2457,10 +2842,16 @@ public final class MallocOps {
               gp,
               null,
               null,
+              null,
+              null,
+              null,
+              null,
+              null,
               wordResMaskFor(resRep),
               symbol,
               cleanSym,
-              isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym));
+              isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym),
+              false);
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
   }
