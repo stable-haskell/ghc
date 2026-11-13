@@ -707,8 +707,24 @@ final class Codegen {
   /**
    * A join point in scope: its block, arguments and free variables. A jump to
    * a join of a recursive group is a backedge.
+   *
+   * <p>W12-4: {@code state} is the member index inside a multi-join
+   * state-machine block (see {@code tryMultiJoin}), or {@code -1} when the
+   * join owns its block (the single-join and non-recursive shapes). Members
+   * of one machine share {@code label}; the state selects the member, so
+   * scoped maps keep working unchanged: outside jumps transfer with the
+   * state word prepended, in-machine jumps move arguments into the shared
+   * slots, set the state local, and {@code goto} the dispatch head.
    */
-  record Join(int label, List<Binder> args, List<Ident> free, boolean rec) {}
+  record Join(int label, List<Binder> args, List<Ident> free, boolean rec, int state) {
+    /**
+     * W12-4: ordinary (non-machine) joins carry no member index. Kept so
+     * existing {@code Join} construction sites keep compiling unchanged.
+     */
+    Join(int label, List<Binder> args, List<Ident> free, boolean rec) {
+      this(label, args, free, rec, -1);
+    }
+  }
 
   /**
    * Wave 9-3: a join point lowered inline in the current method. Jumps to it
@@ -1518,6 +1534,18 @@ final class Codegen {
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
     /**
+     * W12-5: accumulated constructor-allocation charge bytes for a let group
+     * binding two or more charged boxed constructors. While {@link
+     * #coalesceAllocCharge} is set, {@code allocate} adds each site's
+     * compile-time charge here instead of emitting a per-site debit; the
+     * group then pays one combined charge after all of its constructors. A
+     * fresh {@code Method} starts unset, so no charge leaks across method
+     * boundaries (join/function/return/spill bodies each use their own).
+     */
+    long pendingAllocChargeBytes = 0;
+    /** W12-5: whether {@code allocate} accumulates instead of charging. */
+    boolean coalesceAllocCharge = false;
+    /**
      * P2: cumulative transitive node cost of proven-WHNF dispatches inlined
      * into this method. Each successful {@link Codegen#allowProvenSkip}
      * charges its case cost here; once the cumulative budget
@@ -1534,6 +1562,36 @@ final class Codegen {
      * stay on the bounce path.
      */
     boolean smallFrame = false;
+
+    /**
+     * W12-4: method-local hoisted fuel. Null in ordinary methods (their
+     * backedges keep the legacy per-poll {@code f.fuel} traffic, which the
+     * focused shape pins observe). The multi-join state machine sets this
+     * once at entry ({@code f.fuel} loaded into a long local ahead of the
+     * dispatch head) and every transition polls the local, flushing it back
+     * only on the yield path, so steady-state ping-pong between members
+     * costs no field traffic. Never read without a null check: ordinary
+     * methods leave it null.
+     */
+    Local fuelHoist = null;
+
+    /**
+     * W12-4: shared block label of the multi-join state machine this method
+     * emits, or {@code -1} in ordinary methods. Jumps whose target carries
+     * a non-negative {@link Join#state} and whose label equals this field
+     * are in-machine transitions (shared slots, state local, {@code goto}
+     * the dispatch head); the same target from any other method is an
+     * ordinary cross-block transfer with the state word prepended.
+     */
+    int multiJoinLabel = -1;
+    /** W12-4: the machine's current-state word local (valid iff {@link #multiJoinLabel} is set). */
+    Local multiJoinState = null;
+    /** W12-4: shared non-void parameter slots, in jump order (valid iff machine). */
+    List<Local> multiJoinParams = null;
+    /** W12-4: the machine's invariant free variables (valid iff machine). */
+    List<Ident> multiJoinFree = null;
+    /** W12-4: tableswitch dispatch head of the machine (valid iff machine). */
+    Label multiJoinHead = null;
 
     /**
      * Whether an algebraic or polymorphic case may dispatch inline in this
@@ -1753,7 +1811,17 @@ final class Codegen {
           directCount++;
         }
       }
-      ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3 + directCount); // b* + <init> + run + info
+      // W12-4: one runDirect* override per scalar shape with a directCapable
+      // entry (at most RUN_DIRECT_SHAPES.length; computed from the same
+      // entry pass, so the pre-check stays exact).
+      int runDirectCount = 0;
+      for (int[] shape : RUN_DIRECT_SHAPES) {
+        if (hasDirectShape(shape[0], shape[1])) {
+          runDirectCount++;
+        }
+      }
+      ClassLimits.requireMethodCount(ownerPretty,
+          blocks.size() + 3 + directCount + runDirectCount); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -1826,8 +1894,14 @@ final class Codegen {
       if (b.directBody != null && !b.directEmitted) {
         b.directEmitted = true;
         owner = b.owner;
+        // W12-4: $direct entries are public final so cross-module callers
+        // (Info.invokeDirect* trampolines, Apply fast paths) and the JIT
+        // (receiver-type-profiled inlining across dynamically linked
+        // modules) reach them directly. The block list is final only after
+        // this loop; runDirect* overrides are emitted next.
         clb.withMethodBody("b" + b.label + "$direct",
-            directMt(b.directWords, b.directRefs), ClassFile.ACC_PRIVATE, b.directBody);
+            directMt(b.directWords, b.directRefs),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL, b.directBody);
       }
       if (b.body == null) {
         throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
@@ -1838,6 +1912,9 @@ final class Codegen {
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
       }
     }
+    // W12-4: cross-module scalar entry overrides. The block list ran to a
+    // fixpoint above, so the per-shape label sets below are exact.
+    emitRunDirectOverrides(clb);
     if (!failures.isEmpty()) {
       throw new RuntimeException(failures.get(0));
     }
@@ -2720,6 +2797,180 @@ final class Codegen {
       params[1 + words + i] = CD_Object;
     }
     return MethodTypeDesc.of(CD_int, params);
+  }
+
+  /**
+   * W12-4: scalar lane shapes with a {@code Code.runDirect*} override and a
+   * matching {@code Info.invokeDirect*} trampoline: {@code (words, refs)}.
+   * Each entry is {@code (Fiber, long * words, Object * refs) -> int}; the
+   * label rides the int slot beside the fiber. Shapes outside this table
+   * (wider lanes) keep the register path.
+   */
+  private static final int[][] RUN_DIRECT_SHAPES = {
+    {0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {0, 2}, {0, 3}, {1, 1}, {2, 1}, {1, 2},
+  };
+
+  /** Whether any directCapable entry has exactly {@code (words, refs)} lanes. */
+  private boolean hasDirectShape(int words, int refs) {
+    for (BlockSpec b : blocks) {
+      if (b.directCapable && b.directWords == words && b.directRefs == refs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The {@code Code.runDirect*} override name for a scalar shape. */
+  private static String runDirectName(int words, int refs) {
+    if (words == 0 && refs == 0) {
+      return "runDirect0";
+    }
+    if (refs == 0 && words >= 1 && words <= 3) {
+      return "runDirectW" + words;
+    }
+    if (words == 0 && refs >= 1 && refs <= 3) {
+      return "runDirectR" + refs;
+    }
+    if (words == 1 && refs == 1) {
+      return "runDirectW1R1";
+    }
+    if (words == 2 && refs == 1) {
+      return "runDirectW2R1";
+    }
+    if (words == 1 && refs == 2) {
+      return "runDirectW1R2";
+    }
+    throw new IllegalArgumentException("no runDirect shape for " + words + " words, " + refs + " refs");
+  }
+
+  /**
+   * The {@code Info.invokeDirect*} trampoline name for a scalar shape, or
+   * null when the shape has no trampoline (wider lanes keep the register
+   * path). Mirrors {@link #runDirectName} exactly.
+   */
+  static String invokeDirectName(int words, int refs) {
+    if (words == 0 && refs == 0) {
+      return "invokeDirect0";
+    }
+    if (refs == 0 && words >= 1 && words <= 3) {
+      return "invokeDirectW" + words;
+    }
+    if (words == 0 && refs >= 1 && refs <= 3) {
+      return "invokeDirectR" + refs;
+    }
+    if (words == 1 && refs == 1) {
+      return "invokeDirectW1R1";
+    }
+    if (words == 2 && refs == 1) {
+      return "invokeDirectW2R1";
+    }
+    if (words == 1 && refs == 2) {
+      return "invokeDirectW1R2";
+    }
+    return null;
+  }
+
+  /** Method type of a {@code Code.runDirect*} override: {@code (int, Fiber, words.., refs..) -> int}. */
+  private static MethodTypeDesc runDirectMt(int words, int refs) {
+    ClassDesc[] params = new ClassDesc[2 + words + refs];
+    params[0] = CD_int;
+    params[1] = CD_FIBER;
+    for (int i = 0; i < words; i++) {
+      params[2 + i] = CD_long;
+    }
+    for (int i = 0; i < refs; i++) {
+      params[2 + words + i] = CD_Object;
+    }
+    return MethodTypeDesc.of(CD_int, params);
+  }
+
+  /** Method type of an {@code Info.invokeDirect*} trampoline: {@code (Fiber, words.., refs..) -> int}. */
+  static MethodTypeDesc invokeDirectMt(int words, int refs) {
+    return directMt(words, refs);
+  }
+
+  /**
+   * W12-4: emit one {@code Code.runDirect*} override per scalar shape with
+   * a directCapable entry. Each override switches on the label into the
+   * matching public {@code b<N>$direct} scalar method with zero
+   * {@code f.w[]}/{@code f.r[]} traffic; labels without a scalar entry of
+   * that shape fall back to {@code super} (register materialization plus
+   * {@code run}), so hand-built and wider-lane callees keep working. The
+   * dispatcher still owns every block-boundary safe point: these overrides
+   * only run when a caller already holds a {@link Fiber#tryEnterDirect}
+   * grant, and every other status propagates with the explicit stack
+   * intact (INV-STACK-001/002/003 hold by construction: no unique live
+   * Haskell state ever sits only in JVM arguments).
+   */
+  private void emitRunDirectOverrides(ClassBuilder clb) {
+    for (int[] shape : RUN_DIRECT_SHAPES) {
+      int nw = shape[0];
+      int nr = shape[1];
+      List<BlockSpec> matching = new ArrayList<>();
+      for (BlockSpec b : blocks) {
+        if (b.directCapable && b.directWords == nw && b.directRefs == nr) {
+          matching.add(b);
+        }
+      }
+      if (matching.isEmpty()) {
+        continue;
+      }
+      String name = runDirectName(nw, nr);
+      MethodTypeDesc mt = runDirectMt(nw, nr);
+      clb.withMethodBody(name, mt, ClassFile.ACC_PUBLIC, cb -> {
+        Label bad = cb.newLabel();
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+        List<Label> targets = new ArrayList<>();
+        // Labels ascend in block order, so the case list is already sorted
+        // as the switch builder requires. The two-argument form derives the
+        // range from the cases (same form the case-dispatch switcher uses),
+        // so sparse label sets dispatch correctly with the default arm.
+        for (BlockSpec b : matching) {
+          Label t = cb.newLabel();
+          targets.add(t);
+          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, t));
+        }
+        cb.iload(1);
+        cb.tableswitch(bad, cases);
+        for (int i = 0; i < matching.size(); i++) {
+          // Per-label arm: (this, fiber, scalars) into b<N>$direct. The
+          // label int is the dispatch key, never a call argument.
+          cb.labelBinding(targets.get(i));
+          cb.aload(0);
+          cb.aload(2);
+          loadScalars(cb, nw, nr);
+          cb.invokevirtual(thisClass, "b" + matching.get(i).label + "$direct", directMt(nw, nr));
+          cb.ireturn();
+        }
+        // Fallback: (this, label, fiber, scalars) into super, which
+        // materializes the registers and bounces through run.
+        cb.labelBinding(bad);
+        cb.aload(0);
+        cb.iload(1);
+        cb.aload(2);
+        loadScalars(cb, nw, nr);
+        cb.invokespecial(CD_CODE, name, mt);
+        cb.ireturn();
+      });
+    }
+  }
+
+  /**
+   * Load the word then reference scalars of a {@code runDirect*} frame.
+   * The frame is {@code (int label, Fiber fiber, words.., refs..)}, so the
+   * first scalar lives in slot 3. Shared by the per-label arms (which add
+   * their own receiver prefix) and the {@code super} fallback.
+   */
+  private static void loadScalars(CodeBuilder cb, int words, int refs) {
+    int s = 3;
+    for (int i = 0; i < words; i++) {
+      cb.lload(s);
+      s += 2;
+    }
+    for (int i = 0; i < refs; i++) {
+      cb.aload(s);
+      s += 1;
+    }
   }
 
   private void entryBlock(Ident fn, Closure cl) {
@@ -3656,6 +3907,26 @@ final class Codegen {
   }
 
   /**
+   * W12-4: whether {@code e} applies any member of a join group (by key).
+   * Same conservative walk as {@link #mentionsLoopApp} (any position,
+   * including under cases and nested lets), but never throws, so it is
+   * safe to use as a lowering gate.
+   */
+  private static boolean mentionsGroupApp(Expr e, Set<String> group) {
+    return switch (e) {
+      case App app -> group.contains(app.fun().key());
+      case LitE l -> false;
+      case ConE c -> false;
+      case OpE op -> false;
+      case CaseE c -> mentionsGroupApp(c.scrut(), group)
+          || c.alts().stream().anyMatch(a -> mentionsGroupApp(a.rhs(), group));
+      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
+          && mentionsGroupApp(cl.body(), group)) || mentionsGroupApp(l.body(), group);
+      case TickE t -> mentionsGroupApp(t.body(), group);
+    };
+  }
+
+  /**
    * Whether {@code k} can run a self tail call inline in the current
    * method: alternative right-hand sides of an in-flight case do, join
    * targets do not (their bodies run in their own methods).
@@ -3668,6 +3939,329 @@ final class Codegen {
           || s.caseE().alts().stream().anyMatch(a -> mentionsLoopApp(a.rhs(), loopFn))
           || mentionsLoopCont(s.outer(), loopFn);
     };
+  }
+
+  /** W12-4: maximum members of one multi-join state machine. */
+  private static final int MULTI_JOIN_MAX_MEMBERS = 6;
+  /**
+   * W12-4: node budget for one multi-join state machine (sum over member
+   * bodies, via {@link Wave9Region#countNodesFull}). Members that outline
+   * case dispatch keep the shared method compact; anything larger keeps
+   * one block per join.
+   */
+  private static final int MULTI_JOIN_NODE_BUDGET = 128;
+
+  /**
+   * W12-4: per-position lane kind of a join member's formals: 0 for a
+   * zero-width formal, 1 for a word lane, 2 for a reference lane. Members
+   * of one state machine must agree element-wise, so every member reads
+   * and writes the shared parameter slots in the same order.
+   */
+  private static List<Byte> joinLaneShape(Closure cl) {
+    List<Byte> out = new ArrayList<>(cl.args().size());
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        out.add((byte) 0);
+      } else if (a.reps().size() != 1) {
+        return null;
+      } else if (a.reps().get(0).isRef()) {
+        out.add((byte) 2);
+      } else {
+        out.add((byte) 1);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W12-4: try lowering a recursive group of two or more joins with
+   * identical lane shapes to one shared state-machine block. Returns false
+   * without emitting anything when any gate refuses; the caller then
+   * lowers one block per join.
+   *
+   * <p>Gates (all fail-closed): no-escape recursive group, tail
+   * continuation, 2..6 members, every member a closure, identical
+   * formal lane shapes, register capacity for the state word plus member
+   * and free lanes, a small AST node budget, and no enclosing machine
+   * (nested multi-join groups keep the outlined shape).
+   *
+   * <p>The shared block takes the member state as its first word lane,
+   * then the member parameters in jump order, then the group free
+   * variables; its body loads them once, hoists fuel, and dispatches on
+   * the state via {@code tableswitch}. In-machine jumps move arguments
+   * into the shared slots, set the state local, and {@code goto} the
+   * dispatch head (one hoisted fuel poll per transition, spill plus
+   * {@code YIELD} on exhaustion). Jumps from any other method transfer
+   * with the state word prepended. Every exit writes registers plus
+   * {@code f.next} before returning, so INV-STACK-001/002/003 hold at
+   * every safe point exactly as in the outlined shape.
+   */
+  private boolean tryMultiJoin(LetE let, Cont k, Method m) throws Failure {
+    if (!let.noEscape() || !let.rec()) {
+      return false;
+    }
+    if (!(k instanceof Tail)) {
+      return false;
+    }
+    if (m.multiJoinLabel != -1) {
+      return false;
+    }
+    int n = let.binds().size();
+    if (n < 2 || n > MULTI_JOIN_MAX_MEMBERS) {
+      return false;
+    }
+    List<Closure> members = new ArrayList<>(n);
+    for (Bind b : let.binds()) {
+      if (!(b.rhs() instanceof Closure cl)) {
+        return false;
+      }
+      members.add(cl);
+    }
+    List<Byte> shape = joinLaneShape(members.get(0));
+    if (shape == null) {
+      return false;
+    }
+    for (int i = 1; i < n; i++) {
+      if (!shape.equals(joinLaneShape(members.get(i)))) {
+        return false;
+      }
+    }
+    Set<String> group = new LinkedHashSet<>();
+    for (Bind b : let.binds()) {
+      group.add(b.binder().id().key());
+    }
+    // W12-4: the state machine is only for mutually tail-recursive joins:
+    // every member must apply at least one group member, or the group
+    // keeps one block per join.
+    for (Closure cl : members) {
+      if (!mentionsGroupApp(cl.body(), group)) {
+        return false;
+      }
+    }
+    TreeSet<Ident> free = new TreeSet<>((a, b) -> a.key().compareTo(b.key()));
+    for (Closure cl : members) {
+      Set<String> bound = new LinkedHashSet<>();
+      for (Binder a : cl.args()) {
+        bound.add(a.id().key());
+      }
+      for (Ident v : freeExpr(cl.body(), m, group)) {
+        if (!bound.contains(v.key())) {
+          free.add(v);
+        }
+      }
+    }
+    free.addAll(freeCont(k, m));
+    free.removeIf(v -> group.contains(v.key()));
+    List<Ident> freeList = List.copyOf(free);
+    List<Rep> paramReps = new ArrayList<>();
+    for (Binder a : members.get(0).args()) {
+      paramReps.addAll(a.reps());
+    }
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
+    for (Ident v : freeList) {
+      paramReps.add(repOf(v, outerLocals));
+    }
+    int[] lanes = laneCountsOfReps(paramReps);
+    if (lanes[0] + 1 > Abi.REGISTER_CAPACITY || lanes[1] > Abi.REGISTER_CAPACITY) {
+      return false;
+    }
+    int total = 0;
+    for (Closure cl : members) {
+      int c = Wave9Region.countNodesFull(cl.body(), MULTI_JOIN_NODE_BUDGET - total);
+      if (c > MULTI_JOIN_NODE_BUDGET - total) {
+        return false;
+      }
+      total += c;
+    }
+    BlockSpec spec = newBlock(Abi.JOIN, "<multi-join>");
+    spec.wordArgs = lanes[0] + 1;
+    spec.refArgs = lanes[1];
+    Map<String, Join> scope = new HashMap<>(m.joins);
+    for (int i = 0; i < n; i++) {
+      Bind b = let.binds().get(i);
+      scope.put(b.binder().id().key(),
+          new Join(spec.label, ((Closure) b.rhs()).args(), freeList, true, i));
+    }
+    m.joins.putAll(scope);
+    Map<String, Join> joinsForBody = new HashMap<>(scope);
+    Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    Set<Local> machineWhnf = Set.copyOf(m.knownWhnf);
+    List<Binder> firstFormals = List.copyOf(members.get(0).args());
+    spec.body = cb -> guarded(() -> {
+      Method mm = new Method(cb, joinsForBody, fnsForBody, known);
+      mm.allowInlineCase = false;
+      mm.smallFrame = false;
+      mm.multiJoinLabel = spec.label;
+      Counter c = new Counter();
+      // Entry register image: state word first, then member parameters in
+      // jump order (non-void formals only), then free variables. Every
+      // member shares the lane order by the shape gate above.
+      Local stateLocal = mm.alloc(false);
+      mm.multiJoinState = stateLocal;
+      loadParam(cb, stateLocal, c);
+      List<Local> params = new ArrayList<>();
+      for (Binder a : firstFormals) {
+        if (isVoidFormal(a)) {
+          continue;
+        }
+        Local l = mm.alloc(a.reps().get(0).isRef());
+        loadParam(cb, l, c);
+        params.add(l);
+      }
+      mm.multiJoinParams = params;
+      for (Ident v : freeList) {
+        Local l = mm.alloc(outerLocals.get(v.key()).ref());
+        mm.locals.put(v.key(), l);
+        mm.repEnv.put(v.key(), outerReps.get(v.key()));
+        loadParam(cb, l, c);
+      }
+      mm.multiJoinFree = freeList;
+      // W8-3: free variables carry the same values; keep WHNF status.
+      propagateWhnf(machineWhnf, mm, outerLocals, freeList);
+      hoistFuel(mm);
+      Label head = cb.newLabel();
+      mm.multiJoinHead = head;
+      cb.labelBinding(head);
+      Label bad = cb.newLabel();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        Label t = cb.newLabel();
+        targets.add(t);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(i, t));
+      }
+      cb.lload(stateLocal.slot());
+      cb.l2i();
+      cb.tableswitch(0, n - 1, bad, cases);
+      // Entry scope snapshot: parameter slots plus free variables are
+      // shared across members, so each member emission restores this
+      // scope first and maps only its own formals over the slots.
+      Map<String, Local> entryLocals = new HashMap<>(mm.locals);
+      Map<String, Rep> entryReps = new HashMap<>(mm.repEnv);
+      Set<String> entryZero = new HashSet<>(mm.zeroWidth);
+      Map<String, Join> entryJoins = new HashMap<>(mm.joins);
+      Map<String, LocalFn> entryFns = new HashMap<>(mm.fns);
+      Map<String, InlineJoin> entryInline = new HashMap<>(mm.inlineJoins);
+      Map<String, PlusBinding> entryPlus = new HashMap<>(mm.plusAddrs);
+      Set<Local> entryWhnf = Set.copyOf(mm.knownWhnf);
+      for (int i = 0; i < n; i++) {
+        cb.labelBinding(targets.get(i));
+        mm.locals.clear();
+        mm.locals.putAll(entryLocals);
+        mm.repEnv.clear();
+        mm.repEnv.putAll(entryReps);
+        mm.zeroWidth.clear();
+        mm.zeroWidth.addAll(entryZero);
+        mm.joins.clear();
+        mm.joins.putAll(entryJoins);
+        mm.fns.clear();
+        mm.fns.putAll(entryFns);
+        mm.inlineJoins.clear();
+        mm.inlineJoins.putAll(entryInline);
+        mm.plusAddrs.clear();
+        mm.plusAddrs.putAll(entryPlus);
+        mm.knownWhnf.retainAll(entryWhnf);
+        int pi = 0;
+        for (Binder a : members.get(i).args()) {
+          if (isVoidFormal(a)) {
+            mm.zeroWidth.add(a.id().key());
+            continue;
+          }
+          mm.locals.put(a.id().key(), params.get(pi));
+          mm.repEnv.put(a.id().key(), a.reps().get(0));
+          pi++;
+        }
+        expr(members.get(i).body(), k, mm);
+      }
+      cb.labelBinding(bad);
+      cb.aload(1);
+      cb.ldc("bad join state");
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.ireturn();
+    });
+    expr(let.body(), k, m);
+    return true;
+  }
+
+  /**
+   * W12-4: an in-machine jump to a multi-join member. The new state plus
+   * arguments are parallel-copied into the shared slots (identity moves
+   * need no code; a destination that a later source still reads goes
+   * through a temporary, mirroring {@link #selfTailCallJoin}), then the
+   * hoisted fuel poll either spills state, arguments, and free variables
+   * to the registers plus {@code f.next} and yields, or {@code goto}s the
+   * dispatch head: no register spill, no dispatcher visit on the fast
+   * path. INV-STACK-003 holds at the yield exactly as in the outlined
+   * backedge.
+   */
+  private void multiJoinJump(int state, int label, List<Val> vals, List<Ident> free, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Val> sources = new ArrayList<>(vals.size() + 1);
+    sources.add(new Val(null, (long) state));
+    sources.addAll(vals);
+    List<Local> dests = new ArrayList<>(vals.size() + 1);
+    dests.add(m.multiJoinState);
+    dests.addAll(m.multiJoinParams);
+    if (sources.size() != dests.size()) {
+      throw new Failure("multi-join jump arity " + vals.size() + " does not match machine parameters "
+          + (dests.size() - 1));
+    }
+    List<Local> temps = new ArrayList<>();
+    List<Boolean> identity = new ArrayList<>();
+    for (int i = 0; i < sources.size(); i++) {
+      Val v = sources.get(i);
+      Local dst = dests.get(i);
+      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+        temps.add(null);
+        identity.add(true);
+        continue;
+      }
+      identity.add(false);
+      boolean threatened = false;
+      for (int j = i + 1; j < sources.size(); j++) {
+        Val w = sources.get(j);
+        if (w.local() != null && w.local().slot() == dst.slot() && w.local().ref() == dst.ref()) {
+          threatened = true;
+          break;
+        }
+      }
+      if (threatened) {
+        Local t = m.alloc(v.ref());
+        load(v, cb);
+        store(t, cb);
+        temps.add(t);
+      } else {
+        temps.add(null);
+      }
+    }
+    Label go = cb.newLabel();
+    pollFuel(m, go);
+    List<Val> spill = new ArrayList<>(sources.size() + free.size());
+    spill.addAll(sources);
+    for (Ident v : free) {
+      spill.add(new Val(m.local(v), null));
+    }
+    yieldAt(label, spill, m);
+    cb.labelBinding(go);
+    for (int i = 0; i < sources.size(); i++) {
+      if (identity.get(i) || temps.get(i) != null) {
+        continue;
+      }
+      load(sources.get(i), cb);
+      store(dests.get(i), cb);
+    }
+    for (int i = 0; i < sources.size(); i++) {
+      Local t = temps.get(i);
+      if (t == null) {
+        continue;
+      }
+      load(new Val(t, null), cb);
+      store(dests.get(i), cb);
+    }
+    cb.goto_(m.multiJoinHead);
   }
 
   /**
@@ -5132,37 +5726,70 @@ final class Codegen {
       List<FunPlan> funs = allocateLocalFunValues(let, m);
       fillLocalThunkEnvs(thunks, m);
       fillLocalFunValueEnvs(funs, m);
+      // W12-5: a let group binding two or more charged (non-shared-nullary)
+      // boxed constructors pays one combined allocation charge after all of
+      // its constructors instead of one debit per site. A single charged
+      // constructor keeps the legacy per-site charge (scanner-pinned shape:
+      // one aload_1, one ldc2_w constant, one chargeAfterSuccess).
+      int chargedConSites = 0;
       for (Bind b : let.binds()) {
-        if (b.rhs() instanceof ConRhs con) {
-          if (let.rec()) {
-            Local l = m.locals.get(b.binder().id().key());
-            m.cb.aload(l.slot());
-            allocate(con.con(), con.args(), m);
-            m.cb.dup_x1();
-            m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
-            m.cb.astore(l.slot());
-            // W8-3 Cause A (P1): the slot now holds the fresh Con directly
-            // (stack before publish is [holder, Con]; dup_x1 + publish
-            // consumes both and leaves [Con]; astore writes the Con). The
-            // holder object itself is updated to an INDIRECTION Thunk, but
-            // the JVM local no longer names it, so ONLY this outer slot is
-            // WHNF. Sibling thunk/Pap envs filled BEFORE this publish still
-            // name the holder Thunk object: their deferred bodies snapshot
-            // pre-knot WHNF (thunkWhnf/papWhnf) and correctly do NOT inherit
-            // WHNF for the captured constructor. SSA: m.alloc/m.bind always
-            // mint fresh slots (m.next++); this knot overwrite is the sole
-            // store to an already-live slot, and it stores WHNF.
-            m.knownWhnf.add(l);
-          } else {
-            Local l = m.bind(b.binder());
-            allocate(con.con(), con.args(), m);
-            m.cb.astore(l.slot());
-            // W8-3 Cause A: direct constructor allocation is WHNF already.
-            if (l != null) {
+        if (b.rhs() instanceof ConRhs conRhs
+            && !isSharedNullary(doc.constructors().get(conRhs.con().key()), conRhs.args())) {
+          chargedConSites++;
+        }
+      }
+      boolean coalesceCharge = chargedConSites >= 2;
+      if (coalesceCharge) {
+        m.coalesceAllocCharge = true;
+        m.pendingAllocChargeBytes = 0;
+      }
+      try {
+        for (Bind b : let.binds()) {
+          if (b.rhs() instanceof ConRhs con) {
+            if (let.rec()) {
+              Local l = m.locals.get(b.binder().id().key());
+              m.cb.aload(l.slot());
+              allocate(con.con(), con.args(), m);
+              m.cb.dup_x1();
+              m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
+              m.cb.astore(l.slot());
+              // W8-3 Cause A (P1): the slot now holds the fresh Con directly
+              // (stack before publish is [holder, Con]; dup_x1 + publish
+              // consumes both and leaves [Con]; astore writes the Con). The
+              // holder object itself is updated to an INDIRECTION Thunk, but
+              // the JVM local no longer names it, so ONLY this outer slot is
+              // WHNF. Sibling thunk/Pap envs filled BEFORE this publish still
+              // name the holder Thunk object: their deferred bodies snapshot
+              // pre-knot WHNF (thunkWhnf/papWhnf) and correctly do NOT inherit
+              // WHNF for the captured constructor. SSA: m.alloc/m.bind always
+              // mint fresh slots (m.next++); this knot overwrite is the sole
+              // store to an already-live slot, and it stores WHNF.
               m.knownWhnf.add(l);
+            } else {
+              Local l = m.bind(b.binder());
+              allocate(con.con(), con.args(), m);
+              m.cb.astore(l.slot());
+              // W8-3 Cause A: direct constructor allocation is WHNF already.
+              if (l != null) {
+                m.knownWhnf.add(l);
+              }
             }
           }
         }
+        if (coalesceCharge) {
+          // W12-5: one combined debit for the whole group: the running
+          // fiber, one ldc2_w total, one chargeAfterSuccess.
+          long total = m.pendingAllocChargeBytes;
+          m.pendingAllocChargeBytes = 0;
+          if (total != 0) {
+            m.cb.aload(1);
+            m.cb.ldc(total);
+            m.cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+          }
+        }
+      } finally {
+        m.coalesceAllocCharge = false;
+        m.pendingAllocChargeBytes = 0;
       }
       expr(let.body(), k, m);
       return;
@@ -5170,6 +5797,13 @@ final class Codegen {
     // Wave 9-3: a bounded non-recursive local join lowers inline in this
     // method when the region commits; otherwise the join keeps its block.
     if (tryInlineRegion(let, k, m)) {
+      return;
+    }
+    // W12-4: a recursive group of two or more mutually tail-recursive joins
+    // with identical lane shapes lowers to one shared state-machine block
+    // (tableswitch dispatch, single hoisted fuel poll); otherwise each join
+    // keeps its block.
+    if (tryMultiJoin(let, k, m)) {
       return;
     }
     // Join points: one block each. Their free variables are those of their
@@ -5199,7 +5833,8 @@ final class Codegen {
     for (Bind b : let.binds()) {
       BlockSpec spec = newBlock(Abi.JOIN, b.binder().id().pretty());
       specs.add(spec);
-      scope.put(b.binder().id().key(), new Join(spec.label, ((Closure) b.rhs()).args(), freeList, let.rec()));
+      scope.put(b.binder().id().key(),
+          new Join(spec.label, ((Closure) b.rhs()).args(), freeList, let.rec(), -1));
     }
     m.joins.putAll(scope);
     for (int i = 0; i < let.binds().size(); i++) {
@@ -5985,6 +6620,29 @@ final class Codegen {
           vals.add(argVal(args.get(i), m));
           reps.add(j.args().get(i).reps().get(0));
         }
+        if (j.state() >= 0 && j.label() == m.multiJoinLabel && m.multiJoinHead != null) {
+          // W12-4: in-machine transition. The new state plus arguments move
+          // into the shared slots and control gotos the dispatch head: no
+          // register spill, no dispatcher visit on the fast path.
+          multiJoinJump(j.state(), j.label(), vals, j.free(), m);
+          return;
+        }
+        if (j.state() >= 0) {
+          // W12-4: outside jump into a state machine. The state word rides
+          // first, then arguments, then free variables — the machine entry
+          // register image — followed by the ordinary cross-block
+          // transfer, so registers plus f.next are fully written before
+          // the bounce (INV-STACK-003 holds as in the outlined shape).
+          List<Val> svals = new ArrayList<>(vals.size() + 1);
+          svals.add(new Val(null, (long) j.state()));
+          svals.addAll(vals);
+          if (j.rec()) {
+            backedge(j.label(), svals, j.free(), m);
+          } else {
+            transfer(j.label(), svals, j.free(), m, Abi.CONTINUE);
+          }
+          return;
+        }
         if (j.rec()) {
           // W3-2: j was resolved by f.key(), so comparing f.key() with the
           // enclosing join body's key is the intra-method test. Inside the
@@ -6179,6 +6837,16 @@ final class Codegen {
       // runs when Fiber grants bounded depth, fuel, and inbox clearance.
       // Wide frames/argument lists keep the bounce path (P1 frame budget).
       directCall(entryLabel.get(f.key()), vals, k, m);
+      return;
+    }
+    if (!own && directCallBudgetOk(callee, vals, k, m) && importDirectShapeOk(vals)) {
+      // W12-4: exact-saturation cross-module FUNCTION call in non-tail
+      // position. Same frame/budget discipline as the same-module path;
+      // the scalar invokeDirect* trampoline runs the callee's own
+      // $direct entry with zero register traffic, falling back to super
+      // (register materialization plus run) when the callee has no scalar
+      // entry of that shape. Tail calls keep the bounce path (safe point).
+      directImportCall(f, callee, vals, k, m);
       return;
     }
     call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
@@ -7264,6 +7932,166 @@ final class Codegen {
     cb.ireturn();
   }
 
+  /**
+   * W12-4: whether a call's lanes fit a scalar {@code invokeDirect*}
+   * trampoline. Counts word/reference lanes of the call values; shapes
+   * outside {@link #RUN_DIRECT_SHAPES} keep the register path.
+   */
+  private static boolean importDirectShapeOk(List<Val> vals) {
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    return invokeDirectName(nw, nr) != null;
+  }
+
+  /**
+   * W12-4: bounded direct-call accelerator for a non-tail,
+   * exactly-saturated call to a cross-module {@code FUNCTION} entry. The
+   * return frame, saved locals, and (on the bounce lane) the argument
+   * registers plus {@code f.next} are materialized exactly as in {@link
+   * #call}: no unique live Haskell state ever lives only in Java frames or
+   * locals (INV-STACK-001/002/003), and stack decoding, GC tracing, and
+   * exception unwinding see the identical explicit stack at every instant.
+   * Past that point:
+   *
+   * <pre>
+   * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
+   * int st = imports[idx].invokeDirect*(f, scalars);  // bounded Java nesting
+   * if (st == BLOCK) return BLOCK;              // park already zeroed depth: touch nothing
+   * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
+   * if (st == BLOCK) return BLOCK;              // same: touch nothing
+   * f.leaveDirect();
+   * return st;
+   * </pre>
+   *
+   * <p>The callee's own {@code Code.runDirect*} override switches into its
+   * public {@code b<N>$direct} scalar method with zero register traffic;
+   * when the callee has no scalar entry of that shape (hand-built Code,
+   * wider lanes, substituted entry) the override delegates to {@code super},
+   * which materializes the registers and runs the block exactly like the
+   * bounce path. Tail cross-module calls intentionally keep the bounce
+   * path: the dispatcher visit is their load-bearing safe point
+   * (INV-RTS-002 async delivery, capability inbox, stack-limit checks).
+   */
+  private void directImportCall(Ident f, Closure callee, List<Val> vals, Cont k, Method m)
+      throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    String invokeName = invokeDirectName(nw, nr);
+    if (invokeName == null) {
+      throw new Failure("cross-module direct call has no scalar shape for "
+          + nw + " words, " + nr + " refs");
+    }
+    MethodTypeDesc invokeMt = invokeDirectMt(nw, nr);
+    java.util.function.Consumer<CodeBuilder> target = importLoad(f, callee);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    Label bounce = cb.newLabel();
+    cb.ifeq(bounce);
+    Local st = m.alloc(false);
+    target.accept(cb);
+    cb.aload(1);
+    for (Val v : vals) {
+      if (!v.ref()) {
+        load(v, cb);
+      }
+    }
+    for (Val v : vals) {
+      if (v.ref()) {
+        load(v, cb);
+      }
+    }
+    cb.invokevirtual(CD_INFO, invokeName, invokeMt);
+    cb.istore(st.slot());
+    // P1 BLOCK isolation (same contract as the same-module path): park()
+    // already zeroed directDepth before linking, and the post-park
+    // prohibition forbids touching f while unwinding.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockTarget = cb.newLabel();
+    cb.if_icmpne(blockTarget);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockTarget);
+    cb.aload(1);
+    cb.iload(st.slot());
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
+    Label skipReturn = cb.newLabel();
+    cb.ifeq(skipReturn);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockReturn = cb.newLabel();
+    cb.if_icmpne(blockReturn);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockReturn);
+    cb.labelBinding(skipReturn);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
+    // Bounce lane: materialize the registers exactly like the legacy path.
+    writeArgs(vals, m);
+    setNext(target, m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
   private static ClassDesc ghcjvm_boolean() {
     return java.lang.constant.ConstantDescs.CD_boolean;
   }
@@ -7293,9 +8121,8 @@ final class Codegen {
       temps.add(t);
     }
     // The backedge poll: at zero fuel, yield with the arguments in registers.
-    tickFuel(cb);
     Label go = cb.newLabel();
-    cb.ifgt(go);
+    pollFuel(m, go);
     List<Val> tempVals = new ArrayList<>();
     int ti = 0;
     for (Local p : m.loopParams) {
@@ -7308,10 +8135,7 @@ final class Codegen {
     for (Local x : m.loopExtra) {
       tempVals.add(new Val(x, null));
     }
-    writeArgs(tempVals, m);
-    setNext(infoLoad(m.loopLabel), m);
-    cb.ldc(Abi.YIELD);
-    cb.ireturn();
+    yieldAt(m.loopLabel, tempVals, m);
     cb.labelBinding(go);
     int tj = 0;
     for (Local p : m.loopParams) {
@@ -7358,9 +8182,8 @@ final class Codegen {
       store(t, cb);
       temps.add(t);
     }
-    tickFuel(cb);
     Label go = cb.newLabel();
-    cb.ifgt(go);
+    pollFuel(m, go);
     List<Val> regVals = new ArrayList<>();
     for (Local x : m.loopExtra) {
       regVals.add(new Val(x, null));
@@ -7373,10 +8196,7 @@ final class Codegen {
       Local t = temps.get(ti++);
       regVals.add(new Val(t == null ? p : t, null));
     }
-    writeArgs(regVals, m);
-    setNext(infoLoad(m.loopLabel), m);
-    cb.ldc(Abi.YIELD);
-    cb.ireturn();
+    yieldAt(m.loopLabel, regVals, m);
     cb.labelBinding(go);
     int tj = 0;
     for (Local p : m.loopParams) {
@@ -7442,15 +8262,17 @@ final class Codegen {
     }
     // The backedge poll: at zero fuel, yield with the arguments and the
     // invariant free variables in the registers (Fiber has no yieldTo
-    // method, and Fiber.java is outside this slice, so the spill plus the
-    // established setNext/YIELD sequence stands in for it).
-    tickFuel(cb);
+    // method, so the spill plus the established setNext/YIELD sequence
+    // stands in for it). W12-4: unified through the shared poll/yield
+    // helpers, so the exhaustion test matches every other backedge
+    // (continue iff the new fuel value is positive).
     Label fuelOk = cb.newLabel();
-    cb.ifne(fuelOk);
-    writeJoinArgs(vals, free, m);
-    setNext(infoLoad(label), m);
-    cb.ldc(Abi.YIELD);
-    cb.ireturn();
+    pollFuel(m, fuelOk);
+    List<Val> spill = new ArrayList<>(vals);
+    for (Ident v : free) {
+      spill.add(new Val(m.local(v), null));
+    }
+    yieldAt(label, spill, m);
     cb.labelBinding(fuelOk);
     for (int i = 0; i < vals.size(); i++) {
       if (identity.get(i) || temps.get(i) != null) {
@@ -8245,15 +9067,94 @@ final class Codegen {
    */
   private static void continueOrYield(Method m) {
     CodeBuilder cb = m.cb;
-    tickFuel(cb);
     Label go = cb.newLabel();
-    cb.ifgt(go);
+    pollFuel(m, go);
+    flushFuel(m);
     cb.ldc(Abi.YIELD);
     cb.ireturn();
     cb.labelBinding(go);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
   }
+
+  /**
+   * W12-4: shared unconditional-yield helper. Writes the register image
+   * plus {@code f.next} and returns {@code YIELD}, for fuel-exhaustion
+   * spill paths in loop backedges ({@link #selfTailCall}, {@link
+   * #selfTailCallFunValue}, {@link #selfTailCallJoin}) and multi-join
+   * state transitions. The registers and {@code f.next} are fully written
+   * before the yield, and a hoisted fuel local is flushed first, so the
+   * dispatcher resumes at the target with identical state either way
+   * (INV-STACK-003 holds: no unique live Haskell state stays only in Java
+   * locals at the safe point).
+   */
+  private void yieldAt(int label, List<Val> regVals, Method m) throws Failure {
+    flushFuel(m);
+    writeArgs(regVals, m);
+    setNext(infoLoad(label), m);
+    m.cb.ldc(Abi.YIELD);
+    m.cb.ireturn();
+  }
+
+  /**
+   * W12-4: start caching {@code f.fuel} in a method local. Emitted once per
+   * block-method entry, ahead of the loop dispatch head, so backedges skip
+   * it and poll the local instead of the field. Ordinary methods never call
+   * this (their {@link #tickFuel} traffic is shape-pinned); the multi-join
+   * state machine calls it once at entry. Idempotent per method.
+   */
+  private static void hoistFuel(Method m) {
+    if (m.fuelHoist != null) {
+      return;
+    }
+    m.fuelHoist = m.alloc(false);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.lstore(m.fuelHoist.slot());
+  }
+
+  /**
+   * W12-4: write a hoisted fuel local back to {@code f.fuel} ahead of a
+   * dispatcher-visible exit (yield, and the register spill before it). A
+   * no-op in ordinary methods, so legacy emission is byte-identical.
+   */
+  private static void flushFuel(Method m) {
+    if (m.fuelHoist == null) {
+      return;
+    }
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.lload(m.fuelHoist.slot());
+    cb.putfield(CD_FIBER, "fuel", CD_long);
+  }
+
+  /**
+   * W12-4: backedge fuel poll. In ordinary methods this is exactly {@link
+   * #tickFuel} (field decrement, comparison against zero left on the stack);
+   * with a hoisted local it decrements the local instead, leaving the same
+   * comparison. Yields (falls through) when the new value is not positive,
+   * matching every legacy poll: at zero fuel the arguments ride the
+   * registers across the yield.
+   */
+  private static void pollFuel(Method m, Label go) {
+    CodeBuilder cb = m.cb;
+    if (m.fuelHoist != null) {
+      cb.lload(m.fuelHoist.slot());
+      cb.lconst_1();
+      cb.lsub();
+      cb.dup2();
+      cb.lstore(m.fuelHoist.slot());
+      cb.lconst_0();
+      cb.lcmp();
+    } else {
+      tickFuel(cb);
+    }
+    cb.ifgt(go);
+  }
+
+  // (pollFuel callers own their continue label: create it, poll into it,
+  // and bind it after the yield arm, exactly as continueOrYield does.)
 
   /** Decrement {@code f.fuel}; leave the comparison of the new value with zero on the stack. */
   private static void tickFuel(CodeBuilder cb) {
@@ -13972,6 +14873,50 @@ final class Codegen {
   }
 
   /**
+   * W12-5: per-site constructor charge, or accumulation into {@link
+   * Method#pendingAllocChargeBytes} while a multi-constructor let group
+   * coalesces its charge into one combined debit. The single-constructor
+   * shape is unchanged (one {@code aload_1}, one {@code ldc2_w} constant,
+   * one {@code chargeAfterSuccess}).
+   */
+  private void chargeOrAccumulate(List<Rep> fields, Method m) throws Failure {
+    if (m.coalesceAllocCharge) {
+      m.pendingAllocChargeBytes += constructorChargeBytes(fields);
+    } else {
+      emitConstructorCharge(fields, m);
+    }
+  }
+
+  /**
+   * W12-5: canonical {@code ghc-internal:GHC.Internal.Types} {@code I#} /
+   * {@code C#} boxing seam: returns the {@link Con} factory ({@code boxInt}
+   * / {@code boxChar}) when {@code conId} is the canonical boxed single-word
+   * descriptor, or null to keep the legacy {@code new_} / {@code
+   * invokespecial} path. Fail-closed: any shape surprise (missing
+   * descriptor, unboxed marker, anything but one word-lane field of the
+   * exact narrow rep) returns null and the legacy path runs unchanged.
+   */
+  private static String canonicalBoxSeam(Ident conId, Constructor con, List<Rep> fields) {
+    if (!"ghc-internal".equals(conId.unit())
+        || !"GHC.Internal.Types".equals(conId.module())
+        || !"d".equals(conId.ns())) {
+      return null;
+    }
+    List<Rep> want = switch (conId.name()) {
+      case "I#" -> List.of(Rep.INT);
+      case "C#" -> List.of(Rep.WORD);
+      default -> null;
+    };
+    if (want == null || !fields.equals(want)) {
+      return null;
+    }
+    if (con == null || con.unboxed() != null) {
+      return null;
+    }
+    return "I#".equals(conId.name()) ? "boxInt" : "boxChar";
+  }
+
+  /**
    * True for an admitted boxed nullary constructor application: a
    * present descriptor with representation arity 0, no declared
    * fields, no application arguments, and no unboxed marker. Only
@@ -14027,6 +14972,21 @@ final class Codegen {
       (r.isRef() ? refs : words).add(v);
     }
     CodeBuilder cb = m.cb;
+    String boxSeam = canonicalBoxSeam(conId, con, fields);
+    if (boxSeam != null) {
+      // W12-5 canonical I#/C# seam: the linker's cons-table Info plus the
+      // single word lane through Con.boxInt/boxChar (today: one W1, exactly
+      // as the legacy path, with the INTLIKE/CHARLIKE static table behind
+      // the same seam). The constructor charge below is unchanged.
+      cb.aload(0);
+      cb.getfield(thisClass, "cons", CD_INFO_ARR);
+      cb.ldc(ci);
+      cb.aaload();
+      load(words.get(0), cb);
+      cb.invokestatic(CD_CON, boxSeam, MethodTypeDesc.of(CD_CON, CD_INFO, CD_long));
+      chargeOrAccumulate(fields, m);
+      return;
+    }
     Con.Shape shape = Con.shape(words.size(), refs.size());
     ClassDesc cls = shapeClass(shape);
     cb.new_(cls);
@@ -14064,7 +15024,7 @@ final class Codegen {
         }
       }
       cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
-      emitConstructorCharge(fields, m);
+      chargeOrAccumulate(fields, m);
       return;
     }
     List<ClassDesc> params = new ArrayList<>();
@@ -14078,7 +15038,7 @@ final class Codegen {
       params.add(CD_Object);
     }
     cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
-    emitConstructorCharge(fields, m);
+    chargeOrAccumulate(fields, m);
   }
 
   private void readFields(Local scrut, Constructor con, List<Binder> binders, Method m) throws Failure {

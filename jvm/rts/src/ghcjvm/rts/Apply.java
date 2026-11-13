@@ -722,6 +722,148 @@ public final class Apply {
     return Arrays.copyOf(base, base.length + added);
   }
 
+  /**
+   * W12-4: try entering a saturated {@link Pap} through the callee's scalar
+   * direct entry instead of the register file. The full lane image is
+   * passed as JVM arguments to the matching {@code Info.invokeDirect*}
+   * trampoline (which switches into the callee's public {@code b<N>$direct}
+   * method, or falls back to the register path when the callee has no
+   * scalar entry of that shape), so saturation costs no register traffic
+   * and no dispatcher bounce. The explicit stack is untouched (a
+   * saturating apply pushes nothing) and no unique live Haskell state
+   * sits only in JVM arguments (INV-STACK-001/002/003); the {@link
+   * Fiber#tryEnterDirect} grant bounds Java nesting and consumes one fuel
+   * unit exactly like the codegen direct-call path, and {@link Abi#BLOCK}
+   * returns immediately without touching the fiber (park already zeroed
+   * the depth).
+   *
+   * @param words the complete word-lane image (captured plus new)
+   * @param refs the complete reference-lane image (captured plus new)
+   * @return the block status, or {@link Integer#MIN_VALUE} when the shape
+   *     has no scalar trampoline or the grant is refused (the caller falls
+   *     back to the register path with identical semantics)
+   */
+  private static int tryDirectPap(Fiber f, Pap pap, long[] words, Object[] refs) {
+    // Same async/checking discipline as the saturating fast paths: the direct
+    // entry skips the dispatcher safe point, so stay out of the way while any
+    // of these guards is armed (checking fibers also keep register clearing).
+    if (!drainGateOpen(f)) {
+      return Integer.MIN_VALUE;
+    }
+    if (pap.fun == null || words.length != pap.fun.wordArgs || refs.length != pap.fun.refArgs) {
+      return Integer.MIN_VALUE;
+    }
+    int nw = words.length;
+    int nr = refs.length;
+    if (!isDirectShape(nw, nr)) {
+      return Integer.MIN_VALUE;
+    }
+    // Only a callee with a compiled scalar $direct entry may run now: the
+    // base Code.runDirect* fallback runs the block immediately (register
+    // materialization plus run), which answers the block's own status
+    // instead of entering it with CONTINUE/next/fuel-1 like the Pap.enter
+    // contract the saturated-apply checks pin. Hand-built and wider-lane
+    // callees keep the register path with identical semantics.
+    if (pap.fun.directEntry() == null) {
+      return Integer.MIN_VALUE;
+    }
+    if (!f.tryEnterDirect()) {
+      return Integer.MIN_VALUE;
+    }
+    int st;
+    if (nw == 0 && nr == 0) {
+      st = pap.fun.invokeDirect0(f);
+    } else if (nw == 1 && nr == 0) {
+      st = pap.fun.invokeDirectW1(f, words[0]);
+    } else if (nw == 2 && nr == 0) {
+      st = pap.fun.invokeDirectW2(f, words[0], words[1]);
+    } else if (nw == 3 && nr == 0) {
+      st = pap.fun.invokeDirectW3(f, words[0], words[1], words[2]);
+    } else if (nw == 0 && nr == 1) {
+      st = pap.fun.invokeDirectR1(f, refs[0]);
+    } else if (nw == 0 && nr == 2) {
+      st = pap.fun.invokeDirectR2(f, refs[0], refs[1]);
+    } else if (nw == 0 && nr == 3) {
+      st = pap.fun.invokeDirectR3(f, refs[0], refs[1], refs[2]);
+    } else if (nw == 1 && nr == 1) {
+      st = pap.fun.invokeDirectW1R1(f, words[0], refs[0]);
+    } else if (nw == 2 && nr == 1) {
+      st = pap.fun.invokeDirectW2R1(f, words[0], words[1], refs[0]);
+    } else if (nw == 1 && nr == 2) {
+      st = pap.fun.invokeDirectW1R2(f, words[0], refs[0], refs[1]);
+    } else {
+      f.leaveDirect();
+      return Integer.MIN_VALUE;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Whether a lane image has a scalar {@code invokeDirect*} trampoline. */
+  private static boolean isDirectShape(int words, int refs) {
+    if (words == 0 && refs == 0) {
+      return true;
+    }
+    if (refs == 0 && words >= 1 && words <= 3) {
+      return true;
+    }
+    if (words == 0 && refs >= 1 && refs <= 3) {
+      return true;
+    }
+    return (words == 1 && refs == 1) || (words == 2 && refs == 1) || (words == 1 && refs == 2);
+  }
+
+  /** Snapshot of a PAP's word lane plus one appended word (saturating enter order). */
+  private static long[] papWordsPlus(Pap pap, long w) {
+    int n = pap.wordCount();
+    long[] out = new long[n + 1];
+    pap.copyWordsInto(out, 0);
+    out[n] = w;
+    return out;
+  }
+
+  /** Snapshot of a PAP's reference lane plus one appended reference. */
+  private static Object[] papRefsPlus(Pap pap, Object r) {
+    int n = pap.refCount();
+    Object[] out = new Object[n + 1];
+    pap.copyRefsInto(out, 0);
+    out[n] = r;
+    return out;
+  }
+
+  /** Snapshot of a PAP's word lane. */
+  private static long[] papWords(Pap pap) {
+    int n = pap.wordCount();
+    long[] out = new long[n];
+    pap.copyWordsInto(out, 0);
+    return out;
+  }
+
+  /** Snapshot of a PAP's reference lane. */
+  private static Object[] papRefs(Pap pap) {
+    int n = pap.refCount();
+    Object[] out = new Object[n];
+    pap.copyRefsInto(out, 0);
+    return out;
+  }
+
+  /** Append one word to a lane snapshot (saturating pair-enter order). */
+  private static long[] appendWord(long[] base, long w) {
+    long[] out = Arrays.copyOf(base, base.length + 1);
+    out[base.length] = w;
+    return out;
+  }
+
+  /** Append one reference to a lane snapshot (saturating pair-enter order). */
+  private static Object[] appendRef(Object[] base, Object r) {
+    Object[] out = Arrays.copyOf(base, base.length + 1);
+    out[base.length] = r;
+    return out;
+  }
+
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
     if (target instanceof Thunk thunk) {
@@ -736,6 +878,10 @@ public final class Apply {
       return Abi.FAULT;
     }
     if (pap.arityLeft == 1) {
+      int direct = tryDirectPap(f, pap, papWordsPlus(pap, w), papRefs(pap));
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
       return Pap.enterWithWord(f, pap, w);
     }
     int drained = drainApply(f, pap, HEAD_WORD, w, null);
@@ -760,6 +906,10 @@ public final class Apply {
       return Abi.FAULT;
     }
     if (pap.arityLeft == 1) {
+      int direct = tryDirectPap(f, pap, papWords(pap), papRefsPlus(pap, arg));
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
       return Pap.enterWithRef(f, pap, arg);
     }
     int drained = drainApply(f, pap, HEAD_REF, 0L, arg);
@@ -986,6 +1136,10 @@ public final class Apply {
   }
 
   private static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
+    int direct = tryDirectPap(f, pap, papWords(pap), appendRef(appendRef(papRefs(pap), a0), a1));
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int wLen = pap.wordCount();
     int nr = pap.refCount();
@@ -1006,6 +1160,10 @@ public final class Apply {
   }
 
   private static int enterSaturatedRW(Fiber f, Pap pap, Object a0, long a1) {
+    int direct = tryDirectPap(f, pap, papWordsPlus(pap, a1), appendRef(papRefs(pap), a0));
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
     int nr = pap.refCount();
@@ -1027,6 +1185,10 @@ public final class Apply {
   }
 
   private static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
+    int direct = tryDirectPap(f, pap, appendWord(papWords(pap), a0), appendRef(papRefs(pap), a1));
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
     int nr = pap.refCount();
@@ -1048,6 +1210,11 @@ public final class Apply {
   }
 
   private static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
+    int direct =
+        tryDirectPap(f, pap, appendWord(appendWord(papWords(pap), a0), a1), papRefs(pap));
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
     int rLen = pap.refCount();
@@ -1104,6 +1271,10 @@ public final class Apply {
     }
     if (target instanceof Pap pap) {
       if (pap.arityLeft == 1) {
+        int direct = tryDirectPap(f, pap, papWords(pap), papRefs(pap));
+        if (direct != Integer.MIN_VALUE) {
+          return direct;
+        }
         return Pap.enterWithVoid(f, pap);
       }
       int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
@@ -1124,6 +1295,10 @@ public final class Apply {
       }
       Pap pap = Pap.ofFunction(info);
       if (pap.arityLeft == 1) {
+        int direct = tryDirectPap(f, pap, papWords(pap), papRefs(pap));
+        if (direct != Integer.MIN_VALUE) {
+          return direct;
+        }
         return Pap.enterWithVoid(f, pap);
       }
       int drained = drainApply(f, pap, HEAD_VOID, 0L, null);

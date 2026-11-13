@@ -26,30 +26,38 @@ package ghcjvm.rts;
  *       rts/sm/Storage.c:996-999}) with two's-complement wrap.</li>
  * </ul>
  *
- * <p>This RTS has no nursery, so the offset is target-defined as 0 (see
- * {@link #currentOffset}): {@link #setCurrent} stores {@code value + 0} with
- * wrapping {@code +} (bit-identical to the native {@code counter +
- * TO_I64(offset)}), {@link #setOther} stores {@code value} raw, and the read
- * helpers mirror the getters ({@code get() - offset} for current, raw {@code
- * get()} for other). The offset lives in one private method so a future
- * nursery changes exactly that method. Getter primops themselves are
- * integrator-owned foreign prims, not entries here.
+ * <p>W12-4 nursery buffering: while a fiber is owned and executing inside
+ * {@link Dispatcher#run}, charges accumulate in {@link Fiber#unchargedAllocBytes}
+ * instead of touching {@link Fiber#allocCounter}. The live-nursery offset
+ * ({@link #currentOffset}) is that buffered byte count: {@link #setCurrent}
+ * zeroes the buffer and stores the raw value, {@link #readCurrent} mirrors
+ * the native getter shape ({@code get() - offset}), and the other-thread
+ * entries flush the buffer first when the target is the running fiber so the
+ * raw read/write observes every charge. {@link Dispatcher} enters buffering
+ * on dispatch entry and before running Haskell code, flushes before the
+ * allocation-limit check, and exits (flush + deactivate) on every terminal
+ * non-{@link Abi#BLOCK} return; {@link Fiber#park} and {@link
+ * Fiber#releaseDoneStorage} flush and deactivate. The offset lives in one
+ * private method so a future nursery changes exactly that method. Getter
+ * primops themselves are integrator-owned foreign prims, not entries here.
  *
  * <p>Ordering (documented, not incidental): {@code AtomicLong.set} is a
  * release store, {@code get} an acquire load, and {@code getAndAdd} a volatile
  * read-modify-write. A cross-thread set-then-read synchronizes via that
  * release/acquire pair, and concurrent charges linearize through the atomic
- * RMW. No RTS lock is taken (native reads/writes the plain TSO field
- * likewise); the pinned accuracy caveat applies unchanged ({@code
- * primops.txt.pp:4048-4050}): an other-thread value is only accurate if that
- * thread is not currently running.
+ * RMW. Buffered charges are owner-local (only the executing carrier touches
+ * {@code unchargedAllocBytes} while buffering is active), so the plain
+ * {@code long} accumulation needs no atomicity. No RTS lock is taken (native
+ * reads/writes the plain TSO field likewise); the pinned accuracy caveat
+ * applies unchanged ({@code primops.txt.pp:4048-4050}): an other-thread value
+ * is only accurate if that thread is not currently running.
  *
  * <p>Refusal order is pure: every leg validates (null fiber, carrier
- * resolution) <em>before</em> touching any counter, so a refusal leaves all
- * counters bit-identical. A null fiber is a codegen-contract violation and
- * fails fast with {@link NullPointerException} (the {@link HeapClosureOps}
- * precedent: the running fiber is never null). An unresolvable {@code
- * ThreadId#} carrier (null, non-{@link ThreadId}, or a holder naming no
+ * resolution) <em>before</em> touching any counter or buffer, so a refusal
+ * leaves all counters bit-identical. A null fiber is a codegen-contract
+ * violation and fails fast with {@link NullPointerException} (the {@link
+ * HeapClosureOps} precedent: the running fiber is never null). An unresolvable
+ * {@code ThreadId#} carrier (null, non-{@link ThreadId}, or a holder naming no
  * fiber) is a guest-visible refusal: the status entries record {@code
  * REFUSED} via {@link Fiber#fault} (loud, through the dispatcher), while the
  * value-returning {@link #readOther} throws {@link IllegalStateException}
@@ -69,18 +77,67 @@ public final class AllocationCounterOps {
   /**
    * Live-nursery allocation offset for {@code f}, in bytes.
    *
-   * <p>Target-defined 0: this RTS has no nursery, so there is no {@code Hp -
-   * bdescr_start(CurrentNursery)} to add on the current-thread set or
-   * subtract on the current-thread read (native: {@code
+   * <p>W12-4: the buffered, not-yet-flushed charge count ({@code
+   * f.unchargedAllocBytes}). The current-thread set zeroes it and stores the
+   * raw value while the current-thread read subtracts it back (native: {@code
    * rts/PrimOps.cmm:2631-2660}). The parameter is reserved: a future nursery
    * implements the offset in exactly this method and every entry follows.
    */
   private static long currentOffset(Fiber f) {
-    return 0L;
+    return f.unchargedAllocBytes;
+  }
+
+  /**
+   * Enter nursery buffering for the owned, executing fiber (idempotent).
+   * Dispatcher calls this on dispatch entry and before running Haskell code.
+   *
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static void enterNurseryBuffering(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCounterOps.enterNurseryBuffering fiber");
+    }
+    f.nurseryBufferingActive = true;
+  }
+
+  /**
+   * Flush buffered nursery charges into {@link Fiber#allocCounter} while
+   * owned. Preserves the logical value ({@code get() - offset} is unchanged:
+   * the buffer moves into the counter). No-op when nothing is buffered.
+   *
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static void flushBuffered(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCounterOps.flushBuffered fiber");
+    }
+    f.flushNurseryAlloc();
+  }
+
+  /**
+   * Exit nursery buffering for the owned fiber: flush then deactivate, so no
+   * buffered charge is lost. Dispatcher calls this on every terminal
+   * non-{@link Abi#BLOCK} return; never on the {@link Abi#BLOCK} path (the
+   * parking carrier owns the WE-1 window; {@link Fiber#park} already flushed
+   * and deactivated).
+   *
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static void exitNurseryBuffering(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("AllocationCounterOps.exitNurseryBuffering fiber");
+    }
+    f.flushNurseryAlloc();
+    f.nurseryBufferingActive = false;
   }
 
   /**
    * {@code setThreadAllocationCounter#}: replace the running fiber's counter.
+   *
+   * <p>W12-4: zeroes the nursery buffer, then stores the raw value (the
+   * native {@code value + offset} with the offset discarded: the buffer is
+   * part of the replaced counter value, so it is dropped rather than
+   * carried).
    *
    * @param f the running fiber; non-null
    * @param value the signed Int64 byte value to install
@@ -92,7 +149,8 @@ public final class AllocationCounterOps {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.setCurrent fiber");
     }
-    f.allocCounter.set(value + currentOffset(f));
+    f.unchargedAllocBytes = 0L;
+    f.allocCounter.set(value);
     clearStaleRefs(f);
     return Abi.RETURN;
   }
@@ -100,6 +158,10 @@ public final class AllocationCounterOps {
   /**
    * {@code setOtherThreadAllocationCounter#}: replace another fiber's counter
    * with the raw value.
+   *
+   * <p>W12-4: when the target is the running fiber, its nursery buffer is
+   * flushed first so the raw write observes every charge (then stores {@code
+   * value} raw with an empty buffer, matching the native raw shape).
    *
    * @param current the running fiber; non-null (validated first)
    * @param value the signed Int64 byte value to install
@@ -119,6 +181,9 @@ public final class AllocationCounterOps {
     if (target == null) {
       return current.fault("REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId#"
           + " carrier " + describe(tidCarrier));
+    }
+    if (target == current) {
+      target.flushNurseryAlloc();
     }
     target.allocCounter.set(value);
     clearStaleRefs(current);
@@ -143,6 +208,9 @@ public final class AllocationCounterOps {
    * Other-thread counter read (setter-slice helper). Mirrors the native raw
    * getter ({@code rts/PrimOps.cmm:2639-2642}).
    *
+   * <p>W12-4: when the target is the running fiber, its nursery buffer is
+   * flushed first so the raw read observes every charge.
+   *
    * @throws NullPointerException when {@code current} is null
    * @throws IllegalStateException {@code REFUSED} when the carrier is
    *     unresolvable (no status channel exists on a value return)
@@ -155,6 +223,9 @@ public final class AllocationCounterOps {
     if (target == null) {
       throw new IllegalStateException("REFUSED: allocation-counter read of unresolvable ThreadId#"
           + " carrier " + describe(tidCarrier));
+    }
+    if (target == current) {
+      target.flushNurseryAlloc();
     }
     return target.allocCounter.get();
   }
@@ -169,15 +240,27 @@ public final class AllocationCounterOps {
    * bit-for-bit. A negative {@code bytes} adds (target-defined: native never
    * passes one; the primitive stays branchless).
    *
+   * <p>W12-4: while nursery buffering is active (owned and executing inside
+   * {@link Dispatcher#run}), the charge accumulates in {@code
+   * unchargedAllocBytes} with the same wrap instead of touching the atomic;
+   * otherwise it subtracts through the atomic RMW. Buffered charges are
+   * owner-local; concurrent charges on a non-buffering fiber still linearize
+   * through {@code getAndAdd} (D-112).
+   *
    * @throws NullPointerException when {@code f} is null
    */
   public static void chargeCurrent(Fiber f, long bytes) {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.chargeCurrent fiber");
     }
-    // D-112: concurrent charges linearize through getAndAdd on every
-    // profile; the split read/write lost a subtraction under races.
-    f.allocCounter.getAndAdd(-bytes);
+    if (f.nurseryBufferingActive) {
+      // Owner-local fast path: no atomic needed, wraps mod 2^64 like the RMW.
+      f.unchargedAllocBytes += bytes;
+    } else {
+      // D-112: concurrent charges linearize through getAndAdd on every
+      // profile; the split read/write lost a subtraction under races.
+      f.allocCounter.getAndAdd(-bytes);
+    }
   }
 
   /**

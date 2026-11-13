@@ -39,6 +39,9 @@ public final class Dispatcher {
 
   /** The dispatch loop; {@link #run} binds the fiber around it. */
   private static int runInner(Fiber f) {
+    // W12-4: nursery buffering is active while the fiber is owned and
+    // executing in this loop; charges buffer until a safe-point flush.
+    AllocationCounterOps.enterNurseryBuffering(f);
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
@@ -46,6 +49,9 @@ public final class Dispatcher {
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
+          // W12-4: re-enter buffering before any CONTINUE body (YIELD/RAISE
+          // resumes re-arm here; idempotent while already active).
+          AllocationCounterOps.enterNurseryBuffering(f);
           // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
           // across the rest of this dispatch iteration (park would throw).
           // W3-5b: a raised inboxPending drains on the next block boundary
@@ -84,8 +90,11 @@ public final class Dispatcher {
               }
               Info next = f.next;
               if (next == null) {
+                AllocationCounterOps.exitNurseryBuffering(f);
                 return f.fault("null f.next");
               }
+              // W12-4: buffer charges while running Haskell code.
+              AllocationCounterOps.enterNurseryBuffering(f);
               status = next.code.run(next.label, f);
               if (status == Abi.CONTINUE) {
                 if (f.fuel <= 0) {
@@ -99,6 +108,7 @@ public final class Dispatcher {
                 if (target instanceof Con || target instanceof Pap) {
                   Info top = unwindThunkUpdates(f);
                   if (top == null) {
+                    AllocationCounterOps.exitNurseryBuffering(f);
                     return Abi.FAULT;
                   }
                   f.next = top;
@@ -108,6 +118,8 @@ public final class Dispatcher {
                   }
                   continue;
                 } else if (target instanceof Thunk thunk) {
+                  // W12-4: buffer charges while running Haskell code.
+                  AllocationCounterOps.enterNurseryBuffering(f);
                   status = thunk.enter(f);
                   if (status == Abi.CONTINUE) {
                     if (f.fuel <= 0) {
@@ -119,6 +131,7 @@ public final class Dispatcher {
                   if (status == Abi.RETURN) {
                     Info top = unwindThunkUpdates(f);
                     if (top == null) {
+                      AllocationCounterOps.exitNurseryBuffering(f);
                       return Abi.FAULT;
                     }
                     f.next = top;
@@ -133,6 +146,7 @@ public final class Dispatcher {
               } else if (status == Abi.RETURN) {
                 Info top = unwindThunkUpdates(f);
                 if (top == null) {
+                  AllocationCounterOps.exitNurseryBuffering(f);
                   return Abi.FAULT;
                 }
                 f.next = top;
@@ -152,6 +166,7 @@ public final class Dispatcher {
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {
+              AllocationCounterOps.exitNurseryBuffering(f);
               return f.fault("live extent: " + violation);
             }
           }
@@ -162,8 +177,11 @@ public final class Dispatcher {
           }
           Info i = f.next;
           if (i == null) {
+            AllocationCounterOps.exitNurseryBuffering(f);
             return f.fault("null f.next");
           }
+          // W12-4: buffer charges while running Haskell code.
+          AllocationCounterOps.enterNurseryBuffering(f);
           status = i.code.run(i.label, f);
           if (status == Abi.CONTINUE && f.fuel <= 0) {
             status = Abi.YIELD;
@@ -172,6 +190,7 @@ public final class Dispatcher {
         case Abi.RETURN -> {
           f.next = unwindThunkUpdates(f);
           if (f.next == null) {
+            AllocationCounterOps.exitNurseryBuffering(f);
             return Abi.FAULT;
           }
           status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
@@ -182,12 +201,14 @@ public final class Dispatcher {
           f.yields++;
           f.resetFuel();
           if (f.yieldToScheduler) {
+            AllocationCounterOps.exitNurseryBuffering(f);
             return Abi.YIELD;
           }
           drainAtSafePoint(f);
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {
+              AllocationCounterOps.exitNurseryBuffering(f);
               return f.fault("live extent: " + violation);
             }
           }
@@ -202,16 +223,20 @@ public final class Dispatcher {
           if (target instanceof Con || target instanceof Pap) {
             f.next = unwindThunkUpdates(f);
             if (f.next == null) {
+              AllocationCounterOps.exitNurseryBuffering(f);
               return Abi.FAULT;
             }
             status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
           } else if (target instanceof Thunk thunk) {
+            // W12-4: buffer charges while entering a thunk.
+            AllocationCounterOps.enterNurseryBuffering(f);
             status = thunk.enter(f);
             if (status == Abi.CONTINUE) {
               status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
             } else if (status == Abi.RETURN) {
               f.next = unwindThunkUpdates(f);
               if (f.next == null) {
+                AllocationCounterOps.exitNurseryBuffering(f);
                 return Abi.FAULT;
               }
               status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
@@ -220,6 +245,7 @@ public final class Dispatcher {
             f.next = ap.entry();
             status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
           } else {
+            AllocationCounterOps.exitNurseryBuffering(f);
             return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
           }
         }
@@ -253,12 +279,19 @@ public final class Dispatcher {
               continue;
             }
           }
+          // W12-4: terminal non-BLOCK return — flush and deactivate.
+          // (BLOCK above is intentionally untouched: WE-1, park already exited.)
+          AllocationCounterOps.exitNurseryBuffering(f);
           return Abi.DONE;
         }
         case Abi.FAULT -> {
+          // W12-4: terminal non-BLOCK return — flush and deactivate.
+          AllocationCounterOps.exitNurseryBuffering(f);
           return Abi.FAULT;
         }
         case Abi.EXIT_REQUEST -> {
+          // W12-4: terminal non-BLOCK return — flush and deactivate.
+          AllocationCounterOps.exitNurseryBuffering(f);
           return Abi.EXIT_REQUEST;
         }
         case Abi.RAISE -> {
@@ -270,6 +303,7 @@ public final class Dispatcher {
           continue;
         }
         default -> {
+          AllocationCounterOps.exitNurseryBuffering(f);
           return f.fault("status " + status + " is not implemented by this ABI version");
         }
       }
@@ -460,6 +494,10 @@ public final class Dispatcher {
     if (f.deliveringAsync) {
       return Abi.RAISE;
     }
+    // W12-4: materialize buffered charges before the raw limit read, so the
+    // check observes every charge. No-op when nothing is buffered (notably
+    // after Fiber.park already flushed on the BLOCK path).
+    AllocationCounterOps.flushBuffered(f);
     if (f.allocLimitEnabled && f.allocCounter.get() < 0L) {
       f.allocCounter.set(300L * 1024L);
       f.enqueueAsync(
