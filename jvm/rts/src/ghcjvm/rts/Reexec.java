@@ -131,6 +131,15 @@ public final class Reexec {
    * either polarity wins and suppresses the default).
    */
   static final String HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods";
+  /**
+   * Perf Wave 11-6 (JEP 519, JDK 25 product flag): compact object headers
+   * shrink the header from 128 to 64 bits on 64-bit VMs, cutting Haskell
+   * closure footprint. The exec'd child always carries the opt-in (a
+   * user-supplied {@code UseCompactObjectHeaders} of either polarity wins
+   * and suppresses the default, so an explicit {@code
+   * -XX:-UseCompactObjectHeaders} opt-out is honored, never overridden).
+   */
+  static final String COMPACT_HEADERS_FLAG = "-XX:+UseCompactObjectHeaders";
   private static final Pattern SIZE_FLAG =
       Pattern.compile("-X(?:mx|ms)[0-9]+[kKmMgGtT]?");
   private static final Pattern CPU_FLAG =
@@ -333,19 +342,29 @@ public final class Reexec {
   }
 
   /**
-   * W3-6: append the huge-methods C2 opt-out to the exec'd child's flags
-   * unless the user already picked a {@code DontCompileHugeMethods} polarity.
-   * Applied here (not in {@link #withDefaultCaps} or {@link #execArgv}, whose
-   * shapes are pinned) so only the real exec argv gains the flag.
+   * W3-6 plus Perf Wave 11-6: append the huge-methods C2 opt-out and the
+   * compact-headers opt-in to the exec'd child's flags, each on its own
+   * independent dimension. A user-supplied {@code DontCompileHugeMethods} of
+   * either polarity suppresses only the huge-methods default (the compact
+   * default is still added unless the user also picked a {@code
+   * UseCompactObjectHeaders} polarity), and an explicit {@code
+   * -XX:-UseCompactObjectHeaders} opt-out suppresses only the compact
+   * default. Applied here (not in {@link #withDefaultCaps} or {@link
+   * #execArgv}, whose shapes are pinned) so only the real exec argv gains
+   * the flags.
    */
   static List<String> withJitDefaults(List<String> flags) {
+    boolean huge = false;
+    boolean compact = false;
     for (String flag : flags) {
-      if (flag != null && flag.contains("DontCompileHugeMethods")) {
-        return flags;
-      }
+      if (flag == null) continue;
+      if (flag.contains("DontCompileHugeMethods")) huge = true;
+      if (flag.contains("UseCompactObjectHeaders")) compact = true;
     }
+    if (huge && compact) return flags;
     List<String> out = new ArrayList<>(flags);
-    out.add(HUGE_METHODS_FLAG);
+    if (!huge) out.add(HUGE_METHODS_FLAG);
+    if (!compact) out.add(COMPACT_HEADERS_FLAG);
     return List.copyOf(out);
   }
 
@@ -447,6 +466,10 @@ public final class Reexec {
         || METASPACE_FLAG.matcher(arg).matches()) return true;
     if (CODE_CACHE_FLAG.matcher(arg).matches() || "-XX:-UsePerfData".equals(arg)) return true;
     if ("-XX:-DontCompileHugeMethods".equals(arg) || "-XX:+DontCompileHugeMethods".equals(arg)) {
+      return true;
+    }
+    if ("-XX:+UseCompactObjectHeaders".equals(arg)
+        || "-XX:-UseCompactObjectHeaders".equals(arg)) {
       return true;
     }
     if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;

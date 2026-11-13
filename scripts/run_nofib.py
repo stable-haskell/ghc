@@ -1910,6 +1910,31 @@ def jvm_heap_for(bench_id: str) -> str:
     return _JVM_HEAP_OVERRIDES.get(bench_id.split("/")[-1], "-Xmx1g")
 
 
+#: Perf Wave 11-6 (JEP 519, JDK 25 product flag): compact object headers.
+#: Mirrors ``Reexec.COMPACT_HEADERS_FLAG`` so nofib JVM forks execute under
+#: the exact same VM header configuration as packaged ``java -jar`` runs
+#: (which gain the flag via ``Reexec.withJitDefaults``). Explicit opt-out
+#: via ``GHCJVM_NO_COMPACT_HEADERS=1`` (also ``true``/``yes``), mirroring
+#: an explicit ``-XX:-UseCompactObjectHeaders`` user flag.
+JVM_COMPACT_HEADERS_FLAG = "-XX:+UseCompactObjectHeaders"
+
+
+def jvm_compact_headers_disabled() -> bool:
+    """Whether the compact-headers default is explicitly opted out."""
+    return os.environ.get("GHCJVM_NO_COMPACT_HEADERS", "").strip().lower() in (
+        "1", "true", "yes",
+    )
+
+
+def jvm_ergonomics_flags() -> list[str]:
+    """Reexec-owned JIT/CPU/header defaults preserved for in-process forks."""
+    flags = ["-XX:-DontCompileHugeMethods"]
+    if not jvm_compact_headers_disabled():
+        flags.append(JVM_COMPACT_HEADERS_FLAG)
+    flags.append("-XX:ActiveProcessorCount=4")
+    return flags
+
+
 def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     """Launch argv for a self-contained JVM program JAR (native profile)."""
     # ``-Xrs`` plus the Reexec in-process marker
@@ -1918,9 +1943,12 @@ def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     # run in-process without triggering a double-JVM ``execv``. The
     # in-process image gets no exec-time resource-flag defaults
     # (``Reexec.withDefaultCaps``/``withJitDefaults``), so preserve
-    # ``-XX:ActiveProcessorCount=4`` and ``-XX:-DontCompileHugeMethods``
-    # explicitly: without the latter, generated Haskell module methods
-    # above 8000 bytecodes are excluded from C2 compilation. The
+    # ``-XX:ActiveProcessorCount=4``, ``-XX:-DontCompileHugeMethods``, and
+    # ``-XX:+UseCompactObjectHeaders`` explicitly: without the huge-methods
+    # flag, generated Haskell module methods above 8000 bytecodes are
+    # excluded from C2 compilation, and without the compact-headers flag
+    # the fork would run a different (larger) object-header configuration
+    # than packaged ``java -jar`` runs. The
     # in-process image also gets no exec-time ``-Djava.io.tmpdir``
     # forwarding (``Reexec.orOwnedTmpDir``; this JDK ignores ``$TMPDIR``
     # when computing ``java.io.tmpdir``), so ``NativeAssets`` would
@@ -1933,8 +1961,7 @@ def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
         "-Djava.io.tmpdir={work}",
         *jvm_profile_defines("native"),
         "--enable-native-access=ALL-UNNAMED",
-        "-XX:-DontCompileHugeMethods",
-        "-XX:ActiveProcessorCount=4",
+        *jvm_ergonomics_flags(),
         heap, "-jar", str(jar),
     ]
 
@@ -3069,6 +3096,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                 sum(campaign_loads) / len(campaign_loads)
                 if campaign_loads else None
             ),
+            "jvm_flags": jvm_argv("java", Path("program.jar"))[1:],
         },
         "summary": summary,
         "results": records,

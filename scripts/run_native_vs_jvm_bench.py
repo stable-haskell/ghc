@@ -664,6 +664,25 @@ def compile_cell(
 # its owned ``-Djava.io.tmpdir`` or appends its JIT/CPU defaults).
 JVM_HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods"
 JVM_DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4"
+# Perf Wave 11-6 (JEP 519, JDK 25 product flag): compact object headers.
+# Mirrors ``Reexec.COMPACT_HEADERS_FLAG`` so direct harness launches execute
+# under the exact same VM header configuration as packaged ``java -jar``
+# runs (which gain the flag via ``Reexec.withJitDefaults``).
+JVM_COMPACT_HEADERS_FLAG = "-XX:+UseCompactObjectHeaders"
+JVM_COMPACT_HEADERS_OPT_OUT = "-XX:-UseCompactObjectHeaders"
+
+
+def jvm_compact_headers_disabled() -> bool:
+    """Whether the compact-headers default is explicitly opted out.
+
+    ``GHCJVM_NO_COMPACT_HEADERS=1`` (also ``true``/``yes``) suppresses the
+    ``-XX:+UseCompactObjectHeaders`` default, mirroring an explicit
+    ``-XX:-UseCompactObjectHeaders`` user flag. Any other value (including
+    unset) keeps the default.
+    """
+    return os.environ.get("GHCJVM_NO_COMPACT_HEADERS", "").strip().lower() in (
+        "1", "true", "yes",
+    )
 
 
 def ensure_private_jvm_tmpdir(parent: Path, name: str = "jvm-tmp") -> Path:
@@ -686,13 +705,18 @@ def ensure_private_jvm_tmpdir(parent: Path, name: str = "jvm-tmp") -> Path:
 
 
 def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
-    """Append Reexec's JIT/CPU defaults unless explicitly overridden.
+    """Append Reexec's JIT/CPU/header defaults unless explicitly overridden.
 
     Mirrors ``Reexec.withJitDefaults``/``withDefaultCaps``: a present
-    ``DontCompileHugeMethods`` polarity of either sign, or a present
+    ``DontCompileHugeMethods`` polarity of either sign, a present
+    ``UseCompactObjectHeaders`` polarity of either sign, or a present
     ``-XX:ActiveProcessorCount=N``, suppresses that default (never
-    duplicated). Applied to the flag prefix only: callers add ``-jar``
-    after, so the defaults stay JVM flags, never program args.
+    duplicated). Each dimension is independent: an explicit huge-methods
+    choice still gains the compact-headers default and vice versa. The
+    ``GHCJVM_NO_COMPACT_HEADERS`` env opt-out (see
+    :py:func:`jvm_compact_headers_disabled`) suppresses only the
+    compact-headers default. Applied to the flag prefix only: callers add
+    ``-jar`` after, so the defaults stay JVM flags, never program args.
     """
     out = list(argv)
     if not any("DontCompileHugeMethods" in flag for flag in out):
@@ -701,7 +725,23 @@ def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
         flag.startswith("-XX:ActiveProcessorCount=") for flag in out
     ):
         out.append(JVM_DEFAULT_CPU_FLAG)
+    if not jvm_compact_headers_disabled() and not any(
+        "UseCompactObjectHeaders" in flag for flag in out
+    ):
+        out.append(JVM_COMPACT_HEADERS_FLAG)
     return out
+
+
+def effective_jvm_flags(java: str, profile: str) -> list[str]:
+    """Effective JVM flags for one campaign launch (provenance record).
+
+    Builds the representative ``jvm_runtime_argv`` flag prefix (no tmpdir,
+    no program) so ``summary.json`` records the exact VM header/CPU/JIT
+    configuration every timed JVM fork executes under, including
+    ``-XX:+UseCompactObjectHeaders`` unless opted out.
+    """
+    argv = jvm_runtime_argv(java, Path("program.jar"), profile)
+    return argv[1:argv.index("-jar")]
 
 
 def jvm_runtime_argv(
@@ -1767,9 +1807,10 @@ def maybe_jfr_rerun(
     # marker (ghcjvm.rts.Reexec.MARKER_PROPERTY) keep Reexec from
     # replacing the image via execv mid-recording. Mirrors
     # jvm_runtime_argv (owned tmpdir, profile defines, native access,
-    # C2/huge-method and heap flags) with -XX:StartFlightRecording=...
-    # before -jar. The private tmpdir is required: bypassing Reexec
-    # skips its owned-TMPDIR forwarding and this JDK ignores $TMPDIR.
+    # C2/huge-method, compact-header and heap flags) with
+    # -XX:StartFlightRecording=... before -jar. The private tmpdir is
+    # required: bypassing Reexec skips its owned-TMPDIR forwarding and
+    # this JDK ignores $TMPDIR.
     jfr_tmp = ensure_private_jvm_tmpdir(recording.parent, "tmp")
     jfr_flags: list[str] = [
         "-Xrs", "-Dghcjvm.reexec.xrs=true",
@@ -2351,6 +2392,7 @@ def main(argv: list[str] | None = None) -> int:
             "platform": plat,
             "host": host,
             "provenance": full_backend_provenance(),
+            "jvm_flags": effective_jvm_flags(args.java, args.profile),
             "ncpu": ncpu,
             "max_loadavg_1m": (
                 max(campaign_loads) if campaign_loads else None
