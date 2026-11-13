@@ -37,6 +37,7 @@ import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.DynamicConstantDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
@@ -158,6 +159,11 @@ public final class Wave13IndyPicAndLoaderCheck {
       picDirectParkBlock();
     } catch (Throwable t) {
       check("w13: pic direct park/block runs", false, String.valueOf(t));
+    }
+    try {
+      picTrailingVoidDirect();
+    } catch (Throwable t) {
+      check("w13: pic trailing-void direct runs", false, String.valueOf(t));
     }
     try {
       picMicrobench();
@@ -543,6 +549,72 @@ public final class Wave13IndyPicAndLoaderCheck {
 
     @Override
     public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  /**
+   * W13-FIX2: a $direct-capable callee family whose formal arity exceeds the
+   * lane count (one trailing {@code void} formal). One public
+   * {@code b0$direct} overload per saturated lane image records entry without
+   * touching the fiber protocol, so the leg can tell premature entry (the
+   * bound-entry {@code direct*} firing on an undersaturated shape) apart from
+   * a correct Pap extension. Must be public with public entry methods so
+   * {@link Info#directEntry()} resolves each overload through the public
+   * lookup for its exact {@code (Fiber, long * words, Object * refs)int}
+   * lane type.
+   */
+  public static final class TrailingVoidProbe extends Code {
+    final AtomicBoolean entered = new AtomicBoolean(false);
+
+    private int mark(Fiber f) {
+      entered.set(true);
+      f.r[0] = CalleeProbe.SENTINEL;
+      return Abi.RETURN;
+    }
+
+    /** Scalar entry for label 0, shape (0 words, 0 refs). */
+    public int b0$direct(Fiber f) {
+      return mark(f);
+    }
+
+    /** Scalar entry for label 0, shape (0 words, 1 ref). */
+    public int b0$direct(Fiber f, Object r0) {
+      return mark(f);
+    }
+
+    /** Scalar entry for label 0, shape (1 word, 0 refs). */
+    public int b0$direct(Fiber f, long w0) {
+      return mark(f);
+    }
+
+    /** Scalar entry for label 0, shape (0 words, 2 refs). */
+    public int b0$direct(Fiber f, Object r0, Object r1) {
+      return mark(f);
+    }
+
+    /** Scalar entry for label 0, shape (1 word, 1 ref); serves RW and WR. */
+    public int b0$direct(Fiber f, long w0, Object r0) {
+      return mark(f);
+    }
+
+    /** Scalar entry for label 0, shape (2 words, 0 refs). */
+    public int b0$direct(Fiber f, long w0, long w1) {
+      return mark(f);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      entered.set(true);
+      f.r[0] = CalleeProbe.SENTINEL;
+      for (int i = 1; i < f.r.length; i++) {
+        f.r[i] = null;
+      }
       return Abi.RETURN;
     }
 
@@ -972,6 +1044,137 @@ public final class Wave13IndyPicAndLoaderCheck {
     }
     check("w13: thief unwound cleanly", !thief.isAlive() && f2.directDepth == 0,
         "alive=" + thief.isAlive() + " depth=" + f2.directDepth);
+  }
+
+  /**
+   * W13-FIX2: every {@code $direct}-capable function with a trailing
+   * {@code void} formal (formal arity = lanes + 1) applied through a fresh
+   * {@code invokedynamic} {@link ApplyBootstrap} PIC. Each site is driven
+   * cold (fallback, caches the shape) and warm (cached guard): every
+   * non-void apply must extend to an undersaturated {@link Pap} with
+   * {@code arityLeft == 1} and status {@link Abi#RETURN} without entering
+   * the body. The body runs only once the trailing void is applied. The
+   * void site saturates immediately and must complete with the body
+   * entered. Before the fix, the warm call bound the {@code direct*} entry
+   * for the lane-matching but undersaturated shape and entered the body
+   * prematurely (missing {@code p.arityLeft} guard + arity-blind shape
+   * cache).
+   */
+  private static void picTrailingVoidDirect() throws Throwable {
+    checkTrailingVoidShape("Void", 0, 0);
+    checkTrailingVoidShape("Ref", 0, 1);
+    checkTrailingVoidShape("Word", 1, 0);
+    checkTrailingVoidShape("RR", 0, 2);
+    checkTrailingVoidShape("RW", 1, 1);
+    checkTrailingVoidShape("WR", 1, 1);
+    checkTrailingVoidShape("WW", 2, 0);
+  }
+
+  private static CallSite trailingVoidSite(String site) throws Throwable {
+    MethodHandles.Lookup lookup = MethodHandles.lookup();
+    return switch (site) {
+      case "Void" -> ApplyBootstrap.bootstrapVoid(lookup, "applyVoid",
+          MethodType.methodType(int.class, Fiber.class, Object.class));
+      case "Ref" -> ApplyBootstrap.bootstrapRef(lookup, "applyRef",
+          MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+      case "Word" -> ApplyBootstrap.bootstrapWord(lookup, "applyWord",
+          MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
+      case "RR" -> ApplyBootstrap.bootstrapRR(lookup, "applyRR",
+          MethodType.methodType(int.class, Fiber.class, Object.class, Object.class,
+              Object.class));
+      case "RW" -> ApplyBootstrap.bootstrapRW(lookup, "applyRW",
+          MethodType.methodType(int.class, Fiber.class, Object.class, Object.class,
+              long.class));
+      case "WR" -> ApplyBootstrap.bootstrapWR(lookup, "applyWR",
+          MethodType.methodType(int.class, Fiber.class, Object.class, long.class,
+              Object.class));
+      case "WW" -> ApplyBootstrap.bootstrapWW(lookup, "applyWW",
+          MethodType.methodType(int.class, Fiber.class, Object.class, long.class,
+              long.class));
+      default -> throw new IllegalArgumentException("unknown site: " + site);
+    };
+  }
+
+  private static Object[] trailingVoidArgs(String site, int round) {
+    return switch (site) {
+      case "Ref" -> new Object[] {new Object()};
+      case "Word" -> new Object[] {0x1L + round};
+      case "RR" -> new Object[] {new Object(), new Object()};
+      case "RW" -> new Object[] {new Object(), 0x10L + round};
+      case "WR" -> new Object[] {0x20L + round, new Object()};
+      case "WW" -> new Object[] {0x30L + round, 0x40L + round};
+      default -> throw new IllegalArgumentException("unknown site: " + site);
+    };
+  }
+
+  private static void checkTrailingVoidShape(String site, int words, int refs)
+      throws Throwable {
+    String tag = "w13: trailing-" + site.toLowerCase();
+    TrailingVoidProbe probe = new TrailingVoidProbe();
+    int formal = words + refs + 1;
+    Info fun = Info.blockWithFormal(probe, 0, Abi.FUNCTION,
+        "w13-trailing-" + site.toLowerCase(), words, refs, formal, 0, 0);
+    Class<?>[] ptypes = new Class<?>[1 + words + refs];
+    ptypes[0] = Fiber.class;
+    for (int i = 0; i < words; i++) {
+      ptypes[1 + i] = long.class;
+    }
+    for (int i = 0; i < refs; i++) {
+      ptypes[1 + words + i] = Object.class;
+    }
+    MethodType expect = MethodType.methodType(int.class, ptypes);
+    MethodHandle entry = fun.directEntry();
+    check(tag + ".exposes-bound-$direct",
+        entry != null && entry.type().equals(expect),
+        "entry=" + (entry == null ? "null" : entry.type()));
+    Pap pap = Pap.ofFunction(fun);
+    check(tag + ".base-arity", pap.arityLeft == formal,
+        "arityLeft=" + pap.arityLeft);
+    CallSite callSite = trailingVoidSite(site);
+    var invoker = callSite.dynamicInvoker();
+    if (site.equals("Void")) {
+      // Saturating shape (formal arity 1): completes with the body entered.
+      Fiber f = freshFiber();
+      f.pushInfo(Stop.frame(0, 1));
+      int st = (int) invoker.invokeWithArguments(f, (Object) pap);
+      if (st == Abi.CONTINUE) {
+        st = Dispatcher.run(f);
+      }
+      check(tag + ".completes", st == Abi.RETURN || st == Abi.DONE, "status=" + st);
+      check(tag + ".enters-body", probe.entered.get(), "body never entered");
+      return;
+    }
+    // Undersaturated shape: cold fallback plus two warm cached calls must
+    // all extend (RETURN + Pap with one arity left) without entering.
+    Pap grown = null;
+    for (int round = 0; round < 3; round++) {
+      Fiber f = freshFiber();
+      Object[] args = trailingVoidArgs(site, round);
+      Object[] call = new Object[2 + args.length];
+      call[0] = f;
+      call[1] = pap;
+      System.arraycopy(args, 0, call, 2, args.length);
+      int st = (int) invoker.invokeWithArguments(call);
+      check(tag + ".round" + round + "-extends", st == Abi.RETURN, "status=" + st);
+      check(tag + ".round" + round + "-pap",
+          f.r[0] instanceof Pap g && g.fun == fun && g.arityLeft == 1,
+          "r0=" + f.r[0]);
+      check(tag + ".round" + round + "-no-enter", !probe.entered.get(),
+          "body entered prematurely");
+      if (f.r[0] instanceof Pap g) {
+        grown = g;
+      }
+    }
+    // The trailing void saturates the grown Pap and finally enters the body.
+    Fiber f = freshFiber();
+    f.pushInfo(Stop.frame(0, 1));
+    int st = Apply.applyVoid(f, grown);
+    if (st == Abi.CONTINUE) {
+      st = Dispatcher.run(f);
+    }
+    check(tag + ".void-completes", st == Abi.RETURN || st == Abi.DONE,
+        "status=" + st);
+    check(tag + ".void-enters-body", probe.entered.get(), "body never entered");
   }
 
   /** Warm microbenchmark: opaque-Pap loop through the PIC vs Apply.applyRef. */

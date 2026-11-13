@@ -100,8 +100,14 @@ public final class ApplyBootstrap {
 
   // ---------------------------------------------------------------- states
 
-  /** One cached Pap shape: function entry plus captured lane counts. */
-  private record Entry(Info fun, int cw, int cr, MethodHandle test) {}
+  /**
+   * One cached Pap shape: function entry plus captured lane counts plus the
+   * target's remaining arity. Two PAPs can share {@code (fun, cw, cr)} with
+   * different {@code arityLeft} (a consumed trailing {@code void} costs
+   * arity but no lanes), so the key keeps the arity to route each shape to
+   * the right target.
+   */
+  private record Entry(Info fun, int cw, int cr, int arityLeft, MethodHandle test) {}
 
   /** Per-site PIC state; mutated only under its own monitor. */
   private abstract static sealed class Pic
@@ -837,7 +843,11 @@ public final class ApplyBootstrap {
    */
   static int directVoid(Fiber f, Object target, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 1)) {
       return Apply.applyVoid(f, target);
     }
     if (cw != fun.wordArgs || cr != fun.refArgs) {
@@ -891,7 +901,11 @@ public final class ApplyBootstrap {
   static int directRef(
       Fiber f, Object target, Object arg, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 1)) {
       return Apply.applyRef(f, target, arg);
     }
     int tw = cw;
@@ -935,7 +949,11 @@ public final class ApplyBootstrap {
   static int directWord(
       Fiber f, Object target, long arg, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 1)) {
       return Apply.applyWord(f, target, arg);
     }
     int tw = cw + 1;
@@ -979,7 +997,11 @@ public final class ApplyBootstrap {
   static int directRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 2)) {
       return Apply.applyRR(f, target, a0, a1);
     }
     int tw = cw;
@@ -1017,7 +1039,11 @@ public final class ApplyBootstrap {
   static int directRW(
       Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 2)) {
       return Apply.applyRW(f, target, a0, a1);
     }
     int tw = cw + 1;
@@ -1055,7 +1081,11 @@ public final class ApplyBootstrap {
   static int directWR(
       Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 2)) {
       return Apply.applyWR(f, target, a0, a1);
     }
     int tw = cw + 1;
@@ -1093,7 +1123,11 @@ public final class ApplyBootstrap {
   static int directWW(
       Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr)) {
+    if (!(target instanceof Pap p
+        && p.fun == fun
+        && p.wordCount() == cw
+        && p.refCount() == cr
+        && p.arityLeft == 2)) {
       return Apply.applyWW(f, target, a0, a1);
     }
     int tw = cw + 2;
@@ -1333,11 +1367,11 @@ public final class ApplyBootstrap {
   }
 
   /** Cacheable Pap shape, or null for Thunk/Con/other targets (fallback only). */
-  private record Shape(Info fun, int cw, int cr) {}
+  private record Shape(Info fun, int cw, int cr, int arityLeft) {}
 
   private static Shape shapeOf(Object target) {
     if (target instanceof Pap p && p.fun != null) {
-      return new Shape(p.fun, p.wordCount(), p.refCount());
+      return new Shape(p.fun, p.wordCount(), p.refCount(), p.arityLeft);
     }
     return null;
   }
@@ -1371,7 +1405,10 @@ public final class ApplyBootstrap {
       return;
     }
     for (Entry e : st.entries) {
-      if (e.fun() == shape.fun() && e.cw() == shape.cw() && e.cr() == shape.cr()) {
+      if (e.fun() == shape.fun()
+          && e.cw() == shape.cw()
+          && e.cr() == shape.cr()
+          && e.arityLeft() == shape.arityLeft()) {
         return;
       }
     }
@@ -1388,7 +1425,7 @@ public final class ApplyBootstrap {
     int bindPos = testType.parameterCount() - 3;
     MethodHandle boundTest =
         MethodHandles.insertArguments(test, bindPos, shape.fun(), shape.cw(), shape.cr());
-    st.entries.add(new Entry(shape.fun(), shape.cw(), shape.cr(), boundTest));
+    st.entries.add(new Entry(shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), boundTest));
     // W13-4: bind the constant Info fun into the trailing parameter of the
     // fast handle, whatever the site arity is, so the callee is a
     // compile-time constant inside the guarded fast branch (C2/GraalVM can
@@ -1432,12 +1469,29 @@ public final class ApplyBootstrap {
         && lanes != null
         && lanes[0] == e.fun().wordArgs
         && lanes[1] == e.fun().refArgs
+        && e.arityLeft() == siteArity(fastName)
         && isDirectShape(lanes[0], lanes[1])
         && entry.type().equals(expectedEntryType(lanes[0], lanes[1]))) {
       return MethodHandles.insertArguments(
           direct, directType.parameterCount() - 4, e.fun(), e.cw(), e.cr(), entry);
     }
     return MethodHandles.insertArguments(fast, fastBindPos, e.fun());
+  }
+
+  /**
+   * W13-FIX2: the number of arguments the named fast site supplies: the
+   * single-lane sites (fastVoid/fastRef/fastWord) supply one, the two-lane
+   * sites (fastRR/fastRW/fastWR/fastWW) supply two. A cached shape binds
+   * the bound-entry {@code direct*} target only when its {@code arityLeft}
+   * equals the site arity, so undersaturated shapes with trailing
+   * {@code void} formals keep the {@code fast*} target instead.
+   */
+  private static int siteArity(String fastName) {
+    return switch (fastName) {
+      case "fastVoid", "fastRef", "fastWord" -> 1;
+      case "fastRR", "fastRW", "fastWR", "fastWW" -> 2;
+      default -> throw new IllegalArgumentException("unknown fast site: " + fastName);
+    };
   }
 
   /**
