@@ -336,6 +336,203 @@ public final class MVar implements Blocker {
     }
   }
 
+  // -------------------------------------------- W10-6 synchronous fast paths
+  //
+  // Uncontended (and non-blocking waiter-handoff) putMVar#/takeMVar#/
+  // readMVar# without the explicit return frame, the 256-slot
+  // clearResultBank, the resume install, or the Dispatcher round trip. The
+  // Codegen MVar emitter calls these BEFORE pushReturnFrameIfNeeded.
+  //
+  // INV-HEAP-002: fast-path results are NEVER staged through f.r. Take/read
+  // return the payload Object directly on a hit (leaving the caller fiber's
+  // f.r bank completely untouched) and FAST_MISS on a miss, so generated
+  // code moves the payload straight into a Java local; a continuation that
+  // discards the value leaves no stale guest reference behind for
+  // resumeSnap()/WeakTrace to trace as a live root. Put returns a boolean
+  // hit flag and likewise never touches the caller fiber's f.r bank. Only
+  // the woken WAITER fibers' registers are written, exactly as the slow
+  // path writes them (MVar.put/take hand-off protocol). Generated code
+  // jumps straight to its inline continuation delivery on a hit and falls
+  // through to the exact unmodified slow path (frame, clearResultBank,
+  // resume, put/take/read) on a miss. FAST_MISS is a dedicated sentinel
+  // (never a null-on-miss): Haskell MVar payloads are non-null lifted
+  // closures in generated code, but a synthetic test may stage null, and
+  // the sentinel keeps the contract total either way.
+  //
+  // INV-RTS-002: takeMVar#/readMVar#/putMVar# are interruptible only when
+  // they block. A hit never blocks, so no delivery is due; the gate below
+  // misses whenever any delivery state is armed (fiber-pending async,
+  // deferred, skip-poll, or an undrained owner-capability inbox message)
+  // or fuel is spent, handing the op to the slow path, which reaches the
+  // dispatcher poll promptly.
+  // INV-STACK-004: every synchronous step consumes one fuel unit; on
+  // exhaustion the gate leaves fuel <= 0 so the slow path yields promptly.
+  // INV-HEAP-002: no new roots; waiter wakes reuse the exact slow-path
+  // postToOwner protocol under the same locks. No frame is pushed and the
+  // caller fiber's f.r is never written, so a miss leaves the fiber exactly
+  // as found (modulo fuel) for the slow path.
+
+  /**
+   * W10-6 miss sentinel for {@link #tryTakeSyncFast} and {@link
+   * #tryReadSyncFast}: returned instead of a payload when the fast path
+   * cannot complete synchronously. A dedicated object (never null) so a
+   * staged null test payload cannot be confused with a miss.
+   */
+  public static final Object FAST_MISS = new Object();
+
+  /**
+   * W10-6 fast-mode flag, mirroring {@link Apply} (packaged runtime
+   * pre-armed via {@code -Dghcjvm.fastRuntime=true}; user-FFI builds take
+   * every fast path). Checking fibers always miss so they keep exercising
+   * the exact frame + clearResultBank extent verification.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /**
+   * Gate shared by the three W10-6 fast paths. Miss (false / {@link
+   * #FAST_MISS}) falls straight through to the unmodified slow path.
+   * Consumes one fuel unit on the way in; when fuel runs out it stays
+   * {@code <= 0} (never restored) so the slow path / dispatcher yields
+   * promptly on tight non-allocating MVar loops. Every delivery-armed
+   * state misses WITHOUT consuming fuel, including an undrained message
+   * in the owner capability's inbox (INV-RTS-002: the slow path drains it
+   * at the dispatcher boundary instead of letting an inline hit skip it).
+   */
+  private static boolean fastSyncGate(Fiber f) {
+    if (!FAST_RUNTIME || f.checking) {
+      return false;
+    }
+    if (f.deliveringAsync || f.allocLimitEnabled || f.skipAsyncPoll) {
+      return false;
+    }
+    if (f.deferredAsync != null || f.hasPendingAsync()) {
+      return false;
+    }
+    if (inboxPending(f)) {
+      return false;
+    }
+    if (--f.fuel <= 0) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether the fiber's owner capability has an undrained inbox message
+   * (same volatile-flag read as the dispatcher's fast path in {@link
+   * Dispatcher}, {@link Fiber#tryEnterDirect} and {@link ListOps}; false
+   * when the fiber has no scheduler or names no live capability). A posted
+   * {@code MessageThrowTo} sitting in the capability inbox must drain
+   * through the slow/dispatcher boundary, never be skipped by an inline
+   * MVar hit.
+   */
+  private static boolean inboxPending(Fiber f) {
+    Scheduler s = f.scheduler;
+    if (s == null) {
+      return false;
+    }
+    int id = f.capId;
+    if (id < 0 || id >= s.caps.size()) {
+      return false;
+    }
+    return s.caps.get(id).inboxPending;
+  }
+
+  /**
+   * Synchronous fast put: empty cell with no waiters publishes under the
+   * per-MVar monitor only (same shape as {@link #put}); an empty cell with
+   * queued readers/takers takes the same non-blocking waiter hand-off as
+   * the slow path (wake readers, hand to at most one taker, else publish),
+   * under the same {@link RtsLock#LOCK} -&gt; monitor nesting. The caller
+   * fiber's frame and result bank are left completely untouched (the value
+   * arrives via {@code v}, read from the caller's local, never staged
+   * through or cleared from the bank); only woken waiter fibers' registers
+   * are written, exactly as the slow path writes them. A full cell misses
+   * (the slow path parks).
+   *
+   * @param v the value to put (read from the caller's local, not f.r[1], so
+   *     the fast path never stages through or clears the result bank)
+   */
+  public boolean tryPutSyncFast(Fiber f, Object v) {
+    if (!fastSyncGate(f)) {
+      return false;
+    }
+    synchronized (this) {
+      if ((int) STATE.getAcquire(this) == EMPTY && queuesEmpty()) {
+        value = v;
+        STATE.setRelease(this, FULL);
+        note("mvar-put");
+        return true;
+      }
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if ((int) STATE.get(this) == EMPTY) {
+          putIntoEmptyLocked(v);
+          return true;
+        }
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Synchronous fast take: full cell with no waiters (or, under the lock,
+   * with a refillable putter) completes without parking. Returns the
+   * payload directly, leaving the caller fiber's f.r bank completely
+   * untouched (INV-HEAP-002: generated code moves the payload straight into
+   * a Java local). Only woken waiter fibers' registers are written, exactly
+   * as the slow path writes them. An empty cell (or an armed gate) misses
+   * with {@link #FAST_MISS}.
+   */
+  public Object tryTakeSyncFast(Fiber f) {
+    if (!fastSyncGate(f)) {
+      return FAST_MISS;
+    }
+    synchronized (this) {
+      if (queuesEmpty() && STATE.compareAndSet(this, FULL, EMPTY)) {
+        Object v = value;
+        value = null;
+        note("mvar-take");
+        return v;
+      }
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if (STATE.compareAndSet(this, FULL, EMPTY)) {
+          Object v = value;
+          value = null;
+          note("mvar-take");
+          wakePutterLocked();
+          return v;
+        }
+        return FAST_MISS;
+      }
+    }
+  }
+
+  /**
+   * Synchronous fast read: a full cell completes without consuming and
+   * without disturbing any queued waiters (same as the slow path, which
+   * also returns CONTINUE on FULL under the lock). Returns the payload
+   * directly, leaving the caller fiber's f.r bank completely untouched
+   * (INV-HEAP-002). An empty cell (or an armed gate) misses with {@link
+   * #FAST_MISS}.
+   */
+  public Object tryReadSyncFast(Fiber f) {
+    if (!fastSyncGate(f)) {
+      return FAST_MISS;
+    }
+    synchronized (this) {
+      if ((int) STATE.getAcquire(this) == FULL) {
+        note("mvar-read");
+        return value;
+      }
+      return FAST_MISS;
+    }
+  }
+
   public int read(Fiber f) {
     // W4-6: uncontended read (full cell, no waiters) under the per-MVar
     // monitor only. Reads never consume, so concurrent fast readers each

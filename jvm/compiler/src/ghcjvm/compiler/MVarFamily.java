@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
@@ -51,6 +52,15 @@ public final class MVarFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  private static final MethodTypeDesc MT_TRY_PUT_SYNC_FAST =
+      MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object);
+  /**
+   * W10-6 P1: take/read fast probes return the payload {@code Object}
+   * directly (or {@code MVar.FAST_MISS} on a miss), never staging through
+   * {@code f.r} (INV-HEAP-002).
+   */
+  private static final MethodTypeDesc MT_TRY_SYNC_FAST =
+      MethodTypeDesc.of(CD_Object, EmitterSupport.CD_FIBER);
   private static final ClassDesc CD_PUT_RESUME = ClassDesc.of("ghcjvm.rts.MVarPutResume");
   private static final MethodTypeDesc MT_MVAR_INIT = MethodTypeDesc.of(CD_void);
   private static final MethodTypeDesc MT_MVAR_FIBER_I =
@@ -168,6 +178,206 @@ public final class MVarFamily implements PrimopFamilySpi {
   }
 
   /**
+   * W10-6 P2: bound on the inlined continuation size for the fast-path
+   * probe. The probe duplicates the continuation (once inline, once in the
+   * slow path's return block), so an unrestricted non-tail continuation
+   * blows method/bytecode size up exponentially on sequential MVar chains
+   * (10 sequential {@code readMVar#} reached 1,033 methods / 220 KB).
+   * Probing only tiny continuations keeps emission strictly O(N).
+   */
+  private static final int FAST_CONT_NODES_MAX = 24;
+
+  /**
+   * W10-6 P2: bound on nested blocking {@code MVar} ops in the inlined
+   * continuation. One nested op still covers {@code modifyMVar_}
+   * ({@code takeMVar# -> (+1) -> putMVar#}) and mvar-pingpong shapes.
+   */
+  private static final int FAST_CONT_MVAR_OPS_MAX = 1;
+
+  /**
+   * Whether the inline fast-path probe may be emitted for {@code k}. Tail
+   * continuations never duplicate ({@code pushReturnFrameIfNeeded} is a
+   * no-op), so Tail always probes. A non-tail continuation probes only
+   * when its AST is small ({@link #FAST_CONT_NODES_MAX} nodes max) with at
+   * most {@link #FAST_CONT_MVAR_OPS_MAX} nested blocking MVar op;
+   * otherwise only the single standard slow path is emitted.
+   */
+  private static boolean fastProbeOk(Codegen.Cont k) {
+    if (k instanceof Codegen.Tail) {
+      return true;
+    }
+    return contAstNodesBounded(k, FAST_CONT_NODES_MAX) <= FAST_CONT_NODES_MAX
+        && contMvarOpsBounded(k, FAST_CONT_MVAR_OPS_MAX) <= FAST_CONT_MVAR_OPS_MAX;
+  }
+
+  /**
+   * Whether the fast-path payload is consumed by {@code k}. A join block
+   * that takes no value drops the payload (a single {@code pop}) so
+   * {@code f.r} is never staged with an unconsumed root (P1 INV-HEAP-002).
+   * Tail callers consume via their takeR protocol and case continuations
+   * bind the value into Java locals, so both always take the payload.
+   */
+  private static boolean fastResultUsed(Codegen.Cont k) {
+    if (k instanceof Codegen.ToBlock tb) {
+      return !tb.valueReps().isEmpty();
+    }
+    return true;
+  }
+
+  /**
+   * Bounded count of the JSTG {@code Expr}/{@code Alt} nodes under
+   * continuation {@code k} (the case tree plus outer continuations; join
+   * transfers carry no AST). Stops descending as soon as the count exceeds
+   * {@code bound}, so the result is exact up to {@code bound + 1}.
+   */
+  private static int contAstNodesBounded(Codegen.Cont k, int bound) {
+    int[] n = new int[1];
+    countContNodes(k, n, bound);
+    return n[0];
+  }
+
+  private static void countContNodes(Codegen.Cont k, int[] n, int bound) {
+    if (n[0] > bound) {
+      return;
+    }
+    if (k instanceof Codegen.Tail || k instanceof Codegen.ToBlock) {
+      return;
+    }
+    if (k instanceof Codegen.Scrut s) {
+      countExprNodes(s.caseE(), n, bound);
+      if (n[0] <= bound) {
+        countContNodes(s.outer(), n, bound);
+      }
+    }
+  }
+
+  private static void countExprNodes(Jstg.Expr e, int[] n, int bound) {
+    if (n[0] > bound) {
+      return;
+    }
+    n[0]++;
+    if (n[0] > bound) {
+      return;
+    }
+    switch (e) {
+      case Jstg.App a -> {}
+      case Jstg.LitE l -> {}
+      case Jstg.ConE c -> {}
+      case Jstg.OpE o -> {}
+      case Jstg.TickE t -> countExprNodes(t.body(), n, bound);
+      case Jstg.CaseE c -> {
+        countExprNodes(c.scrut(), n, bound);
+        for (Jstg.Alt a : c.alts()) {
+          if (n[0] > bound) {
+            return;
+          }
+          n[0]++;
+          if (n[0] > bound) {
+            return;
+          }
+          countExprNodes(a.rhs(), n, bound);
+        }
+      }
+      case Jstg.LetE l -> {
+        // W10-6: duplicating the enclosing LetE mints fresh blocks for every
+        // local closure/join too, so every Closure body is walked
+        // transitively (ConRhs carries only Args: +1 node; anything else
+        // fails closed so nothing is ever skipped).
+        n[0] += l.binds().size();
+        for (Jstg.Bind b : l.binds()) {
+          if (n[0] > bound) {
+            return;
+          }
+          if (b.rhs() instanceof Jstg.Closure cl) {
+            countExprNodes(cl.body(), n, bound);
+          } else if (b.rhs() instanceof Jstg.ConRhs) {
+            n[0]++;
+          } else {
+            n[0] = bound + 1;
+            return;
+          }
+        }
+        if (n[0] <= bound) {
+          countExprNodes(l.body(), n, bound);
+        }
+      }
+    }
+  }
+
+  /**
+   * Bounded count of nested blocking {@code MVar} ops ({@code takeMVar#},
+   * {@code readMVar#}, {@code putMVar#}) under {@code k}. Stops descending
+   * as soon as the count exceeds {@code bound}. Non-blocking emitters
+   * ({@code tryTakeMVar#} and friends) duplicate nothing and are ignored.
+   */
+  private static int contMvarOpsBounded(Codegen.Cont k, int bound) {
+    int[] n = new int[1];
+    countContMvarOps(k, n, bound);
+    return n[0];
+  }
+
+  private static void countContMvarOps(Codegen.Cont k, int[] n, int bound) {
+    if (n[0] > bound) {
+      return;
+    }
+    if (k instanceof Codegen.Tail || k instanceof Codegen.ToBlock) {
+      return;
+    }
+    if (k instanceof Codegen.Scrut s) {
+      countExprMvarOps(s.caseE(), n, bound);
+      if (n[0] <= bound) {
+        countContMvarOps(s.outer(), n, bound);
+      }
+    }
+  }
+
+  private static void countExprMvarOps(Jstg.Expr e, int[] n, int bound) {
+    if (n[0] > bound) {
+      return;
+    }
+    switch (e) {
+      case Jstg.App a -> {}
+      case Jstg.LitE l -> {}
+      case Jstg.ConE c -> {}
+      case Jstg.OpE o -> {
+        String opName = o.op().name();
+        if ("takeMVar#".equals(opName) || "readMVar#".equals(opName) || "putMVar#".equals(opName)) {
+          n[0]++;
+        }
+      }
+      case Jstg.TickE t -> countExprMvarOps(t.body(), n, bound);
+      case Jstg.CaseE c -> {
+        countExprMvarOps(c.scrut(), n, bound);
+        for (Jstg.Alt a : c.alts()) {
+          if (n[0] > bound) {
+            return;
+          }
+          countExprMvarOps(a.rhs(), n, bound);
+        }
+      }
+      case Jstg.LetE l -> {
+        // W10-6: see countExprNodes — Closure bodies duplicate with the
+        // enclosing LetE, so nested blocking ops are charged transitively
+        // (ConRhs carries no Exprs: 0 ops; anything else fails closed).
+        for (Jstg.Bind b : l.binds()) {
+          if (n[0] > bound) {
+            return;
+          }
+          if (b.rhs() instanceof Jstg.Closure cl) {
+            countExprMvarOps(cl.body(), n, bound);
+          } else if (!(b.rhs() instanceof Jstg.ConRhs)) {
+            n[0] = bound + 1;
+            return;
+          }
+        }
+        if (n[0] <= bound) {
+          countExprMvarOps(l.body(), n, bound);
+        }
+      }
+    }
+  }
+
+  /**
    * MV17-1 / RC-2 / INV-STACK-003: blocking {@code takeMVar#}/{@code readMVar#}/
    * {@code putMVar#}. Non-tail continuations push a return frame carrying live
    * free variables before the RTS call. Put uses an explicit pending MVar/value
@@ -179,7 +389,9 @@ public final class MVarFamily implements PrimopFamilySpi {
     String name = op.op().name();
     Primops.Spec spec = Primops.spec(name);
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // W10-6: probe + second delivery copy on the fast-path hit; still far
+    // below METHOD_CODE_MAX (the measured backstop lives in Codegen).
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 384);
 
     boolean isPut = "putMVar#".equals(name);
     boolean hasValue = !"putMVar#".equals(name); // take/read deliver r[0]
@@ -196,9 +408,74 @@ public final class MVarFamily implements PrimopFamilySpi {
     }
 
     boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
+    // W10-6 (P1 INV-HEAP-002): synchronous inline fast path. Take/read
+    // return the payload Object on the operand stack — never staged through
+    // f.r — so generated code moves it straight into a Java local and a
+    // continuation that discards the value leaves no stale guest reference
+    // for resumeSnap()/WeakTrace. A miss leaves MVar.FAST_MISS on the stack;
+    // slowPop pops it and falls into the exact slow path below. Put keeps
+    // its boolean probe (VOID result); the put value comes from the caller's
+    // local and the caller fiber's registers are never touched on any hit.
+    // On a hit control jumps straight to the shared inline continuation
+    // delivery with no return frame, no clearResultBank, no resume install,
+    // and no Dispatcher round trip. The slow path below runs unchanged (for
+    // Tail, hit and slow-CONTINUE share the same delivery; the slow path is
+    // kept exact and the miss branch jumps past the probe).
+    //
+    // W10-6 (P2): the probe duplicates the continuation (once inline here,
+    // once in the slow path's return block). Tail never duplicates
+    // (pushReturnFrameIfNeeded is a no-op), so Tail always probes; a
+    // non-tail continuation probes only when small (see fastProbeOk),
+    // otherwise only the single slow path is emitted.
+    Label slow = cb.newLabel();
+    if (fastProbeOk(k)) {
+      cb.aload(mvar.local().slot());
+      cb.checkcast(Codegen.CD_MVAR);
+      cb.aload(1);
+      if (isPut) {
+        cb.aload(putArg.local().slot());
+        cb.invokevirtual(Codegen.CD_MVAR, "tryPutSyncFast", MT_TRY_PUT_SYNC_FAST);
+        cb.ifeq(slow);
+        ctx.deliver(List.of(), k, m);
+      } else {
+        if ("readMVar#".equals(name)) {
+          cb.invokevirtual(Codegen.CD_MVAR, "tryReadSyncFast", MT_TRY_SYNC_FAST);
+        } else {
+          cb.invokevirtual(Codegen.CD_MVAR, "tryTakeSyncFast", MT_TRY_SYNC_FAST);
+        }
+        Label slowPop = cb.newLabel();
+        cb.dup();
+        cb.getstatic(Codegen.CD_MVAR, "FAST_MISS", CD_Object);
+        cb.if_acmpeq(slowPop);
+        List<Codegen.Val> fastResults = new ArrayList<>();
+        if (fastResultUsed(k)) {
+          for (int i = 0; i < spec.results(); i++) {
+            if (spec.resultReps().get(i).isVoid()) {
+              continue;
+            }
+            boolean ref = spec.resultIsRef(i);
+            Codegen.Local r = m.alloc(ref);
+            if (hasValue && ref) {
+              cb.astore(r.slot());
+            }
+            fastResults.add(new Codegen.Val(r, null));
+          }
+        } else {
+          // The continuation takes no value (empty join): drop the payload
+          // instead of staging a root nobody consumes.
+          cb.pop();
+        }
+        ctx.deliver(fastResults, k, m);
+        cb.labelBinding(slowPop);
+        cb.pop();
+      }
+    }
+    cb.labelBinding(slow);
+
+    ctx.pushReturnFrameIfNeeded(k, m);
+
     // The caller's live state is now explicit, before the staging bank resets.
     if (isPut) {
       cb.aload(1);
