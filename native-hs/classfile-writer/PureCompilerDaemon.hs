@@ -35,6 +35,28 @@ module PureCompilerDaemon
   , runDaemonStatus
   , runDaemonStop
   , runDaemonClientCompile
+  -- Wave 18 warm artifact cache (W18-2a, INV-COMP-006).
+  , JarCache (..)
+  , JarCacheEntry (..)
+  , jarCacheMaxEntries
+  , jarCacheMaxBytes
+  , jarCacheKey
+  , newJarCache
+  , lookupJarCache
+  , insertJarCache
+  , jarCacheStats
+  , jarCacheDiskPath
+  , readJarCacheDisk
+  , writeJarCacheDisk
+  -- Wave 18 persistent Stage-2 worker pool (W18-2a).
+  , WorkerPool (..)
+  , newWorkerPool
+  , withPooledWorker
+  , requestWorkerLine
+  , closeWorkerPool
+  , workerPoolIdleCount
+  , resolveStage2WorkerExe
+  , stage2WorkerRequest
   ) where
 
 import Control.Concurrent (forkIO, threadDelay)
@@ -44,13 +66,15 @@ import Control.Concurrent.MVar
   , newMVar
   , readMVar
   )
+import qualified Control.Concurrent.MVar as MVar
 import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
-import Control.Exception (IOException, SomeException, bracket_, finally, try)
+import Control.Exception (IOException, SomeException, bracket_, catch, finally, try)
 import Control.Monad (when)
 import Data.Bits (shiftL, shiftR, xor, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (isPrefixOf)
+import Data.List (intercalate, isPrefixOf, isSuffixOf)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..))
@@ -58,11 +82,12 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.Directory (getCurrentDirectory)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), isRelative, takeDirectory)
-import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
+import System.IO (BufferMode (..), Handle, hClose, hFlush, hGetLine, hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
+import qualified System.Process as Process
 import Text.Read (readMaybe)
 
 import ExecutableJarAssembler
@@ -606,6 +631,425 @@ decodeCompileResp bs0 = do
     then Left "trailing bytes in compile response"
     else Right (fromIntegral codeW, outBytes, errBytes)
 
+-- ------------------------------------------------------------ warm artifact cache
+--
+-- Wave 18 Track W18-2a: a bounded, content-addressed in-memory + disk
+-- @.jstg -> .jar@ module artifact cache across @ghcd@ requests. Keys
+-- are 128-bit FNV-1a digests (two 64-bit lanes over distinct offset
+-- bases, rendered as 32 lowercase hex digits) of @(compilerId,
+-- clientCwd, normalized argv, stdin bytes)@: a hit fires only when the
+-- effective codegen-relevant flags and input bytes match identically,
+-- and per-request @cwd@ is part of the key so strict @cwd@ isolation
+-- holds (a different working directory never observes another
+-- request's bytes). The cache is bounded to 'jarCacheMaxEntries'
+-- entries \/ 'jarCacheMaxBytes' bytes with oldest-first eviction; an
+-- entry larger than the whole budget is dropped instead of evicting
+-- everything. Memory hits serve in microseconds (one 'MVar' read);
+-- disk is a best-effort second level under the daemon socket
+-- directory, pruned when its key leaves the memory index.
+
+-- | Maximum cached module artifacts (LRU-evicted past this count).
+jarCacheMaxEntries :: Int
+jarCacheMaxEntries = 256
+
+-- | Maximum total cached bytes (LRU-evicted past this budget).
+jarCacheMaxBytes :: Int
+jarCacheMaxBytes = 128 * 1024 * 1024
+
+-- | 64-bit FNV-1a over the input bytes, rendered as 16 lowercase hex
+-- digits. The basis is a parameter so two lanes give 128 key bits.
+fnv1aHex64 :: Word64 -> BS.ByteString -> String
+fnv1aHex64 basis bs =
+  let h = BS.foldl' step basis bs
+      step :: Word64 -> Word8 -> Word64
+      step acc b = (acc `xor` fromIntegral b) * 1099511628211
+  in [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
+  where
+    hexNybble :: Word64 -> Char
+    hexNybble n = "0123456789abcdef" !! fromIntegral n
+
+-- | Content key for one compile request: 128-bit FNV-1a over
+-- @(compilerId, NUL, cwd, NUL, argv lines, NUL, stdin bytes)@.
+jarCacheKey :: String -> FilePath -> [String] -> BS.ByteString -> String
+jarCacheKey compilerId cwd argv stdinBytes =
+  let tag = BS.concat
+        [utf8 compilerId, BS.singleton 0, utf8 cwd, BS.singleton 0
+        , utf8 (unlines argv), BS.singleton 0, stdinBytes]
+      utf8 s = case encodeUtf8 s of
+        Right b -> b
+        Left _ -> BS.empty
+  in fnv1aHex64 14695981039346656037 tag
+    ++ fnv1aHex64 (14695981039346656037 `xor` 0x9e3779b97f4a7c15) tag
+
+-- | One cached successful compilation: exit code plus the response
+-- payloads, with the last-use timestamp for LRU eviction.
+data JarCacheEntry = JarCacheEntry
+  { jceCode :: !Int
+  , jceOut :: !BS.ByteString
+  , jceErr :: !BS.ByteString
+  , jceUsedNs :: !Word64
+  } deriving (Show)
+
+-- | The bounded cache index plus an optional disk spill directory.
+data JarCache = JarCache
+  { jcEntries :: !(Map.Map String JarCacheEntry)
+  , jcBytes :: !Int
+  , jcHits :: !Int
+  , jcDiskDir :: !(Maybe FilePath)
+  }
+
+-- | An empty cache, optionally backed by a disk spill directory.
+newJarCache :: Maybe FilePath -> IO (MVar JarCache)
+newJarCache diskDir = newMVar JarCache
+  { jcEntries = Map.empty
+  , jcBytes = 0
+  , jcHits = 0
+  , jcDiskDir = diskDir
+  }
+
+-- | Cache statistics: @(entries, bytes, hits)@.
+jarCacheStats :: MVar JarCache -> IO (Int, Int, Int)
+jarCacheStats cacheVar = do
+  cache <- readMVar cacheVar
+  return (Map.size (jcEntries cache), jcBytes cache, jcHits cache)
+
+-- | Disk path for one key. Keys are 32 hex digits, so the name is
+-- path-safe by construction.
+jarCacheDiskPath :: FilePath -> String -> FilePath
+jarCacheDiskPath dir key = dir </> ("w18-" ++ key ++ ".jarresp")
+
+-- | Read one disk entry. Any failure (missing file, corrupt bytes)
+-- is 'Nothing': the caller falls through to a fresh compilation.
+readJarCacheDisk :: FilePath -> String -> IO (Maybe (Int, BS.ByteString, BS.ByteString))
+readJarCacheDisk dir key = do
+  let path = jarCacheDiskPath dir key
+  exists <- doesFileExist path
+  if not exists
+    then return Nothing
+    else do
+      raw <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+      case raw of
+        Left _ -> return Nothing
+        Right bs -> return (parseDiskEntry bs)
+  where
+    parseDiskEntry :: BS.ByteString -> Maybe (Int, BS.ByteString, BS.ByteString)
+    parseDiskEntry bs0 = case getU32 bs0 of
+      Left _ -> Nothing
+      Right (codeW, bs1) -> case getBytesChunk bs1 of
+        Left _ -> Nothing
+        Right (outBs, bs2) -> case getBytesChunk bs2 of
+          Left _ -> Nothing
+          Right (errBs, rest)
+            | BS.null rest -> Just (fromIntegral codeW, outBs, errBs)
+            | otherwise -> Nothing
+
+-- | Write one disk entry atomically (temporary file plus rename).
+-- Any failure is swallowed: disk is best-effort only.
+writeJarCacheDisk :: FilePath -> String -> Int -> BS.ByteString -> BS.ByteString -> IO ()
+writeJarCacheDisk dir key code outBs errBs = do
+  res <- try go :: IO (Either SomeException ())
+  case res of
+    Left _ -> return ()
+    Right () -> return ()
+  where
+    go :: IO ()
+    go = do
+      createDirectoryIfMissing True dir
+      let path = jarCacheDiskPath dir key
+          tmp = path ++ ".tmp"
+          payload = putU32 (fromIntegral (max 0 code)) <> putBytesChunk outBs <> putBytesChunk errBs
+      BS.writeFile tmp payload
+      renameFile tmp path
+
+-- | Look up one key. Memory hits bump recency and the hit counter;
+-- disk hits are re-admitted to memory (bounded) and returned.
+lookupJarCache :: MVar JarCache -> String -> IO (Maybe (Int, BS.ByteString, BS.ByteString))
+lookupJarCache cacheVar key = MVar.modifyMVar cacheVar $ \cache ->
+  case Map.lookup key (jcEntries cache) of
+    Just entry -> do
+      now <- getMonotonicTimeNSec
+      let entry1 = entry { jceUsedNs = now }
+          cache1 = cache
+            { jcEntries = Map.insert key entry1 (jcEntries cache)
+            , jcHits = jcHits cache + 1
+            }
+      return (cache1, Just (jceCode entry, jceOut entry, jceErr entry))
+    Nothing -> case jcDiskDir cache of
+      Nothing -> return (cache, Nothing)
+      Just dir -> do
+        diskHit <- readJarCacheDisk dir key
+        case diskHit of
+          Nothing -> return (cache, Nothing)
+          Just triple@(code, outBs, errBs) -> do
+            now <- getMonotonicTimeNSec
+            let (entries1, bytes1) = insertBounded key
+                  (JarCacheEntry code outBs errBs now)
+                  (jcEntries cache) (jcBytes cache)
+                cache1 = cache
+                  { jcEntries = entries1
+                  , jcBytes = bytes1
+                  , jcHits = jcHits cache + 1
+                  }
+            return (cache1, Just triple)
+
+-- | Insert one successful compilation. Entries larger than the whole
+-- budget are dropped; otherwise the entry lands and the oldest
+-- entries leave until both bounds hold. Evicted disk files are
+-- removed best-effort.
+insertJarCache :: MVar JarCache -> String -> Int -> BS.ByteString -> BS.ByteString -> IO ()
+insertJarCache cacheVar key code outBs errBs = modifyMVar_ cacheVar $ \cache -> do
+  now <- getMonotonicTimeNSec
+  let entrySize = BS.length outBs + BS.length errBs
+  if entrySize > jarCacheMaxBytes
+    then return cache
+    else do
+      let (entries1, bytes1, evicted) = insertEvict key
+            (JarCacheEntry code outBs errBs now)
+            (jcEntries cache) (jcBytes cache)
+      case jcDiskDir cache of
+        Nothing -> return ()
+        Just dir -> do
+          writeJarCacheDisk dir key code outBs errBs
+          mapM_ (removeDiskEntry dir) evicted
+      return cache { jcEntries = entries1, jcBytes = bytes1 }
+  where
+    removeDiskEntry :: FilePath -> String -> IO ()
+    removeDiskEntry dir evictedKey = do
+      res <- try (do
+        let path = jarCacheDiskPath dir evictedKey
+        exists <- doesFileExist path
+        when exists (removeFile path)) :: IO (Either SomeException ())
+      case res of
+        Left _ -> return ()
+        Right () -> return ()
+
+-- | Bounded insert used by the disk-hit path (no disk writes: the
+-- bytes are already on disk). Returns the updated index and budget.
+insertBounded :: String -> JarCacheEntry
+  -> Map.Map String JarCacheEntry -> Int
+  -> (Map.Map String JarCacheEntry, Int)
+insertBounded key entry entries bytes =
+  let oldSize = maybe 0 entryBytes (Map.lookup key entries)
+      entries1 = Map.insert key entry entries
+      bytes1 = bytes - oldSize + entryBytes entry
+  in evictToBounds entries1 bytes1
+  where
+    entryBytes e = BS.length (jceOut e) + BS.length (jceErr e)
+    evictToBounds es bs
+      | Map.size es <= jarCacheMaxEntries && bs <= jarCacheMaxBytes = (es, bs)
+      | otherwise = case oldestKey es of
+          Nothing -> (es, bs)
+          Just victim ->
+            let es1 = Map.delete victim es
+                bs1 = bs - maybe 0 entryBytes (Map.lookup victim es)
+            in evictToBounds es1 bs1
+    oldestKey es
+      | Map.null es = Nothing
+      | otherwise =
+          let (k0, e0) = Map.findMin es
+              (best, _) = Map.foldlWithKey' pick (k0, jceUsedNs e0) es
+          in Just best
+      where
+        pick (_, bt) k e
+          | jceUsedNs e < bt = (k, jceUsedNs e)
+          | otherwise = (k, bt)
+
+-- | Bounded insert with eviction reporting for the memory path.
+insertEvict :: String -> JarCacheEntry
+  -> Map.Map String JarCacheEntry -> Int
+  -> (Map.Map String JarCacheEntry, Int, [String])
+insertEvict key entry entries bytes =
+  let oldSize = maybe 0 entryBytes (Map.lookup key entries)
+      entries1 = Map.insert key entry entries
+      bytes1 = bytes - oldSize + entryBytes entry
+  in evictToBounds entries1 bytes1 []
+  where
+    entryBytes e = BS.length (jceOut e) + BS.length (jceErr e)
+    evictToBounds es bs evicted
+      | Map.size es <= jarCacheMaxEntries && bs <= jarCacheMaxBytes = (es, bs, evicted)
+      | otherwise = case oldestKey es of
+          Nothing -> (es, bs, evicted)
+          Just victim ->
+            let es1 = Map.delete victim es
+                bs1 = bs - maybe 0 entryBytes (Map.lookup victim es)
+            in evictToBounds es1 bs1 (victim : evicted)
+    oldestKey es
+      | Map.null es = Nothing
+      | otherwise =
+          let (k0, e0) = Map.findMin es
+              (best, _) = Map.foldlWithKey' pick (k0, jceUsedNs e0) es
+          in Just best
+      where
+        pick (_, bt) k e
+          | jceUsedNs e < bt = (k, jceUsedNs e)
+          | otherwise = (k, bt)
+
+-- ------------------------------------------------------------ worker pool
+--
+-- A warm pool of persistent @--worker@ subprocesses (external
+-- frontend or Stage-2 @SelfHostedCompilerMain --worker@) reused
+-- across @ghcd@ requests: one line-framed request in, one response
+-- line out, without JVM\/RTS cold-start per module. Workers are
+-- checked out under a 'QSem' bound, returned to the idle set while
+-- their process is still alive, and dropped (never reused) after
+-- any transport or action failure.
+
+-- | A bounded pool of persistent worker processes.
+data WorkerPool = WorkerPool
+  { wpExe :: !FilePath
+  , wpArgs :: ![String]
+  , wpSem :: !QSem
+  , wpIdle :: !(MVar [(Handle, Handle, Process.ProcessHandle)])
+  }
+
+-- | Create a pool for @exe args@ with at most @size@ concurrent
+-- checkouts. No process starts until the first checkout.
+newWorkerPool :: FilePath -> [String] -> Int -> IO WorkerPool
+newWorkerPool exe args size = do
+  sem <- newQSem (max 1 size)
+  idle <- newMVar []
+  return WorkerPool
+    { wpExe = exe
+    , wpArgs = args
+    , wpSem = sem
+    , wpIdle = idle
+    }
+
+-- | Idle worker count (for status and tests).
+workerPoolIdleCount :: WorkerPool -> IO Int
+workerPoolIdleCount pool = length <$> readMVar (wpIdle pool)
+
+-- | Close every idle worker process. Checked-out workers drain on
+-- their own 'withPooledWorker' scope.
+closeWorkerPool :: WorkerPool -> IO ()
+closeWorkerPool pool = do
+  workers <- MVar.modifyMVar (wpIdle pool) (\ws -> return ([], ws))
+  mapM_ closeWorker workers
+  where
+    closeWorker (hin, hout, ph) = do
+      _ <- try (hClose hin) :: IO (Either SomeException ())
+      _ <- try (hClose hout) :: IO (Either SomeException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      return ()
+
+-- | Start one worker process with line-buffered pipes.
+spawnWorker :: WorkerPool -> IO (Either String (Handle, Handle, Process.ProcessHandle))
+spawnWorker pool = do
+  res <- try (Process.createProcess (Process.proc (wpExe pool) (wpArgs pool))
+    { Process.std_in = Process.CreatePipe
+    , Process.std_out = Process.CreatePipe
+    , Process.std_err = Process.Inherit
+    , Process.close_fds = True
+    }) :: IO (Either SomeException (Maybe Handle, Maybe Handle, Maybe Handle, Process.ProcessHandle))
+  case res of
+    Left ex -> return (Left ("worker spawn failed: " ++ show ex))
+    Right (mIn, mOut, _, ph) -> case (mIn, mOut) of
+      (Just hin, Just hout) -> do
+        bufRes <- try (hSetBuffering hin LineBuffering >> hSetBuffering hout LineBuffering)
+          :: IO (Either SomeException ())
+        case bufRes of
+          Left ex -> do
+            closeTriple (hin, hout, ph)
+            return (Left ("worker buffering failed: " ++ show ex))
+          Right () -> return (Right (hin, hout, ph))
+      _ -> return (Left "worker pipes unavailable")
+  where
+    closeTriple (hin, hout, ph) = do
+      _ <- try (hClose hin) :: IO (Either SomeException ())
+      _ <- try (hClose hout) :: IO (Either SomeException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      return ()
+
+-- | Check out one worker, run the action on its @(stdin, stdout)@
+-- handles, and return a live worker to the idle set. Transport or
+-- action failures drop the worker and report 'Left'.
+withPooledWorker :: WorkerPool -> (Handle -> Handle -> IO (Either String a)) -> IO (Either String a)
+withPooledWorker pool action =
+  bracket_ (waitQSem (wpSem pool)) (signalQSem (wpSem pool)) $ do
+    idle <- MVar.modifyMVar (wpIdle pool) $ \ws -> case ws of
+      (w : rest) -> return (rest, Just w)
+      [] -> return ([], Nothing)
+    triple <- case idle of
+      Just w -> return (Right w)
+      Nothing -> spawnWorker pool
+    case triple of
+      Left why -> return (Left why)
+      Right worker@(hin, hout, ph) -> do
+        res <- (action hin hout)
+          `catch` (\ex -> return (Left ("worker action failed: " ++ show (ex :: SomeException))))
+        case res of
+          Left why -> do
+            dropWorker worker
+            return (Left why)
+          Right a -> do
+            exitState <- Process.getProcessExitCode ph
+            case exitState of
+              Just _ -> do
+                dropWorker worker
+                return (Left "worker exited during request")
+              Nothing -> do
+                modifyMVar_ (wpIdle pool) (return . (worker :))
+                return (Right a)
+  where
+    dropWorker (hin, hout, ph) = do
+      _ <- try (hClose hin) :: IO (Either SomeException ())
+      _ <- try (hClose hout) :: IO (Either SomeException ())
+      _ <- try (Process.terminateProcess ph) :: IO (Either SomeException ())
+      return ()
+
+-- | Send one request line and read one response line over a pooled
+-- worker: the framing both ends of a @--worker@ loop speak.
+requestWorkerLine :: WorkerPool -> String -> IO (Either String String)
+requestWorkerLine pool line = withPooledWorker pool $ \hin hout -> do
+  res <- try (hPutStrLn hin line >> hFlush hin >> hGetLine hout)
+    :: IO (Either SomeException String)
+  case res of
+    Left ex -> return (Left ("worker round-trip failed: " ++ show ex))
+    Right resp -> return (Right resp)
+
+-- | Optional Stage-2 worker executable from the environment. 'Nothing'
+-- keeps the daemon on the one-shot runner path with zero behavior
+-- change.
+resolveStage2WorkerExe :: IO (Maybe FilePath)
+resolveStage2WorkerExe = do
+  raw <- lookupEnv "GHC_JVM_STAGE2_WORKER_EXE"
+  case raw of
+    Just p | not (null (trim p)) -> return (Just (trim p))
+    _ -> return Nothing
+
+-- | Recognize a Stage-2-shaped compile request: no piped stdin, an
+-- explicit @-o@ output, every input a @.jstg@ document, and no
+-- tabs\/newlines in paths (the tab-framed worker line cannot carry
+-- them). Returns @(outJar, jstgInputs)@ with client-absolute paths.
+-- Anything else is 'Nothing' and falls through to the one-shot
+-- runner, so unrecognized requests never change behavior.
+stage2WorkerRequest :: FilePath -> [String] -> BS.ByteString -> Maybe (FilePath, [FilePath])
+stage2WorkerRequest clientCwd argv stdinBytes
+  | not (BS.null stdinBytes) = Nothing
+  | otherwise = do
+      (outRel, inputsRel) <- splitOut argv
+      guardJust (not (null inputsRel))
+      guardJust (all isJstgInput inputsRel)
+      guardJust (all noBreaks (outRel : inputsRel))
+      let out = resolveClientPath clientCwd outRel
+          inputs = map (resolveClientPath clientCwd) inputsRel
+      guardJust (all noBreaks (out : inputs))
+      return (out, inputs)
+  where
+    guardJust True = Just ()
+    guardJust False = Nothing
+    noBreaks s = not (null s) && all (\c -> c /= '\t' && c /= '\n' && c /= '\r') s
+    isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
+    splitOut :: [String] -> Maybe (FilePath, [FilePath])
+    splitOut = go Nothing []
+      where
+        go out acc [] = fmap (\o -> (o, reverse acc)) out
+        go _ _ ("-o" : []) = Nothing
+        go _ acc ("-o" : o : rest) = go (Just o) acc rest
+        go out acc (a : rest)
+          | "-" `isPrefixOf` a = go out acc rest
+          | otherwise = go out (a : acc) rest
+
 writeFrame :: CInt -> Word8 -> BS.ByteString -> IO (Either String ())
 writeFrame fd tag payload =
   BS.useAsCStringLen payload $ \(ptr, len) -> do
@@ -639,12 +1083,14 @@ readFrame fd =
 
 -- ------------------------------------------------------------ daemon server
 
-formatStatusJson :: Int -> Int -> Int -> DaemonState -> BS.ByteString
-formatStatusJson pid maxJobs warmEntries st =
+formatStatusJson :: Int -> Int -> Int -> Int -> Int -> DaemonState -> BS.ByteString
+formatStatusJson pid maxJobs warmEntries cacheEntries cacheBytes st =
   let json =
         "{\"active_jobs\":" ++ show (dsActiveJobs st)
           ++ ",\"cache_hits\":" ++ show (dsCacheHits st)
           ++ ",\"completed_jobs\":" ++ show (dsCompletedJobs st)
+          ++ ",\"jar_cache_bytes\":" ++ show cacheBytes
+          ++ ",\"jar_cache_entries\":" ++ show cacheEntries
           ++ ",\"max_jobs\":" ++ show maxJobs
           ++ ",\"peak_active_jobs\":" ++ show (dsPeakActiveJobs st)
           ++ ",\"pid\":" ++ show pid
@@ -705,6 +1151,16 @@ runDaemonServe locateRepo runner cfg = do
             + length (pbcDepEntries bootCache)
             + length (pbcRtsEntries bootCache)
     sem <- newQSem maxJobs
+    -- Wave 18 warm layers: the content-addressed artifact cache plus
+    -- an optional persistent Stage-2 worker pool (only when
+    -- @GHC_JVM_STAGE2_WORKER_EXE@ names a @--worker@ binary; unset
+    -- keeps the one-shot runner path with zero behavior change).
+    compilerId <- resolveDefaultCompilerId
+    jarCache <- newJarCache (Just (takeDirectory sockPath </> "jar-cache"))
+    mWorkerExe <- resolveStage2WorkerExe
+    stage2Pool <- case mWorkerExe of
+      Just exe -> fmap Just (newWorkerPool exe ["--worker"] maxJobs)
+      Nothing -> return Nothing
     now0 <- getMonotonicTimeNSec
     stateVar <- newMVar DaemonState
       { dsActiveJobs = 0
@@ -723,9 +1179,10 @@ runDaemonServe locateRepo runner cfg = do
     let cleanupSocket = do
           c_ghcd_close_fd listenFd
           _ <- withCString sockPath c_ghcd_unlink_socket
+          maybe (return ()) closeWorkerPool stage2Pool
           return ()
     (`finally` cleanupSocket) $ do
-      acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar
+      acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
       waitForActiveJobs stateVar
 
 waitForActiveJobs :: MVar DaemonState -> IO ()
@@ -746,8 +1203,11 @@ acceptLoop
   -> PreloadedBootCache
   -> QSem
   -> MVar DaemonState
+  -> MVar JarCache
+  -> String
+  -> Maybe WorkerPool
   -> IO ()
-acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar = do
+acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool = do
   st0 <- readMVar stateVar
   if dsStopping st0 && dsActiveJobs st0 == 0
     then return ()
@@ -764,16 +1224,46 @@ acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem sta
                   || (dsActiveJobs st == 0 && idleElapsedMs >= idleMs)
           if shouldExit
             then return ()
-            else acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar
+            else acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
         else if clientFd < 0
           then return ()
           else do
             now <- getMonotonicTimeNSec
             modifyMVar_ stateVar (\st -> return (if dsStopping st then st else st { dsLastActivityNs = now }))
             _ <- forkIO $
-              handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
+              handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
                 `finally` c_ghcd_close_fd clientFd
-            acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar
+            acceptLoop runner listenFd pid maxJobs idleMs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool
+
+-- | Serve one Stage-2-shaped request through the warm worker pool.
+-- 'Nothing' means the pool is absent, the request is not
+-- Stage-2-shaped, or the worker failed: the caller falls through to
+-- the one-shot runner, so unconfigured requests never change
+-- behavior.
+tryStage2Worker :: Maybe WorkerPool -> FilePath -> [String] -> BS.ByteString -> IO (Maybe (Int, BS.ByteString, BS.ByteString))
+tryStage2Worker Nothing _ _ _ = return Nothing
+tryStage2Worker (Just pool) clientCwd normArgv stdinBytes =
+  case stage2WorkerRequest clientCwd normArgv stdinBytes of
+    Nothing -> return Nothing
+    Just (outJar, inputs) -> do
+      let line = outJar ++ "\t" ++ intercalate "\t" inputs
+      resp <- requestWorkerLine pool line
+      case resp of
+        Left _ -> return Nothing
+        Right out -> case parseWorkerOk out of
+          Nothing -> return Nothing
+          Just size -> do
+            content <- try (BS.readFile outJar) :: IO (Either IOException BS.ByteString)
+            case content of
+              Left _ -> return Nothing
+              Right bs
+                | BS.length bs == size -> return (Just (0, bs, BS.empty))
+                | otherwise -> return Nothing
+  where
+    parseWorkerOk :: String -> Maybe Int
+    parseWorkerOk out = case Prelude.words out of
+      ["OK", sizeText] -> readMaybe sizeText
+      _ -> Nothing
 
 handleClient
   :: CompilerJobRunner
@@ -785,15 +1275,19 @@ handleClient
   -> PreloadedBootCache
   -> QSem
   -> MVar DaemonState
+  -> MVar JarCache
+  -> String
+  -> Maybe WorkerPool
   -> IO ()
-handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar = do
+handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar jarCache compilerId stage2Pool = do
   frameResult <- readFrame clientFd
   case frameResult of
     Left _ -> return ()
     Right (tag, payload)
       | tag == tagStatusReq -> do
           st <- readMVar stateVar
-          _ <- writeFrame clientFd tagStatusResp (formatStatusJson pid maxJobs warmEntries st)
+          (entries, bytes, _) <- jarCacheStats jarCache
+          _ <- writeFrame clientFd tagStatusResp (formatStatusJson pid maxJobs warmEntries entries bytes st)
           return ()
       | tag == tagStopReq -> do
           now <- getMonotonicTimeNSec
@@ -810,44 +1304,92 @@ handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
               return ()
             Right (clientCwd, rawArgv, stdinBytes) -> do
               let normArgv = normalizeDaemonArgv rawArgv
-              (code, outBs, errBs) <- bracket_ (waitQSem sem) (signalQSem sem) $ do
-                modifyMVar_ stateVar $ \st -> do
-                  now <- getMonotonicTimeNSec
-                  let active' = dsActiveJobs st + 1
-                      peak' = max (dsPeakActiveJobs st) active'
-                  return st
-                    { dsActiveJobs = active'
-                    , dsPeakActiveJobs = peak'
-                    , dsLastActivityNs = now
-                    }
-                jobResult <- try (runner repo (Just bootCache) clientCwd normArgv stdinBytes)
-                  :: IO (Either SomeException (Int, BS.ByteString, BS.ByteString, Bool))
-                case jobResult of
-                  Left ex -> do
-                    modifyMVar_ stateVar $ \st -> do
-                      now <- getMonotonicTimeNSec
-                      return st
-                        { dsActiveJobs = max 0 (dsActiveJobs st - 1)
-                        , dsCompletedJobs = dsCompletedJobs st + 1
-                        , dsLastActivityNs = now
-                        }
-                    let msg = "jvm-unknown-java25-ghc: internal daemon error: " ++ show ex ++ "\n"
-                        errBytes = case encodeUtf8 msg of
-                          Right b -> b
-                          Left _ -> BS.empty
-                    return (1, BS.empty, errBytes)
-                  Right (c, o, e, hitCache) -> do
-                    modifyMVar_ stateVar $ \st -> do
-                      now <- getMonotonicTimeNSec
-                      return st
-                        { dsActiveJobs = max 0 (dsActiveJobs st - 1)
-                        , dsCompletedJobs = dsCompletedJobs st + 1
-                        , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
-                        , dsLastActivityNs = now
-                        }
-                    return (c, o, e)
-              _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
-              return ()
+                  key = jarCacheKey compilerId clientCwd normArgv stdinBytes
+              cached <- lookupJarCache jarCache key
+              case cached of
+                Just triple -> completeRequest triple True
+                Nothing -> do
+                  staged <- withActiveJob
+                    (tryStage2Worker stage2Pool clientCwd normArgv stdinBytes)
+                  case staged of
+                    Just triple@(c, o, e) -> do
+                      when (c == 0) (insertJarCache jarCache key c o e)
+                      completeRequest triple False
+                    Nothing -> do
+                      (code, outBs, errBs) <- runOneShot clientCwd normArgv stdinBytes
+                      when (code == 0) (insertJarCache jarCache key code outBs errBs)
+                      _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
+                      return ()
+              where
+                -- | Record a finished request (cache hit or warm-worker
+                -- result) that never became an active runner job.
+                completeRequest (c, o, e) hitCache = do
+                  modifyMVar_ stateVar $ \st -> do
+                    now <- getMonotonicTimeNSec
+                    return st
+                      { dsCompletedJobs = dsCompletedJobs st + 1
+                      , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
+                      , dsLastActivityNs = now
+                      }
+                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp c o e)
+                  return ()
+                -- | Run an action as a bounded active job with
+                -- peak\/idle accounting, even when it fails.
+                withActiveJob action = bracket_ (waitQSem sem) (signalQSem sem) $ do
+                  modifyMVar_ stateVar $ \st -> do
+                    now <- getMonotonicTimeNSec
+                    let active' = dsActiveJobs st + 1
+                        peak' = max (dsPeakActiveJobs st) active'
+                    return st
+                      { dsActiveJobs = active'
+                      , dsPeakActiveJobs = peak'
+                      , dsLastActivityNs = now
+                      }
+                  res <- action `finally` modifyMVar_ stateVar (\st -> do
+                    now <- getMonotonicTimeNSec
+                    return st
+                      { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+                      , dsLastActivityNs = now
+                      })
+                  return res
+                -- | The historical one-shot runner path, unchanged.
+                runOneShot clientCwd0 normArgv0 stdinBytes0 =
+                  bracket_ (waitQSem sem) (signalQSem sem) $ do
+                  modifyMVar_ stateVar $ \st -> do
+                    now <- getMonotonicTimeNSec
+                    let active' = dsActiveJobs st + 1
+                        peak' = max (dsPeakActiveJobs st) active'
+                    return st
+                      { dsActiveJobs = active'
+                      , dsPeakActiveJobs = peak'
+                      , dsLastActivityNs = now
+                      }
+                  jobResult <- try (runner repo (Just bootCache) clientCwd0 normArgv0 stdinBytes0)
+                    :: IO (Either SomeException (Int, BS.ByteString, BS.ByteString, Bool))
+                  case jobResult of
+                    Left ex -> do
+                      modifyMVar_ stateVar $ \st -> do
+                        now <- getMonotonicTimeNSec
+                        return st
+                          { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+                          , dsCompletedJobs = dsCompletedJobs st + 1
+                          , dsLastActivityNs = now
+                          }
+                      let msg = "jvm-unknown-java25-ghc: internal daemon error: " ++ show ex ++ "\n"
+                          errBytes = case encodeUtf8 msg of
+                            Right b -> b
+                            Left _ -> BS.empty
+                      return (1, BS.empty, errBytes)
+                    Right (c, o, e, hitCache) -> do
+                      modifyMVar_ stateVar $ \st -> do
+                        now <- getMonotonicTimeNSec
+                        return st
+                          { dsActiveJobs = max 0 (dsActiveJobs st - 1)
+                          , dsCompletedJobs = dsCompletedJobs st + 1
+                          , dsCacheHits = dsCacheHits st + (if hitCache then 1 else 0)
+                          , dsLastActivityNs = now
+                          }
+                      return (c, o, e)
       | otherwise -> return ()
 
 -- ------------------------------------------------------------ thin client

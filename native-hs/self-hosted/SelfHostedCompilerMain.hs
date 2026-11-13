@@ -28,7 +28,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
-import System.IO (hPutStrLn, stderr)
+import System.IO (BufferMode (..), hFlush, hGetLine, hIsEOF, hPutStrLn, hSetBuffering, stderr, stdin, stdout)
 import Text.Read (readMaybe)
 
 import EnvelopePackager
@@ -81,13 +81,39 @@ usageBanner =
     , "  --src-hash <HEX>      Override 64-hex source digest"
     , "  --version             Print version banner and exit"
     , "  --help                Print this usage text and exit"
+    , "  --worker              Line-framed request/response compile loop"
+    , "                        (stdin: <OUT.jar><TAB><IN.jstg>... per line;"
+    , "                        stdout: OK <bytes> or ERR <message> per line;"
+    , "                        EOF ends the loop without JVM/RTS restart)"
     ]
 
 data CliMode
   = ModeVersion
   | ModeHelp
   | ModeCompile !CliOptions
+  | ModeWorker !WorkerOptions
   deriving (Show, Eq)
+
+-- | Persistent worker configuration: the compile flags shared by every
+-- request the line-framed loop serves.
+data WorkerOptions = WorkerOptions
+  { woPrune :: !Bool
+  , woPureHaskellPrune :: !Bool
+  , woOptLevel :: !String
+  , woRepoRoot :: !FilePath
+  , woDocHash :: !String
+  , woSrcHash :: !String
+  } deriving (Show, Eq)
+
+defaultWorkerOptions :: WorkerOptions
+defaultWorkerOptions = WorkerOptions
+  { woPrune = False
+  , woPureHaskellPrune = False
+  , woOptLevel = "-O1"
+  , woRepoRoot = "."
+  , woDocHash = defaultDocHash
+  , woSrcHash = defaultSrcHash
+  }
 
 data CliOptions = CliOptions
   { optOutJar :: !(Maybe FilePath)
@@ -116,6 +142,8 @@ parseCliArgs :: [String] -> Either String CliMode
 parseCliArgs ["--version"] = Right ModeVersion
 parseCliArgs ["--help"] = Right ModeHelp
 parseCliArgs ["-h"] = Right ModeHelp
+parseCliArgs ["--worker"] = Right (ModeWorker defaultWorkerOptions)
+parseCliArgs ("--worker" : rest) = goWorker defaultWorkerOptions rest
 parseCliArgs rawArgs = go defaultOptions rawArgs
   where
     go opts [] =
@@ -164,6 +192,42 @@ parseCliArgs rawArgs = go defaultOptions rawArgs
       | isJstgPath src = go (opts { optInputs = src : optInputs opts }) rest
       | otherwise =
           Left ("unsupported input (expected .jstg.json, .jstg, or -): " ++ src)
+
+-- | Worker flag parsing: compile flags are shared by every request;
+-- positional inputs are refused (they arrive per line on stdin
+-- instead).
+goWorker :: WorkerOptions -> [String] -> Either String CliMode
+goWorker wopts [] = Right (ModeWorker wopts)
+goWorker wopts ("--prune" : rest) =
+  goWorker (wopts { woPrune = True }) rest
+goWorker wopts ("--pure-haskell-prune" : rest) =
+  goWorker (wopts { woPrune = True, woPureHaskellPrune = True }) rest
+goWorker wopts ("-O" : rest) = goWorker (wopts { woOptLevel = "-O1" }) rest
+goWorker wopts ("-O0" : rest) = goWorker (wopts { woOptLevel = "-O0" }) rest
+goWorker wopts ("-O1" : rest) = goWorker (wopts { woOptLevel = "-O1" }) rest
+goWorker wopts ("-O2" : rest) = goWorker (wopts { woOptLevel = "-O2" }) rest
+goWorker _ (flag@('-' : 'O' : _) : _) =
+  Left ("unsupported optimization flag: " ++ flag)
+goWorker _ ["--repo-root"] = Left "missing argument after --repo-root"
+goWorker wopts ("--repo-root" : root : rest)
+  | null root = Left "empty path after --repo-root"
+  | otherwise = goWorker (wopts { woRepoRoot = root }) rest
+goWorker _ ["--doc-hash"] = Left "missing argument after --doc-hash"
+goWorker wopts ("--doc-hash" : h : rest) =
+  goWorker (wopts { woDocHash = h }) rest
+goWorker _ ["--src-hash"] = Left "missing argument after --src-hash"
+goWorker wopts ("--src-hash" : h : rest) =
+  goWorker (wopts { woSrcHash = h }) rest
+goWorker _ ["-i"] = Left "missing directory after -i"
+goWorker wopts (('-' : 'i' : dir) : rest)
+  | null dir = Left "empty include directory in -i"
+  | otherwise = goWorker wopts rest
+goWorker _ ("-" : _) =
+  Left "stdin (-) is not a worker flag (send requests on stdin instead)"
+goWorker _ (flag@('-' : _) : _) =
+  Left ("unrecognized option: " ++ flag)
+goWorker _ (src : _) =
+  Left ("worker takes no positional inputs (got " ++ src ++ "); send <OUT><TAB><IN..> lines on stdin")
 
 isJstgPath :: FilePath -> Bool
 isJstgPath p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
@@ -616,6 +680,93 @@ assemblePrunedPureHaskell bootBytes storedBytes depBytes user rtsEntries nativeE
   let combined = userKept ++ bootKept ++ prunedRaws ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
   writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined
 
+-- | Maximum worker request line length (1 MiB): longer lines
+-- refuse instead of accumulating unbounded input.
+maxWorkerLineLen :: Int
+maxWorkerLineLen = 1048576
+
+-- | Split a worker request line on tabs.
+-- Format: @<OUT.jar>\\t<IN.jstg>[\\t<IN.jstg>...]@.
+splitWorkerLine :: String -> [String]
+splitWorkerLine [] = [""]
+splitWorkerLine s = case break (== '\t') s of
+  (field, []) -> [field]
+  (field, _ : rest) -> field : splitWorkerLine rest
+
+-- | Single-line refusal text: control characters become spaces and
+-- the message is bounded, so one bad request can never break the
+-- line framing for the next one.
+sanitizeWorkerMsg :: String -> String
+sanitizeWorkerMsg = take 1000 . map clean
+  where
+    clean c
+      | isControl c = ' '
+      | otherwise = c
+
+-- | Persistent worker request/response loop (Wave 18 Track W18-2a):
+-- serve many @.jstg -> .jar@ compilations in one warm process,
+-- without JVM\/RTS cold-start per module. Stdin carries one
+-- tab-framed request per line; stdout carries one @OK \<bytes>@ or
+-- @ERR \<message>@ line per request; EOF ends the loop. A failure in
+-- one request never poisons the next: every line compiles through
+-- the same 'compileToJarBytes' path as one-shot mode.
+runWorkerLoop :: WorkerOptions -> IO ()
+runWorkerLoop wopts = do
+  hSetBuffering stdin LineBuffering
+  hSetBuffering stdout LineBuffering
+  loop
+  where
+    loop :: IO ()
+    loop = do
+      eofRes <- try (hIsEOF stdin) :: IO (Either IOException Bool)
+      case eofRes of
+        Left _ -> exitSuccess
+        Right True -> exitSuccess
+        Right False -> do
+          lineRes <- try (hGetLine stdin) :: IO (Either IOException String)
+          case lineRes of
+            Left _ -> exitSuccess
+            Right line -> do
+              resp <- serveWorkerLine wopts line
+              outRes <- try (hPutStrLn stdout resp >> hFlush stdout)
+                :: IO (Either IOException ())
+              case outRes of
+                Left _ -> exitSuccess
+                Right () -> loop
+
+-- | Serve one worker request line.
+serveWorkerLine :: WorkerOptions -> String -> IO String
+serveWorkerLine wopts line
+  | length line > maxWorkerLineLen = return "ERR request line too long"
+  | otherwise = case splitWorkerLine line of
+      [] -> return "ERR empty request"
+      [_] -> return "ERR missing inputs"
+      (out : inputs)
+        | null out -> return "ERR empty output path"
+        | any null inputs -> return "ERR empty input path"
+        | any (any isControl) (out : inputs) -> return "ERR bad path"
+        | not (all isJstgPath inputs) -> return "ERR unsupported input"
+        | otherwise -> do
+            jarRes <- compileToJarBytes CliOptions
+              { optOutJar = Just out
+              , optPrune = woPrune wopts
+              , optPureHaskellPrune = woPureHaskellPrune wopts
+              , optOptLevel = woOptLevel wopts
+              , optRepoRoot = woRepoRoot wopts
+              , optDocHash = woDocHash wopts
+              , optSrcHash = woSrcHash wopts
+              , optInputs = inputs
+              }
+            case jarRes of
+              Left why -> return ("ERR " ++ sanitizeWorkerMsg why)
+              Right jarBytes -> do
+                writeRes <- try (BS.writeFile out jarBytes)
+                  :: IO (Either IOException ())
+                case writeRes of
+                  Left err ->
+                    return ("ERR cannot write output: " ++ sanitizeWorkerMsg (show err))
+                  Right () -> return ("OK " ++ show (BS.length jarBytes))
+
 main :: IO ()
 main = do
   rawArgs <- getArgs
@@ -629,6 +780,8 @@ main = do
     Right ModeHelp -> do
       putStr usageBanner
       exitSuccess
+    Right (ModeWorker wopts) ->
+      runWorkerLoop wopts
     Right (ModeCompile opts) -> do
       let outPath = case optOutJar opts of
             Just p -> p
