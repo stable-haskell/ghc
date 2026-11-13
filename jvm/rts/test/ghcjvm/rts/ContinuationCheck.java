@@ -82,8 +82,8 @@ public final class ContinuationCheck {
     StoreHandler(Object result) { this.result = result; }
     @Override public int run(int label, Fiber f) {
       check("handler gets a two-formal captured function", f.r[0] instanceof Pap pap
-          && pap.arityLeft == 2 && pap.refs.length == 1
-          && pap.refs[0] instanceof ContinuationCapture);
+          && pap.arityLeft == 2 && pap.refCount() == 1
+          && pap.refAt(0) instanceof ContinuationCapture);
       continuation = (Pap) f.r[0];
       calls++;
       mask = f.mask;
@@ -407,7 +407,7 @@ public final class ContinuationCheck {
     capturing.next = new Abort(tag, store.entry).entry;
     check("T23513 capture stores reusable function", Dispatcher.run(capturing) == Abi.DONE
         && store.calls == 1 && store.mask == Abi.MASKED_INTERRUPTIBLE
-        && store.continuation.refs[0] instanceof ContinuationCapture cap && !cap.adjustsMask());
+        && store.continuation.refAt(0) instanceof ContinuationCapture cap && !cap.adjustsMask());
 
     ArrayList<CatchMaskResult> results = new ArrayList<>();
     for (CatchMaskCase c : cases) {
@@ -662,7 +662,7 @@ public final class ContinuationCheck {
     abort.enqueueAsync(request);
     check("abort publishes rooted work then unmasks", ContinuationOps.control0(abort, tag, handler.entry) == Abi.CONTINUE
         && abort.mask == Abi.UNMASKED && abort.r[0] instanceof Pap work
-        && work.refs.length == 2 && work.refs[0] == handler.entry && work.refs[1] instanceof Pap
+        && work.refCount() == 2 && work.refAt(0) == handler.entry && work.refAt(1) instanceof Pap
         && abort.r[1] == null);
     check("abort polls before handler", Dispatcher.run(abort) == Abi.DONE
         && request.delivered() && handler.calls == 0 && outerCatch.calls == 1);

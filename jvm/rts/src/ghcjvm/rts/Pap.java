@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
@@ -34,14 +35,38 @@ public final class Pap {
   public final Info info;
   /** The function entry ({@link Info} of kind {@link Abi#FUNCTION}). */
   public final Info fun;
-  /** Captured word-lane arguments. */
+  /**
+   * Captured word-lane arguments (array-backed shape only; {@link #EMPTY_WORDS}
+   * when {@link #isFlatEnv}). Never null; recursive {@code unsafeSharingEnv}
+   * groups share these array references while filling elements post-construction.
+   */
   public final long[] words;
-  /** Captured reference-lane arguments. */
+  /**
+   * Captured reference-lane arguments (array-backed shape only; {@link #EMPTY_REFS}
+   * when {@link #isFlatEnv}). Never null; see {@link #words}.
+   */
   public final Object[] refs;
   /** Representation of each captured argument, in order. */
   public final byte[] argReps;
   /** Arguments still required before {@link #fun} can enter. */
   public final int arityLeft;
+
+  /**
+   * W11-5 flat inline captures for {@code nw <= 2 && nr <= 2}: when {@link #nwFlat}
+   * (and {@link #nrFlat}) are {@code >= 0} the captures live in {@link #w0}/{@link #w1}/
+   * {@link #r0}/{@link #r1} with zero lane arrays ({@link #words} is {@link #EMPTY_WORDS},
+   * {@link #refs} is {@link #EMPTY_REFS}); {@code -1} selects the array-backed shape.
+   * The class stays a single monolithic {@code final} class (Loader allowlist is
+   * class-granular) and {@link #unsafeSharingEnv} groups stay 100% array-backed.
+   */
+  private final long w0;
+  private final long w1;
+  private final Object r0;
+  private final Object r1;
+  /** Flat word-lane count, or {@code -1} when array-backed. */
+  private final byte nwFlat;
+  /** Flat reference-lane count, or {@code -1} when array-backed. */
+  private final byte nrFlat;
 
   public Pap(Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
     this(info, fun, words, refs, argReps, arityLeft, true);
@@ -97,6 +122,80 @@ public final class Pap {
     this.refs = cloneArrays ? refs.clone() : refs;
     this.argReps = cloneArrays ? argReps.clone() : argReps;
     this.arityLeft = arityLeft;
+    // Array-backed shape: flat fields are inert and the shape tags read -1.
+    // The public cloning constructor intentionally stays array-backed (even for
+    // tiny lanes): existing checks read pap.words/pap.refs directly (identity,
+    // length and element assertions) and exotic reps must survive verbatim.
+    this.w0 = 0L;
+    this.w1 = 0L;
+    this.r0 = null;
+    this.r1 = null;
+    this.nwFlat = -1;
+    this.nrFlat = -1;
+  }
+
+  /**
+   * W11-5 flat construction: captures live in fields, lane arrays stay the shared
+   * empty singletons. Callers must pass an immutable {@code argReps} (the shared
+   * {@link #canonicalReps} instances); it is stored by reference, never cloned.
+   */
+  private Pap(
+      Info info,
+      Info fun,
+      long w0,
+      long w1,
+      Object r0,
+      Object r1,
+      byte nwFlat,
+      byte nrFlat,
+      byte[] argReps,
+      int arityLeft) {
+    if (info == null || info.kind != Abi.PAP) {
+      throw new IllegalArgumentException("PAP requires a PAP Info");
+    }
+    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
+      throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
+    }
+    if (argReps == null) {
+      throw new IllegalArgumentException("PAP requires non-null env arrays");
+    }
+    if (nwFlat < 0 || nwFlat > 2 || nrFlat < 0 || nrFlat > 2) {
+      throw new IllegalArgumentException("flat shape out of range 0..2");
+    }
+    if (argReps.length != nwFlat + nrFlat) {
+      throw new IllegalArgumentException("argReps length must equal words+refs");
+    }
+    this.info = info;
+    this.fun = fun;
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.w0 = w0;
+    this.w1 = w1;
+    this.r0 = r0;
+    this.r1 = r1;
+    this.nwFlat = nwFlat;
+    this.nrFlat = nrFlat;
+    this.argReps = argReps;
+    this.arityLeft = arityLeft;
+  }
+
+  /** Whether this PAP stores its captures in flat fields (no lane arrays). */
+  boolean isFlatEnv() {
+    return nwFlat >= 0;
+  }
+
+  /**
+   * Backing word array for zero-copy lane sharing, or {@code null} when flat
+   * (no array exists). Same-package undersaturated paths use this to preserve
+   * the W9-4 zero-growth sharing identity for array-backed sources.
+   */
+  long[] arrayWordsOrNull() {
+    return nwFlat >= 0 ? null : words;
+  }
+
+  /** Backing reference array for zero-copy lane sharing, or {@code null} when flat. */
+  Object[] arrayRefsOrNull() {
+    return nrFlat >= 0 ? null : refs;
   }
 
   static final long[] EMPTY_WORDS = new long[0];
@@ -322,32 +421,50 @@ public final class Pap {
 
   /**
    * W11-0 seam: read the captured lanes through methods instead of the
-   * {@link #words}/{@link #refs} fields. Backed by the arrays today; W11-5
-   * switches the storage to flat fields behind these exact methods. The
-   * fields stay public because recursive {@code unsafeSharingEnv} groups
-   * still share them.
+   * {@link #words}/{@link #refs} fields. W11-5 flat PAPs ({@code nw <= 2 &&
+   * {@code nr <= 2}) serve these from fields with no array traffic; larger
+   * and {@code unsafeSharingEnv} PAPs stay array-backed. The fields stay
+   * public because recursive {@code unsafeSharingEnv} groups still share them.
    */
   public int wordCount() {
-    return words.length;
+    return nwFlat >= 0 ? nwFlat : words.length;
   }
 
   /** W11-0 seam: captured word-lane argument at {@code index}. */
   public long wordAt(int index) {
+    if (nwFlat >= 0) {
+      Objects.checkIndex(index, nwFlat);
+      return index == 0 ? w0 : w1;
+    }
     return words[index];
   }
 
   /** W11-0 seam: number of captured reference-lane arguments. */
   public int refCount() {
-    return refs.length;
+    return nrFlat >= 0 ? nrFlat : refs.length;
   }
 
   /** W11-0 seam: captured reference-lane argument at {@code index}. */
   public Object refAt(int index) {
+    if (nrFlat >= 0) {
+      Objects.checkIndex(index, nrFlat);
+      return index == 0 ? r0 : r1;
+    }
     return refs[index];
   }
 
   /** W11-0 seam: bulk copy of the captured word lane into {@code dst}. */
   public void copyWordsInto(long[] dst, int dstPos) {
+    if (nwFlat >= 0) {
+      // Flat: unrolled field stores, zero array loops and zero arraycopy.
+      if (nwFlat >= 1) {
+        dst[dstPos] = w0;
+      }
+      if (nwFlat == 2) {
+        dst[dstPos + 1] = w1;
+      }
+      return;
+    }
     if (words.length > 0) {
       System.arraycopy(words, 0, dst, dstPos, words.length);
     }
@@ -355,6 +472,16 @@ public final class Pap {
 
   /** W11-0 seam: bulk copy of the captured reference lane into {@code dst}. */
   public void copyRefsInto(Object[] dst, int dstPos) {
+    if (nrFlat >= 0) {
+      // Flat: unrolled field stores, zero array loops and zero arraycopy.
+      if (nrFlat >= 1) {
+        dst[dstPos] = r0;
+      }
+      if (nrFlat == 2) {
+        dst[dstPos + 1] = r1;
+      }
+      return;
+    }
     if (refs.length > 0) {
       System.arraycopy(refs, 0, dst, dstPos, refs.length);
     }
@@ -378,64 +505,94 @@ public final class Pap {
   }
 
   /**
-   * W11-0 seam: a PAP with no captured arguments ({@code arityLeft} formals
-   * left). Delegates to {@link #adopt} with the shared empty arrays; W11-5
-   * switches the body to zero-array flat storage.
+   * Lane mask of {@code reps}: bit {@code i} iff index {@code i} holds the
+   * reference lane. Non-{@link Abi#REP_REF} entries (every word rep, including
+   * exotic ones such as {@link Abi#REP_WORD}) classify as word lane, matching
+   * the {@link #concatReps} convention; runtime-built prefixes are lane-only
+   * ({@link Abi#REP_REF} vs {@link Abi#REP_INT}) and map exactly.
    */
-  public static Pap of0(Info info, Info fun, int arityLeft) {
-    checkSmallCapture(info, fun, EMPTY_REPS, arityLeft, 0);
-    return adopt(info, fun, EMPTY_WORDS, EMPTY_REFS, EMPTY_REPS, arityLeft);
+  private static int laneMask(byte[] reps) {
+    int mask = 0;
+    for (int i = 0; i < reps.length; i++) {
+      if (reps[i] == Abi.REP_REF) {
+        mask |= (1 << i);
+      }
+    }
+    return mask;
   }
 
   /**
-   * W11-0 seam: one captured word. {@code argReps} is stored by reference
-   * (never mutated or cloned): pass an immutable template such as {@link
-   * #canonicalReps}. W11-5 switches the body to flat storage.
+   * W11-5 flat small-capture factory core: zero {@code long[]} and zero
+   * {@code Object[]} allocation. The caller's {@code argReps} is validated
+   * for length but not stored: the reps are normalized to the shared
+   * {@link #canonicalReps} instance (always available since {@code len <= 4}),
+   * which is byte-identical whenever the caller already passed lane-only
+   * reps ({@link Abi#REP_REF}/{@link Abi#REP_INT}); exotic word reps normalize
+   * to {@link Abi#REP_INT}, exactly like {@link #concatReps}.
+   */
+  private static Pap flatOf(
+      Info info, Info fun, long w0, long w1, Object r0, Object r1,
+      byte nw, byte nr, byte[] argReps, int arityLeft) {
+    checkSmallCapture(info, fun, argReps, arityLeft, nw + nr);
+    return new Pap(info, fun, w0, w1, r0, r1, nw, nr,
+        canonicalReps(laneMask(argReps), nw + nr), arityLeft);
+  }
+
+  /**
+   * W11-0 seam: a PAP with no captured arguments ({@code arityLeft} formals
+   * left). W11-5 flat storage with zero lane allocation. Flat is unobservable
+   * here: the (0, 0) shape keeps the shared {@link #EMPTY_WORDS}/{@link
+   * #EMPTY_REFS} singletons either way, and {@link #canonicalReps}(0, 0) is
+   * the {@link #EMPTY_REPS} instance.
+   */
+  public static Pap of0(Info info, Info fun, int arityLeft) {
+    checkSmallCapture(info, fun, EMPTY_REPS, arityLeft, 0);
+    return new Pap(info, fun, 0L, 0L, null, null, (byte) 0, (byte) 0,
+        canonicalReps(0, 0), arityLeft);
+  }
+
+  /**
+   * W11-0 seam: one captured word. W11-5 flat storage with zero lane
+   * allocation; {@code argReps} is validated, then normalized to the shared
+   * canonical instance (see {@link #flatOf}).
    */
   public static Pap ofW1(Info info, Info fun, long w0, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 1);
-    return adopt(info, fun, new long[] {w0}, EMPTY_REFS, argReps, arityLeft);
+    return flatOf(info, fun, w0, 0L, null, null, (byte) 1, (byte) 0, argReps, arityLeft);
   }
 
   /** W11-0 seam: two captured words; see {@link #ofW1}. */
   public static Pap ofW2(
       Info info, Info fun, long w0, long w1, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 2);
-    return adopt(info, fun, new long[] {w0, w1}, EMPTY_REFS, argReps, arityLeft);
+    return flatOf(info, fun, w0, w1, null, null, (byte) 2, (byte) 0, argReps, arityLeft);
   }
 
   /** W11-0 seam: one captured reference; see {@link #ofW1}. */
   public static Pap ofR1(Info info, Info fun, Object r0, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 1);
-    return adopt(info, fun, EMPTY_WORDS, new Object[] {r0}, argReps, arityLeft);
+    return flatOf(info, fun, 0L, 0L, r0, null, (byte) 0, (byte) 1, argReps, arityLeft);
   }
 
   /** W11-0 seam: two captured references; see {@link #ofW1}. */
   public static Pap ofR2(
       Info info, Info fun, Object r0, Object r1, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 2);
-    return adopt(info, fun, EMPTY_WORDS, new Object[] {r0, r1}, argReps, arityLeft);
+    return flatOf(info, fun, 0L, 0L, r0, r1, (byte) 0, (byte) 2, argReps, arityLeft);
   }
 
   /** W11-0 seam: one captured word plus one reference; see {@link #ofW1}. */
   public static Pap ofW1R1(
       Info info, Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 2);
-    return adopt(info, fun, new long[] {w0}, new Object[] {r0}, argReps, arityLeft);
+    return flatOf(info, fun, w0, 0L, r0, null, (byte) 1, (byte) 1, argReps, arityLeft);
   }
 
   /** W11-0 seam: one captured word plus two references; see {@link #ofW1}. */
   public static Pap ofW1R2(
       Info info, Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 3);
-    return adopt(info, fun, new long[] {w0}, new Object[] {r0, r1}, argReps, arityLeft);
+    return flatOf(info, fun, w0, 0L, r0, r1, (byte) 1, (byte) 2, argReps, arityLeft);
   }
 
   /** W11-0 seam: two captured words plus one reference; see {@link #ofW1}. */
   public static Pap ofW2R1(
       Info info, Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 3);
-    return adopt(info, fun, new long[] {w0, w1}, new Object[] {r0}, argReps, arityLeft);
+    return flatOf(info, fun, w0, w1, r0, null, (byte) 2, (byte) 1, argReps, arityLeft);
   }
 
   /** W11-0 seam: two captured words plus two references; see {@link #ofW1}. */
@@ -448,9 +605,7 @@ public final class Pap {
       Object r1,
       byte[] argReps,
       int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, 4);
-    return adopt(
-        info, fun, new long[] {w0, w1}, new Object[] {r0, r1}, argReps, arityLeft);
+    return flatOf(info, fun, w0, w1, r0, r1, (byte) 2, (byte) 2, argReps, arityLeft);
   }
 
   /**
@@ -473,15 +628,21 @@ public final class Pap {
     if (cached != null) {
       return cached;
     }
+    // W11-5: the (0, 0) flat shape. Observably identical to the old shared-empty
+    // arrays (words/refs/argReps all read empty, same EMPTY singletons), but the
+    // value now also exercises the flat accessor and saturating-enter paths.
     Pap created =
         new Pap(
             descriptor(fun.name + "/pap"),
             fun,
-            EMPTY_WORDS,
-            EMPTY_REFS,
-            EMPTY_REPS,
-            fun.formalArity,
-            false);
+            0L,
+            0L,
+            null,
+            null,
+            (byte) 0,
+            (byte) 0,
+            canonicalReps(0, 0),
+            fun.formalArity);
     fun.cachedFunctionPap = created;
     return created;
   }
@@ -493,27 +654,65 @@ public final class Pap {
   public record Saturated(Info fun, long[] words, Object[] refs) {}
 
   /**
+   * Snapshot of the reference lane for an undersaturated extension or a
+   * {@link Saturated} package: the backing array shared by reference when
+   * array-backed (post-seal payloads are never mutated), a fresh copy when
+   * flat (no backing array exists), the shared empty singleton when empty.
+   * Preserves the W9-4 zero-growth sharing identity for array-backed sources.
+   */
+  private Object[] snapshotRefs() {
+    if (nrFlat >= 0) {
+      if (nrFlat == 0) {
+        return EMPTY_REFS;
+      }
+      Object[] out = new Object[nrFlat];
+      copyRefsInto(out, 0);
+      return out;
+    }
+    return refs.length == 0 ? EMPTY_REFS : refs;
+  }
+
+  /** Snapshot of the word lane; sharing discipline mirrors {@link #snapshotRefs}. */
+  private long[] snapshotWords() {
+    if (nwFlat >= 0) {
+      if (nwFlat == 0) {
+        return EMPTY_WORDS;
+      }
+      long[] out = new long[nwFlat];
+      copyWordsInto(out, 0);
+      return out;
+    }
+    return words.length == 0 ? EMPTY_WORDS : words;
+  }
+
+  /**
    * Capture one more word argument. When {@link #arityLeft} becomes 0, returns
    * a {@link Saturated} package; otherwise returns a new PAP.
+   *
+   * <p>W11-5: reads go through the flat/array accessors so flat sources
+   * extend correctly. Results stay array-backed: existing checks assert
+   * {@code pap.words} length, elements, and lane-sharing identity on
+   * undersaturated extensions.
    */
   public Object applyWord(long w) {
     if (arityLeft <= 0) {
       throw new IllegalStateException("PAP is already saturated");
     }
-    long[] nw = new long[words.length + 1];
-    System.arraycopy(words, 0, nw, 0, words.length);
-    nw[words.length] = w;
+    int nw = wordCount();
+    long[] grown = new long[nw + 1];
+    copyWordsInto(grown, 0);
+    grown[nw] = w;
     int left = arityLeft - 1;
     // The reference lane is immutable and unchanged by a word apply: share
     // it instead of cloning (post-seal PAP payloads are never mutated).
-    Object[] sharedRefs = refs.length == 0 ? EMPTY_REFS : refs;
+    Object[] keepRefs = snapshotRefs();
     if (left == 0) {
-      return new Saturated(fun, nw, sharedRefs);
+      return new Saturated(fun, grown, keepRefs);
     }
     // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
     // allocation for total <= 8); exotic external prefixes copy verbatim.
     byte[] nr = concatReps(argReps, 0, 1);
-    return new Pap(info, fun, nw, sharedRefs, nr, left, false);
+    return new Pap(info, fun, grown, keepRefs, nr, left, false);
   }
 
   /**
@@ -524,19 +723,20 @@ public final class Pap {
     if (arityLeft <= 0) {
       throw new IllegalStateException("PAP is already saturated");
     }
-    Object[] nrefs = new Object[refs.length + 1];
-    System.arraycopy(refs, 0, nrefs, 0, refs.length);
-    nrefs[refs.length] = r;
+    int nr = refCount();
+    Object[] grown = new Object[nr + 1];
+    copyRefsInto(grown, 0);
+    grown[nr] = r;
     int left = arityLeft - 1;
     // The word lane is immutable and unchanged by a reference apply: share
     // it instead of cloning (post-seal PAP payloads are never mutated).
-    long[] sharedWords = words.length == 0 ? EMPTY_WORDS : words;
+    long[] keepWords = snapshotWords();
     if (left == 0) {
-      return new Saturated(fun, sharedWords, nrefs);
+      return new Saturated(fun, keepWords, grown);
     }
     // W10-2: see applyWord for the canonical-layout sharing.
-    byte[] nr = concatReps(argReps, 1, 1);
-    return new Pap(info, fun, sharedWords, nrefs, nr, left, false);
+    byte[] nreps = concatReps(argReps, 1, 1);
+    return new Pap(info, fun, keepWords, grown, nreps, left, false);
   }
 
   /**
@@ -550,14 +750,15 @@ public final class Pap {
     }
     int left = arityLeft - 1;
     // A void apply changes no payload lane: share every array instead of
-    // cloning (post-seal PAP payloads are never mutated).
-    long[] sharedWords = words.length == 0 ? EMPTY_WORDS : words;
-    Object[] sharedRefs = refs.length == 0 ? EMPTY_REFS : refs;
+    // cloning (post-seal PAP payloads are never mutated). Flat sources
+    // materialize (no backing array exists); empty lanes share the singleton.
+    long[] keepWords = snapshotWords();
+    Object[] keepRefs = snapshotRefs();
     if (left == 0) {
-      return new Saturated(fun, sharedWords, sharedRefs);
+      return new Saturated(fun, keepWords, keepRefs);
     }
     byte[] sharedReps = argReps.length == 0 ? EMPTY_REPS : argReps;
-    return new Pap(info, fun, sharedWords, sharedRefs, sharedReps, left, false);
+    return new Pap(info, fun, keepWords, keepRefs, sharedReps, left, false);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
@@ -586,27 +787,17 @@ public final class Pap {
   }
 
   static int enterWithWord(Fiber f, Pap pap, long w) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length + 1;
-    int rLen = pr.length;
+    // W11-5: accessor reads. Flat captures install via unrolled field stores
+    // (copyWordsInto/copyRefsInto); larger prefixes keep the arraycopy.
+    int nw = pap.wordCount();
+    int rLen = pap.refCount();
+    int wLen = nw + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    // W10-2: unrolled small captured-prefix copies skip the System.arraycopy
-    // call overhead on the hot saturating shapes; behavior is identical.
-    if (pw.length == 1) {
-      f.w[0] = pw[0];
-    } else if (pw.length == 2) {
-      f.w[0] = pw[0];
-      f.w[1] = pw[1];
-    } else if (pw.length > 2) {
-      System.arraycopy(pw, 0, f.w, 0, pw.length);
-    }
-    f.w[pw.length] = w;
-    if (rLen > 0) {
-      System.arraycopy(pr, 0, f.r, 0, rLen);
-    }
+    pap.copyWordsInto(f.w, 0);
+    f.w[nw] = w;
+    pap.copyRefsInto(f.r, 0);
     if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
@@ -620,31 +811,16 @@ public final class Pap {
   }
 
   static int enterWithRef(Fiber f, Pap pap, Object arg) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length;
-    int rLen = pr.length + 1;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    int wLen = pap.wordCount();
+    int nr = pap.refCount();
+    int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    // W10-2: unrolled small captured-prefix copies; behavior is identical.
-    if (wLen == 1) {
-      f.w[0] = pw[0];
-    } else if (wLen == 2) {
-      f.w[0] = pw[0];
-      f.w[1] = pw[1];
-    } else if (wLen > 2) {
-      System.arraycopy(pw, 0, f.w, 0, wLen);
-    }
-    if (pr.length == 1) {
-      f.r[0] = pr[0];
-    } else if (pr.length == 2) {
-      f.r[0] = pr[0];
-      f.r[1] = pr[1];
-    } else if (pr.length > 2) {
-      System.arraycopy(pr, 0, f.r, 0, pr.length);
-    }
-    f.r[pr.length] = arg;
+    pap.copyWordsInto(f.w, 0);
+    pap.copyRefsInto(f.r, 0);
+    f.r[nr] = arg;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -654,33 +830,16 @@ public final class Pap {
   }
 
   static int enterWithVoid(Fiber f, Pap pap) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length;
-    int rLen = pr.length;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    // Lane-clearing parity (FAST_RUNTIME / f.checking) and the fuel YIELD
+    // below are untouched.
+    int wLen = pap.wordCount();
+    int rLen = pap.refCount();
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    // W10-2: specialize the common captured shapes (0, 1, 2 captured
-    // refs/words with arityLeft == 1, e.g. IO actions State# RealWorld# ->
-    // ...) to skip generic loops/branches. Lane-clearing parity
-    // (FAST_RUNTIME / f.checking) and the fuel YIELD below are untouched.
-    if (wLen == 1) {
-      f.w[0] = pw[0];
-    } else if (wLen == 2) {
-      f.w[0] = pw[0];
-      f.w[1] = pw[1];
-    } else if (wLen > 2) {
-      System.arraycopy(pw, 0, f.w, 0, wLen);
-    }
-    if (rLen == 1) {
-      f.r[0] = pr[0];
-    } else if (rLen == 2) {
-      f.r[0] = pr[0];
-      f.r[1] = pr[1];
-    } else if (rLen > 2) {
-      System.arraycopy(pr, 0, f.r, 0, rLen);
-    }
+    pap.copyWordsInto(f.w, 0);
+    pap.copyRefsInto(f.r, 0);
     if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
@@ -694,19 +853,15 @@ public final class Pap {
   }
 
   static int enterFromStack(Fiber f, Pap pap, int headKind, long headW, Object headR) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wIdx = pw.length;
-    int rIdx = pr.length;
+    // W11-5: accessor reads; flat captured prefixes install via unrolled
+    // field stores (copyWordsInto/copyRefsInto), not arraycopy.
+    int wIdx = pap.wordCount();
+    int rIdx = pap.refCount();
     if (wIdx + pap.arityLeft > Abi.REGISTER_CAPACITY || rIdx + pap.arityLeft > Abi.REGISTER_CAPACITY) {
       return -1;
     }
-    if (wIdx > 0) {
-      System.arraycopy(pw, 0, f.w, 0, wIdx);
-    }
-    if (rIdx > 0) {
-      System.arraycopy(pr, 0, f.r, 0, rIdx);
-    }
+    pap.copyWordsInto(f.w, 0);
+    pap.copyRefsInto(f.r, 0);
     if (headKind == 0) {
       f.w[wIdx++] = headW;
     } else if (headKind == 1) {

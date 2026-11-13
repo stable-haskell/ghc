@@ -236,11 +236,10 @@ public final class Apply {
         kinds[i] = HEAD_VOID;
       }
     }
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
+    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
     byte[] pa = pap.argReps;
-    long[] nw = growWords(pw, wNew + (headKind == HEAD_WORD ? 1 : 0));
-    Object[] nr = growRefs(pr, rNew + (headKind == HEAD_REF ? 1 : 0));
+    long[] nw = grownWords(pap, wNew + (headKind == HEAD_WORD ? 1 : 0));
+    Object[] nr = grownRefs(pap, rNew + (headKind == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
     // suffix replays application order: head first, then top-down pops.
     // The unbounded suffix (k >= 5) is never packed into an int bitmask:
@@ -284,8 +283,8 @@ public final class Apply {
         }
       }
     }
-    int wi = pw.length;
-    int ri = pr.length;
+    int wi = pap.wordCount();
+    int ri = pap.refCount();
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -327,18 +326,17 @@ public final class Apply {
     } else {
       k0 = HEAD_VOID;
     }
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
+    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
     byte[] pa = pap.argReps;
-    long[] nw = growWords(pw, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
-    Object[] nr = growRefs(pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
+    long[] nw = grownWords(pap, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
+    Object[] nr = grownRefs(pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps; suffix bits in application order (head, then k0).
     int headLane = headKind == HEAD_VOID ? 0 : 1;
     int suffixMask = (headKind == HEAD_REF ? 1 : 0) | (k0 == HEAD_REF ? (1 << headLane) : 0);
     int suffixLen = headLane + (k0 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pw.length;
-    int ri = pr.length;
+    int wi = pap.wordCount();
+    int ri = pap.refCount();
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -388,16 +386,15 @@ public final class Apply {
     } else {
       k1 = HEAD_VOID;
     }
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
+    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
     byte[] pa = pap.argReps;
     long[] nw =
-        growWords(
-            pw,
+        grownWords(
+            pap,
             (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0) + (k1 == HEAD_WORD ? 1 : 0));
     Object[] nr =
-        growRefs(
-            pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0));
+        grownRefs(
+            pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps; suffix bits in application order (head, k0, k1).
     int headLane = headKind == HEAD_VOID ? 0 : 1;
     int k0Lane = k0 == HEAD_VOID ? 0 : 1;
@@ -407,8 +404,8 @@ public final class Apply {
             | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0);
     int suffixLen = headLane + k0Lane + (k1 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pw.length;
-    int ri = pr.length;
+    int wi = pap.wordCount();
+    int ri = pap.refCount();
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -573,17 +570,16 @@ public final class Apply {
       long w2,
       Object r2,
       int aritySub) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
+    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
     byte[] pa = pap.argReps;
     long[] nw =
-        growWords(
-            pw,
+        grownWords(
+            pap,
             (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0) + (k1 == HEAD_WORD ? 1 : 0)
                 + (k2 == HEAD_WORD ? 1 : 0));
     Object[] nr =
-        growRefs(
-            pr,
+        grownRefs(
+            pap,
             (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0)
                 + (k2 == HEAD_REF ? 1 : 0));
     int headLane = headKind == HEAD_VOID ? 0 : 1;
@@ -596,8 +592,8 @@ public final class Apply {
             | (k2 == HEAD_REF ? (1 << (headLane + k0Lane + k1Lane)) : 0);
     int suffixLen = headLane + k0Lane + k1Lane + (k2 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pw.length;
-    int ri = pr.length;
+    int wi = pap.wordCount();
+    int ri = pap.refCount();
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -629,43 +625,89 @@ public final class Apply {
    * Pap#concatReps}.
    */
   private static Pap foldOneMore(Pap folded, int k, long w, Object r) {
+    // W11-5: accessor reads (folded is array-backed in practice, but the
+    // accessors keep this correct for any source shape); results array-backed.
     if (k == HEAD_VOID) {
       return Pap.adopt(
-          folded.info, folded.fun, folded.words, folded.refs, folded.argReps, folded.arityLeft - 1);
+          folded.info,
+          folded.fun,
+          grownWords(folded, 0),
+          grownRefs(folded, 0),
+          folded.argReps.length == 0 ? Pap.EMPTY_REPS : folded.argReps,
+          folded.arityLeft - 1);
     }
     if (k == HEAD_WORD) {
-      long[] nw = Arrays.copyOf(folded.words, folded.words.length + 1);
-      nw[folded.words.length] = w;
+      long[] nw = grownWords(folded, 1);
+      nw[folded.wordCount()] = w;
       byte[] na = Pap.concatReps(folded.argReps, 0, 1);
-      Object[] sharedRefs = folded.refs.length == 0 ? Pap.EMPTY_REFS : folded.refs;
+      Object[] sharedRefs = grownRefs(folded, 0);
       return Pap.adopt(folded.info, folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
     }
-    Object[] nr = Arrays.copyOf(folded.refs, folded.refs.length + 1);
-    nr[folded.refs.length] = r;
+    Object[] nr = grownRefs(folded, 1);
+    nr[folded.refCount()] = r;
     byte[] na = Pap.concatReps(folded.argReps, 1, 1);
-    long[] sharedWords = folded.words.length == 0 ? Pap.EMPTY_WORDS : folded.words;
+    long[] sharedWords = grownWords(folded, 0);
     return Pap.adopt(folded.info, folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
   }
 
   /**
-   * W9-4 zero-growth lane sharing: when no elements are added the source
-   * array (canonicalized to the shared empty instance when empty) is stored
-   * by reference instead of cloned. Post-seal PAP payloads are never
-   * mutated, so sharing is sound; it saves one allocation per pure-ref or
-   * pure-word multi-arg extension.
+   * W11-5 Pap-aware lane growth for undersaturated folds: array-backed
+   * sources keep the exact W9-4 zero-growth sharing identity (pinned by the
+   * {@code w9-share-*} checks); flat sources have no backing array, so an
+   * unchanged non-empty lane materializes one fresh array while an empty
+   * lane still shares the singleton. Results stay array-backed.
    */
-  private static long[] growWords(long[] base, int added) {
+  private static long[] grownWords(Pap pap, int added) {
+    int n = pap.wordCount();
     if (added == 0) {
-      return base.length == 0 ? Pap.EMPTY_WORDS : base;
+      if (n == 0) {
+        return Pap.EMPTY_WORDS;
+      }
+      long[] backing = pap.arrayWordsOrNull();
+      if (backing != null) {
+        return backing;
+      }
     }
-    return Arrays.copyOf(base, base.length + added);
+    long[] out = new long[n + added];
+    pap.copyWordsInto(out, 0);
+    return out;
   }
 
-  private static Object[] growRefs(Object[] base, int added) {
+  private static Object[] grownRefs(Pap pap, int added) {
+    int n = pap.refCount();
     if (added == 0) {
-      return base.length == 0 ? Pap.EMPTY_REFS : base;
+      if (n == 0) {
+        return Pap.EMPTY_REFS;
+      }
+      Object[] backing = pap.arrayRefsOrNull();
+      if (backing != null) {
+        return backing;
+      }
     }
-    return Arrays.copyOf(base, base.length + added);
+    Object[] out = new Object[n + added];
+    pap.copyRefsInto(out, 0);
+    return out;
+  }
+
+  /**
+   * W11-5 Pap-aware append: fresh array holding the source lanes (via the
+   * flat/array accessors) plus {@code more} appended in order. Results stay
+   * array-backed.
+   */
+  private static long[] appendWordsTo(Pap pap, long... more) {
+    int n = pap.wordCount();
+    long[] out = new long[n + more.length];
+    pap.copyWordsInto(out, 0);
+    System.arraycopy(more, 0, out, n, more.length);
+    return out;
+  }
+
+  private static Object[] appendRefsTo(Pap pap, Object... more) {
+    int n = pap.refCount();
+    Object[] out = new Object[n + more.length];
+    pap.copyRefsInto(out, 0);
+    System.arraycopy(more, 0, out, n, more.length);
+    return out;
   }
 
   /**
@@ -779,12 +821,14 @@ public final class Apply {
     }
     // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
+    // W11-5: grownWords preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; results array-backed.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
-            pap.words,
-            appendRefs(pap.refs, a0, a1),
+            grownWords(pap, 0),
+            appendRefsTo(pap, a0, a1),
             Pap.concatReps(pap.argReps, 0b11, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
@@ -829,12 +873,13 @@ public final class Apply {
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     // W10-2: canonical reps ([REF, INT] in application order), zero byte[]
     // allocation for total <= 8.
+    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
-            appendWords(pap.words, a1),
-            appendRefs(pap.refs, a0),
+            appendWordsTo(pap, a1),
+            appendRefsTo(pap, a0),
             Pap.concatReps(pap.argReps, 0b01, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
@@ -878,12 +923,13 @@ public final class Apply {
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     // W10-2: canonical reps ([INT, REF] in application order), zero byte[]
     // allocation for total <= 8.
+    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
-            appendWords(pap.words, a0),
-            appendRefs(pap.refs, a1),
+            appendWordsTo(pap, a0),
+            appendRefsTo(pap, a1),
             Pap.concatReps(pap.argReps, 0b10, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
@@ -926,33 +972,31 @@ public final class Apply {
     }
     // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
+    // W11-5: grownRefs preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; results array-backed.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
-            appendWords(pap.words, a0, a1),
-            pap.refs,
+            appendWordsTo(pap, a0, a1),
+            grownRefs(pap, 0),
             Pap.concatReps(pap.argReps, 0b00, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
   }
 
   private static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length;
-    int rLen = pr.length + 2;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    int wLen = pap.wordCount();
+    int nr = pap.refCount();
+    int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (wLen > 0) {
-      System.arraycopy(pw, 0, f.w, 0, wLen);
-    }
-    if (pr.length > 0) {
-      System.arraycopy(pr, 0, f.r, 0, pr.length);
-    }
-    f.r[pr.length] = a0;
-    f.r[pr.length + 1] = a1;
+    pap.copyWordsInto(f.w, 0);
+    pap.copyRefsInto(f.r, 0);
+    f.r[nr] = a0;
+    f.r[nr + 1] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -962,21 +1006,18 @@ public final class Apply {
   }
 
   private static int enterSaturatedRW(Fiber f, Pap pap, Object a0, long a1) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length + 1;
-    int rLen = pr.length + 1;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    int nw = pap.wordCount();
+    int nr = pap.refCount();
+    int wLen = nw + 1;
+    int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (pw.length > 0) {
-      System.arraycopy(pw, 0, f.w, 0, pw.length);
-    }
-    f.w[pw.length] = a1;
-    if (pr.length > 0) {
-      System.arraycopy(pr, 0, f.r, 0, pr.length);
-    }
-    f.r[pr.length] = a0;
+    pap.copyWordsInto(f.w, 0);
+    f.w[nw] = a1;
+    pap.copyRefsInto(f.r, 0);
+    f.r[nr] = a0;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -986,21 +1027,18 @@ public final class Apply {
   }
 
   private static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length + 1;
-    int rLen = pr.length + 1;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    int nw = pap.wordCount();
+    int nr = pap.refCount();
+    int wLen = nw + 1;
+    int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (pw.length > 0) {
-      System.arraycopy(pw, 0, f.w, 0, pw.length);
-    }
-    f.w[pw.length] = a0;
-    if (pr.length > 0) {
-      System.arraycopy(pr, 0, f.r, 0, pr.length);
-    }
-    f.r[pr.length] = a1;
+    pap.copyWordsInto(f.w, 0);
+    f.w[nw] = a0;
+    pap.copyRefsInto(f.r, 0);
+    f.r[nr] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -1010,21 +1048,17 @@ public final class Apply {
   }
 
   private static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
-    long[] pw = pap.words;
-    Object[] pr = pap.refs;
-    int wLen = pw.length + 2;
-    int rLen = pr.length;
+    // W11-5: accessor reads; flat captures install via unrolled field stores.
+    int nw = pap.wordCount();
+    int rLen = pap.refCount();
+    int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (pw.length > 0) {
-      System.arraycopy(pw, 0, f.w, 0, pw.length);
-    }
-    f.w[pw.length] = a0;
-    f.w[pw.length + 1] = a1;
-    if (rLen > 0) {
-      System.arraycopy(pr, 0, f.r, 0, rLen);
-    }
+    pap.copyWordsInto(f.w, 0);
+    f.w[nw] = a0;
+    f.w[nw + 1] = a1;
+    pap.copyRefsInto(f.r, 0);
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -1033,18 +1067,6 @@ public final class Apply {
     }
     f.next = pap.fun;
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
-  }
-
-  private static long[] appendWords(long[] base, long... more) {
-    long[] out = Arrays.copyOf(base, base.length + more.length);
-    System.arraycopy(more, 0, out, base.length, more.length);
-    return out;
-  }
-
-  private static Object[] appendRefs(Object[] base, Object... more) {
-    Object[] out = Arrays.copyOf(base, base.length + more.length);
-    System.arraycopy(more, 0, out, base.length, more.length);
-    return out;
   }
 
   /**
