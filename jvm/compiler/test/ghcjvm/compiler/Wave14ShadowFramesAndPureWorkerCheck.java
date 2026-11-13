@@ -70,6 +70,15 @@ import java.util.Map;
  *   in W14-2-owned {@code Fiber}; see {@code PureWorkerLowering} and the
  *   {@code shadowLeafCall} notes in {@code Codegen}): exact oracle values,
  *   empty direct depth, loader-clean classes.</li>
+ *   <li>{@code INT64}/{@code WORD64} leaves ({@code id64}, {@code idw64},
+ *   {@code isZero64}) run through raw-{@code long} {@code $pure} workers
+ *   (opaque lanes return {@code long}, never {@code Object}): full 64-bit
+ *   round-trips plus an {@code int64}-literal case dispatch, all exact.</li>
+ *   <li>A leaf referenced only from a CAF ({@code inc} called solely by
+ *   {@code caf = case inc 2# of z# -> I# z#}) still gets its {@code $pure}
+ *   worker (the call-target census scans THUNK/CAF bodies): forcing the CAF
+ *   through a driver evaluates to {@code I# 3} via the direct
+ *   {@code $pure} invoke.</li>
  *   <li>Deep mutual recursion (500,000 levels, threading a live lifted
  *   reference) materializes thousands of {@code CONTINUE} bounces and
  *   returns the identical payload object.</li>
@@ -90,6 +99,8 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
     FAILURES.clear();
     recursive();
     leafPure();
+    pure64();
+    cafPure();
     shadowInline();
     deepMutual();
     stackOverflow();
@@ -156,11 +167,17 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
     return new Lit("number", "int", value, null, null, null, null, null);
   }
 
+  private static Lit int64Lit(String value) {
+    return new Lit("number", "int64", value, null, null, null, null, null);
+  }
+
   private static Op primop(String name) {
     return new Op("primop", name, null, null, null, null, null);
   }
 
   private static final List<Rep> INT = List.of(Rep.INT);
+  private static final List<Rep> INT64 = List.of(Rep.INT64);
+  private static final List<Rep> WORD64 = List.of(Rep.WORD64);
   private static final List<Rep> LIFTED = List.of(Rep.LIFTED);
 
   private static Bind fun(Ident id, List<Binder> formals, List<Rep> typeReps, Expr body) {
@@ -302,7 +319,7 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
     if (!f.reserve(4, 8)) {
       throw new IllegalStateException("reserve: " + f.faultMessage());
     }
-    boolean wordResult = resultReps.size() == 1 && resultReps.get(0).equals("int");
+    boolean wordResult = resultReps.size() == 1 && !resultReps.get(0).equals("lifted");
     f.pushInfo(wordResult ? Stop.frame(1, 0) : Stop.frame(0, 1));
     for (int i = 0; i < words.length; i++) {
       f.w[i] = words[i];
@@ -579,6 +596,193 @@ public final class Wave14ShadowFramesAndPureWorkerCheck {
         List.of(add3Bind(module), isZeroBind(module), boxAddBind(module), goAdd3Bind(module),
             goZeroBind(module), goBoxBind(module), goUnboxBind(module)),
         true, ctors);
+  }
+
+  // --------------------------------- INT64/WORD64 $pure leaves (finding 5)
+
+  private static Bind id64Bind(String module) {
+    Ident id64 = gid("u", module, "id64");
+    Ident x = lid("i6x");
+    return fun(id64, List.of(localBinder(x, INT64)), INT64, new App(x, List.of()));
+  }
+
+  private static Bind idw64Bind(String module) {
+    Ident idw64 = gid("u", module, "idw64");
+    Ident x = lid("w6x");
+    return fun(idw64, List.of(localBinder(x, WORD64)), WORD64, new App(x, List.of()));
+  }
+
+  private static Bind isZero64Bind(String module) {
+    Ident isZero64 = gid("u", module, "isZero64");
+    Ident x = lid("z6x");
+    Ident t = lid("z6t");
+    Expr body = new CaseE(new App(x, List.of()),
+        localBinder(t, INT64), new AltType("prim", 0, null, Rep.INT64),
+        List.of(
+            new Alt("lit", null, int64Lit("0"), List.of(), new LitE(intLit("1"))),
+            new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    return fun(isZero64, List.of(localBinder(x, INT64)), INT, body);
+  }
+
+  private static Bind goId64Bind(String module) {
+    Ident go = gid("u", module, "goId64");
+    Ident id64 = gid("u", module, "id64");
+    Ident x = lid("g6x");
+    Ident r = lid("g6r");
+    Expr body = new CaseE(new App(id64, List.of(new VarArg(x))),
+        localBinder(r, INT64), new AltType("prim", 0, null, Rep.INT64),
+        List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+    return fun(go, List.of(localBinder(x, INT64)), INT64, body);
+  }
+
+  private static Bind goIdW64Bind(String module) {
+    Ident go = gid("u", module, "goIdW64");
+    Ident idw64 = gid("u", module, "idw64");
+    Ident x = lid("h6x");
+    Ident r = lid("h6r");
+    Expr body = new CaseE(new App(idw64, List.of(new VarArg(x))),
+        localBinder(r, WORD64), new AltType("prim", 0, null, Rep.WORD64),
+        List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+    return fun(go, List.of(localBinder(x, WORD64)), WORD64, body);
+  }
+
+  private static Bind goZero64Bind(String module) {
+    Ident go = gid("u", module, "goZero64");
+    Ident isZero64 = gid("u", module, "isZero64");
+    Ident x = lid("o6x");
+    Ident r = lid("o6r");
+    Expr body = new CaseE(new App(isZero64, List.of(new VarArg(x))),
+        localBinder(r, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+    return fun(go, List.of(localBinder(x, INT64)), INT, body);
+  }
+
+  private static Doc pure64Doc(String module) {
+    return docOf(module,
+        List.of(id64Bind(module), idw64Bind(module), isZero64Bind(module), goId64Bind(module),
+            goIdW64Bind(module), goZero64Bind(module)),
+        true, Map.of());
+  }
+
+  private static void pure64() {
+    try {
+      Compiled c = compileDoc(pure64Doc("W14P"));
+      checkLoader(c, "int64/word64 leaf module");
+      List<MethodModel> pures = pureMethods(c.bytes());
+      check("w14: three INT64/WORD64 $pure workers emitted (id64, idw64, isZero64)",
+          pures.size() == 3, "n=" + pures.size());
+      for (MethodModel m : pures) {
+        check("w14: $pure " + m.methodName().stringValue() + " returns a raw long",
+            "J".equals(m.methodTypeSymbol().returnType().descriptorString()),
+            String.valueOf(m.methodTypeSymbol().returnType()));
+        check("w14: $pure " + m.methodName().stringValue() + " touches no Fiber state",
+            !methodTouchesFiber(m), "touches Fiber");
+      }
+      String internal = c.cg().className;
+      boolean pureCall = false;
+      for (MethodModel m : ClassFile.of().parse(c.bytes()).methods()) {
+        for (CodeElement el : codeOf(m)) {
+          if (el instanceof InvokeInstruction inv
+              && inv.method().owner().asInternalName().equals(internal)
+              && inv.method().name().stringValue().contains("$pure")) {
+            pureCall = true;
+          }
+        }
+      }
+      check("w14: 64-bit leaf callers invoke $pure directly", pureCall, "no $pure call");
+
+      long hi = 0x123456789ABCDEF0L;
+      Fiber g64 = runEntry(c, "W14P", "goId64", 1, List.of("int64"), List.of("int64"),
+          new long[] {hi}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w14: goId64 round-trips the full 64-bit lane", g64.w[0] == hi,
+          "w0=" + Long.toHexString(g64.w[0]));
+
+      long wmax = 0xFEDCBA9876543210L;
+      Fiber gw = runEntry(c, "W14P", "goIdW64", 1, List.of("word64"), List.of("word64"),
+          new long[] {wmax}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w14: goIdW64 round-trips the full 64-bit lane", gw.w[0] == wmax,
+          "w0=" + Long.toHexString(gw.w[0]));
+
+      Fiber z0 = runEntry(c, "W14P", "goZero64", 1, List.of("int64"), List.of("int"),
+          new long[] {0L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w14: goZero64(0) is exact", z0.w[0] == 1L, "w0=" + z0.w[0]);
+      Fiber z5 = runEntry(c, "W14P", "goZero64", 1, List.of("int64"), List.of("int"),
+          new long[] {5L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w14: goZero64(5) is exact", z5.w[0] == 0L, "w0=" + z5.w[0]);
+    } catch (Throwable t) {
+      check("w14: INT64/WORD64 $pure leaves", false, String.valueOf(t));
+    }
+  }
+
+  // --------------------------------- CAF-called $pure leaf (finding 6)
+
+  private static Bind incBind(String module) {
+    Ident inc = gid("u", module, "inc");
+    Ident x = lid("cix");
+    Expr body =
+        new OpE(primop("+#"), List.of(new VarArg(x), new LitArg(intLit("1"))), INT, null);
+    return fun(inc, List.of(localBinder(x, INT)), INT, body);
+  }
+
+  private static Bind cafBind(String module) {
+    Ident caf = gid("u", module, "caf");
+    Ident inc = gid("u", module, "inc");
+    Ident z = lid("ccz");
+    Expr body = new CaseE(new App(inc, List.of(new LitArg(intLit("2")))),
+        localBinder(z, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(),
+            new ConE(intBoxId(), List.of(new VarArg(z)), List.of(INT)))));
+    return new Bind(topBinder(caf, LIFTED),
+        new Closure("updatable", "none", List.of(), List.of(), body, LIFTED, false));
+  }
+
+  private static Bind useCafBind(String module) {
+    Ident use = gid("u", module, "useCaf");
+    Ident caf = gid("u", module, "caf");
+    Ident u = lid("cux");
+    Ident b = lid("cub");
+    Expr body = new CaseE(new App(caf, List.of()),
+        localBinder(b, LIFTED), new AltType("poly", 0, null, Rep.LIFTED),
+        List.of(new Alt("default", null, null, List.of(), new App(b, List.of()))));
+    return fun(use, List.of(localBinder(u, INT)), LIFTED, body);
+  }
+
+  private static Doc cafDoc(String module) {
+    Map<String, Constructor> ctors = Map.of(intBoxId().key(),
+        new Constructor(intBoxId(), null, 1, 1, INT, null));
+    return docOf(module, List.of(incBind(module), cafBind(module), useCafBind(module)), true,
+        ctors);
+  }
+
+  private static void cafPure() {
+    try {
+      Compiled c = compileDoc(cafDoc("W14C"));
+      checkLoader(c, "caf-called leaf module");
+      List<MethodModel> pures = pureMethods(c.bytes());
+      check("w14: leaf called only from a CAF still gets a $pure worker", pures.size() == 1,
+          "n=" + pures.size());
+      String internal = c.cg().className;
+      boolean pureCall = false;
+      for (MethodModel m : ClassFile.of().parse(c.bytes()).methods()) {
+        if (m.methodName().stringValue().contains("$pure")) {
+          continue;
+        }
+        for (CodeElement el : codeOf(m)) {
+          if (el instanceof InvokeInstruction inv
+              && inv.method().owner().asInternalName().equals(internal)
+              && inv.method().name().stringValue().contains("$pure")) {
+            pureCall = true;
+          }
+        }
+      }
+      check("w14: CAF entry invokes the leaf $pure directly", pureCall, "no $pure call");
+      Fiber f = runEntry(c, "W14C", "useCaf", 1, List.of("int"), List.of("lifted"),
+          new long[] {0L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w14: useCaf forces caf to I# 3",
+          f.r[0] instanceof Con.W1 w1 && w1.w0 == 3L, "r0=" + f.r[0]);
+    } catch (Throwable t) {
+      check("w14: CAF-called $pure leaf", false, String.valueOf(t));
+    }
   }
 
   // ------------------------------------------ shadow-inline leaf (7 args)

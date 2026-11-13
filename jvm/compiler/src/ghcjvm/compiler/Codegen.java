@@ -583,6 +583,13 @@ final class Codegen {
    */
   private final Map<String, Closure> topFns = new LinkedHashMap<>();
   /**
+   * W14-3: every admitted top-level {@code Closure} RHS by identity key,
+   * FUNCTION and THUNK/CAF alike. The {@code $pure} call-target census scans
+   * this map (callers), restricted to {@link #topFns} keys (callees), so a
+   * leaf referenced only from a CAF still counts as called.
+   */
+  private final Map<String, Closure> allRhs = new LinkedHashMap<>();
+  /**
    * W14-3: purity verdicts by identity key. Empty until the entry-label pass
    * completes; consulted by the call-site chooser and {@code $pure} emission.
    */
@@ -1847,6 +1854,10 @@ final class Codegen {
           Verdict v = verdicts.get(b.binder().id().key());
           if (v.refusal() == null && b.rhs() instanceof Closure cl) {
             owner = b.binder().id();
+            // W14-3: every admitted top-level Closure RHS (FUNCTION and
+            // THUNK/CAF alike) feeds the $pure call-target census, so a leaf
+            // referenced only from a CAF still counts as called.
+            allRhs.put(b.binder().id().key(), cl);
             int kind = Admission.isThunkShape(cl) ? Abi.THUNK : Abi.FUNCTION;
             BlockSpec spec = newBlock(kind, b.binder().id().pretty());
             entryLabel.put(b.binder().id().key(), spec.label);
@@ -1873,8 +1884,7 @@ final class Codegen {
                   && lanes[1] <= 4
                   && isSmallFrameTarget(cl)
                   && !substituted(b.binder().id());
-              // W14-3: collect same-module FUNCTION closures for the
-              // shadow/$pure purity fixpoint (run after this pass).
+              // W14-3: FUNCTION closures feed the purity fixpoint.
               topFns.put(b.binder().id().key(), cl);
             }
           }
@@ -1883,12 +1893,38 @@ final class Codegen {
     }
     // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
     // after the entry-label pass (all callees visible) and before emission
-    // (verdicts gate the shadow/$pure call sites and worker emission).
+    // (verdicts gate the shadow/$pure call sites and worker emission). The
+    // call-target census scans every admitted RHS (THUNK/CAF bodies
+    // included), restricted to FUNCTION keys, so a leaf referenced only
+    // from a CAF still counts as called.
     pureVerdicts = PureWorkerLowering.analyze(topFns, key -> {
       Constructor kc = doc.constructors().get(key);
       return kc == null ? null : kc.fieldReps();
     });
-    pureCalled = PureWorkerLowering.calledKeys(topFns);
+    pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
+    // W14-3: pre-populate the $pure signature on every eligible FUNCTION
+    // entry now (verdict leaf + raw signature + called + no substitution
+    // lane, mirroring directCapable). Call-site emission runs in binding
+    // order during the second pass, so a caller ordered BEFORE its callee
+    // must already see the callee's $pure lanes; entryBlock later attaches
+    // the identical worker body.
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl && !Admission.isThunkShape(cl)
+              && entryLabel.containsKey(b.binder().id().key())
+              && !substituted(b.binder().id())) {
+            PureWorkerLowering.Verdict pv =
+                pureVerdicts.getOrDefault(b.binder().id().key(), PureWorkerLowering.Verdict.NONE);
+            if (pv.leaf() && pv.pureSig() && pureCalled.contains(b.binder().id().key())) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              spec.pureParams = pureParamsOf(cl);
+              spec.pureWordResult = pv.wordResult();
+            }
+          }
+        }
+      }
+    }
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
@@ -7273,7 +7309,12 @@ final class Codegen {
       }
       boolean direct =
           target.directCapable && anw == target.directWords && anr == target.directRefs;
-      if (pv.pureSig() && callResults.size() == 1 && !callResults.get(0).isVoid()) {
+      // The $pure path needs the callee's pre-populated raw lanes (computed
+      // order-independently right after the fixpoint): a null pureParams
+      // means the callee never qualified (uncalled, substituted, or no
+      // raw-signature fit) even when the local verdict bits agree.
+      if (pv.pureSig() && target.pureParams != null && callResults.size() == 1
+          && !callResults.get(0).isVoid()) {
         pureLeafCall(lab, vals, k, m);
         return;
       }
@@ -8559,6 +8600,19 @@ final class Codegen {
   }
 
   /**
+   * W14-3: raw {@code $pure} formal lanes of a signature-fitting closure.
+   * Only called for verdict-qualified entries, so every formal has exactly
+   * one non-void rep.
+   */
+  private static List<Rep> pureParamsOf(Closure cl) {
+    List<Rep> params = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      params.add(a.reps().get(0));
+    }
+    return List.copyOf(params);
+  }
+
+  /**
    * W14-3: attach the {@code $pure} worker body for a pure-stack leaf whose
    * signature fits the raw convention. Skipped for substituted entries (the
    * worker/plan lane owns the body) and for thunk-kind bindings (their
@@ -8570,11 +8624,7 @@ final class Codegen {
     if (!v.leaf() || !v.pureSig() || !pureCalled.contains(fn.key())) {
       return;
     }
-    List<Rep> params = new ArrayList<>();
-    for (Binder a : cl.args()) {
-      params.add(a.reps().get(0));
-    }
-    spec.pureParams = List.copyOf(params);
+    spec.pureParams = pureParamsOf(cl);
     spec.pureWordResult = v.wordResult();
     spec.pureBody = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));

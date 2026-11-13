@@ -215,6 +215,22 @@ public final class Fiber implements Stack {
   private static final long[] EMPTY_WORDS_0 = new long[0];
   private static final Object[] EMPTY_REFS_0 = new Object[0];
 
+  /**
+   * Drop all guest storage of a DONE fiber so no dead value keeps garbage
+   * alive (INV-HEAP-002). Besides the explicit stack and the mounted
+   * register banks, this clears the W14-2 parked handoff slots ({@code
+   * parkW0/parkW1}, {@code parkR0/parkR1}) and the overflow banks ({@code
+   * savedW/savedR}): {@link Dispatcher#run} exit already detached the fiber
+   * (unmounted scheduled fibers hold their DONE results in exactly these
+   * slots), so without this the DONE result would stay rooted through the
+   * parked slots.
+   *
+   * <p>Call order (Goal 0024 D1): every {@link Scheduler#recordRootStatus}
+   * caller (foreign-fault arm, Exception arm, post-dispatch record) runs
+   * BEFORE this method in {@link Scheduler#runOne}, and the record stores
+   * only the raw int dispatch status — never fiber storage — so clearing
+   * here cannot disturb the recorded root status.
+   */
   void releaseDoneStorage() {
     flushNurseryAlloc();
     nurseryBufferingActive = false;
@@ -230,6 +246,12 @@ public final class Fiber implements Stack {
     rs = EMPTY_REFS_0;
     Arrays.fill(r, null);
     Arrays.fill(w, 0L);
+    parkW0 = 0L;
+    parkW1 = 0L;
+    parkR0 = null;
+    parkR1 = null;
+    savedW = null;
+    savedR = null;
     retAddrOwner = null;
     retAddrOffset = 0L;
     hasUnboxedAddrReturn = false;
@@ -1913,10 +1935,40 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Addressable reference-register capacity (W14-5): {@link #REG_CAPACITY}
+   * for a scheduled fiber that is currently unmounted (its live registers
+   * rest in the parked slots / overflow banks, reconstructed at full
+   * geometry by {@link #snapshotRefBank}), else the bound bank length.
+   * Mounted fibers (scheduled on capability scratch, or standalone on
+   * private banks) always observe exactly {@code REG_CAPACITY} slots, so
+   * this equals {@code r.length} whenever {@link #isMounted()}.
+   */
+  int registerRefCapacity() {
+    return scheduled && !isMounted() ? REG_CAPACITY : r.length;
+  }
+
+  /**
+   * Addressable word-register capacity (W14-5): {@link #REG_CAPACITY} for a
+   * scheduled fiber that is currently unmounted, else the bound bank length.
+   * Word lanes carry no heap references; this is the bounds twin of {@link
+   * #registerRefCapacity} for geometry validation.
+   */
+  int registerWordCapacity() {
+    return scheduled && !isMounted() ? REG_CAPACITY : w.length;
+  }
+
+  /**
    * Resolve only the canonical segment-transfer descriptor. Its receiver is
    * the saved segment's top frame, possibly behind further empty segments.
    * This lookup changes no runtime storage, register, pointer, or descriptor.
    * Malformed links are internal stack corruption, not a permissive extent.
+   *
+   * <p>Geometry bounds use {@link #registerRefCapacity} / {@link
+   * #registerWordCapacity}, not the bound lanes: an unmounted scheduled
+   * fiber holds zero-length lanes while its saved receiver still declares
+   * the in-flight result arity, and the length check must not misread that
+   * as a malformed saved top ({@link #resumeSnap} and the GC snapshot take
+   * this path on parked fibers).
    */
   private Info effectiveReceiverInfo(Info entry) {
     if (entry != UnderflowFrame.frame()) {
@@ -1937,8 +1989,8 @@ public final class Fiber implements Stack {
           || saved.rsp > saved.rs.length || saved.wsp < 0 || saved.wsp > saved.ws.length
           || saved.rhw < saved.rsp || saved.rhw > saved.rs.length
           || !(saved.rs[saved.rsp - 1] instanceof Info receiver)
-          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > r.length
-          || receiver.wordArgs < 0 || receiver.wordArgs > w.length
+          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > registerRefCapacity()
+          || receiver.wordArgs < 0 || receiver.wordArgs > registerWordCapacity()
           || receiver.refSlots < 0 || receiver.refSlots >= saved.rsp
           || receiver.wordSlots < 0 || receiver.wordSlots > saved.wsp) {
         throw new IllegalStateException("underflow receiver: malformed saved top");
@@ -1959,6 +2011,13 @@ public final class Fiber implements Stack {
    * earlier result-producing operations cannot fault a later extent
    * check. Word registers are untouched (the invariant does not cover
    * them).
+   *
+   * <p>W14-5 audit: intentionally still the bound lane, not the capacity
+   * helpers. Every production caller runs on the mounted dispatch path
+   * (VOID-result primop epilogues, continuation installs), where the bound
+   * lane IS the live bank. On an unmounted scheduled fiber the parked
+   * slots hold live handoff state (not stale results), so they must NOT be
+   * cleared here — that is {@link #releaseDoneStorage}'s job at DONE.
    */
   public void clearResultBank() {
     java.util.Arrays.fill(r, null);
@@ -1974,6 +2033,11 @@ public final class Fiber implements Stack {
    * both the scratch triple and the canonical {@code r[0]}/{@code w[0]}
    * registers so the live extent and {@link WeakTrace} observe the owner
    * through the ordinary register scan.
+   *
+   * <p>W14-5 audit: direct {@code r[0]}/{@code w[0]} staging is correct —
+   * this runs only on the mounted dispatch path (the generated {@code
+   * $addr2} region), where both lanes are bound. An unmounted call fails
+   * fast on the zero-length lane instead of silently rooting nowhere.
    */
   public void produceUnboxedAddrReturn(Object owner, long offset) {
     retAddrOwner = owner;
@@ -2071,8 +2135,8 @@ public final class Fiber implements Stack {
           || saved.rsp > saved.rs.length || saved.wsp < 0 || saved.wsp > saved.ws.length
           || saved.rhw < saved.rsp || saved.rhw > saved.rs.length
           || !(saved.rs[saved.rsp - 1] instanceof Info receiver)
-          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > r.length
-          || receiver.wordArgs < 0 || receiver.wordArgs > w.length
+          || receiver.code == null || receiver.refArgs < 0 || receiver.refArgs > registerRefCapacity()
+          || receiver.wordArgs < 0 || receiver.wordArgs > registerWordCapacity()
           || receiver.refSlots < 0 || receiver.refSlots >= saved.rsp
           || receiver.wordSlots < 0 || receiver.wordSlots > saved.wsp) {
         throw new IllegalStateException("underflow receiver: malformed saved top");
@@ -2096,6 +2160,14 @@ public final class Fiber implements Stack {
    * the slots pushed since the previous one, not the stack's capacity, which
    * made a checked run at recursion depth n cost about n squared slot reads
    * (Goal 0005, finding F7).
+   *
+   * <p>W14-5 audit: the register loop intentionally scans the bound {@code
+   * r} lane, not {@link #registerRefCapacity}: every caller runs on the
+   * mounted dispatch path (the CONTINUE/YIELD extent gates), where the
+   * bound lane IS the live bank, and the per-slot read needs the lane
+   * itself, not just its capacity. Parked fibers are never extent-checked
+   * (their slots are validated at mount/restore and traced by the GC
+   * snapshot instead).
    */
   String liveExtentViolation(Info i) {
     Info receiver = liveExtentReceiver(i);

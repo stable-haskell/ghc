@@ -2,7 +2,10 @@
 package ghcjvm.rts;
 
 import java.lang.management.ManagementFactory;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * W14-1 slim-Thunk regression check (ADR 0013 amendment; W14-4 24B): the
@@ -21,7 +24,10 @@ import java.util.List;
  * clearing on final publish (and its deliberate absence on ApStack
  * publish), BoxedPayload round-trips for collision values, and
  * recursive-let knot-tying through the base {@code setEnv*} family
- * (thin and general payloads, plus L4-revert preservation).
+ * (thin and general payloads, plus L4-revert preservation), and the
+ * P1 carrier-invalidation claim race (scheduled single-capability
+ * carrier vs standalone contenders with the SwitchPoint invalidated
+ * mid-flight: exactly one evaluation, no lost wakeup, no overwrite).
  */
 public final class Wave14SlimThunkCheck {
   private Wave14SlimThunkCheck() {}
@@ -44,6 +50,7 @@ public final class Wave14SlimThunkCheck {
     apStackReclaimLeg();
     clearingLeg();
     collisionLeg();
+    carrierInvalidationRaceLeg();
     knotTyingLeg();
     if (fails != 0) {
       System.err.println("slim-thunk: " + fails + " failure(s)");
@@ -256,6 +263,123 @@ public final class Wave14SlimThunkCheck {
         "boxed.null",
         u.stateAcquire() == Thunk.INDIRECTION && u.payload() == null,
         "null value did not round-trip");
+  }
+
+  /**
+   * P1 carrier-invalidation claim race (ADR 0013 amendment C): the removed
+   * {@code SP_SINGLE_CAPABILITY}-gated fast branch could double-claim when
+   * a SwitchPoint invalidation landed mid-branch (already-taken fast branch
+   * cannot be retracted). Each round races one scheduled single-capability
+   * carrier fiber ({@code scheduler != null}, carrier thread registered via
+   * {@code registerSingleCarrier}) against standalone contender fibers on
+   * a shared fresh {@code Thunk}, with {@code invalidateSingleCapability}
+   * fired on the same starting gate. Every round asserts exact
+   * single-evaluation (one {@code CONTINUE} winner), zero lost wakeups
+   * (every parked waiter woken), and zero overwritten results (final
+   * {@code INDIRECTION} payload identical to the winner's value).
+   */
+  private static void carrierInvalidationRaceLeg() {
+    RtsSwitchPoints.resetForTests();
+    Scheduler sched = new Scheduler(1);
+    int rounds = 200;
+    int contenders = 3;
+    int doubleClaim = 0;
+    int lostWakeup = 0;
+    int overwritten = 0;
+    int interrupted = 0;
+    for (int round = 0; round < rounds; round++) {
+      RtsSwitchPoints.resetForTests();
+      Thunk t = new Thunk(thunkInfo());
+      Fiber carrierFiber = freshFiber();
+      carrierFiber.scheduler = sched;
+      Fiber[] fibers = new Fiber[1 + contenders];
+      fibers[0] = carrierFiber;
+      for (int i = 0; i < contenders; i++) {
+        fibers[1 + i] = freshFiber();
+      }
+      Object[] mine = new Object[fibers.length];
+      for (int i = 0; i < mine.length; i++) {
+        mine[i] = new Object();
+      }
+      int[] status = new int[fibers.length];
+      Arrays.fill(status, -1);
+      AtomicInteger winners = new AtomicInteger();
+      Object[] winnerSlot = new Object[1];
+      CountDownLatch gate = new CountDownLatch(1);
+      Thread[] racers = new Thread[fibers.length + 1];
+      for (int i = 0; i < fibers.length; i++) {
+        final int idx = i;
+        final Fiber f = fibers[i];
+        racers[i] = new Thread(() -> {
+          if (idx == 0) {
+            RtsSwitchPoints.registerSingleCarrier(Thread.currentThread());
+          }
+          awaitGate(gate);
+          f.reserve(0, 1);
+          f.r[0] = t;
+          int st = t.enter(f);
+          status[idx] = st;
+          if (st == Abi.CONTINUE) {
+            winners.incrementAndGet();
+            synchronized (winnerSlot) {
+              if (winnerSlot[0] == null) {
+                winnerSlot[0] = mine[idx];
+              }
+            }
+            t.publish(mine[idx]);
+          }
+        }, "slim-race-" + idx);
+      }
+      racers[fibers.length] = new Thread(() -> {
+        awaitGate(gate);
+        RtsSwitchPoints.invalidateSingleCapability();
+      }, "slim-invalidate");
+      for (Thread th : racers) {
+        th.start();
+      }
+      gate.countDown();
+      boolean joined = true;
+      for (Thread th : racers) {
+        try {
+          th.join();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          joined = false;
+        }
+      }
+      if (!joined) {
+        interrupted++;
+        continue;
+      }
+      if (winners.get() != 1) {
+        doubleClaim++;
+        continue;
+      }
+      if (t.stateAcquire() != Thunk.INDIRECTION || t.payload() != winnerSlot[0]) {
+        overwritten++;
+      }
+      // Deliver a queued carrier wake through the normal inbox path, then
+      // every parked waiter must read woken.
+      sched.caps.get(0).drainInbox();
+      for (int i = 0; i < fibers.length; i++) {
+        if (status[i] == Abi.BLOCK && fibers[i].blockedOn != null) {
+          lostWakeup++;
+        }
+      }
+    }
+    RtsSwitchPoints.resetForTests();
+    check("race.single-eval", doubleClaim == 0, "double/no claim in " + doubleClaim + " rounds");
+    check("race.no-overwrite", overwritten == 0, "overwritten payload in " + overwritten + " rounds");
+    check("race.no-lost-wakeup", lostWakeup == 0, "parked waiter still blocked in " + lostWakeup + " cases");
+    check("race.uninterrupted", interrupted == 0, "interrupted in " + interrupted + " rounds");
+  }
+
+  private static void awaitGate(CountDownLatch gate) {
+    try {
+      gate.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /**

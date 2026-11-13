@@ -416,6 +416,294 @@ public final class Wave14CapabilityScratchCheck {
         "victim must have raised the thrown exception");
   }
 
+  // --------------------------------------------- W14-5 BLOCK remount
+
+  /**
+   * W14-5 finding 2: a scheduled fiber under MASKED_INTERRUPTIBLE with a
+   * pending async exception enters {@code catch#} then parks on an empty
+   * MVar. The BLOCK arm delivers the raise in the same dispatch (the fiber
+   * never re-enters through {@code mountForRun}), so without the remount
+   * the handler install touches zero-length lanes (AIOOBE).
+   */
+  private static final class MiBlockHandler extends Code {
+    Info self;
+    boolean ran;
+    Object payload;
+
+    @Override
+    public int run(int label, Fiber f) {
+      payload = f.r[0];
+      ran = true;
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class MiBlockEntry extends Code {
+    final MVar gate;
+    final Info handler;
+    Info self;
+    Info takeInfo;
+
+    MiBlockEntry(MVar gate, Info handler) {
+      this.gate = gate;
+      this.handler = handler;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 1) {
+        f.next = ReEnter.frame();
+        return gate.take(f);
+      }
+      if (!CatchFrame.push(f, handler, Abi.MASKED_INTERRUPTIBLE)) {
+        return f.reserveFailed();
+      }
+      f.next = takeInfo;
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? takeInfo : self;
+    }
+  }
+
+  private static void maskedInterruptibleBlockRaise() {
+    Scheduler s = new Scheduler(1);
+    Fiber parent = s.newRoot(0, 1000, 100, false, DONE_INFO, false);
+    parent.mask = Abi.MASKED_INTERRUPTIBLE;
+    MVar gate = new MVar();
+    HsException ex = new HsException(HsException.USER, "w14-mi-block");
+    MiBlockHandler handlerCode = new MiBlockHandler();
+    handlerCode.self =
+        Info.block(handlerCode, 0, Abi.FUNCTION, "w14-mi-handler", 0, 1, 0, 0);
+    MiBlockEntry entryCode = new MiBlockEntry(gate, handlerCode.self);
+    entryCode.self =
+        Info.block(entryCode, 0, Abi.FUNCTION, "w14-mi-entry", 0, 1, 0, 0);
+    entryCode.takeInfo =
+        Info.block(entryCode, 1, Abi.RETURN_POINT, "w14-mi-take", 0, 1, 0, 0);
+    Fiber victim = s.forkConfigured(parent, entryCode.self, box("w14-mi-action"), 0, false);
+    // Pending before the first dispatch: MI forbids delivery while RUNNING,
+    // so the raise lands exactly at the MVar park's BLOCK arm.
+    victim.enqueueAsync(new AsyncReq(1L, ex, "w14-mi-block"));
+    s.handshake();
+    s.runUntilIdle();
+    s.shutdown();
+    check(
+        "w14.blockraise-handler-ran",
+        handlerCode.ran && victim.state == FiberState.DONE,
+        "ran=" + handlerCode.ran + " state=" + victim.state
+            + " fault=" + victim.faultMessage());
+    check(
+        "w14.blockraise-payload",
+        "w14-mi-block".equals(handlerCode.payload),
+        "payload=" + handlerCode.payload);
+    check(
+        "w14.blockraise-clean",
+        victim.faultMessage() == null,
+        "fault=" + victim.faultMessage());
+  }
+
+  // ------------------------------------------- W14-5 DONE storage release
+
+  /** Entry that publishes a fresh object as its DONE result. */
+  private static final class FreshResult extends Code {
+    final Object[] slot;
+    Info self;
+
+    FreshResult(Object[] slot) {
+      this.slot = slot;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object fresh = box("w14-done-key");
+      slot[0] = fresh;
+      f.r[0] = fresh;
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * W14-5 finding 3: a scheduled fiber returns a fresh object; only a
+   * WeakReference, the Fiber, and its ThreadId stay reachable. Releasing
+   * DONE storage must drop the parked result slots, or the result is never
+   * collectable. The release call mirrors the fast-runtime production path
+   * in {@code Scheduler.runOne} (this check runs in default mode).
+   */
+  private static void doneStorageGcRelease() {
+    Scheduler s = new Scheduler(1);
+    Fiber parent = s.newRoot(0, 1000, 100, false, DONE_INFO, false);
+    Object[] slot = new Object[1];
+    FreshResult code = new FreshResult(slot);
+    code.self = Info.block(code, 0, Abi.FUNCTION, "w14-done-fresh", 0, 1, 0, 0);
+    Fiber child = s.forkConfigured(parent, code.self, box("w14-done-action"), 0, false);
+    ThreadId tid = child.threadId;
+    s.handshake();
+    s.runUntilIdle();
+    check(
+        "w14.done-terminal",
+        child.state == FiberState.DONE && child.faultMessage() == null,
+        "state=" + child.state + " fault=" + child.faultMessage());
+    child.releaseDoneStorage();
+    check(
+        "w14.done-parks-cleared",
+        child.parkR0 == null && child.parkR1 == null
+            && child.savedR == null && child.savedW == null
+            && child.parkW0 == 0L && child.parkW1 == 0L,
+        "parked slots still hold DONE storage");
+    Object fresh = slot[0];
+    slot[0] = null;
+    java.lang.ref.WeakReference<Object> weak = new java.lang.ref.WeakReference<>(fresh);
+    fresh = null;
+    boolean cleared = false;
+    for (int i = 0; i < 60 && !cleared; i++) {
+      // Liveness touch: child/tid stay reachable across every iteration.
+      if (child.state != FiberState.DONE || tid == null) {
+        break;
+      }
+      byte[] pressure = new byte[256 * 1024];
+      if (pressure.length == 0) {
+        break;
+      }
+      System.gc();
+      cleared = weak.get() == null;
+    }
+    check(
+        "w14.done-fiber-retained",
+        child.state == FiberState.DONE && tid != null && tid == child.threadId,
+        "child/ThreadId must stay reachable while the result dies");
+    check("w14.done-gc-cleared", cleared, "DONE result stayed reachable through parked slots");
+    s.shutdown();
+  }
+
+  // ----------------------------------------- W14-5 unmounted underflow cap
+
+  private static final class U4Fill extends Code {
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return U4_FILL_INFO;
+    }
+  }
+
+  private static final U4Fill U4_FILL_CODE = new U4Fill();
+  private static final Info U4_FILL_INFO =
+      Info.block(U4_FILL_CODE, 9, Abi.RETURN_POINT, "w14-u4-fill", 0, 0, 0, 0);
+
+  private static void fillRefsTo(Fiber f, int refs) {
+    while (f.stackDepthRefs() < refs) {
+      if (!f.reserve(0, 1)) {
+        throw new AssertionError("u4 setup reserve: " + f.faultMessage());
+      }
+      f.pushInfo(U4_FILL_INFO);
+    }
+  }
+
+  /**
+   * W14-5 finding 4: an unmounted scheduled fiber parked at an UnderflowFrame
+   * over {@code Stop.frame(0, 1)} with the one live reference in {@code
+   * parkR0}. Receiver resolution must use the register capacity (256), not
+   * the zero-length unmounted lanes, or it misreads the saved top as
+   * malformed. Exercises {@code resumeSnap} plus a full snapshot/pass.
+   */
+  private static void underflowUnmountedCapacity() throws Exception {
+    Weak.resetForTest();
+    Scheduler s = new Scheduler(1);
+    Fiber parent = s.newRoot(0, 1000, 16384, false, DONE_INFO, false);
+    Object action = box("w14-u4-action");
+    // DONE_INFO (refArgs 1) satisfies forkConfigured; the fiber is never
+    // dispatched, so the entry body never runs.
+    Fiber f = s.forkConfigured(parent, DONE_INFO, action, 0, false);
+    Capability cap = s.caps.get(f.capId);
+    f.mount(cap);
+    check(
+        "w14.u4-mounted-action",
+        f.isMounted() && f.r[0] == action,
+        "mount must restore the staged action to r[0]");
+    Info stopRcvr = Stop.frame(0, 1);
+    f.pushInfo(stopRcvr);
+    fillRefsTo(f, Abi.INITIAL_STACK - 1);
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("u4 reserve: " + f.faultMessage());
+    }
+    f.pushInfo(stopRcvr);
+    // Second spill: the tip is exactly [SavedSegment, UnderflowFrame] with
+    // the Stop receiver as the saved top.
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError("u4 spill reserve: " + f.faultMessage());
+    }
+    f.pushInfo(U4_FILL_INFO);
+    f.popR();
+    check(
+        "w14.u4-spilled",
+        f.topInfo() == UnderflowFrame.frame(),
+        "no real spill (top=" + f.topInfo() + ")");
+    f.next = UnderflowFrame.frame();
+    Object result = box("w14-u4-result");
+    f.r[0] = result;
+    MVar gate = new MVar();
+    int st = gate.take(f);
+    check(
+        "w14.u4-parked",
+        st == Abi.BLOCK && f.state == FiberState.BLOCKED && !f.isMounted(),
+        "status=" + st + " state=" + f.state);
+    check("w14.u4-park-slot", f.parkR0 == result, "live ref must rest in parkR0");
+    check(
+        "w14.u4-capacity",
+        f.registerRefCapacity() == Fiber.REG_CAPACITY
+            && f.registerWordCapacity() == Fiber.REG_CAPACITY,
+        "unmounted capacity must be REG_CAPACITY");
+    ApStack.FrameSnap snap;
+    try {
+      snap = f.resumeSnap();
+    } catch (IllegalStateException e) {
+      check("w14.u4-resume-refs", false, "resumeSnap threw: " + e.getMessage());
+      return;
+    }
+    check(
+        "w14.u4-resume-refs",
+        snap.info == AsyncResume.frame()
+            && snap.refs[0] == result
+            && snap.refs[Abi.REGISTER_CAPACITY] == stopRcvr,
+        "resume must carry parkR0 and the Stop receiver");
+    RootSnapshot frozen;
+    try {
+      frozen =
+          new RootSnapshot.Builder().addFiber(f).statics(List.of(gate)).build();
+    } catch (RootSnapshot.SnapshotFailedException e) {
+      check("w14.u4-snapshot-built", false, "build threw: " + e.getMessage());
+      return;
+    }
+    check("w14.u4-snapshot-built", true, "");
+    check(
+        "w14.u4-snapshot-root",
+        frozen.fibers().get(0).rRegs[0] == result,
+        "snapshot must reconstruct rRegs[0] from parkR0");
+    Fiber mut = standalone();
+    Weak.mkNoFinalizer(mut, result, box("w14-u4-val"));
+    WeakTrace.PassResult pass = WeakTrace.runPass(f, frozen);
+    check(
+        "w14.u4-weak-live",
+        !pass.aborted && pass.deaths == 0,
+        "parked root must survive (aborted=" + pass.aborted + " deaths=" + pass.deaths + ")");
+    s.shutdown();
+  }
+
   // -------------------------------------------------------- GC retention
 
   private static final Info BOX_INFO =
@@ -525,6 +813,9 @@ public final class Wave14CapabilityScratchCheck {
     ringPingPong();
     stmTurnTaking();
     throwToCrossCap();
+    maskedInterruptibleBlockRaise();
+    doneStorageGcRelease();
+    underflowUnmountedCapacity();
     gcRetention();
     System.out.println("wave14-cases " + passed);
     if (!FAILURES.isEmpty()) {

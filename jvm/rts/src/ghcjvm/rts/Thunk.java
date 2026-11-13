@@ -52,14 +52,17 @@ import java.util.List;
  * <em>which</em> payload is seen: entering a stale suspension re-claims
  * (a lost CAS retries into park-or-share), never a torn object.
  *
- * <p>Claim is a CAS from the sentinel, except on the single-capability fast
- * path: when the entering fiber is mounted ({@code f.scheduler != null})
- * and this thread is the registered sole carrier
- * ({@link RtsSwitchPoints#isSingleCarrierFast}), no concurrent claimant can
- * exist (a second capability or a foreign entry invalidates the speculation
- * at a global safepoint first), so a plain read plus a release store
- * suffices. Every standalone litmus/raw-test fiber has a null scheduler
- * and takes the CAS path, keeping L2 multi-thread CAS atomicity.
+ * <p>Claim is always a single-word {@code compareAndSet} of the multiplexed
+ * slot from the sentinel to the claiming fiber — on every path, including
+ * a mounted single-capability carrier. There is deliberately no
+ * {@code SP_SINGLE_CAPABILITY}-gated plain-read plus release-store fast
+ * branch: a mid-branch {@link RtsSwitchPoints} invalidation (a second
+ * capability starting, a foreign entry) cannot retract an already-taken
+ * fast branch, so the carrier's non-atomic store could land after a
+ * concurrent contender's CAS won and claim the same thunk twice (double
+ * evaluation, lost waiters, overwritten results). The single-word CAS
+ * keeps L2/L5 single-evaluation atomic everywhere at one CAS per thunk
+ * lifetime; every standalone litmus/raw-test fiber takes this same path.
  *
  * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
  * first contention. Every waiter-affecting mutation (publish, revert,
@@ -1366,28 +1369,24 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * Claim an unevaluated thunk: the single-capability fast path uses a
-   * plain read plus a release store, every other entry uses a CAS. Returns
+   * Claim an unevaluated thunk with a single-word {@code compareAndSet} of
+   * the multiplexed slot from {@code UNEVAL_SENTINEL} to {@code f}. Returns
    * the post-claim dispatcher status, or {@link Abi#ENTER} to retry when a
    * concurrent claimant won.
+   *
+   * <p>No single-capability fast path (P1): the old plain-read plus
+   * {@code setRelease} branch gated on {@code f.scheduler != null &&
+   * RtsSwitchPoints.isSingleCarrierFast()} is removed. A mid-branch
+   * {@code SwitchPoint} invalidation (a second capability starting, a
+   * foreign entry) cannot retract an already-taken fast branch: the
+   * carrier's non-atomic store could land after a concurrent contender's
+   * CAS won and claim the same thunk twice. The single-word CAS on
+   * {@code stateOrPayload} is retained for L2/L5 exactly because atomicity
+   * must hold across the invalidation — one CAS per thunk lifetime keeps
+   * single-evaluation atomic on the carrier, contender, and mid-flight
+   * invalidation paths alike.
    */
   private int claimUnevaluated(Fiber f) {
-    // SP_SINGLE_CAPABILITY fast blackholing (ADR 0013 amendment): the sole
-    // capability's carrier is the only thread that can run a mounted fiber
-    // (f.scheduler != null), a second capability or a foreign entry
-    // invalidates the speculation at a global safepoint first, and every
-    // standalone litmus/raw-test fiber has a null scheduler and takes the
-    // CAS path — so L2 multi-thread claim CAS stays 100% atomic exactly
-    // where raw threads can contend. The thread-identity check additionally
-    // keeps off-carrier mounted entry on the CAS path.
-    if (f.scheduler != null && RtsSwitchPoints.isSingleCarrierFast()) {
-      Object cur = stateOrPayload;
-      if (cur == UNEVAL_SENTINEL) {
-        STATE_OR_PAYLOAD.setRelease(this, f);
-        return beginEvaluation(f);
-      }
-      return Abi.ENTER;
-    }
     if (!STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)) {
       return Abi.ENTER;
     }

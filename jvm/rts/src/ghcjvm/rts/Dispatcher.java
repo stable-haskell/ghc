@@ -31,8 +31,8 @@ public final class Dispatcher {
   public static int run(Fiber f) {
     Fiber prev = DeviceErrno.bindFiber(f);
     try {
-      mountForRun(f);
-      return runInner(f);
+      Capability cap = mountForRun(f);
+      return runInner(f, cap);
     } finally {
       // W14-2: detach from capability scratch, saving the live prefix into
       // the parked slots. Already-unmounted fibers (the BLOCK path: park
@@ -50,10 +50,14 @@ public final class Dispatcher {
    * capId} and restores the parked live prefix; standalone fibers (private
    * banks, used by direct unit tests without a capability) skip mounting
    * entirely. Re-entry on the already-mounted scratch is a no-op.
+   *
+   * @return the capability the fiber mounted on, or null for standalone
+   *     fibers (which never unmount). The BLOCK arm remounts this same
+   *     scratch when an async delivery unparks the fiber mid-dispatch.
    */
-  private static void mountForRun(Fiber f) {
+  private static Capability mountForRun(Fiber f) {
     if (!f.scheduled) {
-      return;
+      return null;
     }
     Scheduler s = f.scheduler;
     if (s == null) {
@@ -63,11 +67,22 @@ public final class Dispatcher {
     if (id < 0 || id >= s.caps.size()) {
       throw new IllegalStateException("scheduled fiber capId " + id + " names no live capability");
     }
-    f.mount(s.caps.get(id));
+    Capability cap = s.caps.get(id);
+    f.mount(cap);
+    return cap;
   }
 
-  /** The dispatch loop; {@link #run} binds the fiber around it. */
-  private static int runInner(Fiber f) {
+  /**
+   * The dispatch loop; {@link #run} binds the fiber around it.
+   *
+   * @param cap the capability scratch from {@link #mountForRun} (null for
+   *     standalone fibers). The fiber is mounted on entry and stays mounted
+   *     for every loop iteration: {@link Fiber#park} is the only in-loop
+   *     unmount, and the BLOCK arm below remounts before continuing after a
+   *     delivery. Every other arm (CONTINUE/YIELD/ENTER/RETURN/RAISE/DONE/
+   *     FAULT/EXIT_REQUEST) never unmounts, so no other arm needs a remount.
+   */
+  private static int runInner(Fiber f, Capability cap) {
     // W12-4: nursery buffering is active while the fiber is owned and
     // executing in this loop; charges buffer until a safe-point flush.
     AllocationCounterOps.enterNurseryBuffering(f);
@@ -287,6 +302,19 @@ public final class Dispatcher {
           }
           int delivered = pollAsync(f, "block-wait");
           if (delivered >= 0) {
+            // W14-5: the fiber did NOT stay parked — the async cancel
+            // detached the wait (REMOVED), so the loop continues on this
+            // carrier. Fiber.park already unmounted the fiber (detached
+            // before blocker.link, WE-1), so remount the entry scratch and
+            // re-enter nursery buffering before the next iteration:
+            // handler install and handler bodies touch f.r/f.w, which are
+            // zero-length while unmounted (AIOOBE). Standalone fibers never
+            // unmount (cap == null); a fiber that stays parked returns BLOCK
+            // below with saveAndUnmount a no-op at run exit (WE-1).
+            if (cap != null) {
+              f.mount(cap);
+            }
+            AllocationCounterOps.enterNurseryBuffering(f);
             status = delivered;
             continue;
           }

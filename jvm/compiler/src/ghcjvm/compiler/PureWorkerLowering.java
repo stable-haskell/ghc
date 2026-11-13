@@ -86,7 +86,12 @@ final class PureWorkerLowering {
     static final Verdict NONE = new Verdict(false, false, false, false);
   }
 
-  /** Word kinds admitted as {@code $pure} lanes and {@code OpE} operands. */
+  /**
+   * Machine-word kinds admitted as {@code $pure} lanes and {@code OpE}
+   * operands. Only these two carry inline arithmetic/comparison; the opaque
+   * 64-bit kinds below pass through (identity, case dispatch, constructor
+   * fields) but never appear in a primop.
+   */
   private static boolean isWordKind(Rep.Kind k) {
     return k == Rep.Kind.INT || k == Rep.Kind.WORD;
   }
@@ -121,7 +126,13 @@ final class PureWorkerLowering {
       leaf.put(e.getKey(), true);
       boolean s = pureSig(e.getValue());
       sig.put(e.getKey(), s);
-      wordRes.put(e.getKey(), s && isWordKind(singleResult(e.getValue()).kind()));
+      // The $pure worker returns a raw long for every non-reference result
+      // (word and opaque 64-bit kinds alike, matching pureMt/Emitter, which
+      // split lanes on isRef, not on isWordKind). Gating on isWordKind here
+      // would type the INT64/WORD64 worker as returning Object while the
+      // emitter leaves a long on the stack.
+      Rep single = singleResult(e.getValue());
+      wordRes.put(e.getKey(), s && single != null && !single.isRef());
     }
     boolean changed = true;
     while (changed) {
@@ -226,8 +237,19 @@ final class PureWorkerLowering {
    * byte-identical: no dead {@code $pure} method is ever added for them.
    */
   static Set<String> calledKeys(Map<String, Closure> fns) {
+    return calledKeys(fns, fns);
+  }
+
+  /**
+   * Same-module call targets over an explicit caller set: every {@code App}
+   * fun whose identity key names a collected {@code FUNCTION} closure. The
+   * caller set covers every admitted top-level {@code Closure} RHS (FUNCTION
+   * and THUNK/CAF bodies alike), so a leaf referenced only from a CAF still
+   * counts as called; the target set stays FUNCTION-only.
+   */
+  static Set<String> calledKeys(Map<String, Closure> callers, Map<String, Closure> fns) {
     Set<String> out = new HashSet<>();
-    for (Closure cl : fns.values()) {
+    for (Closure cl : callers.values()) {
       collectCalls(cl.body(), fns, out);
     }
     return out;
@@ -290,10 +312,10 @@ final class PureWorkerLowering {
         return null;
       }
       try {
-        if ("int".equals(l.type())) {
+        if ("int".equals(l.type()) || "int64".equals(l.type())) {
           return Long.parseLong(l.value());
         }
-        if ("word".equals(l.type())) {
+        if ("word".equals(l.type()) || "word64".equals(l.type())) {
           return Long.parseUnsignedLong(l.value());
         }
       } catch (NumberFormatException e) {
@@ -312,7 +334,14 @@ final class PureWorkerLowering {
         if (w == null) {
           return null;
         }
-        return "word".equals(la.lit().type()) ? Rep.WORD : Rep.INT;
+        // Opaque 64-bit literals keep their exact lane so constructor and
+        // call-shape checks compare INT64 against INT64 (both still words).
+        return switch (la.lit().type()) {
+          case "word" -> Rep.WORD;
+          case "int64" -> Rep.INT64;
+          case "word64" -> Rep.WORD64;
+          default -> Rep.INT;
+        };
       }
       return null;
     }
@@ -352,7 +381,16 @@ final class PureWorkerLowering {
 
     /** Lane produced by an expression, or null when not a plain value. */
     Rep laneOf(Expr e, Map<String, Rep> scope) {
-      if (e instanceof LitE) {
+      if (e instanceof LitE le) {
+        // Opaque 64-bit literals keep their exact lane; the final
+        // body/declared gate compares ref-ness, and emission is lane-agnostic
+        // (every word lane is a JVM long), so this only sharpens alt agreement.
+        if ("int64".equals(le.lit().type())) {
+          return Rep.INT64;
+        }
+        if ("word64".equals(le.lit().type())) {
+          return Rep.WORD64;
+        }
         return Rep.INT;
       }
       if (e instanceof OpE op) {
@@ -740,10 +778,10 @@ final class PureWorkerLowering {
         throw new Codegen.Failure("pure worker: literal kind " + l.kind());
       }
       try {
-        if ("int".equals(l.type())) {
+        if ("int".equals(l.type()) || "int64".equals(l.type())) {
           return Long.parseLong(l.value());
         }
-        if ("word".equals(l.type())) {
+        if ("word".equals(l.type()) || "word64".equals(l.type())) {
           return Long.parseUnsignedLong(l.value());
         }
       } catch (NumberFormatException e) {

@@ -316,3 +316,43 @@ clears the slot (`clearEnv`), preserving the §A3 uniform-clearing
 rule. The `knotTyingLeg` pins thin/general loads plus revert
 preservation; the §A7 legs (waiter wakeup, revert, ApStack re-claim +
 D-180, clearing, collisions) are unchanged.
+
+## Amendment (2026-11-13): P1 — unconditional CAS claim, no SP-gated fast blackholing
+
+§A4's `SP_SINGLE_CAPABILITY` fast blackholing is removed.
+`claimUnevaluated` now unconditionally CASes the multiplexed
+`stateOrPayload` slot from `UNEVAL_SENTINEL` to the claimant; the
+`f.scheduler != null && RtsSwitchPoints.isSingleCarrierFast()` plain-read
+plus `setRelease` branch is gone.
+
+### C1. Why the SwitchPoint guard cannot protect a non-atomic claim
+
+A `SwitchPoint` invalidation brings every JVM thread to a global
+safepoint *before* a second capability or foreign entry can run — but it
+cannot retract a fast branch the carrier already took. Once the carrier
+passes the `isSingleCarrierFast()` gate, its plain read plus
+release-store is in flight and non-atomic: a concurrent contender's CAS
+can win between the carrier's read and store, and the carrier's store
+then lands second, claiming the same thunk twice. Consequences are
+exactly the L2/L5 forbiddens — double evaluation, waiters linked to a
+displaced owner (lost wakeups), and two publishers (overwritten
+results). The ordering table's claim row (§3, §A3) reverts to
+unconditional `compareAndSet`; the single-word CAS on `stateOrPayload`
+is retained for L2/L5 precisely because atomicity must hold *across*
+the invalidation, and one CAS per thunk lifetime is its cheapest
+sufficient form. No production path loses measurable throughput: the
+claim runs once per thunk, while publish/observer/entry keep their
+single-release/acquire shapes.
+
+### C2. Stress cover
+
+`Wave14SlimThunkCheck.carrierInvalidationRaceLeg` races, per round, one
+scheduled single-capability carrier fiber (`scheduler != null`, carrier
+thread registered via `registerSingleCarrier`) against standalone
+contender fibers on a shared fresh `Thunk`, with
+`invalidateSingleCapability()` fired mid-flight on the same starting
+gate. Every round asserts exact single-evaluation (one `CONTINUE`
+winner), zero lost wakeups (every parked waiter woken: synchronous
+`blockedOn == null` for standalone waiters, queued `MessageBlackHoleWake`
+drained from cap-0's inbox for a parked carrier), and zero overwritten
+results (final `INDIRECTION` payload identical to the winner's value).
