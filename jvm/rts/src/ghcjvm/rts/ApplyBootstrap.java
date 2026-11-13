@@ -405,11 +405,11 @@ public final class ApplyBootstrap {
         return direct;
       }
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterVoid(f, p);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly: fast* is already specialized to the
+    // constant Info fun, so C2 inlines Pap.enterWith* into the caller, while
+    // a per-hit tryEnter CHM + MethodHandle hop would not inline.
+    PapSpecializer.observe(p);
     return Pap.enterWithVoid(f, p);
   }
 
@@ -426,11 +426,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return Pap.enterWithRef(f, p, arg);
   }
 
@@ -447,11 +445,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return Pap.enterWithWord(f, p, arg);
   }
 
@@ -468,11 +464,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterRR(f, p, a0, a1);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return enterRRRegisters(f, p, fun, a0, a1);
   }
 
@@ -489,11 +483,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterRW(f, p, a0, a1);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return enterRWRegisters(f, p, fun, a0, a1);
   }
 
@@ -510,11 +502,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterWR(f, p, a0, a1);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return enterWRRegisters(f, p, fun, a0, a1);
   }
 
@@ -531,11 +521,9 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-    int specialized = PapSpecializer.tryEnterWW(f, p, a0, a1);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
+    // W15-fix: count the shape for hidden-class synthesis, then run the
+    // inlineable register path directly (see fastVoid).
+    PapSpecializer.observe(p);
     return enterWWRegisters(f, p, fun, a0, a1);
   }
 
@@ -1494,22 +1482,7 @@ public final class ApplyBootstrap {
         return;
       }
     }
-    if (st.entries.size() >= MAX_DEPTH) {
-      st.megamorphic = true;
-      MethodHandle mega =
-          MethodHandles.lookup().findStatic(Apply.class, applyName, applyType);
-      st.site.setTarget(mega);
-      return;
-    }
     MethodHandles.Lookup lookup = MethodHandles.lookup();
-    MethodHandle test = lookup.findStatic(ApplyBootstrap.class, testName, testType);
-    // Bind the trailing (Info, int, int) shape key, whatever the site arity is.
-    int bindPos = testType.parameterCount() - 3;
-    MethodHandle boundTest =
-        MethodHandles.insertArguments(test, bindPos, shape.fun(), shape.cw(), shape.cr());
-    st.entries.add(
-        new Entry(
-            shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), shape.dict(), boundTest));
     // W13-4: bind the constant Info fun into the trailing parameter of the
     // fast handle, whatever the site arity is, so the callee is a
     // compile-time constant inside the guarded fast branch (C2/GraalVM can
@@ -1527,23 +1500,75 @@ public final class ApplyBootstrap {
     MethodHandle fast = lookup.findStatic(ApplyBootstrap.class, fastName, fastType);
     int fastBindPos = fastType.parameterCount() - 1;
     MethodHandle direct = lookup.findStatic(ApplyBootstrap.class, directName, directType);
+    // W15-fix: ephemeral dictionary variations must not consume PIC slots.
+    // A second distinct dictionary on an already-cached
+    // (fun, cw, cr, arityLeft) generalizes that entry in place to dict=null,
+    // so the single (fun, cw, cr) guard serves every instance
+    // monomorphically instead of overflowing to megamorphic.
+    for (int i = 0; i < st.entries.size(); i++) {
+      Entry e = st.entries.get(i);
+      if (e.fun() == shape.fun()
+          && e.cw() == shape.cw()
+          && e.cr() == shape.cr()
+          && e.arityLeft() == shape.arityLeft()) {
+        if (e.dict() == null) {
+          // Already general: serves every dictionary instance.
+          return;
+        }
+        if (e.dict() != shape.dict()) {
+          st.entries.set(
+              i, new Entry(e.fun(), e.cw(), e.cr(), e.arityLeft(), null, e.test()));
+          st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+          return;
+        }
+      }
+    }
+    if (st.entries.size() >= MAX_DEPTH) {
+      st.megamorphic = true;
+      MethodHandle mega =
+          MethodHandles.lookup().findStatic(Apply.class, applyName, applyType);
+      st.site.setTarget(mega);
+      return;
+    }
+    MethodHandle test = lookup.findStatic(ApplyBootstrap.class, testName, testType);
+    // Bind the trailing (Info, int, int) shape key, whatever the site arity is.
+    int bindPos = testType.parameterCount() - 3;
+    MethodHandle boundTest =
+        MethodHandles.insertArguments(test, bindPos, shape.fun(), shape.cw(), shape.cr());
+    st.entries.add(
+        new Entry(
+            shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), shape.dict(), boundTest));
+    st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+  }
+
+  /**
+   * Rebuild the guard chain from the fallback tail. Must hold the site monitor.
+   */
+  private static MethodHandle rebuildChain(
+      Pic st, String fastName, MethodHandle fast, int fastBindPos, MethodHandle direct,
+      MethodType directType) {
     MethodHandle chain = st.fallback;
     for (int i = st.entries.size() - 1; i >= 0; i--) {
       Entry e = st.entries.get(i);
       MethodHandle boundTarget = directTargetFor(
           fastName, fast, fastBindPos, direct, directType, e);
-      // W15-1: a hot hidden-class specialization replaces the fast/direct
+      // W15-1: a hot hidden-class specialization replaces the fast
       // guard target (its own guard re-checks arity and dictionary identity
       // and falls back to Apply with identical semantics on mismatch, so C2
       // constant-folds the hidden MethodHandle in the PIC guard chain).
-      MethodHandle specialized = PapSpecializer.siteTargetFor(
-          fastName, e.fun(), e.cw(), e.cr(), e.dict(), e.arityLeft(), st.site.type());
-      if (specialized != null) {
-        boundTarget = specialized;
+      // W15-fix: a bound $direct scalar handle is already the fastest guard
+      // target, so hidden-class specialization must not overwrite it with a
+      // register-array + dispatcher bounce.
+      if (!hasDirectTarget(fastName, e)) {
+        MethodHandle specialized = PapSpecializer.siteTargetFor(
+            fastName, e.fun(), e.cw(), e.cr(), e.dict(), e.arityLeft(), st.site.type());
+        if (specialized != null) {
+          boundTarget = specialized;
+        }
       }
       chain = MethodHandles.guardWithTest(e.test(), boundTarget, chain);
     }
-    st.site.setTarget(chain);
+    return chain;
   }
 
   /**
@@ -1556,19 +1581,30 @@ public final class ApplyBootstrap {
   private static MethodHandle directTargetFor(
       String fastName, MethodHandle fast, int fastBindPos, MethodHandle direct,
       MethodType directType, Entry e) {
+    if (hasDirectTarget(fastName, e)) {
+      return MethodHandles.insertArguments(
+          direct, directType.parameterCount() - 4, e.fun(), e.cw(), e.cr(), e.fun().directEntry());
+    }
+    return MethodHandles.insertArguments(fast, fastBindPos, e.fun());
+  }
+
+  /**
+   * W15-fix: whether {@link #directTargetFor} binds the constant-entry
+   * {@code direct*} handle for this entry (rather than the bound
+   * {@code fast*} handle). A bound {@code $direct} scalar handle is already
+   * the fastest guard target, so hidden-class specialization must not
+   * overwrite it.
+   */
+  private static boolean hasDirectTarget(String fastName, Entry e) {
     MethodHandle entry = e.fun().directEntry();
     int[] lanes = saturatedLanes(fastName, e.cw(), e.cr());
-    if (entry != null
+    return entry != null
         && lanes != null
         && lanes[0] == e.fun().wordArgs
         && lanes[1] == e.fun().refArgs
         && e.arityLeft() == siteArity(fastName)
         && isDirectShape(lanes[0], lanes[1])
-        && entry.type().equals(expectedEntryType(lanes[0], lanes[1]))) {
-      return MethodHandles.insertArguments(
-          direct, directType.parameterCount() - 4, e.fun(), e.cw(), e.cr(), entry);
-    }
-    return MethodHandles.insertArguments(fast, fastBindPos, e.fun());
+        && entry.type().equals(expectedEntryType(lanes[0], lanes[1]));
   }
 
   /**

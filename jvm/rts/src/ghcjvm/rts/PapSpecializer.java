@@ -143,6 +143,13 @@ public final class PapSpecializer {
     final int cw;
     final int cr;
     final java.lang.ref.WeakReference<Object> dictRef;
+    /**
+     * Strong dictionary hold, set only on transient lookup probes (never
+     * stored in {@link #COUNTERS}/{@link #REFUSED}): every lookup skips the
+     * per-call {@link java.lang.ref.WeakReference} allocation while still
+     * comparing by reference identity.
+     */
+    final Object probeDict;
     final int dictHash;
     private final int hash;
 
@@ -151,6 +158,7 @@ public final class PapSpecializer {
       this.cw = cw;
       this.cr = cr;
       this.dictRef = dict == null ? null : new java.lang.ref.WeakReference<>(dict);
+      this.probeDict = null;
       this.dictHash = dict == null ? 0 : System.identityHashCode(dict);
       int h = System.identityHashCode(fun);
       h = h * 31 + cw;
@@ -159,9 +167,34 @@ public final class PapSpecializer {
       this.hash = h;
     }
 
+    private HotKey(Info fun, int cw, int cr, Object dict, boolean probe) {
+      this.fun = fun;
+      this.cw = cw;
+      this.cr = cr;
+      this.dictRef = null;
+      this.probeDict = dict;
+      this.dictHash = dict == null ? 0 : System.identityHashCode(dict);
+      int h = System.identityHashCode(fun);
+      h = h * 31 + cw;
+      h = h * 31 + cr;
+      h = h * 31 + dictHash;
+      this.hash = h;
+    }
+
+    /**
+     * Transient lookup key: allocates no {@link java.lang.ref.WeakReference}.
+     * Must never be stored in {@link #COUNTERS}/{@link #REFUSED}.
+     */
+    static HotKey probe(Info fun, int cw, int cr, Object dict) {
+      return new HotKey(fun, cw, cr, dict, true);
+    }
+
     /** Live dictionary referent, or null when absent/cleared. */
     Object dict() {
-      return dictRef == null ? null : dictRef.get();
+      if (dictRef != null) {
+        return dictRef.get();
+      }
+      return probeDict;
     }
 
     /** True when this key names a cleared (collected) dictionary. */
@@ -186,14 +219,13 @@ public final class PapSpecializer {
       if (k.fun != fun || k.cw != cw || k.cr != cr || k.dictHash != dictHash) {
         return false;
       }
-      if (dictRef == null || k.dictRef == null) {
-        return dictRef == null && k.dictRef == null;
-      }
-      Object d0 = dictRef.get();
-      Object d1 = k.dictRef.get();
-      // Cleared entries never match: they are evicted, not reused.
+      Object d0 = dict();
+      Object d1 = k.dict();
       if (d0 == null || d1 == null) {
-        return false;
+        // Both absent (null dictionary) match; a cleared entry never matches
+        // (it is evicted, not reused). A probe is never cleared: its
+        // dictionary is held strongly for the duration of the lookup.
+        return d0 == null && d1 == null && dictRef == null && k.dictRef == null;
       }
       return d0 == d1;
     }
@@ -228,8 +260,27 @@ public final class PapSpecializer {
 
   /** Set once {@link #MAX_SPECIALIZATIONS} classes exist; later shapes stay unspecialized. */
   private static volatile boolean capExhausted;
-  /** Master switch (startup A/B and test seam); default on. */
-  private static volatile boolean enabled = true;
+  /**
+   * Master switch (startup A/B and test seam); default on unless
+   * {@code -Dghcjvm.papSpec=false}.
+   */
+  private static volatile boolean enabled =
+      Boolean.parseBoolean(System.getProperty("ghcjvm.papSpec", "true"));
+
+  /**
+   * Single-entry specialization cache: repeat observations of one hot shape
+   * (the common loop case) skip even the {@link ClassKey} allocation.
+   * Benign races only (volatile, last write wins); cleared in
+   * {@link #resetForTests} and on {@link #releaseShape}.
+   */
+  private static volatile Specialization LAST_SPEC;
+
+  /**
+   * Overflow-miss counter throttling {@link #purgeClearedDicts} past
+   * {@link #MAX_TRACKED_SHAPES}: the O(n) sweep runs at most once per 4096
+   * overflow misses, never once per call.
+   */
+  private static final AtomicLong OVERFLOW_MISSES = new AtomicLong();
 
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
@@ -237,14 +288,32 @@ public final class PapSpecializer {
   /**
    * The captured constant dictionary identity for {@code pap}: the
    * reference in {@code r0} when exactly one reference is captured and it
-   * is an immutable {@link Con} dictionary or a static {@link Pap},
-   * otherwise null. Keyed by reference identity, never retained beyond the
-   * bounded profiler/specialization tables.
+   * is a constant dictionary that actually carries reference fields, or a
+   * zero-capture function {@link Pap}, otherwise null. Scalar wrapper
+   * {@link Con}s ({@code C0}/{@code W1}/{@code W2}, or a {@link Con.ConN}
+   * with no references) and ephemeral multi-capture stream/step closures
+   * are never dictionaries: they allocate fresh instances on every step, so
+   * tracking them would burn a profiler slot per instance. Keyed by
+   * reference identity, never retained beyond the bounded
+   * profiler/specialization tables.
    */
   public static Object dictionaryOf(Pap pap) {
     if (pap.refCount() == 1) {
       Object r0 = pap.refAt(0);
-      if (r0 instanceof Con || r0 instanceof Pap) {
+      if (r0 instanceof Pap rp) {
+        // Zero-capture function values (typeclass method Paps): constant
+        // identity, safe to profile weakly. Anything capturing lanes is an
+        // ephemeral closure: never a dictionary.
+        return rp.wordCount() == 0 && rp.refCount() == 0 ? r0 : null;
+      }
+      if (r0 instanceof Con) {
+        // Scalar wrappers carry no reference fields: never dictionaries.
+        if (r0 instanceof Con.C0 || r0 instanceof Con.W1 || r0 instanceof Con.W2) {
+          return null;
+        }
+        if (r0 instanceof Con.ConN cn) {
+          return cn.refCount() > 0 ? r0 : null;
+        }
         return r0;
       }
     }
@@ -259,37 +328,74 @@ public final class PapSpecializer {
 
   /** Count one saturating observation of {@code pap}'s shape, synthesizing at threshold. */
   public static void observe(Pap pap) {
-    if (!enabled || pap == null) {
+    if (!enabled || capExhausted || pap == null) {
       return;
     }
     Info fun = pap.fun;
     if (fun == null) {
       return;
     }
-    HotKey key = new HotKey(fun, pap.wordCount(), pap.refCount(), dictionaryOf(pap));
-    AtomicLong c = COUNTERS.get(key);
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    Object dict = dictionaryOf(pap);
+    if (dict == null && specFor(fun, cw, cr) != null) {
+      // Already specialized on (fun, cw, cr): nothing left to count.
+      return;
+    }
+    countHot(fun, cw, cr, dict, HotKey.probe(fun, cw, cr, dict));
+  }
+
+  /**
+   * Bump the {@code (fun, cw, cr, dict)} counter found via the
+   * allocation-light {@code probe}, inserting a storing key only on first
+   * sight, and synthesize the shared {@code (fun, cw, cr)} hidden class
+   * exactly at {@link #HOT_THRESHOLD}. Past-threshold shapes return without
+   * incrementing; past {@link #MAX_TRACKED_SHAPES} the cleared-dict sweep
+   * runs at most once per 4096 overflow misses, never once per call.
+   */
+  private static void countHot(Info fun, int cw, int cr, Object dict, HotKey probe) {
+    AtomicLong c = COUNTERS.get(probe);
     if (c == null) {
       if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
+        if ((OVERFLOW_MISSES.incrementAndGet() & 0xFFFL) != 0) {
+          return;
+        }
         purgeClearedDicts();
         if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
           return;
         }
+        c = COUNTERS.get(probe);
       }
-      AtomicLong fresh = new AtomicLong();
-      AtomicLong raced = COUNTERS.putIfAbsent(key, fresh);
-      c = raced != null ? raced : fresh;
-      if (raced != null && key.dictCleared()) {
-        // Never count against a cleared entry; it is evicted below.
-        purgeClearedDicts();
+      if (c == null) {
+        AtomicLong fresh = new AtomicLong();
+        AtomicLong raced = COUNTERS.putIfAbsent(new HotKey(fun, cw, cr, dict), fresh);
+        c = raced != null ? raced : fresh;
       }
-    } else if (key.dictCleared()) {
-      purgeClearedDicts();
+    }
+    if (c.get() >= HOT_THRESHOLD) {
       return;
     }
     long n = c.incrementAndGet();
     if (n == HOT_THRESHOLD) {
-      ensureSpecialized(key);
+      ensureSpecialized(new ClassKey(fun, cw, cr), new HotKey(fun, cw, cr, dict));
     }
+  }
+
+  /**
+   * Cached specialization lookup: the single-entry {@link #LAST_SPEC} fast
+   * path serves repeat observations of one hot shape with zero allocation;
+   * misses fall back to the table (and refresh the cache on hit).
+   */
+  private static Specialization specFor(Info fun, int cw, int cr) {
+    Specialization s = LAST_SPEC;
+    if (s != null && s.key.fun() == fun && s.key.cw() == cw && s.key.cr() == cr) {
+      return s;
+    }
+    s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s != null) {
+      LAST_SPEC = s;
+    }
+    return s;
   }
 
   /** Count one observation of an unknown apply target (no-op unless it is a {@link Pap}). */
@@ -303,43 +409,34 @@ public final class PapSpecializer {
 
   /** Count one observation of a bare function value (zero captures, no dictionary). */
   public static void observeFun(Info fun) {
-    if (!enabled || fun == null) {
+    if (!enabled || capExhausted || fun == null) {
       return;
     }
-    HotKey key = new HotKey(fun, 0, 0, null);
-    AtomicLong c = COUNTERS.get(key);
-    if (c == null) {
-      if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
-        return;
-      }
-      AtomicLong fresh = new AtomicLong();
-      AtomicLong raced = COUNTERS.putIfAbsent(key, fresh);
-      c = raced != null ? raced : fresh;
+    if (specFor(fun, 0, 0) != null) {
+      return;
     }
-    long n = c.incrementAndGet();
-    if (n == HOT_THRESHOLD) {
-      ensureSpecialized(key);
-    }
+    countHot(fun, 0, 0, null, HotKey.probe(fun, 0, 0, null));
   }
 
-  private static void ensureSpecialized(HotKey key) {
-    if (REFUSED.contains(key)) {
+  private static void ensureSpecialized(ClassKey ck, HotKey refusedKey) {
+    if (REFUSED.contains(refusedKey)) {
       return;
     }
     synchronized (GEN_LOCK) {
-      ClassKey ck = key.classKey();
-      if (SPECS.containsKey(ck) || REFUSED.contains(key)) {
+      if (SPECS.containsKey(ck) || REFUSED.contains(refusedKey)) {
         return;
       }
       if (capExhausted || SPECS.size() >= MAX_SPECIALIZATIONS) {
         capExhausted = true;
-        REFUSED.add(key);
+        REFUSED.add(refusedKey);
         return;
       }
       try {
-        SPECS.put(ck, synthesize(ck));
+        Specialization s = synthesize(ck);
+        SPECS.put(ck, s);
+        LAST_SPEC = s;
       } catch (Throwable t) {
-        REFUSED.add(key);
+        REFUSED.add(refusedKey);
       }
     }
   }
@@ -549,15 +646,22 @@ public final class PapSpecializer {
 
   /** Saturating void apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterVoid(Fiber f, Pap pap) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_VOID, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_VOID, cw, cr)) {
       return MISS;
     }
     try {
@@ -572,15 +676,22 @@ public final class PapSpecializer {
 
   /** Saturating reference apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRef(Fiber f, Pap pap, Object arg) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_REF, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_REF, cw, cr)) {
       return MISS;
     }
     try {
@@ -595,15 +706,22 @@ public final class PapSpecializer {
 
   /** Saturating word apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWord(Fiber f, Pap pap, long w) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_WORD, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_WORD, cw, cr)) {
       return MISS;
     }
     try {
@@ -618,15 +736,22 @@ public final class PapSpecializer {
 
   /** Saturating RR apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRR(Fiber f, Pap pap, Object a0, Object a1) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_RR, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_RR, cw, cr)) {
       return MISS;
     }
     try {
@@ -641,15 +766,22 @@ public final class PapSpecializer {
 
   /** Saturating RW apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRW(Fiber f, Pap pap, Object a0, long a1) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_RW, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_RW, cw, cr)) {
       return MISS;
     }
     try {
@@ -664,15 +796,22 @@ public final class PapSpecializer {
 
   /** Saturating WR apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWR(Fiber f, Pap pap, long a0, Object a1) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_WR, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_WR, cw, cr)) {
       return MISS;
     }
     try {
@@ -687,15 +826,22 @@ public final class PapSpecializer {
 
   /** Saturating WW apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWW(Fiber f, Pap pap, long a0, long a1) {
-    observe(pap);
     Info fun = pap.fun;
     int cw = pap.wordCount();
     int cr = pap.refCount();
-    if (!usableSite(pap, fun, SITE_WW, cw, cr)) {
-      return MISS;
-    }
-    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    Specialization s = specFor(fun, cw, cr);
     if (s == null) {
+      observe(pap);
+      s = specFor(fun, cw, cr);
+      if (s == null) {
+        return MISS;
+      }
+    } else if (dictionaryOf(pap) != null) {
+      // Shared-class shapes still count a fresh dictionary until it is hot
+      // (a no-op past the threshold); dictionary-free shapes are done.
+      observe(pap);
+    }
+    if (!usableSite(pap, fun, SITE_WW, cw, cr)) {
       return MISS;
     }
     try {
@@ -885,7 +1031,7 @@ public final class PapSpecializer {
     if (fun == null) {
       return 0L;
     }
-    AtomicLong c = COUNTERS.get(new HotKey(fun, cw, cr, dict));
+    AtomicLong c = COUNTERS.get(HotKey.probe(fun, cw, cr, dict));
     return c == null ? 0L : c.get();
   }
 
@@ -914,7 +1060,12 @@ public final class PapSpecializer {
     if (fun == null) {
       return;
     }
-    SPECS.remove(new ClassKey(fun, cw, cr));
+    ClassKey ck = new ClassKey(fun, cw, cr);
+    SPECS.remove(ck);
+    Specialization cached = LAST_SPEC;
+    if (cached != null && cached.key.equals(ck)) {
+      LAST_SPEC = null;
+    }
     REFUSED.remove(new HotKey(fun, cw, cr, dict));
     purgeClearedDicts();
   }
@@ -931,8 +1082,10 @@ public final class PapSpecializer {
       SPECS.clear();
       REFUSED.clear();
       SPECIALIZED_INVOCATIONS.reset();
+      OVERFLOW_MISSES.set(0);
+      LAST_SPEC = null;
       capExhausted = false;
-      enabled = true;
+      enabled = Boolean.parseBoolean(System.getProperty("ghcjvm.papSpec", "true"));
     }
   }
 

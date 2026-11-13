@@ -55,6 +55,7 @@ public final class Wave15HiddenClassPapSpecCheck {
     gcUnloadable();
     ephemeralCapturedNotRetained();
     nsOpReport();
+    ephemeralStreamClosureThroughput();
     hardCap();
     System.out.println("wave15-hidden-pap-spec " + checks);
   }
@@ -747,6 +748,66 @@ public final class Wave15HiddenClassPapSpecCheck {
         before, after,
         PapSpecializer.hiddenClassFor(fun, 0, 0) == null ? "unspecialized" : "specialized"));
     check("w15-perf-reported", true);
+  }
+
+  // ------------------------------------------------- ephemeral stream-closure throughput
+
+  /**
+   * W15-fix regression (nofib imaginary/integrate 12.8x slowdown): 100,000
+   * saturating calls over freshly allocated captures of one
+   * {@code (fun, 0, 1, arityLeft=1)} shape — 50,000 distinct scalar
+   * {@code Con.W1} (D#) boxes plus 50,000 distinct multi-capture {@code Pap}
+   * stream steps — must stay monomorphic in the bootstrap PIC and
+   * allocation-light in the profiler: the whole batch completes in well
+   * under 500ms with bounded profiler state and bit-exact lanes.
+   */
+  private static void ephemeralStreamClosureThroughput() throws Throwable {
+    Info fun = funInfo("w15-eph-stream", 0, 2, 2);
+    Info boxInfo = Info.constructor("W15StreamD", 1, new byte[] {Abi.REP_WORD});
+    Info stepInfo = funInfo("w15-eph-step", 1, 2, 3);
+    Object stepArg = new Object();
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, Object.class);
+    java.lang.invoke.CallSite site =
+        ApplyBootstrap.bootstrapRef(java.lang.invoke.MethodHandles.lookup(), "w15stream", type);
+    java.lang.invoke.MethodHandle inv = site.dynamicInvoker();
+    Fiber f = fiber();
+    Object marker = new Object();
+    int trackedBefore = PapSpecializer.trackedShapeCount();
+    long t0 = System.nanoTime();
+    // Phase 1: 50,000 fresh scalar D# boxes; none may profile as dictionaries.
+    for (int i = 0; i < 50_000; i++) {
+      Pap under = (Pap) Pap.ofFunction(fun).applyRef(new Con.W1(boxInfo, (long) i));
+      if (PapSpecializer.dictionaryOf(under) != null) {
+        throw new AssertionError("w15-stream-scalar-dict i=" + i);
+      }
+      f.fuel = Abi.DEFAULT_FUEL;
+      lastStatus = (int) inv.invokeExact(f, (Object) under, marker);
+      if (!statusOk(lastStatus) || f.next != fun || f.r[0] != under.refAt(0)
+          || f.r[1] != marker) {
+        throw new AssertionError("w15-stream-scalar i=" + i + " status=" + lastStatus);
+      }
+    }
+    // Phase 2: 50,000 fresh multi-capture stream-step closures; same shape.
+    for (int i = 0; i < 50_000; i++) {
+      Pap step = (Pap) ((Pap) Pap.ofFunction(stepInfo).applyWord((long) i)).applyRef(stepArg);
+      Pap under = (Pap) Pap.ofFunction(fun).applyRef(step);
+      if (PapSpecializer.dictionaryOf(under) != null) {
+        throw new AssertionError("w15-stream-step-dict i=" + i);
+      }
+      f.fuel = Abi.DEFAULT_FUEL;
+      lastStatus = (int) inv.invokeExact(f, (Object) under, marker);
+      if (!statusOk(lastStatus) || f.next != fun || f.r[0] != step || f.r[1] != marker) {
+        throw new AssertionError("w15-stream-step i=" + i + " status=" + lastStatus);
+      }
+    }
+    long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+    System.out.println("w15-stream elapsedMs=" + elapsedMs);
+    check("w15-stream-throughput", elapsedMs < 500);
+    check("w15-stream-tracked",
+        PapSpecializer.trackedShapeCount() <= PapSpecializer.MAX_TRACKED_SHAPES);
+    check("w15-stream-no-dict-growth",
+        PapSpecializer.trackedShapeCount() - trackedBefore <= 2);
   }
 
   // ------------------------------------------------- hard cap (runs last)
