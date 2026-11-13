@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_byte;
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
@@ -31,6 +32,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -327,6 +329,27 @@ final class Codegen {
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INIT_INFOS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
   static final MethodTypeDesc MT_FILL_CAF = MethodTypeDesc.of(CD_void, CD_OBJECT_ARR);
+  /**
+   * Wave 10-4 PAP hoisting: per-module deduplicated PAP descriptors and
+   * {@code argReps} templates live in these instance fields, initialized
+   * once in {@code <init>} (never a {@code <clinit>}: Loader forbids it).
+   * Block bodies load them from {@code this} instead of calling {@code
+   * Pap.descriptor(String)} and filling a fresh {@code byte[]} per call.
+   */
+  static final ClassDesc CD_BYTE_ARR =
+      java.lang.constant.ConstantDescs.CD_byte.arrayType();
+  static final ClassDesc CD_BYTE_ARR_ARR = CD_BYTE_ARR.arrayType();
+  static final MethodTypeDesc MT_INIT_PAP_DESCS = MethodTypeDesc.of(CD_void, CD_INFO_ARR);
+  static final MethodTypeDesc MT_INIT_PAP_REPS = MethodTypeDesc.of(CD_void, CD_BYTE_ARR_ARR);
+  /**
+   * Wave 10-4 PAP sharding: every {@code initPapDescs$k}/{@code initPapReps$k}
+   * helper is bounded by the cumulative worst-case byte budget below (well
+   * under {@link ClassLimits#SHARD_CODE_MAX}), with the legacy 256-entry cap
+   * retained as a secondary bound so small-entry sharding is unchanged.
+   */
+  static final int PAP_SHARD_BYTES = 32768;
+  /** Entries per PAP init helper: secondary cap behind {@link #PAP_SHARD_BYTES}. */
+  static final int PAP_SHARD_ENTRIES = 256;
   static final MethodTypeDesc MT_RUN_RANGE = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
@@ -379,6 +402,33 @@ final class Codegen {
   static final MethodTypeDesc MT_PAP_SEAL = MethodTypeDesc.of(CD_void);
   static final MethodTypeDesc MT_PAP_OF_FUNCTION = MethodTypeDesc.of(CD_PAP, CD_INFO);
   static final MethodTypeDesc MT_PAP_DESCRIPTOR = MethodTypeDesc.of(CD_INFO, CD_String);
+  /**
+   * Wave 10-4 plus-delta scalarization: fused {@code Addr} calls taking the
+   * plus base plus an extra {@code long} delta instead of a transient.
+   */
+  static final MethodTypeDesc MT_ADDR_READ8_PLUS =
+      MethodTypeDesc.of(CD_byte, CD_long, CD_long);
+  static final MethodTypeDesc MT_ADDR_WRITE8_PLUS =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long, CD_byte);
+  static final MethodTypeDesc MT_ADDR_READ_PLUS =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_ADDR_WRITE_PLUS =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_ADDR_CMP_PLUS =
+      MethodTypeDesc.of(CD_boolean, CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_ADDR_EQ_PLUS_CARRIER =
+      MethodTypeDesc.of(CD_boolean, CD_Object, CD_long, CD_Object);
+  static final MethodTypeDesc MT_ADDR_MINUS_PLUS_CARRIER =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_Object);
+  static final MethodTypeDesc MT_ADDR_MINUS_BY_PLUS_CARRIER =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
+  /**
+   * Wave 10-4 P4: zero-allocation strict validation of
+   * {@code case plusAddr#(base, delta)} at the case site
+   * ({@code Addr.validatePlusCarrier}).
+   */
+  static final MethodTypeDesc MT_ADDR_VALIDATE_PLUS_CARRIER =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_WORD =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
@@ -484,6 +534,15 @@ final class Codegen {
   final LinkedHashMap<String, byte[]> exprLiterals = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
   private final List<Failure> failures = new ArrayList<>();
+
+  /**
+   * Wave 10-4 PAP site tables, in first-use order (deterministic rebuilds).
+   * Populated during block emission; final before shard helpers emit.
+   */
+  private final LinkedHashMap<String, Integer> papDescIndex = new LinkedHashMap<>();
+  private final List<String> papDescNames = new ArrayList<>();
+  private final LinkedHashMap<String, Integer> papRepIndex = new LinkedHashMap<>();
+  private final List<byte[]> papRepLayouts = new ArrayList<>();
 
   /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
   private Ident owner;
@@ -641,6 +700,112 @@ final class Codegen {
    * tail call within a recursive group is a backedge.
    */
   record LocalFn(int label, List<Binder> args, List<Ident> lifted, boolean rec) {}
+
+  /**
+   * Wave 10-4 plus-delta scalarization: {@code var = plusAddr#(base, delta)}
+   * pending fusion. Uses of {@code var} in designated Addr positions of
+   * fused primops compile to {@code base.<op>Plus(delta, ...)} with no
+   * transient {@code Addr}; any value use refuses fusion so the caller
+   * materializes the object. Entries live only in the committing
+   * method's map (child block methods start empty, like {@link InlineJoin}).
+   */
+  record PlusBinding(String baseKey, Arg deltaArg) {}
+
+  /** A plus-bound use resolved to a root base local plus a combined-delta slot. */
+  private record PlusResolved(Local base, int deltaSlot) {}
+
+  /**
+   * Wave 10-4 fused primops: name to the designated Addr operand positions
+   * (0-based in the primop's argument list). Reads, writes, index ops,
+   * comparisons, and minus fuse when at most one designated operand names a
+   * plus-bound local (the walk refuses wider shapes, so emission never
+   * bails back to the transient).
+   */
+  private static final Map<String, int[]> SCALAR_PLUS_ADDR = Map.ofEntries(
+      Map.entry("readInt8OffAddr#", new int[] {0}),
+      Map.entry("readWord8OffAddr#", new int[] {0}),
+      Map.entry("readCharOffAddr#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsChar#", new int[] {0}),
+      Map.entry("indexInt8OffAddr#", new int[] {0}),
+      Map.entry("indexWord8OffAddr#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsChar#", new int[] {0}),
+      Map.entry("writeInt8OffAddr#", new int[] {0}),
+      Map.entry("writeWord8OffAddr#", new int[] {0}),
+      Map.entry("writeCharOffAddr#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsChar#", new int[] {0}),
+      Map.entry("readInt16OffAddr#", new int[] {0}),
+      Map.entry("readWord16OffAddr#", new int[] {0}),
+      Map.entry("indexInt16OffAddr#", new int[] {0}),
+      Map.entry("indexWord16OffAddr#", new int[] {0}),
+      Map.entry("writeInt16OffAddr#", new int[] {0}),
+      Map.entry("writeWord16OffAddr#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsInt16#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsWord16#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsInt16#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsWord16#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsInt16#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsWord16#", new int[] {0}),
+      Map.entry("readInt32OffAddr#", new int[] {0}),
+      Map.entry("readWord32OffAddr#", new int[] {0}),
+      Map.entry("indexInt32OffAddr#", new int[] {0}),
+      Map.entry("indexWord32OffAddr#", new int[] {0}),
+      Map.entry("writeInt32OffAddr#", new int[] {0}),
+      Map.entry("writeWord32OffAddr#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsWideChar#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsWideChar#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsWideChar#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsInt32#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsInt32#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsInt32#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsWord32#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsWord32#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsWord32#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsFloat#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsFloat#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsFloat#", new int[] {0}),
+      Map.entry("readWideCharOffAddr#", new int[] {0}),
+      Map.entry("indexWideCharOffAddr#", new int[] {0}),
+      Map.entry("writeWideCharOffAddr#", new int[] {0}),
+      Map.entry("writeIntOffAddr#", new int[] {0}),
+      Map.entry("readFloatOffAddr#", new int[] {0}),
+      Map.entry("writeFloatOffAddr#", new int[] {0}),
+      Map.entry("indexFloatOffAddr#", new int[] {0}),
+      Map.entry("readIntOffAddr#", new int[] {0}),
+      Map.entry("indexIntOffAddr#", new int[] {0}),
+      Map.entry("readWordOffAddr#", new int[] {0}),
+      Map.entry("indexWordOffAddr#", new int[] {0}),
+      Map.entry("writeWordOffAddr#", new int[] {0}),
+      Map.entry("readInt64OffAddr#", new int[] {0}),
+      Map.entry("indexInt64OffAddr#", new int[] {0}),
+      Map.entry("writeInt64OffAddr#", new int[] {0}),
+      Map.entry("readWord64OffAddr#", new int[] {0}),
+      Map.entry("indexWord64OffAddr#", new int[] {0}),
+      Map.entry("writeWord64OffAddr#", new int[] {0}),
+      Map.entry("readDoubleOffAddr#", new int[] {0}),
+      Map.entry("indexDoubleOffAddr#", new int[] {0}),
+      Map.entry("writeDoubleOffAddr#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsInt#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsInt#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsInt#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsWord#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsWord#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsWord#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsInt64#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsInt64#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsInt64#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsWord64#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsWord64#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsWord64#", new int[] {0}),
+      Map.entry("readWord8OffAddrAsDouble#", new int[] {0}),
+      Map.entry("indexWord8OffAddrAsDouble#", new int[] {0}),
+      Map.entry("writeWord8OffAddrAsDouble#", new int[] {0}),
+      Map.entry("eqAddr#", new int[] {0, 1}),
+      Map.entry("neAddr#", new int[] {0, 1}),
+      Map.entry("ltAddr#", new int[] {0, 1}),
+      Map.entry("leAddr#", new int[] {0, 1}),
+      Map.entry("gtAddr#", new int[] {0, 1}),
+      Map.entry("geAddr#", new int[] {0, 1}),
+      Map.entry("minusAddr#", new int[] {0, 1}));
 
   private static final Set<String> BLOCK_PRIMOPS =
       Set.of(
@@ -1267,6 +1432,13 @@ final class Codegen {
      */
     final Map<String, InlineJoin> inlineJoins = new HashMap<>();
     /**
+     * Wave 10-4: active plus-delta fusions in this method (case-binder key
+     * to its base/delta). Child block methods start empty; inline regions
+     * share the map, with the walk refusing any shadowing of protected
+     * keys so resolution stays sound.
+     */
+    final Map<String, PlusBinding> plusAddrs = new HashMap<>();
+    /**
      * Binder representation per local key (Goal 0024 THUNK/PAP seam):
      * populated by {@link #bind} and propagated at every copy/restore
      * site alongside {@link #locals}, so thunk capture sites can prove
@@ -1609,6 +1781,15 @@ final class Codegen {
     // so the shard plan below is exact. Aggregate checks stay ownerless (null
     // owner): a mechanical size limit refuses the module, never an unrelated
     // binding for F4 retry.
+    // Wave 10-4: PAP site tables are final here too (registered during block
+    // emission above). Fields exist only when the module has PAP sites, so
+    // PAP-free modules keep today's shape byte-identical.
+    if (!papDescNames.isEmpty()) {
+      clb.withField("papDescriptors", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    }
+    if (!papRepLayouts.isEmpty()) {
+      clb.withField("papRepTemplates", CD_BYTE_ARR_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    }
     // D-087: partition CAF shards once and reuse across plan/helpers/ctor.
     cachedCafShards = computeCafShards();
     try {
@@ -1664,6 +1845,9 @@ final class Codegen {
             + (blocks.size() - thunks) * ClassLimits.INIT_BYTES_PER_BLOCK_MAX
             + emitting * ClassLimits.CAF_BYTES_PER_ENTRY_MAX
             + 64;
+    // Wave 10-4: PAP tables init through helpers, so <init> only pays the
+    // array setups plus one call per helper.
+    estimate += 64L + 16L * (papDescShards() + papRepShards());
     return estimate > ClassLimits.METHOD_CODE_MAX;
   }
 
@@ -1690,6 +1874,7 @@ final class Codegen {
       cb.aload(3);
       cb.putfield(thisClass, "cons", CD_INFO_ARR);
       initEmptyLanes(cb);
+      initPapSites(cb, 4);
       cb.aload(0);
       cb.ldc(blocks.size());
       cb.anewarray(CD_INFO);
@@ -1744,6 +1929,7 @@ final class Codegen {
       cb.aload(3);
       cb.putfield(thisClass, "cons", CD_INFO_ARR);
       initEmptyLanes(cb);
+      initPapSites(cb, 5);
       cb.ldc(blocks.size());
       cb.anewarray(CD_INFO);
       cb.astore(4);
@@ -1790,6 +1976,44 @@ final class Codegen {
         java.lang.constant.ConstantDescs.CD_byte.arrayType());
   }
 
+  /**
+   * Wave 10-4: allocate and fill the PAP site tables from the shard
+   * helpers, assigning the final fields exactly once. No-op when the
+   * module has no table of that kind (the field is not even declared
+   * then). Array temporaries live in raw locals starting at {@code base}.
+   */
+  private void initPapSites(CodeBuilder cb, int base) {
+    if (!papDescNames.isEmpty()) {
+      cb.ldc(papDescNames.size());
+      cb.anewarray(CD_INFO);
+      cb.astore(base);
+      int shards = papDescShards();
+      for (int k = 0; k < shards; k++) {
+        cb.aload(0);
+        cb.aload(base);
+        cb.invokevirtual(thisClass, "initPapDescs$" + k, MT_INIT_PAP_DESCS);
+      }
+      cb.aload(0);
+      cb.aload(base);
+      cb.putfield(thisClass, "papDescriptors", CD_INFO_ARR);
+    }
+    if (!papRepLayouts.isEmpty()) {
+      int repBase = base + (papDescNames.isEmpty() ? 0 : 1);
+      cb.ldc(papRepLayouts.size());
+      cb.anewarray(CD_BYTE_ARR);
+      cb.astore(repBase);
+      int shards = papRepShards();
+      for (int k = 0; k < shards; k++) {
+        cb.aload(0);
+        cb.aload(repBase);
+        cb.invokevirtual(thisClass, "initPapReps$" + k, MT_INIT_PAP_REPS);
+      }
+      cb.aload(0);
+      cb.aload(repBase);
+      cb.putfield(thisClass, "papRepTemplates", CD_BYTE_ARR_ARR);
+    }
+  }
+
   /** Load the shared empty words array instead of allocating one. */
   private void loadEmptyWords(CodeBuilder cb) {
     cb.aload(0);
@@ -1807,6 +2031,172 @@ final class Codegen {
     cb.aload(0);
     cb.getfield(thisClass, "emptyReps",
         java.lang.constant.ConstantDescs.CD_byte.arrayType());
+  }
+
+  /**
+   * Wave 10-4 PAP hoisting: index of the deduplicated descriptor for {@code
+   * name}, registering it on first use (emission order, deterministic).
+   */
+  private int papDescriptorIndex(String name) {
+    Integer i = papDescIndex.get(name);
+    if (i == null) {
+      i = papDescNames.size();
+      papDescNames.add(name);
+      papDescIndex.put(name, i);
+    }
+    return i;
+  }
+
+  /**
+   * Wave 10-4 PAP hoisting: index of the deduplicated {@code argReps}
+   * template for {@code reps} (lane order, {@link Abi#REP_REF}/{@link
+   * Abi#REP_INT} bytes), registering it on first use.
+   */
+  private int papRepIndexFor(List<Byte> reps) {
+    StringBuilder key = new StringBuilder(reps.size());
+    byte[] layout = new byte[reps.size()];
+    for (int i = 0; i < reps.size(); i++) {
+      layout[i] = reps.get(i);
+      key.append((char) ('0' + reps.get(i)));
+    }
+    String k = key.toString();
+    Integer i = papRepIndex.get(k);
+    if (i == null) {
+      i = papRepLayouts.size();
+      papRepLayouts.add(layout);
+      papRepIndex.put(k, i);
+    }
+    return i;
+  }
+
+  /** Load the hoisted PAP descriptor {@code papDescriptors[idx]} from {@code this}. */
+  private void loadPapDescriptor(CodeBuilder cb, int idx) {
+    cb.aload(0);
+    cb.getfield(thisClass, "papDescriptors", CD_INFO_ARR);
+    cb.ldc(idx);
+    cb.aaload();
+  }
+
+  /** Load the hoisted {@code argReps} template {@code papRepTemplates[idx]} from {@code this}. */
+  private void loadPapRepTemplate(CodeBuilder cb, int idx) {
+    cb.aload(0);
+    cb.getfield(thisClass, "papRepTemplates", CD_BYTE_ARR_ARR);
+    cb.ldc(idx);
+    cb.aaload();
+  }
+
+  /**
+   * Fill one {@code papDescriptors[i]} entry (the canonical {@link
+   * ghcjvm.rts.Pap} descriptor for that name) from the array on the stack.
+   */
+  private void emitPapDescriptorAt(CodeBuilder cb, int i) {
+    cb.ldc(i);
+    cb.ldc(papDescNames.get(i));
+    cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+    cb.aastore();
+  }
+
+  /** Fill one {@code papRepTemplates[i]} entry from the array on the stack. */
+  private void emitPapRepAt(CodeBuilder cb, int i) {
+    byte[] layout = papRepLayouts.get(i);
+    cb.ldc(i);
+    cb.ldc(layout.length);
+    cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    for (int j = 0; j < layout.length; j++) {
+      cb.dup();
+      cb.ldc(j);
+      cb.ldc((int) layout[j]);
+      cb.bastore();
+    }
+    cb.aastore();
+  }
+
+  /** Fills {@code papDescriptors} entries for {@code [lo, hi)} (shard helper). */
+  private void initPapDescsShard(ClassBuilder clb, int shard, int lo, int hi) {
+    clb.withMethodBody("initPapDescs$" + shard, MT_INIT_PAP_DESCS, ClassFile.ACC_PRIVATE, cb -> {
+      for (int i = lo; i < hi; i++) {
+        cb.aload(1); // papDescriptors array parameter
+        emitPapDescriptorAt(cb, i);
+      }
+      cb.return_();
+    });
+  }
+
+  /** Fills {@code papRepTemplates} entries for {@code [lo, hi)} (shard helper). */
+  private void initPapRepsShard(ClassBuilder clb, int shard, int lo, int hi) {
+    clb.withMethodBody("initPapReps$" + shard, MT_INIT_PAP_REPS, ClassFile.ACC_PRIVATE, cb -> {
+      for (int i = lo; i < hi; i++) {
+        cb.aload(1); // papRepTemplates array parameter
+        emitPapRepAt(cb, i);
+      }
+      cb.return_();
+    });
+  }
+
+  /**
+   * Wave 10-4 P2: dynamic shard ranges {@code [lo, hi)} over PAP table
+   * entries, bounded by the cumulative worst-case byte budget ({@link
+   * #PAP_SHARD_BYTES}) and the legacy entry cap ({@link #PAP_SHARD_ENTRIES}),
+   * whichever binds first. A fixed 256-entry chunk overestimates small
+   * entries and underestimates wide ones: 256 distinct 32-argument rep
+   * layouts cost {@code 256 * (16 + 8*32) = 69,632} worst-case bytes in one
+   * shard, over the method cap. The per-entry models match {@link
+   * #checkShardPlan}: 16 bytes per descriptor entry, {@code 16 + 8 * len}
+   * per rep entry, plus the 64-byte method estimate headroom that {@link
+   * ClassLimits#requireShardEstimate} adds. A single over-budget entry still
+   * emits alone (the exact post-build backstop measures it).
+   */
+  private List<int[]> papDescRanges() {
+    List<int[]> out = new ArrayList<>();
+    int n = papDescNames.size();
+    int lo = 0;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES && acc + 16 <= PAP_SHARD_BYTES) {
+        acc += 16;
+        hi++;
+      }
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
+    }
+    return out;
+  }
+
+  private List<int[]> papRepRanges() {
+    List<int[]> out = new ArrayList<>();
+    int n = papRepLayouts.size();
+    int lo = 0;
+    while (lo < n) {
+      int hi = lo;
+      long acc = 64;
+      while (hi < n && hi - lo < PAP_SHARD_ENTRIES) {
+        long entry = 16L + 8L * papRepLayouts.get(hi).length;
+        if (hi > lo && acc + entry > PAP_SHARD_BYTES) {
+          break;
+        }
+        acc += entry;
+        hi++;
+      }
+      if (hi == lo) {
+        hi = lo + 1;
+      }
+      out.add(new int[] {lo, hi});
+      lo = hi;
+    }
+    return out;
+  }
+
+  /** PAP helper shard counts (0 when the table is empty: no field, no helper). */
+  private int papDescShards() {
+    return papDescRanges().size();
+  }
+
+  private int papRepShards() {
+    return papRepRanges().size();
   }
 
   /**
@@ -2095,6 +2485,16 @@ final class Codegen {
         }
       }
     }
+    // Wave 10-4: PAP site helpers always run through shards (even one), so
+    // <init> stays a small dispatcher no matter how many PAP sites exist.
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      initPapDescsShard(clb, k, descRanges.get(k)[0], descRanges.get(k)[1]);
+    }
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      initPapRepsShard(clb, k, repRanges.get(k)[0], repRanges.get(k)[1]);
+    }
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
       for (int k = 0; k < runShards; k++) {
@@ -2128,6 +2528,31 @@ final class Codegen {
         helpers += 1;
       }
     }
+    // Wave 10-4 P2: PAP helpers (always sharded, even one shard) follow the
+    // same dynamic ranges the emitter uses. The per-shard estimate is the
+    // exact cumulative worst-case bytes (rounded up to a per-entry rate so
+    // the estimate shape stays (entries, bytesPerEntry)): descriptor entries
+    // cost 16 bytes each, rep entries cost 16 + 8 * len. The post-build size
+    // backstop still measures every helper exactly.
+    List<int[]> descRanges = papDescRanges();
+    for (int k = 0; k < descRanges.size(); k++) {
+      int entries = descRanges.get(k)[1] - descRanges.get(k)[0];
+      ClassLimits.requireShardEstimate(null, "initPapDescs$" + k, entries, 16);
+    }
+    helpers += descRanges.size();
+    List<int[]> repRanges = papRepRanges();
+    for (int k = 0; k < repRanges.size(); k++) {
+      int lo = repRanges.get(k)[0];
+      int hi = repRanges.get(k)[1];
+      long total = 0;
+      for (int i = lo; i < hi; i++) {
+        total += 16L + 8L * papRepLayouts.get(i).length;
+      }
+      int count = hi - lo;
+      int perEntry = (int) ((total + count - 1) / count);
+      ClassLimits.requireShardEstimate(null, "initPapReps$" + k, count, perEntry);
+    }
+    helpers += repRanges.size();
     if (n > ClassLimits.RUN_SHARD_BLOCKS) {
       int runShards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
       for (int k = 0; k < runShards; k++) {
@@ -2143,9 +2568,10 @@ final class Codegen {
   /**
    * Post-build assertion (fail-closed, not a refusal): measures every emitted
    * method's {@code code_length} and applies the JVMS cap, the 60 KiB shard
-   * backstop for {@code initInfos$k}/{@code fillCafs$k} helpers, and the
-   * Stage-2 footprint trigger. Emission drift fails here with an attributed
-   * diagnostic instead of a bare JDK throw.
+   * backstop for {@code initInfos$k}/{@code fillCafs$k}/{@code
+   * initPapDescs$k}/{@code initPapReps$k} helpers, and the Stage-2 footprint
+   * trigger. Emission drift fails here with an attributed diagnostic instead
+   * of a bare JDK throw.
    */
   private void assertBuiltSizes(byte[] bytes) throws Failure {
     try {
@@ -2162,7 +2588,8 @@ final class Codegen {
         }
         int length = attr.codeLength();
         try {
-          if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")) {
+          if (name.startsWith("initInfos$") || name.startsWith("fillCafs$")
+              || name.startsWith("initPapDescs$") || name.startsWith("initPapReps$")) {
             ClassLimits.requireShardCode(null, name, length);
           } else {
             ClassLimits.requireMethodCode(null, length);
@@ -2852,6 +3279,11 @@ final class Codegen {
         ChainSlot down = (slot != null && c.scrut() instanceof OpE) ? slot : null;
         if (c.alts().isEmpty()) {
           expr(c.scrut(), k, m, down);
+        } else if (tryScalarPlusCase(c, k, m)) {
+          // Wave 10-4 fused: plus transient eliminated, body already emitted.
+          // Fires under an otherwise chain slot too: the fused body lowers
+          // through the legacy-recursive path (slot abandoned), which simply
+          // stops the otherwise driver with everything already emitted.
         } else {
           expr(c.scrut(), new Scrut(c, k), m, down);
         }
@@ -2925,6 +3357,18 @@ final class Codegen {
     live.addAll(freeExpr(let, m, Set.of()));
     live.addAll(freeCont(k, m));
     live.removeIf(v -> !m.locals.containsKey(v.key()) || m.zeroWidth.contains(v.key()));
+    // Wave 10-4 P1: a fused plusAddr# local rides a dead (null) slot in this
+    // method; outlining the remainder into a spill block would resume it in
+    // a child method whose plusAddrs map is empty (INV-STACK-003: no unique
+    // live Haskell state stays only in the outlined frame). Decline the
+    // spill so letInline stays in the current method.
+    if (!m.plusAddrs.isEmpty()) {
+      for (Ident v : live) {
+        if (m.plusAddrs.containsKey(v.key())) {
+          return false;
+        }
+      }
+    }
     List<Ident> words = new ArrayList<>();
     List<Ident> refs = new ArrayList<>();
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
@@ -3137,6 +3581,1351 @@ final class Codegen {
     m.knownWhnf.retainAll(outerWhnf);
     m.inlinedWhnfNodes += plan.nodeTotal();
     return true;
+  }
+
+  /**
+   * Wave 10-4: try fusing {@code case plusAddr#(base, delta) of r -> body}.
+   * When every use of {@code r} in the single default body is a fused
+   * dereference, the transient is never materialized: {@code r} is bound to
+   * a dead (null) slot so scope machinery keeps working, the fusion is
+   * recorded, and the body emits with fused calls. Any value use, capture,
+   * or shadowing refuses (returns false) so the caller lowers the plus
+   * normally. Only runs with a null chain slot; otherwise-chained plus
+   * cases keep the legacy path.
+   */
+  private boolean tryScalarPlusCase(CaseE c, Cont k, Method m) throws Failure {
+    if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
+        || !"plusAddr#".equals(op.op().name()) || op.args().size() != 2) {
+      return false;
+    }
+    if (c.alts().size() != 1) {
+      return false;
+    }
+    Alt alt = c.alts().get(0);
+    if (!alt.c().equals("default") || !alt.binders().isEmpty()) {
+      return false;
+    }
+    if (isVoidFormal(c.binder()) || c.binder().reps().size() != 1
+        || c.binder().reps().get(0) != Rep.ADDR) {
+      return false;
+    }
+    if (!(op.args().get(0) instanceof VarArg base)
+        || !m.locals.containsKey(base.id().key())
+        || !m.locals.get(base.id().key()).ref()) {
+      return false;
+    }
+    Arg delta = op.args().get(1);
+    if (delta instanceof VarArg dv) {
+      Local dl = m.locals.get(dv.id().key());
+      if (dl == null || dl.ref()) {
+        return false;
+      }
+    } else if (!(delta instanceof LitArg)) {
+      return false;
+    }
+    String r = c.binder().id().key();
+    // Wave 10-4 P1 (delta fix 2): a plus-bound transient or a zero-width
+    // name as the case binder can never fuse: refuse outright. Shadowing a
+    // live method local also refuses fusion — binding it would overwrite
+    // m.locals with a dead null slot (poisoning the outer continuation) or
+    // loop resolvePlus forever — and instead falls back to a clean unfused
+    // lowering under a freshened binder (see tryShadowedPlusCase), so the
+    // outer slot survives for k and the specified bytes are read.
+    if (m.plusAddrs.containsKey(r) || m.zeroWidth.contains(r)) {
+      return false;
+    }
+    if (m.locals.containsKey(r) || m.joins.containsKey(r) || m.fns.containsKey(r)
+        || m.inlineJoins.containsKey(r)) {
+      return tryShadowedPlusCase(c, alt, k, m);
+    }
+    Map<String, PlusBinding> env = new HashMap<>(m.plusAddrs);
+    env.put(r, new PlusBinding(base.id().key(), delta));
+    Set<String> prot = protectedKeys(env);
+    // Method-scope names the fused walk must never rebind: shadowing one
+    // would clobber the live slot the outer continuation still reads.
+    Set<String> scope = new HashSet<>(m.locals.keySet());
+    scope.addAll(m.zeroWidth);
+    if (!plusUsesFusible(alt.rhs(), env, prot, scope)) {
+      return false;
+    }
+    // Wave 10-4 P4: strict validation at the case site. Unfused
+    // plusAddr# validates the carrier when the scrutinee runs, even when
+    // the bound transient is never used or only used on an untaken branch;
+    // emit the same zero-allocation validation here so unused or
+    // conditionally used binders refuse identically instead of answering 0.
+    // A chained base (itself plus-bound in this method) needs no fresh
+    // check: the outer case site already validated the root carrier, and
+    // the outer transient is always a genuine Addr, so the unfused inner
+    // plusAddr# over it cannot refuse.
+    if (!m.plusAddrs.containsKey(base.id().key())) {
+      Local baseLocal = m.locals.get(base.id().key());
+      int deltaSlot = wordSlot(delta, m);
+      m.cb.aload(baseLocal.slot());
+      m.cb.lload(deltaSlot);
+      m.cb.invokestatic(CD_ADDR, "validatePlusCarrier", MT_ADDR_VALIDATE_PLUS_CARRIER);
+    }
+    Local prevLocal = m.locals.get(r);
+    Rep prevRep = m.repEnv.get(r);
+    boolean prevZero = m.zeroWidth.contains(r);
+    Local rl = m.bind(c.binder());
+    if (rl != null) {
+      // Dead slot: nothing on a fused path reads it (spills save/restore
+      // the null harmlessly); any walk hole surfaces as a loud NPE rather
+      // than an uninitialized-local verifier failure.
+      m.cb.aconst_null();
+      m.cb.astore(rl.slot());
+    }
+    Map<String, PlusBinding> saved = new HashMap<>(m.plusAddrs);
+    m.plusAddrs.put(r, new PlusBinding(base.id().key(), delta));
+    try {
+      expr(alt.rhs(), k, m);
+    } finally {
+      m.plusAddrs.clear();
+      m.plusAddrs.putAll(saved);
+      // The binder was fresh on entry (guard above), so it cannot leak a
+      // dead null slot into the outer continuation: restore exactly.
+      if (prevLocal == null) {
+        m.locals.remove(r);
+      } else {
+        m.locals.put(r, prevLocal);
+      }
+      if (prevRep == null) {
+        m.repEnv.remove(r);
+      } else {
+        m.repEnv.put(r, prevRep);
+      }
+      if (!prevZero) {
+        m.zeroWidth.remove(r);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Wave 10-4 P1 (delta fix 2): clean unfused fallback for a
+   * {@code plusAddr#} case whose binder shadows a live method local.
+   * Ordinary lowering would bind the shadowed key to the transient slot
+   * and leak it into the outer continuation; instead alpha-convert the
+   * case to a fresh binder (rewriting its right-hand side) and lower that
+   * through the ordinary path. The transient materializes, the outer slot
+   * survives for {@code k}, and exactly the specified bytes are read.
+   * The renamer is total, so this always succeeds and returns true.
+   */
+  private boolean tryShadowedPlusCase(CaseE c, Alt alt, Cont k, Method m) throws Failure {
+    String r = c.binder().id().key();
+    // The fresh binder must be absent from every scope the renamed body can
+    // observe: method locals, plus transients, zero-width names, and every
+    // identifier or binder key mentioned anywhere inside the right-hand
+    // side (a bare variable return is App(x, []) in JSTG, so even a
+    // binder-position mention would capture).
+    String fresh = r;
+    do {
+      fresh = r + "$plus" + (plusShadowFresh++);
+    } while (m.locals.containsKey(fresh) || m.plusAddrs.containsKey(fresh)
+        || m.zeroWidth.contains(fresh) || m.joins.containsKey(fresh)
+        || m.fns.containsKey(fresh) || m.inlineJoins.containsKey(fresh)
+        || exprMentionsKey(alt.rhs(), fresh));
+    Ident base = c.binder().id();
+    Ident freshId =
+        new Ident(fresh, base.entity(), base.unit(), base.module(), base.ns(), base.name(),
+            base.parent(), base.ord());
+    // A nested binder colliding with the outer method scope would be bound
+    // to its own slot by ordinary lowering and leak into the outer
+    // continuation (which runs inside the same method under the same
+    // lexical map): alpha-convert every such binder first, so the outer
+    // slots the continuation reads stay intact. Scoping mirrors lowering:
+    // recursive and join groups bind first, non-recursive escaping groups
+    // bind sequentially, matching renameBound below.
+    Set<String> avoid = new HashSet<>(m.locals.keySet());
+    avoid.addAll(m.plusAddrs.keySet());
+    avoid.addAll(m.zeroWidth);
+    avoid.addAll(m.joins.keySet());
+    avoid.addAll(m.fns.keySet());
+    avoid.addAll(m.inlineJoins.keySet());
+    avoid.add(fresh);
+    Expr pre = freshenShadowed(alt.rhs(), avoid);
+    Expr renamed = renameBound(pre, r, freshId, new HashSet<>());
+    Binder freshBinder = new Binder(freshId, c.binder().reps(), c.binder().exported());
+    CaseE c2 = new CaseE(c.scrut(), freshBinder, c.altType(),
+        List.of(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), renamed)));
+    // Fresh is absent from every map on entry and from k (it appears
+    // nowhere outside the renamed body), so it cannot leak into the outer
+    // continuation; still, restore exactly so no sibling scope observes it.
+    // The renamed case always lowers through the ordinary unfused path, so
+    // a shadowed binder keeps its specified materialization behavior.
+    Local prevLocal = m.locals.get(fresh);
+    Rep prevRep = m.repEnv.get(fresh);
+    boolean prevZero = m.zeroWidth.contains(fresh);
+    try {
+      expr(c2.scrut(), new Scrut(c2, k), m, null);
+    } finally {
+      if (prevLocal == null) {
+        m.locals.remove(fresh);
+      } else {
+        m.locals.put(fresh, prevLocal);
+      }
+      if (prevRep == null) {
+        m.repEnv.remove(fresh);
+      } else {
+        m.repEnv.put(fresh, prevRep);
+      }
+      if (!prevZero) {
+        m.zeroWidth.remove(fresh);
+      }
+    }
+    return true;
+  }
+
+  /** Fresh-key counter for shadowed plus-binder alpha-conversion. */
+  private int plusShadowFresh;
+
+  /**
+   * Alpha-convert free occurrences of the key {@code from} to {@code to}
+   * under {@code e}, tracking nested rebinding lexically. Total: every
+   * construct rewrites (leafing shadowed scopes unchanged), so this never
+   * returns null and the caller never falls back to clobbering lowering.
+   * Scoping matches the rest of lowering: a case binder scopes over its
+   * alternatives only; a recursive group (or a join group, which binds
+   * first exactly like a recursive group in {@code letInline}) scopes
+   * every binder over every right-hand side and the body; a non-recursive
+   * escaping group evaluates right-hand sides in the outer scope with
+   * sequential bindings (matching {@code letInline}, which binds each
+   * slot before allocating the next value) while every binder scopes over
+   * the body.
+   */
+  private static Expr renameBound(Expr e, String from, Ident to, Set<String> rebound) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> {
+        // A bare variable return is App(x, []) in JSTG, and any other fun
+        // position naming the transient is a value use of the case binder:
+        // rewrite it exactly like an argument occurrence.
+        Ident fun = (!rebound.contains(from) && a.fun().key().equals(from)) ? to : a.fun();
+        yield new App(fun, renameArgs(a.args(), from, to, rebound));
+      }
+      case ConE c -> new ConE(c.con(), renameArgs(c.args(), from, to, rebound), c.argReps());
+      case OpE op ->
+        new OpE(op.op(), renameArgs(op.args(), from, to, rebound), op.resultReps(), op.resultTycon());
+      case TickE t -> new TickE(t.tick(), renameBound(t.body(), from, to, rebound));
+      case CaseE c -> {
+        Expr s = renameBound(c.scrut(), from, to, rebound);
+        Set<String> inner = new HashSet<>(rebound);
+        if (c.binder().id().key().equals(from)) {
+          // A nested case rebinding the same key keeps its own scope.
+          inner.add(from);
+        }
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          Set<String> arm = new HashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), renameBound(a.rhs(), from, to, arm)));
+        }
+        yield new CaseE(s, c.binder(), c.altType(), alts);
+      }
+      case LetE l -> {
+        if (l.rec()) {
+          // Every binder scopes over every right-hand side and the body:
+          // a rebinding shadows the transient throughout the whole group.
+          for (Bind b : l.binds()) {
+            if (b.binder().id().key().equals(from)) {
+              yield l;
+            }
+          }
+          Set<String> inner = new HashSet<>(rebound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, inner));
+        }
+        if (l.noEscape()) {
+          // Non-recursive join group: binders scope over the body only;
+          // right-hand sides evaluate in the outer scope.
+          Set<String> inner = new HashSet<>(rebound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, rebound)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, inner));
+        }
+        Set<String> cur = new HashSet<>(rebound);
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, cur)));
+          cur.add(b.binder().id().key());
+        }
+        yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, cur));
+      }
+    };
+  }
+
+  /** Rename free {@code from} occurrences to {@code to} in an argument list. */
+  private static List<Arg> renameArgs(
+      List<Arg> args, String from, Ident to, Set<String> rebound) {
+    if (rebound.contains(from)) {
+      return args;
+    }
+    boolean changed = false;
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id().key().equals(from)) {
+        out.add(new VarArg(to));
+        changed = true;
+      } else {
+        out.add(a);
+      }
+    }
+    return changed ? List.copyOf(out) : args;
+  }
+
+  /** Rename free {@code from} occurrences to {@code to} in a right-hand side. */
+  private static Rhs renameRhs(Rhs rhs, String from, Ident to, Set<String> rebound) {
+    return switch (rhs) {
+      case ConRhs c -> new ConRhs(c.ccs(), c.con(), renameArgs(c.args(), from, to, rebound), c.ticks());
+      case Closure cl -> {
+        // Free variables are captured from the enclosing scope, where
+        // formal parameters never reach: rewrite them exactly like any
+        // other free occurrence. The body additionally scopes under the
+        // closure's own formals.
+        List<Ident> free = cl.free();
+        if (!rebound.contains(from)) {
+          List<Ident> out = new ArrayList<>(free.size());
+          Set<String> seen = new HashSet<>();
+          boolean changed = false;
+          for (Ident v : free) {
+            Ident w = v.key().equals(from) ? to : v;
+            if (w != v) {
+              changed = true;
+            }
+            if (seen.add(w.key())) {
+              out.add(w);
+            } else {
+              changed = true;
+            }
+          }
+          if (changed) {
+            free = List.copyOf(out);
+          }
+        }
+        Set<String> inner = new HashSet<>(rebound);
+        for (Binder b : cl.args()) {
+          inner.add(b.id().key());
+        }
+        yield new Closure(cl.update(), cl.ccs(), free, cl.args(),
+            renameBound(cl.body(), from, to, inner), cl.typeReps(), cl.deadEnd());
+      }
+    };
+  }
+
+  /**
+   * Whether the key {@code key} appears anywhere inside {@code e} as an
+   * identifier (a {@code VarArg} use, an {@code App} callee, a closure free
+   * variable) or as a binder (a case binder, an alternative binder, a
+   * {@code let} binder, or a closure formal). Used to keep the shadowed
+   * plus-binder alpha-conversion fresh against the whole right-hand side.
+   */
+  private static boolean exprMentionsKey(Expr e, String key) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App a -> a.fun().key().equals(key) || argsMentionKey(a.args(), key);
+      case ConE c -> argsMentionKey(c.args(), key);
+      case OpE op -> argsMentionKey(op.args(), key);
+      case TickE t -> exprMentionsKey(t.body(), key);
+      case CaseE c -> c.binder().id().key().equals(key) || exprMentionsKey(c.scrut(), key)
+          || c.alts().stream().anyMatch(a -> altMentionsKey(a, key));
+      case LetE l -> l.binds().stream()
+          .anyMatch(b -> b.binder().id().key().equals(key) || rhsMentionsKey(b.rhs(), key))
+          || exprMentionsKey(l.body(), key);
+    };
+  }
+
+  /** Whether {@code a} binds or mentions {@code key}. */
+  private static boolean altMentionsKey(Alt a, String key) {
+    for (Binder b : a.binders()) {
+      if (b.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return exprMentionsKey(a.rhs(), key);
+  }
+
+  /** Whether {@code rhs} mentions {@code key} in its frees, formals, or body. */
+  private static boolean rhsMentionsKey(Rhs rhs, String key) {
+    return switch (rhs) {
+      case ConRhs c -> argsMentionKey(c.args(), key);
+      case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
+          || cl.args().stream().anyMatch(b -> b.id().key().equals(key))
+          || exprMentionsKey(cl.body(), key);
+    };
+  }
+
+  /** Whether any of {@code args} names {@code key} as a value. */
+  private static boolean argsMentionKey(List<Arg> args, String key) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Alpha-convert every binder in {@code e} that collides with
+   * {@code avoid} (the outer method scope) to a globally fresh key,
+   * rewriting its bound occurrences. Ordinary lowering binds each such
+   * binder to a new slot that would otherwise leak into the outer
+   * continuation through the shared lexical map; after this pass no
+   * binder in the tree can capture an outer slot. Total and
+   * semantics-preserving: bound occurrences are rewritten consistently,
+   * and free occurrences of outer keys are untouched.
+   */
+  private Expr freshenShadowed(Expr e, Set<String> avoid) {
+    Set<String> taken = new HashSet<>(avoid);
+    collectKeys(e, taken);
+    return freshenTree(e, taken, avoid, new HashMap<>());
+  }
+
+  /** Copy {@code id} under a new key, preserving every other field. */
+  private static Ident rekey(Ident id, String key) {
+    return new Ident(key, id.entity(), id.unit(), id.module(), id.ns(), id.name(),
+        id.parent(), id.ord());
+  }
+
+  /** Mint a key absent from {@code taken} and reserve it there. */
+  private String mintKey(String base, Set<String> taken) {
+    String cand = base;
+    do {
+      cand = base + "$hole" + (plusShadowFresh++);
+    } while (!taken.add(cand));
+    return cand;
+  }
+
+  /** Rewrite one bound occurrence through the active freshening. */
+  private static Ident freshenId(Ident v, Map<String, Ident> subst) {
+    return subst.getOrDefault(v.key(), v);
+  }
+
+  /** Freshen a binder colliding with the outer scope, extending {@code subst}. */
+  private Binder freshenBinder(Binder b, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    String key = b.id().key();
+    if (!avoid.contains(key) && !subst.containsKey(key)
+        && subst.values().stream().noneMatch(v -> v.key().equals(key))) {
+      return b;
+    }
+    Ident to = rekey(b.id(), mintKey(key, taken));
+    subst.put(key, to);
+    return new Binder(to, b.reps(), b.exported());
+  }
+
+  /** Alpha-convert bound occurrences under {@code e} through {@code subst}. */
+  private Expr freshenTree(Expr e, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a ->
+        new App(freshenId(a.fun(), subst), freshenArgs(a.args(), subst));
+      case ConE c ->
+        new ConE(c.con(), freshenArgs(c.args(), subst), c.argReps());
+      case OpE op -> new OpE(op.op(), freshenArgs(op.args(), subst), op.resultReps(),
+          op.resultTycon());
+      case TickE t -> new TickE(t.tick(), freshenTree(t.body(), taken, avoid, subst));
+      case CaseE c -> {
+        Expr s = freshenTree(c.scrut(), taken, avoid, subst);
+        Map<String, Ident> caseScope = new HashMap<>(subst);
+        Binder b = freshenBinder(c.binder(), taken, avoid, caseScope);
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          Map<String, Ident> arm = new HashMap<>(caseScope);
+          List<Binder> binders = new ArrayList<>();
+          for (Binder f : a.binders()) {
+            binders.add(freshenBinder(f, taken, avoid, arm));
+          }
+          alts.add(new Alt(a.c(), a.con(), a.lit(), binders,
+              freshenTree(a.rhs(), taken, avoid, arm)));
+        }
+        yield new CaseE(s, b, c.altType(), alts);
+      }
+      case LetE l -> {
+        if (l.rec()) {
+          Map<String, Ident> inner = new HashMap<>(subst);
+          List<Binder> binders = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binders.add(freshenBinder(b.binder(), taken, avoid, inner));
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (int i = 0; i < l.binds().size(); i++) {
+            binds.add(new Bind(binders.get(i),
+                freshenRhs(l.binds().get(i).rhs(), taken, avoid, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds,
+              freshenTree(l.body(), taken, avoid, inner));
+        }
+        if (l.noEscape()) {
+          Map<String, Ident> inner = new HashMap<>(subst);
+          List<Binder> binders = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binders.add(freshenBinder(b.binder(), taken, avoid, inner));
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (int i = 0; i < l.binds().size(); i++) {
+            binds.add(new Bind(binders.get(i),
+                freshenRhs(l.binds().get(i).rhs(), taken, avoid, subst)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds,
+              freshenTree(l.body(), taken, avoid, inner));
+        }
+        Map<String, Ident> cur = new HashMap<>(subst);
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          Rhs rhs = freshenRhs(b.rhs(), taken, avoid, cur);
+          binds.add(new Bind(freshenBinder(b.binder(), taken, avoid, cur), rhs));
+        }
+        yield new LetE(l.noEscape(), l.rec(), binds,
+            freshenTree(l.body(), taken, avoid, cur));
+      }
+    };
+  }
+
+  /** Alpha-convert bound occurrences in an argument list. */
+  private static List<Arg> freshenArgs(List<Arg> args, Map<String, Ident> subst) {
+    if (subst.isEmpty()) {
+      return args;
+    }
+    boolean changed = false;
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        Ident w = freshenId(va.id(), subst);
+        out.add(w == va.id() ? a : new VarArg(w));
+        changed |= w != va.id();
+      } else {
+        out.add(a);
+      }
+    }
+    return changed ? List.copyOf(out) : args;
+  }
+
+  /** Alpha-convert bound occurrences in a right-hand side. */
+  private Rhs freshenRhs(Rhs rhs, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    return switch (rhs) {
+      case ConRhs c -> new ConRhs(c.ccs(), c.con(), freshenArgs(c.args(), subst), c.ticks());
+      case Closure cl -> {
+        List<Ident> free = cl.free();
+        if (!subst.isEmpty()) {
+          List<Ident> out = new ArrayList<>(free.size());
+          boolean changed = false;
+          for (Ident v : free) {
+            Ident w = freshenId(v, subst);
+            out.add(w);
+            changed |= w != v;
+          }
+          if (changed) {
+            free = List.copyOf(out);
+          }
+        }
+        Map<String, Ident> inner = new HashMap<>(subst);
+        List<Binder> args = new ArrayList<>();
+        for (Binder f : cl.args()) {
+          args.add(freshenBinder(f, taken, avoid, inner));
+        }
+        yield new Closure(cl.update(), cl.ccs(), free, args,
+            freshenTree(cl.body(), taken, avoid, inner), cl.typeReps(), cl.deadEnd());
+      }
+    };
+  }
+
+  /** Collect every identifier and binder key in {@code e} into {@code out}. */
+  private static void collectKeys(Expr e, Set<String> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        out.add(a.fun().key());
+        collectArgKeys(a.args(), out);
+      }
+      case ConE c -> collectArgKeys(c.args(), out);
+      case OpE op -> collectArgKeys(op.args(), out);
+      case TickE t -> collectKeys(t.body(), out);
+      case CaseE c -> {
+        out.add(c.binder().id().key());
+        collectKeys(c.scrut(), out);
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            out.add(b.id().key());
+          }
+          collectKeys(a.rhs(), out);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          out.add(b.binder().id().key());
+          collectRhsKeys(b.rhs(), out);
+        }
+        collectKeys(l.body(), out);
+      }
+    }
+  }
+
+  /** Collect every key in a right-hand side into {@code out}. */
+  private static void collectRhsKeys(Rhs rhs, Set<String> out) {
+    switch (rhs) {
+      case ConRhs c -> collectArgKeys(c.args(), out);
+      case Closure cl -> {
+        for (Ident v : cl.free()) {
+          out.add(v.key());
+        }
+        for (Binder b : cl.args()) {
+          out.add(b.id().key());
+        }
+        collectKeys(cl.body(), out);
+      }
+    }
+  }
+
+  /** Collect every argument key into {@code out}. */
+  private static void collectArgKeys(List<Arg> args, Set<String> out) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        out.add(va.id().key());
+      }
+    }
+  }
+
+  /** Every key whose shadowing inside a fused region refuses fusion (fail-closed). */
+  private static Set<String> protectedKeys(Map<String, PlusBinding> env) {
+    Set<String> out = new HashSet<>(env.keySet());
+    for (PlusBinding b : env.values()) {
+      out.add(b.baseKey());
+      if (b.deltaArg() instanceof VarArg va) {
+        out.add(va.id().key());
+      }
+    }
+    return out;
+  }
+
+  /** Whether any of {@code args} names a protected key as a value. */
+  private static boolean argsMentionProt(List<Arg> args, Set<String> prot) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va && prot.contains(va.id().key())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether any of {@code args} names a plus-bound (fusable) key as a value. */
+  private static boolean argsMentionFused(List<Arg> args, Map<String, PlusBinding> env) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va && env.containsKey(va.id().key())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Syntactic mention of a protected key anywhere in {@code e} (fail-closed over-approximation). */
+  private boolean exprMentionsProt(Expr e, Set<String> prot) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App a -> prot.contains(a.fun().key()) || argsMentionProt(a.args(), prot);
+      case ConE c -> argsMentionProt(c.args(), prot);
+      case OpE op -> argsMentionProt(op.args(), prot);
+      case TickE t -> exprMentionsProt(t.body(), prot);
+      case CaseE c -> exprMentionsProt(c.scrut(), prot)
+          || c.alts().stream().anyMatch(a -> exprMentionsProt(a.rhs(), prot));
+      case LetE l -> l.binds().stream().anyMatch(b -> switch (b.rhs()) {
+        case ConRhs con -> argsMentionProt(con.args(), prot);
+        case Closure cl -> cl.free().stream().anyMatch(v -> prot.contains(v.key()))
+            || exprMentionsProt(cl.body(), prot);
+      }) || exprMentionsProt(l.body(), prot);
+    };
+  }
+
+  /** Syntactic mention of a plus-bound (dead-slot) key anywhere in {@code e}. */
+  private boolean exprMentionsFused(Expr e, Map<String, PlusBinding> env) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App a -> env.containsKey(a.fun().key()) || argsMentionFused(a.args(), env);
+      case ConE c -> argsMentionFused(c.args(), env);
+      case OpE op -> argsMentionFused(op.args(), env);
+      case TickE t -> exprMentionsFused(t.body(), env);
+      case CaseE c -> exprMentionsFused(c.scrut(), env)
+          || c.alts().stream().anyMatch(a -> exprMentionsFused(a.rhs(), env));
+      case LetE l -> l.binds().stream().anyMatch(b -> switch (b.rhs()) {
+        case ConRhs con -> argsMentionFused(con.args(), env);
+        case Closure cl -> cl.free().stream().anyMatch(v -> env.containsKey(v.key()))
+            || exprMentionsFused(cl.body(), env);
+      }) || exprMentionsFused(l.body(), env);
+    };
+  }
+
+  /** Whether {@code op} is a saturated {@code plusAddr#} over two materializable operands. */
+  private static boolean isPlusOp(OpE op) {
+    return "primop".equals(op.op().k()) && "plusAddr#".equals(op.op().name()) && op.args().size() == 2;
+  }
+
+  /**
+   * Wave 10-4 P1: whether a case scrutinee lowers inline in the current
+   * method, creating no outlined continuation block. Literals and
+   * constructor applications deliver inline; an inline-bytecode primop
+   * (non-blocking, non-control, handler-free, with a registered spec)
+   * lowers through the plain emitter and delivers inline. Everything else
+   * may outline: calls and foreign/primcall/suspending primops build
+   * return blocks, {@code dataToTag#} and ENTER-seeking cases build return
+   * blocks, and nested cases and lets may outline their own remainders.
+   */
+  private static boolean isInlineScrutinee(Expr s) {
+    return switch (s) {
+      case LitE ignored -> true;
+      case ConE ignored -> true;
+      case OpE sop when "primop".equals(sop.op().k())
+          && !BLOCK_PRIMOPS.contains(sop.op().name())
+          && !Primops.isControlEffect(sop.op().name())
+          && handlers().get(sop.op().name()) == null
+          && Primops.specOrNull(sop.op().name()) != null -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Whether every use of a plus-bound variable under {@code e} is fusible:
+   * designated Addr positions of fused primops (at most one fused operand
+   * per op), the exact chain shape ({@code plusAddr#} over a fused base),
+   * or plain uses of non-fused locals. Value uses, captures under nested
+   * closures, outlining scrutinee positions, and shadowing of protected
+   * keys all refuse. {@code scope} is the method-local/zero-width name set
+   * live at the outer case site: a chained {@code plusAddr#} binder
+   * shadowing one would clobber the live slot, so it refuses too.
+   */
+  private boolean plusUsesFusible(
+      Expr e, Map<String, PlusBinding> env, Set<String> prot, Set<String> scope) {
+    return switch (e) {
+      case LitE ignored -> true;
+      case App a -> {
+        if (a.fun().key() != null && env.containsKey(a.fun().key())) {
+          yield false;
+        }
+        // Only plus-bound (dead-slot) locals refuse here: threading a
+        // materialized base/delta local as an argument is ordinary code.
+        yield !argsMentionFused(a.args(), env);
+      }
+      case ConE c -> !argsMentionFused(c.args(), env);
+      case OpE op -> {
+        if (!argsMentionFused(op.args(), env)) {
+          // No plus-bound operand: plain-local mentions (even of bases or
+          // deltas) lower through the generic path, fused or not.
+          yield true;
+        }
+        if (!"primop".equals(op.op().k())) {
+          yield false;
+        }
+        int[] positions = SCALAR_PLUS_ADDR.get(op.op().name());
+        if (positions == null) {
+          // Non-fusible primop: only plain-local mentions are fine; a
+          // plus-bound operand would need its transient.
+          yield !argsMentionFused(op.args(), env);
+        }
+        Set<Integer> addrPos = new HashSet<>();
+        for (int p : positions) {
+          addrPos.add(p);
+        }
+        int fused = 0;
+        for (int i = 0; i < op.args().size(); i++) {
+          Arg a = op.args().get(i);
+          if (a instanceof VarArg va && env.containsKey(va.id().key())) {
+            if (!addrPos.contains(i)) {
+              yield false;
+            }
+            fused++;
+          }
+        }
+        // Two fused operands would need two transients or a two-sided
+        // helper: refuse so the caller materializes normally.
+        yield fused <= 1;
+      }
+      case TickE t -> plusUsesFusible(t.body(), env, prot, scope);
+      case CaseE c -> {
+        if (prot.contains(c.binder().id().key())) {
+          yield false;
+        }
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            if (!isVoidFormal(b) && prot.contains(b.id().key())) {
+              yield false;
+            }
+          }
+        }
+        if (c.scrut() instanceof OpE sop && isPlusOp(sop)
+            && sop.args().get(0) instanceof VarArg vb && prot.contains(vb.id().key())) {
+          if (c.alts().size() != 1 || !c.alts().get(0).c().equals("default")
+              || !c.alts().get(0).binders().isEmpty()) {
+            yield false;
+          }
+          if (isVoidFormal(c.binder()) || c.binder().reps().size() != 1
+              || c.binder().reps().get(0) != Rep.ADDR) {
+            yield false;
+          }
+          Arg d = sop.args().get(1);
+          if (d instanceof VarArg dv && prot.contains(dv.id().key())) {
+            yield false;
+          }
+          if (!(d instanceof LitArg) && !(d instanceof VarArg)) {
+            yield false;
+          }
+          String innerR = c.binder().id().key();
+          if (prot.contains(innerR)) {
+            yield false;
+          }
+          // Wave 10-4 P1 (delta fix 2): a chained binder shadowing a live
+          // method local (or zero-width name) would clobber that slot with
+          // a dead null when the inner case commits: refuse the chain.
+          if (scope.contains(innerR)) {
+            yield false;
+          }
+          Map<String, PlusBinding> inner = new HashMap<>(env);
+          inner.put(innerR, new PlusBinding(vb.id().key(), d));
+          yield plusUsesFusible(c.alts().get(0).rhs(), inner, protectedKeys(inner), scope);
+        }
+        // Wave 10-4 P1: a fused variable live in any alternative runs in
+        // this method ONLY when the scrutinee lowers inline here AND the
+        // Scrut dispatch stays inline here. Any outlined lowering of the
+        // scrutinee (non-tail call return block, ToBlock join, dataToTag /
+        // foreign / primcall / catch / mask / suspension block, ENTER return
+        // block) resumes the alternatives in a child method whose plusAddrs
+        // map is empty, so the dead slot reads null (INV-STACK-003). A
+        // fused scrutinee feeding a multi-way dispatch may additionally join
+        // the OUTER continuation (materialize), whose free variables can
+        // name fused locals this walk cannot see. Fail closed: demand an
+        // inline scrutinee, a single default alternative, and (for algebraic
+        // or polymorphic dispatch) no ENTER round trip.
+        boolean altsMentionFused =
+            c.alts().stream().anyMatch(a -> exprMentionsFused(a.rhs(), env));
+        boolean scrutMentionsFused = exprMentionsFused(c.scrut(), env);
+        if (altsMentionFused || (scrutMentionsFused && c.alts().size() > 1)) {
+          if (!isInlineScrutinee(c.scrut())) {
+            yield false;
+          }
+          if (c.alts().size() != 1 || !c.alts().get(0).c().equals("default")) {
+            yield false;
+          }
+          String dispatch = c.altType().t();
+          if ((dispatch.equals("alg") || dispatch.equals("poly")) && !isNoEnterCase(c)) {
+            yield false;
+          }
+        }
+        // Only plus-bound (dead-slot) scrutinee mentions need a fused
+        // form; materialized bases/deltas scrutinize normally.
+        if (exprMentionsFused(c.scrut(), env)) {
+          if (!(c.scrut() instanceof OpE sop2 && "primop".equals(sop2.op().k())
+              && SCALAR_PLUS_ADDR.containsKey(sop2.op().name())
+              && plusOpAddrClean(sop2, env))) {
+            yield false;
+          }
+        }
+        boolean ok = true;
+        for (Alt a : c.alts()) {
+          if (!plusUsesFusible(a.rhs(), env, prot, scope)) {
+            ok = false;
+            break;
+          }
+        }
+        yield ok;
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (prot.contains(b.binder().id().key())) {
+            yield false;
+          }
+          switch (b.rhs()) {
+            case ConRhs con -> {
+              if (argsMentionFused(con.args(), env)) {
+                yield false;
+              }
+            }
+            case Closure cl -> {
+              // A plus-bound local captured here would read its dead slot
+              // from a child block method (fresh scope): refuse so the
+              // caller materializes the transient instead.
+              for (Ident v : cl.free()) {
+                if (env.containsKey(v.key())) {
+                  yield false;
+                }
+              }
+              for (Binder f : cl.args()) {
+                if (prot.contains(f.id().key())) {
+                  yield false;
+                }
+              }
+              if (exprMentionsFused(cl.body(), env)) {
+                yield false;
+              }
+            }
+          }
+        }
+        yield plusUsesFusible(l.body(), env, prot, scope);
+      }
+    };
+  }
+
+  /**
+   * Whether a scrutinee-position fused primop mentions plus-bound locals
+   * only in designated Addr positions (at most one fused operand).
+   */
+  private static boolean plusOpAddrClean(OpE op, Map<String, PlusBinding> env) {
+    int[] positions = SCALAR_PLUS_ADDR.get(op.op().name());
+    if (positions == null) {
+      return false;
+    }
+    Set<Integer> addrPos = new HashSet<>();
+    for (int p : positions) {
+      addrPos.add(p);
+    }
+    int fused = 0;
+    for (int i = 0; i < op.args().size(); i++) {
+      Arg a = op.args().get(i);
+      if (a instanceof VarArg va && env.containsKey(va.id().key())) {
+        if (!addrPos.contains(i)) {
+          return false;
+        }
+        fused++;
+      }
+    }
+    return fused <= 1;
+  }
+
+  /**
+   * Resolve a fused Addr operand to its root base local plus a combined
+   * delta slot, folding chains ({@code plusAddr#} over a fused base) with
+   * wrapping adds. Returns null when the operand is not plus-bound (the
+   * caller lowers it normally). Fail-closed: a missing base local throws
+   * instead of emitting against a dead slot.
+   */
+  private PlusResolved resolvePlus(Arg a, Method m) throws Failure {
+    if (!(a instanceof VarArg va)) {
+      return null;
+    }
+    PlusBinding b = m.plusAddrs.get(va.id().key());
+    if (b == null) {
+      return null;
+    }
+    List<Arg> deltas = new ArrayList<>();
+    deltas.add(b.deltaArg());
+    String curBase = b.baseKey();
+    // Wave 10-4 P1 (delta fix 2): fail-closed cycle guard. The entry
+    // freshness check above makes a cycle unconstructible, but a cyclic
+    // map here would otherwise append deltas until OOM: refuse loudly.
+    Set<String> seen = new HashSet<>();
+    seen.add(va.id().key());
+    while (m.plusAddrs.containsKey(curBase)) {
+      if (!seen.add(curBase)) {
+        throw new Failure("plusAddr# fusion cycle at " + curBase);
+      }
+      PlusBinding inner = m.plusAddrs.get(curBase);
+      deltas.add(inner.deltaArg());
+      curBase = inner.baseKey();
+    }
+    Local baseLocal = m.locals.get(curBase);
+    if (baseLocal == null) {
+      throw new Failure("plus base " + curBase + " is not in scope in this block");
+    }
+    if (!baseLocal.ref()) {
+      throw new Failure("plus base " + curBase + " must ride the reference lane");
+    }
+    return new PlusResolved(baseLocal, combineDeltas(deltas, m));
+  }
+
+  /** Materialize each delta to a word slot, folding chains with wrapping adds. */
+  private int combineDeltas(List<Arg> deltas, Method m) throws Failure {
+    List<Integer> slots = new ArrayList<>();
+    for (Arg d : deltas) {
+      Val v = argVal(d, m);
+      if (v.local() != null) {
+        if (v.local().ref()) {
+          throw new Failure("plus delta must ride the word lane");
+        }
+        slots.add(v.local().slot());
+      } else {
+        Local t = m.alloc(false);
+        m.cb.ldc(v.word());
+        m.cb.lstore(t.slot());
+        slots.add(t.slot());
+      }
+    }
+    if (slots.size() == 1) {
+      return slots.get(0);
+    }
+    Local acc = m.alloc(false);
+    CodeBuilder cb = m.cb;
+    cb.lload(slots.get(0));
+    cb.lload(slots.get(1));
+    cb.ladd();
+    cb.lstore(acc.slot());
+    for (int i = 2; i < slots.size(); i++) {
+      cb.lload(acc.slot());
+      cb.lload(slots.get(i));
+      cb.ladd();
+      cb.lstore(acc.slot());
+    }
+    return acc.slot();
+  }
+
+  /** Materialize a word-lane operand to a slot (local or fresh const temp). */
+  private int wordSlot(Arg a, Method m) throws Failure {
+    Val v = argVal(a, m);
+    if (v.local() != null) {
+      if (v.local().ref()) {
+        throw new Failure("word operand rides the reference lane");
+      }
+      return v.local().slot();
+    }
+    Local t = m.alloc(false);
+    m.cb.ldc(v.word());
+    m.cb.lstore(t.slot());
+    return t.slot();
+  }
+
+  /** Materialize a reference-lane operand to a slot (must be a bound local). */
+  private int refSlot(Arg a, Method m) throws Failure {
+    Val v = argVal(a, m);
+    if (v.local() == null || !v.local().ref()) {
+      throw new Failure("reference operand has no reference local");
+    }
+    return v.local().slot();
+  }
+
+  /**
+   * Wave 10-4: try lowering {@code op} with a plus-bound Addr operand as a
+   * fused {@code Addr.*Plus} call (no transient). Returns false when no
+   * designated operand is plus-bound, so the caller takes the generic
+   * path. The walk guarantees at most one fused operand per op and no
+   * escaping uses, so a committed fusion always emits.
+   */
+  private boolean tryScalarPlusOp(OpE op, Primops.Spec spec, Cont k, Method m) throws Failure {
+    if (m.plusAddrs.isEmpty() || !"primop".equals(op.op().k())) {
+      return false;
+    }
+    int[] positions = SCALAR_PLUS_ADDR.get(op.op().name());
+    if (positions == null) {
+      return false;
+    }
+    List<Arg> args = op.args();
+    PlusResolved[] resolved = new PlusResolved[args.size()];
+    boolean any = false;
+    for (int p : positions) {
+      if (p < args.size()) {
+        PlusResolved r = resolvePlus(args.get(p), m);
+        if (r != null) {
+          resolved[p] = r;
+          any = true;
+        }
+      }
+    }
+    if (!any) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassLimits.requireMethodCode(
+        owner == null ? op.op().name() : owner.pretty(), 64 + args.size() * 8);
+    String name = op.op().name();
+    // Narrow/wide group dispatch first (element scaling lives in the helper).
+    if (isReadGroup(name)) {
+      emitFusedRead(name, args, resolved, m);
+    } else if (isWriteGroup(name)) {
+      emitFusedWrite(name, args, resolved, m);
+    } else if (isCompareGroup(name)) {
+      emitFusedCompare(name, args, resolved, m);
+    } else if ("minusAddr#".equals(name)) {
+      emitFusedMinus(args, resolved, m);
+    } else {
+      return false;
+    }
+    List<Val> results = new ArrayList<>();
+    for (int i = 0; i < spec.results(); i++) {
+      if (spec.resultReps().get(i).isVoid()) {
+        continue;
+      }
+      Local r = m.alloc(spec.resultIsRef(i));
+      results.add(new Val(r, null));
+    }
+    // The fused call leaves its single result on the stack (compares leave
+    // 0/1); writes leave nothing. Store into the result slots.
+    storeFusedResults(results, m);
+    deliver(results, k, m);
+    return true;
+  }
+
+  private static boolean isReadGroup(String name) {
+    return name.startsWith("read") || name.startsWith("index");
+  }
+
+  private static boolean isWriteGroup(String name) {
+    return name.startsWith("write");
+  }
+
+  private static boolean isCompareGroup(String name) {
+    return name.endsWith("Addr#") && (name.startsWith("eq") || name.startsWith("ne")
+        || name.startsWith("lt") || name.startsWith("le") || name.startsWith("gt")
+        || name.startsWith("ge"));
+  }
+
+  /** Store the stacked fused-call results into fresh result slots. */
+  private void storeFusedResults(List<Val> results, Method m) {
+    // Reads/index/compares/minus produce exactly one non-void result; the
+    // fused call leaves it on top of the stack.
+    if (!results.isEmpty()) {
+      store(results.get(0).local(), m.cb);
+    }
+  }
+
+  /** Load (base, delta, offset/index) for a fused read/index call. */
+  private void loadFusedReadHead(
+      List<Arg> args, PlusResolved[] resolved, int addrPos, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    PlusResolved r = resolved[addrPos];
+    int offSlot = wordSlot(args.get(1), m);
+    cb.aload(r.base().slot());
+    cb.checkcast(CD_ADDR);
+    cb.lload(r.deltaSlot());
+    cb.lload(offSlot);
+  }
+
+  /** Emit a fused read/index call with the family's exact post-processing. */
+  private void emitFusedRead(
+      String name, List<Arg> args, PlusResolved[] resolved, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    loadFusedReadHead(args, resolved, 0, m);
+    switch (name) {
+      case "readInt8OffAddr#", "indexInt8OffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt8OffPlus", MT_ADDR_READ8_PLUS);
+        cb.i2l();
+      }
+      case "readWord8OffAddr#", "readCharOffAddr#", "readWord8OffAddrAsChar#",
+          "indexWord8OffAddr#", "indexWord8OffAddrAsChar#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt8OffPlus", MT_ADDR_READ8_PLUS);
+        cb.sipush(0xFF);
+        cb.iand();
+        cb.i2l();
+      }
+      case "readInt16OffAddr#", "indexInt16OffAddr#" -> {
+        // The helper already sign-extends (getShortOpen widens); the legacy
+        // emitter stores it directly, so the fused path does too.
+        cb.invokevirtual(CD_ADDR, "readInt16OffPlus", MT_ADDR_READ_PLUS);
+      }
+      case "readWord16OffAddr#", "indexWord16OffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt16OffPlus", MT_ADDR_READ_PLUS);
+        cb.ldc(0xffffL);
+        cb.land();
+      }
+      case "readWord8OffAddrAsInt16#", "indexWord8OffAddrAsInt16#" -> {
+        // Same sign-extended store as the legacy emitter (no re-extension).
+        cb.invokevirtual(CD_ADDR, "readInt16OffAtPlus", MT_ADDR_READ_PLUS);
+      }
+      case "readWord8OffAddrAsWord16#", "indexWord8OffAddrAsWord16#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt16OffAtPlus", MT_ADDR_READ_PLUS);
+        cb.ldc(0xffffL);
+        cb.land();
+      }
+      case "readInt32OffAddr#", "indexInt32OffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "readWideCharOffPlus", MT_ADDR_READ_PLUS);
+        cb.l2i();
+        cb.i2l();
+      }
+      case "readWord32OffAddr#", "readFloatOffAddr#", "indexWord32OffAddr#", "indexFloatOffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "readWideCharOffPlus", MT_ADDR_READ_PLUS);
+      }
+      case "readWord8OffAddrAsWideChar#", "indexWord8OffAddrAsWideChar#",
+          "readWord8OffAddrAsWord32#", "indexWord8OffAddrAsWord32#",
+          "readWord8OffAddrAsFloat#", "indexWord8OffAddrAsFloat#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt32OffAtPlus", MT_ADDR_READ_PLUS);
+        cb.ldc(0xFFFF_FFFFL);
+        cb.land();
+      }
+      case "readWord8OffAddrAsInt32#", "indexWord8OffAddrAsInt32#" -> {
+        cb.invokevirtual(CD_ADDR, "readInt32OffAtPlus", MT_ADDR_READ_PLUS);
+        cb.l2i();
+        cb.i2l();
+      }
+      case "readWideCharOffAddr#", "indexWideCharOffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "readWideCharOffPlus", MT_ADDR_READ_PLUS);
+      }
+      case "readIntOffAddr#", "indexIntOffAddr#", "readWordOffAddr#", "indexWordOffAddr#",
+          "readInt64OffAddr#", "indexInt64OffAddr#", "readWord64OffAddr#", "indexWord64OffAddr#",
+          "readDoubleOffAddr#", "indexDoubleOffAddr#", "readWord8OffAddrAsInt#",
+          "indexWord8OffAddrAsInt#", "readWord8OffAddrAsWord#", "indexWord8OffAddrAsWord#",
+          "readWord8OffAddrAsInt64#", "indexWord8OffAddrAsInt64#", "readWord8OffAddrAsWord64#",
+          "indexWord8OffAddrAsWord64#", "readWord8OffAddrAsDouble#",
+          "indexWord8OffAddrAsDouble#" -> {
+        // Element group uses the scaled helper; byte group the raw helper.
+        if (name.contains("Word8")) {
+          cb.invokevirtual(CD_ADDR, "readInt64OffAtPlus", MT_ADDR_READ_PLUS);
+        } else {
+          cb.invokevirtual(CD_ADDR, "readInt64OffPlus", MT_ADDR_READ_PLUS);
+        }
+      }
+      default -> throw new Failure("no fused read emitter for " + name);
+    }
+  }
+
+  /** Load (base, delta, offset/index, value) for a fused write call. */
+  private void loadFusedWriteHead(
+      List<Arg> args, PlusResolved[] resolved, int addrPos, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    PlusResolved r = resolved[addrPos];
+    int offSlot = wordSlot(args.get(1), m);
+    int valSlot = wordSlot(args.get(2), m);
+    cb.aload(r.base().slot());
+    cb.checkcast(CD_ADDR);
+    cb.lload(r.deltaSlot());
+    cb.lload(offSlot);
+    cb.lload(valSlot);
+  }
+
+  /** Emit a fused write call with the family's exact value truncation. */
+  private void emitFusedWrite(
+      String name, List<Arg> args, PlusResolved[] resolved, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    loadFusedWriteHead(args, resolved, 0, m);
+    switch (name) {
+      case "writeInt8OffAddr#", "writeWord8OffAddr#", "writeCharOffAddr#",
+          "writeWord8OffAddrAsChar#" -> {
+        cb.l2i();
+        cb.i2b();
+        cb.invokevirtual(CD_ADDR, "writeInt8OffPlus", MT_ADDR_WRITE8_PLUS);
+      }
+      case "writeInt16OffAddr#", "writeWord16OffAddr#", "writeWord8OffAddrAsInt16#",
+          "writeWord8OffAddrAsWord16#" -> {
+        cb.l2i();
+        cb.i2s();
+        cb.i2l();
+        if (name.contains("Word8")) {
+          cb.invokevirtual(CD_ADDR, "writeInt16OffAtPlus", MT_ADDR_WRITE_PLUS);
+        } else {
+          cb.invokevirtual(CD_ADDR, "writeInt16OffPlus", MT_ADDR_WRITE_PLUS);
+        }
+      }
+      case "writeInt32OffAddr#", "writeWord32OffAddr#", "writeFloatOffAddr#",
+          "writeWideCharOffAddr#" -> {
+        cb.invokevirtual(CD_ADDR, "writeWideCharOffPlus", MT_ADDR_WRITE_PLUS);
+      }
+      case "writeWord8OffAddrAsWideChar#", "writeWord8OffAddrAsInt32#",
+          "writeWord8OffAddrAsWord32#", "writeWord8OffAddrAsFloat#" -> {
+        cb.invokevirtual(CD_ADDR, "writeInt32OffAtPlus", MT_ADDR_WRITE_PLUS);
+      }
+      case "writeIntOffAddr#", "writeWordOffAddr#", "writeInt64OffAddr#", "writeWord64OffAddr#",
+          "writeDoubleOffAddr#", "writeWord8OffAddrAsInt#", "writeWord8OffAddrAsWord#",
+          "writeWord8OffAddrAsInt64#", "writeWord8OffAddrAsWord64#",
+          "writeWord8OffAddrAsDouble#" -> {
+        if (name.contains("Word8")) {
+          cb.invokevirtual(CD_ADDR, "writeInt64OffAtPlus", MT_ADDR_WRITE_PLUS);
+        } else {
+          cb.invokevirtual(CD_ADDR, "writeInt64OffPlus", MT_ADDR_WRITE_PLUS);
+        }
+      }
+      default -> throw new Failure("no fused write emitter for " + name);
+    }
+  }
+
+  /** Emit a fused comparison (carrier-aware eq/ne, unsigned order row). */
+  private void emitFusedCompare(
+      String name, List<Arg> args, PlusResolved[] resolved, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    if ("eqAddr#".equals(name) || "neAddr#".equals(name)) {
+      // Equality is symmetric: fuse whichever side is plus-bound.
+      PlusResolved r0 = resolved[0];
+      PlusResolved r1 = resolved.length > 1 ? resolved[1] : null;
+      if (r0 != null) {
+        int other = refSlot(args.get(1), m);
+        cb.aload(r0.base().slot());
+        cb.lload(r0.deltaSlot());
+        cb.aload(other);
+        cb.invokestatic(CD_ADDR, "eqPlusCarrier", MT_ADDR_EQ_PLUS_CARRIER);
+      } else if (r1 != null) {
+        int other = refSlot(args.get(0), m);
+        cb.aload(r1.base().slot());
+        cb.lload(r1.deltaSlot());
+        cb.aload(other);
+        cb.invokestatic(CD_ADDR, "eqPlusCarrier", MT_ADDR_EQ_PLUS_CARRIER);
+      } else {
+        throw new Failure("fused " + name + " has no fused operand");
+      }
+      Label yes = cb.newLabel();
+      Label done = cb.newLabel();
+      if ("eqAddr#".equals(name)) {
+        cb.ifne(yes);
+      } else {
+        cb.ifeq(yes);
+      }
+      cb.lconst_0();
+      cb.goto_(done);
+      cb.labelBinding(yes);
+      cb.lconst_1();
+      cb.labelBinding(done);
+      return;
+    }
+    String fused;
+    boolean leftFused = resolved[0] != null;
+    switch (name) {
+      case "ltAddr#" -> fused = leftFused ? "ltPlus" : "ltByPlus";
+      case "leAddr#" -> fused = leftFused ? "lePlus" : "leByPlus";
+      case "gtAddr#" -> fused = leftFused ? "gtPlus" : "gtByPlus";
+      case "geAddr#" -> fused = leftFused ? "gePlus" : "geByPlus";
+      default -> throw new Failure("no fused compare emitter for " + name);
+    }
+    PlusResolved r = leftFused ? resolved[0] : resolved[1];
+    int other = refSlot(args.get(leftFused ? 1 : 0), m);
+    if (leftFused) {
+      // Receiver is the plus base; helper takes (other, delta) in order.
+      cb.aload(r.base().slot());
+      cb.checkcast(CD_ADDR);
+      cb.aload(other);
+      cb.checkcast(CD_ADDR);
+      cb.lload(r.deltaSlot());
+      cb.invokevirtual(CD_ADDR, fused, MT_ADDR_CMP_PLUS);
+    } else {
+      cb.aload(other);
+      cb.checkcast(CD_ADDR);
+      cb.aload(r.base().slot());
+      cb.checkcast(CD_ADDR);
+      cb.lload(r.deltaSlot());
+      cb.invokevirtual(CD_ADDR, fused, MT_ADDR_CMP_PLUS);
+    }
+    Label yes = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.ifne(yes);
+    cb.lconst_0();
+    cb.goto_(done);
+    cb.labelBinding(yes);
+    cb.lconst_1();
+    cb.labelBinding(done);
+  }
+
+  /** Emit a fused {@code minusAddr#} (either side plus-bound). */
+  private void emitFusedMinus(List<Arg> args, PlusResolved[] resolved, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    if (resolved[0] != null) {
+      int other = refSlot(args.get(1), m);
+      cb.aload(resolved[0].base().slot());
+      cb.lload(resolved[0].deltaSlot());
+      cb.aload(other);
+      cb.invokestatic(CD_ADDR, "minusPlusCarrier", MT_ADDR_MINUS_PLUS_CARRIER);
+    } else if (resolved.length > 1 && resolved[1] != null) {
+      int other = refSlot(args.get(0), m);
+      cb.aload(other);
+      cb.aload(resolved[1].base().slot());
+      cb.lload(resolved[1].deltaSlot());
+      cb.invokestatic(CD_ADDR, "minusByPlusCarrier", MT_ADDR_MINUS_BY_PLUS_CARRIER);
+    } else {
+      throw new Failure("fused minusAddr# has no fused operand");
+    }
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
@@ -3739,8 +5528,9 @@ final class Codegen {
       }
       int arityLeft = ((Closure) p.bind().rhs()).args().size();
       CodeBuilder cb = m.cb;
-      cb.ldc(p.bind().binder().id().pretty() + "/pap");
-      cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+      // Wave 10-4: the PAP descriptor is hoisted to the module instance
+      // (initialized once in <init>), not looked up per allocation.
+      loadPapDescriptor(cb, papDescriptorIndex(p.bind().binder().id().pretty() + "/pap"));
       infoLoad(p.spec().label).accept(cb);
       // WT-2 Slice 3: capture-free lanes share the module empty arrays.
       // unsafeSharingEnv retains the references, which is safe: the fill
@@ -3760,8 +5550,16 @@ final class Codegen {
       if (nw + nr == 0) {
         loadEmptyReps(cb);
       } else {
-        cb.ldc(nw + nr);
-        cb.newarray(java.lang.classfile.TypeKind.BYTE);
+        // Wave 10-4: the argReps template is hoisted to the module
+        // instance, pre-populated in <init>. unsafeSharingEnv retains the
+        // reference without cloning, which is safe: generated code never
+        // mutates argReps after the seal fence (only words/refs are
+        // filled below), and Pap itself never mutates it either.
+        List<Byte> repTemplate = new ArrayList<>(nw + nr);
+        for (Ident v : p.free()) {
+          repTemplate.add(m.locals.get(v.key()).ref() ? Abi.REP_REF : Abi.REP_INT);
+        }
+        loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
       }
       cb.ldc(arityLeft);
       cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
@@ -3854,14 +5652,11 @@ final class Codegen {
       CodeBuilder cb = m.cb;
       List<Ident> words = new ArrayList<>();
       List<Ident> refs = new ArrayList<>();
-      List<Byte> reps = new ArrayList<>();
       for (Ident v : freeList) {
         if (envLocals.get(v.key()).ref()) {
           refs.add(v);
-          reps.add(Abi.REP_REF);
         } else {
           words.add(v);
-          reps.add(Abi.REP_INT);
         }
       }
       // WT-2 Slice 2: cache the env array references in JVM locals once per
@@ -3872,9 +5667,10 @@ final class Codegen {
       // Paps skip the prologue (no fill runs, so no cache is read).
       // WT-2 polish: each lane is cached only when it has an element to
       // fill, so a words-only env emits no refs cache and vice versa.
+      // Wave 10-4: the argReps lane is NOT filled here. Phase 1 loaded the
+      // hoisted pre-populated template, so no bastore runs per allocation.
       Local wordsArr = null;
       Local refsArr = null;
-      Local repsArr = null;
       if (!words.isEmpty()) {
         wordsArr = m.alloc(true);
         cb.aload(p.slot().slot());
@@ -3887,12 +5683,6 @@ final class Codegen {
         cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
         cb.astore(refsArr.slot());
       }
-      if (!reps.isEmpty()) {
-        repsArr = m.alloc(true);
-        cb.aload(p.slot().slot());
-        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
-        cb.astore(repsArr.slot());
-      }
       for (int i = 0; i < words.size(); i++) {
         cb.aload(wordsArr.slot());
         cb.ldc(i);
@@ -3904,12 +5694,6 @@ final class Codegen {
         cb.ldc(i);
         cb.aload(envLocals.get(refs.get(i).key()).slot());
         cb.aastore();
-      }
-      for (int i = 0; i < reps.size(); i++) {
-        cb.aload(repsArr.slot());
-        cb.ldc(i);
-        cb.ldc((int) reps.get(i));
-        cb.bastore();
       }
     }
     // I2-2: JLS 17.5 does not freeze post-ctor element stores; one release
@@ -4254,8 +6038,9 @@ final class Codegen {
     }
     int arityLeft = callee.args().size() - args.size();
     CodeBuilder cb = m.cb;
-    cb.ldc(id.pretty() + "/pap");
-    cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+    // Wave 10-4: the PAP descriptor is hoisted to the module instance
+    // (initialized once in <init>), not looked up per allocation.
+    loadPapDescriptor(cb, papDescriptorIndex(id.pretty() + "/pap"));
     if (own) {
       infoLoad(entryLabel.get(id.key())).accept(cb);
     } else {
@@ -4278,8 +6063,14 @@ final class Codegen {
     if (nw + nr == 0) {
       loadEmptyReps(cb);
     } else {
-      cb.ldc(nw + nr);
-      cb.newarray(java.lang.classfile.TypeKind.BYTE);
+      // Wave 10-4: the argReps template is hoisted to the module instance,
+      // pre-populated in <init> (same sharing safety as the local-fun
+      // path: no post-seal mutation by generated code or Pap).
+      List<Byte> repTemplate = new ArrayList<>(nw + nr);
+      for (Val v : vals) {
+        repTemplate.add(v.ref() ? Abi.REP_REF : Abi.REP_INT);
+      }
+      loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
     }
     cb.ldc(arityLeft);
     cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
@@ -4293,9 +6084,10 @@ final class Codegen {
     // skips the prologue: no fill runs, so no cache is read. WT-2 polish:
     // each lane is cached only when it has at least one element to fill,
     // so a words-only Pap emits no refs cache and vice versa.
+    // Wave 10-4: the argReps lane needs no cache: the hoisted template
+    // arrives pre-populated, so no bastore runs per allocation.
     Local papWords = null;
     Local papRefs = null;
-    Local papReps = null;
     if (nw > 0) {
       papWords = m.alloc(true);
       cb.aload(pap.slot());
@@ -4308,34 +6100,19 @@ final class Codegen {
       cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
       cb.astore(papRefs.slot());
     }
-    if (!vals.isEmpty()) {
-      papReps = m.alloc(true);
-      cb.aload(pap.slot());
-      cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
-      cb.astore(papReps.slot());
-    }
     int wi = 0;
     int ri = 0;
-    int ai = 0;
     for (Val v : vals) {
       if (v.ref()) {
         cb.aload(papRefs.slot());
         cb.ldc(ri++);
         load(v, cb);
         cb.aastore();
-        cb.aload(papReps.slot());
-        cb.ldc(ai++);
-        cb.ldc((int) Abi.REP_REF);
-        cb.bastore();
       } else {
         cb.aload(papWords.slot());
         cb.ldc(wi++);
         load(v, cb);
         cb.lastore();
-        cb.aload(papReps.slot());
-        cb.ldc(ai++);
-        cb.ldc((int) Abi.REP_INT);
-        cb.bastore();
       }
     }
     cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
@@ -5500,6 +7277,10 @@ final class Codegen {
       h.lower(op, k, m, ctx);
       return;
     }
+    // Wave 10-4: plus-bound Addr operands fuse into Addr.*Plus calls.
+    if (tryScalarPlusOp(op, spec, k, m)) {
+      return;
+    }
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {
@@ -5559,6 +7340,7 @@ final class Codegen {
    */
   private int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
       throws Failure {
+    requireNoPlusEscape(saved, m, "dataToTag " + name + " return");
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<dataToTag " + name + " return>");
     List<Rep> results = List.of(Rep.LIFTED);
     int[] resultLanes = laneCountsOfReps(results);
@@ -6095,6 +7877,7 @@ final class Codegen {
   /** Return block after ENTER: restore locals, take the evaluated scrutinee, dispatch. */
   private int enterReturnBlock(CaseE c, Cont outer, List<Ident> saved, List<Rep> results, Method m)
       throws Failure {
+    requireNoPlusEscape(saved, m, "enter then case " + c.binder().id().pretty());
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<enter then case " + c.binder().id().pretty() + ">");
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -6512,6 +8295,7 @@ final class Codegen {
    */
   private Cont materialize(Scrut s, Method m, CaseE inner) throws Failure {
     List<Ident> free = List.copyOf(freeCont(s, m));
+    requireNoPlusEscape(free, m, "continuation of " + inner.binder().id().pretty());
     List<Rep> valueReps = valueReps(s);
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
     Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
@@ -6557,8 +8341,31 @@ final class Codegen {
     return new ToBlock(spec.label, free, valueReps);
   }
 
+  /**
+   * Wave 10-4 P1 belt-and-suspenders: a fused {@code plusAddr#} local rides
+   * a dead (null) slot in this method and must never be saved across an
+   * outlined continuation boundary (return block, ToBlock join,
+   * dataToTag/ENTER resume, spill block). The child method's
+   * {@code plusAddrs} map is empty, so any such capture would read null
+   * (INV-STACK-003). The {@link #plusUsesFusible} walk refuses these shapes
+   * before lowering; this guard fails the compile loudly if one ever slips
+   * through instead of emitting a silent null.
+   */
+  private void requireNoPlusEscape(List<Ident> ids, Method m, String what) throws Failure {
+    if (m.plusAddrs.isEmpty()) {
+      return;
+    }
+    for (Ident v : ids) {
+      if (m.plusAddrs.containsKey(v.key())) {
+        throw new Failure(
+            "fused plusAddr# escaped into outlined continuation: " + v.key() + " at " + what);
+      }
+    }
+  }
+
   /** A return block for a non-tail call continuing with {@code k}. */
   private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
+    requireNoPlusEscape(saved, m, "return to " + describe(k));
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);

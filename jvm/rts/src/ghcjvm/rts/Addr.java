@@ -1229,4 +1229,521 @@ public final class Addr {
       }
     }
   }
+
+  // ---------------------------------------------------------- Wave 10-4:
+  // plus-delta scalarization. Each method below is the exact semantic
+  // composition {@code this.plus(plusDelta).<op>(...)} without allocating
+  // the transient wrapper: the plus-half validation runs first (same order
+  // and diagnostics as {@link #plus(long)}), the effective token is the
+  // same wrapping {@code token + plusDelta} bits, and the op half mirrors
+  // the unfused body with that token (same overflow checks, span checks,
+  // lifted-cell scans, and refusal diagnostics). Codegen fuses only
+  // non-escaping plus-bound locals into these and materializes a real
+  // {@code Addr} whenever the value escapes, so allocation behavior only
+  // changes where the transient was provably dead.
+
+  /** Plus-half validation of {@link #plus(long)}, shared by every fused method. */
+  private void plusValidate() {
+    if (profile == Profile.MANAGED && !(owner instanceof Anchor)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+    }
+    if (profile == Profile.NATIVE) {
+      requireOpenOwner();
+    }
+  }
+
+  /** Wrapping effective token of {@code this.plus(plusDelta)} (no allocation, no validation). */
+  private long effToken(long plusDelta) {
+    return token + plusDelta;
+  }
+
+  /** Overflow-checked {@code base + offset} with the {@code byteAddress} diagnostic. */
+  private static long checkedAdd(long base, long offset) {
+    try {
+      return Math.addExact(base, offset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+  }
+
+  /** Overflow-checked {@code base + index * width} with the {@code elementAddress} diagnostics. */
+  private static long checkedElement(long base, long index, long width) {
+    long scaled;
+    try {
+      scaled = Math.multiplyExact(index, width);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*" + width);
+    }
+    return checkedAdd(base, scaled);
+  }
+
+  /** {@link #wordBits()} evaluated at an effective token (identical refusals). */
+  private long wordBitsAt(long base) {
+    refuseIfStatic("wordBits");
+    if (profile == Profile.MANAGED) {
+      throw new IllegalStateException(
+          "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
+    }
+    if (profile == Profile.NATIVE) {
+      requireOpenOwner();
+      return ((NativeSegment) owner).baseAddress() + base;
+    }
+    return base;
+  }
+
+  /** Fused {@code plusAddr#} then {@code readInt8OffAddr#}: 8-bit group (byte offset, no scaling). */
+  public byte readInt8OffPlus(long plusDelta, long offset) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    if (profile == Profile.STATIC) {
+      long at;
+      try {
+        at = Math.addExact(base, offset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("static addr+offset overflow");
+      }
+      byte[] bytes = (byte[]) owner;
+      if (at < 0 || at > bytes.length) {
+        throw new IndexOutOfBoundsException(
+            "static readInt8OffAddr# offset " + offset + " outside [0," + bytes.length + "]");
+      }
+      if (at == bytes.length) {
+        return (byte) 0;
+      }
+      return bytes[(int) at];
+    }
+    NativeSegment seg = openNative("readInt8OffAddr#");
+    return seg.getByteOpen(checkedAdd(base, offset));
+  }
+
+  /** Fused {@code plusAddr#} then {@code writeInt8OffAddr#}. */
+  public void writeInt8OffPlus(long plusDelta, long offset, byte v) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt8OffAddr#");
+    long at = checkedAdd(base, offset);
+    refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
+    seg.setByteOpen(at, v);
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code readInt16OffAddr#}. */
+  public long readInt16OffPlus(long plusDelta, long index) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readInt16OffAddr#");
+    return seg.getShortOpen(checkedElement(base, index, 2));
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code writeInt16OffAddr#}. */
+  public void writeInt16OffPlus(long plusDelta, long index, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt16OffAddr#");
+    long at = checkedElement(base, index, 2);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShortOpen(at, (short) value);
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset {@code readInt16OffAddr#} ({@code readInt16OffAt}). */
+  public long readInt16OffAtPlus(long plusDelta, long offset) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readInt16OffAddr#");
+    return seg.getShortOpen(checkedAdd(base, offset));
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset {@code writeInt16OffAddr#}. */
+  public void writeInt16OffAtPlus(long plusDelta, long offset, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt16OffAddr#");
+    long at = checkedAdd(base, offset);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShortOpen(at, (short) value);
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset signed 32-bit load. */
+  public long readInt32OffAtPlus(long plusDelta, long offset) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readInt32OffAddr#");
+    return seg.getIntOpen(checkedAdd(base, offset));
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset 32-bit store. */
+  public void writeInt32OffAtPlus(long plusDelta, long offset, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt32OffAddr#");
+    long at = checkedAdd(base, offset);
+    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
+    seg.setIntOpen(at, (int) value);
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code readInt64OffAddr#}. */
+  public long readInt64OffPlus(long plusDelta, long index) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readInt64OffAddr#");
+    return seg.getLongOpen(checkedElement(base, index, 8));
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code writeInt64OffAddr#}. */
+  public void writeInt64OffPlus(long plusDelta, long index, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt64OffAddr#");
+    long at = checkedElement(base, index, 8);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLongOpen(at, value);
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset 64-bit load. */
+  public long readInt64OffAtPlus(long plusDelta, long offset) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readInt64OffAddr#");
+    return seg.getLongOpen(checkedAdd(base, offset));
+  }
+
+  /** Fused {@code plusAddr#} then byte-offset 64-bit store. */
+  public void writeInt64OffAtPlus(long plusDelta, long offset, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeInt64OffAddr#");
+    long at = checkedAdd(base, offset);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLongOpen(at, value);
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code readWideCharOffAddr#} (x4). */
+  public long readWideCharOffPlus(long plusDelta, long index) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("readWideCharOffAddr#");
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(base, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    return seg.getIntOpen(at) & 0xffffffffL;
+  }
+
+  /** Fused {@code plusAddr#} then element-indexed {@code writeWideCharOffAddr#} (x4). */
+  public void writeWideCharOffPlus(long plusDelta, long index, long value) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    NativeSegment seg = openNative("writeWideCharOffAddr#");
+    long byteOff;
+    try {
+      byteOff = Math.multiplyExact(index, 4L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*4");
+    }
+    long at;
+    try {
+      at = Math.addExact(base, byteOff);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    refuseLiftedOn(seg, "writeWideCharOffAddr#", at, 4);
+    seg.setIntOpen(at, (int) value);
+  }
+
+  /**
+   * Fused {@code plusAddr#} on this side then {@code eqAddr#}. Unfused order
+   * runs the plus half first, so the plus validation (closed owner, managed
+   * anchor) precedes the comparison's own null check.
+   */
+  public boolean eqPlus(Addr other, long plusDelta) {
+    plusValidate();
+    long base = effToken(plusDelta);
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
+    }
+    if (profile != other.profile) {
+      return false;
+    }
+    if (profile == Profile.MANAGED) {
+      if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
+        throw new IllegalStateException("REFUSED: eqAddr# on a MANAGED Addr without an opaque anchor");
+      }
+      return anchor.referent == otherAnchor.referent && base == other.token;
+    }
+    if (profile == Profile.STATIC) {
+      return owner == other.owner && base == other.token;
+    }
+    if (profile == Profile.NATIVE) {
+      requireOpenOwner();
+      if (!(other.owner instanceof NativeSegment oseg) || oseg.isClosed()) {
+        throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
+      }
+      return wordBitsAt(base) == other.wordBits();
+    }
+    return base == other.token;
+  }
+
+  /** Fused {@code plusAddr#} on this side then {@code ltAddr#} (unsigned). */
+  public boolean ltPlus(Addr other, long plusDelta) {
+    refuseIfStatic("ltAddr#");
+    plusValidate();
+    requireCompatible(other, "ltAddr#");
+    return Long.compareUnsigned(wordBitsAt(effToken(plusDelta)), other.wordBits()) < 0;
+  }
+
+  /** Fused {@code plusAddr#} on this side then {@code leAddr#} (unsigned). */
+  public boolean lePlus(Addr other, long plusDelta) {
+    refuseIfStatic("leAddr#");
+    plusValidate();
+    requireCompatible(other, "leAddr#");
+    return Long.compareUnsigned(wordBitsAt(effToken(plusDelta)), other.wordBits()) <= 0;
+  }
+
+  /** Fused {@code plusAddr#} on this side then {@code gtAddr#} (unsigned). */
+  public boolean gtPlus(Addr other, long plusDelta) {
+    refuseIfStatic("gtAddr#");
+    plusValidate();
+    requireCompatible(other, "gtAddr#");
+    return Long.compareUnsigned(wordBitsAt(effToken(plusDelta)), other.wordBits()) > 0;
+  }
+
+  /** Fused {@code plusAddr#} on this side then {@code geAddr#} (unsigned). */
+  public boolean gePlus(Addr other, long plusDelta) {
+    refuseIfStatic("geAddr#");
+    plusValidate();
+    requireCompatible(other, "geAddr#");
+    return Long.compareUnsigned(wordBitsAt(effToken(plusDelta)), other.wordBits()) >= 0;
+  }
+
+  /** Fused {@code plusAddr#} on the other side then {@code ltAddr#}: {@code this < base.plus(plusDelta)}. */
+  public boolean ltByPlus(Addr base, long plusDelta) {
+    if (base == null) {
+      throw new IllegalStateException("REFUSED: ltAddr# with null Addr");
+    }
+    base.plusValidate();
+    refuseIfStatic("ltAddr#");
+    requireCompatible(base, "ltAddr#");
+    return Long.compareUnsigned(wordBits(), base.wordBitsAt(base.effToken(plusDelta))) < 0;
+  }
+
+  /** Fused {@code plusAddr#} on the other side then {@code leAddr#}. */
+  public boolean leByPlus(Addr base, long plusDelta) {
+    if (base == null) {
+      throw new IllegalStateException("REFUSED: leAddr# with null Addr");
+    }
+    base.plusValidate();
+    refuseIfStatic("leAddr#");
+    requireCompatible(base, "leAddr#");
+    return Long.compareUnsigned(wordBits(), base.wordBitsAt(base.effToken(plusDelta))) <= 0;
+  }
+
+  /** Fused {@code plusAddr#} on the other side then {@code gtAddr#}. */
+  public boolean gtByPlus(Addr base, long plusDelta) {
+    if (base == null) {
+      throw new IllegalStateException("REFUSED: gtAddr# with null Addr");
+    }
+    base.plusValidate();
+    refuseIfStatic("gtAddr#");
+    requireCompatible(base, "gtAddr#");
+    return Long.compareUnsigned(wordBits(), base.wordBitsAt(base.effToken(plusDelta))) > 0;
+  }
+
+  /** Fused {@code plusAddr#} on the other side then {@code geAddr#}. */
+  public boolean geByPlus(Addr base, long plusDelta) {
+    if (base == null) {
+      throw new IllegalStateException("REFUSED: geAddr# with null Addr");
+    }
+    base.plusValidate();
+    refuseIfStatic("geAddr#");
+    requireCompatible(base, "geAddr#");
+    return Long.compareUnsigned(wordBits(), base.wordBitsAt(base.effToken(plusDelta))) >= 0;
+  }
+
+  /**
+   * Fused {@code plusAddr#} on this side then {@code minusAddr#}: {@code
+   * this.plus(plusDelta).minus(other)} without the transient. Mirrors {@link
+   * #minus(Addr)} with this side's effective token, including the
+   * external-borrow word path.
+   */
+  public long minusPlus(Addr other, long plusDelta) {
+    refuseIfStatic("minusAddr#");
+    plusValidate();
+    long base = effToken(plusDelta);
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+    }
+    if (other.profile == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+    }
+    if (this.profile != other.profile) {
+      throw new IllegalStateException(
+          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + other.profile);
+    }
+    if (profile == Profile.NATIVE
+        && owner != other.owner
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && owner instanceof NativeSegment seg1
+        && other.owner instanceof NativeSegment seg2
+        && !seg1.isClosed()
+        && !seg2.isClosed()) {
+      long w1 = wordBitsAt(base);
+      long w2 = other.wordBits();
+      long base1;
+      long base2;
+      try {
+        base1 = seg1.baseAddress();
+        base2 = seg2.baseAddress();
+      } catch (IllegalStateException e) {
+        requireCompatible(other, "minusAddr#");
+        return base - other.token;
+      }
+      long size1 = seg1.byteSize();
+      long size2 = seg2.byteSize();
+      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
+        return w1 - w2;
+      }
+    }
+    requireCompatible(other, "minusAddr#");
+    if (profile == Profile.NATIVE) {
+      return wordBitsAt(base) - other.wordBits();
+    }
+    return base - other.token;
+  }
+
+  /**
+   * Fused {@code plusAddr#} on the other side then {@code minusAddr#}:
+   * {@code this.minus(base.plus(plusDelta))} without the transient.
+   */
+  public long minusByPlus(Addr base, long plusDelta) {
+    if (base == null) {
+      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+    }
+    base.plusValidate();
+    long bEff = base.effToken(plusDelta);
+    refuseIfStatic("minusAddr#");
+    if (base.profile == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+    }
+    if (this.profile != base.profile) {
+      throw new IllegalStateException(
+          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + base.profile);
+    }
+    if (profile == Profile.NATIVE
+        && owner != base.owner
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && owner instanceof NativeSegment seg1
+        && base.owner instanceof NativeSegment seg2
+        && !seg1.isClosed()
+        && !seg2.isClosed()) {
+      long w1 = wordBits();
+      long w2 = base.wordBitsAt(bEff);
+      long base1;
+      long base2;
+      try {
+        base1 = seg1.baseAddress();
+        base2 = seg2.baseAddress();
+      } catch (IllegalStateException e) {
+        requireCompatible(base, "minusAddr#");
+        return token - bEff;
+      }
+      long size1 = seg1.byteSize();
+      long size2 = seg2.byteSize();
+      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
+        return w1 - w2;
+      }
+    }
+    requireCompatible(base, "minusAddr#");
+    if (profile == Profile.NATIVE) {
+      return wordBits() - base.wordBitsAt(bEff);
+    }
+    return token - bEff;
+  }
+
+  /**
+   * Carrier-aware fused {@code eqAddr#} with the left operand plus-bound:
+   * {@code eqPlusCarrier(base, delta, other)} answers {@code
+   * eqCarrier(base.plus(delta), other)}. Unfused evaluation order runs the
+   * plus half first, so the plus-side operand validates before the
+   * comparison half: a non-address base refuses like {@code plusAddr#}
+   * (never a silent identity), a closed native owner refuses before the
+   * other carrier is even examined, and only then does a null {@code other}
+   * refuse like {@code eqAddr#}. Mixed carriers answer false exactly like
+   * {@link #eqCarrier}.
+   */
+  public static boolean eqPlusCarrier(Object base, long plusDelta, Object other) {
+    if (!(base instanceof Addr a)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a non-address carrier");
+    }
+    a.plusValidate();
+    a.effToken(plusDelta);
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: eqAddr# with null carrier");
+    }
+    if (other instanceof Addr b) {
+      return a.eqPlus(b, plusDelta);
+    }
+    return false;
+  }
+
+  /**
+   * Fused {@code minusAddr#} with the left operand plus-bound. The
+   * {@code Addr}/{@code Addr} fast path avoids the transient; exotic
+   * carriers fall back to materializing one transient (identical semantics
+   * via {@link #minusCarrier}).
+   */
+  public static long minusPlusCarrier(Object base, long plusDelta, Object other) {
+    if (base instanceof Addr a && other instanceof Addr b) {
+      return a.minusPlus(b, plusDelta);
+    }
+    if (!(base instanceof Addr ab)) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
+    }
+    return minusCarrier(ab.plus(plusDelta), other);
+  }
+
+  /**
+   * Fused {@code minusAddr#} with the right operand plus-bound, with the
+   * same transient fallback for exotic carriers.
+   */
+  public static long minusByPlusCarrier(Object left, Object base, long plusDelta) {
+    if (left instanceof Addr a && base instanceof Addr b) {
+      return a.minusByPlus(b, plusDelta);
+    }
+    if (!(base instanceof Addr ab)) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
+    }
+    return minusCarrier(left, ab.plus(plusDelta));
+  }
+
+  /**
+   * Wave 10-4 P4: zero-allocation strict validation of
+   * {@code case plusAddr#(base, delta)}. Exactly the refusal half of {@link
+   * #plus(long)} — non-address carriers refuse, managed addresses without
+   * an opaque anchor refuse, and closed native owners refuse — without
+   * allocating the transient wrapper. Codegen emits this at the case site
+   * so unused or conditionally used binders refuse identically to unfused
+   * {@code plusAddr#} instead of skipping validation.
+   */
+  public static void validatePlusCarrier(Object base, long plusDelta) {
+    if (!(base instanceof Addr a)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a non-address carrier");
+    }
+    a.plusValidate();
+    a.effToken(plusDelta);
+  }
 }

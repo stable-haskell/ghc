@@ -223,6 +223,27 @@ public final class DirectCallAndLoopPerfCheck {
     return n;
   }
 
+  /** Wave 10-4: per-block {@code Pap.descriptor(String)} call sites (must be zero: hoisted). */
+  private static long countPapDescriptorCalls(ClassModel cm, String method) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      if (!m.methodName().stringValue().equals(method)) {
+        continue;
+      }
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get()) {
+        if (el instanceof InvokeInstruction ii
+            && ii.method().owner().asInternalName().equals("ghcjvm/rts/Pap")
+            && ii.method().name().stringValue().equals("descriptor")) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
   private static List<MethodModel> blockMethods(ClassModel cm) {
     List<MethodModel> out = new ArrayList<>();
     for (MethodModel m : cm.methods()) {
@@ -1252,8 +1273,17 @@ public final class DirectCallAndLoopPerfCheck {
       long argRepsLoads = countGetfield(cm, block, "argReps");
       check("pap: Pap words array read once per construction", wordsLoads == 1,
           "loads=" + wordsLoads);
-      check("pap: Pap argReps array read once per construction", argRepsLoads == 1,
+      // Wave 10-4: the argReps lane arrives pre-populated from the hoisted
+      // module template, so no per-construction Pap.argReps field read or
+      // bastore remains; the template itself loads from the instance once.
+      check("pap: Pap argReps needs no per-construction field read", argRepsLoads == 0,
           "loads=" + argRepsLoads);
+      long templateLoads = countGetfield(cm, block, "papRepTemplates");
+      check("pap: argReps template loads from the module instance", templateLoads >= 1,
+          "loads=" + templateLoads);
+      long descriptorCalls = countPapDescriptorCalls(cm, block);
+      check("pap: no per-call Pap.descriptor lookup", descriptorCalls == 0,
+          "calls=" + descriptorCalls);
       check("pap: empty refs lane emits no cache load", refsLoads == 0,
           "loads=" + refsLoads);
       // Execution: the undersaturated application still builds the Pap with
