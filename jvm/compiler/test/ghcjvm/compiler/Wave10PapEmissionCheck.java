@@ -28,15 +28,22 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
+import ghcjvm.rts.FiberState;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
+import ghcjvm.rts.MVar;
 import ghcjvm.rts.Pap;
+import ghcjvm.rts.ReEnter;
+import ghcjvm.rts.RootSnapshot;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
+import ghcjvm.rts.Weak;
+import ghcjvm.rts.WeakTrace;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
@@ -105,6 +112,11 @@ public final class Wave10PapEmissionCheck {
       shardWideRepLayouts();
     } catch (Throwable t) {
       check("w10p: wide layouts runs", false, String.valueOf(t));
+    }
+    try {
+      weakPassAdmitsHoistedPapMetadata();
+    } catch (Throwable t) {
+      check("w10p: weak pass hoisted PAP runs", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -654,5 +666,68 @@ public final class Wave10PapEmissionCheck {
           "reps=" + java.util.Arrays.toString(p.argReps));
       check("w10p: wide layouts site arityLeft is 1", p.arityLeft == 1, "left=" + p.arityLeft);
     }
+  }
+
+  // ---------------------------------------------------------- WeakTrace R3-R3
+
+  /**
+   * Regression for {@code real/maillist}: a compiled module declaring hoisted
+   * {@code papDescriptors} and {@code papRepTemplates} must pass {@link
+   * WeakTrace#runPass} leaf validation so dead {@link Weak} entries are swept
+   * instead of aborting the pass.
+   */
+  private static void weakPassAdmitsHoistedPapMetadata() throws Exception {
+    Bind f = fun(gid(MODULE, "wf"),
+        List.of(localBinder(lid("a"), INT), localBinder(lid("b"), INT),
+            localBinder(lid("c"), INT)),
+        List.of(Rep.INT), new LitE(intLit("0")));
+    Bind g = fun(gid(MODULE, "wg"), List.of(localBinder(lid("d"), INT)),
+        List.of(Rep.LIFTED),
+        new App(gid(MODULE, "wf"),
+            List.of(new LitArg(intLit("1")), new LitArg(intLit("2")))));
+    Compiled c = compileDoc(doc(false, List.of(f, g), Map.of()));
+    Info entry = linkEntry(c, "wg", 1, List.of("int"), List.of("lifted"));
+
+    Scheduler sched = new Scheduler(1);
+    MVar gate = new MVar();
+    Fiber parked = sched.newFiber(0);
+    parked.pushInfo(Stop.frame(0, 1));
+    parked.next = ReEnter.frame();
+    int parkSt = gate.take(parked);
+    check("w10p: weak pass setup parks fiber",
+        parkSt == Abi.BLOCK && parked.state == FiberState.BLOCKED,
+        "status=" + parkSt + " state=" + parked.state);
+
+    Fiber mut = sched.newFiber(0);
+    mut.pushInfo(Stop.frame(0, 1));
+    Info boxInfo = Info.constructor("W10P.Box", 1, new byte[] {Abi.REP_REF});
+    Object deadKey = new Con.R1(boxInfo, "dead-key");
+    Object val = new Con.R1(boxInfo, "val");
+    int mkSt = Weak.mkNoFinalizer(mut, deadKey, val);
+    check("w10p: weak pass mkNoFinalizer succeeds",
+        (mkSt == Abi.RETURN || mkSt == Abi.YIELD) && mut.r[0] instanceof Weak,
+        "status=" + mkSt + " r0=" + mut.r[0]);
+    Weak w = (Weak) mut.r[0];
+    mut.r[0] = null;
+
+    Fiber prog = sched.newFiber(0);
+    if (!prog.reserve(0, 2)) {
+      throw new IllegalStateException("reserve");
+    }
+    prog.pushInfo(Stop.frame(0, 1));
+    prog.pushInfo(entry);
+
+    RootSnapshot snap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog).build();
+    WeakTrace.PassResult pr = WeakTrace.runPass(parked, snap);
+    check("w10p: weak pass over hoisted PAP module succeeds",
+        !pr.aborted && pr.deaths >= 1,
+        "aborted=" + pr.aborted + " deaths=" + pr.deaths + " reason=" + pr.abortReason);
+
+    Fiber probe = sched.newFiber(0);
+    int derefSt = Weak.deRef(probe, w);
+    check("w10p: weak pass sweeps dead weak under hoisted PAP module",
+        derefSt == Abi.RETURN && probe.w[0] == 0,
+        "status=" + derefSt + " w0=" + probe.w[0]);
   }
 }

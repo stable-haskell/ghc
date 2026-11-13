@@ -169,6 +169,63 @@ public final class WeakCheck {
     }
   }
 
+  /**
+   * Wave 10-4 R3 probe: generated module carrying the mandatory quartet plus
+   * hoisted {@code papDescriptors} and {@code papRepTemplates} metadata tables.
+   */
+  private static final class GeneratedPapModule extends Code {
+    private final Info[] infos;
+    private final Info[] imports;
+    private final Object[] statics;
+    private final Info[] cons;
+    private final Info[] papDescriptors;
+    private final byte[][] papRepTemplates;
+
+    GeneratedPapModule(Info[] papDescriptors, byte[][] papRepTemplates) {
+      this.imports = new Info[0];
+      this.statics = new Object[0];
+      this.cons = new Info[0];
+      this.papDescriptors = papDescriptors;
+      this.papRepTemplates = papRepTemplates;
+      this.infos =
+          new Info[] {Info.block(this, 0, Abi.FUNCTION, "GenPap.resume", 0, 1, 0, 0)};
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("entered during weak-state check");
+    }
+
+    @Override
+    public Info info(int label) {
+      return infos[label];
+    }
+  }
+
+  /**
+   * Wave 10-4 negative R3 probe: non-generated {@code Code} (missing the
+   * mandatory quartet) carrying {@code papDescriptors} must stay fail-closed.
+   */
+  private static final class NonGeneratedPapCode extends Code {
+    private final Info[] papDescriptors;
+    private final Info self;
+
+    NonGeneratedPapCode(Info[] papDescriptors) {
+      this.papDescriptors = papDescriptors;
+      this.self = Info.block(this, 0, Abi.FUNCTION, "NonGenPap.resume", 0, 1, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("entered during weak-state check");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   /** R4 probe: many safe-leaf slots behind one Code field (scan bound). */
   private static final class ScanProbeCode extends Code {
     Object[] payload;
@@ -2002,6 +2059,75 @@ public final class WeakCheck {
         !rooted.aborted && rooted.deaths == 0
             && Weak.deRef(probe, tw) == Abi.RETURN && probe.w[0] == 1,
         "aborted=" + rooted.aborted + " deaths=" + rooted.deaths);
+
+    Weak.resetForTest();
+    Object pk = box("pk3");
+    Weak.mk(mut, pk, box("pv3"), act());
+    Weak pw = (Weak) mut.r[0];
+    GeneratedPapModule genPap = new GeneratedPapModule(
+        new Info[] {Pap.descriptor("GenPap.site0"), Pap.descriptor("GenPap.site1")},
+        new byte[][] {new byte[] {Abi.REP_INT, Abi.REP_REF}, new byte[] {Abi.REP_WORD}});
+    Fiber prog5 = fresh();
+    if (!prog5.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog5.pushInfo(genPap.info(0));
+    RootSnapshot papSnap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog5).build();
+    WeakTrace.PassResult papPass = WeakTrace.runPass(parked, papSnap);
+    check("r3.pap-metadata-passes",
+        !papPass.aborted && papPass.deaths == 1
+            && Weak.deRef(probe, pw) == Abi.RETURN && probe.w[0] == 0,
+        "aborted=" + papPass.aborted + " deaths=" + papPass.deaths
+            + " reason=" + papPass.abortReason);
+
+    Weak.resetForTest();
+    Object npk = box("npk3");
+    Weak.mk(mut, npk, box("npv3"), act());
+    Weak npw = (Weak) mut.r[0];
+    NonGeneratedPapCode nonGenPap =
+        new NonGeneratedPapCode(new Info[] {Pap.descriptor("NonGenPap.site0")});
+    Fiber prog6 = fresh();
+    if (!prog6.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog6.pushInfo(nonGenPap.info(0));
+    RootSnapshot nonGenPapSnap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog6).build();
+    WeakTrace.PassResult nonGenPapPass = WeakTrace.runPass(parked, nonGenPapSnap);
+    check("r3.non-generated-pap-aborts",
+        nonGenPapPass.aborted && nonGenPapPass.deaths == 0
+            && Weak.deRef(probe, npw) == Abi.RETURN && probe.w[0] == 1,
+        "aborted=" + nonGenPapPass.aborted + " deaths=" + nonGenPapPass.deaths);
+
+    Weak.resetForTest();
+    Object cpk = box("cpk3");
+    Object cpv = box("cpv3");
+    Object cpa = act();
+    Weak.mk(mut, cpk, cpv, cpa);
+    Weak cpw = (Weak) mut.r[0];
+    Info smuggledDesc =
+        Info.block(new CapturingCode(cpk), 0, Abi.FUNCTION, "GenPap.smuggled", 0, 1, 0, 0);
+    GeneratedPapModule genSmuggled = new GeneratedPapModule(
+        new Info[] {Pap.descriptor("GenPap.site0"), smuggledDesc},
+        new byte[][] {new byte[] {Abi.REP_INT}});
+    Fiber prog7 = fresh();
+    if (!prog7.reserve(0, 1)) {
+      throw new AssertionError("stack setup");
+    }
+    prog7.pushInfo(genSmuggled.info(0));
+    RootSnapshot smuggledSnap =
+        new RootSnapshot.Builder().addFiber(parked).addFiber(prog7).build();
+    WeakTrace.PassResult smuggledPass = WeakTrace.runPass(parked, smuggledSnap);
+    check("r3.pap-capturing-descriptor-aborts",
+        smuggledPass.aborted && smuggledPass.deaths == 0 && smuggledPass.deathRecords.isEmpty(),
+        "aborted=" + smuggledPass.aborted + " deaths=" + smuggledPass.deaths
+            + " reason=" + smuggledPass.abortReason);
+    check("r3.pap-capturing-descriptor-zero",
+        Weak.deRef(probe, cpw) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == cpv
+            && Weak.registrySize() == 1 && readField(cpw, "key") == cpk
+            && readField(cpw, "value") == cpv && readField(cpw, "action") == cpa,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
     Weak.resetForTest();
   }
 
@@ -2167,6 +2293,52 @@ public final class WeakCheck {
     check("r4.framesnap-scan-control",
         !fsCtl.aborted && fsCtl.deaths == 1,
         "aborted=" + fsCtl.aborted + " deaths=" + fsCtl.deaths);
+
+    Weak.resetForTest();
+    Weak.mk(mut, box("pdkr4e"), box("pdvr4e"), act());
+    GeneratedPapModule emptyPapMod =
+        new GeneratedPapModule(new Info[0], new byte[][] {new byte[] {Abi.REP_INT}});
+    RootSnapshot pdEmptySnap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(emptyPapMod.info(0))).build();
+    WeakTrace.PassResult pdEmptyCtl = WeakTrace.runPass(
+        parked, pdEmptySnap, new WeakTrace.Budget(1_000_000L, 50, 1_000_000, future));
+    check("r4.pap-descriptors-empty-budget50-control",
+        !pdEmptyCtl.aborted && pdEmptyCtl.deaths == 1,
+        "aborted=" + pdEmptyCtl.aborted + " deaths=" + pdEmptyCtl.deaths
+            + " reason=" + pdEmptyCtl.abortReason);
+
+    Weak.resetForTest();
+    Object pdk = box("pdkr4");
+    Object pdv = box("pdvr4");
+    Object pda = act();
+    Weak.mk(mut, pdk, pdv, pda);
+    Weak pdw = (Weak) mut.r[0];
+    Info[] manyPapDescs = new Info[64];
+    for (int i = 0; i < manyPapDescs.length; i++) {
+      manyPapDescs[i] = Pap.descriptor("GenPap.scan" + i);
+    }
+    GeneratedPapModule manyPapMod =
+        new GeneratedPapModule(manyPapDescs, new byte[][] {new byte[] {Abi.REP_INT}});
+    RootSnapshot pdSnap =
+        new RootSnapshot.Builder().addFiber(parked).statics(List.of(manyPapMod.info(0))).build();
+    WeakTrace.PassResult pded = WeakTrace.runPass(
+        parked, pdSnap, new WeakTrace.Budget(1_000_000L, 50, 1_000_000, future));
+    check("r4.pap-descriptors-scan-aborts",
+        pded.aborted && pded.deaths == 0 && pded.deathRecords.isEmpty(),
+        "aborted=" + pded.aborted + " deaths=" + pded.deaths
+            + " reason=" + pded.abortReason);
+    check("r4.pap-descriptors-scan-zero",
+        Weak.deRef(probe, pdw) == Abi.RETURN && probe.w[0] == 1 && probe.r[0] == pdv
+            && Weak.registrySize() == 1 && readField(pdw, "key") == pdk
+            && readField(pdw, "value") == pdv && readField(pdw, "action") == pda,
+        "w0=" + probe.w[0] + " size=" + Weak.registrySize());
+    Weak.resetForTest();
+    Weak.mk(mut, box("pdkr4c"), box("pdvr4c"), act());
+    WeakTrace.PassResult pdCtl = WeakTrace.runPass(
+        parked, pdSnap, new WeakTrace.Budget(1_000_000L, 1000, 1_000_000, future));
+    check("r4.pap-descriptors-scan-control",
+        !pdCtl.aborted && pdCtl.deaths == 1,
+        "aborted=" + pdCtl.aborted + " deaths=" + pdCtl.deaths);
     Weak.resetForTest();
   }
 }

@@ -61,7 +61,9 @@ import java.util.List;
  *   <li>Leaves are exact shapes with field validation (H6-field): {@code
  *       Info}/{@code Code} validate captures (any unclassified guest capture
  *       aborts before deaths; R3-R3 admits only the exact known generated
- *       {@code infos}/{@code imports}/{@code cons} descriptor tables, with
+ *       {@code infos}/{@code imports}/{@code cons} descriptor tables,
+ *       per-slot-validated code-free {@code papDescriptors}, and
+ *       {@code papRepTemplates} layout templates, with
  *       real statics rooted separately through the snapshot), JDK value types
  *       and exact no-ref shapes stay leaves, and administrative captures
  *       ({@code Fiber}, {@code WaitEdge},
@@ -1439,6 +1441,20 @@ public final class WeakTrace {
         if (v == null || isSafeLeafValue(v)) {
           continue;
         }
+        if (generated
+            && field.getType() == Info[].class
+            && field.getName().equals("papDescriptors")
+            && v instanceof Info[] papDescs) {
+          for (Info d : papDescs) {
+            ledger.beforeScan();
+            if (d != null && !d.isCodeFreePapDescriptor()) {
+              throw new UnsupportedRootException("unclassified Code capture "
+                  + klass.getName() + "." + field.getName()
+                  + " (" + d.getClass().getName() + " kind=" + d.kind + ")");
+            }
+          }
+          continue;
+        }
         if (v instanceof Object[] arr) {
           boolean captured = false;
           for (Object e : arr) {
@@ -1498,17 +1514,25 @@ public final class WeakTrace {
 
   /**
    * R3-R3: one exact known generated metadata table. The {@code Info[]} tables
-   * hold descriptors only (administration; the array type admits no guest
-   * value). The {@code statics} table holds real guest roots, but they are
-   * rooted separately through the snapshot's statics list, so this edge
-   * confers no liveness here: a value reachable only through a module's
-   * statics table is still collected.
+   * ({@code infos}, {@code imports}, {@code cons}) hold module/import/ctor
+   * descriptors only (administration; hoisted Wave 10-4
+   * {@code papDescriptors} is NOT exempted blindly here and instead validates
+   * each slot via {@link Info#isCodeFreePapDescriptor()} under
+   * {@link Ledger#beforeScan()}). Hoisted {@code papRepTemplates}
+   * ({@code byte[][]}) holds immutable primitive layout vectors only (no
+   * reference elements by array type). The {@code statics} table holds real
+   * guest roots, but they are rooted separately through the snapshot's statics
+   * list, so this edge confers no liveness here: a value reachable only
+   * through a module's statics table is still collected.
    */
   private static boolean isGeneratedMetadataField(java.lang.reflect.Field field) {
     String name = field.getName();
     Class<?> type = field.getType();
     if (type == Info[].class) {
       return name.equals("infos") || name.equals("imports") || name.equals("cons");
+    }
+    if (type == byte[][].class) {
+      return name.equals("papRepTemplates");
     }
     return type == Object[].class && (name.equals("statics") || name.equals("clabels"));
   }

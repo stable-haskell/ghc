@@ -460,6 +460,20 @@ public final class Info {
     return "lifted".equals(rep) || "unlifted".equals(rep) || "boxed".equals(rep);
   }
 
+  /**
+   * True when this descriptor is a code-free {@link Abi#PAP} site metadata
+   * leaf carrying no {@code Code}, cached function PAP, or heap-info
+   * attachment (used by {@link WeakTrace} R3-R3 validation of hoisted
+   * {@code papDescriptors}).
+   */
+  boolean isCodeFreePapDescriptor() {
+    return kind == Abi.PAP
+        && code == null
+        && cachedFunctionPap == null
+        && heapInfo == null
+        && heapInfoSupplier == null;
+  }
+
   @Override
   public String toString() {
     return name;
