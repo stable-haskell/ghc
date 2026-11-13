@@ -117,3 +117,166 @@ harness and must be seen failing under freeze §4 controls.
 - Leave ordering undocumented until Goal 0009.
 - A COMPLETED state distinct from INDIRECTION.
 - Activation with this ADR still proposed while landing mutable closure state.
+
+## Amendment (2026-11-13): sealed 32–40B flat-capture Thunk, multiplexed stateOrPayload, and SP_SINGLE_CAPABILITY fast blackholing (W14-1)
+
+### A1. Motivation and result
+
+Wave 11 JFR allocation profiling (`aarch64-darwin-3`,
+`word-bitops-wrapper`) showed `ghcjvm/rts/Thunk` alone allocating
+**4.90 GB (53.6% of total heap)** because every `Thunk` carried 14
+instance fields (**64 bytes/object**) even when capturing 0 or 1
+variable. W14-1 removes the synchronization and waiter bookkeeping from
+the object (single-word multiplexed slot plus a lazily allocated
+`ContendedBlackhole`) and splits the captured environment into sealed
+flat-capture subclasses. Asserted budgets
+(`Wave14SlimThunkCheck`, upper bounds holding under both compact and
+default headers): base/`of0`/`R1`/`N`-object/CAF ≤ 40 B (measured 32 B),
+`R2`/`W1` ≤ 48 B (measured 40 B), `W1R1` ≤ 56 B (measured 40–48 B),
+general shape ≤ 160 B total. The JFR-hot 0/1-capture shapes halve from
+64 B to 32 B.
+
+### A2. Hierarchy and the two kept compatibilities
+
+`public sealed class Thunk implements Blocker permits
+Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N`. The base class is
+the 0-capture shape (dynamic thunk or CAF cell); the subclasses hold
+exactly their shape's environment inline (`R1{r0}`, `R2{r0,r1}`,
+`W1{w0}`, `W1R1{w0,r0}`, `N` = general lanes marker). The `of*`
+factories return subclass instances with zero array allocation; `of`
+with a non-flat environment returns `N`.
+
+Two compatibilities deliberately kept, at measurable cost:
+
+1. **`public final boolean caf` stays a field** (no `Caf` subclass).
+   Four readers outside this wave's paths read `t.caf` directly
+   (`StackDecodeItbl` static-gate, `HeapClosureThunkSizeCheck`,
+   `RtsTier2AndDefectsCheck`, `NativeLazyListTakeExecutionCheck`), and
+   the frozen litmus files never touch it, so neither a field removal
+   (red build) nor a reader migration (outside owned paths) was
+   available. Cost math (compact headers, 8 B): base
+   8+4+4+1 = 17 → 24 B without env, i.e. the `caf` bit fits the 32 B
+   base and the 32 B `R1` for free; `R2`/`W1` spill 24 B → 40 B.
+   A `Caf extends Thunk` + `isCaf()` migration (16 B base, 24 B
+   `R2`/`W1`) is flagged as follow-up for the owning waves; `isCaf()`
+   already exists as a forward-compatible accessor.
+2. **`new Thunk(info, words, refs)` and `setEnv*` keep working on the
+   base array lanes.** The frozen compiler backend still emits
+   `new Thunk(info)` plus `setEnv*` for recursive lets (non-recursive
+   small lets already use the `of*` factories), and constructors cannot
+   return subclass instances — so the base cannot shed its lanes until
+   W14-2 rewires Codegen to factories or direct subclass
+   instantiation. Cost: recursive/general shapes re-allocate small
+   arrays instead of the old inline lanes (fewer total bytes than the
+   64 B baseline, one more object on that cold path), and the
+   subclasses inherit 8 B of dead lanes (`R2`/`W1`/`W1R1` at 40 B
+   instead of 24–32 B). Factory-made flat thunks reject shape-changing
+   `setEnv*` with `ISE` (same-shape overwrite still works; the
+   post-claim refusal is unchanged).
+
+### A3. Multiplexed single-word machine and ordering table
+
+The `int state` + `Object payload` + `Fiber owner` + `waiters` +
+`hasWaiters` + `linking` fields are replaced by one
+`VarHandle`-managed `Object stateOrPayload`. Disjoint runtime types:
+
+| Slot content | Decoded state | `payload()` | `blackholeOwner()` |
+|---|---|---|---|
+| `UNEVAL_SENTINEL` (private) | `UNEVALUATED` | `null` | `null` |
+| `Fiber f` | `BLACKHOLE`, owner `f`, no waiters | `null` | `f` |
+| `ContendedBlackhole` | `BLACKHOLE` (contended / test marker / displaced suspension) | `null` | `owner` (nullable) |
+| any other non-null reference | `INDIRECTION` | the reference (`BoxedPayload` unwrapped) | `null` |
+| `null` (torn plant only; never stored by production) | `INDIRECTION` | `null` | `null` |
+
+Ordering (replaces §3 rows for Thunk claim/publish/observer):
+
+| Operation | Mode | Happens-before | Litmus |
+|---|---|---|---|
+| Claim `UNEVALUATED → BLACKHOLE(f)` | fast path: plain read + `setRelease` (gated, §A4); else `compareAndSet` | winner is sole owner | L2 |
+| Owner publish (value, raise, suspension) | single `setRelease` under `RtsLock` (drain, store, clear, wake) | one acquire observes state and payload atomically — strictly stronger than the old two-word pair (no tear possible) | L1, Rc4, ThunkPayload |
+| Observer entry | single `getAcquire` | synchronizes with the publishing release | L1 |
+| Waiter link/park/publish/revert | all under `RtsLock`; tolerant link + recheck | no lost wakeup (waiter list survives until the publisher drains it) | L3 |
+| Owner-death revert | witness `compareAndSet` under `RtsLock` | no permanent BH; R3-6 structural (no separate owner write to mis-order) | L4 |
+| Suspension re-claim `INDIRECTION(ap) → BLACKHOLE` | `compareAndSet` (always, even on carrier) + ABA recheck | loser retries into park-or-share, never a torn object | R3-4, D-180 |
+
+Collision values (a raw `Fiber` or `null` published as a Haskell value
+in synthetic unit tests) are wrapped in a private `BoxedPayload` and
+round-trip through `payload()`/`enter`; real closures never collide and
+are stored raw. Environment visibility (`words()`/`refs()`/counts on
+flat shapes) is gated on the slot: `INDIRECTION` reports empty lanes,
+matching the cleared base lanes — no flag byte needed.
+
+Deviations from the W14-1 sketch, with reasons:
+
+- **Uniform clearing on every publish, including `ApStack`.** The
+  sketch retained the environment across suspensions, but no path ever
+  reads it afterwards (a suspension resumes from its own frames; an
+  owner-death revert over a suspension restores `INDIRECTION`, never
+  re-runs the body), while the retained lanes would report stale live
+  environments and hold memory longer. Uniform clearing matches the
+  long-proven behavior and keeps `INDIRECTION ⟺ cleared` exact.
+- **Publish/revert/link-section all take `RtsLock`.** An optimistic
+  lock-free publish can orphan a concurrently linked waiter (the store
+  discards the carrier the linker just attached to). Holding the lock
+  across drain-store-clear-wake closes the race structurally; the one
+  uncontended lock per thunk lifetime is noise next to the allocation
+  win, and the 2 M-trial payload litmus still runs in ~0.25 s.
+
+### A4. SP_SINGLE_CAPABILITY fast blackholing and the carrier guard
+
+The fast path (`plain read == UNEVAL_SENTINEL` → `setRelease(f)`) is
+taken only when `f.scheduler != null &&
+RtsSwitchPoints.isSingleCarrierFast()`. Mapping to the sketch's
+formula (`f.capability != null && isSingleCapability()`): `Fiber` has
+no `capability` field, so the mounted-capability signal is
+`f.scheduler != null` (owning scheduler, null for every standalone
+litmus/raw-test fiber). The thread-identity half of
+`isSingleCarrierFast` deliberately strengthens the sketch: a mounted
+but off-carrier entry also falls back to CAS, closing the
+fast-store-vs-raw-CAS race the plain capability check leaves open.
+`Scheduler` (constructor, `bindCarrier`), `BoundThread`, and
+`MallocOps` already invalidate the speculation before a second
+capability or foreign entry (verified, no edits needed); standalone
+litmus/raw-test fibers always take the CAS path, keeping L2 multi-
+thread claim CAS 100% atomic exactly where raw threads contend.
+
+### A5. Litmus plant migration (L1/Rc4)
+
+With state and payload atomically one word, the old two-word tear
+(state release, then payload plain store) is structurally inexpressible
+for the real publish. The plants simulate it with the only remaining
+two-step shape: plain-store `null` (decodes as
+`INDIRECTION`-with-null-payload), spin ~0.25 µs, plain-store the value.
+The spin restores the old release-store tear scale — back-to-back plain
+stores retire ~1 ns apart, far narrower than the matched observer's
+read pair, and an un-spun plant tore ~never. Plant contract preserved
+(two weak steps, matched observer, single plant write in Rc4); harness
+sensitivity preserved (L1 plant 1000/1000, Rc4 plant 16/400 with the
+correct arm at 0/400 and FN-bound 8.1e-08). The global-lock control
+still masks to ~0 (mutual exclusion, not an ordering proof).
+
+### A6. Deferred (explicitly not in W14-1)
+
+- Rewire Codegen `new Thunk` + `setEnv*` (recursive lets) to factories
+  or direct `new Thunk$R1/...` (W14-2): then the base sheds its array
+  lanes toward 24 B (with `caf`).
+- Migrate the four `.caf` readers to `isCaf()` plus a `Caf` subclass:
+  then `R2`/`W1` reach 24 B and the base 16 B.
+- `Loader` needs `|| name.startsWith("ghcjvm/rts/Thunk$")` if and only
+  if generated code starts naming subclass constructors directly; no
+  change now (guest constant pools still name only `ghcjvm/rts/Thunk`).
+- `Fiber.java`, `Capability.java`, `Dispatcher.java`, the compiler
+  `Codegen.java`, and the frozen litmus files are untouched.
+
+### A7. Verification (this amendment)
+
+`LitmusCheck` L1–L5 (0 forbidden, all plants red as required),
+`ThunkPayloadLitmusCheck` (0 torn / 2 M), `Rc4RealThreadLitmus all
+400` (plant red, correct 0, controls as specified), `RtsIfaceCheck`,
+`SchedCheck`, `AsyncCheck`, `rts-weak-check` legs (`WeakCheck`,
+`WeakAccessorsCheck`, `WeakSnapshotTakerCheck`), `r3-checks` legs,
+async/STM legs, thunk unit legs (`FlatThunkPerfCheck`,
+`RtsTier2AndDefectsCheck`, `HeapClosureThunkSizeCheck`,
+`UnpackThunkPapCheck`, `HeapClosureCaptureCheck`), plus the new
+`Wave14SlimThunkCheck` (budgets, waiter wakeup, L4 revert, ApStack
+re-claim + D-180 restore, uniform clearing, collision round-trips).

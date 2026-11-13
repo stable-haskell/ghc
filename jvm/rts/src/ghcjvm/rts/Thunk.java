@@ -5,31 +5,61 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.Reference;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * An updatable thunk (Goal 0006; ADR 0013; W1.7 Hello subset).
+ * An updatable thunk (Goal 0006; ADR 0013; W1.7 Hello subset; W14-1 slim).
  *
- * <p>States are only {@link #UNEVALUATED}, {@link #BLACKHOLE} and
- * {@link #INDIRECTION}. Claim is a CAS; the result is published with a
- * release store on the state after a release store of the payload.
- * Observers acquire the state, then acquire the payload.
+ * <p>Sealed flat-capture hierarchy. The base class is the 0-capture shape
+ * (dynamic thunk or CAF cell, distinguished by {@link #caf}); the five
+ * subclasses hold the captured environment inline with no array allocation:
+ * {@link R1} (one ref), {@link R2} (two refs), {@link W1} (one word),
+ * {@link W1R1} (one word plus one ref), and {@link N} (general
+ * {@code long[]}/{@code Object[]} lanes, inherited from the base). The
+ * {@code new Thunk(info)} constructor and the {@code setEnv*} family keep
+ * working on the base class through the array lanes (recursive-let
+ * knot-tying; the compiler backend still emits them), while the
+ * {@code of*} factories return the slim subclass instances.
  *
- * <p>R3F-4 happens-before chain (INV-RTS-004). Since R3-4 an
+ * <p>States are multiplexed in the single {@code stateOrPayload} reference,
+ * managed by {@code STATE_OR_PAYLOAD}. Disjoint runtime types in the slot:
+ * {@link #UNEVAL_SENTINEL} means {@link #UNEVALUATED}; a {@link Fiber} is an
+ * uncontended {@link #BLACKHOLE} owned by that fiber with zero waiters;
+ * a {@link ContendedBlackhole} is a black hole with waiters (or a test
+ * claim marker, or a displaced {@link ApStack} suspension); any other
+ * non-null reference (plus the torn-plant {@code null}) means
+ * {@link #INDIRECTION}, with rare carrier collisions (a published
+ * {@link Fiber} or {@code null}) wrapped in a private
+ * {@link BoxedPayload} so unit tests round-trip losslessly.
+ *
+ * <p>R3F-4 happens-before chain (INV-RTS-004), single-word form. Since R3-4 an
  * {@link #INDIRECTION} over an {@link ApStack} can be re-claimed and
  * re-published, so a reader that acquired an old INDIRECTION may read a
- * payload written later by a different publisher. The payload therefore
- * carries its own release/acquire pair: the writer's
- * {@code PAYLOAD.setRelease} is program-ordered before its
- * {@code STATE.setRelease}, and the reader's {@code PAYLOAD.getAcquire} is
- * program-ordered after its {@code STATE.getAcquire}. Whichever payload
- * write the acquire observes — the old suspension or the new value — the
- * acquire synchronizes with that write's release, so the object the reader
- * acts on is always safely published. The remaining benign race is
+ * payload written later by a different publisher. The single acquire of the
+ * reference establishes happens-before with the publisher's release store
+ * and sees all final/release-written fields of the value — stronger than
+ * the old two-word STATE + PAYLOAD pair, because state and payload are
+ * atomically one reference and can never tear. The remaining benign race is
  * <em>which</em> payload is seen: entering a stale suspension re-claims
  * (a lost CAS retries into park-or-share), never a torn object.
+ *
+ * <p>Claim is a CAS from the sentinel, except on the single-capability fast
+ * path: when the entering fiber is mounted ({@code f.scheduler != null})
+ * and this thread is the registered sole carrier
+ * ({@link RtsSwitchPoints#isSingleCarrierFast}), no concurrent claimant can
+ * exist (a second capability or a foreign entry invalidates the speculation
+ * at a global safepoint first), so a plain read plus a release store
+ * suffices. Every standalone litmus/raw-test fiber has a null scheduler
+ * and takes the CAS path, keeping L2 multi-thread CAS atomicity.
+ *
+ * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
+ * first contention. Every waiter-affecting mutation (publish, revert,
+ * link, unlink, drain) runs under {@link RtsLock#LOCK}, so a publish can
+ * never orphan a concurrently linked waiter: the waiter list survives until
+ * the publisher drains it under the same lock the parker holds across
+ * link-plus-recheck (INV-RTS-004, no lost wakeup).
  *
  * <p>Hello subset: black-hole waiters park through {@link Fiber#park} with
  * {@link WaitEdge.Kind#BLACK_HOLE} and wake via {@link MessageBlackHoleWake}
@@ -39,20 +69,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * uses {@link EnterUpdatee}. Reclaim is out of Hello scope (BH-3); entering
  * your own black hole raises {@code <<loop>>} (LOW-1, BH-4).
  */
-public final class Thunk implements Blocker {
+public sealed class Thunk implements Blocker
+    permits Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N {
   public static final int UNEVALUATED = 0;
   public static final int BLACKHOLE = 1;
   public static final int INDIRECTION = 2;
 
-  private static final VarHandle STATE;
-  private static final VarHandle PAYLOAD;
-  private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
+  private static final VarHandle STATE_OR_PAYLOAD;
 
   static {
     try {
       MethodHandles.Lookup lookup = MethodHandles.lookup();
-      STATE = lookup.findVarHandle(Thunk.class, "state", int.class);
-      PAYLOAD = lookup.findVarHandle(Thunk.class, "payload", Object.class);
+      STATE_OR_PAYLOAD =
+          lookup.findVarHandle(Thunk.class, "stateOrPayload", Object.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -69,6 +98,76 @@ public final class Thunk implements Blocker {
     }
   }
 
+  /**
+   * Contended black hole: the slot content once a second fiber contends
+   * (link/park), once a test claims without running ({@link #tryClaimForTest}),
+   * or once an {@link ApStack} suspension is re-claimed. All fields are
+   * guarded by {@link RtsLock#LOCK}; the object itself is safely published
+   * by the installing CAS (volatile semantics). Lazily created: the slot
+   * holds a bare {@link Fiber} while uncontended, so uncontended thunks pay
+   * no waiter bookkeeping at all.
+   */
+  private static final class ContendedBlackhole {
+    /** Claiming fiber; null for a test claim marker. */
+    Fiber owner;
+    /**
+     * Displaced suspension for an {@link ApStack} re-claim (restored by
+     * {@link Thunk#revertBlackhole}); null otherwise. Never an evaluated
+     * value: only suspensions need restoring, values re-run nothing.
+     */
+    Object displaced;
+    /** Parked waiters; null until the first link. */
+    List<Waiter> waiters;
+    /** Staged park while {@link Fiber#park} runs, under the lock. */
+    Waiter linking;
+  }
+
+  /**
+   * Collision carrier: wraps a published value whose runtime type collides
+   * with a slot state ({@code null}, a {@link Fiber}, or a
+   * {@link ContendedBlackhole}), so observers decode it as
+   * {@link #INDIRECTION} and {@link #payload()} unwraps it losslessly.
+   * Real Haskell values (Con, Pap, ByteArray, RaiseClosure, ApStack, ...)
+   * never collide and are stored raw.
+   */
+  private static final class BoxedPayload {
+    final Object value;
+
+    BoxedPayload(Object value) {
+      this.value = value;
+    }
+  }
+
+  /**
+   * The unevaluated marker: the slot holds this singleton exactly while the
+   * thunk is {@link #UNEVALUATED} with an intact captured environment.
+   */
+  private static final Object UNEVAL_SENTINEL = new Object();
+
+  private static Object boxIfNeeded(Object value) {
+    if (value == null
+        || value == UNEVAL_SENTINEL
+        || value instanceof Fiber
+        || value instanceof ContendedBlackhole) {
+      return new BoxedPayload(value);
+    }
+    return value;
+  }
+
+  private static Object unboxPayload(Object raw) {
+    return raw instanceof BoxedPayload b ? b.value : raw;
+  }
+
+  static int decodeState(Object cur) {
+    if (cur == UNEVAL_SENTINEL) {
+      return UNEVALUATED;
+    }
+    if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return BLACKHOLE;
+    }
+    return INDIRECTION;
+  }
+
   /** Entry descriptor; kind {@link Abi#THUNK}. */
   public final Info info;
 
@@ -76,7 +175,7 @@ public final class Thunk implements Blocker {
    * True exactly for a static-origin (CAF) thunk cell, false for a dynamic
    * thunk. Set once at construction ({@code caf=false} by the plain
    * constructors, {@code caf=true} only via the trusted {@link #cafThunk}
-   * factory); final-field safe publication covers every reader. Empty env
+   * factories); final-field safe publication covers every reader. Empty env
    * is not a discriminator: a dynamic thunk may capture nothing and a CAF
    * cell still carries this bit. Only the three integrator-owned CAF call
    * sites (the two Codegen CAF emission sites plus {@code Linker.cafCell})
@@ -84,81 +183,50 @@ public final class Thunk implements Blocker {
    */
   public final boolean caf;
 
-  /** Free word-lane variables captured at allocation (empty for a closed CAF). */
+  /**
+   * Multiplexed state-or-payload slot (see class javadoc). All production
+   * transitions go through {@code STATE_OR_PAYLOAD}; the only plain writers
+   * are the deliberate L1/Rc4 torn-publication plants.
+   */
+  private Object stateOrPayload;
+
+  /**
+   * General captured-environment lanes. The base class (recursive-let
+   * knot-tying via {@code new Thunk(info)} plus {@code setEnv*}, and the
+   * general {@link N} shape) stores the environment here; the flat
+   * subclasses ({@link R1}/{@link R2}/{@link W1}/{@link W1R1}) inherit these
+   * lanes empty and read their own inline fields instead. Empty lanes
+   * canonicalize to the shared instances, so zero-capture thunks retain no
+   * arrays.
+   */
   private long[] words;
-  /** Free reference-lane variables captured at allocation. */
+
   private Object[] refs;
-
-  /**
-   * Inline environment shapes (WT-W3-FLAT-THUNKS). The five flat shapes
-   * keep the captured environment in {@link #w0}/{@link #r0}/{@link #r1}
-   * with {@link #words}/{@link #refs} aliased to the shared empty
-   * instances, so no payload array is ever allocated or cloned.
-   * {@link #ENV_ARRAY} is the general shape backed by {@code words[]}
-   * and {@code refs[]}.
-   */
-  private static final byte ENV_EMPTY = 0;
-  private static final byte ENV_R1 = 1;
-  private static final byte ENV_R2 = 2;
-  private static final byte ENV_W1 = 3;
-  private static final byte ENV_W1R1 = 4;
-  private static final byte ENV_ARRAY = 5;
-
-  /** Which inline/array representation the captured environment uses. */
-  private byte envShape;
-  /** Captured word for {@link #ENV_W1} and {@link #ENV_W1R1}. */
-  private long w0;
-  /** Captured ref for {@link #ENV_R1}, {@link #ENV_R2}, {@link #ENV_W1R1}. */
-  private Object r0;
-  /** Second captured ref for {@link #ENV_R2}. */
-  private Object r1;
-
-  private int state;
-  /**
-   * Published result (value, {@link RaiseClosure}, or {@link ApStack}).
-   * Written with {@code PAYLOAD.setRelease}, read with
-   * {@code PAYLOAD.getAcquire} (R3F-4); the litmus plant below is the only
-   * plain writer, deliberately.
-   */
-  private Object payload;
-  /**
-   * Claiming fiber while {@link #BLACKHOLE}; null otherwise (LOW-1).
-   * Set after a won claim CAS, cleared before the publishing release store
-   * (or before a revert CAS; R3-6). A stale null only parks another fiber,
-   * which is the safe default; the owner always observes its own claim.
-   */
-  private Fiber owner;
-  /**
-   * Waiters parked under {@link RtsLock#LOCK}; lazily allocated. Volatile
-   * for the {@link #wakeWaiters} fast path: a publisher that observes no
-   * waiters returns without taking the lock. No wakeup is lost: every
-   * parker re-checks the state under the lock before linking and again
-   * after linking, so a publish that slips between the fast-path read and
-   * the link is still observed by the parker itself (INV-RTS-004).
-   */
-  private volatile List<Waiter> waiters;
-  /**
-   * Volatile waiter-presence flag (INV-RTS-004). Set under {@link
-   * RtsLock#LOCK} when a waiter links, cleared under the lock when the
-   * last waiter leaves. The fast path reads this volatile before touching
-   * the list; the list itself is only ever traversed or mutated under the
-   * lock.
-   */
-  private volatile boolean hasWaiters;
-  /** {@link #link} target while a park is in flight under the lock. */
-  private Waiter linking;
 
   private static final long[] EMPTY_WORDS = new long[0];
   private static final Object[] EMPTY_REFS = new Object[0];
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
+  private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
+
   public Thunk(Info info) {
-    this(info, EMPTY_WORDS, EMPTY_REFS, false);
+    this(info, false);
   }
 
   public Thunk(Info info, long[] words, Object[] refs) {
     this(info, words, refs, false);
+  }
+
+  private Thunk(Info info, boolean caf) {
+    if (info == null || info.kind != Abi.THUNK || info.code == null) {
+      throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
+    }
+    this.info = info;
+    this.caf = caf;
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.stateOrPayload = UNEVAL_SENTINEL;
   }
 
   private Thunk(Info info, long[] words, Object[] refs, boolean caf) {
@@ -167,62 +235,11 @@ public final class Thunk implements Blocker {
     }
     this.info = info;
     this.caf = caf;
-    int nw = words == null ? 0 : words.length;
-    int nr = refs == null ? 0 : refs.length;
-    if (nw == 0 && nr == 0) {
-      this.envShape = ENV_EMPTY;
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-    } else if (nw == 0 && nr == 1) {
-      this.envShape = ENV_R1;
-      this.r0 = refs[0];
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-    } else if (nw == 0 && nr == 2) {
-      this.envShape = ENV_R2;
-      this.r0 = refs[0];
-      this.r1 = refs[1];
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-    } else if (nw == 1 && nr == 0) {
-      this.envShape = ENV_W1;
-      this.w0 = words[0];
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-    } else if (nw == 1 && nr == 1) {
-      this.envShape = ENV_W1R1;
-      this.w0 = words[0];
-      this.r0 = refs[0];
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-    } else {
-      this.envShape = ENV_ARRAY;
-      this.words =
-          words == null || words.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
-      this.refs =
-          refs == null || refs.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
-    }
-    this.state = UNEVALUATED;
-  }
-
-  /**
-   * Flat-shape constructor: stores the captured environment inline in
-   * {@link #w0}/{@link #r0}/{@link #r1} with the array lanes aliased to
-   * the shared empty instances. Zero array allocations, zero clones.
-   */
-  private Thunk(Info info, byte shape, long w0, Object r0, Object r1) {
-    if (info == null || info.kind != Abi.THUNK || info.code == null) {
-      throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
-    }
-    this.info = info;
-    this.caf = false;
-    this.envShape = shape;
-    this.w0 = w0;
-    this.r0 = r0;
-    this.r1 = r1;
-    this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
-    this.state = UNEVALUATED;
+    this.words =
+        words == null || words.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
+    this.refs =
+        refs == null || refs.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
+    this.stateOrPayload = UNEVAL_SENTINEL;
   }
 
   /**
@@ -234,54 +251,75 @@ public final class Thunk implements Blocker {
    * which stay dynamic.
    */
   public static Thunk cafThunk(Info info) {
-    return cafThunk(info, EMPTY_WORDS, EMPTY_REFS);
+    return new Thunk(info, true);
   }
 
   /**
    * Trusted factory for a static-origin (CAF) thunk cell with the given
-   * captured environment (null arrays become empty; defensive clones).
-   * Same validation as the plain constructors; sets {@link #caf} to
-   * true. Reserved for the three integrator-owned CAF call sites (the
-   * two Codegen CAF emission sites plus {@code Linker.cafCell}).
+   * captured environment. Same validation and shape dispatch as {@link #of};
+   * sets {@link #caf} to true. Reserved for the three integrator-owned
+   * CAF call sites.
    */
   public static Thunk cafThunk(Info info, long[] words, Object[] refs) {
-    return new Thunk(info, words, refs, true);
+    return dispatchShape(info, words, refs, true);
   }
 
   /**
    * Dynamic-thunk factory mirroring the {@code (Info, long[], Object[])}
-   * constructor. Null or empty lanes canonicalize to the shared
-   * {@code EMPTY_WORDS} / {@code EMPTY_REFS} instances via the
-   * constructor, so zero-capture thunks never retain distinct empty
-   * array instances.
+   * constructor. Flat shapes return the slim inline subclass instances
+   * (no array allocation, no clones); the general shape returns an
+   * {@link N} holding defensive copies exactly like the constructor.
    */
   public static Thunk of(Info info, long[] words, Object[] refs) {
-    return new Thunk(info, words, refs, false);
+    return dispatchShape(info, words, refs, false);
+  }
+
+  private static Thunk dispatchShape(Info info, long[] words, Object[] refs, boolean caf) {
+    int nw = words == null ? 0 : words.length;
+    int nr = refs == null ? 0 : refs.length;
+    if (nw == 0 && nr == 0) {
+      return new Thunk(info, caf);
+    } else if (nw == 0 && nr == 1) {
+      return new R1(info, refs[0], caf);
+    } else if (nw == 0 && nr == 2) {
+      return new R2(info, refs[0], refs[1], caf);
+    } else if (nw == 1 && nr == 0) {
+      return new W1(info, words[0], caf);
+    } else if (nw == 1 && nr == 1) {
+      return new W1R1(info, words[0], refs[0], caf);
+    } else {
+      return new N(info, words, refs, caf);
+    }
   }
 
   /** Zero-capture dynamic thunk (shares the canonical empty lanes). */
   public static Thunk of0(Info info) {
-    return new Thunk(info, ENV_EMPTY, 0L, null, null);
+    return new Thunk(info, false);
   }
 
   /** Single-reference-capture dynamic thunk. */
   public static Thunk ofRef1(Info info, Object r0) {
-    return new Thunk(info, ENV_R1, 0L, r0, null);
+    return new R1(info, r0, false);
   }
 
   /** Two-reference-capture dynamic thunk. */
   public static Thunk ofRef2(Info info, Object r0, Object r1) {
-    return new Thunk(info, ENV_R2, 0L, r0, r1);
+    return new R2(info, r0, r1, false);
   }
 
   /** Single-word-capture dynamic thunk. */
   public static Thunk ofWord1(Info info, long w0) {
-    return new Thunk(info, ENV_W1, w0, null, null);
+    return new W1(info, w0, false);
   }
 
   /** One-word plus one-reference capture dynamic thunk. */
   public static Thunk ofWord1Ref1(Info info, long w0, Object r0) {
-    return new Thunk(info, ENV_W1R1, w0, r0, null);
+    return new W1R1(info, w0, r0, false);
+  }
+
+  /** True exactly for a static-origin (CAF) thunk cell. */
+  public boolean isCaf() {
+    return caf;
   }
 
   /**
@@ -359,52 +397,497 @@ public final class Thunk implements Blocker {
 
   private static final Info HOLDER_INFO = Info.thunk(HolderCode.CODE, 0, "<link-holder>");
 
+  // ------------------------------------------------------------------
+  // Sealed flat-capture subclasses (W14-1). Each holds exactly its shape's
+  // environment inline; the inherited array lanes stay canonical-empty.
+  // The observable environment ({@link #refs()}, {@link #refAt}, ...) is
+  // gated on the slot: once {@link #publish} stores the final value the
+  // slot leaves BLACKHOLE and the lanes report empty, matching the
+  // cleared base lanes. Pre-publication (UNEVALUATED or BLACKHOLE) the
+  // inline fields are live.
+  // ------------------------------------------------------------------
+
   /**
-   * Install free variables after construction (recursive let groups allocate
-   * thunks first, then fill environments that name siblings). The five small
-   * shapes canonicalize to the inline scalar lanes (no array payload); larger
-   * shapes use the general array lanes.
+   * Single-reference-capture thunk. Slimmest non-empty shape: one inline
+   * reference, no arrays.
    */
-  public void setEnv(long[] words, Object[] refs) {
-    if (state != UNEVALUATED) {
+  public static final class R1 extends Thunk {
+    Object r0;
+
+    /** Dynamic single-reference thunk for direct instantiation or factories. */
+    public R1(Info info, Object r0) {
+      this(info, r0, false);
+    }
+
+    R1(Info info, Object r0, boolean caf) {
+      super(info, caf);
+      this.r0 = r0;
+    }
+
+    private boolean envLive() {
+      return !(slotPlain() instanceof BoxedPayload)
+          && decodeState(slotPlain()) != INDIRECTION;
+    }
+
+    @Override
+    public int refCount() {
+      return envLive() ? 1 : 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object refAt(int i) {
+      if (envLive() && i == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    public long wordAt(int i) {
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    public Object[] refs() {
+      return envLive() ? new Object[] {r0} : EMPTY_REFS;
+    }
+
+    @Override
+    public long[] words() {
+      return EMPTY_WORDS;
+    }
+
+    @Override
+    void loadEnv(Fiber f) {
+      f.r[0] = r0;
+    }
+
+    @Override
+    void clearEnv() {
+      r0 = null;
+    }
+
+    @Override
+    public void setEnvRef1(Object r0) {
+      requireUnclaimed();
+      this.r0 = r0;
+    }
+
+    @Override
+    public void setEnv(long[] words, Object[] refs) {
+      requireUnclaimed();
+      int nw = words == null ? 0 : words.length;
+      int nr = refs == null ? 0 : refs.length;
+      if (nw == 0 && nr == 1) {
+        this.r0 = refs[0];
+        return;
+      }
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef2(Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1(long w0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+  }
+
+  /** Two-reference-capture thunk. */
+  public static final class R2 extends Thunk {
+    Object r0;
+    Object r1;
+
+    /** Dynamic two-reference thunk for direct instantiation or factories. */
+    public R2(Info info, Object r0, Object r1) {
+      this(info, r0, r1, false);
+    }
+
+    R2(Info info, Object r0, Object r1, boolean caf) {
+      super(info, caf);
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    private boolean envLive() {
+      return !(slotPlain() instanceof BoxedPayload)
+          && decodeState(slotPlain()) != INDIRECTION;
+    }
+
+    @Override
+    public int refCount() {
+      return envLive() ? 2 : 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object refAt(int i) {
+      if (envLive()) {
+        if (i == 0) {
+          return r0;
+        }
+        if (i == 1) {
+          return r1;
+        }
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    public long wordAt(int i) {
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    public Object[] refs() {
+      return envLive() ? new Object[] {r0, r1} : EMPTY_REFS;
+    }
+
+    @Override
+    public long[] words() {
+      return EMPTY_WORDS;
+    }
+
+    @Override
+    void loadEnv(Fiber f) {
+      f.r[0] = r0;
+      f.r[1] = r1;
+    }
+
+    @Override
+    void clearEnv() {
+      r0 = null;
+      r1 = null;
+    }
+
+    @Override
+    public void setEnvRef2(Object r0, Object r1) {
+      requireUnclaimed();
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    @Override
+    public void setEnv(long[] words, Object[] refs) {
+      requireUnclaimed();
+      int nw = words == null ? 0 : words.length;
+      int nr = refs == null ? 0 : refs.length;
+      if (nw == 0 && nr == 2) {
+        this.r0 = refs[0];
+        this.r1 = refs[1];
+        return;
+      }
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef1(Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1(long w0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+  }
+
+  /** Single-word-capture thunk. */
+  public static final class W1 extends Thunk {
+    long w0;
+
+    /** Dynamic single-word thunk for direct instantiation or factories. */
+    public W1(Info info, long w0) {
+      this(info, w0, false);
+    }
+
+    W1(Info info, long w0, boolean caf) {
+      super(info, caf);
+      this.w0 = w0;
+    }
+
+    private boolean envLive() {
+      return !(slotPlain() instanceof BoxedPayload)
+          && decodeState(slotPlain()) != INDIRECTION;
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return envLive() ? 1 : 0;
+    }
+
+    @Override
+    public Object refAt(int i) {
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    public long wordAt(int i) {
+      if (envLive() && i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    public Object[] refs() {
+      return EMPTY_REFS;
+    }
+
+    @Override
+    public long[] words() {
+      return envLive() ? new long[] {w0} : EMPTY_WORDS;
+    }
+
+    @Override
+    void loadEnv(Fiber f) {
+      f.w[0] = w0;
+      f.r[0] = null;
+    }
+
+    @Override
+    void clearEnv() {
+      w0 = 0L;
+    }
+
+    @Override
+    public void setEnvWord1(long w0) {
+      requireUnclaimed();
+      this.w0 = w0;
+    }
+
+    @Override
+    public void setEnv(long[] words, Object[] refs) {
+      requireUnclaimed();
+      int nw = words == null ? 0 : words.length;
+      int nr = refs == null ? 0 : refs.length;
+      if (nw == 1 && nr == 0) {
+        this.w0 = words[0];
+        return;
+      }
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef1(Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef2(Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+  }
+
+  /** One-word plus one-reference capture thunk. */
+  public static final class W1R1 extends Thunk {
+    long w0;
+    Object r0;
+
+    /** Dynamic one-word one-reference thunk for direct instantiation or factories. */
+    public W1R1(Info info, long w0, Object r0) {
+      this(info, w0, r0, false);
+    }
+
+    W1R1(Info info, long w0, Object r0, boolean caf) {
+      super(info, caf);
+      this.w0 = w0;
+      this.r0 = r0;
+    }
+
+    private boolean envLive() {
+      return !(slotPlain() instanceof BoxedPayload)
+          && decodeState(slotPlain()) != INDIRECTION;
+    }
+
+    @Override
+    public int refCount() {
+      return envLive() ? 1 : 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return envLive() ? 1 : 0;
+    }
+
+    @Override
+    public Object refAt(int i) {
+      if (envLive() && i == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    public long wordAt(int i) {
+      if (envLive() && i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    public Object[] refs() {
+      return envLive() ? new Object[] {r0} : EMPTY_REFS;
+    }
+
+    @Override
+    public long[] words() {
+      return envLive() ? new long[] {w0} : EMPTY_WORDS;
+    }
+
+    @Override
+    void loadEnv(Fiber f) {
+      f.w[0] = w0;
+      f.r[0] = r0;
+    }
+
+    @Override
+    void clearEnv() {
+      w0 = 0L;
+      r0 = null;
+    }
+
+    @Override
+    public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      this.w0 = w0;
+      this.r0 = r0;
+    }
+
+    @Override
+    public void setEnv(long[] words, Object[] refs) {
+      requireUnclaimed();
+      int nw = words == null ? 0 : words.length;
+      int nr = refs == null ? 0 : refs.length;
+      if (nw == 1 && nr == 1) {
+        this.w0 = words[0];
+        this.r0 = refs[0];
+        return;
+      }
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef1(Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef2(Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1(long w0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+  }
+
+  /**
+   * General-shape thunk: carries the environment in the inherited array
+   * lanes. The marker subclass exists so the sealed taxonomy is complete
+   * and so generated code can one day instantiate the general shape
+   * directly ({@code new Thunk$N}); {@link #of} with a non-flat
+   * environment returns this shape.
+   */
+  public static final class N extends Thunk {
+    /** Dynamic general-shape thunk for direct instantiation or factories. */
+    public N(Info info, long[] words, Object[] refs) {
+      this(info, words, refs, false);
+    }
+
+    N(Info info, long[] words, Object[] refs, boolean caf) {
+      super(info, words, refs, caf);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Captured environment (base array lanes + virtuals).
+  // ------------------------------------------------------------------
+
+  void requireUnclaimed() {
+    if (stateOrPayload != UNEVAL_SENTINEL) {
       throw new IllegalStateException("thunk environment set after entry");
     }
+  }
+
+  /** Plain read of the multiplexed slot (safe-point, test, and accessor paths). */
+  Object slotPlain() {
+    return stateOrPayload;
+  }
+
+  /**
+   * Install free variables after construction (recursive let groups allocate
+   * thunks first, then fill environments that name siblings). Array lanes
+   * canonicalize empties to the shared instances and clone non-empty lanes
+   * exactly like the constructors (unless the fast runtime aliases).
+   */
+  public void setEnv(long[] words, Object[] refs) {
+    requireUnclaimed();
     long[] w = (words == null || words.length == 0) ? EMPTY_WORDS : words;
     Object[] r = (refs == null || refs.length == 0) ? EMPTY_REFS : refs;
-    this.w0 = 0L;
-    this.r0 = null;
-    this.r1 = null;
-    if (w.length == 0 && r.length == 0) {
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-      this.envShape = ENV_EMPTY;
-    } else if (w.length == 0 && r.length == 1) {
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-      this.r0 = r[0];
-      this.envShape = ENV_R1;
-    } else if (w.length == 0 && r.length == 2) {
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-      this.r0 = r[0];
-      this.r1 = r[1];
-      this.envShape = ENV_R2;
-    } else if (w.length == 1 && r.length == 0) {
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-      this.w0 = w[0];
-      this.envShape = ENV_W1;
-    } else if (w.length == 1 && r.length == 1) {
-      this.words = EMPTY_WORDS;
-      this.refs = EMPTY_REFS;
-      this.w0 = w[0];
-      this.r0 = r[0];
-      this.envShape = ENV_W1R1;
-    } else {
-      this.words = w.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? w : w.clone());
-      this.refs = r.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? r : r.clone());
-      this.envShape = ENV_ARRAY;
-    }
+    this.words = w.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? w : w.clone());
+    this.refs = r.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? r : r.clone());
   }
 
   /**
@@ -412,15 +895,9 @@ public final class Thunk implements Blocker {
    * only: refuses once the thunk has been entered. Clears every other lane.
    */
   public void setEnvRef1(Object r0) {
-    if (state != UNEVALUATED) {
-      throw new IllegalStateException("thunk environment set after entry");
-    }
+    requireUnclaimed();
     this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
-    this.w0 = 0L;
-    this.r0 = r0;
-    this.r1 = null;
-    this.envShape = ENV_R1;
+    this.refs = new Object[] {r0};
   }
 
   /**
@@ -428,15 +905,9 @@ public final class Thunk implements Blocker {
    * only: refuses once the thunk has been entered. Clears every other lane.
    */
   public void setEnvRef2(Object r0, Object r1) {
-    if (state != UNEVALUATED) {
-      throw new IllegalStateException("thunk environment set after entry");
-    }
+    requireUnclaimed();
     this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
-    this.w0 = 0L;
-    this.r0 = r0;
-    this.r1 = r1;
-    this.envShape = ENV_R2;
+    this.refs = new Object[] {r0, r1};
   }
 
   /**
@@ -444,15 +915,9 @@ public final class Thunk implements Blocker {
    * only: refuses once the thunk has been entered. Clears every other lane.
    */
   public void setEnvWord1(long w0) {
-    if (state != UNEVALUATED) {
-      throw new IllegalStateException("thunk environment set after entry");
-    }
-    this.words = EMPTY_WORDS;
+    requireUnclaimed();
+    this.words = new long[] {w0};
     this.refs = EMPTY_REFS;
-    this.w0 = w0;
-    this.r0 = null;
-    this.r1 = null;
-    this.envShape = ENV_W1;
   }
 
   /**
@@ -461,159 +926,196 @@ public final class Thunk implements Blocker {
    * every other lane.
    */
   public void setEnvWord1Ref1(long w0, Object r0) {
-    if (state != UNEVALUATED) {
-      throw new IllegalStateException("thunk environment set after entry");
-    }
-    this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
-    this.w0 = w0;
-    this.r0 = r0;
-    this.r1 = null;
-    this.envShape = ENV_W1R1;
+    requireUnclaimed();
+    this.words = new long[] {w0};
+    this.refs = new Object[] {r0};
   }
 
-  /** Acquire-read the state. */
+  /** Acquire-read the state, decoded from the multiplexed slot. */
   public int stateAcquire() {
-    return (int) STATE.getAcquire(this);
+    return decodeState(STATE_OR_PAYLOAD.getAcquire(this));
   }
 
   /**
    * The indirectee after a successful publish; null otherwise. Acquire-read
-   * (R3F-4): pairs with the publisher's {@code PAYLOAD.setRelease}.
+   * (R3F-4): pairs with the publisher's {@code STATE_OR_PAYLOAD.setRelease}.
+   * Collision carriers are unwrapped so synthetic unit-test values
+   * round-trip; the torn-plant null slot reads back as null.
    */
   public Object payload() {
-    return PAYLOAD.getAcquire(this);
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return null;
+    }
+    return unboxPayload(cur);
   }
 
   /**
-   * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The
-   * captured environment arrays are written once (cloned) in the
-   * constructors and never mutated afterwards, so the live views are
-   * safe to read at a GC safe point without a lock; callers must
-   * neither mutate nor retain them past the pass. {@link
-   * #blackholeOwner} is a plain read of the LOW-1 claim field, valid
-   * only at a safe point (single-cap pass first).
+   * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The general
+   * lanes are written once (cloned) in the constructors and never mutated
+   * afterwards except by clearing on final publish, so the live views are
+   * safe to read at a GC safe point; callers must neither mutate nor
+   * retain them past the pass. {@link #blackholeOwner} is a plain read of
+   * the claim, valid only at a safe point (single-cap pass first).
    */
   public Object[] refs() {
-    switch (envShape) {
-      case ENV_R1:
-        return new Object[] {r0};
-      case ENV_R2:
-        return new Object[] {r0, r1};
-      case ENV_W1R1:
-        return new Object[] {r0};
-      case ENV_ARRAY:
-        return refs;
-      default:
-        return EMPTY_REFS;
-    }
+    return refs;
   }
 
   public long[] words() {
-    switch (envShape) {
-      case ENV_W1:
-        return new long[] {w0};
-      case ENV_W1R1:
-        return new long[] {w0};
-      case ENV_ARRAY:
-        return words;
-      default:
-        return EMPTY_WORDS;
-    }
+    return words;
   }
 
   /**
    * Number of captured reference-lane variables (mirrors {@link Con#refCount}).
-   * Zero-allocation on every shape: the flat shapes read the inline fields.
+   * Zero-allocation on every shape.
    */
   public int refCount() {
-    switch (envShape) {
-      case ENV_R1:
-      case ENV_W1R1:
-        return 1;
-      case ENV_R2:
-        return 2;
-      case ENV_ARRAY:
-        return refs.length;
-      default:
-        return 0;
-    }
+    return refs.length;
   }
 
   /**
    * Captured reference-lane variable {@code i} (mirrors {@link Con#ref}).
    * Throws {@link IndexOutOfBoundsException} when this shape carries no
-   * {@code i}-th reference. Zero-allocation on every shape.
+   * {@code i}-th reference. Zero-allocation.
    */
   public Object refAt(int i) {
-    switch (envShape) {
-      case ENV_R1:
-      case ENV_W1R1:
-        if (i == 0) {
-          return r0;
-        }
-        break;
-      case ENV_R2:
-        if (i == 0) {
-          return r0;
-        }
-        if (i == 1) {
-          return r1;
-        }
-        break;
-      case ENV_ARRAY:
-        if (i >= 0 && i < refs.length) {
-          return refs[i];
-        }
-        break;
-      default:
-        break;
+    if (i >= 0 && i < refs.length) {
+      return refs[i];
     }
     throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
   }
 
   /**
    * Number of captured word-lane variables (mirrors {@link Con#wordCount}).
-   * Zero-allocation on every shape.
+   * Zero-allocation.
    */
   public int wordCount() {
-    switch (envShape) {
-      case ENV_W1:
-      case ENV_W1R1:
-        return 1;
-      case ENV_ARRAY:
-        return words.length;
-      default:
-        return 0;
-    }
+    return words.length;
   }
 
   /**
    * Captured word-lane variable {@code i} (mirrors {@link Con#word}).
    * Throws {@link IndexOutOfBoundsException} when this shape carries no
-   * {@code i}-th word. Zero-allocation on every shape.
+   * {@code i}-th word. Zero-allocation.
    */
   public long wordAt(int i) {
-    switch (envShape) {
-      case ENV_W1:
-      case ENV_W1R1:
-        if (i == 0) {
-          return w0;
-        }
-        break;
-      case ENV_ARRAY:
-        if (i >= 0 && i < words.length) {
-          return words[i];
-        }
-        break;
-      default:
-        break;
+    if (i >= 0 && i < words.length) {
+      return words[i];
     }
     throw new IndexOutOfBoundsException("thunk carries no word field " + i);
   }
 
+  /** Load the captured environment onto the fiber registers on entry. */
+  void loadEnv(Fiber f) {
+    for (int i = 0; i < words.length; i++) {
+      f.w[i] = words[i];
+    }
+    for (int i = 0; i < refs.length; i++) {
+      f.r[i] = refs[i];
+    }
+    if (refs.length == 0) {
+      f.r[0] = null;
+    }
+  }
+
+  /** Release the captured environment lanes on final publish (INV-HEAP-002). */
+  void clearEnv() {
+    words = EMPTY_WORDS;
+    refs = EMPTY_REFS;
+  }
+
   public Fiber blackholeOwner() {
-    return owner;
+    Object cur = stateOrPayload;
+    if (cur instanceof Fiber f) {
+      return f;
+    }
+    if (cur instanceof ContendedBlackhole cb) {
+      return cb.owner;
+    }
+    return null;
+  }
+
+  /**
+   * Test/harness: CAS claim without running the body. Installs a
+   * waiter-less {@link ContendedBlackhole} marker with a null owner, so
+   * {@link #blackholeOwner()} stays null and {@link #payload()} stays null
+   * exactly like the old owner-less claim; LOW-1 self-detection needs a
+   * real {@link #enter}.
+   */
+  boolean tryClaimForTest() {
+    return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, new ContendedBlackhole());
+  }
+
+  /** Test/harness: push the UPDATE frame and point {@code f} at the body. */
+  void installUpdateFrameForTest(Fiber f) {
+    if (!f.reserve(0, 2)) {
+      throw new IllegalStateException(f.faultMessage());
+    }
+    f.pushR(this);
+    f.pushInfo(ThunkUpdate.frame());
+    f.r[0] = null;
+  }
+
+  /**
+   * Litmus L1 / Rc4 torn-publication plant: plain-store the
+   * INDIRECTION-without-payload state (a {@code null} slot decodes as
+   * {@link #INDIRECTION} with a null payload), then plain-store the value.
+   * A matched racing observer can observe the torn middle. Deliberately
+   * bypasses every release: it plants the torn window the real
+   * single-release publish can never produce.
+   *
+   * <p>The spin between the stores widens the torn window back to the old
+   * release-store scale: two back-to-back plain stores retire ~1ns apart,
+   * far narrower than the matched observer's plain/acquire read pair, so an
+   * unmodified two-store plant would (and did) tear ~never. The window
+   * width is a plant-sensitivity control only; the real publish is a
+   * single store and never tears at any width.
+   */
+  void plantPublishStateBeforePayload(Object value) {
+    stateOrPayload = null;
+    for (int i = 0; i < 64; i++) {
+      Thread.onSpinWait();
+    }
+    stateOrPayload = value;
+  }
+
+  /**
+   * Litmus L1 / Rc4 plant observer: plain slot read decoded to the state.
+   * Paired with {@link #plantPublishStateBeforePayload} (both plain).
+   */
+  int plantStatePlain() {
+    return decodeState(stateOrPayload);
+  }
+
+  /** Litmus L4: owner-death revert BLACKHOLE → UNEVALUATED (ADR 0013). */
+  boolean revertOwnerDeathForTest() {
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return STATE_OR_PAYLOAD.compareAndSet(this, cur, UNEVAL_SENTINEL);
+    }
+    return false;
+  }
+
+  /** Litmus / harness: clear waiters without publishing (isolation). */
+  void clearWaitersForTest() {
+    synchronized (RtsLock.LOCK) {
+      drainWaitersLocked();
+    }
+  }
+
+  /**
+   * Drain parked waiters; caller must hold {@link RtsLock#LOCK}. Returns the
+   * drained list, or null when no waiter can exist (uncontended slot).
+   */
+  private List<Waiter> drainWaitersLocked() {
+    Object cur = stateOrPayload;
+    if (cur instanceof ContendedBlackhole cb && cb.waiters != null && !cb.waiters.isEmpty()) {
+      List<Waiter> ws = new ArrayList<>(cb.waiters);
+      cb.waiters.clear();
+      return ws;
+    }
+    return null;
   }
 
   @Override
@@ -623,15 +1125,23 @@ public final class Thunk implements Blocker {
 
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
-    if (linking == null || linking.fiber != fiber || linking.edge != edge) {
+    // Caller holds RtsLock.LOCK (Fiber.park from parkWaiter). A raced
+    // publish/revert cannot happen here in practice — every slot mutation
+    // out of BLACKHOLE needs the same lock, and the lock-free claim CASes
+    // only target non-blackhole slots — but tolerate it anyway: the
+    // parkWaiter recheck below re-resolves a published or reverted slot and
+    // self-resumes, so no wakeup can be lost by dropping the link.
+    Object cur = stateOrPayload;
+    if (!(cur instanceof ContendedBlackhole cb)) {
+      return;
+    }
+    if (cb.linking == null || cb.linking.fiber != fiber || cb.linking.edge != edge) {
       throw new IllegalStateException("Thunk.link without park staging");
     }
-    if (waiters == null) {
-      waiters = new ArrayList<>();
+    if (cb.waiters == null) {
+      cb.waiters = new ArrayList<>();
     }
-    waiters.add(linking);
-    hasWaiters = true;
-    linking = null;
+    cb.waiters.add(cb.linking);
   }
 
   @Override
@@ -664,46 +1174,61 @@ public final class Thunk implements Blocker {
     }
   }
 
+  private boolean unlink(Fiber fiber, Object token) {
+    Object cur = stateOrPayload;
+    if (!(cur instanceof ContendedBlackhole cb) || cb.waiters == null) {
+      return false;
+    }
+    for (Iterator<Waiter> it = cb.waiters.iterator(); it.hasNext();) {
+      Waiter w = it.next();
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        it.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Publish {@code value} as the thunk's result. Caller must be the claim
    * owner, except that the linker publishes unclaimed factory link holders
-   * (RTS-owned factory per XR-6). Payload is release-written (R3F-4: pairs
-   * with the reader's {@code PAYLOAD.getAcquire}); state is
-   * release-published as {@link #INDIRECTION}; waiters are woken exactly
-   * once.
+   * (RTS-owned factory per XR-6). The store is a single release (R3F-4:
+   * pairs with the reader's {@code STATE_OR_PAYLOAD.getAcquire}); the
+   * multiplexed slot makes state and payload atomically one reference, so
+   * observers can never see INDIRECTION with a stale payload.
+   *
+   * <p>Waiter-affecting work runs under {@link RtsLock#LOCK}: waiters are
+   * drained from the displaced black hole before the store, so a publish
+   * can never orphan a concurrently linked waiter. Collision values (a raw
+   * {@link Fiber} or {@code null} published as a Haskell value in synthetic
+   * unit tests) are wrapped in a {@link BoxedPayload} and round-trip
+   * through {@link #payload()}.
+   *
+  * <p>INV-HEAP-002: the captured environment is semantically unreachable
+   * once an indirection is published (reachability follows the payload for
+   * INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so the lanes
+   * the shape actually holds are released for the lifetime of this
+   * indirection cell. Clearing is uniform across values, raises, and
+   * {@link ApStack} suspensions: a suspended computation resumes from the
+   * {@link ApStack} frames, never from the thunk environment, and an
+   * owner-death revert over a suspension restores INDIRECTION rather than
+   * re-running the body — so no path reads the environment after a publish.
+   * (An owner-death revert to {@link #UNEVALUATED} only ever runs over a
+   * never-published black hole, whose environment is intact.)
    */
   public void publish(Object value) {
-    PAYLOAD.setRelease(this, value);
-    owner = null;
-    STATE.setRelease(this, INDIRECTION);
-    // INV-HEAP-002: the captured environment is semantically unreachable
-    // once the indirection is published (reachability follows the payload
-    // for INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so
-    // release the lanes the shape actually holds for the lifetime of this
-    // indirection cell. Flat shapes already alias the canonical empty
-    // arrays, so only their live inline fields are cleared.
-    switch (envShape) {
-      case ENV_EMPTY -> { }
-      case ENV_R1 -> r0 = null;
-      case ENV_R2 -> {
-        r0 = null;
-        r1 = null;
-      }
-      case ENV_W1 -> w0 = 0L;
-      case ENV_W1R1 -> {
-        w0 = 0L;
-        r0 = null;
-      }
-      default -> {
-        w0 = 0L;
-        r0 = null;
-        r1 = null;
-        words = EMPTY_WORDS;
-        refs = EMPTY_REFS;
+    Object v = boxIfNeeded(value);
+    List<Waiter> ws;
+    synchronized (RtsLock.LOCK) {
+      ws = drainWaitersLocked();
+      STATE_OR_PAYLOAD.setRelease(this, v);
+      clearEnv();
+      if (ws != null) {
+        for (Waiter w : ws) {
+          postWake(w);
+        }
       }
     }
-    envShape = ENV_EMPTY;
-    wakeWaiters();
   }
 
   /**
@@ -732,25 +1257,19 @@ public final class Thunk implements Blocker {
    * every woken waiter re-raise the same exception; the body never re-runs.
    * Like {@link #publish}, this is a blind store: among concurrent updaters
    * (duplicate evaluation, resumed async suspensions) the last writer wins.
+   * A raise is final, so the captured environment is released.
    */
   public void publishRaise(HsException ex) {
-    PAYLOAD.setRelease(this, new RaiseClosure(ex));
-    owner = null;
-    STATE.setRelease(this, INDIRECTION);
-    // INV-HEAP-002: same captured-environment release as #publish.
-    envShape = ENV_EMPTY;
-    w0 = 0L;
-    r0 = null;
-    r1 = null;
-    words = EMPTY_WORDS;
-    refs = EMPTY_REFS;
-    wakeWaiters();
+    publish(new RaiseClosure(ex));
   }
 
   /**
    * Publish an {@link ApStack} as the thunk result after asynchronous
    * interruption (Goal 0008). Waiters wake exactly once; the body is not
-   * reverted to {@link #UNEVALUATED}.
+   * reverted to {@link #UNEVALUATED}. Like every publish this releases the
+   * captured environment (the suspension resumes from its own frames); a
+   * later owner-death revert restores INDIRECTION over the intact
+   * suspension rather than re-running the body.
    */
   public void publishApStack(ApStack ap) {
     publish(ap);
@@ -761,167 +1280,103 @@ public final class Thunk implements Blocker {
    * {@code f.r[0]} on {@link Abi#ENTER}. Returns the next dispatcher status.
    */
   public int enter(Fiber f) {
-    int s = (int) STATE.getAcquire(this);
-    if (s == INDIRECTION) {
-      // R3F-4: acquire the payload; a later claim + publish may have
-      // overwritten the suspension this state read observed.
-      return enterIndirectee(f, PAYLOAD.getAcquire(this));
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur == UNEVAL_SENTINEL) {
+      return claimUnevaluated(f);
     }
-    if (s == BLACKHOLE) {
+    if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return parkWaiter(f);
     }
-    if (!STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE)) {
+    return enterIndirectee(f, cur);
+  }
+
+  /**
+   * Claim an unevaluated thunk: the single-capability fast path uses a
+   * plain read plus a release store, every other entry uses a CAS. Returns
+   * the post-claim dispatcher status, or {@link Abi#ENTER} to retry when a
+   * concurrent claimant won.
+   */
+  private int claimUnevaluated(Fiber f) {
+    // SP_SINGLE_CAPABILITY fast blackholing (ADR 0013 amendment): the sole
+    // capability's carrier is the only thread that can run a mounted fiber
+    // (f.scheduler != null), a second capability or a foreign entry
+    // invalidates the speculation at a global safepoint first, and every
+    // standalone litmus/raw-test fiber has a null scheduler and takes the
+    // CAS path — so L2 multi-thread claim CAS stays 100% atomic exactly
+    // where raw threads can contend. The thread-identity check additionally
+    // keeps off-carrier mounted entry on the CAS path.
+    if (f.scheduler != null && RtsSwitchPoints.isSingleCarrierFast()) {
+      Object cur = stateOrPayload;
+      if (cur == UNEVAL_SENTINEL) {
+        STATE_OR_PAYLOAD.setRelease(this, f);
+        return beginEvaluation(f);
+      }
       return Abi.ENTER;
     }
-    owner = f;
+    if (!STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)) {
+      return Abi.ENTER;
+    }
     return beginEvaluation(f);
   }
 
   /**
-   * Test/harness: CAS claim without running the body. Records no owner;
-   * LOW-1 self-detection needs a real {@link #enter}.
-   */
-  boolean tryClaimForTest() {
-    return STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE);
-  }
-
-  /** Test/harness: push the UPDATE frame and point {@code f} at the body. */
-  void installUpdateFrameForTest(Fiber f) {
-    if (!f.reserve(0, 2)) {
-      throw new IllegalStateException(f.faultMessage());
-    }
-    f.pushR(this);
-    f.pushInfo(ThunkUpdate.frame());
-    f.r[0] = null;
-  }
-
-  /**
-   * Litmus L1 plant: release-publish state before the payload write so an
-   * observer can see {@link #INDIRECTION} with a stale payload. Deliberately
-   * bypasses the payload release (plain store): it plants the torn window.
-   */
-  void plantPublishStateBeforePayload(Object value) {
-    STATE.setRelease(this, INDIRECTION);
-    payload = value;
-  }
-
-  /**
-   * Litmus L1 plant observer: plain state read (no acquire) before payload.
-   * Paired with {@link #plantPublishStateBeforePayload} under a weak fence.
-   */
-  int plantStatePlain() {
-    return state;
-  }
-
-  /**
    * Synchronous unwind of an UPDATE frame (Goal 0007) and BH-1 owner-death
-   * revert. CAS {@link #BLACKHOLE} back to {@link #UNEVALUATED} and wake
+   * revert. CAS the black hole back to {@link #UNEVALUATED} and wake
    * waiters so they retry enter. A lost CAS means already published.
    *
-   * <p>D-180: when the stored payload is an {@link ApStack} (the thunk was
-   * claimed by {@link #enterIndirectee} over a published suspension, wiping
-   * the captured environment), the revert restores {@link #INDIRECTION} over
-   * the intact suspension instead of {@link #UNEVALUATED}: the next enter
-   * resumes the {@link ApStack} rather than re-running the body with a wiped
-   * environment. Waiters wake on both paths. The payload acquire pairs with
-   * the publisher's release (R3F-4); the revert CAS itself is volatile.
+   * <p>D-180: when the slot is a re-claimed {@link ApStack} suspension (the
+   * claim displaced the published suspension into the installing
+   * {@link ContendedBlackhole}), the revert restores {@link #INDIRECTION}
+   * over the intact suspension instead of {@link #UNEVALUATED}: the next
+   * enter resumes the {@link ApStack} rather than re-running the body with
+   * a wiped environment. Waiters wake on both paths.
+   *
+   * <p>R3-6 is structural now: the owner lives in the slot reference
+   * itself, so there is no separate owner write that could land after the
+   * revert CAS and erase a new claimer's owner. The witness CAS only
+   * succeeds while the slot still holds the observed black hole.
    */
   public void revertBlackhole() {
-    // R3-6: clear the owner BEFORE the revert CAS. A late null after the
-    // CAS could erase a new claimer's owner when a dead-fiber revert races
-    // a fresh claim (CAS then owner write); clearing first is safe because
-    // the CAS only succeeds from BLACKHOLE, where a null owner merely
-    // parks a re-entrant fiber instead of raising <<loop>>.
-    //
-    // R3F-3: the order is pinned by construction, not by test — mutant
-    // ownerlate (null-after-CAS restore) survives every check, a known
-    // litmus gap next to R3-7. No deterministic interleaving test is
-    // feasible without a hook inside this method (R3-3 removed production
-    // hooks): single-threaded, both orders are indistinguishable. HB chain
-    // (review W1.7-R3-189bff0a, quoted): "the reverter's null write → the
-    // reverter's CAS → the claimer's CAS → the claimer's owner = f. The one
-    // write that may be spurious is a null written when the CAS fails. That
-    // write only parks another fiber, which is the documented safe default.
-    // Callers only revert thunks that are still claimed: the dead fiber's
-    // UPDATE-frame sweep, and ThunkUpdate.unwind run by the owner."
-    owner = null;
-    if (PAYLOAD.getAcquire(this) instanceof ApStack ap) {
-      // D-180: the claim ran over a published suspension (the captured
-      // environment was already wiped by publishApStack). Restore
-      // INDIRECTION over the intact ApStack so the next enter resumes it,
-      // and wake any parked waiters exactly like the UNEVALUATED path.
-      // D-180 P1: when the resumed computation already entered the
-      // suspension (ApStack.Enter set entered=true) before the synchronous
-      // RAISE unwind, the same instance cannot be re-entered (single-entry
-      // invariant). Publish a fresh ApStack over the same immutable frames
-      // so the next enter runs to completion; the old instance stays
-      // entered forever. Only the BLACKHOLE owner reverts, so no other
-      // thread writes PAYLOAD or STATE while state == BLACKHOLE.
-      if (stateAcquire() != BLACKHOLE) {
-        return;
-      }
-      if (ap.isEntered()) {
-        PAYLOAD.setRelease(this, new ApStack(ap.frames()));
-      }
-      if (!STATE.compareAndSet(this, BLACKHOLE, INDIRECTION)) {
-        return;
-      }
-      wakeWaiters();
-      return;
-    }
-    if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
-      return;
-    }
-    wakeWaiters();
-  }
-
-  /** Litmus L4: owner-death revert BLACKHOLE → UNEVALUATED (ADR 0013). */
-  boolean revertOwnerDeathForTest() {
-    return STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED);
-  }
-
-  /** Litmus / harness: clear waiters without publishing (isolation). */
-  void clearWaitersForTest() {
     synchronized (RtsLock.LOCK) {
-      if (waiters != null) {
-        waiters.clear();
-      }
-      hasWaiters = false;
-    }
-  }
-
-  /**
-   * Wake every parked waiter exactly once. The volatile {@link #hasWaiters}
-   * fast path skips the {@link RtsLock#LOCK} acquisition entirely when no
-   * waiter was ever linked (the common uncontended-update case); the lock
-   * is still taken whenever a waiter may exist, and the list is re-checked
-   * under it. Parking re-checks the state under the lock both before and
-   * after linking, so a concurrent link missed by the fast path still
-   * observes the published state itself (INV-RTS-004).
-   */
-  private void wakeWaiters() {
-    if (!hasWaiters) {
-      return;
-    }
-    List<Waiter> ws;
-    synchronized (RtsLock.LOCK) {
-      if (waiters == null || waiters.isEmpty()) {
-        hasWaiters = false;
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      ContendedBlackhole cb =
+          cur instanceof ContendedBlackhole c ? c : null;
+      if (cb == null && !(cur instanceof Fiber)) {
         return;
       }
-      ws = new ArrayList<>(waiters);
-      waiters.clear();
-      hasWaiters = false;
-      for (Waiter w : ws) {
-        postWake(w);
+      Object restore = UNEVAL_SENTINEL;
+      if (cb != null && cb.displaced instanceof ApStack ap) {
+        // D-180: the claim ran over a published suspension. Restore
+        // INDIRECTION over the intact suspension so the next enter resumes
+        // it, and wake any parked waiters exactly like the UNEVALUATED
+        // path. D-180 P1: when the resumed computation already entered
+        // the suspension (ApStack.Enter set entered=true) before the
+        // synchronous RAISE unwind, the same instance cannot be re-entered
+        // (single-entry invariant). Publish a fresh ApStack over the same
+        // immutable frames so the next enter runs to completion; the old
+        // instance stays entered forever. Only the BLACKHOLE owner reverts,
+        // so no other thread writes the slot while state == BLACKHOLE.
+        restore = ap.isEntered() ? new ApStack(ap.frames()) : ap;
+      }
+      if (!STATE_OR_PAYLOAD.compareAndSet(this, cur, restore)) {
+        return;
+      }
+      if (cb != null && cb.waiters != null && !cb.waiters.isEmpty()) {
+        List<Waiter> ws = new ArrayList<>(cb.waiters);
+        cb.waiters.clear();
+        for (Waiter w : ws) {
+          postWake(w);
+        }
       }
     }
   }
 
   /**
-   * BH-2: wake one waiter while holding {@link RtsLock#LOCK}. Never writes
-   * {@code fiber.r[0]} outside the lock — in fact it writes nothing at all:
-   * {@link #parkWaiter} already installed {@code r[0]} for {@link ReEnter}.
+   * Wake every parked waiter exactly once. The caller must hold
+   * {@link RtsLock#LOCK} with the drained list: parking re-checks the state
+   * under the lock both before and after linking, so a concurrent link
+   * missed by the drain still observes the published state itself
+   * (INV-RTS-004).
    */
   private void postWake(Waiter w) {
     if (!Thread.holdsLock(RtsLock.LOCK)) {
@@ -943,40 +1398,14 @@ public final class Thunk implements Blocker {
     if (!f.reserve(0, 2)) {
       // D-013: the claim (CAS won in enter, owner recorded) is live but no
       // update frame was pushed, so no unwind will sweep it. Revert to
-      // UNEVALUATED (owner-clear-before-CAS, waiters woken) before raising,
-      // or the thunk stays BLACKHOLE-owned forever.
+      // UNEVALUATED (waiters woken) before raising, or the thunk stays
+      // BLACKHOLE-owned forever.
       revertBlackhole();
       return f.reserveFailed();
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
-    switch (envShape) {
-      case ENV_EMPTY -> f.r[0] = null;
-      case ENV_R1 -> f.r[0] = r0;
-      case ENV_R2 -> {
-        f.r[0] = r0;
-        f.r[1] = r1;
-      }
-      case ENV_W1 -> {
-        f.w[0] = w0;
-        f.r[0] = null;
-      }
-      case ENV_W1R1 -> {
-        f.w[0] = w0;
-        f.r[0] = r0;
-      }
-      default -> {
-        for (int i = 0; i < words.length; i++) {
-          f.w[i] = words[i];
-        }
-        for (int i = 0; i < refs.length; i++) {
-          f.r[i] = refs[i];
-        }
-        if (refs.length == 0) {
-          f.r[0] = null;
-        }
-      }
-    }
+    loadEnv(f);
     f.next = info;
     return Abi.CONTINUE;
   }
@@ -988,40 +1417,47 @@ public final class Thunk implements Blocker {
    */
   private int parkWaiter(Fiber f) {
     synchronized (RtsLock.LOCK) {
-      int s = (int) STATE.getAcquire(this);
-      if (s == INDIRECTION) {
-        // R3F-4: acquire; see enter.
-        return enterIndirectee(f, PAYLOAD.getAcquire(this));
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur != UNEVAL_SENTINEL
+          && !(cur instanceof Fiber)
+          && !(cur instanceof ContendedBlackhole)) {
+        // A publish landed before the park section: share the value.
+        return enterIndirectee(f, cur);
       }
-      if (s == UNEVALUATED) {
+      if (cur == UNEVAL_SENTINEL) {
+        // An owner-death revert won the race: retry the claim.
         f.r[0] = this;
         return Abi.ENTER;
       }
-      if (owner == f) {
+      Fiber o =
+          cur instanceof Fiber f2 ? f2 : ((ContendedBlackhole) cur).owner;
+      if (o == f) {
         return f.raise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
       }
       WaitEdge edge = new WaitEdge(WaitEdge.Kind.BLACK_HOLE,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER, this, f, NEXT_EDGE.getAndIncrement());
       f.next = ReEnter.frame();
       f.r[0] = this;
-      linking = new Waiter(f, edge);
+      ContendedBlackhole cb =
+          cur instanceof ContendedBlackhole c ? c : installContended((Fiber) cur);
+      cb.linking = new Waiter(f, edge);
       try {
         Fiber.park(f, this, edge);
       } finally {
-        linking = null;
+        cb.linking = null;
       }
-      int again = (int) STATE.getAcquire(this);
-      if (again == INDIRECTION || again == UNEVALUATED) {
+      Object again = STATE_OR_PAYLOAD.getAcquire(this);
+      if (!(again instanceof Fiber) && !(again instanceof ContendedBlackhole)) {
         unlink(f, edge);
         f.blockedOn = null;
         f.waitToken = null;
         f.state = FiberState.RUNNING;
-        if (again == INDIRECTION) {
-          // R3F-4: acquire; see enter.
-          return enterIndirectee(f, PAYLOAD.getAcquire(this));
+        if (again == UNEVAL_SENTINEL) {
+          f.r[0] = this;
+          return Abi.ENTER;
         }
-        f.r[0] = this;
-        return Abi.ENTER;
+        // R3F-4: acquire; see enter.
+        return enterIndirectee(f, again);
       }
     }
     if (f.scheduler != null) {
@@ -1030,24 +1466,27 @@ public final class Thunk implements Blocker {
     return Abi.BLOCK;
   }
 
-  private boolean unlink(Fiber fiber, Object token) {
-    if (waiters == null) {
-      return false;
-    }
-    for (Iterator<Waiter> it = waiters.iterator(); it.hasNext();) {
-      Waiter w = it.next();
-      if (w.fiber == fiber && (token == null || w.edge == token)) {
-        it.remove();
-        if (waiters.isEmpty()) {
-          hasWaiters = false;
-        }
-        return true;
-      }
-    }
-    return false;
+  /**
+   * Convert an uncontended black hole to a contended one, preserving the
+   * owner. Caller must hold {@link RtsLock#LOCK}; lock-free readers decode
+   * both the fiber and the installed carrier as BLACKHOLE, so the swap is
+   * invisible to them.
+   */
+  private ContendedBlackhole installContended(Fiber owner) {
+    ContendedBlackhole cb = new ContendedBlackhole();
+    cb.owner = owner;
+    STATE_OR_PAYLOAD.setRelease(this, cb);
+    return cb;
   }
 
-  private int enterIndirectee(Fiber f, Object p) {
+  void dropWaiterForAsync(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      unlink(f, f.waitToken);
+    }
+  }
+
+  private int enterIndirectee(Fiber f, Object raw) {
+    Object p = unboxPayload(raw);
     if (p instanceof RaiseClosure rc) {
       return f.raise(rc.exception());
     }
@@ -1080,17 +1519,19 @@ public final class Thunk implements Blocker {
       if (!f.reserve(ap.wordsToRestore(), ap.refsToRestore() + 2 + 2)) {
         return f.reserveFailed();
       }
-      if (!STATE.compareAndSet(this, INDIRECTION, BLACKHOLE)) {
+      ContendedBlackhole claim = new ContendedBlackhole();
+      claim.owner = f;
+      claim.displaced = raw;
+      if (!STATE_OR_PAYLOAD.compareAndSet(this, raw, claim)) {
         f.r[0] = this;
         return Abi.ENTER;
       }
-      owner = f;
-      if (PAYLOAD.getAcquire(this) != ap) {
+      if (STATE_OR_PAYLOAD.getAcquire(this) != claim) {
         // ABA: a publish landed between our state read and the won CAS,
         // so the snapshot is stale. Restore the current payload and
         // retry; the spurious claim costs at most a spurious park.
         // R3F-4: the re-read acquires, pairing with that publish.
-        Object current = PAYLOAD.getAcquire(this);
+        Object current = STATE_OR_PAYLOAD.getAcquire(this);
         publish(current);
         f.r[0] = this;
         return Abi.ENTER;
@@ -1109,12 +1550,6 @@ public final class Thunk implements Blocker {
     }
     f.r[0] = p;
     return Abi.RETURN;
-  }
-
-  void dropWaiterForAsync(Fiber f) {
-    synchronized (RtsLock.LOCK) {
-      unlink(f, f.waitToken);
-    }
   }
 
   /** BH-6 re-entry frame: enter the inner updatee before its continuation. */
