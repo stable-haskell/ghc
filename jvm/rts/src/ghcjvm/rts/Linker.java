@@ -251,6 +251,15 @@ public final class Linker {
    */
   private final List<Binding> pendingAuxExtras = new ArrayList<>();
 
+  /**
+   * Latched auxiliary-materialization failure (W15-FIX2 P1). The first
+   * {@link #materializeAuxiliary} or {@link #materializeDeferredForeignExports}
+   * failure (validation or commit) is retained so a retry rethrows instead
+   * of silently returning {@code 0} as if the batch had succeeded. Set only
+   * inside the auxiliary wave; read on entry to both materialize paths.
+   */
+  private Throwable auxMaterializeFailure = null;
+
   /** Snapshot of modules verified upfront (both modes verify every planned module). */
   public Set<String> verifiedShards() {
     return new LinkedHashSet<>(verifiedShards);
@@ -708,6 +717,46 @@ public final class Linker {
   }
 
   /**
+   * W15-FIX2 P1: stage one auxiliary extra root without publishing to
+   * {@code MallocOps}. Mirrors {@link #registerOneExtra} resolution (CAF
+   * cells stage into the active {@link CafRegistry} link stage; function
+   * infos resolve from the owner's instance) but collects the
+   * {@code (exportName, closure)} pair into {@code staged} instead of
+   * calling {@code MallocOps.registerForeignExport}. The caller publishes
+   * the staged pairs only after formal-arity validation and CAF commit have
+   * succeeded, so a failed cold-shard batch publishes zero exports.
+   */
+  private void stageOneExtra(Binding b, Map<String, Object> staged)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
+    String nm = String.valueOf(id.get("name"));
+    String k = key(b.entry().get("id"));
+    int label = Json.num(b.entry().get("label"), "label");
+    Object kind = b.entry().get("kind");
+    if ("caf".equals(kind)) {
+      Object cell = cafCell("rts extra root " + b.module(), b.module(), k, label);
+      if (nm.startsWith("$fstableZC")) {
+        staged.put(nm, cell);
+      }
+    } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
+      Code code = instances.get(b.module());
+      if (code == null) {
+        throw new Refused("foreign export module " + b.module() + " not instantiated");
+      }
+      Info info;
+      try {
+        info = code.info(label);
+      } catch (RuntimeException e) {
+        throw new Refused("foreign export " + nm + " has no Info at label " + label);
+      }
+      if (info == null) {
+        throw new Refused("foreign export " + nm + " has no Info at label " + label);
+      }
+      staged.put(nm, info);
+    }
+  }
+
+  /**
    * Scope auxiliary registration to the lazy mode (W15-4). Eager mode keeps
    * the exact {@link #registerExtraExceptionRoots} behavior. Lazy mode
    * clears foreign exports once at initial link (as before), registers
@@ -735,11 +784,89 @@ public final class Linker {
   }
 
   /**
+   * Whether a stashed auxiliary binding would publish a {@code foreign export}
+   * into {@code MallocOps} (mirrors {@link #registerOneExtra}: CAF or
+   * function roots named {@code $fstableZC*}). Pure-Haskell auxiliaries return
+   * false. Never throws: an unparseable id is not a foreign export.
+   */
+  private static boolean isForeignExportExtra(Binding b) {
+    try {
+      Object kind = b.entry().get("kind");
+      if (!("function".equals(kind) || "caf".equals(kind))) {
+        return false;
+      }
+      Object idObj = b.entry().get("id");
+      if (!(idObj instanceof Map<?, ?> id)) {
+        return false;
+      }
+      Object nm = id.get("name");
+      return nm instanceof String s && s.startsWith("$fstableZC");
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * W15-FIX2 P2: true when any deferred cold shard declares a {@code foreign
+   * export} (either a deferred module binding or a stashed auxiliary extra).
+   * Pure-Haskell cold shards without {@code foreignExports} return false, so
+   * native-library stub binding can skip demand materialization entirely.
+   */
+  public synchronized boolean deferredHasForeignExports() {
+    if (auxMaterializeFailure != null) {
+      return true;
+    }
+    Set<String> deferred = deferredShards();
+    if (!deferred.isEmpty()) {
+      for (Binding b : bindings.values()) {
+        if (deferred.contains(b.module()) && isForeignExportExtra(b)) {
+          return true;
+        }
+      }
+    }
+    for (Binding b : pendingAuxExtras) {
+      if (isForeignExportExtra(b)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Rethrow the latched auxiliary failure, preserving its original type. */
+  private void rethrowLatchedAuxFailure() throws Refused, Loader.Rejected, Json.Refused {
+    Throwable t = auxMaterializeFailure;
+    if (t instanceof Refused r) {
+      throw r;
+    }
+    if (t instanceof Loader.Rejected r) {
+      throw r;
+    }
+    if (t instanceof Json.Refused r) {
+      throw r;
+    }
+    if (t instanceof RuntimeException r) {
+      throw r;
+    }
+    if (t instanceof Error e) {
+      throw e;
+    }
+    throw new IllegalStateException("REFUSED: deferred shard materialization failed", t);
+  }
+
+  /**
    * P2: arm the thread-safe demand-materialization callback in {@code
    * MallocOps} while deferred cold shards exist, so a {@code foreign export}
    * lookup that misses demand-materializes its owner and retries. The hook
    * holds only a {@link java.lang.ref.WeakReference} to this linker, so it
    * never retains guest statics; it disarms itself once nothing is deferred.
+   *
+   * <p>W15-FIX2: fail-closed. Hook failures (including a latched {@link
+   * Refused} from a bad cold-shard manifest) propagate as unchecked {@code
+   * IllegalStateException("REFUSED: ...")} so {@code MallocOps} executes
+   * nothing and refuses loudly. The hook demand-materializes only the
+   * export-owning deferred shards (plus their plan closure), leaving
+   * pure-Haskell cold shards deferred; a universe with no deferred foreign
+   * exports is a no-op.
    */
   private void armDemandHookIfDeferred() {
     if (!isLazyShards() || deferredShards().isEmpty() && pendingAuxExtras.isEmpty()) {
@@ -754,10 +881,17 @@ public final class Linker {
         return false;
       }
       try {
-        l.materializeAuxiliary();
+        if (!l.deferredHasForeignExports()) {
+          return false;
+        }
+        l.materializeDeferredForeignExports();
         return true;
-      } catch (Throwable t) {
-        return false;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Error e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
       } finally {
         try {
           if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()) {
@@ -1529,6 +1663,10 @@ public final class Linker {
    * @return the number of newly defined module classes
    */
   public synchronized int materializeAuxiliary() throws Refused, Loader.Rejected, Json.Refused {
+    // W15-FIX2 P1: a latched earlier failure rethrows instead of returning 0.
+    if (auxMaterializeFailure != null) {
+      rethrowLatchedAuxFailure();
+    }
     // No-op fast path: nothing deferred and no stashed auxiliaries (this
     // covers eager links and lazy links whose entry closure was everything).
     Set<String> deferred = deferredShards();
@@ -1537,6 +1675,10 @@ public final class Linker {
       return 0;
     }
     int before = definedShards.size();
+    // W15-FIX2 P1: stage auxiliary exports locally; publish to MallocOps only
+    // after formal-arity validation and CAF commit have succeeded, so a failed
+    // batch publishes zero exports and keeps its pending roots.
+    Map<String, Object> stagedExports = new java.util.LinkedHashMap<>();
     CafRegistry.beginLinkStage();
     try {
       StartupTimings.Scope generatedPhase =
@@ -1555,15 +1697,47 @@ public final class Linker {
       }
       fillCafs();
       for (Binding b : pending) {
-        registerOneExtra(b);
+        stageOneExtra(b, stagedExports);
       }
-      pendingAuxExtras.removeAll(pending);
       checkFormalArity();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
-      throw t;
+      if (auxMaterializeFailure == null) {
+        auxMaterializeFailure = t;
+      }
+      if (t instanceof Refused r) {
+        throw r;
+      }
+      if (t instanceof Loader.Rejected r) {
+        throw r;
+      }
+      if (t instanceof Json.Refused r) {
+        throw r;
+      }
+      if (t instanceof RuntimeException r) {
+        throw r;
+      }
+      if (t instanceof Error e) {
+        throw e;
+      }
+      throw new IllegalStateException("REFUSED: deferred shard materialization failed", t);
     }
+    try {
+      for (Map.Entry<String, Object> e : stagedExports.entrySet()) {
+        MallocOps.registerForeignExport(e.getKey(), e.getValue());
+      }
+    } catch (RuntimeException | Error e) {
+      if (auxMaterializeFailure == null) {
+        auxMaterializeFailure = e;
+      }
+      try {
+        MallocOps.removeForeignExports(stagedExports.keySet());
+      } catch (Throwable ignored) {
+      }
+      throw e;
+    }
+    pendingAuxExtras.removeAll(pending);
     int done = definedShards.size() - before;
     // P2: refresh the demand hook: disarm when nothing remains deferred,
     // otherwise keep it armed for further misses.
@@ -1572,6 +1746,158 @@ public final class Linker {
     } catch (Throwable ignored) {
     }
     return done;
+  }
+
+  /**
+   * W15-FIX2 P2: demand-materialize only the deferred cold shards that declare
+   * {@code foreignExports} (plus their plan closure), leaving pure-Haskell
+   * cold shards deferred. The demand hook (Java {@code invokeForeign} misses
+   * and native {@code __ghcjvm_export_*} stub binding) calls this instead of
+   * the full {@link #materializeAuxiliary}, so a C callback into a cold export
+   * resolves without materializing unrelated pure shards. Atomic like the
+   * full wave: staged exports publish only after validation and CAF commit;
+   * failures latch and rethrow.
+   *
+   * @return the number of newly defined module classes
+   */
+  public synchronized int materializeDeferredForeignExports()
+      throws Refused, Loader.Rejected, Json.Refused {
+    if (auxMaterializeFailure != null) {
+      rethrowLatchedAuxFailure();
+    }
+    Set<String> deferred = deferredShards();
+    if (deferred.isEmpty() && pendingAuxExtras.isEmpty()) {
+      return 0;
+    }
+    Set<String> exportOwners = new HashSet<>();
+    for (Binding b : pendingAuxExtras) {
+      if (deferred.contains(b.module()) && isForeignExportExtra(b)) {
+        exportOwners.add(b.module());
+      }
+    }
+    if (!deferred.isEmpty()) {
+      for (Binding b : bindings.values()) {
+        if (deferred.contains(b.module()) && isForeignExportExtra(b)) {
+          exportOwners.add(b.module());
+        }
+      }
+    }
+    if (exportOwners.isEmpty()) {
+      return 0;
+    }
+    Set<String> selective = planClosure(exportOwners);
+    selective.retainAll(deferred);
+    if (selective.isEmpty()) {
+      return 0;
+    }
+    List<Binding> pending = new ArrayList<>();
+    for (Binding b : pendingAuxExtras) {
+      if (selective.contains(b.module())) {
+        pending.add(b);
+      }
+    }
+    int before = definedShards.size();
+    Map<String, Object> stagedExports = new java.util.LinkedHashMap<>();
+    CafRegistry.beginLinkStage();
+    try {
+      StartupTimings.Scope generatedPhase =
+          StartupTimings.begin("generated_class_load_init");
+      try {
+        for (List<String> scc : sccOrder) {
+          for (String module : scc) {
+            if (!selective.contains(module)) {
+              continue;
+            }
+            defineModule(module);
+          }
+        }
+      } finally {
+        generatedPhase.close();
+      }
+      fillCafs();
+      for (Binding b : pending) {
+        stageOneExtra(b, stagedExports);
+      }
+      checkFormalArity();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStageIfActive();
+      if (auxMaterializeFailure == null) {
+        auxMaterializeFailure = t;
+      }
+      if (t instanceof Refused r) {
+        throw r;
+      }
+      if (t instanceof Loader.Rejected r) {
+        throw r;
+      }
+      if (t instanceof Json.Refused r) {
+        throw r;
+      }
+      if (t instanceof RuntimeException r) {
+        throw r;
+      }
+      if (t instanceof Error e) {
+        throw e;
+      }
+      throw new IllegalStateException("REFUSED: deferred shard materialization failed", t);
+    }
+    try {
+      for (Map.Entry<String, Object> e : stagedExports.entrySet()) {
+        MallocOps.registerForeignExport(e.getKey(), e.getValue());
+      }
+    } catch (RuntimeException | Error e) {
+      if (auxMaterializeFailure == null) {
+        auxMaterializeFailure = e;
+      }
+      try {
+        MallocOps.removeForeignExports(stagedExports.keySet());
+      } catch (Throwable ignored) {
+      }
+      throw e;
+    }
+    pendingAuxExtras.removeAll(pending);
+    int done = definedShards.size() - before;
+    try {
+      armDemandHookIfDeferred();
+    } catch (Throwable ignored) {
+    }
+    return done;
+  }
+
+  /** Plan-closure of {@code seeds} over the same successor edges {@link #plan} uses. */
+  private Set<String> planClosure(Set<String> seeds) {
+    Set<String> out = new HashSet<>();
+    Deque<String> work = new ArrayDeque<>(seeds);
+    while (!work.isEmpty()) {
+      String m = work.pop();
+      if (!out.add(m)) {
+        continue;
+      }
+      Plan p = plans.get(m);
+      if (p == null) {
+        continue;
+      }
+      for (String dep : p.importModules()) {
+        if (dep != null) {
+          work.push(dep);
+        }
+      }
+      for (CafFill f : p.cafFills()) {
+        work.push(f.module());
+      }
+      for (ClosureFunctionFill f : p.closureFunctions()) {
+        work.push(f.owner());
+      }
+      for (ClosureCafFill c : p.closureCafs()) {
+        work.push(c.owner());
+      }
+      for (String owner : p.staticOwners()) {
+        work.push(owner);
+      }
+    }
+    out.retainAll(plans.keySet());
+    return out;
   }
 
   /**

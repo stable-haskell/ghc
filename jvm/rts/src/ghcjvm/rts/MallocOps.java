@@ -1746,6 +1746,70 @@ public final class MallocOps {
     demandMaterializer = null;
   }
 
+  /**
+   * W15-FIX2 P1/P2: reentrancy guard for the demand-materialization hook. The
+   * hook runs {@code Linker} materialization on the calling thread, which
+   * publishes via {@link #registerForeignExport} back into this class; a
+   * nested hook invocation on the same thread must not re-enter
+   * materialization (the outer wave already holds the CAF link stage).
+   */
+  private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  /**
+   * W15-FIX2 P1: run the foreign-export demand hook fail-closed. Any hook
+   * failure (including a {@code Linker.Refused} wrapped as {@code
+   * IllegalStateException("REFUSED: ...")}) propagates loudly to the caller;
+   * nothing is swallowed, nothing executes on a failed batch. Reentrant calls
+   * on the same thread (publish path) are a no-op. Absent hook is a no-op.
+   */
+  private static void runDemandMaterializer() {
+    if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
+      return;
+    }
+    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    if (hook == null) {
+      return;
+    }
+    IN_DEMAND_HOOK.set(Boolean.TRUE);
+    try {
+      hook.call();
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Error e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+    } finally {
+      IN_DEMAND_HOOK.set(Boolean.FALSE);
+    }
+  }
+
+  /** W15-FIX2 P1: remove staged export aliases published by a failed batch. */
+  static void removeForeignExports(java.util.Collection<String> rawNames) {
+    if (rawNames == null || rawNames.isEmpty()) {
+      return;
+    }
+    for (String rawName : rawNames) {
+      if (rawName == null) {
+        continue;
+      }
+      FOREIGN_EXPORTS.remove(rawName);
+      int lastZc = rawName.lastIndexOf("ZC");
+      if (lastZc >= 0 && lastZc + 2 < rawName.length()) {
+        String zSuffix = rawName.substring(lastZc + 2);
+        FOREIGN_EXPORTS.remove(zSuffix);
+        String decoded = zDecode(zSuffix);
+        FOREIGN_EXPORTS.remove(decoded);
+        if (decoded.indexOf('\'') >= 0) {
+          FOREIGN_EXPORTS.remove(decoded.replace('\'', '_'));
+        }
+      }
+      PUBLISHED_EXPORT_STUBS.remove(rawName);
+    }
+    exportStubsDirty = true;
+  }
+
   static void clearForeignExports() {
     FOREIGN_EXPORTS.clear();
     PUBLISHED_EXPORT_STUBS.clear();
@@ -1838,20 +1902,13 @@ public final class MallocOps {
     if (hit != null) {
       return hit;
     }
-    // P2: demand-materialize deferred cold shards (including foreign-export
-    // owners) and retry once. Idempotent and thread-safe: the hook calls
-    // Linker.materializeAuxiliary (synchronized, no-op when nothing is
-    // deferred); a failed or absent hook preserves the original miss.
-    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
-    if (hook == null) {
-      return null;
-    }
-    try {
-      hook.call();
-    } catch (Throwable ignored) {
-      // Fall through to the retry below: a failed materialization still
-      // misses cleanly so callers refuse with the original symbol.
-    }
+    // W15-FIX2 P1/P2: demand-materialize deferred cold shards (including
+    // foreign-export owners) and retry once. Fail-closed: any hook failure
+    // propagates loudly (a bad cold-shard manifest refuses instead of
+    // executing a stale export or missing cleanly). Idempotent and
+    // thread-safe: the hook calls Linker.materializeDeferredForeignExports
+    // (synchronized, no-op when nothing export-related is deferred).
+    runDemandMaterializer();
     return FOREIGN_EXPORTS.get(cleanSym);
   }
 
@@ -3929,6 +3986,14 @@ public final class MallocOps {
   private static volatile boolean exportStubsDirty = true;
 
   static void ensureUserStubsPublished() {
+    // W15-FIX2 P2: demand-materialize deferred cold foreign exports BEFORE
+    // binding native C __ghcjvm_export_* stub pointers, so a resolved C
+    // function calling back into a cold Haskell export resolves instead of
+    // observing a NULL stub. Fail-closed: a bad cold-shard manifest refuses
+    // loudly here (e.g. at invokeForeign entry) instead of binding stale
+    // stubs. Pure-Haskell deferred shards without foreignExports are skipped
+    // by the hook gate, staying deferred.
+    runDemandMaterializer();
     if (!exportStubsDirty) {
       return;
     }

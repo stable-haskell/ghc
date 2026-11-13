@@ -627,6 +627,8 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
     }));
     p2StaticIdempotency(n, want);
     p2DemandForeignExport();
+    p1AuxArityRefusal();
+    p2StubDemandBinds();
   }
 
   /**
@@ -708,6 +710,237 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
         throw new AssertionError("p2 demand link failed: " + e, e);
       }
     }));
+  }
+
+  /**
+   * W15-FIX2 P1: a cold shard with a bad manifest foreign-export arity
+   * (formal 1 vs manifest 2) must fail loudly on every path, publish nothing,
+   * and latch the refusal. {@code C1}'s class exposes formal arity 1 while
+   * its manifest claims arity 2. {@code invokeForeign("c1", ...)} (demand
+   * hook) and {@code materializeAuxiliary()} must both refuse with
+   * {@code REFUSED}/arity diagnostics, {@code "c1"} must stay unpublished in
+   * {@code MallocOps} (an execution returning {@code null} would prove it
+   * leaked), and retries must refuse again instead of returning {@code 0}.
+   */
+  private static void p1AuxArityRefusal() {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      Linker linker;
+      try {
+        linker = new Linker(w15BadArityUniverse());
+        w15LinkUnion(linker);
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p1 lazy link failed: " + e, e);
+      }
+      check("shards.p1.deferredC1", linker.deferredShards().contains("C1"),
+          "deferred=" + linker.deferredShards());
+      // Demand path first: the hook must refuse loudly, never execute c1.
+      try {
+        Object result = MallocOps.invokeForeign("c1", "->void", new Object[0]);
+        check("shards.p1.demandRefuses", false,
+            "invokeForeign executed a bad-arity export instead of refusing, result=" + result);
+      } catch (IllegalStateException e) {
+        String msg = String.valueOf(e.getMessage());
+        check("shards.p1.demandRefuses",
+            msg.contains("REFUSED") || msg.contains("arity"), "message=" + msg);
+      } catch (RuntimeException e) {
+        check("shards.p1.demandRefuses", false, "wrong unchecked refusal: " + e);
+      }
+      // Explicit wave must refuse with the arity diagnostic.
+      try {
+        int done = linker.materializeAuxiliary();
+        check("shards.p1.materializeRefuses", false,
+            "materializeAuxiliary returned " + done + " instead of refusing");
+      } catch (Linker.Refused e) {
+        check("shards.p1.materializeRefuses", String.valueOf(e.getMessage()).contains("arity"),
+            "message=" + e.getMessage());
+      } catch (Loader.Rejected | Json.Refused e) {
+        check("shards.p1.materializeRefuses", false, "wrong refusal: " + e);
+      }
+      // Retry must refuse again: never a silent 0, never an execution.
+      try {
+        int done = linker.materializeAuxiliary();
+        check("shards.p1.retryRefuses", false,
+            "second materializeAuxiliary returned " + done + " instead of refusing");
+      } catch (Linker.Refused e) {
+        check("shards.p1.retryRefuses", true, "");
+      } catch (Loader.Rejected | Json.Refused e) {
+        check("shards.p1.retryRefuses", false, "wrong refusal: " + e);
+      }
+      try {
+        Object result = MallocOps.invokeForeign("c1", "->void", new Object[0]);
+        check("shards.p1.retryDemandRefuses", false,
+            "second invokeForeign executed instead of refusing, result=" + result);
+      } catch (IllegalStateException e) {
+        String msg = String.valueOf(e.getMessage());
+        check("shards.p1.retryDemandRefuses",
+            msg.contains("REFUSED") || msg.contains("arity"), "message=" + msg);
+      } catch (RuntimeException e) {
+        check("shards.p1.retryDemandRefuses", false, "wrong unchecked refusal: " + e);
+      }
+      // The selective export wave shares the latch and must refuse as well.
+      try {
+        int done = linker.materializeDeferredForeignExports();
+        check("shards.p1.selectiveRefuses", false,
+            "selective wave returned " + done + " instead of refusing");
+      } catch (Linker.Refused e) {
+        check("shards.p1.selectiveRefuses", true, "");
+      } catch (Loader.Rejected | Json.Refused e) {
+        check("shards.p1.selectiveRefuses", false, "wrong refusal: " + e);
+      }
+      MallocOps.clearForeignExports();
+      MallocOps.clearDemandMaterializer();
+    }));
+  }
+
+  /**
+   * W15-FIX2 P2: the native C export-stub installation path demand-
+   * materializes a cold {@code foreign export} without any prior {@code
+   * invokeForeign} or {@code materializeAuxiliary} call, while a pure-
+   * Haskell cold shard without {@code foreignExports} stays deferred. The
+   * fixture links {@code E}/{@code S} eagerly, defers export shard
+   * {@code C1} plus a pure exception-CAF cold shard, then calls {@code
+   * MallocOps.ensureUserStubsPublished()} (the same entry point the native
+   * {@code __ghcjvm_export_*} pointer binding uses). Only the export shard
+   * may define; the pure shard stays deferred.
+   */
+  private static void p2StubDemandBinds() {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      Linker linker;
+      try {
+        linker = new Linker(w15StubUniverse());
+        w15LinkUnion(linker);
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p2 stub link failed: " + e, e);
+      }
+      check("shards.p2stub.deferredC1", linker.deferredShards().contains("C1"),
+          "deferred=" + linker.deferredShards());
+      check("shards.p2stub.deferredPure",
+          linker.deferredShards().contains("GHC.Internal.Exception.Type"),
+          "deferred=" + linker.deferredShards());
+      int before = linker.definedShardCount();
+      // Native stub installation path: no invokeForeign, no materialize yet.
+      MallocOps.ensureUserStubsPublished();
+      check("shards.p2stub.c1Materialized",
+          linker.definedShards().contains("C1") && !linker.deferredShards().contains("C1"),
+          "deferred=" + linker.deferredShards() + " defined=" + linker.definedShards());
+      check("shards.p2stub.pureStaysDeferred",
+          linker.deferredShards().contains("GHC.Internal.Exception.Type")
+              && !linker.definedShards().contains("GHC.Internal.Exception.Type"),
+          "deferred=" + linker.deferredShards() + " defined=" + linker.definedShards());
+      check("shards.p2stub.definedGrowsOne", linker.definedShardCount() == before + 1,
+          "before=" + before + " defined=" + linker.definedShards());
+      check("shards.p2stub.noExportsDeferred", !linker.deferredHasForeignExports(),
+          "deferred=" + linker.deferredShards());
+      try {
+        Object result = MallocOps.invokeForeign("c1", "->void", new Object[0]);
+        check("shards.p2stub.c1Executes", result == null, "result=" + result);
+      } catch (RuntimeException e) {
+        check("shards.p2stub.c1Executes", false, "invokeForeign refused after stub demand: " + e);
+      }
+      MallocOps.clearForeignExports();
+      MallocOps.clearDemandMaterializer();
+    }));
+  }
+
+  /**
+   * W15-FIX2 P1 fixture: the P2 universe with a tampered {@code C1}
+   * manifest claiming arity 2 while the {@code C1} class exposes formal
+   * arity 1, so the deferred formal-arity cross-check must refuse.
+   */
+  private static Map<String, byte[]> w15BadArityUniverse() {
+    Map<String, byte[]> jar = w15P2Universe();
+    jar.put("hs/w15aux/C1.link.json", w15Manifest("C1", "w15aux", "hs/w15aux/C1",
+        List.of(Map.of("id", w15BindingId("C1", "$fstableZCc1", "w15aux"), "refs", List.of(),
+            "kind", "function", "label", 0, "arity", 2,
+            "arg_reps", List.of("word", "word"), "result_reps", List.of()))));
+    return jar;
+  }
+
+  /**
+   * Cold CAF class builder at an arbitrary internal class name (W15-FIX2
+   * P2 fixture support): exposes one THUNK info for a cold auxiliary CAF,
+   * mirroring {@link #w15ClassC} without the {@code hs/w15aux} prefix.
+   */
+  private static byte[] w15ClassCAt(String internalName, String infoName, int label) {
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    MethodTypeDesc thunkInfo = MethodTypeDesc.of(info, code, ConstantDescs.CD_int, ConstantDescs.CD_String);
+    MethodTypeDesc infoOf = MethodTypeDesc.of(info, ConstantDescs.CD_int);
+    return ClassFile.of().build(ClassDesc.ofInternalName(internalName), clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.return_();
+      });
+      clb.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_int,
+          ConstantDescs.CD_int, fiber), ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.RETURN);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", infoOf, ClassFile.ACC_PUBLIC, cb -> {
+        var hit = cb.newLabel();
+        var miss = cb.newLabel();
+        cb.iload(1);
+        cb.bipush(label);
+        cb.if_icmpne(miss);
+        cb.labelBinding(hit);
+        cb.aload(0);
+        cb.iload(1);
+        cb.ldc(infoName);
+        cb.invokestatic(info, "thunk", thunkInfo);
+        cb.areturn();
+        cb.labelBinding(miss);
+        cb.aconst_null();
+        cb.areturn();
+      });
+    });
+  }
+
+  /**
+   * W15-FIX2 P2 fixture: eager {@code E}/{@code S} (the proven sum/constant
+   * shapes with statics), one cold function foreign export {@code C1}, and
+   * one pure-Haskell cold CAF shard (an exception-CAF auxiliary with no
+   * {@code $fstableZC} name, hence no {@code MallocOps} export) that must
+   * stay deferred while the export shard demand-materializes.
+   */
+  private static Map<String, byte[]> w15StubUniverse() {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/w15/E.class", w15ClassE());
+    jar.put("hs/w15/S.class", w15ClassS());
+    jar.put("hs/w15aux/C1.class", w15ClassCFunc("C1", "C1.export"));
+    jar.put("hs/base/GHC/Internal/Exception/Type.class",
+        w15ClassCAt("hs/base/GHC/Internal/Exception/Type",
+            "GHC.Internal.Exception.Type.underflowException", 5));
+    Map<String, Object> eRun = w15FnRefs("E", "run", "w15", 0, 2,
+        List.of("word", "word"), List.of("word"),
+        List.of(w15BindingId("E", "s", "w15")));
+    jar.put("hs/w15/E.link.json", w15ManifestFull("E", "w15", "hs/w15/E",
+        List.of(eRun, w15StaticBinding("E", "s", "w15")),
+        List.of(w15Constructor("E", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("E", "s", "w15")),
+        List.of(w15StaticDef("E", "s", "w15", "K", List.of(Map.of("word", "7"))))));
+    Map<String, Object> sStop = w15FnRefs("S", "stop", "w15", 0, 1,
+        List.of(), List.of("lifted"),
+        List.of(w15BindingId("S", "t", "w15")));
+    jar.put("hs/w15/S.link.json", w15ManifestFull("S", "w15", "hs/w15/S",
+        List.of(sStop, w15StaticBinding("S", "t", "w15")),
+        List.of(w15Constructor("S", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("S", "t", "w15")),
+        List.of(w15StaticDef("S", "t", "w15", "K", List.of(Map.of("word", "9"))))));
+    jar.put("hs/w15aux/C1.link.json", w15Manifest("C1", "w15aux", "hs/w15aux/C1",
+        List.of(Map.of("id", w15BindingId("C1", "$fstableZCc1", "w15aux"), "refs", List.of(),
+            "kind", "function", "label", 0, "arity", 1,
+            "arg_reps", List.of(), "result_reps", List.of()))));
+    jar.put("hs/base/GHC/Internal/Exception/Type.link.json",
+        w15Manifest("GHC.Internal.Exception.Type", "base",
+            "hs/base/GHC/Internal/Exception/Type",
+            List.of(w15Caf("GHC.Internal.Exception.Type", "underflowException", "base", 5))));
+    return jar;
   }
 
   /**
