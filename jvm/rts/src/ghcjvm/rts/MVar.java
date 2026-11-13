@@ -714,7 +714,9 @@ public final class MVar implements Blocker {
     if (putter == null) {
       return;
     }
-    Object pv = putter.fiber.r[1];
+    // W14-2: the putter is parked (possibly unmounted); read its staged
+    // payload through the handoff lane, never capability scratch.
+    Object pv = putter.fiber.readHandoffRef(1);
     // O2T-4: value before FULL; lock excludes concurrent takers until unlock.
     value = pv;
     STATE.setRelease(this, FULL);
@@ -729,8 +731,10 @@ public final class MVar implements Blocker {
 
   /** Caller holds RtsLock; null r[0] is the put-resume completion marker. */
   private static void consumePut(Fiber f) {
-    f.r[0] = null;
-    f.r[1] = null;
+    // W14-2: state-agnostic — mounted fibers clear the array lane, parked
+    // (unmounted) fibers clear the handoff slots.
+    f.writeHandoffRef(0, null);
+    f.writeHandoffRef(1, null);
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
@@ -814,8 +818,11 @@ public final class MVar implements Blocker {
    */
   private void postHandOff(Waiter w, Object v) {
     Fiber fiber = w.fiber;
-    fiber.r[0] = v;
-    fiber.r[1] = null;
+    // W14-2 WE-2: the waiter is parked (possibly unmounted); publish under
+    // the lock through the handoff lane. Mounted waiters (standalone test
+    // fibers) take the array lane, exactly as before.
+    fiber.writeHandoffRef0(v);
+    fiber.writeHandoffRef(1, null);
     postWake(w);
   }
 

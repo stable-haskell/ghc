@@ -31,10 +31,39 @@ public final class Dispatcher {
   public static int run(Fiber f) {
     Fiber prev = DeviceErrno.bindFiber(f);
     try {
+      mountForRun(f);
       return runInner(f);
     } finally {
+      // W14-2: detach from capability scratch, saving the live prefix into
+      // the parked slots. Already-unmounted fibers (the BLOCK path: park
+      // detached before blocker.link) and standalone fibers (private banks)
+      // are untouched, so the WE-1 post-park window observes no fiber
+      // mutation here.
+      f.saveAndUnmount();
       DeviceErrno.unbindFiber(prev);
     }
+  }
+
+  /**
+   * Bind a scheduled fiber to its capability's scratch before dispatch
+   * (W14-2). Resolves the capability from the fiber's scheduler and {@code
+   * capId} and restores the parked live prefix; standalone fibers (private
+   * banks, used by direct unit tests without a capability) skip mounting
+   * entirely. Re-entry on the already-mounted scratch is a no-op.
+   */
+  private static void mountForRun(Fiber f) {
+    if (!f.scheduled) {
+      return;
+    }
+    Scheduler s = f.scheduler;
+    if (s == null) {
+      throw new IllegalStateException("scheduled fiber without a scheduler cannot mount");
+    }
+    int id = f.capId;
+    if (id < 0 || id >= s.caps.size()) {
+      throw new IllegalStateException("scheduled fiber capId " + id + " names no live capability");
+    }
+    f.mount(s.caps.get(id));
   }
 
   /** The dispatch loop; {@link #run} binds the fiber around it. */

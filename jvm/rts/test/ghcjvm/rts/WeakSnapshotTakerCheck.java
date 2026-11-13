@@ -50,7 +50,10 @@ public final class WeakSnapshotTakerCheck {
     Info entry = Info.block(new NeverCode(), 0, Abi.FUNCTION, "taker-root", 0, 0, 0, 0);
     Fiber f = s.newRoot(0, 1000, 64, false, entry, false);
     Object key = new Object();
-    f.r[0] = key;
+    // W14-2: scheduler-spawned fibers start unmounted (zero scratch
+    // bytes); stage through the parked handoff slot. The snapshot below
+    // still asserts rRegs[0] == key (assertion unchanged).
+    f.writeHandoffRef0(key);
     HsException pe = new HsException("pend", new Object());
     f.enqueueAsync(new AsyncReq(9L, pe, "test"));
     Object kept = new Object();

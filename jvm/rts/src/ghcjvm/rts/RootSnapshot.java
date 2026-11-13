@@ -606,7 +606,11 @@ public final class RootSnapshot {
     private FiberRoots captureFiber(
         Fiber f, int self, IdentityHashMap<Fiber, Integer> index, List<Wait> waits)
         throws SnapshotFailedException {
-      Object[] rCopy = f.r.clone();
+      // W14-2: a queued/parked scheduled fiber is unmounted (zero-length
+      // lanes); reconstruct the full-capacity lane from its parked handoff
+      // slots / overflow banks so no live Haskell root is missed
+      // (INV-HEAP-002). Mounted fibers clone the array lane, as before.
+      Object[] rCopy = f.snapshotRefBank();
       int liveRefArgs = f.next == null ? 0 : Math.min(Math.max(f.next.refArgs, 0), rCopy.length);
       List<Object[]> segments = captureSegments(f);
       int total = 0;

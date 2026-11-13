@@ -31,10 +31,81 @@ import java.util.List;
  * the parking carrier must not read or write any Fiber field (WE-1).
  */
 public final class Fiber implements Stack {
-  /** Word-lane registers. */
-  public final long[] w = new long[Abi.REGISTER_CAPACITY];
-  /** Reference-lane registers. */
-  public final Object[] r = new Object[Abi.REGISTER_CAPACITY];
+  /**
+   * Call-scratch register capacity, in slots per lane. Aliases {@link
+   * Abi#REGISTER_CAPACITY}; every {@code RUNNING} fiber observes exactly
+   * this many addressable {@code w}/{@code r} slots, whether the backing
+   * arrays are fiber-private (standalone fibers) or the owning capability's
+   * scratch (scheduled fibers mounted at dispatch).
+   */
+  public static final int REG_CAPACITY = Abi.REGISTER_CAPACITY;
+
+  /**
+   * Shared zero-length unmounted lanes (W14-2). A scheduled fiber that is
+   * not currently dispatched ({@code READY} queued or {@code BLOCKED}
+   * parked) holds these instead of 3 KiB of scratch: {@code w} and {@code
+   * r} are non-null but zero-length, so any direct {@code w[i]}/{@code
+   * r[i]} access fails fast instead of aliasing another fiber's live
+   * registers. Never mutated; never replaced per-fiber.
+   */
+  static final long[] UNMOUNTED_W = new long[0];
+  static final Object[] UNMOUNTED_R = new Object[0];
+
+  /**
+   * Word-lane registers. Non-final since W14-2: while {@code RUNNING}
+   * (mounted) this is either the fiber's private scratch (standalone
+   * fibers built by the public constructors) or the owning capability's
+   * {@code scratchW} (scheduled fibers mounted at {@link Dispatcher#run}
+   * entry); while queued or parked (unmounted) a scheduled fiber holds
+   * {@link #UNMOUNTED_W}. Bytecode-compatible: still {@code public long[]}.
+   */
+  public long[] w;
+  /**
+   * Reference-lane registers. Non-final since W14-2: while {@code RUNNING}
+   * (mounted) this is either the fiber's private scratch or the owning
+   * capability's {@code scratchR}; while queued or parked a scheduled
+   * fiber holds {@link #UNMOUNTED_R}. Bytecode-compatible: still {@code
+   * public Object[]}.
+   */
+  public Object[] r;
+
+  /**
+   * Parked word handoff slots (W14-2). While unmounted, the first two live
+   * word registers rest here (mirrored into {@link #savedW} when the live
+   * word extent exceeds two slots). Written by the parking carrier during
+   * {@link #park} / dispatch exit and by foreign handoff writers under
+   * {@link RtsLock#LOCK}; restored to the capability scratch at the next
+   * mount. Word lanes carry no heap references, so these are never GC
+   * roots.
+   */
+  public long parkW0;
+  public long parkW1;
+  /**
+   * Parked reference handoff slots (W14-2). While unmounted, the first
+   * two live reference registers rest here (mirrored into {@link #savedR}
+   * when the live reference extent exceeds two slots). Owners: same as
+   * {@link #parkW0}. Traced by the GC snapshot exactly like live
+   * registers, so no live Haskell state is missed while parked
+   * (INV-HEAP-002).
+   */
+  public Object parkR0;
+  public Object parkR1;
+  /**
+   * Overflow live word registers (W14-2). Null unless the fiber unmounted
+   * with more than two live word registers; then it holds the full live
+   * word prefix ({@code [0, liveWords)}). Allocated only on that rare
+   * path; cleared back to null at the next mount. Never a GC root.
+   */
+  public long[] savedW;
+  /**
+   * Overflow live reference registers (W14-2). Null unless the fiber
+   * unmounted with more than two live reference registers; then it holds
+   * the full live reference prefix ({@code [0, liveRefs)}). Allocated
+   * only on that rare path; cleared back to null at the next mount (the
+   * cleared references keep no garbage alive). Traced by the GC snapshot
+   * exactly like live registers (INV-HEAP-002).
+   */
+  public Object[] savedR;
 
   /**
    * W13-3 unboxed single-{@code Addr#} return lane: {@code (retAddrOwner,
@@ -434,7 +505,7 @@ public final class Fiber implements Stack {
   private String fault;
 
   public Fiber(long fuel, int stackLimit, boolean checking) {
-    this(fuel, stackLimit, checking, INITIAL_BANK_SLOTS);
+    this(fuel, stackLimit, checking, INITIAL_BANK_SLOTS, false);
   }
 
   /**
@@ -443,8 +514,41 @@ public final class Fiber implements Stack {
    * clamped to the stack limit; deeper stacks grow on demand through
    * {@link #reserve} (doubling, bounded by {@code stackLimit}) and spill
    * in {@link Abi#INITIAL_STACK} quanta as before.
+   *
+   * <p>Standalone fibers (the public shape): allocate private 256-slot
+   * call-scratch banks, exactly as before W14-2, so direct unit tests that
+   * stage {@code f.w[0]}/{@code f.r[0]} without a capability keep working
+   * unchanged.
    */
   public Fiber(long fuel, int stackLimit, boolean checking, int initialCapacity) {
+    this(fuel, stackLimit, checking, initialCapacity, false);
+  }
+
+  /**
+   * Scheduled-fiber allocator (W14-2): the fiber starts <em>unmounted</em>
+   * ({@code w}/{@code r} are the shared zero-length {@link #UNMOUNTED_W} /
+   * {@link #UNMOUNTED_R}) with zero call-scratch bytes allocated. The
+   * scheduler stages the entry action into the parked handoff slots (or
+   * the overflow banks); {@link Dispatcher#run} mounts the owning
+   * capability's scratch and restores the live prefix before executing.
+   * Used by {@link Scheduler} fork/root/finalizer paths; never by direct
+   * unit tests.
+   */
+  static Fiber newScheduledFiber(long fuel, int stackLimit, boolean checking) {
+    return new Fiber(fuel, stackLimit, checking, INITIAL_BANK_SLOTS, true);
+  }
+
+  /**
+   * True while this fiber runs on capability-local scratch (W14-2). Set
+   * only by the scheduled constructor; standalone fibers keep private
+   * banks for their whole life and never mount or unmount. Read by {@link
+   * Dispatcher} at run entry/exit and by the handoff helpers to pick the
+   * array lane versus the parked slots.
+   */
+  final boolean scheduled;
+
+  private Fiber(
+      long fuel, int stackLimit, boolean checking, int initialCapacity, boolean scheduled) {
     if (fuel <= 0 || stackLimit <= 0) {
       throw new IllegalArgumentException("fuel and stack limit must be positive");
     }
@@ -452,6 +556,15 @@ public final class Fiber implements Stack {
     this.ws = new long[init];
     this.rs = new Object[init];
     this.allocatedStackSlots = 2L * init;
+    this.scheduled = scheduled;
+    if (scheduled) {
+      // Zero call-scratch bytes: mount installs the capability scratch.
+      this.w = UNMOUNTED_W;
+      this.r = UNMOUNTED_R;
+    } else {
+      this.w = new long[Abi.REGISTER_CAPACITY];
+      this.r = new Object[Abi.REGISTER_CAPACITY];
+    }
     this.fuel = fuel;
     this.fuelReset = fuel;
     this.stackLimit = stackLimit;
@@ -739,6 +852,19 @@ public final class Fiber implements Stack {
   ApStack.FrameSnap resumeSnap() {
     // Async unwind removes segment links; resume at their actual receiver.
     Info receiver = effectiveReceiverInfo(next);
+    if (!isMounted()) {
+      // W14-2: snapshot path for a queued/parked fiber (e.g. the GC pass
+      // capturing a BLOCKED fiber at a safe point). Reconstruct the full
+      // 256/257 geometry from the parked slots / overflow banks so the
+      // trace observes exactly the live saved extent; the fresh arrays are
+      // adopted without a second defensive clone.
+      Object[] refs = snapshotRefBank();
+      long[] words = snapshotWordBank();
+      Object[] refsPlus = new Object[refs.length + 1];
+      System.arraycopy(refs, 0, refsPlus, 0, refs.length);
+      refsPlus[refs.length] = receiver;
+      return ApStack.FrameSnap.adopt(AsyncResume.frame(), words, refsPlus);
+    }
     // W3-5a: the snapshot shape stays the full register file (the ApStack
     // replay, ApStackVal, and bound checks pin the 256/257 geometry), but one
     // transient ~2 KiB copy is gone: the live word bank is handed to the
@@ -809,6 +935,14 @@ public final class Fiber implements Stack {
     if (fiber.state != FiberState.RUNNING) {
       throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
     }
+    // W14-2: snapshot the live resumption registers into the parked handoff
+    // slots (and detach from capability scratch) BEFORE blocker.link, while
+    // still confined to the parking carrier per WE-1. Foreign handoffs then
+    // land in the parked slots under RtsLock.LOCK; the parking carrier never
+    // touches this fiber again until Dispatcher.run returns Abi.BLOCK (at
+    // which point saveAndUnmount is already a no-op). Standalone and
+    // already-unmounted fibers are untouched.
+    fiber.saveAndUnmount();
     // Decision 1: no wakeCredits. Lost-wakeup is closed by the producer holding
     // RtsLock across re-check → link → BLOCKED (see MVar); a wake that arrives
     // earlier sees RUNNING and is a no-op. Addition A: owner applies only at
@@ -884,6 +1018,287 @@ public final class Fiber implements Stack {
     Object o = r[i];
     r[i] = null;
     return o;
+  }
+
+  // --------------------------------------- W14-2 capability-local scratch
+
+  /**
+   * True when the call-scratch lanes are bound (standalone private banks,
+   * or a scheduled fiber currently mounted on capability scratch). A
+   * scheduled fiber that is queued or parked is unmounted: {@code w} /
+   * {@code r} are the shared zero-length sentinels.
+   */
+  boolean isMounted() {
+    return w != null && r != null && w.length > 0 && r.length > 0;
+  }
+
+  /**
+   * Mount this fiber on {@code cap}'s scratch (W14-2; owning carrier at
+   * {@link Dispatcher#run} entry). Standalone fibers are already on
+   * private banks and skip. Re-mount on the same scratch is a no-op (it
+   * must not restore over live registers). Otherwise binds {@code w} /
+   * {@code r} to the capability lanes and restores the parked live
+   * prefix: the two parked slots unconditionally (behavior-identical:
+   * above-extent slots are null by the live-extent invariant, so
+   * restoring them reproduces the exact pre-park array state including
+   * any owner-applied handoff), plus the overflow banks when present
+   * (which also clears the {@code savedR} references for GC).
+   */
+  void mount(Capability cap) {
+    if (!scheduled) {
+      return;
+    }
+    if (w == cap.scratchW && r == cap.scratchR) {
+      return;
+    }
+    w = cap.scratchW;
+    r = cap.scratchR;
+    if (savedW != null) {
+      System.arraycopy(savedW, 0, w, 0, Math.min(savedW.length, w.length));
+      savedW = null;
+    } else if (w.length > 1) {
+      w[0] = parkW0;
+      w[1] = parkW1;
+    } else if (w.length > 0) {
+      w[0] = parkW0;
+    }
+    if (savedR != null) {
+      System.arraycopy(savedR, 0, r, 0, Math.min(savedR.length, r.length));
+      savedR = null;
+    } else if (r.length > 1) {
+      r[0] = parkR0;
+      r[1] = parkR1;
+    } else if (r.length > 0) {
+      r[0] = parkR0;
+    }
+  }
+
+  /**
+   * Save the live register prefix into the parked slots and detach from
+   * the capability scratch (W14-2). Called by the owning carrier at
+   * {@link #park} (before {@link Blocker#link}, while still confined per
+   * WE-1) and at every {@link Dispatcher} exit that leaves the fiber
+   * runnable-or-dead but undispatched (YIELD to the scheduler; DONE /
+   * FAULT / EXIT_REQUEST). Standalone fibers and already-unmounted fibers
+   * are untouched (the BLOCK path is therefore a WE-1 no-op: {@code park}
+   * already detached). Total: never throws.
+   *
+   * <p>The two parked slots are snapshotted unconditionally from the
+   * mounted lanes (clamped to the mounted length, so a never-mounted
+   * fiber saves zeros without faulting); a wider live extent (from the
+   * resume descriptor, transparent masks resolved exactly like the
+   * checking live-extent rule) additionally allocates the overflow
+   * banks. The mounted reference prefix is then nulled so the next fiber
+   * on this capability never observes stale references (and the
+   * capability scratch keeps no garbage alive).
+   */
+  void saveAndUnmount() {
+    if (!scheduled) {
+      return;
+    }
+    long[] wLane = w;
+    Object[] rLane = r;
+    if (wLane == UNMOUNTED_W && rLane == UNMOUNTED_R) {
+      return;
+    }
+    if (wLane == null || rLane == null) {
+      w = UNMOUNTED_W;
+      r = UNMOUNTED_R;
+      return;
+    }
+    int liveWords = 0;
+    int liveRefs = 0;
+    try {
+      Info recv = next == null ? null : liveExtentReceiver(next);
+      if (recv == null) {
+        recv = next;
+      }
+      if (recv != null) {
+        liveWords = Math.max(0, Math.min(recv.wordArgs, REG_CAPACITY));
+        liveRefs = Math.max(0, Math.min(recv.refArgs, REG_CAPACITY));
+      }
+    } catch (RuntimeException _) {
+      liveWords = 0;
+      liveRefs = 0;
+    }
+    int sw = Math.min(2, wLane.length);
+    int sr = Math.min(2, rLane.length);
+    // Mirror the first two lanes unconditionally: at/above-extent slots
+    // are null by the live-extent invariant, so this reproduces the exact
+    // pre-park state (including owner handoffs and DONE results) rather
+    // than dropping or inventing values.
+    if (sw > 0) {
+      parkW0 = wLane[0];
+      if (sw > 1) {
+        parkW1 = wLane[1];
+      }
+    }
+    if (sr > 0) {
+      parkR0 = rLane[0];
+      if (sr > 1) {
+        parkR1 = rLane[1];
+      }
+    }
+    if (liveWords > 2) {
+      long[] full = new long[liveWords];
+      System.arraycopy(wLane, 0, full, 0, Math.min(liveWords, wLane.length));
+      savedW = full;
+    } else {
+      savedW = null;
+    }
+    if (liveRefs > 2) {
+      Object[] full = new Object[liveRefs];
+      System.arraycopy(rLane, 0, full, 0, Math.min(liveRefs, rLane.length));
+      savedR = full;
+    } else {
+      savedR = null;
+    }
+    Arrays.fill(rLane, 0, Math.min(Math.max(sr, liveRefs), rLane.length), null);
+    w = UNMOUNTED_W;
+    r = UNMOUNTED_R;
+  }
+
+  /**
+   * Foreign/owner handoff write of reference slot 0 (W14-2, WE-2 under
+   * {@link RtsLock#LOCK}): writes the mounted array lane when bound, or
+   * the parked slot (plus the overflow mirror, when present) when the
+   * target is queued or parked. Replaces every direct {@code target.r[0]
+   * = v} on a fiber the writer does not own.
+   */
+  public void writeHandoffRef0(Object v) {
+    writeHandoffRef(0, v);
+  }
+
+  /**
+   * Foreign/owner handoff write of word slot 0 (W14-2, WE-2 under {@link
+   * RtsLock#LOCK}): writes the mounted array lane when bound, or the
+   * parked slot (plus the overflow mirror, when present) when the target
+   * is queued or parked. Replaces every direct {@code target.w[0] = v} on
+   * a fiber the writer does not own.
+   */
+  public void writeHandoffWord0(long v) {
+    writeHandoffWord(0, v);
+  }
+
+  /** Slot-indexed reference handoff write (W14-2; see {@link #writeHandoffRef0}). */
+  public void writeHandoffRef(int slot, Object v) {
+    if (slot < 0) {
+      throw new IllegalArgumentException("handoff slot " + slot);
+    }
+    if (isMounted()) {
+      r[slot] = v;
+      return;
+    }
+    if (slot == 0) {
+      parkR0 = v;
+    } else if (slot == 1) {
+      parkR1 = v;
+    } else if (savedR != null && slot < savedR.length) {
+      savedR[slot] = v;
+      return;
+    } else {
+      throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+    }
+    if (savedR != null && slot < savedR.length) {
+      savedR[slot] = v;
+    }
+  }
+
+  /** Slot-indexed word handoff write (W14-2; see {@link #writeHandoffWord0}). */
+  public void writeHandoffWord(int slot, long v) {
+    if (slot < 0) {
+      throw new IllegalArgumentException("handoff slot " + slot);
+    }
+    if (isMounted()) {
+      w[slot] = v;
+      return;
+    }
+    if (slot == 0) {
+      parkW0 = v;
+    } else if (slot == 1) {
+      parkW1 = v;
+    } else if (savedW != null && slot < savedW.length) {
+      savedW[slot] = v;
+      return;
+    } else {
+      throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+    }
+    if (savedW != null && slot < savedW.length) {
+      savedW[slot] = v;
+    }
+  }
+
+  /**
+   * Parked reference read (W14-2): the mounted array lane when bound, or
+   * the parked slots / overflow banks when queued or parked. For handoff
+   * readers (e.g. the MVar putter payload in slot 1) that must observe a
+   * parked fiber's staged value without touching capability scratch.
+   */
+  public Object readHandoffRef(int slot) {
+    if (slot < 0) {
+      throw new IllegalArgumentException("handoff slot " + slot);
+    }
+    if (isMounted()) {
+      return r[slot];
+    }
+    if (slot == 0) {
+      return parkR0;
+    }
+    if (slot == 1) {
+      return parkR1;
+    }
+    if (savedR != null && slot < savedR.length) {
+      return savedR[slot];
+    }
+    throw new IllegalStateException("handoff slot " + slot + " outside the parked extent");
+  }
+
+  /**
+   * Full-capacity reference bank copy for the GC snapshot (W14-2): the
+   * mounted lane clone when bound, or a 256-slot reconstruction from the
+   * parked slots / overflow banks when queued or parked. Keeps the frozen
+   * {@code rRegs} lane geometry (and every handoff-slot bound check)
+   * identical for both states.
+   */
+  Object[] snapshotRefBank() {
+    if (isMounted()) {
+      return r.clone();
+    }
+    Object[] bank = new Object[REG_CAPACITY];
+    if (savedR != null) {
+      System.arraycopy(savedR, 0, bank, 0, Math.min(savedR.length, bank.length));
+    } else {
+      if (bank.length > 0) {
+        bank[0] = parkR0;
+        if (bank.length > 1) {
+          bank[1] = parkR1;
+        }
+      }
+    }
+    return bank;
+  }
+
+  /**
+   * Full-capacity word bank copy for the GC snapshot (W14-2): the mounted
+   * lane clone when bound, or a 256-slot reconstruction from the parked
+   * slots / overflow banks when queued or parked.
+   */
+  long[] snapshotWordBank() {
+    if (isMounted()) {
+      return w.clone();
+    }
+    long[] bank = new long[REG_CAPACITY];
+    if (savedW != null) {
+      System.arraycopy(savedW, 0, bank, 0, Math.min(savedW.length, bank.length));
+    } else {
+      if (bank.length > 0) {
+        bank[0] = parkW0;
+        if (bank.length > 1) {
+          bank[1] = parkW1;
+        }
+      }
+    }
+    return bank;
   }
 
   // -------------------------------------------------------------- faults

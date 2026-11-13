@@ -870,8 +870,10 @@ public final class Scheduler implements Waker {
    * (local 0/1/2 encoding IS the inherited BLOCKEX|INTERRUPTIBLE state,
    * never fresh); {@code deviceErrno} 0; label null; {@code capabilityLocked}
    * from the flag and {@code osBound} false (plain and forkOn# children are
-   * always unbound — H1); entry via {@code next} with the action rooted in
-   * {@code r[0]} (explicit apply state; entry code runs first at dispatch);
+   * always unbound — H1); entry via {@code next} with the action staged in
+   * the parked handoff slot (W14-2: the child starts unmounted with zero
+   * scratch bytes; the dispatch mount restores it to {@code r[0]}, so entry
+   * code still runs first at dispatch with explicit apply state);
    * cap ownership + harness; deferred switch ({@code yieldToScheduler}).
    * Then, in ONE {@link RtsLock#LOCK} release: id allocation (shared
    * exhaustion-guarded domain), canonical handle installation ({@link
@@ -906,7 +908,7 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw new IllegalArgumentException("forkConfigured: cap " + cap);
     }
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+    Fiber f = Fiber.newScheduledFiber(Abi.DEFAULT_FUEL, parent.stackLimit(), false);
     f.capId = cap;
     f.mask = parent.mask;
     f.scheduler = this;
@@ -915,7 +917,10 @@ public final class Scheduler implements Waker {
     f.yieldToScheduler = true;
     f.pushInfo(Stop.frame(0, 0));
     f.next = entry;
-    f.r[0] = action;
+    // W14-2: the child starts unmounted (zero scratch bytes); stage the
+    // entry action into the parked handoff slot — the dispatch mount
+    // restores it to r[0] (entry carries exactly one ref arg).
+    f.writeHandoffRef0(action);
     f.capabilityLocked = capabilityLocked;
     f.osBound = false;
     synchronized (RtsLock.LOCK) {
@@ -956,7 +961,7 @@ public final class Scheduler implements Waker {
     if (entry == null) {
       throw new IllegalArgumentException("newRoot entry");
     }
-    Fiber f = new Fiber(fuel, stackLimit, checking);
+    Fiber f = Fiber.newScheduledFiber(fuel, stackLimit, checking);
     configuredStackLimit = stackLimit;
     if (osBound) {
       lastRootStackLimit = stackLimit;
@@ -1658,7 +1663,10 @@ public final class Scheduler implements Waker {
       target.blockedOn = null;
       target.waitToken = null;
       unlinkThrowToWaiter(blocker, target);
-      target.w[0] = msg.result();
+      // W14-2 WE-2: the target is parked (unmounted); the C result lands in
+      // its parked word slot under RtsLock.LOCK and the dispatch mount
+      // restores it to w[0].
+      target.writeHandoffWord0(msg.result());
       if (msg.result() < 0) {
         target.deviceErrno = msg.errno();
       }
@@ -1785,7 +1793,8 @@ public final class Scheduler implements Waker {
       if (failure != null) {
         target.fault(failure);
       } else {
-        target.w[0] = msg.result();
+        // W14-2 WE-2: parked (unmounted) target; see applyFdReadyComplete.
+        target.writeHandoffWord0(msg.result());
         if (msg.result() < 0) {
           target.deviceErrno = msg.errno();
         }
@@ -2393,7 +2402,7 @@ public final class Scheduler implements Waker {
         if (d.action == null) {
           continue;
         }
-        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, configuredStackLimit, false);
+        Fiber fin = Fiber.newScheduledFiber(Abi.DEFAULT_FUEL, configuredStackLimit, false);
         fin.capId = 0;
         fin.mask = Abi.UNMASKED;
         fin.scheduler = this;
@@ -2404,7 +2413,9 @@ public final class Scheduler implements Waker {
         CatchFrame.push(fin, FINALIZER_SWALLOW_HANDLER, Abi.UNMASKED);
         fin.pushInfo(FINALIZER_NORMAL_RETURN);
         fin.next = FINALIZER_ENTRY;
-        fin.r[0] = d.action;
+        // W14-2: the finalizer fiber starts unmounted; stage the action
+        // into the parked handoff slot (restored to r[0] at mount).
+        fin.writeHandoffRef0(d.action);
         fin.capabilityLocked = false;
         fin.osBound = false;
         fin.id = allocId();

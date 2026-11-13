@@ -301,3 +301,87 @@ W1.6 slice B (not dropped).
 immediately before it, and only when `make check` is green on the combined tip.
 No xfail. Do not FF this tip alone onto master.
 
+## Amendment (2026-11-13): Capability-local RUNNING scratch registers & parked handoff slots
+
+**Authority:** TODO.md ADR-amendment experiment (24 B sealed `Thunk` /
+`SP_SINGLE_CAPABILITY` / capability-local scratch row): moving only the 3 KB
+256-slot `RUNNING` call-scratch arrays onto `Capability` while retaining small
+parked wakeup handoff slots on `Fiber` preserves WE-1/WE-2 foreign handoffs
+under `RtsLock.LOCK` verbatim while cutting per-`Fiber` footprint (~3,104 B of
+`long[256]` + `Object[256]` per spawned fiber, ~75% of a spawned fiber) and
+keeping active registers L1-hot across switches (`thread-ring`,
+`mvar-pingpong`).
+
+**What changes.** Each `Capability` owns one `final long[] scratchW` (2,064 B)
+and one `final Object[] scratchR` (1,040 B) of `Fiber.REG_CAPACITY` (256)
+slots. `Fiber.w` / `Fiber.r` become non-final references: while a scheduled
+fiber is `RUNNING` (mounted) they alias the owning capability's scratch;
+while it is `READY` queued or `BLOCKED` parked (unmounted) they are the
+shared zero-length `UNMOUNTED_W` / `UNMOUNTED_R`, and the live resumption
+state rests in compact per-fiber slots — `long parkW0, parkW1`, `Object
+parkR0, parkR1`, plus rare overflow `long[] savedW` / `Object[] savedR`
+(allocated only when a yield/park unmounts with `liveWords > 2` or `liveRefs
+> 2` at the safe point). Both `Codegen.java` and `native-hs` plan modules
+keep emitting `getfield ghcjvm/rts/Fiber.w : [J` / `getfield
+ghcjvm/rts/Fiber.r : [Ljava/lang/Object;` while the fiber is `RUNNING`: field
+names, descriptors, and mount-time array lengths are unchanged, so the
+bytecode contract is 100% compatible.
+
+**Mount/unmount protocol.**
+Mount (owning carrier at `Dispatcher.run` entry): bind `f.w =
+cap.scratchW; f.r = cap.scratchR`, restore the parked live prefix
+(`parkW0/1` → `w[0..1]`, `parkR0/1` → `r[0..1]`, or the full `savedW` /
+`savedR` when non-null, clearing the `savedR` references for GC). Re-mount
+on the same scratch is a no-op and never restores over live registers.
+Unmounted fibers that never ran stage their entry action in the parked
+slots (`forkConfigured` writes `parkR0`), restored at first mount.
+Save at `YIELD` (to the scheduler), `PARK` (inside `Fiber.park`, before
+`RtsLock.LOCK` / `blocker.link`, while still confined to the parking carrier
+per WE-1), and every terminal dispatch exit: snapshot the two parked slots
+unconditionally (above-extent slots are null by the live-extent invariant,
+so the restore is exactly the pre-park array state, owner handoffs and
+`DONE` results included), allocate overflow only past two live slots, null
+the mounted reference prefix so the next fiber never observes stale
+references, and detach to the zero-length sentinels. The `BLOCK` return path
+is a WE-1 no-op (`park` already detached); `Dispatcher.run`'s exit detach
+reads only the already-stable mount refs. Standalone fibers (`new Fiber()`,
+no capability) keep private 256-slot banks for life and never mount or
+unmount, so existing direct unit tests (`f.w[0] = ...; Dispatcher.run(f)`)
+are unaffected; only scheduler-spawned fibers (`forkConfigured`,
+`newRoot`, finalizer spawns via `newScheduledFiber`) start unmounted.
+
+**Foreign wakeup handoff (WE-2, under `RtsLock.LOCK`).** Writers that do not
+own the target use `Fiber.writeHandoffRef0` / `writeHandoffWord0` (plus
+slot-indexed `writeHandoffRef` / `writeHandoffWord` / `readHandoffRef` for
+the MVar slot-1 payload): the mounted array lane when bound, the parked
+slots (mirrored into the overflow banks when present) when queued or parked.
+Converted writers: `MVar.postHandOff` / `consumePut` / putter-payload read,
+`Scheduler.applyFdReadyComplete` / `applySafeIoComplete`. `Thunk.postWake`
+is untouched: it already writes nothing (BH-2 — park installed `r[0]` for
+`ReEnter`), and the mount restores `parkR0` to `r[0]` before the resume runs.
+
+**Root tracing (INV-HEAP-002).** The GC snapshot reconstructs the
+full-capacity `rRegs` lane from the parked slots / overflow banks for
+unmounted fibers (`Fiber.snapshotRefBank`, wired into
+`RootSnapshot.captureFiber`; `resumeSnap` likewise), so the pass traces
+`parkR0` / `parkR1` / `savedR` exactly like live registers and the frozen
+lane geometry (and every handoff-slot bound check) is identical for both
+states. `WeakTrace` / `ThreadCensus` consume the snapshot unchanged.
+
+**§4 ownership-table delta** (all other rows unchanged):
+
+| Field | Read | Write | Notes |
+|---|---|---|---|
+| `Fiber.w` | Self (mounted); Foreign+lock via helper | mount / park+exit save (Self); Foreign+lock via helper | Non-final since W14-2; array lane when mounted, `UNMOUNTED_W` when parked |
+| `Fiber.r` | Self (mounted); Foreign+lock via helper; snapshot | mount / park+exit save (Self); Foreign+lock via helper; snapshot | Non-final since W14-2; array lane when mounted, `UNMOUNTED_R` when parked |
+| `Fiber.parkW0/parkW1` | mount (Self); snapshot; Foreign+lock via helper | park+exit save (Self); Foreign+lock via helper | Word handoff; never GC roots |
+| `Fiber.parkR0/parkR1` | mount (Self); snapshot; Foreign+lock via helper | park+exit save (Self); Foreign+lock via helper | Ref handoff (`r[0]` for `ReEnter`); traced like live regs |
+| `Fiber.savedW/savedR` | mount (Self); snapshot; Foreign+lock via helper | park+exit save (Self); Foreign+lock via helper | Overflow only (`live > 2`); mount clears `savedR` |
+| `Capability.scratchW/R` | Self (mounted fiber) | mount bind (Self) | One 256-slot lane pair per capability; L1-hot across switches |
+
+`RtsIfaceCheck.IFACE_INVENTORY_PIN` is unchanged by this amendment: the pin
+covers method descriptors, `Message` record components, and SPI signatures
+only — no field shapes, no new SPI methods (`mount` / `saveAndUnmount` /
+`snapshotRefBank` are package-private; `writeHandoff*` / `readHandoffRef`
+are plain overloads on the existing `Fiber` surface).
+

@@ -20,6 +20,23 @@ public final class Capability {
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
   /**
+   * Capability-local RUNNING call-scratch lanes (W14-2 amendment to the
+   * GOAL-0023 freeze). Exactly one scheduled fiber is dispatched on this
+   * capability at a time, so one 256-slot word lane plus one 256-slot
+   * reference lane serves every fiber: {@link Dispatcher#run} binds the
+   * entering fiber's {@code w}/{@code r} to these arrays and restores its
+   * parked handoff slots, and the fiber detaches (saving live state back
+   * to its own parked slots) at every yield/park/terminal exit. The lanes
+   * stay L1-hot across thousands of context switches while per-fiber
+   * footprint drops by the ~3 KiB the private banks used to occupy.
+   * Bytecode-compatible: generated code still reads {@code Fiber.w} /
+   * {@code Fiber.r} while the fiber is {@code RUNNING}: {@code scratchW}
+   * is 2,064 B and {@code scratchR} is 1,040 B, replacing the per-fiber
+   * 3,104 B private banks.
+   */
+  final long[] scratchW = new long[Fiber.REG_CAPACITY];
+  final Object[] scratchR = new Object[Fiber.REG_CAPACITY];
+  /**
    * Per-capability async harness (DN-3 / TD-2). Bookkeeping only ({@code events} /
    * {@code nextSeq} / {@code lastRaised}); pending/deferred live on the Fiber.
    */
