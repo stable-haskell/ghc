@@ -206,6 +206,14 @@ public final class Apply {
     if (k == 2) {
       return combineDrained2(f, pap, headKind, headW, headR);
     }
+    // W10-2: unrolled zero-scratch folds for the next two depths; k >= 5
+    // keeps the general loop (rare deep stacks).
+    if (k == 3) {
+      return combineDrained3(f, pap, headKind, headW, headR);
+    }
+    if (k == 4) {
+      return combineDrained4(f, pap, headKind, headW, headR);
+    }
     int[] kinds = new int[k];
     long[] wVals = new long[k];
     Object[] rVals = new Object[k];
@@ -231,27 +239,63 @@ public final class Apply {
     long[] pw = pap.words;
     Object[] pr = pap.refs;
     byte[] pa = pap.argReps;
-    int headLane = headKind == HEAD_VOID ? 0 : 1;
     long[] nw = growWords(pw, wNew + (headKind == HEAD_WORD ? 1 : 0));
     Object[] nr = growRefs(pr, rNew + (headKind == HEAD_REF ? 1 : 0));
-    byte[] na = growReps(pa, headLane + wNew + rNew);
+    // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
+    // suffix replays application order: head first, then top-down pops.
+    // The unbounded suffix (k >= 5) is never packed into an int bitmask:
+    // Java int shifts wrap mod 32, so lane 32+ would decode to the wrong
+    // rep. Short totals use the canonical table; longer ones fill the
+    // fresh array element-by-element.
+    int addLen = headKind == HEAD_VOID ? 0 : 1;
+    for (int i = 0; i < k; i++) {
+      if (kinds[i] != HEAD_VOID) {
+        addLen++;
+      }
+    }
+    byte[] na;
+    if (pa.length + addLen <= Pap.CANONICAL_REPS_MAX_LEN) {
+      int suffixMask = 0;
+      int suffixBit = 0;
+      if (headKind == HEAD_REF) {
+        suffixMask |= 1;
+      }
+      if (headKind != HEAD_VOID) {
+        suffixBit++;
+      }
+      for (int i = 0; i < k; i++) {
+        if (kinds[i] == HEAD_REF) {
+          suffixMask |= (1 << suffixBit);
+        }
+        if (kinds[i] != HEAD_VOID) {
+          suffixBit++;
+        }
+      }
+      na = Pap.concatReps(pa, suffixMask, addLen);
+    } else {
+      na = growReps(pa, addLen);
+      int p = pa.length;
+      if (headKind != HEAD_VOID) {
+        na[p++] = headKind == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
+      }
+      for (int i = 0; i < k; i++) {
+        if (kinds[i] != HEAD_VOID) {
+          na[p++] = kinds[i] == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
+        }
+      }
+    }
     int wi = pw.length;
     int ri = pr.length;
-    int ci = pa.length;
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
-      na[ci++] = Abi.REP_INT;
     } else if (headKind == HEAD_REF) {
       nr[ri++] = headR;
-      na[ci++] = Abi.REP_REF;
     }
     for (int i = 0; i < k; i++) {
       if (kinds[i] == HEAD_WORD) {
         nw[wi++] = wVals[i];
-        na[ci++] = Abi.REP_INT;
       } else if (kinds[i] == HEAD_REF) {
         nr[ri++] = rVals[i];
-        na[ci++] = Abi.REP_REF;
       }
     }
     // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.
@@ -288,23 +332,22 @@ public final class Apply {
     byte[] pa = pap.argReps;
     long[] nw = growWords(pw, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
     Object[] nr = growRefs(pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
-    byte[] na = growReps(pa, (headKind == HEAD_VOID ? 0 : 1) + (k0 == HEAD_VOID ? 0 : 1));
+    // W10-2: canonical reps; suffix bits in application order (head, then k0).
+    int headLane = headKind == HEAD_VOID ? 0 : 1;
+    int suffixMask = (headKind == HEAD_REF ? 1 : 0) | (k0 == HEAD_REF ? (1 << headLane) : 0);
+    int suffixLen = headLane + (k0 == HEAD_VOID ? 0 : 1);
+    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
     int wi = pw.length;
     int ri = pr.length;
-    int ci = pa.length;
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
-      na[ci++] = Abi.REP_INT;
     } else if (headKind == HEAD_REF) {
       nr[ri++] = headR;
-      na[ci++] = Abi.REP_REF;
     }
     if (k0 == HEAD_WORD) {
       nw[wi++] = w0;
-      na[ci++] = Abi.REP_INT;
     } else if (k0 == HEAD_REF) {
       nr[ri++] = r0;
-      na[ci++] = Abi.REP_REF;
     }
     return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 2);
   }
@@ -355,34 +398,253 @@ public final class Apply {
     Object[] nr =
         growRefs(
             pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0));
-    byte[] na =
-        growReps(
-            pa, (headKind == HEAD_VOID ? 0 : 1) + (k0 == HEAD_VOID ? 0 : 1) + (k1 == HEAD_VOID ? 0 : 1));
+    // W10-2: canonical reps; suffix bits in application order (head, k0, k1).
+    int headLane = headKind == HEAD_VOID ? 0 : 1;
+    int k0Lane = k0 == HEAD_VOID ? 0 : 1;
+    int suffixMask =
+        (headKind == HEAD_REF ? 1 : 0)
+            | (k0 == HEAD_REF ? (1 << headLane) : 0)
+            | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0);
+    int suffixLen = headLane + k0Lane + (k1 == HEAD_VOID ? 0 : 1);
+    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
     int wi = pw.length;
     int ri = pr.length;
-    int ci = pa.length;
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
-      na[ci++] = Abi.REP_INT;
     } else if (headKind == HEAD_REF) {
       nr[ri++] = headR;
-      na[ci++] = Abi.REP_REF;
     }
     if (k0 == HEAD_WORD) {
       nw[wi++] = w0;
-      na[ci++] = Abi.REP_INT;
     } else if (k0 == HEAD_REF) {
       nr[ri++] = r0;
-      na[ci++] = Abi.REP_REF;
     }
     if (k1 == HEAD_WORD) {
       nw[wi++] = w1;
-      na[ci++] = Abi.REP_INT;
     } else if (k1 == HEAD_REF) {
       nr[ri++] = r1;
-      na[ci++] = Abi.REP_REF;
     }
     return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 3);
+  }
+
+  /**
+   * W10-2 zero-scratch fold of head plus three stacked frames (top-down
+   * {@code k0}, {@code k1}, {@code k2}). Lane sharing and application order
+   * match {@link #combineDrained1}; reps are canonical (zero allocation for
+   * total {@code <= 8}).
+   */
+  private static Pap combineDrained3(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    long w0 = 0L;
+    long w1 = 0L;
+    long w2 = 0L;
+    Object r0 = null;
+    Object r1 = null;
+    Object r2 = null;
+    Info top0 = f.topInfo();
+    f.popR();
+    int k0;
+    if (top0 == refFrame) {
+      r0 = f.popR();
+      k0 = HEAD_REF;
+    } else if (top0 == wordFrame) {
+      w0 = f.popW();
+      k0 = HEAD_WORD;
+    } else {
+      k0 = HEAD_VOID;
+    }
+    Info top1 = f.topInfo();
+    f.popR();
+    int k1;
+    if (top1 == refFrame) {
+      r1 = f.popR();
+      k1 = HEAD_REF;
+    } else if (top1 == wordFrame) {
+      w1 = f.popW();
+      k1 = HEAD_WORD;
+    } else {
+      k1 = HEAD_VOID;
+    }
+    Info top2 = f.topInfo();
+    f.popR();
+    int k2;
+    if (top2 == refFrame) {
+      r2 = f.popR();
+      k2 = HEAD_REF;
+    } else if (top2 == wordFrame) {
+      w2 = f.popW();
+      k2 = HEAD_WORD;
+    } else {
+      k2 = HEAD_VOID;
+    }
+    return foldDrained(f, pap, headKind, headW, headR, k0, w0, r0, k1, w1, r1, k2, w2, r2, 4);
+  }
+
+  /**
+   * W10-2 zero-scratch fold of head plus four stacked frames (top-down
+   * {@code k0}..{@code k3}). Same order, sharing and canonical-reps
+   * discipline as {@link #combineDrained3}.
+   */
+  private static Pap combineDrained4(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    long w0 = 0L;
+    long w1 = 0L;
+    long w2 = 0L;
+    long w3 = 0L;
+    Object r0 = null;
+    Object r1 = null;
+    Object r2 = null;
+    Object r3 = null;
+    Info top0 = f.topInfo();
+    f.popR();
+    int k0;
+    if (top0 == refFrame) {
+      r0 = f.popR();
+      k0 = HEAD_REF;
+    } else if (top0 == wordFrame) {
+      w0 = f.popW();
+      k0 = HEAD_WORD;
+    } else {
+      k0 = HEAD_VOID;
+    }
+    Info top1 = f.topInfo();
+    f.popR();
+    int k1;
+    if (top1 == refFrame) {
+      r1 = f.popR();
+      k1 = HEAD_REF;
+    } else if (top1 == wordFrame) {
+      w1 = f.popW();
+      k1 = HEAD_WORD;
+    } else {
+      k1 = HEAD_VOID;
+    }
+    Info top2 = f.topInfo();
+    f.popR();
+    int k2;
+    if (top2 == refFrame) {
+      r2 = f.popR();
+      k2 = HEAD_REF;
+    } else if (top2 == wordFrame) {
+      w2 = f.popW();
+      k2 = HEAD_WORD;
+    } else {
+      k2 = HEAD_VOID;
+    }
+    Info top3 = f.topInfo();
+    f.popR();
+    int k3;
+    if (top3 == refFrame) {
+      r3 = f.popR();
+      k3 = HEAD_REF;
+    } else if (top3 == wordFrame) {
+      w3 = f.popW();
+      k3 = HEAD_WORD;
+    } else {
+      k3 = HEAD_VOID;
+    }
+    Pap folded =
+        foldDrained(f, pap, headKind, headW, headR, k0, w0, r0, k1, w1, r1, k2, w2, r2, 4);
+    return foldOneMore(folded, k3, w3, r3);
+  }
+
+  /**
+   * Shared tail of the unrolled {@code k = 3} / {@code k = 4} folds: appends
+   * head plus {@code k0..k2} to fresh lanes with canonical reps. {@code
+   * aritySub} is the total arity consumed including the head (4 for {@code
+   * k = 3}). The {@code k = 4} path folds the first four of its five
+   * arguments here and appends the last via {@link #foldOneMore}.
+   */
+  private static Pap foldDrained(
+      Fiber f,
+      Pap pap,
+      int headKind,
+      long headW,
+      Object headR,
+      int k0,
+      long w0,
+      Object r0,
+      int k1,
+      long w1,
+      Object r1,
+      int k2,
+      long w2,
+      Object r2,
+      int aritySub) {
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    byte[] pa = pap.argReps;
+    long[] nw =
+        growWords(
+            pw,
+            (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0) + (k1 == HEAD_WORD ? 1 : 0)
+                + (k2 == HEAD_WORD ? 1 : 0));
+    Object[] nr =
+        growRefs(
+            pr,
+            (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0)
+                + (k2 == HEAD_REF ? 1 : 0));
+    int headLane = headKind == HEAD_VOID ? 0 : 1;
+    int k0Lane = k0 == HEAD_VOID ? 0 : 1;
+    int k1Lane = k1 == HEAD_VOID ? 0 : 1;
+    int suffixMask =
+        (headKind == HEAD_REF ? 1 : 0)
+            | (k0 == HEAD_REF ? (1 << headLane) : 0)
+            | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0)
+            | (k2 == HEAD_REF ? (1 << (headLane + k0Lane + k1Lane)) : 0);
+    int suffixLen = headLane + k0Lane + k1Lane + (k2 == HEAD_VOID ? 0 : 1);
+    byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
+    int wi = pw.length;
+    int ri = pr.length;
+    if (headKind == HEAD_WORD) {
+      nw[wi++] = headW;
+    } else if (headKind == HEAD_REF) {
+      nr[ri++] = headR;
+    }
+    if (k0 == HEAD_WORD) {
+      nw[wi++] = w0;
+    } else if (k0 == HEAD_REF) {
+      nr[ri++] = r0;
+    }
+    if (k1 == HEAD_WORD) {
+      nw[wi++] = w1;
+    } else if (k1 == HEAD_REF) {
+      nr[ri++] = r1;
+    }
+    if (k2 == HEAD_WORD) {
+      nw[wi++] = w2;
+    } else if (k2 == HEAD_REF) {
+      nr[ri++] = r2;
+    }
+    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - aritySub);
+  }
+
+  /**
+   * Append one more drained frame argument to an already-folded PAP without
+   * scratch arrays. The folded PAP's lanes are freshly allocated above and
+   * never escape, so extending them in place by exactly one element is
+   * sound; reps stay canonical for total {@code <= 8} via {@link
+   * Pap#concatReps}.
+   */
+  private static Pap foldOneMore(Pap folded, int k, long w, Object r) {
+    if (k == HEAD_VOID) {
+      return Pap.adopt(
+          folded.info, folded.fun, folded.words, folded.refs, folded.argReps, folded.arityLeft - 1);
+    }
+    if (k == HEAD_WORD) {
+      long[] nw = Arrays.copyOf(folded.words, folded.words.length + 1);
+      nw[folded.words.length] = w;
+      byte[] na = Pap.concatReps(folded.argReps, 0, 1);
+      Object[] sharedRefs = folded.refs.length == 0 ? Pap.EMPTY_REFS : folded.refs;
+      return Pap.adopt(folded.info, folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
+    }
+    Object[] nr = Arrays.copyOf(folded.refs, folded.refs.length + 1);
+    nr[folded.refs.length] = r;
+    byte[] na = Pap.concatReps(folded.argReps, 1, 1);
+    long[] sharedWords = folded.words.length == 0 ? Pap.EMPTY_WORDS : folded.words;
+    return Pap.adopt(folded.info, folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
   }
 
   /**
@@ -406,6 +668,11 @@ public final class Apply {
     return Arrays.copyOf(base, base.length + added);
   }
 
+  /**
+   * W10-2 P2 lane sharing for rep arrays: like {@link #growWords}, a zero
+   * addition shares the source (canonicalized to the shared empty instance
+   * when empty); otherwise a fresh copy with room for {@code added} lanes.
+   */
   private static byte[] growReps(byte[] base, int added) {
     if (added == 0) {
       return base.length == 0 ? Pap.EMPTY_REPS : base;
@@ -511,13 +778,14 @@ public final class Apply {
       return Pap.enterWithRef(f, pap, a0);
     }
     // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
+    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
             pap.words,
             appendRefs(pap.refs, a0, a1),
-            appendReps(pap.argReps, Abi.REP_REF, Abi.REP_REF),
+            Pap.concatReps(pap.argReps, 0b11, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
   }
@@ -559,13 +827,15 @@ public final class Apply {
       return Pap.enterWithRef(f, pap, a0);
     }
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
+    // W10-2: canonical reps ([REF, INT] in application order), zero byte[]
+    // allocation for total <= 8.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a1),
             appendRefs(pap.refs, a0),
-            appendReps(pap.argReps, Abi.REP_REF, Abi.REP_INT),
+            Pap.concatReps(pap.argReps, 0b01, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
   }
@@ -606,13 +876,15 @@ public final class Apply {
       return Pap.enterWithWord(f, pap, a0);
     }
     // W7-3: appended lanes are fresh: adopt instead of cloning them again.
+    // W10-2: canonical reps ([INT, REF] in application order), zero byte[]
+    // allocation for total <= 8.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a0),
             appendRefs(pap.refs, a1),
-            appendReps(pap.argReps, Abi.REP_INT, Abi.REP_REF),
+            Pap.concatReps(pap.argReps, 0b10, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
   }
@@ -653,13 +925,14 @@ public final class Apply {
       return Pap.enterWithWord(f, pap, a0);
     }
     // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
+    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
     f.r[0] =
         Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a0, a1),
             pap.refs,
-            appendReps(pap.argReps, Abi.REP_INT, Abi.REP_INT),
+            Pap.concatReps(pap.argReps, 0b00, 2),
             pap.arityLeft - 2);
     return Abi.RETURN;
   }
@@ -770,12 +1043,6 @@ public final class Apply {
 
   private static Object[] appendRefs(Object[] base, Object... more) {
     Object[] out = Arrays.copyOf(base, base.length + more.length);
-    System.arraycopy(more, 0, out, base.length, more.length);
-    return out;
-  }
-
-  private static byte[] appendReps(byte[] base, byte... more) {
-    byte[] out = Arrays.copyOf(base, base.length + more.length);
     System.arraycopy(more, 0, out, base.length, more.length);
     return out;
   }

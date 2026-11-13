@@ -102,6 +102,125 @@ public final class Pap {
   static final long[] EMPTY_WORDS = new long[0];
   static final Object[] EMPTY_REFS = new Object[0];
   static final byte[] EMPTY_REPS = new byte[0];
+
+  /**
+   * W10-2 canonical immutable {@code argReps} layouts for lengths {@code 0..8}.
+   *
+   * <p>Every runtime-built {@code argReps} entry is a lane bit: {@link
+   * Abi#REP_REF} (reference lane) or a word-lane rep (normalized to {@link
+   * Abi#REP_INT}). Length {@code len} therefore has exactly {@code 2^len}
+   * layouts ({@code 1 + 2 + 4 + ... + 256 = 511} arrays, under 8 KB total,
+   * precomputed once at class init), and every undersaturated extension with
+   * {@code total <= 8} captured args reuses the canonical instance instead of
+   * allocating a fresh {@code byte[]}. Canonical arrays are never mutated
+   * after publication: post-seal PAP payloads are immutable by construction.
+   */
+  public static final int CANONICAL_REPS_MAX_LEN = 8;
+
+  private static final byte[][][] CANONICAL_REPS;
+
+  static {
+    CANONICAL_REPS = new byte[CANONICAL_REPS_MAX_LEN + 1][][];
+    for (int len = 0; len <= CANONICAL_REPS_MAX_LEN; len++) {
+      int n = 1 << len;
+      byte[][] per = new byte[n][];
+      for (int mask = 0; mask < n; mask++) {
+        if (len == 0) {
+          per[mask] = EMPTY_REPS;
+        } else {
+          byte[] reps = new byte[len];
+          for (int i = 0; i < len; i++) {
+            reps[i] = ((mask >>> i) & 1) != 0 ? Abi.REP_REF : Abi.REP_INT;
+          }
+          per[mask] = reps;
+        }
+      }
+      CANONICAL_REPS[len] = per;
+    }
+  }
+
+  /**
+   * The canonical immutable {@code argReps} layout of length {@code len}:
+   * bit {@code i} of {@code bitmask} selects {@link Abi#REP_REF} (1) versus
+   * the word rep {@link Abi#REP_INT} (0) at index {@code i}. Requires
+   * {@code 0 <= len <= 8} and no bits above {@code len}. The returned array
+   * is shared and must never be mutated; internal undersaturation paths
+   * store it by reference (via {@link #adopt}) with zero allocation.
+   */
+  public static byte[] canonicalReps(int bitmask, int len) {
+    if (len < 0 || len > CANONICAL_REPS_MAX_LEN) {
+      throw new IllegalArgumentException("canonicalReps len out of range 0..8: " + len);
+    }
+    if (bitmask < 0 || (bitmask >>> len) != 0) {
+      throw new IllegalArgumentException(
+          "canonicalReps bitmask out of range for len " + len + ": " + bitmask);
+    }
+    return CANONICAL_REPS[len][bitmask];
+  }
+
+  /**
+   * Lane mask of {@code reps} ({@code 1 << i} iff index {@code i} is {@link
+   * Abi#REP_REF}), or {@code -1} when any entry is an exotic non-lane rep
+   * that the canonical table cannot represent (external callers may pass
+   * arbitrary bytes through the cloning public constructor; every
+   * runtime-built prefix is lane-only and maps cleanly). Layouts longer
+   * than 31 lanes also map to {@code -1}: an {@code int} mask cannot
+   * represent them, and Java {@code int} shifts wrap mod 32, so folding
+   * them into a mask would silently corrupt lane 32+ instead of refusing.
+   */
+  static int repsMaskOrNegative(byte[] reps) {
+    if (reps.length > 31) {
+      return -1;
+    }
+    int mask = 0;
+    for (int i = 0; i < reps.length; i++) {
+      byte b = reps[i];
+      if (b == Abi.REP_REF) {
+        mask |= (1 << i);
+      } else if (b != Abi.REP_INT) {
+        return -1;
+      }
+    }
+    return mask;
+  }
+
+  /**
+   * W10-2 zero-alloc rep extension: {@code prefix} followed by {@code
+   * suffixLen} lane reps decoded from {@code suffixMask} (bit {@code i}
+   * selects {@link Abi#REP_REF} vs {@link Abi#REP_INT} at {@code
+   * prefix.length + i}; only the low {@code suffixLen} bits are read).
+   * Returns the canonical shared instance when the total stays within {@code
+   * 0..8} and the prefix is lane-only (the runtime-built case: zero
+   * allocation); otherwise returns a freshly allocated copy that preserves
+   * exotic prefix bytes verbatim. A zero-length suffix shares {@code prefix}
+   * exactly as the old grow path did.
+   *
+   * <p>Requires {@code 0 <= suffixLen <= 8} and refuses anything else with
+   * {@link IllegalArgumentException}: every in-repo suffix fits in 8 lanes,
+   * so all {@code 1 << i} / {@code mask >>> i} shifts stay below 32 and
+   * Java's mod-32 shift wrap is structurally unreachable. Longer suffixes
+   * must be filled element-by-element by the caller (see {@code
+   * Apply.combineDrained}), never packed into an {@code int} bitmask.
+   */
+  static byte[] concatReps(byte[] prefix, int suffixMask, int suffixLen) {
+    if (suffixLen < 0 || suffixLen > CANONICAL_REPS_MAX_LEN) {
+      throw new IllegalArgumentException(
+          "concatReps suffixLen out of range 0..8: " + suffixLen);
+    }
+    if (suffixLen == 0) {
+      return prefix.length == 0 ? EMPTY_REPS : prefix;
+    }
+    int total = prefix.length + suffixLen;
+    int pm = repsMaskOrNegative(prefix);
+    if (pm >= 0 && total <= CANONICAL_REPS_MAX_LEN && (suffixMask >>> suffixLen) == 0) {
+      return CANONICAL_REPS[total][pm | (suffixMask << prefix.length)];
+    }
+    byte[] out = Arrays.copyOf(prefix, total);
+    for (int i = 0; i < suffixLen; i++) {
+      out[prefix.length + i] = ((suffixMask >>> i) & 1) != 0 ? Abi.REP_REF : Abi.REP_INT;
+    }
+    return out;
+  }
   /**
    * W9-4: pure-performance fast paths (register-lane fill elision and
    * fuel-decrement YIELD/CONTINUE) run when user FFI is allowed <em>or</em>
@@ -214,6 +333,9 @@ public final class Pap {
       throw new IllegalArgumentException(
           "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
     }
+    // W10-2: volatile hit read (acquire-or-stronger) with safe publication
+    // via the volatile release below. Benign creation race: equal immutable
+    // PAPs, last write wins.
     Pap cached = fun.cachedFunctionPap;
     if (cached != null) {
       return cached;
@@ -255,9 +377,9 @@ public final class Pap {
     if (left == 0) {
       return new Saturated(fun, nw, sharedRefs);
     }
-    byte[] nr = new byte[argReps.length + 1];
-    System.arraycopy(argReps, 0, nr, 0, argReps.length);
-    nr[argReps.length] = Abi.REP_INT;
+    // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
+    // allocation for total <= 8); exotic external prefixes copy verbatim.
+    byte[] nr = concatReps(argReps, 0, 1);
     return new Pap(info, fun, nw, sharedRefs, nr, left, false);
   }
 
@@ -279,9 +401,8 @@ public final class Pap {
     if (left == 0) {
       return new Saturated(fun, sharedWords, nrefs);
     }
-    byte[] nr = new byte[argReps.length + 1];
-    System.arraycopy(argReps, 0, nr, 0, argReps.length);
-    nr[argReps.length] = Abi.REP_REF;
+    // W10-2: see applyWord for the canonical-layout sharing.
+    byte[] nr = concatReps(argReps, 1, 1);
     return new Pap(info, fun, sharedWords, nrefs, nr, left, false);
   }
 
@@ -339,7 +460,14 @@ public final class Pap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (pw.length > 0) {
+    // W10-2: unrolled small captured-prefix copies skip the System.arraycopy
+    // call overhead on the hot saturating shapes; behavior is identical.
+    if (pw.length == 1) {
+      f.w[0] = pw[0];
+    } else if (pw.length == 2) {
+      f.w[0] = pw[0];
+      f.w[1] = pw[1];
+    } else if (pw.length > 2) {
       System.arraycopy(pw, 0, f.w, 0, pw.length);
     }
     f.w[pw.length] = w;
@@ -366,10 +494,21 @@ public final class Pap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (wLen > 0) {
+    // W10-2: unrolled small captured-prefix copies; behavior is identical.
+    if (wLen == 1) {
+      f.w[0] = pw[0];
+    } else if (wLen == 2) {
+      f.w[0] = pw[0];
+      f.w[1] = pw[1];
+    } else if (wLen > 2) {
       System.arraycopy(pw, 0, f.w, 0, wLen);
     }
-    if (pr.length > 0) {
+    if (pr.length == 1) {
+      f.r[0] = pr[0];
+    } else if (pr.length == 2) {
+      f.r[0] = pr[0];
+      f.r[1] = pr[1];
+    } else if (pr.length > 2) {
       System.arraycopy(pr, 0, f.r, 0, pr.length);
     }
     f.r[pr.length] = arg;
@@ -389,10 +528,24 @@ public final class Pap {
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    if (wLen > 0) {
+    // W10-2: specialize the common captured shapes (0, 1, 2 captured
+    // refs/words with arityLeft == 1, e.g. IO actions State# RealWorld# ->
+    // ...) to skip generic loops/branches. Lane-clearing parity
+    // (FAST_RUNTIME / f.checking) and the fuel YIELD below are untouched.
+    if (wLen == 1) {
+      f.w[0] = pw[0];
+    } else if (wLen == 2) {
+      f.w[0] = pw[0];
+      f.w[1] = pw[1];
+    } else if (wLen > 2) {
       System.arraycopy(pw, 0, f.w, 0, wLen);
     }
-    if (rLen > 0) {
+    if (rLen == 1) {
+      f.r[0] = pr[0];
+    } else if (rLen == 2) {
+      f.r[0] = pr[0];
+      f.r[1] = pr[1];
+    } else if (rLen > 2) {
       System.arraycopy(pr, 0, f.r, 0, rLen);
     }
     if (FAST_RUNTIME && !f.checking) {
