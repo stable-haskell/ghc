@@ -213,7 +213,9 @@ public final class BoundTaskHelper {
         err = errno;
       }
       synchronized (RtsLock.LOCK) {
-        f.w[0] = rc;
+        // W14-2 WE-2: f may be parked (unmounted); stage through the
+        // handoff slot so the dispatch mount restores it to w[0].
+        f.writeHandoffWord0(rc);
         if (rc == -1L) {
           f.deviceErrno = err;
         }

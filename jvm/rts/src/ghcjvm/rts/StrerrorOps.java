@@ -640,7 +640,10 @@ public final class StrerrorOps {
           return;
         }
         Fiber fiber = waiter.fiber;
-        fiber.w[0] = rc;
+        // W14-2 WE-2: the fiber is parked (unmounted) here; stage the
+        // answer through the handoff slot so the dispatch mount restores
+        // it to w[0]. A direct w[0] write would AIOOBE on UNMOUNTED_W.
+        fiber.writeHandoffWord0(rc);
         if (fiber.scheduler != null) {
           // Null handoff slot: the answer is the word in w[0], not r[0].
           fiber.scheduler.postToOwner(

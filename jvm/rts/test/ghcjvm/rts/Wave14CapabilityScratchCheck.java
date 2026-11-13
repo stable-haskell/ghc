@@ -805,6 +805,174 @@ public final class Wave14CapabilityScratchCheck {
         "mount must restore the full extent and clear savedR");
   }
 
+  // ---------------------------------- W14-fix2 SAFE strerror roundtrip
+
+  /**
+   * W14-fix2 P1: a scheduled fiber parks for a SAFE {@code strerror} call
+   * and the lane worker completes it while the fiber is unmounted. The
+   * worker must stage the INT32 answer through {@link
+   * Fiber#writeHandoffWord0} under {@link RtsLock#LOCK}: a direct {@code
+   * fiber.w[0] = rc} throws on the zero-length {@link Fiber#UNMOUNTED_W}
+   * lanes, the completion never posts, and the fiber strands {@code
+   * BLOCKED}. The entry runs mounted, stages live registers, and parks;
+   * the resume captures the answer plus the preserved registers while
+   * still mounted, before DONE release drops the lanes. Live {@code r[1]}
+   * / {@code w[1]} must survive the hop untouched and the message buffer
+   * must carry a NUL-terminated C string.
+   */
+  private static final class StrerrorRoundtrip extends Code {
+    final NativeSegment seg;
+    final int errnum;
+    final Info reqInfo;
+    final Info resumeInfo;
+    Object liveRef;
+    int requestStatus = Integer.MIN_VALUE;
+    // Park-phase snapshot taken synchronously in run(0) right after
+    // request() returns: the worker can complete fast enough that the
+    // dispatching step applies the wake before this thread's next line,
+    // so post-step reads of state/blockedOn/waitToken would race.
+    // Only owner paths mutate these fields, hence the capture is exact.
+    FiberState parkedState;
+    boolean parkedMounted = true;
+    Object parkedBlockedOn;
+    Object parkedWaitToken;
+    boolean parkedOnRunq = true;
+    long seenW0 = Long.MIN_VALUE;
+    Object seenR1;
+    long seenW1 = Long.MIN_VALUE;
+
+    StrerrorRoundtrip(NativeSegment seg, int errnum) {
+      this.seg = seg;
+      this.errnum = errnum;
+      this.reqInfo =
+          Info.block(this, 0, Abi.RETURN_POINT, "w14-strerror-req", 0, 1, 0, 0);
+      this.resumeInfo =
+          Info.block(this, 1, Abi.RETURN_POINT, "w14-strerror-resume", 2, 2, 0, 0);
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? resumeInfo : reqInfo;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 1) {
+        seenW0 = f.w[0];
+        seenR1 = f.r[1];
+        seenW1 = f.w[1];
+        return Abi.DONE;
+      }
+      liveRef = box("w14-strerror-live");
+      f.r[1] = liveRef;
+      f.w[1] = 0x1234_5678_9ABL;
+      f.next = resumeInfo;
+      int st = StrerrorOps.request(f, errnum, Addr.nativeAddr(seg, 0), 512);
+      requestStatus = st;
+      parkedState = f.state;
+      parkedMounted = f.isMounted();
+      parkedBlockedOn = f.blockedOn;
+      parkedWaitToken = f.waitToken;
+      parkedOnRunq = f.scheduler.caps.get(f.capId).runq.contains(f);
+      return st;
+    }
+  }
+
+  private static void scheduledStrerrorRoundtrip() {
+    Scheduler s = new Scheduler(1);
+    NativeSegment seg = new NativeSegment(512);
+    try {
+      for (int i = 0; i < 512; i++) {
+        seg.setByte(i, (byte) 0xA5);
+      }
+      DeviceErrno.set(DeviceErrno.EBADF);
+      Fiber parent = s.newRoot(0, 1000, 100, false, DONE_INFO, false);
+      StrerrorRoundtrip code = new StrerrorRoundtrip(seg, 2);
+      Fiber f =
+          s.forkConfigured(parent, code.reqInfo, box("w14-strerror-action"), 0, false);
+      int dispatchGuard = 20;
+      while (code.requestStatus == Integer.MIN_VALUE && dispatchGuard-- > 0) {
+        s.stepCapability(0);
+      }
+      check(
+          "w14.strerror-block",
+          code.requestStatus == Abi.BLOCK,
+          "request must park (status=" + code.requestStatus + ")");
+      check(
+          "w14.strerror-parked",
+          code.parkedState == FiberState.BLOCKED
+              && !code.parkedMounted
+              && !code.parkedOnRunq
+              && code.parkedBlockedOn == StrerrorOps.LANE,
+          "state=" + code.parkedState + " mounted=" + code.parkedMounted
+              + " onRunq=" + code.parkedOnRunq + " blockedOn=" + code.parkedBlockedOn);
+      check(
+          "w14.strerror-edge",
+          code.parkedWaitToken instanceof WaitEdge edge
+              && edge.kind == WaitEdge.Kind.SAFE_STRERROR,
+          "token=" + code.parkedWaitToken);
+      long deadline = System.nanoTime() + 5_000_000_000L;
+      boolean parked = true;
+      while (parked && System.nanoTime() < deadline) {
+        s.caps.get(0).drainInbox();
+        synchronized (RtsLock.LOCK) {
+          parked = f.state == FiberState.BLOCKED;
+        }
+        if (parked) {
+          java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+        }
+      }
+      check(
+          "w14.strerror-completed",
+          !parked,
+          "worker completion never woke the fiber (state=" + f.state + ")");
+      int guard = 10;
+      while (f.state != FiberState.DONE && guard-- > 0) {
+        s.stepCapability(0);
+      }
+      check(
+          "w14.strerror-done",
+          f.state == FiberState.DONE
+              && f.blockedOn == null
+              && f.waitToken == null
+              && f.faultMessage() == null,
+          "state=" + f.state + " fault=" + f.faultMessage());
+      check("w14.strerror-w0", code.seenW0 == 0L, "w0=" + code.seenW0);
+      check(
+          "w14.strerror-live-ref",
+          code.seenR1 == code.liveRef,
+          "live r[1] did not survive the unmounted hop");
+      check(
+          "w14.strerror-live-word",
+          code.seenW1 == 0x1234_5678_9ABL,
+          "w1=" + code.seenW1);
+      int nul = -1;
+      for (int i = 0; i < 512; i++) {
+        if (seg.getByte(i) == 0) {
+          nul = i;
+          break;
+        }
+      }
+      check("w14.strerror-message-nul", nul > 0, "nul=" + nul);
+      check(
+          "w14.strerror-errno",
+          DeviceErrno.get() == DeviceErrno.EBADF,
+          "errno=" + DeviceErrno.get());
+      check(
+          "w14.strerror-cancel-lost",
+          StrerrorOps.LANE.cancel(f, f.waitToken) == CancelResult.LOST,
+          "post-completion cancel is not LOST");
+    } finally {
+      seg.close();
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // Never bound.
+      }
+      s.shutdown();
+    }
+  }
+
   // ---------------------------------------------------------------- main
 
   public static void main(String[] args) throws Exception {
@@ -817,6 +985,7 @@ public final class Wave14CapabilityScratchCheck {
     doneStorageGcRelease();
     underflowUnmountedCapacity();
     gcRetention();
+    scheduledStrerrorRoundtrip();
     System.out.println("wave14-cases " + passed);
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);

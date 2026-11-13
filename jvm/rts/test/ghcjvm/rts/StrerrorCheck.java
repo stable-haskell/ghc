@@ -716,26 +716,102 @@ public final class StrerrorCheck {
     }
   }
 
+  /**
+   * Scheduled-fiber request/resume leg (W14-2): the entry runs mounted on
+   * the capability scratch, stages live registers, parks (unmounting to
+   * the zero-length lanes), and the resume captures the worker-staged
+   * answer plus the preserved registers while still mounted, before
+   * returning DONE. Post-DONE the lanes are detached and released, so the
+   * captures are the only observable record — same values, same
+   * assertions as the direct-register reads they replace.
+   */
+  private static final class ScheduledStrerror extends Code {
+    final NativeSegment seg;
+    final int errnum;
+    final Info reqInfo;
+    final Info resumeInfo;
+    Object liveRef;
+    int requestStatus = Integer.MIN_VALUE;
+    // Park-phase snapshot taken synchronously in run(0) right after
+    // request() returns: the worker can complete fast enough that the
+    // dispatching step applies the wake before this thread's next line,
+    // so post-step reads of state/blockedOn/waitToken would race.
+    // Only owner paths mutate these fields, hence the capture is exact.
+    FiberState parkedState;
+    boolean parkedMounted = true;
+    Object parkedBlockedOn;
+    Object parkedWaitToken;
+    boolean parkedOnRunq = true;
+    long seenW0 = Long.MIN_VALUE;
+    Object seenR1;
+    long seenW1 = Long.MIN_VALUE;
+
+    ScheduledStrerror(NativeSegment seg, int errnum) {
+      this.seg = seg;
+      this.errnum = errnum;
+      this.reqInfo =
+          Info.block(this, 0, Abi.RETURN_POINT, "strerror-roundtrip-req", 0, 1, 0, 0);
+      this.resumeInfo =
+          Info.block(this, 1, Abi.RETURN_POINT, "strerror-roundtrip-resume", 2, 2, 0, 0);
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? resumeInfo : reqInfo;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 1) {
+        seenW0 = f.w[0];
+        seenR1 = f.r[1];
+        seenW1 = f.w[1];
+        return Abi.DONE;
+      }
+      liveRef = new Object();
+      f.r[1] = liveRef;
+      f.w[1] = 0x1234_5678_9ABL;
+      f.next = resumeInfo;
+      int st = StrerrorOps.request(f, errnum, Addr.nativeAddr(seg, 0), 512);
+      requestStatus = st;
+      parkedState = f.state;
+      parkedMounted = f.isMounted();
+      parkedBlockedOn = f.blockedOn;
+      parkedWaitToken = f.waitToken;
+      parkedOnRunq = f.scheduler.caps.get(f.capId).runq.contains(f);
+      return st;
+    }
+  }
+
   private static void roundtripOnce(Scheduler s, int errnum, long expectW0, String tag) {
     NativeSegment msg = new NativeSegment(512);
     try {
-      Fiber f = s.newFiber(0);
-      f.next = ContinueResume.frame();
-      Object liveRef = new Object();
-      f.r[1] = liveRef;
-      f.w[1] = 0x1234_5678_9ABL;
       fillSentinel(msg, 0, 512);
       DeviceErrno.set(DeviceErrno.EBADF);
-      int st = StrerrorOps.request(f, errnum, Addr.nativeAddr(msg, 0), 512);
-      check("roundtrip." + tag + ".block", st == Abi.BLOCK, "st=" + st);
+      // A scheduled fiber: unmounted until the dispatch mount, parked
+      // (unmounted) across the worker hop, remounted for the resume.
+      // StrerrorOps.request is an in-block primop entrypoint, so it runs
+      // inside the mounted entry block, not directly on this thread.
+      Fiber parent = s.newRoot(0, 1000, 100, false, ContinueResume.frame(), false);
+      ScheduledStrerror code = new ScheduledStrerror(msg, errnum);
+      Fiber f = s.forkConfigured(parent, code.reqInfo, tag, 0, false);
+      int dispatchGuard = 20;
+      while (code.requestStatus == Integer.MIN_VALUE && dispatchGuard-- > 0) {
+        s.stepCapability(0);
+      }
+      check("roundtrip." + tag + ".block",
+          code.requestStatus == Abi.BLOCK, "st=" + code.requestStatus);
       check("roundtrip." + tag + ".parked",
-          f.state == FiberState.BLOCKED && !s.caps.get(0).runq.contains(f),
-          "state=" + f.state);
-      check("roundtrip." + tag + ".blocked-on-lane", f.blockedOn == StrerrorOps.LANE,
-          String.valueOf(f.blockedOn));
+          code.parkedState == FiberState.BLOCKED && !code.parkedMounted && !code.parkedOnRunq,
+          "state=" + code.parkedState + " mounted=" + code.parkedMounted
+              + " onRunq=" + code.parkedOnRunq);
+      check("roundtrip." + tag + ".blocked-on-lane",
+          code.parkedBlockedOn == StrerrorOps.LANE,
+          String.valueOf(code.parkedBlockedOn));
       check("roundtrip." + tag + ".edge-kind",
-          f.waitToken instanceof WaitEdge edge && edge.kind == WaitEdge.Kind.SAFE_STRERROR,
-          String.valueOf(f.waitToken));
+          code.parkedWaitToken instanceof WaitEdge edge
+              && edge.kind == WaitEdge.Kind.SAFE_STRERROR,
+          String.valueOf(code.parkedWaitToken));
       long deadline = System.nanoTime() + 5_000_000_000L;
       boolean parked = true;
       while (parked && System.nanoTime() < deadline) {
@@ -753,12 +829,13 @@ public final class StrerrorCheck {
         s.stepCapability(0);
       }
       check("roundtrip." + tag + ".resume-done",
-          f.state == FiberState.DONE && f.blockedOn == null && f.waitToken == null,
-          "state=" + f.state);
-      check("roundtrip." + tag + ".w0", f.w[0] == expectW0, "w0=" + f.w[0]);
-      check("roundtrip." + tag + ".live-ref", f.r[1] == liveRef, "ref moved");
-      check("roundtrip." + tag + ".live-word", f.w[1] == 0x1234_5678_9ABL,
-          "w1=" + f.w[1]);
+          f.state == FiberState.DONE && f.blockedOn == null && f.waitToken == null
+              && f.faultMessage() == null,
+          "state=" + f.state + " fault=" + f.faultMessage());
+      check("roundtrip." + tag + ".w0", code.seenW0 == expectW0, "w0=" + code.seenW0);
+      check("roundtrip." + tag + ".live-ref", code.seenR1 == code.liveRef, "ref moved");
+      check("roundtrip." + tag + ".live-word", code.seenW1 == 0x1234_5678_9ABL,
+          "w1=" + code.seenW1);
       byte[] bytes = readBytes(msg, 0, 512);
       int nul = -1;
       for (int i = 0; i < bytes.length; i++) {
