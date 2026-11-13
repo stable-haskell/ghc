@@ -101,6 +101,78 @@ checkable; detached-Addr safety/address tests preserved.
   independent native captures + mid-run materialization + joined
   aliases; `rts-test` + `compiler-test` + bytearray conformance.
 
+## Amendment (2026-11-13): D2a SP_NO_PIN_OR_SHRINK Speculative Unpinned Fast Path
+
+Wave 11 JFR profiling on `aarch64-darwin-3`
+(`bytearray-compare-copy:{copy,eq}`) showed `ByteArray.writeInt8` +
+`ByteArray.readInt8` consuming **31.4% of total runtime** solely due to
+`synchronized (pin)` acquisition on every scalar access.
+
+### Why D2 required `synchronized (pin)` on plain paths
+
+- **B2:** concurrent `pin()` copies `words[] -> nativeView` while an
+  unlocked plain `writeInt*` lands in the now-dead `words[]` (lost write).
+- **B3:** `BA-L7` `shrinkMutableByteArray#` zeroes the dropped tail while a
+  racing writer scribbles it back (tail-conservation break, visible after an
+  in-capacity regrow).
+- **B4:** narrow 8/16-bit CAS runs a 32-bit cover read-modify-write on the
+  padded envelope while a plain `writeInt8`/`writeInt16` touches the same
+  cover word.
+
+### Why the amendment is sound
+
+1. Before the **first** `pin()` on an initially-unpinned non-frozen array
+   (`!frozen && !pin.pinned`), before `shrink(int)` / `resize(int)`, and
+   before the first heap narrow-cover step (`caxInt8` / `caxInt16` with
+   `!frozen && !pin.pinned`), `ByteArray` calls
+   `RtsSwitchPoints.invalidateNoPinOrShrink()` and then drains the
+   `ByteArray` epoch (`awaitFastQuiescence`) **before** entering
+   `synchronized (pin)` and mutating state.
+2. The epoch is the retirement mechanism. Every fast op enters a striped
+   slot (volatile RMW) and only then re-checks the guard; a lifecycle op
+   writes the guard false and then spins until every slot is zero. An op
+   whose re-check read true entered before the guard died, so the scan
+   observes its slot and the mutation waits for its exit — a preempted
+   writer is resumed and drained through the same wait, never past it.
+   Late entrants read the dead guard and take D2. (A bare
+   `SwitchPoint.invalidateAll` does NOT retire in-flight straight-line
+   stores — exhibited by the B3 stress during development — so the
+   safepoint is defense-in-depth for MH-gated code, not the barrier; the
+   epoch wait is. Enter/exit are volatile RMWs and a zero scan
+   happens-after every drained store, so drained stores happen-before the
+   mutation.)
+3. Once invalidated, all subsequent accesses take D2's exact `synchronized
+   (pin)` path (zero B2/B3 window). Fast paths never throw, so
+   frozen/bounds/lifted precedence stays exactly D2's: any doubt (dead
+   guard on entry or re-check, pinned allocation, possible lifted owner,
+   frozen destination, range doubt) falls through to the D2 body.
+4. Arrays allocated ALREADY pinned (`newPinned` / `newAlignedPinned`,
+   `pin.pinned == true` from construction) NEVER take the fast path while
+   pinned (the `!pin.pinned` check rejects them immediately). After a later
+   `unpin()`-to-heap flip they may take it on the freshly migrated, stable
+   heap state (`unpin()` flips no guard because no other array's
+   representation changes).
+5. Frozen arrays still refuse writes on both paths (`mutate()` first on the
+   D2 body; the fast probe treats any frozen doubt as "take D2").
+6. **B4 closure (INV-RTS-004 / BA-L1..BA-L8 / NarrowByteArrayCasCheck):**
+   plain 8/16-bit fast writes are single-width segment stores (never
+   `words[]` read-modify-write), so disjoint lanes stay clean; the first
+   heap narrow-cover CX invalidates and drains first, and a straggler past
+   the transition merely fails the cover CX and retries (atomic RMW, never
+   a lost update). The ten D4 word/32/64 SC atomic methods keep their exact
+   volatile `VH_I32_ATOMIC` / `VH_I64_ATOMIC` / `synchronized (pin)`
+   contract, so SC total order (BA-L1..BA-L8) is untouched. `resize(int)`
+   is hooked like `shrink(int)` because its in-place path carries the same
+   zeroing/length mutation.
+
+### Fallback
+
+Any guard doubt, pinned allocation, possible lifted owner, frozen
+destination, or range doubt falls through to the exact D2 `synchronized
+(pin)` body. After the first invalidation the guard is permanently false
+(idempotent; reset only under `RtsSwitchPoints.resetForTests` for isolated
+unit tests), so steady-state post-pin/shrink behavior is bit-for-bit D2.
+
 ## Alternatives considered
 
 - `byte[]` atomic views: FACTUALLY UNSUPPORTED on the pinned JDK
