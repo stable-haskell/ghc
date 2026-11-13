@@ -32,44 +32,84 @@ public final class ByteArrayOps {
   }
 
   public static long isPinned(Object ba) {
+    return isPinned(asBA(ba));
+  }
+
+  public static long isPinned(ByteArray ba) {
     return asBA(ba).isPinned() ? 1L : 0L;
   }
 
   public static long isWeaklyPinned(Object ba) {
+    return isWeaklyPinned(asBA(ba));
+  }
+
+  public static long isWeaklyPinned(ByteArray ba) {
     return asBA(ba).isWeaklyPinned() ? 1L : 0L;
   }
 
   /** Mutable pinned storage only; no silent pinning or frozen snapshot. */
   public static Addr mutableByteArrayContents(Object ba) {
+    return mutableByteArrayContents(asBA(ba));
+  }
+
+  public static Addr mutableByteArrayContents(ByteArray ba) {
     return asBA(ba).mutableContents();
   }
 
   /** Frozen pinned storage only; retains the writable canonical Addr view. */
   public static Addr byteArrayContents(Object ba) {
+    return byteArrayContents(asBA(ba));
+  }
+
+  public static Addr byteArrayContents(ByteArray ba) {
     return asBA(ba).immutableContents();
   }
 
   public static void shrink(Object ba, long n) {
+    shrink(asBA(ba), n);
+  }
+
+  public static void shrink(ByteArray ba, long n) {
     asBA(ba).shrink(checkSize(n));
   }
 
   public static ByteArray resize(Object ba, long n) {
+    return resize(asBA(ba), n);
+  }
+
+  public static ByteArray resize(ByteArray ba, long n) {
     return asBA(ba).resize(checkSize(n));
   }
 
   public static ByteArray freeze(Object ba) {
+    return freeze(asBA(ba));
+  }
+
+  public static ByteArray freeze(ByteArray ba) {
     return asBA(ba).freeze();
   }
 
   public static ByteArray thaw(Object ba) {
+    return thaw(asBA(ba));
+  }
+
+  public static ByteArray thaw(ByteArray ba) {
     return asBA(ba).thaw();
   }
 
   public static long sizeof(Object ba) {
+    return sizeof(asBA(ba));
+  }
+
+  public static long sizeof(ByteArray ba) {
     return asBA(ba).length();
   }
 
   public static void set(Object ba, long off, long len, long byteVal) {
+    set(asBA(ba), off, len, byteVal);
+  }
+
+  public static void set(ByteArray ba, long off, long len, long byteVal) {
     // D-122: no zero-length shortcut on the checked path: negative and
     // past-end offsets refuse via checkSize/setRange exactly as unchecked.
     asBA(ba).setRange(checkSize(off), checkSize(len), (byte) byteVal);
@@ -77,12 +117,15 @@ public final class ByteArrayOps {
 
   public static void copy(
       Object src, long srcOff, Object dst, long dstOff, long n) {
+    copy(asBA(src), srcOff, asBA(dst), dstOff, n);
+  }
+
+  public static void copy(
+      ByteArray src, long srcOff, ByteArray dst, long dstOff, long n) {
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      ByteArray s = asBA(src);
-      ByteArray d = asBA(dst);
       // D-122: no zero-length early return: the range validation below
       // still runs on empty ranges (end-exact OK, past-end refused).
-      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
+      if (n > 0 && asBA(src).isFrozen() && asBA(src).sharesStorageWith(asBA(dst))
           && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
       }
@@ -92,6 +135,11 @@ public final class ByteArrayOps {
 
   public static long compare(
       Object a, long aOff, Object b, long bOff, long n) {
+    return compare(asBA(a), aOff, asBA(b), bOff, n);
+  }
+
+  public static long compare(
+      ByteArray a, long aOff, ByteArray b, long bOff, long n) {
     // D-122: no zero-length shortcut on the checked path: negative and
     // past-end offsets refuse via checkSize/compare exactly as unchecked.
     return ByteArray.compare(
@@ -101,217 +149,441 @@ public final class ByteArrayOps {
   // --- byte index (Word8 / Int8 / Char as byte) ---
 
   public static long indexWord8(Object ba, long i) {
+    return indexWord8(asBA(ba), i);
+  }
+
+  public static long indexWord8(ByteArray ba, long i) {
     return asBA(ba).readInt8(checkSize(i)) & 0xffL;
   }
 
   public static long indexInt8(Object ba, long i) {
+    return indexInt8(asBA(ba), i);
+  }
+
+  public static long indexInt8(ByteArray ba, long i) {
     return asBA(ba).readInt8(checkSize(i));
   }
 
   public static void writeWord8(Object ba, long i, long v) {
+    writeWord8(asBA(ba), i, v);
+  }
+
+  public static void writeWord8(ByteArray ba, long i, long v) {
     asBA(ba).writeInt8(checkSize(i), (byte) v);
   }
 
   public static void writeInt8(Object ba, long i, long v) {
+    writeInt8(asBA(ba), i, v);
+  }
+
+  public static void writeInt8(ByteArray ba, long i, long v) {
     asBA(ba).writeInt8(checkSize(i), (byte) v);
   }
 
   // --- element-indexed widths (index in elements) ---
 
   public static long indexWord16(Object ba, long i) {
+    return indexWord16(asBA(ba), i);
+  }
+
+  public static long indexWord16(ByteArray ba, long i) {
     return asBA(ba).readInt16(elem(i, 2)) & 0xffffL;
   }
 
   public static long indexInt16(Object ba, long i) {
+    return indexInt16(asBA(ba), i);
+  }
+
+  public static long indexInt16(ByteArray ba, long i) {
     return asBA(ba).readInt16(elem(i, 2));
   }
 
   public static void writeWord16(Object ba, long i, long v) {
+    writeWord16(asBA(ba), i, v);
+  }
+
+  public static void writeWord16(ByteArray ba, long i, long v) {
     asBA(ba).writeInt16(elem(i, 2), (short) v);
   }
 
   public static void writeInt16(Object ba, long i, long v) {
+    writeInt16(asBA(ba), i, v);
+  }
+
+  public static void writeInt16(ByteArray ba, long i, long v) {
     asBA(ba).writeInt16(elem(i, 2), (short) v);
   }
 
   public static long indexWord32(Object ba, long i) {
+    return indexWord32(asBA(ba), i);
+  }
+
+  public static long indexWord32(ByteArray ba, long i) {
     return asBA(ba).readInt32(elem(i, 4)) & 0xffffffffL;
   }
 
   public static long indexInt32(Object ba, long i) {
+    return indexInt32(asBA(ba), i);
+  }
+
+  public static long indexInt32(ByteArray ba, long i) {
     return asBA(ba).readInt32(elem(i, 4));
   }
 
   public static void writeWord32(Object ba, long i, long v) {
+    writeWord32(asBA(ba), i, v);
+  }
+
+  public static void writeWord32(ByteArray ba, long i, long v) {
     asBA(ba).writeInt32(elem(i, 4), (int) v);
   }
 
   public static void writeInt32(Object ba, long i, long v) {
+    writeInt32(asBA(ba), i, v);
+  }
+
+  public static void writeInt32(ByteArray ba, long i, long v) {
     asBA(ba).writeInt32(elem(i, 4), (int) v);
   }
 
   public static long indexWord64(Object ba, long i) {
+    return indexWord64(asBA(ba), i);
+  }
+
+  public static long indexWord64(ByteArray ba, long i) {
     return asBA(ba).readInt64(elem(i, 8));
   }
 
   public static long indexInt64(Object ba, long i) {
+    return indexInt64(asBA(ba), i);
+  }
+
+  public static long indexInt64(ByteArray ba, long i) {
     return asBA(ba).readInt64(elem(i, 8));
   }
 
   public static void writeWord64(Object ba, long i, long v) {
+    writeWord64(asBA(ba), i, v);
+  }
+
+  public static void writeWord64(ByteArray ba, long i, long v) {
     asBA(ba).writeInt64(elem(i, 8), v);
   }
 
   public static void writeInt64(Object ba, long i, long v) {
+    writeInt64(asBA(ba), i, v);
+  }
+
+  public static void writeInt64(ByteArray ba, long i, long v) {
     asBA(ba).writeInt64(elem(i, 8), v);
   }
 
   public static long indexWord(Object ba, long i) {
+    return indexWord(asBA(ba), i);
+  }
+
+  public static long indexWord(ByteArray ba, long i) {
     return indexWord64(ba, i);
   }
 
   public static long indexInt(Object ba, long i) {
+    return indexInt(asBA(ba), i);
+  }
+
+  public static long indexInt(ByteArray ba, long i) {
     return indexInt64(ba, i);
   }
 
   public static void writeWord(Object ba, long i, long v) {
+    writeWord(asBA(ba), i, v);
+  }
+
+  public static void writeWord(ByteArray ba, long i, long v) {
     writeWord64(ba, i, v);
   }
 
   public static void writeInt(Object ba, long i, long v) {
+    writeInt(asBA(ba), i, v);
+  }
+
+  public static void writeInt(ByteArray ba, long i, long v) {
     writeInt64(ba, i, v);
   }
 
   public static long indexFloatBits(Object ba, long i) {
+    return indexFloatBits(asBA(ba), i);
+  }
+
+  public static long indexFloatBits(ByteArray ba, long i) {
     return Float.floatToRawIntBits(asBA(ba).readFloat(elem(i, 4))) & 0xffffffffL;
   }
 
   public static void writeFloatBits(Object ba, long i, long bits) {
+    writeFloatBits(asBA(ba), i, bits);
+  }
+
+  public static void writeFloatBits(ByteArray ba, long i, long bits) {
     asBA(ba).writeFloat(elem(i, 4), Float.intBitsToFloat((int) bits));
   }
 
   public static long indexDoubleBits(Object ba, long i) {
+    return indexDoubleBits(asBA(ba), i);
+  }
+
+  public static long indexDoubleBits(ByteArray ba, long i) {
     return Double.doubleToRawLongBits(asBA(ba).readDouble(elem(i, 8)));
   }
 
   public static void writeDoubleBits(Object ba, long i, long bits) {
+    writeDoubleBits(asBA(ba), i, bits);
+  }
+
+  public static void writeDoubleBits(ByteArray ba, long i, long bits) {
     asBA(ba).writeDouble(elem(i, 8), Double.longBitsToDouble(bits));
   }
 
   public static long indexChar(Object ba, long i) {
+    return indexChar(asBA(ba), i);
+  }
+
+  public static long indexChar(ByteArray ba, long i) {
     // GHC CharArray# / indexCharArray#: 1-byte Latin-1 element (WideChar is 4).
     return indexWord8(ba, i);
   }
 
   public static void writeChar(Object ba, long i, long v) {
+    writeChar(asBA(ba), i, v);
+  }
+
+  public static void writeChar(ByteArray ba, long i, long v) {
     writeWord8(ba, i, v);
   }
 
   public static long indexWideChar(Object ba, long i) {
+    return indexWideChar(asBA(ba), i);
+  }
+
+  public static long indexWideChar(ByteArray ba, long i) {
     return indexWord32(ba, i);
   }
 
   public static void writeWideChar(Object ba, long i, long v) {
+    writeWideChar(asBA(ba), i, v);
+  }
+
+  public static void writeWideChar(ByteArray ba, long i, long v) {
     writeWord32(ba, i, v);
   }
 
   // --- Word8ArrayAs* (byte offset) ---
 
   public static long asWord16(Object ba, long off) {
+    return asWord16(asBA(ba), off);
+  }
+
+  public static long asWord16(ByteArray ba, long off) {
     return asBA(ba).readInt16(checkSize(off)) & 0xffffL;
   }
 
   public static long asInt16(Object ba, long off) {
+    return asInt16(asBA(ba), off);
+  }
+
+  public static long asInt16(ByteArray ba, long off) {
     return asBA(ba).readInt16(checkSize(off));
   }
 
   public static void writeAsWord16(Object ba, long off, long v) {
+    writeAsWord16(asBA(ba), off, v);
+  }
+
+  public static void writeAsWord16(ByteArray ba, long off, long v) {
     asBA(ba).writeInt16(checkSize(off), (short) v);
   }
 
   public static void writeAsInt16(Object ba, long off, long v) {
+    writeAsInt16(asBA(ba), off, v);
+  }
+
+  public static void writeAsInt16(ByteArray ba, long off, long v) {
     asBA(ba).writeInt16(checkSize(off), (short) v);
   }
 
   public static long asWord32(Object ba, long off) {
+    return asWord32(asBA(ba), off);
+  }
+
+  public static long asWord32(ByteArray ba, long off) {
     return asBA(ba).readInt32(checkSize(off)) & 0xffffffffL;
   }
 
   public static long asInt32(Object ba, long off) {
+    return asInt32(asBA(ba), off);
+  }
+
+  public static long asInt32(ByteArray ba, long off) {
     return asBA(ba).readInt32(checkSize(off));
   }
 
   public static void writeAsWord32(Object ba, long off, long v) {
+    writeAsWord32(asBA(ba), off, v);
+  }
+
+  public static void writeAsWord32(ByteArray ba, long off, long v) {
     asBA(ba).writeInt32(checkSize(off), (int) v);
   }
 
   public static void writeAsInt32(Object ba, long off, long v) {
+    writeAsInt32(asBA(ba), off, v);
+  }
+
+  public static void writeAsInt32(ByteArray ba, long off, long v) {
     asBA(ba).writeInt32(checkSize(off), (int) v);
   }
 
   public static long asWord64(Object ba, long off) {
+    return asWord64(asBA(ba), off);
+  }
+
+  public static long asWord64(ByteArray ba, long off) {
     return asBA(ba).readInt64(checkSize(off));
   }
 
   public static long asInt64(Object ba, long off) {
+    return asInt64(asBA(ba), off);
+  }
+
+  public static long asInt64(ByteArray ba, long off) {
     return asBA(ba).readInt64(checkSize(off));
   }
 
   public static void writeAsWord64(Object ba, long off, long v) {
+    writeAsWord64(asBA(ba), off, v);
+  }
+
+  public static void writeAsWord64(ByteArray ba, long off, long v) {
     asBA(ba).writeInt64(checkSize(off), v);
   }
 
   public static void writeAsInt64(Object ba, long off, long v) {
+    writeAsInt64(asBA(ba), off, v);
+  }
+
+  public static void writeAsInt64(ByteArray ba, long off, long v) {
     asBA(ba).writeInt64(checkSize(off), v);
   }
 
   public static long asWord(Object ba, long off) {
+    return asWord(asBA(ba), off);
+  }
+
+  public static long asWord(ByteArray ba, long off) {
     return asWord64(ba, off);
   }
 
   public static long asInt(Object ba, long off) {
+    return asInt(asBA(ba), off);
+  }
+
+  public static long asInt(ByteArray ba, long off) {
     return asInt64(ba, off);
   }
 
   public static void writeAsWord(Object ba, long off, long v) {
+    writeAsWord(asBA(ba), off, v);
+  }
+
+  public static void writeAsWord(ByteArray ba, long off, long v) {
     writeAsWord64(ba, off, v);
   }
 
   public static void writeAsInt(Object ba, long off, long v) {
+    writeAsInt(asBA(ba), off, v);
+  }
+
+  public static void writeAsInt(ByteArray ba, long off, long v) {
     writeAsInt64(ba, off, v);
   }
 
   public static long asFloatBits(Object ba, long off) {
+    return asFloatBits(asBA(ba), off);
+  }
+
+  public static long asFloatBits(ByteArray ba, long off) {
     return Float.floatToRawIntBits(asBA(ba).readFloat(checkSize(off))) & 0xffffffffL;
   }
 
   public static void writeAsFloatBits(Object ba, long off, long bits) {
+    writeAsFloatBits(asBA(ba), off, bits);
+  }
+
+  public static void writeAsFloatBits(ByteArray ba, long off, long bits) {
     asBA(ba).writeFloat(checkSize(off), Float.intBitsToFloat((int) bits));
   }
 
   public static long asDoubleBits(Object ba, long off) {
+    return asDoubleBits(asBA(ba), off);
+  }
+
+  public static long asDoubleBits(ByteArray ba, long off) {
     return Double.doubleToRawLongBits(asBA(ba).readDouble(checkSize(off)));
   }
 
   public static void writeAsDoubleBits(Object ba, long off, long bits) {
+    writeAsDoubleBits(asBA(ba), off, bits);
+  }
+
+  public static void writeAsDoubleBits(ByteArray ba, long off, long bits) {
     asBA(ba).writeDouble(checkSize(off), Double.longBitsToDouble(bits));
   }
 
   public static long asChar(Object ba, long off) {
+    return asChar(asBA(ba), off);
+  }
+
+  public static long asChar(ByteArray ba, long off) {
     // Word8ArrayAsChar#: 1-byte read at a byte offset (zero-extended).
     return indexWord8(ba, off);
   }
 
   public static void writeAsChar(Object ba, long off, long v) {
+    writeAsChar(asBA(ba), off, v);
+  }
+
+  public static void writeAsChar(ByteArray ba, long off, long v) {
     writeWord8(ba, off, v);
   }
 
   public static long asWideChar(Object ba, long off) {
+    return asWideChar(asBA(ba), off);
+  }
+
+  public static long asWideChar(ByteArray ba, long off) {
     return asWord32(ba, off);
   }
 
   public static void writeAsWideChar(Object ba, long off, long v) {
+    writeAsWideChar(asBA(ba), off, v);
+  }
+
+  public static void writeAsWideChar(ByteArray ba, long off, long v) {
     writeAsWord32(ba, off, v);
+  }
+
+  // --- byte search (scanByte / elemIndex seam; D2b SWAR fast paths) ---
+
+  /**
+   * Offset of the first {@code needle} byte in {@code [off, off + len)},
+   * or {@code -1} when absent. The low 8 bits of {@code needle} select the
+   * lane. Out-of-logical ranges fault exactly like the other range-checked
+   * ops; frozen sources read identically.
+   */
+  public static long elemIndex(Object ba, long off, long len, long needle) {
+    return elemIndex(asBA(ba), off, len, needle);
+  }
+
+  public static long elemIndex(ByteArray ba, long off, long len, long needle) {
+    return asBA(ba).elemIndex(checkSize(off), checkSize(len), (byte) needle);
   }
 
   private static ByteArray asBA(Object o) {
@@ -336,14 +608,26 @@ public final class ByteArrayOps {
   // --- word/32/64 atomics (ADR 0022 D4; element-indexed lanes) ---
 
   public static long atomicReadWord(Object ba, long i) {
+    return atomicReadWord(asBA(ba), i);
+  }
+
+  public static long atomicReadWord(ByteArray ba, long i) {
     return asBA(ba).atomicReadWord(elem(i, 8));
   }
 
   public static void atomicWriteWord(Object ba, long i, long v) {
+    atomicWriteWord(asBA(ba), i, v);
+  }
+
+  public static void atomicWriteWord(ByteArray ba, long i, long v) {
     asBA(ba).atomicWriteWord(elem(i, 8), v);
   }
 
   public static long casWord(Object ba, long i, long expected, long desired) {
+    return casWord(asBA(ba), i, expected, desired);
+  }
+
+  public static long casWord(ByteArray ba, long i, long expected, long desired) {
     return asBA(ba).casWord(elem(i, 8), expected, desired);
   }
 
@@ -352,30 +636,58 @@ public final class ByteArrayOps {
    * lane value; the witness returns sign-extended to {@code long}.
    */
   public static long casInt32(Object ba, long i, long expected, long desired) {
+    return casInt32(asBA(ba), i, expected, desired);
+  }
+
+  public static long casInt32(ByteArray ba, long i, long expected, long desired) {
     return asBA(ba).casInt32(elem(i, 4), (int) expected, (int) desired);
   }
 
   public static long casInt64(Object ba, long i, long expected, long desired) {
+    return casInt64(asBA(ba), i, expected, desired);
+  }
+
+  public static long casInt64(ByteArray ba, long i, long expected, long desired) {
     return asBA(ba).casInt64(elem(i, 8), expected, desired);
   }
 
   public static long fetchAddWord(Object ba, long i, long v) {
+    return fetchAddWord(asBA(ba), i, v);
+  }
+
+  public static long fetchAddWord(ByteArray ba, long i, long v) {
     return asBA(ba).fetchAddWord(elem(i, 8), v);
   }
 
   public static long fetchSubWord(Object ba, long i, long v) {
+    return fetchSubWord(asBA(ba), i, v);
+  }
+
+  public static long fetchSubWord(ByteArray ba, long i, long v) {
     return asBA(ba).fetchSubWord(elem(i, 8), v);
   }
 
   public static long fetchAndWord(Object ba, long i, long v) {
+    return fetchAndWord(asBA(ba), i, v);
+  }
+
+  public static long fetchAndWord(ByteArray ba, long i, long v) {
     return asBA(ba).fetchAndWord(elem(i, 8), v);
   }
 
   public static long fetchOrWord(Object ba, long i, long v) {
+    return fetchOrWord(asBA(ba), i, v);
+  }
+
+  public static long fetchOrWord(ByteArray ba, long i, long v) {
     return asBA(ba).fetchOrWord(elem(i, 8), v);
   }
 
   public static long fetchXorWord(Object ba, long i, long v) {
+    return fetchXorWord(asBA(ba), i, v);
+  }
+
+  public static long fetchXorWord(ByteArray ba, long i, long v) {
     return asBA(ba).fetchXorWord(elem(i, 8), v);
   }
 

@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -40,7 +41,7 @@ import java.nio.ByteOrder;
  * frozen guard, logical bounds, representation selection, and every guest
  * R/W, bulk, lifecycle, atomic, and contents step on this array (explicit
  * monitor-HB strengthening; INV-RTS-004). No guest access runs outside
- * {@code synchronized (pin)}: {@code pin()}, {@code shrink()}, zero-tail
+ * {@code synchronized (ensurePin())}: {@code pin()}, {@code shrink()}, zero-tail
  * preservation, and overlapping self-copy are atomic under the monitor and
  * therefore race-free by construction. The W4-3 performance win lives
  * <em>inside</em> the monitor: scalar lanes use direct {@link MemorySegment}
@@ -70,8 +71,25 @@ import java.nio.ByteOrder;
  * straight-line stores; the epoch wait does). Late entrants see the dead
  * guard and take D2. Fast paths never throw: any doubt falls through to the
  * exact D2 locked body (frozen/bounds/lifted precedence unchanged).
- * Already-pinned allocations never fast-path ({@code !pin.pinned} check);
+ * Already-pinned allocations never fast-path ({@code Pin.pinned} check);
  * the ten D4 word/32/64 atomics stay on their exact volatile/locked seam.
+ *
+ * <p>ADR 0022 D2b (W16-3): three sound extensions. (1) Zero-fence
+ * single-capability direct path: exact-width lanes need no sub-word RMW, so
+ * while {@code SP_SINGLE_CAPABILITY && SP_NO_PIN_OR_SHRINK} both hold, a
+ * monitor-virgin unpinned array ({@code lengthOwner.pin == null}) runs
+ * scalar, {@link #length}, bulk, {@link #compare}, {@link #copy} and {@link
+ * #elemIndex} reads/writes straight on the heap segment with zero striped
+ * {@code EPOCH} fences. (2) Pinned-at-birth isolation: arrays allocated
+ * already pinned never entered the unpinned fast path, so still-pinned
+ * {@link #shrink(int)} / {@link #resize(int)} mutate under the monitor with
+ * no JVM-wide invalidation. (3) Loop/region-coalesced {@code EPOCH}
+ * bracketing ({@link #enterFastEpoch}/{@link #exitFastEpoch}) amortizes the
+ * two fences across a non-parking region under {@code -N > 1} while {@link
+ * #awaitFastQuiescence} still drains every in-flight region first.
+ * Allocation shape is 2 objects for unpinned birth ({@code ByteArray} +
+ * {@code long[] words}): the logical length is an inline {@code volatile
+ * int} on the owner and the {@code Pin} installs lazily via CAS.
  *
  * <p>ADR 0022 seam (D4): ten atomic entrypoints take int BYTE offsets and
  * refuse frozen arrays (including reads), unaligned lanes, and out-of-logical
@@ -115,15 +133,6 @@ public final class ByteArray {
   private static final VarHandle VH_F64_PLAIN =
       ValueLayout.JAVA_DOUBLE_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
 
-  /** Shared logical length so freeze aliases observe shrink (MM-8). */
-  private static final class Length {
-    volatile int value;
-
-    Length(int v) {
-      this.value = v;
-    }
-  }
-
   /**
    * Shared pin slot so freeze cannot fork pin ownership (MM-13). Lifecycle
    * transitions, contents-owner installation, guest accesses, and atomic ops
@@ -131,6 +140,14 @@ public final class ByteArray {
    */
   private static final class Pin {
     volatile boolean pinned;
+    /**
+     * D2b: true when this allocation was pinned from construction
+     * ({@code newPinned} / {@code newAlignedPinned}). Such arrays never
+     * entered the unpinned {@code heapSeg} fast path, so {@code shrink} /
+     * {@code resize} while still pinned mutate under the monitor without
+     * invalidating {@code SP_NO_PIN_OR_SHRINK} JVM-wide.
+     */
+    final boolean pinnedAtBirth;
     /** Effective alignment shared by freeze/thaw aliases of this allocation. */
     final long alignment;
     volatile ByteBuffer nativeView;
@@ -180,8 +197,13 @@ public final class ByteArray {
     Object atomicGate;
 
     Pin(boolean pinned, long alignment) {
+      this(pinned, alignment, false);
+    }
+
+    Pin(boolean pinned, long alignment, boolean pinnedAtBirth) {
       this.pinned = pinned;
       this.alignment = alignment;
+      this.pinnedAtBirth = pinnedAtBirth;
       this.nativeView = null;
       this.atomicView = null;
       this.nativeEnvelope = null;
@@ -235,9 +257,28 @@ public final class ByteArray {
       ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
   /** Exact byte capacity; never changes (freeze/shrink keep storage). */
   private final int capacity;
-  private final Length logical;
+  /**
+   * D2b: inline logical length (2-object allocation: no {@code Length} box).
+   * Only meaningful on the {@link #lengthOwner}; aliases delegate every
+   * length observation and mutation to the owner, so {@code freeze()} aliases
+   * still observe subsequent {@code shrink()} mutations identically to MM-8.
+   */
+  private volatile int inlineLength;
+  /**
+   * D2b: allocation that owns {@link #inlineLength} and the shared lazy
+   * {@link #pin} slot ({@code this} on fresh allocations; the frozen/thawed
+   * source on aliases, preserving MM-8/MM-13 alias sharing).
+   */
+  private final ByteArray lengthOwner;
   private final boolean frozen;
-  private final Pin pin;
+  /**
+   * D2b: lazily installed shared monitor slot ({@code null} on unpinned
+   * birth until the first {@code pin()} / monitor use, CAS-installed on the
+   * {@link #lengthOwner} so {@code freeze()} aliases always synchronize on
+   * the exact same {@code Pin}, preserving MM-13 and the ADR 0022 D2
+   * monitor-HB). Pinned allocations install eagerly at construction.
+   */
+  private volatile Pin pin;
 
   public ByteArray(int capacity) {
     this(capacity, false, 8L);
@@ -257,21 +298,25 @@ public final class ByteArray {
     }
     this.words = new long[ceilWords(capacity)];
     this.capacity = capacity;
-    this.logical = new Length(capacity);
+    this.lengthOwner = this;
+    this.inlineLength = capacity;
     this.frozen = false;
-    this.pin = new Pin(pinned, pinned ? alignment : 8L);
+    // D2b: unpinned birth installs no Pin (2-object allocation); pinned
+    // birth installs eagerly with pinnedAtBirth isolation.
+    this.pin = pinned ? new Pin(true, alignment, true) : null;
   }
 
   private ByteArray(
       long[] words, MemorySegment heapEnvelope, MemorySegment heapView, int capacity,
-      Length logical, boolean frozen, Pin pin) {
+      ByteArray lengthOwner, boolean frozen) {
     this.words = words;
     this.heapEnvelope = heapEnvelope;
     this.heapView = heapView;
     this.capacity = capacity;
-    this.logical = logical;
+    this.lengthOwner = lengthOwner;
     this.frozen = frozen;
-    this.pin = pin;
+    // Shared lazily on lengthOwner via ensurePin(); never installed here.
+    this.pin = null;
   }
 
   private MemorySegment heapEnvelope() {
@@ -286,7 +331,7 @@ public final class ByteArray {
   /**
    * Cached heap view (the {@code cachedHeapView} role): lazily initialized
    * once, then reused by every unaligned heap access under {@code
-   * synchronized (pin)} so no {@code MemorySegment.ofArray(words)} wrapper
+   * synchronized (ensurePin())} so no {@code MemorySegment.ofArray(words)} wrapper
    * is allocated per call. Volatile publication; callers always hold the Pin
    * monitor, so at most one view is installed.
    */
@@ -304,7 +349,7 @@ public final class ByteArray {
    * Lifecycle ops ({@link #pin}, {@link #shrink}, {@link #resize}, heap
    * {@link #caxInt8}/{@link #caxInt16}) invalidate the guard and then wait
    * for quiescence ({@link #awaitFastQuiescence}) BEFORE taking {@code
-   * synchronized (pin)}, so a fast store can never land after the
+   * synchronized (ensurePin())}, so a fast store can never land after the
    * pin-copy/shrink-zero it raced: every guard-true op entered its slot
    * before the guard died and drains before the mutation begins. Slots are
    * counters (collisions only wait longer); enter/exit are volatile RMWs,
@@ -321,9 +366,107 @@ public final class ByteArray {
   }
 
   /**
+   * D2b: VarHandle for the lazy shared {@link #pin} slot. Installed once via
+   * {@link #ensurePin} on the {@link #lengthOwner}; the {@code Pin} identity
+   * is then stable for the allocation's lifetime (only its fields mutate
+   * under the monitor), so cached reads stay valid.
+   */
+  private static final VarHandle VH_PIN;
+
+  static {
+    try {
+      VH_PIN = MethodHandles.lookup().findVarHandle(ByteArray.class, "pin", Pin.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /**
+   * D2b: the shared monitor slot, installing it on the {@link #lengthOwner}
+   * on first use. Freeze/thaw aliases delegate here, so every alias of one
+   * allocation always synchronizes on the exact same {@code Pin} (MM-13, D2
+   * monitor-HB). Idempotent; lock-free fast paths never call this (they only
+   * peek at {@code lengthOwner.pin}).
+   */
+  private Pin ensurePin() {
+    ByteArray o = lengthOwner;
+    Pin p = o.pin;
+    if (p != null) {
+      return p;
+    }
+    Pin fresh = new Pin(false, 8L, false);
+    Object won = VH_PIN.compareAndExchange(o, (Pin) null, fresh);
+    return won == null ? fresh : (Pin) won;
+  }
+
+  /**
+   * D2b: the shared slot for monitor-held bodies. Non-null whenever the
+   * caller holds the monitor returned by {@link #ensurePin}; null-tolerant
+   * (returns null) for defensive probes on paths whose contract already
+   * guarantees the monitor.
+   */
+  private Pin sharedPin() {
+    return lengthOwner.pin;
+  }
+
+  /**
+   * D2b zero-fence gate: true only for an array that has never touched a
+   * monitor or {@code pin()} ({@code lengthOwner.pin == null}) while both
+   * the single-capability and the no-pin-or-shrink speculations hold. A
+   * single capability thread cannot concurrently {@code pin()} / {@code
+   * shrink()} / {@code resize()} against its own straight-line byte op, and
+   * {@code SP_SINGLE_CAPABILITY} invalidates at a safepoint before any
+   * second capability or foreign callback thread starts, so the direct
+   * {@code heapSeg} access below needs zero striped {@code EPOCH} fences.
+   * With a null pin there is also no native owner, hence no lifted cells to
+   * scan. Any lifecycle doubt (late entrant, pinned, frozen destination on
+   * writes) falls through to the epoch or the exact D2 locked body.
+   */
+  private boolean zeroFence() {
+    return lengthOwner.pin == null
+        && RtsSwitchPoints.isSingleCapability()
+        && RtsSwitchPoints.isNoPinOrShrink();
+  }
+
+  /**
+   * D2b loop/region-coalesced {@code EPOCH} bracketing for non-parking
+   * straight-line regions under {@code -N > 1}. Enters one striped slot and
+   * re-checks the guard (the same enter/re-check protocol as every per-access
+   * fast path); a lifecycle op's {@link #awaitFastQuiescence} still drains
+   * every in-flight region before {@code pin()} / {@code shrink()} mutates
+   * state (zero {@code B2}/{@code B3} window) while the two fences amortize
+   * across the whole region instead of per access. Returns the slot to pass
+   * to {@link #exitFastEpoch}, or {@code -1} when the guard is already dead
+   * (caller takes the exact D2 locked body).
+   */
+  public static int enterFastEpoch() {
+    if (!RtsSwitchPoints.isNoPinOrShrink()) {
+      return -1;
+    }
+    int slot = epochSlot();
+    EPOCH.getAndIncrement(slot);
+    if (!RtsSwitchPoints.isNoPinOrShrink()) {
+      EPOCH.getAndDecrement(slot);
+      return -1;
+    }
+    return slot;
+  }
+
+  /**
+   * D2b: exits a region entered via {@link #enterFastEpoch}. Ignores
+   * negative slots (guard-dead probes), so {@code try/finally} bracketing is
+   * unconditional.
+   */
+  public static void exitFastEpoch(int slot) {
+    if (slot >= 0 && slot < EPOCH_SLOTS) {
+      EPOCH.getAndDecrement(slot);
+    }
+  }
+
+  /**
    * D2a quiescence: spin until no thread is inside a fast unpinned op.
    * Called by lifecycle ops after invalidation and before {@code
-   * synchronized (pin)}. Fast ops are bounded straight-line/bulk segment
+   * synchronized (ensurePin())}. Fast ops are bounded straight-line/bulk segment
    * transfers that never block, so the wait ends when preempted entrants
    * resume and exit (liveness equivalent to waiting for a descheduled lock
    * holder). Lifecycle ops are rare; the 64 volatile reads are negligible
@@ -350,13 +493,19 @@ public final class ByteArray {
    * returns {@code null} so the caller falls through to the D2 body.
    */
   private MemorySegment heapViewFast() {
-    if (pin.pinned) {
-      return null;
-    }
-    // Lifted cells live only on pinned owners; a non-null owner means the
-    // precise intersect scan (slow path) is owed.
-    if (pin.nativeOwner != null) {
-      return null;
+    // D2b: null pin means unpinned birth with no monitor history (hence no
+    // native owner and no lifted cells). A present pin must be unpinned with
+    // no borrowed owner to serve the lock-free path.
+    Pin p = lengthOwner.pin;
+    if (p != null) {
+      if (p.pinned) {
+        return null;
+      }
+      // Lifted cells live only on pinned owners; a non-null owner means the
+      // precise intersect scan (slow path) is owed.
+      if (p.nativeOwner != null) {
+        return null;
+      }
     }
     MemorySegment view = heapView;
     if (view == null) {
@@ -381,6 +530,11 @@ public final class ByteArray {
   }
 
   public int length() {
+    // D2b: zero-fence single-capability read (one volatile int load, no
+    // striped EPOCH RMWs). D2a epoch path below stays for -N > 1.
+    if (zeroFence()) {
+      return lengthOwner.inlineLength;
+    }
     // D2a: the logical length is immutable for in-epoch readers (only
     // shrink/resize mutate it, and both invalidate and drain the epoch
     // first); the post-enter re-check rejects late entrants.
@@ -388,15 +542,18 @@ public final class ByteArray {
       int slot = epochSlot();
       EPOCH.getAndIncrement(slot);
       try {
-        if (RtsSwitchPoints.isNoPinOrShrink() && !pin.pinned) {
-          return logical.value;
+        if (RtsSwitchPoints.isNoPinOrShrink()) {
+          MemorySegment fast = heapViewFast();
+          if (fast != null) {
+            return lengthOwner.inlineLength;
+          }
         }
       } finally {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
-      return logical.value;
+    synchronized (ensurePin()) {
+      return lengthOwner.inlineLength;
     }
   }
 
@@ -416,8 +573,8 @@ public final class ByteArray {
     if (addr == null || addr.profile() != Addr.Profile.NATIVE) {
       return false;
     }
-    synchronized (pin) {
-      return pin.nativeOwner != null && pin.nativeOwner == addr.owner;
+    synchronized (ensurePin()) {
+      return sharedPin().nativeOwner != null && sharedPin().nativeOwner == addr.owner;
     }
   }
 
@@ -431,8 +588,8 @@ public final class ByteArray {
    * Requires the shared Pin monitor.
    */
   NativeSegment nativeSegment() {
-    synchronized (pin) {
-      return pin.nativeOwner;
+    synchronized (ensurePin()) {
+      return sharedPin().nativeOwner;
     }
   }
 
@@ -449,38 +606,38 @@ public final class ByteArray {
    * Requires the shared Pin monitor.
    */
   void markNativeTouched() {
-    synchronized (pin) {
-      if (!pin.pinned) {
+    synchronized (ensurePin()) {
+      if (!sharedPin().pinned) {
         return;
       }
-      if (pin.nativeOwner != null) {
-        pin.nativeOwner.markNativeTouched();
+      if (sharedPin().nativeOwner != null) {
+        sharedPin().nativeOwner.markNativeTouched();
         return;
       }
-      if (pin.nativeView != null) {
+      if (sharedPin().nativeView != null) {
         try {
-          pin.nativeOwner = NativeSegment.borrowPinnedBuffer(
-              pin.nativeView, new AtomicStorage(pin.atomicEnvelope, pin.atomicGate));
-          pin.nativeOwner.markNativeTouched();
+          sharedPin().nativeOwner = NativeSegment.borrowPinnedBuffer(
+              sharedPin().nativeView, new AtomicStorage(sharedPin().atomicEnvelope, sharedPin().atomicGate));
+          sharedPin().nativeOwner.markNativeTouched();
           return;
         } catch (RuntimeException ignored) {
           // Fall through to the sticky flag.
         }
       }
-      pin.nativeTouched = true;
+      sharedPin().nativeTouched = true;
     }
   }
 
   public boolean isPinned() {
-    synchronized (pin) {
-      return pin.pinned;
+    synchronized (ensurePin()) {
+      return sharedPin().pinned;
     }
   }
 
   /** Weakly-pinned matches pinned on this host (no moving GC of Java arrays). */
   public boolean isWeaklyPinned() {
-    synchronized (pin) {
-      return pin.pinned;
+    synchronized (ensurePin()) {
+      return sharedPin().pinned;
     }
   }
 
@@ -492,14 +649,14 @@ public final class ByteArray {
    * unsupported and never reach this array. Taken under the Pin monitor.
    */
   public byte[] payload() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       byte[] out = new byte[capacity];
-      int n = Math.min(logical.value, capacity);
+      int n = Math.min(lengthOwner.inlineLength, capacity);
       if (n == 0) {
         return out;
       }
       if (usePinViewLocked()) {
-        ByteBuffer view = pin.nativeView;
+        ByteBuffer view = sharedPin().nativeView;
         int m = Math.min(n, view.capacity());
         for (int i = 0; i < m; i++) {
           out[i] = view.get(i);
@@ -519,10 +676,22 @@ public final class ByteArray {
    * bounds}, lifted-cell refusal), the Pin monitor, pinned representation
    * selection and the straddling/unaligned fallbacks are unchanged: a frozen
    * alias shares its Pin with mutable aliases whose {@code pin()} flips
-   * representation, so every access stays inside {@code synchronized (pin)}
+   * representation, so every access stays inside {@code synchronized (ensurePin())}
    * and re-checks {@link #usePinViewLocked()}.
    */
   public byte readInt8(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 1 <= len) {
+          return seg.get(ValueLayout.JAVA_BYTE, (long) i);
+        }
+      }
+    }
     // W13-fix: no Tier-0 epoch bypass. Every lock-free unpinned fast path
     // enrolls in the striped epoch first and re-checks the guard: after a
     // carrier passes the single-capability gate, an off-carrier FFM callback
@@ -539,7 +708,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 1 <= len) {
               return fast.get(ValueLayout.JAVA_BYTE, (long) i);
             }
@@ -549,7 +718,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 1);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // Byte i never straddles words; matches load8Locked/LE layout.
@@ -560,6 +729,17 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 1 <= len) {
+          seg.set(ValueLayout.JAVA_BYTE, (long) i, v);
+          return;
+        }
+      }
+    }
     // W13-fix: no Tier-0 epoch bypass (see readInt8 above). The frozen check
     // is preserved (a frozen alias never takes the fast store lane).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
@@ -571,7 +751,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 1 <= len) {
               fast.set(ValueLayout.JAVA_BYTE, (long) i, v);
               return;
@@ -582,14 +762,14 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 1);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous and the store goes straight to
         // the heap segment. A non-null owner still runs the scan below.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt8", i, 1);
         }
         // W13-fix: exact-width single-byte segment store, never a whole-word
@@ -604,6 +784,18 @@ public final class ByteArray {
   }
 
   public short readInt16(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 2 <= len) {
+          return (short) VH_I16_PLAIN.get(seg, (long) i);
+        }
+      }
+    }
     // D2a: single 16-bit lane load (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -612,7 +804,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 2 <= len) {
               return (short) VH_I16_PLAIN.get(fast, (long) i);
             }
@@ -622,7 +814,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 2);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: every alignment (including straddling) via heap words.
@@ -633,6 +825,17 @@ public final class ByteArray {
   }
 
   public void writeInt16(int i, short v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 2 <= len) {
+          VH_I16_PLAIN.set(seg, (long) i, v);
+          return;
+        }
+      }
+    }
     // D2a: single 16-bit lane store (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -641,7 +844,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 2 <= len) {
               VH_I16_PLAIN.set(fast, (long) i, v);
               return;
@@ -652,13 +855,13 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 2);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous. Heap segment serves every alignment.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt16", i, 2);
         }
         // W13-fix: exact-width 16-bit lane store, never a whole-word RMW.
@@ -671,6 +874,18 @@ public final class ByteArray {
   }
 
   public int readInt32(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 4 <= len) {
+          return (int) VH_I32_PLAIN.get(seg, (long) i);
+        }
+      }
+    }
     // D2a: single 32-bit lane load (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -679,7 +894,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 4 <= len) {
               return (int) VH_I32_PLAIN.get(fast, (long) i);
             }
@@ -689,7 +904,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: every alignment (including straddling) via heap words.
@@ -700,6 +915,17 @@ public final class ByteArray {
   }
 
   public void writeInt32(int i, int v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 4 <= len) {
+          VH_I32_PLAIN.set(seg, (long) i, v);
+          return;
+        }
+      }
+    }
     // D2a: single 32-bit lane store (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -708,7 +934,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 4 <= len) {
               VH_I32_PLAIN.set(fast, (long) i, v);
               return;
@@ -719,13 +945,13 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous. Heap segment serves every alignment.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt32", i, 4);
         }
         // W13-fix: exact-width 32-bit lane store, never a whole-word RMW.
@@ -738,6 +964,18 @@ public final class ByteArray {
   }
 
   public long readInt64(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 8 <= len) {
+          return (long) VH_I64_PLAIN.get(seg, (long) i);
+        }
+      }
+    }
     // D2a: single 64-bit lane load (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -746,7 +984,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 8 <= len) {
               return (long) VH_I64_PLAIN.get(fast, (long) i);
             }
@@ -756,7 +994,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // W8-4: every alignment (including straddling) via heap words.
@@ -767,6 +1005,17 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 8 <= len) {
+          VH_I64_PLAIN.set(seg, (long) i, v);
+          return;
+        }
+      }
+    }
     // D2a: single 64-bit lane store (any alignment) inside the epoch.
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -775,7 +1024,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 8 <= len) {
               VH_I64_PLAIN.set(fast, (long) i, v);
               return;
@@ -786,13 +1035,13 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous. Heap segment serves every alignment.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt64", i, 8);
         }
         // W13-fix: exact-width 64-bit lane store, never a words[] RMW that
@@ -806,6 +1055,18 @@ public final class ByteArray {
   }
 
   public float readFloat(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 4 <= len) {
+          return (float) VH_F32_PLAIN.get(seg, (long) i);
+        }
+      }
+    }
     // D2a: single float lane load inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -814,7 +1075,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 4 <= len) {
               return (float) VH_F32_PLAIN.get(fast, (long) i);
             }
@@ -824,7 +1085,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
@@ -835,6 +1096,17 @@ public final class ByteArray {
   }
 
   public void writeFloat(int i, float v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 4 <= len) {
+          VH_F32_PLAIN.set(seg, (long) i, v);
+          return;
+        }
+      }
+    }
     // D2a: single float lane store inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -843,7 +1115,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 4 <= len) {
               VH_F32_PLAIN.set(fast, (long) i, v);
               return;
@@ -854,13 +1126,13 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 4);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous. Heap segment serves every alignment.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeFloat", i, 4);
         }
         // W13-fix: exact-width float lane store, never a whole-word RMW.
@@ -873,6 +1145,18 @@ public final class ByteArray {
   }
 
   public double readDouble(int i) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    // Late entrants fall through to the epoch/D2 paths, which own bounds
+    // precedence.
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 8 <= len) {
+          return (double) VH_F64_PLAIN.get(seg, (long) i);
+        }
+      }
+    }
     // D2a: single double lane load inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -881,7 +1165,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 8 <= len) {
               return (double) VH_F64_PLAIN.get(fast, (long) i);
             }
@@ -891,7 +1175,7 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
         // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
@@ -902,6 +1186,17 @@ public final class ByteArray {
   }
 
   public void writeDouble(int i, double v) {
+    // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int len = lengthOwner.inlineLength;
+        if (i >= 0 && (long) i + 8 <= len) {
+          VH_F64_PLAIN.set(seg, (long) i, v);
+          return;
+        }
+      }
+    }
     // D2a: single double lane store inside the epoch (raw bits preserved).
     if (RtsSwitchPoints.isNoPinOrShrink()) {
       int slot = epochSlot();
@@ -910,7 +1205,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int len = logical.value;
+            int len = lengthOwner.inlineLength;
             if (i >= 0 && (long) i + 8 <= len) {
               VH_F64_PLAIN.set(fast, (long) i, v);
               return;
@@ -921,13 +1216,13 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       if (HEAP_WORDS_LE && !usePinViewLocked()) {
-        // W8-4: lifted cells live only on pin.nativeOwner, so a null owner
+        // W8-4: lifted cells live only on sharedPin().nativeOwner, so a null owner
         // proves the intersect scan vacuous. Heap segment serves every alignment.
-        if (pin.nativeOwner != null) {
+        if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeDouble", i, 8);
         }
         // W13-fix: exact-width double lane store, never a words[] RMW.
@@ -945,10 +1240,10 @@ public final class ByteArray {
     if (order == NATIVE_ORDER) {
       return readInt32(i);
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 4);
       if (usePinViewLocked()) {
-        return pin.nativeView.duplicate().order(order).getInt(i);
+        return sharedPin().nativeView.duplicate().order(order).getInt(i);
       }
       byte[] cell = new byte[4];
       MemorySegment.copy(heapView(), i, MemorySegment.ofArray(cell), 0, 4);
@@ -962,12 +1257,12 @@ public final class ByteArray {
       writeInt32(i, v);
       return;
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 4);
       refuseIfLiftedIntersect("writeInt32", i, 4);
       if (usePinViewLocked()) {
-        pin.nativeView.duplicate().order(order).putInt(i, v);
+        sharedPin().nativeView.duplicate().order(order).putInt(i, v);
         return;
       }
       byte[] cell = new byte[4];
@@ -981,10 +1276,10 @@ public final class ByteArray {
     if (order == NATIVE_ORDER) {
       return readInt64(i);
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(i, 8);
       if (usePinViewLocked()) {
-        return pin.nativeView.duplicate().order(order).getLong(i);
+        return sharedPin().nativeView.duplicate().order(order).getLong(i);
       }
       byte[] cell = new byte[8];
       MemorySegment.copy(heapView(), i, MemorySegment.ofArray(cell), 0, 8);
@@ -998,12 +1293,12 @@ public final class ByteArray {
       writeInt64(i, v);
       return;
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       refuseIfLiftedIntersect("writeInt64", i, 8);
       if (usePinViewLocked()) {
-        pin.nativeView.duplicate().order(order).putLong(i, v);
+        sharedPin().nativeView.duplicate().order(order).putLong(i, v);
         return;
       }
       byte[] cell = new byte[8];
@@ -1024,7 +1319,7 @@ public final class ByteArray {
    * Package-private: callable only by the vector helper in this package.
    */
   byte[] snapshotBytes(int byteOffset, int byteLength) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       bounds(byteOffset, byteLength);
       byte[] out = new byte[byteLength];
       for (int i = 0; i < byteLength; i++) {
@@ -1053,7 +1348,7 @@ public final class ByteArray {
       throw new NullPointerException("null SIMD vector encoding");
     }
     byte[] staged = encoded.clone();
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(byteOffset, staged.length);
       refuseIfLiftedIntersect("writeBytes", byteOffset, staged.length);
@@ -1092,8 +1387,8 @@ public final class ByteArray {
     }
     int off = (int) byteOffset;
     int len = (int) byteLength;
-    synchronized (pin) {
-      if (byteOffset > logical.value || byteLength > (long) logical.value - byteOffset) {
+    synchronized (ensurePin()) {
+      if (byteOffset > lengthOwner.inlineLength || byteLength > (long) lengthOwner.inlineLength - byteOffset) {
         return null;
       }
       if (s0LiftedIntersectsLocked(off, len)) {
@@ -1119,7 +1414,7 @@ public final class ByteArray {
    * Same representation note as {@link #s0CapturePlainSpan}.
    */
   int s0WritebackPlainSpan(long byteOffset, long byteLength, byte[] snapshot) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       if (snapshot == null) {
         return -1;
       }
@@ -1131,7 +1426,7 @@ public final class ByteArray {
       }
       int off = (int) byteOffset;
       int len = snapshot.length;
-      if (byteOffset > logical.value || byteLength > (long) logical.value - byteOffset) {
+      if (byteOffset > lengthOwner.inlineLength || byteLength > (long) lengthOwner.inlineLength - byteOffset) {
         return -2;
       }
       if (frozen) {
@@ -1182,7 +1477,7 @@ public final class ByteArray {
    * MutableByteArray#}; frozen reachability is aliasing only).
    */
   public long atomicReadWord(int i) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1195,7 +1490,7 @@ public final class ByteArray {
 
   /** Volatile word write. */
   public void atomicWriteWord(int i, long v) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1212,7 +1507,7 @@ public final class ByteArray {
    * later get); no retries.
    */
   public long casWord(int i, long expected, long desired) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1226,7 +1521,7 @@ public final class ByteArray {
 
   /** 32-bit compare-and-exchange on the exact int lane. */
   public int casInt32(int i, int expected, int desired) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 4);
       align(i, 4);
@@ -1240,7 +1535,7 @@ public final class ByteArray {
 
   /** 64-bit compare-and-exchange. */
   public long casInt64(int i, long expected, long desired) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1254,7 +1549,7 @@ public final class ByteArray {
 
   /** Atomic fetch-and-add; returns the old value. */
   public long fetchAddWord(int i, long operand) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1271,7 +1566,7 @@ public final class ByteArray {
    * including {@link Long#MIN_VALUE}; returns the old value.
    */
   public long fetchSubWord(int i, long operand) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1285,7 +1580,7 @@ public final class ByteArray {
 
   /** Atomic fetch-and-AND; returns the old value. */
   public long fetchAndWord(int i, long operand) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1299,7 +1594,7 @@ public final class ByteArray {
 
   /** Atomic fetch-and-OR; returns the old value. */
   public long fetchOrWord(int i, long operand) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1313,7 +1608,7 @@ public final class ByteArray {
 
   /** Atomic fetch-and-XOR; returns the old value. */
   public long fetchXorWord(int i, long operand) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
       align(i, 8);
@@ -1342,11 +1637,12 @@ public final class ByteArray {
     // straggler past the transition merely fails the cover CX and retries
     // (atomic RMW, never a lost update), so steady-state CX loops skip the
     // scan.
-    if (!frozen && !pin.pinned && RtsSwitchPoints.isNoPinOrShrink()) {
+    Pin p0 = lengthOwner.pin;
+    if (!frozen && (p0 == null || !p0.pinned) && RtsSwitchPoints.isNoPinOrShrink()) {
       RtsSwitchPoints.invalidateNoPinOrShrink();
       awaitFastQuiescence();
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(o, 1);
       int cover = o & ~3;
@@ -1378,11 +1674,12 @@ public final class ByteArray {
     // straggler past the transition merely fails the cover CX and retries
     // (atomic RMW, never a lost update), so steady-state CX loops skip the
     // scan.
-    if (!frozen && !pin.pinned && RtsSwitchPoints.isNoPinOrShrink()) {
+    Pin p0 = lengthOwner.pin;
+    if (!frozen && (p0 == null || !p0.pinned) && RtsSwitchPoints.isNoPinOrShrink()) {
       RtsSwitchPoints.invalidateNoPinOrShrink();
       awaitFastQuiescence();
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(o, 2);
       int cover = o & ~3;
@@ -1405,14 +1702,26 @@ public final class ByteArray {
    * the dropped tail through capacity.
    */
   public void shrink(int newLogical) {
-    // D2a (B3): end speculation and drain in-epoch fast stores before the
-    // Pin is taken, so no fast store can land after the tail is zeroed
+    // D2b pinned-at-birth isolation: an array allocated already pinned
+    // (newPinned/newAlignedPinned, e.g. ByteString.createAndTrim) never
+    // entered the unpinned heapSeg fast path, so while it is still pinned no
+    // fast store can reference its segments: mutate under the monitor with
+    // no JVM-wide invalidation and no epoch drain. Unpinned arrays (and
+    // unpinned-after-unpin arrays) keep the D2a (B3) end-speculation drain:
+    // end speculation and drain in-epoch fast stores before the Pin is
+    // taken, so no fast store can land after the tail is zeroed
     // (SwitchPoint.invalidateAll alone does not retire in-flight
-    // straight-line stores; the epoch wait does). Unconditional: concurrent
-    // lifecycle ops on other arrays share the global guard and epoch.
+    // straight-line stores; the epoch wait does).
+    Pin p0 = lengthOwner.pin;
+    if (p0 != null && p0.pinnedAtBirth && p0.pinned) {
+      synchronized (ensurePin()) {
+        shrinkLocked(newLogical);
+      }
+      return;
+    }
     RtsSwitchPoints.invalidateNoPinOrShrink();
     awaitFastQuiescence();
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       shrinkLocked(newLogical);
     }
   }
@@ -1420,18 +1729,18 @@ public final class ByteArray {
   private void shrinkLocked(int newLogical) {
     mutate();
     refuseIfLiftedCells("shrinkByteArray#");
-    if (newLogical < 0 || newLogical > logical.value) {
+    if (newLogical < 0 || newLogical > lengthOwner.inlineLength) {
       throw new IndexOutOfBoundsException(
-          "shrink " + newLogical + " of " + logical.value);
+          "shrink " + newLogical + " of " + lengthOwner.inlineLength);
     }
     heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
     if (usePinViewLocked()) {
-      int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
+      int end = Math.min(sharedPin().nativeView.capacity(), sharedPin().nativeView.limit());
       for (int i = newLogical; i < end; i++) {
-        pin.nativeView.put(i, (byte) 0);
+        sharedPin().nativeView.put(i, (byte) 0);
       }
     }
-    logical.value = newLogical;
+    lengthOwner.inlineLength = newLogical;
   }
 
   /**
@@ -1439,13 +1748,22 @@ public final class ByteArray {
    * shrink of logical size may reuse this object.
    */
   public ByteArray resize(int newLogical) {
+    // D2b pinned-at-birth isolation (same argument as shrink(int)): a still-
+    // pinned pinned-at-birth array never served fast ops on its segments, so
+    // the in-place length/view mutation runs straight under the monitor.
+    Pin p0 = lengthOwner.pin;
+    if (p0 != null && p0.pinnedAtBirth && p0.pinned) {
+      synchronized (ensurePin()) {
+        return resizeLocked(newLogical);
+      }
+    }
     // D2a: resizeLocked carries the same shrinkLocked-equivalent zeroing and
     // logical-length mutation on its in-place path (plus a native-view
     // capacity change while pinned), so it ends speculation and drains the
     // epoch exactly like shrink(int) before the Pin is taken.
     RtsSwitchPoints.invalidateNoPinOrShrink();
     awaitFastQuiescence();
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       return resizeLocked(newLogical);
     }
   }
@@ -1457,12 +1775,12 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException("resize " + newLogical);
     }
     if (newLogical <= capacity) {
-      if (newLogical < logical.value) {
+      if (newLogical < lengthOwner.inlineLength) {
         heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
         if (usePinViewLocked()) {
-          int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
+          int end = Math.min(sharedPin().nativeView.capacity(), sharedPin().nativeView.limit());
           for (int i = newLogical; i < end; i++) {
-            pin.nativeView.put(i, (byte) 0);
+            sharedPin().nativeView.put(i, (byte) 0);
           }
         }
       }
@@ -1472,20 +1790,34 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         ensureNativeViewCapacity(newLogical);
       }
-      logical.value = newLogical;
+      lengthOwner.inlineLength = newLogical;
       return this;
     }
     // GHC permits resize to return a fresh unpinned array when growth cannot
     // happen in place. Keep this fresh-allocation path at the ordinary
     // minimum alignment; only replacement of the same live pinned view
     // retains the requested alignment.
-    ByteArray grown = new ByteArray(newLogical, pin.pinned);
-    copyBytesLocked(this, 0, grown, 0, logical.value);
-    grown.logical.value = newLogical;
+    ByteArray grown = new ByteArray(newLogical, sharedPin().pinned);
+    copyBytesLocked(this, 0, grown, 0, lengthOwner.inlineLength);
+    grown.lengthOwner.inlineLength = newLogical;
     return grown;
   }
 
   public void setRange(int offset, int len, byte value) {
+    // D2b: zero-fence single-capability direct fill (no EPOCH RMWs).
+    if (!frozen && zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int cur = lengthOwner.inlineLength;
+        int w = len == 0 ? 0 : 1;
+        if (offset >= 0 && (long) offset + w <= cur && len >= 0 && offset <= cur - len) {
+          if (len > 0) {
+            seg.asSlice(offset, len).fill(value);
+          }
+          return;
+        }
+      }
+    }
     // D2a: vectorized slice fill on the cached heap segment inside the
     // epoch (lifecycle quiescence drains in-epoch fills before any
     // shrink-zero, so the fill cannot land late).
@@ -1496,7 +1828,7 @@ public final class ByteArray {
         if (RtsSwitchPoints.isNoPinOrShrink()) {
           MemorySegment fast = heapViewFast();
           if (fast != null && !frozen) {
-            int cur = logical.value;
+            int cur = lengthOwner.inlineLength;
             int w = len == 0 ? 0 : 1;
             if (offset >= 0 && (long) offset + w <= cur && len >= 0 && offset <= cur - len) {
               if (len > 0) {
@@ -1510,10 +1842,10 @@ public final class ByteArray {
         EPOCH.getAndDecrement(slot);
       }
     }
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       bounds(offset, len == 0 ? 0 : 1);
-      if (len < 0 || offset > logical.value - len) {
+      if (len < 0 || offset > lengthOwner.inlineLength - len) {
         throw new IndexOutOfBoundsException("set " + offset + "+" + len);
       }
       refuseIfLiftedIntersect("setByteArray#", offset, len);
@@ -1524,12 +1856,93 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * Byte search ({@code scanByte} / {@code elemIndex} seam): offset of the
+   * first {@code needle} byte in {@code [off, off + len)}, or {@code -1}
+   * when absent. Out-of-logical ranges throw exactly like the other
+   * range-checked ops; frozen sources read identically (no mutation, so no
+   * refusal); overlapping lifted-cell bytes read as stored bytes, matching
+   * the scalar readers. Three tiers: D2b zero-fence SWAR scan under {@code
+   * SP_SINGLE_CAPABILITY && SP_NO_PIN_OR_SHRINK}, the D2a epoch-guarded SWAR
+   * scan under {@code -N > 1}, and the exact D2 locked scan otherwise. Pure
+   * stock JDK 25 (no Vector API): 64-bit unaligned little-endian SWAR at 8
+   * bytes per cycle plus a scalar tail.
+   */
+  public int elemIndex(int off, int len, byte needle) {
+    // Reads serve frozen sources identically on every tier (no mutation).
+    if (zeroFence()) {
+      MemorySegment seg = heapViewFast();
+      if (seg != null) {
+        int cur = lengthOwner.inlineLength;
+        if (off >= 0 && len >= 0 && (long) off + len <= cur) {
+          return scanSwar(seg, off, len, needle);
+        }
+      }
+    }
+    if (RtsSwitchPoints.isNoPinOrShrink()) {
+      int slot = epochSlot();
+      EPOCH.getAndIncrement(slot);
+      try {
+        if (RtsSwitchPoints.isNoPinOrShrink()) {
+          MemorySegment fast = heapViewFast();
+          if (fast != null) {
+            int cur = lengthOwner.inlineLength;
+            if (off >= 0 && len >= 0 && (long) off + len <= cur) {
+              return scanSwar(fast, off, len, needle);
+            }
+          }
+        }
+      } finally {
+        EPOCH.getAndDecrement(slot);
+      }
+    }
+    synchronized (ensurePin()) {
+      int cur = lengthOwner.inlineLength;
+      if (len < 0 || off < 0 || (long) off + len > cur) {
+        throw new IndexOutOfBoundsException("elemIndex " + off + "+" + len + " of " + cur);
+      }
+      return scanSwar(liveSegmentLocked(), off, len, needle);
+    }
+  }
+
+  /**
+   * D2b SWAR byte scan: 8 bytes per cycle over the fully covered words,
+   * scalar tail for the remainder. The broadcast-XOR zero-byte trick
+   * ({@code ((w ^ p) - LO) & ~(w ^ p) & HI}}) flags every matching lane;
+   * {@link Long#numberOfTrailingZeros} selects the lowest matching address
+   * (little-endian lane order, matching the segment layout). Never reads
+   * outside {@code [off, off + len)}: only whole words inside the span load
+   * as 64-bit units.
+   */
+  private static int scanSwar(MemorySegment seg, int off, int len, byte needle) {
+    if (len <= 0) {
+      return -1;
+    }
+    long pat = ((long) (needle & 0xFF)) * 0x0101010101010101L;
+    int end = off + len;
+    int wordEnd = off + ((len >>> 3) << 3);
+    for (int p = off; p < wordEnd; p += 8) {
+      long w = (long) VH_I64_PLAIN.get(seg, (long) p);
+      long d = w ^ pat;
+      long t = (d - 0x0101010101010101L) & ~d & 0x8080808080808080L;
+      if (t != 0) {
+        return (p + (Long.numberOfTrailingZeros(t) >>> 3)) - off;
+      }
+    }
+    for (int p = wordEnd; p < end; p++) {
+      if (seg.get(ValueLayout.JAVA_BYTE, (long) p) == needle) {
+        return p - off;
+      }
+    }
+    return -1;
+  }
+
   /** Tie-breaker for the rare equal identity-hash ordered Pin pair. */
   private static final Object PIN_ORDER_TIE = new Object();
 
   /**
    * Copy under the Pin discipline (ADR 0022 D2): every bounds, mutability,
-   * lifted-cell, and store step runs under {@code synchronized (pin)}. The
+   * lifted-cell, and store step runs under {@code synchronized (ensurePin())}. The
    * shared-Pin case holds the one monitor once and preserves memmove
    * (self-overlap is applied exactly once). Distinct arrays hold both Pin
    * monitors nested in a fixed identity-hash order (tie-breaker under {@link
@@ -1548,14 +1961,16 @@ public final class ByteArray {
     if (tryCopyFast(src, srcOff, dst, dstOff, n)) {
       return;
     }
-    if (src.pin == dst.pin) {
-      synchronized (src.pin) {
+    // D2b: shared allocation (same owner, hence same shared Pin slot —
+    // freeze/thaw aliases included) holds the one monitor once.
+    if (src.lengthOwner == dst.lengthOwner) {
+      synchronized (src.ensurePin()) {
         copyBothLocked(src, srcOff, dst, dstOff, n);
       }
       return;
     }
-    Pin p1 = src.pin;
-    Pin p2 = dst.pin;
+    Pin p1 = src.ensurePin();
+    Pin p2 = dst.ensurePin();
     int h1 = System.identityHashCode(p1);
     int h2 = System.identityHashCode(p2);
     if (h1 != h2) {
@@ -1589,10 +2004,22 @@ public final class ByteArray {
     if (!RtsSwitchPoints.isNoPinOrShrink()) {
       return false;
     }
-    int slot = epochSlot();
-    EPOCH.getAndIncrement(slot);
+    // D2b: when both sides never touched a monitor and the single-capability
+    // speculation holds, skip the striped EPOCH fences (zero-fence direct
+    // bulk transfer); otherwise enroll one slot exactly as D2a.
+    boolean zf = RtsSwitchPoints.isSingleCapability()
+        && src.lengthOwner.pin == null && dst.lengthOwner.pin == null;
+    int slot = zf ? -1 : epochSlot();
+    if (!zf) {
+      EPOCH.getAndIncrement(slot);
+    }
     try {
       if (!RtsSwitchPoints.isNoPinOrShrink()) {
+        return false;
+      }
+      // A lifecycle transition between the gate check and the re-check
+      // refutes the zero-fence verdict: fall through to D2.
+      if (zf && (src.lengthOwner.pin != null || dst.lengthOwner.pin != null)) {
         return false;
       }
       MemorySegment sv = src.heapViewFast();
@@ -1603,8 +2030,8 @@ public final class ByteArray {
       if (dst.frozen) {
         return false;
       }
-      if (!copyRangeFast(src.logical.value, srcOff, n)
-          || !copyRangeFast(dst.logical.value, dstOff, n)) {
+      if (!copyRangeFast(src.lengthOwner.inlineLength, srcOff, n)
+          || !copyRangeFast(dst.lengthOwner.inlineLength, dstOff, n)) {
         return false;
       }
       if (n > 0) {
@@ -1612,7 +2039,9 @@ public final class ByteArray {
       }
       return true;
     } finally {
-      EPOCH.getAndDecrement(slot);
+      if (!zf) {
+        EPOCH.getAndDecrement(slot);
+      }
     }
   }
 
@@ -1660,7 +2089,7 @@ public final class ByteArray {
    * source bounds and lifted-cell checks run here under the Pin.
    */
   void copyRangeToSegment(int srcOff, MemorySegment dstSeg, long dstOff, int n) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       checkCopyRange(srcOff, n);
       refuseIfLiftedCells("copyByteArray#");
       if (n == 0) {
@@ -1678,7 +2107,7 @@ public final class ByteArray {
    * the Pin.
    */
   void copyFromSegment(int dstOff, MemorySegment srcSeg, long srcOff, int n) {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
       checkCopyRange(dstOff, n);
       refuseIfLiftedCells("copyByteArray#");
@@ -1692,14 +2121,14 @@ public final class ByteArray {
   /** Requires this array's Pin monitor. */
   private void checkCopyRange(int off, int n) {
     bounds(off, n == 0 ? 0 : 1);
-    if (off > logical.value - n) {
+    if (off > lengthOwner.inlineLength - n) {
       throw new IndexOutOfBoundsException("copy range");
     }
   }
 
   /**
    * memcmp-style: negative / zero / positive Int# (GHC compareByteArrays#).
-   * Every bounds and compare step runs under {@code synchronized (pin)}. The
+   * Every bounds and compare step runs under {@code synchronized (ensurePin())}. The
    * shared-Pin case holds the one monitor once; distinct arrays hold both Pin
    * monitors nested in a fixed identity-hash order (tie-breaker under {@link
    * #PIN_ORDER_TIE}). Inside the monitors, spans compare through the
@@ -1718,13 +2147,14 @@ public final class ByteArray {
     if (fast != null) {
       return fast;
     }
-    if (a.pin == b.pin) {
-      synchronized (a.pin) {
+    // D2b: shared allocation (same owner) holds the one monitor once.
+    if (a.lengthOwner == b.lengthOwner) {
+      synchronized (a.ensurePin()) {
         return compareBothLocked(a, aOff, b, bOff, n);
       }
     }
-    Pin p1 = a.pin;
-    Pin p2 = b.pin;
+    Pin p1 = a.ensurePin();
+    Pin p2 = b.ensurePin();
     int h1 = System.identityHashCode(p1);
     int h2 = System.identityHashCode(p2);
     if (h1 != h2) {
@@ -1757,10 +2187,21 @@ public final class ByteArray {
     if (!RtsSwitchPoints.isNoPinOrShrink()) {
       return null;
     }
-    int slot = epochSlot();
-    EPOCH.getAndIncrement(slot);
+    // D2b zero-fence shape mirrors tryCopyFast: skip the striped EPOCH
+    // fences only while both sides are monitor-virgin under the
+    // single-capability speculation; a transition between gate and re-check
+    // refutes the verdict and falls through to D2.
+    boolean zf = RtsSwitchPoints.isSingleCapability()
+        && a.lengthOwner.pin == null && b.lengthOwner.pin == null;
+    int slot = zf ? -1 : epochSlot();
+    if (!zf) {
+      EPOCH.getAndIncrement(slot);
+    }
     try {
       if (!RtsSwitchPoints.isNoPinOrShrink()) {
+        return null;
+      }
+      if (zf && (a.lengthOwner.pin != null || b.lengthOwner.pin != null)) {
         return null;
       }
       MemorySegment segA = a.heapViewFast();
@@ -1768,8 +2209,8 @@ public final class ByteArray {
       if (segA == null || segB == null) {
         return null;
       }
-      if (!copyRangeFast(a.logical.value, aOff, n)
-          || !copyRangeFast(b.logical.value, bOff, n)) {
+      if (!copyRangeFast(a.lengthOwner.inlineLength, aOff, n)
+          || !copyRangeFast(b.lengthOwner.inlineLength, bOff, n)) {
         return null;
       }
       if (n == 0) {
@@ -1789,7 +2230,9 @@ public final class ByteArray {
       }
       return verdict;
     } finally {
-      EPOCH.getAndDecrement(slot);
+      if (!zf) {
+        EPOCH.getAndDecrement(slot);
+      }
     }
   }
 
@@ -1825,35 +2268,37 @@ public final class ByteArray {
   /** Requires this array's Pin monitor. */
   private void checkCompareRange(int off, int n) {
     bounds(off, n == 0 ? 0 : 1);
-    if (off > logical.value - n) {
+    if (off > lengthOwner.inlineLength - n) {
       throw new IndexOutOfBoundsException("compare range");
     }
   }
 
   public ByteArray freeze() {
-    return new ByteArray(words, heapEnvelope, heapView, capacity, logical, true, pin);
+    // D2b: alias shares the owner (inline length + lazy Pin slot), so the
+    // frozen view observes subsequent shrink() mutations identically to MM-8
+    // and synchronizes on the exact same Pin (MM-13, D2 monitor-HB).
+    return new ByteArray(words, heapEnvelope, heapView, capacity, lengthOwner, true);
   }
 
   public ByteArray thaw() {
     // GHC unsafeThaw: same storage, mutable view.
-    return new ByteArray(words, heapEnvelope, heapView, capacity, logical, false, pin);
+    return new ByteArray(words, heapEnvelope, heapView, capacity, lengthOwner, false);
   }
 
   public ByteArray freezeCopy() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       refuseIfLiftedCells("cloneByteArray#");
-      int len = logical.value;
+      int len = lengthOwner.inlineLength;
       ByteArray out = new ByteArray(len);
       if (len > 0) {
         if (usePinViewLocked()) {
-          MemorySegment.copy(pin.atomicView, 0, out.heapView(), 0, len);
+          MemorySegment.copy(sharedPin().atomicView, 0, out.heapView(), 0, len);
         } else {
           MemorySegment.copy(heapView(), 0, out.heapView(), 0, len);
         }
       }
-      return new ByteArray(
-          out.words, out.heapEnvelope, out.heapView, out.capacity,
-          new Length(len), true, new Pin(false, 8L));
+      // D2b: frozen alias over the fresh owner (same storage, stable length).
+      return out.freeze();
     }
   }
 
@@ -1875,49 +2320,51 @@ public final class ByteArray {
     // speculation before the Pin is taken and drains in-epoch fast stores,
     // so no acknowledged fast write is lost when the heap words are copied
     // into the native view. The wait is unconditional (concurrent lifecycle
-    // ops on other arrays share the global guard and epoch).
-    if (!frozen && !pin.pinned) {
+    // ops on other arrays share the global guard and epoch). D2b: a
+    // monitor-virgin array (pin == null) is definitionally unpinned.
+    Pin p0 = lengthOwner.pin;
+    if (!frozen && (p0 == null || !p0.pinned)) {
       RtsSwitchPoints.invalidateNoPinOrShrink();
     }
     awaitFastQuiescence();
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       return pinLocked();
     }
   }
 
   private ByteBuffer pinLocked() {
-    if (frozen && !pin.pinned) {
+    if (frozen && !sharedPin().pinned) {
       // Ephemeral contents# snapshot; shared Pin state unchanged. Detached
       // storage is never an atomic target, so no base-8 alignment is owed.
-      ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
-      if (logical.value > 0) {
+      ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(lengthOwner.inlineLength, 0)).order(NATIVE_ORDER);
+      if (lengthOwner.inlineLength > 0) {
         MemorySegment.copy(
-            heapView(), 0, MemorySegment.ofBuffer(ephemeral), 0, logical.value);
+            heapView(), 0, MemorySegment.ofBuffer(ephemeral), 0, lengthOwner.inlineLength);
       }
       // Segment copy leaves the buffer position at 0; advance it so flip()
       // sets the readable limit exactly as the old relative put() did.
-      ephemeral.position(logical.value);
+      ephemeral.position(lengthOwner.inlineLength);
       ephemeral.flip();
       return ephemeral;
     }
     materializeNativeViewLocked();
-    pin.pinned = true;
-    return pin.nativeView.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
+    sharedPin().pinned = true;
+    return sharedPin().nativeView.duplicate().order(NATIVE_ORDER).clear().limit(lengthOwner.inlineLength);
   }
 
   /** Representation change only; requires the shared Pin monitor. */
   private void materializeNativeViewLocked() {
-    if (pin.nativeView != null) {
+    if (sharedPin().nativeView != null) {
       return;
     }
-    int need = logical.value;
-    ByteBuffer envelope = allocateAlignedNative(roundUp4(need), pin.alignment);
+    int need = lengthOwner.inlineLength;
+    ByteBuffer envelope = allocateAlignedNative(roundUp4(need), sharedPin().alignment);
     ByteBuffer view = sliceExact(envelope, need);
     if (need > 0) {
       MemorySegment.copy(
           heapView(), 0, MemorySegment.ofBuffer(view.duplicate().clear()), 0, need);
     }
-    pin.installNativeView(view, envelope);
+    sharedPin().installNativeView(view, envelope);
   }
 
   /**
@@ -1934,9 +2381,9 @@ public final class ByteArray {
    * compatibility after resize/unpin. Payload races and alignment are unchanged.
    */
   Addr mutableContents() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate();
-      if (!pin.pinned) {
+      if (!sharedPin().pinned) {
         throw new IllegalStateException("REFUSED: mutableByteArrayContents# on unpinned ByteArray");
       }
       return contentsAddressLocked();
@@ -1950,11 +2397,11 @@ public final class ByteArray {
    * remain refused. Addr is writable, as required by pinned alloca's action.
    */
   Addr immutableContents() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       if (!frozen && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
       }
-      if (!pin.pinned) {
+      if (!sharedPin().pinned) {
         throw new IllegalStateException("REFUSED: byteArrayContents# on unpinned ByteArray");
       }
       return contentsAddressLocked();
@@ -1966,27 +2413,27 @@ public final class ByteArray {
     // D-125: capture the sticky downcall mark BEFORE materialization: the
     // install below clears it (fresh storage was never visible to C), and
     // the flag belongs to the pre-existing allocation, not the new view.
-    boolean armed = pin.nativeTouched;
+    boolean armed = sharedPin().nativeTouched;
     materializeNativeViewLocked();
-    if (pin.nativeOwner == null) {
+    if (sharedPin().nativeOwner == null) {
       // Exact logical/allocation-capacity view span; the padded envelope stays
       // private to narrow cover CX (atomicEnvelope) and never leaks via Addr.
       // The proven envelope plus the identical allocation gate pass through,
       // so borrowed Addr atomics cohere with pinned guest atomics; no
       // Pin/ByteArray backreference crosses (storage-only leaf edges).
-      pin.nativeOwner = NativeSegment.borrowPinnedBuffer(
-          pin.nativeView, new AtomicStorage(pin.atomicEnvelope, pin.atomicGate));
+      sharedPin().nativeOwner = NativeSegment.borrowPinnedBuffer(
+          sharedPin().nativeView, new AtomicStorage(sharedPin().atomicEnvelope, sharedPin().atomicGate));
     }
     if (armed) {
-      pin.nativeOwner.markNativeTouched();
+      sharedPin().nativeOwner.markNativeTouched();
     }
-    return pin.nativeOwner.addr(0);
+    return sharedPin().nativeOwner.addr(0);
   }
 
   public void migrateFromPin() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate(); // MM-4: refuse frozen
-      if (!pin.pinned || pin.nativeView == null) {
+      if (!sharedPin().pinned || sharedPin().nativeView == null) {
         throw new IllegalStateException("not pinned");
       }
       copyNativeViewToHeapLocked();
@@ -1998,24 +2445,24 @@ public final class ByteArray {
    * (TB-2 / MM-5: no lost writes while pinned).
    */
   public void unpin() {
-    synchronized (pin) {
+    synchronized (ensurePin()) {
       mutate(); // MM-4: refuse frozen
-      if (pin.pinned && pin.nativeView != null) {
+      if (sharedPin().pinned && sharedPin().nativeView != null) {
         copyNativeViewToHeapLocked();
       }
-      pin.pinned = false;
+      sharedPin().pinned = false;
       // Do not close the borrowed owner: existing Addr values retain the exact
       // old view allocation, while this wrapper returns to heap words.
-      pin.installNativeView(null, null);
+      sharedPin().installNativeView(null, null);
     }
   }
 
   /** Requires the shared Pin monitor. */
   private void copyNativeViewToHeapLocked() {
-    int n = Math.min(logical.value, pin.nativeView.capacity());
+    int n = Math.min(lengthOwner.inlineLength, sharedPin().nativeView.capacity());
     if (n > 0) {
       MemorySegment.copy(
-          MemorySegment.ofBuffer(pin.nativeView.duplicate().clear()), 0,
+          MemorySegment.ofBuffer(sharedPin().nativeView.duplicate().clear()), 0,
           heapView(), 0, n);
     }
   }
@@ -2029,19 +2476,19 @@ public final class ByteArray {
    * Requires the Pin monitor.
    */
   private void ensureNativeViewCapacity(int need) {
-    ByteBuffer cur = pin.nativeView;
+    ByteBuffer cur = sharedPin().nativeView;
     if (need <= cur.capacity()) {
       cur.clear().limit(need);
       return;
     }
-    ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need), pin.alignment);
+    ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need), sharedPin().alignment);
     ByteBuffer grown = sliceExact(grownEnv, need);
-    int n = Math.min(logical.value, cur.capacity());
+    int n = Math.min(lengthOwner.inlineLength, cur.capacity());
     for (int i = 0; i < n; i++) {
       grown.put(i, cur.get(i));
     }
     grown.clear().limit(need);
-    pin.installNativeView(grown, grownEnv);
+    sharedPin().installNativeView(grown, grownEnv);
   }
 
   /** Checked {@code roundUp4}: padded envelope capacity covering one cover. */
@@ -2119,9 +2566,9 @@ public final class ByteArray {
    * unpinned arrays use the heap view. Requires the Pin monitor.
    */
   private MemorySegment selectAtomicLocked() {
-    if (pin.pinned) {
+    if (sharedPin().pinned) {
       materializeNativeViewLocked();
-      return pin.atomicView;
+      return sharedPin().atomicView;
     }
     return heapView();
   }
@@ -2133,9 +2580,9 @@ public final class ByteArray {
    * roundUp8} heap). Requires the Pin monitor.
    */
   private MemorySegment selectEnvelopeLocked() {
-    if (pin.pinned) {
+    if (sharedPin().pinned) {
       materializeNativeViewLocked();
-      return pin.atomicEnvelope;
+      return sharedPin().atomicEnvelope;
     }
     return heapEnvelope();
   }
@@ -2150,34 +2597,38 @@ public final class ByteArray {
    * trivially and no cross-entrypoint exclusion is owed.
    */
   private Object selectGateLocked() {
-    if (!pin.pinned) {
-      return pin;
+    if (!sharedPin().pinned) {
+      // D2b: the shared owner slot (aliases never install their own field).
+      return sharedPin();
     }
-    Object gate = pin.atomicGate;
+    Object gate = sharedPin().atomicGate;
     if (gate == null) {
       throw new AssertionError("pinned atomic view without a storage gate");
     }
     return gate;
   }
 
-  /** Requires the shared Pin monitor. */
+  /** Requires the shared Pin monitor. Null pin means unpinned heap (no view). */
   private boolean usePinViewLocked() {
-    return pin.pinned && pin.nativeView != null;
+    Pin q = sharedPin();
+    return q != null && q.pinned && q.nativeView != null;
   }
 
   /**
    * The live exact-capacity segment for bulk transfers. Requires the shared
    * Pin monitor: the pinned FFM view when a live native view exists, else
-   * the heap view.
+   * the heap view (a monitor-virgin destination, e.g. a resize-grown array,
+   * is definitionally heap).
    */
   private MemorySegment liveSegmentLocked() {
-    return usePinViewLocked() ? pin.atomicView : heapView();
+    Pin q = sharedPin();
+    return q != null && q.pinned && q.nativeView != null ? q.atomicView : heapView();
   }
 
   /** Requires the shared Pin monitor. */
   private byte load8Locked(int i) {
     if (usePinViewLocked()) {
-      return pin.nativeView.get(i);
+      return sharedPin().nativeView.get(i);
     }
     return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
   }
@@ -2189,7 +2640,7 @@ public final class ByteArray {
    */
   private void store8Locked(int i, byte v) {
     if (usePinViewLocked()) {
-      pin.nativeView.put(i, v);
+      sharedPin().nativeView.put(i, v);
       return;
     }
     heapView().set(ValueLayout.JAVA_BYTE, (long) i, v);
@@ -2268,7 +2719,10 @@ public final class ByteArray {
    * every lifted guard trivially.
    */
   private NativeSegment.StablePtrCellTable liftedLocked() {
-    NativeSegment owner = pin.nativeOwner;
+    Pin q = sharedPin();
+    // Null pin (unpinned birth, no monitor history) implies no native owner
+    // and hence no lifted cells.
+    NativeSegment owner = q == null ? null : q.nativeOwner;
     return owner == null ? null : owner.liftedCells();
   }
 
@@ -2313,8 +2767,8 @@ public final class ByteArray {
   private void bounds(int i, int width) {
     // MM-12: refuse overflow before i+width wraps; i > logical - width.
     long end = (long) i + (long) width;
-    if (i < 0 || width < 0 || end > logical.value) {
-      throw new IndexOutOfBoundsException(i + "+" + width + " of " + logical.value);
+    if (i < 0 || width < 0 || end > lengthOwner.inlineLength) {
+      throw new IndexOutOfBoundsException(i + "+" + width + " of " + lengthOwner.inlineLength);
     }
   }
 
@@ -2330,7 +2784,9 @@ public final class ByteArray {
 
   /** W12-0/W12-2 package-private Pin monitor accessor for FFM critical(true) heap views. */
   Object pinMonitor() {
-    return pin;
+    // D2b: install the shared slot on first use so external holders always
+    // lock the exact same monitor the D2 bodies use.
+    return ensurePin();
   }
 
   /** W12-0/W12-2 global tie-breaker monitor matching {@link #copy}/{@link #compare} lock order. */
@@ -2345,13 +2801,14 @@ public final class ByteArray {
    * Caller MUST hold {@code synchronized (pinMonitor())}.
    */
   MemorySegment criticalHeapViewLocked(int maxBytes, boolean allowFrozen) {
-    if (pin.pinned || pin.nativeView != null) {
+    Pin q = sharedPin();
+    if (q == null || q.pinned || q.nativeView != null) {
       return null;
     }
     if (!allowFrozen && frozen) {
       return null;
     }
-    int len = logical.value;
+    int len = lengthOwner.inlineLength;
     if (len < 0 || len > maxBytes) {
       return null;
     }
