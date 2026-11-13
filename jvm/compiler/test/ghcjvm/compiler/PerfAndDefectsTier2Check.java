@@ -194,7 +194,7 @@ public final class PerfAndDefectsTier2Check {
     return false;
   }
 
-  /** OPT-04/D-082: undersaturated calls build one PAP via unsafeSharingEnv+seal. */
+  /** OPT-04/D-082: small non-recursive undersaturated calls build one flat PAP via Pap.of*. */
   private static void opt04UndersatPap() {
     // add :: Int -> Int -> Int; use = add 1 (undersaturated, one arg given).
     Ident add = top("add");
@@ -231,8 +231,9 @@ public final class PerfAndDefectsTier2Check {
     }
     // The module above does not itself contain an undersaturated call (use
     // applies add to a local, which is saturated-unknown). Verify the
-    // emitter shape directly: undersatPap must reference unsafeSharingEnv
-    // and seal. Compile a dedicated undersaturated call site.
+    // emitter shape directly: a small non-recursive undersatPap must build
+    // through the flat Pap.of* overload with no unsafeSharingEnv and no
+    // seal. Compile a dedicated undersaturated call site.
     undersatShape();
   }
 
@@ -264,10 +265,12 @@ public final class PerfAndDefectsTier2Check {
     if (bytes == null) {
       return;
     }
+    boolean flat = hasInvoke(bytes, "ghcjvm/rts/Pap", "ofW1");
     boolean sharing = hasInvoke(bytes, "ghcjvm/rts/Pap", "unsafeSharingEnv");
     boolean seal = hasInvoke(bytes, "ghcjvm/rts/Pap", "seal");
-    check("tier2: undersatPap uses unsafeSharingEnv", sharing, "missing");
-    check("tier2: undersatPap seals", seal, "missing");
+    check("tier2: undersatPap builds flat Pap.ofW1", flat, "missing");
+    check("tier2: undersatPap skips unsafeSharingEnv+seal", !sharing && !seal,
+        "sharing=" + sharing + " seal=" + seal);
     boolean applyWord = hasInvoke(bytes, "ghcjvm/rts/Pap", "applyWord");
     boolean applyRef = hasInvoke(bytes, "ghcjvm/rts/Pap", "applyRef");
     boolean applyVoid = hasInvoke(bytes, "ghcjvm/rts/Pap", "applyVoid");

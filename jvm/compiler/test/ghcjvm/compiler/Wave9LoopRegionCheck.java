@@ -223,10 +223,20 @@ public final class Wave9LoopRegionCheck {
   }
 
   private static List<MethodModel> blockMethods(ClassModel cm) {
+    List<String> names = new ArrayList<>();
+    for (MethodModel m : cm.methods()) {
+      names.add(m.methodName().stringValue());
+    }
     List<MethodModel> out = new ArrayList<>();
     for (MethodModel m : cm.methods()) {
       String name = m.methodName().stringValue();
       if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+        // W11-1 split: a b<N> with a b<N>$direct twin is a thin
+        // register-reading wrapper; the logical block is the body method,
+        // so the wrapper is excluded from block counts and shape scans.
+        if (!name.contains("$") && names.contains(name + "$direct")) {
+          continue;
+        }
         out.add(m);
       }
     }

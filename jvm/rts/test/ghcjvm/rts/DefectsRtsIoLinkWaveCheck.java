@@ -7,7 +7,6 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -766,22 +765,18 @@ public final class DefectsRtsIoLinkWaveCheck {
   // -------------------------------- D-171: pin leak on convert throw
 
   private static void d171PinLeak() throws Exception {
-    Class<?> planCls = Class.forName("ghcjvm.rts.MallocOps$DowncallPlan");
-    Constructor<?> planCtor = null;
-    for (Constructor<?> c : planCls.getDeclaredConstructors()) {
-      if (c.getParameterCount() == 16) {
-        planCtor = c;
-      }
-    }
-    if (planCtor == null) {
-      check("d171-plan-shape", false, "no 16-arg DowncallPlan ctor");
+    // The DowncallPlan record gained W11-3 components (pre-adapted unboxed
+    // handles, critical-leaf bit), so the probe plan is built through the
+    // production resolver instead of pinning the record's constructor shape.
+    // The leak assertions below still exercise the real conversion/publish
+    // path: the first array pins, the second argument's conversion throws,
+    // and the finally must unpin.
+    Object plan = MallocOps.resolveDowncallPlan("memcpy", "addr,addr->void");
+    check("d171-plan-shape", plan != null, "memcpy plan did not resolve");
+    if (plan == null) {
       return;
     }
-    planCtor.setAccessible(true);
-    Object plan = planCtor.newInstance(
-        null, null, "void", new String[] {"addr", "addr"}, 0, 2,
-        false, true, 1, new int[] {0, 1}, null, null, -1L,
-        "memcpy", "memcpy", false);
+    Class<?> planCls = Class.forName("ghcjvm.rts.MallocOps$DowncallPlan");
     Method exec = MallocOps.class.getDeclaredMethod("executePlan",
         planCls, String.class, String.class, Object[].class, boolean.class);
     exec.setAccessible(true);

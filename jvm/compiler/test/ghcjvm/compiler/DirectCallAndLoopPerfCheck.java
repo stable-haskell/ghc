@@ -245,14 +245,59 @@ public final class DirectCallAndLoopPerfCheck {
   }
 
   private static List<MethodModel> blockMethods(ClassModel cm) {
+    List<String> names = new ArrayList<>();
+    for (MethodModel m : cm.methods()) {
+      names.add(m.methodName().stringValue());
+    }
     List<MethodModel> out = new ArrayList<>();
     for (MethodModel m : cm.methods()) {
       String name = m.methodName().stringValue();
       if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+        // W11-1 split: a b<N> with a b<N>$direct twin is a thin
+        // register-reading wrapper; the logical block is the body method,
+        // so the wrapper is excluded from block counts and shape scans.
+        if (!name.contains("$") && names.contains(name + "$direct")) {
+          continue;
+        }
         out.add(m);
       }
     }
     return out;
+  }
+
+  /**
+   * W11-1 split: a direct-capable block's body lives in
+   * {@code b<N>$direct} while {@code b<N>} is a thin register-reading
+   * wrapper. Bytecode-shape assertions must inspect the body method: the
+   * {@code $direct} twin when present, else {@code b<N>} itself.
+   */
+  private static String bodyMethod(ClassModel cm, String method) {
+    for (MethodModel m : cm.methods()) {
+      if (m.methodName().stringValue().equals(method + "$direct")) {
+        return method + "$direct";
+      }
+    }
+    return method;
+  }
+
+  /** W11-1 flat PAP: does {@code method} invoke {@code owner.name}? */
+  private static boolean hasInvoke(ClassModel cm, String method, String owner, String name) {
+    for (MethodModel m : cm.methods()) {
+      if (!m.methodName().stringValue().equals(method)) {
+        continue;
+      }
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get()) {
+        if (el instanceof InvokeInstruction ii
+            && ii.method().owner().asInternalName().equals(owner)
+            && ii.method().name().stringValue().equals(name)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static boolean declaresField(ClassModel cm, String field) {
@@ -1047,8 +1092,8 @@ public final class DirectCallAndLoopPerfCheck {
   /**
    * Three static user-FFI calls, one per plan lane: {@code abs} (a single word
    * argument with a word result, unboxed 1L overload), {@code srand} (a void
-   * result, boxed plan call), and {@code difftime} (two word arguments with a
-   * word result, unboxed 2L overload). Each resolves through its own
+   * result, unboxed 1L overload), and {@code difftime} (two word arguments
+   * with a word result, unboxed 2L overload). Each resolves through its own
    * module-level {@code FFI_PLAN_<N>} field.
    */
   private static Doc ffiPlanDoc() {
@@ -1146,8 +1191,8 @@ public final class DirectCallAndLoopPerfCheck {
       }
       check("ffiplan: calls load the cached plan fields", planLoads >= 3,
           "planLoads=" + planLoads);
-      check("ffiplan: void call uses the boxed plan call", sawBoxed,
-          "no invokeForeignPlan");
+      check("ffiplan: void call uses the unboxed plan overload, not the boxed call",
+          !sawBoxed && saw1L, "boxed=" + sawBoxed + " saw1L=" + saw1L);
       check("ffiplan: single-word call uses the unboxed plan overload", saw1L,
           "no invokeForeignPlan1L");
       check("ffiplan: two-word call uses the unboxed two-arg overload", saw2L,
@@ -1245,9 +1290,9 @@ public final class DirectCallAndLoopPerfCheck {
   }
 
   /**
-   * An undersaturated application capturing two words. The Pap env fill
-   * reads each array reference once from a local instead of reloading the
-   * Pap field per element.
+   * An undersaturated application capturing two words. The small capture
+   * builds through the flat {@code Pap.ofW2} overload with no array fill;
+   * the hoisted argReps template still loads from the module instance once.
    */
   private static Doc papDoc() {
     Bind f = fun(gid("f"),
@@ -1267,11 +1312,17 @@ public final class DirectCallAndLoopPerfCheck {
       Compiled c = compileDoc(papDoc());
       ClassModel cm = ClassFile.of().parse(c.bytes());
       int label = c.cg().targetLabels().get(gid("g").key());
-      String block = "b" + label;
+      String block = bodyMethod(cm, "b" + label);
       long wordsLoads = countGetfield(cm, block, "words");
       long refsLoads = countGetfield(cm, block, "refs");
       long argRepsLoads = countGetfield(cm, block, "argReps");
-      check("pap: Pap words array read once per construction", wordsLoads == 1,
+      check("pap: flat capture builds through Pap.ofW2",
+          hasInvoke(cm, block, "ghcjvm/rts/Pap", "ofW2"), "no ofW2");
+      check("pap: flat capture avoids unsafeSharingEnv",
+          !hasInvoke(cm, block, "ghcjvm/rts/Pap", "unsafeSharingEnv"), "legacy present");
+      check("pap: flat capture avoids seal",
+          !hasInvoke(cm, block, "ghcjvm/rts/Pap", "seal"), "seal present");
+      check("pap: flat capture needs no Pap.words field read", wordsLoads == 0,
           "loads=" + wordsLoads);
       // Wave 10-4: the argReps lane arrives pre-populated from the hoisted
       // module template, so no per-construction Pap.argReps field read or
@@ -1306,8 +1357,8 @@ public final class DirectCallAndLoopPerfCheck {
       if (isPap) {
         Pap p = (Pap) f.r[0];
         check("pap: captured words are [1, 2]",
-            p.words.length == 2 && p.words[0] == 1L && p.words[1] == 2L,
-            "words=" + java.util.Arrays.toString(p.words));
+            p.wordCount() == 2 && p.wordAt(0) == 1L && p.wordAt(1) == 2L,
+            "count=" + p.wordCount());
       }
     } catch (Throwable t) {
       check("pap: undersat module compiles and runs", false, t.toString());

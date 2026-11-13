@@ -569,9 +569,13 @@ public final class Wave10AddrScalarizationCheck {
   }
 
   private static long countInvokeAddr(ClassModel cm, String method, String addrMethod) {
+    // W11-1 split: a direct-capable block's body lives in b<N>$direct
+    // while b<N> is a thin register-reading wrapper with no Addr calls,
+    // so scanning both spellings keeps every fused-op count exact.
     long n = 0;
     for (MethodModel m : cm.methods()) {
-      if (!m.methodName().stringValue().equals(method)) {
+      String name = m.methodName().stringValue();
+      if (!name.equals(method) && !name.equals(method + "$direct")) {
         continue;
       }
       if (m.code().isEmpty()) {

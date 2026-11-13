@@ -322,6 +322,19 @@ public final class Wave10PapEmissionCheck {
     return false;
   }
 
+  /**
+   * W11-1 split: a direct-capable block's body lives in
+   * {@code b<N>$direct} while {@code b<N>} is a thin register-reading
+   * wrapper. Bytecode-shape assertions must inspect the body method: the
+   * {@code $direct} twin when present, else {@code b<N>} itself.
+   */
+  private static String bodyMethod(ClassModel cm, String method) {
+    if (hasMethod(cm, method + "$direct")) {
+      return method + "$direct";
+    }
+    return method;
+  }
+
   private static int methodCodeLength(ClassModel cm, String name) {
     for (MethodModel m : cm.methods()) {
       if (!m.methodName().stringValue().equals(name)) {
@@ -398,7 +411,7 @@ public final class Wave10PapEmissionCheck {
         declaresField(cm, "papDescriptors") && declaresField(cm, "papRepTemplates"),
         "fields missing");
     int label = c.cg().targetLabels().get(gid(MODULE, "g").key());
-    String block = "b" + label;
+    String block = bodyMethod(cm, "b" + label);
     check("w10p: undersat has no per-call Pap.descriptor",
         countPapDescriptorCalls(cm, block) == 0,
         "calls=" + countPapDescriptorCalls(cm, block));
@@ -419,8 +432,8 @@ public final class Wave10PapEmissionCheck {
         "r0=" + out.fiber().r[0]);
     if (out.fiber().r[0] instanceof Pap p) {
       check("w10p: undersat captures [1, 2]",
-          p.words.length == 2 && p.words[0] == 1L && p.words[1] == 2L,
-          "words=" + java.util.Arrays.toString(p.words));
+          p.wordCount() == 2 && p.wordAt(0) == 1L && p.wordAt(1) == 2L,
+          "count=" + p.wordCount());
       check("w10p: undersat template is [INT, INT]",
           p.argReps.length == 2 && p.argReps[0] == Abi.REP_INT && p.argReps[1] == Abi.REP_INT,
           "reps=" + java.util.Arrays.toString(p.argReps));

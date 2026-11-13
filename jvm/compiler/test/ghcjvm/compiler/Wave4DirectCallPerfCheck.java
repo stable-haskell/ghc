@@ -201,15 +201,61 @@ public final class Wave4DirectCallPerfCheck {
   }
 
   /**
+   * Block label of a block method name ({@code b<N>} or {@code b<N>$direct}),
+   * else {@code null}. The W11-1 scalar split keeps the label on both the
+   * thin {@code b<N>} wrapper and its {@code b<N>$direct} body.
+   */
+  private static String blockLabel(String name) {
+    if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+      int i = 1;
+      while (i < name.length() && Character.isDigit(name.charAt(i))) {
+        i++;
+      }
+      String rest = name.substring(i);
+      if (rest.isEmpty() || rest.equals("$direct")) {
+        return name.substring(1, i);
+      }
+    }
+    return null;
+  }
+
+  /**
    * Counts direct block-to-block calls: {@code invokevirtual} to a
-   * {@code b<label>} method of the generated class itself, inside a block
-   * method. Dispatcher entries ({@code run}/{@code runRange}) are excluded by
-   * construction; only the W4-1 fast path emits these.
+   * {@code b<label>} (or W11-1 {@code b<label>$direct}) method of the
+   * generated class itself, inside a block body method. Dispatcher entries
+   * ({@code run}/{@code runRange}) are excluded by construction; only the
+   * W4-1 fast path emits these.
+   *
+   * <p>W11-1 split: a direct-capable {@code b<N>} is a thin wrapper that
+   * tail-calls its own {@code b<N>$direct}, where the body now lives.
+   * Scanning the wrapper would mistake that self-delegation for a cross-block
+   * direct call, so each label contributes its body method only:
+   * {@code b<N>$direct} when present, else {@code b<N>}. Bounce-path
+   * refusals stay exact: bodies with no fast-path call site emit no such
+   * invoke at all, in either method.
    */
   private static long countDirectInvokes(ClassModel cm, String internalClass) {
+    Map<String, MethodModel> byName = new LinkedHashMap<>();
+    for (MethodModel m : cm.methods()) {
+      byName.putIfAbsent(m.methodName().stringValue(), m);
+    }
+    List<String> labels = new ArrayList<>();
+    for (String name : byName.keySet()) {
+      String label = blockLabel(name);
+      if (label != null && !labels.contains(label)) {
+        labels.add(label);
+      }
+    }
     long n = 0;
-    for (MethodModel m : blockMethods(cm)) {
-      for (CodeElement el : codeOf(m)) {
+    for (String label : labels) {
+      MethodModel body = byName.get("b" + label + "$direct");
+      if (body == null) {
+        body = byName.get("b" + label);
+      }
+      if (body == null) {
+        continue;
+      }
+      for (CodeElement el : codeOf(body)) {
         if (el instanceof InvokeInstruction inv
             && inv.opcode() == Opcode.INVOKEVIRTUAL
             && inv.owner().asInternalName().equals(internalClass)
