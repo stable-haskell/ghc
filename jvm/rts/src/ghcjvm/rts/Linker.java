@@ -602,6 +602,10 @@ public final class Linker {
     plan(module);
     // W15-4: scope the eager set after planning (no-op when lazy is off).
     beginLazyScope(List.of(module));
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
+    // initial export registration cannot re-enter a stale hook.
+    MallocOps.clearDemandMaterializer();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -613,6 +617,8 @@ public final class Linker {
       throw t;
     }
     checkFormalArity();
+    // W15-FIX3: arm only after commit (plus validation) completes.
+    armDemandHookIfDeferred();
     return entryCode.info(Json.num(e.get("label"), "label"));
   }
 
@@ -762,12 +768,17 @@ public final class Linker {
    * clears foreign exports once at initial link (as before), registers
    * extras whose owner is already materialized, and stashes the rest in
    * {@link #pendingAuxExtras} for {@link #materializeAuxiliary}.
+   *
+   * <p>W15-FIX3: never touches the {@code MallocOps} demand hook. The caller
+   * clears any prior linker's hook before {@link CafRegistry#beginLinkStage}
+   * and arms this linker's hook only after CAF commit plus export
+   * registration complete, so an initial {@code registerForeignExport}
+   * inside the stage cannot re-enter a stale hook.
    */
   private void registerAuxExtras(List<Binding> extras)
       throws Refused, Loader.Rejected, Json.Refused {
     if (lazyEager == null) {
       registerExtraExceptionRoots(extras);
-      MallocOps.clearDemandMaterializer();
       return;
     }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
@@ -780,7 +791,6 @@ public final class Linker {
         pendingAuxExtras.add(b);
       }
     }
-    armDemandHookIfDeferred();
   }
 
   /**
@@ -944,6 +954,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(module));
     }
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
+    // initial export registration cannot re-enter a stale hook.
+    MallocOps.clearDemandMaterializer();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -956,6 +970,8 @@ public final class Linker {
       throw t;
     }
     checkFormalArity();
+    // W15-FIX3: arm only after commit and export registration complete.
+    armDemandHookIfDeferred();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
       return new Info[] {first, null};
@@ -1000,6 +1016,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
+    // initial export registration cannot re-enter a stale hook.
+    MallocOps.clearDemandMaterializer();
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
@@ -1011,6 +1031,8 @@ public final class Linker {
       throw t;
     }
     checkFormalArity();
+    // W15-FIX3: arm only after commit and export registration complete.
+    armDemandHookIfDeferred();
     int label = Json.num(entry.entry().get("label"), "label");
     Object cell = cafCell(
         "program entry " + module + "." + name, entry.module(), entryKey, label);
@@ -1089,6 +1111,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
+    // initial export registration cannot re-enter a stale hook.
+    MallocOps.clearDemandMaterializer();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -1101,6 +1127,8 @@ public final class Linker {
       throw t;
     }
     checkFormalArity();
+    // W15-FIX3: arm only after commit and export registration complete.
+    armDemandHookIfDeferred();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
       return new Info[] {first, null};
@@ -1148,6 +1176,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
+    // initial export registration cannot re-enter a stale hook.
+    MallocOps.clearDemandMaterializer();
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
@@ -1159,6 +1191,8 @@ public final class Linker {
       throw t;
     }
     checkFormalArity();
+    // W15-FIX3: arm only after commit and export registration complete.
+    armDemandHookIfDeferred();
     int label = Json.num(entry.entry().get("label"), "label");
     Object cell = cafCell(
         "program entry root " + pretty(rootId), entry.module(), entryKey, label);

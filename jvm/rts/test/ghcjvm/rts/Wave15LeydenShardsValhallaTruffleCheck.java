@@ -629,6 +629,8 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
     p2DemandForeignExport();
     p1AuxArityRefusal();
     p2StubDemandBinds();
+    p3SuccessiveEagerLink(n, want);
+    p3SuccessiveLazyLink(n, want);
   }
 
   /**
@@ -840,6 +842,194 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
       MallocOps.clearForeignExports();
       MallocOps.clearDemandMaterializer();
     }));
+  }
+
+  /**
+   * W15-FIX3 P2: successive links in one JVM. Lazy Linker A (stub universe
+   * with deferred exports, hook armed) stays strongly reachable while
+   * Linker B links the same universe eagerly. B's initial export
+   * registration must not re-enter A's hook (no {@code CAF link stage
+   * active} clash); B links fully and runs exactly.
+   */
+  private static void p3SuccessiveEagerLink(long n, long want) {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      Linker lazyA;
+      try {
+        lazyA = new Linker(w15StubUniverse());
+        w15LinkUnion(lazyA);
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p3 eager: lazy A link failed: " + e, e);
+      }
+      check("shards.p3eager.aDeferredC1", lazyA.deferredShards().contains("C1"),
+          "deferred=" + lazyA.deferredShards());
+      check("shards.p3eager.aHookArmed", lazyA.deferredHasForeignExports(),
+          "deferred=" + lazyA.deferredShards());
+      java.util.List<Linker> retain = new java.util.ArrayList<>();
+      retain.add(lazyA);
+      withProp("ghcjvm.lazyShards", null, () -> {
+        try {
+          Linker eagerB = new Linker(w15StubUniverse());
+          Info[] infos;
+          try {
+            infos = w15LinkUnion(eagerB);
+          } catch (IllegalStateException e) {
+            check("shards.p3eager.noStageClash", false,
+                "eager B re-entered A's hook: " + e);
+            return;
+          }
+          check("shards.p3eager.noStageClash", true, "");
+          check("shards.p3eager.bDefined4", eagerB.definedShardCount() == 4,
+              "defined=" + eagerB.definedShards());
+          check("shards.p3eager.bDeferred0", eagerB.deferredShards().isEmpty(),
+              "deferred=" + eagerB.deferredShards());
+          check("shards.p3eager.bEntryShape",
+              infos[0] != null && infos[0].kind == Abi.FUNCTION && infos[0].formalArity == 2
+                  && "E.run".equals(infos[0].name),
+              "entry=" + (infos[0] == null ? "null" : infos[0].name));
+          long acc = runEntry(infos[0], n);
+          check("shards.p3eager.bRuns", acc == want, "acc=" + acc + " want=" + want);
+          check("shards.p3eager.aStillRetained",
+              retain.size() == 1 && retain.get(0) == lazyA
+                  && lazyA.deferredShards().contains("C1"),
+              "A must stay strongly reachable with its cold shard");
+        } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+          check("shards.p3eager.noStageClash", false, "eager B refused: " + e);
+        } finally {
+          MallocOps.clearForeignExports();
+          MallocOps.clearDemandMaterializer();
+        }
+      });
+      check("shards.p3eager.retainA", retain.size() == 1 && retain.get(0) == lazyA,
+          "lazy A must stay reachable across the eager link");
+      MallocOps.clearForeignExports();
+      MallocOps.clearDemandMaterializer();
+    }));
+  }
+
+  /**
+   * W15-FIX3 P2: successive lazy links in one JVM. Lazy Linker A (deferred
+   * exports, hook armed) stays strongly reachable while Linker B lazily
+   * links a universe with one eager export alongside one deferred export.
+   * B's eager registration inside its link stage must not re-enter A's
+   * hook; B then shows the exact deferred set and its own demand path
+   * materializes the cold export while the pure shard stays deferred.
+   */
+  private static void p3SuccessiveLazyLink(long n, long want) {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      Linker lazyA;
+      try {
+        lazyA = new Linker(w15StubUniverse());
+        w15LinkUnion(lazyA);
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p3 lazy: lazy A link failed: " + e, e);
+      }
+      check("shards.p3lazy.aDeferredC1", lazyA.deferredShards().contains("C1"),
+          "deferred=" + lazyA.deferredShards());
+      java.util.List<Linker> retain = new java.util.ArrayList<>();
+      retain.add(lazyA);
+      Linker lazyB;
+      try {
+        lazyB = new Linker(w15StubUniverseEagerCold());
+      } catch (Linker.Refused | Json.Refused e) {
+        throw new AssertionError("p3 lazy: B construction failed: " + e, e);
+      }
+      Info[] infos;
+      try {
+        infos = w15LinkUnion(lazyB);
+      } catch (IllegalStateException e) {
+        check("shards.p3lazy.noStageClash", false,
+            "lazy B re-entered A's hook: " + e);
+        MallocOps.clearForeignExports();
+        MallocOps.clearDemandMaterializer();
+        return;
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        check("shards.p3lazy.noStageClash", false, "lazy B refused: " + e);
+        MallocOps.clearForeignExports();
+        MallocOps.clearDemandMaterializer();
+        return;
+      }
+      check("shards.p3lazy.noStageClash", true, "");
+      check("shards.p3lazy.bDefined2", lazyB.definedShardCount() == 2,
+          "defined=" + lazyB.definedShards());
+      check("shards.p3lazy.bDeferredC1", lazyB.deferredShards().contains("C1"),
+          "deferred=" + lazyB.deferredShards());
+      check("shards.p3lazy.bDeferredPure",
+          lazyB.deferredShards().contains("GHC.Internal.Exception.Type"),
+          "deferred=" + lazyB.deferredShards());
+      check("shards.p3lazy.bHookArmed", lazyB.deferredHasForeignExports(),
+          "deferred=" + lazyB.deferredShards());
+      long acc = runEntry(infos[0], n);
+      check("shards.p3lazy.bRuns", acc == want, "acc=" + acc + " want=" + want);
+      int before = lazyB.definedShardCount();
+      try {
+        Object result = MallocOps.invokeForeign("c1", "->void", new Object[0]);
+        check("shards.p3lazy.c1Executes", result == null, "result=" + result);
+      } catch (RuntimeException e) {
+        check("shards.p3lazy.c1Executes", false, "demand on B refused: " + e);
+      }
+      check("shards.p3lazy.c1Materialized",
+          lazyB.definedShards().contains("C1") && !lazyB.deferredShards().contains("C1"),
+          "deferred=" + lazyB.deferredShards() + " defined=" + lazyB.definedShards());
+      check("shards.p3lazy.pureStaysDeferred",
+          lazyB.deferredShards().contains("GHC.Internal.Exception.Type")
+              && !lazyB.definedShards().contains("GHC.Internal.Exception.Type"),
+          "deferred=" + lazyB.deferredShards() + " defined=" + lazyB.definedShards());
+      check("shards.p3lazy.definedGrowsOne", lazyB.definedShardCount() == before + 1,
+          "before=" + before + " defined=" + lazyB.definedShards());
+      check("shards.p3lazy.noExportsDeferred", !lazyB.deferredHasForeignExports(),
+          "deferred=" + lazyB.deferredShards());
+      check("shards.p3lazy.aStillRetained",
+          retain.size() == 1 && retain.get(0) == lazyA,
+          "lazy A must stay reachable across the lazy link");
+      MallocOps.clearForeignExports();
+      MallocOps.clearDemandMaterializer();
+    }));
+  }
+
+  /**
+   * W15-FIX3 P2 fixture: the stub universe plus one eager {@code foreign
+   * export} in the entry module. {@code E} gains {@code $fstableZCeager}
+   * (label 1; the {@code E} class answers every label with the proven
+   * arity-2 run block, so validation passes) while cold export {@code C1}
+   * and the pure exception-CAF shard stay deferred. A lazy link therefore
+   * registers one export eagerly inside its link stage and stashes one.
+   */
+  private static Map<String, byte[]> w15StubUniverseEagerCold() {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/w15/E.class", w15ClassE());
+    jar.put("hs/w15/S.class", w15ClassS());
+    jar.put("hs/w15aux/C1.class", w15ClassCFunc("C1", "C1.export"));
+    jar.put("hs/base/GHC/Internal/Exception/Type.class",
+        w15ClassCAt("hs/base/GHC/Internal/Exception/Type",
+            "GHC.Internal.Exception.Type.underflowException", 5));
+    Map<String, Object> eRun = w15FnRefs("E", "run", "w15", 0, 2,
+        List.of("word", "word"), List.of("word"),
+        List.of(w15BindingId("E", "s", "w15")));
+    Map<String, Object> eEager = Map.of("id", w15BindingId("E", "$fstableZCeager", "w15"),
+        "refs", List.of(), "kind", "function", "label", 1, "arity", 2,
+        "arg_reps", List.of("word", "word"), "result_reps", List.of("word"));
+    jar.put("hs/w15/E.link.json", w15ManifestFull("E", "w15", "hs/w15/E",
+        List.of(eRun, eEager, w15StaticBinding("E", "s", "w15")),
+        List.of(w15Constructor("E", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("E", "s", "w15")),
+        List.of(w15StaticDef("E", "s", "w15", "K", List.of(Map.of("word", "7"))))));
+    Map<String, Object> sStop = w15FnRefs("S", "stop", "w15", 0, 1,
+        List.of(), List.of("lifted"),
+        List.of(w15BindingId("S", "t", "w15")));
+    jar.put("hs/w15/S.link.json", w15ManifestFull("S", "w15", "hs/w15/S",
+        List.of(sStop, w15StaticBinding("S", "t", "w15")),
+        List.of(w15Constructor("S", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("S", "t", "w15")),
+        List.of(w15StaticDef("S", "t", "w15", "K", List.of(Map.of("word", "9"))))));
+    jar.put("hs/w15aux/C1.link.json", w15Manifest("C1", "w15aux", "hs/w15aux/C1",
+        List.of(Map.of("id", w15BindingId("C1", "$fstableZCc1", "w15aux"), "refs", List.of(),
+            "kind", "function", "label", 0, "arity", 1,
+            "arg_reps", List.of(), "result_reps", List.of()))));
+    jar.put("hs/base/GHC/Internal/Exception/Type.link.json",
+        w15Manifest("GHC.Internal.Exception.Type", "base",
+            "hs/base/GHC/Internal/Exception/Type",
+            List.of(w15Caf("GHC.Internal.Exception.Type", "underflowException", "base", 5))));
+    return jar;
   }
 
   /**

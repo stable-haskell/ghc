@@ -1834,7 +1834,11 @@ public final class MallocOps {
         FOREIGN_EXPORTS.put(decoded.replace('\'', '_'), closure);
       }
     }
-    ensureUserStubsPublished();
+    // W15-FIX3: publish-only. Link-time registration must not re-enter the
+    // demand materializer (the registering linker may hold the CAF link
+    // stage); cold-export demand still runs on ensureUserStubsPublished,
+    // invokeForeign, and upcall lookup.
+    publishUserStubs();
   }
 
   private static String zDecode(String s) {
@@ -3994,6 +3998,20 @@ public final class MallocOps {
     // stubs. Pure-Haskell deferred shards without foreignExports are skipped
     // by the hook gate, staying deferred.
     runDemandMaterializer();
+    publishUserStubs();
+  }
+
+  /**
+   * W15-FIX3: publish pending native export stubs into already-loaded
+   * libraries without re-entering the demand materializer. Link-time
+   * {@link #registerForeignExport} calls this directly: the registering
+   * linker already owns its CAF stage (or just committed it), so running
+   * another linker's hook here would begin a nested link stage and fail.
+   * Demand stays active on {@link #ensureUserStubsPublished} (native
+   * library load / pre-call paths), {@link #invokeForeign}, and upcall
+   * lookup, so cold-export C callback binding is unchanged.
+   */
+  private static void publishUserStubs() {
     if (!exportStubsDirty) {
       return;
     }
