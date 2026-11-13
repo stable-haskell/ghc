@@ -871,6 +871,19 @@ final class Codegen {
   record LocalFn(int label, List<Binder> args, List<Ident> lifted, boolean rec) {}
 
   /**
+   * W17-3: emission context of one {@code scc$<id>} supermethod. The union
+   * word/ref slots are shared positionally across members (a member's k-th
+   * word formal rides {@code wordSlots[k]}); {@code state} selects the
+   * member and {@code head} is the dispatch loop top.
+   */
+  record SccCtx(
+      SccSupermethodLowering.Plan plan,
+      List<Local> wordSlots,
+      List<Local> refSlots,
+      Local state,
+      Label head) {}
+
+  /**
    * Wave 10-4 plus-delta scalarization: {@code var = plusAddr#(base, delta)}
    * pending fusion. Uses of {@code var} in designated Addr positions of
    * fused primops compile to {@code base.<op>Plus(delta, ...)} with no
@@ -1742,6 +1755,15 @@ final class Codegen {
     List<Ident> multiJoinFree = null;
     /** W12-4: tableswitch dispatch head of the machine (valid iff machine). */
     Label multiJoinHead = null;
+    /**
+     * W17-3: top-level SCC supermethod context, or null in ordinary methods.
+     * While set, tail calls to plan members divert to the intra-method
+     * transition ({@link Codegen#sccTransition}) instead of the dispatcher
+     * bounce; every other position compiles exactly as in a standalone
+     * method, so non-tail calls and suspensions keep the explicit-stack
+     * discipline (INV-STACK-001..005).
+     */
+    SccCtx scc = null;
 
     /**
      * Whether an algebraic or polymorphic case may dispatch inline in this
@@ -1860,6 +1882,14 @@ final class Codegen {
   /** Binding keys of the module's recursive top-level groups. */
   private final Set<String> recursiveTop = new LinkedHashSet<>();
 
+  /**
+   * W17-3: admitted SCC supermethod plans for this module (empty when the
+   * kill switch is off or nothing qualifies). Computed once in {@link
+   * #compile} after the entry-label pass; consulted by the tail-call
+   * diversion and by {@code buildClass} emission.
+   */
+  private List<SccSupermethodLowering.Plan> sccPlans = List.of();
+
   /** Emit the class. Returns its bytes; failures are thrown. */
   byte[] compile() throws Failure {
     if (ffiPlans == null) {
@@ -1926,6 +1956,11 @@ final class Codegen {
         }
       }
     }
+    // W17-3: SCC supermethod analysis over the entry-label pass results.
+    // Candidates are same-module admitted FUNCTIONs that keep a scalar
+    // $direct entry (the forwarder target); substitution lanes are excluded.
+    // Fail-closed: refusals inside keep the legacy per-function bodies.
+    sccPlans = SccSupermethodLowering.maybePlan(doc, sccCandidates());
     // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
     // after the entry-label pass (all callees visible) and before emission
     // (verdicts gate the shadow/$pure call sites and worker emission). The
@@ -1990,6 +2025,8 @@ final class Codegen {
         }
       }
     }
+    // W17-3: admitted members keep their ABI entrypoints as scc$ forwarders.
+    swapSccForwarders();
     requireCompleteCollection(false);
     try {
       // D6 / W1.10: refuse oversized method tables before ClassFile.build.
@@ -2032,9 +2069,10 @@ final class Codegen {
           runDirectAddrCount++;
         }
       }
+      // W17-3: one synthetic scc$<id> method per admitted plan.
       ClassLimits.requireMethodCount(ownerPretty,
           blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount
-              + pureCount); // b* + <init> + run + info
+              + pureCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -2125,6 +2163,12 @@ final class Codegen {
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
       }
     }
+    // W17-3: SCC supermethods (member $direct bodies already swapped to
+    // forwarders above, so the $direct fixpoint emitted them). Arm
+    // compilation creates ordinary blocks; the trailing sweep inside emits
+    // them. The block list only grows here, never shrinks, so later
+    // fixpoints stay exact.
+    emitSccSupermethods(clb);
     // W14-3: $pure unboxed workers. Pure bodies create no blocks (the
     // emitter lowers straight-line values only), so one pass suffices; the
     // list cannot grow here.
@@ -3024,6 +3068,68 @@ final class Codegen {
       return true;
     }
     return workerSub != null && WorkerBridge.matches(workerSub, id);
+  }
+
+  /**
+   * W17-3: SCC supermethod candidates: same-module admitted non-thunk
+   * FUNCTIONs that keep a scalar {@code $direct} entry (the forwarder
+   * target), minus every substitution lane. Keyed by binding key in
+   * document order; {@link SccSupermethodLowering} sorts internally so
+   * plans are deterministic.
+   */
+  private Map<String, Closure> sccCandidates() {
+    Map<String, Closure> out = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (!(b.rhs() instanceof Closure cl) || Admission.isThunkShape(cl)) {
+            continue;
+          }
+          Integer lab = entryLabel.get(b.binder().id().key());
+          if (lab == null) {
+            continue;
+          }
+          BlockSpec spec = blocks.get(lab);
+          if (spec.kind != Abi.FUNCTION || !spec.directCapable) {
+            continue;
+          }
+          if (substituted(b.binder().id())) {
+            continue;
+          }
+          out.put(b.binder().id().key(), cl);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W17-3: replace admitted members' {@code $direct} bodies with
+   * three-line forwarders into their {@code scc$<id>} plan. Signatures are
+   * untouched, so {@code Pap}s, {@code Info.invokeDirect*} trampolines,
+   * {@code runDirect*} overrides, and {@code Dispatcher} resume keep
+   * working with zero RTS ABI changes. Runs after the second pass (entries
+   * exist) and before {@code buildClass} (which emits the swapped bodies).
+   */
+  private void swapSccForwarders() {
+    for (SccSupermethodLowering.Plan plan : sccPlans) {
+      for (int i = 0; i < plan.members().size(); i++) {
+        SccSupermethodLowering.Member member = plan.members().get(i);
+        Integer lab = entryLabel.get(member.key());
+        if (lab == null) {
+          continue;
+        }
+        BlockSpec spec = blocks.get(lab);
+        if (spec.kind != Abi.FUNCTION || spec.directBody == null) {
+          continue;
+        }
+        final int idx = i;
+        final int mw = spec.directWords;
+        final int mr = spec.directRefs;
+        spec.directBody = cb -> guarded(() -> SccSupermethodLowering.emitForwarder(
+            cb, thisClass, plan, idx, mw, mr));
+      }
+    }
   }
 
   /** Method type of a scalar {@code $direct} entry: {@code (Fiber, words.., refs..) -> int}. */
@@ -4748,6 +4854,253 @@ final class Codegen {
       store(dests.get(i), cb);
     }
     cb.goto_(m.multiJoinHead);
+  }
+
+  /**
+   * W17-3: an in-supermethod transition to plan member {@code state}. The
+   * new state plus the evaluated arguments are parallel-copied into the
+   * shared union slots (identity moves need no code; a destination that a
+   * later source still reads goes through a temporary, mirroring {@link
+   * #multiJoinJump}), then the hoisted fuel poll either spills state,
+   * arguments, and the target block into the registers plus {@code f.next}
+   * and yields, or {@code goto}s the dispatch head: no register spill, no
+   * dispatcher visit on the fast path. INV-STACK-003 holds at the yield
+   * exactly as in the outlined backedge: the registers plus {@code f.next}
+   * fully describe the resume state (resume re-enters through the target
+   * member's normal {@code b<N>}/{@code $direct} entrypoints), and the
+   * fast path touches only JVM locals.
+   */
+  private void sccTransition(int state, List<Val> vals, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    SccSupermethodLowering.Plan plan = m.scc.plan();
+    SccSupermethodLowering.Member target = plan.members().get(state);
+    List<Local> dests = new ArrayList<>(vals.size() + 1);
+    dests.add(m.scc.state());
+    int vi = 0;
+    int wk = 0;
+    int rk = 0;
+    for (Binder a : target.closure().args()) {
+      if (SccSupermethodLowering.isVoidBinder(a)) {
+        continue;
+      }
+      if (vi >= vals.size()) {
+        throw new Failure("SCC tail arity mismatch for " + target.key());
+      }
+      Val v = vals.get(vi++);
+      if (a.reps().size() != 1 || (v.ref() != a.reps().get(0).isRef())) {
+        throw new Failure("SCC tail lane mismatch for " + target.key());
+      }
+      if (v.ref()) {
+        if (rk >= m.scc.refSlots().size()) {
+          throw new Failure("SCC tail ref overflow for " + target.key());
+        }
+        dests.add(m.scc.refSlots().get(rk++));
+      } else {
+        if (wk >= m.scc.wordSlots().size()) {
+          throw new Failure("SCC tail word overflow for " + target.key());
+        }
+        dests.add(m.scc.wordSlots().get(wk++));
+      }
+    }
+    if (vi != vals.size()) {
+      throw new Failure("SCC tail arity mismatch for " + target.key());
+    }
+    List<Val> sources = new ArrayList<>(vals.size() + 1);
+    sources.add(new Val(null, (long) state));
+    sources.addAll(vals);
+    List<Local> temps = new ArrayList<>();
+    List<Boolean> identity = new ArrayList<>();
+    for (int i = 0; i < sources.size(); i++) {
+      Val v = sources.get(i);
+      Local dst = dests.get(i);
+      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+        temps.add(null);
+        identity.add(true);
+        continue;
+      }
+      identity.add(false);
+      boolean threatened = false;
+      for (int j = i + 1; j < sources.size(); j++) {
+        Val w = sources.get(j);
+        if (w.local() != null && w.local().slot() == dst.slot() && w.local().ref() == dst.ref()) {
+          threatened = true;
+          break;
+        }
+      }
+      if (threatened) {
+        Local t = m.alloc(v.ref());
+        load(v, cb);
+        store(t, cb);
+        temps.add(t);
+      } else {
+        temps.add(null);
+      }
+    }
+    Label go = cb.newLabel();
+    pollFuel(m, go);
+    Integer lab = entryLabel.get(target.key());
+    if (lab == null) {
+      throw new Failure("SCC target has no entry block: " + target.key());
+    }
+    yieldAt(lab, spillView(sources), m);
+    cb.labelBinding(go);
+    for (int i = 0; i < sources.size(); i++) {
+      if (identity.get(i) || temps.get(i) != null) {
+        continue;
+      }
+      load(sources.get(i), cb);
+      store(dests.get(i), cb);
+    }
+    for (int i = 0; i < sources.size(); i++) {
+      Local t = temps.get(i);
+      if (t == null) {
+        continue;
+      }
+      load(new Val(t, null), cb);
+      store(dests.get(i), cb);
+    }
+    cb.goto_(m.scc.head());
+  }
+
+  /**
+   * W17-3: the register image spilled on an {@code scc$} fuel-exhaustion
+   * yield. The state word is dropped (it is implied by {@code f.next},
+   * which names the target member's block); the argument values ride in
+   * lane order exactly as the target's register-lane entry prologue reads
+   * them back.
+   */
+  private static List<Val> spillView(List<Val> sources) {
+    return List.copyOf(sources.subList(1, sources.size()));
+  }
+
+  /**
+   * W17-3: emit every admitted {@code scc$<id>} supermethod: a private
+   * instance method {@code (Fiber, long state, long * W, Object * R) -> int}
+   * whose body hoists fuel once, dispatches on the state via {@code
+   * tableswitch}, and compiles each member body inline with its formals
+   * bound positionally to the shared union slots. Member-target tail calls
+   * inside divert to {@link #sccTransition}; every other position compiles
+   * through the shared {@code expr} machinery, so non-tail calls push
+   * their normal {@code RETURN_POINT} frames and suspend through
+   * {@code Abi} identically to standalone functions.
+   *
+   * <p>Runs in {@code buildClass} right after the {@code $direct} fixpoint
+   * (forwarders already swapped in); return/continuation blocks created
+   * while compiling arms join the trailing block sweep, exactly like the
+   * {@code $direct} fixpoint above.
+   */
+  private void emitSccSupermethods(ClassBuilder clb) {
+    for (SccSupermethodLowering.Plan plan : sccPlans) {
+      int words = plan.wordSlots();
+      int refs = plan.refSlots();
+      owner = plan.members().get(0).id();
+      clb.withMethodBody(plan.methodName(),
+          SccSupermethodLowering.supermethodMt(words, refs),
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, cb -> guarded(() -> {
+            Method mm = new Method(cb, Map.of(), Map.of(), LocalFunctions.NONE);
+            // Admitted members bind no local known functions (checked at
+            // admission), so no per-member LocalFunctions scope is needed:
+            // joins use the per-arm scope maps below, top-level references
+            // resolve through the shared admission tables.
+            mm.smallFrame = false;
+            mm.allowInlineCase = true;
+            // Positional union slots alias the JVM parameters directly:
+            // this=0, fiber=1, state(long)=2..3, words from 4, then refs.
+            Local stateLocal = new Local(2, false);
+            List<Local> wordSlots = new ArrayList<>(words);
+            for (int i = 0; i < words; i++) {
+              wordSlots.add(new Local(4 + 2 * i, false));
+            }
+            List<Local> refSlots = new ArrayList<>(refs);
+            for (int i = 0; i < refs; i++) {
+              refSlots.add(new Local(4 + 2 * words + i, true));
+            }
+            mm.next = 4 + 2 * words + refs;
+            mm.scc = new SccCtx(plan, List.copyOf(wordSlots), List.copyOf(refSlots), stateLocal,
+                cb.newLabel());
+            hoistFuel(mm);
+            cb.labelBinding(mm.scc.head());
+            Label bad = cb.newLabel();
+            List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+            List<Label> targets = new ArrayList<>();
+            for (int i = 0; i < plan.members().size(); i++) {
+              Label t = cb.newLabel();
+              targets.add(t);
+              cases.add(java.lang.classfile.instruction.SwitchCase.of(i, t));
+            }
+            cb.lload(stateLocal.slot());
+            cb.l2i();
+            cb.tableswitch(0, plan.members().size() - 1, bad, cases);
+            Map<String, Local> entryLocals = new HashMap<>(mm.locals);
+            Map<String, Rep> entryReps = new HashMap<>(mm.repEnv);
+            Set<String> entryZero = new HashSet<>(mm.zeroWidth);
+            Map<String, Join> entryJoins = new HashMap<>(mm.joins);
+            Map<String, LocalFn> entryFns = new HashMap<>(mm.fns);
+            Map<String, InlineJoin> entryInline = new HashMap<>(mm.inlineJoins);
+            Map<String, PlusBinding> entryPlus = new HashMap<>(mm.plusAddrs);
+            Set<Local> entryWhnf = Set.copyOf(mm.knownWhnf);
+            for (int i = 0; i < plan.members().size(); i++) {
+              SccSupermethodLowering.Member member = plan.members().get(i);
+              owner = member.id();
+              cb.labelBinding(targets.get(i));
+              mm.locals.clear();
+              mm.locals.putAll(entryLocals);
+              mm.repEnv.clear();
+              mm.repEnv.putAll(entryReps);
+              mm.zeroWidth.clear();
+              mm.zeroWidth.addAll(entryZero);
+              mm.joins.clear();
+              mm.joins.putAll(entryJoins);
+              mm.fns.clear();
+              mm.fns.putAll(entryFns);
+              mm.inlineJoins.clear();
+              mm.inlineJoins.putAll(entryInline);
+              mm.plusAddrs.clear();
+              mm.plusAddrs.putAll(entryPlus);
+              mm.knownWhnf.retainAll(entryWhnf);
+              // Slot-identity proofs from a sibling arm never cross over:
+              // union slots are rebinding-shared, so per-arm constructor
+              // and field provenance restarts empty (mirrors the WHNF
+              // retain above at the slot-identity discipline).
+              mm.optimisticCtors.clear();
+              mm.optimisticWhnfFields.clear();
+              mm.optimisticFieldCtors.clear();
+              mm.optimisticFieldLocals.clear();
+              int wk = 0;
+              int rk = 0;
+              for (Binder a : member.closure().args()) {
+                if (SccSupermethodLowering.isVoidBinder(a)) {
+                  mm.zeroWidth.add(a.id().key());
+                  continue;
+                }
+                if (a.reps().size() != 1) {
+                  throw new Failure("SCC member formal has several representations: " + a.id());
+                }
+                Local slot = a.reps().get(0).isRef()
+                    ? mm.scc.refSlots().get(rk++)
+                    : mm.scc.wordSlots().get(wk++);
+                mm.locals.put(a.id().key(), slot);
+                mm.repEnv.put(a.id().key(), a.reps().get(0));
+              }
+              expr(member.closure().body(), new Tail(), mm);
+            }
+            cb.labelBinding(bad);
+            cb.aload(1);
+            cb.ldc("bad scc state");
+            cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+            cb.ireturn();
+          }));
+    }
+    // Blocks created while compiling arms (return/continuation/thunk/join
+    // blocks) are ordinary methods: sweep them like the $direct fixpoint.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.body != null && !b.bodyEmitted) {
+        b.bodyEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      }
+    }
   }
 
   /**
@@ -7856,6 +8209,20 @@ final class Codegen {
     // W11-1 cross-module arithmetic fast path (quotInt/remInt/divInt/modInt).
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
+    }
+    if (k instanceof Tail && m.scc != null) {
+      int sccState = own ? m.scc.plan().indexOf(f.key()) : -1;
+      if (sccState >= 0) {
+        // W17-3: intra-SCC tail call: shuffle arguments into the union
+        // slots and goto the dispatch head (zero Dispatcher bounce, zero
+        // register traffic, zero new Java frame on the fast path).
+        sccTransition(sccState, vals, m);
+        return;
+      }
+      // Leaving the SCC through a tail call: sync the hoisted fuel local
+      // first so the legacy field-based fuel path below (and the
+      // dispatcher's quantum accounting) observes the consumed fuel.
+      flushFuel(m);
     }
     if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
       selfTailCall(vals, m);

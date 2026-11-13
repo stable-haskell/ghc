@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/**
+ * Wave 17-3: resumable multi-function top-level SCC supermethods.
+ *
+ * <p>This class owns the SCC Tarjan analysis over intra-module known top-level
+ * function tail-call edges, the bytecode budget check, the union slot layout,
+ * and the synthetic {@code scc$<id>} method shape (name, method type, entry
+ * forwarder bodies). {@link Codegen} owns only thin hooks: invoking {@link
+ * #maybePlan}, swapping member {@code $direct} bodies for forwarders, emitting
+ * the {@code scc$<id>} loop (arm bodies compile through the shared
+ * {@code expr} machinery), and diverting member-target tail calls to the
+ * intra-method transition.
+ *
+ * <p>Shape of one admitted plan with members {@code f_0 .. f_{k-1}}:
+ *
+ * <pre>
+ * private int scc$0(Fiber f, long state, long w0..w{W-1}, Object r0..r{R-1}) {
+ *   long fuel = f.fuel;          // hoisted once at entry
+ * sccLoop:
+ *   switch ((int) state) {       // tableswitch
+ *     case 0: &lt;body of f_0 with f_i-&gt;f_j tails as goto sccLoop&gt;;
+ *     ...
+ *   }
+ * }
+ * </pre>
+ *
+ * <p>A cross-function tail call {@code f_i -> f_j(args)} evaluates the
+ * arguments into temporaries, parallel-moves them into the union slots,
+ * polls the hoisted fuel ({@code if (--fuel <= 0)} flush state to
+ * {@code f.w[]/f.r[]}, set {@code f.fuel = 0}, point {@code f.next} at
+ * {@code f_j}'s block, return {@code Abi.YIELD}), sets {@code state = j},
+ * and {@code goto}s the dispatch head: zero {@code Dispatcher} bounce, zero
+ * {@code Fiber.w[]/r[]} traffic, zero new Java frame on the fast path.
+ *
+ * <p>Each member keeps its normal {@code b<N>(Fiber)} and {@code
+ * b<N>$direct(Fiber, ...)} ABI entrypoints as three-line forwarders into
+ * {@code scc$<id>}, so external callers, {@code Pap}s, {@code Info}
+ * entries, and {@code Dispatcher} resume after {@code Abi.YIELD} enter
+ * {@code f_i} seamlessly with zero RTS ABI changes.
+ *
+ * <p>Non-tail calls and suspensions inside an SCC member push their normal
+ * {@code RETURN_POINT} (or shadow frame) and return/suspend through
+ * {@code Abi} identically to a standalone function: the fast path touches
+ * only JVM locals, and every suspending path fully materializes registers
+ * plus {@code f.next} first (INV-STACK-001..005 hold by construction).
+ *
+ * <p>Fail-closed: any shape, saturation, slot, node-count, or estimated-size
+ * refusal simply drops the plan and the module compiles exactly as before.
+ */
+public final class SccSupermethodLowering {
+  private SccSupermethodLowering() {}
+
+  // ------------------------------------------------------------- kill switch
+
+  /**
+   * Master switch, on by default: {@code -Dghcjvm.sccSupermethod=false} keeps
+   * every top-level function on the legacy per-block shape (per-function
+   * {@code $direct} bodies, cross-function tails via {@code Dispatcher}).
+   * Read dynamically on every compilation (never cached) so harnesses can
+   * A/B both modes in one JVM for exact output parity checks.
+   */
+  public static boolean isEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.sccSupermethod", "true"));
+  }
+
+  // ---------------------------------------------------------------- budgets
+
+  /** Minimum SCC size: self-recursion already has the {@code selfTailCall} loop. */
+  public static final int MIN_MEMBERS = 2;
+
+  /**
+   * Maximum SCC member count. Bounds the {@code tableswitch} fan-out and the
+   * union frame so the supermethod stays far under HotSpot C2's method-size
+   * budget (see {@link #MAX_EST_BYTES}).
+   */
+  public static final int MAX_MEMBERS = 8;
+
+  /** Maximum union word (long/double) parameter slots: the JVM frame stays tiny. */
+  public static final int MAX_WORD_SLOTS = 8;
+
+  /** Maximum union reference parameter slots: the JVM frame stays tiny. */
+  public static final int MAX_REF_SLOTS = 8;
+
+  /** Maximum summed AST node weight of all member bodies in one plan. */
+  public static final int MAX_PLAN_NODES = 1500;
+
+  /**
+   * Maximum estimated {@code scc$<id>} code size in bytes. Well below
+   * HotSpot C2's 8000-byte compilation cliff (and far below
+   * {@link ClassLimits#METHOD_CODE_MAX}), so admitted supermethods always
+   * JIT-compile in C2/Graal.
+   */
+  public static final long MAX_EST_BYTES = 6000;
+
+  /** Bytes charged per AST node by {@link #estimateBytes}; deliberately pessimistic. */
+  static final long BYTES_PER_NODE = 16;
+
+  /** Fixed per-plan overhead (prologue, fuel hoist, dispatch head, fault arm). */
+  static final long BASE_BYTES = 128;
+
+  /** Per-member overhead (arm label, formal rebinding, fault attribution). */
+  static final long BYTES_PER_MEMBER = 64;
+
+  // ------------------------------------------------------------------ plans
+
+  /**
+   * One admitted SCC member: its binding key and closure plus the lane
+   * counts of its non-void formals. Union slots are positional: the
+   * member's k-th word formal rides union word slot k, and likewise refs.
+   */
+  public record Member(Ident id, Closure closure, int state, int words, int refs) {
+    /** Binding key ({@link Ident#key}). */
+    public String key() {
+      return id.key();
+    }
+  }
+
+  /**
+   * One admitted supermethod: the union slot widths plus the members in
+   * dispatch (state) order.
+   */
+  public record Plan(
+      String methodName, List<Member> members, int wordSlots, int refSlots, long estBytes,
+      int weight) {
+    /** State index of {@code key}, or -1 when it is not a member. */
+    public int indexOf(String key) {
+      for (int i = 0; i < members.size(); i++) {
+        if (members.get(i).key().equals(key)) {
+          return i;
+        }
+      }
+      return -1;
+    }
+  }
+
+  /** Synthetic method name for plan {@code id}. */
+  public static String methodName(int id) {
+    return "scc$" + id;
+  }
+
+  /**
+   * Method type of {@code scc$<id>}: {@code (Fiber, long state, long * W,
+   * Object * R) -> int}. The state rides the long lane so the whole loop
+   * (including the state local) uses only long/reference JVM locals.
+   */
+  public static MethodTypeDesc supermethodMt(int words, int refs) {
+    ClassDesc[] params = new ClassDesc[2 + words + refs];
+    params[0] = ClassDesc.of("ghcjvm.rts.Fiber");
+    params[1] = ConstantDescs.CD_long;
+    for (int i = 0; i < words; i++) {
+      params[2 + i] = ConstantDescs.CD_long;
+    }
+    for (int i = 0; i < refs; i++) {
+      params[2 + words + i] = ConstantDescs.CD_Object;
+    }
+    return MethodTypeDesc.of(ConstantDescs.CD_int, params);
+  }
+
+  // ---------------------------------------------------------------- analysis
+
+  /**
+   * Analyze one module document for admittable top-level SCC plans.
+   *
+   * @param doc the module document (provides same-module identity)
+   * @param candidates same-module admitted non-thunk top-level FUNCTION
+   *     closures by binding key, pre-filtered by the caller to entries that
+   *     keep a scalar {@code $direct} body (the forwarder target)
+   * @return admitted plans (empty when disabled or when nothing qualifies)
+   */
+  public static List<Plan> maybePlan(Doc doc, Map<String, Closure> candidates) {
+    List<Plan> out = new ArrayList<>();
+    if (!isEnabled() || candidates.size() < MIN_MEMBERS) {
+      return out;
+    }
+    Map<String, Set<String>> edges = tailEdges(doc, candidates);
+    List<List<String>> sccs = tarjan(edges);
+    int id = 0;
+    for (List<String> scc : sccs) {
+      Plan p = admit(doc, candidates, scc, id);
+      if (p != null) {
+        out.add(p);
+        id++;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Intra-module known tail-call edges between candidates: {@code caller ->
+   * {callees}} for exactly-saturated same-module applications in tail
+   * position (body tail, case-alternative tails, let-body tails; never
+   * through closure bodies, scrutinees, arguments, or constructor fields).
+   * Argument-count mismatches (under/over-saturation, handled by the Pap
+   * and oversaturated paths) never form edges.
+   */
+  public static Map<String, Set<String>> tailEdges(Doc doc, Map<String, Closure> candidates) {
+    // Candidates are pre-filtered by the caller to same-module admitted
+    // FUNCTIONs, so intersecting with the candidate keys is the whole
+    // same-module gate. Edges whose arity cannot match at the call site are
+    // dropped: the emitter only reaches the tail path on exact saturation
+    // (undersaturated builds a Pap, oversaturated goes through the
+    // oversaturated path).
+    Map<String, Set<String>> edges = new TreeMap<>();
+    for (Map.Entry<String, Closure> e : candidates.entrySet()) {
+      Set<String> out = new TreeSet<>();
+      collectSaturatedTailApps(e.getValue().body(), true, candidates, out);
+      out.retainAll(candidates.keySet());
+      edges.put(e.getKey(), out);
+    }
+    return edges;
+  }
+
+  private static void collectSaturatedTailApps(
+      Expr e, boolean tail, Map<String, Closure> candidates, Set<String> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        if (tail) {
+          Closure target = candidates.get(a.fun().key());
+          if (target != null && a.args().size() == target.args().size()) {
+            out.add(a.fun().key());
+          }
+        }
+      }
+      case OpE ignored -> {}
+      case ConE ignored -> {}
+      case TickE t -> collectSaturatedTailApps(t.body(), tail, candidates, out);
+      case LetE l -> collectSaturatedTailApps(l.body(), tail, candidates, out);
+      case CaseE c -> {
+        for (Alt a : c.alts()) {
+          collectSaturatedTailApps(a.rhs(), tail, candidates, out);
+        }
+      }
+    }
+  }
+
+  /**
+   * Iterative Tarjan strongly-connected-components over {@code edges}.
+   * Roots and adjacency visit in sorted order, so plans are deterministic
+   * across runs (method names are stable for a given module).
+   */
+  static List<List<String>> tarjan(Map<String, Set<String>> edges) {
+    List<List<String>> sccs = new ArrayList<>();
+    Map<String, Integer> index = new HashMap<>();
+    Map<String, Integer> low = new HashMap<>();
+    Deque<String> stack = new ArrayDeque<>();
+    Set<String> onStack = new HashSet<>();
+    int[] next = {0};
+    for (String root : new TreeSet<>(edges.keySet())) {
+      if (index.containsKey(root)) {
+        continue;
+      }
+      Deque<Object[]> work = new ArrayDeque<>();
+      work.push(new Object[] {root, new ArrayList<>(new TreeSet<>(edges.getOrDefault(root, Set.of()))), 0});
+      index.put(root, next[0]);
+      low.put(root, next[0]);
+      next[0]++;
+      stack.push(root);
+      onStack.add(root);
+      while (!work.isEmpty()) {
+        Object[] frame = work.peek();
+        String v = (String) frame[0];
+        @SuppressWarnings("unchecked")
+        List<String> succs = (List<String>) frame[1];
+        int i = (int) frame[2];
+        if (i < succs.size()) {
+          frame[2] = i + 1;
+          String w = succs.get(i);
+          if (!index.containsKey(w)) {
+            index.put(w, next[0]);
+            low.put(w, next[0]);
+            next[0]++;
+            stack.push(w);
+            onStack.add(w);
+            work.push(new Object[] {w, new ArrayList<>(new TreeSet<>(edges.getOrDefault(w, Set.of()))), 0});
+          } else if (onStack.contains(w)) {
+            low.put(v, Math.min(low.get(v), index.get(w)));
+          }
+        } else {
+          work.pop();
+          if (!work.isEmpty()) {
+            String parent = (String) work.peek()[0];
+            low.put(parent, Math.min(low.get(parent), low.get(v)));
+          }
+          if (low.get(v).equals(index.get(v))) {
+            List<String> scc = new ArrayList<>();
+            String w;
+            do {
+              w = stack.pop();
+              onStack.remove(w);
+              scc.add(w);
+            } while (!w.equals(v));
+            scc.sort(String::compareTo);
+            sccs.add(scc);
+          }
+        }
+      }
+    }
+    sccs.sort((a, b) -> a.get(0).compareTo(b.get(0)));
+    return sccs;
+  }
+
+  /**
+   * Admit one Tarjan SCC as a supermethod plan, or return null (fail-closed:
+   * the members keep their standalone bodies). Refusals: wrong size,
+   * multi-rep or wide formals, non-empty top-level free lists, local
+   * known-function bindings inside a member body (those need a per-method
+   * {@code LocalFunctions} scope the shared loop cannot provide), node
+   * budget, or estimated code size.
+   */
+  static Plan admit(Doc doc, Map<String, Closure> candidates, List<String> scc, int id) {
+    if (scc.size() < MIN_MEMBERS || scc.size() > MAX_MEMBERS) {
+      return null;
+    }
+    List<Member> members = new ArrayList<>();
+    int words = 0;
+    int refs = 0;
+    int weight = 0;
+    for (int i = 0; i < scc.size(); i++) {
+      Closure cl = candidates.get(scc.get(i));
+      if (cl == null || !cl.free().isEmpty()) {
+        return null;
+      }
+      int[] lanes = memberLanes(cl);
+      if (lanes == null) {
+        return null;
+      }
+      if (hasLocalFunctions(cl.body())) {
+        return null;
+      }
+      int c = Wave9Region.countNodesFull(cl.body(), MAX_PLAN_NODES - weight);
+      if (c > MAX_PLAN_NODES - weight) {
+        return null;
+      }
+      weight += c;
+      words = Math.max(words, lanes[0]);
+      refs = Math.max(refs, lanes[1]);
+      if (words > MAX_WORD_SLOTS || refs > MAX_REF_SLOTS) {
+        return null;
+      }
+    }
+    long est = estimateBytes(members.size() == 0 ? scc.size() : members.size(), weight);
+    if (est > MAX_EST_BYTES) {
+      return null;
+    }
+    for (int i = 0; i < scc.size(); i++) {
+      Closure cl = candidates.get(scc.get(i));
+      int[] lanes = memberLanes(cl);
+      Ident ident = findIdent(doc, scc.get(i));
+      if (ident == null) {
+        return null;
+      }
+      members.add(new Member(ident, cl, i, lanes[0], lanes[1]));
+    }
+    return new Plan(methodName(id), List.copyOf(members), words, refs, est, weight);
+  }
+
+  private static Ident findIdent(Doc doc, String key) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof Jstg.BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.binder().id().key().equals(key)) {
+            return b.binder().id();
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Lane counts of a member's non-void formals, or null when a formal has
+   * several representations (no positional union slot exists for it).
+   */
+  static int[] memberLanes(Closure cl) {
+    int w = 0;
+    int r = 0;
+    for (Binder b : cl.args()) {
+      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+        continue;
+      }
+      if (b.reps().size() != 1) {
+        return null;
+      }
+      if (b.reps().get(0).isRef()) {
+        r++;
+      } else {
+        w++;
+      }
+    }
+    return new int[] {w, r};
+  }
+
+  /**
+   * True when {@code body} binds a local known-function candidate: a
+   * non-no-escape {@code let} closure with arguments. Those need a
+   * per-method {@code LocalFunctions} scope, so the shared loop refuses them.
+   */
+  static boolean hasLocalFunctions(Expr body) {
+    switch (body) {
+      case LitE ignored -> {
+        return false;
+      }
+      case App ignored -> {
+        return false;
+      }
+      case OpE ignored -> {
+        return false;
+      }
+      case ConE ignored -> {
+        return false;
+      }
+      case TickE t -> {
+        return hasLocalFunctions(t.body());
+      }
+      case LetE l -> {
+        if (!l.noEscape()) {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl && !cl.args().isEmpty()) {
+              return true;
+            }
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl && hasLocalFunctions(cl.body())) {
+            return true;
+          }
+        }
+        return hasLocalFunctions(l.body());
+      }
+      case CaseE c -> {
+        if (hasLocalFunctions(c.scrut())) {
+          return true;
+        }
+        for (Alt a : c.alts()) {
+          if (hasLocalFunctions(a.rhs())) {
+            return true;
+          }
+        }
+        return false;
+      }
+    }
+  }
+
+  /** Pessimistic code-size estimate for budget refusal (fail-closed). */
+  static long estimateBytes(int members, int weight) {
+    return BASE_BYTES + (long) members * BYTES_PER_MEMBER + (long) weight * BYTES_PER_NODE;
+  }
+
+  // ------------------------------------------------------- bytecode shapes
+
+  /**
+   * Emit a member {@code b<N>$direct} forwarder body: read this member's
+   * scalar parameters, zero-/null-pad them to the union width, and tail-call
+   * {@code scc$<id>} with this member's entry state.
+   *
+   * <p>Stack on entry (instance method): {@code [this, fiber, w0..w{mw-1},
+   * r0..r{mr-1}]}. Emitted: {@code this, fiber, state, union words,
+   * union refs -> invokevirtual scc$ -> ireturn}.
+   */
+  public static void emitForwarder(
+      CodeBuilder cb,
+      ClassDesc thisClass,
+      Plan plan,
+      int memberIdx,
+      int memberWords,
+      int memberRefs) {
+    Member member = plan.members().get(memberIdx);
+    cb.aload(0);
+    cb.aload(1);
+    cb.ldc(member.state());
+    cb.i2l();
+    int slot = 2;
+    for (int i = 0; i < memberWords; i++) {
+      cb.lload(slot);
+      slot += 2;
+    }
+    for (int i = memberWords; i < plan.wordSlots(); i++) {
+      cb.lconst_0();
+    }
+    for (int i = 0; i < memberRefs; i++) {
+      cb.aload(slot);
+      slot += 1;
+    }
+    for (int i = memberRefs; i < plan.refSlots(); i++) {
+      cb.aconst_null();
+    }
+    cb.invokevirtual(thisClass, plan.methodName(), supermethodMt(plan.wordSlots(), plan.refSlots()));
+    cb.ireturn();
+  }
+
+  // ------------------------------------------------------- small predicates
+
+  /** Lane of one representation: 0 = word, 1 = reference. */
+  public static int laneOf(Rep rep) {
+    return rep.isRef() ? 1 : 0;
+  }
+
+  /** True when the binder carries no payload lane (ADR 0018 §2). */
+  public static boolean isVoidBinder(Binder b) {
+    return b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid());
+  }
+}
