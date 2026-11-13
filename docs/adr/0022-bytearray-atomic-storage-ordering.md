@@ -173,6 +173,84 @@ destination, or range doubt falls through to the exact D2 `synchronized
 (idempotent; reset only under `RtsSwitchPoints.resetForTests` for isolated
 unit tests), so steady-state post-pin/shrink behavior is bit-for-bit D2.
 
+## Amendment (W16-3): D2b zero-fence single-capability path, pinned-at-birth isolation, loop-coalesced epoch
+
+D2a cut scalar lock overhead to two striped `EPOCH` atomic RMWs per access,
+but every scalar byte op on an unpinned array still pays them, and a single
+`ByteString.createAndTrim` buffer trim permanently kills
+`SP_NO_PIN_OR_SHRINK` JVM-wide. D2b adds three sound extensions; D2/D2a
+semantics are otherwise unchanged (frozen/bounds/lifted precedence, the ten
+D4 SC atomics, exact-width lanes, the D2 locked fallback).
+
+### D2b-1. `SP_SINGLE_CAPABILITY && SP_NO_PIN_OR_SHRINK` zero-fence direct path
+
+With exact-width `MemorySegment` `VarHandle` lanes (`JAVA_BYTE` /
+`SHORT_UNALIGNED` / `INT_UNALIGNED` / `LONG_UNALIGNED`, zero sub-word RMWs),
+scalar and bulk plain reads/writes on a monitor-virgin unpinned heap
+`ByteArray` (`lengthOwner.pin == null`) take **zero** striped `EPOCH` fences
+while `RtsSwitchPoints.isSingleCapability() &&
+RtsSwitchPoints.isNoPinOrShrink()` both hold: reads, `length()`, `setRange`,
+`compare`, `copy`, and `elemIndex` run directly on the cached `heapSeg`;
+writes additionally require `!frozen`.
+
+Why safe: a single capability thread cannot concurrently execute
+`pin()`/`shrink()`/`resize()` against its own straight-line byte op, and
+`SP_SINGLE_CAPABILITY` invalidates at a global JVM safepoint *before* any
+second capability or foreign callback thread starts. No second actor can
+therefore pin/shrink the array mid-op while the speculation holds; a late
+entrant (guard dead on re-check, or a concurrently installed `Pin` observed
+before the transfer) falls through to the epoch or the exact D2 body, which
+keep frozen/bounds/lifted precedence. With a null pin there is also no
+native owner, hence no lifted cells to scan.
+
+### D2b-2. Pinned-at-birth `shrink`/`resize` isolation
+
+Arrays allocated already pinned (`newPinned` / `newAlignedPinned`,
+`pinnedAtBirth == true` from construction, e.g. `ByteString.createAndTrim`)
+never enter the unpinned `heapSeg` fast path (`Pin.pinned` is true from
+birth, so every fast probe rejects them). Therefore `shrink(int)` and
+`resize(int)` on a still-pinned pinned-at-birth array safely mutate length /
+reallocate under `synchronized (ensurePin())` **without** invalidating
+`SP_NO_PIN_OR_SHRINK` JVM-wide and without draining the epoch: no fast store
+can reference their segments while they stay pinned. Shrinking an
+*unpinned* array, pinning an initially-unpinned array, or shrinking after
+`unpin()` (the array now serves the heap fast path) keeps the exact D2a
+invalidate-and-drain protocol before mutating state.
+
+### D2b-3. Loop/region-coalesced `EPOCH` bracketing under `-N > 1`
+
+`ByteArray.enterFastEpoch()` returns an epoch slot (or `-1` when the guard
+is already dead) and `ByteArray.exitFastEpoch(int)` releases it, using the
+same enter/re-check protocol as every per-access fast op. Non-parking
+basic-block / loop regions under `-N > 1` bracket one enter/exit pair
+across many `ByteArray` accesses, amortizing the two fences while
+`awaitFastQuiescence()` still drains every in-flight region before
+`pin()`/`shrink()` mutates state (zero `B2`/`B3` window). Per-emitter
+`Codegen` regions are out of scope for the family lowering (which stays
+per-primop); the API serves hand-written regions and future region-aware
+emission. The speculative fast path itself stays `SwitchPoint`-free by
+deliberate layering: `Loader` never names `RtsSwitchPoints`, and only RTS
+helpers gate on it internally.
+
+### Allocation shape (2-object unpinned birth)
+
+`new ByteArray(n)` now allocates **2** heap objects (`ByteArray` +
+`long[] words`): the logical length is an inline `volatile int` on the
+owning allocation, and the `Pin` installs lazily via `VarHandle`
+compare-and-set on the owner's slot on first `ensurePin()`. `freeze()` /
+`thaw()` aliases share the owner, so frozen views still observe subsequent
+`shrink()` mutations (MM-8) and always synchronize on the exact same `Pin`
+(MM-13, D2 monitor-HB). Pinned births install the `Pin` eagerly with
+`pinnedAtBirth == true`.
+
+### Fallback
+
+Any guard doubt, pinned allocation, possible lifted owner, frozen
+destination, or range doubt falls through to the exact D2 `synchronized`
+body. After the first invalidation the guard is permanently false
+(idempotent; reset only under `RtsSwitchPoints.resetForTests` for isolated
+unit tests), so steady-state post-pin/shrink behavior is bit-for-bit D2.
+
 ## Alternatives considered
 
 - `byte[]` atomic views: FACTUALLY UNSUPPORTED on the pinned JDK
