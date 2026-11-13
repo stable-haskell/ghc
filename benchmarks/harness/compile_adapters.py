@@ -345,13 +345,100 @@ SOURCE_REPO = _resolve_source_repo()
 BUILD_ROOT = SOURCE_REPO / ".build"
 
 
-def full_backend_provenance() -> dict:
-    """Provenance roots for the full-backend pipeline (always recorded)."""
-    return {
+def full_backend_provenance(*, include_boot_archive: bool = False) -> dict:
+    """Provenance roots for the full-backend pipeline (always recorded).
+
+    With ``include_boot_archive=True`` the boot-archive compiler+RTS
+    stamp fields from :func:`boot_archive_provenance` are merged in.
+    The default stays exactly the three root keys so long-lived A/B
+    consumers comparing provenance shapes never break.
+    """
+    provenance = {
         "repo_root": str(REPO_ROOT),
         "source_repo": str(SOURCE_REPO),
         "build_root": str(BUILD_ROOT),
     }
+    if include_boot_archive:
+        provenance.update(boot_archive_provenance())
+    return provenance
+
+
+_STAMP_HELPER = None
+
+
+def _load_stamp_helper():
+    """Import ``scripts/boot_archive_stamp.py`` by path (``None`` if absent)."""
+    global _STAMP_HELPER
+    if _STAMP_HELPER is not None:
+        return _STAMP_HELPER
+    try:
+        import importlib.util as _importlib_util
+
+        helper_path = REPO_ROOT / "scripts" / "boot_archive_stamp.py"
+        spec = _importlib_util.spec_from_file_location(
+            "boot_archive_stamp", helper_path
+        )
+        if spec is None or spec.loader is None:
+            return None
+        module = _importlib_util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _STAMP_HELPER = module
+    except Exception:  # noqa: BLE001 - stamping must never break a campaign
+        return None
+    return _STAMP_HELPER
+
+
+def boot_archive_provenance(
+    *,
+    build_root: Path | None = None,
+    source_repo: Path | None = None,
+) -> dict:
+    """Boot-archive compiler+RTS stamp provenance (never raises).
+
+    Returns ``boot_archive_compiler_rts_sha256`` (the recorded bytecode
+    digest, or ``None`` when the archive predates stamping) and
+    ``boot_archive_fresh`` (``True`` only when the recorded stamps
+    match the current compiler+RTS digests). An older unstamped
+    archive encountered during A/B comparisons therefore surfaces as
+    ``{"boot_archive_compiler_rts_sha256": None,
+    "boot_archive_fresh": False}`` instead of failing.
+    """
+    missing: dict = {
+        "boot_archive_compiler_rts_sha256": None,
+        "boot_archive_fresh": False,
+    }
+    try:
+        root = Path(build_root) if build_root is not None else BUILD_ROOT
+        evidence = root / "boot-archive" / "producer-evidence.txt"
+        try:
+            text = evidence.read_text(encoding="utf-8")
+        except OSError:
+            return missing
+        helper = _load_stamp_helper()
+        if helper is None:
+            return missing
+        recorded = helper.parse_recorded_stamps(text)
+        sha = recorded.get(helper.BYTECODE_SHA_KEY)
+        if sha is None:
+            return missing
+        repo = Path(source_repo) if source_repo is not None else SOURCE_REPO
+        try:
+            current = helper.compute_digests(repo)
+        except Exception:  # noqa: BLE001 - unverifiable means not fresh
+            return {
+                "boot_archive_compiler_rts_sha256": sha,
+                "boot_archive_fresh": False,
+            }
+        fresh = all(
+            recorded.get(key) == current.get(key)
+            for key in helper.STAMP_KEYS
+        )
+        return {
+            "boot_archive_compiler_rts_sha256": sha,
+            "boot_archive_fresh": bool(fresh),
+        }
+    except Exception:  # noqa: BLE001 - provenance must never break a campaign
+        return missing
 FULL_BACKEND_FRONTEND = BUILD_ROOT / "frontend" / "bin" / "ghc-jvm-frontend"
 FULL_BACKEND_RTS_JAR = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
 FULL_BACKEND_BC_JAR = BUILD_ROOT / "deps" / "bcprov-jdk18on-1.83.jar"
@@ -777,7 +864,10 @@ class FullBackendDriver:
             except Exception:  # noqa: BLE001
                 pass
             raise
-        self.info = {**ready, "provenance": full_backend_provenance()}
+        self.info = {
+            **ready,
+            "provenance": full_backend_provenance(include_boot_archive=True),
+        }
         return ready
 
     def _readline(self, timeout: float) -> str:

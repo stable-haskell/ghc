@@ -853,6 +853,7 @@ prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the boot ar
 	  --out boot-archive-manifest.json; \
 	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
 	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
+	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" stamp --evidence "$$OUT/producer-evidence.txt" --closure-dir "$(BUILD_ROOT)/testsuite-closure"; \
 	echo "prepare-boot-archive-data: wrote $$OUT (archive + manifest + producer SHA records; no native validation receipt)"
 
 .PHONY: native-install-resource-layout-check
@@ -863,6 +864,13 @@ native-install-resource-layout-check: ## Test public installer recipes with tiny
 boot-archive-setup-check: ## Pure setup-manifest emitter checks (stdlib Python only; no GHC/JVM/builds)
 	@"$(PYTHON)" -B -m py_compile scripts/emit_boot_archive_manifest.py tests/e2e/test_boot_archive_manifest_emit.py
 	@timeout -k 10 120 "$(PYTHON)" -B tests/e2e/test_boot_archive_manifest_emit.py
+
+.PHONY: testsuite-closure-stamp boot-archive-stamp-check
+testsuite-closure-stamp: ## Stamp the testsuite-closure freshness marker for the current compiler+RTS (stdlib Python only; no JVM/builds)
+	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" stamp --evidence "$(BUILD_ROOT)/boot-archive/producer-evidence.txt" --closure-dir "$(BUILD_ROOT)/testsuite-closure"
+
+boot-archive-stamp-check: ## Report boot-archive/testsuite-closure freshness vs current compiler+RTS digests (stdlib Python only; no JVM/builds)
+	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" check --evidence "$(BUILD_ROOT)/boot-archive/producer-evidence.txt" --closure-dir "$(BUILD_ROOT)/testsuite-closure"
 
 .PHONY: native-boot-native-receipt-check-build
 .NOTPARALLEL: native-boot-native-receipt-check-build
