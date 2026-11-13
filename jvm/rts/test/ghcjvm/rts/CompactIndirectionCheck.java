@@ -118,7 +118,7 @@ public final class CompactIndirectionCheck {
     check("wrapper uncharged", indirect.storage().usedWords() == direct.storage().usedWords()
         && indirect.storage().memberCount() == direct.storage().memberCount());
     check("source state unchanged", root.stateAcquire() == Thunk.INDIRECTION && root.payload() == source);
-    check("source membership unchanged", source.compactOwner == null);
+    check("source membership unchanged", source.compactOwner() == null);
 
     Target childTarget = target();
     Con childRoot = Con.make(NODE, new long[0], new Object[] {root});
@@ -235,7 +235,7 @@ public final class CompactIndirectionCheck {
         && Thunk.derefLinkHolder(root.r0) == root);
     check("constructor cycle charge", target.storage().usedWords() == 2 && target.storage().memberCount() == 1);
     check("constructor cycle source unchanged", back.payload() == source
-        && back.stateAcquire() == Thunk.INDIRECTION && source.compactOwner == null);
+        && back.stateAcquire() == Thunk.INDIRECTION && source.compactOwner() == null);
   }
 
   private static void indirectionCycleRollback() {
@@ -262,7 +262,7 @@ public final class CompactIndirectionCheck {
       check("IND-only cycle no result", session.result() == null);
       check("rollback preserves prior session", target.storage().usedWords() == beforeWords
           && target.storage().memberCount() == beforeMembers && target.storage().isMember(keptValue)
-          && keptValue.compactOwner == target.region());
+          && keptValue.compactOwner() == target.region());
       check("rollback retains physical holes", target.storage().groupFreeOffset(0) == cursor);
       check("cycle state unchanged", cycle.stateAcquire() == Thunk.INDIRECTION
           && cycle.payload() == cycle && cycle.blackholeOwner() == null);

@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Compact-region lifetime probes for the {@link WeakTrace} semantic tracer
  * (Goal 0028 HIGH2 repair): region/membership retention through the
- * copy-written {@link Con#compactOwner} edge.
+ * copy-written {@link Con#compactOwner()} edge.
  *
  * <p>Probes (all use real region carriers, real {@link CompactGraphStorage}
  * attaches, and real {@link CompactGraphOps#copyInto} copies):
@@ -164,7 +164,7 @@ public final class CompactRegionLifetimeCheck {
     int d = Weak.deRef(mut, w);
     check("probe2.deref-live", d == Abi.RETURN && mut.w[0] == 1 && mut.r[0] == val,
         "w0=" + mut.w[0]);
-    check("probe2.root-copy-untouched", copiedA.compactOwner == region,
+    check("probe2.root-copy-untouched", copiedA.compactOwner() == region,
         "root copy lost its owner");
 
     Weak.resetForTest();

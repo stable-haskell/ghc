@@ -106,7 +106,7 @@ public final class CompactBlockCheck {
   }
 
   private static void publishStaticForTest(Con con) {
-    con.guestStatic = true;
+    con.markGuestStatic();
   }
 
   /** Thunk code that fails loud if the copy ever enters it. */

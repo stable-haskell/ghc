@@ -280,7 +280,7 @@ public final class NativeConstructorWorkerExecutionCheck {
       Con result = (Con) fiber.r[0];
       check("worker result uses the source constructor Info/tag",
           result.info == expectedInfo && result.tag() == expectedInfo.tag
-              && expectedInfo.fieldCount() == inputs.length && !result.guestStatic);
+              && expectedInfo.fieldCount() == inputs.length && !result.isGuestStatic());
       if (inputs.length == 1) {
         check("Leaf worker allocates Con.R1 with exact lifted field",
             result instanceof Con.R1 cell && cell.r0 == inputs[0]);

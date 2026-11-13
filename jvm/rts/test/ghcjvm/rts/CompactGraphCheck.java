@@ -14,8 +14,8 @@ import java.util.IdentityHashMap;
  * (no unpublished holder escapes), and attach/flag validation.
  *
  * <p>Real-seam conformance legs additionally pin: the linker-published
- * {@link Con#guestStatic} bit as the sole elision provenance (hand-built
- * values read false and copy); the copy-written {@link Con#compactOwner}
+ * {@link Con#isGuestStatic()} mark as the sole elision provenance (hand-built
+ * values read false and copy); the copy-written {@link Con#compactOwner()}
  * roundtrip (copies point at the carrier, originals untouched, rollback
  * precision); real {@code compactResize#} notification reaching storage
  * (exact capacity agreement plus listener snapshot semantics); and {@link
@@ -107,13 +107,13 @@ public final class CompactGraphCheck {
   }
 
   /**
-   * Mark a test constructor as linker-static by setting the real published
-   * bit directly. The linker writes {@link Con#guestStatic} once before
-   * publication (see the static builders in {@code Linker}); tests simulate
-   * exactly that publication-time write.
+   * Mark a test constructor as linker-static with the real published mark.
+   * The linker marks {@link Con#isGuestStatic()} once before publication
+   * (see the static builders in {@code Linker}); tests simulate exactly
+   * that publication-time write.
    */
   private static void publishStaticForTest(Con con) {
-    con.guestStatic = true;
+    con.markGuestStatic();
   }
 
   /** Iterative deref-walk of an R1 chain ending in a C0; returns the links. */
@@ -589,7 +589,7 @@ public final class CompactGraphCheck {
   }
 
   /**
-   * Real-seam static provenance: the {@link Con#guestStatic} bit alone
+   * Real-seam static provenance: the {@link Con#isGuestStatic()} mark alone
    * decides elision. A {@link Con} built by hand reads false and copies
    * (never elides); copies stay dynamic.
    */
@@ -597,19 +597,19 @@ public final class CompactGraphCheck {
     Object region = freshRegion();
     attached(region);
     Con scalar = leaf(7);
-    check("static-bit hand-built reads false", !scalar.guestStatic);
+    check("static-bit hand-built reads false", !scalar.isGuestStatic());
     Fiber f = fiber();
     int status = CompactGraphOps.copyInto(f, region, scalar, CompactGraphOps.FLAG_SHARING);
     check("static-bit hand-built copies", status == Abi.RETURN && f.r[0] != scalar);
     Con copy = (Con) f.r[0];
-    check("static-bit copy dynamic", !copy.guestStatic);
+    check("static-bit copy dynamic", !copy.isGuestStatic());
     check("static-bit copy owned", CompactGraphOps.regionOf(copy) == region);
-    check("static-bit original untouched", scalar.compactOwner == null);
+    check("static-bit original untouched", scalar.compactOwner() == null);
   }
 
   /**
    * Real-seam ownership roundtrip through the copy path: the copied root
-   * and every member point their {@link Con#compactOwner} edge at the
+   * and every member point their {@link Con#compactOwner()} edge at the
    * region carrier, originals (and elided statics) stay untouched, the
    * members map agrees with the edge, and a fault rolls back exactly the
    * failed session's additions.
@@ -624,12 +624,12 @@ public final class CompactGraphCheck {
     int status = CompactGraphOps.copyInto(f, region, root, CompactGraphOps.FLAG_SHARING);
     check("owner status", status == Abi.RETURN);
     Con.R2 copy = (Con.R2) f.r[0];
-    check("owner root edge", copy.compactOwner == region);
+    check("owner root edge", copy.compactOwner() == region);
     check("owner member edges",
-        ((Con) Thunk.derefLinkHolder(copy.r0)).compactOwner == region
-            && ((Con) Thunk.derefLinkHolder(copy.r1)).compactOwner == region);
+        ((Con) Thunk.derefLinkHolder(copy.r0)).compactOwner() == region
+            && ((Con) Thunk.derefLinkHolder(copy.r1)).compactOwner() == region);
     check("owner originals untouched",
-        root.compactOwner == null && left.compactOwner == null && right.compactOwner == null);
+        root.compactOwner() == null && left.compactOwner() == null && right.compactOwner() == null);
     check("owner map agrees",
         storage.isMember(copy) && !storage.isMember(root) && !storage.isMember(left));
     Con statik = leaf(5);
@@ -638,7 +638,7 @@ public final class CompactGraphCheck {
     int elided = CompactGraphOps.copyInto(s, region, statik, CompactGraphOps.FLAG_SHARING);
     check("owner elision status", elided == Abi.RETURN);
     check("owner elided identical", s.r[0] == statik);
-    check("owner elided untouched", statik.compactOwner == null);
+    check("owner elided untouched", statik.compactOwner() == null);
     Con keep = leaf(9);
     Fiber g = fiber();
     check("owner keep status",
@@ -651,7 +651,7 @@ public final class CompactGraphCheck {
     int doomedStatus =
         CompactGraphOps.copyInto(h, region, doomed, CompactGraphOps.FLAG_SHARING);
     expectFault("owner rollback", doomedStatus, h, "thunk");
-    check("owner rollback keeps prior edge", keptCopy.compactOwner == region);
+    check("owner rollback keeps prior edge", keptCopy.compactOwner() == region);
     check("owner rollback keeps prior member", storage.isMember(keptCopy));
     check("owner rollback restores words", storage.usedWords() == keptWords);
     check("owner rollback restores members", storage.memberCount() == keptMembers);

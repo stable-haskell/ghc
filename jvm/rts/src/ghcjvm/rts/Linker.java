@@ -1387,7 +1387,13 @@ public final class Linker {
     // Shape-identical to the Con.make below (empty words/refs); only the
     // identity is unified, which reallyUnsafePtrEquality# observes.
     Con value = n.args().isEmpty() ? nullaryValue(n.conKey()) : Con.make(n.info(), w, r);
-    value.guestStatic = true;
+    if (Con.isSharedStaticBox(value)) {
+      // A single-word INTLIKE/CHARLIKE static aliases the shared box
+      // table through Con.make: mark a fresh carrier instead so the
+      // shared entry stays pristine (never static, never owned).
+      value = new Con.W1(value.info, ((Con.W1) value).w0);
+    }
+    value.markGuestStatic();
     staticValues.put(key, value);
     List<Slot> slots = staticSlots.get(key);
     if (slots != null) {
@@ -1814,7 +1820,7 @@ public final class Linker {
     }
     return nullary.computeIfAbsent(k, x -> {
       Con value = Con.make(info, Con.EMPTY_WORDS, Con.EMPTY_REFS);
-      value.guestStatic = true;
+      value.markGuestStatic();
       return value;
     });
   }

@@ -396,7 +396,7 @@ public final class LinkerStaticAdmissionCheck {
       check("unique definition shape", value instanceof Con.W1);
       Con.W1 word = (Con.W1) value;
       check("unique definition payload", word.w0 == 7 || word.w0 == 9);
-      check("unique definition metadata", word.info.fieldCount() == 1 && word.guestStatic);
+      check("unique definition metadata", word.info.fieldCount() == 1 && word.isGuestStatic());
       sum += word.w0;
     }
     check("unique definition payloads preserved", sum == 16);
@@ -447,7 +447,7 @@ public final class LinkerStaticAdmissionCheck {
     for (Object value : values) {
       check("nullary physical shape", value instanceof Con.C0);
       Con con = (Con) value;
-      check("nullary physical field count", con.info.fieldCount() == 0 && con.guestStatic);
+      check("nullary physical field count", con.info.fieldCount() == 0 && con.isGuestStatic());
       if ("A.Nul".equals(con.info.name)) {
         if (canonical == null) {
           canonical = con;

@@ -25,7 +25,7 @@ import java.util.Map;
  * static-def carrier aliases the constructor slot (same identity,
  * observed twice in the snapshot and in both modules' slot arrays);
  * cross-module same-constructor sharing with different-constructor
- * separation; the {@code guestStatic} bit and the copy seam's
+ * separation; the {@code isGuestStatic()} mark and the copy seam's
  * {@link CompactGraphOps#isStaticLinker} predicate on slot versus
  * hand-built carriers; and explicit linker-owned nullary roots in
  * {@link Linker#staticsSnapshot}.
@@ -197,11 +197,11 @@ public final class NullaryStaticSlotCheck {
     check("snapshot size", snap.size() == 3);
     Con nul = nuls.get(0);
     check("nul tag", nul.tag() == 1);
-    check("nul guestStatic", nul.guestStatic);
+    check("nul guestStatic", nul.isGuestStatic());
     check("nul isStaticLinker", CompactGraphOps.isStaticLinker(nul));
     Con hand = Con.make(nul.info, new long[0], new Object[0]);
     check("hand fresh", hand != nul);
-    check("hand not guestStatic", !hand.guestStatic);
+    check("hand not guestStatic", !hand.isGuestStatic());
     check("hand not isStaticLinker", !CompactGraphOps.isStaticLinker(hand));
     check("nul rooted", snap.stream().anyMatch(o -> o == nul));
     check("oth rooted", snap.stream().anyMatch(o -> o == oths.get(0)));

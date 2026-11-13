@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * An evaluated constructor (ADR 0012 section 7).
+ *
+ * <p>{@code Con} carries exactly one instance field, {@link #info}: the
+ * W12-5 slim shape owns no per-constructor {@code guestStatic} or {@code
+ * compactOwner} storage. Both associations live in weak-identity side
+ * tables below, so {@code C0}/{@code R1} stay 16 bytes and {@code W1}/
+ * {@code R2} stay 24 bytes under {@code -XX:+UseCompactObjectHeaders},
+ * with zero per-{@code Con} volatile semantics and zero overhead in
+ * runs that never create a compact region or a linker static.
  *
  * <p>Fields are final. The shape classes below cover up to two word fields and
  * up to four reference fields ({@code R3}, {@code R4}, {@code W1R2}, {@code
@@ -14,24 +26,224 @@ public abstract class Con {
   public final Info info;
 
   /**
-   * True for linker-built static constructors (Goal 0028 compact seam).
-   * Written once by the linker before publication, never mutated after;
-   * copied (compacted or freshly allocated) constructors stay dynamic
-   * ({@code false}) and share the same canonical {@link Info}. Only a
-   * static constructor with zero GC pointers may elide copying
-   * (pinned {@code Compact.cmm:271-280}, adopted by the graph writer).
+   * Weak-identity key for the side tables: a {@link WeakReference} keyed
+   * by referent identity ({@code ==} on a live referent) hashed with the
+   * referent's {@link System#identityHashCode}. A cleared key never equals
+   * a live lookup, so dead entries are invisible to reads even before
+   * the next write-side expunge drains them.
    */
-  public boolean guestStatic;
+  private static final class IdentityWeakCon extends WeakReference<Con> {
+    private final int hash;
+
+    IdentityWeakCon(Con referent, ReferenceQueue<Con> queue) {
+      super(referent, queue);
+      hash = System.identityHashCode(referent);
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) {
+        return true;
+      }
+      if (!(other instanceof IdentityWeakCon that)) {
+        return false;
+      }
+      Con mine = get();
+      Con theirs = that.get();
+      return mine != null && mine == theirs;
+    }
+  }
+
+  /**
+   * Owning compact region carriers (Goal 0028 compact seam), keyed weakly
+   * by constructor identity. The VALUE is a weak reference to the region
+   * carrier too: a strong value would root {@code region -> members ->
+   * Con} through this static table and pin every dead region forever
+   * (the classic weak-key/strong-value ephemeron leak). With weak keys
+   * AND weak values the table retains nothing: once a region and its
+   * copies go unreachable together, both sides clear and the next write
+   * expunges the entries. Guest-semantic retention still flows through
+   * the {@link WeakTrace} {@code Con -> region} edge resolved here.
+   */
+  private static final ConcurrentHashMap<IdentityWeakCon, WeakReference<Object>> COMPACT_OWNERS =
+      new ConcurrentHashMap<>();
+  /** Queue for cleared {@link #COMPACT_OWNERS} keys; drained on writes. */
+  private static final ReferenceQueue<Con> OWNER_QUEUE = new ReferenceQueue<>();
+  /** Queue for collected region carriers; drained on writes to trigger a sweep. */
+  private static final ReferenceQueue<Object> REGION_QUEUE = new ReferenceQueue<>();
+
+  /**
+   * Linker-built static constructors (Goal 0028 compact seam), held as a
+   * weak-identity set: only a static constructor with zero GC pointers
+   * may elide copying (pinned {@code Compact.cmm:271-280}, adopted by
+   * the graph writer). Copied (compacted or freshly allocated)
+   * constructors stay dynamic and share the same canonical {@link Info}.
+   */
+  private static final ConcurrentHashMap<IdentityWeakCon, Boolean> GUEST_STATICS =
+      new ConcurrentHashMap<>();
+  /** Queue for cleared {@link #GUEST_STATICS} keys; drained on writes. */
+  private static final ReferenceQueue<Con> STATIC_QUEUE = new ReferenceQueue<>();
+
+  /**
+   * Gate for {@link #compactOwner()}: stays {@code false} until the first
+   * {@link #setCompactOwner} of a non-null region, so the 99.999% of runs
+   * that never create a compact region pay a single predicted-false
+   * volatile read with zero hash lookup and zero memory overhead. Set
+   * {@code true} BEFORE inserting into {@link #COMPACT_OWNERS}: any
+   * thread that observes the published copy must already observe the
+   * gate, and publication of the copy itself (session result, monitor
+   * release) carries the map entry.
+   */
+  private static volatile boolean anyCompactOwners = false;
+
+  /**
+   * Gate for {@link #isGuestStatic()}: stays {@code false} until the
+   * first {@link #markGuestStatic}, so ordinary allocation pays a single
+   * predicted-false volatile read. Set {@code true} BEFORE inserting
+   * into {@link #GUEST_STATICS} for the same publication reason as
+   * {@link #anyCompactOwners}.
+   */
+  private static volatile boolean anyGuestStatics = false;
 
   /**
    * Owning compact region carrier once this constructor is copied into
    * one (Goal 0028 compact seam), else null. Written once at copy time
    * under the copy session, read by region-membership tracing
    * ({@code Con -> region -> members}); the edge points region-ward
-   * only and creates no global roots. Volatile for safe publication of
-   * the completed copy.
+   * only and creates no global roots. Gated by {@link #anyCompactOwners}
+   * for zero overhead off the seam.
+   *
+   * @return the owning region carrier, or null when this constructor was
+   *     never copied into a region (or its region was collected)
    */
-  public volatile Object compactOwner;
+  public final Object compactOwner() {
+    if (!anyCompactOwners) {
+      return null;
+    }
+    WeakReference<Object> ref = COMPACT_OWNERS.get(new IdentityWeakCon(this, null));
+    return ref == null ? null : ref.get();
+  }
+
+  /**
+   * Record (or clear) the owning compact region carrier. A null region
+   * removes the entry (a safe no-op when the seam was never used).
+   * Never records a shared {@code INTLIKE}/{@code CHARLIKE} cache entry
+   * (see {@link #isSharedStaticBox}): copies into a region are always
+   * freshly constructed carriers (freshness is enforced by {@link
+   * CompactGraphStorage#addMember}).
+   */
+  public final void setCompactOwner(Object region) {
+    if (isSharedStaticBox(this)) {
+      return;
+    }
+    if (region == null) {
+      if (!anyCompactOwners) {
+        return;
+      }
+      expungeOwners();
+      COMPACT_OWNERS.remove(new IdentityWeakCon(this, null));
+      return;
+    }
+    anyCompactOwners = true;
+    expungeOwners();
+    COMPACT_OWNERS.put(
+        new IdentityWeakCon(this, OWNER_QUEUE), new WeakReference<>(region, REGION_QUEUE));
+  }
+
+  /**
+   * True for linker-built static constructors (Goal 0028 compact seam).
+   * Gated by {@link #anyGuestStatics} for zero overhead off the seam.
+   */
+  public final boolean isGuestStatic() {
+    return anyGuestStatics && GUEST_STATICS.containsKey(new IdentityWeakCon(this, null));
+  }
+
+  /**
+   * Mark this constructor linker-static (publication-time write the
+   * linker performs once before publication). Never marks a shared
+   * {@code INTLIKE}/{@code CHARLIKE} cache entry (see {@link
+   * #isSharedStaticBox}): the linker builds a fresh carrier for such
+   * statics first.
+   */
+  public final void markGuestStatic() {
+    if (isSharedStaticBox(this)) {
+      return;
+    }
+    anyGuestStatics = true;
+    expungeStatics();
+    GUEST_STATICS.put(new IdentityWeakCon(this, STATIC_QUEUE), Boolean.TRUE);
+  }
+
+  /**
+   * True when {@code con} is a shared per-descriptor {@code INTLIKE}/
+   * {@code CHARLIKE} cache entry (an {@link W1} whose payload falls in
+   * the cached range and which is the table's current occupant). Such
+   * entries are never marked static and never gain an owner edge.
+   */
+  static boolean isSharedStaticBox(Con con) {
+    if (!(con instanceof W1 w)) {
+      return false;
+    }
+    Info info = con.info;
+    if (info == null) {
+      return false;
+    }
+    Con.W1[] cache = info.boxedStaticCache;
+    if (cache == null) {
+      return false;
+    }
+    if (info.isIntLikeCon) {
+      int index = (int) w.w0 + 128;
+      return index >= 0 && index < cache.length && cache[index] == con;
+    }
+    if (info.isCharLikeCon) {
+      long payload = w.w0;
+      if (payload < 0L || payload > 255L) {
+        return false;
+      }
+      int index = (int) payload;
+      return index < cache.length && cache[index] == con;
+    }
+    return false;
+  }
+
+  /**
+   * Drain the owner/region queues and, when any side cleared, sweep the
+   * table once for dead keys or collected regions. Draining alone cannot
+   * locate queued keys (cleared keys compare unequal), so one linear
+   * sweep disposes of everything pending. Only runs on writes; bulk
+   * copies hold every member strongly, so the queues stay empty and
+   * writes stay O(1) on the seam.
+   */
+  private static void expungeOwners() {
+    boolean swept = false;
+    while (OWNER_QUEUE.poll() != null) {
+      swept = true;
+    }
+    while (REGION_QUEUE.poll() != null) {
+      swept = true;
+    }
+    if (!swept) {
+      return;
+    }
+    COMPACT_OWNERS.entrySet().removeIf(e -> e.getKey().get() == null || e.getValue().get() == null);
+  }
+
+  /** Drain the static queue and sweep dead keys; same discipline as {@link #expungeOwners}. */
+  private static void expungeStatics() {
+    if (STATIC_QUEUE.poll() == null) {
+      return;
+    }
+    while (STATIC_QUEUE.poll() != null) {
+      // Drain fully.
+    }
+    GUEST_STATICS.entrySet().removeIf(e -> e.getKey().get() == null);
+  }
 
   /**
    * Canonical empty reference payload, shared by every fieldless or
@@ -181,6 +393,14 @@ public abstract class Con {
         && info.name == null
         && info.heapInfo() == null) {
       return of0(info.tag);
+    }
+    if (words.length == 1 && refs.length == 0 && info != null) {
+      if (info.isIntLikeCon) {
+        return boxInt(info, words[0]);
+      }
+      if (info.isCharLikeCon) {
+        return boxChar(info, words[0]);
+      }
     }
     return switch (shape(words.length, refs.length)) {
       case C0 -> new C0(info);
@@ -813,18 +1033,52 @@ public abstract class Con {
   }
 
   /**
-   * W12-0/W12-5 canonical {@code GHC.Internal.Types.I#} boxing seam; W12-5 wires
-   * the {@code INTLIKE} ({@code -128..255}) per-descriptor static table.
+   * W12-0/W12-5 canonical {@code GHC.Internal.Types.I#} boxing seam: values
+   * in {@code -128..255} share the per-descriptor static table (384
+   * entries, allocated lazily on first hit and published with volatile
+   * release; concurrent racers build equal tables and last write wins,
+   * exactly like {@code Info.cachedFunctionPap}). Cached entries are
+   * immutable values: they are never marked static and never gain an
+   * owner edge. Out-of-range payloads (and null/non-{@code I#}
+   * descriptors) allocate a fresh {@link W1} every call.
    */
   public static Con boxInt(Info info, long w0) {
+    if (info != null && info.isIntLikeCon && w0 >= -128L && w0 <= 255L) {
+      Con.W1[] cache = info.boxedStaticCache;
+      if (cache == null) {
+        Con.W1[] fresh = new Con.W1[384];
+        for (int i = 0; i < fresh.length; i++) {
+          fresh[i] = new W1(info, (long) i - 128L);
+        }
+        info.boxedStaticCache = fresh;
+        cache = fresh;
+      }
+      return cache[(int) w0 + 128];
+    }
     return new W1(info, w0);
   }
 
   /**
-   * W12-0/W12-5 canonical {@code GHC.Internal.Types.C#} boxing seam; W12-5 wires
-   * the {@code CHARLIKE} ({@code 0..255}) per-descriptor static table.
+   * W12-0/W12-5 canonical {@code GHC.Internal.Types.C#} boxing seam: code
+   * points in {@code 0..255} share the per-descriptor static table (256
+   * entries, same lazy benign-race publication as {@link #boxInt}).
+   * Cached entries are immutable values: they are never marked static
+   * and never gain an owner edge. Out-of-range payloads (and null/
+   * non-{@code C#} descriptors) allocate a fresh {@link W1} every call.
    */
   public static Con boxChar(Info info, long w0) {
+    if (info != null && info.isCharLikeCon && w0 >= 0L && w0 <= 255L) {
+      Con.W1[] cache = info.boxedStaticCache;
+      if (cache == null) {
+        Con.W1[] fresh = new Con.W1[256];
+        for (int i = 0; i < fresh.length; i++) {
+          fresh[i] = new W1(info, (long) i);
+        }
+        info.boxedStaticCache = fresh;
+        cache = fresh;
+      }
+      return cache[(int) w0];
+    }
     return new W1(info, w0);
   }
 }

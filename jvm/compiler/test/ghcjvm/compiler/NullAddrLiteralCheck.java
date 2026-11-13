@@ -169,7 +169,7 @@ public final class NullAddrLiteralCheck {
         ptr.info.fieldCount() == 1 && "addr".equals(ptr.info.fieldSemanticRep(0)), ptr.info);
     check("static field is PURE zero, not Java null or an integer", pureZero(ptr.r0), ptr.r0);
     check("static and expression null compare equal", Addr.eqCarrier(ptr.r0, expressionNull), ptr.r0);
-    check("linker marks the resulting constructor static", ptr.guestStatic, ptr);
+    check("linker marks the resulting constructor static", ptr.isGuestStatic(), ptr);
     return entries;
   }
 

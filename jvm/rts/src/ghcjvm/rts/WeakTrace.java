@@ -1162,8 +1162,9 @@ public final class WeakTrace {
       // keeps the storage and the storage keeps every member (above).
       // Null for non-members: no edge, no behavior change off the seam.
       // Payload edges still dispatch by shape below, untouched.
-      if (con.compactOwner != null) {
-        offer(work, con.compactOwner, marked, ledger);
+      Object compactOwner = con.compactOwner();
+      if (compactOwner != null) {
+        offer(work, compactOwner, marked, ledger);
       }
     }
     if (o instanceof Con.C0 || o instanceof Con.W1 || o instanceof Con.W2) {

@@ -12,7 +12,7 @@ import java.util.WeakHashMap;
  * <p>One storage attaches to exactly one live region carrier, and a carrier
  * attaches to at most one live storage (the constructor refuses a second
  * attach). There is no global OWNERS root: membership is the copy-written
- * {@link Con#compactOwner} edge ({@code Con -> region}) plus region-lifetime
+ * {@link Con#compactOwner()} edge ({@code Con -> region}) plus region-lifetime
  * state held here as an {@link IdentityHashMap} from copied {@link Con} to a
  * marker, and the only static structure is a weak-keyed live set used to
  * route attach queries ({@link #forRegion}). Weak keys pin nothing: a dropped
@@ -325,12 +325,19 @@ public final class CompactGraphStorage {
 
   /**
    * Record a finished copy as a region member and point its {@link
-   * Con#compactOwner} edge at this storage's carrier. The edge and the map
+   * Con#compactOwner()} edge at this storage's carrier. The edge and the map
    * stay in lockstep: {@link #rollbackTo} clears both for a failed session.
+   * A shared {@code INTLIKE}/{@code CHARLIKE} cache entry is never
+   * recorded: the member is a freshly constructed carrier with the same
+   * payload, so shared boxes stay pristine (never owned, never marked).
    */
   synchronized void addMember(Con copy) {
-    copy.compactOwner = region;
-    members.put(copy, Boolean.TRUE);
+    Con owned = copy;
+    if (Con.isSharedStaticBox(copy)) {
+      owned = new Con.W1(copy.info, ((Con.W1) copy).w0);
+    }
+    owned.setCompactOwner(region);
+    members.put(owned, Boolean.TRUE);
   }
 
   /**
@@ -344,7 +351,7 @@ public final class CompactGraphStorage {
     usedWords = startUsed;
     for (Con copy : added) {
       members.remove(copy);
-      copy.compactOwner = null;
+      copy.setCompactOwner(null);
     }
   }
 

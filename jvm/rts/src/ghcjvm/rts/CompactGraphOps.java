@@ -20,8 +20,8 @@ package ghcjvm.rts;
  * out of scope.
  *
  * <p>Real-seam binding: static provenance is the linker-published {@link
- * Con#guestStatic} bit (a {@link Con} built by hand reads false);
- * membership is the copy-written {@link Con#compactOwner} edge;
+ * Con#isGuestStatic()} mark (a {@link Con} built by hand reads false);
+ * membership is the copy-written {@link Con#compactOwner()} edge;
  * placement charges {@link HeapClosureOps#constructorSizeWords} per node
  * with exact refusal propagation; resize reaches {@link
  * CompactGraphStorage} through its one registered region listener. No shim
@@ -95,14 +95,14 @@ public final class CompactGraphOps {
   /**
    * The pure membership query: the region carrier owning {@code value}, or
    * null for the originals, unrelated values, and non-constructors. Reads
-   * the copy-written {@link Con#compactOwner} edge: copies point at their
+   * the copy-written {@link Con#compactOwner()} edge: copies point at their
    * carrier, everything else reads null.
    */
   public static Object regionOf(Object value) {
     if (!(value instanceof Con con)) {
       return null;
     }
-    return con.compactOwner;
+    return con.compactOwner();
   }
 
   /**
@@ -133,11 +133,11 @@ public final class CompactGraphOps {
 
   /**
    * Whether {@code candidate} is a linker-built static constructor: the
-   * linker-published {@link Con#guestStatic} bit, written once by the
+   * linker-published {@link Con#isGuestStatic()} mark, written once by the
    * linker before publication and never mutated after. A {@link Con} built
    * by hand reads false.
    */
   static boolean isStaticLinker(Con candidate) {
-    return candidate != null && candidate.guestStatic;
+    return candidate != null && candidate.isGuestStatic();
   }
 }

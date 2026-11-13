@@ -130,11 +130,11 @@ public final class CompactAutoGrowStructureCheck {
   }
 
   /**
-   * Mark a test constructor as linker-static by setting the real published
-   * bit directly (the publication-time write the linker performs).
+   * Mark a test constructor as linker-static with the real published mark
+   * (the publication-time write the linker performs).
    */
   private static void publishStaticForTest(Con con) {
-    con.guestStatic = true;
+    con.markGuestStatic();
   }
 
   /** Thunk code that fails loud if the copy ever enters it. */
