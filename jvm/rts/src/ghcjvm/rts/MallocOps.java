@@ -341,6 +341,544 @@ public final class MallocOps {
   }
 
   /**
+   * W12-2: GC pin/safepoint latency bound for {@code Linker.Option.critical(true)}
+   * heap-{@link ByteArray} buffer calls. A {@code critical(true)} downcall runs
+   * without a JVM safepoint transition, so the byte count is strictly bounded to
+   * sub-microsecond leaf memory operations (at most 4 KiB per call).
+   */
+  static final int MAX_CRITICAL_HEAP_BYTES = 4096;
+
+  /**
+   * W12-2: per-symbol shape of the bounded heap-buffer {@code critical(true)}
+   * fast path. {@code arg0Mutable} selects the destination mutability gate for
+   * argument 0 ({@code false} allows frozen sources, {@code true} requires a
+   * mutable destination). {@code arg1IsPointer} selects argument 1's kind
+   * (pointer argument versus the integer {@code c} of {@code memset}/{@code
+   * memchr}); {@code arg1Mutable} is the destination mutability gate for
+   * argument 1 when it is a pointer. Argument 2 is always the explicit byte
+   * bound {@code n}. The map is exact: only unshadowed {@code defaultLookup()}
+   * standard C bounded memory routines whose explicit byte bound is known.
+   */
+  private record CriticalHeapBufferSpec(
+      boolean arg0Mutable, boolean arg1IsPointer, boolean arg1Mutable) {}
+
+  private static final java.util.Map<String, CriticalHeapBufferSpec> CRITICAL_HEAP_BUFFER_SPECS =
+      java.util.Map.of(
+          "memcmp", new CriticalHeapBufferSpec(false, true, false),
+          "bcmp", new CriticalHeapBufferSpec(false, true, false),
+          "memchr", new CriticalHeapBufferSpec(false, false, false),
+          "memcpy", new CriticalHeapBufferSpec(true, true, false),
+          "memmove", new CriticalHeapBufferSpec(true, true, false),
+          "memset", new CriticalHeapBufferSpec(true, false, false));
+
+  /**
+   * W12-2: lazily linked {@code critical(true)} spreader slot owned by one
+   * {@link DowncallPlan}. Linking resolves the symbol, re-verifies unshadowed
+   * {@code defaultLookup()} provenance, and builds the {@code critical(true)}
+   * handle with the plan's descriptor exactly once; {@code probed} latches a
+   * permanent refusal so a refused symbol costs one volatile read per call.
+   * {@code capturesErrno} records whether the JDK accepts {@code
+   * critical(true)} combined with {@code captureCallState("errno")} (verified
+   * live on JDK 25: the combination links); when a JDK refuses the combination
+   * the handle is linked without capture and the errno publish/capture steps
+   * are skipped (the audited specs never read or report errno).
+   */
+  private static final class CriticalHeapLink {
+    volatile java.lang.invoke.MethodHandle spreader;
+    volatile boolean capturesErrno;
+    volatile boolean probed;
+  }
+
+  /** W12-2: sentinel for "heap-critical path refused, use the legacy plan path". */
+  private static final Object HEAP_CRITICAL_MISS = new Object();
+
+  /** W12-2: completed {@code critical(true)} heap-buffer calls (test observability). */
+  private static final java.util.concurrent.atomic.LongAdder HEAP_CRITICAL_HITS =
+      new java.util.concurrent.atomic.LongAdder();
+
+  /** W12-2: completed {@code critical(true)} heap-buffer calls. */
+  static long heapCriticalHits() {
+    return HEAP_CRITICAL_HITS.sum();
+  }
+
+  /** W12-2: whether the plan may attempt the heap-buffer {@code critical(true)} path. */
+  static boolean planIsHeapCritical(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.heapCriticalArmed();
+  }
+
+  /** W12-2: whether {@code rep} is a pointer lane eligible for heap-buffer passing. */
+  private static boolean isHeapCriticalAddrRep(String rep) {
+    return "addr".equals(rep) || "unlifted".equals(rep);
+  }
+
+  /**
+   * W12-2: whether {@code arg} is passable on the heap-critical path without a
+   * {@link ByteArray} heap view: Java null (C NULL) or a native {@link Addr}
+   * carrier. Anything else (including a raw {@link java.lang.foreign.MemorySegment},
+   * which the legacy path also refuses) misses so the legacy path refuses loudly
+   * with identical semantics.
+   */
+  private static boolean isHeapCriticalNullOrAddr(Object arg) {
+    return arg == null || arg instanceof Addr;
+  }
+
+  /**
+   * W12-2: native segment for a non-{@link ByteArray} pointer argument on the
+   * heap-critical path, or {@code null} to miss back to the legacy path (which
+   * then converts or refuses exactly as today). A Java null or PURE zero token
+   * is C NULL (only valid with {@code n == 0}); a live open {@link NativeSegment}
+   * owner contributes its base plus token after an in-bounds check of {@code n}
+   * against the remaining owner span, with the D-109/D-137 native-touched mark
+   * applied exactly as {@link #toNativeAddress} does. STATIC string carriers
+   * need an Arena copy and closed owners throw in the legacy converter, so both
+   * miss here and keep legacy behavior bit-for-bit.
+   */
+  private static java.lang.foreign.MemorySegment criticalNativeArg(Object arg, long n) {
+    if (arg == null) {
+      return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
+    }
+    if (arg instanceof Addr a) {
+      if (a.profile == Addr.Profile.PURE) {
+        if (a.token == 0L) {
+          return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
+        }
+        return java.lang.foreign.MemorySegment.ofAddress(a.token);
+      }
+      if (a.profile == Addr.Profile.NATIVE && a.owner instanceof NativeSegment ns) {
+        try {
+          if (ns.isClosed()) {
+            return null;
+          }
+          long size = ns.byteSize();
+          long tok = a.token;
+          if (tok < 0L) {
+            return null;
+          }
+          // Overflow-safe: size is Long.MAX_VALUE for unbounded borrows, so
+          // the subtraction stays meaningful for interior tokens too.
+          long remain = size - tok;
+          if (remain < 0L || n > remain) {
+            return null;
+          }
+          try {
+            ns.markNativeTouched();
+          } catch (RuntimeException ignored) {
+          }
+          java.lang.foreign.MemorySegment base = ns.segment();
+          return tok == 0L
+              ? base
+              : java.lang.foreign.MemorySegment.ofAddress(base.address() + tok);
+        } catch (RuntimeException e) {
+          return null;
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * W12-2: link (once per plan) the {@code critical(true)} exact-spreader for a
+   * heap-buffer plan, or return {@code null} for a permanent miss. Re-resolves
+   * the symbol and re-verifies unshadowed {@code defaultLookup()} provenance so
+   * a library set that changed without flushing the plan cache can never smuggle
+   * a shadowed symbol onto the {@code critical(true)} path. The descriptor is
+   * rebuilt from the plan's own reps (never variadic on this path), so the
+   * critical handle carries exactly the legacy transition's footprint.
+   */
+  private static java.lang.invoke.MethodHandle linkCriticalHeapSpreader(
+      DowncallPlan plan, String cleanSym, CriticalHeapLink link) {
+    java.lang.invoke.MethodHandle hit = link.spreader;
+    if (hit != null) {
+      return hit;
+    }
+    synchronized (link) {
+      hit = link.spreader;
+      if (hit != null) {
+        return hit;
+      }
+      if (link.probed) {
+        return null;
+      }
+      java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
+      if (opt.isEmpty()) {
+        return null;
+      }
+      java.lang.foreign.MemorySegment targetSeg = opt.get();
+      if (!isFromUnshadowedDefaultLookup(cleanSym, targetSeg)) {
+        link.probed = true;
+        return null;
+      }
+      String[] reps = plan.rawArgReps();
+      int[] gp = plan.gpIndices();
+      java.lang.foreign.MemoryLayout[] paramLayouts =
+          new java.lang.foreign.MemoryLayout[reps.length];
+      try {
+        for (int i = 0; i < reps.length; i++) {
+          paramLayouts[i] = layoutForRep(reps[i], gp[i]);
+        }
+      } catch (RuntimeException e) {
+        link.probed = true;
+        return null;
+      }
+      String resRep = plan.resRep();
+      java.lang.foreign.FunctionDescriptor desc;
+      try {
+        desc =
+            "void".equals(resRep)
+                ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
+                : java.lang.foreign.FunctionDescriptor.of(
+                    layoutForRep(resRep, -1), paramLayouts);
+      } catch (RuntimeException e) {
+        link.probed = true;
+        return null;
+      }
+      java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+      boolean capturesErrno = true;
+      java.lang.invoke.MethodHandle mh;
+      try {
+        mh =
+            linker.downcallHandle(
+                targetSeg,
+                desc,
+                CAPTURE_ERRNO,
+                java.lang.foreign.Linker.Option.critical(true));
+      } catch (IllegalArgumentException | UnsupportedOperationException comboRefused) {
+        try {
+          mh =
+              linker.downcallHandle(
+                  targetSeg, desc, java.lang.foreign.Linker.Option.critical(true));
+        } catch (Throwable t) {
+          link.probed = true;
+          return null;
+        }
+        capturesErrno = false;
+      } catch (Throwable t) {
+        link.probed = true;
+        return null;
+      }
+      java.lang.invoke.MethodHandle spreader =
+          mh.asType(mh.type().generic())
+              .asSpreader(Object[].class, capturesErrno ? reps.length + 1 : reps.length);
+      // Publication order: capturesErrno before spreader, so any thread that
+      // observes a non-null spreader also observes the matching errno shape
+      // (both volatile; the reader takes spreader first for the same reason).
+      link.capturesErrno = capturesErrno;
+      link.spreader = spreader;
+      link.probed = true;
+      return spreader;
+    }
+  }
+
+  /**
+   * W12-2: zero-pin/zero-copy bounded heap-{@link ByteArray} buffer downcall via
+   * {@code Linker.Option.critical(true)}, or {@link #HEAP_CRITICAL_MISS} for a
+   * clean fallback to the legacy {@code DowncallPlan} path. The hit path
+   * allocates no {@code ArrayList}, {@code ByteBuffer}, or {@code Arena}: heap
+   * {@link ByteArray} arguments pass their locked {@link
+   * ByteArray#criticalHeapViewLocked} slice directly, native {@link Addr}
+   * arguments pass their owner segment, and the only per-call array is the
+   * spreader argument vector shared with the legacy path.
+   *
+   * <p>Shape gate: the plan must be armed at build time (spec-listed symbol,
+   * unshadowed {@code defaultLookup()} provenance, non-variadic arity 3, void or
+   * scalar-integer/word return — never a pointer/{@code Addr} return, since a
+   * heap address handed out as an {@code Addr} would dangle once {@code
+   * critical(true)} returns and the heap moves) and the call site must name the
+   * plan's own bound symbol. Per-call gates: exactly three arguments, pointer
+   * lanes for pointer positions, an integer/word byte bound {@code n} with
+   * {@code 0 <= n <= MAX_CRITICAL_HEAP_BYTES}, at least one heap-{@link
+   * ByteArray} argument, every heap view non-null with {@code n} inside its
+   * slice, and every native argument in-bounds. Any gate failure misses without
+   * side effects.
+   *
+   * <p>Locking and JMM (ADR 0022 D2): heap views are acquired and the downcall
+   * runs under the {@link ByteArray} Pin monitors in {@link ByteArray}'s exact
+   * deadlock-free order (shared monitor once; otherwise identity-hash order
+   * with the {@code pinOrderTie} breaker), so concurrent opposite-direction
+   * calls, {@code pin()}, and {@code shrink()} cannot deadlock or race. The
+   * C-visible write window stays inside the monitor exactly as for every other
+   * guest access.
+   */
+  private static Object tryCriticalHeapBuffer(
+      DowncallPlan plan, String symbol, String cleanSym, Object[] args) {
+    CriticalHeapBufferSpec spec = CRITICAL_HEAP_BUFFER_SPECS.get(cleanSym);
+    if (spec == null || !plan.heapCriticalArmed() || !cleanSym.equals(plan.cleanSymbol())) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (plan.startIdx() != 0 || plan.arity() != 3 || plan.isCapiPrintf()) {
+      return HEAP_CRITICAL_MISS;
+    }
+    String[] reps = plan.rawArgReps();
+    if (reps.length != 3) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (!isHeapCriticalAddrRep(reps[0])) {
+      return HEAP_CRITICAL_MISS;
+    }
+    boolean arg1Ptr = spec.arg1IsPointer();
+    if (arg1Ptr ? !isHeapCriticalAddrRep(reps[1]) : !isPureIntWordRep(reps[1])) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (!isPureIntWordRep(reps[2])) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (args == null || args.length < 3) {
+      return HEAP_CRITICAL_MISS;
+    }
+    Object a0 = args[0];
+    Object a1 = args[1];
+    Object nObj = args[2];
+    if (!(nObj instanceof Number)) {
+      return HEAP_CRITICAL_MISS;
+    }
+    long n = ((Number) nObj).longValue();
+    if (n < 0L || n > MAX_CRITICAL_HEAP_BYTES) {
+      return HEAP_CRITICAL_MISS;
+    }
+    ByteArray ba0 = a0 instanceof ByteArray b ? b : null;
+    ByteArray ba1 = arg1Ptr && a1 instanceof ByteArray b ? b : null;
+    if (ba0 == null && !isHeapCriticalNullOrAddr(a0)) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (arg1Ptr) {
+      if (ba1 == null && !isHeapCriticalNullOrAddr(a1)) {
+        return HEAP_CRITICAL_MISS;
+      }
+    } else if (!(a1 instanceof Number)) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (ba0 == null && ba1 == null) {
+      return HEAP_CRITICAL_MISS;
+    }
+    CriticalHeapLink link = plan.heapCritical();
+    if (link == null) {
+      return HEAP_CRITICAL_MISS;
+    }
+    java.lang.invoke.MethodHandle spreader = link.spreader;
+    if (spreader == null) {
+      spreader = linkCriticalHeapSpreader(plan, cleanSym, link);
+      if (spreader == null) {
+        return HEAP_CRITICAL_MISS;
+      }
+    }
+    boolean capturesErrno = link.capturesErrno;
+    int[] gp = plan.gpIndices();
+    java.lang.foreign.MemorySegment s0nat = null;
+    java.lang.foreign.MemorySegment s1nat = null;
+    Object cConv = null;
+    if (ba0 == null) {
+      s0nat = criticalNativeArg(a0, n);
+      if (s0nat == null) {
+        return HEAP_CRITICAL_MISS;
+      }
+    }
+    if (arg1Ptr) {
+      if (ba1 == null) {
+        s1nat = criticalNativeArg(a1, n);
+        if (s1nat == null) {
+          return HEAP_CRITICAL_MISS;
+        }
+      }
+    } else {
+      try {
+        cConv = convertArgForRep(reps[1], gp[1], a1, null, null, null);
+      } catch (RuntimeException e) {
+        return HEAP_CRITICAL_MISS;
+      }
+    }
+    Object nConv;
+    try {
+      nConv = convertArgForRep(reps[2], gp[2], nObj, null, null, null);
+    } catch (RuntimeException e) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (ba0 != null && ba1 != null) {
+      Object m0 = ba0.pinMonitor();
+      Object m1 = ba1.pinMonitor();
+      if (m0 == m1) {
+        synchronized (m0) {
+          return heapCallLocked(
+              plan, symbol, spec, spreader, capturesErrno, ba0, null,
+              ba1, null, cConv, nConv, n, args);
+        }
+      }
+      int h0 = System.identityHashCode(m0);
+      int h1 = System.identityHashCode(m1);
+      if (h0 != h1) {
+        Object first = h0 < h1 ? m0 : m1;
+        Object second = h0 < h1 ? m1 : m0;
+        synchronized (first) {
+          synchronized (second) {
+            return heapCallLocked(
+                plan, symbol, spec, spreader, capturesErrno, ba0, s0nat,
+                ba1, s1nat, cConv, nConv, n, args);
+          }
+        }
+      }
+      synchronized (ByteArray.pinOrderTie()) {
+        synchronized (m0) {
+          synchronized (m1) {
+            return heapCallLocked(
+                plan, symbol, spec, spreader, capturesErrno, ba0, s0nat,
+                ba1, s1nat, cConv, nConv, n, args);
+          }
+        }
+      }
+    }
+    if (ba0 != null) {
+      Object m0 = ba0.pinMonitor();
+      synchronized (m0) {
+        return heapCallLocked(
+            plan, symbol, spec, spreader, capturesErrno, ba0, null,
+            null, s1nat, cConv, nConv, n, args);
+      }
+    }
+    Object m1 = ba1.pinMonitor();
+    synchronized (m1) {
+      return heapCallLocked(
+          plan, symbol, spec, spreader, capturesErrno, null, s0nat,
+          ba1, s1nat, cConv, nConv, n, args);
+    }
+  }
+
+  /**
+   * W12-2: locked body of {@link #tryCriticalHeapBuffer}. Requires the caller
+   * to hold every involved {@link ByteArray} Pin monitor (shared monitor once,
+   * or both in {@link ByteArray}'s deadlock-free order). Acquires the
+   * zero-copy heap views (a null view — pinned, frozen-when-mutable, beyond
+   * the bound, or not yet materialized — misses cleanly), runs the {@code
+   * critical(true)} downcall with the exact legacy errno/C-stdio protocol
+   * inside the monitor, converts a void or scalar result, and counts the hit.
+   */
+  private static Object heapCallLocked(
+      DowncallPlan plan,
+      String symbol,
+      CriticalHeapBufferSpec spec,
+      java.lang.invoke.MethodHandle spreader,
+      boolean capturesErrno,
+      ByteArray ba0,
+      java.lang.foreign.MemorySegment s0nat,
+      ByteArray ba1,
+      java.lang.foreign.MemorySegment s1nat,
+      Object cConv,
+      Object nConv,
+      long n,
+      Object[] args) {
+    java.lang.foreign.MemorySegment p0;
+    if (ba0 != null) {
+      java.lang.foreign.MemorySegment view;
+      try {
+        view = ba0.criticalHeapViewLocked(MAX_CRITICAL_HEAP_BYTES, !spec.arg0Mutable());
+      } catch (NullPointerException e) {
+        // Heap view not yet materialized on a shrunk array: clean fallback.
+        return HEAP_CRITICAL_MISS;
+      }
+      if (view == null || n > view.byteSize()) {
+        return HEAP_CRITICAL_MISS;
+      }
+      p0 = view;
+    } else {
+      p0 = s0nat;
+    }
+    Object p1;
+    java.lang.foreign.MemorySegment p1seg = null;
+    if (spec.arg1IsPointer()) {
+      if (ba1 != null) {
+        java.lang.foreign.MemorySegment view;
+        try {
+          view = ba1.criticalHeapViewLocked(MAX_CRITICAL_HEAP_BYTES, !spec.arg1Mutable());
+        } catch (NullPointerException e) {
+          return HEAP_CRITICAL_MISS;
+        }
+        if (view == null || n > view.byteSize()) {
+          return HEAP_CRITICAL_MISS;
+        }
+        p1seg = view;
+      } else {
+        p1seg = s1nat;
+      }
+      p1 = p1seg;
+    } else {
+      p1 = cConv;
+    }
+    // P2-5: mark BEFORE the downcall so C code that prints and then re-enters
+    // Haskell via an upcall is already dirty at upcall entry.
+    markCStdioDirty();
+    java.lang.foreign.MemorySegment errnoState = null;
+    int preErrno = 0;
+    java.lang.foreign.MemorySegment errnoCell = null;
+    if (capturesErrno) {
+      // Wave 10-5: single per-carrier FFI context; the pre-adapted spreader
+      // is already allocation-free, so the only per-call array left is the
+      // spreader argument vector itself.
+      CarrierFfiState ffi = CARRIER_FFI_STATE.get();
+      errnoState = ffi.captureState;
+      preErrno = DeviceErrno.get();
+      errnoCell =
+          Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+      if (errnoCell != null) {
+        errnoCell.set(
+            java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+      } else {
+        setNativeErrno(preErrno);
+      }
+    }
+    Object[] callArgs = capturesErrno ? new Object[4] : new Object[3];
+    int o = 0;
+    if (capturesErrno) {
+      callArgs[o++] = errnoState;
+    }
+    callArgs[o++] = p0;
+    callArgs[o++] = p1;
+    callArgs[o] = nConv;
+    Object res;
+    try {
+      res = spreader.invokeExact(callArgs);
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+    } finally {
+      // INV-FFI-002: the heap slices stay reachable through call completion.
+      java.lang.ref.Reference.reachabilityFence(p0);
+      if (p1seg != null) {
+        java.lang.ref.Reference.reachabilityFence(p1seg);
+      }
+      if (ba0 != null) {
+        java.lang.ref.Reference.reachabilityFence(ba0);
+      }
+      if (ba1 != null && ba1 != ba0) {
+        java.lang.ref.Reference.reachabilityFence(ba1);
+      }
+    }
+    if (capturesErrno) {
+      // F4: read the captured cell before any helper that might touch errno.
+      int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+      DeviceErrno.set(postErrno);
+      markCStdioDirty();
+      if (errnoCell != null) {
+        errnoCell.set(
+            java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+      } else {
+        setNativeErrno(postErrno);
+      }
+    } else {
+      markCStdioDirty();
+    }
+    HEAP_CRITICAL_HITS.increment();
+    return convertResultForRep(res, plan, args);
+  }
+
+  /**
+   * W12-2: result conversion shared with the heap-critical path. The armed
+   * gate admits only {@code void} or pure integer/word results (never a
+   * pointer/{@code Addr}: a heap address handed out as an {@code Addr} would
+   * dangle once {@code critical(true)} returns), so conversion is total here.
+   */
+  private static Object convertResultForRep(Object res, DowncallPlan plan, Object[] args) {
+    return convertResultForRep(plan.resRep(), res, args, plan.startIdx(), plan.arity());
+  }
+
+  /**
    * D-127: whether a Haskell-level {@code addr} argument denotes C NULL:
    * Java null, {@code nullAddr#} (the PURE zero token), or a zero word.
    * Anything else materializes to a non-null pointer in {@link
@@ -761,7 +1299,9 @@ public final class MallocOps {
       String boundSymbol,
       String cleanSymbol,
       boolean fdOrdering,
-      boolean critical) {}
+      boolean critical,
+      boolean heapCriticalArmed,
+      CriticalHeapLink heapCritical) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -1344,6 +1884,51 @@ public final class MallocOps {
   }
 
   /**
+   * W12-2: downcall argument address with exact pin bookkeeping for the
+   * {@code convertArgForRep} pointer path. The repeated-reference alias
+   * lookup runs first exactly as in {@link #toNativeAddress}. A mutable
+   * heap {@link ByteArray} takes its was-pinned check and its {@code pin()}
+   * under its own monitor: an array already pinned (e.g. by a concurrent
+   * {@code pin()} racing conversion) borrows the live view without taking
+   * ownership, while an unpinned array is pinned and owned (released by the
+   * {@code executePlan} finally). Closing the check-act gap this way means
+   * a concurrent pin/unpin/shrink can neither leak a fresh pin (pinned at
+   * check, released before our pin, never unpinned) nor steal another
+   * owner's pin on release. Frozen arrays and every other carrier keep the
+   * exact legacy converter below, bit for bit.
+   */
+  private static java.lang.foreign.MemorySegment toNativeAddressForCall(
+      Object raw,
+      java.util.List<Object> keepAlive,
+      java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases,
+      java.util.List<ByteArray> pinnedTemp) {
+    java.lang.foreign.MemorySegment aliased = aliases.get(raw);
+    if (aliased != null) {
+      return aliased;
+    }
+    if (raw instanceof ByteArray ba && !ba.isFrozen()) {
+      Object monitor = ba.pinMonitor();
+      synchronized (monitor) {
+        boolean wasPinned = ba.isPinned();
+        if (wasPinned) {
+          ba.markNativeTouched();
+        }
+        java.nio.ByteBuffer buf = ba.pin();
+        java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofBuffer(buf);
+        keepAlive.add(raw);
+        keepAlive.add(buf);
+        keepAlive.add(seg);
+        aliases.put(raw, seg);
+        if (!wasPinned) {
+          pinnedTemp.add(ba);
+        }
+        return seg;
+      }
+    }
+    return toNativeAddress(raw, keepAlive, aliases);
+  }
+
+  /**
    * Address of a downcall argument, retaining every temporary owner in
    * {@code keepAlive} through call completion (INV-FFI-002) and
    * preserving pointer identity for repeated references in {@code
@@ -1669,10 +2254,7 @@ public final class MallocOps {
       case "float" -> Float.intBitsToFloat((int) ((Number) raw).longValue());
       case "double" -> Double.longBitsToDouble(((Number) raw).longValue());
       case "addr", "unlifted" -> {
-        if (raw instanceof ByteArray ba && !ba.isFrozen() && !ba.isPinned()) {
-          pinnedTemp.add(ba);
-        }
-        yield toNativeAddress(raw, keepAlive, aliases);
+        yield toNativeAddressForCall(raw, keepAlive, aliases, pinnedTemp);
       }
       default -> throw new IllegalStateException("REFUSED: unsupported FFI arg rep " + rep);
     };
@@ -2054,6 +2636,21 @@ public final class MallocOps {
         default -> {}
       }
     }
+    boolean planFdOrdering = isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym);
+    // W12-2: arm the heap-buffer critical(true) path only for spec-listed
+    // unshadowed defaultLookup() leaves with void/scalar returns (never a
+    // pointer/Addr return: a heap address handed out as an Addr would dangle
+    // once critical(true) returns). Fundamental C safety properties
+    // (bounded, non-blocking, no upcalls) hold by audit of the spec map.
+    CriticalHeapBufferSpec heapSpec = CRITICAL_HEAP_BUFFER_SPECS.get(cleanSym);
+    boolean heapArmed =
+        heapSpec != null
+            && !isCapiPrintf
+            && !isLibcHeapAllocator(cleanSym)
+            && !planFdOrdering
+            && rawArgReps.length == 3
+            && ("void".equals(resRep) || isPureIntWordRep(resRep))
+            && isFromUnshadowedDefaultLookup(cleanSym, targetSeg);
     DowncallKey planKey = new DowncallKey(cleanSym, sig);
     DowncallPlan freshPlan =
         new DowncallPlan(
@@ -2077,8 +2674,10 @@ public final class MallocOps {
             freshMask,
             symbol,
             cleanSym,
-            isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym),
-            freshCritical);
+            planFdOrdering,
+            freshCritical,
+            heapArmed,
+            new CriticalHeapLink());
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -2951,7 +3550,9 @@ public final class MallocOps {
               symbol,
               cleanSym,
               isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym),
-              false);
+              false,
+              false,
+              new CriticalHeapLink());
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
   }
@@ -2981,6 +3582,15 @@ public final class MallocOps {
    */
   private static Object executePlan(
       DowncallPlan plan, String symbol, String cleanSym, Object[] args, boolean fdOrdering) {
+    // W12-2: zero-pin/zero-copy bounded heap-ByteArray buffer fast path. Runs
+    // before any fd drain or conversion; every gate failure misses without
+    // side effects and the legacy path below runs bit-for-bit as before.
+    if (!fdOrdering && plan.heapCriticalArmed()) {
+      Object fast = tryCriticalHeapBuffer(plan, symbol, cleanSym, args);
+      if (fast != HEAP_CRITICAL_MISS) {
+        return fast;
+      }
+    }
     // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
     if (fdOrdering) {
       flushCStdioIfNeeded();
