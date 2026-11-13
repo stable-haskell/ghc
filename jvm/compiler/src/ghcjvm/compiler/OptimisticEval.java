@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -140,7 +141,23 @@ public final class OptimisticEval {
       Map<String, Constructor> ctors,
       Function<String, Closure> callees,
       Set<String> staticRefs,
-      String siteKey) {}
+      String siteKey,
+      Function<String, Set<Integer>> whnfFieldsOf,
+      BiFunction<String, Integer, String> fieldCtorOf) {
+    public Ctx(
+        String selfKey,
+        Set<String> availableKeys,
+        Set<String> evaluatedKeys,
+        Map<String, Boolean> refOf,
+        Function<String, Ident> ctorOf,
+        Map<String, Constructor> ctors,
+        Function<String, Closure> callees,
+        Set<String> staticRefs,
+        String siteKey) {
+      this(selfKey, availableKeys, evaluatedKeys, refOf, ctorOf, ctors, callees, staticRefs,
+          siteKey, k -> Set.of(), (k, i) -> null);
+    }
+  }
 
   /**
    * Provably total, terminating, non-throwing, side-effect-free primops.
@@ -246,7 +263,12 @@ public final class OptimisticEval {
   }
 
   /** Value knowledge for case binders inside the analysed tree. */
-  private record Alias(boolean word, String ctorKey) {}
+  private record Alias(boolean word, String ctorKey, Set<Integer> whnfFields,
+      Map<Integer, String> fieldCtors) {
+    Alias(boolean word, String ctorKey) {
+      this(word, ctorKey, Set.of(), Map.of());
+    }
+  }
 
   // ---------------------------------------------------------- Tier-1 trees
 
@@ -374,6 +396,7 @@ public final class OptimisticEval {
       }
       inner.put(c.binder().id().key(), new Alias(true, null));
     }
+    Alt seenDefault = null;
     for (Alt alt : c.alts()) {
       if (fuel[0]-- <= 0) {
         return false;
@@ -384,9 +407,20 @@ public final class OptimisticEval {
       if (alt.c().equals("lit") && alt.lit() == null) {
         return false;
       }
+      if (alt.c().equals("default")) {
+        if (seenDefault != null) {
+          return false;
+        }
+        seenDefault = alt;
+      }
       if (!isEagerRef(alt.rhs(), inner, ctx, fuel)) {
         return false;
       }
+    }
+    // P2: a non-exhaustive primitive case without an explicit default is
+    // partial: an unused thunk holding it must stay lazy to preserve bottom.
+    if (seenDefault == null) {
+      return false;
     }
     return true;
   }
@@ -431,7 +465,11 @@ public final class OptimisticEval {
         if (c.binder().reps().size() != 1 || !c.binder().reps().get(0).isRef()) {
           return false;
         }
-        inner.put(c.binder().id().key(), new Alias(false, scrutCtor));
+        // P1: the binder aliases the scrutinee object, so it inherits the
+        // scrutinee's per-field WHNF provenance.
+        inner.put(c.binder().id().key(),
+            new Alias(false, scrutCtor, Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
+                Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx))));
       }
       return deflt != null && isEagerRef(deflt.rhs(), inner, ctx, fuel);
     }
@@ -461,16 +499,23 @@ public final class OptimisticEval {
     if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
       return false;
     }
-    boolean field = false;
-    for (Binder binder : data.binders()) {
+    int selIdx = -1;
+    for (int i = 0; i < data.binders().size(); i++) {
+      Binder binder = data.binders().get(i);
       if (binder.id().key().equals(rhs.fun().key())) {
         if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
           return false;
         }
-        field = true;
+        selIdx = i;
       }
     }
-    if (!field) {
+    if (selIdx < 0) {
+      return false;
+    }
+    // P1: a reference-field selector is total only when that specific field
+    // was proven WHNF at construction; a lazy field stays lazy so a later
+    // case cannot cast a Thunk to Con.
+    if (!provenFields(scrut.fun().key(), env, ctx).contains(selIdx)) {
       return false;
     }
     return deflt == null || isEagerRef(deflt.rhs(), env, ctx, fuel);
@@ -494,8 +539,53 @@ public final class OptimisticEval {
     if (a != null) {
       return a.ctorKey();
     }
-    Ident id = ctx.ctorOf().apply(key);
-    return id == null ? null : id.key();
+    try {
+      Ident id = ctx.ctorOf().apply(key);
+      return id == null ? null : id.key();
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** Proven-WHNF reference-field indices for a scrutinee key (empty when unknown). */
+  private static Set<Integer> provenFields(String key, Map<String, Alias> env, Ctx ctx) {
+    Alias a = env.get(key);
+    if (a != null) {
+      return a.whnfFields() == null ? Set.of() : a.whnfFields();
+    }
+    try {
+      if (ctx.whnfFieldsOf() == null) {
+        return Set.of();
+      }
+      Set<Integer> s = ctx.whnfFieldsOf().apply(key);
+      return s == null ? Set.of() : s;
+    } catch (RuntimeException e) {
+      return Set.of();
+    }
+  }
+
+  /** Proven field-constructor map for a scrutinee key (empty when unknown). */
+  private static Map<Integer, String> provenFieldCtors(
+      String key, Map<String, Alias> env, Ctx ctx) {
+    Alias a = env.get(key);
+    if (a != null) {
+      return a.fieldCtors() == null ? Map.of() : a.fieldCtors();
+    }
+    if (ctx.fieldCtorOf() == null) {
+      return Map.of();
+    }
+    Map<Integer, String> out = new HashMap<>();
+    Set<Integer> fields = provenFields(key, env, ctx);
+    for (int i : fields) {
+      try {
+        String ck = ctx.fieldCtorOf().apply(key, i);
+        if (ck != null) {
+          out.put(i, ck);
+        }
+      } catch (RuntimeException ignored) {
+      }
+    }
+    return out;
   }
 
   /**

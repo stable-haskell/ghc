@@ -321,6 +321,89 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
         "kind", "caf", "label", label);
   }
 
+  private static byte[] w15ManifestFull(String module, String unit, String className,
+      List<Object> bindings, List<Object> constructors, List<Object> statics,
+      List<Object> staticDefs) {
+    return Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", unit),
+        Map.entry("module", module), Map.entry("class", className),
+        Map.entry("bindings", bindings), Map.entry("imports", List.of()),
+        Map.entry("constructors", constructors), Map.entry("statics", statics),
+        Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static Map<String, Object> w15FnRefs(String module, String name, String unit,
+      int label, int arity, List<String> argReps, List<String> resultReps, List<Object> refs) {
+    return Map.of("id", w15BindingId(module, name, unit), "refs", refs,
+        "kind", "function", "label", label, "arity", arity,
+        "arg_reps", argReps, "result_reps", resultReps);
+  }
+
+  private static Map<String, Object> w15StaticBinding(String module, String name, String unit) {
+    return Map.of("id", w15BindingId(module, name, unit), "refs", List.of(),
+        "kind", "static", "label", 0);
+  }
+
+  private static Map<String, Object> w15Constructor(String module, String name, String unit,
+      int tag, List<String> reps) {
+    return Map.of("id", Map.of("entity", "constructor", "module", module, "name", name,
+        "ns", "d", "unit", unit), "tag", tag, "field_reps", reps);
+  }
+
+  private static Map<String, Object> w15Slot(String module, String name, String unit) {
+    return Map.of("id", w15BindingId(module, name, unit), "kind", "binding");
+  }
+
+  private static Map<String, Object> w15StaticDef(String module, String name, String unit,
+      String conName, List<Object> args) {
+    return Map.of("id", w15BindingId(module, name, unit),
+        "con", Map.of("entity", "constructor", "module", module, "name", conName,
+            "ns", "d", "unit", unit),
+        "args", args);
+  }
+
+  /** Cold function auxiliary: a void function for demand-materialized foreign exports. */
+  private static byte[] w15ClassCFunc(String module, String infoName) {
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    MethodTypeDesc block = MethodTypeDesc.of(info, code,
+        ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_String,
+        ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int,
+        ConstantDescs.CD_int, ConstantDescs.CD_int);
+    MethodTypeDesc infoOf = MethodTypeDesc.of(info, ConstantDescs.CD_int);
+    return ClassFile.of().build(ClassDesc.ofInternalName("hs/w15aux/" + module), clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.return_();
+      });
+      clb.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_int,
+          ConstantDescs.CD_int, fiber), ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.RETURN);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", infoOf, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.iload(1);
+        cb.ldc(Abi.FUNCTION);
+        cb.ldc(infoName);
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.iconst_1();
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.invokestatic(info, "blockWithFormal", block);
+        cb.areturn();
+      });
+    });
+  }
+
   /**
    * The four-module universe: entry {@code E} (word sum), second root
    * {@code S} (constant), and two cold fstable CAF auxiliaries. Passing a
@@ -340,6 +423,44 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
         List.of(w15Fn("S", "stop", "w15", 0, 1, List.of(), List.of("lifted")))));
     jar.put("hs/w15aux/C1.link.json", w15Manifest("C1", "w15aux", "hs/w15aux/C1",
         List.of(w15Caf("C1", "$fstableZCc1", "w15aux", 5))));
+    jar.put("hs/w15aux/C2.link.json", w15Manifest("C2", "w15aux", "hs/w15aux/C2",
+        List.of(w15Caf("C2", "$fstableZCc2", "w15aux", 5))));
+    return jar;
+  }
+
+  /**
+   * P2 universe: eager {@code E}/{@code S} each own one static
+   * ({@code s}=7, {@code t}=9) while cold {@code C1} (a void function
+   * foreign export) and {@code C2} (a CAF) stay deferred. The entry and
+   * second root reuse the proven sum/constant shapes; only their manifests
+   * gain the static rows.
+   */
+  private static Map<String, byte[]> w15P2Universe() {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/w15/E.class", w15ClassE());
+    jar.put("hs/w15/S.class", w15ClassS());
+    jar.put("hs/w15aux/C1.class", w15ClassCFunc("C1", "C1.export"));
+    jar.put("hs/w15aux/C2.class", w15ClassC("C2", "$fstableZCc2", 5));
+    Map<String, Object> eRun = w15FnRefs("E", "run", "w15", 0, 2,
+        List.of("word", "word"), List.of("word"),
+        List.of(w15BindingId("E", "s", "w15")));
+    jar.put("hs/w15/E.link.json", w15ManifestFull("E", "w15", "hs/w15/E",
+        List.of(eRun, w15StaticBinding("E", "s", "w15")),
+        List.of(w15Constructor("E", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("E", "s", "w15")),
+        List.of(w15StaticDef("E", "s", "w15", "K", List.of(Map.of("word", "7"))))));
+    Map<String, Object> sStop = w15FnRefs("S", "stop", "w15", 0, 1,
+        List.of(), List.of("lifted"),
+        List.of(w15BindingId("S", "t", "w15")));
+    jar.put("hs/w15/S.link.json", w15ManifestFull("S", "w15", "hs/w15/S",
+        List.of(sStop, w15StaticBinding("S", "t", "w15")),
+        List.of(w15Constructor("S", "K", "w15", 1, List.of("int"))),
+        List.of(w15Slot("S", "t", "w15")),
+        List.of(w15StaticDef("S", "t", "w15", "K", List.of(Map.of("word", "9"))))));
+    jar.put("hs/w15aux/C1.link.json", w15Manifest("C1", "w15aux", "hs/w15aux/C1",
+        List.of(Map.of("id", w15BindingId("C1", "$fstableZCc1", "w15aux"), "refs", List.of(),
+            "kind", "function", "label", 0, "arity", 1,
+            "arg_reps", List.of(), "result_reps", List.of()))));
     jar.put("hs/w15aux/C2.link.json", w15Manifest("C2", "w15aux", "hs/w15aux/C2",
         List.of(w15Caf("C2", "$fstableZCc2", "w15aux", 5))));
     return jar;
@@ -502,6 +623,89 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
         check("shards.single.runs", acc == want, "acc=" + acc);
       } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
         throw new AssertionError("single link failed: " + e, e);
+      }
+    }));
+    p2StaticIdempotency(n, want);
+    p2DemandForeignExport();
+  }
+
+  /**
+   * P2: incremental static construction is idempotent across eager and cold
+   * waves. Two eager statics ({@code E.s}=7, {@code S.t}=9) build in phase
+   * one; materializing cold shards {@code [C1, C2]} must not rebuild them
+   * (no {@code Refused: static built twice}) while resolving exactly.
+   */
+  private static void p2StaticIdempotency(long n, long want) {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      try {
+        Linker linker = new Linker(w15P2Universe());
+        Info[] infos = w15LinkUnion(linker);
+        check("shards.p2.eagerDefined2", linker.definedShardCount() == 2,
+            "defined=" + linker.definedShards());
+        check("shards.p2.deferredC",
+            linker.deferredShards().size() == 2
+                && linker.deferredShards().contains("C1")
+                && linker.deferredShards().contains("C2"),
+            "deferred=" + linker.deferredShards());
+        long acc = runEntry(infos[0], n);
+        check("shards.p2.runsBefore", acc == want, "acc=" + acc);
+        int materialized = 0;
+        try {
+          materialized = linker.materializeAuxiliary();
+        } catch (Linker.Refused refused) {
+          check("shards.p2.noRefused", false, String.valueOf(refused));
+          return;
+        }
+        check("shards.p2.materialized2", materialized == 2, "materialized=" + materialized);
+        check("shards.p2.defined4After", linker.definedShardCount() == 4,
+            "defined=" + linker.definedShards());
+        check("shards.p2.deferred0After", linker.deferredShards().isEmpty(),
+            "deferred=" + linker.deferredShards());
+        check("shards.p2.auxNoop2", linker.materializeAuxiliary() == 0,
+            "second materialize must be a no-op");
+        long have7 = -1;
+        long have9 = -1;
+        for (Object value : linker.staticsSnapshot()) {
+          if (value instanceof Con.W1 w1) {
+            if (w1.w0 == 7L) {
+              have7 = 7L;
+            } else if (w1.w0 == 9L) {
+              have9 = 9L;
+            }
+          }
+        }
+        check("shards.p2.staticS7", have7 == 7L, "s≠7");
+        check("shards.p2.staticT9", have9 == 9L, "t≠9");
+        long acc2 = runEntry(infos[0], n);
+        check("shards.p2.runsAfter", acc2 == want, "acc=" + acc2);
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p2 static idempotency failed: " + e, e);
+      }
+    }));
+  }
+
+  /**
+   * P2: a cold-shard foreign export demand-materializes on lookup. {@code C1}
+   * defines a void function export never referenced from {@code Main}; it
+   * starts deferred, resolves through {@code MallocOps} without an explicit
+   * {@code materializeAuxiliary()} call, and returns exactly.
+   */
+  private static void p2DemandForeignExport() {
+    withProp("ghcjvm.allowUserFfi", "true", () -> withProp("ghcjvm.lazyShards", "true", () -> {
+      try {
+        Linker linker = new Linker(w15P2Universe());
+        w15LinkUnion(linker);
+        check("shards.p2demand.deferredC1", linker.deferredShards().contains("C1"),
+            "deferred=" + linker.deferredShards());
+        Object result = MallocOps.invokeForeign("c1", "->void", new Object[0]);
+        check("shards.p2demand.voidResult", result == null, "result=" + result);
+        check("shards.p2demand.materialized",
+            !linker.deferredShards().contains("C1") && linker.definedShards().contains("C1"),
+            "deferred=" + linker.deferredShards() + " defined=" + linker.definedShards());
+        check("shards.p2demand.deferred0AfterC", !linker.deferredShards().contains("C1"),
+            "deferred=" + linker.deferredShards());
+      } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+        throw new AssertionError("p2 demand link failed: " + e, e);
       }
     }));
   }

@@ -132,24 +132,41 @@ public final class PapSpecializer {
   /**
    * One profiled shape: identity on {@code fun} and the optional captured
    * dictionary, value equality on the lane counts.
+   *
+   * <p>P2: the captured dictionary is held weakly (identity hash stored
+   * alongside) so an otherwise unreachable guest heap graph never survives
+   * GC via the profiler/specialization tables. Cleared entries are skipped
+   * and evicted on lookup/insertion; they never match a live dictionary.
    */
   private static final class HotKey {
     final Info fun;
     final int cw;
     final int cr;
-    final Object dict;
+    final java.lang.ref.WeakReference<Object> dictRef;
+    final int dictHash;
     private final int hash;
 
     HotKey(Info fun, int cw, int cr, Object dict) {
       this.fun = fun;
       this.cw = cw;
       this.cr = cr;
-      this.dict = dict;
+      this.dictRef = dict == null ? null : new java.lang.ref.WeakReference<>(dict);
+      this.dictHash = dict == null ? 0 : System.identityHashCode(dict);
       int h = System.identityHashCode(fun);
       h = h * 31 + cw;
       h = h * 31 + cr;
-      h = h * 31 + System.identityHashCode(dict);
+      h = h * 31 + dictHash;
       this.hash = h;
+    }
+
+    /** Live dictionary referent, or null when absent/cleared. */
+    Object dict() {
+      return dictRef == null ? null : dictRef.get();
+    }
+
+    /** True when this key names a cleared (collected) dictionary. */
+    boolean dictCleared() {
+      return dictRef != null && dictRef.get() == null;
     }
 
     ClassKey classKey() {
@@ -166,7 +183,19 @@ public final class PapSpecializer {
       if (!(o instanceof HotKey k)) {
         return false;
       }
-      return k.fun == fun && k.cw == cw && k.cr == cr && k.dict == dict;
+      if (k.fun != fun || k.cw != cw || k.cr != cr || k.dictHash != dictHash) {
+        return false;
+      }
+      if (dictRef == null || k.dictRef == null) {
+        return dictRef == null && k.dictRef == null;
+      }
+      Object d0 = dictRef.get();
+      Object d1 = k.dictRef.get();
+      // Cleared entries never match: they are evicted, not reused.
+      if (d0 == null || d1 == null) {
+        return false;
+      }
+      return d0 == d1;
     }
   }
 
@@ -222,6 +251,12 @@ public final class PapSpecializer {
     return null;
   }
 
+  /** Evict profiler/refusal entries whose weakly-held dictionary was collected. */
+  private static void purgeClearedDicts() {
+    COUNTERS.keySet().removeIf(HotKey::dictCleared);
+    REFUSED.removeIf(HotKey::dictCleared);
+  }
+
   /** Count one saturating observation of {@code pap}'s shape, synthesizing at threshold. */
   public static void observe(Pap pap) {
     if (!enabled || pap == null) {
@@ -235,11 +270,21 @@ public final class PapSpecializer {
     AtomicLong c = COUNTERS.get(key);
     if (c == null) {
       if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
-        return;
+        purgeClearedDicts();
+        if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
+          return;
+        }
       }
       AtomicLong fresh = new AtomicLong();
       AtomicLong raced = COUNTERS.putIfAbsent(key, fresh);
       c = raced != null ? raced : fresh;
+      if (raced != null && key.dictCleared()) {
+        // Never count against a cleared entry; it is evicted below.
+        purgeClearedDicts();
+      }
+    } else if (key.dictCleared()) {
+      purgeClearedDicts();
+      return;
     }
     long n = c.incrementAndGet();
     if (n == HOT_THRESHOLD) {
@@ -669,26 +714,52 @@ public final class PapSpecializer {
    * Full shape tests for guarded {@link ApplyBootstrap} guard-chain targets:
    * the Pap shape plus the entry's bound dictionary identity and saturating
    * arity. Extra site arguments are ignored.
+   *
+   * <p>P2: the bound dictionary is a {@link java.lang.ref.WeakReference}
+   * (or null when the shape carries no dictionary), so the guard chain
+   * never strongly roots the captured guest heap. A cleared reference
+   * misses cleanly to the {@link Apply} fallback with identical semantics.
    */
+  private static Object unwrapDict(Object dict) {
+    if (dict == null) {
+      return null;
+    }
+    if (dict instanceof java.lang.ref.WeakReference<?> ref) {
+      return ref.get();
+    }
+    return dict;
+  }
+
+  private static boolean dictMatches(Pap p, Object boundDict) {
+    if (boundDict == null) {
+      return true;
+    }
+    Object live = unwrapDict(boundDict);
+    if (live == null) {
+      return false;
+    }
+    return p.refCount() == 1 && p.refAt(0) == live;
+  }
+
   public static boolean testArityVoid(Fiber f, Object t, Object dict, int arity) {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityRef(Fiber f, Object t, Object a, Object dict, int arity) {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityWord(Fiber f, Object t, long w, Object dict, int arity) {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityRR(
@@ -696,7 +767,7 @@ public final class PapSpecializer {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityRW(
@@ -704,7 +775,7 @@ public final class PapSpecializer {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityWR(
@@ -712,7 +783,7 @@ public final class PapSpecializer {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   public static boolean testArityWW(
@@ -720,7 +791,7 @@ public final class PapSpecializer {
     if (!(t instanceof Pap p) || p.arityLeft != arity) {
       return false;
     }
-    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+    return dictMatches(p, dict);
   }
 
   /**
@@ -757,9 +828,12 @@ public final class PapSpecializer {
               PapSpecializer.class,
               "testArity" + SITE_METHOD[site].substring("enter".length()),
               testTypeFor(site));
+      // P2: bind a weak dictionary handle so the guard chain never strongly
+      // roots the captured guest heap; the test compares via get().
+      Object boundDict = dict == null ? null : new java.lang.ref.WeakReference<>(dict);
       // Bind the trailing (dict, arityLeft), whatever the site arity is.
-      MethodHandle boundTest =
-          MethodHandles.insertArguments(test, test.type().parameterCount() - 2, dict, arityLeft);
+      MethodHandle boundTest = MethodHandles.insertArguments(
+          test, test.type().parameterCount() - 2, boundDict, arityLeft);
       MethodHandle fallback = lookup.findStatic(Apply.class, SITE_APPLY[site], siteType);
       return MethodHandles.guardWithTest(boundTest, raw, fallback);
     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -842,6 +916,7 @@ public final class PapSpecializer {
     }
     SPECS.remove(new ClassKey(fun, cw, cr));
     REFUSED.remove(new HotKey(fun, cw, cr, dict));
+    purgeClearedDicts();
   }
 
   /** Enable or disable hot-shape profiling (startup A/B and test seam). */

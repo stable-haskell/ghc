@@ -1727,6 +1727,25 @@ public final class MallocOps {
     }
   }
 
+  /**
+   * P2: thread-safe demand-materialization hook registered by {@code Linker}
+   * when lazy shards defer cold auxiliaries (including {@code foreign
+   * export}s). A {@code foreign export} lookup that misses while deferred
+   * shards exist invokes the hook and retries once, so an export-only cold
+   * module demand-materializes without an explicit
+   * {@code materializeAuxiliary()} call. Held weakly by callers (see
+   * {@code Linker}); clearing is idempotent.
+   */
+  private static volatile java.util.concurrent.Callable<Boolean> demandMaterializer;
+
+  public static void setDemandMaterializer(java.util.concurrent.Callable<Boolean> hook) {
+    demandMaterializer = hook;
+  }
+
+  public static void clearDemandMaterializer() {
+    demandMaterializer = null;
+  }
+
   static void clearForeignExports() {
     FOREIGN_EXPORTS.clear();
     PUBLISHED_EXPORT_STUBS.clear();
@@ -1815,6 +1834,24 @@ public final class MallocOps {
   }
 
   private static Object lookupForeignExport(String cleanSym) {
+    Object hit = FOREIGN_EXPORTS.get(cleanSym);
+    if (hit != null) {
+      return hit;
+    }
+    // P2: demand-materialize deferred cold shards (including foreign-export
+    // owners) and retry once. Idempotent and thread-safe: the hook calls
+    // Linker.materializeAuxiliary (synchronized, no-op when nothing is
+    // deferred); a failed or absent hook preserves the original miss.
+    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    if (hook == null) {
+      return null;
+    }
+    try {
+      hook.call();
+    } catch (Throwable ignored) {
+      // Fall through to the retry below: a failed materialization still
+      // misses cleanly so callers refuse with the original symbol.
+    }
     return FOREIGN_EXPORTS.get(cleanSym);
   }
 

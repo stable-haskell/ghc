@@ -53,6 +53,7 @@ public final class Wave15HiddenClassPapSpecCheck {
     picGuardTarget();
     checkingParity();
     gcUnloadable();
+    ephemeralCapturedNotRetained();
     nsOpReport();
     hardCap();
     System.out.println("wave15-hidden-pap-spec " + checks);
@@ -505,6 +506,212 @@ public final class Wave15HiddenClassPapSpecCheck {
       System.gc();
     }
     check("w15-unload", ref.get() == null);
+  }
+
+  // ------------------------------------------------- P2: ephemeral captured heap must not be retained
+
+  private record EphemeralSite(WeakReference<Object> dict, Object keepAlive) {}
+
+  private static Info ephFun(String name) {
+    return funInfo(name, 0, 2, 2);
+  }
+
+  private static WeakReference<Object> coldApplyCon() {
+    Info fun = ephFun("w15-eph-cold-apply-con");
+    Info dictInfo = Info.constructor("W15EphCon", 1, new byte[] {Abi.REP_REF});
+    Object dict = new Con.R1(dictInfo, new Object());
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    Fiber f = fiber();
+    Object marker = new Object();
+    f.fuel = Abi.DEFAULT_FUEL;
+    lastStatus = Apply.applyRef(f, under, marker);
+    if (!statusOk(lastStatus)) {
+      throw new AssertionError("w15-eph-cold-apply-con status=" + lastStatus);
+    }
+    return new WeakReference<>(dict);
+  }
+
+  private static WeakReference<Object> hotApplyCon() {
+    Info fun = ephFun("w15-eph-hot-apply-con");
+    Info dictInfo = Info.constructor("W15EphConHot", 1, new byte[] {Abi.REP_REF});
+    Object dict = new Con.R1(dictInfo, new Object());
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    Fiber f = fiber();
+    Object marker = new Object();
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 40; i++) {
+      f.fuel = Abi.DEFAULT_FUEL;
+      lastStatus = Apply.applyRef(f, under, marker);
+      if (!statusOk(lastStatus)) {
+        throw new AssertionError("w15-eph-hot-apply-con i=" + i);
+      }
+    }
+    return new WeakReference<>(dict);
+  }
+
+  private static WeakReference<Object> coldApplyPap() {
+    Info fun = ephFun("w15-eph-cold-apply-pap");
+    Info methodFun = funInfo("w15-eph-cold-method", 0, 1, 1);
+    Object dict = Pap.ofFunction(methodFun);
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    Fiber f = fiber();
+    Object marker = new Object();
+    f.fuel = Abi.DEFAULT_FUEL;
+    lastStatus = Apply.applyRef(f, under, marker);
+    if (!statusOk(lastStatus)) {
+      throw new AssertionError("w15-eph-cold-apply-pap status=" + lastStatus);
+    }
+    return new WeakReference<>(dict);
+  }
+
+  private static WeakReference<Object> hotApplyPap() {
+    Info fun = ephFun("w15-eph-hot-apply-pap");
+    Info methodFun = funInfo("w15-eph-hot-method", 0, 1, 1);
+    Object dict = Pap.ofFunction(methodFun);
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    Fiber f = fiber();
+    Object marker = new Object();
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 40; i++) {
+      f.fuel = Abi.DEFAULT_FUEL;
+      lastStatus = Apply.applyRef(f, under, marker);
+      if (!statusOk(lastStatus)) {
+        throw new AssertionError("w15-eph-hot-apply-pap i=" + i);
+      }
+    }
+    return new WeakReference<>(dict);
+  }
+
+  private static EphemeralSite coldBootstrapCon() throws Throwable {
+    Info fun = ephFun("w15-eph-cold-bs-con");
+    Info dictInfo = Info.constructor("W15EphBsCon", 1, new byte[] {Abi.REP_REF});
+    Object dict = new Con.R1(dictInfo, new Object());
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, Object.class);
+    java.lang.invoke.CallSite site =
+        ApplyBootstrap.bootstrapRef(java.lang.invoke.MethodHandles.lookup(), "w15eph", type);
+    Fiber f = fiber();
+    Object marker = new Object();
+    f.fuel = Abi.DEFAULT_FUEL;
+    int st = (int) site.getTarget().invokeExact(f, (Object) under, marker);
+    lastStatus = st;
+    if (!statusOk(st)) {
+      throw new AssertionError("w15-eph-cold-bs-con status=" + st);
+    }
+    return new EphemeralSite(new WeakReference<>(dict), site);
+  }
+
+  private static EphemeralSite hotBootstrapCon() throws Throwable {
+    Info fun = ephFun("w15-eph-hot-bs-con");
+    Info dictInfo = Info.constructor("W15EphBsConHot", 1, new byte[] {Abi.REP_REF});
+    Object dict = new Con.R1(dictInfo, new Object());
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, Object.class);
+    java.lang.invoke.CallSite site =
+        ApplyBootstrap.bootstrapRef(java.lang.invoke.MethodHandles.lookup(), "w15eph", type);
+    Fiber f = fiber();
+    Object marker = new Object();
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 40; i++) {
+      f.fuel = Abi.DEFAULT_FUEL;
+      int st = (int) site.getTarget().invokeExact(f, (Object) under, marker);
+      lastStatus = st;
+      if (!statusOk(st)) {
+        throw new AssertionError("w15-eph-hot-bs-con i=" + i);
+      }
+    }
+    return new EphemeralSite(new WeakReference<>(dict), site);
+  }
+
+  private static EphemeralSite coldBootstrapPap() throws Throwable {
+    Info fun = ephFun("w15-eph-cold-bs-pap");
+    Info methodFun = funInfo("w15-eph-cold-bs-method", 0, 1, 1);
+    Object dict = Pap.ofFunction(methodFun);
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, Object.class);
+    java.lang.invoke.CallSite site =
+        ApplyBootstrap.bootstrapRef(java.lang.invoke.MethodHandles.lookup(), "w15eph", type);
+    Fiber f = fiber();
+    Object marker = new Object();
+    f.fuel = Abi.DEFAULT_FUEL;
+    int st = (int) site.getTarget().invokeExact(f, (Object) under, marker);
+    lastStatus = st;
+    if (!statusOk(st)) {
+      throw new AssertionError("w15-eph-cold-bs-pap status=" + st);
+    }
+    return new EphemeralSite(new WeakReference<>(dict), site);
+  }
+
+  private static EphemeralSite hotBootstrapPap() throws Throwable {
+    Info fun = ephFun("w15-eph-hot-bs-pap");
+    Info methodFun = funInfo("w15-eph-hot-bs-method", 0, 1, 1);
+    Object dict = Pap.ofFunction(methodFun);
+    Pap under = (Pap) Pap.ofFunction(fun).applyRef(dict);
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, Object.class);
+    java.lang.invoke.CallSite site =
+        ApplyBootstrap.bootstrapRef(java.lang.invoke.MethodHandles.lookup(), "w15eph", type);
+    Fiber f = fiber();
+    Object marker = new Object();
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 40; i++) {
+      f.fuel = Abi.DEFAULT_FUEL;
+      int st = (int) site.getTarget().invokeExact(f, (Object) under, marker);
+      lastStatus = st;
+      if (!statusOk(st)) {
+        throw new AssertionError("w15-eph-hot-bs-pap i=" + i);
+      }
+    }
+    return new EphemeralSite(new WeakReference<>(dict), site);
+  }
+
+  private static void collectUntilClear(WeakReference<Object> ref, String tag) {
+    check(tag + "-armed", ref.get() != null);
+    for (int i = 0; i < 30 && ref.get() != null; i++) {
+      byte[] pressure = new byte[2_000_000];
+      for (int j = 0; j < pressure.length; j += 4096) {
+        pressure[j] = (byte) j;
+      }
+      if (pressure[1024] == 42) {
+        System.out.println("unreachable");
+      }
+      System.gc();
+    }
+    check(tag, ref.get() == null);
+  }
+
+  /**
+   * P2: an otherwise unreachable captured guest heap graph (a lazy list head
+   * or dictionary {@code Con}/{@code Pap}) must survive neither the
+   * {@code PapSpecializer} tables nor the {@code ApplyBootstrap} PIC entries
+   * and guards after a single application and past {@code HOT_THRESHOLD}.
+   * No test-only profiler reset is used: the live call site stays reachable
+   * while the captured graph must still collect.
+   */
+  private static void ephemeralCapturedNotRetained() throws Throwable {
+    collectUntilClear(coldApplyCon(), "w15-eph-cold-apply-con");
+    collectUntilClear(hotApplyCon(), "w15-eph-hot-apply-con");
+    collectUntilClear(coldApplyPap(), "w15-eph-cold-apply-pap");
+    collectUntilClear(hotApplyPap(), "w15-eph-hot-apply-pap");
+    EphemeralSite s1 = coldBootstrapCon();
+    collectUntilClear(s1.dict(), "w15-eph-cold-bs-con");
+    if (s1.keepAlive() == null) {
+      throw new AssertionError("w15-eph-cold-bs-con site lost");
+    }
+    EphemeralSite s2 = hotBootstrapCon();
+    collectUntilClear(s2.dict(), "w15-eph-hot-bs-con");
+    if (s2.keepAlive() == null) {
+      throw new AssertionError("w15-eph-hot-bs-con site lost");
+    }
+    EphemeralSite s3 = coldBootstrapPap();
+    collectUntilClear(s3.dict(), "w15-eph-cold-bs-pap");
+    if (s3.keepAlive() == null) {
+      throw new AssertionError("w15-eph-cold-bs-pap site lost");
+    }
+    EphemeralSite s4 = hotBootstrapPap();
+    collectUntilClear(s4.dict(), "w15-eph-hot-bs-pap");
+    if (s4.keepAlive() == null) {
+      throw new AssertionError("w15-eph-hot-bs-pap site lost");
+    }
   }
 
   // ------------------------------------------------- ns/op report

@@ -112,8 +112,45 @@ public final class ApplyBootstrap {
    * compared by reference. Two PAPs can share {@code (fun, cw, cr,
    * arityLeft)} across dictionaries, so the key keeps the dictionary to let
    * each hot dictionary fold its own guarded specialization target.
+   *
+   * <p>P2: the cached dictionary is held weakly (identity hash stored
+   * alongside) so PIC entries never strongly root the captured guest heap.
+   * Cleared entries miss and are evicted; guards compare via {@code get()}.
    */
-  private record Entry(Info fun, int cw, int cr, int arityLeft, Object dict, MethodHandle test) {}
+  private record Entry(Info fun, int cw, int cr, int arityLeft,
+      java.lang.ref.WeakReference<Object> dictRef, int dictHash, MethodHandle test) {
+    Entry(Info fun, int cw, int cr, int arityLeft, Object dict, MethodHandle test) {
+      this(fun, cw, cr, arityLeft,
+          dict == null ? null : new java.lang.ref.WeakReference<>(dict),
+          dict == null ? 0 : System.identityHashCode(dict), test);
+    }
+
+    /** Live dictionary referent, or null when absent/cleared. */
+    Object dict() {
+      return dictRef == null ? null : dictRef.get();
+    }
+
+    /** True when this entry names a collected dictionary. */
+    boolean dictCleared() {
+      return dictRef != null && dictRef.get() == null;
+    }
+
+    /** Weak-aware shape equality (cleared entries never match). */
+    boolean sameShape(Shape s) {
+      if (fun != s.fun() || cw != s.cw() || cr != s.cr() || arityLeft != s.arityLeft()) {
+        return false;
+      }
+      Object sd = s.dict();
+      if (dictRef == null) {
+        return sd == null;
+      }
+      Object live = dictRef.get();
+      if (live == null || sd == null) {
+        return false;
+      }
+      return live == sd && dictHash == System.identityHashCode(sd);
+    }
+  }
 
   /** Per-site PIC state; mutated only under its own monitor. */
   private abstract static sealed class Pic
@@ -1449,12 +1486,11 @@ public final class ApplyBootstrap {
     if (st.megamorphic) {
       return;
     }
+    // P2: evict entries whose weakly-held dictionary was collected; they can
+    // never match a live shape again.
+    st.entries.removeIf(Entry::dictCleared);
     for (Entry e : st.entries) {
-      if (e.fun() == shape.fun()
-          && e.cw() == shape.cw()
-          && e.cr() == shape.cr()
-          && e.arityLeft() == shape.arityLeft()
-          && e.dict() == shape.dict()) {
+      if (e.sameShape(shape)) {
         return;
       }
     }

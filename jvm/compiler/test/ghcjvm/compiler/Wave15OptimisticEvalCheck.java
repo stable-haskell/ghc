@@ -99,6 +99,8 @@ public final class Wave15OptimisticEvalCheck {
     tier1CopyChain();
     tier1PrimCase();
     tier1Selector();
+    p1SelectorFieldWhnf();
+    p2PrimCaseNoDefault();
     tier2Success();
     tier2AbortDiv();
     pipeline();
@@ -830,6 +832,171 @@ public final class Wave15OptimisticEvalCheck {
           f.r[0] instanceof Con.W1 w1 && w1.w0 == 41L, "r0=" + f.r[0]);
     } catch (Throwable t) {
       check("w15: tier1 selector", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * P1: a selector over a lazy constructor field must stay lazy (no
+   * {@code ClassCastException}), while a selector over a proven-WHNF field
+   * stays optimistically eager with zero {@code Thunk} allocation.
+   */
+  private static void p1SelectorFieldWhnf() {
+    String prev = System.getProperty("ghcjvm.optimisticEval");
+    System.setProperty("ghcjvm.optimisticEval", "true");
+    try {
+      Map<String, Constructor> ctors =
+          Map.of(boxId().key(), boxCtor(), pairId().key(), pairCtor());
+      // Lazy field: t holds a partial quot (stays a Thunk), p pairs it.
+      Ident goL = gid("u", "W15FL", "goLazySel");
+      Ident x = lid("w15flx");
+      Ident y = lid("w15fly");
+      Ident t = lid("w15flt");
+      Ident p = lid("w15flp");
+      Ident sel = lid("w15fls");
+      Ident tq = lid("w15flq");
+      Ident cb = lid("w15flcb");
+      Ident v = lid("w15flv");
+      Expr tBody = new CaseE(
+          new OpE(primop("quotInt#"), List.of(new VarArg(x), new LitArg(intLit("1"))), INT, null),
+          localBinder(tq, INT), new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(),
+              new ConE(boxId(), List.of(new VarArg(tq)), List.of(INT)))));
+      Expr selCase = new CaseE(new App(p, List.of()), localBinder(lid("w15flsb"), LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", pairId(), null,
+              List.of(localBinder(lid("w15fla"), LIFTED), localBinder(lid("w15flb"), LIFTED)),
+              new App(lid("w15fla"), List.of()))));
+      Expr tail = new CaseE(new App(sel, List.of()), localBinder(cb, LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", boxId(), null, List.of(localBinder(v, INT)),
+              new App(v, List.of()))));
+      Expr lazyBody = new LetE(false, false, List.of(thunk(localBinder(t, LIFTED), tBody)),
+          new LetE(false, false,
+              List.of(thunk(localBinder(p, LIFTED),
+                  new ConE(pairId(), List.of(new VarArg(t), new VarArg(y)),
+                      List.of(List.of(Rep.LIFTED), List.of(Rep.LIFTED))))),
+              new LetE(false, false, List.of(thunk(localBinder(sel, LIFTED), selCase)), tail)));
+      Compiled cl = compileDoc(singleGroup("W15FL",
+          List.of(fun(goL, List.of(localBinder(x, INT), localBinder(y, LIFTED)), INT, lazyBody)),
+          false, ctors));
+      checkLoader(cl, "p1-lazy-selector module");
+      check("w15: lazy-field selector stays lazy",
+          siteReason(cl, "W15FL", "w15fls").startsWith("lazy:"),
+          siteReason(cl, "W15FL", "w15fls"));
+      Fiber fl = runEntry(cl, "W15FL", "goLazySel", 2, List.of("int", "lifted"),
+          List.of("int"), new long[] {42L}, new Object[] {new Object()},
+          Abi.DEFAULT_FUEL, 1 << 20);
+      check("w15: lazy-field selector evaluates to 42", fl.w[0] == 42L, "w0=" + fl.w[0]);
+      // Proven field: b is an eager Box, so the selector stays tier-1 eager.
+      Ident goP = gid("u", "W15FP", "goProvenSel");
+      Ident px = lid("w15fpx");
+      Ident py = lid("w15fpy");
+      Ident b = lid("w15fpb");
+      Ident pp = lid("w15fpp");
+      Ident psel = lid("w15fps");
+      Ident pcb = lid("w15fpcb");
+      Ident pv = lid("w15fpv");
+      Expr pselCase = new CaseE(new App(pp, List.of()), localBinder(lid("w15fpsb"), LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", pairId(), null,
+              List.of(localBinder(lid("w15fpa"), LIFTED), localBinder(lid("w15fpb2"), LIFTED)),
+              new App(lid("w15fpa"), List.of()))));
+      Expr ptail = new CaseE(new App(psel, List.of()), localBinder(pcb, LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", boxId(), null, List.of(localBinder(pv, INT)),
+              new App(pv, List.of()))));
+      Expr provenBody = new LetE(false, false,
+          List.of(thunk(localBinder(b, LIFTED),
+              new ConE(boxId(), List.of(new LitArg(intLit("42"))), List.of(INT)))),
+          new LetE(false, false,
+              List.of(thunk(localBinder(pp, LIFTED),
+                  new ConE(pairId(), List.of(new VarArg(b), new VarArg(py)),
+                      List.of(List.of(Rep.LIFTED), List.of(Rep.LIFTED))))),
+              new LetE(false, false, List.of(thunk(localBinder(psel, LIFTED), pselCase)), ptail)));
+      Compiled cp = compileDoc(singleGroup("W15FP",
+          List.of(fun(goP, List.of(localBinder(px, INT), localBinder(py, LIFTED)), INT, provenBody)),
+          false, ctors));
+      checkLoader(cp, "p1-proven-selector module");
+      check("w15: proven-field selector is tier-1 eager",
+          siteReason(cp, "W15FP", "w15fps").startsWith("tier1:"),
+          siteReason(cp, "W15FP", "w15fps"));
+      check("w15: proven-field selector allocates no Thunk", !allocatesThunk(cp.bytes()),
+          "thunk found");
+      Fiber fp = runEntry(cp, "W15FP", "goProvenSel", 2, List.of("int", "lifted"),
+          List.of("int"), new long[] {0L}, new Object[] {new Object()},
+          Abi.DEFAULT_FUEL, 1 << 20);
+      check("w15: proven-field selector unboxes to 42", fp.w[0] == 42L, "w0=" + fp.w[0]);
+    } catch (Throwable t) {
+      check("w15: p1 selector WHNF", false, String.valueOf(t));
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.optimisticEval");
+      } else {
+        System.setProperty("ghcjvm.optimisticEval", prev);
+      }
+    }
+  }
+
+  /**
+   * P2: a non-exhaustive primitive case without {@code default} is partial:
+   * an unused thunk holding it stays lazy (bottom preserved), while forcing
+   * it faults.
+   */
+  private static void p2PrimCaseNoDefault() {
+    try {
+      Map<String, Constructor> ctors = Map.of(boxId().key(), boxCtor());
+      Ident go = gid("u", "W15ND", "goNoDefault");
+      Ident x = lid("w15ndx");
+      Ident bad = lid("w15ndb");
+      Binder voidBinder = new Binder(lid("w15ndvb"), List.of(), false);
+      Expr badBody = new CaseE(new App(x, List.of()), voidBinder,
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("lit", null, intLit("0"), List.of(),
+              new ConE(boxId(), List.of(new VarArg(x)), List.of(INT)))));
+      Expr body = new LetE(false, false, List.of(thunk(localBinder(bad, LIFTED), badBody)),
+          new App(x, List.of()));
+      Compiled c = compileDoc(singleGroup("W15ND",
+          List.of(fun(go, List.of(localBinder(x, INT)), INT, body)), false, ctors));
+      checkLoader(c, "p2-nodefault module");
+      check("w15: non-exhaustive prim case stays lazy",
+          siteReason(c, "W15ND", "w15ndb").startsWith("lazy:"),
+          siteReason(c, "W15ND", "w15ndb"));
+      Fiber f = runEntry(c, "W15ND", "goNoDefault", 1, List.of("int"), List.of("int"),
+          new long[] {42L}, new Object[0], Abi.DEFAULT_FUEL, 1 << 20);
+      check("w15: unused partial prim case returns 42", f.w[0] == 42L, "w0=" + f.w[0]);
+      Ident goF = gid("u", "W15ND", "goNoDefaultF");
+      Ident cb = lid("w15ndcb");
+      Ident vv = lid("w15ndv");
+      Ident x2 = lid("w15ndx2");
+      Expr badBodyF = new CaseE(new App(x2, List.of()), voidBinder,
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("lit", null, intLit("0"), List.of(),
+              new ConE(boxId(), List.of(new VarArg(x2)), List.of(INT)))));
+      Expr forced = new LetE(false, false, List.of(thunk(localBinder(bad, LIFTED), badBodyF)),
+          new CaseE(new App(bad, List.of()), localBinder(cb, LIFTED),
+              new AltType("alg", 0, null, null),
+              List.of(new Alt("data", boxId(), null, List.of(localBinder(vv, INT)),
+                  new App(vv, List.of())))));
+      Compiled cf = compileDoc(singleGroup("W15ND",
+          List.of(fun(go, List.of(localBinder(x, INT)), INT, body),
+              fun(goF, List.of(localBinder(x2, INT)), INT, forced)),
+          false, ctors));
+      checkLoader(cf, "p2-nodefault-forced module");
+      Info info = linkEntry(cf, "W15ND", "goNoDefaultF", 1, List.of("int"), List.of("int"));
+      Fiber f2 = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+      if (!f2.reserve(4, 8)) {
+        throw new IllegalStateException("reserve: " + f2.faultMessage());
+      }
+      f2.pushInfo(Stop.frame(1, 0));
+      f2.w[0] = 42L;
+      f2.next = info;
+      int status = Dispatcher.run(f2);
+      while (status == Abi.YIELD) {
+        status = Dispatcher.run(f2);
+      }
+      check("w15: forcing the partial prim case faults", status == Abi.FAULT, "st=" + status);
+    } catch (Throwable t) {
+      check("w15: p2 prim no-default", false, String.valueOf(t));
     }
   }
 

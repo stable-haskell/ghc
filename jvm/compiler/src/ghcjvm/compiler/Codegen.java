@@ -1669,6 +1669,18 @@ final class Codegen {
      * name-scope restores. Absence of an entry simply keeps the lazy path.
      */
     final Map<Local, Ident> optimisticCtors = new IdentityHashMap<>();
+    /**
+     * W15-fix P1: per-field WHNF provenance for eagerly-evaluated slots
+     * (same slot-identity discipline as {@link #knownWhnf}): the set of
+     * reference-field indices proven WHNF at construction, the proven
+     * constructor per such field, and the original field local per such
+     * field (null for literals/statics). A selector copies a reference
+     * field only when its index is in this set; the result inherits the
+     * field's constructor and transitive field provenance.
+     */
+    final Map<Local, Set<Integer>> optimisticWhnfFields = new IdentityHashMap<>();
+    final Map<Local, Map<Integer, Ident>> optimisticFieldCtors = new IdentityHashMap<>();
+    final Map<Local, Map<Integer, Local>> optimisticFieldLocals = new IdentityHashMap<>();
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
     /**
@@ -6658,10 +6670,27 @@ final class Codegen {
           Local found = m.locals.get(key);
           return found == null ? null : m.optimisticCtors.get(found);
         };
+        java.util.function.Function<String, Set<Integer>> whnfFieldsOf = key -> {
+          Local found = m.locals.get(key);
+          if (found == null) {
+            return Set.of();
+          }
+          Set<Integer> s = m.optimisticWhnfFields.get(found);
+          return s == null ? Set.of() : Set.copyOf(s);
+        };
+        java.util.function.BiFunction<String, Integer, String> fieldCtorOf = (key, idx) -> {
+          Local found = m.locals.get(key);
+          if (found == null) {
+            return null;
+          }
+          Map<Integer, Ident> fctors = m.optimisticFieldCtors.get(found);
+          Ident fc = fctors == null ? null : fctors.get(idx);
+          return fc == null ? null : fc.key();
+        };
         OptimisticEval.Ctx ctx = new OptimisticEval.Ctx(bindKey, Set.copyOf(available),
             Set.copyOf(optimisticEvaluated), Map.copyOf(optimisticRefOf),
             ctorOf, doc.constructors(), callees, staticRefs,
-            doc.module() + "::" + bindKey);
+            doc.module() + "::" + bindKey, whnfFieldsOf, fieldCtorOf);
         optimistic = OptimisticEval.classify(((Closure) p.bind().rhs()).body(), ctx);
         optimisticSites.put(doc.module() + "::" + bindKey, optimistic.reason());
         if (optimistic.eager()) {
@@ -6808,8 +6837,45 @@ final class Codegen {
       if (desc == null) {
         throw new Failure("optimistic constructor " + con.con() + " has no descriptor");
       }
+      if (desc.fieldReps() == null || con.args().size() != desc.fieldReps().size()) {
+        throw new Failure("optimistic constructor " + con.con() + " arity mismatch");
+      }
       allocate(con.con(), con.args(), m);
       m.cb.astore(slot.slot());
+      // P1: record per-field WHNF provenance for future selectors. A
+      // reference field is proven WHNF only when its argument is a literal
+      // reference, a static reference, or a local already proven WHNF.
+      Set<Integer> whnf = new HashSet<>();
+      Map<Integer, Ident> fctors = new HashMap<>();
+      Map<Integer, Local> flocs = new HashMap<>();
+      for (int i = 0; i < desc.fieldReps().size(); i++) {
+        if (!desc.fieldReps().get(i).isRef()) {
+          continue;
+        }
+        Arg arg = con.args().get(i);
+        if (arg instanceof LitArg) {
+          whnf.add(i);
+        } else if (arg instanceof VarArg va) {
+          if (!va.id().isLocal()) {
+            if (ctx.staticRefs().contains(va.id().key())) {
+              whnf.add(i);
+            }
+            continue;
+          }
+          Local src = m.locals.get(va.id().key());
+          if (src != null && m.knownWhnf.contains(src)) {
+            whnf.add(i);
+            Ident fc = m.optimisticCtors.get(src);
+            if (fc != null) {
+              fctors.put(i, fc);
+            }
+            flocs.put(i, src);
+          }
+        }
+      }
+      m.optimisticWhnfFields.put(slot, whnf);
+      m.optimisticFieldCtors.put(slot, fctors);
+      m.optimisticFieldLocals.put(slot, flocs);
       return con.con();
     }
     if (e instanceof App app && app.args().isEmpty()) {
@@ -6819,6 +6885,14 @@ final class Codegen {
       }
       load(new Val(src, null), m.cb);
       store(slot, m.cb);
+      // P1: a copy aliases the source object, so it inherits the source's
+      // per-field provenance.
+      Set<Integer> sw = m.optimisticWhnfFields.get(src);
+      Map<Integer, Ident> sc = m.optimisticFieldCtors.get(src);
+      Map<Integer, Local> sl = m.optimisticFieldLocals.get(src);
+      m.optimisticWhnfFields.put(slot, sw == null ? Set.of() : new HashSet<>(sw));
+      m.optimisticFieldCtors.put(slot, sc == null ? new HashMap<>() : new HashMap<>(sc));
+      m.optimisticFieldLocals.put(slot, sl == null ? new HashMap<>() : new HashMap<>(sl));
       return optimisticCtorOf(app.fun().key(), m);
     }
     if (e instanceof CaseE c) {
@@ -6909,7 +6983,10 @@ final class Codegen {
       Ident arm = emitEagerRef(deflt.rhs(), slot, ctx, m);
       produced = single ? arm : null;
     } else {
-      otherwise(null, null, m);
+      // P2: a primitive case without an explicit default is partial and
+      // must never be evaluated eagerly; the classifier keeps it lazy, and
+      // this revalidation fails the compile on any mismatch.
+      throw new Failure("optimistic primitive case has no default");
     }
     m.cb.labelBinding(done);
     return produced;
@@ -6954,6 +7031,14 @@ final class Codegen {
         if (scrutCtor != null) {
           m.optimisticCtors.put(bound, scrutCtor);
         }
+        // P1: the binder aliases the scrutinee object, so it inherits the
+        // scrutinee's per-field provenance.
+        Set<Integer> sw = m.optimisticWhnfFields.get(src);
+        Map<Integer, Ident> sc = m.optimisticFieldCtors.get(src);
+        Map<Integer, Local> sl = m.optimisticFieldLocals.get(src);
+        m.optimisticWhnfFields.put(bound, sw == null ? Set.of() : new HashSet<>(sw));
+        m.optimisticFieldCtors.put(bound, sc == null ? new HashMap<>() : new HashMap<>(sc));
+        m.optimisticFieldLocals.put(bound, sl == null ? new HashMap<>() : new HashMap<>(sl));
       }
       return emitEagerRef(deflt.rhs(), slot, ctx, m);
     }
@@ -6982,17 +7067,34 @@ final class Codegen {
     if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
       throw new Failure("optimistic selector copies no field");
     }
-    boolean field = false;
-    for (Binder binder : data.binders()) {
+    int selIdx = -1;
+    for (int i = 0; i < data.binders().size(); i++) {
+      Binder binder = data.binders().get(i);
       if (binder.id().key().equals(rhs.fun().key())) {
         if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
           throw new Failure("optimistic selector copies a word field");
         }
-        field = true;
+        selIdx = i;
       }
     }
-    if (!field) {
+    if (selIdx < 0) {
       throw new Failure("optimistic selector copies no field");
+    }
+    // P1 revalidation: the selected reference field must itself be proven
+    // WHNF at construction; otherwise the copy would move an unevaluated
+    // Thunk without entering it. The classifier keeps such selectors lazy,
+    // so reaching here is a defect and must fail the compile.
+    Set<Integer> liveWhnf = m.optimisticWhnfFields.get(src);
+    if (liveWhnf == null || !liveWhnf.contains(selIdx)) {
+      throw new Failure("optimistic selector copies a field that is not proven WHNF");
+    }
+    try {
+      Set<Integer> ctxWhnf = ctx.whnfFieldsOf().apply(scrut.fun().key());
+      if (ctxWhnf == null || !ctxWhnf.contains(selIdx)) {
+        throw new Failure("optimistic selector copies a field that is not proven WHNF");
+      }
+    } catch (RuntimeException e) {
+      throw new Failure("optimistic selector copies a field that is not proven WHNF");
     }
     // Describe every constructor matched here, so the linker knows it even
     // when this module never allocates one (mirrors the lazy dispatch).
@@ -7011,6 +7113,31 @@ final class Codegen {
     m.cb.lcmp();
     m.cb.ifne(next);
     readFields(src, desc, data.binders(), m);
+    // P1: seed the selected field binder with the field's proven
+    // constructor and transitive provenance so the copy below inherits
+    // the exact WHNF value (and the result slot marks WHNF downstream).
+    Local selLocal = m.locals.get(rhs.fun().key());
+    if (selLocal != null) {
+      Map<Integer, Ident> srcFctors = m.optimisticFieldCtors.get(src);
+      Map<Integer, Local> srcFlocs = m.optimisticFieldLocals.get(src);
+      Ident fctor = srcFctors == null ? null : srcFctors.get(selIdx);
+      Local orig = srcFlocs == null ? null : srcFlocs.get(selIdx);
+      if (fctor != null) {
+        m.optimisticCtors.put(selLocal, fctor);
+      }
+      if (orig != null) {
+        Set<Integer> ow = m.optimisticWhnfFields.get(orig);
+        Map<Integer, Ident> oc = m.optimisticFieldCtors.get(orig);
+        Map<Integer, Local> ol = m.optimisticFieldLocals.get(orig);
+        m.optimisticWhnfFields.put(selLocal, ow == null ? Set.of() : new HashSet<>(ow));
+        m.optimisticFieldCtors.put(selLocal, oc == null ? new HashMap<>() : new HashMap<>(oc));
+        m.optimisticFieldLocals.put(selLocal, ol == null ? new HashMap<>() : new HashMap<>(ol));
+      } else {
+        m.optimisticWhnfFields.put(selLocal, Set.of());
+        m.optimisticFieldCtors.put(selLocal, new HashMap<>());
+        m.optimisticFieldLocals.put(selLocal, new HashMap<>());
+      }
+    }
     Ident produced = emitEagerRef(data.rhs(), slot, ctx, m);
     m.cb.goto_(done);
     m.cb.labelBinding(next);

@@ -718,6 +718,7 @@ public final class Linker {
       throws Refused, Loader.Rejected, Json.Refused {
     if (lazyEager == null) {
       registerExtraExceptionRoots(extras);
+      MallocOps.clearDemandMaterializer();
       return;
     }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
@@ -730,6 +731,42 @@ public final class Linker {
         pendingAuxExtras.add(b);
       }
     }
+    armDemandHookIfDeferred();
+  }
+
+  /**
+   * P2: arm the thread-safe demand-materialization callback in {@code
+   * MallocOps} while deferred cold shards exist, so a {@code foreign export}
+   * lookup that misses demand-materializes its owner and retries. The hook
+   * holds only a {@link java.lang.ref.WeakReference} to this linker, so it
+   * never retains guest statics; it disarms itself once nothing is deferred.
+   */
+  private void armDemandHookIfDeferred() {
+    if (!isLazyShards() || deferredShards().isEmpty() && pendingAuxExtras.isEmpty()) {
+      MallocOps.clearDemandMaterializer();
+      return;
+    }
+    java.lang.ref.WeakReference<Linker> weak = new java.lang.ref.WeakReference<>(this);
+    MallocOps.setDemandMaterializer(() -> {
+      Linker l = weak.get();
+      if (l == null) {
+        MallocOps.clearDemandMaterializer();
+        return false;
+      }
+      try {
+        l.materializeAuxiliary();
+        return true;
+      } catch (Throwable t) {
+        return false;
+      } finally {
+        try {
+          if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()) {
+            MallocOps.clearDemandMaterializer();
+          }
+        } catch (Throwable ignored) {
+        }
+      }
+    });
   }
 
   public Info[] linkUnion(
@@ -1491,7 +1528,7 @@ public final class Linker {
    *
    * @return the number of newly defined module classes
    */
-  public int materializeAuxiliary() throws Refused, Loader.Rejected, Json.Refused {
+  public synchronized int materializeAuxiliary() throws Refused, Loader.Rejected, Json.Refused {
     // No-op fast path: nothing deferred and no stashed auxiliaries (this
     // covers eager links and lazy links whose entry closure was everything).
     Set<String> deferred = deferredShards();
@@ -1527,7 +1564,14 @@ public final class Linker {
       CafRegistry.abortLinkStageIfActive();
       throw t;
     }
-    return definedShards.size() - before;
+    int done = definedShards.size() - before;
+    // P2: refresh the demand hook: disarm when nothing remains deferred,
+    // otherwise keep it armed for further misses.
+    try {
+      armDemandHookIfDeferred();
+    } catch (Throwable ignored) {
+    }
+    return done;
   }
 
   /**
@@ -1606,6 +1650,10 @@ public final class Linker {
         p.statics()[c.index()] = resident;
       }
     }
+    // P2: snapshot keys built before this wave so incremental
+    // materialization skips already-built statics while preserving the
+    // duplicate-build guard within the same wave.
+    Set<String> alreadyBuilt = Set.copyOf(builtStatics);
     for (List<String> group : buildOrder) {
       // W15-4: build only groups owned by materialized modules (a hot group
       // can never name a deferred static: that edge would pull the owner
@@ -1615,6 +1663,16 @@ public final class Linker {
         if (home == null || !instances.containsKey(home.module())) {
           continue;
         }
+      }
+      boolean allDone = true;
+      for (String k : group) {
+        if (!alreadyBuilt.contains(k)) {
+          allDone = false;
+          break;
+        }
+      }
+      if (allDone) {
+        continue;
       }
       if (group.size() == 1 && !isSelfLoop(group.get(0))) {
         buildStatic(group.get(0), null);
