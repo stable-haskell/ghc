@@ -12,6 +12,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
@@ -181,6 +182,21 @@ public final class Wave10AddrScalarizationCheck {
       binderShadowOuterLocal();
     } catch (Throwable t) {
       check("w10a: shadow outer runs", false, String.valueOf(t));
+    }
+    try {
+      shadowValueEscape();
+    } catch (Throwable t) {
+      check("w10a: shadow value escape runs", false, String.valueOf(t));
+    }
+    try {
+      shadowClosureCapture();
+    } catch (Throwable t) {
+      check("w10a: shadow closure capture runs", false, String.valueOf(t));
+    }
+    try {
+      shadowNestedLet();
+    } catch (Throwable t) {
+      check("w10a: shadow nested let runs", false, String.valueOf(t));
     }
     try {
       scalarPlusParityExhaustive();
@@ -1451,6 +1467,251 @@ public final class Wave10AddrScalarizationCheck {
       check("w10a: shadow outer runs to DONE", out.status() == Abi.DONE,
           "status=" + out.status() + " fault=" + out.fiber().faultMessage());
       check("w10a: shadow outer preserves x and answers 49", out.fiber().w[0] == 49L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * Read an {@code INT8} at {@code (addr, 0)} widened to {@code INT}, then
+   * continue with {@code k}.
+   */
+  private static CaseE indexRead(Ident addr, Ident raw, Ident wide, Expr k) {
+    CaseE conv = new CaseE(
+        new OpE(op("int8ToInt#"), List.of(new VarArg(raw)), List.of(Rep.INT), null),
+        localBinder(wide, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), k)));
+    return new CaseE(
+        new OpE(op("indexInt8OffAddr#"), List.of(new VarArg(addr), new LitArg(intLit("0"))),
+            List.of(Rep.INT8), null),
+        localBinder(raw, List.of(Rep.INT8)), new AltType("prim", 0, null, Rep.INT8),
+        List.of(new Alt("default", null, null, List.of(), conv)));
+  }
+
+  /**
+   * Outer continuation shared by the shadow-escape regressions:
+   * {@code add# (indexInt8OffAddr# x 0#) (mul# 100# (indexInt8OffAddr# tmp 0#))}.
+   * Reads the outer {@code x} (byte 7) and the inner transient
+   * {@code tmp} (byte 42) for {@code 7 + 100 * 42 = 4207}.
+   */
+  private static Expr shadowSumTail(Ident x, Ident tmp,
+      Ident v1, Ident w1, Ident v2, Ident w2, Ident m, Ident s) {
+    CaseE add = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(w1), new VarArg(m)), INT, null),
+        localBinder(s, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+    CaseE mul = new CaseE(
+        new OpE(op("*#"), List.of(new VarArg(w2), new LitArg(intLit("100"))), INT, null),
+        localBinder(m, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), add)));
+    return indexRead(x, v1, w1, indexRead(tmp, v2, w2, mul));
+  }
+
+  /**
+   * P1: {@code case (case plusAddr# base 5# of x -> x) of tmp -> k} where the
+   * inner right-hand side is the bare variable {@code x} (JSTG
+   * {@code App(x, [])}) and {@code k} still reads the outer {@code x}.
+   * The renamer must rewrite the escaping value to the fresh binder; the
+   * run answers {@code 7 + 100 * 42 = 4207}.
+   */
+  private static void shadowValueEscape() throws Exception {
+    Ident base = lid("base");
+    Ident x = lid("x");
+    Ident tmp = lid("tmp");
+    Ident v1 = lid("v1");
+    Ident w1 = lid("w1");
+    Ident v2 = lid("v2");
+    Ident w2 = lid("w2");
+    Ident m = lid("m");
+    Ident s = lid("s");
+    Expr k = shadowSumTail(x, tmp, v1, w1, v2, w2, m, s);
+    CaseE inner = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("5"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), new App(x, List.of()))));
+    CaseE outer = new CaseE(inner, localBinder(tmp, ADDR),
+        new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), k)));
+    Bind f = new Bind(topBinder(gid(MODULE, "shadesc"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(x, ADDR)), outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: shadow value escape");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "shadesc").key());
+    String block = "b" + label;
+    check("w10a: shadow value escape materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, "shadesc", 2, List.of("addr", "addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {}, 1_000_000L);
+      check("w10a: shadow value escape runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: shadow value escape answers 7 + 100 * 42", out.fiber().w[0] == 4207L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: {@code case (case plusAddr# base 5# of x -> let f = [x] () ->
+   * indexInt8OffAddr# x 0# in f ()) of b -> k} where the thunk captures the
+   * transient and {@code k} still reads the outer {@code x}. The thunk
+   * boxes its reading (thunks never return an unlifted value); the outer
+   * case enters the box and unboxes it. The renamer must rewrite the
+   * closure free list and body to the fresh binder; the run answers
+   * {@code 7 + 100 * 42 = 4207}.
+   */
+  private static void shadowClosureCapture() throws Exception {
+    Ident base = lid("base");
+    Ident x = lid("x");
+    Ident f = lid("f");
+    Ident tu = lid("tu");
+    Ident tv = lid("tv");
+    Ident tw = lid("tw");
+    Ident v1 = lid("v1");
+    Ident w1 = lid("w1");
+    Ident w2 = lid("w2");
+    Ident m = lid("m");
+    Ident s = lid("s");
+    // k: case <box> of I# w2 -> add# (indexInt8OffAddr# x 0#) (mul# 100# w2).
+    CaseE add = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(w1), new VarArg(m)), INT, null),
+        localBinder(s, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+    CaseE mul = new CaseE(
+        new OpE(op("*#"), List.of(new VarArg(w2), new LitArg(intLit("100"))), INT, null),
+        localBinder(m, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), add)));
+    Expr k = indexRead(x, v1, w1, mul);
+    Expr thunkBody = indexRead(x, tv, tw,
+        new ConE(conI(), List.of(new VarArg(tw)), List.of(List.of(Rep.INT))));
+    Bind fb = new Bind(localBinder(f, List.of(Rep.LIFTED)),
+        new Closure("single-entry", "none", List.of(x), List.of(), thunkBody,
+            List.of(Rep.LIFTED), false));
+    Expr innerRhs = new LetE(false, false, List.of(fb), new App(f, List.of()));
+    CaseE inner = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("5"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), innerRhs)));
+    CaseE outer = new CaseE(inner, localBinder(tu, List.of(Rep.LIFTED)),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conI(), null, List.of(localBinder(w2, INT)), k)));
+    Bind top = new Bind(topBinder(gid(MODULE, "shadcap"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(x, ADDR)), outer, INT, false));
+    Constructor box = intBoxCtor();
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(top))),
+        Map.of(box.id().key(), box), Map.of(), Map.of(),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: shadow closure capture");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "shadcap").key());
+    String block = "b" + label;
+    check("w10a: shadow closure capture materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, "shadcap", 2, List.of("addr", "addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {}, 1_000_000L);
+      check("w10a: shadow closure capture runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: shadow closure capture answers 7 + 100 * 42", out.fiber().w[0] == 4207L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  private static Ident conI() {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", MODULE);
+    m.put("name", "I");
+    m.put("ns", "d");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "constructor", "u", MODULE, "d", "I", null, -1);
+  }
+
+  private static Constructor intBoxCtor() {
+    return new Constructor(conI(), null, 1, 1, List.of(Rep.INT), null);
+  }
+
+  /**
+   * P1: {@code case (case plusAddr# base 5# of x -> let[R] x = I# 3 in x) of
+   * tmp -> k} with the nested group both non-recursive and recursive. The
+   * nested binder shadows the transient throughout the group while
+   * {@code k} unboxes {@code tmp} and still reads the outer {@code x}
+   * (byte 7); both variants answer {@code 7 + 100 * 3 = 307}.
+   */
+  private static void shadowNestedLet() throws Exception {
+    shadowNestedLetRec(false, "shadlet0");
+    shadowNestedLetRec(true, "shadlet1");
+  }
+
+  private static void shadowNestedLetRec(boolean rec, String entryName) throws Exception {
+    Ident base = lid("base");
+    Ident x = lid("x");
+    Ident tmp = lid("tmp");
+    Ident tu = lid("tu");
+    Ident v1 = lid("v1");
+    Ident w1 = lid("w1");
+    Ident w2 = lid("w2");
+    Ident m = lid("m");
+    Ident s = lid("s");
+    String tag = "w10a: shadow nested let rec=" + rec;
+    // k: case tmp of I# w2 -> add# (indexInt8OffAddr# x 0#) (mul# 100# w2).
+    CaseE add = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(w1), new VarArg(m)), INT, null),
+        localBinder(s, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+    CaseE mul = new CaseE(
+        new OpE(op("*#"), List.of(new VarArg(w2), new LitArg(intLit("100"))), INT, null),
+        localBinder(m, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), add)));
+    CaseE unbox = new CaseE(new App(tmp, List.of()),
+        localBinder(tu, List.of(Rep.LIFTED)), new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conI(), null, List.of(localBinder(w2, INT)), mul)));
+    Expr k = indexRead(x, v1, w1, unbox);
+    Bind xb = new Bind(localBinder(x, List.of(Rep.LIFTED)),
+        new Closure("single-entry", "none", List.of(), List.of(),
+            new ConE(conI(), List.of(new LitArg(intLit("3"))), List.of(List.of(Rep.INT))),
+            List.of(Rep.LIFTED), false));
+    Expr innerRhs = new LetE(false, rec, List.of(xb), new App(x, List.of()));
+    CaseE inner = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("5"))),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), innerRhs)));
+    CaseE outer = new CaseE(inner, localBinder(tmp, List.of(Rep.LIFTED)),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), k)));
+    Bind top = new Bind(topBinder(gid(MODULE, entryName), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(x, ADDR)), outer, INT, false));
+    Constructor box = intBoxCtor();
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(top))),
+        Map.of(box.id().key(), box), Map.of(), Map.of(),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, tag);
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, entryName, 2, List.of("addr", "addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {}, 1_000_000L);
+      check(tag + " runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check(tag + " answers 7 + 100 * 3", out.fiber().w[0] == 307L,
           "w0=" + out.fiber().w[0]);
     }
   }

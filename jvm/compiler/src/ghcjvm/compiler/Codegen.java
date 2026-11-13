@@ -3708,28 +3708,65 @@ final class Codegen {
    * case to a fresh binder (rewriting its right-hand side) and lower that
    * through the ordinary path. The transient materializes, the outer slot
    * survives for {@code k}, and exactly the specified bytes are read.
-   * Returns false only when the body needs a scope the renamer refuses to
-   * rewrite, leaving the legacy lowering in charge.
+   * The renamer is total, so this always succeeds and returns true.
    */
   private boolean tryShadowedPlusCase(CaseE c, Alt alt, Cont k, Method m) throws Failure {
     String r = c.binder().id().key();
+    // The fresh binder must be absent from every scope the renamed body can
+    // observe: method locals, plus transients, zero-width names, and every
+    // identifier or binder key mentioned anywhere inside the right-hand
+    // side (a bare variable return is App(x, []) in JSTG, so even a
+    // binder-position mention would capture).
     String fresh = r;
     do {
       fresh = r + "$plus" + (plusShadowFresh++);
     } while (m.locals.containsKey(fresh) || m.plusAddrs.containsKey(fresh)
-        || m.zeroWidth.contains(fresh));
+        || m.zeroWidth.contains(fresh) || exprMentionsKey(alt.rhs(), fresh));
     Ident base = c.binder().id();
     Ident freshId =
         new Ident(fresh, base.entity(), base.unit(), base.module(), base.ns(), base.name(),
             base.parent(), base.ord());
-    Expr renamed = renameBound(alt.rhs(), r, freshId, new HashSet<>());
-    if (renamed == null) {
-      return false;
-    }
+    // A nested binder colliding with the outer method scope would be bound
+    // to its own slot by ordinary lowering and leak into the outer
+    // continuation (which runs inside the same method under the same
+    // lexical map): alpha-convert every such binder first, so the outer
+    // slots the continuation reads stay intact. Scoping mirrors lowering:
+    // recursive and join groups bind first, non-recursive escaping groups
+    // bind sequentially, matching renameBound below.
+    Set<String> avoid = new HashSet<>(m.locals.keySet());
+    avoid.addAll(m.plusAddrs.keySet());
+    avoid.addAll(m.zeroWidth);
+    avoid.add(fresh);
+    Expr pre = freshenShadowed(alt.rhs(), avoid);
+    Expr renamed = renameBound(pre, r, freshId, new HashSet<>());
     Binder freshBinder = new Binder(freshId, c.binder().reps(), c.binder().exported());
     CaseE c2 = new CaseE(c.scrut(), freshBinder, c.altType(),
         List.of(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), renamed)));
-    expr(c2.scrut(), new Scrut(c2, k), m, null);
+    // Fresh is absent from every map on entry and from k (it appears
+    // nowhere outside the renamed body), so it cannot leak into the outer
+    // continuation; still, restore exactly so no sibling scope observes it.
+    // The renamed case always lowers through the ordinary unfused path, so
+    // a shadowed binder keeps its specified materialization behavior.
+    Local prevLocal = m.locals.get(fresh);
+    Rep prevRep = m.repEnv.get(fresh);
+    boolean prevZero = m.zeroWidth.contains(fresh);
+    try {
+      expr(c2.scrut(), new Scrut(c2, k), m, null);
+    } finally {
+      if (prevLocal == null) {
+        m.locals.remove(fresh);
+      } else {
+        m.locals.put(fresh, prevLocal);
+      }
+      if (prevRep == null) {
+        m.repEnv.remove(fresh);
+      } else {
+        m.repEnv.put(fresh, prevRep);
+      }
+      if (!prevZero) {
+        m.zeroWidth.remove(fresh);
+      }
+    }
     return true;
   }
 
@@ -3738,51 +3775,34 @@ final class Codegen {
 
   /**
    * Alpha-convert free occurrences of the key {@code from} to {@code to}
-   * under {@code e}, tracking nested rebinding lexically. Returns null
-   * when a construct needs a scope this renamer refuses to rewrite
-   * (fail-closed: the caller keeps the legacy lowering).
+   * under {@code e}, tracking nested rebinding lexically. Total: every
+   * construct rewrites (leafing shadowed scopes unchanged), so this never
+   * returns null and the caller never falls back to clobbering lowering.
+   * Scoping matches the rest of lowering: a case binder scopes over its
+   * alternatives only; a recursive group (or a join group, which binds
+   * first exactly like a recursive group in {@code letInline}) scopes
+   * every binder over every right-hand side and the body; a non-recursive
+   * escaping group evaluates right-hand sides in the outer scope with
+   * sequential bindings (matching {@code letInline}, which binds each
+   * slot before allocating the next value) while every binder scopes over
+   * the body.
    */
   private static Expr renameBound(Expr e, String from, Ident to, Set<String> rebound) {
     return switch (e) {
       case LitE ignored -> e;
       case App a -> {
-        if (!rebound.contains(from) && a.fun().key().equals(from)) {
-          // A callee naming the transient cannot mean the plus binder in
-          // valid input (it is not a function): refuse to rewrite.
-          yield null;
-        }
-        List<Arg> args = renameArgs(a.args(), from, to, rebound);
-        if (args == null) {
-          yield null;
-        }
-        yield new App(a.fun(), args);
+        // A bare variable return is App(x, []) in JSTG, and any other fun
+        // position naming the transient is a value use of the case binder:
+        // rewrite it exactly like an argument occurrence.
+        Ident fun = (!rebound.contains(from) && a.fun().key().equals(from)) ? to : a.fun();
+        yield new App(fun, renameArgs(a.args(), from, to, rebound));
       }
-      case ConE c -> {
-        List<Arg> args = renameArgs(c.args(), from, to, rebound);
-        if (args == null) {
-          yield null;
-        }
-        yield new ConE(c.con(), args, c.argReps());
-      }
-      case OpE op -> {
-        List<Arg> args = renameArgs(op.args(), from, to, rebound);
-        if (args == null) {
-          yield null;
-        }
-        yield new OpE(op.op(), args, op.resultReps(), op.resultTycon());
-      }
-      case TickE t -> {
-        Expr b = renameBound(t.body(), from, to, rebound);
-        if (b == null) {
-          yield null;
-        }
-        yield new TickE(t.tick(), b);
-      }
+      case ConE c -> new ConE(c.con(), renameArgs(c.args(), from, to, rebound), c.argReps());
+      case OpE op ->
+        new OpE(op.op(), renameArgs(op.args(), from, to, rebound), op.resultReps(), op.resultTycon());
+      case TickE t -> new TickE(t.tick(), renameBound(t.body(), from, to, rebound));
       case CaseE c -> {
         Expr s = renameBound(c.scrut(), from, to, rebound);
-        if (s == null) {
-          yield null;
-        }
         Set<String> inner = new HashSet<>(rebound);
         if (c.binder().id().key().equals(from)) {
           // A nested case rebinding the same key keeps its own scope.
@@ -3794,39 +3814,36 @@ final class Codegen {
           for (Binder b : a.binders()) {
             arm.add(b.id().key());
           }
-          Expr rhs = renameBound(a.rhs(), from, to, arm);
-          if (rhs == null) {
-            yield null;
-          }
-          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), renameBound(a.rhs(), from, to, arm)));
         }
         yield new CaseE(s, c.binder(), c.altType(), alts);
       }
       case LetE l -> {
-        if (l.rec()) {
+        if (l.rec() || l.noEscape()) {
+          // Every binder scopes over every right-hand side and the body:
+          // a rebinding shadows the transient throughout the whole group.
           for (Bind b : l.binds()) {
-            if (b.binder().id().key().equals(from) && !rebound.contains(from)) {
-              // A recursive group rebinding the key scopes every right-hand
-              // side under the new binder: refuse to rewrite.
-              yield null;
+            if (b.binder().id().key().equals(from)) {
+              yield l;
             }
           }
+          Set<String> inner = new HashSet<>(rebound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, inner));
         }
         Set<String> cur = new HashSet<>(rebound);
         List<Bind> binds = new ArrayList<>();
         for (Bind b : l.binds()) {
-          Rhs rhs = renameRhs(b.rhs(), from, to, cur);
-          if (rhs == null) {
-            yield null;
-          }
-          binds.add(new Bind(b.binder(), rhs));
+          binds.add(new Bind(b.binder(), renameRhs(b.rhs(), from, to, cur)));
           cur.add(b.binder().id().key());
         }
-        Expr body = renameBound(l.body(), from, to, cur);
-        if (body == null) {
-          yield null;
-        }
-        yield new LetE(l.noEscape(), l.rec(), binds, body);
+        yield new LetE(l.noEscape(), l.rec(), binds, renameBound(l.body(), from, to, cur));
       }
     };
   }
@@ -3853,35 +3870,299 @@ final class Codegen {
   /** Rename free {@code from} occurrences to {@code to} in a right-hand side. */
   private static Rhs renameRhs(Rhs rhs, String from, Ident to, Set<String> rebound) {
     return switch (rhs) {
-      case ConRhs c -> {
-        List<Arg> args = renameArgs(c.args(), from, to, rebound);
-        if (args == null) {
-          yield null;
-        }
-        yield new ConRhs(c.ccs(), c.con(), args, c.ticks());
-      }
+      case ConRhs c -> new ConRhs(c.ccs(), c.con(), renameArgs(c.args(), from, to, rebound), c.ticks());
       case Closure cl -> {
+        // Free variables are captured from the enclosing scope, where
+        // formal parameters never reach: rewrite them exactly like any
+        // other free occurrence. The body additionally scopes under the
+        // closure's own formals.
+        List<Ident> free = cl.free();
         if (!rebound.contains(from)) {
-          for (Ident v : cl.free()) {
-            if (v.key().equals(from)) {
-              // The transient captured under its shadowed key: the fusion
-              // walk already refuses this shape; refuse the rewrite too.
-              yield null;
+          List<Ident> out = new ArrayList<>(free.size());
+          Set<String> seen = new HashSet<>();
+          boolean changed = false;
+          for (Ident v : free) {
+            Ident w = v.key().equals(from) ? to : v;
+            if (w != v) {
+              changed = true;
             }
+            if (seen.add(w.key())) {
+              out.add(w);
+            } else {
+              changed = true;
+            }
+          }
+          if (changed) {
+            free = List.copyOf(out);
           }
         }
         Set<String> inner = new HashSet<>(rebound);
         for (Binder b : cl.args()) {
           inner.add(b.id().key());
         }
-        Expr body = renameBound(cl.body(), from, to, inner);
-        if (body == null) {
-          yield null;
-        }
-        yield new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body, cl.typeReps(),
-            cl.deadEnd());
+        yield new Closure(cl.update(), cl.ccs(), free, cl.args(),
+            renameBound(cl.body(), from, to, inner), cl.typeReps(), cl.deadEnd());
       }
     };
+  }
+
+  /**
+   * Whether the key {@code key} appears anywhere inside {@code e} as an
+   * identifier (a {@code VarArg} use, an {@code App} callee, a closure free
+   * variable) or as a binder (a case binder, an alternative binder, a
+   * {@code let} binder, or a closure formal). Used to keep the shadowed
+   * plus-binder alpha-conversion fresh against the whole right-hand side.
+   */
+  private static boolean exprMentionsKey(Expr e, String key) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App a -> a.fun().key().equals(key) || argsMentionKey(a.args(), key);
+      case ConE c -> argsMentionKey(c.args(), key);
+      case OpE op -> argsMentionKey(op.args(), key);
+      case TickE t -> exprMentionsKey(t.body(), key);
+      case CaseE c -> c.binder().id().key().equals(key) || exprMentionsKey(c.scrut(), key)
+          || c.alts().stream().anyMatch(a -> altMentionsKey(a, key));
+      case LetE l -> l.binds().stream()
+          .anyMatch(b -> b.binder().id().key().equals(key) || rhsMentionsKey(b.rhs(), key))
+          || exprMentionsKey(l.body(), key);
+    };
+  }
+
+  /** Whether {@code a} binds or mentions {@code key}. */
+  private static boolean altMentionsKey(Alt a, String key) {
+    for (Binder b : a.binders()) {
+      if (b.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return exprMentionsKey(a.rhs(), key);
+  }
+
+  /** Whether {@code rhs} mentions {@code key} in its frees, formals, or body. */
+  private static boolean rhsMentionsKey(Rhs rhs, String key) {
+    return switch (rhs) {
+      case ConRhs c -> argsMentionKey(c.args(), key);
+      case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
+          || cl.args().stream().anyMatch(b -> b.id().key().equals(key))
+          || exprMentionsKey(cl.body(), key);
+    };
+  }
+
+  /** Whether any of {@code args} names {@code key} as a value. */
+  private static boolean argsMentionKey(List<Arg> args, String key) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Alpha-convert every binder in {@code e} that collides with
+   * {@code avoid} (the outer method scope) to a globally fresh key,
+   * rewriting its bound occurrences. Ordinary lowering binds each such
+   * binder to a new slot that would otherwise leak into the outer
+   * continuation through the shared lexical map; after this pass no
+   * binder in the tree can capture an outer slot. Total and
+   * semantics-preserving: bound occurrences are rewritten consistently,
+   * and free occurrences of outer keys are untouched.
+   */
+  private Expr freshenShadowed(Expr e, Set<String> avoid) {
+    Set<String> taken = new HashSet<>(avoid);
+    collectKeys(e, taken);
+    return freshenTree(e, taken, avoid, new HashMap<>());
+  }
+
+  /** Copy {@code id} under a new key, preserving every other field. */
+  private static Ident rekey(Ident id, String key) {
+    return new Ident(key, id.entity(), id.unit(), id.module(), id.ns(), id.name(),
+        id.parent(), id.ord());
+  }
+
+  /** Mint a key absent from {@code taken} and reserve it there. */
+  private String mintKey(String base, Set<String> taken) {
+    String cand = base;
+    do {
+      cand = base + "$hole" + (plusShadowFresh++);
+    } while (!taken.add(cand));
+    return cand;
+  }
+
+  /** Rewrite one bound occurrence through the active freshening. */
+  private static Ident freshenId(Ident v, Map<String, Ident> subst) {
+    return subst.getOrDefault(v.key(), v);
+  }
+
+  /** Freshen a binder colliding with the outer scope, extending {@code subst}. */
+  private Binder freshenBinder(Binder b, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    String key = b.id().key();
+    if (!avoid.contains(key) && subst.values().stream().noneMatch(v -> v.key().equals(key))) {
+      return b;
+    }
+    Ident to = rekey(b.id(), mintKey(key, taken));
+    subst.put(key, to);
+    return new Binder(to, b.reps(), b.exported());
+  }
+
+  /** Alpha-convert bound occurrences under {@code e} through {@code subst}. */
+  private Expr freshenTree(Expr e, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a ->
+        new App(freshenId(a.fun(), subst), freshenArgs(a.args(), subst));
+      case ConE c ->
+        new ConE(c.con(), freshenArgs(c.args(), subst), c.argReps());
+      case OpE op -> new OpE(op.op(), freshenArgs(op.args(), subst), op.resultReps(),
+          op.resultTycon());
+      case TickE t -> new TickE(t.tick(), freshenTree(t.body(), taken, avoid, subst));
+      case CaseE c -> {
+        Expr s = freshenTree(c.scrut(), taken, avoid, subst);
+        Binder b = freshenBinder(c.binder(), taken, avoid, subst);
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          Map<String, Ident> arm = new HashMap<>(subst);
+          List<Binder> binders = new ArrayList<>();
+          for (Binder f : a.binders()) {
+            binders.add(freshenBinder(f, taken, avoid, arm));
+          }
+          alts.add(new Alt(a.c(), a.con(), a.lit(), binders,
+              freshenTree(a.rhs(), taken, avoid, arm)));
+        }
+        yield new CaseE(s, b, c.altType(), alts);
+      }
+      case LetE l -> {
+        if (l.rec() || l.noEscape()) {
+          Map<String, Ident> inner = new HashMap<>(subst);
+          List<Binder> binders = new ArrayList<>();
+          for (Bind b : l.binds()) {
+            binders.add(freshenBinder(b.binder(), taken, avoid, inner));
+          }
+          List<Bind> binds = new ArrayList<>();
+          for (int i = 0; i < l.binds().size(); i++) {
+            binds.add(new Bind(binders.get(i),
+                freshenRhs(l.binds().get(i).rhs(), taken, avoid, inner)));
+          }
+          yield new LetE(l.noEscape(), l.rec(), binds,
+              freshenTree(l.body(), taken, avoid, inner));
+        }
+        Map<String, Ident> cur = new HashMap<>(subst);
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          Rhs rhs = freshenRhs(b.rhs(), taken, avoid, cur);
+          binds.add(new Bind(freshenBinder(b.binder(), taken, avoid, cur), rhs));
+        }
+        yield new LetE(l.noEscape(), l.rec(), binds,
+            freshenTree(l.body(), taken, avoid, cur));
+      }
+    };
+  }
+
+  /** Alpha-convert bound occurrences in an argument list. */
+  private static List<Arg> freshenArgs(List<Arg> args, Map<String, Ident> subst) {
+    if (subst.isEmpty()) {
+      return args;
+    }
+    boolean changed = false;
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        Ident w = freshenId(va.id(), subst);
+        out.add(w == va.id() ? a : new VarArg(w));
+        changed |= w != va.id();
+      } else {
+        out.add(a);
+      }
+    }
+    return changed ? List.copyOf(out) : args;
+  }
+
+  /** Alpha-convert bound occurrences in a right-hand side. */
+  private Rhs freshenRhs(Rhs rhs, Set<String> taken, Set<String> avoid,
+      Map<String, Ident> subst) {
+    return switch (rhs) {
+      case ConRhs c -> new ConRhs(c.ccs(), c.con(), freshenArgs(c.args(), subst), c.ticks());
+      case Closure cl -> {
+        List<Ident> free = cl.free();
+        if (!subst.isEmpty()) {
+          List<Ident> out = new ArrayList<>(free.size());
+          boolean changed = false;
+          for (Ident v : free) {
+            Ident w = freshenId(v, subst);
+            out.add(w);
+            changed |= w != v;
+          }
+          if (changed) {
+            free = List.copyOf(out);
+          }
+        }
+        Map<String, Ident> inner = new HashMap<>(subst);
+        List<Binder> args = new ArrayList<>();
+        for (Binder f : cl.args()) {
+          args.add(freshenBinder(f, taken, avoid, inner));
+        }
+        yield new Closure(cl.update(), cl.ccs(), free, args,
+            freshenTree(cl.body(), taken, avoid, inner), cl.typeReps(), cl.deadEnd());
+      }
+    };
+  }
+
+  /** Collect every identifier and binder key in {@code e} into {@code out}. */
+  private static void collectKeys(Expr e, Set<String> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        out.add(a.fun().key());
+        collectArgKeys(a.args(), out);
+      }
+      case ConE c -> collectArgKeys(c.args(), out);
+      case OpE op -> collectArgKeys(op.args(), out);
+      case TickE t -> collectKeys(t.body(), out);
+      case CaseE c -> {
+        out.add(c.binder().id().key());
+        collectKeys(c.scrut(), out);
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            out.add(b.id().key());
+          }
+          collectKeys(a.rhs(), out);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          out.add(b.binder().id().key());
+          collectRhsKeys(b.rhs(), out);
+        }
+        collectKeys(l.body(), out);
+      }
+    }
+  }
+
+  /** Collect every key in a right-hand side into {@code out}. */
+  private static void collectRhsKeys(Rhs rhs, Set<String> out) {
+    switch (rhs) {
+      case ConRhs c -> collectArgKeys(c.args(), out);
+      case Closure cl -> {
+        for (Ident v : cl.free()) {
+          out.add(v.key());
+        }
+        for (Binder b : cl.args()) {
+          out.add(b.id().key());
+        }
+        collectKeys(cl.body(), out);
+      }
+    }
+  }
+
+  /** Collect every argument key into {@code out}. */
+  private static void collectArgKeys(List<Arg> args, Set<String> out) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        out.add(va.id().key());
+      }
+    }
   }
 
   /** Every key whose shadowing inside a fused region refuses fusion (fail-closed). */
