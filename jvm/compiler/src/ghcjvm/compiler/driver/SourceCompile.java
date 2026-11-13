@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.driver;
 
+import ghcjvm.compiler.SourceDriver;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -91,11 +92,30 @@ public final class SourceCompile {
    */
   public static List<String> frontendArgv(
       Resources resources, Identity identity, String opt, Path jstgOutDir, Path ghcOutDir) {
+    return frontendArgv(resources, identity, opt, false, jstgOutDir, ghcOutDir);
+  }
+
+  /**
+   * W18-1 co-tuning overload: when {@code frontendCotune} is true, the
+   * selective passes ({@code -fdicts-strict}, {@code -fspec-constr}, {@code
+   * -flate-dmd-anal}) are appended right after {@code opt}, keeping the
+   * default ({@code false}) argv byte-identical to the plain form above.
+   */
+  public static List<String> frontendArgv(
+      Resources resources,
+      Identity identity,
+      String opt,
+      boolean frontendCotune,
+      Path jstgOutDir,
+      Path ghcOutDir) {
     List<String> argv = new ArrayList<>();
     argv.add(resources.frontendExe().toString());
     argv.add("--jstg-out");
     argv.add(jstgOutDir.toAbsolutePath().toString());
     argv.add(opt);
+    if (frontendCotune) {
+      argv.addAll(SourceDriver.FRONTEND_COTUNE_FLAGS);
+    }
     argv.add("-no-link");
     argv.add("-outputdir");
     argv.add(ghcOutDir.toAbsolutePath().toString());

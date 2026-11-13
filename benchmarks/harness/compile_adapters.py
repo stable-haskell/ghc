@@ -58,6 +58,27 @@ class CompileFailed(Exception):
 PROFILES = ("native", "pure")
 
 
+# W18-1 selective GHC frontend co-tuning passes: dictionary-strictness,
+# constructor specialization, and late demand analysis. They ride the real
+# frontend invocation (composite step 1 / SourceDriver), never the native
+# control compiler, and default off so stock -O1 argv is byte-identical.
+FRONTEND_COTUNE_FLAGS = ("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")
+
+#: Env opt-in mirror of the CLI-level ``--frontend-cotune`` switch.
+FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE"
+
+
+def frontend_cotune_enabled(explicit: bool | None = None) -> bool:
+    """Whether selective frontend co-tuning is opted in.
+
+    An explicit argument wins; otherwise ``GHC_JVM_FRONTEND_COTUNE=1`` opts
+    in. Default (neither) is off, keeping stock ``-O1`` behavior unchanged.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get(FRONTEND_COTUNE_ENV) == "1"
+
+
 def jvm_profile_defines(profile: str) -> list[str]:
     """JVM system properties pinning the RTS profile for a launch.
 
@@ -85,6 +106,7 @@ def build_command(
     prune: str = "host-assisted",
     include_dirs: tuple[Path, ...] | list[Path] = (),
     profile: str = "native",
+    frontend_cotune: bool | None = None,
 ) -> list[str]:
     """Build the timed invocation argv for one compiler category.
 
@@ -121,6 +143,10 @@ def build_command(
         # under this label would misattribute server work to CLI latency.
         argv = [tool, "--no-daemon", f"-{opt}", "--prune",
                 "--profile", profile]
+        if frontend_cotune_enabled(frontend_cotune):
+            # CLI-level contract (SourceDriver --frontend-cotune): the raw
+            # -f flags ride the real frontend invocation inside the tool.
+            argv += ["--frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         for inc in include_dirs:
@@ -131,6 +157,8 @@ def build_command(
             raise CompileRefused("jvm-ghcd requires an explicit daemon socket")
         argv = [tool, "--daemon", "--socket", str(socket), f"-{opt}",
                 "--prune", "--profile", profile]
+        if frontend_cotune_enabled(frontend_cotune):
+            argv += ["--frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         for inc in include_dirs:
@@ -163,6 +191,8 @@ def build_command(
         # Separate optional Java backend variant.
         argv = [tool, "--admission-trace", f"-{opt}",
                 "--profile", profile]
+        if frontend_cotune_enabled(frontend_cotune):
+            argv += ["--frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
@@ -186,6 +216,7 @@ def build_composite_steps(
     java: str = "java",
     prune: str = "host-assisted",
     profile: str = "native",
+    frontend_cotune: bool | None = None,
 ) -> tuple[list[str], Path, list[str]]:
     """Two real sequential steps for the source_composite measurement.
 
@@ -205,6 +236,10 @@ def build_composite_steps(
     jstg_dir = output.parent / "stage1-jstg"
     jstg_path = jstg_dir / (source.stem + ".jstg.json")
     step1 = [stage1_tool, "--jstg-out", str(jstg_dir), f"-{opt}", str(source)]
+    if frontend_cotune_enabled(frontend_cotune):
+        # Raw GHC passes on the real frontend invocation (verified against
+        # the pinned ghc-jvm-frontend); position mirrors SourceDriver.
+        step1[4:4] = list(FRONTEND_COTUNE_FLAGS)
     step2 = [java, *jvm_profile_defines(profile), "-jar", str(stage2_jar)]
     if repo_root is not None:
         step2 += ["--repo-root", str(repo_root)]
