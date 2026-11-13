@@ -33,7 +33,35 @@ public final class BigNatOps {
   private static final ByteArray ZERO = new ByteArray(0);
 
   /** Maximum limb count handled by the {@code long[]} schoolbook multiply. */
-  private static final int SCHOOLBOOK_LIMB_CAP = 64;
+  private static final int SCHOOLBOOK_LIMB_CAP = 128;
+
+  /**
+   * W10-3: maximum effective 64-bit limbs per side handled by the
+   * limb-direct Knuth division ({@link #quotRemMag}); wider shapes keep the
+   * {@link BigInteger} leg.
+   */
+  private static final int QUOTREM_LIMB_CAP = 256;
+
+  /**
+   * W10-3: maximum effective 64-bit limbs rendered by the limb-direct
+   * {@code 10^19} decimal-chunk show path; wider shapes keep the
+   * {@link BigInteger} leg (and shapes above 2048 bytes still decline).
+   */
+  private static final int SHOW_LIMB_CAP = 128;
+
+  /**
+   * W10-3: maximum raw backing bytes accepted by either show leg. Any
+   * {@code IP}/{@code IN} whose {@code ByteArray} exceeds this refuses
+   * ({@code false}) before the limb-direct fast path, before touching
+   * registers, and before any allocation charge.
+   */
+  private static final int SHOW_MAX_BYTES = 2048;
+
+  /**
+   * W10-3: decimal chunk modulus ({@code 10^19 < 2^64}; the literal is the
+   * two's-complement bit pattern since {@code 10^19 > Long.MAX_VALUE}).
+   */
+  private static final long DEC_CHUNK = 0x8AC7230489E80000L;
 
   private static final long MASK32 = 0xFFFF_FFFFL;
 
@@ -524,6 +552,161 @@ public final class BigNatOps {
   }
 
   /**
+   * W10-3: unsigned limb-direct {@code |u| / |v|} (Knuth Algorithm D over
+   * base-{@code 2^32} digits in {@code long} lanes, single-limb divisors via
+   * one {@link #quot128} pass). Returns {@code [qMag, rMag]} as trimmed
+   * little-endian 64-bit limb arrays (zero is the empty array).
+   *
+   * <p>Requires a non-zero divisor; callers check zero (empty or all-zero
+   * limbs) first and decline to STG. Shapes with {@code |u| < |v|} answer
+   * {@code q = 0, r = |u|} without entering the loop.
+   */
+  static long[][] quotRemMag(long[] u, int un, long[] v, int vn) {
+    while (un > 0 && u[un - 1] == 0L) {
+      un--;
+    }
+    while (vn > 0 && v[vn - 1] == 0L) {
+      vn--;
+    }
+    if (vn == 0) {
+      throw new ArithmeticException("quotRemMag: zero divisor");
+    }
+    if (un < vn || (un == vn && compareLimbs(u, un, v, vn) < 0)) {
+      return new long[][]{new long[0], Arrays.copyOf(u, un)};
+    }
+    if (vn == 1) {
+      long d = v[0];
+      long[] q = new long[un];
+      long rem = 0L;
+      for (int i = un - 1; i >= 0; i--) {
+        long limb = u[i];
+        long qi = quot128(rem, limb, d);
+        q[i] = qi;
+        rem = limb - qi * d;
+      }
+      int qn = un;
+      while (qn > 0 && q[qn - 1] == 0L) {
+        qn--;
+      }
+      return new long[][]{
+          Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[]{rem}};
+    }
+    // General multi-limb divisor: explode to base-2^32 digits (little-endian,
+    // values held in long lanes so every product below 2^64 is exact).
+    int n32 = vn * 2;
+    long[] vv = new long[n32];
+    for (int i = 0; i < vn; i++) {
+      vv[2 * i] = v[i] & MASK32;
+      vv[2 * i + 1] = (v[i] >>> 32) & MASK32;
+    }
+    while (n32 > 0 && vv[n32 - 1] == 0L) {
+      n32--;
+    }
+    int u32len = un * 2;
+    long[] uu = new long[u32len + 1];
+    for (int i = 0; i < un; i++) {
+      uu[2 * i] = u[i] & MASK32;
+      uu[2 * i + 1] = (u[i] >>> 32) & MASK32;
+    }
+    int m32len = u32len;
+    while (m32len > 0 && uu[m32len - 1] == 0L) {
+      m32len--;
+    }
+    int m = m32len - n32;
+    // Normalize so the top divisor digit has its high bit set.
+    int s = Long.numberOfLeadingZeros(vv[n32 - 1]) - 32;
+    long[] vn2 = new long[n32];
+    long[] un2 = new long[m32len + 1];
+    if (s == 0) {
+      System.arraycopy(vv, 0, vn2, 0, n32);
+      System.arraycopy(uu, 0, un2, 0, m32len);
+      un2[m32len] = 0L;
+    } else {
+      for (int i = 0; i < n32; i++) {
+        long lo = (i == 0) ? 0L : vv[i - 1] >>> (32 - s);
+        vn2[i] = ((vv[i] << s) & MASK32) | lo;
+      }
+      for (int i = 0; i < m32len; i++) {
+        long lo = (i == 0) ? 0L : uu[i - 1] >>> (32 - s);
+        un2[i] = ((uu[i] << s) & MASK32) | lo;
+      }
+      un2[m32len] = uu[m32len - 1] >>> (32 - s);
+    }
+    long base = 0x1_0000_0000L;
+    long[] q32 = new long[m + 1];
+    long[] prod = new long[n32 + 1];
+    for (int j = m; j >= 0; j--) {
+      long numerator = (un2[j + n32] << 32) | un2[j + n32 - 1];
+      long qhat = Long.divideUnsigned(numerator, vn2[n32 - 1]);
+      long rhat = Long.remainderUnsigned(numerator, vn2[n32 - 1]);
+      while (Long.compareUnsigned(qhat, base) >= 0
+          || Long.compareUnsigned(qhat * vn2[n32 - 2],
+              (rhat << 32) + un2[j + n32 - 2]) > 0) {
+        qhat--;
+        rhat += vn2[n32 - 1];
+        if (Long.compareUnsigned(rhat, base) >= 0) {
+          break;
+        }
+      }
+      // prod = qhat * vn2 (schoolbook over 32-bit digits; every partial
+      // product is below 2^64, hence exact in a long lane).
+      long carry = 0L;
+      for (int i = 0; i < n32; i++) {
+        long p = qhat * vn2[i] + carry;
+        prod[i] = p & MASK32;
+        carry = p >>> 32;
+      }
+      prod[n32] = carry;
+      // un2[j..j+n32] -= prod.
+      long borrow = 0L;
+      for (int i = 0; i <= n32; i++) {
+        long cur = un2[j + i];
+        long need = prod[i] + borrow;
+        borrow = Long.compareUnsigned(cur, need) < 0 ? 1L : 0L;
+        un2[j + i] = (cur - need) & MASK32;
+      }
+      if (borrow != 0L) {
+        // qhat was one too big: add the divisor back.
+        qhat--;
+        long carryBack = 0L;
+        for (int i = 0; i < n32; i++) {
+          long sum = un2[j + i] + vn2[i] + carryBack;
+          un2[j + i] = sum & MASK32;
+          carryBack = sum >>> 32;
+        }
+        un2[j + n32] = (un2[j + n32] + carryBack) & MASK32;
+      }
+      q32[j] = qhat;
+    }
+    // Denormalize the remainder and repack both halves to 64-bit limbs.
+    long[] r32 = new long[n32];
+    if (s == 0) {
+      System.arraycopy(un2, 0, r32, 0, n32);
+    } else {
+      for (int i = 0; i < n32; i++) {
+        r32[i] = (un2[i] >>> s) | ((un2[i + 1] << (32 - s)) & MASK32);
+      }
+    }
+    int qn = (m + 2) / 2;
+    long[] q = new long[qn];
+    for (int i = 0; i <= m; i++) {
+      q[i / 2] |= q32[i] << (32 * (i % 2));
+    }
+    int rn = (n32 + 1) / 2;
+    long[] r = new long[rn];
+    for (int i = 0; i < n32; i++) {
+      r[i / 2] |= r32[i] << (32 * (i % 2));
+    }
+    while (qn > 0 && q[qn - 1] == 0L) {
+      qn--;
+    }
+    while (rn > 0 && r[rn - 1] == 0L) {
+      rn--;
+    }
+    return new long[][]{Arrays.copyOf(q, qn), Arrays.copyOf(r, rn)};
+  }
+
+  /**
    * {@code bigNatRemWord#}: unsigned remainder; {@code false} on a zero
    * divisor so STG runs {@code raiseDivZero}.
    */
@@ -620,6 +803,16 @@ public final class BigNatOps {
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
+    // W10-3: limb-direct Knuth division at or below the cap.
+    long[] ma = limbsOf(av);
+    long[] mb = limbsOf(bv);
+    int an = effectiveLength(ma, ma.length);
+    int bnn = effectiveLength(mb, mb.length);
+    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an, mb, bnn);
+      f.r[0] = pack(qr[0], qr[0].length);
+      return true;
+    }
     f.r[0] = fromBigInteger(toBigInteger(av).divide(toBigInteger(bv)));
     return true;
   }
@@ -645,6 +838,16 @@ public final class BigNatOps {
         rem = rem128(rem, av.readInt64(i << 3), d);
       }
       f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+      return true;
+    }
+    // W10-3: limb-direct Knuth division at or below the cap.
+    long[] ma = limbsOf(av);
+    long[] mb = limbsOf(bv);
+    int an = effectiveLength(ma, ma.length);
+    int bnn = effectiveLength(mb, mb.length);
+    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an, mb, bnn);
+      f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
     f.r[0] = fromBigInteger(toBigInteger(av).remainder(toBigInteger(bv)));
@@ -682,6 +885,17 @@ public final class BigNatOps {
       }
       f.r[0] = pack(q, q.length);
       f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+      return true;
+    }
+    // W10-3: limb-direct Knuth division at or below the cap.
+    long[] ma = limbsOf(av);
+    long[] mb = limbsOf(bv);
+    int an = effectiveLength(ma, ma.length);
+    int bnn = effectiveLength(mb, mb.length);
+    if (an <= QUOTREM_LIMB_CAP && bnn <= QUOTREM_LIMB_CAP) {
+      long[][] qr = quotRemMag(ma, an, mb, bnn);
+      f.r[0] = pack(qr[0], qr[0].length);
+      f.r[1] = pack(qr[1], qr[1].length);
       return true;
     }
     BigInteger[] qr = toBigInteger(av).divideAndRemainder(toBigInteger(bv));
@@ -1015,9 +1229,93 @@ public final class BigNatOps {
   // ----------------------------------------------------------------- shifts
 
   /**
+   * W10-3: limb-direct logical left shift of a trimmed unsigned magnitude
+   * ({@code n} fits in an int; callers bound it first). Zero stays zero.
+   */
+  static long[] shiftLeftLimbs(long[] a, int n) {
+    int an = a.length;
+    int wordShift = n >>> 6;
+    int bitShift = n & 63;
+    if (an == 0) {
+      return new long[0];
+    }
+    long[] out = new long[an + wordShift + 1];
+    if (bitShift == 0) {
+      System.arraycopy(a, 0, out, wordShift, an);
+    } else {
+      long carry = 0;
+      for (int i = 0; i < an; i++) {
+        long limb = a[i];
+        out[i + wordShift] = (limb << bitShift) | carry;
+        carry = limb >>> (64 - bitShift);
+      }
+      out[an + wordShift] = carry;
+    }
+    return out;
+  }
+
+  /**
+   * W10-3: limb-direct logical right shift of a trimmed unsigned magnitude.
+   * Shifts at or past the bit length yield the empty (zero) array.
+   */
+  static long[] shiftRightLimbs(long[] a, int n) {
+    int an = a.length;
+    int wordShift = n >>> 6;
+    if (wordShift >= an) {
+      return new long[0];
+    }
+    int bitShift = n & 63;
+    int rn = an - wordShift;
+    long[] out = new long[rn];
+    if (bitShift == 0) {
+      System.arraycopy(a, wordShift, out, 0, rn);
+    } else {
+      for (int i = 0; i < rn; i++) {
+        long lo = a[i + wordShift] >>> bitShift;
+        long hi = (i + wordShift + 1 < an) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
+        out[i] = lo | hi;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W10-3: true when shifting {@code mag} right by {@code n} bits drops a
+   * non-zero bit (the sticky bit for a negative arithmetic shift right).
+   */
+  static boolean shiftRightDropsBits(long[] mag, int n) {
+    int wordShift = n >>> 6;
+    int bitShift = n & 63;
+    for (int i = 0; i < wordShift && i < mag.length; i++) {
+      if (mag[i] != 0L) {
+        return true;
+      }
+    }
+    if (bitShift != 0 && wordShift < mag.length) {
+      if ((mag[wordShift] << (64 - bitShift)) != 0L) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** W10-3: unsigned magnitude plus one (for flooring a negative shift/div). */
+  static long[] addOneMag(long[] a) {
+    long[] out = Arrays.copyOf(a, a.length + 1);
+    long carry = 1L;
+    for (int i = 0; i < out.length && carry != 0L; i++) {
+      long s = out[i] + carry;
+      carry = Long.compareUnsigned(s, out[i]) < 0 ? 1L : 0L;
+      out[i] = s;
+    }
+    return out;
+  }
+
+  /**
    * {@code bigNatShiftL#}: left shift by {@code n} bits. A zero shift
    * returns the input itself, exactly like the STG {@code 0# -> a} leg.
    * Shifts past {@link Integer#MAX_VALUE} bits fall back to STG.
+   * W10-3: limb-direct, no {@link BigInteger}.
    */
   public static boolean bigNatShiftL(Fiber f, ByteArray av, long n) {
     if (n == 0L) {
@@ -1027,14 +1325,19 @@ public final class BigNatOps {
     if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
       return false;
     }
-    f.r[0] = fromBigInteger(toBigInteger(av).shiftLeft((int) n));
+    if (av == null || nLimbs(av) == 0) {
+      f.r[0] = new ByteArray(0);
+      return true;
+    }
+    long[] out = shiftLeftLimbs(limbsOf(av), (int) n);
+    f.r[0] = pack(out, out.length);
     return true;
   }
 
   /**
    * {@code bigNatShiftR#}: right shift by {@code n} bits (shifts at or past
    * the bit length yield the canonical zero). Same aliasing/fallback
-   * contract as {@link #bigNatShiftL}.
+   * contract as {@link #bigNatShiftL}. W10-3: limb-direct.
    */
   public static boolean bigNatShiftR(Fiber f, ByteArray av, long n) {
     if (n == 0L) {
@@ -1044,7 +1347,12 @@ public final class BigNatOps {
     if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
       return false;
     }
-    f.r[0] = fromBigInteger(toBigInteger(av).shiftRight((int) n));
+    if (av == null || nLimbs(av) == 0) {
+      f.r[0] = new ByteArray(0);
+      return true;
+    }
+    long[] out = shiftRightLimbs(limbsOf(av), (int) n);
+    f.r[0] = pack(out, out.length);
     return true;
   }
 
@@ -1836,16 +2144,99 @@ public final class BigNatOps {
   }
 
   /**
-   * W9-1: limb-direct {@code a + b} given evaluated views, or {@code null}
-   * when both operands are small (the {@code IS}+{@code IS} and
-   * {@code BigInteger} legs own them). Never touches registers or charges on
-   * the {@code null} path.
+   * W10-3: truncating Knuth leg for {@code quot}/{@code rem}/
+   * {@code quotRem}: exact {@code (qMag, rMag)} of {@code |a| / |b|} with
+   * the truncation sign rules ({@code q} takes the operands' sign agreement,
+   * {@code r} takes {@code a}'s sign) for every sign combination, or
+   * {@code null} to use the {@code BigInteger} leg (zero divisor, oversized
+   * limbs, or a zero dividend already owned by the shortcut). Same
+   * commit/charge discipline as {@link #truncShort}: only the {@code need}
+   * slots are packed (one fresh constructor each).
+   */
+  private static Con[] truncKnuth(Fiber f, IntView a, IntView b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (b.sign == 0 || a.sign == 0) {
+      return null;
+    }
+    long[] ma = magLimbsInt(a);
+    long[] mb = magLimbsInt(b);
+    if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
+      return null;
+    }
+    long[][] qr = quotRemMag(ma, ma.length, mb, mb.length);
+    int qs = qr[0].length == 0 ? 0 : (a.sign == b.sign ? 1 : -1);
+    int rs = qr[1].length == 0 ? 0 : a.sign;
+    Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qr[0], infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, qr[1], infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
+   * W10-3: flooring Knuth leg for {@code div}/{@code mod}/
+   * {@code divMod}: like {@link #truncKnuth} but with the floor sign rules
+   * (differing signs with a non-zero remainder push the quotient one further
+   * from zero and wrap the remainder around {@code |b|}). Same commit/charge
+   * discipline.
+   */
+  private static Con[] floorKnuth(Fiber f, IntView a, IntView b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (b.sign == 0 || a.sign == 0) {
+      return null;
+    }
+    long[] ma = magLimbsInt(a);
+    long[] mb = magLimbsInt(b);
+    if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
+      return null;
+    }
+    long[][] qr = quotRemMag(ma, ma.length, mb, mb.length);
+    if (qr[1].length == 0 || a.sign == b.sign) {
+      int qs = qr[0].length == 0 ? 0 : (a.sign == b.sign ? 1 : -1);
+      int rs = qr[1].length == 0 ? 0 : a.sign;
+      Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qr[0], infoIS, infoIP, infoIN) : null;
+      Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, qr[1], infoIS, infoIP, infoIN) : null;
+      return new Con[]{q, r};
+    }
+    Con q = (need & NEED_Q) != 0
+        ? packSignedLimbs(f, -1, addOneMag(qr[0]), infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0
+        ? packSignedLimbs(f, b.sign, subMag(mb, qr[1]), infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
+   * W10-3: Knuth leg for {@code naturalQuot}/{@code naturalRem}/
+   * {@code naturalQuotRem}: exact unsigned {@code (q, r)} at or below the
+   * cap, or {@code null} to use the {@code BigInteger} leg (zero divisor,
+   * oversized limbs, or a zero dividend already owned by the shortcut).
+   */
+  private static Con[] natKnuth(Fiber f, NatView a, NatView b, int need,
+      Info infoNS, Info infoNB) {
+    if (b.small && b.u == 0L) {
+      return null;
+    }
+    long[] ma = magLimbsNat(a);
+    if (ma.length == 0) {
+      return null;
+    }
+    long[] mb = magLimbsNat(b);
+    if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
+      return null;
+    }
+    long[][] qr = quotRemMag(ma, ma.length, mb, mb.length);
+    Con q = (need & NEED_Q) != 0 ? packUnsignedLimbs(f, qr[0], infoNS, infoNB) : null;
+    Con r = (need & NEED_R) != 0 ? packUnsignedLimbs(f, qr[1], infoNS, infoNB) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
+   * W9-1: limb-direct {@code a + b} given evaluated views. W10-3: also serves
+   * the overflowing {@code IS}+{@code IS} shapes the exact-arithmetic small
+   * leg declines (a 65-bit sum packs as a two-limb {@code IP}/{@code IN}).
+   * Always handles valid views; never touches registers except through the
+   * single charged result constructor.
    */
   private static Con doAddLimbs(Fiber f, IntView a, IntView b,
       Info infoIS, Info infoIP, Info infoIN) {
-    if (a.small && b.small) {
-      return null;
-    }
     long[] ma = magLimbsInt(a);
     long[] mb = magLimbsInt(b);
     int sign;
@@ -1876,16 +2267,14 @@ public final class BigNatOps {
   }
 
   /**
-   * W9-1: limb-direct {@code a * b} given evaluated views, or {@code null}
-   * when both operands are small or either side exceeds the schoolbook cap
-   * (the {@code BigInteger} leg owns both). Never touches registers or
-   * charges on the {@code null} path.
+   * W9-1: limb-direct {@code a * b} given evaluated views. W10-3: also serves
+   * the overflowing {@code IS}*`IS` shapes the exact-arithmetic small leg
+   * declines (a single-limb schoolbook product). Returns {@code null} only
+   * when either side exceeds the schoolbook cap (the {@code BigInteger} leg
+   * owns those). Never touches registers or charges on the {@code null} path.
    */
   private static Con tryMulLimbs(Fiber f, IntView a, IntView b,
       Info infoIS, Info infoIP, Info infoIN) {
-    if (a.small && b.small) {
-      return null;
-    }
     if (a.sign == 0 || b.sign == 0) {
       return newIS(f, 0L, infoIS);
     }
@@ -2091,6 +2480,11 @@ public final class BigNatOps {
       f.r[0] = s[0];
       return true;
     }
+    Con[] k = truncKnuth(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[0];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2128,6 +2522,11 @@ public final class BigNatOps {
     Con[] s = truncShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
+      return true;
+    }
+    Con[] k = truncKnuth(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[1];
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2172,6 +2571,11 @@ public final class BigNatOps {
       f.r[0] = s[0];
       return true;
     }
+    Con[] k = floorKnuth(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[0];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2209,6 +2613,11 @@ public final class BigNatOps {
     Con[] s = floorShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
       f.r[0] = s[1];
+      return true;
+    }
+    Con[] k = floorKnuth(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[1];
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2283,6 +2692,12 @@ public final class BigNatOps {
       f.r[1] = s[1];
       return true;
     }
+    Con[] k = truncKnuth(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[0];
+      f.r[1] = k[1];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2328,6 +2743,12 @@ public final class BigNatOps {
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
+      return true;
+    }
+    Con[] k = floorKnuth(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (k != null) {
+      f.r[0] = k[0];
+      f.r[1] = k[1];
       return true;
     }
     BigInteger av = integerValue(a);
@@ -2533,8 +2954,26 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerSqr}. */
+  /**
+   * {@code integerSqr}. W10-3: limb-direct schoolbook square at or below the
+   * cap (the repeated squaring inside {@code (^)} over 4096-bit magnitudes);
+   * wider shapes keep the {@link BigInteger} leg.
+   */
   public static boolean integerSqr(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    IntView va = intView(ca);
+    if (va == null) {
+      return false;
+    }
+    if (va.sign == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    long[] ma = magLimbsInt(va);
+    if (ma.length <= SCHOOLBOOK_LIMB_CAP) {
+      f.r[0] = packSignedLimbs(f, 1, mulSchoolbook(ma, ma), infoIS, infoIP, infoIN);
+      return true;
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -2565,11 +3004,18 @@ public final class BigNatOps {
         return true;
       }
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W10-3: limb-direct arithmetic shift left (a sign-preserving magnitude
+    // shift); zero stays zero.
+    IntView va = intView(ca);
+    if (va == null) {
       return false;
     }
-    f.r[0] = packInteger(f, av.shiftLeft((int) n), infoIS, infoIP, infoIN);
+    if (va.sign == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    f.r[0] = packSignedLimbs(f, va.sign,
+        shiftLeftLimbs(magLimbsInt(va), (int) n), infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2593,11 +3039,28 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
-    BigInteger av = integerValue(a);
-    if (av == null) {
+    // W10-3: limb-direct arithmetic shift right. Non-negative values shift
+    // the magnitude logically; negative values floor, so a dropped non-zero
+    // bit rounds the shifted magnitude one further from zero.
+    IntView va = intView(ca);
+    if (va == null) {
       return false;
     }
-    f.r[0] = packInteger(f, av.shiftRight((int) n), infoIS, infoIP, infoIN);
+    if (va.sign == 0) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
+    long[] mag = magLimbsInt(va);
+    if (va.sign > 0) {
+      f.r[0] = packSignedLimbs(f, 1,
+          shiftRightLimbs(mag, (int) n), infoIS, infoIP, infoIN);
+      return true;
+    }
+    long[] q = shiftRightLimbs(mag, (int) n);
+    if (shiftRightDropsBits(mag, (int) n)) {
+      q = addOneMag(q);
+    }
+    f.r[0] = packSignedLimbs(f, -1, q, infoIS, infoIP, infoIN);
     return true;
   }
 
@@ -2913,6 +3376,9 @@ public final class BigNatOps {
         f.r[0] = c;
         return true;
       }
+      // W10-3: a carry out of 64 bits lands directly in a two-limb NB.
+      f.r[0] = packUnsignedLimbs(f, new long[]{r, 1L}, infoNS, infoNB);
+      return true;
     }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
@@ -2975,7 +3441,10 @@ public final class BigNatOps {
         f.r[0] = c;
         return true;
       }
-      // Carries out of 64 bits: an NB, via BigInteger.
+      // W10-3: carries out of 64 bits land directly in a two-limb NB.
+      f.r[0] = packUnsignedLimbs(f,
+          new long[]{x * y, Math.unsignedMultiplyHigh(x, y)}, infoNS, infoNB);
+      return true;
     }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
@@ -3014,6 +3483,11 @@ public final class BigNatOps {
       f.r[0] = s[0];
       return true;
     }
+    Con[] k = natKnuth(f, va, vb, NEED_Q, infoNS, infoNB);
+    if (k != null) {
+      f.r[0] = k[0];
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -3049,6 +3523,11 @@ public final class BigNatOps {
     Con[] s = natDivShort(f, va, vb, NEED_R, infoNS, infoNB);
     if (s != null) {
       f.r[0] = s[1];
+      return true;
+    }
+    Con[] k = natKnuth(f, va, vb, NEED_R, infoNS, infoNB);
+    if (k != null) {
+      f.r[0] = k[1];
       return true;
     }
     BigInteger av = naturalValue(a);
@@ -3091,6 +3570,12 @@ public final class BigNatOps {
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
+      return true;
+    }
+    Con[] k = natKnuth(f, va, vb, NEED_Q | NEED_R, infoNS, infoNB);
+    if (k != null) {
+      f.r[0] = k[0];
+      f.r[1] = k[1];
       return true;
     }
     BigInteger av = naturalValue(a);
@@ -3198,8 +3683,20 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalSqr}. */
+  /**
+   * {@code naturalSqr}. W10-3: limb-direct schoolbook square at or below the
+   * cap; wider shapes keep the {@link BigInteger} leg.
+   */
   public static boolean naturalSqr(Fiber f, Object a, Info infoNS, Info infoNB) {
+    NatView va = natView(unwrapEvaluatedCon(a));
+    if (va == null) {
+      return false;
+    }
+    long[] ma = magLimbsNat(va);
+    if (ma.length <= SCHOOLBOOK_LIMB_CAP) {
+      f.r[0] = packUnsignedLimbs(f, mulSchoolbook(ma, ma), infoNS, infoNB);
+      return true;
+    }
     BigInteger av = naturalValue(a);
     if (av == null) {
       return false;
@@ -3226,11 +3723,13 @@ public final class BigNatOps {
     if (Long.compareUnsigned(n, 65536L) > 0) {
       return false;
     }
-    BigInteger av = naturalValue(a);
-    if (av == null) {
+    // W10-3: limb-direct magnitude shift; zero stays zero.
+    NatView va = natView(unwrapEvaluatedCon(a));
+    if (va == null) {
       return false;
     }
-    f.r[0] = packNatural(f, av.shiftLeft((int) n), infoNS, infoNB);
+    f.r[0] = packUnsignedLimbs(f,
+        shiftLeftLimbs(magLimbsNat(va), (int) n), infoNS, infoNB);
     return true;
   }
 
@@ -3242,11 +3741,13 @@ public final class BigNatOps {
     if (Long.compareUnsigned(n, 65536L) > 0) {
       return false;
     }
-    BigInteger av = naturalValue(a);
-    if (av == null) {
+    // W10-3: limb-direct logical magnitude shift.
+    NatView va = natView(unwrapEvaluatedCon(a));
+    if (va == null) {
       return false;
     }
-    f.r[0] = packNatural(f, av.shiftRight((int) n), infoNS, infoNB);
+    f.r[0] = packUnsignedLimbs(f,
+        shiftRightLimbs(magLimbsNat(va), (int) n), infoNS, infoNB);
     return true;
   }
 
@@ -3557,16 +4058,71 @@ public final class BigNatOps {
   }
 
   /**
+   * W10-3: decimal rendering of a trimmed unsigned magnitude via
+   * {@code 10^19} chunks (one {@link #quot128} pass per chunk per limb, no
+   * {@link BigInteger}, no byte reversal). The most significant chunk prints
+   * unpadded; every following chunk is zero-padded to 19 digits.
+   */
+  static String decimalStringFromMag(long[] mag) {
+    int eff = mag.length;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff == 0) {
+      return "0";
+    }
+    long[] w = Arrays.copyOf(mag, eff);
+    long[] chunks = new long[2 * eff + 2];
+    int nc = 0;
+    int top = eff;
+    while (top > 0) {
+      long rem = 0L;
+      for (int i = top - 1; i >= 0; i--) {
+        long limb = w[i];
+        long qi = quot128(rem, limb, DEC_CHUNK);
+        w[i] = qi;
+        rem = limb - qi * DEC_CHUNK;
+      }
+      chunks[nc++] = rem;
+      while (top > 0 && w[top - 1] == 0L) {
+        top--;
+      }
+    }
+    StringBuilder sb = new StringBuilder(Long.toUnsignedString(chunks[nc - 1]));
+    for (int i = nc - 2; i >= 0; i--) {
+      String s = Long.toUnsignedString(chunks[i]);
+      for (int k = s.length(); k < 19; k++) {
+        sb.append('0');
+      }
+      sb.append(s);
+    }
+    return sb.toString();
+  }
+
+  /**
    * {@code $fShowInteger_integerToString'}: prepend the decimal digits of a
    * non-negative {@code Integer} onto the (never forced) tail {@code cs}.
    * Negative inputs and oversized limb arrays return {@code false}.
+   * W10-3: magnitudes at or below {@link #SHOW_LIMB_CAP} render via the
+   * limb-direct {@link #decimalStringFromMag} path.
    */
   public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
-    BigInteger v = integerValue(n);
-    if (v == null || v.signum() < 0 || limbsTooBig(n, 2048)) {
+    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
       return false;
     }
-    f.r[0] = prependDigits(f, v.toString(), cs, infoCons, infoChar);
+    IntView v = intView(unwrapEvaluatedCon(n));
+    if (v != null && v.sign >= 0) {
+      long[] mag = magLimbsInt(v);
+      if (mag.length <= SHOW_LIMB_CAP) {
+        f.r[0] = prependDigits(f, decimalStringFromMag(mag), cs, infoCons, infoChar);
+        return true;
+      }
+    }
+    BigInteger bv = integerValue(n);
+    if (bv == null || bv.signum() < 0 || limbsTooBig(n, SHOW_MAX_BYTES)) {
+      return false;
+    }
+    f.r[0] = prependDigits(f, bv.toString(), cs, infoCons, infoChar);
     return true;
   }
 
@@ -3574,15 +4130,32 @@ public final class BigNatOps {
    * {@code $w$cshowsPrec2}: decimal digits of {@code n} onto the (never
    * forced) tail {@code r}, parenthesizing negatives when {@code p > 6}.
    * Oversized limb arrays return {@code false}.
+   * W10-3: magnitudes at or below {@link #SHOW_LIMB_CAP} render via the
+   * limb-direct {@link #decimalStringFromMag} path.
    */
   public static boolean cshowsPrec2(
       Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
-    BigInteger v = integerValue(n);
-    if (v == null || limbsTooBig(n, 2048)) {
+    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
       return false;
     }
-    boolean neg = v.signum() < 0;
-    String digits = neg ? v.negate().toString() : v.toString();
+    IntView v = intView(unwrapEvaluatedCon(n));
+    String digits = null;
+    boolean neg = false;
+    if (v != null) {
+      long[] mag = magLimbsInt(v);
+      if (mag.length <= SHOW_LIMB_CAP) {
+        neg = v.sign < 0;
+        digits = decimalStringFromMag(mag);
+      }
+    }
+    if (digits == null) {
+      BigInteger bv = integerValue(n);
+      if (bv == null || limbsTooBig(n, SHOW_MAX_BYTES)) {
+        return false;
+      }
+      neg = bv.signum() < 0;
+      digits = neg ? bv.negate().toString() : bv.toString();
+    }
     Object tail = r;
     if (neg && p > 6) {
       tail = consChar(f, ')', tail, infoCons, infoChar);
