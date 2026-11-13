@@ -1,4 +1,5 @@
 # W15-4 experimental GraalVM Truffle guest engine prototype
+# W18-2b opt-in GraalVM Truffle PE specialization tier for `eff/*` kernels
 
 A clean, self-contained JSTG-subset guest bytecode/AST evaluation prototype
 (`JstgGuestEngine.java` + `JstgGuestBench.java`, package `jstg.guest`)
@@ -7,6 +8,16 @@ frame-virtualized `VirtualClosure` / `PapVal` dispatch with per-site
 polymorphic inline caches, long-specializing arithmetic nodes, a
 loop-counted OSR tier-up (`CountedLoopNode`), and unfused-vs-fused
 `map`/`foldl'` PAP-fusion benchmarks.
+
+W18-2b adds an opt-in PE specialization tier modelling the nofib
+`real/eff/*` (`eff/S`, `eff/FS`, `eff/VS`, `eff/CS`, `eff/CSD`)
+effect-handler / delimited-continuation + state-passing monadic bind
+(`>>=`) dispatch loop: inline PIC (`AppNode` 4-shape unrolled chain,
+the `@ExplodeLoop` shape) and a monomorphic `DirectCallNode` ideal
+(`@CompilationFinal` target shape) with a reflective
+`TruffleHints.transferToInterpreterAndInvalidate()` uncommon-trap hook
+that forwards to real `CompilerDirectives` when Truffle jars are present
+and is a no-op otherwise, plus `HandlerFrame`-virtualized freer loops.
 
 ## Status (INV-TEST-002: facts, not forecasts)
 
@@ -26,12 +37,18 @@ loop-counted OSR tier-up (`CountedLoopNode`), and unfused-vs-fused
 
 - `JstgGuestEngine.java` — values (`W`, `VirtualClosure`, `PapVal`,
   `ListVal`), virtual frames, Truffle-shaped nodes (`AppNode` PIC,
-  `AddNode`/`MulNode` specialization, `CountedLoopNode` OSR), and program
-  builders (`incClosure`, `addClosure`, `fibClosure`).
+  `AddNode`/`MulNode` specialization, `CountedLoopNode` OSR), program
+  builders (`incClosure`, `addClosure`, `fibClosure`), and the W18-2b PE
+  tier (`TruffleHints` reflective bridge, `DirectCallNode` monomorphic
+  ideal, `HandlerFrame`, `effStateLoop`/`effStateLoopMega` state bind
+  loops, `effFreerReader`/`effFreerReaderMega` freer-handler loops).
 - `JstgGuestBench.java` — standalone main: correctness self-checks
-  (`fib 25 == 75025`, closed-form sums, fused == unfused) plus
-  `mapFoldUnfused` / `mapFoldFused` / `mapPapAdd10` / `foldRangeOsr`
-  benchmarks reporting `ns/op`, `bytes/op`, and node counters.
+  (`fib 25 == 75025`, closed-form sums, fused == unfused, plus the
+  `effState`/`effFreer` closed forms and specialized-vs-mega parity) plus
+  `mapFoldUnfused` / `mapFoldFused` / `mapPapAdd10` / `foldRangeOsr` and
+  `effStateLoop` / `effStateLoopMega` / `effFreerReader` /
+  `effFreerReaderMega` benchmarks reporting `ns/op`, `bytes/op`, node
+  counters, and an `eff-reduction` allocation-reduction line.
 
 ## Run by hand (inside `nix develop`)
 
