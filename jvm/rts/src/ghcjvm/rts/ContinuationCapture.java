@@ -109,6 +109,10 @@ public final class ContinuationCapture {
     if (tag == null || !validMask(f.mask)) {
       throw new Rejected("invalid tag or masking state");
     }
+    // W13-0: attempting the first continuation capture ends no-prompts
+    // speculation at a global safepoint (idempotent; conservative on
+    // later Rejected outcomes, which are rare and never revalidate).
+    RtsSwitchPoints.invalidateNoPrompts();
     Fiber.StackView view = f.exportForClone();
     ContinuationCapture flat = tryFlatTopSlice(view, f.mask, tag);
     if (flat != null) {

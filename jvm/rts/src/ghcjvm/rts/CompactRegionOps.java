@@ -74,6 +74,10 @@ public final class CompactRegionOps {
     long sizeBytes = normalizeNewSize(requestedBytes, "compactNew#");
     CompactBlockAccounting.Region next = CompactBlockAccounting.newRegion(sizeBytes);
     byte[] reservation = reserve(next.totalGroupBlocks(), "compactNew#");
+    // W13-0: publishing the first Compact# ends no-compact-regions
+    // speculation at a global safepoint (idempotent; normalization and
+    // reservation above cannot have failed past this point).
+    RtsSwitchPoints.invalidateNoCompactRegions();
     return new CompactRegion(reservation, next);
   }
 

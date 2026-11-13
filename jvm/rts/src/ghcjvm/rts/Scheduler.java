@@ -662,6 +662,11 @@ public final class Scheduler implements Waker {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
+    if (ncaps > 1) {
+      // W13-0: starting with a second capability ends single-capability
+      // speculation at a global safepoint (idempotent; later starts are free).
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
     this.configuredStackLimit = lastRootStackLimit;
     for (int i = 0; i < ncaps; i++) {
       Capability c = new Capability(i);
@@ -1101,6 +1106,11 @@ public final class Scheduler implements Waker {
   void bindCarrier(int capId) {
     if (capId < 0 || capId >= caps.size()) {
       throw new IllegalArgumentException("capId");
+    }
+    if (capId >= 1) {
+      // W13-0: starting capability >= 2 ends single-capability speculation
+      // (covers dynamic growth too; idempotent after the first transition).
+      RtsSwitchPoints.invalidateSingleCapability();
     }
     caps.get(capId).casBind(Thread.currentThread());
   }
@@ -2820,6 +2830,9 @@ public final class Scheduler implements Waker {
   private volatile boolean throwToEverUsed;
 
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
+    // W13-0: any throwTo# (including self-throw, which never enqueues) ends
+    // no-async-throw speculation at a global safepoint; idempotent.
+    RtsSwitchPoints.invalidateNoAsyncThrow();
     throwToEverUsed = true;
     if (sender == target) {
       return selfThrow(sender, ex);

@@ -121,6 +121,9 @@ public final class KillThreadOps {
     if (canon != tid) {
       throw new IllegalStateException("killThread#: non-canonical ThreadId# holder");
     }
+    // W13-0: any killThread# (even a dead-target no-op) ends
+    // no-async-throw speculation at a global safepoint; idempotent.
+    RtsSwitchPoints.invalidateNoAsyncThrow();
     Scheduler senderSched = sender.scheduler;
     Scheduler targetSched = target.scheduler;
     if (senderSched == null || targetSched == null) {

@@ -33,6 +33,9 @@ public final class BoundThread {
    * stored and must match {@link #carrierJvmThreadId()} for the bound scope.
    */
   public <T> T runBound(Callable<T> action) throws Exception {
+    // W13-0: a dedicated foreign OS thread entering the runtime is always
+    // off-carrier, so it ends single-capability speculation (idempotent).
+    RtsSwitchPoints.invalidateSingleCapability();
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch done = new CountDownLatch(1);
     AtomicReference<T> result = new AtomicReference<>();

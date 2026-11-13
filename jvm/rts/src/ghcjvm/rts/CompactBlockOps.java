@@ -418,6 +418,11 @@ public final class CompactBlockOps {
     if (CompactGraphStorage.forRegion(region) != null) {
       return null;
     }
+    // W13-0: this file never constructs a CompactRegion (only
+    // CompactRegionOps.newRegion does, which invalidates there); the lazy
+    // first graph-storage attach on add is this file's region-lifecycle
+    // event, so it carries the same guard as a backstop (idempotent).
+    RtsSwitchPoints.invalidateNoCompactRegions();
     try {
       new CompactGraphStorage(region);
       return null;

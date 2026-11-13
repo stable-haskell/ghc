@@ -17,6 +17,9 @@ public final class CaptureFrame extends Code {
     if (!f.reserve(0, 1)) {
       return false;
     }
+    // W13-0: pushing the first capture frame ends no-prompts speculation at
+    // a global safepoint (idempotent; reserve success means we will mutate).
+    RtsSwitchPoints.invalidateNoPrompts();
     f.pushInfo(FRAME);
     return true;
   }

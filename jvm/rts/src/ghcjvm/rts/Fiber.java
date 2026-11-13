@@ -888,6 +888,9 @@ public final class Fiber implements Stack {
    * {@link #pollAsync()} returns the most recently enqueued request.
    */
   void enqueueAsync(AsyncReq req) {
+    // W13-0: queueing the first AsyncReq ends no-async-throw speculation at
+    // a global safepoint (idempotent; every throwTo path funnels here).
+    RtsSwitchPoints.invalidateNoAsyncThrow();
     pending.addFirst(req);
   }
 

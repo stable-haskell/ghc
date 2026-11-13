@@ -25,6 +25,10 @@ public final class PromptTagOps {
     if (!f.reserve(0, 2)) {
       return f.reserveFailed();
     }
+    // W13-0: pushing the first PromptFrame ends no-prompts speculation at a
+    // global safepoint (idempotent; validation and reserve passed, so the
+    // prompt frame below is definitely published).
+    RtsSwitchPoints.invalidateNoPrompts();
     f.pushR(tag);
     f.pushInfo(PromptFrame.frame());
     // The caller's live continuation is already on the explicit stack. In
