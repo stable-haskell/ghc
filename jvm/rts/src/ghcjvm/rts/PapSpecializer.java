@@ -1,0 +1,864 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * W15-1: hot {@code (Pap.fun, captured dictionary/closure)} shape profiler
+ * with GC-unloadable hidden-class specialization (TODO.md line 33, second
+ * half).
+ *
+ * <p>Hot-shape profiling: every saturating {@link Apply} / {@link
+ * ApplyBootstrap} fast path reports its {@link Pap} here. Invocation counts
+ * are kept per {@code (fun, capturedWords, capturedRefs)} plus the optional
+ * captured constant {@code Con}/{@code Pap} dictionary identity (only when
+ * {@code capturedRefs == 1} and {@code r0} is an immutable {@link Con}
+ * dictionary or a static {@link Pap}). Once a shape crosses {@link
+ * #HOT_THRESHOLD} calls, a tiny hidden class is synthesized with {@link
+ * java.lang.classfile.ClassFile} and defined via {@link
+ * MethodHandles.Lookup#defineHiddenClass} <em>without</em> {@code STRONG},
+ * so the JVM unloads it as soon as its {@link MethodHandle}/{@code
+ * CallSite} holders are collected.
+ *
+ * <p>Each hidden class carries one static entrypoint per apply site arity
+ * ({@code enterVoid/enterRef/enterWord/enterRR/enterRW/enterWR/enterWW}),
+ * customized to the exact {@code (nwCap, nrCap)} with zero loops: captured
+ * lanes are read with constant-index {@link Pap#wordAt}/{@link Pap#refAt}
+ * calls and installed straight into {@code f.w}/{@code f.r} alongside the
+ * call arguments, {@code f.next} is set to {@code pap.fun}, and the shared
+ * {@link #finishEnter} tail replicates the {@link Pap#enterWithVoid} family
+ * lane-clearing/fuel discipline exactly. Generated classes have no fields,
+ * no {@code <clinit>} and no mutable static state (INV-RTS-003); they bind
+ * no {@link Info} (the fun is read off the {@link Pap} at enter time), so a
+ * collected specialization retains no guest state.
+ *
+ * <p>Bounds (docs/operations/RESOURCE-BUDGETS.md class-emission cap):
+ * profiling tracks at most {@link #MAX_TRACKED_SHAPES} distinct shapes and
+ * the JVM emits at most {@link #MAX_SPECIALIZATIONS} hidden classes; past
+ * the cap every shape falls back to the unspecialized {@link Apply} /
+ * {@code fast*} paths refusal-free. Counters use identity semantics
+ * throughout (a {@link Con} dictionary is keyed by reference, never by
+ * value).
+ */
+public final class PapSpecializer {
+  private PapSpecializer() {}
+
+  /** Saturating calls per shape before a hidden class is synthesized. */
+  public static final int HOT_THRESHOLD = 512;
+
+  /**
+   * Hard cap on synthesized hidden classes per JVM. Adversarial dynamic
+   * shapes can never cause unbounded metaspace growth: past the cap every
+   * shape keeps the unspecialized path.
+   */
+  public static final int MAX_SPECIALIZATIONS = 256;
+
+  /** Bound on distinct profiled shapes (heap only; emits no classes). */
+  static final int MAX_TRACKED_SHAPES = 1024;
+
+  /** Miss sentinel for the {@code tryEnter*} hooks (matches Apply convention). */
+  public static final int MISS = Integer.MIN_VALUE;
+
+  /** Apply-site ids, one per hidden-class entrypoint / fast path. */
+  public static final int SITE_VOID = 0;
+  public static final int SITE_REF = 1;
+  public static final int SITE_WORD = 2;
+  public static final int SITE_RR = 3;
+  public static final int SITE_RW = 4;
+  public static final int SITE_WR = 5;
+  public static final int SITE_WW = 6;
+
+  private static final String[] SITE_METHOD =
+      {"enterVoid", "enterRef", "enterWord", "enterRR", "enterRW", "enterWR", "enterWW"};
+
+  private static final String[] SITE_FAST =
+      {"fastVoid", "fastRef", "fastWord", "fastRR", "fastRW", "fastWR", "fastWW"};
+
+  private static final String[] SITE_APPLY =
+      {"applyVoid", "applyRef", "applyWord", "applyRR", "applyRW", "applyWR", "applyWW"};
+
+  /** New formal arguments each site supplies: words. */
+  private static int siteNewWords(int site) {
+    return switch (site) {
+      case SITE_VOID, SITE_REF, SITE_RR -> 0;
+      case SITE_WORD, SITE_RW, SITE_WR -> 1;
+      case SITE_WW -> 2;
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  /** New formal arguments each site supplies: refs. */
+  private static int siteNewRefs(int site) {
+    return switch (site) {
+      case SITE_VOID, SITE_WORD, SITE_WW -> 0;
+      case SITE_REF, SITE_RW, SITE_WR -> 1;
+      case SITE_RR -> 2;
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  /** Formal arguments each site supplies (saturating arityLeft). */
+  static int siteArity(int site) {
+    return switch (site) {
+      case SITE_VOID, SITE_REF, SITE_WORD -> 1;
+      case SITE_RR, SITE_RW, SITE_WR, SITE_WW -> 2;
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  /** Map an {@link ApplyBootstrap} fast-path name to its site id, or -1. */
+  public static int siteForFastName(String fastName) {
+    for (int i = 0; i < SITE_FAST.length; i++) {
+      if (SITE_FAST[i].equals(fastName)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // ------------------------------------------------------------ profiling
+
+  /**
+   * One profiled shape: identity on {@code fun} and the optional captured
+   * dictionary, value equality on the lane counts.
+   */
+  private static final class HotKey {
+    final Info fun;
+    final int cw;
+    final int cr;
+    final Object dict;
+    private final int hash;
+
+    HotKey(Info fun, int cw, int cr, Object dict) {
+      this.fun = fun;
+      this.cw = cw;
+      this.cr = cr;
+      this.dict = dict;
+      int h = System.identityHashCode(fun);
+      h = h * 31 + cw;
+      h = h * 31 + cr;
+      h = h * 31 + System.identityHashCode(dict);
+      this.hash = h;
+    }
+
+    ClassKey classKey() {
+      return new ClassKey(fun, cw, cr);
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (!(o instanceof HotKey k)) {
+        return false;
+      }
+      return k.fun == fun && k.cw == cw && k.cr == cr && k.dict == dict;
+    }
+  }
+
+  /** Hidden-class identity: one class per captured shape, shared across dictionaries. */
+  private record ClassKey(Info fun, int cw, int cr) {}
+
+  /** One synthesized specialization: the unloadable class plus raw per-site handles. */
+  private static final class Specialization {
+    final ClassKey key;
+    final Class<?> clazz;
+    final MethodHandle[] sites;
+
+    Specialization(ClassKey key, Class<?> clazz, MethodHandle[] sites) {
+      this.key = key;
+      this.clazz = clazz;
+      this.sites = sites;
+    }
+
+    MethodHandle siteHandle(int site) {
+      return sites[site];
+    }
+  }
+
+  private static final ConcurrentHashMap<HotKey, AtomicLong> COUNTERS = new ConcurrentHashMap<>();
+  private static final ConcurrentHashMap<ClassKey, Specialization> SPECS = new ConcurrentHashMap<>();
+  private static final Set<HotKey> REFUSED = ConcurrentHashMap.newKeySet();
+  private static final LongAdder SPECIALIZED_INVOCATIONS = new LongAdder();
+  private static final AtomicLong NEXT_CLASS_ID = new AtomicLong();
+  private static final Object GEN_LOCK = new Object();
+
+  /** Set once {@link #MAX_SPECIALIZATIONS} classes exist; later shapes stay unspecialized. */
+  private static volatile boolean capExhausted;
+  /** Master switch (startup A/B and test seam); default on. */
+  private static volatile boolean enabled = true;
+
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /**
+   * The captured constant dictionary identity for {@code pap}: the
+   * reference in {@code r0} when exactly one reference is captured and it
+   * is an immutable {@link Con} dictionary or a static {@link Pap},
+   * otherwise null. Keyed by reference identity, never retained beyond the
+   * bounded profiler/specialization tables.
+   */
+  public static Object dictionaryOf(Pap pap) {
+    if (pap.refCount() == 1) {
+      Object r0 = pap.refAt(0);
+      if (r0 instanceof Con || r0 instanceof Pap) {
+        return r0;
+      }
+    }
+    return null;
+  }
+
+  /** Count one saturating observation of {@code pap}'s shape, synthesizing at threshold. */
+  public static void observe(Pap pap) {
+    if (!enabled || pap == null) {
+      return;
+    }
+    Info fun = pap.fun;
+    if (fun == null) {
+      return;
+    }
+    HotKey key = new HotKey(fun, pap.wordCount(), pap.refCount(), dictionaryOf(pap));
+    AtomicLong c = COUNTERS.get(key);
+    if (c == null) {
+      if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
+        return;
+      }
+      AtomicLong fresh = new AtomicLong();
+      AtomicLong raced = COUNTERS.putIfAbsent(key, fresh);
+      c = raced != null ? raced : fresh;
+    }
+    long n = c.incrementAndGet();
+    if (n == HOT_THRESHOLD) {
+      ensureSpecialized(key);
+    }
+  }
+
+  /** Count one observation of an unknown apply target (no-op unless it is a {@link Pap}). */
+  public static void observeTarget(Object target) {
+    if (target instanceof Pap pap) {
+      observe(pap);
+    } else if (target instanceof Info info && info.kind == Abi.FUNCTION) {
+      observeFun(info);
+    }
+  }
+
+  /** Count one observation of a bare function value (zero captures, no dictionary). */
+  public static void observeFun(Info fun) {
+    if (!enabled || fun == null) {
+      return;
+    }
+    HotKey key = new HotKey(fun, 0, 0, null);
+    AtomicLong c = COUNTERS.get(key);
+    if (c == null) {
+      if (COUNTERS.size() >= MAX_TRACKED_SHAPES) {
+        return;
+      }
+      AtomicLong fresh = new AtomicLong();
+      AtomicLong raced = COUNTERS.putIfAbsent(key, fresh);
+      c = raced != null ? raced : fresh;
+    }
+    long n = c.incrementAndGet();
+    if (n == HOT_THRESHOLD) {
+      ensureSpecialized(key);
+    }
+  }
+
+  private static void ensureSpecialized(HotKey key) {
+    if (REFUSED.contains(key)) {
+      return;
+    }
+    synchronized (GEN_LOCK) {
+      ClassKey ck = key.classKey();
+      if (SPECS.containsKey(ck) || REFUSED.contains(key)) {
+        return;
+      }
+      if (capExhausted || SPECS.size() >= MAX_SPECIALIZATIONS) {
+        capExhausted = true;
+        REFUSED.add(key);
+        return;
+      }
+      try {
+        SPECS.put(ck, synthesize(ck));
+      } catch (Throwable t) {
+        REFUSED.add(key);
+      }
+    }
+  }
+
+  // ------------------------------------------------- hidden-class synthesis
+
+  private static final ClassDesc FIBER_CD = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc PAP_CD = ClassDesc.of("ghcjvm.rts.Pap");
+  private static final ClassDesc INFO_CD = ClassDesc.of("ghcjvm.rts.Info");
+  private static final ClassDesc SPEC_CD = ClassDesc.of("ghcjvm.rts.PapSpecializer");
+  private static final ClassDesc OBJECT_CD = ClassDesc.of("java.lang.Object");
+  private static final ClassDesc LONG_ARR_CD = ClassDesc.ofDescriptor("[J");
+  private static final ClassDesc REF_ARR_CD = ClassDesc.ofDescriptor("[Ljava/lang/Object;");
+  private static final ClassDesc INT_CD = ClassDesc.ofDescriptor("I");
+
+  private static final String[] SITE_DESC = {
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;Ljava/lang/Object;)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;J)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;Ljava/lang/Object;Ljava/lang/Object;)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;Ljava/lang/Object;J)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;JLjava/lang/Object;)I",
+    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Pap;JJ)I",
+  };
+
+  private static final MethodType[] SITE_RAW_TYPE = {
+    MethodType.methodType(int.class, Fiber.class, Pap.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, Object.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, long.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, Object.class, Object.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, Object.class, long.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, long.class, Object.class),
+    MethodType.methodType(int.class, Fiber.class, Pap.class, long.class, long.class),
+  };
+
+  private static final MethodTypeDesc WORD_AT_MTD = MethodTypeDesc.ofDescriptor("(I)J");
+  private static final MethodTypeDesc REF_AT_MTD =
+      MethodTypeDesc.ofDescriptor("(I)Ljava/lang/Object;");
+  private static final MethodTypeDesc FINISH_MTD =
+      MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;II)I");
+
+  private static void pushInt(CodeBuilder cob, int v) {
+    switch (v) {
+      case 0 -> cob.iconst_0();
+      case 1 -> cob.iconst_1();
+      case 2 -> cob.iconst_2();
+      case 3 -> cob.iconst_3();
+      case 4 -> cob.iconst_4();
+      case 5 -> cob.iconst_5();
+      default -> {
+        if (v >= -128 && v <= 127) {
+          cob.bipush(v);
+        } else {
+          cob.sipush(v);
+        }
+      }
+    }
+  }
+
+  private static Specialization synthesize(ClassKey ck) throws Throwable {
+    int id = (int) (NEXT_CLASS_ID.getAndIncrement() & 0x7fffffff);
+    ClassDesc name = ClassDesc.of("ghcjvm.rts.PapSpec" + id);
+    byte[] bytes =
+        ClassFile.of()
+            .build(
+                name,
+                clb -> {
+                  clb.withFlags(0x0010 | 0x0020);
+                  clb.withSuperclass(OBJECT_CD);
+                  // Private no-arg constructor (well-formedness; the class is never instantiated).
+                  clb.withMethod(
+                      "<init>",
+                      MethodTypeDesc.ofDescriptor("()V"),
+                      0x0002,
+                      mb ->
+                          mb.withCode(
+                              cob -> {
+                                cob.aload(0);
+                                cob.invokespecial(
+                                    OBJECT_CD, "<init>", MethodTypeDesc.ofDescriptor("()V"));
+                                cob.return_();
+                              }));
+                  for (int site = 0; site < 7; site++) {
+                    int s = site;
+                    clb.withMethod(
+                        SITE_METHOD[s],
+                        MethodTypeDesc.ofDescriptor(SITE_DESC[s]),
+                        0x0001 | 0x0008,
+                        mb -> mb.withCode(cob -> emitEnter(cob, s, ck.cw(), ck.cr())));
+                  }
+                });
+    // No ClassOption.STRONG: unloadable as soon as the handles below are collected.
+    MethodHandles.Lookup hidden = MethodHandles.lookup().defineHiddenClass(bytes, true);
+    Class<?> clazz = hidden.lookupClass();
+    MethodHandle[] handles = new MethodHandle[7];
+    for (int site = 0; site < 7; site++) {
+      handles[site] = hidden.findStatic(clazz, SITE_METHOD[site], SITE_RAW_TYPE[site]);
+    }
+    return new Specialization(ck, clazz, handles);
+  }
+
+  /**
+   * Emit one {@code enter*} body: unrolled constant-index installs of the
+   * {@code cw}/{@code cr} captured lanes plus this site's new arguments,
+   * {@code f.next = pap.fun}, then the shared {@link #finishEnter} tail.
+   * Straight-line code: no branches, no loops, no static reads.
+   */
+  private static void emitEnter(CodeBuilder cob, int site, int cw, int cr) {
+    for (int i = 0; i < cw; i++) {
+      cob.aload(0);
+      cob.getfield(FIBER_CD, "w", LONG_ARR_CD);
+      pushInt(cob, i);
+      cob.aload(1);
+      pushInt(cob, i);
+      cob.invokevirtual(PAP_CD, "wordAt", WORD_AT_MTD);
+      cob.lastore();
+    }
+    for (int i = 0; i < cr; i++) {
+      cob.aload(0);
+      cob.getfield(FIBER_CD, "r", REF_ARR_CD);
+      pushInt(cob, i);
+      cob.aload(1);
+      pushInt(cob, i);
+      cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
+      cob.aastore();
+    }
+    int slot = 2;
+    int wi = cw;
+    int ri = cr;
+    int nw = siteNewWords(site);
+    int nr = siteNewRefs(site);
+    // New-lane application order per site: RR/RW/WR/WW carry two lanes.
+    boolean[] isWord = siteLaneKinds(site);
+    for (boolean wordLane : isWord) {
+      if (wordLane) {
+        cob.aload(0);
+        cob.getfield(FIBER_CD, "w", LONG_ARR_CD);
+        pushInt(cob, wi++);
+        cob.lload(slot);
+        slot += 2;
+        cob.lastore();
+      } else {
+        cob.aload(0);
+        cob.getfield(FIBER_CD, "r", REF_ARR_CD);
+        pushInt(cob, ri++);
+        cob.aload(slot);
+        slot += 1;
+        cob.aastore();
+      }
+    }
+    cob.aload(0);
+    cob.aload(1);
+    cob.getfield(PAP_CD, "fun", INFO_CD);
+    cob.putfield(FIBER_CD, "next", INFO_CD);
+    cob.aload(0);
+    pushInt(cob, cw + nw);
+    pushInt(cob, cr + nr);
+    cob.invokestatic(SPEC_CD, "finishEnter", FINISH_MTD);
+    cob.ireturn();
+  }
+
+  /** New-lane kinds in application order for each site (true = word lane). */
+  private static boolean[] siteLaneKinds(int site) {
+    return switch (site) {
+      case SITE_VOID -> new boolean[0];
+      case SITE_REF -> new boolean[] {false};
+      case SITE_WORD -> new boolean[] {true};
+      case SITE_RR -> new boolean[] {false, false};
+      case SITE_RW -> new boolean[] {false, true};
+      case SITE_WR -> new boolean[] {true, false};
+      case SITE_WW -> new boolean[] {true, true};
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  /**
+   * Register-install tail shared by every hidden entrypoint: replicates the
+   * {@link Pap#enterWithVoid} family lane-clearing and fuel discipline
+   * exactly (fast mode debits one fuel and yields at zero; checking or
+   * default mode clears the unused tail; fast non-checking nulls
+   * {@code r[0]} when no reference lane is live).
+   */
+  public static int finishEnter(Fiber f, int wLen, int rLen) {
+    if (!FAST_RUNTIME || f.checking) {
+      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+    } else if (rLen == 0) {
+      f.r[0] = null;
+    }
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  // ------------------------------------------------------- hot-path hooks
+
+  private static boolean usableSite(
+      Pap pap, Info fun, int site, int cw, int cr) {
+    if (pap.arityLeft != siteArity(site)) {
+      return false;
+    }
+    int tw = cw + siteNewWords(site);
+    int tr = cr + siteNewRefs(site);
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return false;
+    }
+    return tw <= Abi.REGISTER_CAPACITY && tr <= Abi.REGISTER_CAPACITY;
+  }
+
+  /** Saturating void apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterVoid(Fiber f, Pap pap) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_VOID, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_VOID).invokeExact(f, pap);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating reference apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterRef(Fiber f, Pap pap, Object arg) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_REF, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_REF).invokeExact(f, pap, arg);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating word apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterWord(Fiber f, Pap pap, long w) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_WORD, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_WORD).invokeExact(f, pap, w);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating RR apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterRR(Fiber f, Pap pap, Object a0, Object a1) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_RR, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_RR).invokeExact(f, pap, a0, a1);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating RW apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterRW(Fiber f, Pap pap, Object a0, long a1) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_RW, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_RW).invokeExact(f, pap, a0, a1);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating WR apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterWR(Fiber f, Pap pap, long a0, Object a1) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_WR, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_WR).invokeExact(f, pap, a0, a1);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  /** Saturating WW apply through the hot specialization, or {@link #MISS}. */
+  public static int tryEnterWW(Fiber f, Pap pap, long a0, long a1) {
+    observe(pap);
+    Info fun = pap.fun;
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (!usableSite(pap, fun, SITE_WW, cw, cr)) {
+      return MISS;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return MISS;
+    }
+    try {
+      int st = (int) s.siteHandle(SITE_WW).invokeExact(f, pap, a0, a1);
+      SPECIALIZED_INVOCATIONS.increment();
+      return st;
+    } catch (Throwable t) {
+      REFUSED.add(new HotKey(fun, cw, cr, dictionaryOf(pap)));
+      return MISS;
+    }
+  }
+
+  // ------------------------------------------------- PIC guard-chain targets
+
+  /**
+   * Full shape tests for guarded {@link ApplyBootstrap} guard-chain targets:
+   * the Pap shape plus the entry's bound dictionary identity and saturating
+   * arity. Extra site arguments are ignored.
+   */
+  public static boolean testArityVoid(Fiber f, Object t, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityRef(Fiber f, Object t, Object a, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityWord(Fiber f, Object t, long w, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityRR(
+      Fiber f, Object t, Object a0, Object a1, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityRW(
+      Fiber f, Object t, Object a0, long a1, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityWR(
+      Fiber f, Object t, long a0, Object a1, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  public static boolean testArityWW(
+      Fiber f, Object t, long a0, long a1, Object dict, int arity) {
+    if (!(t instanceof Pap p) || p.arityLeft != arity) {
+      return false;
+    }
+    return dict == null || (p.refCount() == 1 && p.refAt(0) == dict);
+  }
+
+  /**
+   * The guarded guard-chain target for a hot shape on the named fast site,
+   * or null when no specialization serves it. The returned handle has
+   * exactly the site type: on a full-shape hit it runs the hidden class,
+   * otherwise it delegates to the matching {@link Apply} entrypoint with
+   * identical semantics. Installing it in the {@link ApplyBootstrap} PIC
+   * guard chain constant-folds the hidden {@link MethodHandle} for C2.
+   */
+  public static MethodHandle siteTargetFor(
+      String fastName, Info fun, int cw, int cr, Object dict, int arityLeft, MethodType siteType) {
+    int site = siteForFastName(fastName);
+    if (site < 0 || arityLeft != siteArity(site)) {
+      return null;
+    }
+    int tw = cw + siteNewWords(site);
+    int tr = cr + siteNewRefs(site);
+    if (fun == null || tw != fun.wordArgs || tr != fun.refArgs) {
+      return null;
+    }
+    if (tw > Abi.REGISTER_CAPACITY || tr > Abi.REGISTER_CAPACITY) {
+      return null;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    if (s == null) {
+      return null;
+    }
+    try {
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      MethodHandle raw = s.siteHandle(site).asType(siteType);
+      MethodHandle test =
+          lookup.findStatic(
+              PapSpecializer.class,
+              "testArity" + SITE_METHOD[site].substring("enter".length()),
+              testTypeFor(site));
+      // Bind the trailing (dict, arityLeft), whatever the site arity is.
+      MethodHandle boundTest =
+          MethodHandles.insertArguments(test, test.type().parameterCount() - 2, dict, arityLeft);
+      MethodHandle fallback = lookup.findStatic(Apply.class, SITE_APPLY[site], siteType);
+      return MethodHandles.guardWithTest(boundTest, raw, fallback);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static MethodType testTypeFor(int site) {
+    return switch (site) {
+      case SITE_VOID -> MethodType.methodType(
+          boolean.class, Fiber.class, Object.class, Object.class, int.class);
+      case SITE_REF -> MethodType.methodType(
+          boolean.class, Fiber.class, Object.class, Object.class, Object.class, int.class);
+      case SITE_WORD -> MethodType.methodType(
+          boolean.class, Fiber.class, Object.class, long.class, Object.class, int.class);
+      case SITE_RR -> MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
+          Object.class, Object.class, int.class);
+      case SITE_RW -> MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
+          long.class, Object.class, int.class);
+      case SITE_WR -> MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
+          Object.class, Object.class, int.class);
+      case SITE_WW -> MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
+          long.class, Object.class, int.class);
+      default -> throw new IllegalArgumentException("bad site " + site);
+    };
+  }
+
+  // ----------------------------------------------------------------- seams
+
+  /** Whether a hot specialization currently serves {@code (fun, cw, cr)}. */
+  public static boolean isSpecialized(Info fun, int cw, int cr) {
+    if (fun == null) {
+      return false;
+    }
+    return SPECS.containsKey(new ClassKey(fun, cw, cr));
+  }
+
+  /** The hidden class serving {@code (fun, cw, cr)}, or null. */
+  public static Class<?> hiddenClassFor(Info fun, int cw, int cr) {
+    if (fun == null) {
+      return null;
+    }
+    Specialization s = SPECS.get(new ClassKey(fun, cw, cr));
+    return s == null ? null : s.clazz;
+  }
+
+  /** Live observation count for a shape (dictionary-aware). */
+  public static long countFor(Info fun, int cw, int cr, Object dict) {
+    if (fun == null) {
+      return 0L;
+    }
+    AtomicLong c = COUNTERS.get(new HotKey(fun, cw, cr, dict));
+    return c == null ? 0L : c.get();
+  }
+
+  /** Number of synthesized hidden classes currently retained. */
+  public static int specializationCount() {
+    return SPECS.size();
+  }
+
+  /** Number of distinct shapes currently profiled. */
+  public static int trackedShapeCount() {
+    return COUNTERS.size();
+  }
+
+  /** Whether the {@link #MAX_SPECIALIZATIONS} cap has been reached. */
+  public static boolean capExhausted() {
+    return capExhausted;
+  }
+
+  /** Hidden-class invocations served so far (test observable). */
+  public static long specializedHits() {
+    return SPECIALIZED_INVOCATIONS.sum();
+  }
+
+  /** Drop one shape's specialization (models CallSite collection for unload tests). */
+  public static void releaseShape(Info fun, int cw, int cr, Object dict) {
+    if (fun == null) {
+      return;
+    }
+    SPECS.remove(new ClassKey(fun, cw, cr));
+    REFUSED.remove(new HotKey(fun, cw, cr, dict));
+  }
+
+  /** Enable or disable hot-shape profiling (startup A/B and test seam). */
+  public static void setEnabledForTests(boolean on) {
+    enabled = on;
+  }
+
+  /** Clear all profiler and specialization state (test seam). */
+  public static void resetForTests() {
+    synchronized (GEN_LOCK) {
+      COUNTERS.clear();
+      SPECS.clear();
+      REFUSED.clear();
+      SPECIALIZED_INVOCATIONS.reset();
+      capExhausted = false;
+      enabled = true;
+    }
+  }
+
+}

@@ -1110,6 +1110,11 @@ public final class Apply {
       if (direct != Integer.MIN_VALUE) {
         return direct;
       }
+      // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+      int specialized = PapSpecializer.tryEnterWord(f, pap, w);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
       return Pap.enterWithWord(f, pap, w);
     }
     int drained = drainApply(f, pap, HEAD_WORD, w, null);
@@ -1137,6 +1142,11 @@ public final class Apply {
       int direct = tryDirectRef(f, pap, arg);
       if (direct != Integer.MIN_VALUE) {
         return direct;
+      }
+      // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+      int specialized = PapSpecializer.tryEnterRef(f, pap, arg);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
       }
       return Pap.enterWithRef(f, pap, arg);
     }
@@ -1368,6 +1378,11 @@ public final class Apply {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterRR(f, pap, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int wLen = pap.wordCount();
     int nr = pap.refCount();
@@ -1391,6 +1406,11 @@ public final class Apply {
     int direct = tryDirectRW(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
+    }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterRW(f, pap, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
@@ -1417,6 +1437,11 @@ public final class Apply {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterWR(f, pap, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
     int nr = pap.refCount();
@@ -1441,6 +1466,11 @@ public final class Apply {
     int direct = tryDirectWW(f, pap, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
+    }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterWW(f, pap, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
     int nw = pap.wordCount();
@@ -1502,6 +1532,11 @@ public final class Apply {
         if (direct != Integer.MIN_VALUE) {
           return direct;
         }
+        // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+        int specialized = PapSpecializer.tryEnterVoid(f, pap);
+        if (specialized != Integer.MIN_VALUE) {
+          return specialized;
+        }
         return Pap.enterWithVoid(f, pap);
       }
       int drained = drainApply(f, pap, HEAD_VOID, 0L, null);
@@ -1525,6 +1560,11 @@ public final class Apply {
         int direct = tryDirectVoid(f, pap);
         if (direct != Integer.MIN_VALUE) {
           return direct;
+        }
+        // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+        int specialized = PapSpecializer.tryEnterVoid(f, pap);
+        if (specialized != Integer.MIN_VALUE) {
+          return specialized;
         }
         return Pap.enterWithVoid(f, pap);
       }

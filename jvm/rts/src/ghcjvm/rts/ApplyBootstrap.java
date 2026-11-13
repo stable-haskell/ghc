@@ -106,8 +106,14 @@ public final class ApplyBootstrap {
    * different {@code arityLeft} (a consumed trailing {@code void} costs
    * arity but no lanes), so the key keeps the arity to route each shape to
    * the right target.
+   *
+   * <p>W15-1: {@code dict} is the optional captured constant {@code Con}/{@code
+   * Pap} dictionary identity (see {@link PapSpecializer#dictionaryOf}),
+   * compared by reference. Two PAPs can share {@code (fun, cw, cr,
+   * arityLeft)} across dictionaries, so the key keeps the dictionary to let
+   * each hot dictionary fold its own guarded specialization target.
    */
-  private record Entry(Info fun, int cw, int cr, int arityLeft, MethodHandle test) {}
+  private record Entry(Info fun, int cw, int cr, int arityLeft, Object dict, MethodHandle test) {}
 
   /** Per-site PIC state; mutated only under its own monitor. */
   private abstract static sealed class Pic
@@ -362,6 +368,11 @@ public final class ApplyBootstrap {
         return direct;
       }
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterVoid(f, p);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     return Pap.enterWithVoid(f, p);
   }
 
@@ -377,6 +388,11 @@ public final class ApplyBootstrap {
     int direct = tryDirectRef(f, p, fun, arg);
     if (direct != Integer.MIN_VALUE) {
       return direct;
+    }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
     }
     return Pap.enterWithRef(f, p, arg);
   }
@@ -394,6 +410,11 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     return Pap.enterWithWord(f, p, arg);
   }
 
@@ -409,6 +430,11 @@ public final class ApplyBootstrap {
     int direct = tryDirectRR(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
+    }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterRR(f, p, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
     }
     return enterRRRegisters(f, p, fun, a0, a1);
   }
@@ -426,6 +452,11 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterRW(f, p, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     return enterRWRegisters(f, p, fun, a0, a1);
   }
 
@@ -442,6 +473,11 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterWR(f, p, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
     return enterWRRegisters(f, p, fun, a0, a1);
   }
 
@@ -457,6 +493,11 @@ public final class ApplyBootstrap {
     int direct = tryDirectWW(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
       return direct;
+    }
+    // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
+    int specialized = PapSpecializer.tryEnterWW(f, p, a0, a1);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
     }
     return enterWWRegisters(f, p, fun, a0, a1);
   }
@@ -1367,11 +1408,12 @@ public final class ApplyBootstrap {
   }
 
   /** Cacheable Pap shape, or null for Thunk/Con/other targets (fallback only). */
-  private record Shape(Info fun, int cw, int cr, int arityLeft) {}
+  private record Shape(Info fun, int cw, int cr, int arityLeft, Object dict) {}
 
   private static Shape shapeOf(Object target) {
     if (target instanceof Pap p && p.fun != null) {
-      return new Shape(p.fun, p.wordCount(), p.refCount(), p.arityLeft);
+      return new Shape(p.fun, p.wordCount(), p.refCount(), p.arityLeft,
+          PapSpecializer.dictionaryOf(p));
     }
     return null;
   }
@@ -1381,6 +1423,9 @@ public final class ApplyBootstrap {
       MethodType fastType, String directName, MethodType directType, String applyName,
       MethodType applyType)
       throws Throwable {
+    // W15-1: every fallback miss feeds the hot-shape profiler (threshold
+    // synthesis happens here; guard hits are counted in the fast* paths).
+    PapSpecializer.observeTarget(target);
     Shape shape = shapeOf(target);
     if (shape == null) {
       return;
@@ -1408,7 +1453,8 @@ public final class ApplyBootstrap {
       if (e.fun() == shape.fun()
           && e.cw() == shape.cw()
           && e.cr() == shape.cr()
-          && e.arityLeft() == shape.arityLeft()) {
+          && e.arityLeft() == shape.arityLeft()
+          && e.dict() == shape.dict()) {
         return;
       }
     }
@@ -1425,7 +1471,9 @@ public final class ApplyBootstrap {
     int bindPos = testType.parameterCount() - 3;
     MethodHandle boundTest =
         MethodHandles.insertArguments(test, bindPos, shape.fun(), shape.cw(), shape.cr());
-    st.entries.add(new Entry(shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), boundTest));
+    st.entries.add(
+        new Entry(
+            shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), shape.dict(), boundTest));
     // W13-4: bind the constant Info fun into the trailing parameter of the
     // fast handle, whatever the site arity is, so the callee is a
     // compile-time constant inside the guarded fast branch (C2/GraalVM can
@@ -1448,6 +1496,15 @@ public final class ApplyBootstrap {
       Entry e = st.entries.get(i);
       MethodHandle boundTarget = directTargetFor(
           fastName, fast, fastBindPos, direct, directType, e);
+      // W15-1: a hot hidden-class specialization replaces the fast/direct
+      // guard target (its own guard re-checks arity and dictionary identity
+      // and falls back to Apply with identical semantics on mismatch, so C2
+      // constant-folds the hidden MethodHandle in the PIC guard chain).
+      MethodHandle specialized = PapSpecializer.siteTargetFor(
+          fastName, e.fun(), e.cw(), e.cr(), e.dict(), e.arityLeft(), st.site.type());
+      if (specialized != null) {
+        boundTarget = specialized;
+      }
       chain = MethodHandles.guardWithTest(e.test(), boundTarget, chain);
     }
     st.site.setTarget(chain);
