@@ -405,9 +405,18 @@ final class Codegen {
    * {@link Thunk#stateAcquire} and {@link Thunk#payload} are the public
    * JMM acquire reads (INV-RTS-004) mirroring {@code Thunk.enter}: a
    * settled {@link Thunk#INDIRECTION} over a {@link Con} dispatches inline.
+   * W19-3 adds the single-acquire form below; new emission prefers it.
    */
   static final MethodTypeDesc MT_THUNK_STATE_ACQUIRE = MethodTypeDesc.of(CD_int);
   static final MethodTypeDesc MT_THUNK_PAYLOAD = MethodTypeDesc.of(CD_Object);
+  /**
+   * W19-3 single-acquire WHNF peek: one {@code STATE_OR_PAYLOAD.getAcquire}
+   * read replaces the {@code stateAcquire}/{@code payload} pair (ADR 0013
+   * multiplexes state and payload into one reference, so one acquire can
+   * never tear). Null means unevaluated, black-holed, or a null-payload
+   * indirection — all slow-path cases, exactly as before.
+   */
+  static final MethodTypeDesc MT_THUNK_UNWRAP = MethodTypeDesc.of(CD_Object);
   static final MethodTypeDesc MT_PAP_INIT =
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
@@ -11790,9 +11799,10 @@ final class Codegen {
         // dispatches inline with every local intact, so a recursive call in
         // tail position still sees this method's loop head.
         // W8-3 Cause B: a settled evaluated-thunk indirection over a Con
-        // takes the same fast edge. stateAcquire/payload are the public
-        // acquire reads (INV-RTS-004, mirroring Thunk.enter); anything else
-        // (unevaluated, black-holed, raising, suspended, or non-Con payload)
+        // takes the same fast edge. unwrapWhnfOrNull is the single public
+        // acquire read (W19-3; INV-RTS-004, mirroring Thunk.enter): one
+        // getAcquire replaces the old stateAcquire/payload pair, and null
+        // (unevaluated, black-holed, raising, suspended, or null-payload)
         // keeps the slow path below with its update frames and black-hole
         // semantics (INV-RTS-002). No safe point is crossed on the fast edge.
         m.inlinedCases++;
@@ -11805,21 +11815,18 @@ final class Codegen {
         Label slow = cb.newLabel();
         Label go = cb.newLabel();
         // Normalize first: an evaluated-thunk indirection over any payload
-        // is replaced by its payload (acquire reads, INV-RTS-004); anything
-        // else rides through unchanged. Exactly one instanceof-Con follows,
-        // so the W3-1 per-split shape is unchanged.
+        // is replaced by its payload (one acquire read, INV-RTS-004);
+        // anything else rides through unchanged. Exactly one instanceof-Con
+        // follows, so the W3-1 per-split shape is unchanged.
         load(target, cb);
         cb.instanceOf(CD_THUNK);
         cb.ifeq(notThunk);
         load(target, cb);
         cb.checkcast(CD_THUNK);
-        cb.invokevirtual(CD_THUNK, "stateAcquire", MT_THUNK_STATE_ACQUIRE);
-        cb.ldc(Thunk.INDIRECTION);
-        cb.if_icmpne(slow);
-        load(target, cb);
-        cb.checkcast(CD_THUNK);
-        cb.invokevirtual(CD_THUNK, "payload", MT_THUNK_PAYLOAD);
+        cb.invokevirtual(CD_THUNK, "unwrapWhnfOrNull", MT_THUNK_UNWRAP);
         cb.astore(dispatch.slot());
+        cb.aload(dispatch.slot());
+        cb.ifnull(slow);
         cb.goto_(check);
         cb.labelBinding(notThunk);
         load(target, cb);
