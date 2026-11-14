@@ -189,6 +189,52 @@ public final class Fiber implements Stack {
   private int maxR;
 
   /**
+   * W17-4 range-unwind side stack: one entry per pushed frame whose {@link
+   * Code} overrides {@link Code#unwind} (see {@link #isUnwindSpecial}), in
+   * push order. Each entry records the exact {@code (wsp, rsp)} just past
+   * the frame's {@link Info} slot plus the {@link Info} itself, so a
+   * synchronous {@code raise#} can jump {@code (wsp, rsp)} directly from
+   * one special frame to the next, bulk-clearing the skipped
+   * default-unwind (Case/Apply) slots in between. Ordinary return frames
+   * never touch these arrays: zero overhead on the hot normal-call path
+   * beyond the {@link #isUnwindSpecial} identity chain in {@link
+   * #pushInfo}. Lazily allocated on the first special push; pops never
+   * trim (entries with {@code specialRsp > rsp} are dropped lazily by the
+   * next record or unwind). Cleared wholesale whenever the bank identity
+   * changes ({@link #spillSegment}, {@link #restoreSegment}, {@link
+   * #releaseDoneStorage}).
+   *
+   * <p>Completeness (INV-STACK-002): every {@link Code#unwind} override in
+   * the RTS is recognised by {@link #isUnwindSpecial} — the 16 override
+   * sites are enumerated there. The fast loop bulk-skips a range only
+   * after verifying the target slot still holds the recorded {@link Info},
+   * and bails to the frame-by-frame dispatcher loop on any mismatch, so
+   * an unrecognised frame can never be silently skipped.
+   */
+  private int[] specialWsp;
+  private int[] specialRsp;
+  private Info[] specialInfo;
+  private int specialTop;
+  /**
+   * W17-4 observability: number of bulk-skip jumps executed by {@link
+   * #unwindRangeFast} on this fiber. Nonzero proves the range-unwind fast
+   * path engaged (a frame-by-frame unwind never touches this). Package
+   * visible for the W17-4 audit test; single-carrier only, never a
+   * semantic root.
+   */
+  long unwindFastJumps;
+  /**
+   * W17-4 pooled reusable root {@link StmTxn} (fiber-private). A committed
+   * or aborted root transaction is reset and stashed here by {@link
+   * StmTxn#finish} instead of being dropped; {@link StmTxn#acquire}
+   * reuses it, so steady-state {@code atomically} loops allocate no
+   * transaction object. Fiber-private: no sharing, no locks, survives
+   * capability migration. Nested ({@code orElse}/{@code catchStm})
+   * children stay heap-allocated.
+   */
+  StmTxn stmTxnCache;
+
+  /**
    * Read-only view of live explicit-stack storage for {@link StackClone}.
    * The arrays are the live lanes, not copies: the reader must copy what it
    * keeps, never mutate through this view, and never retain the view or the
@@ -237,6 +283,7 @@ public final class Fiber implements Stack {
     wsp = 0;
     rsp = 0;
     rhw = 0;
+    clearSpecials();
     committedW = 0;
     committedR = 0;
     maxW = 0;
@@ -300,6 +347,7 @@ public final class Fiber implements Stack {
     }
     wsp -= dropWords;
     rsp -= dropRefs;
+    trimSpecials();
   }
 
   /**
@@ -756,6 +804,7 @@ public final class Fiber implements Stack {
     wsp = 0;
     rsp = 0;
     rhw = 0;
+    clearSpecials();
     rs[rsp++] = prev;
     rs[rsp++] = UnderflowFrame.frame();
     rhw = rsp;
@@ -776,6 +825,7 @@ public final class Fiber implements Stack {
     wsp = prev.wsp;
     rsp = prev.rsp;
     rhw = prev.rhw;
+    clearSpecials();
     recomputeMax();
   }
 
@@ -806,6 +856,95 @@ public final class Fiber implements Stack {
       rhw = p;
     }
     framesPushed++;
+    noteSpecialPush(i);
+  }
+
+  /**
+   * W17-4: whether {@code i} carries an unwind effect beyond the default
+   * pop-and-raise ({@link Code#unwind}). Covers every override in the RTS
+   * (16 sites): the singletons are recognised by exact {@link Info}
+   * identity, every {@code Stop} arity by {@link Abi#STOP} kind, the
+   * multi-geometry {@link AnnotateStackFrame} by code type, and the two
+   * private-nested classes ({@code ApStack$ResumeMarker}, {@code
+   * Scheduler$FinalizerReturn}) by code class name. Anything else uses
+   * the inherited default and is bulk-skippable. Package-private for the
+   * W17-4 audit test.
+   */
+  static boolean isUnwindSpecial(Info i) {
+    if (i == null) {
+      return false;
+    }
+    if (i == ThunkUpdate.frame()
+        || i == CatchFrame.frame()
+        || i == CatchFrame.compiledFrame()
+        || i == MaskFrame.frame()
+        || i == AtomicallyFrame.frame()
+        || i == AtomicallyRestartFrame.frame()
+        || i == CatchRetryFrame.frame()
+        || i == CatchStmFrame.frame()
+        || i == UnderflowFrame.frame()
+        || i == StmCatchOps.R0Seed.frame()
+        || i == Thunk.EnterUpdatee.frame()
+        || i == AsyncResume.frame()
+        || i == AnnotateStackFrame.frame()) {
+      return true;
+    }
+    if (i.kind == Abi.STOP) {
+      // Every Stop arity (per-arity Info, shared singleton Code).
+      return true;
+    }
+    if (i.code instanceof AnnotateStackFrame) {
+      // frameFor(word, ref) geometries share the override.
+      return true;
+    }
+    return isPrivateUnwindSpecial(i);
+  }
+
+  /** Code-class-name fallback for unwind frames hidden in private nested classes. */
+  private static boolean isPrivateUnwindSpecial(Info i) {
+    String n = i.code.getClass().getName();
+    return "ghcjvm.rts.ApStack$ResumeMarker".equals(n)
+        || "ghcjvm.rts.Scheduler$FinalizerReturn".equals(n);
+  }
+
+  /** Record a special-frame push on the range-unwind side stack (W17-4). */
+  private void noteSpecialPush(Info i) {
+    if (!isUnwindSpecial(i)) {
+      return;
+    }
+    trimSpecials();
+    int[] sw = specialWsp;
+    if (sw == null) {
+      specialWsp = new int[16];
+      specialRsp = new int[16];
+      specialInfo = new Info[16];
+      sw = specialWsp;
+    } else if (specialTop == sw.length) {
+      int n = sw.length * 2;
+      specialWsp = Arrays.copyOf(sw, n);
+      specialRsp = Arrays.copyOf(specialRsp, n);
+      specialInfo = Arrays.copyOf(specialInfo, n);
+    }
+    specialWsp[specialTop] = wsp;
+    specialRsp[specialTop] = rsp;
+    specialInfo[specialTop] = i;
+    specialTop++;
+  }
+
+  /** Drop side-stack entries above the current top (popped frames). */
+  private void trimSpecials() {
+    while (specialTop > 0 && specialRsp[specialTop - 1] > rsp) {
+      specialTop--;
+      specialInfo[specialTop] = null;
+    }
+  }
+
+  /** Forget the whole side stack when bank identity changes (spill/restore/reset). */
+  private void clearSpecials() {
+    if (specialTop > 0) {
+      Arrays.fill(specialInfo, 0, specialTop, null);
+      specialTop = 0;
+    }
   }
 
   public long popW() {
@@ -1422,11 +1561,143 @@ public final class Fiber implements Stack {
     return Abi.FAULT;
   }
 
-  /** Start a synchronous unwind. Does not throw. */
+  /**
+   * Arm a synchronous unwind. Does not throw; always returns {@link
+   * Abi#RAISE} with {@link #raised} set (the dispatcher loop performs the
+   * handler install).
+   *
+   * <p>W17-4: when the stack is a single flat segment with no prompts ever
+   * pushed and a {@code Catch} handler is reachable, the raise first runs
+   * the range-unwind pre-pass inline ({@link #unwindRangeFast}), jumping
+   * directly between unwind-special frames above the handler and leaving
+   * the handler frame on top for the dispatcher loop. The per-frame
+   * effects are identical to the frame-by-frame loop (every visited
+   * special runs its real {@link Code#unwind}; skipped frames are exactly
+   * the default pop-and-raise ones), only the per-frame dispatch overhead
+   * is gone. Handler-less trajectories (and any ineligible or ambiguous
+   * state) skip the pre-pass entirely, so the arm-then-drive contract —
+   * stack untouched except by the pre-pass above the handler, {@link
+   * #raised} intact — holds exactly as before.
+   */
   public int raise(HsException ex) {
     deliveringAsync = false;
     raised = ex;
-    return Abi.RAISE;
+    return unwindRangeFast();
+  }
+
+  /**
+   * W17-4 synchronous range pre-unwind to the nearest {@code Catch}
+   * handler, in {@code O(unwind-special frames)}.
+   *
+   * <p>Uses the {@link #pushInfo} side stack to jump {@code (wsp, rsp)}
+   * from one special frame ({@code Update}/{@code Mask}/{@code
+   * Atomically}/{@code Prompt}/STM/segment-link/stop frames, see {@link
+   * #isUnwindSpecial}) directly to the next, bulk-clearing the skipped
+   * default-unwind {@code Case}/{@code Apply} slots with one {@link
+   * #clearRefs} range, and stops with the {@code Catch} handler frame on
+   * top — the dispatcher loop then performs the handler install itself.
+   * Every special frame above the handler still runs its exact {@link
+   * Code#unwind} override in bottom-to-top order — blackhole updates (ADR
+   * 0013 L3/L4), mask restores, STM abort/retry, prompt transparency, and
+   * segment restores are preserved verbatim — so the observable behavior
+   * matches the frame-by-frame dispatcher unwind loop step for step.
+   *
+   * <p>Always returns {@link Abi#RAISE} with {@link #raised} intact (a
+   * non-RAISE status from a visited custom unwind, e.g. an STM park, is
+   * the only exception, exactly as the slow loop would produce it).
+   * Handler-less stacks — and, conservatively, checking mode, armed async
+   * delivery, ever-pushed prompts (CoW/shared-prefix risk), segmented
+   * stacks, or any side-stack entry failing its slot-identity check —
+   * bail with the stack left well-formed for the dispatcher loop.
+   */
+  private int unwindRangeFast() {
+    if (checking || deliveringAsync) {
+      return Abi.RAISE;
+    }
+    if (!RtsSwitchPoints.isNoPrompts()) {
+      return Abi.RAISE;
+    }
+    if (!isTopSegmentOnly()) {
+      return Abi.RAISE;
+    }
+    trimSpecials();
+    if (!hasCatchEntry()) {
+      // Handler-less trajectory: leave the stack fully untouched for the
+      // frame-by-frame loop (manual unwind drivers observe the armed
+      // state exactly as before).
+      return Abi.RAISE;
+    }
+    for (;;) {
+      if (deliveringAsync) {
+        return Abi.RAISE;
+      }
+      if (rsp == 0) {
+        // The handler entry proved stale and the stack drained: same
+        // outcome the slow loop reaches, via the slow loop.
+        return Abi.RAISE;
+      }
+      trimSpecials();
+      if (specialTop == 0) {
+        return Abi.RAISE;
+      }
+      int top = specialTop - 1;
+      int targetRsp = specialRsp[top];
+      int targetWsp = specialWsp[top];
+      Info target = specialInfo[top];
+      if (target == null || targetRsp <= 0 || targetRsp > rsp || targetWsp > wsp) {
+        return Abi.RAISE;
+      }
+      if (rs[targetRsp - 1] != target) {
+        // Stale entry (frame popped, slot reused by a default frame):
+        // drop it and continue from the next entry down.
+        specialInfo[top] = null;
+        specialTop = top;
+        continue;
+      }
+      if (target == CatchFrame.frame() || target == CatchFrame.compiledFrame()) {
+        if (targetRsp == rsp) {
+          // The handler is on top: stop and let the dispatcher loop
+          // install it (arm-then-drive contract preserved).
+          return Abi.RAISE;
+        }
+        // Default-unwind frames above the handler: bulk-skip them, then
+        // re-resolve (the handler's slots are verified again below).
+        clearRefs(rs, targetRsp, rsp);
+        rsp = targetRsp;
+        wsp = targetWsp;
+        unwindFastJumps++;
+        continue;
+      }
+      if (targetRsp < rsp) {
+        // Default-unwind frames above the special: bulk-skip them. Word
+        // slots hold no references (same as discardWords); the reference
+        // range is nulled exactly like per-slot popR (INV-HEAP-002).
+        clearRefs(rs, targetRsp, rsp);
+        rsp = targetRsp;
+        wsp = targetWsp;
+        unwindFastJumps++;
+      }
+      // The special frame is on top: pop its entry and run its real unwind.
+      specialInfo[top] = null;
+      specialTop = top;
+      int status = target.code.unwind(this);
+      if (status == Abi.RAISE) {
+        continue;
+      }
+      return status;
+    }
+  }
+
+  /** Whether a {@code Catch} handler entry is currently tracked (caller trims first). */
+  private boolean hasCatchEntry() {
+    Info direct = CatchFrame.frame();
+    Info compiled = CatchFrame.compiledFrame();
+    for (int i = 0; i < specialTop; i++) {
+      if (specialInfo[i] == direct || specialInfo[i] == compiled) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
