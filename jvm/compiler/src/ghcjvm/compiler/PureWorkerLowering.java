@@ -1205,7 +1205,6 @@ final class PureWorkerLowering {
                 }
               }
             }
-            }
           }
           Rep r = laneOf(a.rhs(), inner);
           if (r == null) {
