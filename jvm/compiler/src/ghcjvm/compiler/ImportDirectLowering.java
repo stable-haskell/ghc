@@ -4,6 +4,7 @@ package ghcjvm.compiler;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
@@ -326,8 +327,9 @@ public final class ImportDirectLowering {
    *       may be unevaluated {@code Thunk}s.
    * </ol>
    *
-   * <p>Binder keys carry ordinals for locals and internal tops, so shadowing
-   * cannot confuse the set: equal keys name the same binding occurrence.
+   * <p>Local binder ordinals reset per top-level closure, so equal local keys
+   * across sibling closures name distinct occurrences: a key is WHNF only
+   * when every same-key use in the document is a WHNF position (W17-HF3).
    */
   public static boolean isProvablyWhnf(Doc doc, String binderKey) {
     if (doc == null || binderKey == null) {
@@ -337,10 +339,79 @@ public final class ImportDirectLowering {
       return false;
     }
     OptFacts facts = optFactsFor(doc, binderKey);
-    if (facts != null && facts.whnf()) {
+    // W17-HF3: a 0-arg Closure (local Thunk or top-level Caf) is instanceof
+    // Thunk on the JVM until entered, so a frontend whnf fact must NOT elide
+    // its first tail-var entry probe (TL-9B). Closures with 1+ args (function
+    // values like go) are still WHNF via their fact.
+    if (facts != null && facts.whnf() && !isZeroArgClosureBind(doc, binderKey)) {
       return true;
     }
     return whnfBinders(doc).contains(binderKey);
+  }
+
+  /**
+   * True when some binding of {@code binderKey} in the document has a 0-arg
+   * {@code Closure} RHS: a local {@code Thunk} or a top-level {@code Caf}.
+   * Searches nested {@code LetE} bindings too, since those also file facts.
+   */
+  private static boolean isZeroArgClosureBind(Doc doc, String binderKey) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup group) {
+        for (Bind bind : group.binds()) {
+          if (bindHitsZeroArgClosure(bind, binderKey)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean bindHitsZeroArgClosure(Bind bind, String binderKey) {
+    if (bind == null) {
+      return false;
+    }
+    if (bind.binder() != null && bind.binder().id() != null
+        && binderKey.equals(bind.binder().id().key())
+        && bind.rhs() instanceof Closure cl
+        && cl.args().isEmpty()) {
+      return true;
+    }
+    return exprHitsZeroArgClosure(bind.rhs(), binderKey);
+  }
+
+  private static boolean exprHitsZeroArgClosure(Object node, String binderKey) {
+    return switch (node) {
+      case Closure cl -> exprHitsZeroArgClosure(cl.body(), binderKey);
+      case ConRhs ignored -> false;
+      case App ignored -> false;
+      case LitE ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE tick -> exprHitsZeroArgClosure(tick.body(), binderKey);
+      case LetE let -> {
+        for (Bind bind : let.binds()) {
+          if (bindHitsZeroArgClosure(bind, binderKey)) {
+            yield true;
+          }
+        }
+        yield exprHitsZeroArgClosure(let.body(), binderKey);
+      }
+      case CaseE c -> {
+        if (exprHitsZeroArgClosure(c.scrut(), binderKey)) {
+          yield true;
+        }
+        for (Alt alt : c.alts()) {
+          if (exprHitsZeroArgClosure(alt.rhs(), binderKey)) {
+            yield true;
+          }
+        }
+        yield false;
+      }
+      case Bind bind -> bindHitsZeroArgClosure(bind, binderKey);
+      case null -> false;
+      default -> false;
+    };
   }
 
   /** Lazily computed per-document WHNF binder set (identity-keyed cache). */
@@ -353,54 +424,121 @@ public final class ImportDirectLowering {
     if (hit != null) {
       return hit;
     }
-    Set<String> out = new HashSet<>();
+    // W17-HF3: local binder ordinals reset to 0 per top-level closure, so a
+    // key like the rendering of ("v", "ds", 0) can name a WHNF case binder in
+    // one function and a lazy formal in another. Candidates poisoned by any
+    // lazy or duplicated use are removed before freezing.
+    Set<String> whnfCandidates = new HashSet<>();
+    Set<String> nonWhnfBinders = new HashSet<>();
+    Set<String> seenLocalBinders = new HashSet<>();
+    Set<String> duplicateLocalBinders = new HashSet<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup group) {
         for (Bind bind : group.binds()) {
-          collectBindWhnf(bind, out);
+          collectBindWhnf(bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
+              duplicateLocalBinders);
         }
       } else if (item instanceof StringItem) {
         // String literals are static byte arrays, never entered; nothing to add.
       }
     }
-    Set<String> frozen = Set.copyOf(out);
+    whnfCandidates.removeAll(nonWhnfBinders);
+    whnfCandidates.removeAll(duplicateLocalBinders);
+    Set<String> frozen = Set.copyOf(whnfCandidates);
     WHNF_CACHE.put(ref, frozen);
     return frozen;
   }
 
-  private static void collectBindWhnf(Bind bind, Set<String> out) {
-    if (bind.rhs() instanceof ConRhs) {
-      out.add(bind.binder().id().key());
+  private static void recordBindSite(Binder b, Set<String> seenLocalBinders,
+      Set<String> duplicateLocalBinders) {
+    if (b == null || b.id() == null || !b.id().isLocal()) {
+      return;
     }
-    collectExprWhnf(bind.rhs(), out);
+    String k = b.id().key();
+    if (!seenLocalBinders.add(k)) {
+      duplicateLocalBinders.add(k);
+    }
   }
 
-  private static void collectExprWhnf(Object node, Set<String> out) {
+  private static void collectBindWhnf(Bind bind, Set<String> whnfCandidates,
+      Set<String> nonWhnfBinders, Set<String> seenLocalBinders,
+      Set<String> duplicateLocalBinders) {
+    if (bind == null) {
+      return;
+    }
+    recordBindSite(bind.binder(), seenLocalBinders, duplicateLocalBinders);
+    if (bind.binder() != null && bind.binder().id() != null) {
+      String k = bind.binder().id().key();
+      if (bind.rhs() instanceof ConRhs) {
+        whnfCandidates.add(k);
+      } else if (bind.rhs() instanceof Closure cl) {
+        if (cl.args().isEmpty()) {
+          // A 0-arg Closure (local Thunk or top-level Caf) is instanceof
+          // Thunk until entered: never WHNF.
+          nonWhnfBinders.add(k);
+        }
+        for (Binder arg : cl.args()) {
+          recordBindSite(arg, seenLocalBinders, duplicateLocalBinders);
+          if (arg != null && arg.id() != null) {
+            // Closure formals are lazy until proven otherwise.
+            nonWhnfBinders.add(arg.id().key());
+          }
+        }
+      }
+    }
+    collectExprWhnf(bind.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+        duplicateLocalBinders);
+  }
+
+  private static void collectExprWhnf(Object node, Set<String> whnfCandidates,
+      Set<String> nonWhnfBinders, Set<String> seenLocalBinders,
+      Set<String> duplicateLocalBinders) {
     switch (node) {
-      case Closure cl -> collectExprWhnf(cl.body(), out);
+      case Closure cl -> collectExprWhnf(cl.body(), whnfCandidates, nonWhnfBinders,
+          seenLocalBinders, duplicateLocalBinders);
       case ConRhs ignored -> {}
       case App ignored -> {}
       case LitE ignored -> {}
       case ConE ignored -> {}
       case OpE ignored -> {}
-      case TickE tick -> collectExprWhnf(tick.body(), out);
+      case TickE tick -> collectExprWhnf(tick.body(), whnfCandidates, nonWhnfBinders,
+          seenLocalBinders, duplicateLocalBinders);
       case LetE let -> {
         for (Bind bind : let.binds()) {
-          collectBindWhnf(bind, out);
+          collectBindWhnf(bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
+              duplicateLocalBinders);
         }
-        collectExprWhnf(let.body(), out);
+        collectExprWhnf(let.body(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+            duplicateLocalBinders);
       }
       case CaseE c -> {
-        // The case binder names the evaluated scrutinee: WHNF in the alts.
+        // The case binder names the evaluated scrutinee: WHNF in the alts,
+        // but only when the case can actually evaluate (non-empty alts).
         // Data-alternative binders are deliberately NOT added: constructor
         // fields are lazy closures and may be unevaluated Thunks (D1).
-        out.add(c.binder().id().key());
-        collectExprWhnf(c.scrut(), out);
+        recordBindSite(c.binder(), seenLocalBinders, duplicateLocalBinders);
+        if (c.binder() != null && c.binder().id() != null) {
+          if (c.alts().isEmpty()) {
+            nonWhnfBinders.add(c.binder().id().key());
+          } else {
+            whnfCandidates.add(c.binder().id().key());
+          }
+        }
+        collectExprWhnf(c.scrut(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+            duplicateLocalBinders);
         for (Alt alt : c.alts()) {
-          collectExprWhnf(alt.rhs(), out);
+          for (Binder ab : alt.binders()) {
+            recordBindSite(ab, seenLocalBinders, duplicateLocalBinders);
+            if (ab != null && ab.id() != null) {
+              nonWhnfBinders.add(ab.id().key());
+            }
+          }
+          collectExprWhnf(alt.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+              duplicateLocalBinders);
         }
       }
-      case Bind bind -> collectBindWhnf(bind, out);
+      case Bind bind -> collectBindWhnf(bind, whnfCandidates, nonWhnfBinders,
+          seenLocalBinders, duplicateLocalBinders);
       case null -> {}
       default -> {
         // Future expression shapes default to no propagation (sound: the
