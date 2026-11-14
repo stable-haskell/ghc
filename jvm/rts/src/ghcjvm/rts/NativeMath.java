@@ -73,10 +73,14 @@ import java.util.Map;
  * as {@code /usr/lib/libSystem.B.dylib}. No {@code defaultLookup}, no
  * global search fallback, no arbitrary libraries, no JNI, no
  * {@code Unsafe}, no private APIs, no generated shim. The lookup arena is
- * the global arena (JVM lifetime, never closed). Downcalls carry no
- * {@link Linker.Option}: no {@code critical} (no proof that every call,
- * including huge-argument trig, is short enough) and no errno/state
- * capture. Native errno and the floating-point environment are neither
+ * the global arena (JVM lifetime, never closed). Downcalls bind with
+ * {@code Linker.Option.critical(false)} (W19-1; safe fallback to a plain
+ * downcall when the option is unavailable): every facade is a pure scalar
+ * leaf (no blocking, no upcalls into Haskell, descriptors carry only
+ * {@code double}/{@code float} with no heap access), and Haskell
+ * {@code Double#}/{@code Float#} primops never read C errno, so no errno or
+ * floating-point state capture is combined with the call. Native errno and
+ * the floating-point environment are neither
  * read nor preserved; primop results expose neither, and no native-state
  * parity beyond the returned value bits is promised.
  *
@@ -249,6 +253,16 @@ public final class NativeMath {
   private static volatile Binding nativeBinding;
 
   /**
+   * W19-1: how the bound downcalls were linked: {@code "critical(false)"}
+   * when the {@code critical(false)} link succeeded, {@code "standard"}
+   * when it fell back to a plain downcall, {@code null} until
+   * {@link #selectNativeProfile()} succeeds. Never cleared. Private
+   * observability for the Wave 19 check (read reflectively; the public
+   * surface stays the 34 operand lanes, per the confinement rule above).
+   */
+  private static volatile String boundDowncallMode;
+
+  /**
    * The frozen 34 binding rows ({@code symbol:carrier:arity}) as an
    * unmodifiable list. Pure metadata: available in every profile without
    * binding anything. Package-private: trusted in-package callers only.
@@ -346,6 +360,7 @@ public final class NativeMath {
     }
     MemorySegment[] addresses = new MemorySegment[TABLE.length];
     MethodHandle[] handles = new MethodHandle[TABLE.length];
+    boolean critical = true;
     for (int i = 0; i < TABLE.length; i++) {
       String name = NAMES[i];
       MemorySegment symbol = lookup.find(name).orElseThrow(
@@ -354,7 +369,11 @@ public final class NativeMath {
                   + name + " in " + LIBRARY_PATH));
       addresses[i] = symbol;
       try {
-        handles[i] = linker.downcallHandle(symbol, DESCRIPTORS[i]);
+        LinkResult linked = linkCritical(linker, symbol, DESCRIPTORS[i]);
+        handles[i] = linked.handle();
+        if (!linked.critical()) {
+          critical = false;
+        }
       } catch (IllegalCallerException e) {
         throw new IllegalStateException(
             "REFUSED: NativeMath native-profile selection denied while linking "
@@ -367,7 +386,32 @@ public final class NativeMath {
             e);
       }
     }
+    boundDowncallMode = critical ? "critical(false)" : "standard";
     return new Binding(addresses, handles);
+  }
+
+  /** One link attempt: the handle plus whether {@code critical(false)} applied. */
+  private record LinkResult(MethodHandle handle, boolean critical) {}
+
+  /**
+   * W19-1: link one scalar leaf with {@code critical(false)}, falling back
+   * to a plain downcall when the runtime rejects the option
+   * ({@code UnsupportedOperationException}/{@code IllegalArgumentException}).
+   * A restricted-call denial ({@code IllegalCallerException}) is never
+   * swallowed: it propagates to the REFUSED gate above. The fallback keeps
+   * exact call semantics; only the safepoint discipline differs.
+   */
+  // Restricted downcall link with options; same suppression idiom as
+  // FdWaitOps/IconvOps (the option-bearing overload is the restricted one).
+  @SuppressWarnings("restricted")
+  private static LinkResult linkCritical(
+      Linker linker, MemorySegment symbol, FunctionDescriptor descriptor) {
+    try {
+      return new LinkResult(
+          linker.downcallHandle(symbol, descriptor, Linker.Option.critical(false)), true);
+    } catch (UnsupportedOperationException | IllegalArgumentException e) {
+      return new LinkResult(linker.downcallHandle(symbol, descriptor), false);
+    }
   }
 
   private static MethodHandle handle(int index, String facade) {
