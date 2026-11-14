@@ -1,13 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""JDK 25 Project Leyden AOT-cache workflow for dynamic JVM-GHC JARs (W15-4).
+"""JDK 25 Project Leyden AOT-cache workflows for JVM-GHC programs.
 
-Two-step JEP 483/514/515 workflow on a dynamically linked executable JAR:
+Two workflows share this module (Wave 15-4 per-program, Wave 19-5 shared):
+
+Per-program (W15-4 CLI below): two-step JEP 483/514/515 workflow on a
+dynamically linked executable JAR:
 
   1. record:  ``java -XX:AOTMode=record -XX:AOTConfiguration=<out>/app.aotconf -jar <jar>``
   2. create:  ``java -XX:AOTMode=create -XX:AOTConfiguration=<out>/app.aotconf -XX:AOTCache=<out>/app.aot -jar <jar>``
   3. run:     ``java -XX:AOTCache=<out>/app.aot -jar <jar>`` (timed, N forks)
   4. compare: N timed baseline forks (``java -jar <jar>``) vs N cached forks.
+
+Shared RTS+``boot-archive`` cache (W19-5 library API below): the cache is
+recorded ONCE per suite over a content-hashed shared JAR (RTS classes +
+``boot-archive`` + ``bcprov``) with the ``ghcjvm.rts.AotWarmupMain``
+training entrypoint, then every downstream program runs with the appended
+``-cp`` prefix (``-cp <shared.jar>:<program.jar>
+-Dghcjvm.app.jar=<program.jar> ghcjvm.rts.JarMain``), which HotSpot maps
+against the same cache with zero per-program training overhead. The cache
+key hashes ``java -fullversion`` + the shared-JAR sha256 + the object
+header flag polarity (``-XX:+UseCompactObjectHeaders`` MUST match between
+``record``/``create`` and use), so a JDK or RTS/boot swap resolves to a
+different (absent) cache and falls back gracefully to uncached runs.
 
 Python here is repository validation/orchestration tooling (INV-COMP-006):
 never a dependency of a shipped compiler, launcher, or generated program.
@@ -24,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -229,3 +245,528 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---------------------------------------------------------------------------
+# Wave 19-5 shared RTS+boot-archive Leyden cache (library API).
+# ---------------------------------------------------------------------------
+#
+# Used by ``scripts/run_nofib.py`` (whole-process nofib), the cold-e2e bench
+# (``scripts/run_native_vs_jvm_bench.py``) via
+# :mod:`benchmarks/harness/compile_adapters.py`, and the thin launcher
+# (through the ``GHC_JVM_AOT_CACHE`` / ``GHC_JVM_SHARED_JAR`` environment
+# contract mirrored in ``ghcjvm_launcher.c`` and ``ghcjvm.rts.Reexec``).
+#
+# Content-hash key = ``SHA256("ghc-jvm-shared-leyden-v1" + NUL +
+# java -fullversion + NUL + shared-JAR sha256 + NUL + compact-bit)``.
+# The compact-headers bit is load-bearing: HotSpot refuses to map a cache
+# whose ``UseCompactObjectHeaders`` polarity differs from the runtime ones
+# (verified on Temurin 25.0.3), so record/create and use MUST agree.
+
+#: Environment contract (mirrors ``Reexec`` + ``ghcjvm_launcher.c``).
+AOT_CACHE_ENV = "GHC_JVM_AOT_CACHE"
+AOT_SHARED_ENV = "GHC_JVM_SHARED_JAR"
+AOT_DISABLE_ENV = "GHC_JVM_NO_AOT"
+AOT_CACHE_DIR_ENV = "GHC_JVM_AOT_CACHE_DIR"
+AOT_PROPERTY_OFF = "-Dghcjvm.aot=false"
+
+#: Cache entrypoint trained during record/create.
+AOT_WARMUP_MAIN = "ghcjvm.rts.AotWarmupMain"
+#: Program entrypoint for cached ``-cp`` launches.
+AOT_JAR_MAIN = "ghcjvm.rts.JarMain"
+
+#: Native access grant pinned at record/create AND every use. HotSpot
+#: archives ``jdk.module.enable.native.access`` into the cache and refuses
+#: to map when the use-time value differs (verified on Temurin 25.0.3), so
+#: both sides MUST carry the identical grant (every packaged/campaign
+#: launch does).
+AOT_NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
+
+#: AOT diagnostics routing pinned on every cached launch. HotSpot reports
+#: cache-load failures through Unified Logging (``stdout`` by default),
+#: which would pollute the program's byte-exact stdout on any graceful
+#: fallback; routing the ``aot`` tag to ``stderr`` keeps stdout clean
+#: while preserving the mapping proof in captured stderr.
+AOT_LOG_STDERR = "-Xlog:aot:stderr"
+
+#: Key domain separator (bump when the training workload changes shape).
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v1"
+
+#: Fixed ZIP timestamp for deterministic shared-JAR bytes.
+_SHARED_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
+
+#: Dependency entries kept from ``bcprov`` (mirrors
+#: ``ExecutableJarAssembler.depRaws``): library classes, multi-release
+#: versioned classes, and service registrations. Manifest, stale signing
+#: material, and module descriptors are skipped.
+_DEP_KEEP_PREFIXES = ("org/bouncycastle/", "META-INF/versions/", "META-INF/services/")
+
+
+def _aot_env_disabled() -> bool:
+    """Whether :env:`GHC_JVM_NO_AOT` disables the AOT dimension."""
+    value = os.environ.get(AOT_DISABLE_ENV, "").strip().lower()
+    return value in ("1", "true", "yes")
+
+
+def _compact_headers_enabled(extra_jvm_flags: list[str] | None = None) -> bool:
+    """Whether the shared cache must train with compact object headers.
+
+    Default on (mirroring ``Reexec.withJitDefaults``): ``GHCJVM_NO_COMPACT_HEADERS=1``
+    (also ``true``/``yes``) or an explicit ``-XX:-UseCompactObjectHeaders``
+    polarity opts out.
+    """
+    if os.environ.get("GHCJVM_NO_COMPACT_HEADERS", "").strip().lower() in (
+        "1", "true", "yes",
+    ):
+        return False
+    for flag in extra_jvm_flags or []:
+        if flag == "-XX:-UseCompactObjectHeaders":
+            return False
+    return True
+
+
+def _aot_property_disabled(extra_jvm_flags: list[str] | None = None) -> bool:
+    """Whether ``-Dghcjvm.aot=false`` is explicitly selected."""
+    return AOT_PROPERTY_OFF in (extra_jvm_flags or [])
+
+
+def aot_dimension_disabled(extra_jvm_flags: list[str] | None = None) -> bool:
+    """Graceful opt-out: env ``GHC_JVM_NO_AOT`` or ``-Dghcjvm.aot=false``."""
+    return _aot_env_disabled() or _aot_property_disabled(extra_jvm_flags)
+
+
+def is_graal_java(java: str) -> bool:
+    """Whether ``java`` identifies as a GraalVM runtime (no HotSpot AOTCache)."""
+    try:
+        proc = subprocess.run(
+            [java, "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+    return proc.returncode == 0 and "graal" in combined
+
+
+def java_fullversion(java: str, timeout_s: float = 60.0) -> str:
+    """The ``java -fullversion`` line (empty string when unresolvable)."""
+    try:
+        proc = subprocess.run(
+            [java, "-fullversion"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return f"{proc.stdout or ''}{proc.stderr or ''}".strip()
+
+
+def sha256_file(path: Path, *, chunk_bytes: int = 1 << 20) -> str:
+    """Hex SHA256 of a file (fail-closed on missing/unreadable input)."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(chunk_bytes)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def default_cache_dir() -> Path:
+    """Owned cache root: ``GHC_JVM_AOT_CACHE_DIR`` or ``~/.cache/ghc-jvm/aot``."""
+    override = os.environ.get(AOT_CACHE_DIR_ENV, "").strip()
+    if override:
+        return Path(override)
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        return Path(xdg) / "ghc-jvm" / "aot"
+    return Path.home() / ".cache" / "ghc-jvm" / "aot"
+
+
+def shared_cache_key(java: str, shared_jar: Path, *, compact: bool) -> str:
+    """Content-hash key binding JDK identity + shared-JAR bytes + headers.
+
+    The JDK fingerprint is the full ``java -fullversion`` text (a JDK swap
+    resolves to a different, absent key and falls back gracefully); the
+    ``compact`` bit mirrors the ``-XX:+UseCompactObjectHeaders`` polarity
+    used at record/create time.
+    """
+    import hashlib
+
+    fingerprint = java_fullversion(java)
+    if not fingerprint:
+        raise ValueError(f"cannot fingerprint JDK for AOT key: {java!r}")
+    jar_hash = sha256_file(shared_jar)
+    payload = "\0".join(
+        [SHARED_KEY_DOMAIN, fingerprint, jar_hash, "compact=1" if compact else "compact=0"]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def shared_jar_path(cache_dir: Path, key: str) -> Path:
+    """Canonical shared-JAR path for ``key`` (validated hex token)."""
+    if not key or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError(f"refused AOT key (want 64 lowercase hex chars): {key!r}")
+    return cache_dir / f"ghc-jvm-shared-{key}.jar"
+
+
+def shared_aot_path(cache_dir: Path, key: str) -> Path:
+    """Canonical shared ``.aot`` path for ``key``."""
+    if not key or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError(f"refused AOT key (want 64 lowercase hex chars): {key!r}")
+    return cache_dir / f"ghc-jvm-shared-{key}.aot"
+
+
+def _deterministic_info(name: str) -> "zipfile.ZipInfo":
+    import zipfile
+
+    info = zipfile.ZipInfo(filename=name, date_time=_SHARED_ZIP_DATE)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    return info
+
+
+def _read_dep_entries(bcprov_jar: Path) -> dict[str, bytes]:
+    """Filtered ``bcprov`` entries (mirror ``depRaws``)."""
+    import zipfile
+
+    kept: dict[str, bytes] = {}
+    with zipfile.ZipFile(bcprov_jar) as jar:
+        for item in jar.infolist():
+            if item.is_dir():
+                continue
+            name = item.filename
+            if name == "META-INF/MANIFEST.MF":
+                continue
+            if name == "module-info.class" or name.endswith("/module-info.class"):
+                continue
+            lower = name.lower()
+            if name.startswith("META-INF/") and (
+                name.endswith(".SF") or lower.endswith((".dsa", ".rsa", ".ec"))
+            ):
+                continue
+            if not name.startswith(_DEP_KEEP_PREFIXES):
+                continue
+            kept[name] = jar.read(name)
+    if not kept:
+        raise ValueError(f"dependency jar contributes no classes: {bcprov_jar}")
+    return kept
+
+
+def _read_boot_entries(boot_archive_jar: Path) -> dict[str, bytes]:
+    """Boot-archive entries minus the manifest (mirror ``bootRaws``)."""
+    import zipfile
+
+    entries: dict[str, bytes] = {}
+    with zipfile.ZipFile(boot_archive_jar) as jar:
+        for item in jar.infolist():
+            if item.is_dir() or item.filename == "META-INF/MANIFEST.MF":
+                continue
+            entries[item.filename] = jar.read(item.filename)
+    if not entries:
+        raise ValueError(f"boot archive contributes no entries: {boot_archive_jar}")
+    return entries
+
+
+def _read_rts_entries(rts_source: Path) -> dict[str, bytes]:
+    """RTS entries from a classes directory or an RTS jar."""
+    import zipfile
+
+    entries: dict[str, bytes] = {}
+    if rts_source.is_dir():
+        for path in sorted(rts_source.rglob("*")):
+            if path.is_file():
+                entries[path.relative_to(rts_source).as_posix()] = path.read_bytes()
+    elif rts_source.is_file() and rts_source.suffix == ".jar":
+        with zipfile.ZipFile(rts_source) as jar:
+            for item in jar.infolist():
+                if item.is_dir() or item.filename == "META-INF/MANIFEST.MF":
+                    continue
+                entries[item.filename] = jar.read(item.filename)
+    else:
+        raise ValueError(f"RTS source is neither a classes dir nor a jar: {rts_source}")
+    if not entries:
+        raise ValueError(f"RTS source contributes no entries: {rts_source}")
+    return entries
+
+
+def assemble_shared_jar(
+    rts_source: Path,
+    boot_archive_jar: Path,
+    bcprov_jar: Path,
+    out_path: Path,
+) -> Path:
+    """Assemble the deterministic shared RTS+boot+bcprov JAR (atomic write).
+
+    Layout mirrors :mod:`ExecutableJarAssembler`: every entry is kept under
+    its own path (duplicate paths across sources refuse); the manifest is
+    minimal with no ``Main-Class`` (the shared JAR is only ever the
+    ``-cp`` prefix, never ``-jar`` — executing it refuses loudly).
+    Returns ``out_path``.
+    """
+    import zipfile
+
+    entries: dict[str, bytes] = {}
+    for source_name, source_entries in (
+        ("rts", _read_rts_entries(rts_source)),
+        ("boot", _read_boot_entries(boot_archive_jar)),
+        ("dep", _read_dep_entries(bcprov_jar)),
+    ):
+        for name, data in source_entries.items():
+            if name in entries:
+                raise ValueError(
+                    f"duplicate zip entry across shared-jar sources: {name!r} ({source_name})"
+                )
+            entries[name] = data
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_name(out_path.name + ".tmp")
+    manifest = b"Manifest-Version: 1.0\r\nCreated-By: ghc-jvm-leyden-shared\r\n\r\n"
+    with zipfile.ZipFile(tmp_path, "w") as jar:
+        stored = zipfile.ZipInfo(filename="META-INF/MANIFEST.MF", date_time=_SHARED_ZIP_DATE)
+        stored.compress_type = zipfile.ZIP_STORED
+        stored.external_attr = 0o644 << 16
+        jar.writestr(stored, manifest)
+        for name in sorted(entries):
+            jar.writestr(_deterministic_info(name), entries[name])
+    tmp_path.replace(out_path)
+    return out_path
+
+
+def _acquire_cache_lock(lock_path: Path):
+    """Best-effort exclusive file lock (POSIX ``flock``; no-op fallback)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _locked():
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - POSIX-only environments
+            yield
+            return
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "w", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            except OSError:
+                pass
+            try:
+                yield
+            finally:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+
+    return _locked()
+
+
+def _check_aot_usable(aot_path: Path) -> bool:
+    try:
+        return aot_path.is_file() and aot_path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def ensure_shared_cache(
+    java: str,
+    shared_jar: Path,
+    cache_dir: Path,
+    *,
+    extra_jvm_flags: list[str] | None = None,
+    timeout_s: float = 600.0,
+) -> Path:
+    """Build (once, atomically) and return the shared ``.aot`` cache path.
+
+    No-op fast path when the content-hashed cache already exists. Record
+    and create both train ``ghcjvm.rts.AotWarmupMain --expect-boot`` on
+    exactly ``-cp <shared.jar>`` with the compact-headers polarity baked
+    into the key, so use-time flags MUST match (the argv builders below
+    enforce this). Concurrent processes serialize on a lockfile; the final
+    cache lands via temp file + atomic rename so readers never observe a
+    torn cache. Raises on training failure (fail-closed: a broken training
+    run never masquerades as a usable cache).
+    """
+    extra = list(extra_jvm_flags or [])
+    compact = _compact_headers_enabled(extra)
+    key = shared_cache_key(java, shared_jar, compact=compact)
+    aot_path = shared_aot_path(cache_dir, key)
+    if _check_aot_usable(aot_path):
+        return aot_path
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_dir / f"ghc-jvm-shared-{key}.lock"
+    with _acquire_cache_lock(lock_path):
+        if _check_aot_usable(aot_path):
+            return aot_path
+        # Caller ergonomics ride along, but the compact-headers polarity is
+        # pinned to the key and the native-access grant is pinned outright:
+        # record/create and every use observe the same object headers and
+        # module access (HotSpot maps nothing otherwise — verified). A
+        # conflicting caller grant fails closed instead of training a cache
+        # that could never map.
+        for flag in extra:
+            if flag.startswith("--enable-native-access=") and flag != AOT_NATIVE_ACCESS:
+                raise ValueError(
+                    f"refused conflicting native-access grant for AOT training: {flag!r} "
+                    f"(want {AOT_NATIVE_ACCESS})"
+                )
+        train_flags = list(extra)
+        if compact and "-XX:+UseCompactObjectHeaders" not in train_flags:
+            train_flags.append("-XX:+UseCompactObjectHeaders")
+        if not compact and "-XX:-UseCompactObjectHeaders" not in train_flags:
+            train_flags.append("-XX:-UseCompactObjectHeaders")
+        if AOT_NATIVE_ACCESS not in train_flags:
+            train_flags.append(AOT_NATIVE_ACCESS)
+        tmp_conf = aot_path.with_name(aot_path.name + ".aotconf.tmp")
+        tmp_aot = aot_path.with_name(aot_path.name + ".tmp")
+        for stale in (tmp_conf, tmp_aot):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        prefix = [java, *train_flags]
+        record = [*prefix,
+                  "-XX:AOTMode=record",
+                  f"-XX:AOTConfiguration={tmp_conf}",
+                  "-cp", str(shared_jar), AOT_WARMUP_MAIN, "--expect-boot"]
+        _run_training(record, timeout_s, "record", expect_marker=True)
+        if not _check_aot_usable(tmp_conf):
+            raise RuntimeError(f"Leyden record produced no configuration: {tmp_conf}")
+        create = [*prefix,
+                  "-XX:AOTMode=create",
+                  f"-XX:AOTConfiguration={tmp_conf}",
+                  f"-XX:AOTCache={tmp_aot}",
+                  "-cp", str(shared_jar), AOT_WARMUP_MAIN, "--expect-boot"]
+        # Create mode assembles the archive from the recorded
+        # configuration (HotSpot reports creation on stdout instead of
+        # running the training main), so only exit 0 + artifact count.
+        _run_training(create, timeout_s, "create", expect_marker=False)
+        if not _check_aot_usable(tmp_aot):
+            raise RuntimeError(f"Leyden create produced no AOT cache: {tmp_aot}")
+        tmp_aot.replace(aot_path)
+        try:
+            tmp_conf.unlink()
+        except OSError:
+            pass
+        return aot_path
+
+
+def _run_training(
+    argv: list[str], timeout_s: float, phase: str, *,
+    expect_marker: bool = True,
+) -> None:
+    """Run one training fork; fail closed on timeout/exit/stdout mismatch.
+
+    The ``record`` fork executes the training main (``aot-warmup-ok``
+    required); the ``create`` fork assembles the archive from the recorded
+    configuration (exit 0 + artifact required, marker not printed).
+    """
+    try:
+        proc = subprocess.run(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Leyden {phase} timed out after {timeout_s}s: {argv}") from exc
+    if proc.returncode != 0:
+        tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
+        raise RuntimeError(f"Leyden {phase} exit={proc.returncode}: {tail}")
+    if expect_marker and b"aot-warmup-ok" not in (proc.stdout or b""):
+        tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
+        raise RuntimeError(f"Leyden {phase} missing aot-warmup-ok: {tail}")
+
+
+def resolve_shared_cache(
+    java: str,
+    shared_jar: Path,
+    cache_dir: Path,
+    *,
+    extra_jvm_flags: list[str] | None = None,
+) -> Path | None:
+    """Return the usable shared ``.aot`` path, or None (graceful fallback).
+
+    None (zero warnings) when AOT is disabled (``GHC_JVM_NO_AOT`` /
+    ``-Dghcjvm.aot=false``), when ``java`` is GraalVM (HotSpot AOTCache
+    does not apply — preserves ``INV-COMP-003``), when explicit user
+    ``-XX:AOT*`` flags own the dimension, or when no cache was built for
+    this exact JDK + shared-JAR + header configuration (fingerprint
+    mismatch included).
+    """
+    extra = list(extra_jvm_flags or [])
+    if aot_dimension_disabled(extra):
+        return None
+    if any(
+        flag.startswith("-XX:AOTCache=")
+        or flag.startswith("-XX:AOTConfiguration=")
+        or flag.startswith("-XX:AOTMode=")
+        for flag in extra
+    ):
+        return None
+    if is_graal_java(java):
+        return None
+    try:
+        compact = _compact_headers_enabled(extra)
+        key = shared_cache_key(java, shared_jar, compact=compact)
+    except (ValueError, OSError):
+        return None
+    candidate = shared_aot_path(cache_dir, key)
+    return candidate if _check_aot_usable(candidate) else None
+
+
+def cached_program_argv(
+    java: str,
+    shared_jar: Path,
+    program_jar: Path,
+    aot_path: Path,
+    *,
+    jvm_flags: list[str] | None = None,
+    profile_flags: list[str] | None = None,
+    program_args: list[str] | None = None,
+    tmpdir: str | None = None,
+    main: str = AOT_JAR_MAIN,
+) -> list[str]:
+    """Launch argv mapping the shared cache (appended ``-cp`` prefix).
+
+    ``jvm_flags`` (ergonomics + validated extras, heap included) splice
+    before the cache flag; ``-XX:AOTCache`` + ``-cp <shared>:<program>``
+    + ``-Dghcjvm.app.jar=<program>`` + ``JarMain`` replace ``-jar``.
+    ``JarMain`` locates entry metadata and user modules in the program JAR
+    via ``-Dghcjvm.app.jar`` even though its own classes load from the
+    shared JAR first on the classpath.
+    """
+    argv: list[str] = [java, "-Xrs", "-Dghcjvm.reexec.xrs=true"]
+    if tmpdir is not None:
+        argv.append(f"-Djava.io.tmpdir={tmpdir}")
+    argv += list(profile_flags or [])
+    argv += [AOT_NATIVE_ACCESS]
+    argv += list(jvm_flags or [])
+    argv += [
+        f"-XX:AOTCache={aot_path}",
+        # Cache diagnostics to stderr: a graceful-fallback refusal must
+        # never pollute the program's byte-exact stdout (verified).
+        AOT_LOG_STDERR,
+        "-cp", f"{shared_jar}{os.pathsep}{program_jar}",
+        f"-Dghcjvm.app.jar={program_jar}",
+        main,
+        *(program_args or []),
+    ]
+    return argv
+
+
+def launcher_env_for_aot(aot_path: Path, shared_jar: Path) -> dict[str, str]:
+    """Environment for thin-launcher shared-cache mode (plus cache dir)."""
+    return {AOT_CACHE_ENV: str(aot_path), AOT_SHARED_ENV: str(shared_jar)}
+
