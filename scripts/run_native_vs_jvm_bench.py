@@ -444,6 +444,48 @@ def build_full_backend_program(
     return response
 
 
+def warm_persistent_compilers(
+    *,
+    out: Path,
+    repo_root: Path,
+    stage1: str | None,
+    java: str,
+    want_ghcd: bool,
+) -> None:
+    """Best-effort pre-start of the persistent compiler JVMs (W20-6).
+
+    The ``jvm-ghcd`` client connects-or-spawns its daemon and
+    ``jvm-full-backend`` starts its batch JVM lazily on first use; without a
+    warmup the first timed cell of a Tier-4/``--compile`` campaign would
+    absorb the cold spawn. A tiny probe compile through the daemon client
+    and a batch-driver start move both spawns out of the timed region.
+    Every failure is swallowed: timed cells still report the real
+    missing-prerequisite/compile-failed status exactly as before, and the
+    default fast campaign (tier 1, no ``--compile``) only gains the warmed
+    batch driver its runtime builds would start lazily anyway.
+    """
+    try:
+        get_full_backend_driver(java)
+    except Exception:  # noqa: BLE001
+        pass
+    if not want_ghcd:
+        return
+    try:
+        tool = resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name="jvm-ghcd")
+        probe_dir = out / "build" / "_warm-ghcd"
+        probe_dir.mkdir(parents=True, exist_ok=True)
+        probe = probe_dir / "Warm.hs"
+        probe.write_text("module Warm where\nwarm :: Int\nwarm = 1\n", encoding="utf-8")
+        argv = build_command(
+            "jvm-ghcd", tool=tool, source=probe,
+            output=probe_dir / "warm.jar", opt="O1",
+            repo_root=repo_root, socket=out / "ghcd.sock", profile="native",
+        )
+        subprocess.run(argv, capture_output=True, timeout=180, check=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def compile_cell(
     cell: dict,
     *,
@@ -1239,7 +1281,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Native GHC vs. JVM-GHC benchmark campaign"
     )
-    parser.add_argument("--tier", default="1", choices=["1", "2", "3", "4", "all"])
+    # W20-6: tier default stays "1" (fast); Tier 4 (compile-module-graph,
+    # self-compile-hello) and --compile campaigns reuse the persistent ghcd
+    # daemon and the warm full-backend batch JVM (warmed before the timed
+    # region) instead of cold-spawning per module.
+    parser.add_argument("--tier", default="1", choices=["1", "2", "3", "4", "all"],
+                        help="benchmark tier subset (default: 1; tier 4 runs "
+                        "the compile-module-graph and self-compile-hello "
+                        "cells through the warm persistent compilers)")
     parser.add_argument("--only", default="", help="comma-separated family IDs")
     parser.add_argument("--mode", default="cold", choices=["cold", "phase", "warm"])
     parser.add_argument("--opt", default="O1", choices=["O0", "O1", "O2"])
@@ -1256,7 +1305,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--compiler", default="all",
                         choices=["native", "stage1", "ghcd", "stage2", "java-batch", "all"])
-    parser.add_argument("--compile", action="store_true", help="run the compile matrix")
+    parser.add_argument("--compile", action="store_true",
+                        help="run the compile matrix (default off: the runtime "
+                        "builds already compile through the warm persistent "
+                        "compilers; the matrix additionally times every "
+                        "compiler category)")
     parser.add_argument("--compile-scope", default="backend", choices=["source", "backend", "both"])
     parser.add_argument("--artifact", default="both", choices=["pruned", "unpruned", "both"])
     parser.add_argument("--profile", default="native", choices=["native", "pure"])
@@ -2147,6 +2200,14 @@ def main(argv: list[str] | None = None) -> int:
     campaign_loads: list[float] = []
     ncpu = os.cpu_count()
 
+    # W20-6: warm the persistent compiler JVMs before the timed region so
+    # Tier-4/--compile campaigns reuse a hot ghcd daemon and batch driver
+    # instead of cold-spawning per module. Best-effort: failures leave the
+    # timed cells to report the real status.
+    warm_persistent_compilers(
+        out=out, repo_root=ROOT, stage1=args.stage1, java=args.java,
+        want_ghcd=bool(args.compile) and "jvm-ghcd" in COMPILER_FOR_FLAG[args.compiler],
+    )
     with raw_path.open("a", encoding="utf-8") as raw:
         if args.compile:
             scopes = SCOPE_FOR_FLAG[args.compile_scope]

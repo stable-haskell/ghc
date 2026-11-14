@@ -277,6 +277,15 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`SP_SINGLE_FIBER_UNBOUNDED` fuel/alloc elision + `<325B` `$direct` "
         "outlining + `Dispatcher` `pollFlags`, default Leyden `-XX:AOTCache`."
     ),
+    "wave-20": (
+        "Forensic tail-latency fixes: `ByteArray` 0-volatile `words[]` fast "
+        "path, `BigNatOps` direct `words[]` + Toom-3 + $O(1)$ `integerMod` + "
+        "`IS` loop/show fusion, `FfiDowncallBootstrap` `ConstantCallSite` + "
+        "`n <= 64` `memcmp`/`memcpy` intrinsics, lock-free `Thunk.publish`, "
+        "unpoisoned `$pure`/`$pureRec`, `Addr` loop hoisting + `$addr2` "
+        "primop fusion, curried `Pap` coalescing + `(cw <= 1, cr <= 2)` "
+        "`CombinatorSpecializer`."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
@@ -303,6 +312,8 @@ def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
 # The latest wave renders crisp ``#0f766e`` at full opacity / r=4; earlier
 # waves render semi-transparent at r=3. Add more entries if >12 NoFib
 # waves are ever ingested (the accessor wraps around).
+# W20-6: 22 distinct colors (was 18) so every ingested NoFib wave renders
+# distinctly before the accessor wraps around.
 WAVE_NOFIB_COLORS: list[str] = [
     "#94a3b8",
     "#64748b",
@@ -321,6 +332,10 @@ WAVE_NOFIB_COLORS: list[str] = [
     "#f87171",
     "#dc2626",
     "#db2777",
+    "#7c3aed",
+    "#a855f7",
+    "#0ea5e9",
+    "#14b8a6",
     "#0f766e",
 ]
 

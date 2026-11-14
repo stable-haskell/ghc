@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
+
+/**
+ * W20-6: coalesce multi-step unsaturated {@code Pap} chains.
+ *
+ * <p>Nested curried applications {@code let p1 = App(f, args1) in App(p1,
+ * args2)} allocate an intermediate {@code Pap} (plus its {@code long[]} /
+ * {@code Object[]} lanes) only to extend or saturate it on the very next
+ * instruction. When the local binding is used exactly once as the callee of
+ * the enclosing application, the pair fuses into a single multi-argument
+ * {@code App(f, args1 ++ args2)}, which lowers through the combined
+ * {@code Apply.applyRR/RW/WR/WW} entry points (or the stack-drain fold) with
+ * zero intermediate {@code Pap}.
+ *
+ * <p>Soundness: both applications are pure variable/literal applications, so
+ * argument evaluation order ({@code f}, then {@code args1}, then
+ * {@code args2}) is unchanged; the fused call goes through the same
+ * unknown-apply entry points whose arity/thunk/oversaturation semantics match
+ * sequential single-argument applies exactly. Fusion is refused when the
+ * inner callee needs an exact-arity call (local functions, joins, inline
+ * joins, the loop function), when the binder is used more than once, exported,
+ * or recursive, and when the right-hand side is not a thunk whose body is a
+ * direct application. Case scrutinees, alternatives and closure bodies are
+ * left to their own visits (each {@code LetE} is fused on emission), so this
+ * pass walks only the nested-{@code LetE}-body spine, capped at {@link
+ * #MAX_SPINE_FUSE} levels to keep compilation linear.
+ */
+public final class PapCoalesce {
+  private PapCoalesce() {}
+
+  /** Bound on nested single-use lets fused along one spine per visit. */
+  static final int MAX_SPINE_FUSE = 16;
+
+  /**
+   * Fuse single-use staged applications along the nested-{@code LetE} spine.
+   * Returns the replacement expression: a bare {@link App} when every spine
+   * level fused, a rebuilt {@link LetE} when only inner levels fused, or the
+   * identical input when nothing fused. {@code isKnownFun} names callee keys
+   * that require exact-arity calls and must never be fused across.
+   */
+  public static Expr coalesceLets(LetE let, Predicate<String> isKnownFun) {
+    List<LetE> spine = new ArrayList<>();
+    Expr cur = let;
+    while (cur instanceof LetE l
+        && l.binds().size() == 1
+        && !l.rec()
+        && spine.size() < MAX_SPINE_FUSE) {
+      spine.add(l);
+      cur = l.body();
+    }
+    Expr acc = cur;
+    boolean changed = false;
+    for (int i = spine.size() - 1; i >= 0; i--) {
+      LetE l = spine.get(i);
+      Expr fused = tryFuseSingle(l.binds().get(0), acc, isKnownFun);
+      if (fused != null) {
+        acc = fused;
+        changed = true;
+      } else if (changed) {
+        acc = new LetE(l.noEscape(), l.rec(), l.binds(), acc);
+      }
+    }
+    return changed ? acc : let;
+  }
+
+  /**
+   * Fuse one level: {@code b = \[] -> App(f, inner)} with body {@code
+   * App(b, outer)} becomes {@code App(f, inner ++ outer)}. Returns null when
+   * the shape or the single-use/side-effect conditions do not hold.
+   */
+  static Expr tryFuseSingle(Bind b, Expr body, Predicate<String> isKnownFun) {
+    if (!(body instanceof App outer)) {
+      return null;
+    }
+    Binder binder = b.binder();
+    String key = binder.id().key();
+    if (!outer.fun().key().equals(key)) {
+      return null;
+    }
+    if (binder.exported()) {
+      return null;
+    }
+    if (argsMention(outer.args(), key)) {
+      return null;
+    }
+    if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return null;
+    }
+    if (!(c.body() instanceof App inner)) {
+      return null;
+    }
+    String innerKey = inner.fun().key();
+    if (innerKey.equals(key) || argsMention(inner.args(), key)) {
+      return null;
+    }
+    if (isKnownFun.test(innerKey)) {
+      return null;
+    }
+    List<Arg> fused = new ArrayList<>(inner.args().size() + outer.args().size());
+    fused.addAll(inner.args());
+    fused.addAll(outer.args());
+    return new App(inner.fun(), List.copyOf(fused));
+  }
+
+  /** Whether any argument names {@code key} (more than the callee use). */
+  private static boolean argsMention(List<Arg> args, String key) {
+    for (Arg a : args) {
+      if (a instanceof VarArg v && v.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}

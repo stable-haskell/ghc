@@ -6638,13 +6638,31 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
+    // W20-6: fuse single-use staged unknown applications (let p1 =
+    // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
+    // region analysis, so the fused shape is what escape analysis and
+    // emission see. Fixed-arity callees (local functions, joins, inline
+    // joins, the loop function) keep their exact-arity calls.
+    Expr fusedRoot =
+        PapCoalesce.coalesceLets(
+            let,
+            key ->
+                m.fns.containsKey(key)
+                    || m.joins.containsKey(key)
+                    || m.inlineJoins.containsKey(key)
+                    || (m.loopFunction != null && m.loopFunction.key().equals(key)));
+    if (!(fusedRoot instanceof LetE fusedLet)) {
+      expr(fusedRoot, k, m);
+      return;
+    }
     // Wave 17-2: JSTG region escape analysis & constructor/closure
     // virtualization (pure JSTG rewrite, fail-closed): scalarizes
     // non-escaping join-carried constructors into tag+field formals, folds
     // known-constructor cases, sinks single cold escapes, and inlines
     // saturated local closures. Disabled by -Dghcjvm.regionEscape=false.
     emitLetInline(
-        RegionEscapeLowering.rewriteLet(let, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
+        RegionEscapeLowering.rewriteLet(
+            fusedLet, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
         k, m);
   }
 

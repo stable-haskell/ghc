@@ -372,7 +372,12 @@ public final class PapSpecializer {
     }
     // W16-2: feed the combinator-clone profiler where r0 is a dictionary
     // Con whose fields may hold function Paps (never stores guest heap).
-    CombinatorSpecializer.observePap(pap);
+    // W20-6: cheap pre-call arity/capture gate (the callee's own filter, so
+    // non-combinator callsites skip the helper invocation completely). Every
+    // ApplyBootstrap fast/fallback path reaches observePap through here.
+    if (CombinatorSpecializer.isCombinatorShape(pap)) {
+      CombinatorSpecializer.observePap(pap);
+    }
     if (dict == null && specFor(fun, cw, cr) != null) {
       // Already specialized on (fun, cw, cr): nothing left to count.
       return;
@@ -928,9 +933,10 @@ public final class PapSpecializer {
     int cw = pap.wordCount();
     int cr = pap.refCount();
     // W16-2: dictionary-method extraction clone first (stricter guard, direct
-    // combinator chain). MISS falls through to the shared-class path below;
-    // a callee throw propagates (never masked as MISS).
-    if (cw == 0 && cr == 1) {
+    // combinator chain). W20-6: widened to (cw <= 1, 1 <= cr <= 2) handler
+    // and dictionary-pair shapes. MISS falls through to the shared-class
+    // path below; a callee throw propagates (never masked as MISS).
+    if (cw <= 1 && cr >= 1 && cr <= 2) {
       int extracted = CombinatorSpecializer.tryExtractRef(f, pap, arg);
       if (extracted != MISS) {
         return extracted;
