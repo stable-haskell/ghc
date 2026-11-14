@@ -96,7 +96,7 @@ public final class Stm {
    */
   public static StmTxn.Outcome atomically(Fiber fiber, List<String> trace, Consumer<StmTxn> body) {
     while (true) {
-      StmTxn txn = new StmTxn(trace);
+      StmTxn txn = StmTxn.acquire(fiber, trace);
       try {
         body.accept(txn);
       } catch (RetrySignal r) {
@@ -155,7 +155,7 @@ public final class Stm {
   public static <T> Result<T> atomicallyValue(
       Fiber fiber, List<String> trace, Function<StmTxn, T> body) {
     while (true) {
-      StmTxn txn = new StmTxn(trace);
+      StmTxn txn = StmTxn.acquire(fiber, trace);
       T value;
       try {
         value = body.apply(txn);
@@ -191,7 +191,7 @@ public final class Stm {
 
   public static StmTxn.Outcome orElse(
       Fiber fiber, List<String> trace, Consumer<StmTxn> left, Consumer<StmTxn> right) {
-    StmTxn outer = new StmTxn(trace);
+    StmTxn outer = StmTxn.acquire(fiber, trace);
     StmTxn l = outer.beginOrElse();
     try {
       left.accept(l);
