@@ -1077,21 +1077,62 @@ public abstract class Con {
    * immutable values: they are never marked static and never gain an
    * owner edge. Out-of-range payloads (and null/non-{@code I#}
    * descriptors) allocate a fresh {@link W1} every call.
+   *
+   * <p>W16-6: the 384-entry lazy fill loop is outlined into {@link
+   * #initIntCacheSlow} so this hot seam carries no internal loop or
+   * allocation merge: HotSpot C2 inlines this method without seeing a
+   * {@code Phi(cachedBox, new W1)} allocation merge, and generated code
+   * never routes dynamic (non-constant) payloads through here at all
+   * (see {@code Codegen.allocate}: dynamic {@code I#} values compile to
+   * a direct {@code new Con.W1(info, w0)} so C2 scalar-replaces
+   * short-lived boxes instead of propagating the cache's {@code
+   * GlobalEscape} across the merge).
    */
   public static Con boxInt(Info info, long w0) {
     if (info != null && info.isIntLikeCon && w0 >= -128L && w0 <= 255L) {
       Con.W1[] cache = info.boxedStaticCache;
       if (cache == null) {
-        Con.W1[] fresh = new Con.W1[384];
-        for (int i = 0; i < fresh.length; i++) {
-          fresh[i] = new W1(info, (long) i - 128L);
-        }
-        info.boxedStaticCache = fresh;
-        cache = fresh;
+        cache = initIntCacheSlow(info);
       }
       return cache[(int) w0 + 128];
     }
     return new W1(info, w0);
+  }
+
+  /**
+   * W16-6 concrete-typed {@code I#} boxing seam: identical cache
+   * semantics and table sharing to {@link #boxInt}, but declared to
+   * return the concrete {@link W1} so call sites keep an exact static
+   * type (no abstract-{@code Con} merge, no downstream checkcast, better
+   * C2 type precision). Codegen emits this seam only for compile-time
+   * literals inside the cached range; dynamic payloads compile to a
+   * direct {@code new Con.W1(info, w0)} instead.
+   */
+  public static Con.W1 boxIntW1(Info info, long w0) {
+    if (info != null && info.isIntLikeCon && w0 >= -128L && w0 <= 255L) {
+      Con.W1[] cache = info.boxedStaticCache;
+      if (cache == null) {
+        cache = initIntCacheSlow(info);
+      }
+      return cache[(int) w0 + 128];
+    }
+    return new W1(info, w0);
+  }
+
+  /**
+   * W16-6 cold {@code INTLIKE} table fill: builds the 384-entry {@code
+   * -128..255} per-descriptor table off the hot {@link #boxInt} /
+   * {@link #boxIntW1} path. Runs at most once per descriptor in practice
+   * (benign-race duplicates build equal tables and last write
+   * wins via the volatile {@code Info.boxedStaticCache} release).
+   */
+  private static Con.W1[] initIntCacheSlow(Info info) {
+    Con.W1[] fresh = new Con.W1[384];
+    for (int i = 0; i < fresh.length; i++) {
+      fresh[i] = new W1(info, (long) i - 128L);
+    }
+    info.boxedStaticCache = fresh;
+    return fresh;
   }
 
   /**
@@ -1101,20 +1142,52 @@ public abstract class Con {
    * Cached entries are immutable values: they are never marked static
    * and never gain an owner edge. Out-of-range payloads (and null/
    * non-{@code C#} descriptors) allocate a fresh {@link W1} every call.
+   *
+   * <p>W16-6: the 256-entry lazy fill loop is outlined into {@link
+   * #initCharCacheSlow} for the same C2 escape-analysis reason as {@link
+   * #boxInt}; generated code routes dynamic {@code C#} payloads to a
+   * direct {@code new Con.W1(info, w0)} instead of this seam.
    */
   public static Con boxChar(Info info, long w0) {
     if (info != null && info.isCharLikeCon && w0 >= 0L && w0 <= 255L) {
       Con.W1[] cache = info.boxedStaticCache;
       if (cache == null) {
-        Con.W1[] fresh = new Con.W1[256];
-        for (int i = 0; i < fresh.length; i++) {
-          fresh[i] = new W1(info, (long) i);
-        }
-        info.boxedStaticCache = fresh;
-        cache = fresh;
+        cache = initCharCacheSlow(info);
       }
       return cache[(int) w0];
     }
     return new W1(info, w0);
+  }
+
+  /**
+   * W16-6 concrete-typed {@code C#} boxing seam: identical cache
+   * semantics and table sharing to {@link #boxChar} with a concrete
+   * {@link W1} return. Codegen emits this seam only for compile-time
+   * literals inside the cached range.
+   */
+  public static Con.W1 boxCharW1(Info info, long w0) {
+    if (info != null && info.isCharLikeCon && w0 >= 0L && w0 <= 255L) {
+      Con.W1[] cache = info.boxedStaticCache;
+      if (cache == null) {
+        cache = initCharCacheSlow(info);
+      }
+      return cache[(int) w0];
+    }
+    return new W1(info, w0);
+  }
+
+  /**
+   * W16-6 cold {@code CHARLIKE} table fill: builds the 256-entry {@code
+   * 0..255} per-descriptor table off the hot {@link #boxChar} /
+   * {@link #boxCharW1} path (same benign-race publication as {@link
+   * #initIntCacheSlow}).
+   */
+  private static Con.W1[] initCharCacheSlow(Info info) {
+    Con.W1[] fresh = new Con.W1[256];
+    for (int i = 0; i < fresh.length; i++) {
+      fresh[i] = new W1(info, (long) i);
+    }
+    info.boxedStaticCache = fresh;
+    return fresh;
   }
 }

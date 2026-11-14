@@ -111,6 +111,36 @@ Facts at `3d0c92bc`:
   hide transfers) is superseded for these `Apply` sites only — every transfer
   remains an `Apply`-semantics status consumed by the dispatcher.
 
+### 1b. `BootstrapMethods` sandboxing for `invokedynamic` FFI downcalls (amendment, 2026-11-13)
+
+- FFM downcall call sites may use `invokedynamic` bootstrapped by
+  `ghcjvm.rts.FfiDowncallBootstrap` (`bootstrapPlan0..6`, one per unboxed
+  arity). The call-site descriptor is the unboxed downcall signature (for
+  example `(long, long) long`); the static bootstrap argument is the FFI
+  signature string (for example `"int64,int64->int64"`).
+- Load-time confinement (`Loader.check`, strict on every profile):
+  `RTS_ALLOWLIST` gains `ghcjvm/rts/FfiDowncallBootstrap`, and additionally
+  - every `MethodHandleEntry` naming `FfiDowncallBootstrap` must be
+    `REF_invokeStatic` (6) with a name in
+    `FfiDowncallBootstrap.ALLOWED_BOOTSTRAPS` and the one exact bootstrap
+    descriptor `(Lookup, String, MethodType, String) CallSite`;
+  - every `BootstrapMethodEntry` on `FfiDowncallBootstrap` must carry
+    exactly one static argument, a `CONSTANT_String` (`StringEntry`); zero,
+    multiple, or non-string arguments are refused;
+  - `MethodHandle`, `MethodType`, `Class`, and `Dynamic` bootstrap
+    arguments are refused on both allowlisted owners: no guest-supplied
+    handle constant can ever reach a bootstrap.
+- `FfiDowncallBootstrap` links through the same cached `DowncallPlan` the
+  per-call path uses (`MallocOps.resolveDowncallPlan`): a statically
+  binary-verified errno-free leaf whose unboxed handle matches the call-site
+  type exactly binds a `ConstantCallSite` directly to that handle (the
+  downcall inlines with no carrier lookup, no errno segment, and no
+  `checkPostCall`); every other symbol binds a bound adapter to
+  `MallocOps.invokeForeignPlan` with `(plan, symbol, sig)` fixed, keeping
+  the exact boxed-plan errno and borrow semantics. Linking never resolves a
+  guest `MethodHandle` constant: all targets come from `Loader`-validated
+  RTS code, preserving 100% static load-time confinement.
+
 ### 2. The fiber machine
 
 - A `Fiber` holds:

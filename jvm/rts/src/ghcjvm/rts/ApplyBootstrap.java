@@ -8,8 +8,11 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.MutableCallSite;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Bootstrap for unknown generic application {@code invokedynamic} sites (ADR 0012 §1a).
@@ -40,6 +43,28 @@ public final class ApplyBootstrap {
 
   /** Maximum polymorphic entries per site before megamorphic. */
   static final int MAX_DEPTH = 4;
+
+  /**
+   * W16-2: per-PIC-site state registry for test seams. Weak keys so a
+   * collected call site never survives through this map; values are the
+   * site's own state (alive exactly while the site is reachable).
+   */
+  private static final Map<CallSite, Pic> SITES =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * W16-2: whether the PIC site has flipped to megamorphic (test seam).
+   * Unknown (already collected) sites report false.
+   */
+  static boolean isMegamorphicForTests(CallSite site) {
+    Pic st = SITES.get(site);
+    if (st == null) {
+      return false;
+    }
+    synchronized (st) {
+      return st.megamorphic;
+    }
+  }
 
   private ApplyBootstrap() {}
 
@@ -220,6 +245,7 @@ public final class ApplyBootstrap {
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
+    SITES.put(st.site, st);
     return st.site;
   }
 
@@ -234,6 +260,7 @@ public final class ApplyBootstrap {
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
+    SITES.put(st.site, st);
     return st.site;
   }
 
@@ -248,11 +275,13 @@ public final class ApplyBootstrap {
     MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
     st.fallback = bound;
     st.site.setTarget(bound);
+    SITES.put(st.site, st);
     return st.site;
   }
 
   private static CallSite newRRSite(MethodType type) throws Exception {
     RRPic st = new RRPic(type);
+    SITES.put(st.site, st);
     MethodHandle fb = MethodHandles.lookup()
         .findStatic(
             ApplyBootstrap.class,
@@ -272,6 +301,7 @@ public final class ApplyBootstrap {
 
   private static CallSite newRWSite(MethodType type) throws Exception {
     RWPic st = new RWPic(type);
+    SITES.put(st.site, st);
     MethodHandle fb = MethodHandles.lookup()
         .findStatic(
             ApplyBootstrap.class,
@@ -291,6 +321,7 @@ public final class ApplyBootstrap {
 
   private static CallSite newWRSite(MethodType type) throws Exception {
     WRPic st = new WRPic(type);
+    SITES.put(st.site, st);
     MethodHandle fb = MethodHandles.lookup()
         .findStatic(
             ApplyBootstrap.class,
@@ -310,6 +341,7 @@ public final class ApplyBootstrap {
 
   private static CallSite newWWSite(MethodType type) throws Exception {
     WWPic st = new WWPic(type);
+    SITES.put(st.site, st);
     MethodHandle fb = MethodHandles.lookup()
         .findStatic(
             ApplyBootstrap.class,
@@ -405,11 +437,16 @@ public final class ApplyBootstrap {
         return direct;
       }
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly: fast* is already specialized to the
-    // constant Info fun, so C2 inlines Pap.enterWith* into the caller, while
-    // a per-hit tryEnter CHM + MethodHandle hop would not inline.
-    PapSpecializer.observe(p);
+    // W16-2: serve the hot hidden-class specialization on the stabilized
+    // guard-hit path (its own HOT fast path runs zero map/atomic profiling
+    // past the threshold, and a miss counts the shape exactly once). A MISS
+    // falls through to the register path with identical semantics; fast* is
+    // still specialized to the constant Info fun, so C2 keeps inlining the
+    // register tail into the caller.
+    int specialized = PapSpecializer.tryEnterVoid(f, p);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return Pap.enterWithVoid(f, p);
   }
 
@@ -426,9 +463,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return Pap.enterWithRef(f, p, arg);
   }
 
@@ -445,9 +485,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return Pap.enterWithWord(f, p, arg);
   }
 
@@ -464,9 +507,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterRR(f, p, a0, a1);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return enterRRRegisters(f, p, fun, a0, a1);
   }
 
@@ -483,9 +529,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterRW(f, p, a0, a1);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return enterRWRegisters(f, p, fun, a0, a1);
   }
 
@@ -502,9 +551,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterWR(f, p, a0, a1);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return enterWRRegisters(f, p, fun, a0, a1);
   }
 
@@ -521,9 +573,12 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W15-fix: count the shape for hidden-class synthesis, then run the
-    // inlineable register path directly (see fastVoid).
-    PapSpecializer.observe(p);
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterWW(f, p, a0, a1);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
     return enterWWRegisters(f, p, fun, a0, a1);
   }
 

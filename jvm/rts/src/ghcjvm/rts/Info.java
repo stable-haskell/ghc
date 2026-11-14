@@ -74,6 +74,21 @@ public final class Info {
   /** Cached positive constructorSizeWords result (0 when uncomputed). */
   int cachedConstructorSizeWords;
   /**
+   * W16-4: precomputed guest-logical allocation charge in bytes for one
+   * freshly allocated value of this descriptor, so RTS intrinsics (such as
+   * {@code BigNatOps}) read a single final {@code long} instead of
+   * recomputing field-width math on every allocation. For {@link
+   * Abi#CONSTRUCTOR} descriptors this is byte-identical to {@code 8L *
+   * HeapClosureOps.constructorSizeWords(info)} wherever the runtime
+   * defines it (one STG header word plus packed payload words, e.g. 16
+   * bytes for {@code IS}/{@code IP}/{@code IN}/{@code C#} and 24 bytes
+   * for {@code (:)}); for every other descriptor the entry widths ({@code
+   * wordArgs}/{@code refArgs}) keep the two-header-word convention
+   * ({@code 16L + 8L * (wordArgs + refArgs)}). Matches the Codegen
+   * per-constructor charge arithmetic exactly.
+   */
+  public final long chargeBytes;
+  /**
    * Cached zero-capture PAP for FUNCTION descriptors (W10-2). Volatile:
    * {@link Pap#ofFunction} reads it on every function-value materialization
    * (plain hit read, acquire-or-stronger via volatility) and publishes the
@@ -356,6 +371,52 @@ public final class Info {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");
     }
     this.semanticReps = semanticReps == null ? null : semanticReps.clone();
+    this.chargeBytes = chargeBytesOf(kind, wordArgs, refArgs, this.fieldReps, this.semanticReps);
+  }
+
+  /**
+   * W16-4: the {@link #chargeBytes} formula. Constructor descriptors
+   * replicate {@link HeapClosureOps#constructorSizeWords} packing exactly
+   * (one STG header word plus packed payload words with the {@code
+   * max(1, payload)} floor): closure lanes ({@code lifted}/{@code
+   * unlifted}/{@code boxed} with semantic tags, else raw {@code REP_REF}
+   * lanes) pack first at one word each, payload lanes pack with {@code
+   * min(8, width)} alignment via {@link HeapClosureOps#fieldBytes}, and
+   * unknown lanes conservatively count one word (the runtime refuses
+   * those descriptors instead of inferring them, so parity is only
+   * required where the runtime defines the size). Every other descriptor
+   * counts its entry widths with the two-header-word convention.
+   */
+  private static long chargeBytesOf(
+      int kind, int wordArgs, int refArgs, byte[] fieldReps, String[] semanticReps) {
+    if (kind == Abi.CONSTRUCTOR) {
+      int pointers = 0;
+      long sectionBytes = 0;
+      int total = fieldReps == null ? 0 : fieldReps.length;
+      for (int i = 0; i < total; i++) {
+        boolean isRef;
+        if (semanticReps != null && i < semanticReps.length && semanticReps[i] != null) {
+          String s = semanticReps[i];
+          isRef = "lifted".equals(s) || "unlifted".equals(s) || "boxed".equals(s);
+        } else {
+          isRef = fieldReps[i] == Abi.REP_REF;
+        }
+        if (isRef) {
+          pointers++;
+          continue;
+        }
+        int bytes = HeapClosureOps.fieldBytes(fieldReps[i]);
+        if (bytes < 0) {
+          bytes = 8;
+        }
+        int align = Math.min(8, bytes);
+        sectionBytes = ((sectionBytes + align - 1) / align) * align + bytes;
+      }
+      long payloadWords = (long) pointers + (sectionBytes + 8 - 1) / 8;
+      int sizeWords = 1 + (int) Math.max(1, payloadWords);
+      return 8L * sizeWords;
+    }
+    return 16L + 8L * ((long) Math.max(0, wordArgs) + (long) Math.max(0, refArgs));
   }
 
   /**

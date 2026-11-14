@@ -6,8 +6,8 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Weak pointers ({@code mkWeak#}, {@code mkWeakNoFinalizer#},
@@ -74,17 +74,25 @@ import java.util.List;
  * <p>Registry: strong administrative retention of every created wrapper until
  * it is swept after death. Retention here is explicitly {@code NON-semantic}:
  * the pass iterates the registry to find candidates but never treats
- * registry membership as liveness. Growth past {@code max(256, 2 * live size
- * after the last pass)} records a pending pass and bounces with
- * {@link Abi#YIELD} while preserving the frozen completed-operation
- * {@code ResumePoint} in {@code f.next} (M1: never replaced with
- * {@code topInfo}; never a silent {@code RETURN} while pending, even with an
- * empty stack). Pass materialization/service stays coordinator-owned. The
- * hard cap ({@link #HARD_CAP}) refuses loudly only after a failed pass; the
- * exit-code mapping stays coordinator-owned.
+ * registry membership as liveness. The registry is power-of-2 striped
+ * (16 intrusive doubly-linked lists keyed by thread id): insertion appends
+ * in $O(1)$ under only the owning stripe's monitor, and death sweeps
+ * (pass or explicit finalize) splice out in $O(1)$ under that same stripe
+ * monitor, so surviving weaks are never scanned or shifted. Growth past
+ * {@code max(256, 2 * live size after the last pass)} records a pending
+ * pass and bounces with {@link Abi#YIELD} while preserving the frozen
+ * completed-operation {@code ResumePoint} in {@code f.next} (M1: never
+ * replaced with {@code topInfo}; never a silent {@code RETURN} while
+ * pending, even with an empty stack). Pass materialization/service stays
+ * coordinator-owned. The hard cap ({@link #HARD_CAP}) refuses loudly only
+ * after a failed pass; the exit-code mapping stays coordinator-owned.
+ * Explicit finalization unlinks immediately in $O(1)$, so repeated
+ * allocate/finalize cycles never grow the registry or arm passes by
+ * themselves.
  *
- * <p>Lock order: the registry monitor and instance monitors are never nested
- * (always sequential), so the pass and mutators cannot deadlock.
+ * <p>Lock order: stripe monitors, the pass-bookkeeping monitor, and instance
+ * monitors are NEVER nested (always sequential), so the pass and mutators
+ * cannot deadlock.
  */
 public final class Weak {
   /** Canonical dead-slot filler: never {@code null}, never a guest value. */
@@ -115,17 +123,59 @@ public final class Weak {
   /** Registry hard cap; loud refusal only after a failed pass. */
   public static final int HARD_CAP = 16384;
 
+  /** Number of intrusive-registry stripes (power of 2). */
+  static final int NSTRIPES = 16;
+  /** Stripe mask for thread-id striping. */
+  static final int STRIPE_MASK = NSTRIPES - 1;
+
   /**
-   * Strong administrative retention, {@code NON-semantic} storage. Guarded by
-   * its own monitor. Entries leave only through death sweeps.
+   * Striped intrusive registry: strong administrative retention, {@code
+   * NON-semantic} storage. Each stripe owns one monitor plus a dummy
+   * sentinel whose {@code prev}/{@code next} chain the live wrappers of
+   * that stripe. Insertion appends in $O(1)$ under only the owning stripe's
+   * monitor; sweeps splice out in $O(1)$ under the dead wrapper's stripe
+   * monitor. Stripe monitors are never nested with each other or with
+   * instance monitors (always sequential).
    */
-  private static final ArrayList<Weak> REGISTRY = new ArrayList<>();
-  /** Live registry size after the last completed pass. Guarded by {@link #REGISTRY}. */
+  private static final Object[] STRIPE_LOCKS = new Object[NSTRIPES];
+  private static final Weak[] STRIPE_HEADS = new Weak[NSTRIPES];
+  /**
+   * Fast global live count: incremented once per insert, decremented once
+   * per unlink. Drives the trigger and the hard cap without scanning.
+   */
+  private static final AtomicInteger totalLiveCount = new AtomicInteger(0);
+  /**
+   * Registry epoch, bumped by {@link #resetForTest}. An unlink splices only
+   * when the wrapper's {@link #linkEpoch} matches, so a stale shell from
+   * before a reset can never splice (or double-count) the fresh registry.
+   */
+  private static volatile int registryEpoch;
+
+  static {
+    for (int i = 0; i < NSTRIPES; i++) {
+      STRIPE_LOCKS[i] = new Object();
+      STRIPE_HEADS[i] = new Weak(null, null, null, i, 0);
+      STRIPE_HEADS[i].prev = STRIPE_HEADS[i];
+      STRIPE_HEADS[i].next = STRIPE_HEADS[i];
+    }
+  }
+
+  /**
+   * Pass-bookkeeping monitor: guards {@link #sizeAfterLastPass} only.
+   * Never nested with stripe or instance monitors (always sequential).
+   */
+  private static final Object PASS_LOCK = new Object();
+  /** Live registry size after the last completed pass. Guarded by {@link #PASS_LOCK}. */
   private static int sizeAfterLastPass;
   /** A pass is owed. Set by mutators, cleared by the pass. */
   private static volatile boolean pendingPass;
   /** The last pass aborted. Arms the hard-cap refusal. */
   private static volatile boolean lastPassFailed;
+
+  /** Owning stripe of the current thread. */
+  private static int stripeForCurrentThread() {
+    return ((int) Thread.currentThread().threadId()) & STRIPE_MASK;
+  }
 
   private int state = LIVE;
   /**
@@ -139,8 +189,24 @@ public final class Weak {
   private Object value;
   /** Haskell finalizer action, or {@code null} for {@code mkWeakNoFinalizer#}. */
   private Object action;
-  /** Newest-first C finalizers. Guarded by this instance monitor. */
-  private final ArrayDeque<CFinalizer> cFinalizers = new ArrayDeque<>();
+  /**
+   * Newest-first C finalizers. Guarded by this instance monitor. Lazily
+   * allocated on the first {@link #addC}: pure Haskell weaks and {@code
+   * mkWeakNoFinalizer#} / {@code PlainForeignPtr} allocations never pay for
+   * an {@code ArrayDeque} plus its {@code Object[16]} table.
+   */
+  private ArrayDeque<CFinalizer> cFinalizers;
+  /**
+   * Intrusive registry links. Guarded by {@code STRIPE_LOCKS[stripe]};
+   * {@code null} when unlinked. Written only under the stripe monitor at
+   * insert/unlink, never under the instance monitor.
+   */
+  private Weak prev;
+  private Weak next;
+  /** Owning registry stripe (fixed at construction from the creating thread). */
+  final int stripe;
+  /** Registry epoch at insert; unlinks only match the current epoch. */
+  private int linkEpoch;
 
   /** One attached C finalizer: function plus its frozen operands. */
   public static final class CFinalizer {
@@ -157,10 +223,12 @@ public final class Weak {
     }
   }
 
-  private Weak(Object key, Object value, Object action) {
+  private Weak(Object key, Object value, Object action, int stripe, int epoch) {
     this.key = key;
     this.value = value;
     this.action = action;
+    this.stripe = stripe & STRIPE_MASK;
+    this.linkEpoch = epoch;
   }
 
   /** Acquire-read of the liveness bit (FORK-7: the last-pass bit). */
@@ -213,14 +281,36 @@ public final class Weak {
   /** Number of attached C finalizers (test observable). */
   int cFinalizerCount() {
     synchronized (this) {
-      return cFinalizers.size();
+      return cFinalizers == null ? 0 : cFinalizers.size();
     }
+  }
+
+  /**
+   * Fast finalizer presence: whether this weak carries a Haskell action or
+   * any attached C finalizer. Lets the pass skip the action read (and lets
+   * callers skip delivery-record finalizer allocation) for pure
+   * no-finalizer weaks. Reads under the instance monitor.
+   */
+  boolean hasAnyFinalizer() {
+    synchronized (this) {
+      return action != null || cFinalizers != null;
+    }
+  }
+
+  /** Owning registry stripe (test observable). */
+  int stripeIndex() {
+    return stripe;
+  }
+
+  /** Number of registry stripes (test observable). */
+  static int stripeCount() {
+    return NSTRIPES;
   }
 
   /** Newest-first copy of the attached C finalizers (test observable). */
   static List<CFinalizer> peekCFinalizers(Weak w) {
     synchronized (w) {
-      return new ArrayList<>(w.cFinalizers);
+      return w.cFinalizers == null ? new ArrayList<>() : new ArrayList<>(w.cFinalizers);
     }
   }
 
@@ -289,7 +379,7 @@ public final class Weak {
       return f.fault("REFUSED: mkWeak# finalizer action must be callable"
           + " (Thunk/Pap/ApStack), got " + action.getClass().getName());
     }
-    Weak w = new Weak(key, value, action);
+    Weak w = new Weak(key, value, action, stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
     if (trigger < 0) {
       return Abi.FAULT;
@@ -320,7 +410,7 @@ public final class Weak {
       return f.fault("REFUSED: mkWeakNoFinalizer# value must be a heap object, got "
           + value.getClass().getName());
     }
-    Weak w = new Weak(key, value, null);
+    Weak w = new Weak(key, value, null, stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
     if (trigger < 0) {
       return Abi.FAULT;
@@ -332,17 +422,45 @@ public final class Weak {
   }
 
   /**
-   * Insert under the registry monitor. Returns the post-insert size, or -1
-   * after recording a fault (hard cap reached after a failed pass).
+   * Insert in $O(1)$ under only the owning stripe's monitor: append at the
+   * stripe tail, stamp the epoch, and bump the global live count. Returns
+   * the post-insert live count, or -1 after recording a fault (hard cap
+   * reached after a failed pass).
    */
   private static int insert(Weak w, Fiber f) {
-    synchronized (REGISTRY) {
-      if (REGISTRY.size() >= HARD_CAP && lastPassFailed) {
+    synchronized (STRIPE_LOCKS[w.stripe]) {
+      if (totalLiveCount.get() >= HARD_CAP && lastPassFailed) {
         f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
         return -1;
       }
-      REGISTRY.add(w);
-      return REGISTRY.size();
+      Weak head = STRIPE_HEADS[w.stripe];
+      w.prev = head.prev;
+      w.next = head;
+      head.prev.next = w;
+      head.prev = w;
+      w.linkEpoch = registryEpoch;
+      return totalLiveCount.incrementAndGet();
+    }
+  }
+
+  /**
+   * $O(1)$ intrusive unlink under the wrapper's own stripe monitor.
+   * Sequential with — never nested in — instance monitors. Idempotent: an
+   * already-unlinked or stale (pre-reset epoch) shell only has its links
+   * cleared and never moves the live count.
+   */
+  private static void unlink(Weak w) {
+    synchronized (STRIPE_LOCKS[w.stripe]) {
+      if (w.prev == null || w.next == null || w.linkEpoch != registryEpoch) {
+        w.prev = null;
+        w.next = null;
+        return;
+      }
+      w.prev.next = w.next;
+      w.next.prev = w.prev;
+      w.prev = null;
+      w.next = null;
+      totalLiveCount.decrementAndGet();
     }
   }
 
@@ -365,7 +483,7 @@ public final class Weak {
   private static int bounceIfTriggered(Fiber f, int size) {
     int threshold;
     int minTrigger = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 8192 : TRIGGER_MIN;
-    synchronized (REGISTRY) {
+    synchronized (PASS_LOCK) {
       threshold = Math.max(minTrigger, sizeAfterLastPass * 2);
       if (size <= threshold && size <= HARD_CAP) {
         return Abi.RETURN;
@@ -433,15 +551,14 @@ public final class Weak {
         clearStaleRefs(f);
         return Abi.RETURN;
       }
+      if (w.cFinalizers == null) {
+        w.cFinalizers = new ArrayDeque<>();
+      }
       w.cFinalizers.addFirst(new CFinalizer(fn, parg, flag, earg));
     }
     f.w[0] = 1;
     clearStaleRefs(f);
-    int size;
-    synchronized (REGISTRY) {
-      size = REGISTRY.size();
-    }
-    return bounceIfTriggered(f, size);
+    return bounceIfTriggered(f, totalLiveCount.get());
   }
 
   /**
@@ -498,7 +615,7 @@ public final class Weak {
         f.r[0] = DUMMY;
         return Abi.RETURN;
       }
-      due = new ArrayList<>(w.cFinalizers);
+      due = (w.cFinalizers == null) ? List.of() : new ArrayList<>(w.cFinalizers);
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE with its action intact instead of dropping it post-claim.
       validateCFinalizers(due);
@@ -509,7 +626,7 @@ public final class Weak {
         return Abi.RETURN;
       }
       frozenAction = w.action;
-      w.cFinalizers.clear();
+      w.cFinalizers = null;
       w.key = null;
       w.value = null;
       w.action = null;
@@ -616,7 +733,7 @@ public final class Weak {
   void validateCFinalizers() {
     List<CFinalizer> due;
     synchronized (this) {
-      due = new ArrayList<>(cFinalizers);
+      due = cFinalizers == null ? List.of() : new ArrayList<>(cFinalizers);
     }
     validateCFinalizers(due);
   }
@@ -640,9 +757,7 @@ public final class Weak {
 
   /** Current registry size, live plus unswept (test observable). */
   static int registrySize() {
-    synchronized (REGISTRY) {
-      return REGISTRY.size();
-    }
+    return totalLiveCount.get();
   }
 
   /** Whether the last pass aborted (test observable). */
@@ -655,9 +770,15 @@ public final class Weak {
    * iteration state, never a semantic root: membership confers no liveness.
    */
   static List<Weak> snapshotRegistry() {
-    synchronized (REGISTRY) {
-      return new ArrayList<>(REGISTRY);
+    ArrayList<Weak> out = new ArrayList<>(Math.max(16, totalLiveCount.get()));
+    for (int i = 0; i < NSTRIPES; i++) {
+      synchronized (STRIPE_LOCKS[i]) {
+        for (Weak w = STRIPE_HEADS[i].next; w != STRIPE_HEADS[i]; w = w.next) {
+          out.add(w);
+        }
+      }
     }
+    return out;
   }
 
   /**
@@ -674,8 +795,11 @@ public final class Weak {
   /** Take and clear the attached C finalizers under the instance monitor. */
   static List<CFinalizer> takeCFinalizers(Weak w) {
     synchronized (w) {
+      if (w.cFinalizers == null) {
+        return List.of();
+      }
       List<CFinalizer> due = new ArrayList<>(w.cFinalizers);
-      w.cFinalizers.clear();
+      w.cFinalizers = null;
       return due;
     }
   }
@@ -694,18 +818,21 @@ public final class Weak {
         return null;
       }
       Object[] triple = new Object[] {w.key, w.value, w.action};
-      ArrayList<CFinalizer> due = new ArrayList<>(w.cFinalizers);
+      // No-finalizer fast path: a null backing stays null into the Death
+      // record (which maps it to an immutable empty list), so finalizer-free
+      // deaths allocate no C-finalizer list at all.
+      ArrayList<CFinalizer> due = w.cFinalizers == null ? null : new ArrayList<>(w.cFinalizers);
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE (retryable next pass) instead of dropping the Death
       // record's Haskell action after the claim already won.
-      validateCFinalizers(due);
+      validateCFinalizers(due == null ? List.of() : due);
       WeakTrace.Death death =
           new WeakTrace.Death(w, triple[0], triple[1], triple[2], due);
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
       if (witness != LIVE) {
         return null;
       }
-      w.cFinalizers.clear();
+      w.cFinalizers = null;
       w.key = null;
       w.value = null;
       w.action = null;
@@ -713,24 +840,24 @@ public final class Weak {
     }
   }
 
-  /** Drop one wrapper from the registry (explicit-finalize cleanup). */
+  /**
+   * Drop one wrapper from the registry (explicit-finalize cleanup): an
+   * immediate $O(1)$ unlink, sequential after the instance monitor is
+   * released, so explicitly finalized weaks never sit dead in the registry
+   * waiting for a pass.
+   */
   private static void sweepOne(Weak w) {
-    synchronized (REGISTRY) {
-      REGISTRY.remove(w);
-    }
+    unlink(w);
   }
 
-  /** Drop every claimed death from the registry after a completed pass. */
+  /**
+   * Drop every claimed death from the registry after a completed pass: one
+   * $O(1)$ unlink per death under its own stripe monitor, never scanning
+   * the survivors.
+   */
   static void sweepDead(List<Weak> dead) {
-    if (dead.isEmpty()) {
-      return;
-    }
-    IdentityHashMap<Weak, Boolean> gone = new IdentityHashMap<>();
     for (Weak w : dead) {
-      gone.put(w, Boolean.TRUE);
-    }
-    synchronized (REGISTRY) {
-      REGISTRY.removeIf(gone::containsKey);
+      unlink(w);
     }
   }
 
@@ -740,7 +867,7 @@ public final class Weak {
    * pass, after the deferred clear (or after an abort, with no clears).
    */
   static void notePass(boolean failed, int liveSize) {
-    synchronized (REGISTRY) {
+    synchronized (PASS_LOCK) {
       sizeAfterLastPass = liveSize;
       lastPassFailed = failed;
       pendingPass = false;
@@ -757,9 +884,7 @@ public final class Weak {
    * context. Idempotent: coalesces with a trigger-owed pass.
    */
   static void requestPass() {
-    synchronized (REGISTRY) {
-      pendingPass = true;
-    }
+    pendingPass = true;
   }
 
   /**
@@ -820,10 +945,21 @@ public final class Weak {
     return ThreadCensus.collectRuntime(sched, parked);
   }
 
-  /** Test isolation: drop the registry and reset pass bookkeeping. */
+  /**
+   * Test isolation: drop the registry and reset pass bookkeeping. Bumps
+   * the epoch first so stale shells can never unlink from the fresh
+   * registry. Call with no concurrent mutators (as the existing tests do).
+   */
   static void resetForTest() {
-    synchronized (REGISTRY) {
-      REGISTRY.clear();
+    synchronized (PASS_LOCK) {
+      registryEpoch++;
+      for (int i = 0; i < NSTRIPES; i++) {
+        synchronized (STRIPE_LOCKS[i]) {
+          STRIPE_HEADS[i].prev = STRIPE_HEADS[i];
+          STRIPE_HEADS[i].next = STRIPE_HEADS[i];
+        }
+      }
+      totalLiveCount.set(0);
       sizeAfterLastPass = 0;
       pendingPass = false;
       lastPassFailed = false;

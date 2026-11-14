@@ -136,12 +136,43 @@ public final class Wave12SlimConCheck {
     check("slim.fields-" + cls.getSimpleName(), instance.equals(expected), instance.toString());
   }
 
-  /** Layout inventory agrees with allocation deltas; absolute 16B/24B under compact headers. */
-  private static void heapSizePin() throws Exception {
+  /** True when this JVM runs with {@code -XX:+UseCompactObjectHeaders}. */
+  private static boolean useCompactObjectHeaders() throws Exception {
     com.sun.management.HotSpotDiagnosticMXBean diag =
         ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
-    boolean compact =
-        Boolean.parseBoolean(diag.getVMOption("UseCompactObjectHeaders").getValue());
+    return Boolean.parseBoolean(diag.getVMOption("UseCompactObjectHeaders").getValue());
+  }
+
+  /**
+   * Re-run this check in a child JVM with {@code -XX:+UseCompactObjectHeaders}
+   * when the launching JVM omitted the flag (e.g. a bare smoke invocation):
+   * the 16B/24B slim layout pins below only hold under compact headers, so
+   * the check re-execs once and propagates the child status instead of
+   * failing on (or silently skipping) the environment. Guarded by the {@code
+   * wave12slim.reexec} marker: a child that still lacks the flag fails
+   * loudly on the pin instead of forking again.
+   */
+  private static void reexecWithCompactHeaders() throws Exception {
+    String javaBin = System.getProperty("java.home") + java.io.File.separator + "bin"
+        + java.io.File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(javaBin);
+    cmd.add("--enable-native-access=ALL-UNNAMED");
+    cmd.add("-XX:+UseCompactObjectHeaders");
+    cmd.add("-Xmx1g");
+    cmd.add("-Dwave12slim.reexec=1");
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.Wave12SlimConCheck");
+    System.exit(new ProcessBuilder(cmd).inheritIO().start().waitFor());
+    throw new IllegalStateException("re-exec did not transfer");
+  }
+
+  /** Layout inventory agrees with allocation deltas; absolute 16B/24B under compact headers. */
+  private static void heapSizePin() throws Exception {
+    boolean compact = useCompactObjectHeaders();
+    com.sun.management.HotSpotDiagnosticMXBean diag =
+        ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
     boolean compressedOops =
         Boolean.parseBoolean(diag.getVMOption("UseCompressedOops").getValue());
     check("slim.compact-headers", compact, "compact=" + compact + " compressedOops=" + compressedOops);
@@ -400,6 +431,9 @@ public final class Wave12SlimConCheck {
         .isThreadAllocatedMemorySupported()) {
       System.out.println("FAIL slim.alloc-supported: thread allocated memory unsupported");
       System.exit(1);
+    }
+    if (!useCompactObjectHeaders() && !"1".equals(System.getProperty("wave12slim.reexec"))) {
+      reexecWithCompactHeaders();
     }
     declaredFieldsPin();
     heapSizePin();

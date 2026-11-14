@@ -74,7 +74,9 @@ final class BigNatIntrinsic {
     TRUE,
     LT,
     EQ,
-    GT
+    GT,
+    /** W16-4: {@code GHC.Internal.Real.(:%)} (the {@code Ratio} constructor). */
+    RATIO
   }
 
   /** One supported worker: RTS method plus expected parameter/result lanes. */
@@ -95,6 +97,25 @@ final class BigNatIntrinsic {
   private static final Extr[] ORD_STATICS = {Extr.LT, Extr.EQ, Extr.GT};
   private static final Extr[] SHOW_INFOS = {Extr.CONS, Extr.CHAR};
   private static final Extr[] INT_FROMWORD = {Extr.IS, Extr.IP};
+  /**
+   * W16-4: {@code GHC.Internal.Real} ratio workers. {@code reduce} and
+   * {@code %} answer the {@code :%} application (one lifted result);
+   * {@code $wreduce} and {@code $w%} are the workers answering the
+   * unboxed reduced pair (two lifted results). All take the
+   * {@code Integral} dictionary positionally plus numerator and
+   * denominator (verified JSTG lanes: three lifted params; see
+   * {@code .build/boot-archive/docs/GHC.Internal.Real.jstg.json}).
+   */
+  private static final Extr[] RATIO_INFOS = {Extr.IS, Extr.IP, Extr.IN, Extr.RATIO};
+  private static final Map<String, OpSpec> RATIO_OPS = Map.ofEntries(
+      Map.entry("reduce",
+          new OpSpec("rationalReduce", new Lane[]{L, L, L}, new Lane[]{L}, RATIO_INFOS)),
+      Map.entry("%",
+          new OpSpec("rationalReduce", new Lane[]{L, L, L}, new Lane[]{L}, RATIO_INFOS)),
+      Map.entry("$wreduce",
+          new OpSpec("rationalReducePair", new Lane[]{L, L, L}, new Lane[]{L, L}, INT_INFOS)),
+      Map.entry("$w%",
+          new OpSpec("rationalReducePair", new Lane[]{L, L, L}, new Lane[]{L, L}, INT_INFOS)));
 
   private static final Map<String, OpSpec> OPS = Map.ofEntries(
       Map.entry("bigNatAdd", new OpSpec("bigNatAdd", new Lane[]{R, R}, new Lane[]{R})),
@@ -396,11 +417,15 @@ final class BigNatIntrinsic {
         case "GHC.Internal.Bignum.Integer" -> INT_OPS.get(fn.name());
         case "GHC.Internal.Bignum.Natural" -> NAT_OPS.get(fn.name());
         case "GHC.Internal.Show" -> SHOW_OPS.get(fn.name());
+        case "GHC.Internal.Real" -> RATIO_OPS.get(fn.name());
         default -> null;
       };
       if (spec != null) {
         if (!cl.free().isEmpty()) {
           return false;
+        }
+        if ("GHC.Internal.Bignum.Integer".equals(module) && ISSpec.of(fn.name()) != null) {
+          return emitIntegerWithISSpec(cg, doc, m, cl, spec, ISSpec.of(fn.name()));
         }
         return emitLifted(cg, doc, m, cl, spec);
       }
@@ -615,6 +640,7 @@ final class BigNatIntrinsic {
     id.put("module", switch (e) {
       case IS, IP, IN -> "GHC.Internal.Bignum.Integer";
       case NS, NB -> "GHC.Internal.Bignum.Natural";
+      case RATIO -> "GHC.Internal.Real";
       default -> "GHC.Internal.Types";
     });
     id.put("name", switch (e) {
@@ -623,6 +649,7 @@ final class BigNatIntrinsic {
       case IN -> "IN";
       case NS -> "NS";
       case NB -> "NB";
+      case RATIO -> ":%";
       case CONS -> ":";
       case CHAR -> "C#";
       case FALSE -> "False";
@@ -638,7 +665,7 @@ final class BigNatIntrinsic {
 
   private static boolean isInfo(Extr e) {
     return switch (e) {
-      case IS, IP, IN, NS, NB, CONS, CHAR -> true;
+      case IS, IP, IN, NS, NB, CONS, CHAR, RATIO -> true;
       default -> false;
     };
   }
@@ -654,43 +681,85 @@ final class BigNatIntrinsic {
    */
   private static boolean emitLifted(Codegen cg, Doc doc, Codegen.Method m, Closure cl,
       OpSpec spec) throws Codegen.Failure {
+    List<Binder> args = validatedArgs(m, cl, spec, doc);
+    if (args == null) {
+      return false;
+    }
+    emitSlowCall(cg, m, args, spec);
+    return true;
+  }
+
+  /**
+   * Validate lanes, results, and constructor-key availability for a lifted
+   * spec. Answers the bound non-void formals, or {@code null} on any
+   * mismatch (without touching {@code cg.cons}, so the manifest
+   * invariant stays intact).
+   */
+  private static List<Binder> validatedArgs(
+      Codegen.Method m, Closure cl, OpSpec spec, Doc doc) {
     List<Binder> args = cl.args().stream()
         .filter(b -> !m.zeroWidth.contains(b.id().key()))
         .toList();
     if (args.size() != spec.params().length) {
-      return false;
+      return null;
     }
     for (int i = 0; i < args.size(); i++) {
       List<Rep> reps = args.get(i).reps();
       if (reps.size() != 1) {
-        return false;
+        return null;
       }
       Rep rep = reps.get(0);
       Lane lane = spec.params()[i];
       if (lane == Lane.LREF) {
         if (rep.kind() != Rep.Kind.LIFTED) {
-          return false;
+          return null;
         }
       } else if (lane == Lane.REF) {
         if (!rep.isRef()) {
-          return false;
+          return null;
         }
       } else if (lane == Lane.WORD) {
         if (rep.kind() != Rep.Kind.WORD) {
-          return false;
+          return null;
         }
       } else if (rep.kind() != Rep.Kind.INT) {
-        return false;
+        return null;
       }
     }
     if (!resultsMatchLifted(cl.typeReps(), spec.results())) {
-      return false;
+      return null;
     }
     for (Extr e : spec.extras()) {
       if (!doc.constructors().containsKey(keyOf(e))) {
-        return false;
+        return null;
       }
     }
+    return args;
+  }
+
+  /** Index of a constructor {@code Info} load, registering the cons entry. */
+  private static int consIdx(Codegen cg, Extr e) {
+    return cg.cons.computeIfAbsent(keyOf(e), k -> cg.cons.size());
+  }
+
+  /** Index of a shared-nullary static load, registering cons + statics entries. */
+  private static int staticIdx(Codegen cg, Extr e) {
+    String key = keyOf(e);
+    cg.cons.computeIfAbsent(key, k -> cg.cons.size());
+    int si = cg.statics.computeIfAbsent(key, k -> cg.statics.size());
+    cg.staticKinds.put(key, "constructor");
+    return si;
+  }
+
+  /**
+   * Emit the RTS cold path shared by {@link #emitLifted} and the W16-4
+   * inline speculation: the {@code BigNatOps} call plus
+   * {@code ifeq fallback; RETURN; fallback:} so a {@code false} return
+   * from the RTS op falls through into the normal STG body the caller
+   * still emits right after.
+   */
+  private static void emitSlowCall(Codegen cg, Codegen.Method m, List<Binder> args, OpSpec spec)
+      throws Codegen.Failure {
     CodeBuilder cb = m.cb;
     cb.aload(1);
     for (int i = 0; i < args.size(); i++) {
@@ -708,15 +777,13 @@ final class BigNatIntrinsic {
     for (Extr e : spec.extras()) {
       String key = keyOf(e);
       if (isInfo(e)) {
-        int ci = cg.cons.computeIfAbsent(key, k -> cg.cons.size());
+        int ci = consIdx(cg, e);
         cb.aload(0);
         cb.getfield(thisClass, "cons", Codegen.CD_INFO_ARR);
         cb.ldc(ci);
         cb.aaload();
       } else {
-        cg.cons.computeIfAbsent(key, k -> cg.cons.size());
-        int si = cg.statics.computeIfAbsent(key, k -> cg.statics.size());
-        cg.staticKinds.put(key, "constructor");
+        int si = staticIdx(cg, e);
         cb.aload(0);
         cb.getfield(thisClass, "statics", Codegen.CD_OBJECT_ARR);
         cb.ldc(si);
@@ -729,7 +796,6 @@ final class BigNatIntrinsic {
     cb.ldc(Abi.RETURN);
     cb.ireturn();
     cb.labelBinding(fallback);
-    return true;
   }
 
   /** Fail closed on unexpected result shapes; absent claims impose nothing. */
@@ -776,5 +842,404 @@ final class BigNatIntrinsic {
       argv[i++] = isInfo(e) ? Codegen.CD_INFO : CD_Object;
     }
     return MethodTypeDesc.of(CD_boolean, argv);
+  }
+
+  // ------------------------- W16-4 inline IS Math.addExact speculation
+  //
+  // For the hot Integer workers the entry block first speculates that the
+  // lifted argument(s) are already-evaluated IS cells carrying the exact
+  // Integer IS Info (>95% of dynamic Integer operations in bernoulli,
+  // symalg, pidigits, ...): unbox the w0 payload(s) directly in bytecode
+  // (guarded by an instanceof plus an Info identity check), compare with
+  // lcmp or compute with overflow-checked long arithmetic, and deliver
+  // with zero RTS method call and zero allocation. IP/IN inputs, thunks,
+  // and 64-bit overflow fall through to the shared BigNatOps cold path
+  // emitted right after, which itself routes IS results through the
+  // inlineable boxIS seam (INTLIKE -128..255 shared-box hit plus the
+  // exact allocCounter charge, so allocLimitEnabled fibers still trip
+  // promptly with no bypass).
+  //
+  // The speculation lives in the shared function tail
+  // (Codegen.emitFunctionTail), so both the b<N> entry and any
+  // b<N>$direct scalar entry execute the identical prelude and cold
+  // path (BigNatOps already handles every shape the prelude declines,
+  // so no separate $direct handling exists or is needed). The prelude
+  // adds only tens of bytecodes per worker method, well under every
+  // ClassLimits method bound.
+
+  static final ClassDesc CD_CON_W1 = ClassDesc.of("ghcjvm.rts.Con$W1");
+  static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
+  static final MethodTypeDesc MT_MULTIPLY_HIGH =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
+  static final MethodTypeDesc MT_BOXIS =
+      MethodTypeDesc.of(Codegen.CD_CON, Codegen.CD_FIBER, CD_long, Codegen.CD_INFO);
+
+  /**
+   * W16-4: the Integer ops carrying an inline IS speculation prelude.
+   * Every name here has an INT_OPS entry with LREF lanes; the prelude
+   * speculates evaluated IS cells with the exact IS Info.
+   */
+  private enum ISSpec {
+    ADD,
+    SUB,
+    MUL,
+    NEG,
+    ABS,
+    EQ_I,
+    NE_I,
+    LT_I,
+    LE_I,
+    GT_I,
+    GE_I,
+    EQ_B,
+    NE_B,
+    LT_B,
+    LE_B,
+    GT_B,
+    GE_B,
+    CMP_ORD;
+
+    static ISSpec of(String name) {
+      return switch (name) {
+        case "integerAdd" -> ADD;
+        case "integerSub" -> SUB;
+        case "integerMul" -> MUL;
+        case "integerNegate" -> NEG;
+        case "integerAbs" -> ABS;
+        case "integerEq#" -> EQ_I;
+        case "integerNe#" -> NE_I;
+        case "integerLt#" -> LT_I;
+        case "integerLe#" -> LE_I;
+        case "integerGt#" -> GT_I;
+        case "integerGe#" -> GE_I;
+        case "integerEq" -> EQ_B;
+        case "integerNe" -> NE_B;
+        case "integerLt" -> LT_B;
+        case "integerLe" -> LE_B;
+        case "integerGt" -> GT_B;
+        case "integerGe" -> GE_B;
+        case "integerCompare" -> CMP_ORD;
+        default -> null;
+      };
+    }
+  }
+
+  /**
+   * Emit the IS speculation prelude followed by the shared cold path.
+   * The prelude needs the IS constructor key even for the primop
+   * comparisons (whose specs carry no extras), so it is validated
+   * explicitly; everything else reuses the lifted validation.
+   */
+  private static boolean emitIntegerWithISSpec(Codegen cg, Doc doc, Codegen.Method m, Closure cl,
+      OpSpec spec, ISSpec kind) throws Codegen.Failure {
+    List<Binder> args = validatedArgs(m, cl, spec, doc);
+    if (args == null) {
+      return false;
+    }
+    if (!doc.constructors().containsKey(keyOf(Extr.IS))) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    int isCi = consIdx(cg, Extr.IS);
+    Label slow = cb.newLabel();
+    switch (kind) {
+      case ADD, SUB, MUL, NEG, ABS ->
+          emitArithSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
+      case EQ_I, NE_I, LT_I, LE_I, GT_I, GE_I ->
+          emitCmpISpec(cb, cg, thisClass, m, args, kind, isCi, slow);
+      case EQ_B, NE_B, LT_B, LE_B, GT_B, GE_B ->
+          emitCmpBoxedSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
+      case CMP_ORD -> emitCmpOrdSpec(cb, cg, thisClass, m, args, isCi, slow);
+    }
+    cb.labelBinding(slow);
+    emitSlowCall(cg, m, args, spec);
+    return true;
+  }
+
+  /** Load the constructor {@code Info} at cons index {@code ci}. */
+  private static void emitInfoLoad(CodeBuilder cb, ClassDesc thisClass, int ci) {
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", Codegen.CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+  }
+
+  /** Load the shared nullary static at statics index {@code si}. */
+  private static void emitStaticLoad(CodeBuilder cb, ClassDesc thisClass, int si) {
+    cb.aload(0);
+    cb.getfield(thisClass, "statics", Codegen.CD_OBJECT_ARR);
+    cb.ldc(si);
+    cb.aaload();
+  }
+
+  /**
+   * Guard that the lifted local in {@code argSlot} is an evaluated
+   * {@code Con.W1} with reference-equal IS {@code Info}; unbox its
+   * {@code w0} into the long temp and fall through, else jump to
+   * {@code slow}. Every jump to {@code slow} leaves an empty stack so
+   * the join verifies (the checked reference is spilled to a temp
+   * local instead of lingering under the comparison).
+   */
+  private static void emitISCheck(CodeBuilder cb, ClassDesc thisClass, Codegen.Method m,
+      int argSlot, int isCi, int tempLong, Label slow) {
+    Codegen.Local tmpRef = m.alloc(true);
+    cb.aload(argSlot);
+    cb.instanceOf(CD_CON_W1);
+    cb.ifeq(slow);
+    cb.aload(argSlot);
+    cb.checkcast(CD_CON_W1);
+    cb.astore(tmpRef.slot());
+    cb.aload(tmpRef.slot());
+    cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.if_acmpne(slow);
+    cb.aload(tmpRef.slot());
+    cb.getfield(CD_CON_W1, "w0", CD_long);
+    cb.lstore(tempLong);
+  }
+
+  /** Store {@code 0L}/{@code 1L} into {@code f.w[0]}. */
+  private static void emitStoreW(CodeBuilder cb, boolean one) {
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    if (one) {
+      cb.lconst_1();
+    } else {
+      cb.lconst_0();
+    }
+    cb.lastore();
+  }
+
+  /** Store the static at {@code si} into {@code f.r[0]}. */
+  private static void emitStoreStatic(CodeBuilder cb, ClassDesc thisClass, int si) {
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    emitStaticLoad(cb, thisClass, si);
+    cb.aastore();
+  }
+
+  /**
+   * Inline {@code IS} arithmetic: overflow-checked long computation in
+   * bytecode, then one {@code boxIS} call (shared-box hit plus exact
+   * charge, no allocLimitEnabled bypass) into {@code f.r[0]}.
+   * Overflow or a failed guard jumps to {@code slow}.
+   */
+  private static void emitArithSpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, ISSpec kind, int isCi, Label slow)
+      throws Codegen.Failure {
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tR = m.alloc(false);
+    int aSlot = m.local(args.get(0).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    if (kind == ISSpec.NEG || kind == ISSpec.ABS) {
+      // Unary: only Long.MIN_VALUE overflows (its negation is IP).
+      cb.lload(tA.slot());
+      cb.ldc(Long.MIN_VALUE);
+      cb.lcmp();
+      cb.ifeq(slow);
+      if (kind == ISSpec.NEG) {
+        cb.lload(tA.slot());
+        cb.lneg();
+        cb.lstore(tR.slot());
+      } else {
+        Label nonNeg = cb.newLabel();
+        cb.lload(tA.slot());
+        cb.lstore(tR.slot());
+        cb.lload(tR.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifge(nonNeg);
+        cb.lload(tR.slot());
+        cb.lneg();
+        cb.lstore(tR.slot());
+        cb.labelBinding(nonNeg);
+      }
+    } else {
+      Codegen.Local tB = m.alloc(false);
+      int bSlot = m.local(args.get(1).id()).slot();
+      emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+      switch (kind) {
+        case ADD -> {
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.ladd();
+          cb.lstore(tR.slot());
+          // Overflow iff ((a ^ r) & (b ^ r)) < 0.
+          cb.lload(tA.slot());
+          cb.lload(tR.slot());
+          cb.lxor();
+          cb.lload(tB.slot());
+          cb.lload(tR.slot());
+          cb.lxor();
+          cb.land();
+          cb.lconst_0();
+          cb.lcmp();
+          cb.iflt(slow);
+        }
+        case SUB -> {
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lsub();
+          cb.lstore(tR.slot());
+          // Overflow iff ((a ^ b) & (a ^ r)) < 0.
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lxor();
+          cb.lload(tA.slot());
+          cb.lload(tR.slot());
+          cb.lxor();
+          cb.land();
+          cb.lconst_0();
+          cb.lcmp();
+          cb.iflt(slow);
+        }
+        case MUL -> {
+          Codegen.Local tH = m.alloc(false);
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lmul();
+          cb.lstore(tR.slot());
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.invokestatic(CD_MATH, "multiplyHigh", MT_MULTIPLY_HIGH);
+          cb.lstore(tH.slot());
+          // Overflow iff hi != (r >> 63).
+          cb.lload(tH.slot());
+          cb.lload(tR.slot());
+          cb.bipush(63);
+          cb.lshr();
+          cb.lcmp();
+          cb.ifne(slow);
+        }
+        default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+      }
+    }
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aload(1);
+    cb.lload(tR.slot());
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.invokestatic(CD_BIGNATOPS, "boxIS", MT_BOXIS);
+    cb.aastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
+   * Inline {@code IS} comparison answering {@code Int#} {@code 1}/{@code 0}
+   * in {@code f.w[0]} with zero RTS call and zero allocation.
+   */
+  private static void emitCmpISpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, ISSpec kind, int isCi, Label slow)
+      throws Codegen.Failure {
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tB = m.alloc(false);
+    int aSlot = m.local(args.get(0).id()).slot();
+    int bSlot = m.local(args.get(1).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    cb.lcmp();
+    Label isTrue = cb.newLabel();
+    Label done = cb.newLabel();
+    switch (kind) {
+      case EQ_I -> cb.ifeq(isTrue);
+      case NE_I -> cb.ifne(isTrue);
+      case LT_I -> cb.iflt(isTrue);
+      case LE_I -> cb.ifle(isTrue);
+      case GT_I -> cb.ifgt(isTrue);
+      case GE_I -> cb.ifge(isTrue);
+      default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+    }
+    emitStoreW(cb, false);
+    cb.goto_(done);
+    cb.labelBinding(isTrue);
+    emitStoreW(cb, true);
+    cb.labelBinding(done);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
+   * Inline {@code IS} comparison answering boxed {@code Bool} in
+   * {@code f.r[0]} (shared {@code FALSE}/{@code TRUE}, no allocation).
+   */
+  private static void emitCmpBoxedSpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, ISSpec kind, int isCi, Label slow)
+      throws Codegen.Failure {
+    int siFalse = staticIdx(cg, Extr.FALSE);
+    int siTrue = staticIdx(cg, Extr.TRUE);
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tB = m.alloc(false);
+    int aSlot = m.local(args.get(0).id()).slot();
+    int bSlot = m.local(args.get(1).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    cb.lcmp();
+    Label isTrue = cb.newLabel();
+    Label done = cb.newLabel();
+    switch (kind) {
+      case EQ_B -> cb.ifeq(isTrue);
+      case NE_B -> cb.ifne(isTrue);
+      case LT_B -> cb.iflt(isTrue);
+      case LE_B -> cb.ifle(isTrue);
+      case GT_B -> cb.ifgt(isTrue);
+      case GE_B -> cb.ifge(isTrue);
+      default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+    }
+    emitStoreStatic(cb, thisClass, siFalse);
+    cb.goto_(done);
+    cb.labelBinding(isTrue);
+    emitStoreStatic(cb, thisClass, siTrue);
+    cb.labelBinding(done);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
+   * Inline {@code IS} comparison answering boxed {@code Ordering} in
+   * {@code f.r[0]} (shared {@code LT}/{@code EQ}/{@code GT}).
+   */
+  private static void emitCmpOrdSpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, int isCi, Label slow)
+      throws Codegen.Failure {
+    int siLt = staticIdx(cg, Extr.LT);
+    int siEq = staticIdx(cg, Extr.EQ);
+    int siGt = staticIdx(cg, Extr.GT);
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tB = m.alloc(false);
+    Codegen.Local tC = m.alloc(true);
+    int aSlot = m.local(args.get(0).id()).slot();
+    int bSlot = m.local(args.get(1).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    cb.lcmp();
+    cb.istore(tC.slot());
+    Label isLt = cb.newLabel();
+    Label isEq = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.iload(tC.slot());
+    cb.iflt(isLt);
+    cb.iload(tC.slot());
+    cb.ifeq(isEq);
+    emitStoreStatic(cb, thisClass, siGt);
+    cb.goto_(done);
+    cb.labelBinding(isLt);
+    emitStoreStatic(cb, thisClass, siLt);
+    cb.goto_(done);
+    cb.labelBinding(isEq);
+    emitStoreStatic(cb, thisClass, siEq);
+    cb.labelBinding(done);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
   }
 }

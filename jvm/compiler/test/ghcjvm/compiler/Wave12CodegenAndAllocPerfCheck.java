@@ -50,6 +50,7 @@ import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
 import java.lang.classfile.instruction.TableSwitchInstruction;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -247,6 +248,18 @@ public final class Wave12CodegenAndAllocPerfCheck {
         if (el instanceof InvokeInstruction inv
             && inv.method().owner().asInternalName().equals(owner)
             && inv.method().name().stringValue().equals(name)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasNew(byte[] bytes, String klass) throws Exception {
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof NewObjectInstruction nw
+            && nw.className().asInternalName().equals(klass)) {
           return true;
         }
       }
@@ -642,7 +655,10 @@ public final class Wave12CodegenAndAllocPerfCheck {
 
   private static void boxSeam() {
     try {
-      // I#: canonical word payload through Con.boxInt.
+      // W16-6: a dynamic I# payload compiles to a direct new Con.W1 so
+      // HotSpot C2 scalar-replaces the short-lived box (routing it
+      // through Con.boxInt/boxIntW1 would merge Phi(cache, new W1) and
+      // propagate the shared cache's GlobalEscape onto the fresh box).
       Ident w = lid("w12w");
       Bind mkI = fun(gid("u", "W12B", "mkI"), List.of(localBinder(w, List.of(Rep.INT))),
           List.of(Rep.LIFTED),
@@ -652,10 +668,14 @@ public final class Wave12CodegenAndAllocPerfCheck {
               new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
           Map.of());
       Compiled ic = compileDoc(iDoc);
-      check("w12: I# allocates via Con.boxInt",
-          hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxInt"), "no boxInt");
+      check("w12: dynamic I# allocates a direct Con.W1",
+          hasNew(ic.bytes(), "ghcjvm/rts/Con$W1")
+              && hasInvoke(ic.bytes(), "ghcjvm/rts/Con$W1", "<init>")
+              && !hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxInt")
+              && !hasInvoke(ic.bytes(), "ghcjvm/rts/Con", "boxIntW1"),
+          "no direct W1 or box seam leaked");
 
-      // C#: canonical word payload through Con.boxChar.
+      // C#: a dynamic payload likewise bypasses the shared CHARLIKE seam.
       Bind mkC = fun(gid("u", "W12B", "mkC"), List.of(localBinder(w, List.of(Rep.INT))),
           List.of(Rep.LIFTED),
           new ConE(charBoxId(), List.of(new VarArg(w)), List.of(List.of(Rep.WORD))));
@@ -664,8 +684,58 @@ public final class Wave12CodegenAndAllocPerfCheck {
               new Constructor(charBoxId(), null, 1, 1, List.of(Rep.WORD), null)),
           Map.of());
       Compiled cc = compileDoc(cDoc);
-      check("w12: C# allocates via Con.boxChar",
-          hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxChar"), "no boxChar");
+      check("w12: dynamic C# allocates a direct Con.W1",
+          hasNew(cc.bytes(), "ghcjvm/rts/Con$W1")
+              && hasInvoke(cc.bytes(), "ghcjvm/rts/Con$W1", "<init>")
+              && !hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxChar")
+              && !hasInvoke(cc.bytes(), "ghcjvm/rts/Con", "boxCharW1"),
+          "no direct W1 or box seam leaked");
+
+      // Compile-time literals inside the cached range share the
+      // zero-allocation box through the concrete-typed seam (each worker
+      // keeps a dummy formal: top-level closures need an argument, the
+      // literal payload does not reference it).
+      Ident wl = lid("w12wl");
+      Bind mkILit = fun(gid("u", "W12B", "mkILit"), List.of(localBinder(wl, List.of(Rep.INT))),
+          List.of(Rep.LIFTED),
+          new ConE(intBoxId(), List.of(new LitArg(intLit("7"))), List.of(List.of(Rep.INT))));
+      Doc iLitDoc = docOf("W12B", List.of(mkILit),
+          Map.of(intBoxId().key(),
+              new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
+          Map.of());
+      Compiled icLit = compileDoc(iLitDoc);
+      check("w12: in-range I# literal shares Con.boxIntW1",
+          hasInvoke(icLit.bytes(), "ghcjvm/rts/Con", "boxIntW1")
+              && !hasNew(icLit.bytes(), "ghcjvm/rts/Con$W1"),
+          "no shared box");
+
+      Bind mkCLit = fun(gid("u", "W12B", "mkCLit"), List.of(localBinder(wl, List.of(Rep.INT))),
+          List.of(Rep.LIFTED),
+          new ConE(charBoxId(), List.of(new LitArg(intLit("65"))), List.of(List.of(Rep.WORD))));
+      Doc cLitDoc = docOf("W12B", List.of(mkCLit),
+          Map.of(charBoxId().key(),
+              new Constructor(charBoxId(), null, 1, 1, List.of(Rep.WORD), null)),
+          Map.of());
+      Compiled ccLit = compileDoc(cLitDoc);
+      check("w12: in-range C# literal shares Con.boxCharW1",
+          hasInvoke(ccLit.bytes(), "ghcjvm/rts/Con", "boxCharW1")
+              && !hasNew(ccLit.bytes(), "ghcjvm/rts/Con$W1"),
+          "no shared box");
+
+      // Out-of-range literals also bypass the seam: a direct fresh W1.
+      Bind mkIBig = fun(gid("u", "W12B", "mkIBig"), List.of(localBinder(wl, List.of(Rep.INT))),
+          List.of(Rep.LIFTED),
+          new ConE(intBoxId(), List.of(new LitArg(intLit("1000"))), List.of(List.of(Rep.INT))));
+      Doc iBigDoc = docOf("W12B", List.of(mkIBig),
+          Map.of(intBoxId().key(),
+              new Constructor(intBoxId(), null, 1, 1, List.of(Rep.INT), null)),
+          Map.of());
+      Compiled icBig = compileDoc(iBigDoc);
+      check("w12: out-of-range I# literal allocates a direct Con.W1",
+          hasNew(icBig.bytes(), "ghcjvm/rts/Con$W1")
+              && !hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxInt")
+              && !hasInvoke(icBig.bytes(), "ghcjvm/rts/Con", "boxIntW1"),
+          "seam leaked");
 
       // Legacy (non-canonical unit) construction keeps the new/init path.
       Ident kx = conIdent("u", "W12B", "Kx");

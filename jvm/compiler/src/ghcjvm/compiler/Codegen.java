@@ -135,6 +135,18 @@ final class Codegen {
   static final MethodTypeDesc MT_MD5_INIT = MethodTypeDesc.of(CD_void, CD_ADDR);
   static final MethodTypeDesc MT_MD5_UPDATE = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR, CD_int);
   static final MethodTypeDesc MT_MD5_FINISH = MethodTypeDesc.of(CD_void, CD_ADDR, CD_ADDR);
+  /**
+   * W16-5a: compiler-side {@code $pureRec} kill switch. Read here, in the
+   * compiler process, because generated code may not reference {@code
+   * java/lang/System} (the Loader allowlist rejects it); generated code
+   * references only allowlisted {@code java.lang} shapes and {@code
+   * ghcjvm.rts.*}, never compiler classes, so shipped modules run without
+   * the compiler on the classpath.
+   */
+  static boolean noPureRecSpeculation() {
+    return Boolean.parseBoolean(
+        System.getProperty(PureWorkerLowering.NO_PURE_WORKER_PROPERTY, "false"));
+  }
   static final ClassDesc CD_LIBDW = ClassDesc.of("ghcjvm.rts.LibdwDisabled");
   static final MethodTypeDesc MT_LIBDW_TAKE = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_LIBDW_CLEAR = MethodTypeDesc.of(CD_void);
@@ -600,6 +612,13 @@ final class Codegen {
    * byte-identical.
    */
   private Set<String> pureCalled = Set.of();
+  /**
+   * W16-5a: substitution-blocked closure keys (identity keys). A worker,
+   * plan, frame, or collection sidecar owns these bodies, so no {@code
+   * $pureRec} worker is emitted for or into them (mirrors the {@code
+   * $direct} gate's order-independent first-pass check).
+   */
+  private Set<String> pureBlocked = Set.of();
 
   /**
    * W15-2: per-site optimistic-evaluation outcomes for this emission
@@ -708,6 +727,22 @@ final class Codegen {
     boolean pureWordResult;
     /** Set once the {@code $pure} method is emitted. */
     boolean pureEmitted;
+    /**
+     * W16-5a: body of {@code b<label>$pureRec}, the depth-bounded unboxed
+     * worker for an admitted recursive scalar SCC member; null unless
+     * emitted. The worker takes unboxed JVM arguments plus {@code int
+     * depth} and {@code int[2] abort}, performs no {@code f.w}/{@code f.r}
+     * traffic, touches no explicit stack, and bails out through the abort
+     * flag (depth/fuel/async/multi-capability/total-step gates) so the root
+     * callsite can run the normal explicit-stack path.
+     */
+    java.util.function.Consumer<CodeBuilder> pureRecBody;
+    /** Formal reps in order for the {@code $pureRec} signature. */
+    List<Rep> pureRecParams;
+    /** True when the {@code $pureRec} result is a word ({@code long}). */
+    boolean pureRecWordResult;
+    /** Set once the {@code $pureRec} method is emitted. */
+    boolean pureRecEmitted;
     /**
      * W13-4 2-lane {@code (Object owner, long offset)} {@code Addr#} entry:
      * true when this entry's formals are exactly 1-2 {@code Addr#} formals
@@ -1926,16 +1961,33 @@ final class Codegen {
         }
       }
     }
+    // W16-5a: substitution-blocked keys for the $pureRec gate. A worker,
+    // plan, frame, or collection sidecar owns these bodies; the check runs
+    // in this first pass so emission and call-site selection later see the
+    // same gate (mirrors directCapable's order-independence).
+    Set<String> blockedKeys = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure && substituted(b.binder().id())) {
+            blockedKeys.add(b.binder().id().key());
+          }
+        }
+      }
+    }
+    pureBlocked = Set.copyOf(blockedKeys);
     // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
     // after the entry-label pass (all callees visible) and before emission
     // (verdicts gate the shadow/$pure call sites and worker emission). The
     // call-target census scans every admitted RHS (THUNK/CAF bodies
     // included), restricted to FUNCTION keys, so a leaf referenced only
-    // from a CAF still counts as called.
-    pureVerdicts = PureWorkerLowering.analyze(topFns, key -> {
+    // from a CAF still counts as called. W16-5a threads the full caller map
+    // plus the blocked set so recursive SCCs get the external-caller and
+    // substitution gates.
+    pureVerdicts = PureWorkerLowering.analyze(topFns, allRhs, key -> {
       Constructor kc = doc.constructors().get(key);
       return kc == null ? null : kc.fieldReps();
-    });
+    }, pureBlocked::contains);
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
     // W14-3: pre-populate the $pure signature on every eligible FUNCTION
     // entry now (verdict leaf + raw signature + called + no substitution
@@ -1955,6 +2007,15 @@ final class Codegen {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureParams = pureParamsOf(cl);
               spec.pureWordResult = pv.wordResult();
+            }
+            // W16-5a: pre-populate the $pureRec signature on every emitted
+            // SCC member (same order-independence argument as $pure above).
+            // The verdict already carries the cycle, target-closure,
+            // substitution, and external-caller gates.
+            if (pv.pureRec()) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              spec.pureRecParams = pureParamsOf(cl);
+              spec.pureRecWordResult = pv.wordResult();
             }
           }
         }
@@ -2135,6 +2196,19 @@ final class Codegen {
         owner = b.owner;
         clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureWordResult),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureBody);
+      }
+    }
+    // W16-5a: $pureRec unboxed workers. Recursive bodies create no blocks
+    // either (the emitter lowers values plus depth-bounded calls only), so
+    // one pass suffices here as well.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.pureRecBody != null && !b.pureRecEmitted) {
+        b.pureRecEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label + "$pureRec",
+            pureRecMt(b.pureRecParams, b.pureRecWordResult),
+            ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureRecBody);
       }
     }
     // W12-4: cross-module scalar entry overrides. The block list ran to a
@@ -7911,6 +7985,27 @@ final class Codegen {
         return;
       }
     }
+    // W16-5a: non-tail call to an emitted recursive scalar SCC member. The
+    // caller keeps its frame lazy (shadow slots) while the callee runs as a
+    // depth-bounded $pureRec invoke with zero register traffic; a bailout
+    // (depth/fuel/async/multi-capability/total-step) falls back to the eager
+    // path below. Intra-SCC callsites route here too (the target is
+    // emitted), so nested speculation re-enters $pureRec with a fresh depth
+    // budget; self-contained SCCs are never emitted and keep the eager
+    // path, which keeps their modules byte-identical.
+    if (pv.pureRec() && own && entryLabel.containsKey(f.key())
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+      int lab = entryLabel.get(f.key());
+      BlockSpec target = blocks.get(lab);
+      List<Rep> callResults = valueReps(k);
+      if (target.pureRecParams != null && callResults.size() == 1
+          && !callResults.get(0).isVoid()
+          && callResults.get(0).isRef() == !target.pureRecWordResult
+          && rawLanesMatch(vals, target.pureRecParams)) {
+        pureRecCall(lab, vals, k, m);
+        return;
+      }
+    }
     if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(callee, vals, k, m)) {
       // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
       // The return frame, argument registers and f.next are materialized
@@ -9178,12 +9273,30 @@ final class Codegen {
    * formals in order) -> long} for word results, {@code -> Object} for
    * reference results.
    */
-  private static MethodTypeDesc pureMt(List<Rep> params, boolean wordResult) {
+  static MethodTypeDesc pureMt(List<Rep> params, boolean wordResult) {
     List<ClassDesc> ps = new ArrayList<>();
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(r.isRef() ? CD_Object : CD_long);
     }
+    return MethodTypeDesc.of(wordResult ? CD_long : CD_Object, ps.toArray(new ClassDesc[0]));
+  }
+
+  /**
+   * W16-5a: method type of a {@code b<N>$pureRec} worker entry: {@code
+   * (Fiber, formals in order, int depth, int[] abort) -> long} for word
+   * results, {@code -> Object} for reference results. The depth countdown
+   * bounds Java-frame nesting; the shared abort cell carries the bailout
+   * flag (slot 0) and the total-step counter (slot 1).
+   */
+  static MethodTypeDesc pureRecMt(List<Rep> params, boolean wordResult) {
+    List<ClassDesc> ps = new ArrayList<>();
+    ps.add(CD_FIBER);
+    for (Rep r : params) {
+      ps.add(r.isRef() ? CD_Object : CD_long);
+    }
+    ps.add(CD_int);
+    ps.add(CD_int.arrayType());
     return MethodTypeDesc.of(wordResult ? CD_long : CD_Object, ps.toArray(new ClassDesc[0]));
   }
 
@@ -9209,23 +9322,56 @@ final class Codegen {
   private void emitPureEntry(Ident fn, Closure cl, BlockSpec spec) {
     PureWorkerLowering.Verdict v =
         pureVerdicts.getOrDefault(fn.key(), PureWorkerLowering.Verdict.NONE);
-    if (!v.leaf() || !v.pureSig() || !pureCalled.contains(fn.key())) {
-      return;
+    if (v.leaf() && v.pureSig() && pureCalled.contains(fn.key())) {
+      spec.pureParams = pureParamsOf(cl);
+      spec.pureWordResult = v.wordResult();
+      spec.pureBody = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        int s = 2;
+        for (Binder a : cl.args()) {
+          Local p = new Local(s, a.reps().get(0).isRef());
+          s += p.ref() ? 1 : 2;
+          m.locals.put(a.id().key(), p);
+          m.repEnv.put(a.id().key(), a.reps().get(0));
+        }
+        m.next = s;
+        PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult());
+      });
     }
-    spec.pureParams = pureParamsOf(cl);
-    spec.pureWordResult = v.wordResult();
-    spec.pureBody = cb -> guarded(() -> {
-      Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
-      int s = 2;
-      for (Binder a : cl.args()) {
-        Local p = new Local(s, a.reps().get(0).isRef());
-        s += p.ref() ? 1 : 2;
-        m.locals.put(a.id().key(), p);
-        m.repEnv.put(a.id().key(), a.reps().get(0));
-      }
-      m.next = s;
-      PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult());
-    });
+    // W16-5a: attach the $pureRec worker body for an emitted SCC member.
+    // The formals stay mutable for self-tail loop-back; depth, abort-cell,
+    // and quantum-scratch locals follow them (slot 1 is still the fiber, so
+    // constructor charge paths keep working).
+    if (v.pureRec()) {
+      spec.pureRecParams = pureParamsOf(cl);
+      spec.pureRecWordResult = v.wordResult();
+      spec.pureRecBody = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        int s = 2;
+        List<Rep> formalReps = new ArrayList<>();
+        List<Local> formals = new ArrayList<>();
+        for (Binder a : cl.args()) {
+          Local p = new Local(s, a.reps().get(0).isRef());
+          s += p.ref() ? 1 : 2;
+          m.locals.put(a.id().key(), p);
+          m.repEnv.put(a.id().key(), a.reps().get(0));
+          formalReps.add(a.reps().get(0));
+          formals.add(p);
+        }
+        // W16-5a: the $pureRec tail params are single-slot (int depth,
+        // int[] abort), unlike word-lane locals which take two slots.
+        Local depth = new Local(s, false);
+        s += 1;
+        Local flag = new Local(s, true);
+        s += 1;
+        Local tmp = new Local(s, false);
+        s += 1;
+        m.next = s;
+        PureWorkerLowering.emitPureRec(m, cl, pureCtx(),
+            new PureWorkerLowering.RecInfo(fn.key(), List.copyOf(formalReps), List.copyOf(formals),
+                depth, flag, tmp, v.wordResult()));
+      });
+    }
   }
 
   /** W14-3: constructor metadata and table allocation for {@code $pure} emission. */
@@ -9257,6 +9403,25 @@ final class Codegen {
           throw new Failure("pure worker: unknown constructor " + key);
         }
         return kc.fieldReps();
+      }
+
+      @Override
+      public PureWorkerLowering.RecTarget recTarget(String key) {
+        PureWorkerLowering.Verdict tv =
+            pureVerdicts.getOrDefault(key, PureWorkerLowering.Verdict.NONE);
+        Integer lab = entryLabel.get(key);
+        if (lab == null) {
+          return null;
+        }
+        BlockSpec ts = blocks.get(lab);
+        if (tv.pureRec() && ts.pureRecParams != null && !pureBlocked.contains(key)) {
+          return new PureWorkerLowering.RecTarget(lab, ts.pureRecParams, ts.pureRecWordResult, true);
+        }
+        if (tv.leaf() && tv.pureSig() && ts.pureParams != null && !pureBlocked.contains(key)
+            && pureCalled.contains(key)) {
+          return new PureWorkerLowering.RecTarget(lab, ts.pureParams, ts.pureWordResult, false);
+        }
+        return null;
       }
     };
   }
@@ -9373,6 +9538,114 @@ final class Codegen {
     store(out, cb);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W16-5a: defensive raw-lane match of evaluated call arguments against a
+   * {@code $pureRec} worker's formal reps (word vs reference lane per
+   * position). Admission guarantees the match; a mismatch falls back to the
+   * eager path instead of miscompiling.
+   */
+  private static boolean rawLanesMatch(List<Val> vals, List<Rep> params) {
+    if (vals.size() != params.size()) {
+      return false;
+    }
+    for (int i = 0; i < vals.size(); i++) {
+      if (vals.get(i).ref() != params.get(i).isRef()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * W16-5a: non-tail call to an emitted recursive scalar SCC member with a
+   * raw-signature fit. The caller checks the prompt era, the direct grant,
+   * and the fuel minimum. While all hold the callee runs as a raw {@code
+   * $pureRec} invoke with zero register traffic:
+   *
+   * <pre>
+   * if (!Info.isNoPrompts()) goto eager;                   // prompt era: eager
+   * if (!f.tryEnterDirect()) goto eager;                   // depth/fuel/inbox
+   * if (f.fuel &lt; 64) { f.leaveDirect(); goto eager; }   // due a yield
+   * ab = new int[2];                                       // abort cell
+   * raw = this.b&lt;target&gt;$pureRec(f, args..., 64, ab);
+   * f.leaveDirect();
+   * if (ab[0] != 0) goto eager;                            // bailed out
+   * &lt;bind raw to a local, deliver the continuation inline&gt;
+   * eager: &lt;materialize the frame and registers, run the entry&gt;
+   * </pre>
+   *
+   * <p>When the compiler-side {@code -Dghcjvm.noPureWorker=true} kill switch
+   * is set, no speculation is emitted at all: the callsite compiles straight
+   * to the eager path. The switch is read by the compiler (generated code
+   * may not reference {@code java/lang/System}, which the Loader allowlist
+   * rejects), so A/B measurement compiles the module twice.
+   *
+   * <p>There is deliberately no explicit-stack headroom probe here. {@code
+   * Fiber.reserve} records {@code raised}/{@code fault} when it fails and
+   * generated code has no Loader-clean way to clear that state, so a probe
+   * miss followed by a successful eager run would report DONE with a stale
+   * Haskell overflow attached. Small-{@code -K} fidelity (INV-STACK-005)
+   * holds without a probe: the worker's own Java nesting is bounded by the
+   * depth countdown (so {@code StackOverflowError} never implements Haskell
+   * overflow), and any abort unwind runs the normal entry whose own reserves
+   * raise the exact Haskell overflow identically to a non-{@code $pureRec}
+   * build. A set abort flag likewise runs the normal entry, which delivers
+   * pending async exceptions, yields, and grows the explicit stack exactly
+   * (INV-RTS-001/002, INV-STACK-001).
+   */
+  private void pureRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    if (noPureRecSpeculation()) {
+      call(vals, infoLoad(targetLabel), k, m);
+      return;
+    }
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc((long) PureWorkerLowering.PURE_MIN_FUEL);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifge(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    cb.ldc(2);
+    cb.newarray(java.lang.classfile.TypeKind.INT);
+    Local abortCell = m.alloc(true);
+    cb.astore(abortCell.slot());
+    cb.aload(0);
+    cb.aload(1);
+    for (Val v : vals) {
+      load(v, cb);
+    }
+    cb.ldc(PureWorkerLowering.MAX_PURE_DEPTH);
+    cb.aload(abortCell.slot());
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$pureRec",
+        pureRecMt(target.pureRecParams, target.pureRecWordResult));
+    Local out = m.alloc(results.get(0).isRef());
+    store(out, cb);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.aload(abortCell.slot());
+    cb.ldc(0);
+    cb.iaload();
+    cb.ifne(eager);
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
@@ -13465,6 +13738,19 @@ final class Codegen {
         && n >= 0
         && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
+    // W16-6: eligible static downcalls stay on the MallocOps plan path
+    // (lazy per-module plan load above, then invokeForeignPlan* with the
+    // W16-1 statically binary-verified critical(false) leaf handle and
+    // carrier stripe cache) instead of an invokedynamic
+    // FfiDowncallBootstrap site. The bootstrap binds verified leaves
+    // directly and would elide the per-call checkPostCall below, but that
+    // poll also delivers f.raised async exceptions and scheduler exit
+    // requests raised during the call: eliding it needs an INV-RTS-002
+    // throwTo-responsiveness conformance argument (plus errno-capture
+    // classification for safe/interruptible and dynamic targets), which
+    // is out of scope for this slice. The bootstrap stays proven at RTS
+    // level (Wave16FfiLeafVerifierAndIndyCheck) for a future slice with
+    // that conformance in hand.
     if (planIdx != null) {
       emitLazyPlanLoad(cb, planIdx, label, sigStr);
       cb.ldc(label);
@@ -16380,15 +16666,48 @@ final class Codegen {
     String boxSeam = canonicalBoxSeam(conId, con, fields);
     if (boxSeam != null) {
       // W12-5 canonical I#/C# seam: the linker's cons-table Info plus the
-      // single word lane through Con.boxInt/boxChar (today: one W1, exactly
-      // as the legacy path, with the INTLIKE/CHARLIKE static table behind
-      // the same seam). The constructor charge below is unchanged.
-      cb.aload(0);
-      cb.getfield(thisClass, "cons", CD_INFO_ARR);
-      cb.ldc(ci);
-      cb.aaload();
-      load(words.get(0), cb);
-      cb.invokestatic(CD_CON, boxSeam, MethodTypeDesc.of(CD_CON, CD_INFO, CD_long));
+      // single word lane. W16-6 C2 escape-analysis restoration: a
+      // compile-time literal inside the cached range shares the
+      // zero-allocation INTLIKE/CHARLIKE box through the concrete-typed
+      // Con.boxIntW1/boxCharW1 seam, while a literal outside the range
+      // or a dynamic long compiles to a direct new Con.W1(info, w0).
+      // Routing dynamic payloads through Con.boxInt/boxChar would let C2
+      // inline boxInt and see Phi(cache[idx], new W1) where the cache
+      // side escapes globally via Info.boxedStaticCache: C2 propagates
+      // GlobalEscape across the Phi onto the fresh box and scalar
+      // replacement of short-lived I#/C# boxes is lost. The direct W1 is
+      // an un-aliased exact-type allocation C2 fully scalar-replaces. The
+      // constructor charge below is unchanged on every leg.
+      Val w0 = words.get(0);
+      Long lit = w0.word();
+      boolean inRange;
+      if (lit == null) {
+        inRange = false;
+      } else if ("boxInt".equals(boxSeam)) {
+        inRange = lit >= -128L && lit <= 255L;
+      } else {
+        inRange = lit >= 0L && lit <= 255L;
+      }
+      if (inRange) {
+        String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
+        cb.aload(0);
+        cb.getfield(thisClass, "cons", CD_INFO_ARR);
+        cb.ldc(ci);
+        cb.aaload();
+        load(w0, cb);
+        cb.invokestatic(CD_CON, w1Seam,
+            MethodTypeDesc.of(shapeClass(Con.Shape.W1), CD_INFO, CD_long));
+      } else {
+        ClassDesc w1 = shapeClass(Con.Shape.W1);
+        cb.new_(w1);
+        cb.dup();
+        cb.aload(0);
+        cb.getfield(thisClass, "cons", CD_INFO_ARR);
+        cb.ldc(ci);
+        cb.aaload();
+        load(w0, cb);
+        cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      }
       chargeOrAccumulate(fields, m);
       return;
     }
