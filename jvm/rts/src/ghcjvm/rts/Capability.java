@@ -43,6 +43,39 @@ public final class Capability {
   public final AsyncHarness async = new AsyncHarness();
   /** Per-capability spark deque owned by the scheduler's {@link SparkPool}. */
   public SparkPool sparks;
+
+  /**
+   * Wave 22A promotion of the proven ISO-02a winner: budget for
+   * depth-bounded direct cross-function tail calls (ADR 0012 §§3–4).
+   * Resolved once per process from {@code -Dghcjvm.codegen.tailBudget}
+   * (default 24, clamped to 16..32, the same contract as the
+   * compiler-side reader): at most this many nested {@code $direct} tail
+   * frames separate two dispatcher iterations, so unbounded mutual tail
+   * recursion can never overflow the Java stack (INV-STACK-001/004/005).
+   * {@link Dispatcher} re-arms it before every {@code code.run};
+   * generated code consumes one unit per direct tail link via {@link
+   * Fiber#tryEnterBoundedTail}. Kill switch: {@code
+   * -Dghcjvm.codegen.boundedDirectTail=false}.
+   */
+  public static final int TAIL_BUDGET = resolveTailBudget();
+
+  /**
+   * Remaining direct tail links for the current dispatch excursion.
+   * Rearmed to {@link #TAIL_BUDGET} by the dispatcher; consumed by
+   * generated direct tail calls. Plain field (owning carrier only, like
+   * the scratch lanes): never a cross-thread handoff.
+   */
+  public int tailBudget = TAIL_BUDGET;
+
+  private static int resolveTailBudget() {
+    int v = 24;
+    try {
+      v = Integer.parseInt(System.getProperty("ghcjvm.codegen.tailBudget", "24").trim());
+    } catch (NumberFormatException | NullPointerException ignored) {
+      v = 24;
+    }
+    return Math.min(32, Math.max(16, v));
+  }
   /**
    * W20-3: bounded pool of default-sized fiber overflow-bank pairs for
    * short-lived {@code forkIO} fibers. Opportunistic (never semantic): a

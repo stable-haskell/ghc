@@ -415,6 +415,22 @@ final class Codegen {
   static final MethodTypeDesc MT_THUNK_OF_WORD1_REF1 =
       MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_Object);
   static final MethodTypeDesc MT_THUNK_SET_REF1 = MethodTypeDesc.of(CD_void, CD_Object);
+  /**
+   * Wave 22A (ISO-03): non-updating single-entry factories. The generated
+   * bytecode names only {@code ghcjvm.rts.Thunk} (already allowlisted);
+   * {@code Thunk$SingleEntry} is an internal detail of the factory return.
+   */
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF0 = MethodTypeDesc.of(CD_THUNK, CD_INFO);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_REF1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_REF2 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_Object);
+  /**
+   * Wave 22A (ISO-03): selector-thunk factory {@code Thunk.selector(Info,
+   * Object, int)}. Likewise names only {@code ghcjvm.rts.Thunk}.
+   */
+  static final MethodTypeDesc MT_THUNK_SELECTOR =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_int);
   static final MethodTypeDesc MT_THUNK_SET_REF2 =
       MethodTypeDesc.of(CD_void, CD_Object, CD_Object);
   static final MethodTypeDesc MT_THUNK_SET_WORD1 = MethodTypeDesc.of(CD_void, CD_long);
@@ -3457,6 +3473,62 @@ final class Codegen {
   private static final int[][] RUN_DIRECT_ADDR_SHAPES = {
     {1, 0}, {2, 0}, {1, 1}, {2, 1},
   };
+
+  /**
+   * Wave 22A (ISO-02a) eligibility: a known cross-function tail call may
+   * go direct only when the callee has a scalar {@code $direct} entry of
+   * the exact call shape. Same-module targets need a direct-capable
+   * FUNCTION block with matching lanes; cross-module targets need a
+   * scalar {@code RUN_DIRECT_SHAPES} lane count (the callee's own {@code
+   * runDirect*} override runs its {@code $direct} entry, or the {@code
+   * Code} fallback materializes the registers — one bounded Java frame
+   * either way). Anything else keeps the exact bounce path.
+   */
+  private boolean boundedTailEligible(Ident f, Closure callee, List<Val> vals, boolean own) {
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    if (own) {
+      Integer lab = entryLabel.get(f.key());
+      if (lab == null || lab < 0 || lab >= blocks.size()) {
+        return false;
+      }
+      BlockSpec target = blocks.get(lab);
+      return target.kind == Abi.FUNCTION && target.directCapable
+          && nw == target.wordArgs && nr == target.refArgs;
+    }
+    for (int[] shape : RUN_DIRECT_SHAPES) {
+      if (shape[0] == nw && shape[1] == nr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 22A (ISO-03) compiler gate: {@code
+   * -Dghcjvm.codegen.singleEntryThunk} (default true). Read here in the
+   * compiler process; generated code never names {@code java.lang.System}
+   * (the Loader allowlist rejects it).
+   */
+  static boolean singleEntryThunkEnabled() {
+    return SingleEntryThunkLowering.enabled();
+  }
+
+  /**
+   * Wave 22A (ISO-03) compiler gate: {@code
+   * -Dghcjvm.codegen.selectorThunk} and {@code
+   * -Dghcjvm.rts.selectorThunk} (both default true).
+   */
+  static boolean selectorThunkEnabled() {
+    return SelectorThunkLowering.enabled();
+  }
 
   /** Whether any directCapable entry has exactly {@code (words, refs)} lanes. */
   private boolean hasDirectShape(int words, int refs) {
@@ -8245,6 +8317,64 @@ final class Codegen {
         optimisticSites.put(doc.module() + "::" + bindKey,
             let.rec() ? "lazy:recursive-group" : "lazy:non-reference-slot");
       }
+      // Wave 22A (ISO-03) single-entry thunks (ref-only shapes). Runs after
+      // optimistic eager evaluation (which already eliminates total/cheap
+      // bodies with zero allocation); a lowering hit allocates a
+      // SingleEntry with the environment at construction and never pushes
+      // an update frame. Kill switch:
+      // -Dghcjvm.codegen.singleEntryThunk=false.
+      if (!let.rec()
+          && singleEntryThunkEnabled()
+          && p.slot() != null
+          && p.slot().ref()
+          && words.isEmpty()
+          && refs.size() <= 2
+          && SingleEntryThunkLowering.isEligible(let, p.bind())) {
+        BlockSpec seSpec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+        seSpec.captureWordsFullWidth = true;
+        emitSingleEntryAlloc(cb,
+            new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), false), refs, envLocals);
+        m.knownWhnf.remove(p.slot());
+        plans.set(i, new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), true));
+        available.add(bindKey);
+        optimisticRefOf.put(bindKey, p.slot().ref());
+        continue;
+      }
+      // Wave 22A (ISO-03) selector thunks. A matched projection allocates
+      // Selector(info, target, fieldIndex) with the eager WHNF peek in the
+      // factory; the entry block below still carries the faithful selector
+      // body for debuggability (Selector.enter never runs it, driving the
+      // shared target under a SelectorFrame instead). Field projection
+      // reads Con.ref(i), covering the Wave 21 W1R3/W1R4/W3/W4 shapes.
+      // Kill switches: -Dghcjvm.codegen.selectorThunk=false (or the RTS
+      // shortening switch).
+      if (!let.rec()
+          && selectorThunkEnabled()
+          && p.slot() != null
+          && p.slot().ref()
+          && words.isEmpty()
+          && refs.size() == 1
+          && p.bind().rhs() instanceof Closure selCl
+          && selCl.update().equals("updatable")) {
+        java.util.Optional<SelectorThunkLowering.Spec> selSpec =
+            SelectorThunkLowering.match(p.bind(), doc.constructors());
+        if (selSpec.isPresent()
+            && refs.get(0).key().equals(selSpec.get().targetKey())
+            && m.locals.containsKey(selSpec.get().targetKey())) {
+          BlockSpec selBlock = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+          selBlock.captureWordsFullWidth = true;
+          infoLoad(selBlock.label).accept(cb);
+          cb.aload(m.locals.get(selSpec.get().targetKey()).slot());
+          cb.ldc(selSpec.get().fieldRefIndex());
+          cb.invokestatic(CD_THUNK, "selector", MT_THUNK_SELECTOR);
+          cb.astore(p.slot().slot());
+          m.knownWhnf.remove(p.slot());
+          plans.set(i, new ThunkPlan(p.bind(), selBlock, p.slot(), p.free(), true));
+          available.add(bindKey);
+          optimisticRefOf.put(bindKey, p.slot().ref());
+          continue;
+        }
+      }
       BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
       spec.captureWordsFullWidth =
           captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
@@ -8848,6 +8978,29 @@ final class Codegen {
       return;
     }
     // ConE, App, LitE and TickE carry no nested Exprs.
+  }
+
+  /**
+   * Wave 22A (ISO-03): allocate a non-updating {@code SingleEntry} with
+   * the environment filled at construction (ref-only shapes). The entry
+   * block still carries the faithful body: {@code SingleEntry.enter} jumps
+   * straight to it with no update frame, no claim CAS, and no completion
+   * indirection.
+   */
+  private void emitSingleEntryAlloc(CodeBuilder cb, ThunkPlan p, List<Ident> refs,
+      Map<String, Local> envLocals) {
+    infoLoad(p.spec().label).accept(cb);
+    if (refs.isEmpty()) {
+      cb.invokestatic(CD_THUNK, "singleEntryOf0", MT_THUNK_SINGLEENTRY_OF0);
+    } else if (refs.size() == 1) {
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfRef1", MT_THUNK_SINGLEENTRY_OF_REF1);
+    } else {
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(1).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfRef2", MT_THUNK_SINGLEENTRY_OF_REF2);
+    }
+    cb.astore(p.slot().slot());
   }
 
   /** Allocate a small-shape non-recursive thunk through a flat factory. */
@@ -9546,6 +9699,65 @@ final class Codegen {
       flushFuel(m);
     }
     if (k instanceof Tail) {
+      // Wave 22A promotion of the proven ISO-02a winner: a known
+      // $direct-capable cross-function tail call f -> g invokes the
+      // callee's $direct entry directly on the Java stack while the
+      // tail budget grants, returning its status immediately. A tail
+      // call leaves zero live caller state behind (INV-STACK-003), so no
+      // frame is pushed and no register image is materialized; when the
+      // budget or fuel runs out the exact bounce below runs instead,
+      // which re-arms the budget at the next dispatcher iteration and
+      // bounds Java nesting to <= TAIL_BUDGET (INV-STACK-001/004/005).
+      // Kill switch: -Dghcjvm.codegen.boundedDirectTail=false.
+      if (ImmediateContAndTailLowering.boundedDirectTail()
+          && boundedTailEligible(f, callee, vals, own)) {
+        Label slowTail = m.cb.newLabel();
+        m.cb.aload(1);
+        m.cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail",
+            MethodTypeDesc.of(CD_boolean));
+        m.cb.ifeq(slowTail);
+        int nw = 0;
+        int nr = 0;
+        for (Val v : vals) {
+          if (v.ref()) {
+            nr++;
+          } else {
+            nw++;
+          }
+        }
+        if (own) {
+          int lab = entryLabel.get(f.key());
+          m.cb.aload(0);
+          m.cb.aload(1);
+          for (Val v : vals) {
+            if (!v.ref()) {
+              load(v, m.cb);
+            }
+          }
+          for (Val v : vals) {
+            if (v.ref()) {
+              load(v, m.cb);
+            }
+          }
+          m.cb.invokevirtual(thisClass, "b" + lab + "$direct", directMt(nw, nr));
+        } else {
+          importLoad(f, callee).accept(m.cb);
+          m.cb.aload(1);
+          for (Val v : vals) {
+            if (!v.ref()) {
+              load(v, m.cb);
+            }
+          }
+          for (Val v : vals) {
+            if (v.ref()) {
+              load(v, m.cb);
+            }
+          }
+          m.cb.invokevirtual(CD_INFO, invokeDirectName(nw, nr), invokeDirectMt(nw, nr));
+        }
+        m.cb.ireturn();
+        m.cb.labelBinding(slowTail);
+      }
       writeArgs(vals, m);
       setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
       if (own && recursiveTop.contains(f.key())) {

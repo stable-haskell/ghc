@@ -1334,6 +1334,14 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Thunk t) {
+      if (t instanceof Thunk.Selector s) {
+        // Wave 22A (ISO-03): a selector whose target has settled since
+        // allocation shortens during the trace, so the trace itself never
+        // retains the parent (INV-HEAP-002). Gated inside tryShorten by
+        // the selector toggle; when killed this is a no-op peek and
+        // tracing stays conservative.
+        s.tryShorten();
+      }
       if (t.stateAcquire() == Thunk.INDIRECTION) {
         Object payload = t.payload();
         if (payload == null) {

@@ -85,7 +85,8 @@ import java.util.List;
  * your own black hole raises {@code <<loop>>} (LOW-1, BH-4).
  */
 public sealed class Thunk implements Blocker
-    permits Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N {
+    permits Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N,
+        Thunk.SingleEntry, Thunk.Selector {
   public static final int UNEVALUATED = 0;
   public static final int BLACKHOLE = 1;
   public static final int INDIRECTION = 2;
@@ -401,6 +402,73 @@ public sealed class Thunk implements Blocker
   /** One-word plus one-reference capture dynamic thunk. */
   public static Thunk ofWord1Ref1(Info info, long w0, Object r0) {
     return new W1R1(info, w0, r0, false);
+  }
+
+  /**
+   * Wave 22A (ISO-03): non-updating {@code "single-entry"} thunks. The
+   * compiler gate {@code -Dghcjvm.codegen.singleEntryThunk} defaults to
+   * true (kill switch sets false). The RTS object itself needs no gate:
+   * {@link SingleEntry} instances are only allocated when the compiler
+   * lowering proves single-use, so legacy bytecode never names this
+   * shape.
+   */
+  public static boolean isSingleEntryEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.singleEntryThunk", "true"));
+  }
+
+  /**
+   * Wave 22A (ISO-03): RTS {@code Selector} graph shortening. Both gates
+   * ({@code -Dghcjvm.codegen.selectorThunk} for compiler emission and
+   * {@code -Dghcjvm.rts.selectorThunk} for runtime shortening) default to
+   * true, so either {@code -D...=false} kills the feature.
+   */
+  public static boolean isSelectorShorteningEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.selectorThunk", "true"))
+        && Boolean.parseBoolean(System.getProperty("ghcjvm.rts.selectorThunk", "true"));
+  }
+
+  /**
+   * Selector-thunk factory (Wave 22A promotion of ISO-03). When shortening
+   * is disabled this returns a plain legacy {@link R1} thunk holding
+   * {@code target}, so killed-switch bytecode and direct calls behave
+   * exactly like the legacy path. When enabled it returns a {@link
+   * Selector} with an eager WHNF peek: a target that is already an
+   * evaluated {@link Con} (or a published indirection over one)
+   * publishes the projected field immediately, without frames.
+   */
+  public static Thunk selector(Info info, Object target, int fieldIndex) {
+    if (!isSelectorShorteningEnabled()) {
+      return ofRef1(info, target);
+    }
+    return new Selector(info, target, fieldIndex);
+  }
+
+  /** Zero-capture non-updating single-entry thunk. */
+  public static Thunk singleEntryOf0(Info info) {
+    return new SingleEntry(info);
+  }
+
+  /** Single-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfRef1(Info info, Object r0) {
+    SingleEntry t = new SingleEntry(info);
+    t.slot0 = r0;
+    return t;
+  }
+
+  /** Two-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfRef2(Info info, Object r0, Object r1) {
+    SingleEntry t = new SingleEntry(info);
+    t.slot0 = new Env(EMPTY_WORDS, new Object[] {r0, r1});
+    return t;
+  }
+
+  /**
+   * General non-updating single-entry thunk. The environment canonicalizes
+   * exactly like the legacy constructors (empty to null, lone reference
+   * thin, wider to an {@link Env} clone).
+   */
+  public static Thunk singleEntry(Info info, long[] words, Object[] refs) {
+    return new SingleEntry(info, words, refs);
   }
 
   /** True exactly for a static-origin (CAF) thunk cell. */
@@ -942,6 +1010,396 @@ public sealed class Thunk implements Blocker
 
     N(Info info, long[] words, Object[] refs, boolean caf) {
       super(info, words, refs, caf);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Wave 22A (ISO-03 promotion): Selector graph shortening +
+  // non-updating SingleEntry. Proven halves of the isolated experiment,
+  // enabled by default, with -D kill switches (see the gates above).
+  // ------------------------------------------------------------------
+
+  /**
+   * Chase settled indirections to the value they publish (ADR 0013 L1):
+   * while {@code o} is a {@link Thunk} whose multiplexed slot is an
+   * evaluated indirection, replace it with that thunk's single-acquire
+   * payload snapshot. Stops at constructors, PAPs, unevaluated or
+   * black-holed thunks, and suspensions. Preserves the RTS WHNF
+   * invariant: the result is a {@link Con} exactly when the chain
+   * settles on one, so shortening a {@link Selector} to an unevaluated
+   * projected field keeps the field wrapped (never a raw thunk published
+   * as an indirection payload).
+   */
+  static Object unwrapSettled(Object o) {
+    while (o instanceof Thunk t && t.stateAcquire() == INDIRECTION) {
+      o = t.payload();
+    }
+    return o;
+  }
+
+  /**
+   * Unwrap the WHNF constructor behind {@code o}: a {@link Con} directly,
+   * or the settled payload of a published {@link Thunk} indirection over
+   * a {@link Con} (including a settled {@link Selector} or a chained
+   * selector's target). Returns null when the value is not yet an
+   * evaluated constructor.
+   */
+  static Con unwrapWhnfCon(Object o) {
+    Object v = unwrapSettled(o);
+    return (v instanceof Con c) ? c : null;
+  }
+
+  /**
+   * An unevaluated projected field held by a {@link Selector} that has
+   * already released its parent target. Wrapping (instead of publishing
+   * the raw thunk as an indirection payload, which would hand a context
+   * expecting WHNF an unevaluated thunk) preserves the RTS WHNF
+   * invariant (ADR 0013 §3 {@code L1}/{@code L6}, INV-HEAP-002
+   * parent-tuple release).
+   */
+  private record ShortenedField(Thunk field) {}
+
+  /**
+   * RTS selector thunk: {@code Selector(info, target, fieldIndex)}
+   * projects one lifted reference field out of an evaluated constructor,
+   * e.g. {@code fst}, {@code snd}, dictionary-method and record-field
+   * selectors.
+   *
+   * <p>The target rides thin in the inherited {@link #slot0} (or a {@link
+   * ShortenedField} once the parent is released); the projected
+   * reference-lane index rides in {@link #fieldIndex}. Before publication
+   * the shape reports one live reference (the target, or the shortened
+   * field); publication stores the selected field via the
+   * single-release {@code STATE_OR_PAYLOAD} store and clears {@link
+   * #slot0}, so the parent tuple/record is immediately unreachable and
+   * eligible for GC (classic selector space leaks stay pinned
+   * otherwise). The multiplexed slot reuses the ADR 0013
+   * release/acquire convergence row (L1/L6): concurrent forcers converge
+   * on the same field value, last-writer-wins.
+   *
+   * <p>Field projection reads through {@link Con#ref(int)}, so the
+   * Wave 21 cliff shapes ({@code W1R3}/{@code W1R4}/{@code W3}/{@code
+   * W4} plus {@link ConN}) project exactly like the classic shapes; the
+   * inline {@link Con#tag} fast path and {@link #unwrapWhnf} single
+   * acquire compose with the eager peek below.
+   */
+  public static final class Selector extends Thunk {
+    /** Projected reference-lane field index (among the constructor's refs). */
+    final int fieldIndex;
+
+    /** Direct instantiation (tests, codegen); runs the eager WHNF peek. */
+    public Selector(Info info, Object target, int fieldIndex) {
+      super(info, false);
+      if (target == null) {
+        throw new NullPointerException("selector target is null");
+      }
+      if (fieldIndex < 0) {
+        throw new IllegalArgumentException("selector field index is negative: " + fieldIndex);
+      }
+      this.fieldIndex = fieldIndex;
+      this.slot0 = target;
+      // Eager WHNF peek at allocation: a target that is already an
+      // evaluated Con publishes its field immediately, without frames and
+      // without retaining the parent.
+      tryShorten();
+    }
+
+    /** Projected reference-lane field index. */
+    public int fieldIndex() {
+      return fieldIndex;
+    }
+
+    /** Live target while unevaluated; null once shortened/published. */
+    public Object target() {
+      if (slotPlain() != UNEVAL_SENTINEL) {
+        return null;
+      }
+      Object s = slot0;
+      return (s instanceof ShortenedField sf) ? sf.field() : s;
+    }
+
+    @Override
+    public Object[] refs() {
+      Object s = slot0;
+      if (s instanceof ShortenedField sf) {
+        return new Object[] {sf.field()};
+      }
+      return super.refs();
+    }
+
+    @Override
+    public Object refAt(int i) {
+      Object s = slot0;
+      if (s instanceof ShortenedField sf && i == 0) {
+        return sf.field();
+      }
+      return super.refAt(i);
+    }
+
+    /**
+     * Opportunistic shortening: when the target is (or has since become)
+     * an evaluated {@link Con}, publish the selected field and clear the
+     * target slot; when the projected field itself is still an
+     * unevaluated thunk, wrap it in a {@link ShortenedField} and release
+     * the parent instead of publishing a raw thunk (WHNF invariant).
+     * Returns true when the selector is published afterwards (already
+     * published counts). Never forces evaluation; a still-unevaluated
+     * target returns false. A no-op peek when shortening is killed.
+     */
+    public boolean tryShorten() {
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur != UNEVAL_SENTINEL) {
+        return decodeState(cur) == INDIRECTION;
+      }
+      if (!isSelectorShorteningEnabled()) {
+        return false;
+      }
+      Object s = slot0;
+      if (s instanceof ShortenedField sf) {
+        Object v = unwrapSettled(sf.field());
+        if (v != null && !(v instanceof Thunk)) {
+          publish(v);
+          return true;
+        }
+        if (v instanceof Thunk ft && ft != sf.field()) {
+          slot0 = new ShortenedField(ft);
+        }
+        return false;
+      }
+      Con con = unwrapWhnfCon(s);
+      if (con == null || fieldIndex >= con.refCount()) {
+        return false;
+      }
+      Object field = unwrapSettled(con.ref(fieldIndex));
+      if (field == null) {
+        return false;
+      }
+      if (!(field instanceof Thunk ft)) {
+        publish(field);
+        return true;
+      }
+      slot0 = new ShortenedField(ft);
+      return false;
+    }
+
+    /**
+     * Peek the selected field without forcing or mutating: the field when
+     * the target is already an evaluated {@link Con} (or settled to a
+     * non-thunk value), else null. A shortened unevaluated field peeks
+     * through the {@link ShortenedField} wrapper.
+     */
+    public Object peekField() {
+      if (STATE_OR_PAYLOAD.getAcquire(this) != UNEVAL_SENTINEL) {
+        return payload();
+      }
+      Object s = slot0;
+      if (s instanceof ShortenedField sf) {
+        Object v = unwrapSettled(sf.field());
+        return (v instanceof Thunk) ? null : v;
+      }
+      Con con = unwrapWhnfCon(s);
+      if (con == null || fieldIndex >= con.refCount()) {
+        return null;
+      }
+      Object v = unwrapSettled(con.ref(fieldIndex));
+      return (v instanceof Thunk) ? null : v;
+    }
+
+    @Override
+    public int enter(Fiber f) {
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur != UNEVAL_SENTINEL) {
+        return super.enter(f);
+      }
+      Object s = slot0;
+      if (s instanceof ShortenedField sf) {
+        // The parent is already released: drive the shortened field
+        // through the forward frame, which publishes a settled value or
+        // re-enters a still-lazy one (never a raw thunk payload).
+        if (!f.reserve(0, 2)) {
+          return f.reserveFailed();
+        }
+        f.pushR(this);
+        f.pushInfo(SelectorFrame.forwardFrame());
+        f.r[0] = sf.field();
+        return Abi.ENTER;
+      }
+      if (s instanceof Thunk) {
+        // Evaluate the target under a SelectorFrame, preserving the full
+        // ADR 0013 L1-L5 machine of the target (claim, blackhole, waiter
+        // park, owner-death revert). This selector itself takes no
+        // blackhole: concurrent forcers each drive the shared target and
+        // converge on the same field (L6 last-writer-wins on identical
+        // values), so no waiter can be orphaned here.
+        if (!f.reserve(0, 2)) {
+          return f.reserveFailed();
+        }
+        f.pushR(this);
+        f.pushInfo(SelectorFrame.frame());
+        f.r[0] = s;
+        return Abi.ENTER;
+      }
+      return f.fault("selector target is neither a thunk nor an evaluated constructor");
+    }
+  }
+
+  /**
+   * Selector continuation frame: one reference slot holding the {@link
+   * Selector} under the Info. On return from the evaluated target ({@code
+   * r[0]} is the target's WHNF), publish the projected field (clearing
+   * the parent) and return it; a projected field that is itself
+   * unevaluated shortens to a {@link ShortenedField} and re-drives
+   * through the forward frame instead of publishing a raw thunk. On
+   * synchronous failure, raise through like {@link ThunkUpdate} so the
+   * projection never re-runs stale state.
+   */
+  public static final class SelectorFrame extends Code {
+    private SelectorFrame() {}
+
+    private static final SelectorFrame CODE = new SelectorFrame();
+    private static final Info FRAME =
+        Info.block(CODE, 0, Abi.RETURN_POINT, "<selector>", 0, 1, 0, 1);
+    private static final Info FORWARD_FRAME =
+        Info.block(CODE, 1, Abi.RETURN_POINT, "<selector-forward>", 0, 1, 0, 1);
+
+    public static Info frame() {
+      return FRAME;
+    }
+
+    public static Info forwardFrame() {
+      return FORWARD_FRAME;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object result = unwrapSettled(f.r[0]);
+      Object top = f.popR();
+      Object raw = f.popR();
+      if (!(top instanceof Info)) {
+        return f.fault("SELECTOR frame without an Info");
+      }
+      if (!(raw instanceof Selector sel)) {
+        return f.fault("SELECTOR frame without a Selector");
+      }
+      if (label == 1) {
+        if (result instanceof Thunk ft) {
+          f.pushR(sel);
+          f.pushInfo(FORWARD_FRAME);
+          f.r[0] = ft;
+          return Abi.ENTER;
+        }
+        sel.publish(result);
+        f.r[0] = result;
+        return Abi.RETURN;
+      }
+      Con con = unwrapWhnfCon(result);
+      if (con == null) {
+        return f.fault("selector target did not evaluate to a constructor");
+      }
+      if (sel.fieldIndex >= con.refCount()) {
+        return f.fault("selector field index out of range");
+      }
+      Object field = unwrapSettled(con.ref(sel.fieldIndex));
+      if (field == null) {
+        return f.fault("selector projected a null field");
+      }
+      if (field instanceof Thunk ft) {
+        // The projected field is itself lazy: release the parent now
+        // and drive the field through the forward frame (WHNF
+        // invariant: never publish the raw thunk as this selector's
+        // indirection payload).
+        sel.slot0 = new ShortenedField(ft);
+        f.pushR(sel);
+        f.pushInfo(FORWARD_FRAME);
+        f.r[0] = ft;
+        return Abi.ENTER;
+      }
+      sel.publish(field);
+      f.r[0] = field;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      if (f.deliveringAsync) {
+        return f.fault("SELECTOR sync unwind entered during async delivery");
+      }
+      Object top = f.popR();
+      Object raw = f.popR();
+      if (!(top instanceof Info)) {
+        return f.fault("SELECTOR unwind without an Info");
+      }
+      if (raw instanceof Selector sel) {
+        if (f.raised != null && !HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
+          sel.publishRaise(f.raised);
+        }
+      }
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? FORWARD_FRAME : FRAME;
+    }
+  }
+
+  /**
+   * Non-updating single-entry thunk. Entering a {@code SingleEntry} does
+   * NOT push an update frame, does NOT execute the claim CAS ({@code
+   * BLACKHOLE}), and does NOT {@link #publish} an indirection on
+   * completion: it loads its captured environment and jumps straight to
+   * {@code code.run}, just like a 0-arity function call (INV-STACK-002,
+   * composes with Wave 20's single-carrier {@link #publish} release and
+   * OptimisticEval: eager bindings never allocate this shape at all).
+   *
+   * <p>Because it never transitions to {@code BLACKHOLE}, an async {@code
+   * throwTo} unwinding mid-evaluation leaves no blackhole that could get
+   * permanently stuck (L4 vacuous). Skipping memoization never duplicates
+   * observable work because the compiler lowering restricts this shape to
+   * locally proven non-escaping single-use bindings (at most one syntactic
+   * use along any control-flow path, never captured into heap {@code Con}s
+   * or multi-shot continuations).
+   */
+  public static final class SingleEntry extends Thunk {
+    /** Dynamic single-entry thunk for direct instantiation or factories. */
+    public SingleEntry(Info info) {
+      super(info, false);
+    }
+
+    /** Dynamic general-environment single-entry thunk. */
+    public SingleEntry(Info info, long[] words, Object[] refs) {
+      super(info, words, refs);
+    }
+
+    @Override
+    public int enter(Fiber f) {
+      loadEnv(f);
+      f.next = info;
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public void publish(Object value) {
+      // No memoization by construction: release the captured environment
+      // for GC but store no indirection, wake no waiters (none can exist:
+      // enter never parks). Stays UNEVALUATED so WeakTrace keeps tracing
+      // semantics simple; the cell itself is single-use garbage afterwards.
+      clearEnv();
+    }
+
+    @Override
+    public void publishRaise(HsException ex) {
+      clearEnv();
+    }
+
+    @Override
+    public void publishApStack(ApStack ap) {
+      clearEnv();
+    }
+
+    @Override
+    public void revertBlackhole() {
+      // No blackhole ever exists; nothing to revert.
     }
   }
 
