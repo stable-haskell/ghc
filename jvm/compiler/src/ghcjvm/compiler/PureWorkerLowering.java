@@ -529,7 +529,7 @@ final class PureWorkerLowering {
       // abort cell): Scan.primOp skips the abort-cell flag and
       // Emitter.primOp routes to constDiv. The old per-key DIVCONST entries
       // were removed: duplicate keys crash Map.ofEntries at class init.
-      ));
+      );
 
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
   private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(

@@ -5509,17 +5509,14 @@ rts-wave17-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run 
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 
-.PHONY: rts-wave20-check
-rts-wave20-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 20 RTS checks (Pap coalescing extension, widened CombinatorSpecializer)
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
-
 .PHONY: rts-wave19-inline-con-tag-check
 rts-wave19-inline-con-tag-check: rts-build-fast rts-test-build-fast ## Run Wave 19 Track 3 checks (inline Con.tag, single-acquire Thunk peek, dead-lane pins)
 	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave19InlineConTagAndThunkCheck </dev/null
 
 .PHONY: rts-wave20-check
-rts-wave20-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Run Wave 20 Track 3 checks (lock-free Thunk.publish, guarded quot/rem, unwind snapshot cache, Fiber stack pool, fast timeout)
+rts-wave20-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Run Wave 20 RTS checks (Pap coalescing extension + widened CombinatorSpecializer; lock-free Thunk.publish, guarded quot/rem, unwind snapshot cache, Fiber stack pool, fast timeout)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20ThunkOptimisticAndUnwindCheck </dev/null
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20ThunkOptimisticAndUnwindCheck </dev/null
@@ -5567,11 +5564,6 @@ compiler-wave16-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ConBoxEscapeCheck </dev/null
 
-.PHONY: compiler-wave20-check
-compiler-wave20-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20 track 2 check (invokedynamic FfiDowncallBootstrap wiring + verified-leaf stdio elision + small mem intrinsics)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20FfiIndyAndSmallMemIntrinsicCheck </dev/null
-
 .PHONY: compiler-wave17-check
 compiler-wave17-check: rts-build-fast compiler-build-fast compiler-test-build-fast validator-build-fast ## Run Wave 17 compiler checks (jstg-2.3-draft opt facts + ImportBootstrap $direct, region escape, SCC supermethods)
 	@mkdir -p "$(BUILD_ROOT)/tmp"
@@ -5594,8 +5586,9 @@ compiler-wave18-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@timeout -k 60 1800 $(PYTHON) -B -u -m unittest tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py -v </dev/null
 
 .PHONY: compiler-wave20-check
-compiler-wave20-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20 checks (unpoisoned $pure/$pureRec, curried Pap coalescing) plus Wave 14/16 pure-worker gates
+compiler-wave20-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20 checks (indy FFI + small mem intrinsics, unpoisoned $pure/$pureRec, curried Pap coalescing) plus Wave 14/16 pure-worker gates
 	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20FfiIndyAndSmallMemIntrinsicCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20PureWorkerUnpoisonCheck </dev/null
