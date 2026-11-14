@@ -129,7 +129,7 @@ public final class Fiber implements Stack {
    * demand through {@link #reserve}; the spill quantum stays {@link
    * Abi#INITIAL_STACK}.
    */
-  private static final int INITIAL_BANK_SLOTS = 64;
+  static final int INITIAL_BANK_SLOTS = 64;
 
   private long[] ws;
   private Object[] rs;
@@ -306,6 +306,10 @@ public final class Fiber implements Stack {
     maxW = 0;
     maxR = 0;
     allocatedStackSlots = 0L;
+    // W20-3: offer default-sized banks to the capability pool before
+    // dropping them (scrubbed inside the pool; declined banks drop for GC
+    // exactly as before).
+    offerBanksToPool(ws, rs);
     ws = EMPTY_WORDS_0;
     rs = EMPTY_REFS_0;
     Arrays.fill(r, null);
@@ -319,6 +323,25 @@ public final class Fiber implements Stack {
     retAddrOwner = null;
     retAddrOffset = 0L;
     hasUnboxedAddrReturn = false;
+  }
+
+  /**
+   * W20-3: return default-sized overflow banks to the owning capability's
+   * {@link StackBankPool}. Best-effort: schedulerless fibers, foreign
+   * capabilities, and non-default (grown/spilled) banks are declined by the
+   * pool and drop for GC exactly as before — missing a release only loses
+   * the optimization, never correctness.
+   */
+  private void offerBanksToPool(long[] oldWs, Object[] oldRs) {
+    Scheduler s = scheduler;
+    if (s == null || oldWs == null || oldRs == null) {
+      return;
+    }
+    int c = capId;
+    if (c < 0 || c >= s.caps.size()) {
+      return;
+    }
+    s.caps.get(c).bankPool.release(oldWs, oldRs);
   }
 
   /**
@@ -657,6 +680,58 @@ public final class Fiber implements Stack {
    */
   static Fiber newScheduledFiber(long fuel, int stackLimit, boolean checking) {
     return new Fiber(fuel, stackLimit, checking, INITIAL_BANK_SLOTS, true);
+  }
+
+  /**
+   * W20-3 pooled scheduled-fiber allocator: reuses a default-sized bank
+   * pair from the owning capability's {@link StackBankPool} when the
+   * requested shape matches (the limit admits default banks), else
+   * allocates fresh. Used by production {@code forkIO} paths (short-lived
+   * fibers); roots, upcalls and test scaffolding keep private banks.
+   */
+  static Fiber newPooledScheduledFiber(
+      Scheduler owner, int cap, long fuel, int stackLimit, boolean checking) {
+    StackBankPool.BankPair pooled = null;
+    if (owner != null
+        && stackLimit >= INITIAL_BANK_SLOTS
+        && cap >= 0
+        && cap < owner.caps.size()) {
+      pooled = owner.caps.get(cap).bankPool.acquire();
+    }
+    if (pooled != null) {
+      return new Fiber(fuel, stackLimit, checking, pooled);
+    }
+    return newScheduledFiber(fuel, stackLimit, checking);
+  }
+
+  /**
+   * W20-3 pooled-bank constructor: installs an exclusive pool pair instead
+   * of allocating. The pair is caller-owned from here until {@link
+   * #releaseDoneStorage} offers it back; shapes are validated defensively
+   * (the pool only stores default-sized pairs).
+   */
+  private Fiber(
+      long fuel, int stackLimit, boolean checking, StackBankPool.BankPair pooled) {
+    if (fuel <= 0 || stackLimit <= 0) {
+      throw new IllegalArgumentException("fuel and stack limit must be positive");
+    }
+    if (pooled == null
+        || pooled.ws().length != INITIAL_BANK_SLOTS
+        || pooled.rs().length != INITIAL_BANK_SLOTS
+        || stackLimit < INITIAL_BANK_SLOTS) {
+      throw new IllegalArgumentException("pooled banks have wrong shape");
+    }
+    this.ws = pooled.ws();
+    this.rs = pooled.rs();
+    this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    this.scheduled = true;
+    this.w = UNMOUNTED_W;
+    this.r = UNMOUNTED_R;
+    this.fuel = fuel;
+    this.fuelReset = fuel;
+    this.stackLimit = stackLimit;
+    this.checking = checking;
+    recomputeMax();
   }
 
   /**

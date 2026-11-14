@@ -39,7 +39,9 @@ import java.util.function.Function;
  * turn a terminating program into a diverging, raising, or side-effecting
  * one. Every accepted shape is provably total, terminating, non-throwing and
  * side-effect-free; every doubted shape stays lazy. In particular the
- * analysis never accepts division/rem/quot, {@code raise#} and friends,
+ * analysis never accepts unguarded division/rem/quot (only {@link
+ * #GUARDED_DIV_PRIMOPS} with a provably non-zero divisor), {@code raise#}
+ * and friends,
  * array/addr reads, FFI/IO/STM/MVar primops, calls (Tier 1), recursion, or
  * self-references.
  *
@@ -58,6 +60,17 @@ import java.util.function.Function;
  * never emits bytecode itself; {@code Codegen} revalidates every accepted
  * shape at emission and fails the compile on any mismatch, so a classifier
  * bug can only break compilation, never runtime semantics.
+ *
+ * <p>W20-3 guarded division: the six {@link #GUARDED_DIV_PRIMOPS} ops are
+ * admitted like total primops when the divisor provably cannot be zero — a
+ * non-zero literal divisor needs no guard — or when the divisor is an outer
+ * available word local, in which case {@code Codegen} emits an inline
+ * {@code divisor != 0} branch around the whole eager tree and allocates the
+ * lazy {@code Thunk} on the zero path, so {@code divZeroError} laziness is
+ * preserved bit-for-bit ({@code let x = quotInt# 1 0 in 42} still yields
+ * {@code 42} without throwing). A literal-zero divisor, an inner-binder
+ * divisor (not yet bound at the let-entry guard point), or any other shape
+ * stays lazy.
  */
 public final class OptimisticEval {
   private OptimisticEval() {}
@@ -227,6 +240,45 @@ public final class OptimisticEval {
   /** True for primops the analysis may treat as total straight-line steps. */
   public static boolean isTotalPrimop(String name) {
     return TOTAL_PRIMOPS.contains(name);
+  }
+
+  /**
+   * W20-3: integer division/remainder primops admissible ONLY with a
+   * provably non-zero divisor — a non-zero literal (no guard needed) or an
+   * outer available word local ({@code Codegen} emits an inline {@code
+   * divisor != 0} branch with a lazy-{@code Thunk} fallback). A literal-zero
+   * divisor stays lazy so {@code divZeroError} bottom is preserved. The
+   * 64-bit {@code Int64#} names are listed for the contract even where this
+   * backend lowers them through other families: admission additionally
+   * requires a binary word-lane {@link Primops.Spec}, so unregistered names
+   * stay inert and lazy.
+   */
+  static final Set<String> GUARDED_DIV_PRIMOPS = Set.of(
+      "quotInt#", "remInt#", "quotInt64#", "remInt64#", "quotWord#", "remWord#");
+
+  /** True for the W20-3 guarded-division primops (divisor proof required). */
+  public static boolean isGuardedDivPrimop(String name) {
+    return GUARDED_DIV_PRIMOPS.contains(name);
+  }
+
+  /**
+   * True for a divisor literal that provably cannot be zero (a {@code
+   * number} literal parsing to a non-zero value in its own lane). Anything
+   * else — zero, unparseable, or a non-number literal — is not a proof and
+   * stays lazy.
+   */
+  public static boolean isNonZeroDivisorLit(Lit lit) {
+    if (lit == null || !"number".equals(lit.kind()) || lit.value() == null) {
+      return false;
+    }
+    try {
+      if (lit.type() != null && lit.type().startsWith("word")) {
+        return Long.parseUnsignedLong(lit.value()) != 0L;
+      }
+      return Long.parseLong(lit.value()) != 0L;
+    } catch (NumberFormatException e) {
+      return false;
+    }
   }
 
   /**
@@ -618,7 +670,14 @@ public final class OptimisticEval {
 
   /** True for a whitelisted total primop with word-lane arguments. */
   private static boolean isEagerPrimop(OpE op, Map<String, Alias> env, Ctx ctx) {
-    if (!"primop".equals(op.op().k()) || !isTotalPrimop(op.op().name())) {
+    if (!"primop".equals(op.op().k())) {
+      return false;
+    }
+    // W20-3: guarded division is admitted only with a proven non-zero
+    // divisor (non-zero literal, or an outer available word local guarded at
+    // emission); every other division shape stays lazy.
+    boolean guardedDiv = isGuardedDivPrimop(op.op().name());
+    if (!guardedDiv && !isTotalPrimop(op.op().name())) {
       return false;
     }
     Primops.Spec spec = Primops.specOrNull(op.op().name());
@@ -645,12 +704,44 @@ public final class OptimisticEval {
     if (words != 1) {
       return false;
     }
+    if (guardedDiv && !isProvenNonZeroDivisor(op, env, ctx)) {
+      return false;
+    }
     for (int i = 0; i < op.args().size(); i++) {
       if (!checkArg(op.args().get(i), spec.argIsRef(i), env, ctx)) {
         return false;
       }
     }
     return true;
+  }
+
+  /**
+   * W20-3 divisor proof for {@link #GUARDED_DIV_PRIMOPS}: the divisor (last
+   * argument of the binary op) is either a non-zero literal — no runtime
+   * guard needed — or an outer available word local, for which
+   * {@code Codegen} emits an inline {@code divisor != 0} branch. Inner case
+   * binders ({@code env} aliases) are deliberately NOT accepted: they are
+   * not bound yet at the let-entry point where the guard is emitted, so a
+   * guard could not load them. Anything else stays lazy.
+   */
+  private static boolean isProvenNonZeroDivisor(OpE op, Map<String, Alias> env, Ctx ctx) {
+    if (op.args().size() != 2) {
+      return false;
+    }
+    Arg divisor = op.args().get(op.args().size() - 1);
+    if (divisor instanceof LitArg la) {
+      return isNonZeroDivisorLit(la.lit());
+    }
+    if (divisor instanceof VarArg va && va.id().isLocal()) {
+      if (env.containsKey(va.id().key())) {
+        return false;
+      }
+      if (!ctx.availableKeys().contains(va.id().key())) {
+        return false;
+      }
+      return Boolean.FALSE.equals(ctx.refOf().get(va.id().key()));
+    }
+    return false;
   }
 
   // ------------------------------------------------------- Tier-2 speculation

@@ -174,6 +174,22 @@ public final class Info {
   public final boolean isCharLikeCon;
   /** Per-descriptor static box table for {@code INTLIKE}/{@code CHARLIKE} (W12-0/W12-5). */
   volatile Con.W1[] boxedStaticCache;
+  /**
+   * W20-3: precomputed unwind-special bit, so {@link Fiber#pushInfo} tests
+   * one boolean field instead of {@link Fiber#isUnwindSpecial}'s 13-branch
+   * {@code instanceof}/identity chain on every push. Computed from the
+   * descriptor's own kind plus the code object's runtime class name — never
+   * by dereferencing other classes' frame singletons, which would be unsound
+   * while those classes are mid-{@code <clinit>} constructing this very
+   * descriptor (the singleton field still reads null). The closed world
+   * mirrors {@code Fiber.isUnwindSpecial} exactly (13 singletons by code
+   * class, every {@link Abi#STOP} arity by kind, multi-geometry {@code
+   * AnnotateStackFrame} by type, two private-nested classes by name); any
+   * future frame added there must be added to {@link #computeUnwindSpecial}
+   * too (the Wave 20 check asserts field/method agreement on every known
+   * frame).
+   */
+  public final boolean isUnwindSpecial;
   /** Lazily bound or linker-attached scalar {@code b<label>$direct} handle (W12-0/W12-4). */
   private volatile java.lang.invoke.MethodHandle directEntry;
   private volatile boolean directEntryResolved;
@@ -435,6 +451,47 @@ public final class Info {
     }
     this.semanticReps = semanticReps == null ? null : semanticReps.clone();
     this.chargeBytes = chargeBytesOf(kind, wordArgs, refArgs, this.fieldReps, this.semanticReps);
+    this.isUnwindSpecial = computeUnwindSpecial(code, kind);
+  }
+
+  /**
+   * W20-3: closed-world unwind-special computation for {@link #isUnwindSpecial}.
+   * Uses only the descriptor's own kind and the code object's runtime class
+   * (an {@code instanceof} check, which never triggers class initialization,
+   * plus exact binary-name matches): safe while the frame classes themselves
+   * are mid-{@code <clinit>}. Must be kept in agreement with {@link
+   * Fiber#isUnwindSpecial} (which stays the audit source of truth).
+   */
+  private static boolean computeUnwindSpecial(Code code, int kind) {
+    if (code == null) {
+      return false;
+    }
+    if (kind == Abi.STOP) {
+      // Every Stop arity (per-arity Info, shared singleton Code).
+      return true;
+    }
+    if (code instanceof AnnotateStackFrame) {
+      // frameFor(word, ref) geometries share the override.
+      return true;
+    }
+    return switch (code.getClass().getName()) {
+      case "ghcjvm.rts.ThunkUpdate",
+          "ghcjvm.rts.CatchFrame",
+          "ghcjvm.rts.CatchFrame$Compiled",
+          "ghcjvm.rts.MaskFrame",
+          "ghcjvm.rts.AtomicallyFrame",
+          "ghcjvm.rts.AtomicallyRestartFrame",
+          "ghcjvm.rts.CatchRetryFrame",
+          "ghcjvm.rts.CatchStmFrame",
+          "ghcjvm.rts.UnderflowFrame",
+          "ghcjvm.rts.StmCatchOps$R0Seed",
+          "ghcjvm.rts.Thunk$EnterUpdatee",
+          "ghcjvm.rts.AsyncResume",
+          "ghcjvm.rts.AnnotateStackFrame",
+          "ghcjvm.rts.ApStack$ResumeMarker",
+          "ghcjvm.rts.Scheduler$FinalizerReturn" -> true;
+      default -> false;
+    };
   }
 
   /**

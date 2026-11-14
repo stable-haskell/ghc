@@ -7315,6 +7315,60 @@ final class Codegen {
         optimistic = OptimisticEval.classify(((Closure) p.bind().rhs()).body(), ctx);
         optimisticSites.put(doc.module() + "::" + bindKey, optimistic.reason());
         if (optimistic.eager()) {
+          List<Arg> guardDivisors = guardedDivisors(optimistic.tree());
+          if (!guardDivisors.isEmpty()) {
+            // W20-3 guarded division: the tree divides by an outer word
+            // local, so evaluate eagerly only when every divisor is non-zero
+            // and allocate the lazy Thunk otherwise (divZeroError laziness
+            // preserved: an unused zero-divisor bind never throws).
+            BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+            gspec.captureWordsFullWidth =
+                captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
+            Label fallback = m.cb.newLabel();
+            Label done = m.cb.newLabel();
+            for (Arg d : guardDivisors) {
+              Val dv;
+              try {
+                dv = argVal(d, m);
+              } catch (Failure f2) {
+                throw new Failure(
+                    "optimistic guarded division has no emittable divisor: " + d);
+              }
+              if (dv.ref() || (dv.local() == null && dv.word() == null)) {
+                throw new Failure(
+                    "optimistic guarded division divisor is not a word value: " + d);
+              }
+              load(dv, m.cb);
+              m.cb.ldc(0L);
+              m.cb.lcmp();
+              m.cb.ifeq(fallback);
+            }
+            emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
+            // The zero path stores a Thunk, so the slot is NOT proven WHNF:
+            // scrub any per-slot provenance the eager emission recorded so
+            // later selectors revalidate instead of trusting it.
+            m.optimisticWhnfFields.remove(p.slot());
+            m.optimisticFieldCtors.remove(p.slot());
+            m.optimisticFieldLocals.remove(p.slot());
+            m.cb.goto_(done);
+            m.cb.labelBinding(fallback);
+            boolean gfilled = emitLazyThunkAlloc(m.cb, p, gspec, words, refs, envLocals, m,
+                !let.rec() && isSmallFlatShape(words.size(), refs.size()));
+            if (!gfilled) {
+              // The slot provably holds the fresh thunk on this branch: fill
+              // its environment now. The post-join fill must skip this plan
+              // (the slot may hold an evaluated Con instead).
+              fillOneThunkEnv(m.cb, p.slot(), words, refs, envLocals);
+              gfilled = true;
+            }
+            m.cb.labelBinding(done);
+            optimisticSites.put(doc.module() + "::" + bindKey,
+                optimistic.reason() + "+guarded-div");
+            available.add(bindKey);
+            optimisticRefOf.put(bindKey, true);
+            plans.set(i, new ThunkPlan(p.bind(), gspec, p.slot(), p.free(), gfilled));
+            continue;
+          }
           Ident produced = emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
           // W8-3 Cause A: the slot now holds a direct WHNF value, so later
           // uses skip ENTER through the proven path.
@@ -7335,32 +7389,9 @@ final class Codegen {
       BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
       spec.captureWordsFullWidth =
           captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
-      if (!let.rec() && isSmallFlatShape(words.size(), refs.size())) {
-        emitFlatThunkAlloc(cb, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), false), words,
-            refs, envLocals);
-        // P1: flat factories still build a Thunk object: never WHNF.
-        if (p.slot() != null) {
-          m.knownWhnf.remove(p.slot());
-        }
-        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), true));
-      } else {
-        cb.new_(CD_THUNK);
-        cb.dup();
-        infoLoad(spec.label).accept(cb);
-        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
-        cb.astore(p.slot().slot());
-        // P1: Thunk slots never hold WHNF (not even after evaluation: the
-        // slot still names the Thunk object; the entered path must ENTER).
-        // Remove defensively so a later knot-tie of a different binding
-        // reusing this Local object cannot inherit WHNF status.
-        if (p.slot() != null) {
-          m.knownWhnf.remove(p.slot());
-        }
-        // `new Thunk(info)` already initializes the empty environment, so a
-        // capture-free plan needs no fill even in a recursive group.
-        boolean filled = words.isEmpty() && refs.isEmpty();
-        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), filled));
-      }
+      boolean filled = emitLazyThunkAlloc(cb, p, spec, words, refs, envLocals, m,
+          !let.rec() && isSmallFlatShape(words.size(), refs.size()));
+      plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), filled));
       available.add(bindKey);
       if (p.slot() != null) {
         optimisticRefOf.put(bindKey, p.slot().ref());
@@ -7830,6 +7861,37 @@ final class Codegen {
       if (words != 1) {
         throw new Failure("optimistic primop " + op.op().name() + " has no single word result");
       }
+      if (OptimisticEval.isGuardedDivPrimop(op.op().name())) {
+        // W20-3 revalidation: the bind-level divisor guard dominates this
+        // emission, so the divisor must be a provably non-zero literal or a
+        // word local the guard loaded. Anything else means the classifier
+        // admitted a shape the emitter cannot guard: fail the compile,
+        // never miscompile (a literal-zero divisor must stay lazy so
+        // divZeroError bottom is preserved).
+        if (op.args().size() != 2) {
+          throw new Failure(
+              "optimistic guarded division " + op.op().name() + " arity mismatch");
+        }
+        Arg div = op.args().get(1);
+        if (div instanceof LitArg la) {
+          if (!OptimisticEval.isNonZeroDivisorLit(la.lit())) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " has a zero divisor");
+          }
+        } else if (div instanceof VarArg va) {
+          if (!va.id().isLocal()) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " divisor is not local");
+          }
+          if (m.local(va.id()).ref()) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " divisor is not a word");
+          }
+        } else {
+          throw new Failure(
+              "optimistic guarded division " + op.op().name() + " has no emittable divisor");
+        }
+      }
       int[] argSlots = new int[spec.argSlots()];
       int ai = 0;
       for (int i = 0; i < op.args().size(); i++) {
@@ -7858,6 +7920,75 @@ final class Codegen {
       return result;
     }
     throw new Failure("optimistic evaluation reached a non-word shape: " + e);
+  }
+
+  /**
+   * W15-2/W20-3: allocate one lazy thunk (flat factory or general shape) and
+   * store it in the plan slot. Returns whether the environment is filled at
+   * this point (flat shapes always are; general shapes still need
+   * {@link #fillLocalThunkEnvs}). Shared by the plain lazy path and the
+   * W20-3 guarded-division zero fallback.
+   */
+  private boolean emitLazyThunkAlloc(CodeBuilder cb, ThunkPlan p, BlockSpec spec,
+      List<Ident> words, List<Ident> refs, Map<String, Local> envLocals, Method m,
+      boolean flat) {
+    if (flat) {
+      emitFlatThunkAlloc(cb, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), false), words,
+          refs, envLocals);
+      // P1: flat factories still build a Thunk object: never WHNF.
+      if (p.slot() != null) {
+        m.knownWhnf.remove(p.slot());
+      }
+      return true;
+    }
+    cb.new_(CD_THUNK);
+    cb.dup();
+    infoLoad(spec.label).accept(cb);
+    cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+    cb.astore(p.slot().slot());
+    // P1: Thunk slots never hold WHNF (not even after evaluation: the
+    // slot still names the Thunk object; the entered path must ENTER).
+    // Remove defensively so a later knot-tie of a different binding
+    // reusing this Local object cannot inherit WHNF status.
+    if (p.slot() != null) {
+      m.knownWhnf.remove(p.slot());
+    }
+    // `new Thunk(info)` already initializes the empty environment, so a
+    // capture-free plan needs no fill even in a recursive group.
+    return words.isEmpty() && refs.isEmpty();
+  }
+
+  /**
+   * W20-3: non-literal divisors of guarded-division primops in an eager
+   * tree. The classifier admitted each one as an outer available word local;
+   * the caller emits one combined {@code divisor != 0} branch over them
+   * before the eager tree. Empty when the tree needs no runtime guard
+   * (non-zero literals only).
+   */
+  private static List<Arg> guardedDivisors(Expr tree) {
+    List<Arg> out = new ArrayList<>();
+    collectGuardedDivisors(tree, out);
+    return out;
+  }
+
+  /** Walk an eager tree collecting guarded-division divisors (see above). */
+  private static void collectGuardedDivisors(Expr e, List<Arg> out) {
+    if (e instanceof OpE op) {
+      // OpE arguments are Args, never nested Exprs: nothing below.
+      if (OptimisticEval.isGuardedDivPrimop(op.op().name()) && op.args().size() == 2
+          && !(op.args().get(1) instanceof LitArg)) {
+        out.add(op.args().get(1));
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectGuardedDivisors(c.scrut(), out);
+      for (Alt alt : c.alts()) {
+        collectGuardedDivisors(alt.rhs(), out);
+      }
+      return;
+    }
+    // ConE, App, LitE and TickE carry no nested Exprs.
   }
 
   /** Allocate a small-shape non-recursive thunk through a flat factory. */
@@ -7890,41 +8021,54 @@ final class Codegen {
         continue;
       }
       Map<String, Local> envLocals = new HashMap<>(m.locals);
-      CodeBuilder cb = m.cb;
       List<Ident> words = new ArrayList<>();
       List<Ident> refs = new ArrayList<>();
       for (Ident v : p.free()) {
         (envLocals.get(v.key()).ref() ? refs : words).add(v);
       }
+      fillOneThunkEnv(m.cb, p.slot(), words, refs, envLocals);
+    }
+  }
+
+  /**
+   * W20-3: emit the environment fill for one general-shape lazy thunk into
+   * {@code cb}: {@code slot.setEnv(words, refs)}. The slot must hold the
+   * freshly allocated {@link Thunk} at this point — never a speculatively
+   * evaluated value — so the guarded-division fallback calls this inside
+   * its zero branch (where the slot is provably the new thunk) instead of
+   * letting the post-join fill run over a maybe-{@code Con} slot.
+   */
+  private void fillOneThunkEnv(CodeBuilder cb, Local slot, List<Ident> words,
+      List<Ident> refs, Map<String, Local> envLocals) {
       if (isSmallFlatShape(words.size(), refs.size())) {
-        cb.aload(p.slot().slot());
+        cb.aload(slot.slot());
         if (words.isEmpty() && refs.size() == 1) {
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvRef1", MT_THUNK_SET_REF1);
-          continue;
+          return;
         }
         if (words.isEmpty() && refs.size() == 2) {
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.aload(envLocals.get(refs.get(1).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvRef2", MT_THUNK_SET_REF2);
-          continue;
+          return;
         }
         if (words.size() == 1 && refs.isEmpty()) {
           cb.lload(envLocals.get(words.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvWord1", MT_THUNK_SET_WORD1);
-          continue;
+          return;
         }
         if (words.size() == 1 && refs.size() == 1) {
           cb.lload(envLocals.get(words.get(0).key()).slot());
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvWord1Ref1", MT_THUNK_SET_WORD1_REF1);
-          continue;
+          return;
         }
         // (0, 0) plans are envFilled at allocation; the constructor state is
         // already correct if one ever arrives here.
-        continue;
+        return;
       }
-      cb.aload(p.slot().slot());
+      cb.aload(slot.slot());
       // WT-2 Slice 3: capture-free thunks share the module empty arrays;
       // setEnv substitutes its own EMPTY for zero-length lanes, so the
       // shared arrays are never retained.
@@ -7953,7 +8097,6 @@ final class Codegen {
         }
       }
       cb.invokevirtual(CD_THUNK, "setEnv", MT_THUNK_ENV);
-    }
   }
 
   /**

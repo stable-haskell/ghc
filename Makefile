@@ -5511,6 +5511,12 @@ rts-wave17-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run 
 rts-wave19-inline-con-tag-check: rts-build-fast rts-test-build-fast ## Run Wave 19 Track 3 checks (inline Con.tag, single-acquire Thunk peek, dead-lane pins)
 	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave19InlineConTagAndThunkCheck </dev/null
 
+.PHONY: rts-wave20-check
+rts-wave20-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Run Wave 20 Track 3 checks (lock-free Thunk.publish, guarded quot/rem, unwind snapshot cache, Fiber stack pool, fast timeout)
+	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20ThunkOptimisticAndUnwindCheck </dev/null
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20ThunkOptimisticAndUnwindCheck </dev/null
+
 .PHONY: compiler-wave-perf-check
 compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
 	@mkdir -p "$(BUILD_ROOT)/tmp"

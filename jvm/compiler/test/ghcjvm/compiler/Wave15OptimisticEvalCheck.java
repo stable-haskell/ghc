@@ -846,21 +846,30 @@ public final class Wave15OptimisticEvalCheck {
     try {
       Map<String, Constructor> ctors =
           Map.of(boxId().key(), boxCtor(), pairId().key(), pairCtor());
-      // Lazy field: t holds a partial quot (stays a Thunk), p pairs it.
+      // Lazy field: t holds a quot whose divisor is an inner case binder
+      // (stays a Thunk: bind-level guards cannot observe inner binders), p
+      // pairs it. W20-3: a non-zero literal divisor is Tier-1 total since
+      // W20-3, so the divisor is routed through an (==# x 42) binder that
+      // evaluates to 1 at runtime instead of a literal.
       Ident goL = gid("u", "W15FL", "goLazySel");
       Ident x = lid("w15flx");
       Ident y = lid("w15fly");
       Ident t = lid("w15flt");
       Ident p = lid("w15flp");
       Ident sel = lid("w15fls");
+      Ident one = lid("w15flo");
       Ident tq = lid("w15flq");
       Ident cb = lid("w15flcb");
       Ident v = lid("w15flv");
       Expr tBody = new CaseE(
-          new OpE(primop("quotInt#"), List.of(new VarArg(x), new LitArg(intLit("1"))), INT, null),
-          localBinder(tq, INT), new AltType("prim", 0, null, Rep.INT),
+          new OpE(primop("==#"), List.of(new VarArg(x), new LitArg(intLit("42"))), INT, null),
+          localBinder(one, INT), new AltType("prim", 0, null, Rep.INT),
           List.of(new Alt("default", null, null, List.of(),
-              new ConE(boxId(), List.of(new VarArg(tq)), List.of(INT)))));
+              new CaseE(
+                  new OpE(primop("quotInt#"), List.of(new VarArg(x), new VarArg(one)), INT, null),
+                  localBinder(tq, INT), new AltType("prim", 0, null, Rep.INT),
+                  List.of(new Alt("default", null, null, List.of(),
+                      new ConE(boxId(), List.of(new VarArg(tq)), List.of(INT))))))));
       Expr selCase = new CaseE(new App(p, List.of()), localBinder(lid("w15flsb"), LIFTED),
           new AltType("alg", 0, null, null),
           List.of(new Alt("data", pairId(), null,
@@ -1056,9 +1065,12 @@ public final class Wave15OptimisticEvalCheck {
       Ident divBox = gid("u", "W15TA", "divBox");
       Ident v = lid("w15ddivv");
       Ident r = lid("w15ddivr");
+      // W20-3: the divisor is a literal zero, so Tier-2 speculation still
+      // aborts to lazy (a non-zero literal divisor is Tier-1 total since
+      // W20-3 and would speculate eagerly instead).
       Bind helper = fun(divBox, List.of(localBinder(v, INT)), LIFTED,
           new CaseE(
-              new OpE(primop("quotInt#"), List.of(new VarArg(v), new LitArg(intLit("2"))),
+              new OpE(primop("quotInt#"), List.of(new VarArg(v), new LitArg(intLit("0"))),
                   INT, null),
               localBinder(r, INT), new AltType("prim", 0, null, Rep.INT),
               List.of(new Alt("default", null, null, List.of(),
