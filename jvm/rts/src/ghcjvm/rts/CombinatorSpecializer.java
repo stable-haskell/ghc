@@ -72,8 +72,21 @@ public final class CombinatorSpecializer {
     BIND,
   }
 
-  /** One profiled/specialized pattern: all metadata, never guest heap. */
-  private record CloneKey(Kind kind, Info combinator, Info dictInfo, int slot, Info method) {}
+  /**
+   * One profiled/specialized pattern: all metadata, never guest heap.
+   *
+   * <p>W20-6: the key carries the combinator {@link Pap}'s captured shape
+   * ({@code cw} word lanes and {@code cr} reference lanes). The legacy
+   * dictionary-dispatch shape is {@code (0, 1)}; widened handler shapes add
+   * {@code (0, 2)}, {@code (1, 1)} and {@code (1, 2)}. Application order
+   * needs no key bit: the clone invokes the combinator's grouped
+   * words-then-refs {@code $direct} entry with the guarded method {@link
+   * Pap} at reference ordinal 0 (the dictionary is always the first
+   * reference lane), so every lane order shares one clone per {@code (cw,
+   * cr)}.
+   */
+  private record CloneKey(
+      Kind kind, Info combinator, Info dictInfo, int slot, Info method, int cw, int cr) {}
 
   /** One synthesized clone: the unloadable class plus its entry handle. */
   private static final class Clone {
@@ -116,19 +129,44 @@ public final class CombinatorSpecializer {
   // ------------------------------------------------------------ observe path
 
   /**
+   * W20-6 cheap pre-call arity/capture filter for the combinator profiler:
+   * true when {@code pap} has a combinator-eligible captured shape ({@code
+   * cw <= 1}, {@code 1 <= cr <= 2}) with a {@link Con} head. Allocation-free
+   * (a few field reads): callers inline this before invoking {@link
+   * #observePap} so non-combinator callsites skip the helper invocation
+   * completely. A false result guarantees {@link #observePap} would no-op.
+   */
+  public static boolean isCombinatorShape(Pap pap) {
+    if (pap == null || pap.fun == null) {
+      return false;
+    }
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (cw > 1 || cr < 1 || cr > 2) {
+      return false;
+    }
+    return pap.refAt(0) instanceof Con;
+  }
+
+  /**
    * Count one saturating observation of {@code Pap(combinator, r0 = Con)}
-   * where the dictionary may hold function {@link Pap}s. Only
-   * {@code (0, 1)} captures with a reference-carrying {@link Con} head scan
-   * dictionary slots (at most 8); every other shape returns on a few field
-   * reads. Zero-capture method {@link Pap}s feed the {@link Kind#EXTRACT}
-   * pattern counter.
+   * where the dictionary may hold function {@link Pap}s. W20-6: captures up
+   * to {@code (cw <= 1, 1 <= cr <= 2)} with a reference-carrying {@link Con}
+   * head scan dictionary slots (at most 8); every other shape returns on a
+   * few field reads. Zero-capture method {@link Pap}s feed the {@link
+   * Kind#EXTRACT} pattern counter.
    */
   public static void observePap(Pap pap) {
     if (!enabled || capExhausted || pap == null) {
       return;
     }
     Info comb = pap.fun;
-    if (comb == null || pap.wordCount() != 0 || pap.refCount() != 1) {
+    if (comb == null) {
+      return;
+    }
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (cw > 1 || cr < 1 || cr > 2) {
       return;
     }
     Object r0 = pap.refAt(0);
@@ -139,7 +177,7 @@ public final class CombinatorSpecializer {
     for (int s = 0; s < n; s++) {
       Object m = dict.ref(s);
       if (m instanceof Pap mp && mp.wordCount() == 0 && mp.refCount() == 0 && mp.fun != null) {
-        observeCombinator(comb, dict.info, s, mp.fun);
+        observeCombinatorKey(new CloneKey(Kind.EXTRACT, comb, dict.info, s, mp.fun, cw, cr));
       }
     }
   }
@@ -149,21 +187,35 @@ public final class CombinatorSpecializer {
     if (!enabled || capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
       return;
     }
-    CloneKey hot = HOT;
-    if (hot != null
-        && hot.kind() == Kind.EXTRACT
-        && hot.combinator() == comb
-        && hot.dictInfo() == dictInfo
-        && hot.slot() == slot
-        && hot.method() == method) {
+    observeCombinatorKey(new CloneKey(Kind.EXTRACT, comb, dictInfo, slot, method, 0, 1));
+  }
+
+  /**
+   * W20-6: count one observation of an explicit combinator pattern with its
+   * captured shape. Shapes the profiler cannot synthesize (no exact-typed
+   * {@code $direct} entry) never consume profiler state.
+   */
+  public static void observeCombinatorWide(
+      Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
+    if (!enabled || capExhausted || comb == null || dictInfo == null || method == null || slot < 0) {
       return;
     }
-    CloneKey key = new CloneKey(Kind.EXTRACT, comb, dictInfo, slot, method);
+    if (cw > 1 || cr < 1 || cr > 2) {
+      return;
+    }
+    observeCombinatorKey(new CloneKey(Kind.EXTRACT, comb, dictInfo, slot, method, cw, cr));
+  }
+
+  /** Shared counting tail for the legacy and widened observation entry points. */
+  private static void observeCombinatorKey(CloneKey key) {
+    if (key.equals(HOT)) {
+      return;
+    }
     if (CLONES.containsKey(key)) {
       return;
     }
     if (resolvePair(key) == null) {
-      // Ineligible (no exact-typed $direct pair): never consumes profiler state.
+      // Ineligible (no exact-typed $direct entry): never consumes profiler state.
       return;
     }
     countHot(key);
@@ -246,7 +298,7 @@ public final class CombinatorSpecializer {
     if (comb == null || dictInfo == null || step == null || slot < 0) {
       return null;
     }
-    Clone c = cloneOrNull(new CloneKey(Kind.UNARY_STEP, comb, dictInfo, slot, step));
+    Clone c = cloneOrNull(new CloneKey(Kind.UNARY_STEP, comb, dictInfo, slot, step, 0, 1));
     return c == null ? null : c.run;
   }
 
@@ -260,7 +312,7 @@ public final class CombinatorSpecializer {
     if (comb == null || dictInfo == null || step == null || slot < 0) {
       return null;
     }
-    Clone c = cloneOrNull(new CloneKey(Kind.BINARY_FOLD, comb, dictInfo, slot, step));
+    Clone c = cloneOrNull(new CloneKey(Kind.BINARY_FOLD, comb, dictInfo, slot, step, 0, 1));
     return c == null ? null : c.run;
   }
 
@@ -274,7 +326,7 @@ public final class CombinatorSpecializer {
     if (comb == null || dictInfo == null || step == null || slot < 0) {
       return null;
     }
-    Clone c = cloneOrNull(new CloneKey(Kind.BIND, comb, dictInfo, slot, step));
+    Clone c = cloneOrNull(new CloneKey(Kind.BIND, comb, dictInfo, slot, step, 0, 1));
     return c == null ? null : c.run;
   }
 
@@ -283,17 +335,25 @@ public final class CombinatorSpecializer {
   /**
    * Dictionary-method extraction dispatch for a saturating
    * {@code Pap(combinator, r0 = dict)} plus one new reference argument, or
-   * {@link #MISS}. On a guard hit the clone invokes the combinator's
-   * {@code $direct} entry straight across the hidden {@code invokedynamic}
-   * boundary (zero Dispatcher bounce); a callee throw propagates (never
-   * masked as {@link #MISS}).
+   * {@link #MISS}. W20-6: serves captured shapes up to {@code (cw <= 1,
+   * 1 <= cr <= 2)}; the legacy {@code (0, 1)} shape keeps its {@code
+   * (fiber, dict, arg)} entry while wider shapes run a {@code (fiber, pap,
+   * arg)} entry that unpacks the extra captured lanes. On a guard hit the
+   * clone invokes the combinator's {@code $direct} entry straight across
+   * the hidden {@code invokedynamic} boundary (zero Dispatcher bounce); a
+   * callee throw propagates (never masked as {@link #MISS}).
    */
   public static int tryExtractRef(Fiber f, Pap pap, Object arg) {
     if (!enabled || pap == null) {
       return MISS;
     }
     Info comb = pap.fun;
-    if (comb == null || pap.wordCount() != 0 || pap.refCount() != 1) {
+    if (comb == null) {
+      return MISS;
+    }
+    int cw = pap.wordCount();
+    int cr = pap.refCount();
+    if (cw > 1 || cr < 1 || cr > 2) {
       return MISS;
     }
     Object r0 = pap.refAt(0);
@@ -310,6 +370,9 @@ public final class CombinatorSpecializer {
       if (c.key.kind() != Kind.EXTRACT) {
         continue;
       }
+      if (c.key.cw() != cw || c.key.cr() != cr) {
+        continue;
+      }
       if (gotInfo != c.key.dictInfo()) {
         continue;
       }
@@ -322,7 +385,12 @@ public final class CombinatorSpecializer {
         continue;
       }
       try {
-        int st = (int) c.run.invokeExact(f, (Object) dict, arg);
+        int st;
+        if (cw == 0 && cr == 1) {
+          st = (int) c.run.invokeExact(f, (Object) dict, arg);
+        } else {
+          st = (int) c.run.invokeExact(f, (Object) pap, arg);
+        }
         CLONE_HITS.increment();
         return st;
       } catch (RuntimeException | Error e) {
@@ -374,8 +442,18 @@ public final class CombinatorSpecializer {
    * {@code BINARY_FOLD}/{@code BIND} use
    * {@code comb(Fiber, Object, Object, Object)} with
    * {@code step(Fiber, Object, Object)}.
+   *
+   * <p>W20-6: a widened {@code EXTRACT} shape resolves only its combinator
+   * entry for the exact full lane image {@code (cw words, cr + 1 refs)}: the
+   * clone invokes the combinator alone (the method is guarded by identity
+   * and passed as data, never invoked), so the step probe is dropped for
+   * shapes the legacy {@code (Fiber, Object)} probe cannot describe.
    */
   private static MethodHandle[] resolvePair(CloneKey key) {
+    if (key.kind() == Kind.EXTRACT && !(key.cw() == 0 && key.cr() == 1)) {
+      MethodHandle comb = exactEntry(key.combinator(), wideCombType(key.cw(), key.cr() + 1));
+      return comb == null ? null : new MethodHandle[] {comb, null};
+    }
     if (key.kind() == Kind.EXTRACT || key.kind() == Kind.UNARY_STEP) {
       MethodHandle comb = exactEntry(key.combinator(), tFOO());
       MethodHandle step = exactEntry(key.method(), tFO());
@@ -384,6 +462,19 @@ public final class CombinatorSpecializer {
     MethodHandle comb = exactEntry(key.combinator(), tFOOO());
     MethodHandle step = exactEntry(key.method(), tFOO());
     return comb != null && step != null ? new MethodHandle[] {comb, step} : null;
+  }
+
+  /** Exact {@code (Fiber, words..., refs...)int} type for a widened combinator image. */
+  private static MethodType wideCombType(int tw, int tr) {
+    Class<?>[] params = new Class<?>[1 + tw + tr];
+    params[0] = Fiber.class;
+    for (int i = 0; i < tw; i++) {
+      params[1 + i] = long.class;
+    }
+    for (int i = 0; i < tr; i++) {
+      params[1 + tw + i] = Object.class;
+    }
+    return MethodType.methodType(int.class, params);
   }
 
   // ------------------------------------------------------------ synthesis
@@ -405,6 +496,11 @@ public final class CombinatorSpecializer {
   private static final MethodTypeDesc LEAVE_MTD = MethodTypeDesc.ofDescriptor("()V");
   private static final MethodTypeDesc GUARD_DICT_MTD =
       MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/Object;I)Z");
+  private static final MethodTypeDesc GUARD_WIDE_MTD =
+      MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/Object;III)Z");
+  private static final MethodTypeDesc REF_AT_MTD =
+      MethodTypeDesc.ofDescriptor("(I)Ljava/lang/Object;");
+  private static final MethodTypeDesc WORD_AT_MTD = MethodTypeDesc.ofDescriptor("(I)J");
   private static final MethodTypeDesc METHOD_OF_MTD =
       MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/Object;I)Lghcjvm/rts/Pap;");
   private static final MethodTypeDesc GUARD_KONT_MTD =
@@ -446,6 +542,11 @@ public final class CombinatorSpecializer {
 
   private static Clone synthesize(CloneKey key, MethodHandle combMH, MethodHandle stepMH)
       throws Throwable {
+    // W20-6: widened EXTRACT shapes synthesize the pap-unpacking template
+    // (the legacy template only serves the (0, 1) shape).
+    if (key.kind() == Kind.EXTRACT && !(key.cw() == 0 && key.cr() == 1)) {
+      return synthesizeWide(key, combMH);
+    }
     int id = (int) (NEXT_CLASS_ID.getAndIncrement() & 0x7fffffff);
     ClassDesc name = ClassDesc.of("ghcjvm.rts.CombClone" + id);
     // Trusted constants: both direct entries plus the expected metadata.
@@ -510,6 +611,67 @@ public final class CombinatorSpecializer {
                                       emitBind(
                                           cob, slot, listCondy, methCondy, stepCondy, combCondy);
                                 }
+                              }));
+                });
+    // No ClassOption.STRONG: unloadable as soon as the run handle below is collected.
+    MethodHandles.Lookup hidden =
+        MethodHandles.lookup().defineHiddenClassWithClassData(bytes, classData, true);
+    Class<?> clazz = hidden.lookupClass();
+    MethodHandle run = hidden.findStatic(clazz, runName, runType);
+    return new Clone(key, clazz, run);
+  }
+
+  /**
+   * W20-6: synthesize the widened dictionary-method extractor for a {@code
+   * (cw, cr)} capture. The entry
+   * takes {@code (Fiber, pap, arg)}: the guard re-validates the pap shape,
+   * the dictionary identity and the method identity; the combinator's bound
+   * {@code $direct} entry is then invoked with the full lane image (captured
+   * lanes in application order with the guarded method {@link Pap} in the
+   * dictionary's position, plus the new argument). Class data carries only
+   * the bound combinator handle plus expected metadata ({@code
+   * [combMH, dictInfo, methodFun, combInfo]}), never guest heap.
+   */
+  private static Clone synthesizeWide(CloneKey key, MethodHandle combMH) throws Throwable {
+    int id = (int) (NEXT_CLASS_ID.getAndIncrement() & 0x7fffffff);
+    ClassDesc name = ClassDesc.of("ghcjvm.rts.CombClone" + id);
+    List<Object> classData = List.of(combMH, key.dictInfo(), key.method(), key.combinator());
+    String runName = "runExtractWide";
+    MethodTypeDesc runDesc =
+        MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I");
+    MethodType runType = mt(Fiber.class, Object.class, Object.class);
+    DynamicConstantDesc<MethodHandle> combCondy = condyMH(0);
+    DynamicConstantDesc<List<?>> listCondy = condyList();
+    int slot = key.slot();
+    int cw = key.cw();
+    int cr = key.cr();
+    byte[] bytes =
+        ClassFile.of()
+            .build(
+                name,
+                clb -> {
+                  clb.withFlags(0x0010 | 0x0020);
+                  clb.withSuperclass(OBJECT_CD);
+                  clb.withMethod(
+                      "<init>",
+                      MethodTypeDesc.ofDescriptor("()V"),
+                      0x0002,
+                      mb ->
+                          mb.withCode(
+                              cob -> {
+                                cob.aload(0);
+                                cob.invokespecial(
+                                    OBJECT_CD, "<init>", MethodTypeDesc.ofDescriptor("()V"));
+                                cob.return_();
+                              }));
+                  clb.withMethod(
+                      runName,
+                      runDesc,
+                      0x0001 | 0x0008,
+                      mb ->
+                          mb.withCode(
+                              cob -> {
+                                emitExtractWide(cob, cw, cr, slot, listCondy, combCondy);
                               }));
                 });
     // No ClassOption.STRONG: unloadable as soon as the run handle below is collected.
@@ -599,6 +761,70 @@ public final class CombinatorSpecializer {
     cob.ldc(Integer.valueOf(MISS));
     cob.ireturn();
     cob.exceptionCatch(guardedStart, guardedEnd, handler, THROWABLE_CD);
+  }
+
+  /**
+   * W20-6 widened dictionary-method extractor. The combinator's {@code
+   * $direct} entry takes grouped words-then-refs lanes, so the call packs
+   * the pap's word lanes first, then its reference lanes with the guarded
+   * method {@link Pap} substituted at reference ordinal 0 (the dictionary
+   * is always the first reference lane, whatever the application order),
+   * then the new argument. Same single-grant and BLOCK/exception discipline
+   * as {@link #emitExtract}.
+   */
+  private static void emitExtractWide(
+      CodeBuilder cob,
+      int cw,
+      int cr,
+      int slot,
+      DynamicConstantDesc<List<?>> listCondy,
+      DynamicConstantDesc<MethodHandle> combCondy) {
+    Label miss = cob.newLabel();
+    Label leave = cob.newLabel();
+    Label handler = cob.newLabel();
+    Label guardedStart = cob.newLabel();
+    Label guardedEnd = cob.newLabel();
+    cob.ldc(listCondy);
+    cob.aload(1);
+    pushInt(cob, cw);
+    pushInt(cob, cr);
+    pushSlot(cob, slot);
+    cob.invokestatic(SPEC_CD, "guardWidePap", GUARD_WIDE_MTD);
+    cob.ifeq(miss);
+    emitGrant(cob, miss);
+    cob.labelBinding(guardedStart);
+    cob.ldc(combCondy);
+    cob.aload(0);
+    for (int w = 0; w < cw; w++) {
+      // The entry takes the pap as Object: re-check the guarded shape so
+      // the verifier sees a Pap receiver on every lane call.
+      cob.aload(1);
+      cob.checkcast(PAP_CD);
+      pushInt(cob, w);
+      cob.invokevirtual(PAP_CD, "wordAt", WORD_AT_MTD);
+    }
+    for (int r = 0; r < cr; r++) {
+      if (r == 0) {
+        // Guarded method Pap in place of the dictionary head.
+        cob.ldc(listCondy);
+        cob.aload(1);
+        cob.checkcast(PAP_CD);
+        pushInt(cob, 0);
+        cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
+        cob.checkcast(CON_CD);
+        pushSlot(cob, slot);
+        cob.invokestatic(SPEC_CD, "methodOf", METHOD_OF_MTD);
+      } else {
+        cob.aload(1);
+        cob.checkcast(PAP_CD);
+        pushInt(cob, r);
+        cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
+      }
+    }
+    cob.aload(2);
+    cob.invokevirtual(MH_CD, "invokeExact", callDesc(cw, cr + 1));
+    emitTail(cob, leave, handler, guardedEnd);
+    emitMiss(cob, miss, guardedStart, guardedEnd, handler);
   }
 
   /** Dictionary-method extractor: {@code comb(methodPap, arg)} with a direct chain. */
@@ -783,6 +1009,37 @@ public final class CombinatorSpecializer {
   }
 
   /**
+   * W20-6 widened shape/dictionary/method guard: {@code papObj} is a {@link
+   * Pap} of the expected combinator with {@code (cw, cr)} captures whose
+   * first reference lane is a {@link Con} of the expected dictionary {@link
+   * Info} holding the expected method {@link Pap} at {@code slot}. Reads
+   * trusted metadata only; never retains guest heap. Public so hidden-class
+   * bytecode links without a nestmate. Class data layout: {@code [combMH,
+   * dictInfo, methodFun, combInfo]}.
+   */
+  public static boolean guardWidePap(
+      List<Object> data, Object papObj, int cw, int cr, int slot) {
+    if (!(papObj instanceof Pap p) || p.fun != data.get(3)) {
+      return false;
+    }
+    if (p.wordCount() != cw || p.refCount() != cr) {
+      return false;
+    }
+    if (slot < 0 || p.refCount() <= 0) {
+      return false;
+    }
+    Object head = p.refAt(0);
+    if (!(head instanceof Con dict) || dict.info != data.get(1)) {
+      return false;
+    }
+    if (slot >= dict.refCount()) {
+      return false;
+    }
+    Object m = dict.ref(slot);
+    return m instanceof Pap mp && mp.fun == data.get(2);
+  }
+
+  /**
    * Re-fetch the guarded method {@link Pap} (immutable {@link Con} field).
    * Public so hidden-class bytecode links without a nestmate.
    */
@@ -810,29 +1067,47 @@ public final class CombinatorSpecializer {
   /** The hidden class serving {@code key}, or null. */
   public static Class<?> hiddenClassFor(
       Kind kind, Info comb, Info dictInfo, int slot, Info method) {
+    return hiddenClassFor(kind, comb, dictInfo, slot, method, 0, 1);
+  }
+
+  /** W20-6: the hidden class serving a widened {@code (cw, cr)} shape, or null. */
+  public static Class<?> hiddenClassFor(
+      Kind kind, Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
     if (kind == null || comb == null) {
       return null;
     }
-    Clone c = CLONES.get(new CloneKey(kind, comb, dictInfo, slot, method));
+    Clone c = CLONES.get(new CloneKey(kind, comb, dictInfo, slot, method, cw, cr));
     return c == null ? null : c.clazz;
   }
 
   /** The hidden entry handle serving {@code key}, or null. */
   public static MethodHandle runHandleFor(
       Kind kind, Info comb, Info dictInfo, int slot, Info method) {
+    return runHandleFor(kind, comb, dictInfo, slot, method, 0, 1);
+  }
+
+  /** W20-6: the hidden entry handle serving a widened {@code (cw, cr)} shape, or null. */
+  public static MethodHandle runHandleFor(
+      Kind kind, Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
     if (kind == null || comb == null) {
       return null;
     }
-    Clone c = CLONES.get(new CloneKey(kind, comb, dictInfo, slot, method));
+    Clone c = CLONES.get(new CloneKey(kind, comb, dictInfo, slot, method, cw, cr));
     return c == null ? null : c.run;
   }
 
   /** Live observation count for an {@link Kind#EXTRACT} pattern. */
   public static long countFor(Kind kind, Info comb, Info dictInfo, int slot, Info method) {
+    return countFor(kind, comb, dictInfo, slot, method, 0, 1);
+  }
+
+  /** W20-6: live observation count for a widened {@code (cw, cr)} pattern. */
+  public static long countFor(
+      Kind kind, Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
     if (kind == null || comb == null) {
       return 0L;
     }
-    AtomicLong c = COUNTS.get(new CloneKey(kind, comb, dictInfo, slot, method));
+    AtomicLong c = COUNTS.get(new CloneKey(kind, comb, dictInfo, slot, method, cw, cr));
     return c == null ? 0L : c.get();
   }
 
@@ -853,10 +1128,16 @@ public final class CombinatorSpecializer {
 
   /** Drop one clone (models CallSite collection for unload tests). */
   public static void releaseClone(Kind kind, Info comb, Info dictInfo, int slot, Info method) {
+    releaseClone(kind, comb, dictInfo, slot, method, 0, 1);
+  }
+
+  /** W20-6: drop one widened-shape clone (models CallSite collection for unload tests). */
+  public static void releaseClone(
+      Kind kind, Info comb, Info dictInfo, int slot, Info method, int cw, int cr) {
     if (kind == null || comb == null) {
       return;
     }
-    CloneKey key = new CloneKey(kind, comb, dictInfo, slot, method);
+    CloneKey key = new CloneKey(kind, comb, dictInfo, slot, method, cw, cr);
     CLONES.remove(key);
     List<Clone> list = BY_COMBINATOR.get(comb);
     if (list != null) {

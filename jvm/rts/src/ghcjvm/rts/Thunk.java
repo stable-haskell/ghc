@@ -191,7 +191,7 @@ public sealed class Thunk implements Blocker
    * the thunk would return. A published {@code null} reads back as null and
    * ends the walk.
    */
-  private static Object unwrapWhnf(Object value) {
+  private static Object unwrapWhnfDeep(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
       Object raw = STATE_OR_PAYLOAD.getAcquire(t);
@@ -1369,7 +1369,7 @@ public sealed class Thunk implements Blocker
    * exactly as before (L3, no lost wakeup). Safe on any carrier count: the
    * CAS is the linearization point, so a lost fast CAS always retries under
    * the lock the contender's link holds. An evaluated-{@link Thunk} value
-   * is first reduced by {@link #unwrapWhnf} so the slot never points to a
+   * is first reduced by {@link #unwrapWhnfDeep} so the slot never points to a
    * {@code Thunk}.
    *
   * <p>INV-HEAP-002: the captured environment is semantically unreachable
@@ -1385,7 +1385,7 @@ public sealed class Thunk implements Blocker
    * never-published black hole, whose environment is intact.)
    */
   public void publish(Object value) {
-    Object v = boxIfNeeded(unwrapWhnf(value));
+    Object v = boxIfNeeded(unwrapWhnfDeep(value));
     Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (cur instanceof Fiber
         && !(v instanceof Thunk)

@@ -7618,12 +7618,32 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
-    // W17-HF2: the document/closure-level RegionEscapeLowering rewrite
-    // already ran once in compile(), before every pre-pass, so the group
-    // arriving here is final. Rewriting again on the fly would re-run the
-    // pipeline on an already-rewritten shape (and against a stale
-    // method-local avoid set); emit directly.
-    emitLetInline(let, k, m);
+    // W20-6: fuse single-use staged unknown applications (let p1 =
+    // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
+    // region analysis, so the fused shape is what escape analysis and
+    // emission see. Fixed-arity callees (local functions, joins, inline
+    // joins, the loop function) keep their exact-arity calls.
+    Expr fusedRoot =
+        PapCoalesce.coalesceLets(
+            let,
+            key ->
+                m.fns.containsKey(key)
+                    || m.joins.containsKey(key)
+                    || m.inlineJoins.containsKey(key)
+                    || (m.loopFunction != null && m.loopFunction.key().equals(key)));
+    if (!(fusedRoot instanceof LetE fusedLet)) {
+      expr(fusedRoot, k, m);
+      return;
+    }
+    // W17-HF2 note: the document-level RegionEscapeLowering rewrite already
+    // ran in compile(); this per-let rewrite re-runs only on the freshly
+    // fused shape with a freshly computed method-local scope (not the stale
+    // avoid set HF2 removed), so the fused App is what escape analysis and
+    // emission see. Disabled by -Dghcjvm.regionEscape=false.
+    emitLetInline(
+        RegionEscapeLowering.rewriteLet(
+            fusedLet, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
+        k, m);
   }
 
   private void emitLetInline(LetE let, Cont k, Method m) throws Failure {
