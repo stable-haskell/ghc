@@ -53,6 +53,7 @@ from compile_adapters import (  # noqa: E402
     CompileRefused,
     FullBackendDriver,
     artifact_footprint,
+    boot_archive_provenance,
     build_command,
     build_composite_steps,
     full_backend_provenance,
@@ -171,6 +172,86 @@ def load_resume(path: Path) -> set[str]:
             if key:
                 done.add(key)
     return done
+
+
+def load_reuse_native(
+    path: Path,
+) -> tuple[dict[tuple[str, str, str, str], dict], dict]:
+    """Load recorded native denominators from a ``summary.json`` campaign.
+
+    Returns ``(native_by_key, file_meta)`` where keys are
+    ``(benchmark, variant, mode, opt_level)`` and values carry
+    ``native_mean_ns`` / ``native_blocks`` (plus ``input_manifest_sha256``
+    when recorded). ``file_meta`` carries ``seed`` (the campaign
+    ``--seed`` recorded in ``environment``, or None for older files) and
+    ``path``. Accepts a ``summary.json`` object (``{"cells": [...]}``) or
+    a bare cell list. Raises ValueError on missing/unreadable files or
+    invalid shapes; cells without a usable native denominator are
+    skipped (per-cell verification in :py:func:`main` fails closed).
+    """
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"run_native_vs_jvm_bench: --reuse-native-from {path}: {exc}"
+        ) from exc
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
+            f"cannot read campaign JSON: {exc}"
+        ) from exc
+    if isinstance(raw, dict):
+        cells = raw.get("cells")
+        env = raw.get("environment") if isinstance(raw, dict) else None
+    elif isinstance(raw, list):
+        cells = raw
+        env = None
+    else:
+        raise ValueError(
+            f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
+            "expected a summary object or cell list"
+        )
+    if not isinstance(cells, list):
+        raise ValueError(
+            f"run_native_vs_jvm_bench: --reuse-native-from {path}: "
+            "missing required field 'cells'"
+        )
+    native_by_key: dict[tuple[str, str, str, str], dict] = {}
+    for entry in cells:
+        if not isinstance(entry, dict):
+            continue
+        benchmark = entry.get("benchmark")
+        variant = entry.get("variant")
+        if not benchmark or not variant:
+            continue
+        mean_ns = entry.get("native_mean_ns")
+        try:
+            blocks = int(entry.get("native_blocks", 0) or 0)
+        except (TypeError, ValueError):
+            blocks = 0
+        if (
+            not isinstance(mean_ns, (int, float))
+            or isinstance(mean_ns, bool)
+            or not math.isfinite(mean_ns)
+            or mean_ns <= 0
+            or blocks < 2
+        ):
+            continue
+        key = (
+            str(benchmark),
+            str(variant),
+            str(entry.get("mode", "")),
+            str(entry.get("opt_level", entry.get("opt", ""))),
+        )
+        native_by_key.setdefault(key, {
+            "native_mean_ns": float(mean_ns),
+            "native_blocks": blocks,
+            "input_manifest_sha256": entry.get("input_manifest_sha256"),
+        })
+    seed = None
+    if isinstance(env, dict) and isinstance(env.get("seed"), int):
+        seed = int(env["seed"])
+    return native_by_key, {"seed": seed, "path": str(path)}
 
 
 def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
@@ -1390,6 +1471,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--budget-seconds", type=float, default=7200.0)
     parser.add_argument("--resume", type=Path, default=None)
+    parser.add_argument("--reuse-native-from", type=Path, default=None,
+                        help="reuse recorded native denominators from a "
+                        "previous summary.json so A/B arms share the EXACT "
+                        "same native denominator: per selected cell the "
+                        "recorded native_mean_ns/native_blocks are verified "
+                        "(benchmark+variant+mode+opt match, seed match when "
+                        "recorded, input-manifest match when recorded) and "
+                        "substituted at summarize time, while the native "
+                        "oracle binary is still compiled fresh and every "
+                        "fork's JVM measurement stays oracle-gated against "
+                        "its live stdout/exit")
     parser.add_argument("--native-ghc", default=None)
     parser.add_argument("--stage1", default=None)
     parser.add_argument("--stage2-jar", type=Path, default=None)
@@ -1438,6 +1530,80 @@ def capture_environment(java: str) -> tuple[str | None, str, str]:
         host = "unknown"
     plat = f"{sys.platform}-{platform_mod.machine()}"
     return jdk_version, plat, host
+
+
+def _git_line(*argv: str) -> str | None:
+    """One git plumbing line (None when git is missing/failing)."""
+    try:
+        proc = subprocess.run(
+            ["git", *argv], capture_output=True, timeout=10.0,
+            cwd=str(ROOT),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", "replace").strip() or None
+
+
+def git_provenance() -> dict[str, str | None]:
+    """Source-commit provenance for the campaign (never raises).
+
+    Records the exact ``git_commit`` (full SHA) and ``git_branch`` the
+    campaign ran from, so A/B arms are never silently confounded by
+    lineage drift (audit §2.3). Missing git metadata degrades to None.
+    """
+    return {
+        "git_commit": _git_line("rev-parse", "HEAD"),
+        "git_branch": _git_line("rev-parse", "--abbrev-ref", "HEAD"),
+    }
+
+
+def ghcjvm_sysprops(
+    extra_flags: list[str] | None = None,
+) -> list[str]:
+    """Sorted unique ``-Dghcjvm.*`` system properties for the campaign.
+
+    Collects every ``-Dghcjvm.*`` token from ``JAVA_TOOL_OPTIONS`` (the
+    channel the audit found invisible: raw JSONs recorded
+    ``jvm_extra_flags: []`` while ``-Dghcjvm.codegen.*`` toggles rode the
+    environment) plus any in the validated ``--jvm-extra-flags`` list.
+    """
+    found: set[str] = set()
+    try:
+        tool_options = shlex.split(os.environ.get("JAVA_TOOL_OPTIONS", ""))
+    except ValueError:
+        tool_options = []
+    for token in list(tool_options) + list(extra_flags or []):
+        if isinstance(token, str) and token.startswith("-Dghcjvm."):
+            found.add(token)
+    return sorted(found)
+
+
+def boot_archive_sha256() -> str | None:
+    """Boot-archive digest for the campaign (None when unavailable).
+
+    Prefers the recorded bytecode digest from
+    ``.build/boot-archive/producer-evidence.txt``; falls back to the
+    SHA-256 of ``boot-archive.jar`` when present. Never raises.
+    """
+    try:
+        recorded = boot_archive_provenance()
+    except Exception:  # noqa: BLE001 - provenance must never break a run
+        recorded = {}
+    sha = recorded.get("boot_archive_compiler_rts_sha256")
+    if isinstance(sha, str) and sha:
+        return sha
+    for candidate in (
+        FULL_BACKEND_BUILD_ROOT / "boot-archive" / "boot-archive.jar",
+        FULL_BACKEND_BUILD_ROOT / "boot-archive.jar",
+    ):
+        try:
+            if candidate.is_file():
+                return "sha256:" + sha256_file(candidate)
+        except OSError:
+            continue
+    return None
 
 
 def json_fixture_path() -> Path:
@@ -2238,6 +2404,26 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"run_native_vs_jvm_bench: {exc}", file=sys.stderr)
         return 2
+    reuse_native: dict[tuple[str, str, str, str], dict] | None = None
+    reuse_seed: int | None = None
+    if args.reuse_native_from is not None:
+        try:
+            reuse_native, reuse_meta = load_reuse_native(
+                args.reuse_native_from
+            )
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        reuse_seed = reuse_meta.get("seed")
+        if reuse_seed is not None and reuse_seed != args.seed:
+            print(
+                f"run_native_vs_jvm_bench: --reuse-native-from "
+                f"{args.reuse_native_from}: seed mismatch (recorded "
+                f"{reuse_seed} != current {args.seed}); A/B arms must "
+                f"share the same --seed",
+                file=sys.stderr,
+            )
+            return 2
     manifest = load_manifest()
     calibration = load_calibration(args.input_manifest)
     only = [c for c in args.only.split(",") if c] if args.only else []
@@ -2245,6 +2431,38 @@ def main(argv: list[str] | None = None) -> int:
     if not cells:
         print("run_native_vs_jvm_bench: no cells selected", file=sys.stderr)
         return 2
+    if reuse_native is not None:
+        reuse_problems: list[str] = []
+        for cell in cells:
+            key = (cell["id"], cell["variant"], mode, args.opt)
+            recorded = reuse_native.get(key)
+            if recorded is None:
+                reuse_problems.append(
+                    f"{cell['id']}:{cell['variant']}: no recorded native "
+                    f"cell for mode={mode} opt={args.opt}"
+                )
+                continue
+            current_sha = hashlib.sha256(
+                json.dumps(cell["parameters"], sort_keys=True).encode()
+            ).hexdigest()
+            recorded_sha = recorded.get("input_manifest_sha256")
+            if (
+                recorded_sha is not None
+                and recorded_sha != current_sha
+            ):
+                reuse_problems.append(
+                    f"{cell['id']}:{cell['variant']}: input-manifest "
+                    f"mismatch (recorded {recorded_sha} != current "
+                    f"{current_sha}); re-record the native baseline"
+                )
+        if reuse_problems:
+            for problem in reuse_problems:
+                print(
+                    f"run_native_vs_jvm_bench: --reuse-native-from "
+                    f"{args.reuse_native_from}: {problem}",
+                    file=sys.stderr,
+                )
+            return 2
 
     done: set[str] = set()
     if args.resume:
@@ -2279,6 +2497,7 @@ def main(argv: list[str] | None = None) -> int:
     calibrated: dict[str, dict] = {}
     campaign_loads: list[float] = []
     ncpu = os.cpu_count()
+    reuse_live_means: dict[str, float | None] = {}
 
     # W20-6: warm the persistent compiler JVMs before the timed region so
     # Tier-4/--compile campaigns reuse a hot ghcd daemon and batch driver
@@ -2647,6 +2866,34 @@ def main(argv: list[str] | None = None) -> int:
             for runtime in available_runtimes:
                 series = samples_by_cell[ck].setdefault(runtime, [])
                 series.extend(fork_samples_by_runtime[runtime])
+            if reuse_native is not None and "native" in available_runtimes:
+                # Shared native denominator: the freshly compiled native
+                # binary above still ran every fork as the byte-exact
+                # oracle reference (JVM eligibility is unchanged), but the
+                # recorded native wall median/blocks supersede the live
+                # native timings at summarize time so both A/B arms divide
+                # by the EXACT same denominator.
+                recorded = reuse_native[
+                    (cell["id"], cell["variant"], mode, args.opt)
+                ]
+                live_vals = list(_eligible_fork_map(
+                    samples_by_cell[ck].get("native", [])
+                ).values())
+                reuse_live_means[ck] = (
+                    sum(live_vals) / len(live_vals)
+                    if live_vals else None
+                )
+                samples_by_cell[ck]["native"] = [
+                    {
+                        "fork": fork,
+                        "value": recorded["native_mean_ns"],
+                        "censored": False,
+                        "eligible": True,
+                        "loadavg_1m": None,
+                        "native_reused": True,
+                    }
+                    for fork in range(recorded["native_blocks"])
+                ]
             if args.calibrate:
                 missing_key = f"{cell['id']}:{cell['variant']}"
                 if missing_key not in calibrated:
@@ -2671,6 +2918,17 @@ def main(argv: list[str] | None = None) -> int:
         active_jvm = ("graalvm",)
     else:
         active_jvm = ("temurin", "graalvm")
+    provenance_stamp = git_provenance()
+    provenance_stamp["seed"] = args.seed
+    provenance_stamp["jvm_extra_flags"] = list(jvm_extra_flags)
+    provenance_stamp["ghcjvm_sysprops"] = ghcjvm_sysprops(jvm_extra_flags)
+    provenance_stamp["native_ghc_flags"] = [f"-{args.opt}", "-rtsopts"]
+    provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()
+    provenance_stamp["native_reused_from"] = (
+        str(args.reuse_native_from)
+        if args.reuse_native_from is not None
+        else None
+    )
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
@@ -2694,11 +2952,27 @@ def main(argv: list[str] | None = None) -> int:
                 sum(campaign_loads) / len(campaign_loads)
                 if campaign_loads else None
             ),
+            **provenance_stamp,
         },
         "cells": summarize_cells(flat, cell_meta, threshold=0.05,
                                  jfr_threshold=args.jfr_threshold,
                                  runtimes=active_jvm),
     }
+    if reuse_native is not None:
+        for cell_summary in summary["cells"]:
+            key = (
+                cell_summary.get("benchmark"),
+                cell_summary.get("variant"),
+                cell_summary.get("mode"),
+                cell_summary.get("opt_level"),
+            )
+            if key not in reuse_native:
+                continue
+            ck = ":".join(str(part) for part in key)
+            cell_summary["native_reused_from"] = str(
+                args.reuse_native_from
+            )
+            cell_summary["native_live_mean_ns"] = reuse_live_means.get(ck)
 
     try:
         stop_full_backend_driver()
