@@ -36,10 +36,51 @@ public final class IdentityCarrierBench {
       addrBox(owner, iters / 10);
       word2Add(iters / 10);
       word2Escape(iters / 10);
+      carrierBench("IdentityMultiReturn2", iters / 10, iters / 10, triangle10(iters), false);
+      carrierBench("IdentityMultiReturn3", iters / 10, 2 * (iters / 10),
+          triangle10(iters), false);
     }
     report("addrBox", iters, addrBox(owner, iters));
     report("word2Add", iters, word2Add(iters));
     report("word2Escape", iters, word2Escape(iters));
+    // W18-2b multi-return loops: run when co-compiled with the carriers,
+    // skipped (with a note, never a failure) in a legacy standalone
+    // compile. Closed forms: local == iters (2-lane) / 2*iters (3-lane),
+    // escape == triangle.
+    long triangle = iters * (iters - 1) / 2;
+    carrierBench("IdentityMultiReturn2", iters, iters, triangle, true);
+    carrierBench("IdentityMultiReturn3", iters, 2 * iters, triangle, true);
+  }
+
+  private static long triangle10(long iters) {
+    long w = iters / 10;
+    return w * (w - 1) / 2;
+  }
+
+  /**
+   * W18-2b multi-return driver, resolved reflectively: the carrier loops
+   * are hosted in the carrier classes as direct (non-reflective) code, so
+   * this bench stays compilable standalone (the Wave 15 harness compiles
+   * only the legacy carrier files) while exercising the real carriers
+   * whenever they are co-compiled (the Wave 18 harness). The single
+   * reflective call per carrier sits outside the timed regions.
+   */
+  private static boolean carrierBench(String carrier, long iters, long wantLocal,
+      long wantEscape, boolean validate) {
+    try {
+      Class<?> cls = Class.forName(carrier);
+      long[] accs = (long[]) cls.getMethod("benchAll", long.class).invoke(null, iters);
+      if (validate && (accs[0] != wantLocal || accs[1] != wantEscape)) {
+        throw new AssertionError(carrier + " wrong: local=" + accs[0] + " (want " + wantLocal
+            + ") escape=" + accs[1] + " (want " + wantEscape + ")");
+      }
+      return true;
+    } catch (ClassNotFoundException | NoSuchMethodException e) {
+      System.out.println("note multiReturn skipped (" + carrier + " absent from this compile)");
+      return false;
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError("multiReturn loop failed: " + e, e);
+    }
   }
 
   private static long addrBox(Object owner, long iters) {

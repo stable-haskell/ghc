@@ -1,0 +1,512 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Fast-path codegen contract for the pure-Haskell classfile writer
+-- (Wave 18 Track W18-2a, @INV-COMP-006@).
+--
+-- This module is the single source of truth for the scalar fast paths
+-- the JVM reference compiler owns
+-- (@jvm/compiler/src/ghcjvm/compiler/{Codegen,OptimisticEval,PureWorkerLowering,ImportDirectLowering}@,
+-- @jvm/rts/src/ghcjvm/rts/{ApplyBootstrap,ImportBootstrap,Info}@) and which
+-- 'ClassFileWriter' replays byte-identically:
+--
+--   * 'ApplyBootstrap' @invokedynamic@ unknown-apply sites (ADR 0012 §1a),
+--   * 'ImportBootstrap' @invokedynamic@ known cross-module @$direct@
+--     calls (ADR 0012 §1c, @ImportDirectLowering.importSite@),
+--   * admitted scalar @b\<N\>$direct@ worker entrypoints and
+--     'saturatedDirectOk' call gating ('Info.directEntry' shapes),
+--   * total Tier-1 'OptimisticEval' 'classifyTier1Rhs' for non-recursive
+--     @let@ thunks (provably total\/cheap bindings only),
+--   * bounded straight-line @b\<N\>$pure@ unboxed scalar clones.
+--
+-- NOTE on placement: the sibling @plan-model\/ModuleLexicalThunkMethods@
+-- module owns lexical-thunk lowering; to keep GHC's @-i@ search
+-- unambiguous this contract lives here under a distinct module name
+-- and is imported by 'ClassFileWriter' and 'FinishedMethod' as the
+-- single source of truth (no duplicated tables). Only @base@ is
+-- imported, so this module compiles in both the Stage-1 (real
+-- packages) and Stage-2 (shim) worlds.
+module ModuleFastPathMethods
+  ( -- * ApplyBootstrap invokedynamic (ADR 0012 §1a)
+    applyBootstrapOwner
+  , allowedBootstraps
+  , admittedIndySites
+  , isApplyBootstrap
+  , bootstrapBsmDescriptor
+  , applySiteDescriptor
+  , bootstrapForApply
+  , applySiteName
+  , refInvokeStaticKind
+    -- * ImportBootstrap invokedynamic (ADR 0012 §1c)
+  , importBootstrapOwner
+  , importBootstrapMethod
+  , importBootstrapDescriptor
+  , importSiteName
+  , isImportBootstrap
+  , importSiteOk
+    -- * Scalar $direct entrypoints (Info.directEntry shapes)
+  , runDirectShapes
+  , isDirectShape
+  , directMethodName
+  , isBaseWorkerName
+  , isDirectMethodName
+  , workerSuffix
+  , directDescriptor
+  , isDirectDescriptor
+  , saturatedDirectOk
+    -- * Unboxed $pure clones (PureWorkerLowering)
+  , pureMethodName
+  , isPureMethodName
+  , pureWordDescriptor
+  , pureRefDescriptor
+  , isPureDescriptor
+  , isPureSignature
+    -- * Total primops (OptimisticEval TOTAL_PRIMOPS)
+  , totalPrimops
+  , isTotalPrimop
+  , isPartialPrimop
+    -- * Tier-1 optimistic let classification
+  , RhsShape (..)
+  , Tier1Verdict (..)
+  , classifyTier1Rhs
+  ) where
+
+import Data.List (isPrefixOf, isSuffixOf)
+
+-- ------------------------------------------------------------ invokedynamic
+
+-- | RTS owner of every guest @invokedynamic@ bootstrap (ADR 0012 §1a).
+applyBootstrapOwner :: String
+applyBootstrapOwner = "ghcjvm/rts/ApplyBootstrap"
+
+-- | The exact bootstrap allowlist 'Loader' enforces.
+allowedBootstraps :: [String]
+allowedBootstraps =
+  [ "bootstrapVoid"
+  , "bootstrapRef"
+  , "bootstrapWord"
+  , "bootstrapRR"
+  , "bootstrapRW"
+  , "bootstrapWR"
+  , "bootstrapWW"
+  ]
+
+-- | True for owner+method pairs the loader allowlists.
+isApplyBootstrap :: String -> String -> Bool
+isApplyBootstrap owner bsm =
+  owner == applyBootstrapOwner && bsm `elem` allowedBootstraps
+
+-- | The admitted @(bootstrap, site, siteDesc)@ triples, mirroring
+-- @Codegen.MT_APPLY_*@ and @ApplyBootstrap.ALLOWED_BOOTSTRAPS@.
+-- This is the single source of truth shared by the carrier
+-- ('FinishedMethod.checkOp') and the emitter ('ClassFileWriter').
+admittedIndySites :: [(String, String, String)]
+admittedIndySites =
+  [ ("bootstrapVoid", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  , ("bootstrapRef", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+  , ("bootstrapWord", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+  , ("bootstrapRR", "applyRR", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)I")
+  , ("bootstrapRW", "applyRW", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;J)I")
+  , ("bootstrapWR", "applyWR", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;JLjava/lang/Object;)I")
+  , ("bootstrapWW", "applyWW", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;JJ)I")
+  ]
+
+-- | @REF_invokeStatic@ constant-pool kind for bootstrap handles.
+refInvokeStaticKind :: Int
+refInvokeStaticKind = 6
+
+-- ------------------------------------------------------------ ImportBootstrap
+
+-- | RTS owner of every cross-module @$direct@ @invokedynamic@ bootstrap
+-- (ADR 0012 §1c, @ImportDirectLowering.importSite@).
+importBootstrapOwner :: String
+importBootstrapOwner = "ghcjvm/rts/ImportBootstrap"
+
+-- | The single bootstrap method name 'Loader' allowlists.
+importBootstrapMethod :: String
+importBootstrapMethod = "bootstrap"
+
+-- | Linkage descriptor of the import bootstrap:
+-- @(Lookup,String,MethodType,String,String,String,int)->CallSite@.
+-- Byte-identical to @ImportBootstrap.BOOTSTRAP_DESC@, @Loader#'s
+-- @IMPORT_BOOTSTRAP_DESCS@ entry, and @ImportDirectLowering#'s
+-- @BsmHolder.TYPE@; any drift refuses at load time.
+importBootstrapDescriptor :: String
+importBootstrapDescriptor =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/invoke/CallSite;"
+
+-- | Invocation name of every cross-module @$direct@ site, mirroring
+-- @ImportDirectLowering.importSite@: observational only, the callee
+-- coordinates ride the four static bootstrap arguments.
+importSiteName :: String
+importSiteName = "runDirect"
+
+-- | True for owner+method pairs the loader allowlists.
+isImportBootstrap :: String -> String -> Bool
+isImportBootstrap owner bsm =
+  owner == importBootstrapOwner && bsm == importBootstrapMethod
+
+-- | True for valid cross-module @$direct@ import coordinates plus
+-- call-site descriptor: nonempty @(unit, module, symbol)@, arity within
+-- the JVM method descriptor parameter limit (@0..255@, mirroring
+-- @ImportDirectLowering.importSite#'s refusal boundary), and an admitted
+-- scalar lane signature (identical to the matching
+-- @Info.invokeDirect*@ trampoline).
+importSiteOk :: String -> String -> String -> Int -> String -> Bool
+importSiteOk unit module_ symbol arity desc =
+  not (null unit)
+    && not (null module_)
+    && not (null symbol)
+    && arity >= 0
+    && arity <= 255
+    && isDirectDescriptor desc
+
+-- | Linkage descriptor of every bootstrap:
+-- @(Lookup,String,MethodType)->CallSite@.
+bootstrapBsmDescriptor :: String
+bootstrapBsmDescriptor =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+
+-- | Call-site descriptor of one unknown-apply entrypoint, mirroring
+-- @Codegen.MT_APPLY_*@. @Nothing@ for unknown entrypoints.
+applySiteDescriptor :: String -> Maybe String
+applySiteDescriptor site = case site of
+  "applyVoid" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+  "applyRef" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+  "applyWord" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+  "applyRR" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)I"
+  "applyRW" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;J)I"
+  "applyWR" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;JLjava/lang/Object;)I"
+  "applyWW" -> Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;JJ)I"
+  _ -> Nothing
+
+-- | Bootstrap method for one unknown-apply entrypoint name.
+bootstrapForApply :: String -> Maybe String
+bootstrapForApply site = case site of
+  "applyVoid" -> Just "bootstrapVoid"
+  "applyRef" -> Just "bootstrapRef"
+  "applyWord" -> Just "bootstrapWord"
+  "applyRR" -> Just "bootstrapRR"
+  "applyRW" -> Just "bootstrapRW"
+  "applyWR" -> Just "bootstrapWR"
+  "applyWW" -> Just "bootstrapWW"
+  _ -> Nothing
+
+-- | Canonical call-site name for a word\/ref lane pair, mirroring
+-- @Codegen.indyApply@ selection. @Nothing@ outside the seven shapes.
+applySiteName :: Int -> Int -> Maybe String
+applySiteName nwords nrefs = case (nwords, nrefs) of
+  (0, 1) -> Just "applyVoid"
+  (0, 2) -> Just "applyRef"
+  (1, 1) -> Just "applyWord"
+  (0, 3) -> Just "applyRR"
+  (1, 2) -> Just "applyRW"
+  (2, 1) -> Just "applyWR"
+  (2, 2) -> Just "applyWW"
+  _ -> Nothing
+
+-- ------------------------------------------------------------ $direct shapes
+
+-- | Scalar lane shapes with a @Code.runDirect*@ override and matching
+-- @Info.invokeDirect*@ trampoline, mirroring @Codegen.RUN_DIRECT_SHAPES@.
+runDirectShapes :: [(Int, Int)]
+runDirectShapes =
+  [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3), (1, 1), (2, 1), (1, 2)]
+
+-- | True for admitted scalar @b\<N\>$direct@ shapes (@wordArgs <= 3@,
+-- @refArgs <= 3@ on the 'runDirectShapes' table).
+isDirectShape :: Int -> Int -> Bool
+isDirectShape nwords nrefs = (nwords, nrefs) `elem` runDirectShapes
+
+-- | Method name of the scalar worker for base label @b\<N\>@.
+directMethodName :: String -> String
+directMethodName base = base ++ "$direct"
+
+-- | True for @b\<N\>$direct@ names with a nonempty base label.
+isDirectMethodName :: String -> Bool
+isDirectMethodName name =
+  "$direct" `isSuffixOf` name && validBase (take (length name - 7) name)
+  where
+    validBase ('b' : rest) = not (null rest) && all validWorkerChar rest
+    validBase _ = False
+
+-- | @b\<N\>@ base worker names.
+isBaseWorkerName :: String -> Bool
+isBaseWorkerName ('b' : rest) = not (null rest) && all validWorkerChar rest
+isBaseWorkerName _ = False
+
+validWorkerChar :: Char -> Bool
+validWorkerChar c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c == '_' || c == '$'
+
+-- | Method type of a scalar @\$direct@ entry:
+-- @(Fiber, words.., refs..) -> int@, mirroring @Codegen.directMt@.
+directDescriptor :: Int -> Int -> String
+directDescriptor nwords nrefs =
+  "(Lghcjvm/rts/Fiber;" ++ replicate nwords 'J'
+    ++ concat (replicate nrefs "Ljava/lang/Object;") ++ ")I"
+
+-- | True for descriptors of exactly the 'directDescriptor' shape with
+-- an admitted lane pair.
+isDirectDescriptor :: String -> Bool
+isDirectDescriptor desc = case parseDirectDesc desc of
+  Just (nwords, nrefs) -> isDirectShape nwords nrefs
+  Nothing -> False
+
+-- | Split @(Fiber,J..,Object..)I@ into @(wordLanes, refLanes)@.
+parseDirectDesc :: String -> Maybe (Int, Int)
+parseDirectDesc desc = do
+  rest1 <- stripPrefix "(Lghcjvm/rts/Fiber;" desc
+  (lanes, rest2) <- Just (spanLanes rest1)
+  rest3 <- stripPrefix ")I" rest2
+  if null rest3 then Just lanes else Nothing
+  where
+    spanLanes :: String -> ((Int, Int), String)
+    spanLanes s =
+      let (nwords, r1) = span (== 'J') s
+          (nrefs, r2) = spanObjects r1
+      in ((length nwords, nrefs), r2)
+    spanObjects :: String -> (Int, String)
+    spanObjects s
+      | "Ljava/lang/Object;" `isPrefixOf` s =
+          let (n, rest) = spanObjects (drop 18 s) in (n + 1, rest)
+      | otherwise = (0, s)
+
+-- | Saturated intra-module direct-call gate, mirroring
+-- @Codegen@ lines 8888-8943: the callee is a @FUNCTION@ whose
+-- recorded scalar lanes exactly match the call-site lanes.
+saturatedDirectOk :: String -> Int -> Int -> Int -> Int -> Bool
+saturatedDirectOk kind wordArgs refArgs callWords callRefs =
+  kind == "function"
+    && wordArgs == callWords
+    && refArgs == callRefs
+    && isDirectShape callWords callRefs
+
+-- ------------------------------------------------------------ $pure clones
+
+-- | Method name of the unboxed clone for base label @b\<N\>@.
+pureMethodName :: String -> String
+pureMethodName base = base ++ "$pure"
+
+-- | True for @b\<N\>$pure@ names with a nonempty base label.
+isPureMethodName :: String -> Bool
+isPureMethodName name =
+  "$pure" `isSuffixOf` name && validBase (take (length name - 5) name)
+  where
+    validBase ('b' : rest) = not (null rest) && all validWorkerChar rest
+    validBase _ = False
+
+-- | Split a worker name into its base label plus fast-path suffix:
+-- @b\<N\> -> ("b\<N\>", "")@, @b\<N\>$direct@ and @b\<N\>$pure@ to
+-- their base plus suffix. Anything else is 'Nothing'.
+workerSuffix :: String -> Maybe (String, String)
+workerSuffix name
+  | isDirectMethodName name = Just (take (length name - 7) name, "$direct")
+  | isPureMethodName name = Just (take (length name - 5) name, "$pure")
+  | isBaseWorkerName name = Just (name, "")
+  | otherwise = Nothing
+
+-- | Word-result @\$pure@ descriptor: @(Fiber,long...)long@.
+pureWordDescriptor :: Int -> Int -> String
+pureWordDescriptor nwords nrefs =
+  "(Lghcjvm/rts/Fiber;" ++ replicate nwords 'J'
+    ++ concat (replicate nrefs "Ljava/lang/Object;") ++ ")J"
+
+-- | Reference-result @\$pure@ descriptor: @(Fiber,...)Object@.
+pureRefDescriptor :: Int -> Int -> String
+pureRefDescriptor nwords nrefs =
+  "(Lghcjvm/rts/Fiber;" ++ replicate nwords 'J'
+    ++ concat (replicate nrefs "Ljava/lang/Object;") ++ ")Ljava/lang/Object;"
+
+-- | True for either @\$pure@ descriptor shape with an admitted lane
+-- count (@<= 6@ formals, mirroring @PureWorkerLowering.pureSig@).
+isPureDescriptor :: String -> Bool
+isPureDescriptor desc =
+  case parsePureDesc desc of
+    Just (nwords, nrefs) -> nwords + nrefs <= 6
+    Nothing -> False
+
+parsePureDesc :: String -> Maybe (Int, Int)
+parsePureDesc desc = do
+  rest1 <- stripPrefix "(Lghcjvm/rts/Fiber;" desc
+  let (nwords, r1) = span (== 'J') rest1
+      (nrefs, r2) = spanObjects r1
+  rest3 <- stripSuffix ")J" r2 `orElse` stripSuffix ")Ljava/lang/Object;" r2
+  if null rest3 then Just (length nwords, nrefs) else Nothing
+  where
+    spanObjects :: String -> (Int, String)
+    spanObjects s
+      | "Ljava/lang/Object;" `isPrefixOf` s =
+          let (n, rest) = spanObjects (drop 18 s) in (n + 1, rest)
+      | otherwise = (0, s)
+    orElse :: Maybe a -> Maybe a -> Maybe a
+    orElse (Just x) _ = Just x
+    orElse Nothing y = y
+
+-- | True for admitted @\$pure@ formal lanes: at most six
+-- machine-word\/opaque-64\/reference formals and exactly one
+-- non-void result, mirroring @PureWorkerLowering.pureSig@.
+isPureSignature :: [String] -> String -> Bool
+isPureSignature formalKinds resultKind =
+  length formalKinds <= 6
+    && all (`elem` ["INT", "WORD", "INT64", "WORD64", "LIFTED", "UNLIFTED"]) formalKinds
+    && resultKind `elem` ["INT", "WORD", "INT64", "WORD64", "LIFTED", "UNLIFTED"]
+
+-- ------------------------------------------------------------ total primops
+
+-- | Provably total, terminating, non-throwing, side-effect-free
+-- primops, mirroring @OptimisticEval.TOTAL_PRIMOPS@: integer\/word\/
+-- float\/char\/double add, sub, mul, neg, abs, bitwise ops, unchecked
+-- shifts, comparisons, bit-cast and narrowing\/widening conversions.
+totalPrimops :: [String]
+totalPrimops =
+  [ "+#", "-#", "*#", "negateInt#", "notI#", "andI#", "orI#", "xorI#"
+  , "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#"
+  , "==#", "/=#", "<#", "<=#", ">#", ">=#", "int2Word#", "chr#"
+  , "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#", "not#"
+  , "uncheckedShiftL#", "uncheckedShiftRL#"
+  , "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#", "word2Int#"
+  , "ord#", "eqChar#", "neChar#"
+  , "plusFloat#", "minusFloat#", "timesFloat#", "negateFloat#", "fabsFloat#"
+  , "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#"
+  , "castFloatToWord32#", "castWord32ToFloat#"
+  , "+##", "-##", "*##", "negateDouble#", "fabsDouble#"
+  , "==##", "/=##", "<##", "<=##", ">##", ">=##"
+  , "castDoubleToWord64#", "castWord64ToDouble#"
+  , "plusInt8#", "subInt8#", "timesInt8#", "negateInt8#"
+  , "andInt8#", "orInt8#", "xorInt8#", "notInt8#"
+  , "uncheckedShiftLInt8#", "uncheckedShiftRAInt8#", "uncheckedShiftRLInt8#"
+  , "eqInt8#", "neInt8#", "ltInt8#", "leInt8#", "gtInt8#", "geInt8#"
+  , "plusInt16#", "subInt16#", "timesInt16#", "negateInt16#"
+  , "andInt16#", "orInt16#", "xorInt16#", "notInt16#"
+  , "uncheckedShiftLInt16#", "uncheckedShiftRAInt16#", "uncheckedShiftRLInt16#"
+  , "eqInt16#", "neInt16#", "ltInt16#", "leInt16#", "gtInt16#", "geInt16#"
+  , "plusInt32#", "subInt32#", "timesInt32#", "negateInt32#"
+  , "andInt32#", "orInt32#", "xorInt32#", "notInt32#"
+  , "uncheckedShiftLInt32#", "uncheckedShiftRAInt32#", "uncheckedShiftRLInt32#"
+  , "eqInt32#", "neInt32#", "ltInt32#", "leInt32#", "gtInt32#", "geInt32#"
+  , "plusInt64#", "subInt64#", "timesInt64#", "negateInt64#"
+  , "and64#", "or64#", "xor64#", "not64#"
+  , "uncheckedIShiftL64#", "uncheckedIShiftRL64#", "uncheckedIShiftRA64#"
+  , "eqInt64#", "neInt64#", "ltInt64#", "leInt64#", "gtInt64#", "geInt64#"
+  , "plusWord8#", "subWord8#", "timesWord8#"
+  , "andWord8#", "orWord8#", "xorWord8#", "notWord8#"
+  , "uncheckedShiftLWord8#", "uncheckedShiftRLWord8#"
+  , "eqWord8#", "neWord8#", "ltWord8#", "leWord8#", "gtWord8#", "geWord8#"
+  , "plusWord16#", "subWord16#", "timesWord16#"
+  , "andWord16#", "orWord16#", "xorWord16#", "notWord16#"
+  , "uncheckedShiftLWord16#", "uncheckedShiftRLWord16#"
+  , "eqWord16#", "neWord16#", "ltWord16#", "leWord16#", "gtWord16#", "geWord16#"
+  , "plusWord32#", "subWord32#", "timesWord32#"
+  , "andWord32#", "orWord32#", "xorWord32#", "notWord32#"
+  , "uncheckedShiftLWord32#", "uncheckedShiftRLWord32#"
+  , "eqWord32#", "neWord32#", "ltWord32#", "leWord32#", "gtWord32#", "geWord32#"
+  , "plusWord64#", "subWord64#", "timesWord64#"
+  , "uncheckedShiftLWord64#", "uncheckedShiftRLWord64#"
+  , "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#"
+  , "intToInt8#", "intToInt16#", "intToInt32#", "intToInt64#"
+  , "int8ToInt#", "int16ToInt#", "int32ToInt#", "int64ToInt#"
+  , "wordToWord8#", "wordToWord16#", "wordToWord32#", "wordToWord64#"
+  , "word8ToWord#", "word16ToWord#", "word32ToWord#", "word64ToWord#"
+  , "int8ToWord8#", "int16ToWord16#", "int32ToWord32#", "int64ToWord64#"
+  , "word8ToInt8#", "word16ToInt16#", "word32ToInt32#", "word64ToInt64#"
+  , "narrow8Int#", "narrow16Int#", "narrow32Int#"
+  , "narrow8Word#", "narrow16Word#", "narrow32Word#"
+  ]
+
+-- | True for whitelisted total primops.
+isTotalPrimop :: String -> Bool
+isTotalPrimop name = name `elem` totalPrimops
+
+-- | True for primops that are never total: division\/remainder\/
+-- quotients, @raise#@ and friends, and @tagToEnum#@ (needs a range
+-- proof the emitter cannot reuse). Mirrors the 'OptimisticEval'
+-- refusal boundary.
+isPartialPrimop :: String -> Bool
+isPartialPrimop name =
+  name == "raise#"
+    || "raise" `isPrefixOf` name
+    || name == "tagToEnum#"
+    || any (`isInfixOf'` name) ["div", "Div", "rem", "Rem", "quot", "Quot", "Mod", "mod"]
+  where
+    isInfixOf' :: String -> String -> Bool
+    isInfixOf' needle haystack = any (needle `isPrefixOf`) (tails haystack)
+    tails :: [a] -> [[a]]
+    tails [] = [[]]
+    tails s@(_ : rest) = s : tails rest
+
+-- ------------------------------------------------------------ Tier-1 lets
+
+-- | Minimal right-hand-side shapes the Tier-1 classifier observes:
+-- boxed constructors over argument shapes, unboxed literals,
+-- already-evaluated local aliases, total primop applications, and
+-- bounded @case@ dispatches. Anything else is 'RhsOther' (lazy).
+data RhsShape
+  = RhsCon String [RhsShape]
+  | RhsLit
+  | RhsLocalRef String
+  | RhsPrim String [RhsShape]
+  | RhsCase RhsShape [(Int, RhsShape)] (Maybe RhsShape)
+  | RhsOther
+  deriving (Eq, Show)
+
+-- | Tier-1 verdict: unbox the binding inline (no @Thunk@ allocation)
+-- or keep it lazy with a refusal reason.
+data Tier1Verdict
+  = Tier1Unbox
+  | Tier1Lazy String
+  deriving (Eq, Show)
+
+-- | Total Tier-1 classification for one non-recursive @let@ binding:
+-- the first argument lists already-evaluated (available) names, the
+-- second lists the @let@-bound names themselves (self-references
+-- refuse). Statically unboxable shapes are boxed constructors over
+-- available arguments, aliases of evaluated locals, unboxed literals,
+-- and bounded exhaustive primitive @case@s with an explicit @default@
+-- over whitelisted total primops. Partial primops (@div@\/@quot@\/
+-- @rem@, @raise#@), missing defaults, and self-references stay lazy.
+classifyTier1Rhs :: [String] -> [String] -> RhsShape -> Tier1Verdict
+classifyTier1Rhs available self shape = go shape
+  where
+    go :: RhsShape -> Tier1Verdict
+    go (RhsCon _ args) = allOk args
+    go RhsLit = Tier1Unbox
+    go (RhsLocalRef name)
+      | name `elem` self = Tier1Lazy "self-reference"
+      | name `elem` available = Tier1Unbox
+      | otherwise = Tier1Lazy "unproven-selector"
+    go (RhsPrim op args)
+      | isPartialPrimop op = Tier1Lazy "partial-primop"
+      | not (isTotalPrimop op) = Tier1Lazy "non-total-shape"
+      | otherwise = allOk args
+    go (RhsCase scrut alts def) = case def of
+      Nothing -> Tier1Lazy "no-default"
+      Just defShape
+        | length alts > 16 -> Tier1Lazy "unbounded-case"
+        | otherwise -> case go scrut of
+            Tier1Lazy why -> Tier1Lazy why
+            Tier1Unbox -> case allOk (map snd alts) of
+              Tier1Lazy why -> Tier1Lazy why
+              Tier1Unbox -> go defShape
+    go RhsOther = Tier1Lazy "non-total-shape"
+    allOk :: [RhsShape] -> Tier1Verdict
+    allOk [] = Tier1Unbox
+    allOk (a : rest) = case go a of
+      Tier1Lazy why -> Tier1Lazy why
+      Tier1Unbox -> allOk rest
+
+-- ------------------------------------------------------------ helpers
+
+stripPrefix :: String -> String -> Maybe String
+stripPrefix [] rest = Just rest
+stripPrefix _ [] = Nothing
+stripPrefix (p : ps) (c : cs)
+  | p == c = stripPrefix ps cs
+  | otherwise = Nothing
+
+stripSuffix :: String -> String -> Maybe String
+stripSuffix suffix str
+  | suffix `isSuffixOf` str = Just (take (length str - length suffix) str)
+  | otherwise = Nothing
+
+-- | Worker-label characters are validated by 'isBaseWorkerName',
+-- 'isDirectMethodName' and 'isPureMethodName' above.

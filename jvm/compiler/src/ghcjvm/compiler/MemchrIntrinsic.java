@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_Object;
+
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * W18-1 owner-relative heap {@code memchr} compiler intrinsic.
+ *
+ * <p>Lowers {@code foreign import ccall unsafe "memchr"} (the shape
+ * {@code Data.ByteString} uses for {@code elemIndex} / {@code breakByte} /
+ * {@code spanByte} / {@code count}: one {@code Addr#} base, one
+ * {@code Int32}/{@code Int}/{@code Word} needle, one {@code Word64} length, a
+ * {@code State#} token, returning {@code Addr#}) directly to an inline
+ * {@link ghcjvm.rts.MallocOps#memchrOffset} call. The lowering is 100%
+ * owner-preserving and never pins, copies, or issues a C FFI downcall:
+ *
+ * <ul>
+ *   <li>found at relative index {@code rel >= 0}: the result is simply
+ *       {@code base.plus(rel)} — same owner, token advanced;</li>
+ *   <li>not found ({@code rel < 0}, including the {@code len == 0} edge which
+ *       answers {@code -1} without dereferencing): the result is
+ *       {@code Addr.nullAddr()} (POSIX {@code memchr(p, c, 0) == NULL}).</li>
+ * </ul>
+ *
+ * <p>The needle is masked with {@code & 0xFF} inside {@code memchrOffset},
+ * exactly like C's {@code (unsigned char) c}. Every {@code Addr} space the
+ * helper understands ({@code ByteArray}, {@code byte[]} static literals,
+ * open {@code NativeSegment}s, boxed {@code Addr}s, raw PURE addresses)
+ * flows through the one call with the base object as owner and a zero base
+ * offset; MANAGED addresses refuse loudly inside the helper (no machine
+ * bytes), exactly as the legacy downcall path would.
+ *
+ * <p>Fail-closed: {@link #emitIfApplicable} returns {@code false} on any
+ * shape surprise (wrong label/conv/safety/target/arity/reps, non-reference
+ * base, word-lane needle/length missing, non-void token) and the caller keeps
+ * the legacy foreign path. The intrinsic never fires when {@code
+ * -Dghcjvm.memchrIntrinsic=false}; the default is enabled. POSIX {@code
+ * memchr} never sets {@code errno}, so no errno discipline is emitted.
+ */
+final class MemchrIntrinsic {
+  private MemchrIntrinsic() {}
+
+  static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  static final ClassDesc CD_MALLOCOPS = ClassDesc.of("ghcjvm.rts.MallocOps");
+  static final MethodTypeDesc MT_MEMCHR_OFFSET =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_int, CD_long);
+  static final MethodTypeDesc MT_ADDR_PLUS = MethodTypeDesc.of(CD_ADDR, CD_long);
+  static final MethodTypeDesc MT_NULL_ADDR = MethodTypeDesc.of(CD_ADDR);
+
+  /**
+   * Covered spellings: the pinned JSTG label {@code "memchr"} (verified
+   * against {@code .build/frontend} output for {@code foreign import ccall
+   * unsafe "memchr"}), the common {@code c_memchr} wrapper alias, and the
+   * {@code bytestring}-shimmed {@code hs_bytestring_memchr} spelling. The
+   * arity/rep/lane gates below do the real work; no unit is constrained.
+   */
+  private static final Set<String> LABELS =
+      Set.of("memchr", "c_memchr", "hs_bytestring_memchr");
+
+  /** Whether the intrinsic may fire. Enabled by default; opt out explicitly. */
+  static boolean enabled() {
+    return !"false".equals(System.getProperty("ghcjvm.memchrIntrinsic", "true"));
+  }
+
+  /**
+   * Pure shape gate: a {@code foreign} op naming a covered label with
+   * {@code ccall} / {@code unsafe} / {@code static} / function shape, exactly
+   * four value/token arguments, and a single {@code ADDR} result. Lanes and
+   * the token are checked at emission time from the live method.
+   */
+  static boolean matches(OpE op) {
+    if (!"foreign".equals(op.op().k()) || !LABELS.contains(op.op().name())) {
+      return false;
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    return op.args().size() == 4 && List.of(Rep.ADDR).equals(op.resultReps());
+  }
+
+  /** True for a value on the word lane (a word local, or a word literal). */
+  private static boolean isWordVal(Codegen.Val v) {
+    if (v.local() != null) {
+      return !v.local().ref();
+    }
+    return v.word() != null;
+  }
+
+  /**
+   * True for the call's zero-width {@code State#} token: a local with no
+   * lane (recorded in {@code Method.zeroWidth} at intake, exactly what
+   * {@code Codegen.zeroWidthArg} accepts for locals), or the global unboxed
+   * {@code GHC.Internal.Prim void#} the pinned frontend emits at saturated
+   * foreign call sites (an unboxed void carries no runtime value by
+   * construction). Every other spelling refuses.
+   */
+  private static boolean isVoidToken(Arg token, Codegen.Method m) {
+    if (!(token instanceof VarArg va)) {
+      return false;
+    }
+    if (va.id().isLocal()) {
+      return m.zeroWidth.contains(va.id().key());
+    }
+    return "void#".equals(va.id().name()) && "GHC.Internal.Prim".equals(va.id().module());
+  }
+
+  /**
+   * Emit the intrinsic when the op is a covered {@code memchr} shape with
+   * usable lanes.
+   *
+   * @return {@code true} when the result was delivered to {@code k} (the
+   *     caller must return immediately); {@code false} when the shape,
+   *     lanes, token, or kill-switch say no (the caller keeps the legacy
+   *     foreign path, untouched)
+   */
+  static boolean emitIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
+      throws Codegen.Failure {
+    if (!enabled() || !matches(op)) {
+      return false;
+    }
+    String label = op.op().name();
+    // Lane reads never emit: a refusal here still falls through cleanly.
+    Codegen.Val base;
+    Codegen.Val needle;
+    Codegen.Val len;
+    try {
+      base = ctx.argVal(op.args().get(0), m);
+      needle = ctx.argVal(op.args().get(1), m);
+      len = ctx.argVal(op.args().get(2), m);
+    } catch (Codegen.Failure e) {
+      return false;
+    }
+    if (!base.ref() || !isWordVal(needle) || !isWordVal(len)) {
+      return false;
+    }
+    if (!isVoidToken(op.args().get(3), m)) {
+      return false;
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty(label), 96);
+    CodeBuilder cb = m.cb;
+    // Keep the base Addr: the helper reads through it, then plus/null rebox.
+    Codegen.Local baseKept = m.alloc(true);
+    ctx.load(base, cb);
+    cb.checkcast(CD_ADDR);
+    cb.astore(baseKept.slot());
+    // rel = memchrOffset(base, 0L, (int) needle, len): the Addr object itself
+    // is the owner (memchrAddr covers NATIVE/STATIC/PURE profiles), so no
+    // unboxing, pinning, or segment plumbing happens here.
+    cb.aload(baseKept.slot());
+    cb.lconst_0();
+    ctx.load(needle, cb);
+    cb.l2i();
+    ctx.load(len, cb);
+    cb.invokestatic(CD_MALLOCOPS, "memchrOffset", MT_MEMCHR_OFFSET);
+    Codegen.Local rel = m.alloc(false);
+    cb.lstore(rel.slot());
+    // rel < 0 -> nullAddr#; else base.plus(rel). len == 0 answers -1 without
+    // dereferencing, matching POSIX memchr(p, c, 0) == NULL.
+    Label found = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.lload(rel.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifge(found);
+    cb.invokestatic(CD_ADDR, "nullAddr", MT_NULL_ADDR);
+    cb.goto_(done);
+    cb.labelBinding(found);
+    cb.aload(baseKept.slot());
+    cb.lload(rel.slot());
+    cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+    cb.labelBinding(done);
+    Codegen.Local out = m.alloc(true);
+    cb.astore(out.slot());
+    ctx.deliver(List.of(new Codegen.Val(out, null)), k, m);
+    return true;
+  }
+}

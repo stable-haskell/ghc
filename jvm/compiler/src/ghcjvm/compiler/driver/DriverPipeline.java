@@ -127,7 +127,8 @@ public final class DriverPipeline {
       System.out.flush();
       diagnostics.mark("frontend");
       Subprocess.Outcome frontend = Subprocess.run(
-          SourceCompile.frontendArgv(resources, identity, request.opt(), jstgDir, ghcDir),
+          SourceCompile.frontendArgv(
+              resources, identity, request.opt(), request.frontendCotune(), jstgDir, ghcDir),
           request.invocationCwd(),
           request.timeout(),
           frontendEnv(resources));
