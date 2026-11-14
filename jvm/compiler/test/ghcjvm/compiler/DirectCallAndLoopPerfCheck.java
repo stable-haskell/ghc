@@ -44,6 +44,7 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -1090,11 +1091,14 @@ public final class DirectCallAndLoopPerfCheck {
   }
 
   /**
-   * Three static user-FFI calls, one per plan lane: {@code abs} (a single word
-   * argument with a word result, unboxed 1L overload), {@code srand} (a void
-   * result, unboxed 1L overload), and {@code difftime} (two word arguments
-   * with a word result, unboxed 2L overload). Each resolves through its own
-   * module-level {@code FFI_PLAN_<N>} field.
+   * W20-2: three static user-FFI calls across the two scalar lanes: {@code
+   * abs} (a single word argument with a word result) and {@code srand} (a
+   * void result) link through {@code invokedynamic FfiDowncallBootstrap}
+   * with the exact zero-box {@code (long)->long} type and an inline {@code
+   * checkPostCall}; {@code difftime} (a {@code double} result rides the
+   * long lane but is not a word) stays on the unboxed 2L plan overload.
+   * Every probed symbol still declares its own module-level {@code
+   * FFI_PLAN_<N>} field.
    */
   private static Doc ffiPlanDoc() {
     Ident tok = extToken("GHC", "voidTok");
@@ -1158,9 +1162,10 @@ public final class DirectCallAndLoopPerfCheck {
       }
       long planLoads = 0;
       boolean sawBoxed = false;
-      boolean saw1L = false;
-      boolean saw2L = false;
       boolean sawLegacy = false;
+      boolean saw2L = false;
+      boolean sawPostCall = false;
+      int indy1L = 0;
       for (MethodModel m : blockMethods(cm)) {
         if (m.code().isEmpty()) {
           continue;
@@ -1177,25 +1182,37 @@ public final class DirectCallAndLoopPerfCheck {
             if (name.equals("invokeForeignPlan")) {
               sawBoxed = true;
             }
-            if (name.equals("invokeForeignPlan1L")) {
-              saw1L = true;
-            }
             if (name.equals("invokeForeignPlan2L")) {
               saw2L = true;
             }
             if (name.equals("invokeForeign")) {
               sawLegacy = true;
             }
+            if (name.equals("checkPostCall")) {
+              sawPostCall = true;
+            }
+          }
+          if (el instanceof InvokeDynamicInstruction indy
+              && indy.bootstrapMethod() != null
+              && indy.bootstrapMethod().owner().equals(
+                  java.lang.constant.ClassDesc.of("ghcjvm.rts.FfiDowncallBootstrap"))
+              && indy.bootstrapMethod().methodName().equals("bootstrapPlan1")
+              && indy.type().stringValue().equals("(J)J")) {
+            indy1L++;
           }
         }
       }
-      check("ffiplan: calls load the cached plan fields", planLoads >= 3,
+      // Only the double-lane call still loads a cached plan field; the
+      // scalar calls link through indy sites and need no field at runtime.
+      check("ffiplan: plan lane still loads its cached plan field", planLoads >= 1,
           "planLoads=" + planLoads);
-      check("ffiplan: void call uses the unboxed plan overload, not the boxed call",
-          !sawBoxed && saw1L, "boxed=" + sawBoxed + " saw1L=" + saw1L);
-      check("ffiplan: single-word call uses the unboxed plan overload", saw1L,
-          "no invokeForeignPlan1L");
-      check("ffiplan: two-word call uses the unboxed two-arg overload", saw2L,
+      check("ffiplan: scalar calls link zero-box indy sites", indy1L >= 2,
+          "indy1L=" + indy1L);
+      check("ffiplan: void call keeps the inline post-call poll, not the boxed call",
+          !sawBoxed && sawPostCall, "boxed=" + sawBoxed + " postCall=" + sawPostCall);
+      check("ffiplan: single-word call links the zero-box indy site", indy1L >= 1,
+          "no bootstrapPlan1 (J)J site");
+      check("ffiplan: two-word double call uses the unboxed two-arg overload", saw2L,
           "no invokeForeignPlan2L");
       check("ffiplan: no legacy per-call lookup on the plan paths", !sawLegacy,
           "legacy invokeForeign emitted");
