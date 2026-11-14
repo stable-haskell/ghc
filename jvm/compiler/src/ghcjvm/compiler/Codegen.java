@@ -9372,7 +9372,11 @@ final class Codegen {
         // W17-1: provably-WHNF binders (frontend tag_sig plus intra-module
         // Con/case propagation, see ImportDirectLowering) skip the Thunk
         // probe: they take the RETURN path directly with identical results.
-        if (ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
+        // W17-HF3: the per-closure slot-identity knownWhnf set also elides the
+        // probe for an intra-closure evaluated binder whose key is reused in
+        // a sibling closure (module-wide WHNF is poisoned there by design).
+        if ((ImportDirectLowering.isImportBootstrapDoc(doc) && m.knownWhnf.contains(l))
+            || ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
           writeResults(List.of(new Val(l, null)), m);
           m.cb.ldc(Abi.RETURN);
           m.cb.ireturn();
@@ -9442,7 +9446,10 @@ final class Codegen {
         // W17-1: provably-WHNF binders (frontend tag_sig plus intra-module
         // Con/case propagation, see ImportDirectLowering) skip the Thunk
         // probe: they take the RETURN path directly with identical results.
-        if (ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
+        // W17-HF3: a TopKind.THUNK (Caf) static always passes through the
+        // probe: its field holds a Caf extends Thunk until first entered.
+        if ((top == null || top.kind() != Admission.TopKind.THUNK)
+            && ImportDirectLowering.isProvablyWhnf(doc, f.key())) {
           writeResults(List.of(new Val(l, null)), m);
           m.cb.ldc(Abi.RETURN);
           m.cb.ireturn();

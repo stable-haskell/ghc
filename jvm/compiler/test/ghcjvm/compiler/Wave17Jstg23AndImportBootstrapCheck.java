@@ -115,6 +115,11 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
       check("w17-d1-ran", false, String.valueOf(t));
     }
     try {
+      multiFunctionLocalBinderCollision();
+    } catch (Throwable t) {
+      check("w17-collision-ran", false, String.valueOf(t));
+    }
+    try {
       importBench();
     } catch (Throwable t) {
       check("w17-bench-ran", false, String.valueOf(t));
@@ -1186,6 +1191,114 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         new Object[] {thunk, conNil});
     check("w17-d1-entered", code.enters == 1, "enters=" + code.enters);
     check("w17-d1-exact", f.r[0] == conU, "r0=" + f.r[0]);
+  }
+
+  // ------------------------------------------------- HF3: multi-function local-binder collision
+
+  /**
+   * W17-HF3: two top-level functions sharing the local key for
+   * ({@code v}, {@code ds}, 0) — ordinals reset per closure. {@code f1}
+   * evaluates it as a case binder; {@code f2} takes it as a lazy formal.
+   * The module-wide WHNF set must NOT poison it (pre-fix {@code f2} skipped
+   * its {@code Thunk} probe and returned an un-entered {@code Thunk} via
+   * {@code Abi.RETURN}: {@code ClassCastException} in the caller), while
+   * {@code f1}'s intra-closure tail return still elides its redundant probe
+   * via the per-closure slot-identity {@code knownWhnf} set.
+   *
+   * @param formal2 the formal name of {@code f2}: {@code "ds"} collides with
+   *     {@code f1}'s case binder, anything else is the non-colliding control.
+   */
+  private static byte[] collisionDoc(String formal2) {
+    // f1 takes u and cases on it, binding ds#0, with MkU -> ds#0.
+    Map<String, Object> f1Body = m(
+        "alt_type", m("t", "alg", "tycon",
+            m("entity", "tycon", "module", "W17X", "name", "U", "ns", "t", "unit", "u")),
+        "alts", List.of(m("binders", List.of(),
+            "con", m("c", "data", "con", conId("u", "W17X", "MkU")),
+            "rhs", app(lid("ds", 0), List.of()))),
+        "binder", localBinder("ds", 0, List.of("lifted")),
+        "e", "case",
+        "scrut", app(lid("u", 0), List.of()));
+    Map<String, Object> f1 = bindEntry(topBinder("u", "W17X", "f1", List.of("lifted")),
+        closureRhs(List.of(localBinder("u", 0, List.of("lifted"))), f1Body, List.of("lifted")),
+        null);
+    // f2 is the identity on its formal <formal2>#0.
+    Map<String, Object> f2 = bindEntry(topBinder("u", "W17X", "f2", List.of("lifted")),
+        closureRhs(List.of(localBinder(formal2, 0, List.of("lifted"))),
+            app(lid(formal2, 0), List.of()), List.of("lifted")),
+        null);
+    List<Object> ctors = List.of(m("field_reps", List.of(), "id", conId("u", "W17X", "MkU"),
+        "rep_arity", 0, "tag", 1,
+        "tycon", m("entity", "tycon", "module", "W17X", "name", "U", "ns", "t", "unit", "u")));
+    List<Object> tycons = List.of(m(
+        "constructors", List.of(m("id", conId("u", "W17X", "MkU"), "tag", 1)),
+        "id", m("entity", "tycon", "module", "W17X", "name", "U", "ns", "t", "unit", "u")));
+    // V5.1: a non-recursive group holds exactly one bind; the two functions
+    // are sibling bind items of the same document (colliding keys intact).
+    return docBytes("2.2-draft", "jstg-2.2-draft", "u", "W17X",
+        List.of(bindItem(List.of(f1), false), bindItem(List.of(f2), false)), List.of(),
+        List.of(), ctors, tycons);
+  }
+
+  private static void multiFunctionLocalBinderCollision() throws Exception {
+    byte[] collide = collisionDoc("ds");
+    byte[] control = collisionDoc("qq");
+    Boolean valid = validatorValid(collide);
+    if (valid == null) {
+      check("w17-collision-validator-present", false, "validator classes absent from -cp");
+      return;
+    }
+    check("w17-collision-validator", valid, firstFinding(collide));
+    check("w17-collision-control-validator", Boolean.TRUE.equals(validatorValid(control)),
+        firstFinding(control));
+    Doc parsed = Reader.read(collide);
+    Doc parsedControl = Reader.read(control);
+    String ds0Key = Reader.ident(lid("ds", 0)).key();
+    // Module-wide WHNF must NOT poison the colliding key: f2's lazy formal
+    // shares it with f1's evaluated case binder.
+    check("w17-collision-not-whnf", !ImportDirectLowering.isProvablyWhnf(parsed, ds0Key),
+        "colliding ds#0 claimed WHNF");
+    Admission admission = new Admission(Map.of(parsed.module(), parsed));
+    Map<String, Admission.Verdict> verdicts = admitAll(admission, parsed);
+    Codegen cg = new Codegen(admission, parsed, verdicts);
+    byte[] bytes = cg.compile();
+    Admission admissionControl = new Admission(Map.of(parsedControl.module(), parsedControl));
+    Map<String, Admission.Verdict> verdictsControl = admitAll(admissionControl, parsedControl);
+    Codegen cgControl = new Codegen(admissionControl, parsedControl, verdictsControl);
+    byte[] bytesControl = cgControl.compile();
+    // f1's intra-closure tail return still elides its redundant probe via
+    // m.knownWhnf: identical probe counts to the non-colliding control.
+    int probes = countThunkProbes(bytes);
+    int probesControl = countThunkProbes(bytesControl);
+    check("w17-collision-f1-elided", probes == probesControl && probes >= 1,
+        "collide=" + probes + " [" + probeBreakdown(bytes) + "] control=" + probesControl
+            + " [" + probeBreakdown(bytesControl) + "]");
+    // End-to-end: f2 enters the un-entered Thunk exactly once and returns the
+    // Con (pre-fix it returned the raw Thunk: ClassCastException on Con).
+    ghcjvm.rts.Con conArg = ghcjvm.rts.Con.make(
+        Info.constructor("W17X.U.MkU", 1, new byte[0]), new long[0], new Object[0]);
+    D1Value code = new D1Value(conArg);
+    ghcjvm.rts.Thunk thunk =
+        new ghcjvm.rts.Thunk(code.entry(), new long[0], new Object[0]);
+    Fiber f = runEntry(new Compiled(cg, bytes, new ArrayList<>(verdicts.values())), "W17X",
+        "f2", 1, List.of("lifted"), List.of("lifted"), new long[0], new Object[] {thunk});
+    check("w17-collision-entered", code.enters == 1, "enters=" + code.enters);
+    boolean exact = false;
+    String detail = "r0=" + f.r[0];
+    try {
+      ghcjvm.rts.Con got = (ghcjvm.rts.Con) f.r[0];
+      exact = got == conArg;
+      if (!exact) {
+        detail = "wrong con: " + f.r[0];
+      }
+    } catch (ClassCastException e) {
+      detail = "ClassCastException: " + e.getMessage();
+    }
+    check("w17-collision-exact", exact, detail);
+    // f1 still evaluates its scrutinee and returns it.
+    Fiber f1 = runEntry(new Compiled(cg, bytes, new ArrayList<>(verdicts.values())), "W17X",
+        "f1", 1, List.of("lifted"), List.of("lifted"), new long[0], new Object[] {conArg});
+    check("w17-collision-f1-exact", f1.r[0] == conArg, "r0=" + f1.r[0]);
   }
 
   private static void importBench() throws Throwable {
