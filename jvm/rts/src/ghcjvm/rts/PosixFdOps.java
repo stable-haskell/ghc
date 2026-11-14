@@ -126,6 +126,31 @@ public final class PosixFdOps {
   private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
 
   /**
+   * W21-4: carrier-thread-local preallocated errno capture segment. Every
+   * hot syscall below invoked {@code Arena.ofConfined()} per call just to
+   * hold the 4-byte capture state; this segment is allocated once from
+   * {@code Arena.ofAuto()} and reused across calls with zero per-call
+   * allocation. Race-free by construction: each FFM downcall overwrites
+   * the segment through the capture handle and the caller reads
+   * {@code errno} from it in the same straight-line region before
+   * returning or yielding, so no stale or torn state can cross calls;
+   * virtual threads keep their own thread-confined segment (migration
+   * only happens at suspension points, never mid-downcall while the
+   * carrier is pinned), and the downcall's synchronous native transition
+   * is the only writer.
+   */
+  private static final ThreadLocal<MemorySegment> ERRNO_STATE =
+      ThreadLocal.withInitial(() -> Arena.ofAuto().allocate(ERRNO_LAYOUT));
+
+  /**
+   * Test seam: the calling thread's preallocated errno capture segment
+   * (identity-stable across calls by construction).
+   */
+  static MemorySegment errnoStateForTest() {
+    return ERRNO_STATE.get();
+  }
+
+  /**
    * Strip a CAPI mangling prefix from a foreign symbol: CAPI imports reach
    * the runtime mangled (e.g. {@code ...ZC22...ZCread}), so the bare libc
    * name is the substring after the last {@code ZC}. Unmangled symbols pass
@@ -361,8 +386,8 @@ public final class PosixFdOps {
     MethodHandle h = handle(READ, "read");
     int ifd = checkedFd(fd, "read");
     MemorySegment dst = storageSlice(buf, count, "read", true);
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
       long rc = (long) h.invokeExact(state, ifd, dst, count);
       if (rc < 0L) {
         DeviceErrno.set(capturedErrno(state));
@@ -398,8 +423,10 @@ public final class PosixFdOps {
       // copy keeps the same return contract.
       return DeviceWrite.writeStdoutNative(src, count);
     }
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+    // W21-4: carrier-ThreadLocal capture-state segment (no per-call
+    // confined arena). Same capture/preserve-errno contract as before.
+    MemorySegment state = ERRNO_STATE.get();
+    try {
       long rc = (long) h.invokeExact(state, ifd, src, count);
       if (rc < 0L) {
         DeviceErrno.set(capturedErrno(state));
@@ -426,8 +453,8 @@ public final class PosixFdOps {
       throw new IllegalStateException(
           "REFUSED: PosixFdOps lseek whence " + whence + " outside the int32 lane");
     }
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
       long rc = (long) h.invokeExact(state, ifd, offset, (int) whence);
       if (rc < 0L) {
         DeviceErrno.set(capturedErrno(state));
@@ -459,8 +486,8 @@ public final class PosixFdOps {
     MethodHandle h = handle(CLOSE, "close");
     int ifd = checkedFd(fd, "close");
     synchronized (PosixFdTable.lifecycleLock()) {
-      try (Arena arena = Arena.ofConfined()) {
-        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment state = ERRNO_STATE.get();
+      try {
         int rc = (int) h.invokeExact(state, ifd);
         if (rc == 0) {
           PosixFdTable.noteClosed(ifd);
@@ -489,8 +516,8 @@ public final class PosixFdOps {
     MethodHandle h = handle(DUP, "dup");
     int ifd = checkedFd(fd, "dup");
     synchronized (PosixFdTable.lifecycleLock()) {
-      try (Arena arena = Arena.ofConfined()) {
-        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment state = ERRNO_STATE.get();
+      try {
         int rc = (int) h.invokeExact(state, ifd);
         if (rc < 0) {
           DeviceErrno.set(capturedErrno(state));
@@ -527,8 +554,8 @@ public final class PosixFdOps {
     int iold = checkedFd(oldfd, "dup2 oldfd");
     int inew = checkedFd(newfd, "dup2 newfd");
     synchronized (PosixFdTable.lifecycleLock()) {
-      try (Arena arena = Arena.ofConfined()) {
-        MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+      MemorySegment state = ERRNO_STATE.get();
+      try {
         int rc = (int) h.invokeExact(state, iold, inew);
         if (rc < 0) {
           DeviceErrno.set(capturedErrno(state));
@@ -555,8 +582,8 @@ public final class PosixFdOps {
     MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(FTRUNCATE, "ftruncate");
     int ifd = checkedFd(fd, "ftruncate");
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment state = arena.allocate(ERRNO_LAYOUT);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
       int rc = (int) h.invokeExact(state, ifd, size);
       if (rc != 0) {
         DeviceErrno.set(capturedErrno(state));

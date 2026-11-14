@@ -142,9 +142,18 @@ public final class FfiDowncallBootstrap {
    */
   private static MethodHandle adapterFor(Object plan, String symbol, String sig, MethodType type)
       throws ReflectiveOperationException {
+    // W20-2 exact all-long/long-return 0..6 shape first (no conversion at
+    // all), then the W21-4 0-4 integral (int/long params, void/int/long
+    // return) shape: disjoint eligibility except the all-long/long 0..4
+    // overlap, where both bind the same MallocOps.invokeForeignPlanNL
+    // entry with identical semantics.
     MethodHandle unboxed = unboxedAdapterFor(plan, symbol, sig, type);
     if (unboxed != null) {
       return unboxed;
+    }
+    MethodHandle scalar = scalarAdapter(plan, symbol, sig, type);
+    if (scalar != null) {
+      return scalar;
     }
     MethodHandle base =
         MethodHandles.lookup()
@@ -291,5 +300,78 @@ public final class FfiDowncallBootstrap {
     } catch (ReflectiveOperationException | RuntimeException e) {
       return null;
     }
+  }
+
+  /**
+   * W21-4 specialized 0-4 scalar downcall adapter: when every call-site
+   * parameter is an integral lane ({@code int}/{@code long}) and the return
+   * is {@code void}/{@code int}/{@code long}, bind {@code (plan, symbol,
+   * sig)} into the matching unboxed {@code MallocOps.invokeForeignPlanNL}
+   * entry instead of the varargs collector. The unboxed entries carry the
+   * exact per-call publish/capture/flush protocol and fall back to the
+   * identical boxed path when the plan is ineligible, so C2/Graal inlines
+   * the entire downcall chain with zero {@code Object[]} allocation and
+   * zero per-argument boxing on the hot integral shapes. Floating-point,
+   * pointer/segment, and wider-arity sites keep the generic boxed adapter
+   * above: the unboxed {@code mhNL} plan handles are pure-int lanes only
+   * (floating/pointer reps are never eligible there), so routing them
+   * through longs would change conversion semantics.
+   *
+   * @return the adapted handle, or {@code null} to keep the boxed adapter
+   */
+  private static MethodHandle scalarAdapter(Object plan, String symbol, String sig, MethodType type)
+      throws ReflectiveOperationException {
+    int n = type.parameterCount();
+    if (n > 4) {
+      return null;
+    }
+    Class<?> ret = type.returnType();
+    if (ret != void.class && ret != int.class && ret != long.class) {
+      return null;
+    }
+    for (Class<?> p : type.parameterArray()) {
+      if (p != int.class && p != long.class) {
+        return null;
+      }
+    }
+    Class<?>[] longs = new Class<?>[n + 3];
+    longs[0] = Object.class;
+    longs[1] = String.class;
+    longs[2] = String.class;
+    java.util.Arrays.fill(longs, 3, longs.length, long.class);
+    MethodHandle target =
+        MethodHandles.lookup()
+            .findStatic(
+                MallocOps.class,
+                "invokeForeignPlan" + n + "L",
+                MethodType.methodType(long.class, longs));
+    MethodHandle bound = MethodHandles.insertArguments(target, 0, plan, symbol, sig);
+    // int parameters widen, long/int returns narrow, void drops: every leg
+    // matches the boxed path's unboxing exactly on integral lanes. An
+    // explicit cast (not asType, which rejects long->int narrowing) carries
+    // the conversion, exactly like the per-call unboxing it replaces.
+    return MethodHandles.explicitCastArguments(bound, type);
+  }
+
+  /**
+   * Test seam: classify the adapter shape a call-site type would link
+   * ({@code "scalar-N"} for the unboxed 0-4 integral path, {@code "boxed"}
+   * for the generic varargs collector). No linkage is performed.
+   */
+  static String adapterShapeForTest(MethodType type) {
+    int n = type.parameterCount();
+    if (n > 4) {
+      return "boxed";
+    }
+    Class<?> ret = type.returnType();
+    if (ret != void.class && ret != int.class && ret != long.class) {
+      return "boxed";
+    }
+    for (Class<?> p : type.parameterArray()) {
+      if (p != int.class && p != long.class) {
+        return "boxed";
+      }
+    }
+    return "scalar-" + n;
   }
 }
