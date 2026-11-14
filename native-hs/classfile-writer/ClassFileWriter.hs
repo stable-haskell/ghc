@@ -41,6 +41,11 @@ import ModuleFastPathMethods
   ( admittedIndySites
   , applyBootstrapOwner
   , bootstrapBsmDescriptor
+  , importBootstrapDescriptor
+  , importBootstrapMethod
+  , importBootstrapOwner
+  , importSiteName
+  , importSiteOk
   , isDirectDescriptor
   , isPureDescriptor
   , refInvokeStaticKind
@@ -129,14 +134,18 @@ writeModuleCodeClass spec = do
   validateBodyLiterals lits
   validateCafs allInfos cafs
   let bsmNames = collectIndyBootstraps methods
-      bsmTable = Map.fromList (zip bsmNames [0 ..])
+      importBsms = collectImportBootstraps methods
+      bsmTables = BsmTables
+        { applySlots = Map.fromList (zip bsmNames [0 ..])
+        , importSlots = Map.fromList (zip importBsms [length bsmNames ..])
+        }
   (cp1, ctor) <- emitConstructor cls pubNames lits cafs emptyCP methods
   (cp2, infoM) <- emitInfoLookup cls cp1
   (cp3, runM) <- emitRun cls cp2 baseMethods vals
-  (cp4, workers) <- threadWorkers bsmTable cls cp3 methods
+  (cp4, workers) <- threadWorkers bsmTables cls cp3 methods
   (cp5, fieldBytes) <- buildFields fields cp4
   (cp6, methodBytes) <- buildMethods cp5 (ctor : infoM : runM : workers)
-  (cp7, bsmAttrBytes, bsmAttrCount) <- buildBootstrapMethods bsmNames cp6
+  (cp7, bsmAttrBytes, bsmAttrCount) <- buildBootstrapMethods bsmNames importBsms cp6
   let (cp8, thisIdx) = cpClass cls cp7
       (cp9, superIdx) = cpClass superClass cp8
   check (cpNext cp9 <= 65535) "constant pool overflow"
@@ -159,11 +168,11 @@ writeModuleCodeClass spec = do
         check (miIndex info `elem` baseIdxs)
           ("orphan fast-path sibling without a base worker: " ++ fmName m)
       [] -> Left ("classfile writer: method without infos: " ++ fmName m)
-    threadWorkers :: Map.Map String Int -> String -> CP -> [FinishedMethod] -> Either String (CP, [BuiltMethod])
+    threadWorkers :: BsmTables -> String -> CP -> [FinishedMethod] -> Either String (CP, [BuiltMethod])
     threadWorkers _ _ cp [] = Right (cp, [])
-    threadWorkers table c cp (m : rest) = do
-      (cp1, built) <- emitMethodCode table c cp m
-      (cp2, others) <- threadWorkers table c cp1 rest
+    threadWorkers tables c cp (m : rest) = do
+      (cp1, built) <- emitMethodCode tables c cp m
+      (cp2, others) <- threadWorkers tables c cp1 rest
       Right (cp2, built : others)
     buildFields :: [(String, String)] -> CP -> Either String (CP, [Word8])
     buildFields specs cp = Right (foldl buildOne (cp, []) specs)
@@ -279,28 +288,53 @@ buildField cp (name, desc) =
       (cp2, descIdx) = cpUtf8 desc cp1
   in (cp2, u2 0x0012 ++ u2 nameIdx ++ u2 descIdx ++ u2 0)
 
+-- | Zero-based @BootstrapMethods@ slots: @ApplyBootstrap@ entries
+-- keep the existing order (modules without imports stay
+-- bit-identical), followed by @ImportBootstrap@ entries in
+-- first-use order.
+data BsmTables = BsmTables
+  { applySlots :: Map.Map String Int
+  , importSlots :: Map.Map (String, String, String, Int) Int
+  }
+
 -- | The class-level @BootstrapMethods@ attribute (JVMS §4.7.23)
--- for the used @ApplyBootstrap@ entrypoints: one entry per used
+-- for the used @ApplyBootstrap@ entrypoints (one entry per used
 -- bootstrap, each a @REF_invokeStatic@ handle with zero static
--- arguments (the @(Lookup,String,MethodType)@ linkage is implicit).
--- Empty (zero class attributes) when no worker carries an
--- unknown-apply site, so existing modules are bit-identical.
-buildBootstrapMethods :: [String] -> CP -> Either String (CP, [Word8], Int)
-buildBootstrapMethods [] cp = Right (cp, [], 0)
-buildBootstrapMethods bsms cp = do
+-- arguments -- the @(Lookup,String,MethodType)@ linkage is implicit)
+-- followed by the used @ImportBootstrap@ entries (one per callee
+-- coordinates, each a @REF_invokeStatic@ handle with four static
+-- arguments: three @CONSTANT_String@ coordinates plus one
+-- @CONSTANT_Integer@ arity, exactly the shape 'Loader' validates).
+-- Empty (zero class attributes) when no worker carries either site
+-- kind, so existing modules are bit-identical.
+buildBootstrapMethods :: [String] -> [(String, String, String, Int)] -> CP -> Either String (CP, [Word8], Int)
+buildBootstrapMethods [] [] cp = Right (cp, [], 0)
+buildBootstrapMethods applyBsms importBsms cp = do
   let (cp1, nameIdx) = cpUtf8 "BootstrapMethods" cp
-      (cp2, revHandles) = foldl intern (cp1, []) bsms
-      entries = concatMap entryBytes (reverse revHandles)
-      body = u2 (length bsms) ++ entries
+      (cp2, revApply) = foldl internApply (cp1, []) applyBsms
+      (cp3, revImport) = foldl internImport (cp2, []) importBsms
+      entries = concatMap entryBytesApply (reverse revApply)
+        ++ concatMap entryBytesImport (reverse revImport)
+      body = u2 (length applyBsms + length importBsms) ++ entries
       attr = u2 nameIdx ++ u4 (toInteger (length body)) ++ body
-  Right (cp2, attr, 1)
+  Right (cp3, attr, 1)
   where
-    intern :: (CP, [Int]) -> String -> (CP, [Int])
-    intern (c, rev) bsm =
+    internApply :: (CP, [Int]) -> String -> (CP, [Int])
+    internApply (c, rev) bsm =
       let (c1, h) = cpMethodHandle refInvokeStaticKind applyBootstrapOwner bsm bootstrapBsmDescriptor c
       in (c1, h : rev)
-    entryBytes :: Int -> [Word8]
-    entryBytes h = u2 h ++ u2 0
+    entryBytesApply :: Int -> [Word8]
+    entryBytesApply h = u2 h ++ u2 0
+    internImport :: (CP, [(Int, [Int])]) -> (String, String, String, Int) -> (CP, [(Int, [Int])])
+    internImport (c, rev) (unit, module_, symbol, arity) =
+      let (c1, h) = cpMethodHandle refInvokeStaticKind importBootstrapOwner importBootstrapMethod importBootstrapDescriptor c
+          (c2, s1) = cpString unit c1
+          (c3, s2) = cpString module_ c2
+          (c4, s3) = cpString symbol c3
+          (c5, ai) = cpInt arity c4
+      in (c5, (h, [s1, s2, s3, ai]) : rev)
+    entryBytesImport :: (Int, [Int]) -> [Word8]
+    entryBytesImport (h, args) = u2 h ++ u2 (length args) ++ concatMap u2 args
 
 -- | A method with its @Code@ attribute (plus @StackMapTable@ when
 -- the body branches).
@@ -523,6 +557,10 @@ checkOp ctx maxLocals op = case op of
     if (bsm, name, desc) `elem` admittedIndySites
       then Right ()
       else Left (ctx ++ ": invokedynamic site is not an admitted ApplyBootstrap shape: " ++ bsm ++ "." ++ name ++ " " ++ desc)
+  FImportDynamic unit module_ symbol arity desc ->
+    if importSiteOk unit module_ symbol arity desc
+      then Right ()
+      else Left (ctx ++ ": importdynamic site is not an admitted ImportBootstrap shape: " ++ unit ++ "." ++ module_ ++ "." ++ symbol ++ " " ++ show arity ++ " " ++ desc)
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()
@@ -995,10 +1033,12 @@ storeOp = loadOp
 
 -- | Replay one operand-level op into bytes, interning every pool
 -- reference. Mirrors the mechanical Java replay op for op. The first
--- argument maps each used @ApplyBootstrap@ method to its zero-based
--- @BootstrapMethods@ table slot ('collectIndyBootstraps').
-emitOp :: Map.Map String Int -> CP -> FinishedOp -> (CP, [Word8])
-emitOp bsmTable cp op = case op of
+-- argument carries the zero-based @BootstrapMethods@ table slots:
+-- each used @ApplyBootstrap@ method ('collectIndyBootstraps') and
+-- each used @ImportBootstrap@ coordinate entry
+-- ('collectImportBootstraps').
+emitOp :: BsmTables -> CP -> FinishedOp -> (CP, [Word8])
+emitOp tables cp op = case op of
   FLoadWord slot -> (cp, loadOp 0x1e 0x16 slot)
   FLoadRef slot -> (cp, loadOp 0x2a 0x19 slot)
   FLoadInt slot -> (cp, loadOp 0x1a 0x15 slot)
@@ -1050,8 +1090,12 @@ emitOp bsmTable cp op = case op of
     let (cp1, ref) = cpMethod owner name desc cp
     in (cp1, [0xb6, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
   FInvokeDynamic bsm name desc ->
-    let slot = Map.findWithDefault 0 bsm bsmTable
+    let slot = Map.findWithDefault 0 bsm (applySlots tables)
         (cp1, ref) = cpInvokeDynamic slot name desc cp
+    in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
+  FImportDynamic unit module_ symbol arity desc ->
+    let slot = Map.findWithDefault 0 (unit, module_, symbol, arity) (importSlots tables)
+        (cp1, ref) = cpInvokeDynamic slot importSiteName desc cp
     in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
   FIAdd -> (cp, [0x60])
   FI2L -> (cp, [0x85])
@@ -1090,14 +1134,14 @@ emitOp bsmTable cp op = case op of
 
 -- | One worker op into items: labels and branches stay symbolic,
 -- everything else becomes fixed bytes.
-opToItem :: Map.Map String Int -> CP -> FinishedOp -> (CP, [Item])
-opToItem bsmTable cp op = case op of
+opToItem :: BsmTables -> CP -> FinishedOp -> (CP, [Item])
+opToItem tables cp op = case op of
   FLabel name -> (cp, [ILab name])
   FGoto target -> (cp, [IBr 0xa7 target])
   FIfNe target -> (cp, [IBr 0x9a target])
   FIfEq target -> (cp, [IBr 0x99 target])
   FIfLt target -> (cp, [IBr 0x9b target])
-  _ -> let (cp1, bytes) = emitOp bsmTable cp op in (cp1, [IRaw bytes])
+  _ -> let (cp1, bytes) = emitOp tables cp op in (cp1, [IRaw bytes])
 
 -- | Used @ApplyBootstrap@ methods in first-use order across the
 -- module: the zero-based @BootstrapMethods@ table. Empty when no
@@ -1106,6 +1150,14 @@ opToItem bsmTable cp op = case op of
 collectIndyBootstraps :: [FinishedMethod] -> [String]
 collectIndyBootstraps methods =
   ordNub [bsm | m <- methods, FInvokeDynamic bsm _ _ <- fmCode m]
+
+-- | Used @ImportBootstrap@ callee coordinates in first-use order
+-- across the module: the zero-based @BootstrapMethods@ table tail
+-- after the @ApplyBootstrap@ entries. Empty when no worker carries
+-- a cross-module @$direct@ site.
+collectImportBootstraps :: [FinishedMethod] -> [(String, String, String, Int)]
+collectImportBootstraps methods =
+  ordNub [(unit, module_, symbol, arity) | m <- methods, FImportDynamic unit module_ symbol arity _ <- fmCode m]
 
 -- | Inverse conditions for the over-@goto_w@ trampoline.
 invertCond :: Word8 -> Word8
@@ -1388,12 +1440,13 @@ transferOp pos op st = case op of
   -- target label exactly like the static @Apply.apply*@ entrypoint
   -- with the same descriptor: no receiver, no bootstrap linkage on
   -- the operand stack (the linkage is a class attribute).
-  FInvokeDynamic _ _ desc -> do
-    (args, ret) <- parseMethodDesc desc
-    rest <- popWords (sum (map ftWords args)) (flowStack st)
-    case ret of
-      Nothing -> Right st { flowStack = rest }
-      Just typ -> Right st { flowStack = typ : rest }
+  FInvokeDynamic _ _ desc -> indyEffect desc st
+  -- | A cross-module @$direct@ site pops the same call-site lanes and
+  -- pushes the target label exactly like the matching static
+  -- @Info.invokeDirect*@ trampoline: the bootstrap linkage (callee
+  -- coordinates plus arity) is a class attribute, never
+  -- operand-stack traffic.
+  FImportDynamic _ _ _ _ desc -> indyEffect desc st
   FIAdd -> popPush 2 FInt st
   FI2L -> popPush 1 FLong st
   FLMul -> popPush 4 FLong st
@@ -1438,6 +1491,16 @@ transferOp pos op st = case op of
     popOnly n s = do
       rest <- popWords n (flowStack s)
       Right s { flowStack = rest }
+    -- | Either @invokedynamic@ site kind pops its call-site lanes and
+    -- pushes the target label: the bootstrap linkage is a class
+    -- attribute, never operand-stack traffic.
+    indyEffect :: String -> FlowState -> Either String FlowState
+    indyEffect desc s = do
+      (args, ret) <- parseMethodDesc desc
+      rest <- popWords (sum (map ftWords args)) (flowStack s)
+      case ret of
+        Nothing -> Right s { flowStack = rest }
+        Just typ -> Right s { flowStack = typ : rest }
     -- | Popping one single-word value keeps its type: a reference
     -- store records the exact object type for later loads.
     popOne :: [FT] -> Either String (FT, [FT])
@@ -1955,8 +2018,8 @@ elideFallthroughGotos (op : rest) = op : elideFallthroughGotos rest
 -- stay @PRIVATE|FINAL@; @b\<N\>$direct@ and @b\<N\>$pure@ siblings
 -- are @PUBLIC|FINAL@ so @Info.directEntry@ resolves them with an
 -- unqualified @findVirtual@, matching @Codegen@.
-emitMethodCode :: Map.Map String Int -> String -> CP -> FinishedMethod -> Either String (CP, BuiltMethod)
-emitMethodCode bsmTable cls cp m = do
+emitMethodCode :: BsmTables -> String -> CP -> FinishedMethod -> Either String (CP, BuiltMethod)
+emitMethodCode tables cls cp m = do
   let maxL = fmMaxLocals m
       code = elideFallthroughGotos (fmCode m)
   entryArgs <- case parseMethodDesc (fmDescriptor m) of
@@ -2011,7 +2074,7 @@ emitMethodCode bsmTable cls cp m = do
         expand (t : rest) = t : expand rest
     buildItem :: (CP, [Item]) -> FinishedOp -> (CP, [Item])
     buildItem (c, rev) op =
-      let (c1, eItems) = opToItem bsmTable c op
+      let (c1, eItems) = opToItem tables c op
       in (c1, reverse eItems ++ rev)
     opTargets :: FinishedOp -> [String]
     opTargets (FGoto t) = [t]

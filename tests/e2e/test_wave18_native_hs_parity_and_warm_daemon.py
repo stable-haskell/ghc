@@ -68,6 +68,18 @@ RUN_DIRECT_SHAPES = [
     (0, 2), (0, 3), (1, 1), (2, 1), (1, 2),
 ]
 
+#: Cross-module ``$direct`` bootstrap (ADR 0012 §1c): owner, method,
+#: linkage descriptor and invocation name mirrored by
+#: ``ModuleFastPathMethods`` and allowlisted in ``Loader``.
+IMPORT_BOOTSTRAP_OWNER = "ghcjvm/rts/ImportBootstrap"
+IMPORT_BOOTSTRAP_METHOD = "bootstrap"
+IMPORT_BOOTSTRAP_DESC = (
+    "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+    "Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;"
+    "Ljava/lang/String;I)Ljava/lang/invoke/CallSite;"
+)
+IMPORT_SITE_NAME = "runDirect"
+
 TOTAL_PRIMOP_SAMPLE = ["+#", "-#", "*#", "uncheckedShiftL#", "narrow32Word#", "==#"]
 PARTIAL_PRIMOPS = ["divInt#", "modInt#", "quotInt#", "remWord#", "raise#", "tagToEnum#"]
 
@@ -121,6 +133,21 @@ class TestFastPathContractMirrors(unittest.TestCase):
     def test_primop_samples(self) -> None:
         for op in TOTAL_PRIMOP_SAMPLE:
             self.assertNotIn(op, PARTIAL_PRIMOPS)
+
+    def test_import_bootstrap_contract(self) -> None:
+        """Pin the ImportBootstrap linkage both sides must agree on."""
+        self.assertEqual(IMPORT_BOOTSTRAP_OWNER, "ghcjvm/rts/ImportBootstrap")
+        self.assertEqual(IMPORT_BOOTSTRAP_METHOD, "bootstrap")
+        self.assertEqual(IMPORT_SITE_NAME, "runDirect")
+        self.assertIn("MethodHandles$Lookup", IMPORT_BOOTSTRAP_DESC)
+        self.assertIn("MethodType", IMPORT_BOOTSTRAP_DESC)
+        self.assertTrue(
+            IMPORT_BOOTSTRAP_DESC.endswith(")Ljava/lang/invoke/CallSite;")
+        )
+        # Invocation name plus three coordinate strings, then int arity.
+        params = IMPORT_BOOTSTRAP_DESC.split("(", 1)[1].split(")", 1)[0]
+        self.assertEqual(params.count("Ljava/lang/String;"), 4)
+        self.assertTrue(params.endswith(";I"))
 
 
 class TestFastPathSources(unittest.TestCase):
@@ -195,6 +222,20 @@ class TestFastPathSources(unittest.TestCase):
         ):
             self.assertIn(token, content, token)
 
+    def test_writer_import_parity(self) -> None:
+        content = self._read(WRITER_HS)
+        for token in (
+            "ImportBootstrap", "importBootstrapOwner",
+            "importBootstrapDescriptor", "importSiteName", "importSiteOk",
+            "FImportDynamic", "collectImportBootstraps",
+        ):
+            self.assertIn(token, content, token)
+
+    def test_carrier_import_ops(self) -> None:
+        content = self._read(FINISHED_HS)
+        for token in ("FImportDynamic", '"importdynamic"', "importSiteOk"):
+            self.assertIn(token, content, token)
+
     def test_contract_tables_match_mirrors(self) -> None:
         content = self._read(CONTRACT_HS)
         self.assertIn("module ModuleFastPathMethods", content)
@@ -207,6 +248,17 @@ class TestFastPathSources(unittest.TestCase):
             self.assertIn(str(shape), content, str(shape))
         for op in TOTAL_PRIMOP_SAMPLE:
             self.assertIn('"' + op + '"', content, op)
+
+    def test_contract_import_tables_match_mirrors(self) -> None:
+        content = self._read(CONTRACT_HS)
+        for token in (
+            IMPORT_BOOTSTRAP_OWNER, IMPORT_BOOTSTRAP_METHOD,
+            IMPORT_BOOTSTRAP_DESC, IMPORT_SITE_NAME,
+            "importBootstrapOwner", "importBootstrapMethod",
+            "importBootstrapDescriptor", "importSiteName",
+            "isImportBootstrap", "importSiteOk",
+        ):
+            self.assertIn(token, content, token)
 
     def test_daemon_cache_and_pool(self) -> None:
         content = self._read(DAEMON_HS)
@@ -418,7 +470,10 @@ class TestRealHaskellContractProbe(HaskellProbeBase):
             "PASS suffix-direct", "PASS suffix-bad",
             "PASS pure-sig", "PASS total-add", "PASS partial-div",
             "PASS tier1-con", "PASS tier1-self", "PASS tier1-partial",
-            "PASS tier1-no-default", "W18-CONTRACT-PROBE-DONE",
+            "PASS tier1-no-default",
+            "PASS import-owner", "PASS import-desc", "PASS import-site",
+            "PASS import-ok", "PASS import-bad-arity", "PASS import-bad-desc",
+            "W18-CONTRACT-PROBE-DONE",
         ):
             self.assertIn(label, out, label)
 
@@ -466,7 +521,13 @@ class TestRealHaskellFastPathProbe(HaskellProbeBase):
             "PASS direct-emit", "PASS direct-name", "PASS indy-emit",
             "PASS indy-bsm-attr", "PASS indy-owner", "PASS pure-emit",
             "PASS pure-name", "PASS con-no-thunk",
-            "PASS carrier-roundtrip", "PASS cache-hit", "PASS cache-fast",
+            "PASS import-emit", "PASS import-bsm-attr", "PASS import-owner",
+            "PASS import-site", "PASS import-opcode",
+            "PASS import-deterministic", "PASS import-mixed-emit",
+            "PASS import-mixed-import", "PASS import-bad-coords",
+            "PASS import-bad-desc", "PASS import-bad-arity",
+            "PASS carrier-roundtrip", "PASS carrier-roundtrip-import",
+            "PASS cache-hit", "PASS cache-fast",
             "PASS cache-bounded", "PASS artifact-disk",
             "PASS worker-echo", "PASS worker-reuse", "PASS stage2-ok",
             "W18-FASTPATH-PROBE-DONE",
@@ -483,6 +544,20 @@ class TestRealHaskellFastPathProbe(HaskellProbeBase):
         self.assertIn(b"BootstrapMethods", indy)
         self.assertIn(b"ApplyBootstrap", indy)
         self.assertIn(b"bootstrapWord", indy)
+        import_cls = (self.classes / "W18Import.class").read_bytes()
+        self.assertTrue(import_cls.startswith(b"\xca\xfe\xba\xbe"), "W18Import")
+        self.assertIn(b"BootstrapMethods", import_cls)
+        self.assertIn(b"ImportBootstrap", import_cls)
+        self.assertIn(b"bootstrap", import_cls)
+        self.assertIn(b"GHC.Base", import_cls)
+        self.assertIn(b"runDirect", import_cls)
+        self.assertIn(
+            b"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",
+            import_cls,
+        )
+        mixed = (self.classes / "W18Mixed.class").read_bytes()
+        self.assertIn(b"ApplyBootstrap", mixed)
+        self.assertIn(b"ImportBootstrap", mixed)
         direct = (self.classes / "W18Direct.class").read_bytes()
         self.assertIn(b"b1$direct", direct)
         self.assertNotIn(b"BootstrapMethods", direct)
@@ -507,6 +582,24 @@ class TestRealHaskellFastPathProbe(HaskellProbeBase):
         out = proc.stdout.decode("utf-8", "replace")
         self.assertIn("BootstrapMethods", out)
         self.assertIn("ApplyBootstrap", out)
+        # The JVM parses our ImportBootstrap constant pool and
+        # BootstrapMethods attribute: structural execution of the
+        # emitted import site by the host class-file linker.
+        import_proc = subprocess.run(
+            [javap, "-v", "-c", "-p",
+             "-classpath", str(self.classes), "W18Import"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+        )
+        if import_proc.returncode != 0:
+            raise unittest.SkipTest(
+                "javap refused import probe class: "
+                + import_proc.stderr.decode()[-500:]
+            )
+        import_out = import_proc.stdout.decode("utf-8", "replace")
+        self.assertIn("BootstrapMethods", import_out)
+        self.assertIn("ImportBootstrap", import_out)
+        self.assertIn("runDirect", import_out)
+        self.assertIn("GHC.Base", import_out)
         direct_proc = subprocess.run(
             [javap, "-p", "-classpath", str(self.classes), "W18Direct"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,

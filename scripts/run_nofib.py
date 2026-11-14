@@ -1672,6 +1672,27 @@ def frontend_opt_for(bench_id: str) -> str:
     return _FRONTEND_OPT_OVERRIDES.get(bench_id.split("/")[-1], "-O1")
 
 
+#: W18-1 selective GHC frontend co-tuning passes, appended after the
+#: frontend opt level on the real ``ghc-jvm-frontend`` invocation.
+#: Mirrors ``benchmarks/harness/compile_adapters.FRONTEND_COTUNE_FLAGS``.
+FRONTEND_COTUNE_FLAGS = ("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")
+
+#: Env opt-in mirror of the CLI-level ``--frontend-cotune`` switch.
+FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE"
+
+
+def frontend_cotune_enabled(explicit: bool | None = None) -> bool:
+    """Whether selective frontend co-tuning is opted in.
+
+    An explicit argument wins; otherwise ``GHC_JVM_FRONTEND_COTUNE=1``
+    opts in. Default (neither) is off, keeping stock ``-O1`` behavior
+    unchanged.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get(FRONTEND_COTUNE_ENV) == "1"
+
+
 def compile_jvm(
     driver: FullBackendDriver | dict | None,
     bench_id: str,
@@ -1681,6 +1702,7 @@ def compile_jvm(
     out_jar: Path,
     timeout: float,
     hc_opts: list[str] | None = None,
+    frontend_cotune: bool | None = None,
 ) -> dict:
     """Compile through the shared warm driver; package a self-contained JAR.
 
@@ -1732,10 +1754,15 @@ def compile_jvm(
         pass
     compiler_opts, _withheld = split_hc_opts(hc_opts or [])
     frontend_opt = frontend_opt_for(bench_id)
+    cotune_flags = (
+        list(FRONTEND_COTUNE_FLAGS)
+        if frontend_cotune_enabled(frontend_cotune) else []
+    )
     argv = [
         frontend, "--jstg-out", str(jstg_dir), "-no-link",
         "-outputdir", str(ghc_dir),
         *[f"-i{root}" for root in plan["roots"]], frontend_opt,
+        *cotune_flags,
         *extra_flags,
         *compiler_opts,
         *[str(path) for path in jvm_sources(plan)],
@@ -2526,6 +2553,7 @@ def run_benchmark(
     run_timeout: float,
     compile_timeout: float,
     jvm_extra_flags: list[str] | None = None,
+    frontend_cotune: bool | None = None,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
@@ -2590,6 +2618,7 @@ def run_benchmark(
         "prog_args": prog_args,
         "rts_args": rts_args,
         "frontend_opt": frontend_opt,
+        "frontend_cotune": frontend_cotune_enabled(frontend_cotune),
         "jvm_heap": jvm_heap,
         "golden": golden_path.name if golden_path else generated_golden_name,
         "stdin": stdin_path.name if stdin_path is not None else (
@@ -2619,6 +2648,7 @@ def run_benchmark(
     jvm_compile = compile_jvm(
         driver, f"{bench.category}/{bench.name}", plan, lang_flags,
         build_dir, out_jar, compile_timeout, hc_opts,
+        frontend_cotune=frontend_cotune,
     )
     record["jvm_compile"] = jvm_compile
 
@@ -3302,6 +3332,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                     home=home, run_timeout=args.run_timeout,
                     compile_timeout=args.compile_timeout,
                     jvm_extra_flags=jvm_extra_flags,
+                    frontend_cotune=args.frontend_cotune,
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {
@@ -3369,6 +3400,7 @@ def run_campaign(args: argparse.Namespace) -> int:
         },
         "jvm_variant": args.jvm,
         "jvm_extra_flags": list(jvm_extra_flags),
+        "frontend_cotune": frontend_cotune_enabled(args.frontend_cotune),
         "summary": summary,
         "results": records,
     }
@@ -3403,6 +3435,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="wall/CPU seconds per sandboxed program run")
     parser.add_argument("--compile-timeout", type=float, default=600.0,
                         help="seconds per compiler invocation")
+    parser.add_argument("--frontend-cotune", dest="frontend_cotune",
+                        action="store_true", default=None,
+                        help="append W18-1 selective frontend passes "
+                        "(-fdicts-strict -fspec-constr -flate-dmd-anal) "
+                        "after the opt level (or GHC_JVM_FRONTEND_COTUNE=1); "
+                        "default is plain -O1")
     parser.add_argument("--ghc", default=None, help="native GHC binary")
     parser.add_argument("--java", default=None, help="java launcher for JVM runs")
     parser.add_argument("--jvm", default="temurin", choices=list(JVM_VARIANTS),

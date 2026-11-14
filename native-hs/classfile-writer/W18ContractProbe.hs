@@ -35,6 +35,26 @@ main = do
   assert "site-name-bad" (applySiteName 4 0 == Nothing)
   assert "indy-sites-7" (length admittedIndySites == 7)
   assert "indy-kind" (refInvokeStaticKind == 6)
+  -- ImportBootstrap linkage and coordinates (ADR 0012 §1c).
+  assert "import-owner" (importBootstrapOwner == "ghcjvm/rts/ImportBootstrap")
+  assert "import-method" (importBootstrapMethod == "bootstrap")
+  assert "import-desc"
+    (importBootstrapDescriptor
+      == "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/invoke/CallSite;")
+  assert "import-site" (importSiteName == "runDirect")
+  assert "import-is" (isImportBootstrap "ghcjvm/rts/ImportBootstrap" "bootstrap")
+  assert "import-is-apply" (not (isImportBootstrap "ghcjvm/rts/ApplyBootstrap" "bootstrap"))
+  assert "import-is-name" (not (isImportBootstrap "ghcjvm/rts/ImportBootstrap" "bootstrapWord"))
+  assert "import-ok"
+    (importSiteOk "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+  assert "import-ok-arity0"
+    (importSiteOk "base" "GHC.Base" "f" 0 "(Lghcjvm/rts/Fiber;)I")
+  assert "import-bad-unit" (not (importSiteOk "" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;)I"))
+  assert "import-bad-module" (not (importSiteOk "base" "" "map" 2 "(Lghcjvm/rts/Fiber;)I"))
+  assert "import-bad-symbol" (not (importSiteOk "base" "GHC.Base" "" 2 "(Lghcjvm/rts/Fiber;)I"))
+  assert "import-bad-arity" (not (importSiteOk "base" "GHC.Base" "map" (-1) "(Lghcjvm/rts/Fiber;)I"))
+  assert "import-bad-desc" (not (importSiteOk "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;JJJJ)I"))
+  assert "import-bad-void" (not (importSiteOk "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;)V"))
   assert "suffix-direct" (workerSuffix "b7$direct" == Just ("b7", "$direct"))
   assert "suffix-pure" (workerSuffix "b7$pure" == Just ("b7", "$pure"))
   assert "suffix-base" (workerSuffix "b7" == Just ("b7", ""))

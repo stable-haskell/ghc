@@ -91,7 +91,7 @@ usageString :: String
 usageString =
   "usage: jvm-unknown-java25-ghc [--daemon|--no-daemon|--daemon-serve|--daemon-status|--daemon-stop]"
     ++ " [--socket PATH] [--daemon-cores K] [--idle-timeout-ms MS]"
-    ++ " [--prune] [-O0|-O1|-O2] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
+    ++ " [--prune] [-O0|-O1|-O2] [--frontend-cotune] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
     ++ " [-x LANG] [-fjvm-target=N] [-fjvm-cp PATH]"
     ++ " [--cabal-jvm-sources F.cabal | --cabal-file F.cabal]"
     ++ " [--cabal-flag=NAME[=BOOL]] [-fFLAG | -f-FLAG] [--flags=FLAGS]"
@@ -136,11 +136,35 @@ data Options = Options
   , optXOverrides :: ![(FilePath, String)]
   , optJvmLauncher :: !Bool
   , optOptJvm :: ![String]
+  , optFrontendCotune :: !Bool
   } deriving (Show, Eq)
 
 emptyOptions :: Options
 emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False StopLink False [] Nothing False
-  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False []
+  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] False
+
+-- | Env opt-in for selective frontend co-tuning, mirroring the JVM
+-- 'SourceDriver' contract: @GHC_JVM_FRONTEND_COTUNE=1@.
+frontendCotuneEnv :: String
+frontendCotuneEnv = "GHC_JVM_FRONTEND_COTUNE"
+
+-- | W18-1 selective GHC frontend co-tuning passes, appended after the
+-- opt level on the real frontend invocation. Byte-identical to
+-- 'SourceDriver.FRONTEND_COTUNE_FLAGS'.
+frontendCotuneFlags :: [String]
+frontendCotuneFlags = ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"]
+
+-- | Env opt-in for selective frontend co-tuning: when the
+-- @--frontend-cotune@ flag is absent and
+-- @GHC_JVM_FRONTEND_COTUNE=1@, append the flag so per-request argv
+-- (and the daemon content key) carries the choice explicitly. The
+-- CLI flag wins when present; the default stays plain @-O1@.
+applyFrontendCotuneEnv :: [String] -> IO [String]
+applyFrontendCotuneEnv args
+  | "--frontend-cotune" `elem` args = return args
+  | otherwise = do
+      mEnv <- lookupEnv frontendCotuneEnv
+      return (if mEnv == Just "1" then args ++ ["--frontend-cotune"] else args)
 
 -- | The CPP macro a @-D@/@-U@ flag names: the symbol before an
 -- optional @=@ value.
@@ -323,6 +347,7 @@ parseArgs = go emptyOptions
     go opts ("-O0" : rest) = go (opts { optLevel = "-O0" }) rest
     go opts ("-O1" : rest) = go (opts { optLevel = "-O1" }) rest
     go opts ("-O2" : rest) = go (opts { optLevel = "-O2" }) rest
+    go opts ("--frontend-cotune" : rest) = go (opts { optFrontendCotune = True }) rest
     go _ ("--help" : _) = Left "__help__"
     go _ ("--version" : _) = Left "__version__"
     go opts ("--repo-root" : dir : rest) = go (opts { optRepoRoot = Just dir }) rest
@@ -644,6 +669,7 @@ buildSpec repo opts = do
               , petjOptLevel = optLevel opts
               , petjExtraFrontendArgs =
                   (if optCpp opts then ["-cpp"] else []) ++ optExtraArgs opts
+                    ++ (if optFrontendCotune opts then frontendCotuneFlags else [])
               })
 
 -- | Report a fatal diagnostic and exit non-zero.
@@ -2599,8 +2625,9 @@ main = do
           runDaemonStatus daemonCfg
         ModeDaemonStop ->
           runDaemonStop daemonCfg
-        ModeDaemonClient ->
-          runDaemonClientCompile findRepoRoot daemonCfg
+        ModeDaemonClient -> do
+          normClientArgs <- applyFrontendCotuneEnv (dcRemainingArgs daemonCfg)
+          runDaemonClientCompile findRepoRoot (daemonCfg { dcRemainingArgs = normClientArgs })
         ModeDirectCompile -> do
           let remArgs = dcRemainingArgs daemonCfg
           if isStandaloneGhcQuery remArgs
@@ -2610,14 +2637,16 @@ main = do
                 Left why -> die why
                 Right repo -> runStandaloneGhcQuery repo remArgs
             else do
+              normRemArgs <- applyFrontendCotuneEnv remArgs
               useDaemonEnv <- shouldUseDaemonByEnv daemonCfg
               if useDaemonEnv
-                then runDaemonClientCompile findRepoRoot daemonCfg
-                else runDirectCli remArgs
+                then runDaemonClientCompile findRepoRoot (daemonCfg { dcRemainingArgs = normRemArgs })
+                else runDirectCli normRemArgs
 
 runDirectCli :: [String] -> IO ()
-runDirectCli args =
-  case parseArgs args of
+runDirectCli args = do
+  normArgs <- applyFrontendCotuneEnv args
+  case parseArgs normArgs of
     Left "__help__" -> do
       putStrLn usageString
       exitSuccess

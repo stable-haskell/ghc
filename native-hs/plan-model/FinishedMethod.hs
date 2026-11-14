@@ -98,7 +98,7 @@ import Data.List (isPrefixOf, nub)
 import qualified Data.List as List
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
-import ModuleFastPathMethods (admittedIndySites)
+import ModuleFastPathMethods (admittedIndySites, importSiteOk)
 import PlanModel
   ( PJson (..)
   , asArr
@@ -201,6 +201,16 @@ data FinishedOp
   -- call-site descriptor; the bootstrap owner is fixed to
   -- @ghcjvm.rts.ApplyBootstrap@ at emission.
   | FInvokeDynamic String String String
+  -- | Wave 18 cross-module @$direct@ @invokedynamic@ sites
+  -- bootstrapped by @ghcjvm.rts.ImportBootstrap@ (ADR 0012 §1c,
+  -- @ImportDirectLowering.importSite@). Fields are the callee
+  -- @(unit, module, symbol)@ coordinates, the call-site arity, and
+  -- the call-site descriptor (an admitted scalar lane signature,
+  -- identical to the matching @Info.invokeDirect*@ trampoline).
+  -- The bootstrap owner (@ghcjvm.rts.ImportBootstrap@), bootstrap
+  -- name (@bootstrap@) and invocation name (@runDirect@) are fixed
+  -- at emission.
+  | FImportDynamic String String String Int String
   | FIAdd
   | FI2L
   | FLMul
@@ -332,6 +342,10 @@ encodeOp op = case op of
   FInvokeDynamic bootstrap name descriptor -> PObj
     [("bootstrap", PStr bootstrap), ("descriptor", PStr descriptor)
     , ("name", PStr name), ("op", PStr "invokedynamic")]
+  FImportDynamic unit module_ symbol arity descriptor -> PObj
+    [("arity", PInt (toInteger arity)), ("descriptor", PStr descriptor)
+    , ("module", PStr module_), ("op", PStr "importdynamic")
+    , ("symbol", PStr symbol), ("unit", PStr unit)]
   FIAdd -> PObj [("op", PStr "iadd")]
   FI2L -> PObj [("op", PStr "i2l")]
   FLMul -> PObj [("op", PStr "lmul")]
@@ -520,6 +534,16 @@ decodeOp ctx val = do
       name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
       desc <- planField "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
       pure (FInvokeDynamic bsm name desc)
+    "importdynamic" -> do
+      checkKeys ctx ["arity", "descriptor", "module", "op", "symbol", "unit"] [] kvs
+      unit <- planField "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+      module_ <- planField "module" kvs >>= reqNonempty (ctx ++ ".module")
+      symbol <- planField "symbol" kvs >>= reqNonempty (ctx ++ ".symbol")
+      arityVal <- planField "arity" kvs >>= asInt (ctx ++ ".arity")
+      unless (0 <= arityVal && arityVal <= 2147483647)
+        (Left ("importdynamic arity outside int32 range at " ++ ctx))
+      desc <- planField "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+      pure (FImportDynamic unit module_ symbol (fromInteger arityVal) desc)
     "iadd" -> bare ctx kvs FIAdd
     "i2l" -> bare ctx kvs FI2L
     "lmul" -> bare ctx kvs FLMul
@@ -2927,6 +2951,14 @@ checkOp ctx owner maxLocals op = case op of
   FInvokeDynamic bsm name desc ->
     unless ((bsm, name, desc) `elem` admittedIndySites)
       (Left ("unlisted invokedynamic site at " ++ ctx ++ ": " ++ bsm ++ "." ++ name ++ " " ++ desc))
+  -- | Wave 18 cross-module @$direct@ @invokedynamic@ sites stay on
+  -- the exact @ImportBootstrap@ coordinates with an admitted scalar
+  -- lane descriptor (ADR 0012 §1c), shared with the emitter via
+  -- 'ModuleFastPathMethods'; a drift refuses here instead of
+  -- emitting a shape the loader rejects.
+  FImportDynamic unit module_ symbol arity desc ->
+    unless (importSiteOk unit module_ symbol arity desc)
+      (Left ("unlisted importdynamic site at " ++ ctx ++ ": " ++ unit ++ "." ++ module_ ++ "." ++ symbol ++ " " ++ show arity ++ " " ++ desc))
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()

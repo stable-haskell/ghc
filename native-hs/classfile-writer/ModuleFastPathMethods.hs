@@ -4,11 +4,13 @@
 --
 -- This module is the single source of truth for the scalar fast paths
 -- the JVM reference compiler owns
--- (@jvm/compiler/src/ghcjvm/compiler/{Codegen,OptimisticEval,PureWorkerLowering}@,
--- @jvm/rts/src/ghcjvm/rts/{ApplyBootstrap,Info}@) and which
+-- (@jvm/compiler/src/ghcjvm/compiler/{Codegen,OptimisticEval,PureWorkerLowering,ImportDirectLowering}@,
+-- @jvm/rts/src/ghcjvm/rts/{ApplyBootstrap,ImportBootstrap,Info}@) and which
 -- 'ClassFileWriter' replays byte-identically:
 --
 --   * 'ApplyBootstrap' @invokedynamic@ unknown-apply sites (ADR 0012 §1a),
+--   * 'ImportBootstrap' @invokedynamic@ known cross-module @$direct@
+--     calls (ADR 0012 §1c, @ImportDirectLowering.importSite@),
 --   * admitted scalar @b\<N\>$direct@ worker entrypoints and
 --     'saturatedDirectOk' call gating ('Info.directEntry' shapes),
 --   * total Tier-1 'OptimisticEval' 'classifyTier1Rhs' for non-recursive
@@ -33,6 +35,13 @@ module ModuleFastPathMethods
   , bootstrapForApply
   , applySiteName
   , refInvokeStaticKind
+    -- * ImportBootstrap invokedynamic (ADR 0012 §1c)
+  , importBootstrapOwner
+  , importBootstrapMethod
+  , importBootstrapDescriptor
+  , importSiteName
+  , isImportBootstrap
+  , importSiteOk
     -- * Scalar $direct entrypoints (Info.directEntry shapes)
   , runDirectShapes
   , isDirectShape
@@ -103,6 +112,50 @@ admittedIndySites =
 -- | @REF_invokeStatic@ constant-pool kind for bootstrap handles.
 refInvokeStaticKind :: Int
 refInvokeStaticKind = 6
+
+-- ------------------------------------------------------------ ImportBootstrap
+
+-- | RTS owner of every cross-module @$direct@ @invokedynamic@ bootstrap
+-- (ADR 0012 §1c, @ImportDirectLowering.importSite@).
+importBootstrapOwner :: String
+importBootstrapOwner = "ghcjvm/rts/ImportBootstrap"
+
+-- | The single bootstrap method name 'Loader' allowlists.
+importBootstrapMethod :: String
+importBootstrapMethod = "bootstrap"
+
+-- | Linkage descriptor of the import bootstrap:
+-- @(Lookup,String,MethodType,String,String,String,int)->CallSite@.
+-- Byte-identical to @ImportBootstrap.BOOTSTRAP_DESC@, @Loader#'s
+-- @IMPORT_BOOTSTRAP_DESCS@ entry, and @ImportDirectLowering#'s
+-- @BsmHolder.TYPE@; any drift refuses at load time.
+importBootstrapDescriptor :: String
+importBootstrapDescriptor =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/invoke/CallSite;"
+
+-- | Invocation name of every cross-module @$direct@ site, mirroring
+-- @ImportDirectLowering.importSite@: observational only, the callee
+-- coordinates ride the four static bootstrap arguments.
+importSiteName :: String
+importSiteName = "runDirect"
+
+-- | True for owner+method pairs the loader allowlists.
+isImportBootstrap :: String -> String -> Bool
+isImportBootstrap owner bsm =
+  owner == importBootstrapOwner && bsm == importBootstrapMethod
+
+-- | True for valid cross-module @$direct@ import coordinates plus
+-- call-site descriptor: nonempty @(unit, module, symbol)@, non-negative
+-- arity (mirroring @ImportDirectLowering.importSite#'s refusal
+-- boundary), and an admitted scalar lane signature (identical to the
+-- matching @Info.invokeDirect*@ trampoline).
+importSiteOk :: String -> String -> String -> Int -> String -> Bool
+importSiteOk unit module_ symbol arity desc =
+  not (null unit)
+    && not (null module_)
+    && not (null symbol)
+    && arity >= 0
+    && isDirectDescriptor desc
 
 -- | Linkage descriptor of every bootstrap:
 -- @(Lookup,String,MethodType)->CallSite@.

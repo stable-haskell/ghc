@@ -134,6 +134,44 @@ main = do
   assert "indy-opcode" (countByte 0xba bytesIndy >= 1)
   bytesIndy2 <- expectRight "indy-emit-2" (writeModuleCodeClass (specOf [base2]))
   assert "indy-deterministic" (bytesIndy == bytesIndy2)
+  -- 2b. ImportBootstrap emission for known cross-module $direct calls
+  -- (ADR 0012 §1c): the BootstrapMethods entry carries the callee
+  -- coordinates plus arity, and the site names runDirect with the
+  -- scalar lane descriptor.
+  let base2b = mkBase probeClass 8 "b8"
+        [ FLoadRef 1, FLoadRef 1, FLoadRef 1
+        , FImportDynamic "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+        , FIReturn
+        ] 2
+  bytesImport <- expectRight "import-emit" (writeModuleCodeClass (specOf [base2b]))
+  assert "import-bsm-attr" (containsAscii "BootstrapMethods" bytesImport)
+  assert "import-owner" (containsAscii "ImportBootstrap" bytesImport)
+  assert "import-linkage" (containsAscii "MethodHandles$Lookup" bytesImport)
+  assert "import-coords" (containsAscii "GHC.Base" bytesImport)
+  assert "import-unit" (containsAscii "base" bytesImport)
+  assert "import-site" (containsAscii "runDirect" bytesImport)
+  assert "import-desc" (containsAscii "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I" bytesImport)
+  assert "import-opcode" (countByte 0xba bytesImport >= 1)
+  bytesImport2 <- expectRight "import-emit-2" (writeModuleCodeClass (specOf [base2b]))
+  assert "import-deterministic" (bytesImport == bytesImport2)
+  -- 2c. Mixed module: Apply entries keep their slots ahead of the
+  -- Import entries in the one BootstrapMethods table.
+  let mixApply = mkBase probeClass 12 "b12"
+        [ FLoadRef 1, FLoadRef 1, FLdcLong 3
+        , FInvokeDynamic "bootstrapWord" "applyWord" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+        , FIReturn
+        ] 2
+      mixImport = mkBase probeClass 13 "b13"
+        [ FLoadRef 1, FLoadRef 1, FLoadRef 1
+        , FImportDynamic "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+        , FIReturn
+        ] 2
+  bytesMixed <- expectRight "import-mixed-emit" (writeModuleCodeClass (specOf [mixApply, mixImport]))
+  assert "import-mixed-apply" (containsAscii "ApplyBootstrap" bytesMixed)
+  assert "import-mixed-import" (containsAscii "ImportBootstrap" bytesMixed)
+  assert "import-mixed-opcodes" (countByte 0xba bytesMixed >= 2)
+  bytesMixed2 <- expectRight "import-mixed-emit-2" (writeModuleCodeClass (specOf [mixApply, mixImport]))
+  assert "import-mixed-deterministic" (bytesMixed == bytesMixed2)
   -- 3. $pure word and reference siblings.
   let base3 = mkBase probeClass 3 "b3" [FLdcInt 1, FIReturn] 2
       pureW = mkMethod probeClass "b3$pure" "(Lghcjvm/rts/Fiber;J)J" 3 4
@@ -150,6 +188,18 @@ main = do
   let badIndy = mkBase probeClass 4 "b4"
         [FLoadRef 1, FInvokeDynamic "bootstrapEvil" "applyEvil" "(Lghcjvm/rts/Fiber;)I", FIReturn] 2
   expectLeft "indy-bad-bootstrap" (writeModuleCodeClass (specOf [badIndy]))
+  let badCoords = mkBase probeClass 9 "b9"
+        [FLoadRef 1, FImportDynamic "" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;)I", FIReturn] 2
+  expectLeft "import-bad-coords" (writeModuleCodeClass (specOf [badCoords]))
+  let badDesc = mkBase probeClass 10 "b10"
+        [ FLoadRef 1, FLoadRef 1, FLoadRef 1, FLoadRef 1, FLoadRef 1
+        , FImportDynamic "base" "GHC.Base" "map" 2 "(Lghcjvm/rts/Fiber;JJJJ)I"
+        , FIReturn
+        ] 2
+  expectLeft "import-bad-desc" (writeModuleCodeClass (specOf [badDesc]))
+  let badArity = mkBase probeClass 11 "b11"
+        [FLoadRef 1, FImportDynamic "base" "GHC.Base" "map" (-1) "(Lghcjvm/rts/Fiber;)I", FIReturn] 2
+  expectLeft "import-bad-arity" (writeModuleCodeClass (specOf [badArity]))
   let orphan = mkMethod probeClass "b9$direct" "(Lghcjvm/rts/Fiber;J)I" 9 4
         [FLoadWord 2, FL2I, FIReturn]
   expectLeft "direct-orphan" (writeModuleCodeClass (specOf [orphan]))
@@ -173,6 +223,8 @@ main = do
       createDirectoryIfMissing True dir
       BS.writeFile (dir </> "W18Direct.class") bytesDirect
       BS.writeFile (dir </> "W18Indy.class") bytesIndy
+      BS.writeFile (dir </> "W18Import.class") bytesImport
+      BS.writeFile (dir </> "W18Mixed.class") bytesMixed
       BS.writeFile (dir </> "W18Pure.class") bytesPure
       BS.writeFile (dir </> "W18Con.class") bytesCon
       putStrLn "PASS probe-outdir"
@@ -183,6 +235,11 @@ main = do
       hPutStrLn stderr ("FAIL carrier-roundtrip: " ++ why)
       exitFailure
     Right back -> assert "carrier-roundtrip" (back == sib1)
+  case parseFinishedMethod (encodeFinishedMethod base2b) of
+    Left why -> do
+      hPutStrLn stderr ("FAIL carrier-roundtrip-import: " ++ why)
+      exitFailure
+    Right back -> assert "carrier-roundtrip-import" (back == base2b)
   case parseFinishedMethod (encodeFinishedMethod pureW) of
     Left why -> do
       hPutStrLn stderr ("FAIL carrier-roundtrip-lreturn: " ++ why)
