@@ -4994,7 +4994,10 @@ final class Codegen {
     for (int i = 0; i < sources.size(); i++) {
       Val v = sources.get(i);
       Local dst = dests.get(i);
-      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+      // W21-5: loop-invariant parameters (arg_i == formal_i, e.g. an
+      // unchanged dictionary reference) need no copy or shuffle; see
+      // SccSupermethodLowering#isSameSlot.
+      if (SccSupermethodLowering.isSameSlot(v, dst)) {
         temps.add(null);
         identity.add(true);
         continue;
@@ -6638,13 +6641,24 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
+    // Wave 21-5: strict accumulator list-comprehension sum fusion (pure
+    // JSTG rewrite, fail-closed): a local non-escaping recursive producer
+    // consumed solely by a strict foldl' (+#) loop in the same scope fuses
+    // into one unboxed accumulator loop with zero intermediate (:)/I#
+    // allocation. Disabled by -Dghcjvm.comprehensionSumFusion=false. Runs
+    // before RegionEscapeLowering so a fused loop never sees the spine.
+    LetE fused = ComprehensionSumLowering.isEnabled()
+        ? ComprehensionSumLowering.rewriteLet(let, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m))
+        : let;
     // Wave 17-2: JSTG region escape analysis & constructor/closure
     // virtualization (pure JSTG rewrite, fail-closed): scalarizes
     // non-escaping join-carried constructors into tag+field formals, folds
     // known-constructor cases, sinks single cold escapes, and inlines
     // saturated local closures. Disabled by -Dghcjvm.regionEscape=false.
     emitLetInline(
-        RegionEscapeLowering.rewriteLet(let, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
+        RegionEscapeLowering.rewriteLet(fused, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m)),
         k, m);
   }
 
