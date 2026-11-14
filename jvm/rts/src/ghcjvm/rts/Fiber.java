@@ -197,16 +197,20 @@ public final class Fiber implements Stack {
    * one special frame to the next, bulk-clearing the skipped
    * default-unwind (Case/Apply) slots in between. Ordinary return frames
    * never touch these arrays: zero overhead on the hot normal-call path
-   * beyond the {@link #isUnwindSpecial} identity chain in {@link
-   * #pushInfo}. Lazily allocated on the first special push; pops never
-   * trim (entries with {@code specialRsp > rsp} are dropped lazily by the
-   * next record or unwind). Cleared wholesale whenever the bank identity
-   * changes ({@link #spillSegment}, {@link #restoreSegment}, {@link
-   * #releaseDoneStorage}).
+   * beyond a single precomputed-byte check in {@link #pushInfo}. Lazily
+   * allocated on the first recorded push; pops never trim (stale entries
+   * are dropped by the next record or unwind). Cleared wholesale whenever
+   * the bank identity changes ({@link #spillSegment}, {@link
+   * #restoreSegment}, {@link #releaseDoneStorage}).
+   *
+   * <p>Only frames pushed while a catch is (or may be) active below them
+   * are recorded: the pre-pass never unwinds past the lowest catch, so
+   * with no catch on the stack every special push is a plain frame push.
    *
    * <p>Completeness (INV-STACK-002): every {@link Code#unwind} override in
-   * the RTS is recognised by {@link #isUnwindSpecial} — the 16 override
-   * sites are enumerated there. The fast loop bulk-skips a range only
+   * the RTS carries a non-normal {@link Info#unwindKind} — the 16 override
+   * sites are enumerated in the {@code CODE_UNWIND_KIND} table. The fast
+   * loop bulk-skips a range only
    * after verifying the target slot still holds the recorded {@link Info},
    * and bails to the frame-by-frame dispatcher loop on any mismatch, so
    * an unrecognised frame can never be silently skipped.
@@ -215,6 +219,19 @@ public final class Fiber implements Stack {
   private int[] specialRsp;
   private Info[] specialInfo;
   private int specialTop;
+  /**
+   * Post-push {@code rsp} of the lowest recorded {@code CatchFrame} entry,
+   * or {@link Integer#MAX_VALUE} when no catch is recorded. While this is
+   * {@code MAX_VALUE}, special (non-catch) pushes record nothing: the range
+   * pre-pass exists solely to reach a catch handler and never unwinds past
+   * the lowest one. Normal frame returns decrement {@link #rsp} directly
+   * without touching this field; staleness resolves lazily (a special push
+   * at or below it proves every recorded catch was popped and clears the
+   * side stack; {@link #trimSpecials} resets it when it sits above {@link
+   * #rsp}; {@link #hasCatchEntry} keeps its exact scan). Reset everywhere
+   * {@link #specialTop} is reset.
+   */
+  private int lowestCatchRsp = Integer.MAX_VALUE;
   /**
    * W17-4 observability: number of bulk-skip jumps executed by {@link
    * #unwindRangeFast} on this fiber. Nonzero proves the range-unwind fast
@@ -847,7 +864,13 @@ public final class Fiber implements Stack {
     }
   }
 
-  /** Push a frame's return Info, which is always on top of its slots. */
+  /**
+   * Push a frame's return Info, which is always on top of its slots.
+   *
+   * <p>W17-HF1: the hot path checks one precomputed byte ({@link
+   * Info#unwindKind}) with no method call, no reflection, and no string
+   * compare, so ordinary {@code RETURN_POINT} pushes stay C2 leaf-inlinable.
+   */
   public void pushInfo(Info i) {
     int p = rsp;
     rs[p++] = i;
@@ -856,63 +879,55 @@ public final class Fiber implements Stack {
       rhw = p;
     }
     framesPushed++;
-    noteSpecialPush(i);
+    if (i.unwindKind != 0) {
+      noteSpecialPushSlow(i, p);
+    }
   }
 
   /**
-   * W17-4: whether {@code i} carries an unwind effect beyond the default
-   * pop-and-raise ({@link Code#unwind}). Covers every override in the RTS
-   * (16 sites): the singletons are recognised by exact {@link Info}
-   * identity, every {@code Stop} arity by {@link Abi#STOP} kind, the
-   * multi-geometry {@link AnnotateStackFrame} by code type, and the two
-   * private-nested classes ({@code ApStack$ResumeMarker}, {@code
-   * Scheduler$FinalizerReturn}) by code class name. Anything else uses
-   * the inherited default and is bulk-skippable. Package-private for the
-   * W17-4 audit test.
+   * Whether {@code i} carries an unwind effect beyond the default
+   * pop-and-raise ({@link Code#unwind}). Reads the precomputed {@link
+   * Info#unwindKind}, which covers every override in the RTS (16 sites;
+   * see the {@code CODE_UNWIND_KIND} table) exactly. Package-private for
+   * the unwind audit tests.
    */
   static boolean isUnwindSpecial(Info i) {
-    if (i == null) {
-      return false;
-    }
-    if (i == ThunkUpdate.frame()
-        || i == CatchFrame.frame()
-        || i == CatchFrame.compiledFrame()
-        || i == MaskFrame.frame()
-        || i == AtomicallyFrame.frame()
-        || i == AtomicallyRestartFrame.frame()
-        || i == CatchRetryFrame.frame()
-        || i == CatchStmFrame.frame()
-        || i == UnderflowFrame.frame()
-        || i == StmCatchOps.R0Seed.frame()
-        || i == Thunk.EnterUpdatee.frame()
-        || i == AsyncResume.frame()
-        || i == AnnotateStackFrame.frame()) {
-      return true;
-    }
-    if (i.kind == Abi.STOP) {
-      // Every Stop arity (per-arity Info, shared singleton Code).
-      return true;
-    }
-    if (i.code instanceof AnnotateStackFrame) {
-      // frameFor(word, ref) geometries share the override.
-      return true;
-    }
-    return isPrivateUnwindSpecial(i);
+    return i != null && i.unwindKind != Info.UNWIND_NORMAL;
   }
 
-  /** Code-class-name fallback for unwind frames hidden in private nested classes. */
-  private static boolean isPrivateUnwindSpecial(Info i) {
-    String n = i.code.getClass().getName();
-    return "ghcjvm.rts.ApStack$ResumeMarker".equals(n)
-        || "ghcjvm.rts.Scheduler$FinalizerReturn".equals(n);
-  }
-
-  /** Record a special-frame push on the range-unwind side stack (W17-4). */
-  private void noteSpecialPush(Info i) {
-    if (!isUnwindSpecial(i)) {
+  /**
+   * Record a special-frame push on the range-unwind side stack (W17-4,
+   * W17-HF1). Cold: runs only for non-normal frames.
+   *
+   * <p>Pushes are recorded even while {@link #deliveringAsync}: the range
+   * pre-pass itself still bails on async delivery, but the handler-install
+   * {@code MaskFrame} that {@code CatchFrame} pushes runs while delivery is
+   * armed and stays live afterwards, so a later synchronous {@code raise#}
+   * must see it — skipping it lets the pre-pass bulk-clear the live mask
+   * restore without running its unwind (INV-STACK-002). Nothing is recorded
+   * for a non-catch frame while {@link #lowestCatchRsp} is empty (the
+   * pre-pass only runs with a catch entry present and never unwinds past
+   * the lowest one). A push at or below the lowest recorded catch proves
+   * every recorded entry was already popped (normal returns decrement
+   * {@code rsp} directly), so the side stack is cleared wholesale instead
+   * of appending a duplicate. Otherwise stale entries at or above the push
+   * depth are popped first — an equal-depth re-push replaces the dead entry
+   * instead of appending a second copy — keeping the side stack bounded
+   * (Bug B fix: the old strict-{@code >} trim never dropped equal-depth
+   * entries).
+   */
+  private void noteSpecialPushSlow(Info i, int postPushRsp) {
+    if (lowestCatchRsp != Integer.MAX_VALUE && postPushRsp <= lowestCatchRsp) {
+      trimSpecialsFrom(0);
+      lowestCatchRsp = Integer.MAX_VALUE;
+    }
+    if (i.unwindKind != Info.UNWIND_CATCH && lowestCatchRsp == Integer.MAX_VALUE) {
       return;
     }
-    trimSpecials();
+    while (specialTop > 0 && specialRsp[specialTop - 1] >= postPushRsp) {
+      specialTop--;
+      specialInfo[specialTop] = null;
+    }
     int[] sw = specialWsp;
     if (sw == null) {
       specialWsp = new int[16];
@@ -926,14 +941,34 @@ public final class Fiber implements Stack {
       specialInfo = Arrays.copyOf(specialInfo, n);
     }
     specialWsp[specialTop] = wsp;
-    specialRsp[specialTop] = rsp;
+    specialRsp[specialTop] = postPushRsp;
     specialInfo[specialTop] = i;
     specialTop++;
+    if (i.unwindKind == Info.UNWIND_CATCH && postPushRsp < lowestCatchRsp) {
+      lowestCatchRsp = postPushRsp;
+    }
   }
 
-  /** Drop side-stack entries above the current top (popped frames). */
+  /**
+   * Drop side-stack entries above the current top (popped frames). Runs on
+   * the record path and in {@link #unwindRangeFast} (where no push just
+   * occurred, so live frames reach {@code rs[rsp - 1]} and the strict
+   * {@code >} bound is exact). Also repairs {@link #lowestCatchRsp} when
+   * the stack drained past it.
+   */
   private void trimSpecials() {
     while (specialTop > 0 && specialRsp[specialTop - 1] > rsp) {
+      specialTop--;
+      specialInfo[specialTop] = null;
+    }
+    if (specialTop == 0 || lowestCatchRsp > rsp) {
+      lowestCatchRsp = Integer.MAX_VALUE;
+    }
+  }
+
+  /** Drop side-stack entries down to {@code newTop} (nulling references). */
+  private void trimSpecialsFrom(int newTop) {
+    while (specialTop > newTop) {
       specialTop--;
       specialInfo[specialTop] = null;
     }
@@ -945,6 +980,7 @@ public final class Fiber implements Stack {
       Arrays.fill(specialInfo, 0, specialTop, null);
       specialTop = 0;
     }
+    lowestCatchRsp = Integer.MAX_VALUE;
   }
 
   public long popW() {
@@ -1688,8 +1724,16 @@ public final class Fiber implements Stack {
     }
   }
 
-  /** Whether a {@code Catch} handler entry is currently tracked (caller trims first). */
+  /**
+   * Whether a {@code Catch} handler entry is currently tracked (caller trims
+   * first). The {@link #lowestCatchRsp} bound fails fast when every recorded
+   * catch was popped; the exact scan below is unchanged, so the verdict is
+   * identical with or without the bound.
+   */
   private boolean hasCatchEntry() {
+    if (lowestCatchRsp > rsp) {
+      return false;
+    }
     Info direct = CatchFrame.frame();
     Info compiled = CatchFrame.compiledFrame();
     for (int i = 0; i < specialTop; i++) {

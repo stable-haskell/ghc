@@ -6,14 +6,17 @@ import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
@@ -29,6 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Wave 17-2: JSTG region escape analysis and constructor/closure
@@ -37,8 +41,9 @@ import java.util.Set;
  * <p>Scalar-replaces non-escaping {@code Con} values and join-carried
  * constructor state into typed JVM locals at the JSTG level, before
  * {@link Codegen} emission. All analysis and rewriting here is pure JSTG;
- * {@code Codegen} owns exactly one hook (the top of {@code letInline}) that
- * applies {@link #rewriteLet} when {@link #isEnabled}.
+ * {@code Codegen} runs the document-level rewrite once per compilation
+ * ({@link #rewriteDoc}, before its admission/purity/SCC/budget pre-passes)
+ * when {@link #isEnabled}.
  *
  * <p><b>What is virtualized.</b> Three cooperating rewrites, applied in
  * order at every {@code let}:
@@ -214,6 +219,178 @@ public final class RegionEscapeLowering {
     }
   }
 
+  // --------------------------------------- W17-HF2 document-level rewrite
+
+  /**
+   * W17-HF2: V1 inline growth budget. One inlining may add at most this many
+   * fresh JVM slots (two per fresh binder per duplicated call site). The
+   * fragment of a saturated local closure is small ({@code <= 24} body
+   * nodes), but duplicating a binder-heavy body at several sites can still
+   * push an enclosing method past the direct-call frame budget; capping the
+   * growth keeps {@code $direct} admission stable.
+   */
+  static final int MAX_INLINE_ADDED_SLOTS = 64;
+
+  /**
+   * W17-HF2: rewrite every admitted top-level closure body once, before
+   * {@code Codegen} runs its entry-label, purity, SCC, and budget
+   * pre-passes, so every verdict sees the exact JSTG that will be emitted.
+   * Bindings selected by {@code keepExact} (worker/plan/frame/collection
+   * sidecar lanes) keep their exact admitted AST. Top-level binders, rec
+   * flags, and {@code ConRhs} statics are never touched, so admission
+   * verdict keys stay valid. Fail-closed: any inconsistency returns the
+   * input document unchanged (never throws).
+   */
+  public static Doc rewriteDoc(Doc doc, Predicate<Ident> keepExact) {
+    if (!isEnabled()) {
+      return doc;
+    }
+    try {
+      Set<String> taken = collectDocKeys(doc);
+      Map<String, Constructor> ctors = doc.constructors();
+      List<Item> items = new ArrayList<>(doc.bindings().size());
+      boolean changed = false;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          List<Bind> binds = new ArrayList<>(g.binds().size());
+          boolean gchanged = false;
+          for (Bind b : g.binds()) {
+            if (b.rhs() instanceof Closure cl && !keepExact.test(b.binder().id())) {
+              Closure nc = rewriteClosureBody(cl, ctors, taken);
+              gchanged |= nc != cl;
+              binds.add(nc == cl ? b : new Bind(b.binder(), nc));
+              taken.addAll(keysOfClosure(nc));
+            } else {
+              binds.add(b);
+            }
+          }
+          items.add(gchanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+          changed |= gchanged;
+        } else {
+          items.add(item);
+        }
+      }
+      if (!changed) {
+        return doc;
+      }
+      return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+          doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+    } catch (Bail b) {
+      return doc;
+    } catch (RuntimeException e) {
+      return doc;
+    }
+  }
+
+  /** Every binder, free-variable, and constructor key in the document. */
+  private static Set<String> collectDocKeys(Doc doc) {
+    Set<String> out = new LinkedHashSet<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          out.add(b.binder().id().key());
+          if (b.rhs() instanceof Closure cl) {
+            for (Ident v : cl.free()) {
+              out.add(v.key());
+            }
+            for (Binder a : cl.args()) {
+              out.add(a.id().key());
+            }
+            collectKeys(cl.body(), out);
+          } else if (b.rhs() instanceof ConRhs con) {
+            out.add(con.con().key());
+            collectArgKeys(con.args(), out);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Every binder, free-variable, and constructor key in one closure. */
+  private static Set<String> keysOfClosure(Closure cl) {
+    Set<String> out = new LinkedHashSet<>();
+    for (Ident v : cl.free()) {
+      out.add(v.key());
+    }
+    for (Binder a : cl.args()) {
+      out.add(a.id().key());
+    }
+    collectKeys(cl.body(), out);
+    return out;
+  }
+
+  /** Rewrite one closure body: every {@code let} group first, then recurse. */
+  private static Closure rewriteClosureBody(
+      Closure cl, Map<String, Constructor> ctors, Set<String> taken) {
+    Expr nb = rewriteExprDeep(cl.body(), ctors, taken);
+    if (nb == cl.body()) {
+      return cl;
+    }
+    return new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), nb, cl.typeReps(),
+        cl.deadEnd());
+  }
+
+  /**
+   * Deep rewrite of one expression. A {@code let} group runs the standard
+   * per-group pipeline first (the same order on-the-fly emission used: the
+   * outer group before any nested one), the fresh names it minted are
+   * absorbed into {@code taken} (mirroring how emission scope grows), and
+   * then nested closure bodies and the group body are rewritten in turn.
+   */
+  private static Expr rewriteExprDeep(Expr e, Map<String, Constructor> ctors, Set<String> taken) {
+    switch (e) {
+      case LitE ignored -> {
+        return e;
+      }
+      case App ignored -> {
+        return e;
+      }
+      case ConE ignored -> {
+        return e;
+      }
+      case OpE ignored -> {
+        return e;
+      }
+      case TickE t -> {
+        Expr b = rewriteExprDeep(t.body(), ctors, taken);
+        return b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr s = rewriteExprDeep(c.scrut(), ctors, taken);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Expr r = rewriteExprDeep(a.rhs(), ctors, taken);
+          ch |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        return ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        LetE rw = rewriteLet(l, ctors, taken);
+        taken.addAll(keysOfLet(rw));
+        List<Bind> binds = new ArrayList<>(rw.binds().size());
+        boolean ch = rw != l;
+        for (Bind b : rw.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            Closure nc = rewriteClosureBody(cl, ctors, taken);
+            ch |= nc != cl;
+            binds.add(nc == cl ? b : new Bind(b.binder(), nc));
+          } else {
+            binds.add(b);
+          }
+        }
+        Expr nb = rewriteExprDeep(rw.body(), ctors, taken);
+        ch |= nb != rw.body();
+        if (!ch) {
+          return e;
+        }
+        return new LetE(rw.noEscape(), rw.rec(), List.copyOf(binds), nb);
+      }
+    }
+  }
+
   // ---------------------------------------------------------- key utilities
 
   /** Render a fresh local identity key in the canonical binding shape. */
@@ -370,6 +547,29 @@ public final class RegionEscapeLowering {
   private static boolean isSharedNullary(Constructor desc, List<Arg> args) {
     return desc != null && args.isEmpty() && desc.repArity() == 0 && desc.fieldReps() != null
         && desc.fieldReps().isEmpty() && desc.unboxed() == null;
+  }
+
+  /**
+   * W17-HF2: true for the canonical boxed-word seams ({@code I#}/{@code C#}
+   * from {@code GHC.Internal.Types}) that {@code Codegen} lowers to a
+   * concrete {@code new Con.W1} (dynamic payload) or the shared
+   * {@code boxIntW1}/{@code boxCharW1} cache (in-range literal). Mirrors
+   * the {@code Codegen} box-seam gate exactly.
+   */
+  static boolean isBoxSeamCtor(Constructor desc, Ident con) {
+    if (!"ghc-internal".equals(con.unit()) || !"GHC.Internal.Types".equals(con.module())
+        || !"d".equals(con.ns())) {
+      return false;
+    }
+    List<Rep> want = switch (con.name()) {
+      case "I#" -> List.of(Rep.INT);
+      case "C#" -> List.of(Rep.WORD);
+      default -> null;
+    };
+    if (want == null || desc == null || desc.unboxed() != null || desc.fieldReps() == null) {
+      return false;
+    }
+    return desc.fieldReps().equals(want);
   }
 
   /** Tick-transparent scrutinee unwrap. */
@@ -864,6 +1064,16 @@ public final class RegionEscapeLowering {
       return new Decision(Outcome.VIRTUAL, "case-only");
     }
     if (uses.valueExprs.size() == 1) {
+      // W17-HF2: keep the legacy let-bound box for a single-escape I#/C#.
+      // The legacy ConRhs path emits the Wave 16 measured shape (a direct
+      // un-aliased new Con.W1 for dynamic payloads, the shared boxIntW1 seam
+      // for in-range literals), which HotSpot C2 scalar-replaces. Sinking
+      // would re-materialize the box at the escape site through an extra REF
+      // local instead, adding local pressure for zero gain. Case-only
+      // VIRTUAL folds above stay enabled: they delete the box entirely.
+      if (isBoxSeamCtor(desc, con.con())) {
+        return new Decision(Outcome.ESCAPING, "box-seam-legacy");
+      }
       return new Decision(Outcome.SINKABLE, "single-cold-escape");
     }
     return new Decision(Outcome.ESCAPING, "multi-escape");
@@ -1772,6 +1982,19 @@ public final class RegionEscapeLowering {
     if (rewrites.isEmpty()) {
       return let;
     }
+    // W17-HF2: never partially scalarize a multi-join candidate group. When
+    // the group could otherwise lower through the shared state-machine path
+    // (uniform formal lane shapes across members), scalarizing only some
+    // members (or widening them to divergent shapes) would break that
+    // uniformity gate and force one block per join. Either every member
+    // rewrites to the same lane shape, or the whole group keeps its legacy
+    // form. (Multi-join machines set smallFrame=false, so the $direct slot
+    // budget never binds here; width stays tiny because scalarization only
+    // widens kept reference formals into a tag plus at most four word
+    // fields.)
+    if (isMultiJoinCandidate(let) && !uniformScalarization(binds, rewrites)) {
+      return let;
+    }
     GroupRewrite gr = new GroupRewrite(rewrites);
     List<Bind> nbinds = new ArrayList<>(binds.size());
     for (int ji = 0; ji < binds.size(); ji++) {
@@ -1798,6 +2021,102 @@ public final class RegionEscapeLowering {
       }
     }
     return 0;
+  }
+
+  /**
+   * W17-HF2: true when {@code let} is shaped like an admissible multi-join
+   * state-machine group: a recursive no-escape group of two to six closures
+   * with identical formal lane shapes where every member applies at least
+   * one group member. Mirrors the structural gates of the shared
+   * state-machine lowering (which additionally checks register capacity,
+   * node budgets, and tail position at emission and fails closed there).
+   */
+  private static boolean isMultiJoinCandidate(LetE let) {
+    if (!let.noEscape() || !let.rec()) {
+      return false;
+    }
+    int n = let.binds().size();
+    if (n < 2 || n > 6) {
+      return false;
+    }
+    Set<String> group = new LinkedHashSet<>();
+    for (Bind b : let.binds()) {
+      if (!(b.rhs() instanceof Closure)) {
+        return false;
+      }
+      group.add(b.binder().id().key());
+    }
+    List<Byte> shape0 = null;
+    for (Bind b : let.binds()) {
+      List<Byte> s = joinLaneShape(((Closure) b.rhs()).args());
+      if (s == null) {
+        return false;
+      }
+      if (shape0 == null) {
+        shape0 = s;
+      } else if (!shape0.equals(s)) {
+        return false;
+      }
+    }
+    for (Bind b : let.binds()) {
+      Expr body = ((Closure) b.rhs()).body();
+      boolean callsGroup = false;
+      for (String g : group) {
+        if (mentionsBlind(body, g)) {
+          callsGroup = true;
+          break;
+        }
+      }
+      if (!callsGroup) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Per-formal lane kind: 0 void, 1 word, 2 reference; null when mixed. */
+  private static List<Byte> joinLaneShape(List<Binder> formals) {
+    List<Byte> out = new ArrayList<>(formals.size());
+    for (Binder a : formals) {
+      if (isVoidBinder(a)) {
+        out.add((byte) 0);
+      } else if (a.reps().size() != 1) {
+        return null;
+      } else if (a.reps().get(0).isRef()) {
+        out.add((byte) 2);
+      } else {
+        out.add((byte) 1);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W17-HF2: true when every group member rewrote to the same widened lane
+   * shape, so the shared state-machine uniformity gate still sees the group
+   * it would have seen without scalarization.
+   */
+  private static boolean uniformScalarization(List<Bind> binds, Map<String, JoinRewrite> rewrites) {
+    if (rewrites.size() != binds.size()) {
+      return false;
+    }
+    List<Byte> shape0 = null;
+    for (Bind b : binds) {
+      JoinRewrite rw = rewrites.get(b.binder().id().key());
+      if (rw == null) {
+        return false;
+      }
+      List<Byte> s = joinLaneShape(rw.newFormals());
+      if (s == null) {
+        return false;
+      }
+      if (shape0 == null) {
+        shape0 = s;
+      } else if (!shape0.equals(s)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private record JoinRewrite(String joinKey, List<Binder> newFormals,
@@ -2177,6 +2496,106 @@ public final class RegionEscapeLowering {
   }
 
   /**
+   * W17-HF2: distinct binders inlining would newly introduce: every binder
+   * bound in the closure body except its formals (which the beta-reduction
+   * substitutes away). Each surviving binder mints one fresh JVM local per
+   * duplicated call site.
+   */
+  private static int addedBinders(Closure cl) {
+    Set<String> formals = new LinkedHashSet<>();
+    for (Binder a : cl.args()) {
+      formals.add(a.id().key());
+    }
+    Set<String> bound = new LinkedHashSet<>();
+    collectBoundKeys(cl.body(), bound);
+    bound.removeAll(formals);
+    return bound.size();
+  }
+
+  /** Every binder key bound anywhere in {@code e}. */
+  private static void collectBoundKeys(Expr e, Set<String> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App ignored -> {}
+      case ConE ignored -> {}
+      case OpE ignored -> {}
+      case TickE t -> collectBoundKeys(t.body(), out);
+      case CaseE c -> {
+        out.add(c.binder().id().key());
+        collectBoundKeys(c.scrut(), out);
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            out.add(b.id().key());
+          }
+          collectBoundKeys(a.rhs(), out);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          out.add(b.binder().id().key());
+          if (b.rhs() instanceof Closure cl) {
+            for (Binder a : cl.args()) {
+              out.add(a.id().key());
+            }
+            collectBoundKeys(cl.body(), out);
+          }
+        }
+        collectBoundKeys(l.body(), out);
+      }
+    }
+  }
+
+  /**
+   * W17-HF2: true when {@code e} evaluates a call outside tail position
+   * (inside a case scrutinee, transitively), without descending into nested
+   * closure bodies (call sites never live there). Such a call keeps a live
+   * continuation across the call; duplicating binders into this scope would
+   * bloat that continuation's live set.
+   */
+  private static boolean hasNonTailCall(Expr e) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE t -> hasNonTailCall(t.body());
+      case CaseE c -> {
+        if (hasCallUnder(c.scrut())) {
+          yield true;
+        }
+        boolean found = false;
+        for (Alt a : c.alts()) {
+          found |= hasNonTailCall(a.rhs());
+        }
+        yield found;
+      }
+      case LetE l -> hasNonTailCall(l.body());
+    };
+  }
+
+  /** True when {@code e} contains any application, never crossing a closure. */
+  private static boolean hasCallUnder(Expr e) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App ignored -> true;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE t -> hasCallUnder(t.body());
+      case CaseE c -> {
+        if (hasCallUnder(c.scrut())) {
+          yield true;
+        }
+        boolean found = false;
+        for (Alt a : c.alts()) {
+          found |= hasCallUnder(a.rhs());
+        }
+        yield found;
+      }
+      case LetE l -> hasCallUnder(l.body());
+    };
+  }
+
+  /**
    * Virtualize non-recursive local closures that are only ever
    * saturated-called locally: beta-reduce at each call site (bounded by
    * {@link #MAX_INLINE_NODES} body nodes and {@link #MAX_INLINE_SITES} call
@@ -2243,6 +2662,23 @@ public final class RegionEscapeLowering {
       if (acc.refused || acc.sites.size() > MAX_INLINE_SITES) {
         laterFinal.add(0, b);
         continue;
+      }
+      // W17-HF2: slot/frame guard. Beta-reducing the closure duplicates its
+      // binder-heavy body at every call site, which can push the enclosing
+      // method past the direct-call frame budget and disqualify the
+      // enclosing function and its call sites from $direct. A binder-free
+      // body (straight-line primop/con code, like a bump helper) adds no
+      // locals and always inlines. Otherwise cap the fresh-slot growth and
+      // refuse when the target body already evaluates calls outside tail
+      // position, where the duplicated binders would bloat the live
+      // continuation state at those call sites.
+      int added = addedBinders(cl);
+      if (added > 0) {
+        if ((long) acc.sites.size() * added * 2 > MAX_INLINE_ADDED_SLOTS
+            || hasNonTailCall(bodyFinal)) {
+          laterFinal.add(0, b);
+          continue;
+        }
       }
       Map<String, Ident> cbodyIdents = new LinkedHashMap<>();
       for (Binder f : cl.args()) {

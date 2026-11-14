@@ -42,7 +42,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * the waiter). The converse queue invariant — a non-{@link Contended}
  * state implies every queue is empty — lets the fast path skip the queue
  * check entirely. The cell returns to the flat word via {@link
- * #maybeUninstallLocked} whenever the queues drain.
+ * #maybeUninstallLocked} once the queues stay drained past the W17-HF1
+ * hysteresis bound (one sticky {@link Contended} episode per cell,
+ * allocated at most once and reused across episodes).
  *
  * <p>Blocking uses {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
  * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
@@ -58,16 +60,31 @@ public final class MVar implements Blocker {
   /**
    * Slow-path cell: installed (by CAS under the monitor) before the first
    * waiter of an episode is enqueued, and uninstalled back to the flat
-   * word when the queues drain. Guarded by the per-MVar monitor, except
-   * that lock-free fast paths read it with acquire (any {@link Contended}
-   * observation forces the slow path). {@code val} is the stored payload
-   * in encoded form ({@link #NULL_VALUE} for null) when {@code full}, and
-   * null when empty.
+   * word once the queues stay drained past the hysteresis bound. Guarded by
+   * the per-MVar monitor, except that lock-free fast paths read it with
+   * acquire (any {@link Contended} observation forces the slow path).
+   * {@code val} is the stored payload in encoded form ({@link #NULL_VALUE}
+   * for null) when {@code full}, and null when empty.
+   *
+   * <p>W17-HF1: a single sticky instance per {@link MVar}, allocated lazily
+   * on first contention and reused across uninstall/reinstall episodes, so
+   * strict-alternation ping-pong allocates no per-round episode object.
+   * {@code emptyHandOffs} counts consecutive drained hand-offs (reset
+   * whenever a waiter queues); the episode uninstalls only at {@link
+   * #UNINSTALL_HYSTERESIS}, keeping hot contended cells allocation-free
+   * while uncontended cells still return to the lock-free flat word.
    */
   private static final class Contended {
     Object val;
     boolean full;
+    int emptyHandOffs;
   }
+
+  /**
+   * Consecutive drained hand-offs before a {@link Contended} episode
+   * uninstalls back to the flat word (W17-HF1 hysteresis).
+   */
+  private static final int UNINSTALL_HYSTERESIS = 64;
 
   static {
     try {
@@ -103,6 +120,15 @@ public final class MVar implements Blocker {
    * where a concurrent fast path could interleave).
    */
   private volatile Object state = EMPTY;
+  /**
+   * Sticky episode cell (W17-HF1): allocated at most once per {@link MVar},
+   * on first contention under the monitor, and reused across
+   * uninstall/reinstall episodes. Reuse is ABA-safe: lock-free fast paths
+   * only CAS against flat words ({@code EMPTY} or a non-{@link Contended}
+   * payload, never a stale episode), and every slow path re-reads {@link
+   * #state} under the monitor before acting on the episode it observes.
+   */
+  private Contended contended;
   // Wave 7: waiter queues are lazy — an uncontended MVar holds no queue
   // objects at all (each ArrayDeque would otherwise allocate an Object[16]
   // on construction). Queues are allocated on first enqueue via the
@@ -194,7 +220,9 @@ public final class MVar implements Blocker {
    * lock-free {@code put}/{@code take} that won the word first makes this
    * fail, and the caller re-reads the new flat value instead of
    * overwriting it (zero lost wakeups, zero lost updates). Retries until
-   * the install wins or the state is already {@link Contended}.
+   * the install wins or the state is already {@link Contended}. Reuses the
+   * sticky {@link #contended} instance: at most one episode object per
+   * {@link MVar} lifetime, never one per round.
    */
   private Contended ensureContendedLocked() {
     for (;;) {
@@ -202,7 +230,11 @@ public final class MVar implements Blocker {
       if (s instanceof Contended c) {
         return c;
       }
-      Contended c = new Contended();
+      Contended c = contended;
+      if (c == null) {
+        c = new Contended();
+        contended = c;
+      }
       if (s == EMPTY) {
         c.full = false;
         c.val = null;
@@ -211,21 +243,36 @@ public final class MVar implements Blocker {
         c.val = s;
       }
       if (STATE.compareAndSet(this, s, c)) {
+        c.emptyHandOffs = 0;
         return c;
       }
     }
   }
 
   /**
-   * Return to the flat word when the queues drained (caller holds the
+   * Return to the flat word once the queues stay drained past {@link
+   * #UNINSTALL_HYSTERESIS} consecutive drained hand-offs (caller holds the
    * monitor). A stale {@link Contended} observation by a lock-free path
    * only costs a slow-path trip (correctness is re-checked under the
-   * monitor), so a release store suffices.
+   * monitor), so a release store suffices. On uninstall the episode is
+   * scrubbed ({@code val}/{@code full}/{@code emptyHandOffs} cleared under
+   * the monitor before publication) so no dead closure stays referenced
+   * (INV-HEAP-002); no lock-free reader ever reads {@code c.val} or {@code
+   * c.full} outside the monitor — the only unmonitored episode read is the
+   * racy full/empty observer in {@link #isFull}, which was already racy
+   * with in-episode hand-off mutation before this change.
    */
   private void maybeUninstallLocked() {
     Object s = state;
     if (s instanceof Contended c && queuesEmpty()) {
-      STATE.setRelease(this, c.full ? c.val : EMPTY);
+      if (++c.emptyHandOffs < UNINSTALL_HYSTERESIS) {
+        return;
+      }
+      Object flat = c.full ? c.val : EMPTY;
+      c.val = null;
+      c.full = false;
+      c.emptyHandOffs = 0;
+      STATE.setRelease(this, flat);
     }
   }
 
@@ -1094,6 +1141,12 @@ public final class MVar implements Blocker {
    * {@link Fiber#park} faults loudly when {@code f.next} is missing that.
    */
   private int parkLocked(Fiber f, ArrayDeque<Waiter> q, boolean reader, String traceLine) {
+    // A queued waiter restarts the uninstall hysteresis (caller holds the
+    // per-MVar monitor, so the episode counter cannot race a hand-off).
+    Object s = state;
+    if (s instanceof Contended c) {
+      c.emptyHandOffs = 0;
+    }
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.MVAR,

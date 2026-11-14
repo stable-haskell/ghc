@@ -10,6 +10,68 @@ package ghcjvm.rts;
  * descriptor, attached once under a volatile write before publication.
  */
 public final class Info {
+  /**
+   * Precomputed unwind class (W17-HF1): {@link #UNWIND_NORMAL} for ordinary
+   * default-unwind frames, {@link #UNWIND_SPECIAL} for frames whose {@link
+   * Code#unwind} runs an effect beyond pop-and-raise, {@link #UNWIND_CATCH}
+   * for {@code CatchFrame} handlers. Computed once in the canonical
+   * constructor from {@code (code, kind)} so {@link Fiber#pushInfo} checks a
+   * single byte with zero reflection, zero string compares, and zero virtual
+   * calls on the hot call path.
+   */
+  public static final byte UNWIND_NORMAL = 0;
+  public static final byte UNWIND_SPECIAL = 1;
+  public static final byte UNWIND_CATCH = 2;
+
+  /** The precomputed unwind class of this descriptor (see above). */
+  public final byte unwindKind;
+
+  /**
+   * Code-class to unwind-class table. Keyed by exact {@code Class} (plus the
+   * {@link AnnotateStackFrame} family via assignability, mirroring {@code
+   * instanceof}), never by {@link Info} identity: every singleton unwind
+   * {@link Code} is final with a private constructor and a single instance,
+   * so exact-class membership coincides with the old identity audit on every
+   * descriptor the RTS can build. {@link Abi#STOP} kind is handled in the
+   * constructor (per-arity descriptors share one {@link Code}).
+   *
+   * <p>CRITICAL {@code <clinit>} SAFETY: {@link #computeValue} touches only
+   * class literals (never an active use, so no initialization), {@link
+   * Class#isAssignableFrom} (no initialization), and {@link Class#getName}
+   * string compares. It never calls {@code ThunkUpdate.frame()}, {@code
+   * CatchFrame.frame()}, or any other {@code frame()} accessor: those run
+   * during their holder's own {@code <clinit>}, which is what constructs
+   * this {@link Info} in the first place.
+   */
+  private static final ClassValue<Byte> CODE_UNWIND_KIND =
+      new ClassValue<>() {
+        @Override
+        protected Byte computeValue(Class<?> c) {
+          String n = c.getName();
+          if ("ghcjvm.rts.ApStack$ResumeMarker".equals(n)
+              || "ghcjvm.rts.Scheduler$FinalizerReturn".equals(n)) {
+            return UNWIND_SPECIAL;
+          }
+          if (c == CatchFrame.class || "ghcjvm.rts.CatchFrame$Compiled".equals(n)) {
+            return UNWIND_CATCH;
+          }
+          if (c == ThunkUpdate.class
+              || c == MaskFrame.class
+              || c == AtomicallyFrame.class
+              || c == AtomicallyRestartFrame.class
+              || c == CatchRetryFrame.class
+              || c == CatchStmFrame.class
+              || c == UnderflowFrame.class
+              || c == StmCatchOps.R0Seed.class
+              || c == Thunk.EnterUpdatee.class
+              || c == AsyncResume.class
+              || AnnotateStackFrame.class.isAssignableFrom(c)) {
+            return UNWIND_SPECIAL;
+          }
+          return UNWIND_NORMAL;
+        }
+      };
+
   /** The Code instance holding the block; null for a constructor. */
   public final Code code;
   /** The block label within {@link #code}. */
@@ -356,6 +418,7 @@ public final class Info {
     this.refSlots = refSlots;
     this.tag = tag;
     this.captureWordsFullWidth = captureWordsFullWidth;
+    this.unwindKind = kind == Abi.STOP ? UNWIND_SPECIAL : unwindKindFor(code);
     this.isStaticPtrCon = "GHC.Internal.StaticPtr.StaticPtr".equals(name)
         || (name != null && name.endsWith(":GHC.Internal.StaticPtr.StaticPtr"));
     this.isIntLikeCon =
@@ -372,6 +435,17 @@ public final class Info {
     }
     this.semanticReps = semanticReps == null ? null : semanticReps.clone();
     this.chargeBytes = chargeBytesOf(kind, wordArgs, refArgs, this.fieldReps, this.semanticReps);
+  }
+
+  /**
+   * Classify {@code code} for {@link #unwindKind}: null code (constructors)
+   * is ordinary; otherwise one {@link ClassValue} lookup per distinct class.
+   */
+  private static byte unwindKindFor(Code code) {
+    if (code == null) {
+      return UNWIND_NORMAL;
+    }
+    return CODE_UNWIND_KIND.get(code.getClass());
   }
 
   /**

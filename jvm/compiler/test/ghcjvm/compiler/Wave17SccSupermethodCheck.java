@@ -960,8 +960,16 @@ public final class Wave17SccSupermethodCheck {
    * ({@code 1_000_000} transitions) with the supermethod on vs off. The
    * hot cross-function tails stay in one JVM method (goto) when enabled
    * and bounce through the {@code Dispatcher} when disabled.
+   *
+   * <p>W17-HF2: the base case boxes the accumulator once per run so the
+   * members stay allocating (and hence SCC-owned) now that mutual/self
+   * {@code $pureRec} recursion is excluded from {@code scc$} plans. The
+   * hot countdown loop itself is unchanged primop word arithmetic, and the
+   * driver unboxes, so the measured transitions and all assertions below
+   * keep their meaning.
    */
   private static Doc benchDoc(String module) {
+    Ident box = boxId(module);
     Ident a = gid("u", module, "tA");
     Ident b = gid("u", module, "tB");
     Ident c = gid("u", module, "tC");
@@ -972,19 +980,30 @@ public final class Wave17SccSupermethodCheck {
     Ident t = lid("w17pt");
     Ident nm = lid("w17pnm");
     Ident ap = lid("w17pap");
+    Ident w = lid("w17pw");
+    Ident v = lid("w17pv");
     java.util.function.BiFunction<Ident, Expr, Expr> stepTo = (target, cont) -> primCase(
         varLitOp("-#", n, "1"), nm,
         defaultAlt(primCase(varLitOp("+#", acc, "1"), ap,
             defaultAlt(new App(target, List.of(new VarArg(nm), new VarArg(ap)))))));
-    Bind aBind = fun(a, List.of(localBinder(n, INT), localBinder(acc, INT)), INT,
-        ifOne(varLitOp("==#", n, "0"), t, new App(acc, List.of()), stepTo.apply(b, null)));
-    Bind bBind = fun(b, List.of(localBinder(n, INT), localBinder(acc, INT)), INT,
-        ifOne(varLitOp("==#", n, "0"), t, new App(acc, List.of()), stepTo.apply(c, null)));
-    Bind cBind = fun(c, List.of(localBinder(n, INT), localBinder(acc, INT)), INT,
-        ifOne(varLitOp("==#", n, "0"), t, new App(acc, List.of()), stepTo.apply(a, null)));
+    Bind aBind = fun(a, List.of(localBinder(n, INT), localBinder(acc, INT)), LIFTED,
+        ifOne(varLitOp("==#", n, "0"), t,
+            new ConE(box, List.of(new VarArg(acc)), List.of(INT)),
+            stepTo.apply(b, null)));
+    Bind bBind = fun(b, List.of(localBinder(n, INT), localBinder(acc, INT)), LIFTED,
+        ifOne(varLitOp("==#", n, "0"), t,
+            new ConE(box, List.of(new VarArg(acc)), List.of(INT)),
+            stepTo.apply(c, null)));
+    Bind cBind = fun(c, List.of(localBinder(n, INT), localBinder(acc, INT)), LIFTED,
+        ifOne(varLitOp("==#", n, "0"), t,
+            new ConE(box, List.of(new VarArg(acc)), List.of(INT)),
+            stepTo.apply(a, null)));
     Bind goBind = fun(go, List.of(localBinder(dum, INT)), INT,
-        new App(a, List.of(new VarArg(dum), new LitArg(intLit("0")))));
-    Map<String, Constructor> ctors = Map.of();
+        new CaseE(new App(a, List.of(new VarArg(dum), new LitArg(intLit("0")))),
+            localBinder(w, LIFTED), new AltType("alg", 0, null, null),
+            List.of(new Alt("data", box, null, List.of(localBinder(v, INT)),
+                new App(v, List.of())))));
+    Map<String, Constructor> ctors = Map.of(box.key(), boxCtor(module));
     return docOf(module, List.of(new BindGroup(true, List.of(aBind, bBind, cBind)),
         new BindGroup(false, List.of(goBind))), ctors);
   }
