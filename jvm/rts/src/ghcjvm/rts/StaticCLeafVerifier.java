@@ -32,10 +32,15 @@ package ghcjvm.rts;
  *       {@code syscall}, {@code sysenter}, {@code int} on x86_64).</li>
  *   <li>Zero direct or indirect calls/tail-calls ({@code bl}, {@code blr},
  *       {@code br} except {@code ret} {@code 0xd65f03c0} on ARM64; {@code
- *       call}, indirect {@code jmp} on x86_64). Only {@code ret} ({@code
- *       0xc3}, plus {@code ret imm16}) and forward in-function short/near
+ *       call}, {@code ret imm16}, indirect {@code jmp} on x86_64). Only
+ *       {@code ret} ({@code 0xc3}) and forward in-function short/near
  *       conditional/unconditional branches within {@code [symStart,
- *       symEnd)}.</li>
+ *       symEnd)} targeting a decoded instruction boundary.</li>
+ *   <li>Every reachable path ends at a {@code ret} inside {@code [symStart,
+ *       symEnd)}: execution can never fall off the symbol end into the next
+ *       symbol. Trailing architectural {@code nop} padding after the final
+ *       {@code ret} (real {@code cc -O2} alignment) stays accepted; on
+ *       x86_64 any other unreachable instruction fails closed.</li>
  *   <li>Zero backward branches (strictly forward branches inside {@code
  *       [symStart, symEnd)}: provably terminating in {@code <= 128}
  *       instructions).</li>
@@ -616,7 +621,9 @@ public final class StaticCLeafVerifier {
    * {@code ret} {@code 0xd65f03c0}, and strictly forward in-range branches
    * ({@code b}, {@code b.cond} with {@code cond != NV}, {@code cbz}/{@code
    * cbnz}, {@code tbz}/{@code tbnz}) targeting an instruction boundary
-   * inside {@code [symStart, symEnd)}.
+   * inside {@code [symStart, symEnd)}. Every reachable path must end at a
+   * {@code ret} inside the range (no fall off {@code symEnd}); {@code nop}
+   * padding after the final {@code ret} stays accepted.
    *
    * <p>Rejected: {@code bl}/{@code blr}/{@code br} (except exact {@code
    * ret}), {@code svc}/{@code hvc}/{@code smc}/{@code brk}/{@code hlt} and
@@ -632,11 +639,23 @@ public final class StaticCLeafVerifier {
     }
     int count = 0;
     int off = 0;
+    // Forward-branch targets seen so far. All branches are strictly forward,
+    // so isBranchTarget[curRel] is final by the time the scan reaches it.
+    boolean[] isBranchTarget = new boolean[len];
+    // True once an unconditional ret (or an unconditional forward branch past
+    // straight-line code) ends every reachable path decoded so far; reset to
+    // false whenever the scan reaches a reachable instruction (entry or a
+    // recorded branch target). Required true at symEnd: otherwise a reachable
+    // path falls off the symbol end into the adjacent symbol.
+    boolean terminated = false;
     while (off + 4 <= len) {
       if (++count > MAX_INSN_COUNT) {
         return false;
       }
       int o = off;
+      if (o == 0 || isBranchTarget[o]) {
+        terminated = false; // reachable: entry or a forward-branch target
+      }
       int op =
           (code[o] & 0xFF)
               | ((code[o + 1] & 0xFF) << 8)
@@ -645,7 +664,8 @@ public final class StaticCLeafVerifier {
       off += 4;
       long pc = symStart + o;
       if (op == 0xD65F03C0) {
-        continue; // ret
+        terminated = true; // ret
+        continue;
       }
       int top = op >>> 24;
       // --- forward branches (strictly forward, in-range, aligned) ---
@@ -654,6 +674,8 @@ public final class StaticCLeafVerifier {
         if (delta <= 0 || !inRangeArm(pc + delta, symStart, symEnd)) {
           return false;
         }
+        isBranchTarget[(int) (pc + delta - symStart)] = true;
+        terminated = true; // unconditional forward branch
         continue;
       }
       if ((op & 0xFF000010) == 0x54000000) { // b.cond
@@ -664,6 +686,7 @@ public final class StaticCLeafVerifier {
         if (delta <= 0 || !inRangeArm(pc + delta, symStart, symEnd)) {
           return false;
         }
+        isBranchTarget[(int) (pc + delta - symStart)] = true;
         continue;
       }
       if ((op & 0x7F000000) == 0x34000000 || (op & 0x7F000000) == 0x35000000) {
@@ -671,6 +694,7 @@ public final class StaticCLeafVerifier {
         if (delta <= 0 || !inRangeArm(pc + delta, symStart, symEnd)) {
           return false;
         }
+        isBranchTarget[(int) (pc + delta - symStart)] = true;
         continue;
       }
       if ((op & 0x7F000000) == 0x36000000 || (op & 0x7F000000) == 0x37000000) {
@@ -678,6 +702,7 @@ public final class StaticCLeafVerifier {
         if (delta <= 0 || !inRangeArm(pc + delta, symStart, symEnd)) {
           return false;
         }
+        isBranchTarget[(int) (pc + delta - symStart)] = true;
         continue;
       }
       // --- hard rejects: calls, traps, system, PC-relative, literals ---
@@ -762,6 +787,9 @@ public final class StaticCLeafVerifier {
       }
       return false;
     }
+    if (!terminated) {
+      return false; // a reachable path falls off symEnd into the next symbol
+    }
     return off == len && count >= 1;
   }
 
@@ -778,18 +806,27 @@ public final class StaticCLeafVerifier {
    * movsx}/{@code add}/{@code sub}/{@code imul}/{@code xor}/{@code and}/
    * {@code or}/{@code shl}/{@code shr}/{@code sar}/{@code cmp}/{@code
    * test}/{@code cmovcc}/{@code setcc}/{@code push}/{@code pop}/{@code nop}
-   * /{@code endbr64}, forward in-range {@code jcc}/{@code jmp} rel8/rel32,
-   * and {@code ret} ({@code 0xc3}, {@code ret imm16}).
+   * /{@code endbr64}, forward in-range {@code jcc}/{@code jmp} rel8/rel32
+   * targeting a decoded instruction boundary, and {@code ret} ({@code 0xc3}).
+   *
+   * <p>Every reachable path must end at a {@code ret} inside the range (no
+   * fall off {@code symEnd}); {@code nop} padding after the final {@code
+   * ret} stays accepted. Bytes skipped by an unconditional jump that no
+   * branch targets never execute, and their linear decode is not canonical
+   * under variable-length encoding, so only architectural nops may be
+   * unreachable.
    *
    * <p>Rejected: {@code lock}/{@code rep} prefixes (unbounded string ops),
    * all segment prefixes (including {@code %fs:}/{@code %gs:} TLS),
    * address-size prefix, VEX/EVEX, RIP-relative operands ({@code mod == 00
    * && rm == 101}, including SIB {@code base == 101}), {@code call}
-   * (direct, far, and {@code /2 /3} group forms) and indirect {@code jmp},
+   * (direct, far, and {@code /2 /3} group forms), {@code ret imm16} (not a
+   * SysV C ABI return), indirect {@code jmp},
    * {@code syscall}/{@code sysenter}/{@code int}/{@code hlt}/{@code
    * cli}/{@code sti}, port I/O, string ops, {@code loop}/{@code jcxz},
    * {@code div}/{@code idiv} (faulting), atomic/adc/sbb (carry-chain), any
-   * backward or out-of-range branch, and every unknown opcode.
+   * backward, out-of-range, or mid-instruction branch target, and every
+   * unknown opcode.
    */
   static boolean scanX86(byte[] code, long symStart, long symEnd) {
     int len = code.length;
@@ -798,11 +835,35 @@ public final class StaticCLeafVerifier {
     }
     int count = 0;
     int ip = 0;
+    // Decoded instruction starts. All forward-branch targets must land on
+    // one: otherwise the runtime decodes a different (possibly privileged)
+    // instruction stream than the linear scan validated.
+    boolean[] isInsnStart = new boolean[len];
+    // Forward-branch targets seen so far. All branches are strictly forward,
+    // so isBranchTarget[curRel] is final by the time the scan reaches it.
+    boolean[] isBranchTarget = new boolean[len];
+    // Per-start edge records for the post-pass reachability check: 0 plain
+    // fall-through, 1 conditional branch, 2 unconditional branch, 3 ret.
+    byte[] kind = new byte[len];
+    int[] branchTarget = new int[len];
+    // Architectural nops (0x90, endbr64): the only instructions allowed to
+    // be unreachable (real cc -O2 post-ret alignment padding).
+    boolean[] nopLike = new boolean[len];
+    // True once an unconditional ret (or an unconditional forward branch past
+    // straight-line code) ends every reachable path decoded so far; reset to
+    // false whenever the scan reaches a reachable instruction (entry or a
+    // recorded branch target). Required true at symEnd: otherwise a reachable
+    // path falls off the symbol end into the adjacent symbol.
+    boolean terminated = false;
     while (ip < len) {
       if (++count > MAX_INSN_COUNT) {
         return false;
       }
       int insnStart = ip;
+      isInsnStart[insnStart] = true;
+      if (insnStart == 0 || isBranchTarget[insnStart]) {
+        terminated = false; // reachable: entry or a forward-branch target
+      }
       long pcStart = symStart + insnStart;
       // endbr64 (the one F3-prefixed instruction we allow).
       if (ip + 4 <= len
@@ -811,6 +872,7 @@ public final class StaticCLeafVerifier {
           && u(code, ip + 2) == 0x1E
           && u(code, ip + 3) == 0xFA) {
         ip += 4;
+        nopLike[insnStart] = true;
         continue;
       }
       boolean rexW = false;
@@ -847,18 +909,19 @@ public final class StaticCLeafVerifier {
       int op = u(code, ip++);
       switch (op) {
         case 0xC3 -> { // ret
+          kind[insnStart] = 3;
+          terminated = true;
           continue;
         }
-        case 0xC2 -> { // ret imm16
-          if (!skip(code, len, ip, 2)) {
-            return false;
-          }
-          ip += 2;
-          continue;
+        case 0xC2 -> {
+          return false; // ret imm16 is not a SysV C ABI return
         }
         case 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
             0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F,
             0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97 -> {
+          if (op == 0x90) {
+            nopLike[insnStart] = true;
+          }
           continue; // push/pop reg, nop + xchg-eax nops
         }
         case 0x6A -> { // push imm8
@@ -902,6 +965,14 @@ public final class StaticCLeafVerifier {
           if (!fwdOk(symStart, symEnd, symStart + ip, rel)) {
             return false;
           }
+          int target = (int) (ip + rel);
+          isBranchTarget[target] = true;
+          if (op == 0xEB) {
+            kind[insnStart] = 2;
+            terminated = true; // unconditional forward branch
+          } else {
+            kind[insnStart] = 1;
+          }
           continue;
         }
         case 0xE9 -> { // jmp rel32
@@ -913,6 +984,10 @@ public final class StaticCLeafVerifier {
           if (!fwdOk(symStart, symEnd, symStart + ip, rel)) {
             return false;
           }
+          int target = (int) (ip + rel);
+          isBranchTarget[target] = true;
+          kind[insnStart] = 2;
+          terminated = true; // unconditional forward branch
           continue;
         }
         case 0x0F -> {
@@ -929,6 +1004,9 @@ public final class StaticCLeafVerifier {
             if (!fwdOk(symStart, symEnd, symStart + ip, rel)) {
               return false;
             }
+            int target = (int) (ip + rel);
+            isBranchTarget[target] = true;
+            kind[insnStart] = 1;
             continue;
           }
           if ((ext >= 0x40 && ext <= 0x4F)
@@ -1039,6 +1117,66 @@ public final class StaticCLeafVerifier {
         default -> {
           return false; // call/div/atomic/io/string/sys + unknown
         }
+      }
+    }
+    // Gate 1 (finding 1): every forward-branch target must be a decoded
+    // instruction boundary. A target in the middle of an instruction (e.g.
+    // inside an imm32) would execute a different instruction stream than the
+    // linear scan validated.
+    for (int s = 0; s < len; s++) {
+      if (isBranchTarget[s] && !isInsnStart[s]) {
+        return false;
+      }
+    }
+    // Gate 2 (finding 2): a reachable path must never fall off symEnd into
+    // the adjacent symbol: every reachable path ends at ret inside the range.
+    if (!terminated) {
+      return false;
+    }
+    // Gate 3: instruction ends are derived from the decoded starts, then
+    // reachability is walked from the entry over the decoded edges.
+    int[] insnEnd = new int[len];
+    int prev = -1;
+    for (int s = 0; s <= len; s++) {
+      if (s == len || isInsnStart[s]) {
+        if (prev >= 0) {
+          insnEnd[prev] = s;
+        }
+        prev = s;
+      }
+    }
+    boolean[] reachable = new boolean[len];
+    java.util.ArrayDeque<Integer> work = new java.util.ArrayDeque<>();
+    reachable[0] = true;
+    work.add(0);
+    while (!work.isEmpty()) {
+      int s = work.removeFirst();
+      int e = insnEnd[s];
+      if (kind[s] == 3) {
+        continue; // ret: no successor
+      }
+      if (kind[s] == 1 || kind[s] == 2) {
+        int t = branchTarget[s];
+        if (t >= 0 && t < len && isInsnStart[t] && !reachable[t]) {
+          reachable[t] = true;
+          work.add(t);
+        }
+        if (kind[s] == 2) {
+          continue; // unconditional branch: no fall-through successor
+        }
+      }
+      if (e < len && !reachable[e]) {
+        reachable[e] = true;
+        work.add(e);
+      }
+    }
+    // Bytes skipped by an unconditional jump (or trailing after ret) that no
+    // branch targets never execute, and their linear decode is not canonical
+    // under variable-length encoding: only architectural nops (real cc -O2
+    // post-ret alignment padding) may be unreachable.
+    for (int s = 0; s < len; s++) {
+      if (isInsnStart[s] && !reachable[s] && !nopLike[s]) {
+        return false;
       }
     }
     return count >= 1 && count <= MAX_INSN_COUNT;
