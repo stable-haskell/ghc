@@ -2100,9 +2100,8 @@ public final class MallocOps {
     }
 
     static SmallSpan ofBytes(byte[] bytes, long base, long n) {
-      java.lang.foreign.MemorySegment view =
-          java.lang.foreign.MemorySegment.ofArray(bytes).asSlice(base, Math.min(n, bytes.length - base));
-      return new SmallSpan(null, view, 0L, bytes, null, n);
+      return new SmallSpan(
+          null, java.lang.foreign.MemorySegment.ofArray(bytes), base, bytes, null, n);
     }
 
     static SmallSpan ofByteArray(ByteArray ba, long n) {
@@ -2133,6 +2132,9 @@ public final class MallocOps {
       if (ba != null) {
         ba.writeInt8((int) i, v);
         return;
+      }
+      if (bytes != null) {
+        throw new IllegalStateException("REFUSED: mem* write to a STATIC span");
       }
       seg.set(java.lang.foreign.ValueLayout.JAVA_BYTE, base + i, v);
     }

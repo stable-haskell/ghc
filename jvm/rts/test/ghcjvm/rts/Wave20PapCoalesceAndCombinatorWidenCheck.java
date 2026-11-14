@@ -57,6 +57,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     papExtendSinglePass();
     combinatorWide11();
     combinatorWide02();
+    combinatorWideDictIdentity();
     combinatorWideGuardsAndRelease();
     combinatorGating();
     System.out.println("wave20-pap-coalesce-and-combinator-widen " + checks);
@@ -313,7 +314,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     int st = PapSpecializer.tryEnterRef(f2, papRW, marker);
     if (FAST) {
       check("w20-11rw-return", st == Abi.RETURN);
-      check("w20-11rw-lanes", W20CombWRR.seen0 == methodPap && W20CombWRR.seen1 == marker
+      check("w20-11rw-lanes", W20CombWRR.seen0 == dict && W20CombWRR.seen1 == marker
           && W20CombWRR.seenW == w && W20CombWRR.calls == 1);
       check("w20-11rw-no-bounce", f2.next == null);
     } else {
@@ -343,7 +344,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     int stWR = CombinatorSpecializer.tryExtractRef(fiber(), papWR, marker);
     if (FAST) {
       check("w20-11wr-direct", stWR == Abi.RETURN);
-      check("w20-11wr-lanes", W20CombWRR.seenW == w && W20CombWRR.seen0 == methodPap
+      check("w20-11wr-lanes", W20CombWRR.seenW == w && W20CombWRR.seen0 == dict
           && W20CombWRR.seen1 == marker);
     } else {
       check("w20-11wr-direct", stWR == CombinatorSpecializer.MISS);
@@ -384,7 +385,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     int st = PapSpecializer.tryEnterRef(f2, pap, marker);
     if (FAST) {
       check("w20-02-return", st == Abi.RETURN);
-      check("w20-02-lanes", W20CombRRR.seen0 == methodPap && W20CombRRR.seen1 == x
+      check("w20-02-lanes", W20CombRRR.seen0 == dict && W20CombRRR.seen1 == x
           && W20CombRRR.seen2 == marker && W20CombRRR.calls == 1);
       check("w20-02-no-bounce", f2.next == null);
     } else {
@@ -397,6 +398,64 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
       check("w20-02-direct", st2 == CombinatorSpecializer.MISS);
     }
     check("w20-02-hits", CombinatorSpecializer.cloneHits() > hitsBefore);
+  }
+
+  /**
+   * Wide-shape {@code r0} identity regression: a {@code (1, 1)}
+   * dictionary-consuming combinator (casts {@code r0} to {@link Con},
+   * extracts and invokes {@code dict.ref(slot)}) runs past {@link
+   * PapSpecializer#HOT_THRESHOLD} plus 50 calls. Pre-fix, every post-hot
+   * FAST call threw {@link ClassCastException} (the widened clone
+   * substituted the method {@link Pap} for the {@link Con} dictionary);
+   * post-fix both modes agree with {@link Pap#enterWithRef} ({@code r0 ==
+   * dict}).
+   */
+  private static void combinatorWideDictIdentity() throws Throwable {
+    W20DictComb combCode = new W20DictComb();
+    Info combFun = funInfo("w20-dict-comb", combCode, 65, 1, 2, 3);
+    Info methodFun = funInfo("w20-dict-method", W20DictStep.CODE, 66, 0, 1, 1);
+    Info dictInfo = Info.constructor("W20DictCombDict", 1, new byte[] {Abi.REP_REF});
+    Pap methodPap = Pap.ofFunction(methodFun);
+    Con dict = new Con.R1(dictInfo, methodPap);
+    Object marker = new Object();
+    long w = 0x65L;
+    Pap pap = Pap.ofW1R1(Pap.descriptor("w20-dict-pap"), combFun, w, dict,
+        new byte[] {Abi.REP_REF, Abi.REP_INT}, 1);
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 50; i++) {
+      Fiber g = fiber();
+      int st = PapSpecializer.tryEnterRef(g, pap, marker);
+      if (!scalarHotOk(st)) {
+        throw new AssertionError("w20-dict status=" + st);
+      }
+      if (FAST && st == Abi.RETURN && !"w20-c65".equals(g.r[0])) {
+        throw new AssertionError("w20-dict i=" + i + " result=" + g.r[0]);
+      }
+    }
+    check("w20-dict-clone", CombinatorSpecializer.hiddenClassFor(
+            CombinatorSpecializer.Kind.EXTRACT, combFun, dictInfo, 0, methodFun, 1, 1)
+        != null);
+    W20DictComb.reset();
+    W20DictStep.reset();
+    Fiber f2 = fiber();
+    f2.next = null;
+    int st = PapSpecializer.tryEnterRef(f2, pap, marker);
+    if (FAST) {
+      check("w20-dict-return", st == Abi.RETURN);
+      // FAST agrees with !FAST: r0 is the Con dictionary itself.
+      check("w20-dict-r0", W20DictComb.seenDict == dict);
+      check("w20-dict-method", W20DictComb.seenMethod == methodPap
+          && W20DictStep.seenX == marker && W20DictStep.calls == 1);
+      check("w20-dict-lanes", W20DictComb.seenW == w && W20DictComb.seenArg == marker
+          && W20DictComb.calls == 1);
+      check("w20-dict-result", "w20-c65".equals(f2.r[0]));
+      check("w20-dict-no-bounce", f2.next == null);
+    } else {
+      check("w20-dict-return", st == Abi.CONTINUE || st == PapSpecializer.MISS);
+      if (st == Abi.CONTINUE) {
+        check("w20-dict-regs", f2.next == combFun && f2.r[0] == dict && f2.r[1] == marker
+            && f2.w[0] == w);
+      }
+    }
   }
 
   /** Drive one wide pattern past the hot threshold through both consult paths. */
@@ -680,6 +739,92 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
         return b70$direct(f, r0, r1);
       }
       return super.runDirectR2(label, f, r0, r1);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  /**
+   * Wide-shape dictionary consumer: casts {@code r0} to {@link Con} and
+   * invokes {@code dict.ref(0)}, exactly as compiled STG dictionary code
+   * does. Under the widened-EXTRACT {@code r0} corruption this cast threw
+   * {@link ClassCastException} on every post-hot FAST call.
+   */
+  public static final class W20DictComb extends Code {
+    static long seenW;
+    static Object seenDict;
+    static Object seenMethod;
+    static Object seenArg;
+    static int calls;
+
+    static void reset() {
+      seenW = 0;
+      seenDict = null;
+      seenMethod = null;
+      seenArg = null;
+      calls = 0;
+    }
+
+    public int b65$direct(Fiber f, long w, Object r0, Object r1) {
+      Con dict = (Con) r0;
+      Pap m = (Pap) dict.ref(0);
+      seenW = w;
+      seenDict = dict;
+      seenMethod = m;
+      seenArg = r1;
+      calls++;
+      int st = W20DictStep.CODE.invoke(f, r1);
+      if (st != Abi.RETURN) {
+        f.r[0] = "w20-c65-badstep";
+        return st;
+      }
+      f.r[0] = "w20-c65";
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int runDirectW1R2(int label, Fiber f, long w, Object r0, Object r1) {
+      if (label == 65) {
+        return b65$direct(f, w, r0, r1);
+      }
+      return super.runDirectW1R2(label, f, w, r0, r1);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  /** Dictionary method invoked through the extracted {@code dict.ref(0)}. */
+  public static final class W20DictStep extends Code {
+    static final W20DictStep CODE = new W20DictStep();
+    static Object seenX;
+    static int calls;
+
+    static void reset() {
+      seenX = null;
+      calls = 0;
+    }
+
+    int invoke(Fiber f, Object x) {
+      seenX = x;
+      calls++;
+      f.r[0] = "w20-s65";
+      return Abi.RETURN;
     }
 
     @Override

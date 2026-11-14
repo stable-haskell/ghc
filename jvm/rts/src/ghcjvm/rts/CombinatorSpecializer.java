@@ -80,10 +80,11 @@ public final class CombinatorSpecializer {
    * dictionary-dispatch shape is {@code (0, 1)}; widened handler shapes add
    * {@code (0, 2)}, {@code (1, 1)} and {@code (1, 2)}. Application order
    * needs no key bit: the clone invokes the combinator's grouped
-   * words-then-refs {@code $direct} entry with the guarded method {@link
-   * Pap} at reference ordinal 0 (the dictionary is always the first
-   * reference lane), so every lane order shares one clone per {@code (cw,
-   * cr)}.
+   * words-then-refs {@code $direct} entry with the captured lanes verbatim
+   * (reference ordinal 0 is the {@link Con} dictionary itself, exactly as
+   * {@link Pap#enterWithRef} passes it), so every lane order shares one
+   * clone per {@code (cw, cr)}. The guard still checks both {@code
+   * dict.info} and {@code dict.ref(slot).fun}.
    */
   private record CloneKey(
       Kind kind, Info combinator, Info dictInfo, int slot, Info method, int cw, int cr) {}
@@ -338,7 +339,10 @@ public final class CombinatorSpecializer {
    * {@link #MISS}. W20-6: serves captured shapes up to {@code (cw <= 1,
    * 1 <= cr <= 2)}; the legacy {@code (0, 1)} shape keeps its {@code
    * (fiber, dict, arg)} entry while wider shapes run a {@code (fiber, pap,
-   * arg)} entry that unpacks the extra captured lanes. On a guard hit the
+   * arg)} entry that unpacks the extra captured lanes. In both cases
+   * reference ordinal 0 passes the {@link Con} dictionary itself, exactly
+   * as {@link Pap#enterWithRef} does (the guard additionally verifies
+   * {@code dict.ref(slot).fun}). On a guard hit the
    * clone invokes the combinator's {@code $direct} entry straight across
    * the hidden {@code invokedynamic} boundary (zero Dispatcher bounce); a
    * callee throw propagates (never masked as {@link #MISS}).
@@ -626,9 +630,10 @@ public final class CombinatorSpecializer {
    * (cw, cr)} capture. The entry
    * takes {@code (Fiber, pap, arg)}: the guard re-validates the pap shape,
    * the dictionary identity and the method identity; the combinator's bound
-   * {@code $direct} entry is then invoked with the full lane image (captured
-   * lanes in application order with the guarded method {@link Pap} in the
-   * dictionary's position, plus the new argument). Class data carries only
+   * {@code $direct} entry is then invoked with the full lane image (the
+   * pap's word lanes, then its captured reference lanes verbatim with the
+   * {@link Con} dictionary itself at ordinal 0 per {@link
+   * Pap#enterWithRef}, plus the new argument). Class data carries only
    * the bound combinator handle plus expected metadata ({@code
    * [combMH, dictInfo, methodFun, combInfo]}), never guest heap.
    */
@@ -766,11 +771,14 @@ public final class CombinatorSpecializer {
   /**
    * W20-6 widened dictionary-method extractor. The combinator's {@code
    * $direct} entry takes grouped words-then-refs lanes, so the call packs
-   * the pap's word lanes first, then its reference lanes with the guarded
-   * method {@link Pap} substituted at reference ordinal 0 (the dictionary
-   * is always the first reference lane, whatever the application order),
-   * then the new argument. Same single-grant and BLOCK/exception discipline
-   * as {@link #emitExtract}.
+   * the pap's word lanes first, then its captured reference lanes verbatim
+   * (reference ordinal 0 passes the {@link Con} dictionary itself, exactly
+   * as {@link Pap#enterWithRef} does), then the new argument. The guard
+   * still verifies both {@code dict.info} and {@code dict.ref(slot).fun},
+   * so each {@code (combinator, dictInfo, slot, methodFun, cw, cr)} keeps
+   * its own dedicated clone while preserving STG argument semantics.
+   * Same single-grant and BLOCK/exception discipline as {@link
+   * #emitExtract}.
    */
   private static void emitExtractWide(
       CodeBuilder cob,
@@ -804,22 +812,13 @@ public final class CombinatorSpecializer {
       cob.invokevirtual(PAP_CD, "wordAt", WORD_AT_MTD);
     }
     for (int r = 0; r < cr; r++) {
-      if (r == 0) {
-        // Guarded method Pap in place of the dictionary head.
-        cob.ldc(listCondy);
-        cob.aload(1);
-        cob.checkcast(PAP_CD);
-        pushInt(cob, 0);
-        cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
-        cob.checkcast(CON_CD);
-        pushSlot(cob, slot);
-        cob.invokestatic(SPEC_CD, "methodOf", METHOD_OF_MTD);
-      } else {
-        cob.aload(1);
-        cob.checkcast(PAP_CD);
-        pushInt(cob, r);
-        cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
-      }
+      // Verbatim captured lanes: ordinal 0 is the Con dictionary itself
+      // (STG/Pap.enterWithRef semantics; the guard already verified
+      // dict.info and dict.ref(slot).fun), never dict.ref(slot).
+      cob.aload(1);
+      cob.checkcast(PAP_CD);
+      pushInt(cob, r);
+      cob.invokevirtual(PAP_CD, "refAt", REF_AT_MTD);
     }
     cob.aload(2);
     cob.invokevirtual(MH_CD, "invokeExact", callDesc(cw, cr + 1));
@@ -827,7 +826,16 @@ public final class CombinatorSpecializer {
     emitMiss(cob, miss, guardedStart, guardedEnd, handler);
   }
 
-  /** Dictionary-method extractor: {@code comb(methodPap, arg)} with a direct chain. */
+  /**
+   * Dictionary-method extractor: {@code comb(dict, arg)} with a direct
+   * chain. Reference ordinal 0 passes the guarded {@link Con} dictionary
+   * itself (matching {@link Pap#enterWithRef} and the non-FAST register
+   * path, which installs {@code f.r[0] == dict}); the guard already
+   * verified {@code dict.info} and {@code dict.ref(slot).fun}, so the
+   * specialization win (dedicated unloadable clone, direct {@code
+   * $direct} dispatch, no Dispatcher bounce) is fully preserved without
+   * substituting {@code dict.ref(slot)} for the dictionary.
+   */
   private static void emitExtract(
       CodeBuilder cob,
       int slot,
@@ -843,11 +851,9 @@ public final class CombinatorSpecializer {
     cob.labelBinding(guardedStart);
     cob.ldc(combCondy);
     cob.aload(0);
-    // Re-fetch the guarded method Pap (immutable Con field; verified above).
-    cob.ldc(listCondy);
+    // The guarded Con dictionary itself (verified above); STG semantics
+    // pass r0 == dict, never dict.ref(slot).
     cob.aload(1);
-    pushSlot(cob, slot);
-    cob.invokestatic(SPEC_CD, "methodOf", METHOD_OF_MTD);
     cob.aload(2);
     cob.invokevirtual(MH_CD, "invokeExact", callDesc(0, 2));
     emitTail(cob, leave, handler, guardedEnd);
