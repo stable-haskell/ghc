@@ -181,7 +181,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ApplyBootstrap",
       "ghcjvm/rts/FfiDowncallBootstrap",
       "ghcjvm/rts/ImportBootstrap",
-      "ghcjvm/rts/BigNatOps");
+      "ghcjvm/rts/BigNatOps",
+      "ghcjvm/rts/ByteStringPackOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
