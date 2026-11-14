@@ -4,10 +4,15 @@ package ghcjvm.rts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
@@ -98,6 +103,23 @@ import java.util.stream.Stream;
  * path — including the temp root itself or lexical {@code ..} escapes —
  * refuses loudly.
  *
+ * <p>Content-addressed inode cache (W21-2 cold-start floor): macOS
+ * AMFI/syspolicyd re-scans every FRESH Mach-O inode ({@code ~600 ms} pure,
+ * {@code ~1,200 ms} FFI per cold fork). The cache keeps one verified inode
+ * per asset sha under {@code
+ * $TMPDIR/ghc-jvm-native-cache-<uid>/<sha256>/<filename>}; each bind
+ * hard-links that inode into its fresh randomized dir, so sequential cold
+ * forks re-execute the SAME vnode (AMFI hit) while every fresh-dir pin is
+ * unchanged: the bound path still lives under a fresh {@code
+ * ghcjvm-native-<pid>-<nonce>} dir ({@code 0700}), the bound file is still
+ * owner-only ({@code 0600}, same inode as the cache entry), properties still
+ * point into the fresh dir, and release/unlink/shutdown semantics are
+ * identical. On ANY cache anomaly — disabled seam, unsafe or
+ * non-owner-matching root/sha dir, symlink, non-owner-only file perms, sha
+ * mismatch, IO failure, filesystems without hardlinks — the bind falls back
+ * silently to the existing fresh-dir write; refusal behavior is unchanged
+ * (refusals still come only from the index/parent/target checks above).
+ *
  * <p>Visibility: deliberately absent from {@link Loader#RTS_ALLOWLIST}
  * (launcher-internal; guest bytecode must not reach it), pinned by {@code
  * NativeAssetsCheck}.
@@ -147,6 +169,363 @@ public final class NativeAssets {
   private static final Object OWNED_LOCK = new Object();
 
   private static final Set<Path> OWNED = new HashSet<>();
+
+  /**
+   * Cache-root stem: {@code $TMPDIR/ghc-jvm-native-cache-<uid>}. Deliberately
+   * distinct from the fresh {@code ghcjvm-native-} stem so leak probes keyed
+   * on the fresh stem never observe persistent cache entries.
+   */
+  static final String CACHE_STEM = "ghc-jvm-native-cache-";
+
+  /**
+   * Test seam: {@code -Dghcjvm.nativeCache=off} (also {@code false}/{@code
+   * fresh}) disables the inode cache and forces the legacy fresh-dir write.
+   * Anything else (including unset) leaves the cache enabled.
+   */
+  static final String CACHE_MODE_PROPERTY = "ghcjvm.nativeCache";
+
+  /**
+   * Test seam: {@code -Dghcjvm.nativeCacheRoot=<abs dir>} redirects the cache
+   * root (hermetic tests). The override is validated exactly like the
+   * default root (safe parent, {@code 0700}, current-user owner, no symlink);
+   * any deviation falls back to the fresh-dir write, never refuses.
+   */
+  static final String CACHE_ROOT_PROPERTY = "ghcjvm.nativeCacheRoot";
+
+  /** Exact owner-only directory permissions required for cache levels. */
+  private static final Set<PosixFilePermission> CACHE_DIR_WANT =
+      Set.of(
+          PosixFilePermission.OWNER_READ,
+          PosixFilePermission.OWNER_WRITE,
+          PosixFilePermission.OWNER_EXECUTE);
+
+  /** Exact owner-only file permissions for cache entries (fresh-file pin). */
+  private static final Set<PosixFilePermission> CACHE_FILE_WANT =
+      Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+
+  /** Per-user token for the cache root name: numeric uid, else sanitized user. */
+  static String cacheUserToken() {
+    try {
+      Path home = Path.of(System.getProperty("user.home", ""));
+      Object uid = Files.getAttribute(home, "unix:uid");
+      if (uid instanceof Number n) {
+        return Long.toString(n.longValue());
+      }
+    } catch (Exception ignored) {
+      // Fall through to the sanitized user.name token below.
+    }
+    String user = System.getProperty("user.name", "unknown");
+    StringBuilder safe = new StringBuilder();
+    for (int i = 0; i < user.length(); i++) {
+      char c = user.charAt(i);
+      safe.append(
+          Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.' ? c : '_');
+    }
+    return "u-" + (safe.length() == 0 ? "unknown" : safe);
+  }
+
+  /** The current user's principal, or null when it cannot be determined. */
+  private static Object currentOwnerKey() {
+    try {
+      String name = System.getProperty("user.name", "");
+      if (name.isEmpty()) {
+        return null;
+      }
+      return FileSystems.getDefault()
+          .getUserPrincipalLookupService()
+          .lookupPrincipalByName(name);
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** True only when {@code path} (never following a trailing symlink) is owned by {@code key}. */
+  private static boolean ownerMatches(Path path, Object key) {
+    try {
+      return Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).equals(key);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** True only when {@code file} carries no group/other permission bit. */
+  private static boolean ownerOnlyFile(Path file) {
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(file);
+    } catch (Exception e) {
+      return false;
+    }
+    return !perms.contains(PosixFilePermission.GROUP_READ)
+        && !perms.contains(PosixFilePermission.GROUP_WRITE)
+        && !perms.contains(PosixFilePermission.GROUP_EXECUTE)
+        && !perms.contains(PosixFilePermission.OTHERS_READ)
+        && !perms.contains(PosixFilePermission.OTHERS_WRITE)
+        && !perms.contains(PosixFilePermission.OTHERS_EXECUTE);
+  }
+
+  /**
+   * User-level temp base for the persistent cache: the inherited {@code
+   * $TMPDIR} when it names an existing non-symlink directory (it survives
+   * per-process {@code -Djava.io.tmpdir} redirections, so private tmpdir
+   * scopes — like the owned-child death probe's scope, which pins zero
+   * residue — are never littered with persistent entries), else {@code
+   * java.io.tmpdir}.
+   */
+  private static Path defaultCacheBase() {
+    try {
+      String env = System.getenv("TMPDIR");
+      if (env != null && !env.isEmpty()) {
+        Path base = Path.of(env);
+        if (base.isAbsolute()
+            && !Files.isSymbolicLink(base)
+            && Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
+          return base;
+        }
+      }
+    } catch (Exception ignored) {
+      // Fall through to java.io.tmpdir.
+    }
+    return Path.of(System.getProperty("java.io.tmpdir", ""));
+  }
+
+  /**
+   * Resolves the cache root: the {@code ghcjvm.nativeCacheRoot} override when
+   * set, else {@code $TMPDIR/ghc-jvm-native-cache-<uid>}. Returns null when
+   * the cache seam is off (callers fall back to the fresh-dir write).
+   */
+  private static Path cacheRoot() {
+    String mode = System.getProperty(CACHE_MODE_PROPERTY, "");
+    if (mode.equalsIgnoreCase("off")
+        || mode.equalsIgnoreCase("false")
+        || mode.equalsIgnoreCase("fresh")) {
+      return null;
+    }
+    String override = System.getProperty(CACHE_ROOT_PROPERTY, "");
+    if (!override.isEmpty()) {
+      return Path.of(override);
+    }
+    return defaultCacheBase().resolve(CACHE_STEM + cacheUserToken());
+  }
+
+  /**
+   * Returns the cache path for {@code (shaHex, fileName)} for tests to
+   * inspect (package-private; the file may or may not exist). Returns null
+   * when the cache seam is off or the root cannot be resolved.
+   */
+  static Path locateCachedFile(String shaHex, String fileName) {
+    Path root = cacheRoot();
+    if (root == null) {
+      return null;
+    }
+    return root.resolve(shaHex).resolve(fileName);
+  }
+
+  /**
+   * Ensures {@code dir} exists as an owner-only ({@code 0700}) directory
+   * owned by the current user and not a symlink. Creates exactly one level
+   * (the parent must already be safe per {@link #validateParent}); on ANY
+   * deviation returns null (caller falls back to the fresh-dir write).
+   */
+  private static Path ensureCacheDir(Path dir, Object ownerKey) {
+    if (Files.isSymbolicLink(dir)) {
+      return null;
+    }
+    if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+      // Light parent gate (deliberately NOT validateParent): shared sticky
+      // parents (/tmp, shell TMPDIRs) are normal for a persistent cache.
+      // Confinement comes from the 0700 current-user-owned dir plus sha
+      // verification below, never from parent secrecy; a hostile pre-created
+      // root fails the owner check that follows. The strict validateParent
+      // remains the gate for fresh extraction dirs (pinned by
+      // NativeAssetsCheck).
+      Path parent = dir.toAbsolutePath().getParent();
+      if (parent == null
+          || Files.isSymbolicLink(parent)
+          || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+        return null;
+      }
+      try {
+        Files.createDirectory(
+            dir, PosixFilePermissions.asFileAttribute(CACHE_DIR_WANT));
+      } catch (FileAlreadyExistsException e) {
+        // Lost a creation race: fall through and validate the winner.
+      } catch (Exception e) {
+        return null;
+      }
+    }
+    if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+      return null;
+    }
+    if (!ownerMatches(dir, ownerKey)) {
+      return null;
+    }
+    try {
+      if (!Files.getPosixFilePermissions(dir).equals(CACHE_DIR_WANT)) {
+        return null;
+      }
+    } catch (Exception e) {
+      return null;
+    }
+    return dir;
+  }
+
+  /**
+   * Atomically publishes {@code bytes} as {@code shaDir/fileName}: O_EXCL
+   * sibling temp write, fsync, owner-only {@code 0600}, then {@code
+   * ATOMIC_MOVE}. A lost move race means a concurrent writer published first
+   * (true; the caller validates the winner). The temp file is always removed
+   * on failure, so a failed publish never litters the cache.
+   */
+  private static boolean storeAtomically(Path shaDir, String fileName, byte[] bytes) {
+    Path tmp = null;
+    try {
+      byte[] nonce = new byte[4];
+      new SecureRandom().nextBytes(nonce);
+      StringBuilder hex = new StringBuilder(8);
+      for (byte b : nonce) {
+        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+        hex.append(Character.forDigit(b & 0xF, 16));
+      }
+      tmp = shaDir.resolve("." + fileName + ".tmp-" + ProcessHandle.current().pid() + "-" + hex);
+      try {
+        Files.createFile(tmp, PosixFilePermissions.asFileAttribute(CACHE_FILE_WANT));
+      } catch (UnsupportedOperationException e) {
+        Files.createFile(tmp);
+      }
+      try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
+        ch.write(ByteBuffer.wrap(bytes));
+        ch.force(true);
+      }
+      try {
+        Files.setPosixFilePermissions(tmp, CACHE_FILE_WANT);
+      } catch (Exception ignored) {
+        // Best effort on non-POSIX filesystems; verified by the caller.
+      }
+      try {
+        Files.move(tmp, shaDir.resolve(fileName), StandardCopyOption.ATOMIC_MOVE);
+      } catch (FileAlreadyExistsException e) {
+        return true;
+      }
+      tmp = null;
+      return true;
+    } catch (Exception e) {
+      return false;
+    } finally {
+      if (tmp != null) {
+        try {
+          Files.deleteIfExists(tmp);
+        } catch (Exception ignored) {
+          // Best effort: a leftover sibling temp never blocks the fallback.
+        }
+      }
+    }
+  }
+
+  /**
+   * Validates (populating on miss) and returns the cache file for {@code
+   * (fileName, bytes)}: the entry must be a non-symlink regular file owned
+   * by the current user with owner-only permissions whose bytes hash to the
+   * sha of {@code bytes}. Returns null on ANY anomaly (caller falls back to
+   * the fresh-dir write). A sha-mismatching entry is removed best-effort so
+   * the next bind repopulates.
+   */
+  static Path cachedFileForBytes(String fileName, byte[] bytes) {
+    try {
+      if (fileName == null || bytes == null || bytes.length == 0) {
+        return null;
+      }
+      validateFileName(fileName, "cache entry " + fileName);
+      String shaHex = sha256Hex(bytes);
+      Object ownerKey = currentOwnerKey();
+      if (ownerKey == null) {
+        return null;
+      }
+      Path root = cacheRoot();
+      if (root == null || ensureCacheDir(root, ownerKey) == null) {
+        return null;
+      }
+      if (!shaHex.matches("[0-9a-f]{64}")) {
+        return null;
+      }
+      Path shaDir = ensureCacheDir(root.resolve(shaHex), ownerKey);
+      if (shaDir == null) {
+        return null;
+      }
+      Path cached = shaDir.resolve(fileName);
+      if (Files.isSymbolicLink(cached)) {
+        try {
+          Files.deleteIfExists(cached);
+        } catch (Exception e) {
+          return null;
+        }
+      }
+      if (!Files.exists(cached, LinkOption.NOFOLLOW_LINKS)
+          && !storeAtomically(shaDir, fileName, bytes)) {
+        return null;
+      }
+      if (Files.isSymbolicLink(cached)
+          || !Files.isRegularFile(cached, LinkOption.NOFOLLOW_LINKS)
+          || !ownerMatches(cached, ownerKey)
+          || !ownerOnlyFile(cached)) {
+        return null;
+      }
+      byte[] back = Files.readAllBytes(cached);
+      if (back.length == 0 || !sha256Hex(back).equals(shaHex)) {
+        try {
+          Files.deleteIfExists(cached);
+        } catch (Exception ignored) {
+          // Best effort; the fallback below still succeeds.
+        }
+        return null;
+      }
+      return cached;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /**
+   * Binds {@code target} (inside the caller's fresh owned dir) to the cached
+   * inode for {@code (fileName, bytes)}: validates/populates the cache entry
+   * against the pinned {@code shaHex}, hard-links it to {@code target}, and
+   * normalizes the shared inode to {@code 0600} (the fresh-file pin). Returns
+   * false on ANY anomaly; the caller then performs the legacy fresh-dir
+   * write. Never refuses: every refusal still originates from the
+   * index/parent/target checks in {@link #bindPackagedAssets}.
+   */
+  private static boolean linkOrStoreCached(Path target, String fileName, byte[] bytes, String shaHex) {
+    Path cached = cachedFileForBytes(fileName, bytes);
+    if (cached == null) {
+      return false;
+    }
+    try {
+      if (!sha256Hex(Files.readAllBytes(cached)).equals(shaHex)) {
+        return false;
+      }
+      Files.createLink(target, cached);
+    } catch (Exception e) {
+      try {
+        Files.deleteIfExists(target);
+      } catch (Exception ignored) {
+        // Best effort; the caller's fresh write reports its own errors.
+      }
+      return false;
+    }
+    try {
+      Files.setPosixFilePermissions(target, CACHE_FILE_WANT);
+    } catch (Exception ignored) {
+      if (!ownerOnlyFile(target)) {
+        try {
+          Files.deleteIfExists(target);
+        } catch (Exception ignored2) {
+          // Best effort; the caller's fresh write reports its own errors.
+        }
+        return false;
+      }
+    }
+    return true;
+  }
 
   /**
    * One index row: the jar entry, its pinned sha, and its binding role.
@@ -251,7 +630,12 @@ public final class NativeAssets {
                     + asset.path);
           }
         } else {
-          writeFresh(target, bytes, asset.path);
+          // W21-2: reuse the verified cache inode when possible; any cache
+          // anomaly falls back to the legacy fresh-dir write below (never a
+          // new refusal: the pins above still refuse exactly as before).
+          if (!linkOrStoreCached(target, fileName, bytes, asset.sha256)) {
+            writeFresh(target, bytes, asset.path);
+          }
           byte[] reread;
           try {
             reread = Files.readAllBytes(target);
