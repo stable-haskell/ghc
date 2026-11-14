@@ -56,7 +56,14 @@ PRE_WAVE1_TIMESTAMP = "2026-11-09T00:00:00Z"
 # bounding-box unit tests) pass through unchanged so those tests keep
 # exercising the exact truncation geometry they were written for.
 _PRE_WAVE_RE = re.compile(r"pre-wave\s*(\d*)", re.IGNORECASE)
-_POST_WAVE_RE = re.compile(r"post-wave\s*(\d+)", re.IGNORECASE)
+# Optional wave suffix: ``post-wave22c``, ``post-wave22b``, ``post-wave22a``,
+# ``post-wave22-gate`` / ``post-wave22gate``. The suffix must be immediately
+# attached to the digits (an optional single hyphen) and must NOT be followed
+# by more alphanumerics, so ``post-wave5-darwin3`` still maps to ``wave-5``
+# while ``post-wave22-gate`` maps to ``wave-22-gate``.
+_POST_WAVE_RE = re.compile(
+    r"post-wave\s*(\d+)(?:-?([a-z]+))?(?![a-z0-9])", re.IGNORECASE
+)
 
 
 def _wave_base_label(snap_id: str) -> str | None:
@@ -72,9 +79,18 @@ def _wave_base_label(snap_id: str) -> str | None:
     post = _POST_WAVE_RE.search(snap_id)
     if post:
         try:
-            return f"wave-{int(post.group(1))}"
+            number = int(post.group(1))
         except ValueError:
             return None
+        suffix = (post.group(2) or "").lower()
+        if not suffix:
+            return f"wave-{number}"
+        # Single-letter sub-waves attach directly (``post-wave22c`` ->
+        # ``wave-22c``); word suffixes keep their hyphen
+        # (``post-wave22-gate`` -> ``wave-22-gate``).
+        if len(suffix) == 1:
+            return f"wave-{number}{suffix}"
+        return f"wave-{number}-{suffix}"
     return None
 
 
@@ -304,6 +320,34 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`java.lang.classfile` `condy` constant folding of `cons[]`/`infos[]`/"
         "`statics[]` & cross-module static worker devirtualization (`W22B`)."
     ),
+    "wave-22-gate": (
+        "4-kernel falsification check of the `$jvmDirect` / lambda-lift / "
+        "`State#`-array lowering thesis on `nqueens:default`, `rb-tree-map`, "
+        "`tail-sum:int64`, and `bytearray-compare-copy:eq` (pass: `< 3.0x` "
+        "native with full differential, `StackCheck`, `AsyncCheck`, and "
+        "`WeakCheck` conformance) before the full Wave 22 rollout."
+    ),
+    "wave-22a": (
+        "Step-0 harvest: JSTG `2.3-draft` `OptFacts` emission in `Export.hs` + "
+        "`boot-archive` re-export with `--frontend-cotune`, promoted "
+        "`boundedDirectTail` (`ISO-02a`) + `singleEntryThunk` & `selectorThunk` "
+        "(`ISO-03`) + Leyden `BigNat` warmup, after the `Wave 22C` "
+        "pre-benchmark trap fixes (`ISO-04..10`)."
+    ),
+    "wave-22b": (
+        "Big lever 1: load-time / link-time cross-module monomorphization — "
+        "post-`Loader.check` `java.lang.classfile` `condy` constant folding "
+        "of `cons[]`/`infos[]`/`statics[]` & cross-module static worker "
+        "devirtualization to `invokestatic`, preserving separate modular "
+        "`.jar` compilation."
+    ),
+    "wave-22c": (
+        "Forensic A/B harness hardening: fail closed on unilaterally "
+        "crashed/dropped cells, paired `JVM ms` deltas alongside ratio deltas "
+        "with `>2%` native-denominator drift flagging, shared-native baseline "
+        "reuse, and `git` / `-Dghcjvm.*` / `native_ghc_flags` / boot-archive "
+        "provenance stamping."
+    ),
     "wave-23": (
         "Dedicated static `$unboxed` sibling worker ABI (`<=4` scalar + `<=2` "
         "ref lanes via `Capability` scratch registers) + multi-result unboxed-"
@@ -371,17 +415,40 @@ WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
 def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
     """Curated summary for a (possibly suffixed) short label.
 
-    ``wave-5b`` resolves via its base ``wave-5``; unknown labels fall
-    back to the snapshot's own ``label`` (or ``""``).
+    ``wave-5b`` resolves via its base ``wave-5``; ``wave-22-gate`` and
+    ``wave-22c`` resolve directly; unknown labels fall back to the
+    snapshot's own ``label`` (or ``""``).
     """
+    if short_label in WAVE_OPTIMIZATIONS:
+        return WAVE_OPTIMIZATIONS[short_label]
+    m = re.match(r"^(wave-\d+(?:[a-z])?|baseline)-[a-z]+$", short_label)
+    if m and m.group(1) in WAVE_OPTIMIZATIONS:
+        return WAVE_OPTIMIZATIONS[m.group(1)]
     base = short_label
-    if short_label not in WAVE_OPTIMIZATIONS:
-        import re as _re
-
-        m = _re.match(r"^(wave-\d+|baseline)[a-z]$", short_label)
-        if m:
-            base = m.group(1)
+    m = re.match(r"^(wave-\d+|baseline)[a-z]$", short_label)
+    if m:
+        base = m.group(1)
     return WAVE_OPTIMIZATIONS.get(base, fallback_label or "")
+
+
+# Topological wave order: every registered wave short label exactly once,
+# in the order waves were (or will be) ingested. ``wave-22-gate`` is the
+# 4-kernel falsification precursor; ``wave-22`` keeps the umbrella label
+# for already-ingested ``post-wave22`` snapshots; ``wave-22a``/``wave-22b``/
+# ``wave-22c`` are the staged Wave 22 rollout.
+WAVE_ORDER: list[str] = (
+    ["baseline", "wave-1"]
+    + [f"wave-{n}" for n in range(2, 22)]
+    + ["wave-22-gate", "wave-22", "wave-22a", "wave-22b", "wave-22c"]
+    + [f"wave-{n}" for n in range(23, 34)]
+)
+
+# Wave registry: short label -> ``{"order": <topological index>}``.
+# Snapshots and reports for ``post-wave22-gate``, ``post-wave22c`` and
+# friends map through :py:func:`short_wave_label` onto these keys.
+WAVE_METADATA: dict[str, dict[str, int]] = {
+    wave: {"order": index} for index, wave in enumerate(WAVE_ORDER)
+}
 
 
 # Distinct accessible NoFib wave colors, cool-to-warm in snapshot order.
@@ -1167,16 +1234,110 @@ def _ab_valid_ratio(value: object) -> float | None:
     return float(value)
 
 
+# Native-denominator drift gate: a paired cell whose native wall time
+# moves more than this fraction between the base and experiment arms is
+# flagged (the ratio-of-ratios mirage of audit §2.1 was a 17.2% drift).
+AB_NATIVE_DRIFT_THRESHOLD = 0.02
+
+
+def _ab_finite_ms(value: object) -> float | None:
+    """Finite strictly-positive millisecond value, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
+
+
+def _ab_side_ms(entry: dict, warm_key: str, cold_key: str) -> float | None:
+    """Millisecond wall time for a warm map entry (cold fallback)."""
+    return _ab_finite_ms(entry.get(warm_key, entry.get(cold_key)))
+
+
+def _ab_raw_attempts(
+    raw_cells: list[dict] | None, runtime: str
+) -> tuple[set[str], set[str]]:
+    """Warm cells attempted in raw campaign cells for *runtime*.
+
+    Returns ``(attempted, with_native)``: every warm-kind cell id seen for
+    the runtime, and the subset with a positive native block count or a
+    valid native mean (i.e. the native side measured something while the
+    JVM side failed).
+    """
+    attempted: set[str] = set()
+    with_native: set[str] = set()
+    for entry in raw_cells or []:
+        if not isinstance(entry, dict) or entry.get("runtime") != runtime:
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        if kind != "warm":
+            continue
+        attempted.add(cell_id)
+        try:
+            native_blocks = int(entry.get("native_blocks", 0) or 0)
+        except (TypeError, ValueError):
+            native_blocks = 0
+        if native_blocks > 0 or _ab_finite_ms(
+            entry.get("native_mean_ns")
+        ) is not None:
+            with_native.add(cell_id)
+    return attempted, with_native
+
+
+def _ab_crashed_warm_cells(
+    base: dict[str, dict],
+    exp: dict[str, dict],
+    exp_raw_cells: list[dict] | None,
+    runtime: str,
+) -> list[str]:
+    """Cells valid in base (or native-measured in exp) that exp dropped.
+
+    A cell counts as crashed/dropped when it had a valid JVM measurement
+    in ``base`` — or a positive native block count in the experiment arm —
+    was attempted in the experiment arm, but carries no valid experiment
+    measurement (``jvm_blocks == 0``, non-``ok`` classification, or any
+    other exclusion). Cells never attempted in exp (subset experiments)
+    are NOT flagged.
+    """
+    if not exp_raw_cells:
+        return []
+    attempted, with_native = _ab_raw_attempts(exp_raw_cells, runtime)
+    candidates = (set(base) | with_native) & attempted
+    return sorted(candidate for candidate in candidates if candidate not in exp)
+
+
 def ab_warm_metric(
     base: dict[str, dict[str, float]],
     exp: dict[str, dict[str, float]],
+    *,
+    base_raw_cells: list[dict] | None = None,
+    exp_raw_cells: list[dict] | None = None,
+    runtime: str = "temurin",
+    shared_native: bool | None = None,
 ) -> dict:
     """Paired warm A/B metric from two ``bench_cells_to_map`` outputs.
 
     Pairs on common ``cell_id`` keys; ``base_geomean``/``exp_geomean``
     are geometric means of the paired ratios on each side.
+
+    Beyond ratios, every paired cell also records direct ``jvm_ms`` wall
+    times (``jvm_ms_delta_pct`` is the paired JVM-wall geomean delta) and
+    native-denominator drift: cells whose native wall time moves more than
+    ``AB_NATIVE_DRIFT_THRESHOLD`` (2%) land in ``native_drift_cells``.
+    ``shared_native`` is True when base and exp share identical native
+    measurements (auto-detected, or forced via ``shared_native=True``,
+    e.g. after ``--reuse-native-from`` / ``--ab-shared-native``).
+
+    When the raw experiment campaign cells are supplied (as
+    :py:func:`ab_compute_warm_metric` does), cells valid in base but
+    failed/dropped in exp are recorded in ``crashed_or_dropped_cells``
+    with ``has_crashes`` set — instead of silently shrinking ``paired``
+    (audit §2.2 survivorship bias).
     """
-    cells: dict[str, dict[str, float]] = {}
+    cells: dict[str, dict[str, float | None]] = {}
     for cell_id in sorted(set(base) & set(exp)):
         base_ratio = _ab_valid_ratio(base[cell_id].get("ratio"))
         if base_ratio is None:
@@ -1186,11 +1347,34 @@ def ab_warm_metric(
             exp_ratio = _ab_valid_ratio(exp[cell_id].get("cold_ratio"))
         if base_ratio is None or exp_ratio is None:
             continue
-        cells[cell_id] = {
+        record: dict[str, float | None] = {
             "base_ratio": base_ratio,
             "exp_ratio": exp_ratio,
             "pct_change": ab_pct_change(base_ratio, exp_ratio),
         }
+        base_jvm_ms = _ab_side_ms(base[cell_id], "jvm_ms", "jvm_cold_ms")
+        exp_jvm_ms = _ab_side_ms(exp[cell_id], "jvm_ms", "jvm_cold_ms")
+        base_native_ms = _ab_side_ms(
+            base[cell_id], "native_ms", "native_cold_ms"
+        )
+        exp_native_ms = _ab_side_ms(
+            exp[cell_id], "native_ms", "native_cold_ms"
+        )
+        record["base_jvm_ms"] = base_jvm_ms
+        record["exp_jvm_ms"] = exp_jvm_ms
+        record["jvm_pct_change"] = (
+            ab_pct_change(base_jvm_ms, exp_jvm_ms)
+            if base_jvm_ms is not None and exp_jvm_ms is not None
+            else None
+        )
+        record["base_native_ms"] = base_native_ms
+        record["exp_native_ms"] = exp_native_ms
+        record["native_drift_pct"] = (
+            ab_pct_change(base_native_ms, exp_native_ms)
+            if base_native_ms is not None and exp_native_ms is not None
+            else None
+        )
+        cells[cell_id] = record
     base_geo = safe_geomean([c["base_ratio"] for c in cells.values()])
     exp_geo = safe_geomean([c["exp_ratio"] for c in cells.values()])
     pct = (
@@ -1198,27 +1382,100 @@ def ab_warm_metric(
         if base_geo is not None and exp_geo is not None
         else None
     )
+    jvm_base_vals = [
+        c["base_jvm_ms"]
+        for c in cells.values()
+        if c["base_jvm_ms"] is not None and c["exp_jvm_ms"] is not None
+    ]
+    jvm_exp_vals = [
+        c["exp_jvm_ms"]
+        for c in cells.values()
+        if c["base_jvm_ms"] is not None and c["exp_jvm_ms"] is not None
+    ]
+    jvm_base_geo = safe_geomean([float(v) for v in jvm_base_vals])
+    jvm_exp_geo = safe_geomean([float(v) for v in jvm_exp_vals])
+    jvm_pct = (
+        ab_pct_change(jvm_base_geo, jvm_exp_geo)
+        if jvm_base_geo is not None and jvm_exp_geo is not None
+        else None
+    )
+    drifts = [
+        (cell_id, c["native_drift_pct"])
+        for cell_id, c in cells.items()
+        if c["native_drift_pct"] is not None
+    ]
+    native_drift_cells = sorted(
+        cell_id
+        for cell_id, drift in drifts
+        if abs(float(drift)) / 100.0 > AB_NATIVE_DRIFT_THRESHOLD
+    )
+    native_max_abs_drift = (
+        max(abs(float(drift)) for _, drift in drifts) if drifts else None
+    )
+    comparable_native = [
+        (c["base_native_ms"], c["exp_native_ms"])
+        for c in cells.values()
+        if c["base_native_ms"] is not None
+        and c["exp_native_ms"] is not None
+    ]
+    auto_shared = bool(comparable_native) and all(
+        base_ms == exp_ms for base_ms, exp_ms in comparable_native
+    )
+    crashed = _ab_crashed_warm_cells(base, exp, exp_raw_cells, runtime)
     return {
         "paired": len(cells),
         "base_geomean": base_geo,
         "exp_geomean": exp_geo,
         "pct_change": pct,
         "cells": cells,
+        "jvm_ms_geomean_base": jvm_base_geo,
+        "jvm_ms_geomean_exp": jvm_exp_geo,
+        "jvm_ms_delta_pct": jvm_pct,
+        "native_ms_max_abs_drift_pct": native_max_abs_drift,
+        "native_drift_cells": native_drift_cells,
+        "shared_native": bool(shared_native)
+        if shared_native is not None
+        else auto_shared,
+        "crashed_or_dropped_cells": crashed,
+        "has_crashes": bool(crashed),
     }
 
 
 def ab_compute_warm_metric(
-    base_path: str | Path, exp_path: str | Path, runtime: str
+    base_path: str | Path,
+    exp_path: str | Path,
+    runtime: str,
+    *,
+    shared_native: bool | None = None,
 ) -> dict:
-    """Paired warm A/B metric from two bench campaign JSON files."""
-    base = bench_cells_to_map(load_bench_cells(base_path), runtime=runtime)
-    exp = bench_cells_to_map(load_bench_cells(exp_path), runtime=runtime)
-    return ab_warm_metric(base, exp)
+    """Paired warm A/B metric from two bench campaign JSON files.
+
+    Raw campaign cells ride along so unilaterally crashed/dropped
+    experiment cells are recorded (not silently dropped), and native
+    denominators shared across arms auto-detect as ``shared_native``.
+    """
+    base_cells = load_bench_cells(base_path)
+    exp_cells = load_bench_cells(exp_path)
+    base = bench_cells_to_map(base_cells, runtime=runtime)
+    exp = bench_cells_to_map(exp_cells, runtime=runtime)
+    return ab_warm_metric(
+        base,
+        exp,
+        base_raw_cells=base_cells,
+        exp_raw_cells=exp_cells,
+        runtime=runtime,
+        shared_native=shared_native,
+    )
 
 
-def _nofib_ok_ratios(data: dict) -> dict[str, float]:
-    """Byte-identical ``{benchmark: ratio_jvm_native}`` pairs only."""
-    out: dict[str, float] = {}
+def _nofib_ok_records(data: dict) -> dict[str, dict]:
+    """Byte-identical NoFib records keyed by benchmark name.
+
+    Only records with ``ok (byte-identical)`` status, ``ok is True``,
+    and a valid ``ratio_jvm_native`` qualify; timing medians ride along
+    when present for direct ``jvm_ms`` deltas and native drift flagging.
+    """
+    out: dict[str, dict] = {}
     if not isinstance(data, dict):
         return out
     results = data.get("results")
@@ -1230,26 +1487,106 @@ def _nofib_ok_ratios(data: dict) -> dict[str, float]:
         ratio = _ab_valid_ratio(entry.get("ratio_jvm_native"))
         if ratio is None:
             continue
-        out[str(entry.get("benchmark"))] = ratio
+        out[str(entry.get("benchmark"))] = entry
     return out
 
 
-def ab_nofib_metric(base_data: dict, exp_data: dict) -> dict:
+def _nofib_ok_ratios(data: dict) -> dict[str, float]:
+    """Byte-identical ``{benchmark: ratio_jvm_native}`` pairs only."""
+    return {
+        name: float(entry["ratio_jvm_native"])
+        for name, entry in _nofib_ok_records(data).items()
+    }
+
+
+def _nofib_results_by_name(data: dict) -> dict[str, dict]:
+    """All NoFib result records (any status) keyed by benchmark name."""
+    out: dict[str, dict] = {}
+    if not isinstance(data, dict):
+        return out
+    results = data.get("results")
+    if not isinstance(results, list):
+        return out
+    for entry in results:
+        if isinstance(entry, dict) and entry.get("benchmark") is not None:
+            out[str(entry.get("benchmark"))] = entry
+    return out
+
+
+def _nofib_crashed_benchmarks(
+    base_data: dict, exp_data: dict
+) -> list[str]:
+    """Benchmarks valid in base (or native-measured in exp) that exp dropped.
+
+    A benchmark counts as crashed/dropped when it passed byte-identical
+    in ``base`` — or carries a valid native median in the experiment arm —
+    was attempted in the experiment arm, but did not pass there (crashed
+    ``rewrite``-style ``status: 4`` runs, ``blocked:*`` outcomes, or any
+    other non-``ok`` result). Benchmarks never attempted in exp (subset
+    experiments) are NOT flagged.
+    """
+    base_ok = _nofib_ok_records(base_data)
+    exp_results = _nofib_results_by_name(exp_data)
+    crashed: set[str] = set()
+    for name in base_ok:
+        if name in exp_results and not _is_ok_nofib_result(exp_results[name]):
+            crashed.add(name)
+    for name, entry in exp_results.items():
+        if _is_ok_nofib_result(entry):
+            continue
+        if _ab_finite_ms(entry.get("native_ms_median")) is not None:
+            crashed.add(name)
+    return sorted(crashed)
+
+
+def ab_nofib_metric(
+    base_data: dict,
+    exp_data: dict,
+    *,
+    shared_native: bool | None = None,
+) -> dict:
     """Paired NoFib A/B metric from two ``run_nofib.py`` JSON objects.
 
     Pairs on common benchmark names where both sides passed
     byte-identical, so a 3-benchmark shootout experiment pairs cleanly
     against a full 118-benchmark baseline run.
+
+    Like :py:func:`ab_warm_metric`, every paired benchmark also records
+    direct ``jvm_ms`` medians (``jvm_ms_delta_pct``), native-denominator
+    drift (``native_drift_cells`` over ``AB_NATIVE_DRIFT_THRESHOLD``),
+    ``shared_native``, and unilaterally crashed/dropped benchmarks
+    (``crashed_or_dropped_cells`` / ``has_crashes``).
     """
-    base = _nofib_ok_ratios(base_data)
-    exp = _nofib_ok_ratios(exp_data)
-    benchmarks: dict[str, dict[str, float]] = {}
+    base = _nofib_ok_records(base_data)
+    exp = _nofib_ok_records(exp_data)
+    benchmarks: dict[str, dict[str, float | None]] = {}
     for name in sorted(set(base) & set(exp)):
-        benchmarks[name] = {
-            "base_ratio": base[name],
-            "exp_ratio": exp[name],
-            "pct_change": ab_pct_change(base[name], exp[name]),
+        base_ratio = float(base[name]["ratio_jvm_native"])
+        exp_ratio = float(exp[name]["ratio_jvm_native"])
+        record: dict[str, float | None] = {
+            "base_ratio": base_ratio,
+            "exp_ratio": exp_ratio,
+            "pct_change": ab_pct_change(base_ratio, exp_ratio),
         }
+        base_jvm_ms = _ab_finite_ms(base[name].get("jvm_ms_median"))
+        exp_jvm_ms = _ab_finite_ms(exp[name].get("jvm_ms_median"))
+        base_native_ms = _ab_finite_ms(base[name].get("native_ms_median"))
+        exp_native_ms = _ab_finite_ms(exp[name].get("native_ms_median"))
+        record["base_jvm_ms"] = base_jvm_ms
+        record["exp_jvm_ms"] = exp_jvm_ms
+        record["jvm_pct_change"] = (
+            ab_pct_change(base_jvm_ms, exp_jvm_ms)
+            if base_jvm_ms is not None and exp_jvm_ms is not None
+            else None
+        )
+        record["base_native_ms"] = base_native_ms
+        record["exp_native_ms"] = exp_native_ms
+        record["native_drift_pct"] = (
+            ab_pct_change(base_native_ms, exp_native_ms)
+            if base_native_ms is not None and exp_native_ms is not None
+            else None
+        )
+        benchmarks[name] = record
     base_geo = safe_geomean([b["base_ratio"] for b in benchmarks.values()])
     exp_geo = safe_geomean([b["exp_ratio"] for b in benchmarks.values()])
     pct = (
@@ -1257,18 +1594,77 @@ def ab_nofib_metric(base_data: dict, exp_data: dict) -> dict:
         if base_geo is not None and exp_geo is not None
         else None
     )
+    jvm_base_vals = [
+        b["base_jvm_ms"]
+        for b in benchmarks.values()
+        if b["base_jvm_ms"] is not None and b["exp_jvm_ms"] is not None
+    ]
+    jvm_exp_vals = [
+        b["exp_jvm_ms"]
+        for b in benchmarks.values()
+        if b["base_jvm_ms"] is not None and b["exp_jvm_ms"] is not None
+    ]
+    jvm_base_geo = safe_geomean([float(v) for v in jvm_base_vals])
+    jvm_exp_geo = safe_geomean([float(v) for v in jvm_exp_vals])
+    jvm_pct = (
+        ab_pct_change(jvm_base_geo, jvm_exp_geo)
+        if jvm_base_geo is not None and jvm_exp_geo is not None
+        else None
+    )
+    drifts = [
+        (name, b["native_drift_pct"])
+        for name, b in benchmarks.items()
+        if b["native_drift_pct"] is not None
+    ]
+    native_drift_cells = sorted(
+        name
+        for name, drift in drifts
+        if abs(float(drift)) / 100.0 > AB_NATIVE_DRIFT_THRESHOLD
+    )
+    native_max_abs_drift = (
+        max(abs(float(drift)) for _, drift in drifts) if drifts else None
+    )
+    comparable_native = [
+        (b["base_native_ms"], b["exp_native_ms"])
+        for b in benchmarks.values()
+        if b["base_native_ms"] is not None
+        and b["exp_native_ms"] is not None
+    ]
+    auto_shared = bool(comparable_native) and all(
+        base_ms == exp_ms for base_ms, exp_ms in comparable_native
+    )
+    crashed = _nofib_crashed_benchmarks(base_data, exp_data)
     return {
         "paired": len(benchmarks),
         "base_geomean": base_geo,
         "exp_geomean": exp_geo,
         "pct_change": pct,
         "benchmarks": benchmarks,
+        "jvm_ms_geomean_base": jvm_base_geo,
+        "jvm_ms_geomean_exp": jvm_exp_geo,
+        "jvm_ms_delta_pct": jvm_pct,
+        "native_ms_max_abs_drift_pct": native_max_abs_drift,
+        "native_drift_cells": native_drift_cells,
+        "shared_native": bool(shared_native)
+        if shared_native is not None
+        else auto_shared,
+        "crashed_or_dropped_cells": crashed,
+        "has_crashes": bool(crashed),
     }
 
 
-def ab_compute_nofib_metric(base_path: str | Path, exp_path: str | Path) -> dict:
+def ab_compute_nofib_metric(
+    base_path: str | Path,
+    exp_path: str | Path,
+    *,
+    shared_native: bool | None = None,
+) -> dict:
     """Paired NoFib A/B metric from two nofib JSON files."""
-    return ab_nofib_metric(load_nofib_json(base_path), load_nofib_json(exp_path))
+    return ab_nofib_metric(
+        load_nofib_json(base_path),
+        load_nofib_json(exp_path),
+        shared_native=shared_native,
+    )
 
 
 def ab_key_deltas(entry: dict) -> tuple[tuple[str, float], tuple[str, float]] | None:
@@ -2875,8 +3271,50 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
     )
 
 
+def _ab_entry_crashed_cells(entry: dict) -> list[str]:
+    """Sorted union of crashed/dropped cells across an A/B entry.
+
+    Combines the entry-level ``crashed_or_dropped_cells`` (written by
+    ``--ingest-ab``) with every metric's own list, so hand-built entries
+    and older ledgers without the top-level key still badge correctly.
+    """
+    crashed: set[str] = set()
+    top = entry.get("crashed_or_dropped_cells")
+    if isinstance(top, list):
+        crashed.update(str(c) for c in top)
+    for key in _AB_WARM_KEYS + _AB_NOFIB_KEYS:
+        metric = entry.get(key)
+        if not isinstance(metric, dict):
+            continue
+        cells = metric.get("crashed_or_dropped_cells")
+        if isinstance(cells, list):
+            crashed.update(str(c) for c in cells)
+    return sorted(crashed)
+
+
+def _ab_crash_badge_md(cells: list[str]) -> str:
+    """``**CRASHED / INVALID (`a`, `b`)**`` (empty when no crashes)."""
+    if not cells:
+        return ""
+    names = ", ".join(f"`{c}`" for c in cells)
+    return f"**CRASHED / INVALID ({names})**"
+
+
+def _ab_drift_badge_md(cells: list[str]) -> str:
+    """``⚠ native drift >2% (`a`)`` (empty when no drifted cells)."""
+    if not cells:
+        return ""
+    names = ", ".join(f"`{c}`" for c in cells)
+    return f"⚠ native drift >2% ({names})"
+
+
 def _ab_metric_cell_text(metric: object) -> str:
-    """Markdown ``Base -> Exp, Δ%`` cell text (``n/a`` when absent)."""
+    """Markdown ``Base -> Exp, Δ%`` cell text (``n/a`` when absent).
+
+    Entries with direct ``jvm_ms`` data render the paired JVM-wall delta
+    alongside the ratio delta; ``>2%`` native drift, shared-native arms,
+    and crashed cells badge inline.
+    """
     if not isinstance(metric, dict):
         return "n/a"
     base = metric.get("base_geomean")
@@ -2891,7 +3329,27 @@ def _ab_metric_cell_text(metric: object) -> str:
         and math.isfinite(pct)
     ):
         return "n/a"
-    return f"{fmt_ratio(base)} → {fmt_ratio(exp)} ({pct:+.1f}%)"
+    # Legacy ledgers without direct ``jvm_ms`` data render byte-identical
+    # ``(-10.0%)`` text; entries carrying a JVM-wall delta extend the
+    # parenthetical to ``(-10.0% ratio, -9.5% JVM)``.
+    text = f"{fmt_ratio(base)} → {fmt_ratio(exp)} ({pct:+.1f}%"
+    jvm_pct = metric.get("jvm_ms_delta_pct")
+    if (
+        isinstance(jvm_pct, (int, float))
+        and not isinstance(jvm_pct, bool)
+        and math.isfinite(jvm_pct)
+    ):
+        text += f" ratio, {jvm_pct:+.1f}% JVM"
+    text += ")"
+    if metric.get("shared_native") is True:
+        text += " · shared native"
+    drift = metric.get("native_drift_cells")
+    if isinstance(drift, list) and drift:
+        text += f" · {_ab_drift_badge_md([str(c) for c in drift])}"
+    crashed = metric.get("crashed_or_dropped_cells")
+    if (isinstance(crashed, list) and crashed) or metric.get("has_crashes"):
+        text += " · **CRASHED / INVALID**"
+    return text
 
 
 def _ab_verdict_markdown(verdict: str) -> str:
@@ -2916,7 +3374,10 @@ def render_ab_markdown(experiments: list[dict]) -> str:
         "",
         "_Standalone paired A/B runs (baseline flags off vs a single "
         "feature toggle on). `Δ% = (Exp/Base − 1) × 100%`, so negative % is "
-        "a speedup (lower JVM/Native ratio)._",
+        "a speedup (lower JVM/Native ratio). Ratio Δ% compares JVM/Native "
+        "ratios; JVM Δ% compares direct JVM wall times. `CRASHED / INVALID` "
+        "flags cells the experiment arm unilaterally dropped; "
+        "`⚠ native drift >2%` flags native-denominator drift._",
         "",
         "| ID | Experiment | Commit | Temurin Warm (Base -> Exp, Δ%) | "
         "GraalVM Warm (Base -> Exp, Δ%) | Temurin NoFib (Base -> Exp, Δ%) | "
@@ -2929,6 +3390,9 @@ def render_ab_markdown(experiments: list[dict]) -> str:
         notes_cell = f"{key_deltas}; {notes}" if key_deltas and notes else (
             key_deltas or notes or "n/a"
         )
+        crash_badge = _ab_crash_badge_md(_ab_entry_crashed_cells(entry))
+        if crash_badge:
+            notes_cell = f"{crash_badge}; {notes_cell}"
         lines.append(
             f"| `{entry.get('id')}` | {entry.get('label')} | "
             f"`{entry.get('commit')}` | "
@@ -2960,8 +3424,29 @@ def _ab_verdict_badge_html(verdict: str) -> str:
     )
 
 
+def _ab_crash_badge_html(cells: list[str]) -> str:
+    """``<strong>CRASHED / INVALID (<code>a</code>, ...)</strong>``."""
+    if not cells:
+        return ""
+    names = ", ".join(f"<code>{xml_escape(c)}</code>" for c in cells)
+    return f"<strong>CRASHED / INVALID ({names})</strong>"
+
+
+def _ab_drift_badge_html(cells: list[str]) -> str:
+    """``<strong>native drift &gt;2%</strong> (<code>a</code>, ...)``."""
+    if not cells:
+        return ""
+    names = ", ".join(f"<code>{xml_escape(c)}</code>" for c in cells)
+    return f"<strong>native drift &gt;2%</strong> ({names})"
+
+
 def _ab_metric_cell_html(metric: object) -> str:
-    """HTML ``Base -> Exp (Δ%)`` cell with a color-coded delta."""
+    """HTML ``Base -> Exp (Δ%)`` cell with a color-coded delta.
+
+    Entries with direct ``jvm_ms`` data append the JVM-wall delta;
+    ``>2%`` native drift, shared-native arms, and crashed cells badge
+    inline. Metrics without the new keys render exactly as before.
+    """
     if not isinstance(metric, dict):
         return "n/a"
     base = metric.get("base_geomean")
@@ -2980,10 +3465,38 @@ def _ab_metric_cell_html(metric: object) -> str:
     ):
         return "n/a"
     color = "#16a34a" if pct < 0 else ("#b91c1c" if pct > 5 else "#d97706")
-    return (
-        f"{fmt_ratio(base)} → {fmt_ratio(exp)} "
-        f"(<span style=\"color:{color};font-weight:600\">{pct:+.1f}%</span>)"
-    )
+    jvm_pct = metric.get("jvm_ms_delta_pct")
+    if (
+        isinstance(jvm_pct, (int, float))
+        and not isinstance(jvm_pct, bool)
+        and math.isfinite(jvm_pct)
+    ):
+        jvm_color = (
+            "#16a34a" if jvm_pct < 0
+            else ("#b91c1c" if jvm_pct > 5 else "#d97706")
+        )
+        delta = (
+            f"<span style=\"color:{color};font-weight:600\">{pct:+.1f}%"
+            f"</span> ratio, "
+            f"<span style=\"color:{jvm_color};font-weight:600\">"
+            f"{jvm_pct:+.1f}%</span> JVM"
+        )
+    else:
+        delta = (
+            f"<span style=\"color:{color};font-weight:600\">{pct:+.1f}%</span>"
+        )
+    text = f"{fmt_ratio(base)} → {fmt_ratio(exp)} ({delta})"
+    if metric.get("shared_native") is True:
+        text += " · shared native"
+    drift = metric.get("native_drift_cells")
+    if isinstance(drift, list) and drift:
+        text += (
+            " · " + _ab_drift_badge_html([str(c) for c in drift])
+        )
+    crashed = metric.get("crashed_or_dropped_cells")
+    if (isinstance(crashed, list) and crashed) or metric.get("has_crashes"):
+        text += " · <strong>CRASHED / INVALID</strong>"
+    return text
 
 
 def _ab_key_deltas_html(entry: dict) -> str:
@@ -3102,6 +3615,9 @@ def render_ab_html(experiments: list[dict]) -> str:
             if key_deltas and notes_html
             else (key_deltas or notes_html or "n/a")
         )
+        crash_badge = _ab_crash_badge_html(_ab_entry_crashed_cells(entry))
+        if crash_badge:
+            notes_cell = f"{crash_badge}<br>{notes_cell}"
         rows.append(
             "<tr>"
             f"<td><code>{xml_escape(str(entry.get('id')))}</code></td>"
@@ -3119,8 +3635,12 @@ def render_ab_html(experiments: list[dict]) -> str:
         "<h2>Isolated &amp; Feature-Toggle A/B Experiments</h2>"
         "<p>Standalone paired A/B runs (baseline flags off vs a single "
         "feature toggle on). <code>Δ% = (Exp/Base − 1) × 100%</code>, so "
-        "negative % is a speedup (lower JVM/Native ratio). "
-        "Hover any bar for the exact delta.</p>"
+        "negative % is a speedup (lower JVM/Native ratio). Ratio Δ% compares "
+        "JVM/Native ratios; JVM Δ% compares direct JVM wall times. "
+        "<strong>CRASHED / INVALID</strong> flags cells the experiment arm "
+        "unilaterally dropped; "
+        "<strong>native drift &gt;2%</strong> flags native-denominator "
+        "drift. Hover any bar for the exact delta.</p>"
         f"{svg_ab_diverging(experiments)}"
         '<p class="legend">'
         '<span class="swatch" style="background:#16a34a"></span>speedup '
@@ -3369,6 +3889,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ab-exp-temurin-nofib", type=Path, default=None)
     parser.add_argument("--ab-base-graal-nofib", type=Path, default=None)
     parser.add_argument("--ab-exp-graal-nofib", type=Path, default=None)
+    parser.add_argument("--ab-shared-native", action="store_true", default=False,
+                        help="assert both A/B arms share the exact same native "
+                        "denominator (e.g. the experiment arm reused the base "
+                        "native baseline via --reuse-native-from); records "
+                        "shared_native=true on every ingested metric")
     parser.add_argument("--render", action="store_true")
     return parser
 
@@ -3518,14 +4043,35 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            shared_override: bool | None = (
+                True if args.ab_shared_native else None
+            )
             for key, base_path, exp_path, runtime in ab_pairs:
                 if base_path is None or exp_path is None:
                     continue
                 if runtime is not None:
                     entry[key] = ab_compute_warm_metric(
-                        base_path, exp_path, runtime)
+                        base_path, exp_path, runtime,
+                        shared_native=shared_override)
                 else:
-                    entry[key] = ab_compute_nofib_metric(base_path, exp_path)
+                    entry[key] = ab_compute_nofib_metric(
+                        base_path, exp_path, shared_native=shared_override)
+            if args.ab_shared_native:
+                entry["ab_shared_native"] = True
+            crashed = _ab_entry_crashed_cells(entry)
+            entry["crashed_or_dropped_cells"] = crashed
+            entry["has_crashes"] = bool(crashed)
+            if entry["verdict"] == "promote" and crashed:
+                names = ", ".join(crashed)
+                print(
+                    f"perf_dashboard: refusing --ab-verdict promote for "
+                    f"{ab_id!r}: {len(crashed)} crashed/dropped cell(s) "
+                    f"CRASHED / INVALID ({names}); re-ingest with "
+                    f"--ab-verdict reject (or opt-in) to record the "
+                    f"failure with its crash badge visible",
+                    file=sys.stderr,
+                )
+                return 2
             upsert_ab_experiment(history, entry)
             did_ingest = True
 

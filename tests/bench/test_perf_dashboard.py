@@ -9,9 +9,12 @@ corrupt history raises clear errors.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import math
+import os
 import sys
 import tempfile
 import unittest
@@ -20,10 +23,15 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
+HARNESS = ROOT / "benchmarks" / "harness"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+if str(HARNESS) not in sys.path:
+    sys.path.insert(0, str(HARNESS))
 
 import perf_dashboard as dash
+import run_native_vs_jvm_bench as bench_runner
+import run_nofib as nofib_runner
 
 BASELINE_MD = ROOT / "lode" / "BENCHMARK-BASELINE-RESULTS-2026-11.md"
 NOFIB_JSON = ROOT / "docs" / "reports" / "nofib-baseline.json"
@@ -2280,6 +2288,728 @@ class AbRenderTests(unittest.TestCase):
                 "## Isolated & Feature-Toggle A/B Experiments", md_text)
             self.assertIn("**REJECT**", md_text)
             self.assertIn("Isolated &amp; Feature-Toggle A/B", html_text)
+
+
+class WaveMetadataTests(unittest.TestCase):
+    """Wave 22-gate/22c registration and topological wave order."""
+
+    def test_metadata_covers_all_waves_in_topological_order(self) -> None:
+        for wave in ["baseline", "wave-1", "wave-22-gate", "wave-22",
+                     "wave-22a", "wave-22b", "wave-22c",
+                     "wave-23", "wave-33"]:
+            self.assertIn(wave, dash.WAVE_METADATA, f"missing {wave}")
+        for wave in [f"wave-{n}" for n in range(2, 34)]:
+            self.assertIn(wave, dash.WAVE_METADATA, f"missing {wave}")
+        self.assertEqual(sorted(dash.WAVE_METADATA), sorted(dash.WAVE_ORDER))
+        self.assertEqual(len(set(dash.WAVE_ORDER)), len(dash.WAVE_ORDER))
+        orders = [dash.WAVE_METADATA[w]["order"] for w in dash.WAVE_ORDER]
+        self.assertEqual(orders, list(range(len(orders))))
+        self.assertLess(
+            dash.WAVE_METADATA["wave-22-gate"]["order"],
+            dash.WAVE_METADATA["wave-22a"]["order"])
+        self.assertLess(
+            dash.WAVE_METADATA["wave-22a"]["order"],
+            dash.WAVE_METADATA["wave-22b"]["order"])
+        self.assertLess(
+            dash.WAVE_METADATA["wave-22b"]["order"],
+            dash.WAVE_METADATA["wave-22c"]["order"])
+        self.assertLess(
+            dash.WAVE_METADATA["wave-22c"]["order"],
+            dash.WAVE_METADATA["wave-23"]["order"])
+
+    def test_short_labels_map_wave22_variants(self) -> None:
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave22-gate"),
+            "wave-22-gate")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave22c"), "wave-22c")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave22a"), "wave-22a")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave22b"), "wave-22b")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave22"), "wave-22")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave23"), "wave-23")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-14-post-wave33"), "wave-33")
+        seen: dict[str, int] = {}
+        self.assertEqual(
+            dash.short_wave_label(
+                "2026-11-14-post-wave22c-darwin3", seen_counts=seen),
+            "wave-22c")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-09-pre-wave1"), "baseline")
+        self.assertEqual(
+            dash.short_wave_label("2026-11-10-post-wave2"), "wave-2")
+
+    def test_new_wave_summaries_registered(self) -> None:
+        for wave in ("wave-22-gate", "wave-22a", "wave-22b", "wave-22c"):
+            self.assertTrue(dash.WAVE_OPTIMIZATIONS[wave].strip())
+            self.assertEqual(
+                dash.wave_summary_for_label(wave),
+                dash.WAVE_OPTIMIZATIONS[wave])
+        self.assertIn("falsification",
+                      dash.WAVE_OPTIMIZATIONS["wave-22-gate"])
+        self.assertIn("harness", dash.WAVE_OPTIMIZATIONS["wave-22c"])
+        self.assertEqual(
+            dash.wave_summary_for_label("wave-5b", fallback_label="x"),
+            dash.WAVE_OPTIMIZATIONS["wave-5"])
+        self.assertEqual(
+            dash.wave_summary_for_label("wave-99", fallback_label="fb"), "fb")
+
+
+def _warm_raw_cell(benchmark: str, *, ratio: float | None = None,
+                   jvm_ms: float | None = None,
+                   native_ms: float | None = None,
+                   blocks: int = 3, jvm_blocks: int = 3,
+                   native_blocks: int = 3,
+                   classification: str = "regression",
+                   runtime: str = "temurin",
+                   mode: str = "warm-jit") -> dict:
+    entry: dict = {
+        "benchmark": benchmark, "variant": "default", "mode": mode,
+        "runtime": runtime, "blocks": blocks,
+        "native_blocks": native_blocks, "jvm_blocks": jvm_blocks,
+        "classification": classification,
+    }
+    entry["ratio"] = ratio
+    entry["jvm_mean_ns"] = jvm_ms * 1e6 if jvm_ms is not None else None
+    entry["native_mean_ns"] = (
+        native_ms * 1e6 if native_ms is not None else None)
+    return entry
+
+
+def _write_cells(path: Path, cells: list[dict]) -> Path:
+    path.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+    return path
+
+
+class AbCrashDetectionTests(unittest.TestCase):
+    """Unilaterally crashed/dropped cells are recorded, never dropped."""
+
+    def _iso08_files(self, tmp: Path) -> tuple[Path, Path]:
+        base = _write_cells(tmp / "base.json", [
+            _warm_raw_cell("nqueens", ratio=9.35, jvm_ms=27.0,
+                           native_ms=2.887),
+            _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9,
+                           native_ms=3.06),
+        ])
+        exp = _write_cells(tmp / "exp.json", [
+            _warm_raw_cell("nqueens", ratio=None, jvm_ms=None,
+                           native_ms=2.900, blocks=1, jvm_blocks=0,
+                           classification="unresolved",
+                           native_blocks=3),
+            _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84,
+                           native_ms=3.06),
+        ])
+        return base, exp
+
+    def test_crashed_cell_recorded_not_silently_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base, exp = self._iso08_files(Path(tmp))
+            metric = dash.ab_compute_warm_metric(base, exp, "temurin")
+            self.assertEqual(metric["paired"], 1)
+            self.assertIn("collatz:default", metric["cells"])
+            self.assertNotIn("nqueens:default", metric["cells"])
+            self.assertEqual(metric["crashed_or_dropped_cells"],
+                             ["nqueens:default"])
+            self.assertTrue(metric["has_crashes"])
+
+    def test_subset_cells_never_attempted_are_not_crashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base = _write_cells(tmp_path / "base.json", [
+                _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9,
+                               native_ms=3.06),
+                _warm_raw_cell("base-only", ratio=5.0, jvm_ms=5.0,
+                               native_ms=1.0),
+            ])
+            exp = _write_cells(tmp_path / "exp.json", [
+                _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84,
+                               native_ms=3.06),
+            ])
+            metric = dash.ab_compute_warm_metric(base, exp, "temurin")
+            self.assertEqual(metric["paired"], 1)
+            self.assertEqual(metric["crashed_or_dropped_cells"], [])
+            self.assertFalse(metric["has_crashes"])
+
+    def _nofib_result(self, benchmark: str, ratio: float | None,
+                      ok: bool = True,
+                      native_ms: float | None = None,
+                      jvm_ms: float | None = None) -> dict:
+        return {
+            "benchmark": benchmark, "category": "real", "ok": ok,
+            "status": ("ok (byte-identical)" if ok
+                       else "blocked: jvm-run-failed"),
+            "ratio_jvm_native": ratio,
+            "native_ms_median": native_ms,
+            "jvm_ms_median": jvm_ms,
+        }
+
+    def test_nofib_crash_recorded_with_native_present(self) -> None:
+        base = {"results": [
+            self._nofib_result("fasta", 6.0, native_ms=100.0, jvm_ms=600.0),
+            self._nofib_result("rewrite", 5.0, native_ms=60.0, jvm_ms=300.0),
+            self._nofib_result("veritas", 8.0, native_ms=90.0, jvm_ms=720.0),
+        ]}
+        exp = {"results": [
+            self._nofib_result("fasta", 5.4, native_ms=100.0, jvm_ms=540.0),
+            self._nofib_result("rewrite", None, ok=False, native_ms=338.0,
+                               jvm_ms=None),
+        ]}
+        metric = dash.ab_nofib_metric(base, exp)
+        self.assertEqual(metric["paired"], 1)
+        self.assertIn("fasta", metric["benchmarks"])
+        self.assertEqual(metric["crashed_or_dropped_cells"], ["rewrite"])
+        self.assertTrue(metric["has_crashes"])
+
+
+class AbJvmDeltaDriftTests(unittest.TestCase):
+    """Direct JVM deltas and >2% native drift flagging (audit section 2.1)."""
+
+    def _thunk_sieve(self) -> tuple[dict, dict]:
+        base = {"thunk-sieve:default": {
+            "native_ms": 1.615, "jvm_ms": 24.390,
+            "ratio": 24.390 / 1.615}}
+        exp = {"thunk-sieve:default": {
+            "native_ms": 1.338, "jvm_ms": 24.201,
+            "ratio": 24.201 / 1.338}}
+        return base, exp
+
+    def test_thunk_sieve_synthetic_reproducer(self) -> None:
+        base, exp = self._thunk_sieve()
+        metric = dash.ab_warm_metric(base, exp)
+        self.assertEqual(metric["paired"], 1)
+        cell = metric["cells"]["thunk-sieve:default"]
+        self.assertAlmostEqual(cell["jvm_pct_change"], -0.78, places=1)
+        self.assertAlmostEqual(metric["jvm_ms_delta_pct"], -0.78, places=1)
+        self.assertAlmostEqual(metric["jvm_ms_geomean_base"], 24.390)
+        self.assertAlmostEqual(metric["jvm_ms_geomean_exp"], 24.201)
+        self.assertAlmostEqual(cell["native_drift_pct"], -17.2, places=1)
+        self.assertEqual(metric["native_drift_cells"],
+                         ["thunk-sieve:default"])
+        self.assertAlmostEqual(
+            metric["native_ms_max_abs_drift_pct"], 17.15, places=1)
+        self.assertFalse(metric["shared_native"])
+        self.assertGreater(metric["pct_change"], 0)
+
+    def test_small_drift_not_flagged(self) -> None:
+        metric = dash.ab_warm_metric(
+            {"a:default": {"native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0}},
+            {"a:default": {"native_ms": 1.01, "jvm_ms": 9.0, "ratio": 8.91}})
+        self.assertEqual(metric["native_drift_cells"], [])
+        self.assertAlmostEqual(metric["native_ms_max_abs_drift_pct"], 1.0)
+
+    def test_shared_native_auto_detect_and_override(self) -> None:
+        cell = {"native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0}
+        same = dash.ab_warm_metric(
+            {"a:default": dict(cell)}, {"a:default": dict(cell)})
+        self.assertTrue(same["shared_native"])
+        other = dict(cell, jvm_ms=9.0, ratio=9.0, native_ms=1.01)
+        drifted = dash.ab_warm_metric(
+            {"a:default": dict(cell)}, {"a:default": other})
+        self.assertFalse(drifted["shared_native"])
+        forced = dash.ab_warm_metric(
+            {"a:default": dict(cell)}, {"a:default": other},
+            shared_native=True)
+        self.assertTrue(forced["shared_native"])
+
+    def test_nofib_direct_jvm_delta_and_drift(self) -> None:
+        base = {"results": [{
+            "benchmark": "fasta", "category": "shootout", "ok": True,
+            "status": "ok (byte-identical)", "ratio_jvm_native": 6.0,
+            "native_ms_median": 100.0, "jvm_ms_median": 600.0,
+        }]}
+        exp = {"results": [{
+            "benchmark": "fasta", "category": "shootout", "ok": True,
+            "status": "ok (byte-identical)", "ratio_jvm_native": 5.4,
+            "native_ms_median": 90.0, "jvm_ms_median": 486.0,
+        }]}
+        metric = dash.ab_nofib_metric(base, exp)
+        self.assertAlmostEqual(metric["jvm_ms_delta_pct"], -19.0)
+        self.assertEqual(metric["native_drift_cells"], ["fasta"])
+        self.assertFalse(metric["shared_native"])
+
+
+class AbFailClosedTests(unittest.TestCase):
+    """--ab-verdict promote refuses crash-carrying experiments (exit 2)."""
+
+    def _files(self, tmp: Path) -> tuple[Path, Path]:
+        base = _write_cells(tmp / "base.json", [
+            _warm_raw_cell("nqueens", ratio=9.35, jvm_ms=27.0,
+                           native_ms=2.887),
+            _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9,
+                           native_ms=3.06),
+        ])
+        exp = _write_cells(tmp / "exp.json", [
+            _warm_raw_cell("nqueens", ratio=None, jvm_ms=None,
+                           native_ms=2.900, blocks=1, jvm_blocks=0,
+                           classification="unresolved",
+                           native_blocks=3),
+            _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84,
+                           native_ms=3.06),
+        ])
+        return base, exp
+
+    def _ingest(self, tmp: Path, verdict: str,
+                extra: list[str] | None = None) -> tuple[int, str, Path]:
+        base, exp = self._files(tmp)
+        history_path = tmp / "perf-history.json"
+        argv = [
+            "--history", str(history_path),
+            "--ingest-ab", "iso-08-synth",
+            "--ab-verdict", verdict,
+            "--ab-base-temurin-warm", str(base),
+            "--ab-exp-temurin-warm", str(exp),
+        ]
+        if extra:
+            argv += extra
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = dash.main(argv)
+        return rc, err.getvalue(), history_path
+
+    def test_promote_refused_with_exit_2_and_diagnostic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, err, history_path = self._ingest(Path(tmp), "promote")
+            self.assertEqual(rc, 2)
+            self.assertIn("CRASHED / INVALID", err)
+            self.assertIn("nqueens:default", err)
+            history = dash.load_history(history_path)
+            self.assertNotIn("ab_experiments", history)
+
+    def test_reject_allowed_with_crash_badge_visible(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _err, history_path = self._ingest(Path(tmp), "reject")
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (entry,) = history["ab_experiments"]
+            self.assertEqual(entry["verdict"], "reject")
+            self.assertEqual(entry["crashed_or_dropped_cells"],
+                             ["nqueens:default"])
+            self.assertTrue(entry["has_crashes"])
+            md = dash.render_markdown(history)
+            self.assertIn("CRASHED / INVALID (`nqueens:default`)", md)
+            html = dash.render_html(history)
+            self.assertIn("CRASHED / INVALID", html)
+            self.assertIn("<code>nqueens:default</code>", html)
+
+    def test_opt_in_allowed_with_crash_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _err, history_path = self._ingest(Path(tmp), "opt-in")
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (entry,) = history["ab_experiments"]
+            self.assertTrue(entry["has_crashes"])
+
+    def test_clean_promote_still_ingestible(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base = _write_cells(tmp_path / "base.json", [
+                _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9,
+                               native_ms=3.06),
+            ])
+            exp = _write_cells(tmp_path / "exp.json", [
+                _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84,
+                               native_ms=3.06),
+            ])
+            history_path = tmp_path / "perf-history.json"
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-ab", "iso-clean",
+                "--ab-verdict", "promote",
+                "--ab-base-temurin-warm", str(base),
+                "--ab-exp-temurin-warm", str(exp),
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (entry,) = history["ab_experiments"]
+            self.assertFalse(entry["has_crashes"])
+            self.assertEqual(entry["crashed_or_dropped_cells"], [])
+
+    def test_shared_native_flag_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base = _write_cells(tmp_path / "base.json", [
+                _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9,
+                               native_ms=3.06),
+            ])
+            exp = _write_cells(tmp_path / "exp.json", [
+                _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84,
+                               native_ms=3.10),
+            ])
+            history_path = tmp_path / "perf-history.json"
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-ab", "iso-shared",
+                "--ab-verdict", "opt-in",
+                "--ab-shared-native",
+                "--ab-base-temurin-warm", str(base),
+                "--ab-exp-temurin-warm", str(exp),
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (entry,) = history["ab_experiments"]
+            self.assertTrue(entry["ab_shared_native"])
+            self.assertTrue(entry["temurin_warm"]["shared_native"])
+            md = dash.render_markdown(history)
+            self.assertIn("shared native", md)
+
+
+class AbRenderBadgesTests(unittest.TestCase):
+    """CRASHED / JVM delta / drift badges render in MD and HTML."""
+
+    def _entry(self) -> dict:
+        return {
+            "id": "iso-08-synth", "label": "synth",
+            "commit": "deadbee", "timestamp": "2026-11-14T00:00:00Z",
+            "verdict": "reject", "notes": "synthetic ISO-08",
+            "temurin_warm": {
+                "paired": 1, "base_geomean": 0.62, "exp_geomean": 0.60,
+                "pct_change": -3.2,
+                "jvm_ms_geomean_base": 1.9, "jvm_ms_geomean_exp": 1.84,
+                "jvm_ms_delta_pct": -3.16,
+                "native_ms_max_abs_drift_pct": 17.15,
+                "native_drift_cells": ["thunk-sieve:default"],
+                "shared_native": False,
+                "crashed_or_dropped_cells": ["nqueens:default"],
+                "has_crashes": True,
+                "cells": {
+                    "collatz:default": {
+                        "base_ratio": 0.62, "exp_ratio": 0.60,
+                        "pct_change": -3.2,
+                        "base_jvm_ms": 1.9, "exp_jvm_ms": 1.84,
+                        "jvm_pct_change": -3.16,
+                        "base_native_ms": 3.06, "exp_native_ms": 3.06,
+                        "native_drift_pct": 0.0,
+                    },
+                },
+            },
+        }
+
+    def test_markdown_badges(self) -> None:
+        history = _two_snapshot_history()
+        dash.upsert_ab_experiment(history, self._entry())
+        md = dash.render_markdown(history)
+        self.assertIn("CRASHED / INVALID (`nqueens:default`)", md)
+        self.assertIn("JVM", md)
+        self.assertIn("native drift >2% (`thunk-sieve:default`)", md)
+
+    def test_html_badges(self) -> None:
+        history = _two_snapshot_history()
+        dash.upsert_ab_experiment(history, self._entry())
+        html = dash.render_html(history)
+        self.assertIn("CRASHED / INVALID", html)
+        self.assertIn("<code>nqueens:default</code>", html)
+        self.assertIn("native drift &gt;2%", html)
+        self.assertIn("JVM", html)
+
+    def test_legacy_entries_render_without_badges(self) -> None:
+        history = _two_snapshot_history()
+        dash.upsert_ab_experiment(history, {
+            "id": "iso-legacy", "label": "legacy `flag`",
+            "commit": "deadbee", "timestamp": "2026-11-14T00:00:00Z",
+            "verdict": "promote", "notes": "old",
+            "temurin_warm": {
+                "paired": 1, "base_geomean": 10.0, "exp_geomean": 9.0,
+                "pct_change": -10.0,
+                "cells": {"fib:default": {
+                    "base_ratio": 10.0, "exp_ratio": 9.0,
+                    "pct_change": -10.0}},
+            },
+        })
+        md = dash.render_markdown(history)
+        self.assertIn("10.0x → 9.00x (-10.0%)", md)
+        self.assertNotIn("CRASHED / INVALID (", md)
+        self.assertNotIn("native drift >2% (`", md)
+        html = dash.render_html(history)
+        self.assertNotIn("CRASHED / INVALID (", html)
+        self.assertNotIn("&gt;2%</strong> (", html)
+
+
+class ExistingHistoryCompatTests(unittest.TestCase):
+    """Re-rendering the checked-in ledger stays green and badge-free."""
+
+    def test_real_history_renders_without_new_badges(self) -> None:
+        history_path = ROOT / "docs" / "reports" / "perf-history.json"
+        history = dash.load_history(history_path)
+        self.assertGreaterEqual(len(history["snapshots"]), 1)
+        md = dash.render_markdown(history)
+        html = dash.render_html(history)
+        self.assertIn("Isolated & Feature-Toggle A/B Experiments", md)
+        self.assertIn("Isolated &amp; Feature-Toggle A/B Experiments", html)
+        for entry in history.get("ab_experiments", []):
+            self.assertEqual(dash._ab_entry_crashed_cells(entry), [])
+        # No per-cell crash/drift badge fires on legacy entries (the
+        # section intro legend itself names the badges).
+        self.assertNotIn("CRASHED / INVALID (", md)
+        self.assertNotIn("CRASHED / INVALID (", html)
+        self.assertNotIn("native drift >2% (`", md)
+        self.assertNotIn("&gt;2%</strong> (", html)
+
+
+class HarnessProvenanceTests(unittest.TestCase):
+    """Provenance helpers: git, -Dghcjvm.* sysprops, boot-archive SHA."""
+
+    def test_ghcjvm_sysprops_from_java_tool_options(self) -> None:
+        env = {
+            "JAVA_TOOL_OPTIONS": (
+                "-Dghcjvm.codegen.tmc=true -Xmx1g "
+                "-Dother.flag=1 -Dghcjvm.rts.traceJit=false"
+            )
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(
+                bench_runner.ghcjvm_sysprops([]),
+                ["-Dghcjvm.codegen.tmc=true",
+                 "-Dghcjvm.rts.traceJit=false"])
+            self.assertEqual(
+                nofib_runner.ghcjvm_sysprops([]),
+                ["-Dghcjvm.codegen.tmc=true",
+                 "-Dghcjvm.rts.traceJit=false"])
+
+    def test_ghcjvm_sysprops_include_extra_flags_sorted_unique(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("JAVA_TOOL_OPTIONS", None)
+            self.assertEqual(
+                bench_runner.ghcjvm_sysprops(
+                    ["-Xmx1g", "-Dghcjvm.b=2", "-Dghcjvm.a=1",
+                     "-Dghcjvm.a=1"]),
+                ["-Dghcjvm.a=1", "-Dghcjvm.b=2"])
+
+    def test_ghcjvm_sysprops_absent_env_is_empty(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("JAVA_TOOL_OPTIONS", None)
+            self.assertEqual(bench_runner.ghcjvm_sysprops(None), [])
+            self.assertEqual(nofib_runner.ghcjvm_sysprops(None), [])
+
+    def test_git_provenance_shape(self) -> None:
+        for provenance in (bench_runner.git_provenance(),
+                           nofib_runner.git_provenance()):
+            self.assertIn("git_commit", provenance)
+            self.assertIn("git_branch", provenance)
+            for value in provenance.values():
+                self.assertTrue(value is None or isinstance(value, str))
+
+    def test_boot_archive_sha256_never_raises(self) -> None:
+        for digest in (bench_runner.boot_archive_sha256(),
+                       nofib_runner.boot_archive_sha256()):
+            self.assertTrue(digest is None or isinstance(digest, str))
+
+
+class ReuseNativeTests(unittest.TestCase):
+    """--reuse-native-from: loader validation and fail-closed errors."""
+
+    def _summary(self, cells: list[dict],
+                 seed: int | None = 0) -> dict:
+        env: dict = {}
+        if seed is not None:
+            env["seed"] = seed
+        return {"environment": env, "cells": cells}
+
+    def _recorded_cell(self, **overrides) -> dict:
+        cell = {
+            "benchmark": "fib", "variant": "default", "mode": "warm-jit",
+            "runtime": "temurin", "opt_level": "O1",
+            "native_mean_ns": 100_000_000.0, "native_blocks": 3,
+            "jvm_blocks": 3, "blocks": 3, "ratio": 2.0,
+            "input_manifest_sha256": "abc123",
+        }
+        cell.update(overrides)
+        return cell
+
+    def test_loader_accepts_summary_and_bare_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / "summary.json"
+            summary_path.write_text(
+                json.dumps(self._summary([self._recorded_cell()])),
+                encoding="utf-8")
+            native, meta = bench_runner.load_reuse_native(summary_path)
+            self.assertEqual(
+                native[("fib", "default", "warm-jit", "O1")]
+                ["native_mean_ns"], 100_000_000.0)
+            self.assertEqual(meta["seed"], 0)
+            bare_path = Path(tmp) / "bare.json"
+            bare_path.write_text(
+                json.dumps([self._recorded_cell()]), encoding="utf-8")
+            native, meta = bench_runner.load_reuse_native(bare_path)
+            self.assertIn(("fib", "default", "warm-jit", "O1"), native)
+            self.assertIsNone(meta["seed"])
+
+    def test_loader_rejects_missing_and_misshapen_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                bench_runner.load_reuse_native(Path(tmp) / "missing.json")
+            bad = Path(tmp) / "bad.json"
+            bad.write_text(json.dumps({"cells": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                bench_runner.load_reuse_native(bad)
+            wrong = Path(tmp) / "wrong.json"
+            wrong.write_text(json.dumps({"nope": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                bench_runner.load_reuse_native(wrong)
+
+    def test_loader_skips_unusable_native_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.json"
+            path.write_text(json.dumps(self._summary([
+                self._recorded_cell(native_blocks=1),
+                self._recorded_cell(benchmark="bad", native_mean_ns=-5.0),
+                self._recorded_cell(benchmark="ok2",
+                                    input_manifest_sha256=None),
+            ])), encoding="utf-8")
+            native, _meta = bench_runner.load_reuse_native(path)
+            self.assertNotIn(("fib", "default", "warm-jit", "O1"), native)
+            self.assertNotIn(("bad", "default", "warm-jit", "O1"), native)
+            self.assertIn(("ok2", "default", "warm-jit", "O1"), native)
+
+    def test_main_rejects_missing_reuse_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = bench_runner.main([
+                    "--out", str(Path(tmp) / "out"),
+                    "--reuse-native-from", str(Path(tmp) / "missing.json"),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("reuse-native-from", err.getvalue())
+
+    def test_main_rejects_seed_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.json"
+            path.write_text(
+                json.dumps(self._summary([self._recorded_cell()], seed=99)),
+                encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = bench_runner.main([
+                    "--out", str(Path(tmp) / "out"),
+                    "--reuse-native-from", str(path),
+                    "--seed", "0",
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("seed mismatch", err.getvalue())
+
+
+class ReuseNativeCampaignTests(unittest.TestCase):
+    """End-to-end --reuse-native-from with a mocked toolchain."""
+
+    def _program_for(self, out_dir: str):
+        def ensure(cell, **kwargs):
+            runtime = kwargs["runtime"]
+            program = Path(out_dir) / f"program-{runtime}"
+            program.write_bytes(b"prog")
+            builder = ("native-ghc" if runtime == "native"
+                       else "jvm-full-backend")
+            return program, builder, "ok", None
+        return ensure
+
+    def _fake_warm(self, native_wall: float):
+        def fake_warm(cell, **kwargs):
+            wall = (native_wall if kwargs["runtime"] == "native" else 200)
+            records = [
+                {"wall_ns": wall, "result": 7, "seed": seed}
+                for seed in (1, 2)
+            ]
+            diagnostics = {
+                "metrics_ok": True, "metrics_reason": "",
+                "exit_kind": "exit", "user_cpu_ns": 10,
+                "system_cpu_ns": 5, "peak_rss_bytes": 1024,
+            }
+            return records, diagnostics
+        return fake_warm
+
+    def _run(self, out: Path, argv_extra: list[str],
+             ensure, warm) -> tuple:
+        argv = [
+            "--out", str(out), "--tier", "1", "--only", "fib",
+            "--mode", "warm", "--forks", "2", "--jvm", "temurin",
+            "--seed", "0",
+        ] + argv_extra
+        ensure_mock = mock.Mock(side_effect=ensure)
+        warm_mock = mock.Mock(side_effect=warm)
+        patches = [
+            mock.patch.object(
+                bench_runner, "ensure_supervisor_binary",
+                return_value=None),
+            mock.patch.object(
+                bench_runner, "ensure_runtime_program", ensure_mock),
+            mock.patch.object(
+                bench_runner, "run_warm_cell", warm_mock),
+        ]
+        for patch in patches:
+            patch.start()
+        try:
+            rc = bench_runner.main(argv)
+        finally:
+            for patch in patches:
+                patch.stop()
+        summary = json.loads((out / "summary.json").read_text())
+        return rc, summary, ensure_mock, warm_mock
+
+    def test_reuse_shares_denominator_and_keeps_oracle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out1 = tmp_path / "campaign-out-1"
+            rc, summary1, _ensure1, _warm1 = self._run(
+                out1, [], self._program_for(str(out1)),
+                self._fake_warm(native_wall=100))
+            self.assertEqual(rc, 0)
+            reuse_path = out1 / "summary.json"
+            recorded = {c["cell_key"]: c["native_mean_ns"]
+                        for c in summary1["cells"]}
+            self.assertTrue(recorded)
+            out2 = tmp_path / "campaign-out-2"
+            rc, summary2, ensure2, warm2 = self._run(
+                out2,
+                ["--reuse-native-from", str(reuse_path)],
+                self._program_for(str(out2)),
+                self._fake_warm(native_wall=1000))
+            self.assertEqual(rc, 0)
+            for cell in summary2["cells"]:
+                self.assertEqual(cell["native_mean_ns"],
+                                 recorded[cell["cell_key"]])
+                self.assertEqual(cell["native_reused_from"],
+                                 str(reuse_path))
+                self.assertAlmostEqual(cell["native_live_mean_ns"], 1000.0)
+            ensure_runtimes = [c.kwargs["runtime"]
+                               for c in ensure2.call_args_list]
+            self.assertIn("native", ensure_runtimes)
+            warm_runtimes = [c.kwargs["runtime"]
+                             for c in warm2.call_args_list]
+            self.assertIn("native", warm_runtimes)
+            env = summary2["environment"]
+            for key in ("git_commit", "git_branch", "jvm_extra_flags",
+                        "ghcjvm_sysprops", "native_ghc_flags",
+                        "boot_archive_sha256", "seed",
+                        "native_reused_from"):
+                self.assertIn(key, env)
+            self.assertEqual(env["native_reused_from"], str(reuse_path))
+            self.assertEqual(env["native_ghc_flags"], ["-O1", "-rtsopts"])
+
+    def test_reuse_rejects_unknown_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            reuse_path = tmp_path / "other.json"
+            reuse_path.write_text(
+                json.dumps({"environment": {"seed": 0}, "cells": []}),
+                encoding="utf-8")
+            out = tmp_path / "campaign-out"
+            argv = [
+                "--out", str(out), "--tier", "1", "--only", "fib",
+                "--mode", "warm", "--forks", "2", "--jvm", "temurin",
+                "--seed", "0",
+                "--reuse-native-from", str(reuse_path),
+            ]
+            with mock.patch.object(
+                    bench_runner, "ensure_supervisor_binary",
+                    return_value=None):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = bench_runner.main(argv)
+            self.assertEqual(rc, 2)
+            self.assertIn("no recorded native cell", err.getvalue())
 
 
 if __name__ == "__main__":
