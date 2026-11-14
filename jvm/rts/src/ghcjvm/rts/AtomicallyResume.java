@@ -35,7 +35,7 @@ public final class AtomicallyResume extends Code implements ResumePoint {
     f.popR(); // AtomicallyFrame Info
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
-    f.currentTxn = new StmTxn(StmTxn.NO_TRACE);
+    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }

@@ -141,6 +141,47 @@ Facts at `3d0c92bc`:
   guest `MethodHandle` constant: all targets come from `Loader`-validated
   RTS code, preserving 100% static load-time confinement.
 
+### 1c. `BootstrapMethods` sandboxing for `invokedynamic` cross-module `$direct` calls (amendment, 2026-11-13)
+
+- Cross-module known saturated `FUNCTION` calls from `2.3-draft` callers may
+  use `invokedynamic` bootstrapped by `ghcjvm.rts.ImportBootstrap`
+  (`bootstrap`, one per call site). The call-site descriptor is the scalar
+  lane signature (`(Fiber, words.., refs..) int`), identical to the matching
+  `Info.invokeDirect*` trampoline; the four static bootstrap arguments are
+  the callee coordinates `(unit, module, symbol, arity)` as three
+  `CONSTANT_String` entries plus one `CONSTANT_Integer` entry.
+- Load-time confinement (`Loader.check`, strict on every profile):
+  `RTS_ALLOWLIST` gains `ghcjvm/rts/ImportBootstrap`, and additionally
+  - every `MethodHandleEntry` naming `ImportBootstrap` must be
+    `REF_invokeStatic` (6) with the name `bootstrap` and the one exact
+    bootstrap descriptor
+    `(Lookup, String, MethodType, String, String, String, int) CallSite`;
+  - every `BootstrapMethodEntry` on `ImportBootstrap` must carry exactly
+    four static arguments — `String, String, String, Integer` in order;
+    zero, missing, extra, misordered, or mistyped arguments are refused;
+  - `MethodHandle`, `MethodType`, `Class`, and `Dynamic` bootstrap
+    arguments are refused on all three allowlisted owners: no guest-supplied
+    handle constant can ever reach a bootstrap.
+- `ImportBootstrap` resolves `$direct` targets exclusively through the
+  RTS-validated module export registration (`Linker` publishes every linked
+  reachable `FUNCTION` binding's `Info`, keyed by `(unit, module, symbol)`;
+  registration never trusts the guest `caller` lookup for class access).
+  When the target `Info` is already registered and exposes a matching
+  `b<label>$direct` handle whose type equals the call-site type, the site
+  binds a `ConstantCallSite` to that handle (`asType`-exact): C2/Graal
+  inlines straight across separately compiled JARs with zero `Info`
+  indirection and zero `switch(label)` dispatch.
+- Targets registered after the caller links, and targets without a
+  compatible `$direct` entry, link a `MutableCallSite` whose fallback
+  transitions at most once to a frozen handle: direct when the `Info`
+  initializes with a compatible `$direct` method, otherwise a bound
+  `Info.invokeDirect*` trampoline of the same lane shape (which runs the
+  callee's `Code.runDirect*` override, falling back to register
+  materialization plus `run` exactly like the legacy path). Non-`FUNCTION`
+  targets and lane mismatches refuse fail-closed at link or first call.
+  The fallback keeps INV-STACK-001/002/003: no unique live Haskell state
+  ever sits only in JVM arguments at the transfer.
+
 ### 2. The fiber machine
 
 - A `Fiber` holds:

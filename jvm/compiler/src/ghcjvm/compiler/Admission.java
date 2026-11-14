@@ -1099,6 +1099,14 @@ public final class Admission {
   }
 
   public Verdict admitBind(Doc doc, Bind bind) {
+    // W17-1: model-level re-check of the 2.3-draft optimization facts (the
+    // reader already enforced the same contract on raw JSON; see
+    // ImportDirectLowering.checkOptFacts). Malformed facts refuse the
+    // binding instead of compiling it.
+    String optRefusal = ImportDirectLowering.checkOptFacts(doc, bind);
+    if (optRefusal != null) {
+      return new Verdict(bind.binder().id(), optRefusal, Set.of());
+    }
     // FE-3: unsupportedDeclared drives per-binding decisions via needFeature.
     List<String> unsupported = Features.unsupportedDeclared(doc.requires());
     Check c = new Check(doc, bind.binder().id(), unsupported);

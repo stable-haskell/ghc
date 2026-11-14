@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>O2T-4 / CC-12: payload is stored <em>before</em> FULL is published
  * (release). Takers observe the value only after a FULL→EMPTY acquire CAS.
- * State and value transitions run under {@link RtsLock#LOCK} so a losing
+ * State and value transitions install atomically, so a losing
  * putter cannot clobber a winner (R3-1).
  *
  * <p>W4-6: waiter-free ops (empty/full cell with all queues empty) run under
@@ -25,20 +25,64 @@ import java.util.concurrent.atomic.AtomicLong;
  * (global {@code ->} per-object, never reversed), so fast and slow paths stay
  * mutually excluded with identical trace lines and hand-off protocol.
  *
+ * <p>W17-4: the cell state is a single {@code volatile Object} word
+ * packing value and waiter-presence. {@link #EMPTY} means empty with no
+ * waiters; any other non-{@link Contended} reference is a FULL payload
+ * (guest closures are never the sentinels; a null payload is stored as
+ * {@link #NULL_VALUE}); {@link Contended} means waiters are or were
+ * queued and the slow path owns the cell. Uncontended {@code put} is one
+ * {@code CAS(EMPTY -> value)} and uncontended {@code take} one {@code
+ * CAS(value -> EMPTY)} — zero monitor locks, linearizable under any
+ * capability count. Zero lost wakeups: a waiter is enqueued only after
+ * the cell is CAS-installed to {@link Contended} under the monitor, and
+ * every installer uses CAS (never a blind store), so a concurrent
+ * lock-free op either wins first (the enqueuer then observes the new
+ * value inside the monitor and takes it without parking) or loses (its
+ * CAS fails on {@link Contended} and it joins the slow path that wakes
+ * the waiter). The converse queue invariant — a non-{@link Contended}
+ * state implies every queue is empty — lets the fast path skip the queue
+ * check entirely. The cell returns to the flat word via {@link
+ * #maybeUninstallLocked} whenever the queues drain.
+ *
  * <p>Blocking uses {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
  * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
  */
 public final class MVar implements Blocker {
   private static final VarHandle STATE;
-  private static final int EMPTY = 0;
-  private static final int FULL = 1;
+
+  /** Empty cell with no waiters (never a guest value). */
+  private static final Object EMPTY = new Object();
+  /** FULL cell holding a null guest payload (never a guest value). */
+  private static final Object NULL_VALUE = new Object();
+
+  /**
+   * Slow-path cell: installed (by CAS under the monitor) before the first
+   * waiter of an episode is enqueued, and uninstalled back to the flat
+   * word when the queues drain. Guarded by the per-MVar monitor, except
+   * that lock-free fast paths read it with acquire (any {@link Contended}
+   * observation forces the slow path). {@code val} is the stored payload
+   * in encoded form ({@link #NULL_VALUE} for null) when {@code full}, and
+   * null when empty.
+   */
+  private static final class Contended {
+    Object val;
+    boolean full;
+  }
 
   static {
     try {
-      STATE = MethodHandles.lookup().findVarHandle(MVar.class, "state", int.class);
+      STATE = MethodHandles.lookup().findVarHandle(MVar.class, "state", Object.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
+  }
+
+  private static Object encode(Object v) {
+    return v == null ? NULL_VALUE : v;
+  }
+
+  private static Object decode(Object s) {
+    return s == NULL_VALUE ? null : s;
   }
 
   /** Queued waiter with the token observed at link time (Decision 5). */
@@ -52,8 +96,13 @@ public final class MVar implements Blocker {
     }
   }
 
-  private int state = EMPTY;
-  private Object value;
+  /**
+   * The cell word (W17-4): {@link #EMPTY}, an encoded FULL payload, or a
+   * {@link Contended} episode. Volatile: lock-free fast paths use
+   * acquire/CAS; all slow-path transitions run under the monitor (with CAS
+   * where a concurrent fast path could interleave).
+   */
+  private volatile Object state = EMPTY;
   // Wave 7: waiter queues are lazy — an uncontended MVar holds no queue
   // objects at all (each ArrayDeque would otherwise allocate an Object[16]
   // on construction). Queues are allocated on first enqueue via the
@@ -139,6 +188,47 @@ public final class MVar implements Blocker {
     return !hasTakeWaiters() && !hasPutWaiters() && !hasReadWaiters();
   }
 
+  /**
+   * Wrap the current flat state for a waiter episode (caller holds the
+   * monitor). Installs by CAS — never a blind store — so a concurrent
+   * lock-free {@code put}/{@code take} that won the word first makes this
+   * fail, and the caller re-reads the new flat value instead of
+   * overwriting it (zero lost wakeups, zero lost updates). Retries until
+   * the install wins or the state is already {@link Contended}.
+   */
+  private Contended ensureContendedLocked() {
+    for (;;) {
+      Object s = state;
+      if (s instanceof Contended c) {
+        return c;
+      }
+      Contended c = new Contended();
+      if (s == EMPTY) {
+        c.full = false;
+        c.val = null;
+      } else {
+        c.full = true;
+        c.val = s;
+      }
+      if (STATE.compareAndSet(this, s, c)) {
+        return c;
+      }
+    }
+  }
+
+  /**
+   * Return to the flat word when the queues drained (caller holds the
+   * monitor). A stale {@link Contended} observation by a lock-free path
+   * only costs a slow-path trip (correctness is re-checked under the
+   * monitor), so a release store suffices.
+   */
+  private void maybeUninstallLocked() {
+    Object s = state;
+    if (s instanceof Contended c && queuesEmpty()) {
+      STATE.setRelease(this, c.full ? c.val : EMPTY);
+    }
+  }
+
   /** Null-safe head poll of the taker queue. */
   private Waiter pollValidTaker() {
     return takeQ == null ? null : takeQ.pollFirst();
@@ -181,7 +271,11 @@ public final class MVar implements Blocker {
   }
 
   public boolean isFull() {
-    return (int) STATE.getAcquire(this) == FULL;
+    Object s = STATE.getAcquire(this);
+    if (s instanceof Contended c) {
+      return c.full;
+    }
+    return s != EMPTY;
   }
 
   /**
@@ -193,10 +287,11 @@ public final class MVar implements Blocker {
   Object peekTrace() {
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if ((int) STATE.getAcquire(this) == FULL) {
-          return value;
+        Object s = state;
+        if (s instanceof Contended c) {
+          return c.full ? decode(c.val) : null;
         }
-        return null;
+        return s == EMPTY ? null : decode(s);
       }
     }
   }
@@ -241,6 +336,7 @@ public final class MVar implements Blocker {
           return CancelResult.LOST;
         }
         note("mvar-cancel");
+        maybeUninstallLocked();
         return CancelResult.REMOVED;
       }
     }
@@ -261,11 +357,17 @@ public final class MVar implements Blocker {
    * which preserves the exact GHC hand-off protocol and trace lines.
    */
   public int put(Fiber f) {
-    Object v = f.r[1];
+    Object v = encode(f.r[1]);
+    // W17-4 lock-free fast path: EMPTY implies waiter-free by the queue
+    // invariant, so one CAS publishes value and FULL atomically — no
+    // monitor, linearizable under -N1..N. Observed traces stay on the
+    // monitor path so every event is recorded under the lock.
+    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
+      consumePut(f);
+      return Abi.CONTINUE;
+    }
     synchronized (this) {
-      if ((int) STATE.getAcquire(this) == EMPTY && queuesEmpty()) {
-        value = v;
-        STATE.setRelease(this, FULL);
+      if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
         note("mvar-put");
         consumePut(f);
         return Abi.CONTINUE;
@@ -273,12 +375,26 @@ public final class MVar implements Blocker {
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if ((int) STATE.get(this) == EMPTY) {
-          putIntoEmptyLocked(v);
-          consumePut(f);
-          return Abi.CONTINUE;
+        for (;;) {
+          Object s = state;
+          if (s == EMPTY) {
+            // Flat empty: claim it, else a concurrent lock-free put won.
+            if (STATE.compareAndSet(this, EMPTY, v)) {
+              note("mvar-put");
+              consumePut(f);
+              return Abi.CONTINUE;
+            }
+            continue;
+          }
+          Contended c = ensureContendedLocked();
+          if (!c.full) {
+            putIntoEmptyLocked(v, c);
+            consumePut(f);
+            maybeUninstallLocked();
+            return Abi.CONTINUE;
+          }
+          return parkLocked(f, putQueue(), false, "mvar-block-put");
         }
-        return parkLocked(f, putQueue(), false, "mvar-block-put");
       }
     }
   }
@@ -302,36 +418,82 @@ public final class MVar implements Blocker {
   }
 
   public int take(Fiber f) {
-    // W4-6: uncontended take (full cell, no waiters) under the per-MVar
-    // monitor only. O2T-4 ordering is preserved: the acquire CAS observes the
-    // release publish, so the payload read below sees the put value.
-    synchronized (this) {
-      if (queuesEmpty() && STATE.compareAndSet(this, FULL, EMPTY)) {
-        Object v = value;
-        value = null;
-        f.r[0] = v;
+    // W17-4 lock-free fast path: a flat FULL word implies waiter-free by
+    // the queue invariant, so one CAS takes value and empties atomically.
+    // The payload IS the word (no separate value read, no O2T-4 window).
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+        f.r[0] = decode(cur);
         f.r[1] = null;
-        note("mvar-take");
         return Abi.CONTINUE;
+      }
+    } else {
+      synchronized (this) {
+        Object s = state;
+        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+          f.r[0] = decode(s);
+          f.r[1] = null;
+          note("mvar-take");
+          return Abi.CONTINUE;
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if (STATE.compareAndSet(this, FULL, EMPTY)) {
-          Object v = value;
-          value = null;
-          f.r[0] = v;
-          f.r[1] = null;
-          note("mvar-take");
-          wakePutterLocked();
-          return Abi.CONTINUE;
+        for (;;) {
+          Object s = state;
+          if (s == EMPTY) {
+            ensureContendedLocked();
+            Object cur = state;
+            if (cur instanceof Contended cc && cc.full) {
+              // A lock-free put won the race after our read: take it.
+              Object raw = decode(cc.val);
+              cc.val = null;
+              cc.full = false;
+              f.r[0] = raw;
+              f.r[1] = null;
+              note("mvar-take");
+              maybeUninstallLocked();
+              return Abi.CONTINUE;
+            }
+            if (cur == EMPTY || cur instanceof Contended) {
+              if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+                f.next = MVarPutResume.takeFrame();
+                f.r[0] = null;
+                f.r[1] = this;
+              }
+              return parkLocked(f, takeQueue(), false, "mvar-block-take");
+            }
+            continue;
+          }
+          if (s instanceof Contended c) {
+            if (!c.full) {
+              if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+                f.next = MVarPutResume.takeFrame();
+                f.r[0] = null;
+                f.r[1] = this;
+              }
+              return parkLocked(f, takeQueue(), false, "mvar-block-take");
+            }
+            Object raw = decode(c.val);
+            c.val = null;
+            c.full = false;
+            f.r[0] = raw;
+            f.r[1] = null;
+            note("mvar-take");
+            wakePutterLocked(c);
+            maybeUninstallLocked();
+            return Abi.CONTINUE;
+          }
+          // Flat FULL: claim it (a concurrent lock-free take may win first).
+          if (STATE.compareAndSet(this, s, EMPTY)) {
+            f.r[0] = decode(s);
+            f.r[1] = null;
+            note("mvar-take");
+            return Abi.CONTINUE;
+          }
         }
-        if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-          f.next = MVarPutResume.takeFrame();
-          f.r[0] = null;
-          f.r[1] = this;
-        }
-        return parkLocked(f, takeQueue(), false, "mvar-block-take");
       }
     }
   }
@@ -458,21 +620,37 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return false;
     }
+    Object ev = encode(v);
+    // W17-4 lock-free claim (uncontended production cells only; observed
+    // traces keep the noting monitor path below).
+    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, ev)) {
+      return true;
+    }
     synchronized (this) {
-      if ((int) STATE.getAcquire(this) == EMPTY && queuesEmpty()) {
-        value = v;
-        STATE.setRelease(this, FULL);
+      if (state == EMPTY && STATE.compareAndSet(this, EMPTY, ev)) {
         note("mvar-put");
         return true;
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if ((int) STATE.get(this) == EMPTY) {
-          putIntoEmptyLocked(v);
-          return true;
+        for (;;) {
+          Object s = state;
+          if (s == EMPTY) {
+            if (STATE.compareAndSet(this, EMPTY, ev)) {
+              note("mvar-put");
+              return true;
+            }
+            continue;
+          }
+          Contended c = ensureContendedLocked();
+          if (!c.full) {
+            putIntoEmptyLocked(ev, c);
+            maybeUninstallLocked();
+            return true;
+          }
+          return false;
         }
-        return false;
       }
     }
   }
@@ -490,24 +668,45 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
-    synchronized (this) {
-      if (queuesEmpty() && STATE.compareAndSet(this, FULL, EMPTY)) {
-        Object v = value;
-        value = null;
-        note("mvar-take");
-        return v;
+    // W17-4 lock-free claim (uncontended production cells only).
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+        return decode(cur);
+      }
+    } else {
+      synchronized (this) {
+        Object s = state;
+        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+          note("mvar-take");
+          return decode(s);
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if (STATE.compareAndSet(this, FULL, EMPTY)) {
-          Object v = value;
-          value = null;
-          note("mvar-take");
-          wakePutterLocked();
-          return v;
+        for (;;) {
+          Object s = state;
+          if (s instanceof Contended c) {
+            if (!c.full) {
+              return FAST_MISS;
+            }
+            Object raw = decode(c.val);
+            c.val = null;
+            c.full = false;
+            note("mvar-take");
+            wakePutterLocked(c);
+            maybeUninstallLocked();
+            return raw;
+          }
+          if (s == EMPTY) {
+            return FAST_MISS;
+          }
+          if (STATE.compareAndSet(this, s, EMPTY)) {
+            note("mvar-take");
+            return decode(s);
+          }
         }
-        return FAST_MISS;
       }
     }
   }
@@ -524,31 +723,69 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
+    // W17-4 lock-free read (uncontended production cells only; a
+    // Contended word misses exactly like a queued waiter did before).
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur != EMPTY && !(cur instanceof Contended)) {
+        return decode(cur);
+      }
+      return FAST_MISS;
+    }
     synchronized (this) {
-      if ((int) STATE.getAcquire(this) == FULL) {
+      Object s = state;
+      if (s != EMPTY && !(s instanceof Contended)) {
         note("mvar-read");
-        return value;
+        return decode(s);
       }
       return FAST_MISS;
     }
   }
 
   public int read(Fiber f) {
-    // W4-6: uncontended read (full cell, no waiters) under the per-MVar
-    // monitor only. Reads never consume, so concurrent fast readers each
+    // W17-4 lock-free read: a flat FULL word is waiter-free by the queue
+    // invariant. Reads never consume, so concurrent fast readers each
     // observe the same published payload.
-    synchronized (this) {
-      if ((int) STATE.getAcquire(this) == FULL && queuesEmpty()) {
-        f.r[0] = value;
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur != EMPTY && !(cur instanceof Contended)) {
+        f.r[0] = decode(cur);
         f.r[1] = null;
-        note("mvar-read");
         return Abi.CONTINUE;
+      }
+    } else {
+      synchronized (this) {
+        Object s = state;
+        if (s != EMPTY && !(s instanceof Contended)) {
+          f.r[0] = decode(s);
+          f.r[1] = null;
+          note("mvar-read");
+          return Abi.CONTINUE;
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if ((int) STATE.getAcquire(this) == FULL) {
-          f.r[0] = value;
+        Object s = state;
+        if (s instanceof Contended c) {
+          if (c.full) {
+            f.r[0] = decode(c.val);
+            f.r[1] = null;
+            note("mvar-read");
+            return Abi.CONTINUE;
+          }
+        } else if (s != EMPTY) {
+          f.r[0] = decode(s);
+          f.r[1] = null;
+          note("mvar-read");
+          return Abi.CONTINUE;
+        }
+        // A lock-free put may have won CAS(EMPTY -> v) after our read, so
+        // re-check the wrapped state (mirrors take()'s post-install
+        // re-check): a full cell delivers directly instead of parking.
+        Contended c = ensureContendedLocked();
+        if (c.full) {
+          f.r[0] = decode(c.val);
           f.r[1] = null;
           note("mvar-read");
           return Abi.CONTINUE;
@@ -564,21 +801,51 @@ public final class MVar implements Blocker {
   }
 
   public int tryPut(Fiber f) {
-    Object v = f.r[1];
-    // W4-6: waiter-free tryPut under the per-MVar monitor only. Any waiter
-    // present falls through so the slow path can serve the GHC hand-off.
+    Object v = encode(f.r[1]);
+    // W17-4 lock-free claim (uncontended production cells only).
+    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
+      consumePut(f);
+      f.w[0] = 1;
+      return Abi.CONTINUE;
+    }
     synchronized (this) {
-      if (queuesEmpty()) {
-        int st = (int) STATE.getAcquire(this);
-        if (st == EMPTY) {
-          value = v;
-          STATE.setRelease(this, FULL);
+      Object s = state;
+      if (s == EMPTY) {
+        if (STATE.compareAndSet(this, EMPTY, v)) {
           consumePut(f);
           f.w[0] = 1;
           note("mvar-try-put");
           return Abi.CONTINUE;
         }
-        if (st == FULL) {
+      } else if (!(s instanceof Contended)) {
+        consumePut(f);
+        f.w[0] = 0;
+        note("mvar-try-put-fail");
+        return Abi.CONTINUE;
+      }
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        for (;;) {
+          Object s = state;
+          if (s == EMPTY) {
+            if (STATE.compareAndSet(this, EMPTY, v)) {
+              consumePut(f);
+              f.w[0] = 1;
+              note("mvar-try-put");
+              return Abi.CONTINUE;
+            }
+            continue;
+          }
+          Contended c = ensureContendedLocked();
+          if (!c.full) {
+            putIntoEmptyLocked(v, c);
+            consumePut(f);
+            f.w[0] = 1;
+            note("mvar-try-put");
+            maybeUninstallLocked();
+            return Abi.CONTINUE;
+          }
           consumePut(f);
           f.w[0] = 0;
           note("mvar-try-put-fail");
@@ -586,64 +853,69 @@ public final class MVar implements Blocker {
         }
       }
     }
-    synchronized (RtsLock.LOCK) {
-      synchronized (this) {
-        if ((int) STATE.get(this) == EMPTY) {
-          putIntoEmptyLocked(v);
-          consumePut(f);
-          f.w[0] = 1;
-          note("mvar-try-put");
-          return Abi.CONTINUE;
-        }
-        consumePut(f);
-        f.w[0] = 0;
-        note("mvar-try-put-fail");
-        return Abi.CONTINUE;
-      }
-    }
   }
 
   public int tryTake(Fiber f) {
-    // W4-6: waiter-free tryTake under the per-MVar monitor only. Wave 7: an
-    // acquire pre-check for EMPTY skips the wasted FULL→EMPTY compareAndSet
-    // RMW (cache-line write) on the empty fast path. Every mutator publishes
-    // state under this same monitor, so acquire-then-CAS under the monitor
-    // observes exactly what the unconditional CAS would; the acquire/CAS
-    // ordering on the non-empty path is unchanged (ADR 0013 / O2T-4).
-    synchronized (this) {
-      if (queuesEmpty()) {
-        if ((int) STATE.getAcquire(this) == EMPTY) {
+    // W17-4 lock-free claim (uncontended production cells only; an EMPTY
+    // acquire pre-check still skips the wasted RMW on the empty path).
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur == EMPTY) {
+        f.w[0] = 0;
+        return Abi.CONTINUE;
+      }
+      if (!(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+        f.r[0] = decode(cur);
+        f.w[0] = 1;
+        return Abi.CONTINUE;
+      }
+    } else {
+      synchronized (this) {
+        Object s = state;
+        if (s == EMPTY) {
           f.w[0] = 0;
           note("mvar-try-take-fail");
           return Abi.CONTINUE;
         }
-        if (STATE.compareAndSet(this, FULL, EMPTY)) {
-          f.r[0] = value;
-          value = null;
+        if (!(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+          f.r[0] = decode(s);
           f.w[0] = 1;
           note("mvar-try-take");
-          return Abi.CONTINUE;
-        }
-        if ((int) STATE.getAcquire(this) == EMPTY) {
-          f.w[0] = 0;
-          note("mvar-try-take-fail");
           return Abi.CONTINUE;
         }
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if (STATE.compareAndSet(this, FULL, EMPTY)) {
-          f.r[0] = value;
-          value = null;
-          f.w[0] = 1;
-          note("mvar-try-take");
-          wakePutterLocked();
-          return Abi.CONTINUE;
+        for (;;) {
+          Object s = state;
+          if (s == EMPTY) {
+            f.w[0] = 0;
+            note("mvar-try-take-fail");
+            return Abi.CONTINUE;
+          }
+          if (s instanceof Contended c) {
+            if (!c.full) {
+              f.w[0] = 0;
+              note("mvar-try-take-fail");
+              return Abi.CONTINUE;
+            }
+            f.r[0] = decode(c.val);
+            c.val = null;
+            c.full = false;
+            f.w[0] = 1;
+            note("mvar-try-take");
+            wakePutterLocked(c);
+            maybeUninstallLocked();
+            return Abi.CONTINUE;
+          }
+          if (STATE.compareAndSet(this, s, EMPTY)) {
+            f.r[0] = decode(s);
+            f.w[0] = 1;
+            note("mvar-try-take");
+            return Abi.CONTINUE;
+          }
         }
-        f.w[0] = 0;
-        note("mvar-try-take-fail");
-        return Abi.CONTINUE;
       }
     }
   }
@@ -653,24 +925,46 @@ public final class MVar implements Blocker {
    * {@code f.r[0]=value} when FULL; flag {@code 0} when EMPTY (no park).
    */
   public int tryRead(Fiber f) {
-    // W4-6: waiter-free tryRead under the per-MVar monitor only.
-    synchronized (this) {
-      if (queuesEmpty()) {
-        if ((int) STATE.getAcquire(this) == FULL) {
-          f.r[0] = value;
+    // W17-4 lock-free read (uncontended production cells only).
+    if (trace == StmTxn.NO_TRACE) {
+      Object cur = STATE.getAcquire(this);
+      if (cur != EMPTY && !(cur instanceof Contended)) {
+        f.r[0] = decode(cur);
+        f.w[0] = 1;
+        return Abi.CONTINUE;
+      }
+      if (cur == EMPTY) {
+        f.w[0] = 0;
+        return Abi.CONTINUE;
+      }
+    } else {
+      synchronized (this) {
+        Object s = state;
+        if (s == EMPTY) {
+          f.w[0] = 0;
+          note("mvar-try-read-fail");
+          return Abi.CONTINUE;
+        }
+        if (!(s instanceof Contended)) {
+          f.r[0] = decode(s);
           f.w[0] = 1;
           note("mvar-try-read");
           return Abi.CONTINUE;
         }
-        f.w[0] = 0;
-        note("mvar-try-read-fail");
-        return Abi.CONTINUE;
       }
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if ((int) STATE.getAcquire(this) == FULL) {
-          f.r[0] = value;
+        Object s = state;
+        if (s instanceof Contended c) {
+          if (c.full) {
+            f.r[0] = decode(c.val);
+            f.w[0] = 1;
+            note("mvar-try-read");
+            return Abi.CONTINUE;
+          }
+        } else if (s != EMPTY) {
+          f.r[0] = decode(s);
           f.w[0] = 1;
           note("mvar-try-read");
           return Abi.CONTINUE;
@@ -687,19 +981,22 @@ public final class MVar implements Blocker {
    * most one taker. Leave EMPTY if a taker was served; otherwise publish value
    * then FULL (O2T-4).
    */
-  private void putIntoEmptyLocked(Object v) {
-    wakeAll(readQ, v);
+  private void putIntoEmptyLocked(Object encodedV, Contended c) {
+    Object raw = decode(encodedV);
+    wakeAll(readQ, raw);
     Waiter taker = pollValidTaker();
     if (taker != null) {
       // Hand off without publishing FULL — cell stays EMPTY.
       note("mvar-put");
-      postHandOff(taker, v);
+      postHandOff(taker, raw);
       note("mvar-wake");
+      c.val = null;
+      c.full = false;
       return;
     }
-    // O2T-4: payload before FULL release.
-    value = v;
-    STATE.setRelease(this, FULL);
+    // The payload IS the word: encoded value and FULL install atomically.
+    c.val = encodedV;
+    c.full = true;
     note("mvar-put");
   }
 
@@ -709,7 +1006,7 @@ public final class MVar implements Blocker {
    * takeQ/readQ are empty whenever the cell was FULL, so this only wakes the
    * putter.
    */
-  private void wakePutterLocked() {
+  private void wakePutterLocked(Contended c) {
     Waiter putter = pollValidPutter();
     if (putter == null) {
       return;
@@ -717,9 +1014,10 @@ public final class MVar implements Blocker {
     // W14-2: the putter is parked (possibly unmounted); read its staged
     // payload through the handoff lane, never capability scratch.
     Object pv = putter.fiber.readHandoffRef(1);
-    // O2T-4: value before FULL; lock excludes concurrent takers until unlock.
-    value = pv;
-    STATE.setRelease(this, FULL);
+    // The payload IS the word (encoded; the monitor excludes slow-path
+    // takers, and lock-free takers fail on Contended until uninstall).
+    c.val = encode(pv);
+    c.full = true;
     note("mvar-put");
     note("mvar-wake-put");
     // The VOID put has completed. Consume its explicit pending operation
@@ -745,6 +1043,7 @@ public final class MVar implements Blocker {
       synchronized (this) {
         boolean removed =
             unlinkAny(takeQ, f) || unlinkAny(putQ, f) || unlinkAny(readQ, f);
+        maybeUninstallLocked();
         if (f.blockedOn == this) {
           f.blockedOn = null;
           f.waitToken = null;
@@ -765,6 +1064,26 @@ public final class MVar implements Blocker {
   public int waiters() {
     synchronized (RtsLock.LOCK) {
       return queueSize(takeQ) + queueSize(putQ) + queueSize(readQ);
+    }
+  }
+
+  /**
+   * B1 regression support (test-only, no behavior change): true iff a reader
+   * is parked while the cell is FULL. This is a lock-protected exact snapshot
+   * (global {@code ->} per-object nesting, like every slow path), so a hot
+   * sampler observes it without skew. Post-fix it is unreachable: every fill
+   * path either removes queued readers atomically ({@link #putIntoEmptyLocked})
+   * or cannot run while one is queued ({@link #wakePutterLocked}, lock-free
+   * CAS on flat words only). A {@code true} observation therefore proves a
+   * lost-wakeup park on a full cell (the pre-B1-fix {@code read()} gap).
+   */
+  boolean readParkedWhileFullForTest() {
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        Object s = state;
+        boolean full = s instanceof Contended c ? c.full : s != EMPTY;
+        return full && hasReadWaiters();
+      }
     }
   }
 

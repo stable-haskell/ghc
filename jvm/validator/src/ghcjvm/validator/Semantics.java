@@ -192,6 +192,7 @@ final class Semantics {
             path + "/binder/reps");
         localOrdinals(Value.field(bind, "rhs"), path + "/rhs");
         rhs(Value.field(bind, "rhs"), path + "/rhs", true);
+        optFacts(bind, path);
       }
     }
     tables();
@@ -892,6 +893,109 @@ final class Semantics {
     // Else V4.1 owns the unresolvable fun (use() already reported it).
   }
 
+  /**
+   * W17-1 (V-opt, Revision 4): normalized 2.3-draft optimization facts on
+   * one binds[] entry. The keys are 2.3-only; every present value is
+   * validated strictly ({@code tag_sig}/{@code cpr} enums, {@code one_shot}
+   * booleans, {@code strictness} tokens, and both arrays matching the
+   * closure argument count on closure RHS only).
+   */
+  private void optFacts(Value.Obj bind, String path) {
+    boolean hasOpt =
+        Value.has(bind, "tag_sig")
+            || Value.has(bind, "one_shot")
+            || Value.has(bind, "strictness")
+            || Value.has(bind, "cpr");
+    if (!hasOpt) {
+      return;
+    }
+    Value version = Value.field(doc, "version");
+    String v = version instanceof Value.Str s ? s.text() : "";
+    if (!"2.3-draft".equals(v)) {
+      add(
+          "V-opt",
+          path,
+          "optimization facts (tag_sig/one_shot/strictness/cpr) are present on version "
+              + v
+              + "; the keys need 2.3-draft");
+    }
+    Value.Obj rhs = (Value.Obj) Value.field(bind, "rhs");
+    boolean closure = "closure".equals(Value.text(rhs, "kind"));
+    int args = closure ? Value.items(rhs, "args").size() : -1;
+    if (Value.has(bind, "tag_sig")) {
+      Value t = Value.field(bind, "tag_sig");
+      if (!(t instanceof Value.Str s && TAG_SIGS.contains(s.text()))) {
+        add("V-opt", path + "/tag_sig", "tag_sig is one of " + TAG_SIGS);
+      }
+    }
+    if (Value.has(bind, "cpr")) {
+      Value t = Value.field(bind, "cpr");
+      if (!(t instanceof Value.Str s && ("none".equals(s.text()) || "flat_con".equals(s.text())))) {
+        add("V-opt", path + "/cpr", "cpr is none or flat_con");
+      }
+    }
+    if (Value.has(bind, "one_shot")) {
+      if (!closure) {
+        add("V-opt", path + "/one_shot", "one_shot is carried only by a closure RHS");
+      } else {
+        List<Value> flags = Value.items(bind, "one_shot");
+        boolean bools = true;
+        for (Value f : flags) {
+          if (!(f instanceof Value.Bool)) {
+            bools = false;
+            break;
+          }
+        }
+        if (!bools) {
+          add("V-opt", path + "/one_shot", "one_shot holds only booleans");
+        }
+        if (flags.size() != args) {
+          add(
+              "V-opt",
+              path + "/one_shot",
+              "one_shot has length " + flags.size() + " but the closure has " + args + " arguments");
+        }
+      }
+    }
+    if (Value.has(bind, "strictness")) {
+      if (!closure) {
+        add("V-opt", path + "/strictness", "strictness is carried only by a closure RHS");
+      } else {
+        List<Value> toks = Value.items(bind, "strictness");
+        boolean known = true;
+        for (Value t : toks) {
+          if (!(t instanceof Value.Str s
+              && ("S".equals(s.text()) || "L".equals(s.text()) || "A".equals(s.text())))) {
+            known = false;
+            break;
+          }
+        }
+        if (!known) {
+          add("V-opt", path + "/strictness", "strictness holds only S, L or A");
+        }
+        if (toks.size() != args) {
+          add(
+              "V-opt",
+              path + "/strictness",
+              "strictness has length " + toks.size() + " but the closure has " + args + " arguments");
+        }
+      }
+    }
+  }
+
+  private static final java.util.Set<String> TAG_SIGS =
+      java.util.Set.of(
+          "unknown",
+          "whnf",
+          "con_tag_1",
+          "con_tag_2",
+          "con_tag_3",
+          "con_tag_4",
+          "con_tag_5",
+          "con_tag_6",
+          "con_tag_7",
+          "con_tag_8");
+
   private void letExpr(Value.Obj expr, String path) {
     List<Value> binds = Value.items(expr, "binds");
     String e = Value.text(expr, "e");
@@ -914,6 +1018,7 @@ final class Semantics {
     }
     for (int k = 0; k < binds.size(); k++) {
       rhs(Value.field((Value.Obj) binds.get(k), "rhs"), path + "/binds/" + k + "/rhs", false);
+      optFacts((Value.Obj) binds.get(k), path + "/binds/" + k);
     }
     if (!rec) {
       enter(binders);

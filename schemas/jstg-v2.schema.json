@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "jstg-v2.schema.json",
-  "title": "JSTG v2 module document, versions 2.0-draft, 2.1-draft and 2.2-draft (Revision 3)",
+  "title": "JSTG v2 module document, versions 2.0-draft, 2.1-draft, 2.2-draft (Revision 3) and 2.3-draft (Revision 4)",
   "description": "Structure only (docs/spec/JSTG-V2.md sections 2 and 5-9). The spec is normative where the two differ. Canonical bytes, identities, ordinals, scope, table agreement and exact features are semantic rules checked by jstg2/.",
   "type": "object",
   "additionalProperties": false,
   "required": ["bindings", "constructors", "externals", "format", "interface", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"],
   "properties": {
     "format": {"const": "jstg"},
-    "version": {"enum": ["2.0-draft", "2.1-draft", "2.2-draft"]},
+    "version": {"enum": ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"]},
     "producer": {
       "type": "object",
       "additionalProperties": false,
@@ -48,7 +48,7 @@
       "additionalProperties": false,
       "required": ["jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits"],
       "properties": {
-        "jstg_abi": {"enum": ["jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft"]},
+        "jstg_abi": {"enum": ["jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft", "jstg-2.3-draft"]},
         "machine_model": {"const": "jvm64"},
         "profile_id": {"type": "string"},
         "source_profile": {"type": "string"},
@@ -188,7 +188,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["binder", "rhs"],
-            "properties": {"binder": {"$ref": "#/$defs/topBinder"}, "rhs": {"$ref": "#/$defs/rhs"}}
+            "properties": {"binder": {"$ref": "#/$defs/topBinder"}, "rhs": {"$ref": "#/$defs/rhs"}, "tag_sig": {"$ref": "#/$defs/optTagSig"}, "one_shot": {"$ref": "#/$defs/optOneShot"}, "strictness": {"$ref": "#/$defs/optStrictness"}, "cpr": {"$ref": "#/$defs/optCpr"}}
           }
         }
       }
@@ -206,6 +206,10 @@
 
     "ccs": {"enum": ["current", "dont-care", "caf", "singleton"]},
     "tickKind": {"enum": ["prof", "hpc", "breakpoint", "source"]},
+    "optTagSig": {"enum": ["unknown", "whnf", "con_tag_1", "con_tag_2", "con_tag_3", "con_tag_4", "con_tag_5", "con_tag_6", "con_tag_7", "con_tag_8"]},
+    "optOneShot": {"type": "array", "items": {"type": "boolean"}},
+    "optStrictness": {"type": "array", "items": {"enum": ["S", "L", "A"]}},
+    "optCpr": {"enum": ["none", "flat_con"]},
     "rhs": {"oneOf": [{"$ref": "#/$defs/closure"}, {"$ref": "#/$defs/conRhs"}]},
     "closure": {
       "type": "object",
@@ -311,7 +315,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["binder", "rhs"],
-            "properties": {"binder": {"$ref": "#/$defs/binder"}, "rhs": {"$ref": "#/$defs/rhs"}}
+            "properties": {"binder": {"$ref": "#/$defs/binder"}, "rhs": {"$ref": "#/$defs/rhs"}, "tag_sig": {"$ref": "#/$defs/optTagSig"}, "one_shot": {"$ref": "#/$defs/optOneShot"}, "strictness": {"$ref": "#/$defs/optStrictness"}, "cpr": {"$ref": "#/$defs/optCpr"}}
           }
         },
         "body": {"$ref": "#/$defs/expr"}

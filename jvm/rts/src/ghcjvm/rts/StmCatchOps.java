@@ -252,7 +252,7 @@ public final class StmCatchOps {
     f.popR(); // Info
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
-    f.currentTxn = new StmTxn(new ArrayList<>());
+    f.currentTxn = StmTxn.acquire(f, new ArrayList<>());
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }

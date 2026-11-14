@@ -57,11 +57,11 @@ public final class Validator {
    * validating, and never present old evidence as current acceptance.
    */
   public static final String SCHEMA_SHA256 =
-      "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11";
+      "840136148b7124c029c24a406103bbae27c04aa0a3d91cf5877179ddf357c2fd";
 
   /** Contract versions this engine reads (it writes none). */
   public static final List<String> CONTRACT_VERSIONS =
-      List.of("2.0-draft", "2.1-draft", "2.2-draft");
+      List.of("2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft");
 
   private static final byte[] V1_MAGIC = "GHC-JVM-ADAPTER-BUNDLE-v0".getBytes(StandardCharsets.UTF_8);
 

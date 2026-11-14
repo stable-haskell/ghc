@@ -184,6 +184,24 @@ The same sources, flags, package database, output paths and `-j1` give
 byte-identical documents. A difference is investigated. It is never normalized
 away.
 
+### 7. `jstg-2.3-draft` optimization facts (amendment, 2026-11-13)
+
+- The hook may emit `version: "2.3-draft"` (with
+  `profile.jstg_abi: "jstg-2.3-draft"` alongside `"2.0-draft"`..`"2.2-draft"`)
+  carrying the ADR 0001 amendment attributes on binding entries:
+  `tag_sig`, `one_shot`, `strictness`, `cpr`. Each attribute is optional;
+  when present it is normalized per §3 (scalar enums / token arrays, no GHC
+  uniques, no GHC types) and keeps the canonical-JSON rules of §2.
+- Every attribute has a positive and a negative fixture (the §3
+  completeness rule stays in force): the independent v2 validator checks
+  the schema and the semantic rules (version gate, enum/token validity,
+  `strictness`/`one_shot` arity against closure arguments, closure-only
+  placement), and the compiler reads only documents that pass. Omitted
+  attributes compile exactly like their pre-2.3 document (sound
+  conservative fallback).
+- `2.3-draft`-only keys on `< 2.3-draft` documents are refused; malformed
+  values are refused fail-closed on any version.
+
 ## Why
 
 - The serializer reads GHC's own data structure at the point where codegen

@@ -1,0 +1,2373 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Wave 17-2: JSTG region escape analysis and constructor/closure
+ * virtualization (TODO line 67).
+ *
+ * <p>Scalar-replaces non-escaping {@code Con} values and join-carried
+ * constructor state into typed JVM locals at the JSTG level, before
+ * {@link Codegen} emission. All analysis and rewriting here is pure JSTG;
+ * {@code Codegen} owns exactly one hook (the top of {@code letInline}) that
+ * applies {@link #rewriteLet} when {@link #isEnabled}.
+ *
+ * <p><b>What is virtualized.</b> Three cooperating rewrites, applied in
+ * order at every {@code let}:
+ *
+ * <ol>
+ *   <li>{@code inlineLocalClosures}: a non-recursive escaping-let function
+ *   that is only ever called saturated locally (never as a value, never
+ *   under a nested closure, within a node budget) is beta-reduced at each
+ *   call site and its bind dropped. This removes the closure value and
+ *   exposes constructor shapes to the passes below.</li>
+ *   <li>{@code scalarizeJoins}: a {@code noEscape} join formal of lifted
+ *   type whose every jump passes a known word-only constructor (resolved
+ *   through dominating {@code let x = Con} wrappers, mixed constructors of
+ *   one family allowed — the phi-merge) and whose every use is a
+ *   cooperating algebraic case or a self-forward is split into
+ *   {@code (tag#, w0#, ...)} formals. Jumps splice field arguments;
+ *   scrutinies become primitive tag dispatches with pattern variables bound
+ *   straight from the field formals.</li>
+ *   <li>{@code foldLetCons} / {@code foldConCases}: {@code let x = Con} (or
+ *   a literal {@code ConE} scrutinee) of statically known constructor with
+ *   every use a matching case scrutiny folds the constructor away
+ *   ({@code VIRTUAL}: zero heap bytes); a single remaining whole-value use
+ *   is sunk to a fresh {@code ConE} materialization with the exact
+ *   constructor charge at that site ({@code SINKABLE}). Shared nullary
+ *   constructors never heap-allocate, so only dead (zero-use) nullary
+ *   lets fold; live nullary uses keep the legacy static load.</li>
+ * </ol>
+ *
+ * <p><b>Scope bounds (V1, fail-closed).</b> Join scalarization supports
+ * word-lane fields only ({@code <= 4} words), nullary jumps included; a
+ * jumping constructor with a reference field refuses that formal.
+ * Let-bound folding supports words and references ({@code <= 4} each) by
+ * substitution, but only for heap-allocating constructors carrying a live
+ * value (a variable field): live nullary and constant (all-literal) uses
+ * keep the legacy static load and W12-5 charge coalescing, which own
+ * exactly those shapes. A formal or binding with
+ * any escaping use (returned as a {@code Closure}, stored into a heap field
+ * via a call argument, captured by a nested closure, called as a function,
+ * mentioned under a nested closure) refuses and keeps the legacy
+ * allocation. Recursion, shadowing hazards, arity mismatches, and binder
+ * capture all refuse. When disabled ({@code -Dghcjvm.regionEscape=false}),
+ * or on any internal inconsistency, the input is returned unchanged.
+ *
+ * <p><b>Why INV-STACK-001/002/003 hold.</b> The rewrites produce ordinary
+ * JSTG in which no virtual state exists: join-carried state becomes
+ * ordinary scalar formals (spilled to the explicit Haskell stack by the
+ * existing frame machinery at every safe point exactly like any other
+ * local), folded constructors vanish, and sunk materializations are
+ * ordinary {@code ConE} allocations lowered with full frame support. A
+ * virtualized value therefore never exists solely in Java locals across a
+ * suspending call ({@code status != Abi.RETURN}): at every safe point the
+ * live Haskell state is either an ordinary spilled local or a heap
+ * {@code Closure}. Fuel-yield suspension with live scalarized state is
+ * covered by {@code Wave17RegionEscapeCheck} test 3.
+ */
+public final class RegionEscapeLowering {
+  private RegionEscapeLowering() {}
+
+  /**
+   * Master switch, on by default: {@code -Dghcjvm.regionEscape=false} keeps
+   * every constructor boxed (legacy allocation). Read dynamically on every
+   * hook so harnesses can A/B both modes in one JVM.
+   */
+  public static boolean isEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.regionEscape", "true"));
+  }
+
+  /** Classification of one constructor binding or join formal. */
+  public enum Outcome {
+    /** Every use cooperates: the constructor never materializes. */
+    VIRTUAL,
+    /** One cold whole-value escape: materialize exactly there. */
+    SINKABLE,
+    /** Any other shape: keep the legacy boxed allocation. */
+    ESCAPING
+  }
+
+  /** Outcome plus a short machine-readable reason, for tests. */
+  public record Decision(Outcome outcome, String reason) {}
+
+  /** Per-hook rewrite counters (drained by tests via {@link #drainStats}). */
+  public record Stats(long foldedLets, long sunkLets, long foldedConCases, long scalarizedJoins,
+      long scalarizedParams, long inlinedClosures) {
+    static Stats zero() {
+      return new Stats(0, 0, 0, 0, 0, 0);
+    }
+  }
+
+  private static final Object STATS_LOCK = new Object();
+  private static Stats accumulated = Stats.zero();
+
+  /** Atomically take and reset the accumulated rewrite counters. */
+  public static Stats drainStats() {
+    synchronized (STATS_LOCK) {
+      Stats out = accumulated;
+      accumulated = Stats.zero();
+      return out;
+    }
+  }
+
+  private static void addStats(long foldedLets, long sunkLets, long foldedConCases,
+      long scalarizedJoins, long scalarizedParams, long inlinedClosures) {
+    synchronized (STATS_LOCK) {
+      accumulated = new Stats(accumulated.foldedLets() + foldedLets,
+          accumulated.sunkLets() + sunkLets, accumulated.foldedConCases() + foldedConCases,
+          accumulated.scalarizedJoins() + scalarizedJoins,
+          accumulated.scalarizedParams() + scalarizedParams,
+          accumulated.inlinedClosures() + inlinedClosures);
+    }
+  }
+
+  /** V1 field bounds (matches the deliverable: {@code <= 4} words). */
+  static final int MAX_WORD_FIELDS = 4;
+  /** V1 field bounds for let-bound folding (references substitute cleanly). */
+  static final int MAX_REF_FIELDS = 4;
+  /** Closure-inlining budgets: body nodes and saturated call sites. */
+  static final int MAX_INLINE_NODES = 24;
+  static final int MAX_INLINE_SITES = 4;
+  /**
+   * V1 rewrite scope budget (JSTG nodes). Codegen's method-size and
+   * block-splitting accounting runs on the rewritten shape; huge scopes
+   * (wide switches with their own size management) keep legacy lowering so
+   * a fold can never defeat a required split. Small hot-region scopes
+   * rewrite freely; anything larger stays correct but unoptimized.
+   */
+  static final int SCOPE_NODE_BUDGET = 1000;
+
+  /** Fail-closed bailout: any inconsistency returns the input unchanged. */
+  private static final class Bail extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    Bail(String message) {
+      super(message);
+    }
+  }
+
+  /**
+   * Method-scope keys the hook must keep fresh generated binders clear of.
+   * Called from {@code Codegen.letInline} with its in-scope method.
+   */
+  static Set<String> scopeKeys(Codegen.Method m) {
+    Set<String> out = new LinkedHashSet<>();
+    out.addAll(m.locals.keySet());
+    out.addAll(m.zeroWidth);
+    out.addAll(m.joins.keySet());
+    out.addAll(m.fns.keySet());
+    out.addAll(m.inlineJoins.keySet());
+    return out;
+  }
+
+  /**
+   * The single {@code Codegen} hook: total JSTG-to-JSTG rewrite of one
+   * {@code let} group. Returns the input unchanged when disabled, on any
+   * refusal, or on any internal inconsistency (never throws).
+   */
+  public static LetE rewriteLet(
+      LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    if (!isEnabled()) {
+      return let;
+    }
+    try {
+      Set<String> base = new LinkedHashSet<>(avoid);
+      base.addAll(keysOfLet(let));
+      LetE out = inlineLocalClosures(let, base);
+      out = scalarizeJoins(out, ctors, base);
+      out = foldLetCons(out, ctors);
+      out = foldConCases(out, ctors);
+      return out;
+    } catch (Bail b) {
+      return let;
+    } catch (RuntimeException e) {
+      return let;
+    }
+  }
+
+  // ---------------------------------------------------------- key utilities
+
+  /** Render a fresh local identity key in the canonical binding shape. */
+  static Ident freshIdent(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(ghcjvm.rts.Json.render(m), "binding", "u", null, "v", name, null, 0);
+  }
+
+  /** Fresh name absent from {@code taken}, derived deterministically. */
+  private static String freshName(String base, Set<String> taken) {
+    if (!taken.contains(base)) {
+      return base;
+    }
+    for (int i = 0; i < 1000; i++) {
+      String cand = base + "$v" + i;
+      if (!taken.contains(cand)) {
+        return cand;
+      }
+    }
+    throw new Bail("fresh-name exhaustion for " + base);
+  }
+
+  /** Every binder and identifier key in a {@code let} subtree. */
+  private static Set<String> keysOfLet(LetE let) {
+    Set<String> out = new LinkedHashSet<>();
+    for (Bind b : let.binds()) {
+      out.add(b.binder().id().key());
+      if (b.rhs() instanceof Closure cl) {
+        for (Ident v : cl.free()) {
+          out.add(v.key());
+        }
+        for (Binder a : cl.args()) {
+          out.add(a.id().key());
+        }
+        collectKeys(cl.body(), out);
+      } else if (b.rhs() instanceof ConRhs con) {
+        collectArgKeys(con.args(), out);
+      }
+    }
+    collectKeys(let.body(), out);
+    return out;
+  }
+
+  private static void collectKeys(Expr e, Set<String> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        out.add(a.fun().key());
+        collectArgKeys(a.args(), out);
+      }
+      case ConE c -> {
+        out.add(c.con().key());
+        collectArgKeys(c.args(), out);
+      }
+      case OpE op -> collectArgKeys(op.args(), out);
+      case TickE t -> collectKeys(t.body(), out);
+      case CaseE c -> {
+        collectKeys(c.scrut(), out);
+        out.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          if (a.con() != null) {
+            out.add(a.con().key());
+          }
+          for (Binder b : a.binders()) {
+            out.add(b.id().key());
+          }
+          collectKeys(a.rhs(), out);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          out.add(b.binder().id().key());
+          if (b.rhs() instanceof Closure cl) {
+            for (Ident v : cl.free()) {
+              out.add(v.key());
+            }
+            for (Binder a : cl.args()) {
+              out.add(a.id().key());
+            }
+            collectKeys(cl.body(), out);
+          } else if (b.rhs() instanceof ConRhs con) {
+            out.add(con.con().key());
+            collectArgKeys(con.args(), out);
+          }
+        }
+        collectKeys(l.body(), out);
+      }
+    }
+  }
+
+  private static void collectArgKeys(List<Arg> args, Set<String> out) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        out.add(va.id().key());
+      }
+    }
+  }
+
+  /** Free variable keys of constructor arguments. */
+  private static Set<String> argVarKeys(List<Arg> args) {
+    Set<String> out = new LinkedHashSet<>();
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        out.add(va.id().key());
+      }
+    }
+    return out;
+  }
+
+  private static Lit intLit(String value) {
+    return new Lit("number", "int", value, null, null, null, null, null);
+  }
+
+  private static boolean isVoidBinder(Binder b) {
+    return Codegen.isVoidFormal(b);
+  }
+
+  private static boolean isWordRep(Rep r) {
+    return !r.isRef() && !r.isVoid();
+  }
+
+  /** Whether a constructor descriptor is eligible for virtualization. */
+  private static boolean eligibleCtor(Constructor desc, int argCount, boolean wordsOnly) {
+    if (desc == null || desc.unboxed() != null || desc.fieldReps() == null) {
+      return false;
+    }
+    List<Rep> fields = desc.fieldReps();
+    if (fields.size() != argCount) {
+      return false;
+    }
+    int words = 0;
+    int refs = 0;
+    for (Rep f : fields) {
+      if (f == null || f.isVoid()) {
+        return false;
+      }
+      if (f.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    if (words > MAX_WORD_FIELDS || refs > MAX_REF_FIELDS) {
+      return false;
+    }
+    return !wordsOnly || refs == 0;
+  }
+
+  /** Shared nullary constructors are already static: nothing to gain. */
+  private static boolean isSharedNullary(Constructor desc, List<Arg> args) {
+    return desc != null && args.isEmpty() && desc.repArity() == 0 && desc.fieldReps() != null
+        && desc.fieldReps().isEmpty() && desc.unboxed() == null;
+  }
+
+  /** Tick-transparent scrutinee unwrap. */
+  private static Expr unwrapTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** Whether {@code key} is bound anywhere inside {@code e} (any depth). */
+  private static boolean bindsAny(Expr e, Set<String> keys) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE t -> bindsAny(t.body(), keys);
+      case CaseE c -> {
+        if (keys.contains(c.binder().id().key())) {
+          yield true;
+        }
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            if (keys.contains(b.id().key())) {
+              yield true;
+            }
+          }
+          if (bindsAny(a.rhs(), keys)) {
+            yield true;
+          }
+        }
+        yield bindsAny(c.scrut(), keys);
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (keys.contains(b.binder().id().key())) {
+            yield true;
+          }
+          if (b.rhs() instanceof Closure cl) {
+            for (Binder a : cl.args()) {
+              if (keys.contains(a.id().key())) {
+                yield true;
+              }
+            }
+            if (bindsAny(cl.body(), keys)) {
+              yield true;
+            }
+          }
+        }
+        yield bindsAny(l.body(), keys);
+      }
+    };
+  }
+
+  /** Whether {@code key} is mentioned anywhere in {@code e} (shadowing-blind). */
+  private static boolean mentionsBlind(Expr e, String key) {
+    return Wave9Region.mentions(e, key);
+  }
+
+  /**
+   * Constructor keys for the link manifest: every constructor Codegen
+   * emitted plus every constructor the (pre-rewrite) admission verdicts
+   * still reference that has a descriptor. Virtualization can eliminate all
+   * emissions of a constructor while admission refs (computed on the
+   * original JSTG) still name it; the union keeps the manifest internally
+   * consistent (refs subset of constructors), which the Linker requires.
+   * When nothing was virtualized the union equals the emitted set, so
+   * output is unchanged.
+   */
+  public static List<String> manifestConstructorKeys(
+      Map<String, Constructor> descriptors, Set<String> emitted, List<List<String>> allRefs) {
+    LinkedHashSet<String> out = new LinkedHashSet<>(emitted);
+    for (List<String> refs : allRefs) {
+      for (String r : refs) {
+        if (descriptors.containsKey(r)) {
+          out.add(r);
+        }
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** Convert an argument into a value expression. */
+  private static Expr argToExpr(Arg a) {
+    if (a instanceof VarArg va) {
+      return new App(va.id(), List.of());
+    }
+    if (a instanceof LitArg la) {
+      return new LitE(la.lit());
+    }
+    throw new Bail("unknown arg shape");
+  }
+
+  // --------------------------------------------- capture-avoiding substitution
+
+  /**
+   * Replace free occurrences of {@code key} with {@code replacement}.
+   * Whole-expression {@code App(key, [])} becomes the argument as an
+   * expression; {@code VarArg(key)} in argument position becomes the
+   * argument itself. Shadowing binders stop the descent; a call of the key
+   * or a literal-for-identifier mismatch in free position bails (such
+   * shapes never occur for constructor-field variables in valid JSTG).
+   */
+  private static Expr substVar(Expr e, String key, Arg replacement, Set<String> shadowed) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> {
+        if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) {
+          if (!a.args().isEmpty()) {
+            throw new Bail("call of substituted var " + key);
+          }
+          yield argToExpr(replacement);
+        }
+        List<Arg> nargs = substArgs(a.args(), key, replacement, shadowed);
+        yield nargs == a.args() ? e : new App(a.fun(), nargs);
+      }
+      case ConE c -> {
+        List<Arg> nargs = substArgs(c.args(), key, replacement, shadowed);
+        yield nargs == c.args() ? e : new ConE(c.con(), nargs, c.argReps());
+      }
+      case OpE op -> {
+        List<Arg> nargs = substArgs(op.args(), key, replacement, shadowed);
+        yield nargs == op.args() ? e
+            : new OpE(op.op(), nargs, op.resultReps(), op.resultTycon());
+      }
+      case TickE t -> {
+        Expr b = substVar(t.body(), key, replacement, shadowed);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr s = substVar(c.scrut(), key, replacement, shadowed);
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean changed = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          Expr r = substVar(a.rhs(), key, replacement, arm);
+          changed |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        yield changed ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        boolean changed = false;
+        for (Bind b : l.binds()) {
+          RhsSub rhs = substRhs(b, key, replacement, cur);
+          changed |= rhs.changed();
+          binds.add(rhs.bind());
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        Expr b = substVar(l.body(), key, replacement, cur);
+        changed |= b != l.body();
+        yield changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), b) : e;
+      }
+    };
+  }
+
+  private record RhsSub(Bind bind, boolean changed) {}
+
+  private static RhsSub substRhs(Bind b, String key, Arg replacement, Set<String> scope) {
+    if (b.rhs() instanceof ConRhs con) {
+      List<Arg> nargs = substArgs(con.args(), key, replacement, scope);
+      if (nargs == con.args()) {
+        return new RhsSub(b, false);
+      }
+      return new RhsSub(
+          new Bind(b.binder(), new ConRhs(con.ccs(), con.con(), nargs, con.ticks())), true);
+    }
+    if (b.rhs() instanceof Closure cl) {
+      List<Ident> free = cl.free();
+      List<Ident> nfree = free;
+      if (!scope.contains(key)) {
+        List<Ident> out = new ArrayList<>(free.size());
+        boolean ch = false;
+        for (Ident v : free) {
+          if (v.key().equals(key)) {
+            if (!(replacement instanceof VarArg va)) {
+              throw new Bail("literal for captured ident " + key);
+            }
+            out.add(va.id());
+            ch = true;
+          } else {
+            out.add(v);
+          }
+        }
+        if (ch) {
+          nfree = List.copyOf(out);
+        }
+      }
+      Set<String> inner = new LinkedHashSet<>(scope);
+      for (Binder a : cl.args()) {
+        inner.add(a.id().key());
+      }
+      Expr nb = substVar(cl.body(), key, replacement, inner);
+      if (nb == cl.body() && nfree == free) {
+        return new RhsSub(b, false);
+      }
+      return new RhsSub(new Bind(b.binder(),
+          new Closure(cl.update(), cl.ccs(), nfree, cl.args(), nb, cl.typeReps(), cl.deadEnd())),
+          true);
+    }
+    throw new Bail("unknown rhs");
+  }
+
+  private static List<Arg> substArgs(
+      List<Arg> args, String key, Arg replacement, Set<String> shadowed) {
+    boolean changed = false;
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (a instanceof VarArg va && !shadowed.contains(va.id().key())
+          && va.id().key().equals(key)) {
+        out.add(replacement);
+        changed = true;
+      } else {
+        out.add(a);
+      }
+    }
+    return changed ? List.copyOf(out) : args;
+  }
+
+  /** Whether the case binder is void or unused in {@code rhs}. */
+  private static boolean binderClear(CaseE c, Expr rhs) {
+    if (isVoidBinder(c.binder())) {
+      return true;
+    }
+    return !mentionsBlind(rhs, c.binder().id().key());
+  }
+
+  /**
+   * Fold {@code case KnownCon(args) of ...}: the statically-known dispatch.
+   * Returns the replacement right-hand side, or null when the shape refuses
+   * (fail-closed: the caller keeps the legacy case).
+   */
+  private static Expr foldKnownConCase(
+      CaseE c, Ident con, List<Arg> cargs, List<Rep> fields) {
+    String t = c.altType().t();
+    if (t.equals("poly")) {
+      if (c.alts().size() != 1 || !c.alts().get(0).c().equals("default")) {
+        return null;
+      }
+      Alt d = c.alts().get(0);
+      if (!d.binders().isEmpty() || !binderClear(c, d.rhs())) {
+        return null;
+      }
+      return d.rhs();
+    }
+    if (!t.equals("alg")) {
+      return null;
+    }
+    Alt match = null;
+    Alt deflt = null;
+    for (Alt a : c.alts()) {
+      if (a.c().equals("data")) {
+        if (a.con() != null && a.con().key().equals(con.key())) {
+          if (match != null) {
+            return null;
+          }
+          match = a;
+        }
+      } else if (a.c().equals("default")) {
+        if (deflt != null) {
+          return null;
+        }
+        deflt = a;
+      } else {
+        return null;
+      }
+    }
+    if (match == null) {
+      if (deflt == null || !deflt.binders().isEmpty() || !binderClear(c, deflt.rhs())) {
+        return null;
+      }
+      return deflt.rhs();
+    }
+    if (match.binders().size() != fields.size()) {
+      return null;
+    }
+    for (int i = 0; i < fields.size(); i++) {
+      Binder pb = match.binders().get(i);
+      if (pb.reps().size() != 1 || !pb.reps().get(0).equals(fields.get(i))) {
+        return null;
+      }
+    }
+    if (!binderClear(c, match.rhs())) {
+      return null;
+    }
+    // Capture: constructor argument variables must stay free in the branch.
+    if (bindsAny(match.rhs(), argVarKeys(cargs))) {
+      return null;
+    }
+    Expr out = match.rhs();
+    for (int i = 0; i < fields.size(); i++) {
+      out = substVar(out, match.binders().get(i).id().key(), cargs.get(i), Set.of());
+    }
+    return out;
+  }
+
+  // -------------------------------------------- let-bound constructor folding
+
+  /** Per-binding use census for one {@code let x = Con} candidate. */
+  private static final class ConUses {
+    final List<CaseE> scrutCases = new ArrayList<>();
+    final List<Expr> valueExprs = new ArrayList<>();
+    boolean bad;
+  }
+
+  /**
+   * Census of {@code key} over group scope: scrutinee cases, whole-value
+   * occurrences, and escaping uses. Never descends into {@code Closure}
+   * right-hand sides (any mention there escapes); shadowing binders stop
+   * the descent for the shadowed key.
+   */
+  private static void collectConUses(Expr e, String key, Set<String> shadowed, ConUses out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) {
+          if (a.args().isEmpty()) {
+            out.valueExprs.add(e);
+          } else {
+            out.bad = true;
+          }
+        }
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(key)) {
+            out.bad = true;
+          }
+        }
+      }
+      case ConE c -> {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(key)) {
+            out.bad = true;
+          }
+        }
+      }
+      case OpE op -> {
+        for (Arg arg : op.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(key)) {
+            out.bad = true;
+          }
+        }
+      }
+      case TickE t -> collectConUses(t.body(), key, shadowed, out);
+      case CaseE c -> {
+        Expr scrut = unwrapTicks(c.scrut());
+        if (scrut instanceof App sa && sa.args().isEmpty()
+            && !shadowed.contains(sa.fun().key()) && sa.fun().key().equals(key)) {
+          out.scrutCases.add(c);
+        } else {
+          collectConUses(c.scrut(), key, shadowed, out);
+        }
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          collectConUses(a.rhs(), key, arm, out);
+        }
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof ConRhs con) {
+            for (Arg arg : con.args()) {
+              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+                  && va.id().key().equals(key)) {
+                out.bad = true;
+              }
+            }
+          } else if (b.rhs() instanceof Closure cl) {
+            if (!cur.contains(key)
+                && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
+              out.bad = true;
+            }
+          }
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        collectConUses(l.body(), key, cur, out);
+      }
+    }
+  }
+
+  private static boolean mentionsFree(Closure cl, String key) {
+    for (Ident v : cl.free()) {
+      if (v.key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Classify one {@code let x = Con} binding against its scope (later
+   * sibling right-hand sides plus the group body). Exposed for tests.
+   */
+  public static Decision classifyLetCon(
+      Bind bind, List<Bind> later, Expr body, Map<String, Constructor> ctors) {
+    if (!(bind.rhs() instanceof ConRhs con)) {
+      return new Decision(Outcome.ESCAPING, "not-con-rhs");
+    }
+    Constructor desc = ctors.get(con.con().key());
+    if (desc == null || !eligibleCtor(desc, con.args().size(), false)) {
+      return new Decision(Outcome.ESCAPING, "ineligible-ctor");
+    }
+    ConUses uses = new ConUses();
+    Set<String> shadowed = new LinkedHashSet<>();
+    for (Bind b : later) {
+      if (b.rhs() instanceof ConRhs c2) {
+        for (Arg arg : c2.args()) {
+          if (arg instanceof VarArg va && va.id().key().equals(bind.binder().id().key())) {
+            uses.bad = true;
+          }
+        }
+      } else if (b.rhs() instanceof Closure cl) {
+        if (mentionsBlind(cl.body(), bind.binder().id().key())
+            || mentionsFree(cl, bind.binder().id().key())) {
+          uses.bad = true;
+        }
+      }
+      shadowed.add(b.binder().id().key());
+    }
+    collectConUses(body, bind.binder().id().key(), shadowed, uses);
+    if (uses.bad) {
+      return new Decision(Outcome.ESCAPING, "escaping-use");
+    }
+    // V1 scope: shared nullaries never heap-allocate (canonical statics),
+    // so folding or sinking a live use buys zero bytes while disturbing the
+    // method-size and block-splitting accounting calibrated on the legacy
+    // dispatch shape. Only a dead (zero-use) nullary folds away. Join-state
+    // scalarization still resolves nullary jumps (a Maybe phi-merge needs
+    // its tag) because it preserves the dispatch structure one-for-one.
+    if (isSharedNullary(desc, con.args())) {
+      boolean unused =
+          uses.scrutCases.isEmpty() && uses.valueExprs.isEmpty();
+      return unused
+          ? new Decision(Outcome.VIRTUAL, "dead-nullary")
+          : new Decision(Outcome.ESCAPING, "shared-nullary");
+    }
+    // V1 folds only constructors carrying live values (a variable field).
+    // Constant (all-literal) constructor lets keep legacy allocation and
+    // W12-5 charge coalescing, which owns exactly that shape; dead ones
+    // still drop.
+    boolean hasLiveField = false;
+    for (Arg a : con.args()) {
+      if (a instanceof VarArg) {
+        hasLiveField = true;
+        break;
+      }
+    }
+    if (!hasLiveField) {
+      boolean unused =
+          uses.scrutCases.isEmpty() && uses.valueExprs.isEmpty();
+      return unused
+          ? new Decision(Outcome.VIRTUAL, "dead-constant")
+          : new Decision(Outcome.ESCAPING, "constant-legacy");
+    }
+    for (CaseE c : uses.scrutCases) {
+      if (foldKnownConCase(c, con.con(), con.args(), desc.fieldReps()) == null) {
+        return new Decision(Outcome.ESCAPING, "unfoldable-scrutinee");
+      }
+    }
+    if (uses.valueExprs.isEmpty()) {
+      return new Decision(Outcome.VIRTUAL, "case-only");
+    }
+    if (uses.valueExprs.size() == 1) {
+      return new Decision(Outcome.SINKABLE, "single-cold-escape");
+    }
+    return new Decision(Outcome.ESCAPING, "multi-escape");
+  }
+
+  /** Whether a rewrite scope exceeds the V1 node budget (fail-closed). */
+  private static boolean scopeOverBudget(List<Bind> later, Expr body) {
+    LetE scope =
+        later.isEmpty() ? null : new LetE(false, false, List.copyOf(later), body);
+    Expr root = scope == null ? body : scope;
+    return Wave9Region.countNodesFull(root, SCOPE_NODE_BUDGET) > SCOPE_NODE_BUDGET;
+  }
+
+  /** Per-group {@code let x = Con} folding and single-escape sinking. */
+  static LetE foldLetCons(LetE let, Map<String, Constructor> ctors) {
+    if (let.noEscape() || let.rec()) {
+      return let;
+    }
+    List<Bind> binds = let.binds();
+    long folded = 0;
+    long sunk = 0;
+    // Right-to-left: the scope of bind i is the finalized later binds plus
+    // the finalized body. Each decision is independent given that scope.
+    List<Bind> laterFinal = new ArrayList<>();
+    Expr bodyFinal = let.body();
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      Bind b = binds.get(i);
+      if (!(b.rhs() instanceof ConRhs con)) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      Constructor desc = ctors.get(con.con().key());
+      if (desc == null || !eligibleCtor(desc, con.args().size(), false)) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      if (scopeOverBudget(laterFinal, bodyFinal)) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      Decision d = classifyLetCon(b, laterFinal, bodyFinal, ctors);
+      if (d.outcome() == Outcome.ESCAPING) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      // Rewrite the finalized scope: fold every scrutinizing case, and for
+      // SINKABLE replace the single whole-value occurrence with a fresh
+      // ConE materialization (exact constructor charge at that site).
+      ScopeFold fold = foldScopeForCon(
+          laterFinal, bodyFinal, b.binder().id().key(), con, desc.fieldReps(),
+          d.outcome() == Outcome.SINKABLE);
+      laterFinal = fold.later();
+      bodyFinal = fold.body();
+      if (d.outcome() == Outcome.VIRTUAL) {
+        folded++;
+      } else {
+        sunk++;
+      }
+    }
+    if (folded == 0 && sunk == 0) {
+      return let;
+    }
+    addStats(folded, sunk, 0, 0, 0, 0);
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(laterFinal), bodyFinal);
+  }
+
+  private record ScopeFold(List<Bind> later, Expr body) {}
+
+  private static ScopeFold foldScopeForCon(List<Bind> later, Expr body, String key, ConRhs con,
+      List<Rep> fields, boolean sink) {
+    // Later Closure right-hand sides never mention the key (classification
+    // refused on any such mention), so they pass through untouched: folding
+    // never crosses a closure boundary here.
+    return new ScopeFold(List.copyOf(later),
+        foldExprForCon(body, key, con, fields, sink, new LinkedHashSet<>()));
+  }
+
+  /** Fold scrutinies of {@code key} and optionally sink its single escape. */
+  private static Expr foldExprForCon(Expr e, String key, ConRhs con, List<Rep> fields,
+      boolean sink, Set<String> shadowed) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> {
+        if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key) && a.args().isEmpty()
+            && sink) {
+          yield new ConE(con.con(), con.args(), argRepsFor(fields));
+        }
+        yield e;
+      }
+      case ConE ignored -> e;
+      case OpE ignored -> e;
+      case TickE t -> {
+        Expr b = foldExprForCon(t.body(), key, con, fields, sink, shadowed);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr scrut = unwrapTicks(c.scrut());
+        if (scrut instanceof App sa && sa.args().isEmpty()
+            && !shadowed.contains(sa.fun().key()) && sa.fun().key().equals(key)) {
+          Expr folded = foldKnownConCase(c, con.con(), con.args(), fields);
+          if (folded == null) {
+            throw new Bail("scrutinee refused after classification");
+          }
+          // The replacement can itself scrutinize the key again (nested
+          // cases over one binding); keep folding the replacement.
+          yield foldExprForCon(folded, key, con, fields, sink, shadowed);
+        }
+        Expr s = foldExprForCon(c.scrut(), key, con, fields, sink, shadowed);
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          Expr r = foldExprForCon(a.rhs(), key, con, fields, sink, arm);
+          ch |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        yield ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        boolean ch = false;
+        for (Bind b : l.binds()) {
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        Expr b = foldExprForCon(l.body(), key, con, fields, sink, cur);
+        ch |= b != l.body();
+        yield ch ? new LetE(l.noEscape(), l.rec(), l.binds(), b) : e;
+      }
+    };
+  }
+
+  private static List<List<Rep>> argRepsFor(List<Rep> fields) {
+    List<List<Rep>> out = new ArrayList<>(fields.size());
+    for (Rep f : fields) {
+      out.add(List.of(f));
+    }
+    return List.copyOf(out);
+  }
+
+  /**
+   * Per-group {@code case ConE of} folding: a literal constructor scrutinee
+   * dispatches statically (no allocation, no case). Group-level only (never
+   * crossing a {@code Closure} boundary); nested lets get their own hook.
+   */
+  static LetE foldConCases(LetE let, Map<String, Constructor> ctors) {
+    FoldCount count = new FoldCount();
+    Expr body = foldConCasesIn(let.body(), ctors, count);
+    List<Bind> binds = new ArrayList<>(let.binds().size());
+    boolean ch = body != let.body();
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof ConRhs) {
+        binds.add(b);
+      } else if (b.rhs() instanceof Closure cl) {
+        Expr nb = foldConCasesIn(cl.body(), ctors, count);
+        ch |= nb != cl.body();
+        binds.add(nb == cl.body() ? b
+            : new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), nb,
+                cl.typeReps(), cl.deadEnd())));
+      } else {
+        binds.add(b);
+      }
+    }
+    if (count.n == 0) {
+      return let;
+    }
+    addStats(0, 0, count.n, 0, 0, 0);
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(binds), body);
+  }
+
+  private static final class FoldCount {
+    int n;
+  }
+
+  // ------------------------------------------- join-carried state scalarization
+
+  /** One collected jump to a group join (node identity matters). */
+  private static final class JumpAcc {
+    final List<App> jumps = new ArrayList<>();
+    boolean refused;
+  }
+
+  /**
+   * Collect jumps to {@code joinKey} under {@code e} without descending into
+   * nested {@code Closure} bodies. A nested closure mentioning the join key
+   * refuses (the join value would escape with stale arity).
+   */
+  private static void collectJumps(Expr e, String joinKey, JumpAcc acc) {
+    switch (e) {
+      case LitE ignored -> {}
+      case ConE ignored -> {}
+      case OpE ignored -> {}
+      case App a -> {
+        if (a.fun().key().equals(joinKey)) {
+          acc.jumps.add(a);
+        }
+      }
+      case TickE t -> collectJumps(t.body(), joinKey, acc);
+      case CaseE c -> {
+        collectJumps(c.scrut(), joinKey, acc);
+        for (Alt a : c.alts()) {
+          collectJumps(a.rhs(), joinKey, acc);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            if (mentionsBlind(cl.body(), joinKey) || mentionsFree(cl, joinKey)) {
+              acc.refused = true;
+            }
+          }
+        }
+        collectJumps(l.body(), joinKey, acc);
+      }
+    }
+  }
+
+  /** Dominating constructor environment at one jump site. */
+  private static DomCon findDomCon(Expr root, App jump, String varKey) {
+    return findDomConIn(root, jump, varKey, new LinkedHashMap<>());
+  }
+
+  private static DomCon findDomConIn(
+      Expr e, App jump, String varKey, Map<String, DomCon> env) {
+    if (e == (Expr) jump) {
+      return env.get(varKey);
+    }
+    return switch (e) {
+      case LitE ignored -> null;
+      case ConE ignored -> null;
+      case OpE ignored -> null;
+      case App ignored -> null;
+      case TickE t -> findDomConIn(t.body(), jump, varKey, env);
+      case CaseE c -> {
+        DomCon r = findDomConIn(c.scrut(), jump, varKey, env);
+        if (r != null || foundJump(c.scrut(), jump)) {
+          yield r;
+        }
+        for (Alt a : c.alts()) {
+          r = findDomConIn(a.rhs(), jump, varKey, env);
+          if (r != null || foundJump(a.rhs(), jump)) {
+            yield r;
+          }
+        }
+        yield null;
+      }
+      case LetE l -> {
+        if (l.rec() || l.noEscape()) {
+          // Nested join groups bind closures, not constructor temporaries;
+          // the jump may still sit in the group body.
+          DomCon r = findDomConIn(l.body(), jump, varKey, env);
+          yield (r != null || foundJump(l.body(), jump)) ? r : null;
+        }
+        Map<String, DomCon> inner = new LinkedHashMap<>(env);
+        List<Bind> binds = l.binds();
+        for (int bi = 0; bi < binds.size(); bi++) {
+          Bind b = binds.get(bi);
+          if (b.rhs() instanceof ConRhs con) {
+            inner.put(b.binder().id().key(), new DomCon(con, l, bi));
+          }
+        }
+        yield findDomConIn(l.body(), jump, varKey, inner);
+      }
+    };
+  }
+
+  /**
+   * Uses of {@code key} within its own binding scope (later siblings plus
+   * the home body). Mentions under a nested closure refuse with INF: the
+   * group's own join bodies are walked as transparent roots by the caller,
+   * never as closures here, because the constructor temporaries live and
+   * die inside the same method.
+   */
+  private static int countScopeUses(LetE home, int idx, String key) {
+    int n = 0;
+    Set<String> shadowed = new LinkedHashSet<>();
+    List<Bind> binds = home.binds();
+    for (int k = idx + 1; k < binds.size(); k++) {
+      Bind b = binds.get(k);
+      if (b.rhs() instanceof ConRhs con) {
+        n = addInf(n, countArgUses(con.args(), key, shadowed));
+      } else if (b.rhs() instanceof Closure cl) {
+        if (!shadowed.contains(key) && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
+          return INF;
+        }
+      }
+      shadowed.add(b.binder().id().key());
+    }
+    return addInf(n, countUses(home.body(), key, shadowed));
+  }
+
+  /** Whether {@code jump} occurs anywhere under {@code e} (no closure descent). */
+  private static boolean foundJump(Expr e, App jump) {
+    if (e == (Expr) jump) {
+      return true;
+    }
+    return switch (e) {
+      case LitE ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case App ignored -> false;
+      case TickE t -> foundJump(t.body(), jump);
+      case CaseE c -> foundJump(c.scrut(), jump)
+          || c.alts().stream().anyMatch(a -> foundJump(a.rhs(), jump));
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure) {
+            continue;
+          }
+        }
+        yield foundJump(l.body(), jump);
+      }
+    };
+  }
+
+  /** Count uses of {@code key} without descending into closures (INF = refuse). */
+  private static final int INF = Integer.MAX_VALUE / 2;
+
+  private static int countUses(Expr e, String key, Set<String> shadowed) {
+    return switch (e) {
+      case LitE ignored -> 0;
+      case App a -> {
+        int n = (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) ? 1 : 0;
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(key)) {
+            n += 1;
+          }
+        }
+        yield n;
+      }
+      case ConE c -> countArgUses(c.args(), key, shadowed);
+      case OpE op -> countArgUses(op.args(), key, shadowed);
+      case TickE t -> countUses(t.body(), key, shadowed);
+      case CaseE c -> {
+        int n = countUses(c.scrut(), key, shadowed);
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          n = addInf(n, countUses(a.rhs(), key, arm));
+        }
+        yield n;
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        int n = 0;
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof ConRhs con) {
+            n = addInf(n, countArgUses(con.args(), key, cur));
+          } else if (b.rhs() instanceof Closure cl) {
+            if (!cur.contains(key) && (mentionsBlind(cl.body(), key) || mentionsFree(cl, key))) {
+              n = INF;
+            }
+          }
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        yield addInf(n, countUses(l.body(), key, cur));
+      }
+    };
+  }
+
+  private static int addInf(int a, int b) {
+    long s = (long) a + b;
+    return s >= INF ? INF : (int) s;
+  }
+
+  private static int countArgUses(List<Arg> args, String key, Set<String> shadowed) {
+    int n = 0;
+    for (Arg arg : args) {
+      if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+          && va.id().key().equals(key)) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Formal-use census inside one join body. */
+  private static final class FormalUses {
+    final List<CaseE> cases = new ArrayList<>();
+    int selfForwards;
+    boolean bad;
+  }
+
+  private static void collectFormalUses(Expr e, String formalKey, String joinKey, int pos,
+      Set<String> shadowed, FormalUses out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case ConE c -> {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(formalKey)) {
+            out.bad = true;
+          }
+        }
+      }
+      case OpE op -> {
+        for (Arg arg : op.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(formalKey)) {
+            out.bad = true;
+          }
+        }
+      }
+      case App a -> {
+        boolean isSelfJump = !shadowed.contains(a.fun().key()) && a.fun().key().equals(joinKey);
+        if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(formalKey)) {
+          out.bad = true;
+          return;
+        }
+        for (int i = 0; i < a.args().size(); i++) {
+          Arg arg = a.args().get(i);
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(formalKey)) {
+            if (isSelfJump && i == pos) {
+              out.selfForwards++;
+            } else {
+              out.bad = true;
+            }
+          }
+        }
+      }
+      case TickE t -> collectFormalUses(t.body(), formalKey, joinKey, pos, shadowed, out);
+      case CaseE c -> {
+        Expr scrut = unwrapTicks(c.scrut());
+        if (scrut instanceof App sa && sa.args().isEmpty()
+            && !shadowed.contains(sa.fun().key()) && sa.fun().key().equals(formalKey)) {
+          out.cases.add(c);
+        } else {
+          collectFormalUses(c.scrut(), formalKey, joinKey, pos, shadowed, out);
+        }
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          collectFormalUses(a.rhs(), formalKey, joinKey, pos, arm, out);
+        }
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof ConRhs con) {
+            for (Arg arg : con.args()) {
+              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+                  && va.id().key().equals(formalKey)) {
+                out.bad = true;
+              }
+            }
+          } else if (b.rhs() instanceof Closure cl) {
+            if (!cur.contains(formalKey)
+                && (mentionsBlind(cl.body(), formalKey) || mentionsFree(cl, formalKey))) {
+              out.bad = true;
+            }
+          }
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        collectFormalUses(l.body(), formalKey, joinKey, pos, cur, out);
+      }
+    }
+  }
+
+  private static Expr foldConCasesIn(Expr e, Map<String, Constructor> ctors, FoldCount count) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App ignored -> e;
+      case ConE ignored -> e;
+      case OpE ignored -> e;
+      case TickE t -> {
+        Expr b = foldConCasesIn(t.body(), ctors, count);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr scrut = unwrapTicks(c.scrut());
+        if (scrut instanceof ConE ce) {
+          Constructor desc = ctors.get(ce.con().key());
+          boolean liveField = false;
+          for (Arg a : ce.args()) {
+            if (a instanceof VarArg) {
+              liveField = true;
+              break;
+            }
+          }
+          if (desc != null && eligibleCtor(desc, ce.args().size(), false)
+              && !isSharedNullary(desc, ce.args()) && liveField) {
+            Expr folded = foldKnownConCase(c, ce.con(), ce.args(), desc.fieldReps());
+            if (folded != null) {
+              count.n++;
+              yield foldConCasesIn(folded, ctors, count);
+            }
+          }
+        }
+        Expr s = foldConCasesIn(c.scrut(), ctors, count);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Expr r = foldConCasesIn(a.rhs(), ctors, count);
+          ch |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        yield ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        boolean ch = false;
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            // Nested closures get their own hook at emission; never fold
+            // across the boundary here.
+            binds.add(b);
+          } else {
+            binds.add(b);
+          }
+        }
+        Expr b = foldConCasesIn(l.body(), ctors, count);
+        ch |= b != l.body();
+        yield ch ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), b) : e;
+      }
+    };
+  }
+
+  // --------------------------------------- scalarization planning & rewriting
+
+  private sealed interface ResArg permits ResArg.Forward, ResArg.HasCon {
+    record Forward() implements ResArg {}
+
+    record HasCon(DomCon dom, Constructor desc, String var) implements ResArg {}
+  }
+
+  /** Per-position jump resolution, before the single-use gate. */
+  private record ResPos(Map<App, ResArg> resolved, Map<String, Constructor> cons) {}
+
+  private record CandParam(int index, Binder oldFormal, List<Rep> fieldReps,
+      Map<String, Constructor> cons, Map<App, ResArg> resolved, List<CaseE> cases) {}
+
+  private static Expr rootOf(App jump, List<Expr> roots) {
+    for (Expr r : roots) {
+      if (foundJump(r, jump)) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /** A dominating constructor binding plus where it was bound. */
+  private record DomCon(ConRhs con, LetE home, int homeIdx) {}
+
+  /**
+   * Resolve one position: every jump passes the same formal (forward) or a
+   * dominating word-only constructor. Null when any jump passes anything
+   * else.
+   */
+  private static ResPos resolvePosition(
+      String formalKey, int pos, List<App> jumps, List<Expr> roots,
+      Map<String, Constructor> ctors) {
+    Map<App, ResArg> resolved = new IdentityHashMap<>();
+    Map<String, Constructor> jumpCons = new LinkedHashMap<>();
+    for (App jump : jumps) {
+      Arg a = jump.args().get(pos);
+      if (a instanceof VarArg va && va.id().key().equals(formalKey)) {
+        resolved.put(jump, new ResArg.Forward());
+        continue;
+      }
+      if (!(a instanceof VarArg va2)) {
+        return null;
+      }
+      Expr root = rootOf(jump, roots);
+      if (root == null) {
+        return null;
+      }
+      DomCon dom = findDomCon(root, jump, va2.id().key());
+      if (dom == null) {
+        return null;
+      }
+      Constructor desc = ctors.get(dom.con().con().key());
+      if (desc == null || !eligibleCtor(desc, dom.con().args().size(), true)) {
+        return null;
+      }
+      resolved.put(jump, new ResArg.HasCon(dom, desc, va2.id().key()));
+      jumpCons.put(dom.con().con().key(), desc);
+    }
+    return new ResPos(resolved, jumpCons);
+  }
+
+  /**
+   * Check one resolved position: every formal use cooperates (scrutinee of
+   * a covering case, or a self-forward) and every case covers the family.
+   */
+  private static CandParam checkPosition(Expr ownBody, String joinKey, int pos, Binder formal,
+      List<App> jumps, List<Expr> roots, ResPos res) {
+    String p = formal.id().key();
+    FormalUses fu = new FormalUses();
+    collectFormalUses(ownBody, p, joinKey, pos, Set.of(), fu);
+    if (fu.bad) {
+      return null;
+    }
+    for (Expr r : roots) {
+      if (r == ownBody) {
+        continue;
+      }
+      if (countUses(r, p, Set.of()) != 0) {
+        return null;
+      }
+    }
+    if (fu.cases.isEmpty()) {
+      return null;
+    }
+    int words = 0;
+    for (Constructor d : res.cons().values()) {
+      words = Math.max(words, d.fieldReps().size());
+    }
+    if (words > MAX_WORD_FIELDS) {
+      return null;
+    }
+    List<Rep> fieldReps = new ArrayList<>(words);
+    for (int k = 0; k < words; k++) {
+      Rep rep = null;
+      for (App jump : jumps) {
+        ResArg ra = res.resolved().get(jump);
+        if (ra instanceof ResArg.HasCon hc && k < hc.desc().fieldReps().size()) {
+          rep = hc.desc().fieldReps().get(k);
+          break;
+        }
+      }
+      fieldReps.add(rep == null ? Rep.INT : rep);
+    }
+    for (CaseE c : fu.cases) {
+      if (!checkParamCase(c, res.cons())) {
+        return null;
+      }
+    }
+    return new CandParam(pos, formal, List.copyOf(fieldReps), res.cons(), res.resolved(),
+        fu.cases);
+  }
+
+  /** Whether a nested closure under {@code e} mentions any of {@code joinKeys}. */
+  private static boolean hasNestedJoinRef(Expr e, Set<String> joinKeys) {
+    return switch (e) {
+      case LitE ignored -> false;
+      case App ignored -> false;
+      case ConE ignored -> false;
+      case OpE ignored -> false;
+      case TickE t -> hasNestedJoinRef(t.body(), joinKeys);
+      case CaseE c -> hasNestedJoinRef(c.scrut(), joinKeys)
+          || c.alts().stream().anyMatch(a -> hasNestedJoinRef(a.rhs(), joinKeys));
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            for (String k : joinKeys) {
+              if (mentionsBlind(cl.body(), k) || mentionsFree(cl, k)) {
+                yield true;
+              }
+            }
+          }
+        }
+        yield hasNestedJoinRef(l.body(), joinKeys);
+      }
+    };
+  }
+
+  private static boolean argKeysDisjoint(List<Arg> args, Set<String> keys) {
+    for (Arg a : args) {
+      if (a instanceof VarArg va && keys.contains(va.id().key())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Ident takeFresh(String name, Set<String> taken) {
+    Ident id = freshIdent(name);
+    if (!taken.contains(id.key())) {
+      taken.add(id.key());
+      return id;
+    }
+    for (int i = 0; i < 1000; i++) {
+      Ident alt = freshIdent(name + "$v" + i);
+      if (!taken.contains(alt.key())) {
+        taken.add(alt.key());
+        return alt;
+      }
+    }
+    throw new Bail("fresh-name exhaustion for " + name);
+  }
+
+  /** Whether an algebraic case cooperates with the scalarized family. */
+  private static boolean checkParamCase(CaseE c, Map<String, Constructor> jumpCons) {
+    if (!c.altType().t().equals("alg")) {
+      return false;
+    }
+    Map<String, Alt> byCon = new LinkedHashMap<>();
+    Alt deflt = null;
+    for (Alt a : c.alts()) {
+      if (a.c().equals("data")) {
+        if (a.con() == null || !jumpCons.containsKey(a.con().key())
+            || byCon.containsKey(a.con().key())) {
+          return false;
+        }
+        byCon.put(a.con().key(), a);
+      } else if (a.c().equals("default")) {
+        if (deflt != null) {
+          return false;
+        }
+        deflt = a;
+      } else {
+        return false;
+      }
+    }
+    for (String jc : jumpCons.keySet()) {
+      if (!byCon.containsKey(jc) && deflt == null) {
+        return false;
+      }
+    }
+    for (Map.Entry<String, Alt> e : byCon.entrySet()) {
+      Alt a = e.getValue();
+      List<Rep> fields = jumpCons.get(e.getKey()).fieldReps();
+      if (a.binders().size() != fields.size()) {
+        return false;
+      }
+      for (int i = 0; i < fields.size(); i++) {
+        Binder pb = a.binders().get(i);
+        if (pb.reps().size() != 1 || !pb.reps().get(0).equals(fields.get(i))) {
+          return false;
+        }
+      }
+      if (!binderClear(c, a.rhs())) {
+        return false;
+      }
+    }
+    if (deflt != null) {
+      if (!deflt.binders().isEmpty() || !binderClear(c, deflt.rhs())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Join state scalarization (phi-merging): split word-only constructor
+   * formals into tag+field formals across all same-group jumps.
+   */
+  static LetE scalarizeJoins(LetE let, Map<String, Constructor> ctors, Set<String> avoid) {
+    if (!let.noEscape() || let.binds().isEmpty()) {
+      return let;
+    }
+    if (Wave9Region.countNodesFull(let, SCOPE_NODE_BUDGET) > SCOPE_NODE_BUDGET) {
+      return let;
+    }
+    List<Bind> binds = let.binds();
+    List<Closure> closures = new ArrayList<>(binds.size());
+    for (Bind b : binds) {
+      if (!(b.rhs() instanceof Closure cl)) {
+        return let;
+      }
+      closures.add(cl);
+    }
+    Set<String> joinKeys = new LinkedHashSet<>();
+    for (Bind b : binds) {
+      joinKeys.add(b.binder().id().key());
+    }
+    for (Closure cl : closures) {
+      if (hasNestedJoinRef(cl.body(), joinKeys)) {
+        return let;
+      }
+    }
+    if (hasNestedJoinRef(let.body(), joinKeys)) {
+      return let;
+    }
+    List<Expr> roots = new ArrayList<>(closures.size() + 1);
+    for (Closure cl : closures) {
+      roots.add(cl.body());
+    }
+    roots.add(let.body());
+    Set<String> taken = new LinkedHashSet<>(avoid);
+    Map<String, JoinRewrite> rewrites = new LinkedHashMap<>();
+    for (int ji = 0; ji < binds.size(); ji++) {
+      Bind b = binds.get(ji);
+      Closure cl = closures.get(ji);
+      String joinKey = b.binder().id().key();
+      JumpAcc acc = new JumpAcc();
+      for (Expr r : roots) {
+        collectJumps(r, joinKey, acc);
+      }
+      if (acc.refused || acc.jumps.isEmpty()) {
+        continue;
+      }
+      int arity = cl.args().size();
+      boolean saturated = true;
+      for (App j : acc.jumps) {
+        if (j.args().size() != arity) {
+          saturated = false;
+          break;
+        }
+      }
+      if (!saturated) {
+        continue;
+      }
+      // Phase 1: resolve every reference-lane position over all jumps.
+      Map<Integer, ResPos> resByPos = new LinkedHashMap<>();
+      for (int i = 0; i < arity; i++) {
+        Binder f = cl.args().get(i);
+        if (f.reps().size() != 1 || !f.reps().get(0).isRef() || f.reps().get(0).isVoid()) {
+          continue;
+        }
+        ResPos rp = resolvePosition(f.id().key(), i, acc.jumps, roots, ctors);
+        if (rp != null) {
+          resByPos.put(i, rp);
+        }
+      }
+      if (resByPos.isEmpty()) {
+        continue;
+      }
+      // Phase 2: every constructor temporary is used exactly at its
+      // resolved jumps (scope-local count; anything else refuses the join).
+      Map<String, DomCon> domByVar = new LinkedHashMap<>();
+      Map<String, Integer> occByVar = new LinkedHashMap<>();
+      for (ResPos rp : resByPos.values()) {
+        for (ResArg ra : rp.resolved().values()) {
+          if (ra instanceof ResArg.HasCon hc) {
+            domByVar.putIfAbsent(hc.var(), hc.dom());
+            occByVar.merge(hc.var(), 1, Integer::sum);
+          }
+        }
+      }
+      boolean useOk = true;
+      for (Map.Entry<String, DomCon> e : domByVar.entrySet()) {
+        int total = countScopeUses(e.getValue().home(), e.getValue().homeIdx(), e.getKey());
+        if (total != occByVar.getOrDefault(e.getKey(), 0)) {
+          useOk = false;
+          break;
+        }
+      }
+      if (!useOk) {
+        continue;
+      }
+      // Phase 3: per-position cooperation checks.
+      Map<Integer, CandParam> cands = new LinkedHashMap<>();
+      Set<String> candidateKeys = new LinkedHashSet<>();
+      for (Map.Entry<Integer, ResPos> e : resByPos.entrySet()) {
+        CandParam cp = checkPosition(cl.body(), joinKey, e.getKey(), cl.args().get(e.getKey()),
+            acc.jumps, roots, e.getValue());
+        if (cp != null) {
+          cands.put(e.getKey(), cp);
+          candidateKeys.add(cl.args().get(e.getKey()).id().key());
+        }
+      }
+      if (cands.isEmpty()) {
+        continue;
+      }
+      Map<Integer, CandParam> kept = new LinkedHashMap<>();
+      for (Map.Entry<Integer, CandParam> e : cands.entrySet()) {
+        boolean ok = true;
+        for (ResArg ra : e.getValue().resolved().values()) {
+          if (ra instanceof ResArg.HasCon hc
+              && !argKeysDisjoint(hc.dom().con().args(), candidateKeys)) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          kept.put(e.getKey(), e.getValue());
+        }
+      }
+      if (kept.isEmpty()) {
+        continue;
+      }
+      JoinRewrite rw = buildJoinRewrite(cl, joinIdxOf(binds, joinKey), kept, taken);
+      if (!rw.params().isEmpty()) {
+        rewrites.put(joinKey, rw);
+      }
+    }
+    if (rewrites.isEmpty()) {
+      return let;
+    }
+    GroupRewrite gr = new GroupRewrite(rewrites);
+    List<Bind> nbinds = new ArrayList<>(binds.size());
+    for (int ji = 0; ji < binds.size(); ji++) {
+      Bind b = binds.get(ji);
+      Closure cl = closures.get(ji);
+      JoinRewrite rw = rewrites.get(b.binder().id().key());
+      List<Binder> formals = rw == null ? cl.args() : rw.newFormals();
+      nbinds.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), formals,
+          rewriteScalars(cl.body(), gr), cl.typeReps(), cl.deadEnd())));
+    }
+    Expr nbody = rewriteScalars(let.body(), gr);
+    long params = 0;
+    for (JoinRewrite rw : rewrites.values()) {
+      params += rw.params().size();
+    }
+    addStats(0, 0, 0, rewrites.size(), params, 0);
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(nbinds), nbody);
+  }
+
+  private static int joinIdxOf(List<Bind> binds, String joinKey) {
+    for (int i = 0; i < binds.size(); i++) {
+      if (binds.get(i).binder().id().key().equals(joinKey)) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  private record JoinRewrite(String joinKey, List<Binder> newFormals,
+      Map<Integer, CandParam> params, Map<App, List<Arg>> jumpArgs,
+      Map<CaseE, CaseE> caseRewrites) {}
+
+  private record GroupRewrite(Map<String, JoinRewrite> joins) {}
+
+  private static JoinRewrite buildJoinRewrite(Closure cl, int joinIdx,
+      Map<Integer, CandParam> kept, Set<String> taken) {
+    List<Binder> newFormals = new ArrayList<>();
+    Map<CandParam, List<Ident>> fieldIdents = new IdentityHashMap<>();
+    Map<CandParam, Ident> tagIdents = new IdentityHashMap<>();
+    for (int i = 0; i < cl.args().size(); i++) {
+      CandParam cp = kept.get(i);
+      if (cp == null) {
+        newFormals.add(cl.args().get(i));
+        continue;
+      }
+      String base = cp.oldFormal().id().name();
+      Ident tagId = takeFresh(base + "$t" + joinIdx + "_" + i, taken);
+      List<Ident> fids = new ArrayList<>(cp.fieldReps().size());
+      for (int k = 0; k < cp.fieldReps().size(); k++) {
+        fids.add(takeFresh(base + "$w" + joinIdx + "_" + i + "_" + k, taken));
+      }
+      tagIdents.put(cp, tagId);
+      fieldIdents.put(cp, List.copyOf(fids));
+      List<Binder> expanded = new ArrayList<>(1 + fids.size());
+      expanded.add(new Binder(tagId, List.of(Rep.INT), false));
+      for (int k = 0; k < fids.size(); k++) {
+        expanded.add(new Binder(fids.get(k), List.of(cp.fieldReps().get(k)), false));
+      }
+      newFormals.addAll(expanded);
+    }
+    Map<App, List<Arg>> jumpArgs = new IdentityHashMap<>();
+    for (Map.Entry<Integer, CandParam> e : kept.entrySet()) {
+      int pos = e.getKey();
+      CandParam cp = e.getValue();
+      List<Ident> fids = fieldIdents.get(cp);
+      for (Map.Entry<App, ResArg> re : cp.resolved().entrySet()) {
+        App jump = re.getKey();
+        jumpArgs.computeIfAbsent(jump, x -> new ArrayList<>(jump.args()));
+        List<Arg> splice = new ArrayList<>();
+        ResArg ra = re.getValue();
+        if (ra instanceof ResArg.Forward) {
+          splice.add(new VarArg(tagIdents.get(cp)));
+          for (Ident fid : fids) {
+            splice.add(new VarArg(fid));
+          }
+        } else if (ra instanceof ResArg.HasCon hc) {
+          splice.add(new LitArg(intLit(String.valueOf(hc.desc().tag()))));
+          splice.addAll(hc.dom().con().args());
+          for (int p = hc.dom().con().args().size(); p < cp.fieldReps().size(); p++) {
+            splice.add(new LitArg(intLit("0")));
+          }
+        } else {
+          throw new Bail("unresolved jump arg");
+        }
+        jumpArgs.put(jump, spliceJumpArgs(jumpArgs.get(jump), kept, pos, splice));
+      }
+    }
+    Map<CaseE, CaseE> caseRewrites = new IdentityHashMap<>();
+    for (Map.Entry<Integer, CandParam> e : kept.entrySet()) {
+      CandParam cp = e.getValue();
+      Ident tagId = tagIdents.get(cp);
+      List<Ident> fids = fieldIdents.get(cp);
+      Ident caseBinder =
+          takeFresh(cp.oldFormal().id().name() + "$c" + joinIdx + "_" + e.getKey(), taken);
+      for (CaseE c : cp.cases()) {
+        caseRewrites.put(c, rewriteParamCase(c, cp, tagId, fids, caseBinder));
+      }
+    }
+    return new JoinRewrite("", List.copyOf(newFormals), kept, jumpArgs, caseRewrites);
+  }
+
+  /**
+   * Splice one position's scalar arguments into a jump argument list.
+   * Positions are processed in ascending order, so every position before
+   * {@code pos} is already widened and every position after it still holds
+   * its single original argument.
+   */
+  private static List<Arg> spliceJumpArgs(
+      List<Arg> cur, Map<Integer, CandParam> kept, int pos, List<Arg> splice) {
+    int offset = 0;
+    for (int a = 0; a < pos; a++) {
+      CandParam other = kept.get(a);
+      offset += other == null ? 1 : 1 + other.fieldReps().size();
+    }
+    if (offset >= cur.size()) {
+      throw new Bail("jump splice underflow");
+    }
+    List<Arg> out = new ArrayList<>(cur.size() + splice.size());
+    out.addAll(cur.subList(0, offset));
+    out.addAll(splice);
+    out.addAll(cur.subList(offset + 1, cur.size()));
+    return List.copyOf(out);
+  }
+
+  /** Rewrite one scrutinizing case into a primitive tag dispatch. */
+  private static CaseE rewriteParamCase(CaseE c, CandParam cp, Ident tagId, List<Ident> fieldIds,
+      Ident caseBinder) {
+    Map<String, Alt> byCon = new LinkedHashMap<>();
+    Alt deflt = null;
+    for (Alt a : c.alts()) {
+      if (a.c().equals("data") && a.con() != null) {
+        byCon.put(a.con().key(), a);
+      } else if (a.c().equals("default")) {
+        deflt = a;
+      }
+    }
+    List<Map.Entry<String, Constructor>> sorted = new ArrayList<>(cp.cons().entrySet());
+    sorted.sort((d1, d2) -> Integer.compare(d1.getValue().tag(), d2.getValue().tag()));
+    List<Alt> nalts = new ArrayList<>(sorted.size() + 1);
+    for (Map.Entry<String, Constructor> en : sorted) {
+      Alt a = byCon.get(en.getKey());
+      Expr rhs;
+      if (a != null) {
+        rhs = a.rhs();
+        for (int i = 0; i < a.binders().size(); i++) {
+          rhs =
+              substVar(rhs, a.binders().get(i).id().key(), new VarArg(fieldIds.get(i)), Set.of());
+        }
+      } else {
+        rhs = deflt.rhs();
+      }
+      nalts.add(
+          new Alt("lit", null, intLit(String.valueOf(en.getValue().tag())), List.of(), rhs));
+    }
+    if (deflt != null) {
+      nalts.add(new Alt("default", null, null, List.of(), deflt.rhs()));
+    }
+    return new CaseE(new App(tagId, List.of()), new Binder(caseBinder, List.of(Rep.INT), false),
+        new AltType("prim", 0, null, Rep.INT), List.copyOf(nalts));
+  }
+
+  // ---------------------------------------------- local closure virtualization
+
+  /** Saturated local call sites of one closure candidate. */
+  private static final class CallAcc {
+    final List<App> sites = new ArrayList<>();
+    boolean refused;
+  }
+
+  private static void collectCalls(Expr e, String funKey, int arity, Set<String> shadowed,
+      CallAcc acc) {
+    switch (e) {
+      case LitE ignored -> {}
+      case ConE c -> {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(funKey)) {
+            acc.refused = true;
+          }
+        }
+      }
+      case OpE op -> {
+        for (Arg arg : op.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(funKey)) {
+            acc.refused = true;
+          }
+        }
+      }
+      case App a -> {
+        if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(funKey)) {
+          if (a.args().size() == arity) {
+            acc.sites.add(a);
+          } else {
+            acc.refused = true;
+          }
+        }
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg va && !shadowed.contains(va.id().key())
+              && va.id().key().equals(funKey)) {
+            acc.refused = true;
+          }
+        }
+      }
+      case TickE t -> collectCalls(t.body(), funKey, arity, shadowed, acc);
+      case CaseE c -> {
+        collectCalls(c.scrut(), funKey, arity, shadowed, acc);
+        Set<String> inner = new LinkedHashSet<>(shadowed);
+        inner.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> arm = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          collectCalls(a.rhs(), funKey, arity, arm, acc);
+        }
+      }
+      case LetE l -> {
+        Set<String> cur = new LinkedHashSet<>(shadowed);
+        boolean recScope = l.rec() || l.noEscape();
+        if (recScope) {
+          for (Bind b : l.binds()) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof ConRhs con) {
+            for (Arg arg : con.args()) {
+              if (arg instanceof VarArg va && !cur.contains(va.id().key())
+                  && va.id().key().equals(funKey)) {
+                acc.refused = true;
+              }
+            }
+          } else if (b.rhs() instanceof Closure cl) {
+            if (!cur.contains(funKey)
+                && (mentionsBlind(cl.body(), funKey) || mentionsFree(cl, funKey))) {
+              acc.refused = true;
+            }
+          }
+          if (!recScope) {
+            cur.add(b.binder().id().key());
+          }
+        }
+        collectCalls(l.body(), funKey, arity, cur, acc);
+      }
+    }
+  }
+
+  /** Every binder ident introduced inside a closure body (first occurrence wins). */
+  private static void collectBinderIdents(Expr e, Map<String, Ident> out) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App ignored -> {}
+      case ConE ignored -> {}
+      case OpE ignored -> {}
+      case TickE t -> collectBinderIdents(t.body(), out);
+      case CaseE c -> {
+        out.putIfAbsent(c.binder().id().key(), c.binder().id());
+        collectBinderIdents(c.scrut(), out);
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            out.putIfAbsent(b.id().key(), b.id());
+          }
+          collectBinderIdents(a.rhs(), out);
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          out.putIfAbsent(b.binder().id().key(), b.binder().id());
+          if (b.rhs() instanceof Closure cl) {
+            for (Binder a : cl.args()) {
+              out.putIfAbsent(a.id().key(), a.id());
+            }
+            collectBinderIdents(cl.body(), out);
+          }
+        }
+        collectBinderIdents(l.body(), out);
+      }
+    }
+  }
+
+  /** Rename every occurrence and binder named by {@code renames} (keys unique). */
+  private static Expr renameKeys(Expr e, Map<String, Ident> renames) {
+    if (renames.isEmpty()) {
+      return e;
+    }
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> {
+        Ident fun = renames.getOrDefault(a.fun().key(), a.fun());
+        List<Arg> nargs = new ArrayList<>(a.args().size());
+        boolean ch = fun != a.fun();
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
+            nargs.add(new VarArg(renames.get(va.id().key())));
+            ch = true;
+          } else {
+            nargs.add(arg);
+          }
+        }
+        yield ch ? new App(fun, List.copyOf(nargs)) : e;
+      }
+      case ConE c -> {
+        List<Arg> nargs = new ArrayList<>(c.args().size());
+        boolean ch = false;
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
+            nargs.add(new VarArg(renames.get(va.id().key())));
+            ch = true;
+          } else {
+            nargs.add(arg);
+          }
+        }
+        yield ch ? new ConE(c.con(), List.copyOf(nargs), c.argReps()) : e;
+      }
+      case OpE op -> {
+        List<Arg> nargs = new ArrayList<>(op.args().size());
+        boolean ch = false;
+        for (Arg arg : op.args()) {
+          if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
+            nargs.add(new VarArg(renames.get(va.id().key())));
+            ch = true;
+          } else {
+            nargs.add(arg);
+          }
+        }
+        yield ch
+            ? new OpE(op.op(), List.copyOf(nargs), op.resultReps(), op.resultTycon())
+            : e;
+      }
+      case TickE t -> {
+        Expr b = renameKeys(t.body(), renames);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr s = renameKeys(c.scrut(), renames);
+        Binder nb = renameBinder(c.binder(), renames);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut() || nb != c.binder();
+        for (Alt a : c.alts()) {
+          List<Binder> nbs = new ArrayList<>(a.binders().size());
+          for (Binder b : a.binders()) {
+            Binder rb = renameBinder(b, renames);
+            ch |= rb != b;
+            nbs.add(rb);
+          }
+          Expr r = renameKeys(a.rhs(), renames);
+          ch |= r != a.rhs();
+          alts.add(!ch && r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), List.copyOf(nbs), r));
+        }
+        yield ch ? new CaseE(s, nb, c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        boolean ch = false;
+        for (Bind b : l.binds()) {
+          Binder nb = renameBinder(b.binder(), renames);
+          ch |= nb != b.binder();
+          if (b.rhs() instanceof ConRhs con) {
+            List<Arg> nargs = new ArrayList<>(con.args().size());
+            for (Arg arg : con.args()) {
+              if (arg instanceof VarArg va && renames.containsKey(va.id().key())) {
+                nargs.add(new VarArg(renames.get(va.id().key())));
+                ch = true;
+              } else {
+                nargs.add(arg);
+              }
+            }
+            binds.add(ch ? new Bind(nb, new ConRhs(con.ccs(), con.con(), List.copyOf(nargs),
+                con.ticks())) : b);
+          } else if (b.rhs() instanceof Closure cl) {
+            List<Binder> nargs = new ArrayList<>(cl.args().size());
+            boolean ac = false;
+            for (Binder a : cl.args()) {
+              Binder ra = renameBinder(a, renames);
+              ac |= ra != a;
+              nargs.add(ra);
+            }
+            List<Ident> nfree = new ArrayList<>(cl.free().size());
+            for (Ident v : cl.free()) {
+              nfree.add(renames.getOrDefault(v.key(), v));
+              ac |= nfree.get(nfree.size() - 1) != v;
+            }
+            Expr nb2 = renameKeys(cl.body(), renames);
+            ch |= ac || nb2 != cl.body() || nb != b.binder();
+            binds.add(!ac && nb2 == cl.body() && nb == b.binder() ? b
+                : new Bind(nb, new Closure(cl.update(), cl.ccs(), List.copyOf(nfree),
+                    List.copyOf(nargs), nb2, cl.typeReps(), cl.deadEnd())));
+          } else {
+            binds.add(b);
+          }
+        }
+        Expr b = renameKeys(l.body(), renames);
+        ch |= b != l.body();
+        yield ch ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), b) : e;
+      }
+    };
+  }
+
+  private static Binder renameBinder(Binder b, Map<String, Ident> renames) {
+    Ident n = renames.get(b.id().key());
+    return n == null ? b : new Binder(n, b.reps(), b.exported());
+  }
+
+  /**
+   * Virtualize non-recursive local closures that are only ever
+   * saturated-called locally: beta-reduce at each call site (bounded by
+   * {@link #MAX_INLINE_NODES} body nodes and {@link #MAX_INLINE_SITES} call
+   * sites) and drop the bind. Dead (never-called) closures drop outright.
+   */
+  static LetE inlineLocalClosures(LetE let, Set<String> avoid) {
+    if (let.noEscape() || let.rec()) {
+      return let;
+    }
+    if (Wave9Region.countNodesFull(let, SCOPE_NODE_BUDGET) > SCOPE_NODE_BUDGET) {
+      return let;
+    }
+    List<Bind> binds = let.binds();
+    List<Bind> laterFinal = new ArrayList<>();
+    Expr bodyFinal = let.body();
+    Set<String> scopeTaken = new LinkedHashSet<>(avoid);
+    scopeTaken.addAll(keysOfLet(let));
+    long inlined = 0;
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      Bind b = binds.get(i);
+      if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty() || cl.deadEnd()) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      boolean simpleFormals = true;
+      for (Binder f : cl.args()) {
+        if (f.reps().size() != 1 || f.reps().get(0).isVoid()) {
+          simpleFormals = false;
+          break;
+        }
+      }
+      if (!simpleFormals) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      if (Wave9Region.countNodesFull(cl.body(), MAX_INLINE_NODES) > MAX_INLINE_NODES) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      String fkey = b.binder().id().key();
+      if (mentionsBlind(cl.body(), fkey)) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      CallAcc acc = new CallAcc();
+      Set<String> shadowed = new LinkedHashSet<>();
+      for (Bind lb : laterFinal) {
+        if (lb.rhs() instanceof ConRhs) {
+          // Constructor args cannot name the closure without refusing below.
+        } else if (lb.rhs() instanceof Closure lc) {
+          if (mentionsBlind(lc.body(), fkey) || mentionsFree(lc, fkey)) {
+            acc.refused = true;
+          }
+        }
+        shadowed.add(lb.binder().id().key());
+      }
+      if (!acc.refused) {
+        for (Bind lb : laterFinal) {
+          // Calls inside later right-hand sides: only constructors (no
+          // expressions) besides closures, already checked above.
+        }
+        collectCalls(bodyFinal, fkey, cl.args().size(), shadowed, acc);
+      }
+      if (acc.refused || acc.sites.size() > MAX_INLINE_SITES) {
+        laterFinal.add(0, b);
+        continue;
+      }
+      Map<String, Ident> cbodyIdents = new LinkedHashMap<>();
+      for (Binder f : cl.args()) {
+        cbodyIdents.putIfAbsent(f.id().key(), f.id());
+      }
+      collectBinderIdents(cl.body(), cbodyIdents);
+      int siteIdx = 0;
+      for (App site : acc.sites) {
+        Set<String> callArgs = argVarKeys(site.args());
+        // Always freshen: copies share binder keys with each other, and the
+        // fresh keys avoid the call arguments, so no capture is possible.
+        Map<String, Ident> renames = new LinkedHashMap<>();
+        for (Map.Entry<String, Ident> en : cbodyIdents.entrySet()) {
+          if (callArgs.contains(en.getKey())) {
+            throw new Bail("call argument captures closure binder");
+          }
+          Ident fresh = takeFresh(en.getValue().name() + "$inl" + siteIdx, scopeTaken);
+          renames.put(en.getKey(), fresh);
+        }
+        Expr inlinedBody = renameKeys(cl.body(), renames);
+        for (int f = 0; f < cl.args().size(); f++) {
+          String fk = cl.args().get(f).id().key();
+          Ident rfk = renames.get(fk);
+          inlinedBody = substVar(inlinedBody, rfk.key(), site.args().get(f), Set.of());
+        }
+        bodyFinal = replaceNode(bodyFinal, site, inlinedBody);
+        siteIdx++;
+      }
+      inlined++;
+    }
+    if (inlined == 0) {
+      return let;
+    }
+    addStats(0, 0, 0, 0, 0, inlined);
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(laterFinal), bodyFinal);
+  }
+
+  /** Replace the exact node {@code target} with {@code replacement}. */
+  private static Expr replaceNode(Expr e, App target, Expr replacement) {
+    if (e == (Expr) target) {
+      return replacement;
+    }
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> e;
+      case ConE ignored -> e;
+      case OpE ignored -> e;
+      case TickE t -> {
+        Expr b = replaceNode(t.body(), target, replacement);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr s = replaceNode(c.scrut(), target, replacement);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Expr r = replaceNode(a.rhs(), target, replacement);
+          ch |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        yield ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        boolean ch = false;
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            Expr nb = replaceNode(cl.body(), target, replacement);
+            ch |= nb != cl.body();
+            binds.add(nb == cl.body() ? b
+                : new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
+                    nb, cl.typeReps(), cl.deadEnd())));
+          } else {
+            binds.add(b);
+          }
+        }
+        Expr b = replaceNode(l.body(), target, replacement);
+        ch |= b != l.body();
+        yield ch ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), b) : e;
+      }
+    };
+  }
+
+  /** Rewrite jumps and recorded cases for every scalarized join. */
+  private static Expr rewriteScalars(Expr e, GroupRewrite gr) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case ConE ignored -> e;
+      case OpE ignored -> e;
+      case TickE t -> {
+        Expr b = rewriteScalars(t.body(), gr);
+        yield b == t.body() ? e : new TickE(t.tick(), b);
+      }
+      case App a -> {
+        JoinRewrite rw = gr.joins().get(a.fun().key());
+        if (rw == null) {
+          yield e;
+        }
+        List<Arg> nargs = rw.jumpArgs().get(a);
+        if (nargs == null) {
+          throw new Bail("jump without scalar plan");
+        }
+        yield new App(a.fun(), nargs);
+      }
+      case CaseE c -> {
+        for (JoinRewrite rw : gr.joins().values()) {
+          CaseE rep = rw.caseRewrites().get(c);
+          if (rep != null) {
+            yield rewriteScalars(rep, gr);
+          }
+        }
+        Expr s = rewriteScalars(c.scrut(), gr);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean ch = s != c.scrut();
+        for (Alt a : c.alts()) {
+          Expr r = rewriteScalars(a.rhs(), gr);
+          ch |= r != a.rhs();
+          alts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+        }
+        yield ch ? new CaseE(s, c.binder(), c.altType(), List.copyOf(alts)) : e;
+      }
+      case LetE l -> {
+        Expr b = rewriteScalars(l.body(), gr);
+        yield b != l.body() ? new LetE(l.noEscape(), l.rec(), l.binds(), b) : e;
+      }
+    };
+  }
+}
