@@ -54,6 +54,14 @@ public final class Loader extends ClassLoader {
   public static final Set<String> RTS_ALLOWLIST = Set.of(
       "ghcjvm/rts/Code",
       "ghcjvm/rts/Con",
+      // W21-1 cliff shapes, listed explicitly (the ghcjvm/rts/Con$ prefix
+      // rule below already admits every Con$ nested class; these entries
+      // pin the codegen-visible contract for Bin-node/Double-vector code).
+      "ghcjvm/rts/Con$W1R3",
+      "ghcjvm/rts/Con$W1R4",
+      "ghcjvm/rts/Con$W3",
+      "ghcjvm/rts/Con$W4",
+      "ghcjvm/rts/Con$ConN",
       "ghcjvm/rts/Fiber",
       "ghcjvm/rts/Info",
       "ghcjvm/rts/Thunk",

@@ -1393,6 +1393,14 @@ final class Codegen {
   private static final int MAX_PROVEN_CASE_NODES = 120;
   /** Cumulative transitive node budget for proven-WHNF dispatches in one method. */
   private static final int MAX_PROVEN_METHOD_NODES = 400;
+  /**
+   * W21-1: transitive node budget for one depth-1 resume inline inside an
+   * {@code enterThenCase} return block. Comfortably below the Wave 3
+   * C2/method-size pins (per-method instruction cap 8000, cumulative 400
+   * proven nodes): a resume that fits 64 nodes keeps every method small
+   * while admitting one nested parser/lattice case inline.
+   */
+  private static final int MAX_RESUME_INLINE_NODES = 64;
 
   /**
    * W8-3: carry proven-WHNF status across a block boundary. The target
@@ -7682,7 +7690,7 @@ final class Codegen {
             if (let.rec()) {
               Local l = m.locals.get(b.binder().id().key());
               m.cb.aload(l.slot());
-              allocate(con.con(), con.args(), m);
+              allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
               m.cb.dup_x1();
               m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
               m.cb.astore(l.slot());
@@ -7700,7 +7708,7 @@ final class Codegen {
               m.knownWhnf.add(l);
             } else {
               Local l = m.bind(b.binder());
-              allocate(con.con(), con.args(), m);
+              allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
               m.cb.astore(l.slot());
               // W8-3 Cause A: direct constructor allocation is WHNF already.
               if (l != null) {
@@ -12005,7 +12013,7 @@ final class Codegen {
       return;
     }
     Local l = m.alloc(true);
-    allocate(c.con(), c.args(), m);
+    allocate(c.con(), c.args(), m, boxEscapesIn(k));
     m.cb.astore(l.slot());
     deliver(List.of(new Val(l, null)), k, m);
   }
@@ -13051,6 +13059,29 @@ final class Codegen {
     cb.ireturn();
   }
 
+  /**
+   * W21-1 depth-1 gate for budgeted inline in an ENTER resume. Admits one
+   * inline split only when the parent method is itself inline-armed with a
+   * clean split budget (depth-1: never a resumed resume), the continuation
+   * is a tail (only tail resumes can take the tier-1 path), and the resumed
+   * case fits comfortably below the Wave 3 method-size pins (bounded
+   * transitive node estimate). The alternative-count cap lives on the
+   * nested split itself ({@link Method#canInlineCase}); the outer case
+   * only needs the node budget, so a wide-but-small outer dispatch (the
+   * parser/lattice shape) still admits its nested fast path. Anything
+   * deeper or larger refuses, keeping the legacy enter-then-return shape
+   * with no method bloat.
+   */
+  private static boolean allowResumeInlineCase(CaseE c, Cont outer, Method m) {
+    if (!(outer instanceof Tail)) {
+      return false;
+    }
+    if (!m.allowInlineCase || m.inlinedCases != 0) {
+      return false;
+    }
+    return provenCaseNodes(c, MAX_RESUME_INLINE_NODES, 1) <= MAX_RESUME_INLINE_NODES;
+  }
+
   /** Return block after ENTER: restore locals, take the evaluated scrutinee, dispatch. */
   private int enterReturnBlock(CaseE c, Cont outer, List<Ident> saved, List<Rep> results, Method m)
       throws Failure {
@@ -13111,9 +13142,17 @@ final class Codegen {
       // inline with no return block at all (word-bitops:wrapper with a
       // let-bound second box). Saved locals carry the same Haskell values,
       // so their WHNF status propagates to the restored slots.
+      // W21-1 depth-1 exception to the rule above: when the resume is
+      // small (bounded well below the Wave 3 method-size pins) the
+      // return block admits exactly one inline split, so a nested
+      // parser/lattice case avoids a second spill round-trip. Deeper
+      // nesting or a large continuation keeps the legacy false.
       // P1: snapshot enterWhnf taken at enter emission.
       propagateWhnf(enterWhnf, rm, outerLocals, saved);
-      rm.allowInlineCase = false;
+      rm.allowInlineCase = allowResumeInlineCase(c, outer, m);
+      if (rm.allowInlineCase) {
+        rm.inlinedCases = 2;
+      }
       bindAndDispatch(c, vals, outer, rm, true);
     });
     return spec.label;
@@ -13368,6 +13407,52 @@ final class Codegen {
           emitAlgSwitch(scrut, alts, switchTags, sibLocals, sibReps, sibJoins, sibFns, sibZero,
               sibInline, deflt, outer, m, slot);
           break;
+        }
+        // W21-1: two data alternatives with no default (Maybe, Bool,
+        // Either, Cons/Nil) dispatch on a single int tag comparison
+        // instead of a long lcmp chain: the int tag loads once with no
+        // i2l widening and compares against the first arm's tag (ifeq
+        // for tag 0, if_icmpeq otherwise), falling through to the second
+        // arm. On a well-typed scrutinee this is exactly the legacy
+        // chain's verdict (first-match included: duplicate tags still take
+        // the first arm); the otherwise-tail driver keeps the legacy chain
+        // (slot != null), and ill-typed tags keep the legacy trap below.
+        if (slot == null && alts.size() == 2 && deflt == null) {
+          Constructor con0 = doc.constructors().get(alts.get(0).con().key());
+          Constructor con1 = doc.constructors().get(alts.get(1).con().key());
+          if (con0 != null && con1 != null) {
+            // Describe every constructor matched here, so the linker knows
+            // it even when this module never allocates one.
+            cons.computeIfAbsent(alts.get(0).con().key(), x -> cons.size());
+            cons.computeIfAbsent(alts.get(1).con().key(), x -> cons.size());
+            Map<String, Local> sibLocals = new HashMap<>(m.locals);
+            Map<String, Rep> sibReps = new HashMap<>(m.repEnv);
+            Map<String, Join> sibJoins = new HashMap<>(m.joins);
+            Map<String, LocalFn> sibFns = new HashMap<>(m.fns);
+            Set<String> sibZero = new HashSet<>(m.zeroWidth);
+            Map<String, InlineJoin> sibInline = new HashMap<>(m.inlineJoins);
+            cb.aload(scrut.slot());
+            cb.checkcast(CD_CON);
+            cb.getfield(CD_CON, "info", CD_INFO);
+            cb.getfield(CD_INFO, "tag", CD_int);
+            Label arm0 = cb.newLabel();
+            int t0 = con0.tag();
+            if (t0 == 0) {
+              cb.ifeq(arm0);
+            } else {
+              cb.ldc(t0);
+              cb.if_icmpeq(arm0);
+            }
+            readFields(scrut, con1, alts.get(1).binders(), m);
+            expr(alts.get(1).rhs(), outer, m, null);
+            restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
+            cb.labelBinding(arm0);
+            readFields(scrut, con0, alts.get(0).binders(), m);
+            expr(alts.get(0).rhs(), outer, m, null);
+            restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInline);
+            break;
+          }
+          // A missing descriptor refuses exactly like the legacy chain.
         }
         Local tag = m.alloc(false);
         if (!alts.isEmpty()) {
@@ -18789,6 +18874,91 @@ final class Codegen {
   }
 
   private void allocate(Ident conId, List<Arg> args, Method m) throws Failure {
+    allocate(conId, args, m, false);
+  }
+
+  /**
+   * W21-1: whether a freshly allocated {@code I#}/{@code C#} box delivered
+   * to {@code k} demonstrably escapes the local JVM scope: returned across
+   * blocks ({@link Tail}, register image plus {@code RETURN}), or
+   * transferred across blocks ({@link ToBlock}, stored to {@code Fiber.r[]}
+   * by the transfer). A {@link Scrut} delivery dispatches in-method (the
+   * proven-WHNF skip avoids the spill), so the transient stays local and
+   * C2 scalar-replaces it.
+   */
+  private static boolean boxEscapesIn(Cont k) {
+    return k instanceof Tail || k instanceof ToBlock;
+  }
+
+  /**
+   * W21-1: whether the let-bound {@code I#}/{@code C#} box for {@code
+   * target} demonstrably escapes the local JVM scope. A recursive group
+   * knot-ties (published, captured) and always escapes. Otherwise the box
+   * escapes when its binder stays live across the continuation boundary
+   * (saved to the explicit Haskell stack / {@code Fiber} registers), is
+   * passed as a reference argument to a sibling constructor, or is captured
+   * by a sibling thunk/function environment — or when the let body flows
+   * it downstream outside a case-scrutinee position. Scrutinee-only
+   * mentions dispatch in-method (the statically-known box takes the
+   * proven-WHNF skip with no spill), so they stay local and C2
+   * scalar-replaces the transient.
+   */
+  private boolean letBoxEscapes(LetE let, Bind target, Cont k, Method m) throws Failure {
+    if (let.rec()) {
+      return true;
+    }
+    String key = target.binder().id().key();
+    for (Ident v : freeCont(k, m)) {
+      if (v.key().equals(key)) {
+        return true;
+      }
+    }
+    for (Bind b : let.binds()) {
+      if (b == target) {
+        continue;
+      }
+      if (rhsMentions(b.rhs(), key)) {
+        return true;
+      }
+    }
+    return bodyEscapes(key, let.body());
+  }
+
+  /** Whether a sibling right-hand side captures or embeds {@code key}. */
+  private static boolean rhsMentions(Rhs rhs, String key) {
+    return switch (rhs) {
+      case ConRhs c -> c.args().stream().anyMatch(a -> argMentions(a, key));
+      case Closure cl -> cl.free().stream().anyMatch(v -> v.key().equals(key))
+          || bodyEscapes(key, cl.body());
+    };
+  }
+
+  /** Whether {@code a} names the {@code key}ed variable. */
+  private static boolean argMentions(Arg a, String key) {
+    return a instanceof VarArg va && va.id().key().equals(key);
+  }
+
+  /**
+   * Whether {@code key} flows out of {@code body} past the local scope.
+   * Scrutinee subtrees are dispatch inputs (local) and never count; every
+   * other mention — constructor/call argument, branch result, nested
+   * binding or capture — counts as escaping.
+   */
+  private static boolean bodyEscapes(String key, Expr body) {
+    return switch (body) {
+      case App app -> app.fun().key().equals(key)
+          || app.args().stream().anyMatch(a -> argMentions(a, key));
+      case ConE c -> c.args().stream().anyMatch(a -> argMentions(a, key));
+      case OpE op -> op.args().stream().anyMatch(a -> argMentions(a, key));
+      case LitE ignored -> false;
+      case TickE t -> bodyEscapes(key, t.body());
+      case LetE l -> l.binds().stream().anyMatch(b -> rhsMentions(b.rhs(), key))
+          || bodyEscapes(key, l.body());
+      case CaseE c -> c.alts().stream().anyMatch(a -> bodyEscapes(key, a.rhs()));
+    };
+  }
+
+  private void allocate(Ident conId, List<Arg> args, Method m, boolean escaping) throws Failure {
     Constructor con = doc.constructors().get(conId.key());
     List<Rep> fields = boxedFields(con, conId);
     if (args.size() != fields.size()) {
@@ -18840,8 +19010,16 @@ final class Codegen {
       // side escapes globally via Info.boxedStaticCache: C2 propagates
       // GlobalEscape across the Phi onto the fresh box and scalar
       // replacement of short-lived I#/C# boxes is lost. The direct W1 is
-      // an un-aliased exact-type allocation C2 fully scalar-replaces. The
-      // constructor charge below is unchanged on every leg.
+      // an un-aliased exact-type allocation C2 fully scalar-replaces.
+      // W21-1 escape-aware routing: a dynamic payload that demonstrably
+      // escapes (cross-block return, transfer, ref-arg capture) shares the
+      // cached box through boxIntW1/boxCharW1 instead (in-range payloads
+      // alias the per-descriptor cache, out-of-range ones allocate fresh
+      // inside the seam — identical value, shared identity, and the
+      // isSharedStaticBox/CompactOwned rules are unchanged). A
+      // local/non-escaping binding keeps the direct new Con.W1 leg so the
+      // Wave16 scalar-replacement shape still holds. The constructor
+      // charge below is unchanged on every leg.
       Val w0 = words.get(0);
       Long lit = w0.word();
       boolean inRange;
@@ -18852,7 +19030,7 @@ final class Codegen {
       } else {
         inRange = lit >= 0L && lit <= 255L;
       }
-      if (inRange) {
+      if (escaping || inRange) {
         String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
         cb.aload(0);
         cb.getfield(thisClass, "cons", CD_INFO_ARR);
@@ -18877,13 +19055,14 @@ final class Codegen {
     }
     Con.Shape shape = Con.shape(words.size(), refs.size());
     ClassDesc cls = shapeClass(shape);
-    cb.new_(cls);
-    cb.dup();
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
     if (shape == Con.Shape.N) {
+      // W21-1: the N leg calls the static ownership-taking factory (no
+      // trailing uninitialized carrier), so it loads only the Info plus
+      // the two lanes — no new_/dup_ pair here.
+      cb.aload(0);
+      cb.getfield(thisClass, "cons", CD_INFO_ARR);
+      cb.ldc(ci);
+      cb.aaload();
       // WT-2 Slice 3: an empty lane loads the shared module array instead
       // of allocating (and ConN-cloning) a fresh empty array per
       // construction. Either lane may be empty (the other still fills).
@@ -18911,10 +19090,21 @@ final class Codegen {
           cb.aastore();
         }
       }
-      cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
+      // W21-1: the freshly allocated lanes transfer directly into the ConN
+      // through the trusted ownership-taking factory (one heap object,
+      // zero re-clones) instead of the defensive-cloning <init>, which
+      // stays intact for external/test callers.
+      cb.invokestatic(CD_CON, "ofTrustedArrays",
+          MethodTypeDesc.of(shapeClass(Con.Shape.N), CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
       chargeOrAccumulate(fields, m);
       return;
     }
+    cb.new_(cls);
+    cb.dup();
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
     List<ClassDesc> params = new ArrayList<>();
     params.add(CD_INFO);
     for (Val w : words) {
@@ -19022,12 +19212,16 @@ final class Codegen {
       case C0 -> "C0";
       case W1 -> "W1";
       case W2 -> "W2";
+      case W3 -> "W3";
+      case W4 -> "W4";
       case R1 -> "R1";
       case R2 -> "R2";
       case R3 -> "R3";
       case R4 -> "R4";
       case W1R1 -> "W1R1";
       case W1R2 -> "W1R2";
+      case W1R3 -> "W1R3";
+      case W1R4 -> "W1R4";
       case W2R1 -> "W2R1";
       case W2R2 -> "W2R2";
       case W2R3 -> "W2R3";
