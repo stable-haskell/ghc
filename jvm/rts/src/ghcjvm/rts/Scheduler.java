@@ -690,6 +690,9 @@ public final class Scheduler implements Waker {
 
   /** Attach a timer service; {@link #step()} polls {@link TimerService#fireDue()}. */
   public void attachTimers(TimerService ts) {
+    // Wave 19 Track 4: an armed timer service can interrupt an unbounded
+    // loop, so attaching it ends the speculation before any deadline arms.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     this.timers = ts;
   }
 
@@ -744,6 +747,9 @@ public final class Scheduler implements Waker {
     f.scheduler = this;
     f.state = FiberState.RUNNING;
     f.pushInfo(Stop.frame(0, 0));
+    // Wave 19 Track 4: record the spawn before publication; the second
+    // fiber ends single-fiber unbounded speculation at a global safepoint.
+    RtsSwitchPoints.noteFiberSpawned();
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       registry.add(f);
@@ -787,6 +793,9 @@ public final class Scheduler implements Waker {
     f.asyncHarness = caps.get(0).async;
     f.scheduler = this;
     f.state = FiberState.RUNNING;
+    // Wave 19 Track 4: a foreign-callback fiber is a second Haskell fiber
+    // for unbounded speculation; record before publication.
+    RtsSwitchPoints.noteFiberSpawned();
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
@@ -923,6 +932,9 @@ public final class Scheduler implements Waker {
     f.writeHandoffRef0(action);
     f.capabilityLocked = capabilityLocked;
     f.osBound = false;
+    // Wave 19 Track 4: record the fork before publication; the second
+    // fiber ends single-fiber unbounded speculation at a global safepoint.
+    RtsSwitchPoints.noteFiberSpawned();
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
@@ -949,8 +961,11 @@ public final class Scheduler implements Waker {
    * Abi#CONTINUE}) under {@link RtsLock#LOCK}. The binding is an explicit
    * startup-path decision: {@link Main#startBoundRoot} passes true and
    * attaches the main task (D-STARTUP-BIND closed for the --io bootstrap).
+   *
+   * <p>Wave 19 Track 4: public so compiler-tree checks can drive scheduled
+   * dispatch; the validation contract in the body is unchanged.
    */
-  Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry,
+  public Fiber newRoot(int cap, long fuel, int stackLimit, boolean checking, Info entry,
       boolean osBound) {
     if (cap != 0) {
       throw new IllegalArgumentException("newRoot: single-capability scope requires cap 0");
@@ -974,6 +989,9 @@ public final class Scheduler implements Waker {
     f.pushInfo(Stop.frame(0, 1));
     f.next = entry;
     f.osBound = osBound;
+    // Wave 19 Track 4: record the root before publication (the boot root is
+    // spawn 1 and keeps the speculation; a second root ends it).
+    RtsSwitchPoints.noteFiberSpawned();
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       registry.add(f);
@@ -1575,6 +1593,10 @@ public final class Scheduler implements Waker {
           }
         }
       }
+      // Wave 19 Track 4: tryDeliver may have committed a raise on the target;
+      // refresh its poll word (no-op when the target is queued for dispatch,
+      // which re-syncs at mount).
+      target.refreshPollFlags();
     }
     synchronized (RtsLock.LOCK) {
       trace.add("throwto-msg " + sender.id + " → " + target.id);
@@ -1743,6 +1765,9 @@ public final class Scheduler implements Waker {
             target.enqueueAsync(new AsyncReq(0L,
                 new HsException(HsException.RESOURCE_CLOSED, null), "fdwait-closed", null));
       }
+      // Wave 19 Track 4: BAD_FD arms the skip leg above; refresh the word
+      // (queued fibers re-sync at mount, so this is promptness hygiene).
+      target.refreshPollFlags();
       target.state = FiberState.READY;
       enqueueLocked(target);
       if (blocker instanceof Blocker b2) {
@@ -2418,6 +2443,8 @@ public final class Scheduler implements Waker {
         fin.writeHandoffRef0(d.action);
         fin.capabilityLocked = false;
         fin.osBound = false;
+        // Wave 19 Track 4: each finalizer fiber is a spawned Haskell fiber.
+        RtsSwitchPoints.noteFiberSpawned();
         fin.id = allocId();
         fin.threadId = ThreadId.forFiber(fin);
         registry.add(fin);
@@ -2862,6 +2889,10 @@ public final class Scheduler implements Waker {
     // W13-0: any throwTo# (including self-throw, which never enqueues) ends
     // no-async-throw speculation at a global safepoint; idempotent.
     RtsSwitchPoints.invalidateNoAsyncThrow();
+    // Wave 19 Track 4: throwTo invalidates single-fiber unbounded speculation
+    // before any enqueue or delivery (the NoAsyncThrow cascade above already
+    // flips it; this documents the ordering contract explicitly).
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     throwToEverUsed = true;
     if (sender == target) {
       return selfThrow(sender, ex);
@@ -2929,6 +2960,9 @@ public final class Scheduler implements Waker {
           deliveredNow = mine.delivered();
         }
       }
+      // Wave 19 Track 4: tryDeliver may have committed a raise on a RUNNING
+      // target on another capability; refresh its poll word promptly.
+      target.refreshPollFlags();
       if (deliveredNow) {
         result = "delivered";
       } else {
@@ -3104,6 +3138,9 @@ public final class Scheduler implements Waker {
    * messages after the final drain.
    */
   public void shutdown() {
+    // Wave 19 Track 4: shutdown (like SIGINT delivery) must break unbounded
+    // loops promptly: invalidate before settling any fiber.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     stopped = true;
     FdWaitOps.detach(this);
     SafeIoOps.detach(this);

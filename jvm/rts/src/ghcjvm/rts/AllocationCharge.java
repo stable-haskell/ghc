@@ -116,6 +116,21 @@ public final class AllocationCharge {
    * atomic counter read-modify-write via {@link
    * AllocationCounterOps#chargeCurrent}.
    *
+   * <p>Wave 19 Track 4: while {@link
+   * RtsSwitchPoints#isSingleFiberUnbounded()} holds and nursery buffering is
+   * active (the fiber is owned and executing in {@link Dispatcher#run}, so no
+   * concurrent writer exists), the charge accumulates in the owner-local
+   * {@code unchargedAllocBytes} lane with no atomic RMW and no limit-trip
+   * check — the limit check lives in {@link Dispatcher}'s safe-point poll,
+   * which is unreachable while the guard holds (arming a limit invalidates
+   * the guard first). The store itself is NEVER elided: {@code
+   * AllocationCounterOps#readCurrent} subtracts the buffered lane, so
+   * skipping the accumulation would make {@code getAllocationCounter}
+   * blind to prior allocations (pinned by
+   * AllocationChargeCheck.afterSuccessOnly/isolation, which read without a
+   * prior set). Fibers without active buffering keep the atomic path, so
+   * concurrent charges on one fiber still linearize exactly.
+   *
    * @param f the fiber to charge; non-null
    * @param bytes the signed Int64 byte charge (usually from {@link
    *     #newByteArrayBytes})
@@ -124,6 +139,11 @@ public final class AllocationCharge {
   public static void chargeAfterSuccess(Fiber f, long bytes) {
     if (f == null) {
       throw new NullPointerException("AllocationCharge.chargeAfterSuccess fiber");
+    }
+    if (f.nurseryBufferingActive && RtsSwitchPoints.isSingleFiberUnbounded()) {
+      // Owner-local fast path: plain accumulation, wraps mod 2^64.
+      f.unchargedAllocBytes += bytes;
+      return;
     }
     AllocationCounterOps.chargeCurrent(f, bytes);
   }
