@@ -29,6 +29,10 @@ public final class Dispatcher {
    * bind touches no Fiber field, so the WE-1 park window is unaffected.
    */
   public static int run(Fiber f) {
+    // Wave 19 integration: dispatch observes distinct live fibers for
+    // SP_SINGLE_FIBER_UNBOUNDED (see RtsSwitchPoints.noteFiberDispatched).
+    // Null rides through to the legacy failure below (hook returns early).
+    RtsSwitchPoints.noteFiberDispatched(f);
     Fiber prev = DeviceErrno.bindFiber(f);
     try {
       Capability cap = mountForRun(f);

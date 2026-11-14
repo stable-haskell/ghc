@@ -45,6 +45,7 @@ import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.constant.ClassDesc;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -523,6 +524,48 @@ public final class Wave19UnboundedSwitchPointAndInlineBudgetCheck {
             || hasHelper(tak.bytes(), "slowBounce$"));
   }
 
+  /** Child loader that can define one scratch probe class. */
+  private static final class ProbeLoader extends ClassLoader {
+    ProbeLoader(ClassLoader parent) {
+      super(parent);
+    }
+
+    Class<?> define(byte[] bytes) {
+      return defineClass(null, bytes, 0, bytes.length);
+    }
+  }
+
+  /**
+   * Wave 19 integration pin: every minted outliner helper must link under
+   * HotSpot verification. A refs-bearing {@code pushRet} helper once emitted
+   * an unresolvable {@code pushR} descriptor that downstream class-load
+   * verification refused, while no fixture executed the helper (lazy
+   * resolution hid it here). Mint one helper per kind/shape, define the
+   * scratch class, and force initialization: any linkage failure fails
+   * this leg (no Leyden toolchain needed).
+   */
+  private static void outlinedHelpersLink() throws Exception {
+    HotMethodOutliner o = new HotMethodOutliner();
+    o.pushRetHelper(0, 1);
+    o.pushRetHelper(2, 1);
+    o.bounceHelper(1, 1);
+    byte[] probe = ClassFile.of().build(ClassDesc.of("W19OutlinedProbe"),
+        clb -> o.emitHelpers(clb));
+    Class<?> defined = new ProbeLoader(
+        Wave19UnboundedSwitchPointAndInlineBudgetCheck.class.getClassLoader())
+        .define(probe);
+    check("w19: outlined helpers defined", defined != null);
+    boolean linked;
+    try {
+      Class.forName(defined.getName(), true, defined.getClassLoader());
+      linked = true;
+    } catch (LinkageError e) {
+      System.out.println("FAIL outlined helper linkage: " + e);
+      linked = false;
+    }
+    check("w19: outlined helpers link under verification", linked);
+  }
+
   // ------------------------------------------------------- interrupt leg
 
   /**
@@ -644,6 +687,7 @@ public final class Wave19UnboundedSwitchPointAndInlineBudgetCheck {
       chargeConformanceUnderGuard();
       interruptTerminatesLoop();
       inlineBudgets();
+      outlinedHelpersLink();
       mountedCapAndPollFlags();
       fullSuites();
     } catch (Throwable t) {

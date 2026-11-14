@@ -386,6 +386,35 @@ public final class Reexec {
   }
 
   /**
+   * Wave 19 integration: whether the current runtime is GraalVM (HotSpot
+   * {@code -XX:AOTCache} does not apply there). Matches the Python
+   * {@code is_graal_java} probe ({@code -version} output) via the
+   * equivalent in-process properties: GraalVM identifies in
+   * {@code java.vm.name} ({@code "OpenJDK 64-Bit Server VM (GraalVM ...)"}).
+   */
+  static boolean isGraalRuntime() {
+    return containsGraal(System.getProperty("java.vm.name", ""))
+        || containsGraal(System.getProperty("java.vendor", ""))
+        || containsGraal(System.getProperty("java.runtime.name", ""));
+  }
+
+  private static boolean containsGraal(String s) {
+    int n = s.length();
+    // ASCII case-insensitive "graal" scan, no locale/regex on the launch path.
+    for (int i = 0; i + 5 <= n; i++) {
+      char c0 = s.charAt(i);
+      if ((c0 == 'g' || c0 == 'G')
+          && (s.charAt(i + 1) == 'r' || s.charAt(i + 1) == 'R')
+          && (s.charAt(i + 2) == 'a' || s.charAt(i + 2) == 'A')
+          && (s.charAt(i + 3) == 'a' || s.charAt(i + 3) == 'A')
+          && (s.charAt(i + 4) == 'l' || s.charAt(i + 4) == 'L')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Wave 19-5 shared Leyden cache pointer for launcher-side resolution:
    * the {@code GHC_JVM_AOT_CACHE} path when set to an existing regular
    * {@code .aot} file and AOT is not disabled, else null (graceful
@@ -394,6 +423,15 @@ public final class Reexec {
    */
   static String resolveAotCachePath() {
     if (aotDisabled()) {
+      return null;
+    }
+    // Wave 19 integration: a GraalVM runtime never maps a HotSpot AOTCache
+    // (an unrecognized -XX flag fails JVM startup), so a leaked
+    // GHC_JVM_AOT_CACHE falls back silently here exactly as the Python
+    // resolution layer already refuses to set it for GraalVM java
+    // (leyden_aot_cache.is_graal_java). Plain system properties only, no
+    // subprocess: this runs on the launch path of every re-exec.
+    if (isGraalRuntime()) {
       return null;
     }
     String raw = System.getenv(AOT_CACHE_ENV);

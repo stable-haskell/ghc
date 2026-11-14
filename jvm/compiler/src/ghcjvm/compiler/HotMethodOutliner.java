@@ -57,7 +57,7 @@ public final class HotMethodOutliner {
   private static final MethodTypeDesc MT_PUSH_W =
       MethodTypeDesc.of(CD_VOID, CD_LONG);
   private static final MethodTypeDesc MT_PUSH_R =
-      MethodTypeDesc.of(CD_OBJECT);
+      MethodTypeDesc.of(CD_VOID, CD_OBJECT);
   private static final MethodTypeDesc MT_PUSH_INFO =
       MethodTypeDesc.of(CD_VOID, CD_INFO);
 

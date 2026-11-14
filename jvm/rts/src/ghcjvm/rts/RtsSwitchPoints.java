@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.SwitchPoint;
+import java.lang.ref.WeakReference;
 
 /**
  * Whole-world speculative fast-path guards (Wave 13-0).
@@ -46,9 +47,15 @@ import java.lang.invoke.SwitchPoint;
  *   <li>{@code SP_SINGLE_FIBER_UNBOUNDED} — holds while the run is a single
  *       unbounded Haskell fiber: {@code SP_SINGLE_CAPABILITY} is valid,
  *       {@code SP_NO_ASYNC_THROW} is valid, at most one Haskell fiber has
- *       been spawned (see {@link #noteFiberSpawned}), and no
- *       allocation-limit / allocation-counter observation or timer /
- *       timeout / interrupt machinery has armed. Invalidated <em>before</em>
+ *       been spawned through scheduler paths (see {@link #noteFiberSpawned})
+ *       <em>and</em> at most one distinct fiber has been dispatched (see
+ *       {@link #noteFiberDispatched}), and no allocation-limit /
+ *       allocation-counter observation or timer / timeout / interrupt
+ *       machinery has armed. The dispatch leg covers fibers that bypass the
+ *       scheduler (standalone {@code new Fiber} values driven directly by
+ *       {@link Dispatcher#run}): observing a second distinct live fiber at
+ *       dispatch falsifies "single fiber" no matter which path created it.
+ *       Invalidated <em>before</em>
  *       the second fiber is enqueued, before any {@code throwTo}, before
  *       arming an allocation limit or installing an allocation counter
  *       ({@link AllocationCounterOps#setCurrent},
@@ -96,6 +103,16 @@ public final class RtsSwitchPoints {
    * scaffolding, not spawned Haskell threads.
    */
   private static int fiberSpawnTotal = 0;
+
+  /**
+   * First distinct fiber observed at dispatch (see {@link #noteFiberDispatched}).
+   * A {@link WeakReference} so the record never retains a dead fiber: a
+   * collected first fiber reads as "none recorded", which is exact (only live
+   * fibers falsify "single fiber"). Guarded by {@link #LOCK} on the slow path;
+   * the volatile read on the fast path is a single reference load.
+   */
+  private static volatile WeakReference<Fiber> firstDispatchedFiber =
+      new WeakReference<>(null);
 
   private static SwitchPoint spSingleCapability = new SwitchPoint();
   private static SwitchPoint spNoPinOrShrink = new SwitchPoint();
@@ -265,6 +282,42 @@ public final class RtsSwitchPoints {
     }
   }
 
+  /**
+   * Record one dispatched fiber; invalidate {@code SP_SINGLE_FIBER_UNBOUNDED}
+   * when a second <em>distinct live</em> fiber is observed. Called at {@link
+   * Dispatcher#run} entry, so it covers every execution path — including
+   * standalone {@code new Fiber} values driven directly by tests, which never
+   * pass through the counted scheduler spawn paths. A collected first fiber
+   * reads as unrecorded (only live fibers falsify "single fiber"), and two
+   * dispatches of the same fiber are a no-op, so single-fiber runs (production
+   * and single-fiber tests) keep the guard. Idempotent after invalidation:
+   * the fast path is two volatile reads, and the slow path runs at most once
+   * per guard era (plus once per newly recorded first fiber).
+   */
+  public static void noteFiberDispatched(Fiber f) {
+    if (f == null || !singleFiberUnbounded) {
+      return;
+    }
+    WeakReference<Fiber> ref = firstDispatchedFiber;
+    if (ref != null && ref.get() == f) {
+      return;
+    }
+    synchronized (LOCK) {
+      if (!singleFiberUnbounded) {
+        return;
+      }
+      WeakReference<Fiber> cur = firstDispatchedFiber;
+      Fiber first = cur == null ? null : cur.get();
+      if (first == null) {
+        firstDispatchedFiber = new WeakReference<>(f);
+        return;
+      }
+      if (first != f) {
+        invalidateSingleFiberUnboundedLocked();
+      }
+    }
+  }
+
   /** One-way: end single-capability speculation at a global safepoint. Idempotent. */
   public static void invalidateSingleCapability() {
     if (!singleCapabilityActive) {
@@ -388,6 +441,7 @@ public final class RtsSwitchPoints {
       noAsyncThrow = true;
       singleFiberUnbounded = true;
       fiberSpawnTotal = 0;
+      firstDispatchedFiber = new WeakReference<>(null);
       spSingleCapability = new SwitchPoint();
       spNoPinOrShrink = new SwitchPoint();
       spNoCompactRegions = new SwitchPoint();

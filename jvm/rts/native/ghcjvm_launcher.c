@@ -10,7 +10,7 @@
 //     [-Xlog:aot:stderr] -jar <jar> [args...]
 // Shared-cache Leyden mode (Wave 19-5): with `GHC_JVM_AOT_CACHE` naming an
 // existing `.aot` file (plus `GHC_JVM_SHARED_JAR` naming the shared
-// RTS+boot JAR), the stub instead execs:
+// RTS+boot JAR) on a non-GraalVM java, the stub instead execs:
 //   java ... [-XX:AOTCache=<cache>] -cp <shared>:<jar>
 //     -Dghcjvm.app.jar=<jar> ghcjvm.rts.JarMain [args...]
 // so HotSpot maps the content-hashed RTS+boot AOT cache while `JarMain`
@@ -31,7 +31,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -352,6 +355,123 @@ static int is_regular_file(const char *path) {
   return S_ISREG(st.st_mode);
 }
 
+// Wave 19 integration: GraalVM guard for the env-derived `-XX:AOTCache`.
+// An unrecognized -XX flag fails JVM startup, so when `GHC_JVM_AOT_CACHE`
+// would otherwise engage, probe `<java> -version` (stderr) for "graal"
+// (ASCII case-insensitive, mirroring leyden_aot_cache.is_graal_java).
+// An explicit user `-XX:AOTCache=` owns its dimension and is never
+// second-guessed (callers gate on explicit_aot). Fail-open: any probe
+// failure (no pipe/fork, no exec, timeout, unreadable output) reports
+// GraalVM — the plain `-jar` launch below always works, AOT is only a
+// cold-start optimization, and the fallback is silent by contract.
+static int java_is_graal(const char *java) {
+  int fds[2];
+  pid_t pid;
+  // `java -version` writes a few short lines; 4 KiB holds any real header
+  // with room to spare (GraalVM names itself on the first lines).
+  static char probe[4096];
+  size_t have = 0;
+  size_t j;
+  int st = 0;
+  int eof = 0;
+  pid_t w;
+  if (java == NULL || *java == '\0') {
+    return 1;
+  }
+  if (pipe(fds) != 0) {
+    return 1;
+  }
+  pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return 1;
+  }
+  if (pid == 0) {
+    // Child: stderr into the pipe, then replace the image. Only
+    // async-signal-safe calls here; _exit (never exit) on failure.
+    char *vargs[3];
+    if (dup2(fds[1], STDERR_FILENO) < 0) {
+      _exit(127);
+    }
+    close(fds[0]);
+    if (fds[1] != STDERR_FILENO) {
+      close(fds[1]);
+    }
+    vargs[0] = (char *)java;
+    vargs[1] = (char *)"-version";
+    vargs[2] = NULL;
+    execv(java, vargs);
+    _exit(127);
+  }
+  close(fds[1]);
+  for (;;) {
+    fd_set rfds;
+    struct timeval tv;
+    int ready;
+    ssize_t n;
+    FD_ZERO(&rfds);
+    FD_SET(fds[0], &rfds);
+    tv.tv_sec = 30;
+    tv.tv_usec = 0;
+    ready = select(fds[0] + 1, &rfds, NULL, NULL, &tv);
+    if (ready < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (ready == 0) {
+      break; // Timeout: unknown runtime, fail open below.
+    }
+    n = read(fds[0], probe + have, sizeof probe - have - 1);
+    if (n == 0) {
+      eof = 1;
+      break; // Clean EOF: the header is complete, scan it below.
+    }
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break; // Unreadable: unknown runtime, fail open below.
+    }
+    have += (size_t)n;
+    if (have >= sizeof probe - 1) {
+      break; // More header than any runtime emits; scan the prefix.
+    }
+  }
+  close(fds[0]);
+  // Reap the probe; on timeout the child may still run — SIGKILL it so no
+  // stray java lingers, then reap.
+  w = waitpid(pid, &st, WNOHANG);
+  if (w == 0) {
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+  } else {
+    while (w < 0 && errno == EINTR) {
+      w = waitpid(pid, &st, 0);
+    }
+  }
+  // Single scan of the stored bytes (never split-sensitive: the whole
+  // prefix is contiguous here). Only a complete header (clean EOF) with
+  // no "graal" engages AOT; anything else fails open to the plain launch.
+  if (!eof) {
+    return 1;
+  }
+  probe[have] = '\0';
+  for (j = 0; j + 5 <= have; j++) {
+    char c = probe[j];
+    if ((c == 'g' || c == 'G') && (probe[j + 1] == 'r' || probe[j + 1] == 'R') &&
+        (probe[j + 2] == 'a' || probe[j + 2] == 'A') &&
+        (probe[j + 3] == 'a' || probe[j + 3] == 'A') &&
+        (probe[j + 4] == 'l' || probe[j + 4] == 'L')) {
+      return 1;
+    }
+  }
+  return 0; // Positively identified as non-GraalVM: AOT may engage.
+}
+
 // `-XX:MaxRAMPercentage=<0..100]` (Reexec allowlisted range).
 static int is_ram_pct_cap(const char *t) {
   const char *p;
@@ -493,13 +613,17 @@ int main(int argc, char *argv[]) {
     aot_disabled = 1;
   }
   // Wave 19-5 shared Leyden mode: an explicit baked/env -XX:AOTCache=
-  // wins over GHC_JVM_AOT_CACHE (never duplicated); otherwise the env
-  // cache applies only when it is a valid existing .aot file. The
+  // wins over GHC_JVM_AOT_CACHE (never duplicated) and is never
+  // second-guessed; otherwise the env cache applies only when it is a
+  // valid existing .aot file AND the resolved java is not GraalVM
+  // (HotSpot AOTCache does not apply there — an unrecognized -XX flag
+  // would fail startup, so GraalVM falls back silently). The
   // -cp shared:program shape additionally needs GHC_JVM_SHARED_JAR to
   // name an existing regular file. Every miss falls back silently
-  // (zero warnings) to the plain -jar launch below.
+  // (zero warnings) to the plain -jar launch below. The probe runs only
+  // on the AOT candidate path, so plain launches pay nothing.
   if (!aot_disabled && !explicit_aot && is_valid_aot_path(aot_cache_env) &&
-      is_regular_file(aot_cache_env)) {
+      is_regular_file(aot_cache_env) && !java_is_graal(java)) {
     want_aot = 1;
     n = snprintf(aot_flag, sizeof aot_flag, "-XX:AOTCache=%s", aot_cache_env);
     if (n < 0 || (size_t)n >= sizeof aot_flag) {
