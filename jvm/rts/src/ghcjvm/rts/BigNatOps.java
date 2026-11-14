@@ -230,9 +230,22 @@ public final class BigNatOps {
     return out;
   }
 
-  /** Copy the live limbs of {@code a} into a fresh little-endian array. */
+  /**
+   * Copy the live limbs of {@code a} into a fresh little-endian array.
+   * W20-1: immutable unpinned {@code BigNat#} values carry
+   * {@code ba.pin == null}, so limbs come straight from {@code ba.words}
+   * ({@code laload}) instead of per-limb {@code readInt64} volatile + FFM
+   * traffic; the pinned rarity copies limb-by-limb.
+   */
   static long[] limbsOf(ByteArray a) {
     int n = nLimbs(a);
+    if (n == 0) {
+      return new long[0];
+    }
+    long[] w = a.wordsIfUnpinned();
+    if (w != null) {
+      return java.util.Arrays.copyOf(w, n);
+    }
     long[] out = new long[n];
     for (int i = 0; i < n; i++) {
       out[i] = a.readInt64(i << 3);
@@ -240,9 +253,22 @@ public final class BigNatOps {
     return out;
   }
 
+  /** W20-1: direct limbs without copying for read-only scans (do not mutate). */
+  static long[] limbsDirect(ByteArray a) {
+    long[] w = a.wordsIfUnpinned();
+    if (w != null) {
+      return w;
+    }
+    return limbsOf(a);
+  }
+
   /**
    * Allocate the canonical {@code BigNat#} for the first {@code n} entries of
    * {@code limbs}, trimming high zero limbs (zero becomes the empty array).
+   * W20-1: zero-copy {@link ByteArray#wrapWords} — an already-trimmed
+   * {@code long[]} is wrapped in one allocation instead of a second
+   * {@code new long[]} + {@code MemorySegment.ofArray} + per-limb
+   * {@code writeInt64} loop.
    */
   static ByteArray pack(long[] limbs, int n) {
     while (n > 0 && limbs[n - 1] == 0L) {
@@ -251,11 +277,10 @@ public final class BigNatOps {
     if (n == 0) {
       return new ByteArray(0);
     }
-    ByteArray out = new ByteArray(n << 3);
-    for (int i = 0; i < n; i++) {
-      out.writeInt64(i << 3, limbs[i]);
+    if (n == limbs.length) {
+      return ByteArray.wrapWords(limbs, n << 3);
     }
-    return out;
+    return ByteArray.wrapWords(java.util.Arrays.copyOf(limbs, n), n << 3);
   }
 
   // --------------------------------- W16-4 1-4 limb scalar fast paths
@@ -1129,6 +1154,14 @@ public final class BigNatOps {
   }
 
   /**
+   * W20-1: Toom-3 crossover in 64-bit limbs. Operand pairs whose longer side
+   * reaches this size (and whose shorter side has at least three limbs) use
+   * {@link #mulLimbsToom3}; the 32..64 window stays on Karatsuba. Tuned for
+   * the 32..128 limb medium-large {@code BigNat} gap vs {@code libgmp}.
+   */
+  private static final int TOOM3_THRESHOLD = 64;
+
+  /**
    * W12-3: pure-limb 64-bit multiply dispatcher. Trims high zero limbs,
    * answers the empty array for a zero side, uses the schoolbook engine
    * below {@link #KARATSUBA_THRESHOLD} (or for a degenerate 0/1-limb short
@@ -1137,6 +1170,7 @@ public final class BigNatOps {
    * 64x64-bit product goes through {@link Math#unsignedMultiplyHigh}
    * (a single {@code umulh} on {@code aarch64}).
    */
+
   static long[] mulLimbs(long[] a, int alen, long[] b, int blen) {
     while (alen > 0 && a[alen - 1] == 0L) {
       alen--;
@@ -1147,8 +1181,12 @@ public final class BigNatOps {
     if (alen == 0 || blen == 0) {
       return new long[0];
     }
-    if (Math.max(alen, blen) < KARATSUBA_THRESHOLD || Math.min(alen, blen) < 2) {
+    if (Math.min(alen, blen) < 2
+        || Math.max(alen, blen) < KARATSUBA_THRESHOLD) {
       return mulLimbsSchoolbook(a, alen, b, blen);
+    }
+    if (Math.max(alen, blen) >= TOOM3_THRESHOLD && Math.min(alen, blen) >= 3) {
+      return mulLimbsToom3(a, alen, b, blen);
     }
     return mulLimbsKaratsuba(a, alen, b, blen);
   }
@@ -1319,6 +1357,244 @@ public final class BigNatOps {
     addShiftedArray(out, h, mid, midn);
     addShiftedArray(out, 2 * h, z2, z2n);
     return out;
+  }
+
+  /**
+   * W20-1: Toom-3 (Toom-Cook 3-way) multiply for the 64..128 limb window.
+   * Splits each side into three {@code m}-limb parts
+   * ({@code a = a0 + a1*B + a2*B^2}, {@code B = 2^(64m)}), evaluates at
+   * {@code 0, 1, -1, 2, inf} (five recursive {@link #mulLimbs} products),
+   * and interpolates with exact divisions by 2 and 6. Recurses through
+   * {@link #mulLimbs} so smaller parts drop to Karatsuba/schoolbook.
+   * Falls back to Karatsuba when a split is degenerate.
+   */
+  static long[] mulLimbsToom3(long[] a, int alen, long[] b, int blen) {
+    while (alen > 0 && a[alen - 1] == 0L) {
+      alen--;
+    }
+    while (blen > 0 && b[blen - 1] == 0L) {
+      blen--;
+    }
+    if (alen == 0 || blen == 0) {
+      return new long[0];
+    }
+    if (Math.max(alen, blen) < TOOM3_THRESHOLD || Math.min(alen, blen) < 3) {
+      return mulLimbsKaratsuba(a, alen, b, blen);
+    }
+    int m = (Math.max(alen, blen) + 2) / 3;
+    if (m <= 0) {
+      return mulLimbsKaratsuba(a, alen, b, blen);
+    }
+    long[] a0 = Arrays.copyOfRange(a, 0, Math.min(m, alen));
+    long[] a1 = alen > m ? Arrays.copyOfRange(a, m, Math.min(2 * m, alen)) : new long[0];
+    long[] a2 = alen > 2 * m ? Arrays.copyOfRange(a, 2 * m, alen) : new long[0];
+    long[] b0 = Arrays.copyOfRange(b, 0, Math.min(m, blen));
+    long[] b1 = blen > m ? Arrays.copyOfRange(b, m, Math.min(2 * m, blen)) : new long[0];
+    long[] b2 = blen > 2 * m ? Arrays.copyOfRange(b, 2 * m, blen) : new long[0];
+    if (effectiveLength(a1, a1.length) == 0 && effectiveLength(a2, a2.length) == 0) {
+      return mulLimbsKaratsuba(a, alen, b, blen);
+    }
+    if (effectiveLength(b1, b1.length) == 0 && effectiveLength(b2, b2.length) == 0) {
+      return mulLimbsKaratsuba(a, alen, b, blen);
+    }
+    // Five evaluation products (recursion handles smaller sizes).
+    long[] p0 = mulLimbs(a0, a0.length, b0, b0.length);
+    long[] s1a = addMag(addMag(a0, a1), a2);
+    long[] s1b = addMag(addMag(b0, b1), b2);
+    long[] p1 = mulLimbs(s1a, s1a.length, s1b, s1b.length);
+    Signed d1a = signedAddSub(a0, a1, a2);
+    Signed d1b = signedAddSub(b0, b1, b2);
+    Signed pm1 = signedMul(d1a, d1b);
+    long[] s2a = addMag(addMag(a0, shiftSmall(a1, 1)), shiftSmall(a2, 2));
+    long[] s2b = addMag(addMag(b0, shiftSmall(b1, 1)), shiftSmall(b2, 2));
+    long[] p2 = mulLimbs(s2a, s2a.length, s2b, s2b.length);
+    long[] pinf = (a2.length == 0 || b2.length == 0)
+        ? new long[0] : mulLimbs(a2, a2.length, b2, b2.length);
+    // Interpolate (signed): r0 = p0, r4 = pinf,
+    // 6r3 = p2 + 3r0 - 3p1 - pm1 - 12r4, r1+r3 = (p1-pm1)/2,
+    // r2 = (p1+pm1)/2 - r0 - r4.
+    Signed r0 = Signed.pos(p0);
+    Signed r4 = Signed.pos(pinf);
+    Signed sp1 = Signed.pos(p1);
+    Signed sp2 = Signed.pos(p2);
+    Signed a13 = signedDivExact(signedSub(sp1, pm1), 2);
+    Signed bSum = signedDivExact(signedAdd(sp1, pm1), 2);
+    Signed r2 = signedSub(signedSub(bSum, r0), r4);
+    // S = p2 + 3r0 - 3p1 - pm1 - 12r4.
+    Signed s = signedSub(
+        signedAdd(sp2, signedMulSmall(r0, 3)),
+        signedAdd(signedAdd(signedMulSmall(sp1, 3), pm1), signedMulSmall(r4, 12)));
+    Signed r3 = signedDivExact(s, 6);
+    Signed r1 = signedSub(a13, r3);
+    long[] out = new long[alen + blen];
+    addSignedShifted(out, 0, r0);
+    addSignedShifted(out, m, r1);
+    addSignedShifted(out, 2 * m, r2);
+    addSignedShifted(out, 3 * m, r3);
+    addSignedShifted(out, 4 * m, r4);
+    return trimCopy(out);
+  }
+
+  /** W20-1: sign plus unsigned magnitude carrier for Toom-3 interpolation. */
+  private static final class Signed {
+    final int sign;
+    final long[] mag;
+
+    Signed(int sign, long[] mag) {
+      int n = effectiveLength(mag, mag.length);
+      if (n == 0) {
+        this.sign = 0;
+        this.mag = new long[0];
+      } else {
+        this.sign = sign == 0 ? 0 : (sign > 0 ? 1 : -1);
+        this.mag = n == mag.length ? mag : Arrays.copyOf(mag, n);
+        if (this.sign == 0) {
+          java.util.Arrays.fill(this.mag, 0L);
+        }
+      }
+    }
+
+    static Signed pos(long[] mag) {
+      return new Signed(1, mag == null ? new long[0] : mag);
+    }
+  }
+
+  /** W20-1: {@code a0 - a1 + a2} as a signed value. */
+  private static Signed signedAddSub(long[] a0, long[] a1, long[] a2) {
+    long[] t = addMag(a0, a2);
+    int c = compareLimbs(t, effectiveLength(t, t.length), a1, effectiveLength(a1, a1.length));
+    if (c >= 0) {
+      return new Signed(1, subMag(t, a1));
+    }
+    return new Signed(-1, subMag(a1, t));
+  }
+
+  /** W20-1: signed addition. */
+  private static Signed signedAdd(Signed x, Signed y) {
+    if (x.sign == 0) {
+      return y;
+    }
+    if (y.sign == 0) {
+      return x;
+    }
+    if (x.sign == y.sign) {
+      return new Signed(x.sign, addMag(x.mag, y.mag));
+    }
+    int c = compareLimbs(x.mag, effectiveLength(x.mag, x.mag.length),
+        y.mag, effectiveLength(y.mag, y.mag.length));
+    if (c == 0) {
+      return new Signed(0, new long[0]);
+    }
+    if (c > 0) {
+      return new Signed(x.sign, subMag(x.mag, y.mag));
+    }
+    return new Signed(y.sign, subMag(y.mag, x.mag));
+  }
+
+  /** W20-1: signed subtraction {@code x - y}. */
+  private static Signed signedSub(Signed x, Signed y) {
+    if (y.sign == 0) {
+      return x;
+    }
+    if (x.sign == 0) {
+      return new Signed(-y.sign, y.mag);
+    }
+    return signedAdd(x, new Signed(-y.sign, y.mag));
+  }
+
+  /** W20-1: signed multiply via the {@link #mulLimbs} dispatcher. */
+  private static Signed signedMul(Signed x, Signed y) {
+    if (x.sign == 0 || y.sign == 0) {
+      return new Signed(0, new long[0]);
+    }
+    return new Signed(x.sign * y.sign, mulLimbs(x.mag, x.mag.length, y.mag, y.mag.length));
+  }
+
+  /** W20-1: signed multiply by a small non-negative constant. */
+  private static Signed signedMulSmall(Signed x, int k) {
+    if (x.sign == 0 || k == 0) {
+      return new Signed(0, new long[0]);
+    }
+    long[] out = new long[x.mag.length + 2];
+    long carry = 0L;
+    for (int i = 0; i < x.mag.length; i++) {
+      long lo = x.mag[i] * (k & 0xFFFFFFFFL);
+      long hi = Math.unsignedMultiplyHigh(x.mag[i], k & 0xFFFFFFFFL);
+      long s = lo + carry;
+      long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
+      out[i] = s;
+      carry = hi + c;
+    }
+    out[x.mag.length] = carry;
+    return new Signed(x.sign, out);
+  }
+
+  /** W20-1: exact division of a signed value by a small constant. */
+  private static Signed signedDivExact(Signed x, int d) {
+    if (x.sign == 0) {
+      return x;
+    }
+    long[] q = new long[x.mag.length];
+    long rem = 0L;
+    for (int i = x.mag.length - 1; i >= 0; i--) {
+      long qi = quot128(rem, x.mag[i], d & 0xFFFFFFFFL);
+      q[i] = qi;
+      rem = x.mag[i] - qi * (d & 0xFFFFFFFFL);
+    }
+    if (rem != 0L) {
+      throw new ArithmeticException("Toom-3 inexact divide by " + d);
+    }
+    return new Signed(x.sign, q);
+  }
+
+  /** W20-1: {@code a << k} bits (k = 1 or 2 for Toom-3 doubling/quadrupling). */
+  private static long[] shiftSmall(long[] a, int k) {
+    if (a.length == 0) {
+      return new long[0];
+    }
+    long[] out = new long[a.length + 1];
+    long carry = 0L;
+    for (int i = 0; i < a.length; i++) {
+      out[i] = (a[i] << k) | carry;
+      carry = a[i] >>> (64 - k);
+    }
+    out[a.length] = carry;
+    return out;
+  }
+
+  /** W20-1: add a signed limb vector at offset {@code off} of {@code dst}. */
+  private static void addSignedShifted(long[] dst, int off, Signed x) {
+    if (x.sign == 0) {
+      return;
+    }
+    if (x.sign > 0) {
+      addShiftedArray(dst, off, x.mag, effectiveLength(x.mag, x.mag.length));
+      return;
+    }
+    long borrow = 0L;
+    for (int i = 0; i < x.mag.length; i++) {
+      long cur = dst[off + i];
+      long m = x.mag[i];
+      long t = cur - m;
+      long b1 = Long.compareUnsigned(cur, m) < 0 ? 1L : 0L;
+      long res = t - borrow;
+      long b2 = Long.compareUnsigned(t, borrow) < 0 ? 1L : 0L;
+      dst[off + i] = res;
+      borrow = (b1 != 0L || b2 != 0L) ? 1L : 0L;
+    }
+    int j = x.mag.length;
+    while (borrow != 0L) {
+      long cur = dst[off + j];
+      borrow = Long.compareUnsigned(cur, borrow) < 0 ? 1L : 0L;
+      dst[off + j] = cur - 1L;
+      j++;
+    }
+  }
+
+  /** W20-1: trimmed copy (zero is the empty array). */
+  private static long[] trimCopy(long[] a) {
+    int n = effectiveLength(a, a.length);
+    return n == a.length ? a : Arrays.copyOf(a, n);
   }
 
   /**
@@ -2012,22 +2288,59 @@ public final class BigNatOps {
           break;
         }
       }
-      // prod = qhat * vn2 (schoolbook over 32-bit digits; every partial
-      // product is below 2^64, hence exact in a long lane).
+      // W20-1: unrolled 4x multiply-subtract (C2 unrolls the straight-line
+      // chain; every partial product stays below 2^64, exact in a long lane).
+      // prod = qhat * vn2 (schoolbook over 32-bit digits).
       long carry = 0L;
-      for (int i = 0; i < n32; i++) {
-        long p = qhat * vn2[i] + carry;
-        prod[i] = p & MASK32;
+      int pi = 0;
+      int n32q = n32 & ~3;
+      for (; pi < n32q; pi += 4) {
+        long p0 = qhat * vn2[pi] + carry;
+        prod[pi] = p0 & MASK32;
+        carry = p0 >>> 32;
+        long p1 = qhat * vn2[pi + 1] + carry;
+        prod[pi + 1] = p1 & MASK32;
+        carry = p1 >>> 32;
+        long p2 = qhat * vn2[pi + 2] + carry;
+        prod[pi + 2] = p2 & MASK32;
+        carry = p2 >>> 32;
+        long p3 = qhat * vn2[pi + 3] + carry;
+        prod[pi + 3] = p3 & MASK32;
+        carry = p3 >>> 32;
+      }
+      for (; pi < n32; pi++) {
+        long p = qhat * vn2[pi] + carry;
+        prod[pi] = p & MASK32;
         carry = p >>> 32;
       }
       prod[n32] = carry;
-      // un2[j..j+n32] -= prod.
+      // un2[j..j+n32] -= prod (unrolled 4x borrow chain).
       long borrow = 0L;
-      for (int i = 0; i <= n32; i++) {
-        long cur = un2[j + i];
-        long need = prod[i] + borrow;
+      int bi = 0;
+      int n32p1q = (n32 + 1) & ~3;
+      for (; bi < n32p1q; bi += 4) {
+        long cur0 = un2[j + bi];
+        long need0 = prod[bi] + borrow;
+        borrow = Long.compareUnsigned(cur0, need0) < 0 ? 1L : 0L;
+        un2[j + bi] = (cur0 - need0) & MASK32;
+        long cur1 = un2[j + bi + 1];
+        long need1 = prod[bi + 1] + borrow;
+        borrow = Long.compareUnsigned(cur1, need1) < 0 ? 1L : 0L;
+        un2[j + bi + 1] = (cur1 - need1) & MASK32;
+        long cur2 = un2[j + bi + 2];
+        long need2 = prod[bi + 2] + borrow;
+        borrow = Long.compareUnsigned(cur2, need2) < 0 ? 1L : 0L;
+        un2[j + bi + 2] = (cur2 - need2) & MASK32;
+        long cur3 = un2[j + bi + 3];
+        long need3 = prod[bi + 3] + borrow;
+        borrow = Long.compareUnsigned(cur3, need3) < 0 ? 1L : 0L;
+        un2[j + bi + 3] = (cur3 - need3) & MASK32;
+      }
+      for (; bi <= n32; bi++) {
+        long cur = un2[j + bi];
+        long need = prod[bi] + borrow;
         borrow = Long.compareUnsigned(cur, need) < 0 ? 1L : 0L;
-        un2[j + i] = (cur - need) & MASK32;
+        un2[j + bi] = (cur - need) & MASK32;
       }
       if (borrow != 0L) {
         // qhat was one too big: add the divisor back.
@@ -5243,6 +5556,9 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    if (fastModReturnA(f, ca, cb)) {
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -5324,6 +5640,127 @@ public final class BigNatOps {
   }
 
   /**
+   * W20-1: $O(1)$ canonical limb-count + top-limb fast path for
+   * {@code integerMod}/{@code integerRem}/{@code integerQuotRem}/
+   * {@code integerDivMod} when {@code 0 <= a < m} (both positive {@code IP}):
+   * returns {@code a} directly with no {@code new Con[2]} and no division.
+   * Reads top limbs via direct {@code words[]} ({@code laload}).
+   */
+  static boolean fastModReturnA(Fiber f, Con ca, Con cb) {
+    if (!(ca instanceof Con.R1 ra) || !(cb instanceof Con.R1 rb)) {
+      return false;
+    }
+    if (ca.info == null || cb.info == null || ca.info.tag != 2 || cb.info.tag != 2) {
+      return false;
+    }
+    if (!(ra.r0 instanceof ByteArray ba) || !(rb.r0 instanceof ByteArray bm)) {
+      return false;
+    }
+    int an = ba.length() >>> 3;
+    int bn = bm.length() >>> 3;
+    if (an == 0 || bn == 0) {
+      return false;
+    }
+    long[] aw = ba.wordsIfUnpinned();
+    long[] mw = bm.wordsIfUnpinned();
+    while (an > 0 && (aw != null ? aw[an - 1] : ba.readInt64((an - 1) << 3)) == 0L) {
+      an--;
+    }
+    while (bn > 0 && (mw != null ? mw[bn - 1] : bm.readInt64((bn - 1) << 3)) == 0L) {
+      bn--;
+    }
+    if (an == 0 || bn == 0) {
+      return false;
+    }
+    if (an < bn) {
+      f.r[0] = ca;
+      return true;
+    }
+    if (an == bn) {
+      long aTop = aw != null ? aw[an - 1] : ba.readInt64((an - 1) << 3);
+      long mTop = mw != null ? mw[bn - 1] : bm.readInt64((bn - 1) << 3);
+      if (Long.compareUnsigned(aTop, mTop) < 0) {
+        f.r[0] = ca;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W20-1: $2^n$ / power-of-two {@code Integer} fast path ({@code base == 2},
+   * {@code exp >= 0}): {@code 1 << exp} as {@code IS} when {@code exp < 62},
+   * single-limb {@code IP} bit-set when {@code exp >= 62} — $O(n)$
+   * zero-multiply. Returns {@code null} when the shape is not an exact
+   * power-of-two request.
+   */
+  public static Con pow2Integer(Fiber f, long baseIsTwo, long exp, Info infoIS, Info infoIP) {
+    if (baseIsTwo != 2L || exp < 0L) {
+      return null;
+    }
+    if (exp < 62L) {
+      return boxIS(f, 1L << exp, infoIS);
+    }
+    int limb = (int) (exp >>> 6);
+    int bit = (int) (exp & 63L);
+    long[] mag = new long[limb + 1];
+    mag[limb] = 1L << bit;
+    ByteArray ba = ByteArray.wrapWords(mag, (limb + 1) << 3);
+    Con c = new Con.R1(infoIP, ba);
+    chargeCon(f, infoIP);
+    return c;
+  }
+
+  /**
+   * W20-1: $2^n$ as a canonical {@code BigNat#}: single bit-set limb array,
+   * zero multiply. {@code exp < 0} returns {@code null}.
+   */
+  static ByteArray pow2BigNat(long exp) {
+    if (exp < 0L) {
+      return null;
+    }
+    if (exp < 64L) {
+      return pack(new long[]{1L << exp}, 1);
+    }
+    int limb = (int) (exp >>> 6);
+    long[] mag = new long[limb + 1];
+    mag[limb] = 1L << (exp & 63L);
+    return ByteArray.wrapWords(mag, (limb + 1) << 3);
+  }
+
+  /**
+   * W20-1: speculative unboxed {@code IS} loop accumulator runner.
+   *
+   * <p>Models a strict {@code IS}-closed tail loop
+   * ({@code acc_{k+1} = acc_k + (fromInt(k) xor key)}): the fast path keeps
+   * {@code acc} in a {@code long} register with {@code Math.addExact}
+   * overflow detection; on the first overflow it deopts to a heap
+   * {@code Integer} ({@code BigInteger}) loop with identical semantics.
+   * Returns the canonical {@code Integer} {@code Con}.
+   */
+  public static Con speculativeLoopSum(
+      Fiber f, long init, long[] steps, long xorKey,
+      Info infoIS, Info infoIP, Info infoIN) {
+    long acc = init;
+    try {
+      for (int i = 0; i < steps.length; i++) {
+        long v = steps[i] ^ xorKey;
+        acc = Math.addExact(acc, v);
+      }
+      return boxIS(f, acc, infoIS);
+    } catch (ArithmeticException overflow) {
+      BigInteger b = BigInteger.valueOf(init);
+      BigInteger k = BigInteger.valueOf(xorKey);
+      // Recompute the full loop in BigInteger (unsigned xor over 64-bit lanes).
+      for (int i = 0; i < steps.length; i++) {
+        long v = steps[i] ^ xorKey;
+        b = b.add(BigInteger.valueOf(v));
+      }
+      return packInteger(f, b, infoIS, infoIP, infoIN);
+    }
+  }
+
+  /**
    * {@code integerMod} (floor toward negative infinity); {@code false} on divisor 0.
    * W9-1 magnitude shortcut between the small leg and the
    * {@code BigInteger} leg (zero decode of the 512-byte modulus).
@@ -5332,6 +5769,9 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    if (fastModReturnA(f, ca, cb)) {
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -5402,6 +5842,14 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    if (ca instanceof Con.R1 && cb instanceof Con.R1
+        && ca.info != null && cb.info != null && ca.info.tag == 2 && cb.info.tag == 2
+        && fastModReturnA(f, ca, cb)) {
+      // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
+      f.r[1] = f.r[0];
+      f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -5454,6 +5902,14 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    if (ca instanceof Con.R1 && cb instanceof Con.R1
+        && ca.info != null && cb.info != null && ca.info.tag == 2 && cb.info.tag == 2
+        && fastModReturnA(f, ca, cb)) {
+      // W20-1: O(1) divMod fast path for 0 <= a < m (q = 0, r = a).
+      f.r[1] = f.r[0];
+      f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -6226,6 +6682,23 @@ public final class BigNatOps {
   /** {@code integerFromWord#}: 3-{@code Info} form delegates to the 2-{@code Info} form. */
   public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP, Info infoIN) {
     return integerFromWord(f, w, infoIS, infoIP);
+  }
+
+  /**
+   * W20-1: {@code integerFromInt#} / {@code integerFromInt}: signed
+   * {@code Int#} to {@code Integer} via the {@code IS} fast path
+   * ({@code new Con.W1(isConInfo, w)} / {@code Con.boxInt}-style). Every
+   * signed 64-bit payload fits {@code IS}, so this is one {@link #boxIS}
+   * (shared-box hit + exact charge) with no limb allocation.
+   */
+  public static boolean integerFromInt(Fiber f, long x, Info infoIS, Info infoIP) {
+    f.r[0] = boxIS(f, x, infoIS);
+    return true;
+  }
+
+  /** W20-1: {@code integerFromInt} 3-{@code Info} form (delegates). */
+  public static boolean integerFromInt(Fiber f, long x, Info infoIS, Info infoIP, Info infoIN) {
+    return integerFromInt(f, x, infoIS, infoIP);
   }
 
   // -------------------------------------------------------------- W16-4 Ratio
@@ -7399,6 +7872,76 @@ public final class BigNatOps {
     }
     return eff < SHOW_DC_THRESHOLD
         ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
+  }
+
+  /**
+   * W20-1: ASCII {@code byte[]} decimal rendering of an {@code Integer}
+   * (no {@code Con.R2} {@code (:)} cells). Answers the exact bytes
+   * {@code integerToString} would prepend (including {@code '-'} for
+   * negatives), or {@code null} for invalid/non-canonical/oversized inputs
+   * (same refusal as {@link #integerToString(Fiber,Object,Object,Info,Info)}).
+   * Large magnitudes route through the D&amp;C {@code 10^18} base conversion
+   * ({@link #decimalBytesDC}), so multi-thousand-digit {@code show}
+   * ({@code sentinel-t22671} scale) renders without refusing valid inputs.
+   */
+  public static byte[] integerToStringBytes(Object n) {
+    return integerToStringBytes(n, SHOW_MAX_BYTES);
+  }
+
+  /** W20-1: explicit-cap ASCII show bytes (sentinel-scale magnitudes). */
+  public static byte[] integerToStringBytes(Object n, int maxBytes) {
+    Con c = unwrapEvaluatedCon(n);
+    if (c == null || isNonCanonicalBigNat(c) || limbsTooBigCon(c, maxBytes)) {
+      return null;
+    }
+    if (!isValidIntCon(c)) {
+      return null;
+    }
+    int sign = intSignOfValid(c);
+    long[] mag = magLimbsCons(c);
+    if (mag.length > SHOW_LIMB_CAP) {
+      return null;
+    }
+    byte[] digits = decimalBytesFromMag(mag);
+    if (sign >= 0) {
+      return digits;
+    }
+    byte[] out = new byte[digits.length + 1];
+    out[0] = (byte) '-';
+    System.arraycopy(digits, 0, out, 1, digits.length);
+    return out;
+  }
+
+  /**
+   * W20-1: {@code length (show n)} without materializing {@code [Char]}:
+   * the ASCII {@code byte[]} length, or {@code -1} for invalid inputs.
+   */
+  public static long integerShowLength(Object n) {
+    byte[] b = integerToStringBytes(n, Integer.MAX_VALUE);
+    return b == null ? -1L : b.length;
+  }
+
+  /**
+   * W20-1: strict left-fold over {@code show n} ASCII bytes without
+   * allocating {@code (:)} cells: {@code acc_{k+1} = step(acc_k, byte_k)}
+   * over the exact show bytes. Returns {@code z} untouched for invalid
+   * inputs (caller falls back to the slow {@code [Char]} leg).
+   */
+  public interface AsciiStep {
+    long apply(long acc, long byteValue);
+  }
+
+  /** W20-1: {@code foldl'} consumer fusion over show bytes. */
+  public static long foldShowBytes(Object n, long z, AsciiStep step) {
+    byte[] b = integerToStringBytes(n, Integer.MAX_VALUE);
+    if (b == null) {
+      return z;
+    }
+    long acc = z;
+    for (int i = 0; i < b.length; i++) {
+      acc = step.apply(acc, b[i] & 0xFFL);
+    }
+    return acc;
   }
 
   /**

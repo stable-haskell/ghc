@@ -429,6 +429,106 @@ public final class ByteArray {
   }
 
   /**
+   * W20-1: single-capability zero-volatile word fast-path gate. True while
+   * {@link RtsSwitchPoints#isSingleCapabilityAndNoPinOrShrink()} holds and
+   * this allocation never touched a monitor ({@code lengthOwner.pin == null}).
+   * Under {@code SP_SINGLE_CAPABILITY && SP_NO_PIN_OR_SHRINK} there is exactly
+   * one capability thread and zero concurrent readers/writers/pinners/shrinkers
+   * of {@code words[]}, so sub-word RMW on {@code words[]} is race-free,
+   * zero-volatile, and C2 vectorizable/loop-unrollable. Heap {@code heapView}
+   * stays lazily allocated only for multi-capability / unaligned / FFM callers.
+   */
+  private boolean singleCapWords() {
+    return lengthOwner.pin == null && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink();
+  }
+
+  /** W20-1: plain pin check for hoisted counted loops (1 volatile read). */
+  public boolean isPinnedPlain() {
+    return lengthOwner.pin != null;
+  }
+
+  /**
+   * W20-1: direct {@code long[]} view for unpinned heaps, or {@code null}
+   * when pinned (the caller takes the segment/locked path). Package-private
+   * so {@code BigNatOps} reads immutable limbs via {@code laload} without
+   * per-limb {@code readInt64} volatile/FFM traffic.
+   */
+  long[] wordsIfUnpinned() {
+    return lengthOwner.pin == null ? words : null;
+  }
+
+  /**
+   * W20-1: zero-copy factory wrapping an already-trimmed little-endian
+   * {@code long[]} in a single allocation. No second {@code new long[]}, no
+   * {@code MemorySegment.ofArray}, no per-limb {@code writeInt64} loop;
+   * {@code heapEnvelope}/{@code heapView} materialize lazily on first
+   * multi-capability / FFM use. Zero becomes the canonical empty array.
+   */
+  static ByteArray wrapWords(long[] trimmedWords, int byteLen) {
+    if (trimmedWords == null || trimmedWords.length == 0 || byteLen <= 0) {
+      return new ByteArray(0);
+    }
+    if (byteLen > (long) trimmedWords.length * 8L) {
+      throw new IllegalArgumentException("wrapWords byteLen " + byteLen);
+    }
+    if ((byteLen & 7) != 0) {
+      throw new IllegalArgumentException("wrapWords ragged byteLen " + byteLen);
+    }
+    return new ByteArray(trimmedWords, byteLen);
+  }
+
+  /** W20-1: zero-copy owner constructor for {@link #wrapWords}. */
+  private ByteArray(long[] trimmedWords, int byteLen) {
+    this.words = trimmedWords;
+    this.heapEnvelope = null;
+    this.heapView = null;
+    this.capacity = byteLen;
+    this.lengthOwner = this;
+    this.inlineLength = byteLen;
+    this.frozen = false;
+    this.pin = null;
+  }
+
+  /**
+   * W20-1: counted-loop / basic-block hoisted view. One call hoists the
+   * three loop invariants ({@code words}, plain {@code length}, and
+   * {@code pin == null}) so tight scalar byte loops keep them in registers
+   * across iterations instead of reloading volatiles per byte.
+   */
+  public static final class CountedLoopView {
+    public final long[] words;
+    public final int length;
+    public final boolean unpinned;
+
+    CountedLoopView(long[] words, int length, boolean unpinned) {
+      this.words = words;
+      this.length = length;
+      this.unpinned = unpinned;
+    }
+  }
+
+  /** W20-1: hoist {@code words}/{@code length}/{@code pin == null} once per loop. */
+  public CountedLoopView viewForCountedLoop() {
+    ByteArray o = lengthOwner;
+    return new CountedLoopView(words, o.inlineLength, o.pin == null);
+  }
+
+  /** W20-1: static hoist helper for loops holding only a {@code ByteArray} ref. */
+  public static CountedLoopView countedLoopView(ByteArray ba) {
+    return ba.viewForCountedLoop();
+  }
+
+  /** W20-1: hoisted unpinned-words lane, or {@code null} when pinned. */
+  public static long[] countedLoopWords(ByteArray ba, CountedLoopView v) {
+    return v.unpinned ? v.words : null;
+  }
+
+  /** W20-1: single-capability counted-loop gate over a hoisted view. */
+  public static boolean countedLoopSingleCap(CountedLoopView v) {
+    return v.unpinned && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink();
+  }
+
+  /**
    * D2b loop/region-coalesced {@code EPOCH} bracketing for non-parking
    * straight-line regions under {@code -N > 1}. Enters one striped slot and
    * re-checks the guard (the same enter/re-check protocol as every per-access
@@ -680,6 +780,14 @@ public final class ByteArray {
    * and re-checks {@link #usePinViewLocked()}.
    */
   public byte readInt8(int i) {
+    // W20-1: single-capability zero-volatile words[] lane (no heapView
+    // volatiles, no MemorySegment dispatch; pure shift/mask, C2 vectorizable).
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 1 <= len) {
+        return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -729,6 +837,18 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
+    // W20-1: single-capability zero-volatile words[] RMW (race-free: one
+    // capability thread, zero concurrent pinners/shrinkers; C2 unrollable).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 1 <= len) {
+        int wi = i >>> 3;
+        int sh = (i & 7) << 3;
+        long mask = 0xFFL << sh;
+        words[wi] = (words[wi] & ~mask) | (((v & 0xFFL)) << sh);
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -784,6 +904,13 @@ public final class ByteArray {
   }
 
   public short readInt16(int i) {
+    // W20-1: single-capability zero-volatile words[] lane.
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 2 <= len) {
+        return load16Heap(words, i);
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -825,6 +952,14 @@ public final class ByteArray {
   }
 
   public void writeInt16(int i, short v) {
+    // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 2 <= len) {
+        store16Heap(words, i, v);
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -874,6 +1009,13 @@ public final class ByteArray {
   }
 
   public int readInt32(int i) {
+    // W20-1: single-capability zero-volatile words[] lane.
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 4 <= len) {
+        return load32Heap(words, i);
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -915,6 +1057,14 @@ public final class ByteArray {
   }
 
   public void writeInt32(int i, int v) {
+    // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 4 <= len) {
+        store32Heap(words, i, v);
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -964,6 +1114,17 @@ public final class ByteArray {
   }
 
   public long readInt64(int i) {
+    // W20-1: single-capability zero-volatile words[] lane: direct laload
+    // for 8-byte aligned Int64/Word64, words[] composition otherwise.
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          return words[i >>> 3];
+        }
+        return load64Heap(words, i);
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -1005,6 +1166,19 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
+    // W20-1: single-capability zero-volatile words[] lane (direct saload
+    // for aligned, words[] RMW otherwise; race-free under single-cap).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          words[i >>> 3] = v;
+        } else {
+          store64Heap(words, i, v);
+        }
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -1055,6 +1229,13 @@ public final class ByteArray {
   }
 
   public float readFloat(int i) {
+    // W20-1: single-capability zero-volatile words[] lane (raw bits).
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 4 <= len) {
+        return Float.intBitsToFloat(load32Heap(words, i));
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -1096,6 +1277,14 @@ public final class ByteArray {
   }
 
   public void writeFloat(int i, float v) {
+    // W20-1: single-capability zero-volatile words[] lane (raw bits).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 4 <= len) {
+        store32Heap(words, i, Float.floatToRawIntBits(v));
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -1145,6 +1334,16 @@ public final class ByteArray {
   }
 
   public double readDouble(int i) {
+    // W20-1: single-capability zero-volatile words[] lane (raw bits).
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          return Double.longBitsToDouble(words[i >>> 3]);
+        }
+        return Double.longBitsToDouble(load64Heap(words, i));
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     // Late entrants fall through to the epoch/D2 paths, which own bounds
     // precedence.
@@ -1186,6 +1385,19 @@ public final class ByteArray {
   }
 
   public void writeDouble(int i, double v) {
+    // W20-1: single-capability zero-volatile words[] lane (raw bits).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int len = lengthOwner.inlineLength;
+      if (i >= 0 && (long) i + 8 <= len) {
+        long bits = Double.doubleToRawLongBits(v);
+        if ((i & 7) == 0) {
+          words[i >>> 3] = bits;
+        } else {
+          store64Heap(words, i, bits);
+        }
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct lane (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -1804,6 +2016,18 @@ public final class ByteArray {
   }
 
   public void setRange(int offset, int len, byte value) {
+    // W20-1: single-capability zero-volatile words[] fill (edge masks +
+    // Arrays.fill over whole words; no heapView volatile, no FFM dispatch).
+    if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
+      int cur = lengthOwner.inlineLength;
+      int w = len == 0 ? 0 : 1;
+      if (offset >= 0 && (long) offset + w <= cur && len >= 0 && offset <= cur - len) {
+        if (len > 0) {
+          fillWords(words, offset, len, value);
+        }
+        return;
+      }
+    }
     // D2b: zero-fence single-capability direct fill (no EPOCH RMWs).
     if (!frozen && zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -1869,6 +2093,13 @@ public final class ByteArray {
    * bytes per cycle plus a scalar tail.
    */
   public int elemIndex(int off, int len, byte needle) {
+    // W20-1: single-capability zero-volatile words[] SWAR (no heapView, no FFM).
+    if (HEAP_WORDS_LE && singleCapWords()) {
+      int cur = lengthOwner.inlineLength;
+      if (off >= 0 && len >= 0 && (long) off + len <= cur) {
+        return scanSwarWords(words, off, len, needle);
+      }
+    }
     // Reads serve frozen sources identically on every tier (no mutation).
     if (zeroFence()) {
       MemorySegment seg = heapViewFast();
@@ -1935,6 +2166,65 @@ public final class ByteArray {
       }
     }
     return -1;
+  }
+
+  /**
+   * W20-1: words[] SWAR byte scan (single-capability, zero FFM). Same
+   * broadcast-XOR zero-byte trick over {@code long[]} with scalar tail.
+   */
+  private static int scanSwarWords(long[] words, int off, int len, byte needle) {
+    if (len <= 0) {
+      return -1;
+    }
+    long pat = ((long) (needle & 0xFF)) * 0x0101010101010101L;
+    int end = off + len;
+    int wordEnd = off + ((len >>> 3) << 3);
+    for (int p = off; p < wordEnd; p += 8) {
+      long w = load64Heap(words, p);
+      long d = w ^ pat;
+      long t = (d - 0x0101010101010101L) & ~d & 0x8080808080808080L;
+      if (t != 0) {
+        return (p + (Long.numberOfTrailingZeros(t) >>> 3)) - off;
+      }
+    }
+    for (int p = wordEnd; p < end; p++) {
+      if ((byte) (words[p >>> 3] >>> ((p & 7) << 3)) == needle) {
+        return p - off;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * W20-1: words[] range fill (single-capability, zero FFM). Edge bytes via
+   * masked RMW, whole words via {@code Arrays.fill} of the broadcast pattern.
+   */
+  private static void fillWords(long[] words, int offset, int len, byte value) {
+    long pat = ((value & 0xFFL) * 0x0101010101010101L);
+    int end = offset + len;
+    int p = offset;
+    while (p < end && (p & 7) != 0) {
+      int wi = p >>> 3;
+      int sh = (p & 7) << 3;
+      words[wi] = (words[wi] & ~(0xFFL << sh)) | (((value & 0xFFL)) << sh);
+      p++;
+    }
+    int wordEnd = p + (((end - p) >>> 3) << 3);
+    if (wordEnd > end) {
+      wordEnd = end;
+    }
+    int wi = p >>> 3;
+    int wEnd = wordEnd >>> 3;
+    if (wi < wEnd) {
+      java.util.Arrays.fill(words, wi, wEnd, pat);
+      p = wordEnd;
+    }
+    while (p < end) {
+      int wii = p >>> 3;
+      int sh = (p & 7) << 3;
+      words[wii] = (words[wii] & ~(0xFFL << sh)) | (((value & 0xFFL)) << sh);
+      p++;
+    }
   }
 
   /** Tie-breaker for the rare equal identity-hash ordered Pin pair. */
@@ -2687,6 +2977,50 @@ public final class ByteArray {
       return words[wi];
     }
     return (words[wi] >>> shift) | (words[wi + 1] << (64 - shift));
+  }
+
+  /**
+   * W20-1 single-capability heap-words store lanes. Exact mirror of the
+   * {@code load*Heap} readers, safe only while {@link #singleCapWords()}
+   * holds (one capability thread, zero concurrent readers/writers/pinners,
+   * so whole-word RMW cannot tear). Multi-capability stores stay on the
+   * exact-width {@code heapView()} lanes and never use these.
+   */
+  private static void store16Heap(long[] words, int i, short v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 16 <= 64) {
+      long mask = 0xFFFFL << shift;
+      words[wi] = (words[wi] & ~mask) | ((v & 0xFFFFL) << shift);
+      return;
+    }
+    long hi = words[wi + 1] & ~0xFFL;
+    words[wi] = (words[wi] & 0x00FFFFFFFFFFFFFFL) | ((v & 0xFFL) << 56);
+    words[wi + 1] = hi | ((v >>> 8) & 0xFFL);
+  }
+
+  private static void store32Heap(long[] words, int i, int v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift + 32 <= 64) {
+      long mask = 0xFFFFFFFFL << shift;
+      words[wi] = (words[wi] & ~mask) | ((v & 0xFFFFFFFFL) << shift);
+      return;
+    }
+    words[wi] = (words[wi] & ((1L << shift) - 1L)) | ((v & 0xFFFFFFFFL) << shift);
+    int done = 64 - shift;
+    words[wi + 1] = (words[wi + 1] >>> (32 - done) << (32 - done)) | ((v & 0xFFFFFFFFL) >>> done);
+  }
+
+  private static void store64Heap(long[] words, int i, long v) {
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    if (shift == 0) {
+      words[wi] = v;
+      return;
+    }
+    words[wi] = (words[wi] & ((1L << shift) - 1L)) | (v << shift);
+    words[wi + 1] = (words[wi + 1] >>> (64 - shift) << (64 - shift)) | (v >>> (64 - shift));
   }
 
   /**
