@@ -7,7 +7,8 @@
 - **Target profile:** `stable-ghc-9.14`, target triple `clr-unknown-net10`, .NET 10 (`CoreCLR` + `RyuJIT` Dynamic PGO; optional `NativeAOT` link substrate), `clr64`
 - **Companion documents:**
   - [`UNIFIED-DESIGN.md`](UNIFIED-DESIGN.md) — configure-time `<target>-ghc` driver, phase pipeline, Cabal platform axes, and daemon model
-  - [`GHC-JVM-Architecture-and-Implementation-Plan.md`](GHC-JVM-Architecture-and-Implementation-Plan.md) — foundational JSTG & RTS semantic contract
+  - [`MSTG-MANAGED-STG-RATIONALE.md`](MSTG-MANAGED-STG-RATIONALE.md) — `JSTG → MSTG` (*Managed STG*) naming decision, semantic charter (`MSTG` vs `NSTG`), and Phase 0 migration plan
+  - [`GHC-JVM-Architecture-and-Implementation-Plan.md`](GHC-JVM-Architecture-and-Implementation-Plan.md) — foundational JSTG/MSTG & RTS semantic contract
   - [`../reports/GHC-CLR-TRANSLATION-AND-APPLICABILITY.md`](../reports/GHC-CLR-TRANSLATION-AND-APPLICABILITY.md) — JVM-vs-CLR runtime tradeoff analysis
   - [`../reports/PERF-PARADIGM-SHIFT-TO-SUB-1X-PLAN.md`](../reports/PERF-PARADIGM-SHIFT-TO-SUB-1X-PLAN.md) — 651-module JSTG census & typed-worker lowering architecture
   - [`../reports/AB-EXPERIMENTS-FORENSIC-AUDIT.md`](../reports/AB-EXPERIMENTS-FORENSIC-AUDIT.md) — empirical anti-patterns never to repeat
@@ -16,11 +17,11 @@
 
 ## 1. Purpose & Core Design Thesis
 
-Build `clr-unknown-net10-ghc` — GHC configured for the `.NET 10` Common Language Runtime — sharing **100% of the GHC frontend, normalized JSTG `2.3` pipeline phase, and pure-Haskell JSTG optimization middle-end** with `jvm-unknown-java25-ghc`, paired with:
+Build `clr-unknown-net10-ghc` — GHC configured for the `.NET 10` Common Language Runtime — sharing **100% of the GHC frontend, `MSTG` (*Managed STG*, `mstg-3.0`, evolved from `jstg-2.3` at Phase 0; see [`MSTG-MANAGED-STG-RATIONALE.md`](MSTG-MANAGED-STG-RATIONALE.md)), and pure-Haskell `GHC.Mstg.Optimize` middle-end** with `jvm-unknown-java25-ghc`, paired with:
 1. a **pure-Haskell ECMA-335 PE/CIL `.dll` emitter (`CilDllWriter.hs`)** inside GHC (requiring zero C#, Python, JDK, or `dotnet` SDK on the compilation host to emit `.dll` assemblies; `INV-COMP-006`), and
 2. a compact **`~25k` LOC C# runtime (`GhcClr.Rts.dll`)** exploiting CIL's Day-1 systems primitives (`readonly struct` / `ValueTuple`, GC-tracked interior `ref T` pointers, `Span<byte>`, verified `tail.` calls, `DependentHandle` ephemerons, and `[SuppressGCTransition]` unmanaged function pointers).
 
-**Strategic advantage over `jvm-ghc`'s bootstrap history:** `jvm-ghc` spent Waves 1–21 proving functional completeness inside a uniform STG heap-array interpreter (`Fiber.w[]`/`r[]` + `Dispatcher`) and discovering empirically why universal interpreter tweaks plateau at `~12×` native while lowered typed workers (`collatz` `0.62×`, `tak` `1.79×`) match or beat `ghc -O2`. By sequencing `clr-unknown-net10-ghc` right as `jvm-ghc` Waves 22–26 finalize the lowered ABI — and porting that settled JSTG middle-end into pure Haskell **once** for both targets — the CLR backend **skips the 20-wave interpreter plateau on Day 1**.
+**Strategic advantage over `jvm-ghc`'s bootstrap history:** `jvm-ghc` spent Waves 1–21 proving functional completeness inside a uniform STG heap-array interpreter (`Fiber.w[]`/`r[]` + `Dispatcher`) and discovering empirically why universal interpreter tweaks plateau at `~12×` native while lowered typed workers (`collatz` `0.62×`, `tak` `1.79×`) match or beat `ghc -O2`. By sequencing `clr-unknown-net10-ghc` right as `jvm-ghc` Waves 22–26 finalize the lowered ABI — and extracting that settled middle-end into pure-Haskell **`MSTG` (`GHC.StgToMstg` + `GHC.Mstg.Optimize`) once** for both targets — the CLR backend **skips the 20-wave interpreter plateau on Day 1**.
 
 ---
 
@@ -54,10 +55,11 @@ The CLR counterpart to `c-sources` and `jvm-sources`. Entries under `if arch(clr
 Haskell source (.hs / .lhs)
   parser → renamer → typechecker → plugins → Core (-O1/-O2 + cotune) → STG → unarise
   ↓
-Jstg            normalized Jstg.Doc (2.3+ with OptFacts: tag_sig, strictness, one_shot, cpr)
+MstgCore        GHC.StgToMstg → canonical Mstg.Doc (mstg-3.0; OptFacts: tag_sig, strictness, one_shot, cpr)
   ↓             [100% shared in-tree Haskell phase with jvm-unknown-java25-ghc]
-JstgOpt         shared pure-Haskell lowering pass ($pure/$pureRec, $unboxed, $direct,
-  ↓             SingleEntryThunk, SelectorThunk, TMC, OptimisticEval)
+MstgOpt         GHC.Mstg.Optimize → managed-runtime functional IR (ManagedDirectCall, PureRecCall,
+  ↓             UnboxedReturn, AllocSingleEntry, AllocSelector, RegionVirtualCon, TmcLoop,
+  ↓             ManagedSlice, SimdCountedLoop, InitPlain/PublishRelease memory-order tags, ChargeBytes)
 CilEmit         pure-Haskell ECMA-335 PE/CIL module writer (CilDllWriter.hs → <Module>.dll)
   ↓             [replaces ClassFileWriter.hs → <Module>.class; zero dotnet/csc needed]
 ClrLink         library .dll assembly OR standalone executable (<prog> + <prog>.dll +
@@ -69,9 +71,9 @@ ClrLink         library .dll assembly OR standalone executable (<prog> + <prog>.
 | `-E` | Stop after CPP/unlit preprocessing | `-E` |
 | `-C`, `-S` | Refused (no Cmm / assembly phase) | Refused |
 | `-c` | Stop after per-module `<Module>.dll` + `<Module>.hi` | Stop after `<Module>.class` + `<Module>.hi` |
-| `--jstg-out <dir\|->` | Write canonical `.jstg.json` and stop (unless `-o` set) | Identical |
-| `-ddump-jstg` | Write `<Module>.jstg.json` and continue linking | Identical |
-| `.jstg` / `.jstg.json` / `-` | Enter pipeline directly at `Jstg` phase (byte-identical `.dll`) | Identical |
+| `--mstg-out <dir\|->` | Write canonical `.mstg.json` and stop (unless `-o` set) | Identical (`--jstg-out` kept as transition alias) |
+| `-ddump-mstg-core` / `-ddump-mstg` | Write `<Module>.mstg.json` (pre/post `MstgOpt`) and continue | Identical (`-ddump-jstg` kept as transition alias) |
+| `.mstg` / `.mstg.json` / `-` | Enter pipeline directly at `Mstg` phase (byte-identical `.dll`) | Identical (`.jstg` / `.jstg.json` kept as alias) |
 | `--daemon` / `--daemon-serve` | Persistent warm `HscEnv`/boot-cache daemon (`/tmp/ghc-daemon-<uid>/clr-unknown-net10/...`) | Identical (`PureCompilerDaemon.hs`) |
 | `-fclr-target=10`, `-fclr-verify`, `-fclr-ref <dll>`, `-optclr <arg>` | Target validation, IL verification gate, assembly refs, runtime launcher args | `-fjvm-target=25`, `-fjvm-verify`, `-fjvm-cp`, `-optjvm` |
 
@@ -83,7 +85,7 @@ All `jvm-ghc` invariants carry over with explicit CLR bindings:
 
 ```text
 source_profile       = ghc-9.14
-jstg_abi             = jstg-2.3
+mstg_abi             = mstg-3.0  (supersedes jstg-2.3 at Phase 0; backwards-compatible reader)
 rts_abi              = ghc-clr-rts-1.0
 clr_profile          = net-10.0
 machine_model        = clr64  (Int#/Word# = int64/uint64, Char# = int32, Float#/Double# = IEEE 754)
@@ -91,7 +93,7 @@ platform_profile     = pure | native-<os>-<arch>
 ```
 
 1. **`INV-COMP-001..006` (Frontend Seam & Zero-Python Pure-Haskell Toolchain):**
-   - `CilDllWriter.hs` and `ClrAssembler.hs` are written in **pure Haskell** (`base`, `bytestring`, `containers`). Because GHC itself — including `JstgOpt` and `CilDllWriter.hs` — is pure Haskell, compiling GHC with `clr-unknown-net10-ghc` yields a **self-hosted CLR Stage-2 compiler (`ghc.dll`) automatically** with zero C# compiler code to maintain.
+   - `CilDllWriter.hs` and `ClrAssembler.hs` are written in **pure Haskell** (`base`, `bytestring`, `containers`). Because GHC itself — including `GHC.StgToMstg`, `GHC.Mstg.Optimize`, and `CilDllWriter.hs` — is pure Haskell, compiling GHC with `clr-unknown-net10-ghc` yields a **self-hosted CLR Stage-2 compiler (`ghc.dll`) automatically** with zero C# compiler code to maintain.
 2. **`INV-STACK-001..005` (Explicit Haskell Stack — Strictly Mandatory on CoreCLR):**
    - **Hard CoreCLR constraint:** Hardware `StackOverflowException` on CoreCLR **cannot be caught or recovered** and terminates the OS process immediately.
    - Therefore, all `Update`, `Catch`, `Mask`, `Atomically`, and suspended continuation state lives on an explicit heap `Fiber` stack (`ws[]`, `rs[]`, `frames`), and every non-tail direct CIL call enforces a strict recursion depth cap (`MAX_CLR_DIRECT_DEPTH = 64` → bounce to `Fiber`/`Dispatcher`).
@@ -156,24 +158,25 @@ Because ECMA-335 CIL stack types are inferred by a single forward pass, **PE/CIL
 
 | New Component | Language | Estimated Size | Notes & Reuse |
 |---|---|---|---|
-| **GHC Frontend + `Export.hs` + `boot-archive` `.jstg.json` (`207` mods)** | Haskell | **`0` new LOC** | 100% shared with `jvm-unknown-java25-ghc` |
-| **Shared `GHC.Jstg.Optimize` Middle-End** *(built once for JVM + CLR)* | Haskell | *Shared (`~8k` LOC)* | Ported once from settled `jvm-ghc` Wave 22–26 passes; serves **both** targets |
+| **GHC Frontend + `GHC.StgToMstg` + `boot-archive` `.mstg.json` (`207` mods)** | Haskell | **`0` new LOC** | 100% shared with `jvm-unknown-java25-ghc` |
+| **Shared `GHC.Mstg.Optimize` Middle-End (`mstg-3.0`)** *(built once for JVM + CLR)* | Haskell | *Shared (`~8k` LOC)* | Ported once from settled `jvm-ghc` Wave 22–26 passes; serves **both** targets |
 | **`CilDllWriter.hs` + `ClrAssembler.hs`** | Pure Haskell | **`~4k–5k` LOC** | Deterministic PE32+ headers, ECMA-335 II.22 metadata heaps/tables, CIL opcodes, `.maxstack`, `runtimeconfig.json` + apphost bundler (`0` host `dotnet` dependency) |
 | **`clr-unknown-net10-ghc` Driver / Daemon Wiring** | Pure Haskell | **`~1.5k` LOC** | Parameterizes `PureCompilerMain.hs` / `PureCompilerDaemon.hs` / `CabalClrSources.hs` |
 | **`GhcClr.Rts.dll` Core (`Closure`/`Con`/`Thunk`/`Pap`/`Fiber`/`Scheduler`/`STM`)** | C# (`.NET 10`) | **`~13k–15k` LOC** | Direct 1:1 port of proven `jvm/rts` state machines + ARM64 `Volatile.Write` rules |
 | **`GhcClr.Rts.dll` Primops, `Span<byte>`, `BigNat`, `DependentHandle`, FFI** | C# (`.NET 10`) | **`~9k–12k` LOC** | `3.5×` smaller than `jvm/rts` thanks to `Span<byte>`, `UInt128`/`BigInteger`, `DependentHandle`, and `[SuppressGCTransition]` |
 | **Test/Benchmark Harness Adapters (`dotnet` / `NativeAOT`)** | Python / C# | **`~2.5k` LOC** | Plugs into `run_native_vs_jvm_bench.py` (generalized), `run_nofib.py`, and stock `runtests.py` |
-| **Total CLR-Specific New Code** | Haskell + C# | **`~30k–36k` LOC** | *(Plus shared `~8k` LOC Haskell JSTG optimizer benefiting JVM & CLR alike)* |
+| **Total CLR-Specific New Code** | Haskell + C# | **`~30k–36k` LOC** | *(Plus shared `~8k` LOC Haskell `MSTG` optimizer benefiting JVM & CLR alike)* |
 
 ---
 
 ## 6. Ordered Implementation Phases & Acceptance Gates
 
-> **Sequencing rule:** Finish stabilizing `jvm-ghc` **Waves 22–26** in `Codegen.java` *first* so the lowered worker ABIs (`$jvmDirect`, `$unboxed`, `OptFacts` `2.3`, cleaned `ISO-02/03/05/06`) are empirically proven before freezing the shared pure-Haskell middle-end.
+> **Sequencing rule:** Finish stabilizing `jvm-ghc` **Waves 22–26** in `Codegen.java` *first* so `jstg-2.3` stays zero-churn across all `3,413` active files/worktrees while the lowered worker ABIs (`$jvmDirect`, `$unboxed`, `OptFacts`, cleaned `ISO-02/03/05/06`) are empirically proven before freezing `mstg-3.0`.
 
-### Phase 0 — Shared Pure-Haskell `JstgOpt` Extraction (`~1.5 weeks`, benefits JVM & CLR)
-- Extract the proven Wave 22–26 JSTG analyses (`OptFacts` propagation, `$pure`/`$pureRec`/`$direct` admission, lambda-lifting of read-only loop captures, `SingleEntryThunk`, `SelectorThunk`, `TMC`, `OptimisticEval`) into pure-Haskell `GHC.Jstg.Optimize`, bringing `jvm-unknown-java25-ghc` (`ClassFileWriter.hs`) to 100% general-STG parity with `Codegen.java`.
-- **Gate:** `jvm-unknown-java25-ghc` compiles all `207` `boot-archive` modules + `35/35` suite cells in pure Haskell with zero `java` calls at compile time.
+### Phase 0 — `JSTG 2.3 → MSTG 3.0` (*Managed STG*) & Shared Pure-Haskell `GHC.Mstg.Optimize` Extraction (`~1.5 weeks`, benefits JVM & CLR)
+- Introduce `GHC.StgToMstg` + `GHC.Mstg.Syntax` (`mstg-3.0`, keeping `-ddump-jstg` / `--jstg-out` / `.jstg` as backwards-compatible driver aliases; see [`MSTG-MANAGED-STG-RATIONALE.md`](MSTG-MANAGED-STG-RATIONALE.md)).
+- Extract the proven Wave 22–26 lowering passes (`OptFacts` propagation, `ManagedDirectCall` / `PureRecCall` / `UnboxedReturn` admission, lambda-lifting of read-only loop captures, `AllocSingleEntry`, `AllocSelector`, `RegionVirtualCon`, `TmcLoop`, `ManagedSlice`, `SimdCountedLoop`, `InitPlain`/`PublishRelease` memory-ordering tags, `ChargeBytes`, `SpeculativeEval`) into pure-Haskell `GHC.Mstg.Optimize`, bringing `jvm-unknown-java25-ghc` (`ClassFileWriter.hs`) to 100% general-STG parity with `Codegen.java`.
+- **Gate:** `jvm-unknown-java25-ghc` compiles all `207` `boot-archive` modules + `35/35` suite cells in pure Haskell via `MSTG-Opt` with zero `java` calls at compile time.
 
 ### Phase 1 — `CilDllWriter.hs` + Minimal `GhcClr.Rts` + Tier-1 Kernel Vertical Slice (`~1.5 weeks`)
 - Implement deterministic `CilDllWriter.hs` (PE32+ + ECMA-335 tables + CIL emitter) and `ClrLoader` token verifier.
@@ -183,12 +186,12 @@ Because ECMA-335 CIL stack types are inferred by a single forward pass, **PE/CIL
 ### Phase 2 — Memory/Concurrency/Weak RTS & Full 207-Module `boot-archive` (`~2 weeks`)
 - Implement `Span<byte>` `ByteArray#`/`Addr#` primops, `UInt128`/`BigInteger` `BigNatOps`, `MVar`/`TVar`/`StmTxn`, `DependentHandle` `Weak#`, async `throwTo` stack-unwinding + `BLACKHOLE` revert, and POSIX FD I/O shims.
 - Run ARM64 memory-ordering litmus suite (`L1–L5` + `MutVar`/`MutableArray` `Con` publication litmus with negative plants).
-- Compile all `207` existing `boot-archive` `.jstg.json` modules into `GhcClr.Boot.dll`.
+- Compile all `207` `boot-archive` `.mstg.json` modules into `GhcClr.Boot.dll`.
 - **Gate:** `LitmusCheck`, `AsyncCheck`, `StackCheck`, `WeakCheck`, and `207/207` boot modules green.
 
 ### Phase 3 — Native C FFI (`[SuppressGCTransition]`), Unified Driver (`clr-unknown-net10-ghc`), & Daemon (`~1.5 weeks`)
 - Wire `NativeLibrary` + `delegate* unmanaged[Cdecl, SuppressGCTransition]` leaf downcalls, errno-preserving standard downcalls, `[UnmanagedCallersOnly]` C callbacks, and content-addressed native dylib caching.
-- Wire `clr-unknown-net10-ghc` CLI (`-E`, `-c`, `-o`, `--jstg-out`, `-ddump-jstg`, `clr-sources`, `--daemon`).
+- Wire `clr-unknown-net10-ghc` CLI (`-E`, `-c`, `-o`, `--mstg-out`, `-ddump-mstg`, `clr-sources`, `--daemon`).
 - **Gate:** Full 35-cell warm & 39-cell cold benchmark suite green (`unsafe-downcall` `< 1.5×` native; zero Python on compile/run path).
 
 ### Phase 4 — NoFib-114, Upstream GHC Testsuite, Ecosystem (`cabal-install` / `pandoc`), & `NativeAOT` (`~1.5–2 weeks`)
