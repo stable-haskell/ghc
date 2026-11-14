@@ -102,7 +102,7 @@ public final class DeviceErrno {
    * cell), or the calling host thread's cell when no fiber is bound.
    * Production shims only.
    */
-  static void set(int errno) {
+  public static void set(int errno) {
     Fiber f = BOUND.get();
     if (f != null) {
       f.deviceErrno = errno;

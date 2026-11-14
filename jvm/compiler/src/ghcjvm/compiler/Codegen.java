@@ -553,6 +553,44 @@ final class Codegen {
     };
   }
 
+  /**
+   * W20-2 (ADR 0012 §1b): per-arity FFI downcall bootstraps on {@code
+   * ghcjvm.rts.FfiDowncallBootstrap} ({@code bootstrapPlan0..6}, descriptor
+   * {@code (Lookup, String, MethodType, String) CallSite} where the trailing
+   * {@code String} is the FFI signature). The {@code invokedynamic} name
+   * carries the C symbol; the single bootstrap argument carries the
+   * signature — exactly the shape {@link ghcjvm.rts.Loader} allowlists (one
+   * {@code CONSTANT_String} argument, zero guest {@code MethodHandle}s).
+   */
+  static final ClassDesc CD_FFI_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.FfiDowncallBootstrap");
+  static final MethodTypeDesc MT_FFI_BSM = MethodTypeDesc.ofDescriptor(
+      "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;");
+
+  /** The allowlisted bootstrap for one unboxed FFI arity (0..6). */
+  static java.lang.constant.DirectMethodHandleDesc bsmForFfiArity(int arity) {
+    return java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan" + arity, MT_FFI_BSM);
+  }
+
+  /**
+   * W20-2: whether this user-foreign call takes the {@code invokedynamic
+   * FfiDowncallBootstrap} fast path: {@code ccall unsafe} non-interruptible
+   * static C symbols with {@code 0..6} scalar {@code long}-lane arguments
+   * and a {@code void}/{@code long} result. Pointer ({@code addr}/{@code
+   * unlifted}) and floating ({@code float}/{@code double}) lanes, safe /
+   * interruptible targets, dynamic targets, and variadic CAPI-printf shapes
+   * stay on the plan-call path with identical semantics.
+   */
+  static boolean isIndyWordRep(String repName) {
+    return switch (repName) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
+    };
+  }
+
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
   static final MethodTypeDesc MT_QUEUE2_VOID_APPLY =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_int);
@@ -14587,6 +14625,7 @@ final class Codegen {
     }
     StringBuilder sig = new StringBuilder();
     List<Val> vals = new ArrayList<>(n);
+    List<String> argRepNames = new ArrayList<>(n);
     for (int i = 0; i < n; i++) {
       Arg a = op.args().get(i);
       Val v = argVal(a, m);
@@ -14600,6 +14639,7 @@ final class Codegen {
       }
       sig.append(rn);
       vals.add(v);
+      argRepNames.add(rn);
     }
     sig.append("->").append(resRepName);
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64 + 16 * n);
@@ -14646,20 +14686,43 @@ final class Codegen {
         && n >= 0
         && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
-    // W16-6: eligible static downcalls stay on the MallocOps plan path
-    // (lazy per-module plan load above, then invokeForeignPlan* with the
-    // W16-1 statically binary-verified critical(false) leaf handle and
-    // carrier stripe cache) instead of an invokedynamic
-    // FfiDowncallBootstrap site. The bootstrap binds verified leaves
-    // directly and would elide the per-call checkPostCall below, but that
-    // poll also delivers f.raised async exceptions and scheduler exit
-    // requests raised during the call: eliding it needs an INV-RTS-002
-    // throwTo-responsiveness conformance argument (plus errno-capture
-    // classification for safe/interruptible and dynamic targets), which
-    // is out of scope for this slice. The bootstrap stays proven at RTS
-    // level (Wave16FfiLeafVerifierAndIndyCheck) for a future slice with
-    // that conformance in hand.
-    if (planIdx != null) {
+    // W20-2: ccall unsafe non-interruptible static C symbols with 0..6
+    // scalar long-lane arguments and a void/long result emit an
+    // invokedynamic FfiDowncallBootstrap site (ADR 0012 §1b) instead of
+    // the plan-call path. The bootstrap links through the same cached
+    // DowncallPlan the per-call path uses: verified leaves bind their
+    // unboxed handle directly (a compile-time constant for C2), every other
+    // symbol binds the zero-box invokeForeignPlan<N>L adapter. The inline
+    // checkPostCall below is preserved verbatim, so f.raised async
+    // exceptions and scheduler exit requests still deliver immediately
+    // post-call (INV-RTS-002). Every other shape (pointer/float lanes,
+    // safe/interruptible/dynamic targets, wrapper labels) stays on the
+    // plan-call path with identical semantics.
+    boolean indy = !dynamic
+        && "ccall".equals(o.conv())
+        && "unsafe".equals(o.safety())
+        && "static".equals(o.target())
+        && !"wrapper".equals(label)
+        && !"<wrapper>".equals(label)
+        && !label.startsWith("&")
+        && !label.startsWith("<")
+        && collectedPlanKeys == null
+        && !refResult
+        && n >= 0
+        && n <= 6
+        && vals.stream().allMatch(v -> !v.ref())
+        && ("void".equals(resRepName) || isIndyWordRep(resRepName))
+        && argRepNames.stream().allMatch(Codegen::isIndyWordRep);
+    if (indy) {
+      for (Val v : vals) {
+        load(v, cb);
+      }
+      ClassDesc[] indyParams = new ClassDesc[n];
+      java.util.Arrays.fill(indyParams, CD_long);
+      MethodTypeDesc indyMt = MethodTypeDesc.of(CD_long, indyParams);
+      cb.invokedynamic(
+          java.lang.constant.DynamicCallSiteDesc.of(bsmForFfiArity(n), label, indyMt, sigStr));
+    } else if (planIdx != null) {
       emitLazyPlanLoad(cb, planIdx, label, sigStr);
       cb.ldc(label);
       cb.ldc(sigStr);
@@ -14668,7 +14731,13 @@ final class Codegen {
       cb.ldc(sigStr);
     }
     Local unboxedTmp = null;
-    if (!unboxed) {
+    if (indy) {
+      // The indy site already consumed the loaded longs and answered a
+      // long: stash it first so the status check runs on an empty stack,
+      // exactly like the unboxed plan path below.
+      unboxedTmp = m.alloc(false);
+      cb.lstore(unboxedTmp.slot());
+    } else if (!unboxed) {
       cb.ldc(n);
       cb.anewarray(CD_Object);
       for (int i = 0; i < n; i++) {
@@ -14710,7 +14779,7 @@ final class Codegen {
     cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_MALLOCOPS_CHECK_POST_CALL);
     cb.dup();
     cb.ifeq(postCallOk);
-    if (!unboxed) {
+    if (!unboxed && !indy) {
       cb.swap();
       cb.pop();
       cb.ireturn();

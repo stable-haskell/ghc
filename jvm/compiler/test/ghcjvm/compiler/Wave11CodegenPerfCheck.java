@@ -45,6 +45,7 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LookupSwitchInstruction;
 import java.lang.classfile.instruction.TableSwitchInstruction;
@@ -59,9 +60,9 @@ import java.util.Map;
  * Wave 11-1 compiler-lowering checks (task {@code Perf Wave 11-1}): scalar
  * {@code b<N>$direct} entries and their direct-call fast path, {@code
  * tableswitch}/{@code lookupswitch} case dispatch, single-cast {@code
- * readFields}, flat small-capture {@code Pap.of*} emission, unboxed
- * {@code 0L..6L} FFI calls, and the cross-module {@code GHC.Internal.Base}
- * arithmetic intrinsics.
+ * readFields}, flat small-capture {@code Pap.of*} emission, zero-box
+ * {@code invokedynamic FfiDowncallBootstrap} FFI sites (W20-2), and the
+ * cross-module {@code GHC.Internal.Base} arithmetic intrinsics.
  *
  * <p>Every section pins both shape (bytecode) and behavior (linked execution
  * through the production {@link Dispatcher}). A {@code main} plus {@code
@@ -929,6 +930,46 @@ public final class Wave11CodegenPerfCheck {
   }
 
   /**
+   * W20-2: whether the class carries an {@code invokedynamic
+   * FfiDowncallBootstrap.<name>} site with the exact zero-box {@code
+   * (long x arity) -> long} call type the scalar foreign path emits.
+   */
+  private static boolean hasIndyArity(byte[] bytes, String bootName, int arity) {
+    try {
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        if (m.code().isEmpty()) {
+          continue;
+        }
+        for (CodeElement el : m.code().get()) {
+          if (el instanceof InvokeDynamicInstruction indy
+              && indy.bootstrapMethod() != null
+              && indy.bootstrapMethod().owner().equals(
+                  ClassDesc.of("ghcjvm.rts.FfiDowncallBootstrap"))
+              && indy.bootstrapMethod().methodName().equals(bootName)) {
+            java.lang.constant.MethodTypeDesc type =
+                java.lang.constant.MethodTypeDesc.ofDescriptor(
+                    indy.type().stringValue());
+            if (type.parameterCount() != arity
+                || !type.returnType().equals(java.lang.constant.ConstantDescs.CD_long)) {
+              continue;
+            }
+            boolean longsOnly = true;
+            for (ClassDesc p : type.parameterList()) {
+              longsOnly &= p.equals(java.lang.constant.ConstantDescs.CD_long);
+            }
+            if (longsOnly) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch (Throwable t) {
+      return false;
+    }
+    return false;
+  }
+
+  /**
    * Small captures build through the flat {@code Pap.of*} overloads with no
    * {@code unsafeSharingEnv} and no {@code seal}; a three-word capture keeps
    * the legacy path.
@@ -1073,9 +1114,12 @@ public final class Wave11CodegenPerfCheck {
   // ------------------------------------------------------------- unboxed FFI
 
   /**
-   * Zero- to six-word calls (plus a void three-word call) take the unboxed
-   * {@code invokeForeignPlan0L..6L} overloads; nothing takes the boxed plan
-   * or the legacy lookup. A real zero-arity call ({@code getpid}) runs.
+   * W20-2: zero- to six-word calls (plus a void three-word call) link
+   * through {@code invokedynamic FfiDowncallBootstrap.bootstrapPlan0..6}
+   * with the exact zero-box {@code (long x arity) -> long} call type and an
+   * inline {@code checkPostCall}; nothing takes the boxed plan, the
+   * per-call plan overloads, or the legacy lookup. A real zero-arity call
+   * ({@code getpid}) runs end to end through its site.
    */
   private static void unboxedFfiArity() {
     String prev = System.getProperty("ghcjvm.allowUserFfi");
@@ -1126,20 +1170,26 @@ public final class Wave11CodegenPerfCheck {
           Map.of(), Map.of(), externals,
           new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
       Compiled c = compileDoc(ffiDoc);
-      String[] names = {"invokeForeignPlan0L", "invokeForeignPlan1L", "invokeForeignPlan2L",
-          "invokeForeignPlan3L", "invokeForeignPlan4L", "invokeForeignPlan5L",
-          "invokeForeignPlan6L"};
-      for (String name : names) {
-        check("w11: arity shape uses " + name,
-            hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", name), "missing " + name);
+      for (int k = 0; k <= 6; k++) {
+        check("w11: arity shape links bootstrapPlan" + k,
+            hasIndyArity(c.bytes(), "bootstrapPlan" + k, k), "missing bootstrapPlan" + k);
       }
-      check("w11: void call uses the unboxed 3L overload",
-          hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan3L"), "missing");
+      check("w11: void call keeps the inline post-call poll",
+          hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "checkPostCall"), "missing checkPostCall");
       check("w11: no boxed plan call remains",
           !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan"), "boxed present");
+      check("w11: no per-call plan overload remains",
+          !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan0L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan1L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan2L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan3L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan4L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan5L")
+              && !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan6L"),
+          "plan-call present");
       check("w11: no legacy lookup remains",
           !hasInvoke(c.bytes(), "ghcjvm/rts/MallocOps", "invokeForeign"), "legacy present");
-      // A real zero-word call executes through the new overload.
+      // A real zero-word call executes through its indy site.
       Ident pid = gid("w11pid");
       Ident ps = lid("w11pids");
       Op pidOp = new Op("foreign", "getpid", null, "ccall", "unsafe", "static", Boolean.TRUE);
@@ -1149,8 +1199,8 @@ public final class Wave11CodegenPerfCheck {
           Map.of(), Map.of(), externals,
           new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
       Compiled pc = compileDoc(pidDoc);
-      check("w11: getpid shape uses invokeForeignPlan0L",
-          hasInvoke(pc.bytes(), "ghcjvm/rts/MallocOps", "invokeForeignPlan0L"), "missing");
+      check("w11: getpid shape links bootstrapPlan0",
+          hasIndyArity(pc.bytes(), "bootstrapPlan0", 0), "missing");
       Scheduler sched = new Scheduler(1);
       Info info = linkEntry(pc, "w11pid", 1, List.of(), List.of("int"));
       Fiber f = sched.newFiber(0);
@@ -1161,7 +1211,7 @@ public final class Wave11CodegenPerfCheck {
       f.pushInfo(Stop.frame(1, 0));
       f.next = info;
       int status = Dispatcher.run(f);
-      check("w11: getpid runs through 0L", status == Abi.DONE && f.w[0] > 0,
+      check("w11: getpid runs through its indy site", status == Abi.DONE && f.w[0] > 0,
           "status=" + status + " pid=" + f.w[0]);
     } catch (Throwable t) {
       check("w11: unboxed FFI module compiles", false, String.valueOf(t));
