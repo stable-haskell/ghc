@@ -5213,7 +5213,10 @@ final class Codegen {
     for (int i = 0; i < sources.size(); i++) {
       Val v = sources.get(i);
       Local dst = dests.get(i);
-      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+      // W21-5: loop-invariant parameters (arg_i == formal_i, e.g. an
+      // unchanged dictionary reference) need no copy or shuffle; see
+      // SccSupermethodLowering#isSameSlot.
+      if (SccSupermethodLowering.isSameSlot(v, dst)) {
         temps.add(null);
         identity.add(true);
         continue;
@@ -7626,6 +7629,19 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
+    // W21-5: strict accumulator list-comprehension sum fusion (pure JSTG
+    // rewrite, fail-closed): a local non-escaping recursive producer
+    // consumed solely by a strict foldl' (+#) loop in the same scope fuses
+    // into one unboxed accumulator loop with zero intermediate (:)/I#
+    // allocation. Disabled by -Dghcjvm.comprehensionSumFusion=false. Runs
+    // first so the fused loop (a recursive local, excluded from PapCoalesce
+    // fusion below) keeps its producer/consumer shape; both this pass and
+    // PapCoalesce are fail-closed, so either order preserves non-matching
+    // shapes exactly.
+    LetE fused = ComprehensionSumLowering.isEnabled()
+        ? ComprehensionSumLowering.rewriteLet(let, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m))
+        : let;
     // W20-6: fuse single-use staged unknown applications (let p1 =
     // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
     // region analysis, so the fused shape is what escape analysis and
@@ -7633,7 +7649,7 @@ final class Codegen {
     // joins, the loop function) keep their exact-arity calls.
     Expr fusedRoot =
         PapCoalesce.coalesceLets(
-            let,
+            fused,
             key ->
                 m.fns.containsKey(key)
                     || m.joins.containsKey(key)

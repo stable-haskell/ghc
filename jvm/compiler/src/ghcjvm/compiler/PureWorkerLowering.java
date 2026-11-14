@@ -165,6 +165,113 @@ final class PureWorkerLowering {
    * eager path when the flag is set (the same bailout contract as {@code
    * $pureRec}, which carries its own cell).
    */
+   * W21-5 kill switch for binary-call guard amortization: when {@code
+   * -Dghcjvm.pureRecAmortize=false}, every recursive call in a {@code
+   * $pureRec} worker emits its own depth countdown check (legacy W16-5a
+   * shape). The default ({@code true}) shares one dominance-proven depth
+   * check across sibling recursive calls on the same straight-line spine
+   * (see {@code Emitter#depthCheck}). Read dynamically so harnesses can A/B
+   * both modes in one JVM.
+   */
+  static final String PURE_REC_AMORTIZE_PROPERTY = "ghcjvm.pureRecAmortize";
+
+  /** Whether binary-call guard amortization is enabled (default true). */
+  static boolean pureRecAmortizeEnabled() {
+    return Boolean.parseBoolean(System.getProperty(PURE_REC_AMORTIZE_PROPERTY, "true"));
+  }
+
+  /**
+   * W21-5 kill switch for loop-invariant shuffle elision in {@code $pureRec}
+   * self-tail loop-backs: when {@code -Dghcjvm.pureRecInvariantElide=false},
+   * every self-tail actual is copied through a temporary (legacy W16-5a
+   * shape). The default ({@code true}) skips the copy for loop-invariant
+   * parameters (actual and formal already name the same JVM local, e.g. a
+   * dictionary/function reference threaded unchanged as {@code go dict ...
+   * -> go dict ...}). Read dynamically so harnesses can A/B both modes in
+   * one JVM.
+   */
+  static final String PURE_REC_INVARIANT_ELIDE_PROPERTY = "ghcjvm.pureRecInvariantElide";
+
+  /** Whether loop-invariant shuffle elision is enabled (default true). */
+  static boolean pureRecInvariantElideEnabled() {
+    return Boolean.parseBoolean(System.getProperty(PURE_REC_INVARIANT_ELIDE_PROPERTY, "true"));
+  }
+
+  /**
+   * W21-5: loop-invariant reference formals of a self-recursive closure
+   * body: ref-lane formals passed unchanged (the same variable) at every
+   * self-call site. Word-only state may change arbitrarily; a ref formal
+   * that is ever passed a different value, dropped, or arity-mismatched is
+   * not invariant. Mutual recursion is deliberately unclaimed (fail-closed:
+   * cross-function formal identity needs value-flow the JSTG subset here
+   * does not carry). Used by tests to pin the admission contract
+   * (invariant dictionaries stay live in the caller's JVM frame and on the
+   * explicit stack across slow-path bounces, INV-STACK-003); the emitter
+   * itself elides per-site identity moves in {@code Emitter#callTail}.
+   *
+   * @param cl the worker candidate body
+   * @param selfKey the closure's own identity key (only self-call sites count)
+   * @return formal keys of ref lane that are invariant at every self-call site
+   */
+  static Set<String> loopInvariantRefParams(Closure cl, String selfKey) {
+    Set<String> out = new HashSet<>();
+    for (Binder b : cl.args()) {
+      if (b.reps() != null && b.reps().size() == 1 && !b.reps().get(0).isVoid()
+          && b.reps().get(0).isRef()) {
+        out.add(b.id().key());
+      }
+    }
+    collectInvariantCalls(cl.body(), cl, selfKey, out);
+    return out;
+  }
+
+  private static void collectInvariantCalls(
+      Expr e, Closure cl, String selfKey, Set<String> invariant) {
+    if (invariant.isEmpty()) {
+      return;
+    }
+    if (e instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        List<Binder> formals = cl.args();
+        if (app.args().size() != formals.size()) {
+          invariant.clear();
+          return;
+        }
+        for (int i = 0; i < formals.size(); i++) {
+          Binder f = formals.get(i);
+          if (!invariant.contains(f.id().key())) {
+            continue;
+          }
+          Arg a = app.args().get(i);
+          if (!(a instanceof VarArg va) || !va.id().key().equals(f.id().key())) {
+            invariant.remove(f.id().key());
+          }
+        }
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (var b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          collectInvariantCalls(c.body(), cl, selfKey, invariant);
+        }
+      }
+      collectInvariantCalls(l.body(), cl, selfKey, invariant);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectInvariantCalls(c.scrut(), cl, selfKey, invariant);
+      for (Alt a : c.alts()) {
+        collectInvariantCalls(a.rhs(), cl, selfKey, invariant);
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectInvariantCalls(t.body(), cl, selfKey, invariant);
+    }
+  }
+
+  /** Verdict for one same-module top-level {@code FUNCTION} closure. */
   record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult,
       boolean pureRec, boolean pureGuarded) {
     static final Verdict NONE = new Verdict(false, false, false, false, false, false);
@@ -1951,6 +2058,17 @@ final class PureWorkerLowering {
     Label guardAbort;
     /** W20-4: whether the guard abort dummy is a word ({@code long}). */
     boolean guardWordResult;
+    /**
+     * W21-5: whether {@code depth > 0} is proven on the current straight-line
+     * spine. The depth local is never written after method entry (recursive
+     * invokes pass {@code depth - 1} by value; the self-tail loop-back
+     * rebinds only the worker formals), and every abort path leaves the
+     * spine at once (the flag check after a call returns a dummy value), so
+     * a check that dominates the current point makes every later check on
+     * the same spine redundant. Forks ({@code kase} alternatives) save and
+     * restore this bit so a check inside one arm never satisfies another.
+     */
+    boolean depthProven;
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -2160,6 +2278,21 @@ final class PureWorkerLowering {
       }
     }
 
+    /**
+     * W21-5: true when the actual already names the formal's own JVM local
+     * (same slot and lane), so the self-tail write-back is redundant.
+     * Shadowing is safe by construction: the environment lookup resolves
+     * the in-scope binding, which differs from the formal slot exactly when
+     * a case binder shadows the formal name.
+     */
+    boolean isSelfLocal(Arg a, Codegen.Local formal) {
+      if (!(a instanceof VarArg va)) {
+        return false;
+      }
+      Codegen.Local bound = env.get(va.id().key());
+      return bound != null && bound.slot() == formal.slot() && bound.ref() == formal.ref();
+    }
+
     /** W16-5a: return a dummy value on an abort unwind (flag already set). */
     void returnDummy() {
       if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
@@ -2241,6 +2374,17 @@ final class PureWorkerLowering {
      * header (constant Java stack); a mutual-tail call invokes the sibling
      * with {@code depth - 1} and returns its value; a leaf call evaluates
      * and returns. A sibling abort propagates through the already-set flag.
+     *
+     * <p>W21-5: loop-invariant actuals (the actual already names the
+     * formal's own JVM local, e.g. a dictionary/function reference threaded
+     * unchanged) skip the temporary copy and the write-back entirely. The
+     * elision is parallel-assignment-safe: every non-invariant source is
+     * still snapshotted before any write, and an invariant slot is never
+     * written, so no later source can observe a clobbered value. Disabled
+     * by {@code -Dghcjvm.pureRecInvariantElide=false} (legacy copy-all
+     * shape). INV-STACK-003 holds: the invariant reference already lives
+     * in the caller's JVM frame, so skipping its shuffle changes no live
+     * state on any path, including the slow-path bounce.
      */
     void callTail(App app) throws Codegen.Failure {
       RecTarget t = ctx.recTarget(app.fun().key());
@@ -2272,8 +2416,21 @@ final class PureWorkerLowering {
         if (app.args().size() != rec.formals().size()) {
           throw new Codegen.Failure("pure worker: self-tail arity mismatch");
         }
+        // W21-5: snapshot non-invariant sources first (parallel-assignment
+        // order), then write back. Invariant actuals need no temporary and
+        // no write-back.
         List<Codegen.Local> tmps = new ArrayList<>();
+        List<Boolean> invariant = new ArrayList<>();
         for (int i = 0; i < app.args().size(); i++) {
+          if (pureRecInvariantElideEnabled() && isSelfLocal(app.args().get(i), rec.formals().get(i))) {
+            tmps.add(null);
+            invariant.add(true);
+            continue;
+          }
+          invariant.add(false);
+          // Lane-aware temp (W19-1 FP lanes): a double/float loop-back
+          // actual needs a 2-slot local plus a lanes entry so the
+          // write-back below emits dstore/fstore, not a word store.
           Codegen.Local tmp = tmp(rec.formalReps().get(i));
           loadArg(app.args().get(i));
           storeLocal(tmp);
@@ -2281,6 +2438,9 @@ final class PureWorkerLowering {
         }
         fuelQuantum();
         for (int i = 0; i < tmps.size(); i++) {
+          if (invariant.get(i)) {
+            continue;
+          }
           loadLocal(tmps.get(i));
           storeLocal(rec.formals().get(i));
         }
@@ -2369,10 +2529,29 @@ final class PureWorkerLowering {
       m.cb.ifne(abortLab);
     }
 
-    /** W16-5a: bail out when the depth countdown is exhausted. */
+    /**
+     * W16-5a: bail out when the depth countdown is exhausted.
+     *
+     * <p>W21-5: on a straight-line spine the first check proves {@code
+     * depth > 0} for every dominated later call (the depth local is
+     * loop-invariant within one worker activation and every abort unwinds
+     * at once), so later checks are elided: one {@code depth >= 1} guard
+     * covers binary siblings such as {@code fib(n-1)} and {@code fib(n-2)}
+     * with the mandatory per-call abort-flag propagation ({@code
+     * flagPropagate}) kept exactly. The per-call fuel quantum is untouched:
+     * fiber fuel is mutated by nested calls, so only the activation-local
+     * depth guard amortizes. Disabled by {@code -Dghcjvm.pureRecAmortize=
+     * false} (legacy per-call checks).
+     */
     void depthCheck() {
+      if (depthProven && pureRecAmortizeEnabled()) {
+        return;
+      }
       m.cb.iload(rec.depth().slot());
       m.cb.ifle(abortLab);
+      if (pureRecAmortizeEnabled()) {
+        depthProven = true;
+      }
     }
 
     /** W16-5a: after a non-tail recursive call, unwind at once if it bailed out. */
@@ -3084,9 +3263,16 @@ final class PureWorkerLowering {
         m.cb.ifeq(arms.get(i));
       }
       m.cb.goto_(dflt);
+      // W21-5: alternatives are disjoint forks: each arm restarts from the
+      // post-scrutinee proof (the scrutinee dominates every arm) and the
+      // join keeps the proof only when every arm preserves it.
+      boolean afterScrut = depthProven;
+      boolean joinProven = true;
       for (int i = 0; i < lits.size(); i++) {
         m.cb.labelBinding(arms.get(i));
+        depthProven = afterScrut;
         altBody(c, lits.get(i), t, tail);
+        joinProven &= depthProven;
         if (!tail) {
           m.cb.goto_(end);
         }
@@ -3094,10 +3280,13 @@ final class PureWorkerLowering {
       m.cb.labelBinding(dflt);
       for (Alt a : c.alts()) {
         if ("default".equals(a.c())) {
+          depthProven = afterScrut;
           altBody(c, a, t, tail);
+          joinProven &= depthProven;
           break;
         }
       }
+      depthProven = afterScrut && joinProven;
       // Tail arms return or loop back, so the join is unreachable on that
       // path; bind it anyway to keep the label table well-formed.
       m.cb.labelBinding(end);
@@ -3173,17 +3362,26 @@ final class PureWorkerLowering {
         m.cb.goto_(arms.get(i));
         m.cb.labelBinding(next);
       }
+      // W21-5: disjoint-constructor forks get the same save/restore
+      // discipline as primitive alternatives (see wordCase).
+      boolean afterScrutData = depthProven;
+      boolean joinProvenData = true;
       for (int i = 0; i < datas.size(); i++) {
         m.cb.labelBinding(arms.get(i));
+        depthProven = afterScrutData;
         dataArm(c, t, datas.get(i), tail);
+        joinProvenData &= depthProven;
         if (!tail) {
           m.cb.goto_(end);
         }
       }
       m.cb.labelBinding(dfltLabel);
       if (dflt != null) {
+        depthProven = afterScrutData;
         altBody(c, dflt, t, tail);
+        joinProvenData &= depthProven;
       }
+      depthProven = afterScrutData && joinProvenData;
       // Tail arms return or loop back; bind the join to keep labels well-formed.
       m.cb.labelBinding(end);
     }
