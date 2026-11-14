@@ -147,6 +147,11 @@ public final class ConcSyncIntrinsic {
     if (ListIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
       return true;
     }
+    // W20-5: the bytestring short-list pack intrinsic shares the same
+    // single call site and gates on its own modules/shapes.
+    if (BytePackIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
+      return true;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {

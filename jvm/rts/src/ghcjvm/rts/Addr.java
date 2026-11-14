@@ -529,6 +529,17 @@ public final class Addr {
    * unchanged (the store itself still goes through the owner's span check).
    */
   private NativeSegment openNative(String op) {
+    // W20-5 single-capability fast path: one instanceof plus one plain
+    // closed read. Refusal parity: non-segment owners miss the instanceof
+    // and take the legacy path (same op-specific STATIC diagnostic);
+    // closed owners miss the plain check (closedPlain is set on every
+    // close path) and refuse below with the identical message.
+    Object fast = owner;
+    if (fast instanceof NativeSegment segFast
+        && RtsSwitchPoints.isSingleCapability()
+        && !segFast.closedPlain()) {
+      return segFast;
+    }
     refuseIfStatic(op);
     require(Profile.NATIVE);
     Object o = owner;
@@ -549,6 +560,11 @@ public final class Addr {
     if (width <= 0) {
       return;
     }
+    // W20-5: skip even the volatile table read when no table was ever
+    // installed (monotonic plain flag, same-thread contract as closedPlain).
+    if (RtsSwitchPoints.isSingleCapability() && !seg.liftedEverPlain()) {
+      return;
+    }
     // W13-3: inlineable 1-volatile-read fast path for the common no-table case.
     if (!seg.hasLiftedCells()) {
       return;
@@ -567,6 +583,17 @@ public final class Addr {
 
   /** Native {@code writeInt8OffAddr#} at {@code this + offset}. */
   public void writeInt8Off(long offset, byte v) {
+    // W20-5 single-capability fast path: like readInt8Off, plus the
+    // lifted-cell scan is skipped only when no table was ever installed
+    // (monotonic plain flag, same-thread contract as closedPlain).
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setByteOpen(byteAddress(offset), v);
+      return;
+    }
     NativeSegment seg = openNative("writeInt8OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
@@ -588,6 +615,19 @@ public final class Addr {
    * stay refused; pure and managed addresses stay refused.
    */
   public byte readInt8Off(long offset) {
+    // W20-5 single-capability fast path: one instanceof plus one plain
+    // closed read instead of profile()/openNative()'s repeated dispatch and
+    // volatile closed read. Refusal parity: STATIC/PURE/MANAGED owners miss
+    // the instanceof and take the legacy path; a closed owner misses the
+    // plain check (closedPlain is set on every close path) and refuses
+    // below; overflow and span behavior are unchanged (addExact throws
+    // identically, FFM still span-checks).
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getByteOpen(byteAddress(offset));
+    }
     if (profile() == Profile.STATIC) {
       long at;
       try {
@@ -1220,6 +1260,13 @@ public final class Addr {
   }
 
   private void requireOpenOwner() {
+    // W20-5 single-capability fast path (message-neutral: only open
+    // segments take it; everything else refuses below identically).
+    if (RtsSwitchPoints.isSingleCapability()
+        && owner instanceof NativeSegment segFast
+        && !segFast.closedPlain()) {
+      return;
+    }
     if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
     }
@@ -1242,6 +1289,11 @@ public final class Addr {
     if (width <= 0
         || profile() != Profile.NATIVE
         || !(owner instanceof NativeSegment seg)) {
+      return;
+    }
+    // W20-5: skip even the volatile table read when no table was ever
+    // installed (monotonic plain flag, same-thread contract as closedPlain).
+    if (RtsSwitchPoints.isSingleCapability() && !seg.liftedEverPlain()) {
       return;
     }
     // W13-3: inlineable fast path (one volatile read) for buffers with no lifted cells.
@@ -1305,6 +1357,14 @@ public final class Addr {
 
   /** Plus-half validation of {@link #plus(long)}, shared by every fused method. */
   private void plusValidate() {
+    // W20-5 single-capability fast path: an open native owner needs neither
+    // the profile dispatch nor the volatile closed read (message-neutral:
+    // every other profile/owner refuses below identically).
+    if (RtsSwitchPoints.isSingleCapability()
+        && owner instanceof NativeSegment segFast
+        && !segFast.closedPlain()) {
+      return;
+    }
     if (profile() == Profile.MANAGED && !(owner instanceof Anchor)) {
       throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
     }
@@ -1834,12 +1894,26 @@ public final class Addr {
   }
 
   private static void requireOpenOwnerStatic(Object owner) {
+    // W20-5 single-capability fast path (message-neutral: only open
+    // segments take it; everything else refuses below identically).
+    if (RtsSwitchPoints.isSingleCapability()
+        && owner instanceof NativeSegment segFast
+        && !segFast.closedPlain()) {
+      return;
+    }
     if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
     }
   }
 
   private static NativeSegment openNativeStatic(Object owner, String op) {
+    // W20-5 single-capability fast path (message-neutral: non-segment
+    // owners still take the legacy path with its op-specific diagnostic).
+    if (RtsSwitchPoints.isSingleCapability()
+        && owner instanceof NativeSegment segFast
+        && !segFast.closedPlain()) {
+      return segFast;
+    }
     refuseIfStaticOwner(owner, op);
     requireOwner(owner, Profile.NATIVE);
     if (!(owner instanceof NativeSegment seg) || seg.isClosed()) {
@@ -2066,6 +2140,20 @@ public final class Addr {
 
   /** 2-lane {@code readInt8OffAddr#} (signed byte, STATIC NUL-terminated). */
   public static byte readInt8Off(Object owner, long base, long offset) {
+    // W20-5 single-capability fast path: identical refusal and value
+    // behavior to the legacy path (openNativeStatic + byteAddressStatic +
+    // FFM span check), with one instanceof plus one plain closed read.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      long at;
+      try {
+        at = Math.addExact(base, offset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("addr+offset overflow");
+      }
+      return seg.getByteOpen(at);
+    }
     if (profileOf(owner) == Profile.STATIC) {
       long at;
       try {
@@ -2203,6 +2291,22 @@ public final class Addr {
 
   /** 2-lane {@code writeInt8OffAddr#}. */
   public static void writeInt8Off(Object owner, long base, long offset, byte v) {
+    // W20-5 single-capability fast path: identical behavior to the legacy
+    // path; the lifted-cell scan is skipped only when no table was ever
+    // installed on this owner.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      long at;
+      try {
+        at = Math.addExact(base, offset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("addr+offset overflow");
+      }
+      seg.setByteOpen(at, v);
+      return;
+    }
     NativeSegment seg = openNativeStatic(owner, "writeInt8OffAddr#");
     long at = byteAddressStatic(base, offset);
     refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
@@ -2379,6 +2483,294 @@ public final class Addr {
           "REFUSED: anchorReferent requires a MANAGED Addr with an opaque anchor");
     }
     return anchor.referent;
+  }
+
+  // ---------------------------------------------------------- W20-5
+  // counted-loop validation hoisting and direct fast lanes. A counted
+  // guest loop over [baseOff, baseOff + n) with no free/parking/foreign
+  // call in its body validates ONCE via validateSpan and then runs every
+  // iteration through a fast lane, so HotSpot C2 sees no per-iteration
+  // profile dispatch, no volatile liveness/lifted reads, and no repeated
+  // exact-add arithmetic. Standalone fast-lane calls without a preceding
+  // validateSpan still fail closed (unsigned bounds check plus, for
+  // native, the FFM span/scope backstop), but the caller contract is
+  // validate-then-run: liveness, writability, and lifted-cell freedom
+  // are the span check's job, enforced once.
+
+  /**
+   * W20-5 one-shot span validation for a counted loop over
+   * {@code [baseOffset, baseOffset + byteLen)} on one owner. Checks, once:
+   * A boxed {@code Addr} carrier is unwrapped first (base applies at the
+   * box's token offset, like the scalar instance paths):
+   * the profile (NATIVE segment or STATIC bytes; PURE/MANAGED/other
+   * refuse), NATIVE liveness ({@code !isClosed()}), NATIVE writability for
+   * {@code write} (read-only segments refuse), the unsigned span
+   * ({@code [baseOffset, baseOffset + byteLen)} inside the extent, with the
+   * same end-exact rule the scalar paths enforce, including zero-length
+   * end-exact acceptance and past-end/negative/overflowing refusal), and
+   * the lifted-cell intersection over the whole span. STATIC writes
+   * refuse; STATIC reads admit the NUL-terminator end (a zero-length span
+   * at {@code bytes.length} validates, matching the scalar NUL rule).
+   *
+   * <p>Refusal types match the scalar family: bounds violations throw
+   * {@link IndexOutOfBoundsException}, lifecycle/profile/writability
+   * violations throw {@link IllegalStateException} with a {@code REFUSED:}
+   * diagnostic. Nothing is mutated before a refusal (fail-closed).
+   */
+  public static void validateSpan(Object owner, long baseOffset, long byteLen, boolean write) {
+    if (byteLen < 0) {
+      throw new IndexOutOfBoundsException(
+          "validateSpan negative length " + byteLen);
+    }
+    if (owner instanceof Addr a) {
+      // A boxed carrier (segment Addr, staticBytes, pure, managedAddr):
+      // validate the underlying carrier at the box's offset, exactly as
+      // the scalar instance paths do. token+base overflow refuses like
+      // the span addExact below.
+      owner = a.owner;
+      try {
+        baseOffset = Math.addExact(a.token, baseOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("validateSpan addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      if (seg.isClosed()) {
+        throw new IllegalStateException("REFUSED: validateSpan over a closed NATIVE carrier");
+      }
+      if (write && seg.segmentOpen().isReadOnly()) {
+        throw new IllegalStateException("REFUSED: validateSpan write over a read-only NATIVE segment");
+      }
+      long size = seg.byteSize();
+      long end;
+      try {
+        end = Math.addExact(baseOffset, byteLen);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("validateSpan addr+len overflow");
+      }
+      // Unsigned form refuses negative bases, past-end ends, and (via the
+      // second comparison) inverted ranges with one branch each.
+      if (Long.compareUnsigned(baseOffset, end) > 0
+          || Long.compareUnsigned(end, size) > 0) {
+        throw new IndexOutOfBoundsException(
+            "validateSpan [" + baseOffset + "," + end + ") over a NATIVE span of " + size + " bytes");
+      }
+      refuseLiftedOn(seg, "validateSpan", baseOffset, byteLen);
+      return;
+    }
+    if (owner instanceof byte[] bytes) {
+      if (write) {
+        throw new IllegalStateException("REFUSED: validateSpan write over a static Addr# byte region");
+      }
+      long end;
+      try {
+        end = Math.addExact(baseOffset, byteLen);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("validateSpan addr+len overflow");
+      }
+      if (Long.compareUnsigned(baseOffset, end) > 0
+          || Long.compareUnsigned(end, bytes.length) > 0) {
+        throw new IndexOutOfBoundsException(
+            "validateSpan [" + baseOffset + "," + end + ") over a static literal of "
+                + bytes.length + " bytes");
+      }
+      return;
+    }
+    throw new IllegalStateException(
+        "REFUSED: validateSpan on a " + profileOf(owner) + " Addr (NATIVE segment or STATIC bytes only)");
+  }
+
+  /**
+   * Single unsigned-bound pre-check shared by the fast lanes: admits
+   * exactly {@code [at, at + width)} inside an extent of {@code size}
+   * bytes, else throws {@link IndexOutOfBoundsException}. The caller runs
+   * this before the direct load/store; the FFM span check behind the
+   * load/store stays as the authoritative backstop.
+   */
+  private static void checkFastSpan(long at, long width, long size, String op) {
+    if (width > size || Long.compareUnsigned(at, size - width) > 0) {
+      throw new IndexOutOfBoundsException(
+          op + " offset " + at + " width " + width + " over " + size + " bytes");
+    }
+  }
+
+  /**
+   * W20-5 direct 1-byte read at an absolute owner offset. The caller must
+   * have validated the span ({@link #validateSpan}); standalone misuse
+   * still fails closed via the unsigned bounds check (plus the FFM
+   * span/scope backstop on native). STATIC serves the NUL-terminator
+   * end exactly like {@link #readInt8Off(Object,long,long)}.
+   */
+  public static byte fastReadWord8(Object owner, long byteOffset) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastReadWord8 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      checkFastSpan(byteOffset, 1, seg.byteSize(), "fastReadWord8");
+      return seg.getByteOpen(byteOffset);
+    }
+    if (owner instanceof byte[] bytes) {
+      if (byteOffset == bytes.length) {
+        return (byte) 0;
+      }
+      checkFastSpan(byteOffset, 1, bytes.length, "fastReadWord8");
+      return bytes[(int) byteOffset];
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastReadWord8 on a " + profileOf(owner) + " Addr (NATIVE segment or STATIC bytes only)");
+  }
+
+  /**
+   * W20-5 direct 1-byte store at an absolute owner offset. The caller must
+   * have validated the span with {@code write=true}; standalone misuse
+   * fails closed (bounds, read-only native, and STATIC writes refuse).
+   */
+  public static void fastWriteWord8(Object owner, long byteOffset, byte v) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastWriteWord8 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      if (seg.segmentOpen().isReadOnly()) {
+        throw new IllegalStateException("REFUSED: fastWriteWord8 over a read-only NATIVE segment");
+      }
+      checkFastSpan(byteOffset, 1, seg.byteSize(), "fastWriteWord8");
+      seg.setByteOpen(byteOffset, v);
+      return;
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastWriteWord8 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+  }
+
+  /**
+   * W20-5 direct zero-extended 1-byte read at an absolute owner offset.
+   * Same contract as {@link #fastReadWord8}.
+   */
+  public static long fastReadWord8AsLong(Object owner, long byteOffset) {
+    return Byte.toUnsignedLong(fastReadWord8(owner, byteOffset));
+  }
+
+  /**
+   * W20-5 direct 4-byte little-endian read at an absolute owner offset.
+   * Same validation contract as {@link #fastReadWord8}; STATIC stays
+   * refused (multi-byte static loads are not served).
+   */
+  public static long fastReadInt32(Object owner, long byteOffset) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastReadInt32 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      checkFastSpan(byteOffset, 4, seg.byteSize(), "fastReadInt32");
+      return seg.getIntOpen(byteOffset);
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastReadInt32 on a " + profileOf(owner) + " Addr (NATIVE segment only)");
+  }
+
+  /**
+   * W20-5 direct 4-byte little-endian store at an absolute owner offset.
+   * Same contract as {@link #fastWriteWord8} for the 4-byte width.
+   */
+  public static void fastWriteInt32(Object owner, long byteOffset, long value) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastWriteInt32 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      if (seg.segmentOpen().isReadOnly()) {
+        throw new IllegalStateException("REFUSED: fastWriteInt32 over a read-only NATIVE segment");
+      }
+      checkFastSpan(byteOffset, 4, seg.byteSize(), "fastWriteInt32");
+      seg.setIntOpen(byteOffset, (int) value);
+      return;
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastWriteInt32 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+  }
+
+  /**
+   * W20-5 direct 8-byte little-endian read at an absolute owner offset.
+   * Same validation contract as {@link #fastReadWord8}; STATIC stays
+   * refused (multi-byte static loads are not served).
+   */
+  public static long fastReadInt64(Object owner, long byteOffset) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastReadInt64 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      checkFastSpan(byteOffset, 8, seg.byteSize(), "fastReadInt64");
+      return seg.getLongOpen(byteOffset);
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastReadInt64 on a " + profileOf(owner) + " Addr (NATIVE segment only)");
+  }
+
+  /**
+   * W20-5 direct 8-byte little-endian store at an absolute owner offset.
+   * Same contract as {@link #fastWriteWord8} for the 8-byte width.
+   */
+  public static void fastWriteInt64(Object owner, long byteOffset, long value) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+      try {
+        byteOffset = Math.addExact(a.token, byteOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("fastWriteInt64 addr+base overflow");
+      }
+    }
+    if (owner instanceof NativeSegment seg) {
+      if (seg.segmentOpen().isReadOnly()) {
+        throw new IllegalStateException("REFUSED: fastWriteInt64 over a read-only NATIVE segment");
+      }
+      checkFastSpan(byteOffset, 8, seg.byteSize(), "fastWriteInt64");
+      seg.setLongOpen(byteOffset, value);
+      return;
+    }
+    throw new IllegalStateException(
+        "REFUSED: fastWriteInt64 on a " + profileOf(owner) + " Addr (writable NATIVE segment only)");
+  }
+
+  /**
+   * W20-5 lane-level {@code plusAddr#} carrier validation: the exact
+   * anchor-shape and open-owner checks of {@link #plus(long)} for a
+   * caller that tracks {@code (owner, offset)} lanes instead of a boxed
+   * {@code Addr}. The offset arithmetic itself stays wrapping (matching
+   * {@code plusAddr#}); overflow is refused exactly once at use, same as
+   * the unfused composition.
+   */
+  public static void validatePlusLane(Object owner) {
+    if (owner instanceof Addr a) {
+      owner = a.owner;
+    }
+    if (profileOf(owner) == Profile.MANAGED && !(owner instanceof Anchor)) {
+      throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+    }
+    if (profileOf(owner) == Profile.NATIVE) {
+      requireOpenOwnerStatic(owner);
+    }
   }
 
 }

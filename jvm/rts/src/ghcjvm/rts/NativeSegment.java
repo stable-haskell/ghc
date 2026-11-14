@@ -44,6 +44,17 @@ public final class NativeSegment implements AutoCloseable {
    * extra object or pointer chase per byte read/write.
    */
   private volatile int closed;
+  /**
+   * W20-5 plain liveness mirror of {@link #closed} for the
+   * {@code SP_SINGLE_CAPABILITY} scalar fast path. Written on every
+   * close-claim path and cleared on the close-restore path, always under
+   * this segment's monitor or on the single capability thread that also
+   * owns the guest loop, so a same-thread plain read agrees with the
+   * volatile flag. Multi-threaded callers must keep using
+   * {@link #isClosed()}: a racing {@code free()} from another thread is
+   * outside the single-capability guest contract.
+   */
+  private boolean closedPlain;
   private static final VarHandle VH_CLOSED;
   static {
     try {
@@ -178,16 +189,28 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   boolean markClosedExternal() {
-    return externalBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
+    boolean claimed = externalBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
+    if (claimed) {
+      closedPlain = true;
+    }
+    return claimed;
   }
 
   boolean markClosedLibcHeap() {
-    return libcHeapBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
+    boolean claimed = libcHeapBorrow && VH_CLOSED.compareAndSet(this, 0, 1);
+    if (claimed) {
+      closedPlain = true;
+    }
+    return claimed;
   }
 
   /** D-111/D-137: mark the old realloc input closed without freeing (C already handled it). */
   boolean markClosedForRealloc() {
-    return VH_CLOSED.compareAndSet(this, 0, 1);
+    boolean claimed = VH_CLOSED.compareAndSet(this, 0, 1);
+    if (claimed) {
+      closedPlain = true;
+    }
+    return claimed;
   }
 
   /**
@@ -214,7 +237,11 @@ public final class NativeSegment implements AutoCloseable {
         throw new IllegalStateException(
             "NativeSegment.close while NativeOpLease active (" + leased + " leases)");
       }
-      return VH_CLOSED.compareAndSet(this, 0, 1);
+      boolean claimed = VH_CLOSED.compareAndSet(this, 0, 1);
+      if (claimed) {
+        closedPlain = true;
+      }
+      return claimed;
     }
   }
 
@@ -363,6 +390,17 @@ public final class NativeSegment implements AutoCloseable {
    */
   private volatile StablePtrCellTable liftedCells;
 
+  /**
+   * W20-5 monotonic plain mirror: true once a lifted-cell table has ever
+   * been installed on this owner. Set before the volatile
+   * {@link #liftedCells} release, so a same-thread plain read under
+   * {@code SP_SINGLE_CAPABILITY} agrees with {@link #hasLiftedCells()}.
+   * Installing a lifted table while guest code runs on another thread is
+   * outside the single-capability guest contract (same discipline as
+   * pin/shrink lifecycle ops).
+   */
+  private boolean liftedEverInstalled;
+
   /** Acquire the published lifted table (null when none installed). */
   StablePtrCellTable liftedCells() {
     return liftedCells;
@@ -379,6 +417,9 @@ public final class NativeSegment implements AutoCloseable {
 
   /** Release-publish a completed immutable lifted table for this source owner. */
   void setLiftedCells(StablePtrCellTable table) {
+    if (table != null) {
+      liftedEverInstalled = true;
+    }
     liftedCells = table;
   }
 
@@ -550,6 +591,25 @@ public final class NativeSegment implements AutoCloseable {
     return closed != 0;
   }
 
+  /**
+   * W20-5 plain liveness read for the {@code SP_SINGLE_CAPABILITY} scalar
+   * fast path. The caller must already hold the single-capability
+   * speculation; every other caller uses {@link #isClosed()}.
+   */
+  boolean closedPlain() {
+    return closedPlain;
+  }
+
+  /**
+   * W20-5 plain lifted-table read for the {@code SP_SINGLE_CAPABILITY}
+   * scalar fast path. True once a table was ever installed; false means no
+   * table can be installed on this thread's observation. Same contract as
+   * {@link #closedPlain()}.
+   */
+  boolean liftedEverPlain() {
+    return liftedEverInstalled;
+  }
+
   private void requireOpen() {
     if (closed != 0) {
       throw new IllegalStateException("use-after-close");
@@ -574,6 +634,7 @@ public final class NativeSegment implements AutoCloseable {
           "REFUSED: NativeSegment close with " + leased + " in-flight safe-io leases");
     }
     if (VH_CLOSED.compareAndSet(this, 0, 1)) {
+      closedPlain = true;
       try {
         arena.close();
       } catch (RuntimeException | Error failure) {
@@ -583,6 +644,7 @@ public final class NativeSegment implements AutoCloseable {
         // the scope before a cleanup failure, keep the owner revoked.
         if (arena.scope().isAlive()) {
           VH_CLOSED.setRelease(this, 0);
+          closedPlain = false;
         }
         throw failure;
       }
