@@ -1887,5 +1887,400 @@ class DumbbellSubParityTests(unittest.TestCase):
         self.assertIn("dashed", svg)
 
 
+class AbWarmMetricTests(unittest.TestCase):
+    """Paired warm A/B metrics: geomeans and per-cell deltas."""
+
+    def test_pct_change_sign_convention(self) -> None:
+        self.assertAlmostEqual(dash.ab_pct_change(10.0, 9.57), -4.3, places=1)
+        self.assertAlmostEqual(dash.ab_pct_change(10.0, 11.0), 10.0)
+
+    def test_paired_geomean_and_cell_deltas(self) -> None:
+        base = {
+            "a:default": {"ratio": 10.0},
+            "b:default": {"ratio": 40.0},
+            "base-only:default": {"ratio": 5.0},
+        }
+        exp = {
+            "a:default": {"ratio": 5.0},
+            "b:default": {"ratio": 20.0},
+            "exp-only:default": {"ratio": 7.0},
+        }
+        metric = dash.ab_warm_metric(base, exp)
+        self.assertEqual(metric["paired"], 2)
+        self.assertNotIn("base-only:default", metric["cells"])
+        self.assertNotIn("exp-only:default", metric["cells"])
+        self.assertAlmostEqual(
+            metric["base_geomean"], dash.geomean([10.0, 40.0]))
+        self.assertAlmostEqual(
+            metric["exp_geomean"], dash.geomean([5.0, 20.0]))
+        self.assertAlmostEqual(metric["pct_change"], -50.0)
+        self.assertAlmostEqual(
+            metric["cells"]["a:default"]["pct_change"], -50.0)
+        self.assertAlmostEqual(
+            metric["cells"]["b:default"]["pct_change"], -50.0)
+
+    def test_unpaired_and_nonpositive_ratios_ignored(self) -> None:
+        metric = dash.ab_warm_metric(
+            {"a:default": {"ratio": 10.0}, "zero:default": {"ratio": 0.0}},
+            {"a:default": {"ratio": 20.0}, "zero:default": {"ratio": 5.0}},
+        )
+        self.assertEqual(metric["paired"], 1)
+        self.assertIn("a:default", metric["cells"])
+        self.assertNotIn("zero:default", metric["cells"])
+
+    def test_empty_pairing_has_none_geomeans(self) -> None:
+        metric = dash.ab_warm_metric(
+            {"a:default": {"ratio": 10.0}},
+            {"b:default": {"ratio": 10.0}},
+        )
+        self.assertEqual(metric["paired"], 0)
+        self.assertIsNone(metric["base_geomean"])
+        self.assertIsNone(metric["exp_geomean"])
+        self.assertIsNone(metric["pct_change"])
+        self.assertEqual(metric["cells"], {})
+
+    def test_graalvm_runtime_pairs_graal_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base_path = tmp_path / "base.json"
+            exp_path = tmp_path / "exp.json"
+
+            def cell(ratio: float) -> dict:
+                return {
+                    "benchmark": "fib", "variant": "default",
+                    "mode": "warm-jit", "runtime": "graalvm",
+                    "blocks": 3, "native_blocks": 3, "jvm_blocks": 3,
+                    "native_mean_ns": 1_000_000.0,
+                    "jvm_mean_ns": 1_000_000.0 * ratio,
+                    "ratio": ratio, "classification": "regression",
+                }
+
+            base_path.write_text(
+                json.dumps({"cells": [cell(10.0)]}), encoding="utf-8")
+            exp_path.write_text(
+                json.dumps({"cells": [cell(9.0)]}), encoding="utf-8")
+            metric = dash.ab_compute_warm_metric(
+                base_path, exp_path, "graalvm")
+            self.assertEqual(metric["paired"], 1)
+            self.assertAlmostEqual(metric["pct_change"], -10.0)
+            temurin_metric = dash.ab_compute_warm_metric(
+                base_path, exp_path, "temurin")
+            self.assertEqual(temurin_metric["paired"], 0)
+
+
+class AbNofibMetricTests(unittest.TestCase):
+    """Paired NoFib A/B metrics over common byte-identical benchmarks."""
+
+    def _result(self, benchmark: str, ratio: float,
+                ok: bool = True) -> dict:
+        return {
+            "benchmark": benchmark, "category": "shootout", "ok": ok,
+            "status": (
+                "ok (byte-identical)" if ok else "blocked: jvm-run-failed"),
+            "ratio_jvm_native": ratio,
+        }
+
+    def test_pairs_on_common_benchmarks_only(self) -> None:
+        base = {"results": [
+            self._result("fasta", 6.0),
+            self._result("k-nucleotide", 30.0),
+            self._result("base-only", 5.0),
+        ]}
+        exp = {"results": [
+            self._result("fasta", 5.4),
+            self._result("k-nucleotide", 30.0),
+            self._result("exp-only", 7.0),
+        ]}
+        metric = dash.ab_nofib_metric(base, exp)
+        self.assertEqual(metric["paired"], 2)
+        self.assertIn("fasta", metric["benchmarks"])
+        self.assertIn("k-nucleotide", metric["benchmarks"])
+        self.assertNotIn("base-only", metric["benchmarks"])
+        self.assertNotIn("exp-only", metric["benchmarks"])
+        self.assertAlmostEqual(
+            metric["benchmarks"]["fasta"]["pct_change"], -10.0)
+        self.assertAlmostEqual(
+            metric["base_geomean"], dash.geomean([6.0, 30.0]))
+        self.assertAlmostEqual(
+            metric["pct_change"],
+            (dash.geomean([5.4, 30.0]) / dash.geomean([6.0, 30.0]) - 1.0)
+            * 100.0,
+        )
+
+    def test_oracle_failed_results_never_paired(self) -> None:
+        base = {"results": [self._result("fasta", 6.0)]}
+        exp = {"results": [self._result("fasta", 0.5, ok=False)]}
+        metric = dash.ab_nofib_metric(base, exp)
+        self.assertEqual(metric["paired"], 0)
+        self.assertIsNone(metric["pct_change"])
+
+
+class AbUpsertTests(unittest.TestCase):
+    """A/B upsert: id-keyed replacement with id ordering."""
+
+    def _entry(self, exp_id: str, **overrides) -> dict:
+        entry = {
+            "id": exp_id, "label": exp_id, "commit": "abc1234",
+            "timestamp": "2026-11-14T00:00:00Z",
+            "verdict": "opt-in", "notes": "n",
+        }
+        entry.update(overrides)
+        return entry
+
+    def test_upsert_orders_by_id(self) -> None:
+        history: dict = {
+            "schema_version": 1, "scale": "log10", "snapshots": []}
+        dash.upsert_ab_experiment(history, self._entry("iso-02b-x"))
+        dash.upsert_ab_experiment(history, self._entry("iso-01-x"))
+        self.assertEqual(
+            [e["id"] for e in history["ab_experiments"]],
+            ["iso-01-x", "iso-02b-x"],
+        )
+
+    def test_upsert_replaces_same_id_keeping_single_row(self) -> None:
+        history: dict = {
+            "schema_version": 1, "scale": "log10", "snapshots": []}
+        dash.upsert_ab_experiment(history, self._entry("iso-01-x"))
+        dash.upsert_ab_experiment(
+            history, self._entry("iso-01-x", verdict="promote"))
+        self.assertEqual(len(history["ab_experiments"]), 1)
+        self.assertEqual(
+            history["ab_experiments"][0]["verdict"], "promote")
+
+    def test_upsert_rejects_bad_verdict(self) -> None:
+        history: dict = {
+            "schema_version": 1, "scale": "log10", "snapshots": []}
+        with self.assertRaises(ValueError):
+            dash.upsert_ab_experiment(
+                history, self._entry("iso-01-x", verdict="maybe"))
+
+    def test_key_deltas_pick_winner_and_loser(self) -> None:
+        entry = {
+            "temurin_warm": {"cells": {
+                "win:default": {
+                    "base_ratio": 10.0, "exp_ratio": 8.0,
+                    "pct_change": -20.0},
+                "lose:default": {
+                    "base_ratio": 10.0, "exp_ratio": 12.0,
+                    "pct_change": 20.0},
+            }},
+        }
+        deltas = dash.ab_key_deltas(entry)
+        assert deltas is not None
+        (winner, winner_pct), (loser, loser_pct) = deltas
+        self.assertEqual(winner, "win:default")
+        self.assertAlmostEqual(winner_pct, -20.0)
+        self.assertEqual(loser, "lose:default")
+        self.assertAlmostEqual(loser_pct, 20.0)
+        self.assertIsNone(dash.ab_key_deltas({}))
+
+
+class AbCliIngestTests(unittest.TestCase):
+    """--ingest-ab end to end: metrics, idempotence, snapshots untouched."""
+
+    def _write_warm(self, path: Path, ratio: float) -> None:
+        path.write_text(json.dumps({"cells": [{
+            "benchmark": "fib", "variant": "default", "mode": "warm-jit",
+            "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+            "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+            "jvm_mean_ns": 1_000_000.0 * ratio, "ratio": ratio,
+            "classification": "regression",
+        }]}), encoding="utf-8")
+
+    def test_ingest_ab_roundtrip_and_idempotent_reingest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            base_path = tmp_path / "base.json"
+            exp_path = tmp_path / "exp.json"
+            self._write_warm(base_path, 10.0)
+            self._write_warm(exp_path, 9.0)
+            argv = [
+                "--history", str(history_path),
+                "--ingest-ab", "iso-99-demo",
+                "--ab-label", "demo",
+                "--ab-commit", "deadbee",
+                "--ab-verdict", "promote",
+                "--ab-notes", "demo notes",
+                "--ab-timestamp", "2026-11-14T00:00:00Z",
+                "--ab-base-temurin-warm", str(base_path),
+                "--ab-exp-temurin-warm", str(exp_path),
+            ]
+            self.assertEqual(dash.main(argv), 0)
+            self.assertEqual(dash.main(argv), 0)
+            history = dash.load_history(history_path)
+            self.assertEqual(history["snapshots"], [])
+            (entry,) = history["ab_experiments"]
+            self.assertEqual(entry["id"], "iso-99-demo")
+            self.assertEqual(entry["verdict"], "promote")
+            self.assertEqual(entry["temurin_warm"]["paired"], 1)
+            self.assertAlmostEqual(
+                entry["temurin_warm"]["pct_change"], -10.0)
+            self.assertNotIn("graal_warm", entry)
+
+    def test_ingest_ab_rejects_half_metric_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            base_path = tmp_path / "base.json"
+            self._write_warm(base_path, 10.0)
+            rc = dash.main([
+                "--history", str(tmp_path / "perf-history.json"),
+                "--ingest-ab", "iso-99-demo",
+                "--ab-base-temurin-warm", str(base_path),
+            ])
+            self.assertEqual(rc, 2)
+
+    def test_ingest_ab_rejects_bad_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with self.assertRaises(SystemExit) as ctx:
+                dash.main([
+                    "--history", str(tmp_path / "perf-history.json"),
+                    "--ingest-ab", "iso-99-demo",
+                    "--ab-verdict", "maybe",
+                ])
+            self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_load_history_validates_ab_verdicts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bad = tmp_path / "bad.json"
+            bad.write_text(json.dumps({
+                "schema_version": 1, "scale": "log10", "snapshots": [],
+                "ab_experiments": [{"id": "x", "verdict": "maybe"}],
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                dash.load_history(bad)
+
+
+class AbRenderTests(unittest.TestCase):
+    """A/B Markdown + HTML rendering, and silence when absent."""
+
+    def _history(self) -> dict:
+        history = _two_snapshot_history()
+        dash.upsert_ab_experiment(history, {
+            "id": "iso-99-demo", "label": "demo `flag`",
+            "commit": "deadbee", "timestamp": "2026-11-14T00:00:00Z",
+            "verdict": "promote", "notes": "speeds up `fib:default`",
+            "temurin_warm": {
+                "paired": 1, "base_geomean": 10.0, "exp_geomean": 9.0,
+                "pct_change": -10.0,
+                "cells": {"fib:default": {
+                    "base_ratio": 10.0, "exp_ratio": 9.0,
+                    "pct_change": -10.0}},
+            },
+            "temurin_nofib": {
+                "paired": 1, "base_geomean": 6.0, "exp_geomean": 5.4,
+                "pct_change": -10.0,
+                "benchmarks": {"fasta": {
+                    "base_ratio": 6.0, "exp_ratio": 5.4,
+                    "pct_change": -10.0}},
+            },
+        })
+        return history
+
+    def test_markdown_section_columns_and_verdict(self) -> None:
+        md = dash.render_markdown(self._history())
+        self.assertIn("## Isolated & Feature-Toggle A/B Experiments", md)
+        for column in (
+            "Temurin Warm (Base -> Exp, Δ%)",
+            "GraalVM Warm (Base -> Exp, Δ%)",
+            "Temurin NoFib (Base -> Exp, Δ%)",
+            "GraalVM NoFib (Base -> Exp, Δ%)",
+            "Verdict",
+            "Key Cell Deltas / Notes",
+        ):
+            self.assertIn(column, md)
+        self.assertIn("`iso-99-demo`", md)
+        self.assertIn("**PROMOTE**", md)
+        self.assertIn("`fib:default` -10.0%", md)
+        self.assertIn("speeds up `fib:default`", md)
+
+    def test_html_section_badges_chart_and_code(self) -> None:
+        html = dash.render_html(self._history())
+        self.assertIn("Isolated &amp; Feature-Toggle A/B Experiments", html)
+        self.assertIn("PROMOTE", html)
+        self.assertIn("background:#dcfce7", html)
+        self.assertIn("<code>flag</code>", html)
+        self.assertIn("<code>fib:default</code>", html)
+        self.assertIn("A/B percent change diverging chart", html)
+        self.assertIn("-10.0%", html)
+        svg = dash.svg_ab_diverging(
+            self._history()["ab_experiments"])
+        self.assertIn("<svg", svg)
+        self.assertIn("<rect", svg)
+        # Speedup bar sits left of the 0% center line.
+        rect_x = float(__import__("re").search(
+            r'<rect x="([0-9.]+)"', svg).group(1))  # type: ignore[union-attr]
+        center = float(__import__("re").search(
+            r'<line x1="([0-9.]+)"[^>]*stroke-dasharray', svg).group(1))  # type: ignore[union-attr]
+        self.assertLess(rect_x, center)
+
+    def test_reject_and_opt_in_badges(self) -> None:
+        for verdict, color in (
+            ("reject", "#fee2e2"), ("opt-in", "#fef3c7")):
+            badge = dash._ab_verdict_badge_html(verdict)
+            self.assertIn(verdict.upper(), badge)
+            self.assertIn(color, badge)
+
+    def test_no_ab_section_when_absent_or_empty(self) -> None:
+        plain = _two_snapshot_history()
+        self.assertNotIn("ab_experiments", plain)
+        for history in (plain, {**plain, "ab_experiments": []}):
+            self.assertNotIn(
+                "Isolated & Feature-Toggle A/B",
+                dash.render_markdown(history),
+            )
+            self.assertNotIn(
+                "Isolated &amp; Feature-Toggle A/B",
+                dash.render_html(history),
+            )
+            self.assertEqual(dash.render_ab_markdown([]), "")
+            self.assertEqual(
+                dash.render_ab_html([]), "")
+
+    def test_cli_render_flag_emits_ab_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            base_path = tmp_path / "base.json"
+            exp_path = tmp_path / "exp.json"
+            base_path.write_text(json.dumps({"cells": [{
+                "benchmark": "fib", "variant": "default",
+                "mode": "warm-jit", "runtime": "graalvm",
+                "blocks": 3, "native_blocks": 3, "jvm_blocks": 3,
+                "native_mean_ns": 1_000_000.0,
+                "jvm_mean_ns": 25_000_000.0, "ratio": 25.0,
+                "classification": "regression",
+            }]}), encoding="utf-8")
+            exp_path.write_text(json.dumps({"cells": [{
+                "benchmark": "fib", "variant": "default",
+                "mode": "warm-jit", "runtime": "graalvm",
+                "blocks": 3, "native_blocks": 3, "jvm_blocks": 3,
+                "native_mean_ns": 1_000_000.0,
+                "jvm_mean_ns": 20_000_000.0, "ratio": 20.0,
+                "classification": "regression",
+            }]}), encoding="utf-8")
+            md_out = tmp_path / "PERF-DASHBOARD.md"
+            html_out = tmp_path / "perf-dashboard.html"
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-ab", "iso-99-graal",
+                "--ab-verdict", "reject",
+                "--ab-base-graal-warm", str(base_path),
+                "--ab-exp-graal-warm", str(exp_path),
+                "--render",
+                "--md-out", str(md_out),
+                "--html-out", str(html_out),
+            ])
+            self.assertEqual(rc, 0)
+            md_text = md_out.read_text(encoding="utf-8")
+            html_text = html_out.read_text(encoding="utf-8")
+            self.assertIn(
+                "## Isolated & Feature-Toggle A/B Experiments", md_text)
+            self.assertIn("**REJECT**", md_text)
+            self.assertIn("Isolated &amp; Feature-Toggle A/B", html_text)
+
+
 if __name__ == "__main__":
     unittest.main()

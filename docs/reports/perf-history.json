@@ -20443,5 +20443,1285 @@
         }
       }
     }
+  ],
+  "ab_experiments": [
+    {
+      "id": "iso-01-scalar-return-abi",
+      "label": "ISO-01 \u00b7 Scalar Product/Sum Return ABI (`-Dghcjvm.codegen.scalarReturnAbi=true`)",
+      "commit": "d75ab3334",
+      "timestamp": "2026-11-14T13:41:30Z",
+      "verdict": "opt-in",
+      "notes": "Speeds up `tail-sum:int64` (`-8.4%`), but polymorphic return guards bloat mixed callers (`rb-tree-map`, `json-parse-render`); superseded by Wave 23 static `$unboxed` sibling workers.",
+      "temurin_warm": {
+        "paired": 8,
+        "base_geomean": 14.406180933970939,
+        "exp_geomean": 15.179798655169702,
+        "pct_change": 5.37004029551309,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 13.3968165481477,
+            "pct_change": 9.184793526244217
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 26.50257848114024,
+            "pct_change": 8.621972166180791
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 11.86458505884336,
+            "pct_change": 10.541185380305551
+          },
+          "nqueens:default": {
+            "base_ratio": 9.467790249290443,
+            "exp_ratio": 9.99579962287012,
+            "pct_change": 5.576901892384534
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 12.881692937061336,
+            "pct_change": 4.505550807061409
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 16.335263798790248,
+            "pct_change": -8.591368978301162
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 18.4229905596546,
+            "pct_change": 5.2438722577907715
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 17.270663761766276,
+            "pct_change": 9.204595610828491
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 8,
+        "base_geomean": 14.444204588032365,
+        "exp_geomean": 15.084675312071788,
+        "pct_change": 4.4341017197311094,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 12.361239783230944,
+            "pct_change": 0.584362388276527
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 26.367594026388296,
+            "pct_change": 5.190276407570882
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 11.8208717608856,
+            "pct_change": 11.275928793135549
+          },
+          "nqueens:default": {
+            "base_ratio": 9.483689170283531,
+            "exp_ratio": 10.095231276419062,
+            "pct_change": 6.4483567012271426
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 13.049214814449476,
+            "pct_change": 7.595886540703156
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 16.603685071456795,
+            "pct_change": -7.101922180103881
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 18.443399177101593,
+            "pct_change": 5.017601435180796
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 17.24882780945329,
+            "pct_change": 7.554340179239438
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 10,
+        "base_geomean": 27.32464712166925,
+        "exp_geomean": 31.68434155663586,
+        "pct_change": 15.955171957222625,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 51.08587316864506,
+            "pct_change": 9.76867206619323
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 27.92001820512344,
+            "pct_change": 16.165955772676057
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 18.19930406348793,
+            "pct_change": 35.91125420961199
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 25.00399086741039,
+            "pct_change": 18.980158347064435
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 41.28789149666862,
+            "pct_change": 15.979252890044048
+          },
+          "rewrite": {
+            "base_ratio": 38.79962334588846,
+            "exp_ratio": 42.911689140668635,
+            "pct_change": 10.598210601484936
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 44.99920351481205,
+            "pct_change": 11.197993026327913
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 30.622791937078265,
+            "pct_change": 13.668525652196294
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 31.686156678728057,
+            "pct_change": 14.58731684116026
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 20.307139028524244,
+            "pct_change": 14.71279625791697
+          }
+        }
+      },
+      "graal_nofib": {
+        "paired": 10,
+        "base_geomean": 34.70933532343989,
+        "exp_geomean": 38.97636069753963,
+        "pct_change": 12.293595755543429,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 61.39937961724796,
+            "exp_ratio": 66.64826810857112,
+            "pct_change": 8.54876470095256
+          },
+          "boyer": {
+            "base_ratio": 29.093071086446976,
+            "exp_ratio": 33.068079580763346,
+            "pct_change": 13.663076278558052
+          },
+          "bspt": {
+            "base_ratio": 14.684398803243385,
+            "exp_ratio": 17.823734742106364,
+            "pct_change": 21.378716152612153
+          },
+          "cichelli": {
+            "base_ratio": 28.982701073439536,
+            "exp_ratio": 32.71145974179926,
+            "pct_change": 12.865462949472462
+          },
+          "parser": {
+            "base_ratio": 48.38742581894312,
+            "exp_ratio": 54.68050310490306,
+            "pct_change": 13.005604616181653
+          },
+          "rewrite": {
+            "base_ratio": 60.845748155701784,
+            "exp_ratio": 68.2542856687238,
+            "pct_change": 12.175932974090253
+          },
+          "scs": {
+            "base_ratio": 56.83210732396174,
+            "exp_ratio": 64.27709353053842,
+            "pct_change": 13.09996506752389
+          },
+          "sorting": {
+            "base_ratio": 32.44639453877876,
+            "exp_ratio": 34.32771388216303,
+            "pct_change": 5.7982385104014655
+          },
+          "symalg": {
+            "base_ratio": 29.4825448363139,
+            "exp_ratio": 32.92178378447428,
+            "pct_change": 11.665339499201721
+          },
+          "treejoin": {
+            "base_ratio": 20.85578135644813,
+            "exp_ratio": 23.22573577478144,
+            "pct_change": 11.363536938886142
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-02a-bounded-direct-tail",
+      "label": "ISO-02a \u00b7 Depth-Bounded Direct Cross-Function Tail Calls (`-Dghcjvm.codegen.boundedDirectTail=true`, `tailBudget=24`)",
+      "commit": "5fa39064d",
+      "timestamp": "2026-11-14T13:41:30Z",
+      "verdict": "promote",
+      "notes": "Across-the-board winner: `tail-sum:int64` `-17.5%`, `json-parse-render` `-5.2%`, `rewrite` `-8.5%` (faster on 9/10 NoFib); queued for Wave 22A promotion.",
+      "temurin_warm": {
+        "paired": 8,
+        "base_geomean": 14.406180933970939,
+        "exp_geomean": 13.992693979284304,
+        "pct_change": -2.870205202765419,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 12.19927317865064,
+            "pct_change": -0.5752509639774472
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 24.613301052379978,
+            "pct_change": 0.8786863411042845
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 10.175882989354474,
+            "pct_change": -5.192287605868529
+          },
+          "nqueens:default": {
+            "base_ratio": 9.467790249290443,
+            "exp_ratio": 9.347968861644524,
+            "pct_change": -1.2655686753822892
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 12.359598313056692,
+            "pct_change": 0.26994400276989516
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 14.748822326261276,
+            "pct_change": -17.468755042348725
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 17.581559464328617,
+            "pct_change": 0.4370811766428062
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 16.054560224398994,
+            "pct_change": 1.5150188319039026
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 8,
+        "base_geomean": 14.444204588032365,
+        "exp_geomean": 13.874549149880622,
+        "pct_change": -3.943833907086358,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 11.496030393012292,
+            "pct_change": -6.455913213006726
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 24.37011558905291,
+            "pct_change": -2.778418374789293
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 10.239185525257737,
+            "pct_change": -3.613294987397453
+          },
+          "nqueens:default": {
+            "base_ratio": 9.483689170283531,
+            "exp_ratio": 9.260223040013358,
+            "pct_change": -2.3563206918504775
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 12.277146573327558,
+            "pct_change": 1.229881531616428
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 15.285033516286077,
+            "pct_change": -14.479814151818339
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 17.390739351299867,
+            "pct_change": -0.9762942112422901
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 15.840788811444153,
+            "pct_change": -1.2254277592237517
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 10,
+        "base_geomean": 27.32464712166925,
+        "exp_geomean": 26.631565979804783,
+        "pct_change": -2.5364687740645486,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 45.77968349016253,
+            "pct_change": -1.632785100166012
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 23.31501712503597,
+            "pct_change": -2.993929721395805
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 12.923524570463004,
+            "pct_change": -3.487934096105394
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 20.768722854523396,
+            "pct_change": -1.1731388400793796
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 35.355769382443405,
+            "pct_change": -0.684303080496651
+          },
+          "rewrite": {
+            "base_ratio": 38.79962334588846,
+            "exp_ratio": 35.48400778086035,
+            "pct_change": -8.545483896764328
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 40.823432089265104,
+            "pct_change": 0.8792014569467765
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 25.98256176489561,
+            "pct_change": -3.5555120332833923
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 27.111846315304476,
+            "pct_change": -1.9548582246881385
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 17.362978260869564,
+            "pct_change": -1.9184443031551757
+          }
+        }
+      },
+      "graal_nofib": {
+        "paired": 10,
+        "base_geomean": 34.70933532343989,
+        "exp_geomean": 34.32974619004484,
+        "pct_change": -1.0936225942036581,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 61.39937961724796,
+            "exp_ratio": 60.70177409690121,
+            "pct_change": -1.1361768224621982
+          },
+          "boyer": {
+            "base_ratio": 29.093071086446976,
+            "exp_ratio": 28.966214396493278,
+            "pct_change": -0.43603746602328686
+          },
+          "bspt": {
+            "base_ratio": 14.684398803243385,
+            "exp_ratio": 13.848473461719118,
+            "pct_change": -5.692608548193567
+          },
+          "cichelli": {
+            "base_ratio": 28.982701073439536,
+            "exp_ratio": 29.24009590243626,
+            "pct_change": 0.8880981394539633
+          },
+          "parser": {
+            "base_ratio": 48.38742581894312,
+            "exp_ratio": 49.73815252144734,
+            "pct_change": 2.791482869037898
+          },
+          "rewrite": {
+            "base_ratio": 60.845748155701784,
+            "exp_ratio": 56.85075340827553,
+            "pct_change": -6.56577471478077
+          },
+          "scs": {
+            "base_ratio": 56.83210732396174,
+            "exp_ratio": 56.498479580184515,
+            "pct_change": -0.587040951825768
+          },
+          "sorting": {
+            "base_ratio": 32.44639453877876,
+            "exp_ratio": 33.55543943197612,
+            "pct_change": 3.4180836082476462
+          },
+          "symalg": {
+            "base_ratio": 29.4825448363139,
+            "exp_ratio": 29.352959211047377,
+            "pct_change": -0.4395333780919386
+          },
+          "treejoin": {
+            "base_ratio": 20.85578135644813,
+            "exp_ratio": 20.29339217263393,
+            "pct_change": -2.696562522412149
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-02b-immediate-return-cont",
+      "label": "ISO-02b \u00b7 Immediate-Return Continuation Bypass (`-Dghcjvm.codegen.immediateReturnCont=true`)",
+      "commit": "5fa39064d",
+      "timestamp": "2026-11-14T13:41:30Z",
+      "verdict": "opt-in",
+      "notes": "Speeds up tight scalar loops (`tail-sum:int64` `-18.2%`, `rewrite` `-16.0%`), but caller bytecode duplication hits C2 inline budgets on `thunk-sieve` and `opaque-pap`.",
+      "temurin_warm": {
+        "paired": 8,
+        "base_geomean": 14.406180933970939,
+        "exp_geomean": 14.421183332321778,
+        "pct_change": 0.1041386223010976,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 12.067467054597142,
+            "pct_change": -1.6494781423936233
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 26.78453322092621,
+            "pct_change": 9.777575947109085
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 10.820735935107708,
+            "pct_change": 0.8157445896116888
+          },
+          "nqueens:default": {
+            "base_ratio": 9.467790249290443,
+            "exp_ratio": 9.370400238140421,
+            "pct_change": -1.0286456352085027
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 12.383100209658577,
+            "pct_change": 0.4606082781404286
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 14.610136910008839,
+            "pct_change": -18.244808872789385
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 17.3686301008566,
+            "pct_change": -0.7793071538303886
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 18.16530943096244,
+            "pct_change": 14.861553552180617
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 8,
+        "base_geomean": 14.444204588032365,
+        "exp_geomean": 14.151132318036451,
+        "pct_change": -2.028995561574476,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 12.370823644546224,
+            "pct_change": 0.6623470076609683
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 25.365182894722473,
+            "pct_change": 1.1912803706769948
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 10.907929201981043,
+            "pct_change": 2.6819322392573897
+          },
+          "nqueens:default": {
+            "base_ratio": 9.483689170283531,
+            "exp_ratio": 9.327116180664543,
+            "pct_change": -1.6509713341259502
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 12.451044087032283,
+            "pct_change": 2.663734634683257
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 14.601392645095734,
+            "pct_change": -18.304803759810817
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 17.49248568944408,
+            "pct_change": -0.39694567119744617
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 15.839871190968442,
+            "pct_change": -1.2311495430974317
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 10,
+        "base_geomean": 27.32464712166925,
+        "exp_geomean": 28.535434726984743,
+        "pct_change": 4.4311189085962654,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 48.76563269325455,
+            "pct_change": 4.783150628259403
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 25.31011959436264,
+            "pct_change": 5.307031385113414
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 14.621187696533777,
+            "pct_change": 9.19010699188274
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 22.616954575719465,
+            "pct_change": 7.621573332711895
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 37.70075781496684,
+            "pct_change": 5.902858350641305
+          },
+          "rewrite": {
+            "base_ratio": 38.79962334588846,
+            "exp_ratio": 32.573456922417485,
+            "pct_change": -16.04697645635974
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 42.71730244358735,
+            "pct_change": 5.559163900801467
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 28.70798208782122,
+            "pct_change": 6.5609564626667005
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 30.881726733728595,
+            "pct_change": 11.678239860989525
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 18.858107226242442,
+            "pct_change": 6.527374881084347
+          }
+        }
+      },
+      "graal_nofib": {
+        "paired": 10,
+        "base_geomean": 34.70933532343989,
+        "exp_geomean": 36.68671218548374,
+        "pct_change": 5.696959747622987,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 61.39937961724796,
+            "exp_ratio": 64.1310258655674,
+            "pct_change": 4.448980210138931
+          },
+          "boyer": {
+            "base_ratio": 29.093071086446976,
+            "exp_ratio": 30.930597409340834,
+            "pct_change": 6.316027336659791
+          },
+          "bspt": {
+            "base_ratio": 14.684398803243385,
+            "exp_ratio": 15.881416095543793,
+            "pct_change": 8.15162614649243
+          },
+          "cichelli": {
+            "base_ratio": 28.982701073439536,
+            "exp_ratio": 29.63329411873686,
+            "pct_change": 2.244763328472321
+          },
+          "parser": {
+            "base_ratio": 48.38742581894312,
+            "exp_ratio": 51.88280498003882,
+            "pct_change": 7.223734476338484
+          },
+          "rewrite": {
+            "base_ratio": 60.845748155701784,
+            "exp_ratio": 65.22234067944945,
+            "pct_change": 7.192930741106407
+          },
+          "scs": {
+            "base_ratio": 56.83210732396174,
+            "exp_ratio": 58.16910971915593,
+            "pct_change": 2.3525476322263206
+          },
+          "sorting": {
+            "base_ratio": 32.44639453877876,
+            "exp_ratio": 34.13817269141758,
+            "pct_change": 5.214071321905633
+          },
+          "symalg": {
+            "base_ratio": 29.4825448363139,
+            "exp_ratio": 31.230727742034905,
+            "pct_change": 5.929552267034133
+          },
+          "treejoin": {
+            "base_ratio": 20.85578135644813,
+            "exp_ratio": 22.54382757695126,
+            "pct_change": 8.093900639120498
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-03a-single-entry-thunk",
+      "label": "ISO-03a \u00b7 Non-Updating `\"single-entry\"` One-Shot Thunks (`-Dghcjvm.codegen.singleEntryThunk=true`)",
+      "commit": "bf856abd7",
+      "timestamp": "2026-11-14T13:41:31Z",
+      "verdict": "promote",
+      "notes": "Strong winner across Temurin & GraalVM: `tail-sum:int64` `-21.0%` (`-23.5%` Graal), `higher-order-pap:fusion` `-3.7%`, `nqueens` `-2.5%`, `rewrite` `-18.6%`; queued for Wave 22A promotion.",
+      "temurin_warm": {
+        "paired": 8,
+        "base_geomean": 14.406180933970939,
+        "exp_geomean": 13.78946321390138,
+        "pct_change": -4.280924437199651,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 11.789330085667512,
+            "pct_change": -3.9163097747784037
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 24.23030423947165,
+            "pct_change": -0.6910427771801397
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 10.831461691718033,
+            "pct_change": 0.9156754210672968
+          },
+          "nqueens:default": {
+            "base_ratio": 9.467790249290443,
+            "exp_ratio": 9.229324130254131,
+            "pct_change": -2.5187093583340037
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 12.068684395302585,
+            "pct_change": -2.090158769503514
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 14.06267811916317,
+            "pct_change": -21.308270793478002
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 17.238872278074496,
+            "pct_change": -1.5205665970846827
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 15.647216976711052,
+            "pct_change": -1.0606641442791553
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 8,
+        "base_geomean": 14.444204588032365,
+        "exp_geomean": 13.729500344199637,
+        "pct_change": -4.948034621614883,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 11.213957217395148,
+            "pct_change": -8.751164418696955
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 24.246509110046905,
+            "pct_change": -3.2715312344379965
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 10.789148434941264,
+            "pct_change": 1.5637879566294366
+          },
+          "nqueens:default": {
+            "base_ratio": 9.483689170283531,
+            "exp_ratio": 9.23851902542159,
+            "pct_change": -2.585176933362221
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 12.489834970479835,
+            "pct_change": 2.9835806601785864
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 13.654032595702107,
+            "pct_change": -23.605309473649207
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 17.45706836819418,
+            "pct_change": -0.5986136008024112
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 15.647727339830192,
+            "pct_change": -2.4292544437299446
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 10,
+        "base_geomean": 27.32464712166925,
+        "exp_geomean": 26.79131265385827,
+        "pct_change": -1.951843935755826,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 48.324965251790864,
+            "pct_change": 3.8362845599709816
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 23.60850254983774,
+            "pct_change": -1.77283399620779
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 13.475138961264548,
+            "pct_change": 0.6314873626699136
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 21.024320895038578,
+            "pct_change": 0.04311081762358171
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 35.17595642259944,
+            "pct_change": -1.1894045033758793
+          },
+          "rewrite": {
+            "base_ratio": 38.79962334588846,
+            "exp_ratio": 31.596940099719966,
+            "pct_change": -18.563796823382706
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 40.614448552064076,
+            "pct_change": 0.36278009618539997
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 26.78210727886912,
+            "pct_change": -0.5876846728017804
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 27.67011906286007,
+            "pct_change": 0.0640352894906826
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 17.62046761599861,
+            "pct_change": -0.4639152386714307
+          }
+        }
+      },
+      "graal_nofib": {
+        "paired": 10,
+        "base_geomean": 34.70933532343989,
+        "exp_geomean": 34.641400518799585,
+        "pct_change": -0.19572487922124848,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 61.39937961724796,
+            "exp_ratio": 59.83142282769092,
+            "pct_change": -2.553701355504534
+          },
+          "boyer": {
+            "base_ratio": 29.093071086446976,
+            "exp_ratio": 29.596799317583354,
+            "pct_change": 1.7314371165546794
+          },
+          "bspt": {
+            "base_ratio": 14.684398803243385,
+            "exp_ratio": 14.932001678062278,
+            "pct_change": 1.686162832653415
+          },
+          "cichelli": {
+            "base_ratio": 28.982701073439536,
+            "exp_ratio": 29.282989652486737,
+            "pct_change": 1.0360959052308383
+          },
+          "parser": {
+            "base_ratio": 48.38742581894312,
+            "exp_ratio": 48.28892771691223,
+            "pct_change": -0.20356135992738444
+          },
+          "rewrite": {
+            "base_ratio": 60.845748155701784,
+            "exp_ratio": 59.926141171586856,
+            "pct_change": -1.511374273452426
+          },
+          "scs": {
+            "base_ratio": 56.83210732396174,
+            "exp_ratio": 56.90235729142593,
+            "pct_change": 0.12360964738424851
+          },
+          "sorting": {
+            "base_ratio": 32.44639453877876,
+            "exp_ratio": 32.054689446713546,
+            "pct_change": -1.2072376534689067
+          },
+          "symalg": {
+            "base_ratio": 29.4825448363139,
+            "exp_ratio": 29.291098605959846,
+            "pct_change": -0.6493544957430153
+          },
+          "treejoin": {
+            "base_ratio": 20.85578135644813,
+            "exp_ratio": 20.78861364245996,
+            "pct_change": -0.3220580079940416
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-03b-selector-thunk",
+      "label": "ISO-03b \u00b7 RTS `SelectorThunk` Graph Shortening (`-Dghcjvm.codegen.selectorThunk=true`)",
+      "commit": "bf856abd7",
+      "timestamp": "2026-11-14T13:41:31Z",
+      "verdict": "promote",
+      "notes": "Strong warm winner: `higher-order-pap:fusion` `-6.8%`, `tail-sum:int64` `-20.5%`, `rewrite` `-7.1%` (`-15.7%` Graal); queued for Wave 22A promotion.",
+      "temurin_warm": {
+        "paired": 8,
+        "base_geomean": 14.406180933970939,
+        "exp_geomean": 13.819263601200634,
+        "pct_change": -4.074066093299622,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 11.43406068556733,
+            "pct_change": -6.811774974045781
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 24.80976253649286,
+            "pct_change": 1.6838922901866393
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 10.708446027592942,
+            "pct_change": -0.2304495605727208
+          },
+          "nqueens:default": {
+            "base_ratio": 9.467790249290443,
+            "exp_ratio": 9.328195839007511,
+            "pct_change": -1.474413845336231
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 12.226452466837358,
+            "pct_change": -0.8102307898453787
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 14.213668896133676,
+            "pct_change": -20.463358804924823
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 17.35612267302307,
+            "pct_change": -0.8507575588514005
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 15.562258727420655,
+            "pct_change": -1.5978659209764157
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 8,
+        "base_geomean": 14.444204588032365,
+        "exp_geomean": 13.829347034255996,
+        "pct_change": -4.2567768271975615,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 11.752141765296727,
+            "pct_change": -4.371915205253241
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 24.639023936854684,
+            "pct_change": -1.7056415637817013
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 10.806371119780446,
+            "pct_change": 1.7259139225106246
+          },
+          "nqueens:default": {
+            "base_ratio": 9.483689170283531,
+            "exp_ratio": 9.28571642694948,
+            "pct_change": -2.0875077175070866
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 12.142661247195024,
+            "pct_change": 0.12099734987065514
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 13.896854217139413,
+            "pct_change": -22.246715776674375
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 17.442720710879485,
+            "pct_change": -0.6803098512025985
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 15.64346574464829,
+            "pct_change": -2.4558274412091907
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 10,
+        "base_geomean": 27.32464712166925,
+        "exp_geomean": 27.334938084844264,
+        "pct_change": 0.037661833761992725,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 46.58475992543869,
+            "pct_change": 0.0970898286682953
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 24.240996998224958,
+            "pct_change": 0.8587660829185939
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 13.789979547071379,
+            "pct_change": 2.982696988259015
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 21.15039753878088,
+            "pct_change": 0.6430398095941037
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 35.44550064378706,
+            "pct_change": -0.4322445646880224
+          },
+          "rewrite": {
+            "base_ratio": 38.79962334588846,
+            "exp_ratio": 36.03922195917845,
+            "pct_change": -7.1145056283195345
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 40.78114997493347,
+            "pct_change": 0.774717690849891
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 27.118266247198758,
+            "pct_change": 0.660101433484872
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 28.601247007445213,
+            "pct_change": 3.4312929183549556
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 17.500947843202763,
+            "pct_change": -1.139069297855455
+          }
+        }
+      },
+      "graal_nofib": {
+        "paired": 10,
+        "base_geomean": 34.70933532343989,
+        "exp_geomean": 34.74351688486349,
+        "pct_change": 0.09847944682628285,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 61.39937961724796,
+            "exp_ratio": 62.121056293622665,
+            "pct_change": 1.1753810557590283
+          },
+          "boyer": {
+            "base_ratio": 29.093071086446976,
+            "exp_ratio": 29.864482723359952,
+            "pct_change": 2.6515304438668785
+          },
+          "bspt": {
+            "base_ratio": 14.684398803243385,
+            "exp_ratio": 15.402969492233234,
+            "pct_change": 4.893429405030436
+          },
+          "cichelli": {
+            "base_ratio": 28.982701073439536,
+            "exp_ratio": 28.446576609918576,
+            "pct_change": -1.8498084845938623
+          },
+          "parser": {
+            "base_ratio": 48.38742581894312,
+            "exp_ratio": 49.63088202762064,
+            "pct_change": 2.5697920226843696
+          },
+          "rewrite": {
+            "base_ratio": 60.845748155701784,
+            "exp_ratio": 51.305536726227594,
+            "pct_change": -15.67933950793271
+          },
+          "scs": {
+            "base_ratio": 56.83210732396174,
+            "exp_ratio": 57.090566473099265,
+            "pct_change": 0.45477664177437926
+          },
+          "sorting": {
+            "base_ratio": 32.44639453877876,
+            "exp_ratio": 33.84735286213383,
+            "pct_change": 4.317762707596673
+          },
+          "symalg": {
+            "base_ratio": 29.4825448363139,
+            "exp_ratio": 30.228112603966732,
+            "pct_change": 2.5288446834973
+          },
+          "treejoin": {
+            "base_ratio": 20.85578135644813,
+            "exp_ratio": 21.197915685947898,
+            "pct_change": 1.6404771590779355
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-08-eval-bootstrap-pic",
+      "label": "ISO-08 \u00b7 Polymorphic `EvalBootstrap` Force-Site Inline Caches (`-Dghcjvm.codegen.evalBootstrap=true`)",
+      "commit": "b5a502aed",
+      "timestamp": "2026-11-14T13:41:31Z",
+      "verdict": "reject",
+      "notes": "Speeds up monomorphic `tail-sum:int64` (`-11.1%`), but `MethodHandle` PIC guards bloat C2/Graal inlining at polymorphic force sites (`opaque-pap`, `rb-tree-map`, `thunk-sieve`).",
+      "temurin_warm": {
+        "paired": 7,
+        "base_geomean": 15.29648890334831,
+        "exp_geomean": 17.940890191707627,
+        "pct_change": 17.28763577751802,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.269855641507052,
+            "exp_ratio": 16.827450250967267,
+            "pct_change": 37.14464735870704
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 24.398911152703004,
+            "exp_ratio": 33.704122295548984,
+            "pct_change": 38.137813136858426
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.733180595109848,
+            "exp_ratio": 13.013424753875945,
+            "pct_change": 21.24481311536861
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.326324140278034,
+            "exp_ratio": 14.616060512536697,
+            "pct_change": 18.575987019330608
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.87059232394864,
+            "exp_ratio": 15.881720319577704,
+            "pct_change": -11.129300967297084
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.50504819371165,
+            "exp_ratio": 18.34540862043916,
+            "pct_change": 4.800674739241173
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 15.81496059315452,
+            "exp_ratio": 19.035299239285283,
+            "pct_change": 20.362609360687767
+          }
+        }
+      },
+      "graal_warm": {
+        "paired": 7,
+        "base_geomean": 15.338961681886495,
+        "exp_geomean": 17.519734235975257,
+        "pct_change": 14.217211042804777,
+        "cells": {
+          "higher-order-pap:fusion": {
+            "base_ratio": 12.289425005761823,
+            "exp_ratio": 14.746809771369566,
+            "pct_change": 19.995929544755864
+          },
+          "higher-order-pap:opaque-pap": {
+            "base_ratio": 25.06656976945688,
+            "exp_ratio": 33.185910672595845,
+            "pct_change": 32.39111285594498
+          },
+          "json-parse-render:default": {
+            "base_ratio": 10.623026820886723,
+            "exp_ratio": 12.951377886936983,
+            "pct_change": 21.917962792603674
+          },
+          "rb-tree-map:default": {
+            "base_ratio": 12.127986704689684,
+            "exp_ratio": 14.605529182547558,
+            "pct_change": 20.428307996906447
+          },
+          "tail-sum:int64": {
+            "base_ratio": 17.873012511245694,
+            "exp_ratio": 15.881570528672903,
+            "pct_change": -11.142173046204585
+          },
+          "tail-sum:integer-tail": {
+            "base_ratio": 17.5621980744678,
+            "exp_ratio": 18.34368395483626,
+            "pct_change": 4.449818166580144
+          },
+          "thunk-sieve:default": {
+            "base_ratio": 16.037314515349262,
+            "exp_ratio": 18.785705103468374,
+            "pct_change": 17.137473892456477
+          }
+        }
+      },
+      "temurin_nofib": {
+        "paired": 9,
+        "base_geomean": 26.2806042047079,
+        "exp_geomean": 27.978200032238714,
+        "pct_change": 6.459500756937353,
+        "benchmarks": {
+          "anna": {
+            "base_ratio": 46.539574732068374,
+            "exp_ratio": 47.70590257633383,
+            "pct_change": 2.5060990586615484
+          },
+          "boyer": {
+            "base_ratio": 24.034596039273186,
+            "exp_ratio": 27.26936048955949,
+            "pct_change": 13.458784349862206
+          },
+          "bspt": {
+            "base_ratio": 13.390579146168182,
+            "exp_ratio": 14.687764110667352,
+            "pct_change": 9.687295451073673
+          },
+          "cichelli": {
+            "base_ratio": 21.015261044176704,
+            "exp_ratio": 23.61596654275093,
+            "pct_change": 12.375318551157743
+          },
+          "parser": {
+            "base_ratio": 35.59937701600152,
+            "exp_ratio": 37.209580458402726,
+            "pct_change": 4.523122530142709
+          },
+          "scs": {
+            "base_ratio": 40.467640008716494,
+            "exp_ratio": 42.42876240423672,
+            "pct_change": 4.846149652161125
+          },
+          "sorting": {
+            "base_ratio": 26.940432068924768,
+            "exp_ratio": 29.264872964028932,
+            "pct_change": 8.628075782739053
+          },
+          "symalg": {
+            "base_ratio": 27.6524117609378,
+            "exp_ratio": 27.843416051294522,
+            "pct_change": 0.6907328445996175
+          },
+          "treejoin": {
+            "base_ratio": 17.70259264089967,
+            "exp_ratio": 18.096107031350094,
+            "pct_change": 2.222919537453838
+          }
+        }
+      }
+    },
+    {
+      "id": "w18-frontend-cotune-shootout",
+      "label": "W18-Cotune \u00b7 Selective GHC Frontend Passes (`--frontend-cotune`: `-fdicts-strict -fspec-constr -flate-dmd-anal`)",
+      "commit": "2c62191ce",
+      "timestamp": "2026-11-14T13:41:32Z",
+      "verdict": "promote",
+      "notes": "Paired 3-shootout A/B (`fasta` `5.51x`, `reverse-complement` `8.08x`, `k-nucleotide` `32.75x`); queued for boot-archive re-export & default enablement in Waves 22A/25.",
+      "temurin_nofib": {
+        "paired": 3,
+        "base_geomean": 11.700871964999045,
+        "exp_geomean": 11.343968246733613,
+        "pct_change": -3.050231806082848,
+        "benchmarks": {
+          "fasta": {
+            "base_ratio": 5.903978616779709,
+            "exp_ratio": 5.514389355874258,
+            "pct_change": -6.598757993435111
+          },
+          "k-nucleotide": {
+            "base_ratio": 33.2082977879636,
+            "exp_ratio": 32.74606882512243,
+            "pct_change": -1.3919080279047313
+          },
+          "reverse-complement": {
+            "base_ratio": 8.170775741055001,
+            "exp_ratio": 8.08422531307481,
+            "pct_change": -1.0592681860708497
+          }
+        }
+      }
+    }
   ]
 }

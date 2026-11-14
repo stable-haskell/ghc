@@ -1055,6 +1055,186 @@ def load_nofib_json(path: str | Path) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Isolated & feature-toggle A/B experiments (scripts/perf_dashboard.py)
+# --------------------------------------------------------------------------
+
+# Verdicts for standalone A/B experiments. Rendered as a bold tag in
+# Markdown and a color-coded badge in HTML.
+AB_VERDICTS = ("promote", "opt-in", "reject")
+
+_AB_WARM_KEYS = ("temurin_warm", "graal_warm")
+_AB_NOFIB_KEYS = ("temurin_nofib", "graal_nofib")
+
+
+def ab_pct_change(base_geomean: float, exp_geomean: float) -> float:
+    """Percent change of the experiment geomean vs the baseline geomean.
+
+    ``-4.3%`` means the experiment is ``4.3%`` faster (lower ratio).
+    """
+    return ((exp_geomean / base_geomean) - 1.0) * 100.0
+
+
+def _ab_valid_ratio(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
+
+
+def ab_warm_metric(
+    base: dict[str, dict[str, float]],
+    exp: dict[str, dict[str, float]],
+) -> dict:
+    """Paired warm A/B metric from two ``bench_cells_to_map`` outputs.
+
+    Pairs on common ``cell_id`` keys; ``base_geomean``/``exp_geomean``
+    are geometric means of the paired ratios on each side.
+    """
+    cells: dict[str, dict[str, float]] = {}
+    for cell_id in sorted(set(base) & set(exp)):
+        base_ratio = _ab_valid_ratio(base[cell_id].get("ratio"))
+        if base_ratio is None:
+            base_ratio = _ab_valid_ratio(base[cell_id].get("cold_ratio"))
+        exp_ratio = _ab_valid_ratio(exp[cell_id].get("ratio"))
+        if exp_ratio is None:
+            exp_ratio = _ab_valid_ratio(exp[cell_id].get("cold_ratio"))
+        if base_ratio is None or exp_ratio is None:
+            continue
+        cells[cell_id] = {
+            "base_ratio": base_ratio,
+            "exp_ratio": exp_ratio,
+            "pct_change": ab_pct_change(base_ratio, exp_ratio),
+        }
+    base_geo = safe_geomean([c["base_ratio"] for c in cells.values()])
+    exp_geo = safe_geomean([c["exp_ratio"] for c in cells.values()])
+    pct = (
+        ab_pct_change(base_geo, exp_geo)
+        if base_geo is not None and exp_geo is not None
+        else None
+    )
+    return {
+        "paired": len(cells),
+        "base_geomean": base_geo,
+        "exp_geomean": exp_geo,
+        "pct_change": pct,
+        "cells": cells,
+    }
+
+
+def ab_compute_warm_metric(
+    base_path: str | Path, exp_path: str | Path, runtime: str
+) -> dict:
+    """Paired warm A/B metric from two bench campaign JSON files."""
+    base = bench_cells_to_map(load_bench_cells(base_path), runtime=runtime)
+    exp = bench_cells_to_map(load_bench_cells(exp_path), runtime=runtime)
+    return ab_warm_metric(base, exp)
+
+
+def _nofib_ok_ratios(data: dict) -> dict[str, float]:
+    """Byte-identical ``{benchmark: ratio_jvm_native}`` pairs only."""
+    out: dict[str, float] = {}
+    if not isinstance(data, dict):
+        return out
+    results = data.get("results")
+    if not isinstance(results, list):
+        return out
+    for entry in results:
+        if not isinstance(entry, dict) or not _is_ok_nofib_result(entry):
+            continue
+        ratio = _ab_valid_ratio(entry.get("ratio_jvm_native"))
+        if ratio is None:
+            continue
+        out[str(entry.get("benchmark"))] = ratio
+    return out
+
+
+def ab_nofib_metric(base_data: dict, exp_data: dict) -> dict:
+    """Paired NoFib A/B metric from two ``run_nofib.py`` JSON objects.
+
+    Pairs on common benchmark names where both sides passed
+    byte-identical, so a 3-benchmark shootout experiment pairs cleanly
+    against a full 118-benchmark baseline run.
+    """
+    base = _nofib_ok_ratios(base_data)
+    exp = _nofib_ok_ratios(exp_data)
+    benchmarks: dict[str, dict[str, float]] = {}
+    for name in sorted(set(base) & set(exp)):
+        benchmarks[name] = {
+            "base_ratio": base[name],
+            "exp_ratio": exp[name],
+            "pct_change": ab_pct_change(base[name], exp[name]),
+        }
+    base_geo = safe_geomean([b["base_ratio"] for b in benchmarks.values()])
+    exp_geo = safe_geomean([b["exp_ratio"] for b in benchmarks.values()])
+    pct = (
+        ab_pct_change(base_geo, exp_geo)
+        if base_geo is not None and exp_geo is not None
+        else None
+    )
+    return {
+        "paired": len(benchmarks),
+        "base_geomean": base_geo,
+        "exp_geomean": exp_geo,
+        "pct_change": pct,
+        "benchmarks": benchmarks,
+    }
+
+
+def ab_compute_nofib_metric(base_path: str | Path, exp_path: str | Path) -> dict:
+    """Paired NoFib A/B metric from two nofib JSON files."""
+    return ab_nofib_metric(load_nofib_json(base_path), load_nofib_json(exp_path))
+
+
+def ab_key_deltas(entry: dict) -> tuple[tuple[str, float], tuple[str, float]] | None:
+    """Best (most negative %) and worst (most positive %) paired deltas.
+
+    Scans warm cells (both runtimes) and NoFib benchmarks; returns
+    ``((winner_name, winner_pct), (loser_name, loser_pct))`` or None
+    when the entry carries no paired metric data.
+    """
+    items: list[tuple[str, float]] = []
+    for key in _AB_WARM_KEYS:
+        for name, info in (((entry.get(key) or {}).get("cells")) or {}).items():
+            pct = info.get("pct_change") if isinstance(info, dict) else None
+            if isinstance(pct, (int, float)) and math.isfinite(pct):
+                items.append((str(name), float(pct)))
+    for key in _AB_NOFIB_KEYS:
+        for name, info in (
+            ((entry.get(key) or {}).get("benchmarks")) or {}
+        ).items():
+            pct = info.get("pct_change") if isinstance(info, dict) else None
+            if isinstance(pct, (int, float)) and math.isfinite(pct):
+                items.append((str(name), float(pct)))
+    if not items:
+        return None
+    winner = min(items, key=lambda item: item[1])
+    loser = max(items, key=lambda item: item[1])
+    return (winner, loser)
+
+
+def upsert_ab_experiment(history: dict, entry: dict) -> dict:
+    """Insert or replace an A/B experiment by id, keeping id order."""
+    for field in ("id", "timestamp", "commit", "label", "verdict", "notes"):
+        if field not in entry:
+            raise ValueError(
+                f"perf_dashboard: ab_experiment missing required field {field!r}"
+            )
+    if entry.get("verdict") not in AB_VERDICTS:
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {entry.get('id')!r} has "
+            f"unsupported verdict {entry.get('verdict')!r} "
+            f"(expected one of {', '.join(AB_VERDICTS)})"
+        )
+    experiments = [
+        e for e in history.get("ab_experiments", []) if e.get("id") != entry["id"]
+    ]
+    experiments.append(entry)
+    history["ab_experiments"] = sorted(experiments, key=lambda e: str(e.get("id", "")))
+    return history
+
+
+# --------------------------------------------------------------------------
 # History ledger
 # --------------------------------------------------------------------------
 
@@ -1112,6 +1292,26 @@ def load_history(path: str | Path) -> dict:
                 "field 'cells' must be an object"
             )
     data["snapshots"] = sorted(snapshots, key=lambda s: (s.get("timestamp", ""), s.get("id", "")))
+    if "ab_experiments" in data:
+        ab_experiments = data["ab_experiments"]
+        if not isinstance(ab_experiments, list):
+            raise ValueError(
+                f"perf_dashboard: {path}: 'ab_experiments' must be a list"
+            )
+        for entry in ab_experiments:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"perf_dashboard: {path}: ab_experiment entry is not an object"
+                )
+            if entry.get("verdict") not in AB_VERDICTS:
+                raise ValueError(
+                    f"perf_dashboard: {path}: ab_experiment "
+                    f"{entry.get('id', '<unknown>')!r} has unsupported verdict "
+                    f"{entry.get('verdict')!r}"
+                )
+        data["ab_experiments"] = sorted(
+            ab_experiments, key=lambda e: str(e.get("id", ""))
+        )
     return data
 
 
@@ -1589,6 +1789,9 @@ def render_markdown(history: dict) -> str:
     nofib_md = render_nofib_unified_markdown(snapshots)
     if nofib_md:
         out += [nofib_md, ""]
+    ab_md = render_ab_markdown(history.get("ab_experiments") or [])
+    if ab_md:
+        out += [ab_md, ""]
     out += [
         "## Method",
         "",
@@ -2587,6 +2790,271 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
     )
 
 
+def _ab_metric_cell_text(metric: object) -> str:
+    """Markdown ``Base -> Exp, Δ%`` cell text (``n/a`` when absent)."""
+    if not isinstance(metric, dict):
+        return "n/a"
+    base = metric.get("base_geomean")
+    exp = metric.get("exp_geomean")
+    pct = metric.get("pct_change")
+    if not (
+        isinstance(base, (int, float))
+        and isinstance(exp, (int, float))
+        and isinstance(pct, (int, float))
+        and math.isfinite(base)
+        and math.isfinite(exp)
+        and math.isfinite(pct)
+    ):
+        return "n/a"
+    return f"{fmt_ratio(base)} → {fmt_ratio(exp)} ({pct:+.1f}%)"
+
+
+def _ab_verdict_markdown(verdict: str) -> str:
+    return f"**{str(verdict).upper()}**"
+
+
+def _ab_key_deltas_markdown(entry: dict) -> str:
+    """Winner/loser delta summary for the Markdown notes column."""
+    deltas = ab_key_deltas(entry)
+    if deltas is None:
+        return ""
+    (winner, winner_pct), (loser, loser_pct) = deltas
+    return f"`{winner}` {winner_pct:+.1f}% · `{loser}` {loser_pct:+.1f}%"
+
+
+def render_ab_markdown(experiments: list[dict]) -> str:
+    """``## Isolated & Feature-Toggle A/B Experiments`` Markdown section."""
+    if not experiments:
+        return ""
+    lines = [
+        "## Isolated & Feature-Toggle A/B Experiments",
+        "",
+        "_Standalone paired A/B runs (baseline flags off vs a single "
+        "feature toggle on). `Δ% = (Exp/Base − 1) × 100%`, so negative % is "
+        "a speedup (lower JVM/Native ratio)._",
+        "",
+        "| ID | Experiment | Commit | Temurin Warm (Base -> Exp, Δ%) | "
+        "GraalVM Warm (Base -> Exp, Δ%) | Temurin NoFib (Base -> Exp, Δ%) | "
+        "GraalVM NoFib (Base -> Exp, Δ%) | Verdict | Key Cell Deltas / Notes |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for entry in experiments:
+        notes = str(entry.get("notes", "")).replace("\n", " ")
+        key_deltas = _ab_key_deltas_markdown(entry)
+        notes_cell = f"{key_deltas}; {notes}" if key_deltas and notes else (
+            key_deltas or notes or "n/a"
+        )
+        lines.append(
+            f"| `{entry.get('id')}` | {entry.get('label')} | "
+            f"`{entry.get('commit')}` | "
+            f"{_ab_metric_cell_text(entry.get('temurin_warm'))} | "
+            f"{_ab_metric_cell_text(entry.get('graal_warm'))} | "
+            f"{_ab_metric_cell_text(entry.get('temurin_nofib'))} | "
+            f"{_ab_metric_cell_text(entry.get('graal_nofib'))} | "
+            f"{_ab_verdict_markdown(str(entry.get('verdict', '')))} | "
+            f"{notes_cell} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+_AB_BADGE_STYLE: dict[str, str] = {
+    "promote": "background:#dcfce7;color:#166534",
+    "opt-in": "background:#fef3c7;color:#92400e",
+    "reject": "background:#fee2e2;color:#991b1b",
+}
+
+
+def _ab_verdict_badge_html(verdict: str) -> str:
+    style = _AB_BADGE_STYLE.get(
+        verdict, "background:#f3f4f6;color:#374151")
+    return (
+        f'<span style="{style};padding:2px 8px;border-radius:9999px;'
+        f'font-weight:600;font-size:0.78rem;white-space:nowrap">'
+        f"{xml_escape(verdict.upper())}</span>"
+    )
+
+
+def _ab_metric_cell_html(metric: object) -> str:
+    """HTML ``Base -> Exp (Δ%)`` cell with a color-coded delta."""
+    if not isinstance(metric, dict):
+        return "n/a"
+    base = metric.get("base_geomean")
+    exp = metric.get("exp_geomean")
+    pct = metric.get("pct_change")
+    if not (
+        isinstance(base, (int, float))
+        and isinstance(exp, (int, float))
+        and isinstance(pct, (int, float))
+        and math.isfinite(base)
+        and math.isfinite(exp)
+        and math.isfinite(pct)
+        and not isinstance(base, bool)
+        and not isinstance(exp, bool)
+        and not isinstance(pct, bool)
+    ):
+        return "n/a"
+    color = "#16a34a" if pct < 0 else ("#b91c1c" if pct > 5 else "#d97706")
+    return (
+        f"{fmt_ratio(base)} → {fmt_ratio(exp)} "
+        f"(<span style=\"color:{color};font-weight:600\">{pct:+.1f}%</span>)"
+    )
+
+
+def _ab_key_deltas_html(entry: dict) -> str:
+    """Winner/loser delta summary as HTML with ``<code>`` names."""
+    deltas = ab_key_deltas(entry)
+    if deltas is None:
+        return ""
+    (winner, winner_pct), (loser, loser_pct) = deltas
+    wcolor = "#16a34a" if winner_pct < 0 else "#d97706"
+    lcolor = "#16a34a" if loser_pct < 0 else (
+        "#b91c1c" if loser_pct > 5 else "#d97706")
+    return (
+        f"<code>{xml_escape(winner)}</code> "
+        f"<span style=\"color:{wcolor};font-weight:600\">"
+        f"{winner_pct:+.1f}%</span> · <code>{xml_escape(loser)}</code> "
+        f"<span style=\"color:{lcolor};font-weight:600\">"
+        f"{loser_pct:+.1f}%</span>"
+    )
+
+
+def svg_ab_diverging(experiments: list[dict], width: int = 880) -> str:
+    """Compact horizontal diverging ``% change`` chart for A/B experiments.
+
+    One lane per experiment for Temurin Warm and Temurin NoFib: negative
+    % (speedup) bars extend left of the ``0%`` center in green, positive
+    % (slowdown) bars extend right in amber (<=+5%) or red (>+5%).
+    """
+    lanes: list[tuple[str, str, float]] = []
+    for entry in experiments:
+        exp_id = str(entry.get("id", ""))
+        for key, lane_label in (
+            ("temurin_warm", "Temurin Warm"),
+            ("temurin_nofib", "Temurin NoFib"),
+        ):
+            metric = entry.get(key)
+            pct = metric.get("pct_change") if isinstance(metric, dict) else None
+            if (
+                isinstance(pct, (int, float))
+                and not isinstance(pct, bool)
+                and math.isfinite(pct)
+            ):
+                lanes.append((exp_id, lane_label, float(pct)))
+    if not lanes:
+        return "<p class='legend'>No A/B delta data.</p>"
+    max_abs = max(5.0, max(abs(pct) for _, _, pct in lanes))
+    margin = {"l": 250, "r": 110, "t": 30, "b": 34}
+    plot_w = width - margin["l"] - margin["r"]
+    row_h = 26
+    height = margin["t"] + margin["b"] + row_h * len(lanes)
+    center = margin["l"] + plot_w / 2
+
+    def x_of(pct: float) -> float:
+        return center + (pct / max_abs) * (plot_w / 2)
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="A/B percent change diverging chart, 0% center">'
+    ]
+    for tick in (-max_abs, -max_abs / 2, 0.0, max_abs / 2, max_abs):
+        x = x_of(tick)
+        dashed = ' stroke-dasharray="3,3" stroke="#9ca3af"' if tick == 0.0 else (
+            ' stroke="#e5e7eb"')
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+            f'y2="{height - margin["b"] + 6}"{dashed}/>'
+            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#4b5563">{tick:+.1f}%</text>'
+        )
+    parts.append(
+        f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
+        f'fill="#4b5563">negative % (left of 0%) is a speedup \u00b7 '
+        f"positive % (right) is a slowdown</text>"
+    )
+    for i, (exp_id, lane_label, pct) in enumerate(lanes):
+        y = margin["t"] + i * row_h + row_h / 2
+        label = exp_id if len(exp_id) <= 32 else exp_id[:31] + "…"
+        parts.append(
+            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#1f2937">{xml_escape(label)} '
+            f'<tspan fill="#6b7280">{xml_escape(lane_label)}</tspan></text>'
+        )
+        x = x_of(pct)
+        color = (
+            "#16a34a" if pct < 0
+            else ("#b91c1c" if pct > 5 else "#d97706")
+        )
+        bar_x = min(center, x)
+        bar_w = max(abs(x - center), 2.0 if pct == 0 else abs(x - center))
+        parts.append(
+            f'<rect x="{bar_x:.1f}" y="{y - 7:.1f}" width="{bar_w:.1f}" '
+            f'height="14" rx="3" fill="{color}" opacity="0.85">'
+            f"<title>{xml_escape(exp_id)} {xml_escape(lane_label)}: "
+            f"{pct:+.1f}%</title></rect>"
+        )
+        anchor = "start" if pct >= 0 else "end"
+        lx = x + (6 if pct >= 0 else -6)
+        parts.append(
+            f'<text x="{lx:.1f}" y="{y + 4:.1f}" text-anchor="{anchor}" '
+            f'font-size="10" fill="{color}">{pct:+.1f}%</text>'
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_ab_html(experiments: list[dict]) -> str:
+    """Styled HTML A/B section: diverging chart + verdict-badge table."""
+    if not experiments:
+        return ""
+    rows = []
+    for entry in experiments:
+        verdict = str(entry.get("verdict", ""))
+        notes_html = format_inline_html(str(entry.get("notes", "")))
+        key_deltas = _ab_key_deltas_html(entry)
+        notes_cell = (
+            f"{key_deltas}<br>{notes_html}"
+            if key_deltas and notes_html
+            else (key_deltas or notes_html or "n/a")
+        )
+        rows.append(
+            "<tr>"
+            f"<td><code>{xml_escape(str(entry.get('id')))}</code></td>"
+            f"<td style='text-align:left'>{format_inline_html(str(entry.get('label', '')))}</td>"
+            f"<td><code>{xml_escape(str(entry.get('commit')))}</code></td>"
+            f"<td class='num'>{_ab_metric_cell_html(entry.get('temurin_warm'))}</td>"
+            f"<td class='num'>{_ab_metric_cell_html(entry.get('graal_warm'))}</td>"
+            f"<td class='num'>{_ab_metric_cell_html(entry.get('temurin_nofib'))}</td>"
+            f"<td class='num'>{_ab_metric_cell_html(entry.get('graal_nofib'))}</td>"
+            f"<td>{_ab_verdict_badge_html(verdict)}</td>"
+            f"<td style='text-align:left'>{notes_cell}</td>"
+            "</tr>"
+        )
+    return (
+        "<h2>Isolated &amp; Feature-Toggle A/B Experiments</h2>"
+        "<p>Standalone paired A/B runs (baseline flags off vs a single "
+        "feature toggle on). <code>Δ% = (Exp/Base − 1) × 100%</code>, so "
+        "negative % is a speedup (lower JVM/Native ratio). "
+        "Hover any bar for the exact delta.</p>"
+        f"{svg_ab_diverging(experiments)}"
+        '<p class="legend">'
+        '<span class="swatch" style="background:#16a34a"></span>speedup '
+        "(negative %)"
+        '<span class="swatch" style="background:#d97706"></span>'
+        "slowdown ≤ +5%"
+        '<span class="swatch" style="background:#b91c1c"></span>'
+        "slowdown &gt; +5%</p>"
+        "<table><tr><th>ID</th><th>Experiment</th><th>Commit</th>"
+        "<th>Temurin Warm (Base -&gt; Exp, Δ%)</th>"
+        "<th>GraalVM Warm (Base -&gt; Exp, Δ%)</th>"
+        "<th>Temurin NoFib (Base -&gt; Exp, Δ%)</th>"
+        "<th>GraalVM NoFib (Base -&gt; Exp, Δ%)</th>"
+        "<th>Verdict</th>"
+        "<th style='text-align:left'>Key Cell Deltas / Notes</th></tr>"
+        f"{''.join(rows)}</table>"
+    )
+
+
 def render_html(history: dict) -> str:
     """Render the self-contained perf-dashboard.html."""
     snapshots = history.get("snapshots", [])
@@ -2679,6 +3147,9 @@ def render_html(history: dict) -> str:
     nofib_html = render_nofib_unified_html(snapshots)
     if nofib_html:
         parts.append(nofib_html)
+    ab_html = render_ab_html(history.get("ab_experiments") or [])
+    if ab_html:
+        parts.append(ab_html)
     parts += ["</main></body></html>"]
     return "\n".join(parts)
 
@@ -2796,6 +3267,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", default=None)
     parser.add_argument("--label", default=None)
     parser.add_argument("--timestamp", default=None)
+    parser.add_argument("--ingest-ab", action="append", default=[],
+                        help="A/B experiment id to ingest (upserts into "
+                        "history['ab_experiments'] by id; repeatable).")
+    parser.add_argument("--ab-label", default=None)
+    parser.add_argument("--ab-commit", default=None)
+    parser.add_argument("--ab-verdict", default=None,
+                        choices=list(AB_VERDICTS))
+    parser.add_argument("--ab-notes", default=None)
+    parser.add_argument("--ab-timestamp", default=None)
+    parser.add_argument("--ab-base-temurin-warm", type=Path, default=None)
+    parser.add_argument("--ab-exp-temurin-warm", type=Path, default=None)
+    parser.add_argument("--ab-base-graal-warm", type=Path, default=None)
+    parser.add_argument("--ab-exp-graal-warm", type=Path, default=None)
+    parser.add_argument("--ab-base-temurin-nofib", type=Path, default=None)
+    parser.add_argument("--ab-exp-temurin-nofib", type=Path, default=None)
+    parser.add_argument("--ab-base-graal-nofib", type=Path, default=None)
+    parser.add_argument("--ab-exp-graal-nofib", type=Path, default=None)
     parser.add_argument("--render", action="store_true")
     return parser
 
@@ -2908,6 +3396,53 @@ def main(argv: list[str] | None = None) -> int:
             key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
         )
         did_ingest = True
+
+    if args.ingest_ab:
+        ab_pairs = [
+            ("temurin_warm", args.ab_base_temurin_warm,
+             args.ab_exp_temurin_warm, "temurin"),
+            ("graal_warm", args.ab_base_graal_warm,
+             args.ab_exp_graal_warm, "graalvm"),
+            ("temurin_nofib", args.ab_base_temurin_nofib,
+             args.ab_exp_temurin_nofib, None),
+            ("graal_nofib", args.ab_base_graal_nofib,
+             args.ab_exp_graal_nofib, None),
+        ]
+        for _key, base_path, exp_path, _runtime in ab_pairs:
+            if (base_path is None) != (exp_path is None):
+                print(
+                    "perf_dashboard: --ingest-ab requires both base and "
+                    "experiment paths for each provided metric pair",
+                    file=sys.stderr,
+                )
+                return 2
+        for ab_id in args.ingest_ab:
+            entry: dict = {
+                "id": ab_id,
+                "label": args.ab_label or ab_id,
+                "commit": args.ab_commit or _current_commit_short(),
+                "timestamp": args.ab_timestamp or utc_now_iso(),
+                "verdict": args.ab_verdict or "opt-in",
+                "notes": args.ab_notes or "",
+            }
+            if entry["verdict"] not in AB_VERDICTS:
+                print(
+                    f"perf_dashboard: unsupported --ab-verdict "
+                    f"{entry['verdict']!r} "
+                    f"(expected one of {', '.join(AB_VERDICTS)})",
+                    file=sys.stderr,
+                )
+                return 2
+            for key, base_path, exp_path, runtime in ab_pairs:
+                if base_path is None or exp_path is None:
+                    continue
+                if runtime is not None:
+                    entry[key] = ab_compute_warm_metric(
+                        base_path, exp_path, runtime)
+                else:
+                    entry[key] = ab_compute_nofib_metric(base_path, exp_path)
+            upsert_ab_experiment(history, entry)
+            did_ingest = True
 
     if did_ingest:
         save_history(args.history, history)
