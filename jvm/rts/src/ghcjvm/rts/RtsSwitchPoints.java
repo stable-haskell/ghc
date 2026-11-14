@@ -4,11 +4,12 @@ package ghcjvm.rts;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.SwitchPoint;
+import java.lang.ref.WeakReference;
 
 /**
  * Whole-world speculative fast-path guards (Wave 13-0).
  *
- * <p>Five monotonic one-way guards. Each pairs a {@link SwitchPoint} with a
+ * <p>Six monotonic one-way guards. Each pairs a {@link SwitchPoint} with a
  * {@code () -> boolean} {@link MethodHandle} built by {@link
  * SwitchPoint#guardWithTest} ({@code true} fast target, {@code false} slow
  * fallback) and a {@code private static volatile boolean} flag. Hot callers
@@ -20,7 +21,7 @@ import java.lang.invoke.SwitchPoint;
  * guards against. Both {@code MethodHandle} callers ({@code invokeExact()})
  * and plain RTS callers ({@code is*()}) share the same unified state.
  *
- * <p>Guards (see {@code TODO.md} line 34):
+ * <p>Guards (see {@code TODO.md} line 34, plus Wave 19 Track 4 line 95):
  *
  * <ol>
  *   <li>{@code SP_SINGLE_CAPABILITY} — holds while only 1 RTS capability is
@@ -43,6 +44,29 @@ import java.lang.invoke.SwitchPoint;
  *       AsyncReq} has ever been queued against any fiber. Invalidated before
  *       enqueuing the first request ({@link KillThreadOps}, {@link Fiber},
  *       {@link Scheduler#throwTo}).
+ *   <li>{@code SP_SINGLE_FIBER_UNBOUNDED} — holds while the run is a single
+ *       unbounded Haskell fiber: {@code SP_SINGLE_CAPABILITY} is valid,
+ *       {@code SP_NO_ASYNC_THROW} is valid, at most one Haskell fiber has
+ *       been spawned through scheduler paths (see {@link #noteFiberSpawned})
+ *       <em>and</em> at most one distinct fiber has been dispatched (see
+ *       {@link #noteFiberDispatched}), and no allocation-limit /
+ *       allocation-counter observation or timer / timeout / interrupt
+ *       machinery has armed. The dispatch leg covers fibers that bypass the
+ *       scheduler (standalone {@code new Fiber} values driven directly by
+ *       {@link Dispatcher#run}): observing a second distinct live fiber at
+ *       dispatch falsifies "single fiber" no matter which path created it.
+ *       Invalidated <em>before</em>
+ *       the second fiber is enqueued, before any {@code throwTo}, before
+ *       arming an allocation limit or installing an allocation counter
+ *       ({@link AllocationCounterOps#setCurrent},
+ *       {@link AllocationCounterOps#setOther}), and before timer / timeout /
+ *       signal-interrupt / shutdown activity. While valid, generated
+ *       backedges may skip the fuel decrement (the invalidation safepoint
+ *       precedes any delivery, so an interrupt still terminates loops
+ *       promptly) and charges may skip the atomic/limit slow path — but the
+ *       charge <em>store itself</em> is never elided, so {@code
+ *       getAllocationCounter} keeps observing every allocation
+ *       (AllocationChargeCheck.afterSuccessOnly/isolation pin this).
  * </ol>
  *
  * <p>Invalidation is idempotent: a fast-path {@code if (!flag) return;}
@@ -69,18 +93,40 @@ public final class RtsSwitchPoints {
   private static volatile boolean noCompactRegions = true;
   private static volatile boolean noPrompts = true;
   private static volatile boolean noAsyncThrow = true;
+  private static volatile boolean singleFiberUnbounded = true;
+
+  /**
+   * Haskell fibers spawned so far (scheduler fork/root/upcall/finalizer
+   * paths call {@link #noteFiberSpawned} before publication). Guarded by
+   * {@link #LOCK}. Test-only standalone {@code new Fiber(...)} values never
+   * pass through a scheduler and are not counted: they are harness
+   * scaffolding, not spawned Haskell threads.
+   */
+  private static int fiberSpawnTotal = 0;
+
+  /**
+   * First distinct fiber observed at dispatch (see {@link #noteFiberDispatched}).
+   * A {@link WeakReference} so the record never retains a dead fiber: a
+   * collected first fiber reads as "none recorded", which is exact (only live
+   * fibers falsify "single fiber"). Guarded by {@link #LOCK} on the slow path;
+   * the volatile read on the fast path is a single reference load.
+   */
+  private static volatile WeakReference<Fiber> firstDispatchedFiber =
+      new WeakReference<>(null);
 
   private static SwitchPoint spSingleCapability = new SwitchPoint();
   private static SwitchPoint spNoPinOrShrink = new SwitchPoint();
   private static SwitchPoint spNoCompactRegions = new SwitchPoint();
   private static SwitchPoint spNoPrompts = new SwitchPoint();
   private static SwitchPoint spNoAsyncThrow = new SwitchPoint();
+  private static SwitchPoint spSingleFiberUnbounded = new SwitchPoint();
 
   private static volatile MethodHandle mhSingleCapability = guardTrue(spSingleCapability);
   private static volatile MethodHandle mhNoPinOrShrink = guardTrue(spNoPinOrShrink);
   private static volatile MethodHandle mhNoCompactRegions = guardTrue(spNoCompactRegions);
   private static volatile MethodHandle mhNoPrompts = guardTrue(spNoPrompts);
   private static volatile MethodHandle mhNoAsyncThrow = guardTrue(spNoAsyncThrow);
+  private static volatile MethodHandle mhSingleFiberUnbounded = guardTrue(spSingleFiberUnbounded);
 
   /**
    * A {@code () -> boolean} predicate folding to constant {@code true} while
@@ -168,6 +214,18 @@ public final class RtsSwitchPoints {
     return noAsyncThrow;
   }
 
+  /**
+   * True while the single-fiber unbounded fast path holds: the dedicated
+   * flag is still set <em>and</em> both composed speculations still hold.
+   * The flag itself is invalidated eagerly at every composing transition
+   * (capability expansion, async throw, second spawn, alloc arming, timer /
+   * interrupt / shutdown), so the conjunction only closes races where a
+   * composing guard flipped first through its own entry.
+   */
+  public static boolean isSingleFiberUnbounded() {
+    return singleFiberUnbounded && singleCapabilityActive && noAsyncThrow;
+  }
+
   /** Hot-loop predicate for the single-capability fast path. */
   public static MethodHandle mhSingleCapability() {
     return mhSingleCapability;
@@ -193,6 +251,73 @@ public final class RtsSwitchPoints {
     return mhNoAsyncThrow;
   }
 
+  /** Hot-loop predicate for the single-fiber unbounded fast path. */
+  public static MethodHandle mhSingleFiberUnbounded() {
+    return mhSingleFiberUnbounded;
+  }
+
+  /**
+   * Record one spawned Haskell fiber; invalidate {@code
+   * SP_SINGLE_FIBER_UNBOUNDED} before the second fiber becomes visible.
+   * Scheduler fork/root/upcall/finalizer paths call this <em>before</em>
+   * the enqueue that publishes the new fiber. Idempotent afterwards.
+   */
+  public static void noteFiberSpawned() {
+    synchronized (LOCK) {
+      if (!singleFiberUnbounded) {
+        return;
+      }
+      fiberSpawnTotal++;
+      if (fiberSpawnTotal >= 2) {
+        singleFiberUnbounded = false;
+        SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleFiberUnbounded});
+      }
+    }
+  }
+
+  /** Haskell fibers spawned so far (test introspection). */
+  static int fiberSpawnTotal() {
+    synchronized (LOCK) {
+      return fiberSpawnTotal;
+    }
+  }
+
+  /**
+   * Record one dispatched fiber; invalidate {@code SP_SINGLE_FIBER_UNBOUNDED}
+   * when a second <em>distinct live</em> fiber is observed. Called at {@link
+   * Dispatcher#run} entry, so it covers every execution path — including
+   * standalone {@code new Fiber} values driven directly by tests, which never
+   * pass through the counted scheduler spawn paths. A collected first fiber
+   * reads as unrecorded (only live fibers falsify "single fiber"), and two
+   * dispatches of the same fiber are a no-op, so single-fiber runs (production
+   * and single-fiber tests) keep the guard. Idempotent after invalidation:
+   * the fast path is two volatile reads, and the slow path runs at most once
+   * per guard era (plus once per newly recorded first fiber).
+   */
+  public static void noteFiberDispatched(Fiber f) {
+    if (f == null || !singleFiberUnbounded) {
+      return;
+    }
+    WeakReference<Fiber> ref = firstDispatchedFiber;
+    if (ref != null && ref.get() == f) {
+      return;
+    }
+    synchronized (LOCK) {
+      if (!singleFiberUnbounded) {
+        return;
+      }
+      WeakReference<Fiber> cur = firstDispatchedFiber;
+      Fiber first = cur == null ? null : cur.get();
+      if (first == null) {
+        firstDispatchedFiber = new WeakReference<>(f);
+        return;
+      }
+      if (first != f) {
+        invalidateSingleFiberUnboundedLocked();
+      }
+    }
+  }
+
   /** One-way: end single-capability speculation at a global safepoint. Idempotent. */
   public static void invalidateSingleCapability() {
     if (!singleCapabilityActive) {
@@ -210,6 +335,8 @@ public final class RtsSwitchPoints {
       // fails the thread-identity check and takes the epoch path.
       singleCarrierThread = null;
       SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleCapability});
+      // A second capability ends single-fiber unbounded speculation too.
+      invalidateSingleFiberUnboundedLocked();
     }
   }
 
@@ -266,15 +393,43 @@ public final class RtsSwitchPoints {
       }
       noAsyncThrow = false;
       SwitchPoint.invalidateAll(new SwitchPoint[] {spNoAsyncThrow});
+      // Any throwTo ends single-fiber unbounded speculation too.
+      invalidateSingleFiberUnboundedLocked();
     }
   }
 
   /**
-   * Reinstall fresh {@code SwitchPoint}s plus {@code guardWithTest} handles
-   * and restore all flags, for isolated unit tests. Package-private: never
-   * used by production code, which only observes monotonic invalidation.
+   * One-way: end single-fiber unbounded speculation at a global safepoint.
+   * Idempotent. Call <em>before</em> the falsifying mutation becomes
+   * visible: the second fiber enqueue, allocation-limit / counter arming,
+   * timer / timeout / signal-interrupt activity, or scheduler shutdown.
    */
-  static void resetForTests() {
+  public static void invalidateSingleFiberUnbounded() {
+    if (!singleFiberUnbounded) {
+      return;
+    }
+    synchronized (LOCK) {
+      invalidateSingleFiberUnboundedLocked();
+    }
+  }
+
+  /** LOCK-held leg of {@link #invalidateSingleFiberUnbounded}. */
+  private static void invalidateSingleFiberUnboundedLocked() {
+    if (!singleFiberUnbounded) {
+      return;
+    }
+    singleFiberUnbounded = false;
+    SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleFiberUnbounded});
+  }
+
+  /**
+   * Reinstall fresh {@code SwitchPoint}s plus {@code guardWithTest} handles
+   * and restore all flags, for isolated unit tests. Test-only: never used by
+   * production code, which only observes monotonic invalidation. Public so
+   * compiler-tree checks (which drive RTS behavior through the loader) can
+   * isolate one transition per leg.
+   */
+  public static void resetForTests() {
     synchronized (LOCK) {
       // W13-4: standalone unit-test threads never register, so the Tier-0
       // lane starts closed on every reset (epoch quiescence by default).
@@ -284,16 +439,21 @@ public final class RtsSwitchPoints {
       noCompactRegions = true;
       noPrompts = true;
       noAsyncThrow = true;
+      singleFiberUnbounded = true;
+      fiberSpawnTotal = 0;
+      firstDispatchedFiber = new WeakReference<>(null);
       spSingleCapability = new SwitchPoint();
       spNoPinOrShrink = new SwitchPoint();
       spNoCompactRegions = new SwitchPoint();
       spNoPrompts = new SwitchPoint();
       spNoAsyncThrow = new SwitchPoint();
+      spSingleFiberUnbounded = new SwitchPoint();
       mhSingleCapability = guardTrue(spSingleCapability);
       mhNoPinOrShrink = guardTrue(spNoPinOrShrink);
       mhNoCompactRegions = guardTrue(spNoCompactRegions);
       mhNoPrompts = guardTrue(spNoPrompts);
       mhNoAsyncThrow = guardTrue(spNoAsyncThrow);
+      mhSingleFiberUnbounded = guardTrue(spSingleFiberUnbounded);
     }
   }
 }

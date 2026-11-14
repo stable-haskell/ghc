@@ -251,4 +251,284 @@ public final class EmitterSupport {
     cb.lload(longSlot);
     cb.invokestatic(CD_MATH, "toIntExact", MT_TO_INT_EXACT);
   }
+
+  // ---------------------------------------------------------- W19-1 magic division
+  //
+  // Constant-divisor quot/rem/div/mod without ldiv/lrem (Hacker's Delight 2e
+  // ch. 10, Granlund-Montgomery): the power-of-two shift and the magic
+  // multiplier + shift are compile-time facts, so the emitted sequence is a
+  // straight-line multiplyHigh/shift/add chain with no idiv/ldiv stall.
+  // quot is truncating (Java ldiv semantics); div is flooring
+  // (Math.floorDiv semantics); rem/mod follow from the quotient with one
+  // multiply-subtract plus, for flooring, a branch-free sign correction.
+  // Unsigned word division is specialised for powers of two only
+  // (shift/mask); every other constant keeps the
+  // divideUnsigned/remainderUnsigned emitter. Divisors 0, 1, -1 and
+  // Long.MIN_VALUE need no magic: 0 keeps the raising ldiv/lrem emitter
+  // (fail-closed: quotInt# by zero must raise divZero), 1 is the identity,
+  // -1 is negation (wraps for MIN_VALUE exactly like ldiv), and MIN_VALUE
+  // is an equality select.
+
+  /** Magic multiplier and right shift for one signed constant divisor. */
+  public record MagicDiv(long magic, int shift) {}
+
+  /**
+   * True for the signed constant divisors handled by the magic path: every
+   * nonzero divisor except Long.MIN_VALUE (powers of two go through the
+   * shift chain, the rest through {@link Math#multiplyHigh}).
+   */
+  public static boolean isMagicDivisor(long d) {
+    return d != 0 && d != Long.MIN_VALUE;
+  }
+
+  /** True for the constant word divisors handled here: powers of two only. */
+  public static boolean isPow2Divisor(long d) {
+    return d != 0 && Long.bitCount(d) == 1;
+  }
+
+  /**
+   * Magic number and shift for {@code d} (Hacker's Delight 2e Fig. 10-1,
+   * generalized to 64 bits: the 2^31 constants become 2^63 and every
+   * division/comparison is unsigned). Requires {@code d != 0} and
+   * {@code d != Long.MIN_VALUE}; powers of two must not reach here (they use
+   * the shift chain). The loop always runs on {@code |d|} with the
+   * positive-divisor numerator, so {@code m} is an unsigned 64-bit magic
+   * for {@code |d|} and the use site negates afterwards for negative
+   * divisors (exact: trunc(n,-ad) = -trunc(n,ad) for ad &gt;= 2; d = +/-1
+   * never reach here). Folding the sign into {@code m} instead would break
+   * the {@code multiplyHigh} addend, which assumes an unsigned magic.
+   */
+  public static MagicDiv magicFor(long d) {
+    long ad = d < 0 ? -d : d;
+    long two63 = 1L << 63;
+    long t = two63;
+    long anc = t - 1 - Long.remainderUnsigned(t, ad);
+    long p = 63;
+    long q1 = Long.divideUnsigned(two63, anc);
+    long r1 = two63 - q1 * anc;
+    long q2 = Long.divideUnsigned(two63, ad);
+    long r2 = two63 - q2 * ad;
+    for (;;) {
+      p = p + 1;
+      q1 += q1;
+      r1 += r1;
+      if (Long.compareUnsigned(r1, anc) >= 0) {
+        q1 += 1;
+        r1 -= anc;
+      }
+      q2 += q2;
+      r2 += r2;
+      if (Long.compareUnsigned(r2, ad) >= 0) {
+        q2 += 1;
+        r2 -= ad;
+      }
+      long delta = ad - r2;
+      int c = Long.compareUnsigned(q1, delta);
+      if (c > 0 || (c == 0 && r1 != 0)) {
+        break;
+      }
+    }
+    long m = q2 + 1;
+    return new MagicDiv(m, (int) (p - 64));
+  }
+
+  /**
+   * Truncating quotient of the stack-top dividend by constant {@code d}
+   * (Java {@code /} semantics, including {@code MIN_VALUE / -1} wrapping).
+   * Consumes the stack-top long, pushes the quotient; {@code numSlot} must
+   * hold the same dividend (reloaded for the m&lt;0 addend and the
+   * truncation fixup). Never emits ldiv; {@code multiplyHigh} is
+   * commutative so no operand swap is needed.
+   */
+  public static void emitQuotConstStack(CodeBuilder cb, int numSlot, long d) {
+    if (d == 1) {
+      return;
+    }
+    if (d == -1) {
+      cb.lneg();
+      return;
+    }
+    if (d == Long.MIN_VALUE) {
+      // quot(n, MIN) is 1 iff n == MIN else 0.
+      Label isMin = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.dup2();
+      cb.ldc(Long.MIN_VALUE);
+      cb.lcmp();
+      cb.ifeq(isMin);
+      cb.pop2();
+      cb.lconst_0();
+      cb.goto_(done);
+      cb.labelBinding(isMin);
+      cb.pop2();
+      cb.lconst_1();
+      cb.labelBinding(done);
+      return;
+    }
+    long ad = d < 0 ? -d : d;
+    if (Long.bitCount(ad) == 1) {
+      int k = Long.numberOfTrailingZeros(ad);
+      // Bias rounds toward zero: add (ad-1) to negative dividends only.
+      // The dup2 copy is consumed by the comparison; both arms leave exactly
+      // one long ([n] or [n + bias]) for the shift.
+      Label nonNeg = cb.newLabel();
+      cb.dup2();
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifge(nonNeg);
+      cb.ldc(ad - 1);
+      cb.ladd();
+      cb.labelBinding(nonNeg);
+      cb.bipush(k);
+      cb.lshr();
+      if (d < 0) {
+        cb.lneg();
+      }
+      return;
+    }
+    MagicDiv ms = magicFor(d);
+    // [n] -> [n, m] -> [hi]; multiplyHigh is commutative.
+    cb.ldc(ms.magic());
+    cb.invokestatic(CD_MATH, "multiplyHigh", JJ_J);
+    if (ms.magic() < 0) {
+      cb.lload(numSlot);
+      cb.ladd();
+    }
+    if (ms.shift() != 0) {
+      cb.bipush(ms.shift());
+      cb.lshr();
+    }
+    // Truncation fixup: q -= (n >> 63), i.e. add one for negative dividends.
+    cb.lload(numSlot);
+    cb.bipush(63);
+    cb.lshr();
+    cb.lsub();
+    if (d < 0) {
+      cb.lneg();
+    }
+  }
+
+  /**
+   * Slot form of constant-divisor quot. Loads the dividend from
+   * {@code numSlot}, stores the quotient to {@code resSlot}.
+   */
+  public static void emitQuotIntConst(CodeBuilder cb, int numSlot, long d, int resSlot) {
+    cb.lload(numSlot);
+    emitQuotConstStack(cb, numSlot, d);
+    cb.lstore(resSlot);
+  }
+
+  /**
+   * Slot form of constant-divisor rem: {@code r = n - quot(n,d)*d}.
+   * {@code tmpSlot} is a scratch long slot.
+   */
+  public static void emitRemIntConst(CodeBuilder cb, int numSlot, long d, int resSlot, int tmpSlot) {
+    emitQuotIntConst(cb, numSlot, d, tmpSlot);
+    cb.lload(numSlot);
+    cb.lload(tmpSlot);
+    cb.ldc(d);
+    cb.lmul();
+    cb.lsub();
+    cb.lstore(resSlot);
+  }
+
+  /**
+   * Slot form of constant-divisor quotRem: truncating pair from one magic
+   * quotient plus a multiply-subtract.
+   */
+  public static void emitQuotRemIntConst(
+      CodeBuilder cb, int numSlot, long d, int qSlot, int rSlot) {
+    emitQuotIntConst(cb, numSlot, d, qSlot);
+    cb.lload(numSlot);
+    cb.lload(qSlot);
+    cb.ldc(d);
+    cb.lmul();
+    cb.lsub();
+    cb.lstore(rSlot);
+  }
+
+  /**
+   * Slot form of constant-divisor flooring div (Math.floorDiv semantics).
+   * {@code tmpQ}, {@code tmpR} and {@code tmpA} are scratch long slots.
+   */
+  public static void emitDivIntConst(
+      CodeBuilder cb, int numSlot, long d, int resSlot, int tmpQ, int tmpR, int tmpA) {
+    emitQuotIntConst(cb, numSlot, d, tmpQ);
+    cb.lload(numSlot);
+    cb.lload(tmpQ);
+    cb.ldc(d);
+    cb.lmul();
+    cb.lsub();
+    cb.lstore(tmpR);
+    floorAdjustInPlace(cb, tmpQ, tmpR, d, tmpA);
+    cb.lload(tmpQ);
+    cb.lstore(resSlot);
+  }
+
+  /**
+   * Slot form of constant-divisor flooring mod (Math.floorMod semantics).
+   * Scratch slots as in {@link #emitDivIntConst}.
+   */
+  public static void emitModIntConst(
+      CodeBuilder cb, int numSlot, long d, int resSlot, int tmpQ, int tmpR, int tmpA) {
+    emitQuotIntConst(cb, numSlot, d, tmpQ);
+    cb.lload(numSlot);
+    cb.lload(tmpQ);
+    cb.ldc(d);
+    cb.lmul();
+    cb.lsub();
+    cb.lstore(tmpR);
+    floorAdjustInPlace(cb, tmpQ, tmpR, d, tmpA);
+    cb.lload(tmpR);
+    cb.lstore(resSlot);
+  }
+
+  /** Shared flooring fixup: adjusts the (q, r) pair held in slot pair. */
+  private static void floorAdjustInPlace(CodeBuilder cb, int qSlot, int rSlot, long d, int tmpA) {
+    cb.lload(rSlot);
+    cb.lload(rSlot);
+    cb.lneg();
+    cb.lor();
+    cb.bipush(63);
+    cb.lushr();
+    cb.lload(rSlot);
+    cb.ldc(d);
+    cb.lxor();
+    cb.bipush(63);
+    cb.lushr();
+    cb.land();
+    cb.lstore(tmpA);
+    cb.lload(qSlot);
+    cb.lload(tmpA);
+    cb.lsub();
+    cb.lstore(qSlot);
+    cb.lload(rSlot);
+    cb.lload(tmpA);
+    cb.ldc(d);
+    cb.lmul();
+    cb.ladd();
+    cb.lstore(rSlot);
+  }
+
+  /**
+   * Slot form of unsigned word quot by a power-of-two constant:
+   * {@code q = n >>> k}. The divisor must satisfy {@link #isPow2Divisor}.
+   */
+  public static void emitQuotWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
+    cb.lload(numSlot);
+    cb.bipush(Long.numberOfTrailingZeros(d));
+    cb.lushr();
+    cb.lstore(resSlot);
+  }
+
+  /**
+   * Slot form of unsigned word rem by a power-of-two constant:
+   * {@code r = n & (d - 1)}. The divisor must satisfy {@link #isPow2Divisor}.
+   */
+  public static void emitRemWordPow2(CodeBuilder cb, int numSlot, long d, int resSlot) {
+    cb.lload(numSlot);
+    cb.ldc(d - 1);
+    cb.land();
+    cb.lstore(resSlot);
+  }
 }

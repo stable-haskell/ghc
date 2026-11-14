@@ -3782,18 +3782,26 @@ public final class MallocOps {
             args.length >= 1 ? args[0] : null, args.length >= 2 ? args[1] : null);
       }
       case "rts_enableThreadAllocationLimit" -> {
+        // Wave 19 Track 4: arming the allocation limit ends unbounded
+        // speculation BEFORE the flag lands, so the limit trip is observed
+        // promptly even by loops that skipped fuel checks while valid.
+        RtsSwitchPoints.invalidateSingleFiberUnbounded();
         if (args.length >= 1 && args[0] instanceof ThreadId tid) {
           tid.fiber.allocLimitEnabled = true;
+          tid.fiber.refreshPollFlags();
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = true;
+          f.refreshPollFlags();
         }
         return null;
       }
       case "rts_disableThreadAllocationLimit" -> {
         if (args.length >= 1 && args[0] instanceof ThreadId tid) {
           tid.fiber.allocLimitEnabled = false;
+          tid.fiber.refreshPollFlags();
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = false;
+          f.refreshPollFlags();
         }
         return null;
       }

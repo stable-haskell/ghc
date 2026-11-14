@@ -49,6 +49,9 @@ public final class FdWrite {
     if (fd != 1L) {
       throw fault("write fd " + fd + " is not 1");
     }
+    // W19-2: this direct fd-1 sink keeps its own bytes unbuffered, but
+    // drains coalesced stdout bytes first so kernel order is preserved.
+    DeviceWrite.flushStdout();
     if (!(addr instanceof Addr a) || a.profile() != Addr.Profile.STATIC) {
       throw fault("write address is not a STATIC Addr");
     }

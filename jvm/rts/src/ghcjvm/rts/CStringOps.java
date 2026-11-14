@@ -6,9 +6,39 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
-/** Bounded runtime support for GHC's {@code cstringLength#} operation. */
+/**
+ * Bounded runtime support for GHC's {@code cstringLength#} operation, plus the
+ * Wave 19-2 fused {@code unpackCString#} family intrinsics (bulk spine builds
+ * and the {@code unpackFoldrCString#} index driver).
+ *
+ * <p>Fast-path contract (fail-closed): every {@code try*} entry returns either
+ * the exact value the reference {@code GHC.Internal.CString} Haskell body
+ * would produce, or {@link #UNPACK_MISS} (the caller runs the reference body).
+ * A miss is returned — never a fault, never a partial value — for any
+ * non-{@code byte[]} owner (NATIVE segments keep exact lazy semantics for
+ * infinite/unterminated FFI buffers), out-of-range tokens, spans over
+ * {@link #MAX_FUSED_BYTES} bytes, truncated UTF-8 tails, low fiber fuel, or a
+ * pending async/inbox yield. STATIC payloads always terminate (virtual NUL at
+ * the payload end), so an eligible bulk build is total.
+ */
 public final class CStringOps {
   private CStringOps() {}
+
+  /**
+   * Miss sentinel for the fused unpack call-site hook: the reference Haskell
+   * body must run. A unique identity object (never a valid {@code [Char]}
+   * spine, never {@code null}); callers compare by reference.
+   */
+  public static final Object UNPACK_MISS = new Object();
+
+  /**
+   * Eligibility bound for one fused build: spans longer than this fall back
+   * to the reference body, preserving exact laziness for huge strings (a
+   * {@code head} on a multi-megabyte literal allocates O(1) on the reference
+   * path). The bound also caps the scratch decode buffer (one {@code int}
+   * per byte) and the per-call allocation charge.
+   */
+  static final int MAX_FUSED_BYTES = 4096;
 
   /**
    * Diagnostic bound for {@code panic} / {@code absentError} message
@@ -190,5 +220,428 @@ public final class CStringOps {
 
   private static IllegalStateException refused(String detail) {
     return new IllegalStateException("REFUSED: " + detail);
+  }
+
+  // ------------------------------------------------------- fused unpack (W19-2)
+
+  /**
+   * A STATIC {@code byte[]} window eligible for fused unpacking, or null on a
+   * miss. Accepts exactly the {@code byte[]}-owned STATIC shape the call-site
+   * hook passes (fresh or {@code plusAddr#}-shifted tokens alike); the byte
+   * range is the visible suffix {@code [token, len)}, whose end carries the
+   * documented virtual NUL. Never throws: every out-of-range or oversized
+   * span is a miss, so the reference body (which faults exactly) runs.
+   */
+  private static byte[] fusedBytes(Object addrObj, long[] window) {
+    if (!(addrObj instanceof Addr a)) {
+      return null;
+    }
+    if (!(a.owner instanceof byte[] payload)) {
+      return null;
+    }
+    long start = a.token;
+    long len = payload.length;
+    if (start < 0 || start > len) {
+      return null;
+    }
+    if (len - start > MAX_FUSED_BYTES) {
+      return null;
+    }
+    window[0] = start;
+    window[1] = len;
+    return payload;
+  }
+
+  /**
+   * GHC {@code getByteCount} bit-for-bit: lead-byte width class of one
+   * {@code indexCharOffAddr#} unit (unsigned 0..255). A bare {@code 0x00}
+   * still classifies as one byte; termination is decided by the caller on
+   * the raw byte, exactly like the reference body (so modified-UTF-8
+   * {@code 0xC0 0x80} decodes to a {@code 0} element instead of
+   * terminating).
+   */
+  private static int byteCount(int b0) {
+    if (b0 <= 0x7F) {
+      return 1;
+    }
+    if (b0 <= 0xDF) {
+      return 2;
+    }
+    if (b0 <= 0xEF) {
+      return 3;
+    }
+    return 4;
+  }
+
+  /**
+   * GHC {@code unpackUtf8Char#} bit-for-bit over unsigned byte units: the
+   * 32-bit wrap-free formulae from {@code GHC.Internal.CString} (no input
+   * overflows: the largest four-byte value is under 2^23). Continuation
+   * units are in-span (checked by the caller); each contributes
+   * {@code unit - 0x80}, matching {@code ord# (indexCharOffAddr# ...) -#
+   * 0x80#}.
+   */
+  private static int decodeUtf8(byte[] payload, int at, int width) {
+    int b0 = payload[at] & 0xFF;
+    return switch (width) {
+      case 1 -> b0;
+      case 2 -> ((b0 - 0xC0) << 6) + ((payload[at + 1] & 0xFF) - 0x80);
+      case 3 -> ((b0 - 0xE0) << 12)
+          + (((payload[at + 1] & 0xFF) - 0x80) << 6)
+          + ((payload[at + 2] & 0xFF) - 0x80);
+      default -> ((b0 - 0xF0) << 18)
+          + (((payload[at + 1] & 0xFF) - 0x80) << 12)
+          + (((payload[at + 2] & 0xFF) - 0x80) << 6)
+          + ((payload[at + 3] & 0xFF) - 0x80);
+    };
+  }
+
+  /**
+   * Decode one NUL-terminated fused window into codepoints. Latin-1 copies
+   * unsigned byte units ({@code indexCharOffAddr#} zero-extends); UTF-8
+   * follows {@code getByteCount}/{@code unpackUtf8Char#}. Returns the
+   * element count, or -1 on a miss (truncated multi-byte tail: the
+   * reference body reads the virtual NUL/past-end there and faults
+   * exactly, so only it may run).
+   */
+  private static int decodeWindow(byte[] payload, int start, int end, boolean utf8, int[] out) {
+    int n = 0;
+    int i = start;
+    while (i < end) {
+      int b0 = payload[i] & 0xFF;
+      if (b0 == 0) {
+        return n;
+      }
+      if (!utf8) {
+        out[n++] = b0;
+        i++;
+        continue;
+      }
+      int w = byteCount(b0);
+      if (i + w > end) {
+        return -1;
+      }
+      out[n++] = decodeUtf8(payload, i, w);
+      i += w;
+    }
+    return n;
+  }
+
+  /**
+   * Fiber guard shared by every fused entry: low fuel or a pending
+   * async/inbox yield is a miss, so preemption and delivery stay on the
+   * reference path (which reaches the same safe points per element). Uses
+   * the exact dispatcher poll condition ({@link ListOps#yieldNow}).
+   */
+  private static boolean mustYield(Fiber f) {
+    return f == null || ListOps.yieldNow(f);
+  }
+
+  /**
+   * Build the {@code [Char]} spine right-to-left over decoded codepoints:
+   * one {@code Con.R2} cons cell plus one {@code Con.boxChar} per element
+   * (the {@code CHARLIKE} cache serves {@code 0..255} with zero box bytes,
+   * matching the runtime's established sharing), then charge the exact
+   * guest-logical bytes the reference body charges (cons plus box per
+   * element, via the constructors' own {@link Info#chargeBytes}).
+   */
+  private static Object buildSpine(
+      Fiber f, int[] cps, int n, Info consInfo, Info charInfo, Object tail) {
+    Object acc = tail;
+    for (int i = n - 1; i >= 0; i--) {
+      acc = new Con.R2(consInfo, Con.boxChar(charInfo, (long) cps[i]), acc);
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) n * (consInfo.chargeBytes + charInfo.chargeBytes));
+    f.fuel -= n;
+    return acc;
+  }
+
+  /**
+   * Fused {@code unpackCString#}: bulk Latin-1 spine over a STATIC
+   * {@code byte[]} literal with zero {@code Addr.plus(1)} and zero thunk
+   * allocations. Exact NUL termination (in-span or virtual at the payload
+   * end); {@link #UNPACK_MISS} otherwise.
+   */
+  public static Object tryUnpackCString(
+      Fiber f, Object addrObj, Info consInfo, Info charInfo, Object nil) {
+    if (mustYield(f) || consInfo == null || charInfo == null || nil == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, false, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    return buildSpine(f, cps, n, consInfo, charInfo, nil);
+  }
+
+  /**
+   * Fused {@code unpackCStringUtf8#}: bulk modified-UTF-8 spine (including
+   * the {@code 0xC0 0x80} NUL element) with the same miss contract as
+   * {@link #tryUnpackCString}.
+   */
+  public static Object tryUnpackCStringUtf8(
+      Fiber f, Object addrObj, Info consInfo, Info charInfo, Object nil) {
+    if (mustYield(f) || consInfo == null || charInfo == null || nil == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, true, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    return buildSpine(f, cps, n, consInfo, charInfo, nil);
+  }
+
+  /**
+   * Fused {@code unpackAppendCString#}: bulk Latin-1 spine with the
+   * caller's tail (passed through untouched, never forced).
+   */
+  public static Object tryUnpackAppendCString(
+      Fiber f, Object addrObj, Object rest, Info consInfo, Info charInfo) {
+    if (mustYield(f) || consInfo == null || charInfo == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, false, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    return buildSpine(f, cps, n, consInfo, charInfo, rest);
+  }
+
+  /**
+   * Fused {@code unpackAppendCStringUtf8#}: bulk modified-UTF-8 spine with
+   * the caller's tail.
+   */
+  public static Object tryUnpackAppendCStringUtf8(
+      Fiber f, Object addrObj, Object rest, Info consInfo, Info charInfo) {
+    if (mustYield(f) || consInfo == null || charInfo == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, true, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    return buildSpine(f, cps, n, consInfo, charInfo, rest);
+  }
+
+  /**
+   * Fused {@code unpackNBytes#}: exactly {@code n} Latin-1 elements (NUL
+   * bytes, including the virtual terminator, decode as elements; the
+   * reference body reads them the same way). A past-end span is a miss so
+   * the reference body faults exactly; non-positive lengths answer the
+   * shared nil, matching both reference equations.
+   */
+  public static Object tryUnpackNBytes(
+      Fiber f, Object addrObj, long count, Info consInfo, Info charInfo, Object nil) {
+    if (mustYield(f) || consInfo == null || charInfo == null || nil == null) {
+      return UNPACK_MISS;
+    }
+    if (count <= 0) {
+      return nil;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (count > (long) (end - start) + 1L) {
+      return UNPACK_MISS;
+    }
+    if (count > MAX_FUSED_BYTES) {
+      return UNPACK_MISS;
+    }
+    if (f.fuel < count) {
+      return UNPACK_MISS;
+    }
+    int n = (int) count;
+    int[] cps = new int[n];
+    for (int i = 0; i < n; i++) {
+      int at = start + i;
+      cps[i] = at < end ? payload[at] & 0xFF : 0;
+    }
+    return buildSpine(f, cps, n, consInfo, charInfo, nil);
+  }
+
+  /**
+   * Application body for one fused {@code unpackFoldrCString#} step:
+   * {@code fn char acc} through the generic {@link Apply#applyRR} entry,
+   * so thunk/Pap/function consumers (including the {@code (:)} worker)
+   * behave exactly as under the reference body. Each driver thunk is a
+   * fresh updatable application (call-by-need sharing); the reference
+   * body's re-entrant tail is the only intentional difference.
+   */
+  public static final class FoldrApply extends Code {
+    private static final FoldrApply CODE = new FoldrApply();
+
+    static final Info APP_INFO = Info.block(CODE, 0, Abi.THUNK, "<cstring-foldr-apply>", 0, 3, 0, 0);
+
+    private FoldrApply() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object fn = f.takeR(0);
+      Object c = f.takeR(1);
+      Object acc = f.takeR(2);
+      return Apply.applyRR(f, fn, c, acc);
+    }
+
+    @Override
+    public Info info(int label) {
+      return APP_INFO;
+    }
+  }
+
+  /**
+   * Fused {@code unpackFoldrCString#} driver: steps an {@code int} index
+   * over the STATIC {@code byte[]} window (zero {@code Addr.plus(1)}
+   * and builds the right-nested {@code fn char acc} thunk spine eagerly.
+   * Entering the head applies {@code fn} to the head char and the lazy
+   * tail thunk — the same machine steps as the reference body — for any
+   * consumer value; the reference body runs on any miss.
+   */
+  public static Object tryFoldrCString(
+      Fiber f, Object addrObj, Object fn, Object z, Info charInfo) {
+    if (mustYield(f) || charInfo == null || fn == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, false, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    Object acc = z;
+    for (int i = n - 1; i >= 0; i--) {
+      acc = new Thunk(
+          FoldrApply.APP_INFO, new long[0],
+          new Object[] {fn, Con.boxChar(charInfo, (long) cps[i]), acc});
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) n * charInfo.chargeBytes);
+    f.fuel -= n;
+    return acc;
+  }
+
+  /**
+   * Fused {@code unpackFoldrCStringUtf8#} driver: the modified-UTF-8
+   * variant of {@link #tryFoldrCString}.
+   */
+  public static Object tryFoldrCStringUtf8(
+      Fiber f, Object addrObj, Object fn, Object z, Info charInfo) {
+    if (mustYield(f) || charInfo == null || fn == null) {
+      return UNPACK_MISS;
+    }
+    long[] window = new long[2];
+    byte[] payload;
+    try {
+      payload = fusedBytes(addrObj, window);
+    } catch (RuntimeException e) {
+      return UNPACK_MISS;
+    }
+    if (payload == null) {
+      return UNPACK_MISS;
+    }
+    int start = (int) window[0];
+    int end = (int) window[1];
+    if (f.fuel < (end - start)) {
+      return UNPACK_MISS;
+    }
+    int[] cps = new int[end - start];
+    int n = decodeWindow(payload, start, end, true, cps);
+    if (n < 0) {
+      return UNPACK_MISS;
+    }
+    Object acc = z;
+    for (int i = n - 1; i >= 0; i--) {
+      acc = new Thunk(
+          FoldrApply.APP_INFO, new long[0],
+          new Object[] {fn, Con.boxChar(charInfo, (long) cps[i]), acc});
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) n * charInfo.chargeBytes);
+    f.fuel -= n;
+    return acc;
   }
 }

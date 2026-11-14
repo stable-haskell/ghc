@@ -115,6 +115,18 @@ public final class Reexec {
   static final String FAST_RUNTIME_FLAG_PREFIX = "-Dghcjvm.fastRuntime=";
 
   /**
+   * Wave 19-5 shared Leyden {@code -XX:AOTCache} environment contract
+   * (mirrored by the thin native launcher and the Python cache tooling):
+   * {@code GHC_JVM_AOT_CACHE} names the content-hashed shared
+   * {@code .aot} file to map, {@code GHC_JVM_NO_AOT=1} disables the AOT
+   * dimension outright, and {@code -Dghcjvm.aot=false} is the JVM-flag
+   * spelling of the same opt-out.
+   */
+  static final String AOT_CACHE_ENV = "GHC_JVM_AOT_CACHE";
+  static final String AOT_DISABLE_ENV = "GHC_JVM_NO_AOT";
+  static final String AOT_PROPERTY = "ghcjvm.aot";
+
+  /**
    * Default caps for the exec'd image (declared runtime lease: heap 1g,
    * CPU 4). Applied per-dimension ONLY when the user selected no cap of
    * their own (see {@link #withDefaultCaps}): a plain {@code java -jar}
@@ -338,7 +350,101 @@ public final class Reexec {
         }
       }
     }
+    // Wave 19-5 (shared Leyden -XX:AOTCache): an explicit opt-out owns the
+    // AOT dimension — a stale -XX:AOTCache=... on the input args never
+    // survives into the exec'd image when GHC_JVM_NO_AOT=1 or
+    // -Dghcjvm.aot=false is set. Otherwise the AOT flags ride along
+    // verbatim (already allowlisted), so record/create/use launches keep
+    // their exact cache configuration across the genuine exec.
+    if (aotDisabled()) {
+      selected.removeIf(
+          flag -> flag.startsWith("-XX:AOTCache=")
+              || flag.startsWith("-XX:AOTConfiguration=")
+              || flag.startsWith("-XX:AOTMode="));
+    }
     return withJitDefaults(withDefaultCaps(selected));
+  }
+
+  /**
+   * Wave 19-5 shared Leyden {@code -XX:AOTCache} opt-out (graceful,
+   * zero-warning fallback; preserves {@code INV-COMP-003} across JDKs).
+   *
+   * <p>True when the AOT dimension is explicitly disabled: {@code
+   * GHC_JVM_NO_AOT} in {@code 1/true/yes} (case-insensitive, blank-padded
+   * tolerated), or {@code -Dghcjvm.aot=false}. Any other value (including
+   * an unset variable) leaves AOT enabled. Package-private for the checks.
+   */
+  static boolean aotDisabled() {
+    String env = System.getenv(AOT_DISABLE_ENV);
+    if (env != null) {
+      String norm = env.strip().toLowerCase(java.util.Locale.ROOT);
+      if (norm.equals("1") || norm.equals("true") || norm.equals("yes")) {
+        return true;
+      }
+    }
+    return "false".equals(System.getProperty(AOT_PROPERTY));
+  }
+
+  /**
+   * Wave 19 integration: whether the current runtime is GraalVM (HotSpot
+   * {@code -XX:AOTCache} does not apply there). Matches the Python
+   * {@code is_graal_java} probe ({@code -version} output) via the
+   * equivalent in-process properties: GraalVM identifies in
+   * {@code java.vm.name} ({@code "OpenJDK 64-Bit Server VM (GraalVM ...)"}).
+   */
+  static boolean isGraalRuntime() {
+    return containsGraal(System.getProperty("java.vm.name", ""))
+        || containsGraal(System.getProperty("java.vendor", ""))
+        || containsGraal(System.getProperty("java.runtime.name", ""));
+  }
+
+  private static boolean containsGraal(String s) {
+    int n = s.length();
+    // ASCII case-insensitive "graal" scan, no locale/regex on the launch path.
+    for (int i = 0; i + 5 <= n; i++) {
+      char c0 = s.charAt(i);
+      if ((c0 == 'g' || c0 == 'G')
+          && (s.charAt(i + 1) == 'r' || s.charAt(i + 1) == 'R')
+          && (s.charAt(i + 2) == 'a' || s.charAt(i + 2) == 'A')
+          && (s.charAt(i + 3) == 'a' || s.charAt(i + 3) == 'A')
+          && (s.charAt(i + 4) == 'l' || s.charAt(i + 4) == 'L')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 19-5 shared Leyden cache pointer for launcher-side resolution:
+   * the {@code GHC_JVM_AOT_CACHE} path when set to an existing regular
+   * {@code .aot} file and AOT is not disabled, else null (graceful
+   * zero-warning fallback: absent, blank, malformed, or missing files
+   * simply mean "run without a cache"). Package-private for the checks.
+   */
+  static String resolveAotCachePath() {
+    if (aotDisabled()) {
+      return null;
+    }
+    // Wave 19 integration: a GraalVM runtime never maps a HotSpot AOTCache
+    // (an unrecognized -XX flag fails JVM startup), so a leaked
+    // GHC_JVM_AOT_CACHE falls back silently here exactly as the Python
+    // resolution layer already refuses to set it for GraalVM java
+    // (leyden_aot_cache.is_graal_java). Plain system properties only, no
+    // subprocess: this runs on the launch path of every re-exec.
+    if (isGraalRuntime()) {
+      return null;
+    }
+    String raw = System.getenv(AOT_CACHE_ENV);
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    if (!allowlistedAotPathFlag("-XX:AOTCache=" + raw, "-XX:AOTCache=", ".aot")) {
+      return null;
+    }
+    if (!Files.isRegularFile(Path.of(raw))) {
+      return null;
+    }
+    return raw;
   }
 
   /**

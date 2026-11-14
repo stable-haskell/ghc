@@ -127,6 +127,8 @@ public final class CatchFrame extends Code {
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;
+    // Wave 19 Track 4: the delivering/skip legs of the poll word change here.
+    f.refreshPollFlags();
     f.next = handler;
   }
 
