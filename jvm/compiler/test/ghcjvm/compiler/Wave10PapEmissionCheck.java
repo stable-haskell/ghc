@@ -435,8 +435,8 @@ public final class Wave10PapEmissionCheck {
           p.wordCount() == 2 && p.wordAt(0) == 1L && p.wordAt(1) == 2L,
           "count=" + p.wordCount());
       check("w10p: undersat template is [INT, INT]",
-          p.argReps.length == 2 && p.argReps[0] == Abi.REP_INT && p.argReps[1] == Abi.REP_INT,
-          "reps=" + java.util.Arrays.toString(p.argReps));
+          p.argReps().length == 2 && p.argReps()[0] == Abi.REP_INT && p.argReps()[1] == Abi.REP_INT,
+          "reps=" + java.util.Arrays.toString(p.argReps()));
       check("w10p: undersat arityLeft is 1", p.arityLeft == 1, "left=" + p.arityLeft);
     }
   }
@@ -535,8 +535,8 @@ public final class Wave10PapEmissionCheck {
           "ref=" + con.ref(0));
       if (con.ref(0) instanceof Pap p) {
         check("w10p: local fun Pap captures [7]",
-            p.words.length == 1 && p.words[0] == 7L,
-            "words=" + java.util.Arrays.toString(p.words));
+            p.arrayWordsOrNull().length == 1 && p.arrayWordsOrNull()[0] == 7L,
+            "words=" + java.util.Arrays.toString(p.arrayWordsOrNull()));
       }
     }
   }
@@ -669,14 +669,14 @@ public final class Wave10PapEmissionCheck {
         "status=" + p0.status() + " r0=" + p0.fiber().r[0]);
     if (p0.fiber().r[0] instanceof Pap p) {
       check("w10p: wide layouts site captures 32 words",
-          p.words.length == 32 && p.words[0] == 1L && p.words[31] == 32L,
-          "words=" + java.util.Arrays.toString(p.words));
-      boolean allInt = p.argReps.length == 32;
-      for (byte rep : p.argReps) {
+          p.arrayWordsOrNull().length == 32 && p.arrayWordsOrNull()[0] == 1L && p.arrayWordsOrNull()[31] == 32L,
+          "words=" + java.util.Arrays.toString(p.arrayWordsOrNull()));
+      boolean allInt = p.argReps().length == 32;
+      for (byte rep : p.argReps()) {
         allInt &= rep == Abi.REP_INT;
       }
       check("w10p: wide layouts site template is all INT", allInt,
-          "reps=" + java.util.Arrays.toString(p.argReps));
+          "reps=" + java.util.Arrays.toString(p.argReps()));
       check("w10p: wide layouts site arityLeft is 1", p.arityLeft == 1, "left=" + p.arityLeft);
     }
   }

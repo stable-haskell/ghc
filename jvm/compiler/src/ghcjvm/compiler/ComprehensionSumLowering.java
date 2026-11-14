@@ -34,15 +34,17 @@ import java.util.Set;
 
 /**
  * Wave 21-5: strict accumulator list-comprehension {@code sum} fusion
- * (TODO line 140: {@code nqueens} / {@code cryptarithm1} search frontiers).
+ * (TODO line 140: {@code nqueens} / {@code cryptarithm1} search frontiers);
+ * Wave 26A generalizes the lane to {@code Double} and the producer to
+ * 2-level nested generators.
  *
  * <p>A pure JSTG-to-JSTG rewrite (no bytecode here): a local non-escaping
  * recursive list producer whose spine is consumed solely by a strict
- * {@code foldl' (+#)} accumulator loop in the same {@code let} scope fuses
- * into one direct unboxed {@code long} accumulator tail loop with zero
- * intermediate {@code (:)} / {@code I#} allocations.
+ * accumulator loop in the same {@code let} scope fuses into one direct
+ * unboxed accumulator tail loop with zero intermediate {@code (:)} /
+ * element-box allocations.
  *
- * <p><b>Admitted V1 shape (all fail-closed).</b> One {@code let noEscape rec}
+ * <p><b>Admitted shape (all fail-closed).</b> One {@code let noEscape rec}
  * group with exactly two closures (either order):
  * <ul>
  *   <li>Producer {@code prod xs}: one {@code LIFTED} formal, {@code LIFTED}
@@ -51,32 +53,41 @@ import java.util.Set;
  *   arm threads only strict, spine-preserving holes: a tail skip
  *   ({@code prod ys} or a bare tail variable or {@code []}), a strict build
  *   ({@code case prod ys of t -> (:) h t}), and arbitrary guard/unboxing
- *   scaffolding ({@code case}/{@code let}-{@code I#}/{@code tick}) copied
+ *   scaffolding ({@code case}/{@code let}-box/{@code tick}) copied
  *   verbatim. The head {@code h} is either the pattern variable (filter
- *   shape) or a variable let-bound to {@code I# w} for a total word
- *   {@code w} (map shape, see below).</li>
- *   <li>Consumer {@code sum acc zs}: {@code (INT, LIFTED)} formals,
- *   {@code INT} result, empty free list, body {@code case zs of [] -> acc;
- *   (:) w ws -> case w of I# v -> case +# acc v of acc' -> sum acc' ws}
- *   with exactly two outer {@code alg} alternatives, a single {@code I#}
- *   element alternative, and an optional element-level default copied
- *   verbatim (filter shape only).</li>
- *   <li>Scope body: {@code case prod xs0 of l -> case sum 0 l of r -> r}
- *   (literal int {@code 0} accumulator seed), each bound value used exactly
- *   once.</li>
+ *   shape) or a variable let-bound to a box of a total word {@code w} (map
+ *   shape, see below). Wave 26A nested form {@code prod xs ys ys0}: three
+ *   {@code LIFTED} formals (outer cursor, inner cursor, inner restart);
+ *   the outer {@code (:)} arm is an inner {@code alg} case over the inner
+ *   cursor with nil and 2-ref cons alternatives, each fused the same way;
+ *   hole next-states are positional over the three formals, so the fused
+ *   loop threads {@code (acc, xs, ys, ys0)}.</li>
+ *   <li>Consumer {@code sum acc zs}: {@code (lane, LIFTED)} formals,
+ *   {@code lane} result (Wave 26A: {@code lane} is {@code INT} or {@code
+ *   DOUBLE}), empty free list, body {@code case zs of [] -> acc;
+ *   (:) w ws -> case w of box v -> case plus acc v of acc' -> sum acc' ws}
+ *   with exactly two outer {@code alg} alternatives, a single box element
+ *   alternative ({@code I#} / {@code D#}), and an optional element-level
+ *   default copied verbatim (filter shape only).</li>
+ *   <li>Scope body: {@code case prod xs0 of l -> case sum seed l of r -> r}
+ *   (literal lane-zero accumulator seed: int {@code 0} or double
+ *   {@code 0.0}), each bound value used exactly once. Nested form applies
+ *   the producer to {@code (xs0, ys0, ys0)}-shaped triplets positionally.
+ *   </li>
  * </ul>
  *
  * <p><b>What is refused.</b> Escaping groups ({@code noEscape == false}),
  * non-recursive groups, any other arity, non-empty free lists, nested
  * closures inside either body (lazy spines stay lazy), unknown constructors
- * (every {@code []} / {@code (:)} / {@code I#} key must resolve in the
+ * (every {@code []} / {@code (:)} / box key must resolve in the
  * constructor manifest with shape {@code []} / {@code [ref, ref]} /
- * {@code [INT]}), any other element form (this is the non-total-element
+ * {@code [lane]}), any other element form (this is the non-total-element
  * gate: partial, diverging, or otherwise unanalyzable element computations
- * never enter the unboxed loop), a mapped head whose word is not a literal
- * or a total-primop-derived word ({@code +# -# *# ==# /=# <# <=# ># >=#}),
- * any extra reference to the producer/consumer or their bound lists, and
- * any binder shadowing the rewrite's name supply.
+ * never enter the unboxed loop), a mapped head whose word is not a lane
+ * literal or a total-primop-derived word (INT: {@code +# -# *# ==# /=#
+ * <# <=# ># >=#}; DOUBLE: the {@code ##} counterparts), any list-formal
+ * occurrence outside fused holes (or the nested inner scrutinee), and any
+ * binder shadowing the rewrite's name supply.
  *
  * <p><b>Why the rewrite preserves semantics.</b> Every piece except the
  * spine holes and the accumulator update is copied verbatim with the same
@@ -85,9 +96,11 @@ import java.util.Set;
  * strict consumer already forced every element head-first, so effect order
  * (including exceptions) is unchanged. The fused loop binds the same
  * pattern variables to the same input-list objects (filter shape) or the
- * same total words (map shape, {@code v = unbox (I# w) = w} by
- * construction). Allocation behavior changes intentionally (zero
- * intermediate spine/element boxes); value behavior does not.
+ * same total words (map shape, {@code v = unbox (box w) = w} by
+ * construction). Nested loops visit the same (outer, inner) pairs in the
+ * same order the lazy comprehension would force. Allocation behavior
+ * changes intentionally (zero intermediate spine/element boxes); value
+ * behavior does not.
  * INV-STACK-001..005 hold because the output is ordinary JSTG: the fused
  * loop is a normal recursive closure lowered with full frame support, and
  * no virtual state crosses a safe point. INV-COMP-001..006 are untouched
@@ -188,15 +201,53 @@ public final class ComprehensionSumLowering {
   private static final Set<String> TOTAL_INT_PRIMOPS = Set.of(
       "+#", "-#", "*#", "==#", "/=#", "<#", "<=#", ">#", ">=#");
 
-  /** One matched producer closure. */
-  private record Prod(Ident prod, Binder xsFormal, String nilKey, String consKey,
-      Binder caseBinder, AltType altType, Alt nilAlt, Alt consAlt, Expr consArm) {}
+  /** Total DOUBLE primops admitted for mapped element words and their guards. */
+  private static final Set<String> TOTAL_DOUBLE_PRIMOPS = Set.of(
+      "+##", "-##", "*##", "==##", "/=##", "<##", "<=##", ">##", ">=##");
 
-  /** One matched consumer closure. */
+  /** Total primops for one accumulator lane (Wave 26A: INT or DOUBLE). */
+  private static Set<String> totalPrimops(Rep lane) {
+    if (Rep.DOUBLE.equals(lane)) {
+      return TOTAL_DOUBLE_PRIMOPS;
+    }
+    return TOTAL_INT_PRIMOPS;
+  }
+
+  /** Plus primop for one accumulator lane (Wave 26A: {@code +#} or {@code +##}). */
+  private static String plusPrimop(Rep lane) {
+    return Rep.DOUBLE.equals(lane) ? "+##" : "+#";
+  }
+
+  /**
+   * One matched producer closure. Single-level producers scrutinize one
+   * list formal; nested producers (Wave 26A: {@code [e | x <- xs, y <- ys]})
+   * scrutinize three — the outer cursor, the inner cursor, and the inner
+   * restart — with the inner traversal inline in the outer cons arm.
+   * {@code nest} is null for single-level shapes.
+   */
+  private record Prod(Ident prod, List<Binder> formals, String nilKey, String consKey,
+      Binder caseBinder, AltType altType, Alt nilAlt, Alt consAlt, Expr consArm, Nest nest) {
+    Binder xsFormal() {
+      return formals.get(0);
+    }
+  }
+
+  /**
+   * The nested inner traversal (Wave 26A): the inner case over the inner
+   * cursor formal, with the inner cons binders in source order (head, tail).
+   */
+  private record Nest(Ident ysFormal, Ident ys0Formal, Binder innerBinder, AltType innerAltType,
+      Alt innerNil, Alt innerCons) {}
+
+  /** One matched consumer closure (Wave 26A: INT or DOUBLE accumulator lane). */
   private record Sum(Ident sum, Binder accFormal, Binder zsFormal, String nilKey, String consKey,
       String boxKey, Binder caseBinder, AltType altType, Binder elemBinder, AltType elemAltType,
       Binder fieldBinder, Expr defaultRhs, AltType accAltType, Binder accBinder,
-      Binder wBinder, Binder wsBinder) {}
+      Binder wBinder, Binder wsBinder, Rep lane) {
+    String plusOp() {
+      return plusPrimop(lane);
+    }
+  }
 
   private static Bail refuse(String why) {
     return new Bail(why);
@@ -234,77 +285,150 @@ public final class ComprehensionSumLowering {
       throw refuse("producer/consumer list constructors differ");
     }
     BodyMatch body = matchBody(let.body(), prod, sum);
-    // Cross-shape occurrence gates: the producer's list formal must not
-    // occur inside its own (:) arm (the outer scrutinee is replaced by the
-    // fused formal), and the consumer's list formal must not occur inside
-    // its element case.
-    if (countVarUses(prod.consArm(), prod.xsFormal().id().key()) != 0
-        || countFunUses(prod.consArm(), prod.xsFormal().id().key()) != 0) {
-      throw refuse("producer arm reuses its list formal");
-    }
-    // The fused loop: fresh binders for the accumulator, the list, the
-    // worker itself, and the spliced update temporaries.
+    // The fused loop: fresh binders for the accumulator, the lists, the
+    // worker itself, and the spliced update temporaries. Wave 26A: nested
+    // shapes thread the inner cursor and restart lists as well.
     Set<String> taken = new LinkedHashSet<>(avoid);
     collectKeys(let, taken);
-    String fusedBase = "csum";
-    String accBase = "csa";
-    String xsBase = "csx";
-    String accNextBase = "csaN";
-    String elemBase = "csw";
-    String fusedName = freshName(fusedBase, taken);
-    taken.add(fusedName);
-    String accName = freshName(accBase, taken);
-    taken.add(accName);
-    String xsName = freshName(xsBase, taken);
-    taken.add(xsName);
-    String accNextName = freshName(accNextBase, taken);
-    taken.add(accNextName);
-    String elemName = freshName(elemBase, taken);
-    taken.add(elemName);
+    String fusedName = freshAdd("csum", taken);
+    String accName = freshAdd("csa", taken);
+    String xsName = freshAdd("csx", taken);
+    String ysName = null;
+    String ys0Name = null;
+    boolean nested = prod.nest() != null;
+    if (nested) {
+      ysName = freshAdd("csy", taken);
+      ys0Name = freshAdd("csy0", taken);
+    }
+    String accNextName = freshAdd("csaN", taken);
+    String elemName = freshAdd("csw", taken);
     Ident fusedId = freshIdent(fusedName);
     Ident accId = freshIdent(accName);
     Ident xsId = freshIdent(xsName);
     Ident accNextId = freshIdent(accNextName);
     Ident elemId = freshIdent(elemName);
-    Binder accFormal = new Binder(accId, List.of(Rep.INT), false);
-    Binder xsFormal = new Binder(xsId, List.of(Rep.LIFTED), false);
-    Ctx ctx = new Ctx(prod, sum, prodCl, sumCl, fusedId, accFormal, xsFormal,
-        accNextId, elemId, ctors);
-    Expr fusedArm = fuseArm(prod.consArm(), ctx, Set.of());
+    Binder accFormal = new Binder(accId, List.of(sum.lane()), false);
+    List<Binder> fusedForms = new ArrayList<>();
+    fusedForms.add(accFormal);
+    fusedForms.add(new Binder(xsId, List.of(Rep.LIFTED), false));
+    Map<String, Ident> formalSub = new LinkedHashMap<>();
+    formalSub.put(prod.formals().get(0).id().key(), xsId);
+    Ident ysId = null;
+    Ident ys0Id = null;
+    if (nested) {
+      ysId = freshIdent(ysName);
+      ys0Id = freshIdent(ys0Name);
+      fusedForms.add(new Binder(ysId, List.of(Rep.LIFTED), false));
+      fusedForms.add(new Binder(ys0Id, List.of(Rep.LIFTED), false));
+      formalSub.put(prod.formals().get(1).id().key(), ysId);
+      formalSub.put(prod.formals().get(2).id().key(), ys0Id);
+    }
+    String outerHeadKey = nested ? prod.consAlt().binders().get(0).id().key() : null;
+    Ctx ctx = new Ctx(prod, sum, prodCl, sumCl, fusedId, accFormal,
+        accNextId, elemId, ctors, formalSub, new LinkedHashMap<>(), outerHeadKey);
     Alt fusedNil = new Alt("data", identOf(ctors, prod.nilKey()), null, List.of(),
         new App(accId, List.of()));
-    Alt fusedCons = new Alt("data", identOf(ctors, prod.consKey()), null,
-        List.of(prodConsHead(ctx), prodConsTail(ctx)), fusedArm);
+    List<Alt> fusedAlts = new ArrayList<>();
+    fusedAlts.add(fusedNil);
+    if (!nested) {
+      Expr fusedArm = fuseArm(prod.consArm(), ctx, Set.of());
+      fusedAlts.add(new Alt("data", identOf(ctors, prod.consKey()), null,
+          List.of(prodConsHead(ctx), prodConsTail(ctx)), fusedArm));
+    } else {
+      // Nested: the outer cons arm replays the inner case over the fused
+      // inner formal with both arms fused.
+      Nest nest = prod.nest();
+      Expr nilArm = fuseArm(nest.innerNil().rhs(), ctx, Set.of());
+      Expr consArm = fuseArm(nest.innerCons().rhs(), ctx, Set.of());
+      List<Alt> innerAlts = new ArrayList<>();
+      innerAlts.add(new Alt(nest.innerNil().c(), nest.innerNil().con(), nest.innerNil().lit(),
+          nest.innerNil().binders(), nilArm));
+      innerAlts.add(new Alt(nest.innerCons().c(), nest.innerCons().con(),
+          nest.innerCons().lit(), nest.innerCons().binders(), consArm));
+      CaseE replayInner = new CaseE(new App(ysId, List.of()), nest.innerBinder(),
+          nest.innerAltType(), List.copyOf(innerAlts));
+      fusedAlts.add(new Alt("data", identOf(ctors, prod.consKey()), null,
+          List.of(prodConsHead(ctx), prodConsTail(ctx)), replayInner));
+    }
+    // Cross-shape occurrence gates: every producer-formal occurrence inside
+    // the (:) arm must be a fused-hole next-state argument (counted during
+    // fusion above) or the nested inner scrutinee (replayed over the fused
+    // inner formal); anything else is rebuilt differently, so refuse.
+    for (Binder f : prod.formals()) {
+      int total = countUses(prod.consArm(), f.id().key());
+      int scrut = (nested && f.id().key().equals(prod.nest().ysFormal().key())) ? 1 : 0;
+      int holed = ctx.holeUses().getOrDefault(f.id().key(), 0);
+      if (total != scrut + holed) {
+        throw refuse("producer arm reuses a list formal outside fused holes");
+      }
+    }
     Expr fusedBody = new CaseE(new App(xsId, List.of()), prod.caseBinder(), prod.altType(),
-        List.of(fusedNil, fusedCons));
+        List.copyOf(fusedAlts));
     Closure fusedCl = new Closure(sumCl.update(), sumCl.ccs(), List.of(),
-        List.of(accFormal, xsFormal), fusedBody, List.of(Rep.INT), sumCl.deadEnd());
-    Bind fusedBind = new Bind(new Binder(fusedId, List.of(Rep.INT), false), fusedCl);
+        List.copyOf(fusedForms), fusedBody, List.of(sum.lane()), sumCl.deadEnd());
+    Bind fusedBind = new Bind(new Binder(fusedId, List.of(sum.lane()), false), fusedCl);
+    List<Arg> callArgs = new ArrayList<>();
+    callArgs.add(body.initArg());
+    callArgs.addAll(body.prodArgs());
     Expr fusedCall = new CaseE(
-        new App(fusedId, List.of(body.initArg(), body.xsArg())), body.retBinder(), body.innerType(),
+        new App(fusedId, List.copyOf(callArgs)), body.retBinder(), body.innerType(),
         List.of(new Alt("default", null, null, List.of(),
             new App(body.retBinder().id(), List.of()))));
     return new LetE(let.noEscape(), true, List.of(fusedBind), fusedCall);
   }
 
-  /** Pre-match on arity/lanes only (cheap gate before the full descent). */
-  private static boolean isProducerShape(Closure cl) {
-    return cl.args().size() == 1
-        && singleRep(cl.args().get(0)) != null
-        && singleRep(cl.args().get(0)).equals(Rep.LIFTED)
-        && singleResult(cl) != null
-        && singleResult(cl).equals(Rep.LIFTED);
+  /** Fresh name above {@code taken}, recording the claim. */
+  private static String freshAdd(String base, Set<String> taken) {
+    String name = freshName(base, taken);
+    taken.add(name);
+    return name;
   }
 
-  /** Pre-match on arity/lanes only (cheap gate before the full descent). */
+  /**
+   * Pre-match on arity/lanes only (cheap gate before the full descent).
+   * Wave 26A: one list formal (single level) or three (nested outer
+   * cursor, inner cursor, inner restart), all single lifted references.
+   */
+  private static boolean isProducerShape(Closure cl) {
+    if (singleResult(cl) == null || !singleResult(cl).equals(Rep.LIFTED)) {
+      return false;
+    }
+    if (cl.args().size() != 1 && cl.args().size() != 3) {
+      return false;
+    }
+    for (Binder b : cl.args()) {
+      if (singleRep(b) == null || !singleRep(b).equals(Rep.LIFTED)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Pre-match on arity/lanes only (cheap gate before the full descent).
+   * Wave 26A: the accumulator lane is INT or DOUBLE (result included).
+   */
   private static boolean isConsumerShape(Closure cl) {
-    return cl.args().size() == 2
-        && singleRep(cl.args().get(0)) != null
-        && singleRep(cl.args().get(0)).equals(Rep.INT)
-        && singleRep(cl.args().get(1)) != null
-        && singleRep(cl.args().get(1)).equals(Rep.LIFTED)
-        && singleResult(cl) != null
-        && singleResult(cl).equals(Rep.INT);
+    Rep lane = consumerLane(cl);
+    return lane != null;
+  }
+
+  /** The accumulator lane, or null when the closure is not a sum consumer. */
+  private static Rep consumerLane(Closure cl) {
+    if (cl.args().size() != 2) {
+      return null;
+    }
+    Rep acc = singleRep(cl.args().get(0));
+    if (acc == null || (!Rep.INT.equals(acc) && !Rep.DOUBLE.equals(acc))) {
+      return null;
+    }
+    if (singleRep(cl.args().get(1)) == null || !singleRep(cl.args().get(1)).equals(Rep.LIFTED)) {
+      return null;
+    }
+    if (singleResult(cl) == null || !singleResult(cl).equals(acc)) {
+      return null;
+    }
+    return acc;
   }
 
   private static Rep singleRep(Binder b) {
@@ -343,6 +467,11 @@ public final class ComprehensionSumLowering {
     if (!(c.scrut() instanceof App s) || !s.fun().key().equals(cl.args().get(0).id().key())
         || !s.args().isEmpty()) {
       throw refuse("producer does not scrutinize its list formal");
+    }
+    for (int i = 1; i < cl.args().size(); i++) {
+      if (singleRep(cl.args().get(i)) == null || !singleRep(cl.args().get(i)).equals(Rep.LIFTED)) {
+        throw refuse("producer formal is not a single lifted reference");
+      }
     }
     deadBinder(c.binder(), cl.body());
     if (c.alts().size() != 2) {
@@ -386,8 +515,78 @@ public final class ComprehensionSumLowering {
     if (nilAlt == null || consAlt == null) {
       throw refuse("producer case needs nil and cons alternatives");
     }
-    return new Prod(prodId, cl.args().get(0), nilAlt.con().key(), consAlt.con().key(),
-        c.binder(), c.altType(), nilAlt, consAlt, consAlt.rhs());
+    Nest nest = null;
+    if (cl.args().size() == 3) {
+      nest = matchNestedInner(cl, consAlt, ctors);
+    }
+    List<Binder> formals = List.copyOf(cl.args());
+    return new Prod(prodId, formals, nilAlt.con().key(), consAlt.con().key(),
+        c.binder(), c.altType(), nilAlt, consAlt, consAlt.rhs(), nest);
+  }
+
+  /**
+   * Wave 26A: match the nested inner traversal of a 3-formal producer. The
+   * outer cons arm must scrutinize the inner cursor formal (the second
+   * formal) with an algebraic case of exactly a nil and a 2-ref cons
+   * alternative; both arms are fused (the nil arm usually skips to the next
+   * outer element, the cons arm yields). The third formal is the inner
+   * restart list, threaded positionally like any other next-state.
+   */
+  private static Nest matchNestedInner(Closure cl, Alt consAlt, Map<String, Constructor> ctors) {
+    Expr innerRhs = consAlt.rhs();
+    while (innerRhs instanceof TickE tick) {
+      innerRhs = tick.body();
+    }
+    if (!(innerRhs instanceof CaseE ic)) {
+      throw refuse("nested producer arm is not an inner case");
+    }
+    if (!"alg".equals(ic.altType() == null ? null : ic.altType().t())) {
+      throw refuse("nested inner case is not algebraic");
+    }
+    Ident ysFormal = cl.args().get(1).id();
+    if (!(ic.scrut() instanceof App s) || !s.fun().key().equals(ysFormal.key())
+        || !s.args().isEmpty()) {
+      throw refuse("nested inner case does not scrutinize the inner cursor");
+    }
+    deadBinder(ic.binder(), cl.body());
+    if (ic.alts().size() != 2) {
+      throw refuse("nested inner case needs exactly two alternatives");
+    }
+    Alt innerNil = null;
+    Alt innerCons = null;
+    for (Alt a : ic.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        throw refuse("nested inner alternative is not a data alternative");
+      }
+      Constructor kc = ctors.get(a.con().key());
+      if (kc == null) {
+        throw refuse("unknown nested inner constructor");
+      }
+      if (kc.fieldReps() != null && kc.fieldReps().isEmpty()
+          && a.binders() != null && a.binders().isEmpty()) {
+        if (innerNil != null) {
+          throw refuse("two nested inner nil alternatives");
+        }
+        innerNil = a;
+      } else if (kc.fieldReps() != null && kc.fieldReps().size() == 2
+          && kc.fieldReps().get(0).isRef() && kc.fieldReps().get(1).isRef()
+          && a.binders() != null && a.binders().size() == 2
+          && singleRep(a.binders().get(0)) != null
+          && singleRep(a.binders().get(0)).equals(Rep.LIFTED)
+          && singleRep(a.binders().get(1)) != null
+          && singleRep(a.binders().get(1)).equals(Rep.LIFTED)) {
+        if (innerCons != null) {
+          throw refuse("two nested inner cons alternatives");
+        }
+        innerCons = a;
+      } else {
+        throw refuse("nested inner alternative has an unsupported shape");
+      }
+    }
+    if (innerNil == null || innerCons == null) {
+      throw refuse("nested inner case needs nil and cons alternatives");
+    }
+    return new Nest(ysFormal, cl.args().get(2).id(), ic.binder(), ic.altType(), innerNil, innerCons);
   }
 
   private static Sum matchConsumer(Ident sumId, Closure cl, Map<String, Constructor> ctors) {
@@ -403,6 +602,10 @@ public final class ComprehensionSumLowering {
     }
     Binder accFormal = cl.args().get(0);
     Binder zsFormal = cl.args().get(1);
+    Rep lane = singleRep(accFormal);
+    if (lane == null || (!Rep.INT.equals(lane) && !Rep.DOUBLE.equals(lane))) {
+      throw refuse("consumer accumulator is not an Int or Double word");
+    }
     if (!(c.scrut() instanceof App s) || !s.fun().key().equals(zsFormal.id().key())
         || !s.args().isEmpty()) {
       throw refuse("consumer does not scrutinize its list formal");
@@ -494,13 +697,13 @@ public final class ComprehensionSumLowering {
     }
     if (box.fieldReps() == null || box.fieldReps().size() != 1
         || box.fieldReps().get(0).isRef() || box.fieldReps().get(0).isVoid()
-        || !box.fieldReps().get(0).kind().equals(Rep.Kind.INT)) {
-      throw refuse("consumer element is not an Int box");
+        || !box.fieldReps().get(0).equals(lane)) {
+      throw refuse("consumer element is not a lane box");
     }
     if (dataArm.binders() == null || dataArm.binders().size() != 1
         || singleRep(dataArm.binders().get(0)) == null
-        || !singleRep(dataArm.binders().get(0)).equals(Rep.INT)) {
-      throw refuse("consumer element field binder is not an Int");
+        || !singleRep(dataArm.binders().get(0)).equals(lane)) {
+      throw refuse("consumer element field binder is not the lane word");
     }
     Binder fieldBinder = dataArm.binders().get(0);
     if (!(dataArm.rhs() instanceof CaseE step)) {
@@ -510,12 +713,12 @@ public final class ComprehensionSumLowering {
       throw refuse("accumulator step is not a primitive case");
     }
     if (!(step.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
-        || !"+#".equals(op.op().name()) || op.args() == null || op.args().size() != 2
+        || !plusPrimop(lane).equals(op.op().name()) || op.args() == null || op.args().size() != 2
         || !(op.args().get(0) instanceof VarArg accUse)
         || !accUse.id().key().equals(accFormal.id().key())
         || !(op.args().get(1) instanceof VarArg fieldUse)
         || !fieldUse.id().key().equals(fieldBinder.id().key())) {
-      throw refuse("accumulator step is not acc +# field");
+      throw refuse("accumulator step is not acc plus field");
     }
     if (step.alts().size() != 1 || !"default".equals(step.alts().get(0).c())) {
       throw refuse("accumulator step needs exactly a default arm");
@@ -535,11 +738,14 @@ public final class ComprehensionSumLowering {
     }
     return new Sum(sumId, accFormal, zsFormal, nilKey, consKey, dataArm.con().key(),
         c.binder(), c.altType(), e.binder(), e.altType(), fieldBinder, defaultRhs,
-        step.altType(), step.binder(), wBinder, wsBinder);
+        step.altType(), step.binder(), wBinder, wsBinder, lane);
   }
 
-  /** The scope body: {@code case prod xs0 of l -> case sum 0 l of r -> r}. */
-  private record BodyMatch(Arg initArg, Arg xsArg, Binder retBinder, AltType innerType) {}
+  /**
+   * The scope body: {@code case prod xs0 of l -> case sum 0 l of r -> r},
+   * or the nested {@code case prod xs0 ys0 ys0 of l -> ...} form (Wave 26A).
+   */
+  private record BodyMatch(Arg initArg, List<Arg> prodArgs, Binder retBinder, AltType innerType) {}
 
   private static BodyMatch matchBody(Expr body, Prod prod, Sum sum) {
     if (!(body instanceof CaseE outer)) {
@@ -549,8 +755,13 @@ public final class ComprehensionSumLowering {
       throw refuse("scope body outer case is not algebraic");
     }
     if (!(outer.scrut() instanceof App prodCall) || !prodCall.fun().key().equals(prod.prod().key())
-        || prodCall.args().size() != 1 || !(prodCall.args().get(0) instanceof VarArg)) {
+        || prodCall.args().size() != prod.formals().size()) {
       throw refuse("scope body does not apply the producer");
+    }
+    for (Arg a : prodCall.args()) {
+      if (!(a instanceof VarArg)) {
+        throw refuse("scope body producer argument is not a variable");
+      }
     }
     if (outer.alts().size() != 1 || !"default".equals(outer.alts().get(0).c())) {
       throw refuse("scope body outer case needs exactly a default arm");
@@ -568,10 +779,10 @@ public final class ComprehensionSumLowering {
     }
     if (!(innerCase.scrut() instanceof App sumCall)
         || !sumCall.fun().key().equals(sum.sum().key()) || sumCall.args().size() != 2
-        || !(sumCall.args().get(0) instanceof LitArg seed) || !isIntZero(seed)
+        || !(sumCall.args().get(0) instanceof LitArg seed) || !isZeroSeed(seed, sum.lane())
         || !(sumCall.args().get(1) instanceof VarArg listUse)
         || !listUse.id().key().equals(listBinder.id().key())) {
-      throw refuse("scope body does not apply the consumer to 0 and the list");
+      throw refuse("scope body does not apply the consumer to the seed and the list");
     }
     if (innerCase.alts().size() != 1 || !"default".equals(innerCase.alts().get(0).c())) {
       throw refuse("scope body inner case needs exactly a default arm");
@@ -590,17 +801,27 @@ public final class ComprehensionSumLowering {
     if (countUses(body, innerCase.binder().id().key()) != 1) {
       throw refuse("consumer result is not used exactly once");
     }
-    Arg xsArg = prodCall.args().get(0);
-    if (xsArg instanceof VarArg xa
-        && (xa.id().key().equals(prod.prod().key()) || xa.id().key().equals(sum.sum().key()))) {
-      throw refuse("input list aliases the workers");
+    List<Arg> prodArgs = List.copyOf(prodCall.args());
+    for (Arg a : prodArgs) {
+      if (a instanceof VarArg xa
+          && (xa.id().key().equals(prod.prod().key()) || xa.id().key().equals(sum.sum().key()))) {
+        throw refuse("input list aliases the workers");
+      }
     }
-    return new BodyMatch(sumCall.args().get(0), xsArg, innerCase.binder(), innerCase.altType());
+    return new BodyMatch(sumCall.args().get(0), prodArgs, innerCase.binder(), innerCase.altType());
+  }
+
+  /** The zero literal of one accumulator lane (Wave 26A: {@code 0} or {@code 0.0}). */
+  private static boolean isZeroSeed(LitArg a, Rep lane) {
+    Lit l = a.lit();
+    if (Rep.DOUBLE.equals(lane)) {
+      return "double".equals(l.kind()) && "0000000000000000".equals(l.bits());
+    }
+    return "number".equals(l.kind()) && "int".equals(l.type()) && "0".equals(l.value());
   }
 
   private static boolean isIntZero(LitArg a) {
-    Lit l = a.lit();
-    return "number".equals(l.kind()) && "int".equals(l.type()) && "0".equals(l.value());
+    return isZeroSeed(a, Rep.INT);
   }
 
   /** A case binder must be dead (never referenced) to be reused verbatim. */
@@ -615,10 +836,19 @@ public final class ComprehensionSumLowering {
 
   // ------------------------------------------------------------ arm fusion
 
-  /** Rewrite context for one producer (:) arm. */
+  /**
+   * Rewrite context for one producer (:) arm. Wave 26A: {@code yKey} and
+   * {@code ysKey} are the innermost cons binders (the outer cons for single
+   * level, the inner cons for nested); {@code outerHeadKey} is the outer
+   * cons head for nested shapes (null for single level), which a nested
+   * filter may also yield. {@code formalSub} renames producer-formal keys
+   * to the fused loop formals; {@code holeUses} counts formal-keyed hole
+   * next-state arguments during fusion for the occurrence gate.
+   */
   private record Ctx(Prod prod, Sum sum, Closure prodCl, Closure sumCl,
-      Ident fused, Binder accFormal, Binder xsFormal, Ident accNext, Ident elemBinder,
-      Map<String, Constructor> ctors) {
+      Ident fused, Binder accFormal, Ident accNext, Ident elemBinder,
+      Map<String, Constructor> ctors, Map<String, Ident> formalSub,
+      Map<String, Integer> holeUses, String outerHeadKey) {
     String prodKey() {
       return prod.prod().key();
     }
@@ -627,12 +857,19 @@ public final class ComprehensionSumLowering {
       return sum.sum().key();
     }
 
+    private List<Binder> innerBinders() {
+      if (prod.nest() != null) {
+        return prod.nest().innerCons().binders();
+      }
+      return prod.consAlt().binders();
+    }
+
     String yKey() {
-      return prod.consAlt().binders().get(0).id().key();
+      return innerBinders().get(0).id().key();
     }
 
     String ysKey() {
-      return prod.consAlt().binders().get(1).id().key();
+      return innerBinders().get(1).id().key();
     }
 
     String wKey() {
@@ -653,23 +890,50 @@ public final class ComprehensionSumLowering {
   }
 
   /**
+   * Rename producer-hole next-state arguments to the fused loop formals,
+   * counting formal-keyed arguments for the occurrence gate. Every hole
+   * argument must be a variable; computed next-states keep the legacy
+   * lowering.
+   */
+  private static List<Arg> renamedHoleArgs(List<Arg> args, Ctx ctx) {
+    if (args.size() != ctx.prod.formals().size()) {
+      throw refuse("producer hole arity differs from the producer arity");
+    }
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (!(a instanceof VarArg v)) {
+        throw refuse("producer hole argument is not a variable");
+      }
+      Ident sub = ctx.formalSub().get(v.id().key());
+      if (sub != null) {
+        ctx.holeUses().merge(v.id().key(), 1, Integer::sum);
+        out.add(new VarArg(sub));
+      } else {
+        out.add(a);
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /**
    * Fuse one producer (:) arm body. Holes become fused tail calls or the
    * spliced accumulator step; every other node is copied verbatim. {@code
-   * wordVars} holds INT-lane variables proven to name evaluated words on
-   * the current spine (total-primop results, int literals, unboxed
-   * fields); {@code boxWords} maps eliminated {@code I#} box variables to
-   * their word argument.
+   * wordVars} holds lane-word variables proven to name evaluated words on
+   * the current spine (total-primop results, lane literals, unboxed
+   * fields); {@code boxWords} maps eliminated box variables to their word
+   * argument. Wave 26A: holes are positional over the producer formals, so
+   * nested shapes thread the inner cursors through the same machinery.
    */
   private static Expr fuseArm(Expr e, Ctx ctx, Set<String> wordVars) {
     String prodKey = ctx.prodKey();
     String sumKey = ctx.sumKey();
     if (e instanceof App app) {
       if (app.fun().key().equals(prodKey)) {
-        if (app.args().size() != 1 || !(app.args().get(0) instanceof VarArg)) {
-          throw refuse("producer skip has an unsupported shape");
-        }
-        return new App(ctx.fused(),
-            List.of(new VarArg(ctx.accFormal().id()), app.args().get(0)));
+        List<Arg> next = renamedHoleArgs(app.args(), ctx);
+        List<Arg> call = new ArrayList<>(next.size() + 1);
+        call.add(new VarArg(ctx.accFormal().id()));
+        call.addAll(next);
+        return new App(ctx.fused(), List.copyOf(call));
       }
       if (app.fun().key().equals(sumKey)) {
         throw refuse("producer arm calls the consumer");
@@ -677,8 +941,10 @@ public final class ComprehensionSumLowering {
       if (app.args().isEmpty()) {
         // A nullary application is either a bare variable or a nullary
         // call, which are syntactically identical. Only the known cons
-        // tail may pass through (tail skip); anything else refuses.
-        if (app.fun().key().equals(ctx.ysKey())) {
+        // tail may pass through (tail skip); anything else refuses. Wave
+        // 26A: nested inner tails are input tails, not produced tails, so
+        // a bare inner tail can never thread the fused state and refuses.
+        if (ctx.prod.nest() == null && app.fun().key().equals(ctx.ysKey())) {
           return new App(ctx.fused(),
               List.of(new VarArg(ctx.accFormal().id()), new VarArg(app.fun())));
         }
@@ -702,10 +968,10 @@ public final class ComprehensionSumLowering {
       return fuseArmLet(l, ctx, wordVars);
     }
     if (e instanceof CaseE c) {
-      // Strict build hole: case prod ys of t -> (:) h t.
-      if (c.scrut() instanceof App s && s.fun().key().equals(prodKey)
-          && s.args().size() == 1 && s.args().get(0) instanceof VarArg tail) {
-        return fuseBuild(c, tail, ctx);
+      // Strict build hole: case prod <next> of t -> (:) h t (Wave 26A:
+      // the next state is positional over the producer formals).
+      if (c.scrut() instanceof App s && s.fun().key().equals(prodKey)) {
+        return fuseBuild(c, renamedHoleArgs(s.args(), ctx), ctx);
       }
       return fuseArmCase(c, ctx, wordVars);
     }
@@ -720,9 +986,9 @@ public final class ComprehensionSumLowering {
     Bind b = l.binds().get(0);
     if (!(b.rhs() instanceof ConRhs cr) || !cr.con().key().equals(ctx.sum.boxKey())
         || cr.args().size() != 1) {
-      throw refuse("producer arm let is not an Int box");
+      throw refuse("producer arm let is not a lane box");
     }
-    checkBoxWord(cr.args().get(0), wordVars);
+    checkBoxWord(cr.args().get(0), wordVars, ctx.sum.lane());
     if (!Rep.LIFTED.equals(singleRep(b.binder()))) {
       throw refuse("box binder is not lifted");
     }
@@ -744,17 +1010,17 @@ public final class ComprehensionSumLowering {
     String sumKey = ctx.sumKey();
     if (e instanceof App app) {
       if (app.fun().key().equals(prodKey)) {
-        if (app.args().size() != 1 || !(app.args().get(0) instanceof VarArg)) {
-          throw refuse("producer skip has an unsupported shape");
-        }
-        return new App(ctx.fused(),
-            List.of(new VarArg(ctx.accFormal().id()), app.args().get(0)));
+        List<Arg> next = renamedHoleArgs(app.args(), ctx);
+        List<Arg> call = new ArrayList<>(next.size() + 1);
+        call.add(new VarArg(ctx.accFormal().id()));
+        call.addAll(next);
+        return new App(ctx.fused(), List.copyOf(call));
       }
       if (app.fun().key().equals(sumKey)) {
         throw refuse("producer arm calls the consumer");
       }
       if (app.args().isEmpty()) {
-        if (app.fun().key().equals(ctx.ysKey())) {
+        if (ctx.prod.nest() == null && app.fun().key().equals(ctx.ysKey())) {
           return new App(ctx.fused(),
               List.of(new VarArg(ctx.accFormal().id()), new VarArg(app.fun())));
         }
@@ -781,9 +1047,9 @@ public final class ComprehensionSumLowering {
       Bind b = l.binds().get(0);
       if (!(b.rhs() instanceof ConRhs cr) || !cr.con().key().equals(ctx.sum.boxKey())
           || cr.args().size() != 1) {
-        throw refuse("producer arm let is not an Int box");
+        throw refuse("producer arm let is not a lane box");
       }
-      checkBoxWord(cr.args().get(0), wordVars);
+      checkBoxWord(cr.args().get(0), wordVars, ctx.sum.lane());
       if (!Rep.LIFTED.equals(singleRep(b.binder()))) {
         throw refuse("box binder is not lifted");
       }
@@ -795,9 +1061,8 @@ public final class ComprehensionSumLowering {
       return fuseArmBox(l.body(), ctx, wordVars, Map.copyOf(more));
     }
     if (e instanceof CaseE c) {
-      if (c.scrut() instanceof App s && s.fun().key().equals(prodKey)
-          && s.args().size() == 1 && s.args().get(0) instanceof VarArg tail) {
-        return fuseBuildBox(c, tail, ctx, boxWords);
+      if (c.scrut() instanceof App s && s.fun().key().equals(prodKey)) {
+        return fuseBuildBox(c, renamedHoleArgs(s.args(), ctx), ctx, boxWords);
       }
       return fuseArmCase(c, ctx, wordVars, boxWords);
     }
@@ -811,17 +1076,16 @@ public final class ComprehensionSumLowering {
 
   private static Expr fuseArmCase(CaseE c, Ctx ctx, Set<String> wordVars, Map<String, Arg> boxWords) {
     Set<String> words = new LinkedHashSet<>(wordVars);
+    Rep lane = ctx.sum.lane();
     // The case binder of a total word scrutinee names an evaluated word.
     if (c.binder() != null && c.scrut() instanceof OpE op && "primop".equals(op.op().k())
-        && TOTAL_INT_PRIMOPS.contains(op.op().name()) && op.args() != null
+        && totalPrimops(lane).contains(op.op().name()) && op.args() != null
         && op.resultReps() != null && op.resultReps().size() == 1
-        && op.resultReps().get(0).equals(Rep.INT)
-        && argsAreWords(op.args(), words)) {
+        && op.resultReps().get(0).equals(lane)
+        && argsAreWords(op.args(), words, lane)) {
       words.add(c.binder().id().key());
     }
-    if (c.binder() != null && c.scrut() instanceof LitE le
-        && "number".equals(le.lit().kind())
-        && ("int".equals(le.lit().type()) || "word".equals(le.lit().type()))) {
+    if (c.binder() != null && c.scrut() instanceof LitE le && isWordLit(le.lit(), lane)) {
       words.add(c.binder().id().key());
     }
     List<Alt> alts = new ArrayList<>();
@@ -839,7 +1103,7 @@ public final class ComprehensionSumLowering {
       if (c.scrut() instanceof App && "data".equals(a.c()) && a.con() != null
           && a.con().key().equals(boxKeyOf(ctx)) && a.binders() != null
           && a.binders().size() == 1
-          && Rep.INT.equals(singleRep(a.binders().get(0)))) {
+          && ctx.sum.lane().equals(singleRep(a.binders().get(0)))) {
         branch.add(a.binders().get(0).id().key());
       }
       Expr rhs;
@@ -858,17 +1122,28 @@ public final class ComprehensionSumLowering {
   }
 
   /**
-   * The non-total-element gate: a mapped box word must be an integer
-   * literal or a variable proven to name an evaluated total word on the
-   * current spine. Anything else (function results, unanalyzable values)
-   * refuses, so partial or diverging element computations never enter the
-   * unboxed loop.
+   * A lane word literal: an integer/word number for INT, a double for
+   * DOUBLE (Wave 26A: any 64-bit pattern is a valid double).
    */
-  private static void checkBoxWord(Arg w, Set<String> words) {
+  private static boolean isWordLit(Lit lit, Rep lane) {
+    if (Rep.DOUBLE.equals(lane)) {
+      return "double".equals(lit.kind());
+    }
+    return "number".equals(lit.kind())
+        && ("int".equals(lit.type()) || "word".equals(lit.type()));
+  }
+
+  /**
+   * The non-total-element gate: a mapped box word must be a lane literal
+   * or a variable proven to name an evaluated total word on the current
+   * spine. Anything else (function results, unanalyzable values) refuses,
+   * so partial or diverging element computations never enter the unboxed
+   * loop.
+   */
+  private static void checkBoxWord(Arg w, Set<String> words, Rep lane) {
     if (w instanceof LitArg la) {
-      if (!"number".equals(la.lit().kind())
-          || (!"int".equals(la.lit().type()) && !"word".equals(la.lit().type()))) {
-        throw refuse("box word is not an integer literal");
+      if (!isWordLit(la.lit(), lane)) {
+        throw refuse("box word is not a lane literal");
       }
       return;
     }
@@ -882,11 +1157,10 @@ public final class ComprehensionSumLowering {
     throw refuse("box word has an unsupported shape");
   }
 
-  private static boolean argsAreWords(List<Arg> args, Set<String> words) {
+  private static boolean argsAreWords(List<Arg> args, Set<String> words, Rep lane) {
     for (Arg a : args) {
       if (a instanceof LitArg la) {
-        if (!"number".equals(la.lit().kind())
-            || (!"int".equals(la.lit().type()) && !"word".equals(la.lit().type()))) {
+        if (!isWordLit(la.lit(), lane)) {
           return false;
         }
       } else if (a instanceof VarArg va) {
@@ -900,12 +1174,15 @@ public final class ComprehensionSumLowering {
     return true;
   }
 
-  /** Strict build hole: {@code case prod ys of t -> (:) h t}. */
-  private static Expr fuseBuild(CaseE c, VarArg tail, Ctx ctx) {
+  /**
+   * Strict build hole: {@code case prod &lt;next&gt; of t -> (:) h t}. The
+   * next state is positional over the producer formals (Wave 26A).
+   */
+  private static Expr fuseBuild(CaseE c, List<Arg> tail, Ctx ctx) {
     return fuseBuildBox(c, tail, ctx, Map.of());
   }
 
-  private static Expr fuseBuildBox(CaseE c, VarArg tail, Ctx ctx, Map<String, Arg> boxWords) {
+  private static Expr fuseBuildBox(CaseE c, List<Arg> tail, Ctx ctx, Map<String, Arg> boxWords) {
     if (c.alts().size() != 1 || !"default".equals(c.alts().get(0).c())) {
       throw refuse("build case needs exactly a default arm");
     }
@@ -916,7 +1193,8 @@ public final class ComprehensionSumLowering {
         || !consTail.id().key().equals(c.binder().id().key())) {
       throw refuse("build arm does not construct a cons cell");
     }
-    if (head.id().key().equals(ctx.yKey())) {
+    if (head.id().key().equals(ctx.yKey())
+        || (ctx.outerHeadKey != null && head.id().key().equals(ctx.outerHeadKey))) {
       return filterElem(head, tail, ctx);
     }
     Arg w = boxWords.get(head.id().key());
@@ -927,7 +1205,7 @@ public final class ComprehensionSumLowering {
   }
 
   /** Filter shape: the head flows through; mirror the element case. */
-  private static Expr filterElem(VarArg head, VarArg tail, Ctx ctx) {
+  private static Expr filterElem(VarArg head, List<Arg> tail, Ctx ctx) {
     Sum sum = ctx.sum;
     Binder elemBinder = new Binder(ctx.elemBinder(), List.of(Rep.LIFTED), false);
     CaseE step = accStep(ctx, new VarArg(sum.fieldBinder().id()), tail);
@@ -937,27 +1215,31 @@ public final class ComprehensionSumLowering {
     alts.add(dataAlt);
     if (sum.defaultRhs() != null) {
       alts.add(new Alt("default", null, null, List.of(),
-          spliceDefault(sum.defaultRhs(), head, tail, ctx)));
+          spliceDefault(sum.defaultRhs(), head, ctx)));
     }
     return new CaseE(new App(head.id(), List.of()), elemBinder, sum.elemAltType(),
         List.copyOf(alts));
   }
 
   /** Map shape: the head is a proven total word; no box is allocated. */
-  private static Expr mapElem(Arg w, VarArg tail, Ctx ctx) {
+  private static Expr mapElem(Arg w, List<Arg> tail, Ctx ctx) {
     if (ctx.sum.defaultRhs() != null) {
       throw refuse("mapped shape with an element default");
     }
     return accStep(ctx, w, tail);
   }
 
-  /** Rebuild the strict accumulator update with fused values. */
-  private static CaseE accStep(Ctx ctx, Arg value, VarArg tail) {
-    Binder next = new Binder(ctx.accNext(), List.of(Rep.INT), false);
-    Op stepOp = new Op("primop", "+#", null, null, null, null, null);
-    Expr recurse = new App(ctx.fused(), List.of(new VarArg(next.id()), tail));
+  /** Rebuild the strict accumulator update with fused values (Wave 26A: either lane). */
+  private static CaseE accStep(Ctx ctx, Arg value, List<Arg> tail) {
+    Rep lane = ctx.sum.lane();
+    Binder next = new Binder(ctx.accNext(), List.of(lane), false);
+    Op stepOp = new Op("primop", ctx.sum.plusOp(), null, null, null, null, null);
+    List<Arg> call = new ArrayList<>(tail.size() + 1);
+    call.add(new VarArg(next.id()));
+    call.addAll(tail);
+    Expr recurse = new App(ctx.fused(), List.copyOf(call));
     return new CaseE(new OpE(stepOp, List.of(new VarArg(ctx.accFormal().id()), value),
-        List.of(Rep.INT), null), next, ctx.sum.accAltType(),
+        List.of(lane), null), next, ctx.sum.accAltType(),
         List.of(new Alt("default", null, null, List.of(), recurse)));
   }
 
@@ -972,7 +1254,7 @@ public final class ComprehensionSumLowering {
    * well (capture hazard), as do nested binders shadowing any renamed or
    * in-scope name.
    */
-  private static Expr spliceDefault(Expr e, VarArg headNode, VarArg tailNode, Ctx ctx) {
+  private static Expr spliceDefault(Expr e, VarArg headNode, Ctx ctx) {
     Sum sum = ctx.sum;
     Map<String, Arg> varSub = new LinkedHashMap<>();
     if (sum.elemBinder() != null) {

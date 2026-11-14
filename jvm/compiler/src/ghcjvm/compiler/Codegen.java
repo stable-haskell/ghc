@@ -100,6 +100,8 @@ final class Codegen {
   static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
   static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   static final ClassDesc CD_PAP = ClassDesc.of("ghcjvm.rts.Pap");
+  /** Backing-field owner for the array-backed sealed Pap shape (unsafeSharingEnv groups). */
+  static final ClassDesc CD_PAP_N = ClassDesc.of("ghcjvm.rts.Pap$N");
   static final ClassDesc CD_APPLY = ClassDesc.of("ghcjvm.rts.Apply");
   static final ClassDesc CD_APPLY_FRAME = ClassDesc.of("ghcjvm.rts.ApplyFrame");
   static final ClassDesc CD_CATCH_FRAME = ClassDesc.of("ghcjvm.rts.CatchFrame");
@@ -437,9 +439,6 @@ final class Codegen {
    * indirection — all slow-path cases, exactly as before.
    */
   static final MethodTypeDesc MT_THUNK_UNWRAP = MethodTypeDesc.of(CD_Object);
-  static final MethodTypeDesc MT_PAP_INIT =
-      MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
-          java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
   /** Recursive group: Pap over shared env arrays (elements filled after ctor). */
   static final MethodTypeDesc MT_PAP_UNSAFE_SHARING_ENV =
       MethodTypeDesc.of(
@@ -756,6 +755,29 @@ final class Codegen {
   /** Expression-level string literals: identity key to the document bytes. */
   final LinkedHashMap<String, byte[]> exprLiterals = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
+  /**
+   * Iso-05 part 2: wide shapes needing a module-private companion, keyed by
+   * companion internal name to {@code [words, refs]}. Populated during
+   * emission when {@code -Dghcjvm.codegen.wideConSubclasses=true}; companion
+   * bytes are built at the end of {@link #compile} and exposed via {@link
+   * #extraClasses}.
+   */
+  final LinkedHashMap<String, int[]> wideConCompanions = new LinkedHashMap<>();
+  /** Companion class bytes built by the last {@link #compile}, if any. */
+  final LinkedHashMap<String, byte[]> wideConBytes = new LinkedHashMap<>();
+
+  /**
+   * Companion class bytes ({@code <internalName>.class} entries) emitted by
+   * the last {@link #compile} for wide shapes. Empty unless {@code
+   * -Dghcjvm.codegen.wideConSubclasses=true} met a wide constructor.
+   */
+  Map<String, byte[]> extraClasses() {
+    LinkedHashMap<String, byte[]> out = new LinkedHashMap<>();
+    for (Map.Entry<String, byte[]> e : wideConBytes.entrySet()) {
+      out.put(e.getKey() + ".class", e.getValue());
+    }
+    return out;
+  }
   private final List<Failure> failures = new ArrayList<>();
 
   /**
@@ -2336,6 +2358,11 @@ final class Codegen {
           blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount
               + pureCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
+      // Iso-05 part 2: build one companion class per wide shape met above.
+      for (Map.Entry<String, int[]> need : wideConCompanions.entrySet()) {
+        int[] wr = need.getValue();
+        wideConBytes.put(need.getKey(), WideConSubclass.emit(need.getKey(), wr[0], wr[1]));
+      }
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
       assertBuiltSizes(bytes);
@@ -3995,6 +4022,19 @@ final class Codegen {
    */
   private void emitFunctionTail(Ident fn, Closure cl, WorkerBridge.Sub sub, BlockSpec spec,
       Method m, List<Local> params) throws Failure {
+    if (sub == null && TmcLowering.isEnabled()) {
+      Optional<TmcLowering.Plan> tmc = TmcLowering.analyze(fn, cl, doc.constructors());
+      if (tmc.isPresent()) {
+        try {
+          emitTmcLoop(fn, cl, tmc.get(), m, params);
+          return;
+        } catch (Failure f) {
+          // Fail-closed: a vetted plan the emitter cannot lay out
+          // (register pressure, unexpected lanes) keeps the legacy
+          // recursive lowering instead of failing the compile.
+        }
+      }
+    }
     m.loopHead = m.cb.newLabel();
     m.loopFunction = fn;
     m.loopParams = params;
@@ -4008,6 +4048,398 @@ final class Codegen {
     } else {
       emitWorkerBody(fn, cl, sub, m);
     }
+  }
+
+  /**
+   * ISO-06 Tail Modulo Cons loop (ADR 0013 section 1; Wave 26A promotes it
+   * to default-on, gated off by {@code -Dghcjvm.codegen.tmc=false}).
+   *
+   * <p>Lowers a {@link TmcLowering.Plan} to three ordinary block methods
+   * plus an entry trampoline, all under existing dispatcher contracts (no
+   * new frame kinds, no Loader allowlist deltas: the only cross-method
+   * references are {@code ghcjvm/rts/Con} statics and the already
+   * allowlisted {@code ghcjvm/rts/Con$R2} shape):
+   *
+   * <ul>
+   *   <li>Entry trampoline (this method's tail): seeds {@code tmcHead}/
+   *       {@code tmcPrev} with {@link Con#TMC_EMPTY} and transfers to the
+   *       loop block with the carried formals.
+   *   <li>Loop block: reloads the loop state from Fiber registers, then
+   *       replays the original outer case with the cons arm rewritten to a
+   *       tail jump at the link helper and every base alternative delivered
+   *       to the seal block. Cons arms allocate no frames (binding lets
+   *       only allocate, the jump is a frame-free transfer); base
+   *       evaluation runs exactly once at loop exit.
+   *   <li>Link helper block: allocates one {@code Con.R2} cell, links it
+   *       after {@code tmcPrev} ({@link Con#tmcCell}/{@link Con#tmcLink}),
+   *       and takes the loop backedge (which ticks fuel and may yield with
+   *       the full loop state already in registers and {@code f.next} set,
+   *       so INV-STACK-003 holds and async unwind simply discards the
+   *       unescaped partial spine).
+   *   <li>Seal block: links the base value and publishes the spine with a
+   *       single {@code storeStoreFence} ({@link Con#tmcSeal}), then
+   *       returns it.
+   * </ul>
+   *
+   * <p>Java stack stays {@code O(1)} (every transfer returns to the
+   * dispatcher) and the explicit Haskell stack stays {@code O(1)} (zero
+   * frames per element: the recursion became register-carried loop
+   * state). Only evaluated tail-modulo-cons shapes are claimed (see
+   * {@link TmcLowering}): strict append, strict map (let- or case-bound
+   * head), strict filter (skip plus cons arms), and strict replicate
+   * counter loops. Lazy thunk tails keep the legacy lowering, so
+   * termination on infinite streams is unchanged.
+   */
+  private void emitTmcLoop(Ident fn, Closure cl, TmcLowering.Plan plan, Method m,
+      List<Local> params) throws Failure {
+    List<Binder> formals = plan.formals();
+    List<Binder> carried = new ArrayList<>();
+    List<Local> carriedLocals = new ArrayList<>();
+    for (int i = 0; i < formals.size(); i++) {
+      Binder b = formals.get(i);
+      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+        continue;
+      }
+      if (b.reps().size() != 1) {
+        throw new Failure("tmc loop formal " + b.id().pretty() + " has several representations",
+            fn);
+      }
+      Local l = i < params.size() ? params.get(i) : null;
+      if (l == null) {
+        l = m.local(b.id());
+      }
+      carried.add(b);
+      carriedLocals.add(l);
+    }
+    Map<String, Binder> binderOf = new HashMap<>();
+    for (Binder b : plan.consBinders()) {
+      binderOf.put(b.id().key(), b);
+    }
+    for (Bind b : plan.headBinds()) {
+      binderOf.put(b.binder().id().key(), b.binder());
+    }
+    for (Binder b : plan.treeBinders()) {
+      binderOf.putIfAbsent(b.id().key(), b);
+    }
+    for (Binder b : formals) {
+      binderOf.put(b.id().key(), b);
+    }
+    if (plan.outerBinder() != null) {
+      binderOf.putIfAbsent(plan.outerBinder().id().key(), plan.outerBinder());
+    }
+    Binder headBinder = binderOf.get(plan.headVarKey());
+    if (headBinder == null
+        || headBinder.reps().size() != 1
+        || !headBinder.reps().get(0).isRef()) {
+      throw new Failure("tmc cons head is not a single reference", fn);
+    }
+    int wordLanes = 0;
+    int refLanes = 3;
+    for (Binder b : carried) {
+      if (b.reps().get(0).isRef()) {
+        refLanes++;
+      } else {
+        wordLanes++;
+      }
+    }
+    // Wave 26A: slots may be references or words (unboxed counters ride
+    // the word lane); anything lanless is refused here, fail-closed.
+    for (Ident s : plan.slotVars()) {
+      Binder sb = binderOf.get(s.key());
+      if (sb == null || sb.reps().size() != 1 || sb.reps().get(0).isVoid()) {
+        throw new Failure("tmc slot variable has no single lane", fn);
+      }
+      if (sb.reps().get(0).isRef()) {
+        refLanes++;
+      } else {
+        wordLanes++;
+      }
+    }
+    capacity(new int[] {wordLanes, refLanes}, "tmc loop " + fn.pretty());
+    Ident tHId =
+        new Ident("tmc:head:" + fn.key(), "binding", null, null, "v", "tmcHead", null, -1);
+    Ident tPId =
+        new Ident("tmc:prev:" + fn.key(), "binding", null, null, "v", "tmcPrev", null, -1);
+    Ident baseId =
+        new Ident("tmc:base:" + fn.key(), "binding", null, null, "v", "tmcBase", null, -1);
+    Local tH = m.alloc(true);
+    m.locals.put(tHId.key(), tH);
+    m.repEnv.put(tHId.key(), Rep.LIFTED);
+    Local tP = m.alloc(true);
+    m.locals.put(tPId.key(), tP);
+    m.repEnv.put(tPId.key(), Rep.LIFTED);
+    CodeBuilder cb = m.cb;
+    cb.getstatic(CD_CON, "TMC_EMPTY", CD_Object);
+    cb.astore(tH.slot());
+    cb.getstatic(CD_CON, "TMC_EMPTY", CD_Object);
+    cb.astore(tP.slot());
+    BlockSpec loop = newBlock(Abi.JOIN, "<tmc loop " + fn.pretty() + ">", fn);
+    BlockSpec link = newBlock(Abi.JOIN, "<tmc link " + fn.pretty() + ">", fn);
+    BlockSpec seal = newBlock(Abi.JOIN, "<tmc seal " + fn.pretty() + ">", fn);
+    loop.wordArgs = wordLanes;
+    loop.refArgs = refLanes;
+    link.wordArgs = wordLanes;
+    link.refArgs = refLanes + 1;
+    seal.wordArgs = 0;
+    seal.refArgs = 3;
+    Ident linkId =
+        new Ident("tmc:link:" + fn.key(), "binding", null, null, "v", "tmcLink", null, -1);
+    List<Binder> linkArgs = new ArrayList<>();
+    linkArgs.add(new Binder(headBinder.id(), List.of(headBinder.reps().get(0)), false));
+    linkArgs.add(new Binder(tHId, List.of(Rep.LIFTED), false));
+    linkArgs.add(new Binder(tPId, List.of(Rep.LIFTED), false));
+    linkArgs.addAll(carried);
+    for (Ident s : plan.slotVars()) {
+      Binder sb = binderOf.get(s.key());
+      linkArgs.add(new Binder(s, List.of(sb.reps().get(0)), false));
+    }
+    Join linkJoin = new Join(link.label, linkArgs, List.of(), false);
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    joins.put(linkId.key(), linkJoin);
+    // Wave 26A: skip-leaf backedge target (the loop head with the carried
+    // loop state). rec=true so the jump ticks fuel and may yield exactly
+    // like the link backedge.
+    Ident loopId =
+        new Ident("tmc:loop:" + fn.key(), "binding", null, null, "v", "tmcLoop", null, -1);
+    List<Binder> loopJoinArgs = new ArrayList<>();
+    loopJoinArgs.add(new Binder(tHId, List.of(Rep.LIFTED), false));
+    loopJoinArgs.add(new Binder(tPId, List.of(Rep.LIFTED), false));
+    loopJoinArgs.addAll(carried);
+    joins.put(loopId.key(), new Join(loop.label, loopJoinArgs, List.of(), true));
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    List<Val> init = new ArrayList<>();
+    init.add(new Val(tH, null));
+    init.add(new Val(tP, null));
+    for (Local l : carriedLocals) {
+      init.add(new Val(l, null));
+    }
+    transfer(loop.label, init, List.of(), m, Abi.CONTINUE);
+    final List<Binder> linkArgsFinal = List.copyOf(linkArgs);
+    final List<Binder> carriedFinal = List.copyOf(carried);
+    loop.body = loopCb -> guarded(() -> tmcLoopBody(loopCb, fn, plan, loop, link, seal, linkId,
+        loopId, tHId, tPId, baseId, carriedFinal, joins, fns, known));
+    link.body = linkCb -> guarded(
+        () -> tmcLinkBody(linkCb, fn, plan, loop, linkArgsFinal, joins, fns, known));
+    seal.body =
+        sealCb -> guarded(() -> tmcSealBody(sealCb, fn, seal, tHId, tPId, baseId));
+    TmcLowering.noteEmission();
+  }
+
+  /** Loop block: reload loop state, replay the outer case with TMC arms. */
+  private void tmcLoopBody(CodeBuilder cb, Ident fn, TmcLowering.Plan plan, BlockSpec loop,
+      BlockSpec link, BlockSpec seal, Ident linkId, Ident loopId, Ident tHId, Ident tPId,
+      Ident baseId, List<Binder> carried, Map<String, Join> joins, Map<String, LocalFn> fns,
+      LocalFunctions known) throws Failure {
+    Method lm = new Method(cb, joins, fns, known);
+    Counter c = new Counter();
+    Local tH = lm.alloc(true);
+    lm.locals.put(tHId.key(), tH);
+    lm.repEnv.put(tHId.key(), Rep.LIFTED);
+    loadParam(cb, tH, c);
+    Local tP = lm.alloc(true);
+    lm.locals.put(tPId.key(), tP);
+    lm.repEnv.put(tPId.key(), Rep.LIFTED);
+    loadParam(cb, tP, c);
+    for (Binder b : carried) {
+      Local l = lm.alloc(b.reps().get(0).isRef());
+      lm.locals.put(b.id().key(), l);
+      lm.repEnv.put(b.id().key(), b.reps().get(0));
+      loadParam(cb, l, c);
+    }
+    Ident headIdent = null;
+    for (Binder b : plan.consBinders()) {
+      if (b.id().key().equals(plan.headVarKey())) {
+        headIdent = b.id();
+      }
+    }
+    if (headIdent == null) {
+      for (Bind b : plan.headBinds()) {
+        if (b.binder().id().key().equals(plan.headVarKey())) {
+          headIdent = b.binder().id();
+        }
+      }
+    }
+    if (headIdent == null) {
+      for (Binder b : plan.treeBinders()) {
+        if (b.id().key().equals(plan.headVarKey())) {
+          headIdent = b.id();
+        }
+      }
+    }
+    if (headIdent == null) {
+      for (Binder b : carried) {
+        if (b.id().key().equals(plan.headVarKey())) {
+          headIdent = b.id();
+        }
+      }
+    }
+    if (headIdent == null) {
+      throw new Failure("tmc cons head is not bound in the loop", fn);
+    }
+    List<Arg> linkJumpArgs = new ArrayList<>();
+    linkJumpArgs.add(new VarArg(headIdent));
+    linkJumpArgs.add(new VarArg(tHId));
+    linkJumpArgs.add(new VarArg(tPId));
+    for (Binder b : carried) {
+      linkJumpArgs.add(new VarArg(b.id()));
+    }
+    for (Ident s : plan.slotVars()) {
+      linkJumpArgs.add(new VarArg(s));
+    }
+    // Wave 26A: the spine template replays in place (lets stay lazy, guard
+    // cases still force their scrutinee on the same path); LINK leaves jump
+    // to the link block, SKIP leaves take the loop backedge without
+    // linking. The replayed outer case keeps source alternative order.
+    Expr spineExpr = buildTmcSpine(plan.spine(), fn, linkId, linkJumpArgs, loopId, tHId, tPId);
+    List<Alt> replay = new ArrayList<>();
+    List<Alt> src = plan.outerAlts();
+    for (int i = 0; i < src.size(); i++) {
+      Alt a = src.get(i);
+      if (i == plan.spineIndex()) {
+        replay.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), spineExpr));
+      } else {
+        replay.add(a);
+      }
+    }
+    CaseE dispatch =
+        new CaseE(plan.outerScrut(), plan.outerBinder(), plan.outerAltType(), replay);
+    Cont sealCont = new ToBlock(seal.label, List.of(tHId, tPId), List.of(Rep.LIFTED));
+    Expr scrut = plan.outerScrut();
+    if (scrut instanceof App s && s.args().isEmpty() && lm.locals.containsKey(s.fun().key())) {
+      // Loop-head variable (the LIST list formal, or a formal counter):
+      // dispatch directly on the resident local, exactly as before.
+      Val scrutinee = new Val(lm.local(s.fun()), null);
+      bindAndDispatch(dispatch, List.of(scrutinee), sealCont, lm);
+      return;
+    }
+    if (scrut instanceof App) {
+      throw new Failure("tmc loop scrutinee is not bound in the loop", fn);
+    }
+    // COUNTER family with a computed scrutinee (e.g. a prim comparison):
+    // evaluate it once per iteration through the ordinary case machinery.
+    expr(scrut, new Scrut(dispatch, sealCont), lm, null);
+  }
+
+  /**
+   * Wave 26A: substitute one classified TMC spine template into JSTG. The
+   * template keeps lets and guard cases in place (same evaluation order
+   * and laziness as the source arm); only the leaves resolve: LINK leaves
+   * jump to the link block with the head plus carried and slot state,
+   * SKIP leaves jump to the loop head with the carried next state.
+   */
+  private Expr buildTmcSpine(TmcLowering.Spine s, Ident fn, Ident linkId, List<Arg> linkJumpArgs,
+      Ident loopId, Ident tHId, Ident tPId) throws Failure {
+    if (s instanceof TmcLowering.Spine.SLet l) {
+      return new LetE(false, false, l.binds(),
+          buildTmcSpine(l.body(), fn, linkId, linkJumpArgs, loopId, tHId, tPId));
+    }
+    if (s instanceof TmcLowering.Spine.SCase c) {
+      List<Alt> as = new ArrayList<>();
+      for (TmcLowering.SAlt a : c.alts()) {
+        as.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
+            buildTmcSpine(a.body(), fn, linkId, linkJumpArgs, loopId, tHId, tPId)));
+      }
+      return new CaseE(c.scrut(), c.binder(), c.altType(), as);
+    }
+    if (s instanceof TmcLowering.Spine.SLink) {
+      return new App(linkId, linkJumpArgs);
+    }
+    if (s instanceof TmcLowering.Spine.SSkip sk) {
+      List<Arg> args = new ArrayList<>();
+      args.add(new VarArg(tHId));
+      args.add(new VarArg(tPId));
+      args.addAll(sk.carriedNext());
+      return new App(loopId, args);
+    }
+    if (s instanceof TmcLowering.Spine.SExit x) {
+      // Recursion-free exit value (a nested base case): replay verbatim.
+      // The ordinary arm continuation delivers it to the seal block.
+      return x.value();
+    }
+    throw new Failure("tmc spine template has an unknown node", fn);
+  }
+
+  /** Link helper block: allocate one cell, link it, take the loop backedge. */
+  private void tmcLinkBody(CodeBuilder cb, Ident fn, TmcLowering.Plan plan, BlockSpec loop,
+      List<Binder> linkArgs, Map<String, Join> joins, Map<String, LocalFn> fns,
+      LocalFunctions known) throws Failure {
+    Method cm = new Method(cb, joins, fns, known);
+    Counter c = new Counter();
+    List<Local> argLocals = new ArrayList<>();
+    for (Binder b : linkArgs) {
+      Local l = cm.alloc(b.reps().get(0).isRef());
+      cm.locals.put(b.id().key(), l);
+      cm.repEnv.put(b.id().key(), b.reps().get(0));
+      loadParam(cb, l, c);
+      argLocals.add(l);
+    }
+    Local headLocal = argLocals.get(0);
+    Local prevLocal = argLocals.get(2);
+    int ci = cons.computeIfAbsent(plan.consKey(), x -> cons.size());
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+    load(new Val(headLocal, null), cb);
+    cb.invokestatic(CD_CON, "tmcCell",
+        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Con$R2"), CD_INFO, CD_Object));
+    Local cell = cm.alloc(true);
+    cb.astore(cell.slot());
+    load(new Val(argLocals.get(1), null), cb);
+    load(new Val(prevLocal, null), cb);
+    load(new Val(cell, null), cb);
+    cb.invokestatic(CD_CON, "tmcLink",
+        MethodTypeDesc.of(CD_Object, CD_Object, CD_Object, CD_Object));
+    Local newHead = cm.alloc(true);
+    cb.astore(newHead.slot());
+    List<Binder> formals = plan.formals();
+    List<Val> back = new ArrayList<>();
+    back.add(new Val(newHead, null));
+    back.add(new Val(cell, null));
+    for (int i = 0; i < formals.size(); i++) {
+      Binder b = formals.get(i);
+      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+        continue;
+      }
+      Arg next = plan.nextArgs().get(i);
+      if (!(next instanceof VarArg v)) {
+        throw new Failure("tmc backedge argument is not a variable", fn);
+      }
+      back.add(new Val(cm.local(v.id()), null));
+    }
+    backedge(loop.label, back, List.of(), cm);
+  }
+
+  /** Seal block: link the base value, fence once, return the list. */
+  private void tmcSealBody(CodeBuilder cb, Ident fn, BlockSpec seal, Ident tHId, Ident tPId,
+      Ident baseId) throws Failure {
+    Map<String, Join> noJoins = new HashMap<>();
+    Map<String, LocalFn> noFns = new HashMap<>();
+    Method sm = new Method(cb, noJoins, noFns, null);
+    Counter c = new Counter();
+    Local base = sm.alloc(true);
+    sm.locals.put(baseId.key(), base);
+    sm.repEnv.put(baseId.key(), Rep.LIFTED);
+    loadParam(cb, base, c);
+    Local tH = sm.alloc(true);
+    sm.locals.put(tHId.key(), tH);
+    sm.repEnv.put(tHId.key(), Rep.LIFTED);
+    loadParam(cb, tH, c);
+    Local tP = sm.alloc(true);
+    sm.locals.put(tPId.key(), tP);
+    sm.repEnv.put(tPId.key(), Rep.LIFTED);
+    loadParam(cb, tP, c);
+    load(new Val(tH, null), cb);
+    load(new Val(tP, null), cb);
+    load(new Val(base, null), cb);
+    cb.invokestatic(CD_CON, "tmcSeal",
+        MethodTypeDesc.of(CD_Object, CD_Object, CD_Object, CD_Object));
+    Local result = sm.alloc(true);
+    cb.astore(result.slot());
+    writeResults(List.of(new Val(result, null)), sm);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
   }
 
   /**
@@ -9166,13 +9598,15 @@ final class Codegen {
       if (!words.isEmpty()) {
         wordsArr = m.alloc(true);
         cb.aload(p.slot().slot());
-        cb.getfield(CD_PAP, "words", CD_long.arrayType());
+        cb.checkcast(CD_PAP_N);
+        cb.getfield(CD_PAP_N, "words", CD_long.arrayType());
         cb.astore(wordsArr.slot());
       }
       if (!refs.isEmpty()) {
         refsArr = m.alloc(true);
         cb.aload(p.slot().slot());
-        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+        cb.checkcast(CD_PAP_N);
+        cb.getfield(CD_PAP_N, "refs", CD_OBJECT_ARR);
         cb.astore(refsArr.slot());
       }
       for (int i = 0; i < words.size(); i++) {
@@ -9749,13 +10183,15 @@ final class Codegen {
     if (nw > 0) {
       papWords = m.alloc(true);
       cb.aload(pap.slot());
-      cb.getfield(CD_PAP, "words", CD_long.arrayType());
+      cb.checkcast(CD_PAP_N);
+      cb.getfield(CD_PAP_N, "words", CD_long.arrayType());
       cb.astore(papWords.slot());
     }
     if (nr > 0) {
       papRefs = m.alloc(true);
       cb.aload(pap.slot());
-      cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+      cb.checkcast(CD_PAP_N);
+      cb.getfield(CD_PAP_N, "refs", CD_OBJECT_ARR);
       cb.astore(papRefs.slot());
     }
     int wi = 0;
@@ -19077,6 +19513,10 @@ final class Codegen {
       return;
     }
     Con.Shape shape = Con.shape(words.size(), refs.size());
+    if (shape == Con.Shape.N && WideConSubclass.enabled()) {
+      emitWideCon(words, refs, ci, fields, m);
+      return;
+    }
     ClassDesc cls = shapeClass(shape);
     if (shape == Con.Shape.N) {
       // W21-1: the N leg calls the static ownership-taking factory (no
@@ -19170,6 +19610,9 @@ final class Codegen {
     }
     Con.Shape shape = Con.shape(words, refs);
     ClassDesc cls = shapeClass(shape);
+    // Iso-05 part 2: wide scrutinees may be companions or ConN; cast to the
+    // Con base and read through its virtuals when the gate is on.
+    ClassDesc readCls = (shape == Con.Shape.N && WideConSubclass.enabled()) ? CD_CON : cls;
     // W11-1: with two or more bound fields, cast once into a typed scrutinee
     // local instead of repeating checkcast per field. Binding order is
     // unchanged (m.bind runs in exact binder order); zero or one bound field
@@ -19187,7 +19630,7 @@ final class Codegen {
     if (live >= 2) {
       typedScrut = m.alloc(true);
       cb.aload(scrut.slot());
-      cb.checkcast(cls);
+      cb.checkcast(readCls);
       cb.astore(typedScrut.slot());
     }
     int wi = 0;
@@ -19203,11 +19646,20 @@ final class Codegen {
         cb.aload(typedScrut.slot());
       } else {
         cb.aload(scrut.slot());
-        cb.checkcast(cls);
+        cb.checkcast(readCls);
       }
       if (shape == Con.Shape.N) {
-        cb.ldc(index);
-        cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
+        if (WideConSubclass.enabled()) {
+          // Iso-05 part 2: wide scrutinees may be companions or ConN; read
+          // through the Con virtuals (both implement them) instead of the
+          // ConN-only short names.
+          cb.ldc(index);
+          cb.invokevirtual(
+              CD_CON, ref ? "ref" : "word", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
+        } else {
+          cb.ldc(index);
+          cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
+        }
       } else {
         cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
       }
@@ -19228,6 +19680,40 @@ final class Codegen {
       }
     }
     return fields;
+  }
+
+  /**
+   * Iso-05 part 2: construct a wide constructor through its module-private
+   * companion ({@code new <Module>$Con_w<W>r<R>(info, longs..., refs...)})
+   * instead of the 3-object {@code Con.ConN} fallback. Records the companion
+   * for {@link #extraClasses}; the caller returns immediately after this
+   * call.
+   */
+  private void emitWideCon(List<Val> words, List<Val> refs, int ci, List<Rep> fields, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    String companion =
+        WideConSubclass.companionInternalName(className, words.size(), refs.size());
+    wideConCompanions.putIfAbsent(companion, new int[] {words.size(), refs.size()});
+    ClassDesc cls = ClassDesc.ofInternalName(companion);
+    cb.new_(cls);
+    cb.dup();
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+    List<ClassDesc> params = new ArrayList<>();
+    params.add(CD_INFO);
+    for (Val w : words) {
+      load(w, cb);
+      params.add(CD_long);
+    }
+    for (Val r : refs) {
+      load(r, cb);
+      params.add(CD_Object);
+    }
+    cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+    chargeOrAccumulate(fields, m);
   }
 
   static ClassDesc shapeClass(Con.Shape shape) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ConcurrentHashMap;
@@ -422,7 +424,17 @@ public abstract class Con {
   }
 
   /**
-   * Build a constructor of the shape its field counts select. An anonymous
+   * Iso-05 part 2: true for module-private wide-constructor companions
+   * ({@code <Module>$Con_w<W>r<R>}, direct {@link Con} subclasses admitted by
+   * the strict loader rule). The sealed shapes and {@link ConN} take their
+   * own branches; this covers exactly the loader-verified companions.
+   */
+  static boolean isWideCompanion(Con c) {
+    Class<?> k = c.getClass();
+    return k.getSuperclass() == Con.class && k.getName().contains("$Con_w");
+  }
+
+  /** Build a constructor of the shape its field counts select. An anonymous
    * nullary request (no name, no heap descriptor, no payload) aliases the
    * {@link #of0} singleton instead of minting a fresh {@link C0}, so
    * production {@code make} callers on tag-only paths allocate nothing;
@@ -561,6 +573,66 @@ public abstract class Con {
   /** Anonymous two-reference constructor. */
   public static Con ofRef2(int tag, Object r0, Object r1) {
     return new R2(anonInfo(tag, 2, 0), r0, r1);
+  }
+
+  /**
+   * ISO-06 TMC empty-loop marker: the initial {@code tmcHead}/{@code
+   * tmcPrev} value. An identity-compared sentinel (never a list cell and
+   * never {@code null}) so loop state carried through Fiber registers and
+   * explicit-stack frames never holds Java {@code null}, which register
+   * and frame scanners are not required to tolerate.
+   */
+  public static final Object TMC_EMPTY = new Object();
+
+  /**
+   * ISO-06 TMC cell allocation: a fresh {@link R2} carrying {@code info}
+   * with {@code head} in {@code r0} and a null tail. The cell is strictly
+   * thread-local until {@link #tmcSeal} publishes the finished spine;
+   * never expose it to another thread before the seal. The transient null
+   * tail is the same benign window every ordinary {@code new R2} passes
+   * through between allocation and constructor stores.
+   */
+  public static Con.R2 tmcCell(Info info, Object head) {
+    return new R2(info, head, null);
+  }
+
+  private static boolean tmcIsEmpty(Object v) {
+    return v == null || v == TMC_EMPTY;
+  }
+
+  /**
+   * ISO-06 TMC link step: appends {@code cell} after {@code prev} (unless
+   * {@code prev} is still {@link #TMC_EMPTY}) and answers the spine head
+   * ({@code cell} for the first link, otherwise {@code head}). Both links
+   * and the head stay thread-local until {@link #tmcSeal}; discarding them
+   * (for example when an async exception unwinds the loop) frees the
+   * partial spine without publishing anything.
+   */
+  public static Object tmcLink(Object head, Object prev, Object cell) {
+    if (!tmcIsEmpty(prev)) {
+      ((R2) prev).setTailTmc(cell);
+    }
+    return tmcIsEmpty(head) ? cell : head;
+  }
+
+  /**
+   * ISO-06 TMC seal: links the finished {@code tail} after {@code prev}
+   * (unless {@code prev} is still {@link #TMC_EMPTY}) and publishes the
+   * spine. Returns {@code tail} unchanged when no cell was built (empty
+   * input: nothing to publish); otherwise executes exactly one {@link
+   * VarHandle#storeStoreFence()} so cross-thread readers observe every
+   * {@code r0}/{@code r1} frozen with no reader fence (ADR 0013 §1
+   * publication, equivalent to constructor-return freeze).
+   */
+  public static Object tmcSeal(Object head, Object prev, Object tail) {
+    if (!tmcIsEmpty(prev)) {
+      ((R2) prev).setTailTmc(tail);
+    }
+    if (tmcIsEmpty(head)) {
+      return tail;
+    }
+    VarHandle.storeStoreFence();
+    return head;
   }
 
   /** Anonymous three-reference constructor. */
@@ -795,13 +867,53 @@ public abstract class Con {
     /** W19-3 inline tag: fits the 4B alignment slack, R2 stays 24B. */
     public final int tag;
     public final Object r0;
-    public final Object r1;
+    /**
+     * ISO-06 (Tail Modulo Cons) tail slot: intentionally non-{@code final}
+     * so a thread-local destination-passing loop can link each fresh cell
+     * exactly once via {@link #setTailTmc} before the spine escapes. The
+     * field keeps its declaration order, name, and descriptor, so separate
+     * JARs reading {@code (Con.R2) obj} field {@code r1} link and lay out
+     * identically (still 24 bytes under {@code -XX:+UseCompactObjectHeaders}).
+     * Ordinary publication keeps exact JLS §17.5 constructor-return freeze
+     * semantics through the explicit {@link VarHandle#storeStoreFence()}
+     * below (required now that the freeze no longer covers this slot);
+     * TMC-built spines are sealed by {@link Con#tmcSeal} instead.
+     */
+    public Object r1;
+
+    /** Opaque access to {@link #r1} for the TMC link protocol. */
+    private static final VarHandle R1_VH;
+
+    static {
+      try {
+        R1_VH = MethodHandles.lookup().findVarHandle(R2.class, "r1", Object.class);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
 
     public R2(Info info, Object r0, Object r1) {
       super(info);
       this.tag = info != null ? info.tag : 0;
       this.r0 = r0;
       this.r1 = r1;
+      // ADR 0013 §1 freeze replacement for the non-final tail slot: every
+      // ordinary construction publishes both fields before the reference
+      // can escape, exactly as the old final-field freeze did. TMC cells
+      // built with a null tail are never published until tmcSeal fences.
+      VarHandle.storeStoreFence();
+    }
+
+    /**
+     * ISO-06 TMC tail link: stores {@code next} into this cell's tail slot.
+     * Call only while the spine under construction is strictly thread-local
+     * and unescaped (the destination-passing loop phase); once per cell.
+     * An opaque store keeps concurrent reads coherent; cross-thread
+     * publication is established later by the single {@code tmcSeal} fence
+     * over the whole spine, never by per-link fences.
+     */
+    public void setTailTmc(Object next) {
+      R1_VH.setOpaque(this, next);
     }
 
     @Override

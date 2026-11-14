@@ -1683,6 +1683,10 @@ public final class Linker {
       }
     }
     Class<?> cls = loader.load(p.className(), p.modulePrefix());
+    // ISO-05 Part 2: define wide-Con companions before instantiation, so the
+    // module's closures can link against them (they are part of the eager
+    // closure, with no <clinit> and therefore no observable side effect).
+    loader.loadCompanions(p.modulePrefix());
     definedShards.add(module);
     Code code;
     try {

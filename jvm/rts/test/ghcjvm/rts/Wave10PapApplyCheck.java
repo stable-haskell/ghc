@@ -211,8 +211,8 @@ public final class Wave10PapApplyCheck {
     if (!(r0 instanceof Pap p)) {
       return String.valueOf(r0);
     }
-    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(p.words)
-        + " refs=" + Arrays.toString(p.refs) + " reps=" + Arrays.toString(p.argReps) + ")";
+    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(p.arrayWordsOrNull())
+        + " refs=" + Arrays.toString(p.arrayRefsOrNull()) + " reps=" + Arrays.toString(p.argReps()) + ")";
   }
 
   /**
@@ -395,8 +395,8 @@ public final class Wave10PapApplyCheck {
       long fuelBefore = f.fuel;
       int st = Apply.applyVoid(f, p1);
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p2
-          && p2.arityLeft == 1 && p2.words.length == 1 && p2.words[0] == 7L
-          && p2.refs.length == 0 && f.fuel == fuelBefore;
+          && p2.arityLeft == 1 && p2.arrayWordsOrNull().length == 1 && p2.arrayWordsOrNull()[0] == 7L
+          && p2.arrayRefsOrNull().length == 0 && f.fuel == fuelBefore;
       check("w10-vu", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // Head void over one void frame: arity drops by two.
@@ -434,21 +434,21 @@ public final class Wave10PapApplyCheck {
       int st = Apply.applyVoid(f, pap);
       if (FAST_RUNTIME) {
         boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
-            && p.arityLeft == 2 && p.refs.length == 1 && "v".equals(p.refs[0])
-            && p.argReps.length == 1 && p.argReps[0] == Abi.REP_REF
+            && p.arityLeft == 2 && p.arrayRefsOrNull().length == 1 && "v".equals(p.arrayRefsOrNull()[0])
+            && p.argReps().length == 1 && p.argReps()[0] == Abi.REP_REF
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-vu-vr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
       } else {
         boolean single = st == Abi.RETURN && f.r[0] instanceof Pap p
-            && p.arityLeft == 3 && p.refs.length == 0 && f.stackDepthRefs() == 2;
+            && p.arityLeft == 3 && p.arrayRefsOrNull().length == 0 && f.stackDepthRefs() == 2;
         check("w10-vu-vr-single", single, "status=" + st + " r0=" + papDesc(f.r[0]));
         if (!single) {
           return;
         }
         int st2 = f.topInfo().code.run(0, f);
         boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap p2
-            && p2.arityLeft == 2 && p2.refs.length == 1 && "v".equals(p2.refs[0])
-            && p2.argReps.length == 1 && p2.argReps[0] == Abi.REP_REF
+            && p2.arityLeft == 2 && p2.arrayRefsOrNull().length == 1 && "v".equals(p2.arrayRefsOrNull()[0])
+            && p2.argReps().length == 1 && p2.argReps()[0] == Abi.REP_REF
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-vu-vr", ok, "status=" + st2 + " r0=" + papDesc(f.r[0]));
       }
@@ -552,7 +552,7 @@ public final class Wave10PapApplyCheck {
       int st2 = f.topInfo().code.run(0, f);
       boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == other && p.arityLeft == 1
-          && p.refs.length == 1 && "a1".equals(p.refs[0])
+          && p.arrayRefsOrNull().length == 1 && "a1".equals(p.arrayRefsOrNull()[0])
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check("w10-ov-rr-frame", ok, "status=" + st2 + " r0=" + papDesc(f.r[0]));
     }
@@ -575,7 +575,7 @@ public final class Wave10PapApplyCheck {
       int st2 = f.topInfo().code.run(0, f);
       boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == other && p.arityLeft == 1
-          && p.words.length == 1 && p.words[0] == 11L
+          && p.arrayWordsOrNull().length == 1 && p.arrayWordsOrNull()[0] == 11L
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check("w10-ov-ww-frame", ok, "status=" + st2 + " r0=" + papDesc(f.r[0]));
     }
@@ -685,9 +685,9 @@ public final class Wave10PapApplyCheck {
       }
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == fun && p.arityLeft == undersatBy
-          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-          && Arrays.equals(p.argReps, wantReps)
-          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+          && Arrays.equals(p.argReps(), wantReps)
+          && p.argReps() == Pap.canonicalReps(wantMask, wantReps.length)
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check(nm, ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     } else {
@@ -701,9 +701,9 @@ public final class Wave10PapApplyCheck {
         return;
       }
       boolean ok = p.fun == fun && p.arityLeft == undersatBy
-          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-          && Arrays.equals(p.argReps, wantReps)
-          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+          && Arrays.equals(p.argReps(), wantReps)
+          && p.argReps() == Pap.canonicalReps(wantMask, wantReps.length)
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check(nm, ok, "r0=" + papDesc(p));
     }
@@ -761,8 +761,8 @@ public final class Wave10PapApplyCheck {
       }
       int st2 = f.topInfo().code.run(0, f);
       boolean mid = st2 == Abi.RETURN && f.r[0] instanceof Pap p2
-          && p2.arityLeft == 1 && p2.words.length == 1 && p2.words[0] == 7L
-          && p2.refs.length == 1 && "x".equals(p2.refs[0]);
+          && p2.arityLeft == 1 && p2.arrayWordsOrNull().length == 1 && p2.arrayWordsOrNull()[0] == 7L
+          && p2.arrayRefsOrNull().length == 1 && "x".equals(p2.arrayRefsOrNull()[0]);
       check("w10-satdr-mid", mid, "status=" + st2 + " r0=" + papDesc(f.r[0]));
       if (!mid) {
         return;
@@ -808,7 +808,7 @@ public final class Wave10PapApplyCheck {
       long[] big = new long[257];
       byte[] reps = new byte[257];
       Arrays.fill(reps, Abi.REP_INT);
-      Pap p = new Pap(pi, fun, big, new Object[0], reps, 1);
+      Pap p = Pap.ofN(pi, fun, big, new Object[0], reps, 1);
       Fiber f = fiber();
       int st = Apply.applyVoid(f, p);
       check("w10-bnd-capv", st == Abi.FAULT, "status=" + st);
@@ -820,7 +820,7 @@ public final class Wave10PapApplyCheck {
       Object[] many = new Object[255];
       byte[] reps = new byte[255];
       Arrays.fill(reps, Abi.REP_REF);
-      Pap p = new Pap(pi, fun, new long[0], many, reps, 2);
+      Pap p = Pap.ofN(pi, fun, new long[0], many, reps, 2);
       Fiber f = fiber();
       int st = Apply.applyRR(f, p, "a0", "a1");
       check("w10-bnd-capr", st == Abi.FAULT, "status=" + st);
@@ -1016,7 +1016,7 @@ public final class Wave10PapApplyCheck {
     long fuelBefore = f.fuel;
     int st = Apply.applyRef(f, pap, "x");
     boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
-        && p.arityLeft == 7 && p.refs.length == 1 && "x".equals(p.refs[0])
+        && p.arityLeft == 7 && p.arrayRefsOrNull().length == 1 && "x".equals(p.arrayRefsOrNull()[0])
         && f.stackDepthWords() == 0 && f.stackDepthRefs() == 2
         && f.fuel == fuelBefore;
     check(nm, ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -1121,7 +1121,7 @@ public final class Wave10PapApplyCheck {
       boolean ok = stFrame == stApply && stFrame == Abi.RETURN
           && f1.r[0] instanceof Pap p1 && f2.r[0] instanceof Pap p2
           && p1.arityLeft == 2 && p2.arityLeft == 2
-          && Arrays.equals(p1.refs, p2.refs)
+          && Arrays.equals(p1.arrayRefsOrNull(), p2.arrayRefsOrNull())
           && f1.stackDepthRefs() == 0 && f2.stackDepthRefs() == 0;
       check("w10-sc-u", ok, "frame=" + stFrame + " apply=" + stApply);
     }
@@ -1156,10 +1156,10 @@ public final class Wave10PapApplyCheck {
         int st = Apply.applyRef(f, pap, "hx");
         Pap p = st == Abi.RETURN && f.r[0] instanceof Pap q ? q : null;
         boolean ok = p != null && p.fun == fun && p.arityLeft == 2
-            && Arrays.equals(p.words, wantWords)
-            && p.refs.length == 1 && "hx".equals(p.refs[0])
-            && Arrays.equals(p.argReps, wantReps)
-            && p.argReps[32] == Abi.REP_INT
+            && Arrays.equals(p.arrayWordsOrNull(), wantWords)
+            && p.arrayRefsOrNull().length == 1 && "hx".equals(p.arrayRefsOrNull()[0])
+            && Arrays.equals(p.argReps(), wantReps)
+            && p.argReps()[32] == Abi.REP_INT
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-long35-u", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
       } else {
@@ -1175,10 +1175,10 @@ public final class Wave10PapApplyCheck {
           return;
         }
         boolean ok = p.fun == fun && p.arityLeft == 2
-            && Arrays.equals(p.words, wantWords)
-            && p.refs.length == 1 && "hx".equals(p.refs[0])
-            && Arrays.equals(p.argReps, wantReps)
-            && p.argReps[32] == Abi.REP_INT
+            && Arrays.equals(p.arrayWordsOrNull(), wantWords)
+            && p.arrayRefsOrNull().length == 1 && "hx".equals(p.arrayRefsOrNull()[0])
+            && Arrays.equals(p.argReps(), wantReps)
+            && p.argReps()[32] == Abi.REP_INT
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-long35-u", ok, "r0=" + papDesc(p));
       }
@@ -1229,9 +1229,9 @@ public final class Wave10PapApplyCheck {
         int st = Apply.applyRef(f, pre, "hy");
         Pap p = st == Abi.RETURN && f.r[0] instanceof Pap q ? q : null;
         boolean ok = p != null && p.fun == fun && p.arityLeft == 2
-            && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-            && Arrays.equals(p.argReps, wantReps)
-            && p.argReps[5] == Abi.REP_REF && p.argReps[37] == Abi.REP_INT
+            && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+            && Arrays.equals(p.argReps(), wantReps)
+            && p.argReps()[5] == Abi.REP_REF && p.argReps()[37] == Abi.REP_INT
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-long35-p", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
       } else {
@@ -1247,9 +1247,9 @@ public final class Wave10PapApplyCheck {
           return;
         }
         boolean ok = p.fun == fun && p.arityLeft == 2
-            && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-            && Arrays.equals(p.argReps, wantReps)
-            && p.argReps[5] == Abi.REP_REF && p.argReps[37] == Abi.REP_INT
+            && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+            && Arrays.equals(p.argReps(), wantReps)
+            && p.argReps()[5] == Abi.REP_REF && p.argReps()[37] == Abi.REP_INT
             && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w10-long35-p", ok, "r0=" + papDesc(p));
       }
@@ -1371,9 +1371,9 @@ public final class Wave10PapApplyCheck {
       }
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == fun && p.arityLeft == wantLeft
-          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-          && Arrays.equals(p.argReps, wantReps)
-          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+          && Arrays.equals(p.argReps(), wantReps)
+          && p.argReps() == Pap.canonicalReps(wantMask, wantReps.length)
           && f.stackDepthWords() == 0
           && f.stackDepthRefs() == 2 * SPILL_PADS + 2
           && f.contiguousApplyFrameCount(10000) == 0;
@@ -1408,9 +1408,9 @@ public final class Wave10PapApplyCheck {
       }
       Pap p = (Pap) f.r[0];
       boolean ok = p.fun == fun && p.arityLeft == wantLeft
-          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
-          && Arrays.equals(p.argReps, wantReps)
-          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && Arrays.equals(p.arrayWordsOrNull(), wantWords) && Arrays.equals(p.arrayRefsOrNull(), wantRefs)
+          && Arrays.equals(p.argReps(), wantReps)
+          && p.argReps() == Pap.canonicalReps(wantMask, wantReps.length)
           && f.stackDepthWords() == 0
           && f.stackDepthRefs() == 2 * SPILL_PADS + 2
           && f.contiguousApplyFrameCount(10000) == 0;

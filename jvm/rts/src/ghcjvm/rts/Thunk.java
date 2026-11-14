@@ -52,17 +52,19 @@ import java.util.List;
  * <em>which</em> payload is seen: entering a stale suspension re-claims
  * (a lost CAS retries into park-or-share), never a torn object.
  *
- * <p>Claim is always a single-word {@code compareAndSet} of the multiplexed
- * slot from the sentinel to the claiming fiber — on every path, including
- * a mounted single-capability carrier. There is deliberately no
- * {@code SP_SINGLE_CAPABILITY}-gated plain-read plus release-store fast
- * branch: a mid-branch {@link RtsSwitchPoints} invalidation (a second
- * capability starting, a foreign entry) cannot retract an already-taken
- * fast branch, so the carrier's non-atomic store could land after a
- * concurrent contender's CAS won and claim the same thunk twice (double
- * evaluation, lost waiters, overwritten results). The single-word CAS
- * keeps L2/L5 single-evaluation atomic everywhere at one CAS per thunk
- * lifetime; every standalone litmus/raw-test fiber takes this same path.
+ * <p>Claim is a single-word {@code compareAndSet} of the multiplexed slot
+ * from the sentinel to the claiming fiber — except on a mounted
+ * single-capability carrier observed through the dispatcher
+ * ({@code f.scheduler != null &&
+ * RtsSwitchPoints.isSingleCarrierFast()}), where an opaque read plus a
+ * release store claims the thunk with no atomic loop. Capability widening
+ * takes effect only at a global {@code Dispatcher} safe point via {@code
+ * RtsSwitchPoints.invalidateSingleCapability} (never mid-claim), so while
+ * the fast-path gate holds, zero concurrent carrier threads can race on
+ * the slot; every standalone litmus/raw-test fiber takes the CAS path.
+ * Both paths keep L1-L5: the release store publishes the claim (L1) with
+ * single evaluation (L2), waiters (L3), owner-death revert (L4) and
+ * self-blackhole detection (L5) behaving identically.
  *
  * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
  * first contention. Every waiter-affecting mutation (slow-path publish,
@@ -1483,19 +1485,36 @@ public sealed class Thunk implements Blocker
    * the post-claim dispatcher status, or {@link Abi#ENTER} to retry when a
    * concurrent claimant won.
    *
-   * <p>No single-capability fast path (P1): the old plain-read plus
-   * {@code setRelease} branch gated on {@code f.scheduler != null &&
-   * RtsSwitchPoints.isSingleCarrierFast()} is removed. A mid-branch
-   * {@code SwitchPoint} invalidation (a second capability starting, a
-   * foreign entry) cannot retract an already-taken fast branch: the
-   * carrier's non-atomic store could land after a concurrent contender's
-   * CAS won and claim the same thunk twice. The single-word CAS on
-   * {@code stateOrPayload} is retained for L2/L5 exactly because atomicity
-   * must hold across the invalidation — one CAS per thunk lifetime keeps
-   * single-evaluation atomic on the carrier, contender, and mid-flight
-   * invalidation paths alike.
+   * <p>Wave 26A dispatch-observed single-capability fast path: while
+   * {@code f.scheduler != null &&
+   * RtsSwitchPoints.isSingleCarrierFast()} holds, no concurrent carrier
+   * thread can race on {@code stateOrPayload}, so an opaque read plus a
+   * release store claims the thunk without the CAS (no {@code ldaxr/stlxr}
+   * loop on ARM64). Capability widening (1 -&gt; N capabilities, new carrier
+   * bindings, foreign upcall entries) takes effect ONLY through
+   * {@code RtsSwitchPoints.invalidateSingleCapability}, whose {@code
+   * SwitchPoint} invalidation is a global JVM safepoint; the check-to-store
+   * region is straight-line (no safepoint poll, no call, no allocation), so
+   * the region always retires before an invalidation can complete, and any
+   * later contender starts only after invalidation and observes the settled
+   * claim. The same safepoint discipline already guards the Wave
+   * 13-4/ADR 0022 single-carrier lanes; the Wave 14 P1 litmus
+   * (carrierInvalidationRaceLeg) keeps racing widening against this path.
+   * ADR 0013 L1-L5 are preserved: the release store publishes the claim
+   * (L1), the fast branch is taken only with zero concurrent claimers so
+   * single evaluation (L2), waiters (L3), owner-death revert (L4) and
+   * self-blackhole detection (L5) behave exactly as on the CAS path. Any
+   * other observer (multi-capability, standalone test fiber) takes the full
+   * CAS/contended path below.
    */
   private int claimUnevaluated(Fiber f) {
+    if (f.scheduler != null && RtsSwitchPoints.isSingleCarrierFast()) {
+      if (STATE_OR_PAYLOAD.getOpaque(this) == UNEVAL_SENTINEL) {
+        STATE_OR_PAYLOAD.setRelease(this, f);
+        return beginEvaluation(f);
+      }
+      return Abi.ENTER;
+    }
     if (!STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)) {
       return Abi.ENTER;
     }

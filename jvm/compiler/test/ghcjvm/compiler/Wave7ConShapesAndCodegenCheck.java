@@ -991,7 +991,7 @@ public final class Wave7ConShapesAndCodegenCheck {
       Fiber f = freshFiber();
       int st = Apply.applyRW(f, pap, "a", 7L);
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p && p.arityLeft == 1
-          && "a".equals(p.refs[0]) && p.words[0] == 7L;
+          && "a".equals(p.arrayRefsOrNull()[0]) && p.arrayWordsOrNull()[0] == 7L;
       check("apply.rw-under", ok, "status=" + st + " r0=" + f.r[0]);
     }
     // Oversaturation (arity 1) pushes the second argument's frame.

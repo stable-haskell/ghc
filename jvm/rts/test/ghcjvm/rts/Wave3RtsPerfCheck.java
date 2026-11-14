@@ -269,25 +269,25 @@ public final class Wave3RtsPerfCheck {
       check("w3-part-core.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-part-core.refs",
-          combined.refs.length == 2
-              && "x".equals(combined.refs[0])
-              && "y".equals(combined.refs[1]),
-          "refs=" + java.util.Arrays.toString(combined.refs));
+          combined.arrayRefsOrNull().length == 2
+              && "x".equals(combined.arrayRefsOrNull()[0])
+              && "y".equals(combined.arrayRefsOrNull()[1]),
+          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
       check("w3-part-core.words",
-          combined.words.length == 1 && combined.words[0] == 0xC0FFEEL,
-          "words=" + java.util.Arrays.toString(combined.words));
+          combined.arrayWordsOrNull().length == 1 && combined.arrayWordsOrNull()[0] == 0xC0FFEEL,
+          "words=" + java.util.Arrays.toString(combined.arrayWordsOrNull()));
       check("w3-part-core.reps",
-          combined.argReps.length == 3
-              && combined.argReps[0] == Abi.REP_REF
-              && combined.argReps[1] == Abi.REP_REF
-              && combined.argReps[2] == Abi.REP_INT,
-          "reps=" + java.util.Arrays.toString(combined.argReps));
+          combined.argReps().length == 3
+              && combined.argReps()[0] == Abi.REP_REF
+              && combined.argReps()[1] == Abi.REP_REF
+              && combined.argReps()[2] == Abi.REP_INT,
+          "reps=" + java.util.Arrays.toString(combined.argReps()));
       check("w3-part-core.fun", combined.fun == fun, "fun=" + combined.fun);
       check("w3-part-core.popped",
           f.stackDepthRefs() == 0 && f.stackDepthWords() == 0,
           "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords());
       check("w3-part-core.sealed",
-          pap.arityLeft == 4 && pap.refs.length == 0 && pap.words.length == 0,
+          pap.arityLeft == 4 && pap.arrayRefsOrNull().length == 0 && pap.arrayWordsOrNull().length == 0,
           "source pap mutated: " + pap.arityLeft);
     }
     // Integrated through applyRef: gate-aware, both modes pinned.
@@ -303,10 +303,10 @@ public final class Wave3RtsPerfCheck {
         check("w3-part-int.status", st == Abi.RETURN, "status=" + st);
         boolean ok = f.r[0] instanceof Pap p
             && p.arityLeft == 1
-            && p.refs.length == 3
-            && "x".equals(p.refs[0])
-            && "y".equals(p.refs[1])
-            && "z".equals(p.refs[2]);
+            && p.arrayRefsOrNull().length == 3
+            && "x".equals(p.arrayRefsOrNull()[0])
+            && "y".equals(p.arrayRefsOrNull()[1])
+            && "z".equals(p.arrayRefsOrNull()[2]);
         check("w3-part-int.combined", ok, "r0=" + f.r[0]);
         check("w3-part-int.popped", f.stackDepthRefs() == 0,
             "refs=" + f.stackDepthRefs());
@@ -314,8 +314,8 @@ public final class Wave3RtsPerfCheck {
         check("w3-part-int.fallback-status", st == Abi.RETURN, "status=" + st);
         boolean ok = f.r[0] instanceof Pap p
             && p.arityLeft == 3
-            && p.refs.length == 1
-            && "x".equals(p.refs[0]);
+            && p.arrayRefsOrNull().length == 1
+            && "x".equals(p.arrayRefsOrNull()[0]);
         check("w3-part-int.fallback-pap", ok, "r0=" + f.r[0]);
         check("w3-part-int.fallback-frames", f.stackDepthRefs() == 4,
             "refs=" + f.stackDepthRefs());
@@ -384,17 +384,17 @@ public final class Wave3RtsPerfCheck {
       check("w3-void-part.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-void-part.refs",
-          combined.refs.length == 2
-              && "x".equals(combined.refs[0])
-              && "y".equals(combined.refs[1]),
-          "refs=" + java.util.Arrays.toString(combined.refs));
-      check("w3-void-part.words", combined.words.length == 0,
-          "words=" + java.util.Arrays.toString(combined.words));
+          combined.arrayRefsOrNull().length == 2
+              && "x".equals(combined.arrayRefsOrNull()[0])
+              && "y".equals(combined.arrayRefsOrNull()[1]),
+          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
+      check("w3-void-part.words", combined.arrayWordsOrNull().length == 0,
+          "words=" + java.util.Arrays.toString(combined.arrayWordsOrNull()));
       check("w3-void-part.reps",
-          combined.argReps.length == 2
-              && combined.argReps[0] == Abi.REP_REF
-              && combined.argReps[1] == Abi.REP_REF,
-          "reps=" + java.util.Arrays.toString(combined.argReps));
+          combined.argReps().length == 2
+              && combined.argReps()[0] == Abi.REP_REF
+              && combined.argReps()[1] == Abi.REP_REF,
+          "reps=" + java.util.Arrays.toString(combined.argReps()));
       check("w3-void-part.popped", f.stackDepthRefs() == 0,
           "refs=" + f.stackDepthRefs());
     }
@@ -409,11 +409,11 @@ public final class Wave3RtsPerfCheck {
       check("w3-void-head.left", combined.arityLeft == 1,
           "left=" + combined.arityLeft);
       check("w3-void-head.refs",
-          combined.refs.length == 1 && "y".equals(combined.refs[0]),
-          "refs=" + java.util.Arrays.toString(combined.refs));
+          combined.arrayRefsOrNull().length == 1 && "y".equals(combined.arrayRefsOrNull()[0]),
+          "refs=" + java.util.Arrays.toString(combined.arrayRefsOrNull()));
       check("w3-void-head.reps",
-          combined.argReps.length == 1 && combined.argReps[0] == Abi.REP_REF,
-          "reps=" + java.util.Arrays.toString(combined.argReps));
+          combined.argReps().length == 1 && combined.argReps()[0] == Abi.REP_REF,
+          "reps=" + java.util.Arrays.toString(combined.argReps()));
     }
   }
 
@@ -477,12 +477,12 @@ public final class Wave3RtsPerfCheck {
       check("w3-rr-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.refs.length == 2
-          && "a".equals(p.refs[0])
-          && "b".equals(p.refs[1])
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_REF;
+          && p.arrayRefsOrNull().length == 2
+          && "a".equals(p.arrayRefsOrNull()[0])
+          && "b".equals(p.arrayRefsOrNull()[1])
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_REF;
       check("w3-rr-under.combined", ok, "r0=" + f.r[0]);
       check("w3-rr-under.stack", f.stackDepthRefs() == 0,
           "refs=" + f.stackDepthRefs());
@@ -495,13 +495,13 @@ public final class Wave3RtsPerfCheck {
       check("w3-rw-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.refs.length == 1
-          && "a".equals(p.refs[0])
-          && p.words.length == 1
-          && p.words[0] == 7L
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_INT;
+          && p.arrayRefsOrNull().length == 1
+          && "a".equals(p.arrayRefsOrNull()[0])
+          && p.arrayWordsOrNull().length == 1
+          && p.arrayWordsOrNull()[0] == 7L
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_INT;
       check("w3-rw-under.combined", ok, "r0=" + f.r[0]);
     }
     {
@@ -512,13 +512,13 @@ public final class Wave3RtsPerfCheck {
       check("w3-wr-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.words.length == 1
-          && p.words[0] == 7L
-          && p.refs.length == 1
-          && "b".equals(p.refs[0])
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_INT
-          && p.argReps[1] == Abi.REP_REF;
+          && p.arrayWordsOrNull().length == 1
+          && p.arrayWordsOrNull()[0] == 7L
+          && p.arrayRefsOrNull().length == 1
+          && "b".equals(p.arrayRefsOrNull()[0])
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_INT
+          && p.argReps()[1] == Abi.REP_REF;
       check("w3-wr-under.combined", ok, "r0=" + f.r[0]);
     }
     {
@@ -529,9 +529,9 @@ public final class Wave3RtsPerfCheck {
       check("w3-ww-under.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.words.length == 2
-          && p.words[0] == 7L
-          && p.words[1] == 9L;
+          && p.arrayWordsOrNull().length == 2
+          && p.arrayWordsOrNull()[0] == 7L
+          && p.arrayWordsOrNull()[1] == 9L;
       check("w3-ww-under.combined", ok, "r0=" + f.r[0]);
     }
     // Oversaturated (arity 1): a1's frame is pushed, a0 enters.
@@ -726,8 +726,8 @@ public final class Wave3RtsPerfCheck {
       check("w3-fb-ref.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.refs.length == 1
-          && "x".equals(p.refs[0]);
+          && p.arrayRefsOrNull().length == 1
+          && "x".equals(p.arrayRefsOrNull()[0]);
       check("w3-fb-ref.single-step", ok, "r0=" + f.r[0]);
       check("w3-fb-ref.frames", f.stackDepthRefs() == 2,
           "refs=" + f.stackDepthRefs());
@@ -743,8 +743,8 @@ public final class Wave3RtsPerfCheck {
       check("w3-fb-word.status", st == Abi.RETURN, "status=" + st);
       boolean ok = f.r[0] instanceof Pap p
           && p.arityLeft == 1
-          && p.words.length == 1
-          && p.words[0] == 7L;
+          && p.arrayWordsOrNull().length == 1
+          && p.arrayWordsOrNull()[0] == 7L;
       check("w3-fb-word.single-step", ok, "r0=" + f.r[0]);
       check("w3-fb-word.frames",
           f.stackDepthRefs() == 1 && f.stackDepthWords() == 1,

@@ -1316,6 +1316,21 @@ public final class WeakTrace {
       pushConN(c, work, marked, ledger);
       return;
     }
+    if (o instanceof Con wc && Con.isWideCompanion(wc)) {
+      // Iso-05 part 2: module-private wide companions trace through the Con
+      // virtuals (Loader-verified final J/Object fields plus safe accessor
+      // overrides). A null captured reference aborts, like every other
+      // constructor shape.
+      for (int i = 0, n = wc.refCount(); i < n; i++) {
+        ledger.beforeScan();
+        Object ref = wc.ref(i);
+        if (ref == null) {
+          throw new UnsupportedRootException("wide Con with a null reference field");
+        }
+        offer(work, ref, marked, ledger);
+      }
+      return;
+    }
     if (o instanceof Con) {
       throw new UnsupportedRootException("constructor of unknown shape");
     }

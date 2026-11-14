@@ -83,7 +83,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
       vals = got.refAt(i) == want.refAt(i);
     }
     check(tag + "-values", vals);
-    check(tag + "-reps", Arrays.equals(got.argReps, want.argReps));
+    check(tag + "-reps", Arrays.equals(got.argReps(), want.argReps()));
   }
 
   private static void checkSaturatedEqual(
@@ -110,16 +110,31 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     check("w20-rr-flat-type", q instanceof Pap);
     checkPapEqual("w20-rr-flat", (Pap) q, p2);
     // Array-backed base: the untouched word lane is shared by reference.
-    Info funW = funInfo("w20-rrw", new W20CombRRR(), 50, 1, 3, 5);
-    Pap wbase = (Pap) Pap.ofFunction(funW).applyWord(11L);
-    wbase = (Pap) wbase.applyRef(a);
-    Object x = new Object();
-    Object y = new Object();
-    Pap seq = (Pap) ((Pap) wbase.applyRef(x)).applyRef(y);
-    Object comb = Apply.papExtendRR(wbase, x, y);
-    check("w20-rr-ab-type", comb instanceof Pap);
-    checkPapEqual("w20-rr-ab", (Pap) comb, seq);
-    check("w20-rr-ab-share", ((Pap) comb).words == wbase.words);
+    // Flat shapes have no backing arrays, so pin the array-backed N path
+    // with the flatPap kill-switch for this sharing leg only.
+    String savedFlat = System.getProperty("ghcjvm.rts.flatPap");
+    System.setProperty("ghcjvm.rts.flatPap", "false");
+    try {
+      Info funW = funInfo("w20-rrw", new W20CombRRR(), 50, 1, 3, 5);
+      Pap wbase =
+          (Pap) Pap.of0(Pap.descriptor(funW.name + "/pap"), funW, funW.formalArity)
+              .applyWord(11L);
+      wbase = (Pap) wbase.applyRef(a);
+      Object x = new Object();
+      Object y = new Object();
+      Pap seq = (Pap) ((Pap) wbase.applyRef(x)).applyRef(y);
+      Object comb = Apply.papExtendRR(wbase, x, y);
+      check("w20-rr-ab-type", comb instanceof Pap);
+      checkPapEqual("w20-rr-ab", (Pap) comb, seq);
+      check("w20-rr-ab-share", wbase.arrayWordsOrNull() != null
+          && ((Pap) comb).arrayWordsOrNull() == wbase.arrayWordsOrNull());
+    } finally {
+      if (savedFlat == null) {
+        System.clearProperty("ghcjvm.rts.flatPap");
+      } else {
+        System.setProperty("ghcjvm.rts.flatPap", savedFlat);
+      }
+    }
   }
 
   /** RW: reference then word, application order preserved. */
@@ -133,9 +148,9 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     Object comb = Apply.papExtendRW(flat, marker, w);
     check("w20-rw-flat-type", comb instanceof Pap);
     checkPapEqual("w20-rw-flat", (Pap) comb, seq);
-    check("w20-rw-order", ((Pap) comb).argReps[0] == Abi.REP_REF
-        && ((Pap) comb).argReps[1] == Abi.REP_REF
-        && ((Pap) comb).argReps[2] == Abi.REP_INT);
+    check("w20-rw-order", ((Pap) comb).argReps()[0] == Abi.REP_REF
+        && ((Pap) comb).argReps()[1] == Abi.REP_REF
+        && ((Pap) comb).argReps()[2] == Abi.REP_INT);
   }
 
   /** WR: word then reference, application order preserved. */
@@ -148,8 +163,8 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     Object comb = Apply.papExtendWR(flat, 22L, r);
     check("w20-wr-flat-type", comb instanceof Pap);
     checkPapEqual("w20-wr-flat", (Pap) comb, seq);
-    check("w20-wr-order", ((Pap) comb).argReps[1] == Abi.REP_INT
-        && ((Pap) comb).argReps[2] == Abi.REP_REF);
+    check("w20-wr-order", ((Pap) comb).argReps()[1] == Abi.REP_INT
+        && ((Pap) comb).argReps()[2] == Abi.REP_REF);
   }
 
   /** WW: two words; untouched reference lane shared by reference. */
@@ -161,13 +176,26 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     Object comb = Apply.papExtendWW(flat, 1L, 2L);
     check("w20-ww-flat-type", comb instanceof Pap);
     checkPapEqual("w20-ww-flat", (Pap) comb, seq);
-    // Array-backed base: refs untouched, shared.
-    Pap ab = (Pap) Pap.ofFunction(fun).applyRef(r);
-    Pap seqAb = (Pap) ((Pap) ab.applyWord(3L)).applyWord(4L);
-    Object combAb = Apply.papExtendWW(ab, 3L, 4L);
-    check("w20-ww-ab-type", combAb instanceof Pap);
-    checkPapEqual("w20-ww-ab", (Pap) combAb, seqAb);
-    check("w20-ww-ab-share", ((Pap) combAb).refs == ab.refs);
+    // Array-backed base: refs untouched, shared (N path pinned via the
+    // flatPap kill-switch; flat shapes have no backing arrays to share).
+    String savedFlatWw = System.getProperty("ghcjvm.rts.flatPap");
+    System.setProperty("ghcjvm.rts.flatPap", "false");
+    try {
+      Pap ab = (Pap) Pap.of0(Pap.descriptor(fun.name + "/pap"), fun, fun.formalArity)
+          .applyRef(r);
+      Pap seqAb = (Pap) ((Pap) ab.applyWord(3L)).applyWord(4L);
+      Object combAb = Apply.papExtendWW(ab, 3L, 4L);
+      check("w20-ww-ab-type", combAb instanceof Pap);
+      checkPapEqual("w20-ww-ab", (Pap) combAb, seqAb);
+      check("w20-ww-ab-share", ab.arrayRefsOrNull() != null
+          && ((Pap) combAb).arrayRefsOrNull() == ab.arrayRefsOrNull());
+    } finally {
+      if (savedFlatWw == null) {
+        System.clearProperty("ghcjvm.rts.flatPap");
+      } else {
+        System.setProperty("ghcjvm.rts.flatPap", savedFlatWw);
+      }
+    }
   }
 
   /** Saturating extensions return a Saturated package, never a Pap. */

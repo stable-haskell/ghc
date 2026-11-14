@@ -237,7 +237,7 @@ public final class Apply {
       }
     }
     // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps;
+    byte[] pa = pap.argReps();
     long[] nw = grownWords(pap, wNew + (headKind == HEAD_WORD ? 1 : 0));
     Object[] nr = grownRefs(pap, rNew + (headKind == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
@@ -300,7 +300,7 @@ public final class Apply {
     // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.
     // W9-4: zero-growth lanes are shared, never cloned (adopt stores them by
     // reference; post-seal PAP payloads are never mutated).
-    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
+    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
   }
 
   /**
@@ -327,7 +327,7 @@ public final class Apply {
       k0 = HEAD_VOID;
     }
     // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps;
+    byte[] pa = pap.argReps();
     long[] nw = grownWords(pap, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
     Object[] nr = grownRefs(pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps; suffix bits in application order (head, then k0).
@@ -347,7 +347,7 @@ public final class Apply {
     } else if (k0 == HEAD_REF) {
       nr[ri++] = r0;
     }
-    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 2);
+    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 2);
   }
 
   /**
@@ -387,7 +387,7 @@ public final class Apply {
       k1 = HEAD_VOID;
     }
     // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps;
+    byte[] pa = pap.argReps();
     long[] nw =
         grownWords(
             pap,
@@ -421,7 +421,7 @@ public final class Apply {
     } else if (k1 == HEAD_REF) {
       nr[ri++] = r1;
     }
-    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 3);
+    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 3);
   }
 
   /**
@@ -571,7 +571,7 @@ public final class Apply {
       Object r2,
       int aritySub) {
     // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps;
+    byte[] pa = pap.argReps();
     long[] nw =
         grownWords(
             pap,
@@ -614,7 +614,7 @@ public final class Apply {
     } else if (k2 == HEAD_REF) {
       nr[ri++] = r2;
     }
-    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - aritySub);
+    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - aritySub);
   }
 
   /**
@@ -629,25 +629,25 @@ public final class Apply {
     // accessors keep this correct for any source shape); results array-backed.
     if (k == HEAD_VOID) {
       return Pap.adopt(
-          folded.info,
+          folded.info(),
           folded.fun,
           grownWords(folded, 0),
           grownRefs(folded, 0),
-          folded.argReps.length == 0 ? Pap.EMPTY_REPS : folded.argReps,
+          folded.argReps().length == 0 ? Pap.EMPTY_REPS : folded.argReps(),
           folded.arityLeft - 1);
     }
     if (k == HEAD_WORD) {
       long[] nw = grownWords(folded, 1);
       nw[folded.wordCount()] = w;
-      byte[] na = Pap.concatReps(folded.argReps, 0, 1);
+      byte[] na = Pap.concatReps(folded.argReps(), 0, 1);
       Object[] sharedRefs = grownRefs(folded, 0);
-      return Pap.adopt(folded.info, folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
+      return Pap.adopt(folded.info(), folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
     }
     Object[] nr = grownRefs(folded, 1);
     nr[folded.refCount()] = r;
-    byte[] na = Pap.concatReps(folded.argReps, 1, 1);
+    byte[] na = Pap.concatReps(folded.argReps(), 1, 1);
     long[] sharedWords = grownWords(folded, 0);
-    return Pap.adopt(folded.info, folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
+    return Pap.adopt(folded.info(), folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
   }
 
   /**
@@ -664,7 +664,7 @@ public final class Apply {
         return Pap.EMPTY_WORDS;
       }
       long[] backing = pap.arrayWordsOrNull();
-      if (backing != null) {
+      if (backing != null && backing.length == n) {
         return backing;
       }
     }
@@ -680,7 +680,7 @@ public final class Apply {
         return Pap.EMPTY_REFS;
       }
       Object[] backing = pap.arrayRefsOrNull();
-      if (backing != null) {
+      if (backing != null && backing.length == n) {
         return backing;
       }
     }
@@ -748,8 +748,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info, pap.fun, words, refs,
-        Pap.concatReps(pap.argReps, 0b11, 2), pap.arityLeft - 2);
+    return Pap.adopt(pap.info(), pap.fun, words, refs,
+        Pap.concatReps(pap.argReps(), 0b11, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined reference+word extension; see {@link #papExtendRR}. */
@@ -766,8 +766,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info, pap.fun, words, refs,
-        Pap.concatReps(pap.argReps, 0b01, 2), pap.arityLeft - 2);
+    return Pap.adopt(pap.info(), pap.fun, words, refs,
+        Pap.concatReps(pap.argReps(), 0b01, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined word+reference extension; see {@link #papExtendRR}. */
@@ -784,8 +784,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info, pap.fun, words, refs,
-        Pap.concatReps(pap.argReps, 0b10, 2), pap.arityLeft - 2);
+    return Pap.adopt(pap.info(), pap.fun, words, refs,
+        Pap.concatReps(pap.argReps(), 0b10, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined two-word extension; see {@link #papExtendRR}. */
@@ -802,8 +802,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info, pap.fun, words, refs,
-        Pap.concatReps(pap.argReps, 0b00, 2), pap.arityLeft - 2);
+    return Pap.adopt(pap.info(), pap.fun, words, refs,
+        Pap.concatReps(pap.argReps(), 0b00, 2), pap.arityLeft - 2);
   }
 
   /**
