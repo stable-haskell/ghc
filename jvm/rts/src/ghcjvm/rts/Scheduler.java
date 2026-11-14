@@ -209,6 +209,21 @@ public final class Scheduler implements Waker {
    */
   private final ArrayList<Fiber> censusEligible = new ArrayList<>();
   /**
+   * W21-3 epoch-cached census snapshot (thread-enumerate fast path):
+   * incremented on every fiber spawn and fiber termination (DONE
+   * publication), so repeated {@code listThreads#} calls with unchanged
+   * membership reuse the cached snapshot array instead of rebuilding an
+   * {@code ArrayList} + {@code forFiber} scan. The cache is cleared
+   * immediately on termination, so a terminated fiber is NEVER retained in
+   * a stale snapshot (INV-HEAP-002 non-semantic root discipline: the cache
+   * is administrative, never a GC pass root, and the snapshot taker reads
+   * the registry/censusEligible, never this cache). Guarded by {@link
+   * RtsLock#LOCK}.
+   */
+  private long threadCensusEpoch = 0L;
+  private List<Fiber> cachedCensusSnapshot = null;
+  private long cachedCensusEpoch = -1L;
+  /**
    * Program that owns this scheduler's run (Goal 0024 weak family).
    * Attached once by {@code Main} after link; the snapshot taker reads
    * its statics. Volatile for safe publication before fibers run; a
@@ -557,7 +572,35 @@ public final class Scheduler implements Waker {
    */
   List<Fiber> censusEligibleSnapshot() {
     synchronized (RtsLock.LOCK) {
-      return new ArrayList<>(censusEligible);
+      // W21-3 epoch cache: reuse the snapshot array while membership is
+      // unchanged, avoiding ArrayList rebuilds across repeated listThreads#
+      // calls. The returned list is read-only for callers (ThreadObserveOps
+      // only iterates); membership changes bump the epoch and clear it.
+      if (cachedCensusSnapshot != null && cachedCensusEpoch == threadCensusEpoch) {
+        return cachedCensusSnapshot;
+      }
+      List<Fiber> snap = new ArrayList<>(censusEligible);
+      cachedCensusSnapshot = snap;
+      cachedCensusEpoch = threadCensusEpoch;
+      return snap;
+    }
+  }
+
+  /**
+   * W21-3: bump the thread-census epoch and drop the cached snapshot.
+   * Caller holds {@link RtsLock#LOCK}. Spawn and termination sites call
+   * this so a terminated fiber is never retained in a stale snapshot
+   * (the cache reference is cleared immediately, INV-HEAP-002).
+   */
+  private void bumpThreadCensusLocked() {
+    threadCensusEpoch++;
+    cachedCensusSnapshot = null;
+  }
+
+  /** W21-3 test seam: current thread-census epoch (caller holds the lock or not). */
+  long threadCensusEpochForTest() {
+    synchronized (RtsLock.LOCK) {
+      return threadCensusEpoch;
     }
   }
 
@@ -626,6 +669,8 @@ public final class Scheduler implements Waker {
           censusEligible.add(reg);
         }
       }
+      // W21-3: eligibility changed; drop the cached snapshot.
+      bumpThreadCensusLocked();
       return true;
     }
   }
@@ -754,6 +799,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       registry.add(f);
       censusEligible.add(f);
+      bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -801,6 +847,7 @@ public final class Scheduler implements Waker {
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       censusEligible.add(f);
+      bumpThreadCensusLocked();
     }
     return f;
   }
@@ -813,6 +860,8 @@ public final class Scheduler implements Waker {
       unlinkThrowToWaiter(f.blockedOn, f);
       registry.remove(f);
       censusEligible.remove(f);
+      // W21-3: invalidate immediately so a stale snapshot never retains this fiber.
+      bumpThreadCensusLocked();
     }
     // D-176: an upcall fiber that dies with a throwTo sender parked on it
     // must ack that sender ("dead") and make it runnable, or the sender
@@ -943,6 +992,7 @@ public final class Scheduler implements Waker {
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       censusEligible.add(f);
+      bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -999,6 +1049,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       registry.add(f);
       censusEligible.add(f);
+      bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -2511,6 +2562,7 @@ public final class Scheduler implements Waker {
       recordRootStatus(f, Abi.FAULT);
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
         trace.add("fault " + f.id);
       }
       f.revertOwnedBlackholes();
@@ -2545,6 +2597,7 @@ public final class Scheduler implements Waker {
         recordRootStatus(f, Abi.FAULT);
         synchronized (RtsLock.LOCK) {
           f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
           trace.add("fault " + f.id);
         }
         f.revertOwnedBlackholes();
@@ -2577,6 +2630,7 @@ public final class Scheduler implements Waker {
       }
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
         if (isFastRuntime()) {
           f.releaseDoneStorage();
         }
@@ -2615,6 +2669,7 @@ public final class Scheduler implements Waker {
     } else if (st == Abi.DONE) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
         if (recordTrace) {
           trace.add("done " + f.id);
         }
@@ -2624,6 +2679,7 @@ public final class Scheduler implements Waker {
     } else if (st == Abi.FAULT) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
         if (recordTrace) {
           trace.add("fault " + f.id);
         }
@@ -2642,6 +2698,7 @@ public final class Scheduler implements Waker {
       // profile including pure.
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
         if (recordTrace) {
           trace.add("exit-request " + f.id);
         }
@@ -3183,6 +3240,8 @@ public final class Scheduler implements Waker {
           f.blockedOn = null;
           f.waitToken = null;
           f.state = FiberState.DONE;
+          // W21-3: shutdown terminates many fibers at once; one epoch bump
+          // below covers the batch (see after the loop).
         } else if (f.lastThrowToWaitIndex != null) {
           // DONE fibers skip wait settlement above, but a waiter that
           // faulted while parked (skipped by the death drain's DONE filter)
@@ -3192,6 +3251,8 @@ public final class Scheduler implements Waker {
           f.lastThrowToWaitIndex = null;
         }
       }
+      // W21-3: batch termination invalidates the cached census once.
+      bumpThreadCensusLocked();
       // All waits settle at once; no edge may outlive the waits it mirrors.
       throwToWaitIndex.clear();
       for (Capability c : caps) {
