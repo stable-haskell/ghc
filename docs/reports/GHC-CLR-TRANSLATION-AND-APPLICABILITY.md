@@ -2,6 +2,7 @@
 
 **Date:** 2026-11-14  
 **Companion Documents:**
+- [`docs/architecture/GHC-CLR-Architecture-and-Implementation-Plan.md`](../architecture/GHC-CLR-Architecture-and-Implementation-Plan.md) — Concrete `clr-unknown-net10-ghc` architecture, pure-Haskell `CilDllWriter.hs` design, `GhcClr.Rts` layout, and 5-phase implementation plan
 - [`docs/reports/PERF-PARADIGM-SHIFT-TO-SUB-1X-PLAN.md`](PERF-PARADIGM-SHIFT-TO-SUB-1X-PLAN.md) — 651-module JSTG static census & Waves 22–33 roadmap (`12.74× → 3.5× → 1.0×–2.0× → <1.0×`)
 - [`docs/reports/AB-EXPERIMENTS-FORENSIC-AUDIT.md`](AB-EXPERIMENTS-FORENSIC-AUDIT.md) — Forensic lessons from standalone `ISO-01..10` A/B experiments
 - [`docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md`](../architecture/GHC-JVM-Architecture-and-Implementation-Plan.md) — Normative JSTG & RTS invariants
