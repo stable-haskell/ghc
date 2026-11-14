@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // W15-4 Truffle guest benchmark: higher-order `map`/`foldl'` PAP fusion.
+// W18-2b extension: opt-in Truffle PE specialization tier for `eff/*`
+// delimited-continuation / effect-handler kernels (`effStateLoop`,
+// `effFreerReader`): specialized inline-cached PE-virtualized handler
+// dispatch vs unspecialized megamorphic `Closure` apply, exact ns/op and
+// allocation reduction on both Temurin 25 and GraalVM 25.
 //
 // Standalone main (`java -cp <out> jstg.guest.JstgGuestBench`): runs
-// correctness self-checks, then unfused-vs-fused map/fold benchmarks with
-// exact allocation (per-thread allocated bytes) and throughput, plus the
-// engine's specialization counters. Runs on Temurin 25 (C2) and GraalVM 25
-// (partial escape analysis); the Wave 15 harness runs this main on
-// whichever VM is present and differentially checks the same programs
-// against `Dispatcher.run`.
+// correctness self-checks, then unfused-vs-fused map/fold benchmarks plus
+// the eff handler benchmarks with exact allocation (per-thread allocated
+// bytes) and throughput, plus the engine's specialization counters. Runs
+// on Temurin 25 (C2) and GraalVM 25 (partial escape analysis); the Wave 15
+// and Wave 18 harnesses run this main on whichever VM is present and
+// differentially check the same programs against `Dispatcher.run`.
 package jstg.guest;
 
 import java.util.ArrayList;
@@ -44,10 +49,31 @@ public final class JstgGuestBench {
     benchFused(n / 10, false);
     benchPap(n / 10, false);
     benchFoldRange(n / 10, false);
+    benchEffState(n / 10, false);
+    benchEffStateMega(n / 10, false);
+    benchEffFreer(n / 10, false);
+    benchEffFreerMega(n / 10, false);
     benchUnfused(n, true);
     benchFused(n, true);
     benchPap(n, true);
     benchFoldRange(n, true);
+    double stBytes = benchEffState(n, true);
+    double stMegaBytes = benchEffStateMega(n, true);
+    double frBytes = benchEffFreer(n, true);
+    double frMegaBytes = benchEffFreerMega(n, true);
+    System.out.printf("eff-reduction stateSpec=%.3f stateMega=%.3f stateSavedPct=%.1f "
+        + "freerSpec=%.3f freerMega=%.3f freerSavedPct=%.1f vm=%s %s%n",
+        stBytes, stMegaBytes, savedPct(stMegaBytes, stBytes),
+        frBytes, frMegaBytes, savedPct(frMegaBytes, frBytes),
+        vmTag(), JstgGuestEngine.TruffleHints.describe());
+  }
+
+  /** Allocation-reduction percent of the specialized leg vs the mega leg. */
+  static double savedPct(double megaBytesPerOp, double specBytesPerOp) {
+    if (!(megaBytesPerOp > 0)) {
+      return 0.0;
+    }
+    return (megaBytesPerOp - specBytesPerOp) / megaBytesPerOp * 100.0;
   }
 
   /** Differential self-checks: closed forms every program must hit. */
@@ -68,6 +94,20 @@ public final class JstgGuestBench {
     long fold10 = runFoldRange(eng, 10);
     check("fold10", fold10 == 55L, "got " + fold10);
     check("fusion-agrees", sum10 == fused10, sum10 + " vs " + fused10);
+    // W18-2b eff/* kernels: exact closed forms plus specialized-vs-mega parity.
+    long effState10 = JstgGuestEngine.effStateLoop(eng, 10);
+    check("effState10", effState10 == 10L, "got " + effState10);
+    long effStateMega10 = JstgGuestEngine.effStateLoopMega(eng, 10);
+    check("effStateMega10", effStateMega10 == 10L, "got " + effStateMega10);
+    long effFreer10 = JstgGuestEngine.effFreerReader(eng, 10);
+    check("effFreer10", effFreer10 == 10L * JstgGuestEngine.EFF_READER_ENV, "got " + effFreer10);
+    long effFreerMega10 = JstgGuestEngine.effFreerReaderMega(eng, 10);
+    check("effFreerMega10",
+        effFreerMega10 == 10L * JstgGuestEngine.EFF_READER_ENV, "got " + effFreerMega10);
+    check("effState-parity", effState10 == effStateMega10,
+        effState10 + " vs " + effStateMega10);
+    check("effFreer-parity", effFreer10 == effFreerMega10,
+        effFreer10 + " vs " + effFreerMega10);
     System.out.println("guest-correctness ok"
         + " picMisses=" + eng.stats.picMisses
         + " specializations=" + eng.stats.specializations
@@ -216,6 +256,80 @@ public final class JstgGuestBench {
     if (report) {
       emit("foldRangeOsr", n, t1 - t0, alloc1 - alloc0, acc, eng);
     }
+  }
+
+  // W18-2b eff/* benchmarks: each returns bytes/op so `main` can report
+  // the exact allocation reduction of the PE-virtualized leg vs the
+  // megamorphic control on whichever VM runs this bench.
+
+  private static double benchEffState(long n, boolean report) {
+    JstgGuestEngine.Engine eng = new JstgGuestEngine.Engine();
+    long t0 = System.nanoTime();
+    long alloc0 = threadAllocatedBytes();
+    long acc = JstgGuestEngine.effStateLoop(eng, n);
+    long alloc1 = threadAllocatedBytes();
+    long t1 = System.nanoTime();
+    escape = Long.valueOf(acc);
+    if (acc != n) {
+      throw new AssertionError("effStateLoop wrong: " + acc + " != " + n);
+    }
+    if (report) {
+      emit("effStateLoop", n, t1 - t0, alloc1 - alloc0, acc, eng);
+    }
+    return (alloc1 - alloc0) / (double) n;
+  }
+
+  private static double benchEffStateMega(long n, boolean report) {
+    JstgGuestEngine.Engine eng = new JstgGuestEngine.Engine();
+    long t0 = System.nanoTime();
+    long alloc0 = threadAllocatedBytes();
+    long acc = JstgGuestEngine.effStateLoopMega(eng, n);
+    long alloc1 = threadAllocatedBytes();
+    long t1 = System.nanoTime();
+    escape = Long.valueOf(acc);
+    if (acc != n) {
+      throw new AssertionError("effStateLoopMega wrong: " + acc + " != " + n);
+    }
+    if (report) {
+      emit("effStateLoopMega", n, t1 - t0, alloc1 - alloc0, acc, eng);
+    }
+    return (alloc1 - alloc0) / (double) n;
+  }
+
+  private static double benchEffFreer(long n, boolean report) {
+    JstgGuestEngine.Engine eng = new JstgGuestEngine.Engine();
+    long want = n * JstgGuestEngine.EFF_READER_ENV;
+    long t0 = System.nanoTime();
+    long alloc0 = threadAllocatedBytes();
+    long acc = JstgGuestEngine.effFreerReader(eng, n);
+    long alloc1 = threadAllocatedBytes();
+    long t1 = System.nanoTime();
+    escape = Long.valueOf(acc);
+    if (acc != want) {
+      throw new AssertionError("effFreerReader wrong: " + acc + " != " + want);
+    }
+    if (report) {
+      emit("effFreerReader", n, t1 - t0, alloc1 - alloc0, acc, eng);
+    }
+    return (alloc1 - alloc0) / (double) n;
+  }
+
+  private static double benchEffFreerMega(long n, boolean report) {
+    JstgGuestEngine.Engine eng = new JstgGuestEngine.Engine();
+    long want = n * JstgGuestEngine.EFF_READER_ENV;
+    long t0 = System.nanoTime();
+    long alloc0 = threadAllocatedBytes();
+    long acc = JstgGuestEngine.effFreerReaderMega(eng, n);
+    long alloc1 = threadAllocatedBytes();
+    long t1 = System.nanoTime();
+    escape = Long.valueOf(acc);
+    if (acc != want) {
+      throw new AssertionError("effFreerReaderMega wrong: " + acc + " != " + want);
+    }
+    if (report) {
+      emit("effFreerReaderMega", n, t1 - t0, alloc1 - alloc0, acc, eng);
+    }
+    return (alloc1 - alloc0) / (double) n;
   }
 
   private static void emit(String name, long n, long wallNs, long allocBytes, long acc,
