@@ -40,7 +40,8 @@ package ghcjvm.rts;
  *       symEnd)}: execution can never fall off the symbol end into the next
  *       symbol. Trailing architectural {@code nop} padding after the final
  *       {@code ret} (real {@code cc -O2} alignment) stays accepted; on
- *       x86_64 any other unreachable instruction fails closed.</li>
+ *       x86_64 any other unreachable instruction fails closed, and a
+ *       conditional branch to the final instruction may only skip nops.</li>
  *   <li>Zero backward branches (strictly forward branches inside {@code
  *       [symStart, symEnd)}: provably terminating in {@code <= 128}
  *       instructions).</li>
@@ -814,7 +815,8 @@ public final class StaticCLeafVerifier {
    * ret} stays accepted. Bytes skipped by an unconditional jump that no
    * branch targets never execute, and their linear decode is not canonical
    * under variable-length encoding, so only architectural nops may be
-   * unreachable.
+   * unreachable. A conditional forward branch landing on the final
+   * instruction may likewise only skip architectural nops.
    *
    * <p>Rejected: {@code lock}/{@code rep} prefixes (unbounded string ops),
    * all segment prefixes (including {@code %fs:}/{@code %gs:} TLS),
@@ -967,6 +969,7 @@ public final class StaticCLeafVerifier {
           }
           int target = (int) (ip + rel);
           isBranchTarget[target] = true;
+          branchTarget[insnStart] = target;
           if (op == 0xEB) {
             kind[insnStart] = 2;
             terminated = true; // unconditional forward branch
@@ -986,6 +989,7 @@ public final class StaticCLeafVerifier {
           }
           int target = (int) (ip + rel);
           isBranchTarget[target] = true;
+          branchTarget[insnStart] = target;
           kind[insnStart] = 2;
           terminated = true; // unconditional forward branch
           continue;
@@ -1006,6 +1010,7 @@ public final class StaticCLeafVerifier {
             }
             int target = (int) (ip + rel);
             isBranchTarget[target] = true;
+            branchTarget[insnStart] = target;
             kind[insnStart] = 1;
             continue;
           }
@@ -1177,6 +1182,27 @@ public final class StaticCLeafVerifier {
     for (int s = 0; s < len; s++) {
       if (isInsnStart[s] && !reachable[s] && !nopLike[s]) {
         return false;
+      }
+    }
+    // Gate 4 (conservative canonical shape, beyond the soundness induction):
+    // a conditional forward branch landing on the final instruction may only
+    // skip architectural nops. Branch-over-immediate-to-epilogue shapes are
+    // rejected even when both paths would terminate on validated
+    // instructions; this trades completeness (some safe if-without-else
+    // joins to a shared ret are declined) for a canonical accepted subset.
+    int lastStart = -1;
+    for (int s = 0; s < len; s++) {
+      if (isInsnStart[s]) {
+        lastStart = s;
+      }
+    }
+    for (int s = 0; s < len; s++) {
+      if (isInsnStart[s] && kind[s] == 1 && branchTarget[s] == lastStart) {
+        for (int t = insnEnd[s]; t < lastStart; t = insnEnd[t]) {
+          if (!nopLike[t]) {
+            return false;
+          }
+        }
       }
     }
     return count >= 1 && count <= MAX_INSN_COUNT;

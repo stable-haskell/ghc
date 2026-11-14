@@ -626,11 +626,11 @@ public final class Wave16FfiLeafVerifierAndIndyCheck {
       (byte) 0xC3, (byte) 0xC3};
     byte[] x86SmuggleMidJcc = new byte[] {
       0x74, 0x02, (byte) 0xB8, (byte) 0xAA, 0x0F, 0x05, (byte) 0xBB, (byte) 0xC3};
-    // Safe boundary, stays accepted: `74 05` targets the final ret (a decoded
-    // boundary) and the fall-through still reaches the mov, so both paths
-    // terminate at ret on validated instructions. Same shape as the je-over-
-    // nops positive above; only truly mid-immediate targets are rejected.
-    byte[] x86LiveFallthru = new byte[] {
+    // Conditional smuggling shape: `74 05` skips the mov to the final ret.
+    // The canonical-shape gate rejects conditional branches to the final
+    // instruction that skip anything but architectural nops (contrast the
+    // je-over-nops positive above, which stays accepted).
+    byte[] x86SmuggleJcc = new byte[] {
       0x74, 0x05, (byte) 0xB8, 0x05, 0x0F, 0x00, 0x00, (byte) 0xC3};
     check("w16-macho-x86-smuggle-jmp",
         !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleJmp, "_w16_smj", "_w16_next", new int[0]), "w16_smj"), "smuggled jmp verified?!");
@@ -644,10 +644,10 @@ public final class Wave16FfiLeafVerifierAndIndyCheck {
         !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleMidJcc, "_w16_smc", "_w16_next", new int[0]), "w16_smc"), "mid-imm jcc verified?!");
     check("w16-elf-x86-smuggle-midjcc",
         !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleMidJcc, "w16_smc", x86SmuggleMidJcc.length, null), "w16_smc"), "mid-imm jcc verified?!");
-    check("w16-macho-x86-livefallthru",
-        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86LiveFallthru, "_w16_lft", "_w16_next", new int[0]), "w16_lft"), "live fall-through rejected");
-    check("w16-elf-x86-livefallthru",
-        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86LiveFallthru, "w16_lft", x86LiveFallthru.length, null), "w16_lft"), "live fall-through rejected");
+    check("w16-macho-x86-smuggle-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleJcc, "_w16_smjc", "_w16_next", new int[0]), "w16_smjc"), "smuggled jcc verified?!");
+    check("w16-elf-x86-smuggle-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleJcc, "w16_smjc", x86SmuggleJcc.length, null), "w16_smjc"), "smuggled jcc verified?!");
 
     // Regression: falling off symEnd into the adjacent symbol MUST be
     // rejected, even when another path still hits ret.
