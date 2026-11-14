@@ -53,6 +53,7 @@ from compile_adapters import (  # noqa: E402
     CompileRefused,
     FullBackendDriver,
     aot_program_argv,
+    boot_archive_provenance,
     build_command,
     full_backend_provenance,
     generate_exports_stub_text,
@@ -2984,6 +2985,78 @@ def _sha256_file(path: str | Path) -> str | None:
     return "sha256:" + digest.hexdigest()
 
 
+def _git_line(*argv: str) -> str | None:
+    """One git plumbing line (None when git is missing/failing)."""
+    try:
+        proc = subprocess.run(
+            ["git", *argv], capture_output=True, timeout=10.0,
+            cwd=str(ROOT),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", "replace").strip() or None
+
+
+def git_provenance() -> dict[str, str | None]:
+    """Source-commit provenance for the campaign (never raises).
+
+    Records the exact ``git_commit`` (full SHA) and ``git_branch`` the
+    campaign ran from, so A/B arms are never silently confounded by
+    lineage drift (audit §2.3). Missing git metadata degrades to None.
+    """
+    return {
+        "git_commit": _git_line("rev-parse", "HEAD"),
+        "git_branch": _git_line("rev-parse", "--abbrev-ref", "HEAD"),
+    }
+
+
+def ghcjvm_sysprops(
+    extra_flags: list[str] | None = None,
+) -> list[str]:
+    """Sorted unique ``-Dghcjvm.*`` system properties for the campaign.
+
+    Collects every ``-Dghcjvm.*`` token from ``JAVA_TOOL_OPTIONS`` (the
+    channel the audit found invisible: raw JSONs recorded empty JVM flag
+    lists while ``-Dghcjvm.*`` toggles rode the environment) plus any in
+    the validated ``--jvm-extra-flags`` list.
+    """
+    found: set[str] = set()
+    try:
+        tool_options = shlex.split(os.environ.get("JAVA_TOOL_OPTIONS", ""))
+    except ValueError:
+        tool_options = []
+    for token in list(tool_options) + list(extra_flags or []):
+        if isinstance(token, str) and token.startswith("-Dghcjvm."):
+            found.add(token)
+    return sorted(found)
+
+
+def boot_archive_sha256() -> str | None:
+    """Boot-archive digest for the campaign (None when unavailable).
+
+    Prefers the recorded bytecode digest from
+    ``.build/boot-archive/producer-evidence.txt``; falls back to the
+    SHA-256 of ``boot-archive.jar`` when present. Never raises.
+    """
+    try:
+        recorded = boot_archive_provenance()
+    except Exception:  # noqa: BLE001 - provenance must never break a run
+        recorded = {}
+    sha = recorded.get("boot_archive_compiler_rts_sha256")
+    if isinstance(sha, str) and sha:
+        return sha
+    for candidate in (
+        BUILD_ROOT / "boot-archive" / "boot-archive.jar",
+        BUILD_ROOT / "boot-archive.jar",
+    ):
+        digest = _sha256_file(candidate)
+        if digest is not None:
+            return digest
+    return None
+
+
 def _abi_java_jstg() -> str | None:
     """``JSTG_ABI`` declared by ``jvm/rts/src/ghcjvm/rts/Abi.java``."""
     try:
@@ -3441,6 +3514,19 @@ def run_campaign(args: argparse.Namespace) -> int:
     summary = summarize(records)
     campaign_ncpu = os.cpu_count()
     campaign_max_load = max(campaign_loads) if campaign_loads else None
+    native_flag_union = sorted({
+        flag
+        for record in records
+        if isinstance(record, dict)
+        for flag in (record.get("native_ghc_flags") or [])
+        if isinstance(flag, str)
+    })
+    provenance_stamp: dict = git_provenance()
+    provenance_stamp["jvm_extra_flags"] = list(jvm_extra_flags)
+    provenance_stamp["ghcjvm_sysprops"] = ghcjvm_sysprops(jvm_extra_flags)
+    provenance_stamp["native_ghc_flags"] = native_flag_union
+    provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()
+    provenance.update(provenance_stamp)
     campaign = {
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "speed": args.speed,
@@ -3463,6 +3549,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                 java, Path("program.jar"),
                 jvm_extra_flags=jvm_extra_flags,
             )[1:],
+            **provenance_stamp,
         },
         "jvm_variant": args.jvm,
         "jvm_extra_flags": list(jvm_extra_flags),
