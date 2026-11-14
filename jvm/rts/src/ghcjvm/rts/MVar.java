@@ -780,7 +780,16 @@ public final class MVar implements Blocker {
           note("mvar-read");
           return Abi.CONTINUE;
         }
-        ensureContendedLocked();
+        // A lock-free put may have won CAS(EMPTY -> v) after our read, so
+        // re-check the wrapped state (mirrors take()'s post-install
+        // re-check): a full cell delivers directly instead of parking.
+        Contended c = ensureContendedLocked();
+        if (c.full) {
+          f.r[0] = decode(c.val);
+          f.r[1] = null;
+          note("mvar-read");
+          return Abi.CONTINUE;
+        }
         if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
           f.next = MVarPutResume.readFrame();
           f.r[0] = null;
@@ -1055,6 +1064,26 @@ public final class MVar implements Blocker {
   public int waiters() {
     synchronized (RtsLock.LOCK) {
       return queueSize(takeQ) + queueSize(putQ) + queueSize(readQ);
+    }
+  }
+
+  /**
+   * B1 regression support (test-only, no behavior change): true iff a reader
+   * is parked while the cell is FULL. This is a lock-protected exact snapshot
+   * (global {@code ->} per-object nesting, like every slow path), so a hot
+   * sampler observes it without skew. Post-fix it is unreachable: every fill
+   * path either removes queued readers atomically ({@link #putIntoEmptyLocked})
+   * or cannot run while one is queued ({@link #wakePutterLocked}, lock-free
+   * CAS on flat words only). A {@code true} observation therefore proves a
+   * lost-wakeup park on a full cell (the pre-B1-fix {@code read()} gap).
+   */
+  boolean readParkedWhileFullForTest() {
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        Object s = state;
+        boolean full = s instanceof Contended c ? c.full : s != EMPTY;
+        return full && hasReadWaiters();
+      }
     }
   }
 

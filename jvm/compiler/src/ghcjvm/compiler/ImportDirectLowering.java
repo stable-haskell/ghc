@@ -5,7 +5,6 @@ import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.BindGroup;
-import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
@@ -61,9 +60,10 @@ import java.util.WeakHashMap;
  *       byte-identically.
  *   <li>Prove WHNF statically ({@link #isProvablyWhnf}): frontend
  *       {@code tag_sig == "whnf"} facts plus intra-module propagation for
- *       known {@code Con}-bound values and evaluated {@code case} binders,
- *       so redundant {@code isValue()}/{@code Enter} slow paths can be
- *       elided without changing exact results.
+ *       known {@code Con}-bound values and evaluated {@code case}
+ *       scrutinee binders (never data-alternative field binders: those
+ *       are lazy), so redundant {@code isValue()}/{@code Enter} slow
+ *       paths can be elided without changing exact results.
  *   <li>Re-check the 2.3 facts at the model level for {@link Admission}
  *       ({@link #checkOptFacts}): version gate, enum/token validity,
  *       {@code strictness}/{@code one_shot} arity against closure arguments,
@@ -320,9 +320,10 @@ public final class ImportDirectLowering {
    *   <li>Intra-module constructor values: any binder (top-level or nested)
    *       whose RHS is a {@code ConRhs} is a constructor allocation, hence
    *       WHNF by construction.
-   *   <li>Evaluated case binders: a {@code case} binder names the evaluated
-   *       scrutinee, and data-alternative binders name constructor fields;
-   *       both are WHNF wherever they are in scope.
+   *   <li>Evaluated case scrutinee: a {@code case} binder names the evaluated
+   *       scrutinee and is WHNF wherever it is in scope. Data-alternative
+   *       binders are NOT included: constructor fields are lazy closures and
+   *       may be unevaluated {@code Thunk}s.
    * </ol>
    *
    * <p>Binder keys carry ordinals for locals and internal tops, so shadowing
@@ -391,14 +392,11 @@ public final class ImportDirectLowering {
       }
       case CaseE c -> {
         // The case binder names the evaluated scrutinee: WHNF in the alts.
+        // Data-alternative binders are deliberately NOT added: constructor
+        // fields are lazy closures and may be unevaluated Thunks (D1).
         out.add(c.binder().id().key());
         collectExprWhnf(c.scrut(), out);
         for (Alt alt : c.alts()) {
-          if ("data".equals(alt.c())) {
-            for (Binder b : alt.binders()) {
-              out.add(b.id().key());
-            }
-          }
           collectExprWhnf(alt.rhs(), out);
         }
       }

@@ -110,6 +110,11 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
       check("w17-whnf-ran", false, String.valueOf(t));
     }
     try {
+      dataAltLazyField();
+    } catch (Throwable t) {
+      check("w17-d1-ran", false, String.valueOf(t));
+    }
+    try {
       importBench();
     } catch (Throwable t) {
       check("w17-bench-ran", false, String.valueOf(t));
@@ -1067,6 +1072,120 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         "go", 1, List.of("lifted"), List.of("lifted"), new long[0], new Object[] {conArg});
     check("w17-whnf-exact", f23.r[0] == conArg && f22.r[0] == conArg,
         "r23=" + f23.r[0] + " r22=" + f22.r[0]);
+  }
+
+  // ------------------------------------------------- D1: lazy data-alt fields
+
+  /**
+   * D1: a {@code data}-alternative field binder is a lazy closure, never
+   * WHNF. {@code go = \thunkH nil -> case MkCons thunkH nil of
+   * { b; MkCons h t -> h }} on 2.2-draft (no frontend facts, so only the
+   * intra-module rule fires): {@code h} must stay out of the WHNF set, its
+   * tail return must keep the {@code Thunk} probe, and entering it must
+   * deliver the exact {@code Con} (no raw-{@code Thunk} publication, no
+   * {@code ClassCastException}).
+   */
+  private static byte[] d1Doc() {
+    Map<String, Object> scrut = m("args",
+        List.of(varArg(lid("thunkH", 0)), varArg(lid("nil", 0))), "arg_reps", List.of(),
+        "con", conId("u", "W17D", "MkCons"), "e", "con");
+    Map<String, Object> alt = m("binders",
+        List.of(localBinder("h", 0, List.of("lifted")), localBinder("t", 0, List.of("lifted"))),
+        "con", m("c", "data", "con", conId("u", "W17D", "MkCons")),
+        "rhs", app(lid("h", 0), List.of()));
+    Map<String, Object> body = m(
+        "alt_type", m("t", "alg", "tycon",
+            m("entity", "tycon", "module", "W17D", "name", "D", "ns", "t", "unit", "u")),
+        "alts", List.of(alt),
+        "binder", localBinder("b", 0, List.of("lifted")),
+        "e", "case",
+        "scrut", scrut);
+    Map<String, Object> go = bindEntry(topBinder("u", "W17D", "go", List.of("lifted")),
+        closureRhs(
+            List.of(localBinder("thunkH", 0, List.of("lifted")),
+                localBinder("nil", 0, List.of("lifted"))),
+            body, List.of("lifted")),
+        null);
+    List<Object> ctors = List.of(m("field_reps", List.of("lifted", "lifted"),
+        "id", conId("u", "W17D", "MkCons"), "rep_arity", 2, "tag", 1,
+        "tycon", m("entity", "tycon", "module", "W17D", "name", "D", "ns", "t", "unit", "u")));
+    List<Object> tycons = List.of(m(
+        "constructors", List.of(m("id", conId("u", "W17D", "MkCons"), "tag", 1)),
+        "id", m("entity", "tycon", "module", "W17D", "name", "D", "ns", "t", "unit", "u")));
+    return docBytes("2.2-draft", "jstg-2.2-draft", "u", "W17D", List.of(bindItem(List.of(go), false)),
+        List.of(), List.of(), ctors, tycons);
+  }
+
+  /** D1: entered-counting thunk evaluating to a fixed {@code Con}. */
+  public static final class D1Value extends Code {
+    final Object value;
+    int enters;
+    private final Info self = Info.thunk(this, 0, "w17.d1thunk");
+
+    D1Value(Object v) {
+      value = v;
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      enters++;
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void dataAltLazyField() throws Exception {
+    byte[] doc = d1Doc();
+    Boolean valid = validatorValid(doc);
+    if (valid == null) {
+      check("w17-d1-validator-present", false, "validator classes absent from -cp");
+      return;
+    }
+    check("w17-d1-validator", valid, firstFinding(doc));
+    Doc parsed = Reader.read(doc);
+    // Predicate wiring: the lazy field binder is NOT WHNF (D1: pre-fix it
+    // was), while the evaluated case binder still is and the thunk formal
+    // never was.
+    String hKey = Reader.ident(lid("h", 0)).key();
+    String bKey = Reader.ident(lid("b", 0)).key();
+    String thunkKey = Reader.ident(lid("thunkH", 0)).key();
+    check("w17-d1-field-lazy", !ImportDirectLowering.isProvablyWhnf(parsed, hKey),
+        "field h claimed WHNF");
+    check("w17-d1-case-whnf", ImportDirectLowering.isProvablyWhnf(parsed, bKey),
+        "case binder not WHNF");
+    check("w17-d1-formal-lazy", !ImportDirectLowering.isProvablyWhnf(parsed, thunkKey),
+        "thunk formal claimed WHNF");
+    Admission admission = new Admission(Map.of(parsed.module(), parsed));
+    Map<String, Admission.Verdict> verdicts = admitAll(admission, parsed);
+    Codegen cg = new Codegen(admission, parsed, verdicts);
+    byte[] bytes = cg.compile();
+    // Bytecode probe: the tail field return keeps its Thunk/Enter probe
+    // (pre-fix D1 elided it and returned the raw Thunk).
+    int probes = countThunkProbes(bytes);
+    check("w17-d1-probe-kept", probes >= 1,
+        "tail field probe elided: " + probes + " [" + probeBreakdown(bytes) + "]");
+    // End-to-end: h IS entered exactly once and delivers the exact Con.
+    ghcjvm.rts.Con conU = ghcjvm.rts.Con.make(
+        Info.constructor("W17D.D.MkU", 1, new byte[0]), new long[0], new Object[0]);
+    ghcjvm.rts.Con conNil = ghcjvm.rts.Con.make(
+        Info.constructor("W17D.D.MkNil", 2, new byte[0]), new long[0], new Object[0]);
+    D1Value code = new D1Value(conU);
+    ghcjvm.rts.Thunk thunk =
+        new ghcjvm.rts.Thunk(code.entry(), new long[0], new Object[0]);
+    Fiber f = runEntry(new Compiled(cg, bytes, new ArrayList<>(verdicts.values())), "W17D",
+        "go", 2, List.of("lifted", "lifted"), List.of("lifted"), new long[0],
+        new Object[] {thunk, conNil});
+    check("w17-d1-entered", code.enters == 1, "enters=" + code.enters);
+    check("w17-d1-exact", f.r[0] == conU, "r0=" + f.r[0]);
   }
 
   private static void importBench() throws Throwable {

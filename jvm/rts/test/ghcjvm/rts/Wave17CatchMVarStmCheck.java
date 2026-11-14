@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -30,6 +31,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       hammer (200k ops: zero lost wakeups, zero duplicate deliveries,
  *       exact conservation).</li>
  *   <li>Contended waiter handoff, episode uninstall, and trace protocol.</li>
+ *   <li>Blocking {@code readMVar} vs lock-free {@code putMVar} /
+ *       {@code takeMVar} race hammer (B1: no parked-while-full, bounded
+ *       waits, exact budgets).</li>
  *   <li>Multi-threaded 1-{@code TVar} and 2-{@code TVar} STM bank-transfer
  *       conservation (100k txns) + warm ns/op report.</li>
  *   <li>Spill-to-many-{@code TVar} (&gt;2 reads, &gt;1 writes),
@@ -640,6 +644,204 @@ public final class Wave17CatchMVarStmCheck {
     check("mvar: reuse after drain", m.put(f) == Abi.CONTINUE && m.take(f) == Abi.CONTINUE);
   }
 
+  // ------------------------------------------------- B1 read-race hammer
+
+  /**
+   * B1: blocking {@code readMVar} against lock-free {@code putMVar} /
+   * {@code takeMVar} churn. Spinning {@code tryPut}/{@code tryTake} never
+   * queue, so the cell stays a flat word and every success is the lock-free
+   * CAS the lost-wakeup window needs; blocking readers park only transiently.
+   * Pre-fix, a reader that loses the post-{@code EMPTY} race parks on a FULL
+   * {@code Contended} cell and is rescued only by the next put; the sampler
+   * below observes exactly that ({@code FULL} + queued reader) state, which
+   * is unreachable post-fix. Every wait is bounded: a completion that never
+   * arrives fails fast instead of hanging the suite.
+   */
+  private static void mvarReadRace() throws Exception {
+    MVar m = new MVar();
+    AtomicBoolean stop = new AtomicBoolean();
+    AtomicInteger ticket = new AtomicInteger();
+    AtomicInteger putOk = new AtomicInteger();
+    AtomicInteger takeOk = new AtomicInteger();
+    AtomicInteger readOk = new AtomicInteger();
+    AtomicInteger parkedFull = new AtomicInteger();
+    AtomicInteger failuresSeen = new AtomicInteger();
+    int putters = 2;
+    int takers = 2;
+    int readers = 4;
+    int readsEach = 200_000;
+    // Putter budgets are unreachable before the readers finish (10x margin):
+    // puts must keep flowing so every legitimate park is rescued promptly.
+    int putsEach = 10_000_000;
+    CountDownLatch go = new CountDownLatch(1);
+    CountDownLatch readersDone = new CountDownLatch(readers);
+    CountDownLatch done = new CountDownLatch(putters + takers + readers + 1);
+    for (int t = 0; t < putters; t++) {
+      Thread th =
+          new Thread(
+              () -> {
+                try {
+                  Fiber f = bareFiber();
+                  f.next = ContinueResume.frame();
+                  go.await(30, TimeUnit.SECONDS);
+                  int n = 0;
+                  while (!stop.get() && n < putsEach) {
+                    f.r[1] = Integer.valueOf(ticket.getAndIncrement());
+                    if (m.tryPut(f) == Abi.CONTINUE && f.w[0] == 1) {
+                      n++;
+                    }
+                  }
+                  putOk.addAndGet(n);
+                } catch (Throwable th2) {
+                  failuresSeen.incrementAndGet();
+                } finally {
+                  done.countDown();
+                }
+              });
+      th.setDaemon(true);
+      th.start();
+    }
+    for (int t = 0; t < takers; t++) {
+      Thread th =
+          new Thread(
+              () -> {
+                try {
+                  Fiber f = bareFiber();
+                  f.next = ContinueResume.frame();
+                  go.await(30, TimeUnit.SECONDS);
+                  int n = 0;
+                  while (!stop.get()) {
+                    if (m.tryTake(f) == Abi.CONTINUE && f.w[0] == 1) {
+                      if (!(f.r[0] instanceof Integer)) {
+                        failuresSeen.incrementAndGet();
+                        return;
+                      }
+                      n++;
+                    } else {
+                      Thread.yield();
+                    }
+                  }
+                  takeOk.addAndGet(n);
+                } catch (Throwable th2) {
+                  failuresSeen.incrementAndGet();
+                } finally {
+                  done.countDown();
+                }
+              });
+      th.setDaemon(true);
+      th.start();
+    }
+    for (int t = 0; t < readers; t++) {
+      Thread th =
+          new Thread(
+              () -> {
+                try {
+                  Fiber f = bareFiber();
+                  f.next = ContinueResume.frame();
+                  go.await(30, TimeUnit.SECONDS);
+                  int n = 0;
+                  while (n < readsEach) {
+                    f.state = FiberState.RUNNING;
+                    int st = m.read(f);
+                    if (st == Abi.CONTINUE) {
+                      if (!(f.r[0] instanceof Integer)) {
+                        failuresSeen.incrementAndGet();
+                        return;
+                      }
+                      n++;
+                    } else if (st == Abi.BLOCK) {
+                      // Bounded wake wait (fail-fast on a lost wakeup): the
+                      // waker publishes under RtsLock + monitor, so polling
+                      // state under the monitor is a correct cross-thread
+                      // signal with no skew.
+                      long deadline = System.nanoTime() + 10_000_000_000L;
+                      Object v = null;
+                      boolean woken = false;
+                      while (!woken) {
+                        synchronized (m) {
+                          if (f.state != FiberState.BLOCKED) {
+                            v = f.readHandoffRef(0);
+                            woken = true;
+                          }
+                        }
+                        if (!woken) {
+                          if (System.nanoTime() >= deadline) {
+                            failuresSeen.incrementAndGet();
+                            return;
+                          }
+                          Thread.yield();
+                        }
+                      }
+                      if (!(v instanceof Integer)) {
+                        failuresSeen.incrementAndGet();
+                        return;
+                      }
+                      n++;
+                    } else {
+                      failuresSeen.incrementAndGet();
+                      return;
+                    }
+                  }
+                  readOk.addAndGet(n);
+                } catch (Throwable th2) {
+                  failuresSeen.incrementAndGet();
+                } finally {
+                  readersDone.countDown();
+                  done.countDown();
+                }
+              });
+      th.setDaemon(true);
+      th.start();
+    }
+    Thread sampler =
+        new Thread(
+            () -> {
+              try {
+                go.await(30, TimeUnit.SECONDS);
+                int spins = 0;
+                while (!stop.get()) {
+                  if (m.readParkedWhileFullForTest()) {
+                    parkedFull.incrementAndGet();
+                  }
+                  if ((spins++ & 63) == 0) {
+                    Thread.yield();
+                  }
+                }
+              } catch (Throwable th2) {
+                failuresSeen.incrementAndGet();
+              } finally {
+                done.countDown();
+              }
+            });
+    sampler.setDaemon(true);
+    sampler.start();
+    go.countDown();
+    // Readers carry exact budgets, so a clean run joins promptly; a lost
+    // wakeup (or any hang) trips a join timeout instead of hanging forever.
+    // Spinners run until the readers are done: puts must keep flowing so
+    // every legitimate park is rescued promptly.
+    boolean readersFinished = readersDone.await(120, TimeUnit.SECONDS);
+    stop.set(true);
+    boolean finished = done.await(60, TimeUnit.SECONDS);
+    check("mvar: read-race finished", readersFinished && finished);
+    check("mvar: read-race no errors", failuresSeen.get() == 0, "bad=" + failuresSeen.get());
+    check("mvar: read-race no parked-while-full", parkedFull.get() == 0,
+        "hits=" + parkedFull.get());
+    check("mvar: read-race reads completed", readOk.get() == readers * readsEach,
+        "read=" + readOk.get());
+    check("mvar: read-race churned", putOk.get() > 0 && takeOk.get() > 0,
+        "put=" + putOk.get() + " take=" + takeOk.get());
+    // Drain the one resident value; the episode must uninstall exactly.
+    Fiber f = bareFiber();
+    int drained = 0;
+    while (m.tryTake(f) == Abi.CONTINUE && f.w[0] == 1) {
+      drained++;
+    }
+    check("mvar: read-race drained", drained <= 1, "drained=" + drained);
+    check("mvar: read-race empty at end", m.isEmpty() && m.waiters() == 0,
+        "waiters=" + m.waiters());
+  }
+
   // ---------------------------------------------------------- STM paths
 
   private static void stmBank() throws Exception {
@@ -836,6 +1038,7 @@ public final class Wave17CatchMVarStmCheck {
     mvarUncontended();
     mvarHammer();
     mvarContendedHandoff();
+    mvarReadRace();
     stmBank();
     stmSpillRetryOrElsePool();
     System.out.println("wave17-catch-mvar-stm: " + checks + " checks, " + failures + " failures");
