@@ -86,10 +86,15 @@ public final class MallocOps {
       suffix = entryName.substring(dot);
     }
     try {
-      java.nio.file.Path tmp =
-          java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
-      try {
+      // W21-2: reuse the verified AMFI-cached inode for user dylibs when
+      // possible (same content-addressed cache as NativeAssets); any anomaly
+      // falls back to the legacy fresh temp write below.
+      java.nio.file.Path tmp = tryLinkCachedUserLib(entryName, bytes, suffix);
+      if (tmp == null) {
+        tmp = java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
         java.nio.file.Files.write(tmp, bytes);
+      }
+      try {
         java.lang.foreign.SymbolLookup sl =
             java.lang.foreign.SymbolLookup.libraryLookup(
                 tmp, java.lang.foreign.Arena.global());
@@ -108,6 +113,55 @@ public final class MallocOps {
     } catch (Throwable t) {
       throw new IllegalStateException(
           "failed to load embedded native library " + entryName + ": " + t, t);
+    }
+  }
+
+  /**
+   * W21-2: hard-links the verified content-addressed cache inode for a user
+   * FFI dylib into a fresh temp path for immediate {@code libraryLookup} (the
+   * caller unlinks it right after, as before; the cache inode persists).
+   * Returns null on ANY anomaly (bad name, disabled seam, unsafe cache,
+   * missing hardlink support); the caller then uses the legacy fresh write.
+   */
+  private static java.nio.file.Path tryLinkCachedUserLib(
+      String entryName, byte[] bytes, String suffix) {
+    try {
+      if (entryName == null || bytes == null || bytes.length == 0) {
+        return null;
+      }
+      if (suffix == null || !suffix.matches("[A-Za-z0-9._-]+")) {
+        return null;
+      }
+      String base = entryName.substring(entryName.lastIndexOf('/') + 1);
+      java.nio.file.Path cached = NativeAssets.cachedFileForBytes(base, bytes);
+      if (cached == null) {
+        return null;
+      }
+      byte[] nonce = new byte[4];
+      new java.security.SecureRandom().nextBytes(nonce);
+      StringBuilder hex = new StringBuilder(8);
+      for (byte b : nonce) {
+        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+        hex.append(Character.forDigit(b & 0xF, 16));
+      }
+      java.nio.file.Path tmp =
+          java.nio.file.Path.of(System.getProperty("java.io.tmpdir", ""))
+              .resolve(
+                  "ghcjvm-user-cbits-"
+                      + ProcessHandle.current().pid()
+                      + "-"
+                      + hex
+                      + suffix);
+      java.nio.file.Files.createLink(tmp, cached);
+      try {
+        java.nio.file.Files.setPosixFilePermissions(
+            tmp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+      } catch (Exception ignored) {
+        // Best effort on non-POSIX filesystems; the temp is unlinked below.
+      }
+      return tmp;
+    } catch (Exception e) {
+      return null;
     }
   }
 
