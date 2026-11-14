@@ -557,7 +557,12 @@ final class Codegen {
   }
 
   private final Admission admission;
-  private final Doc doc;
+  /**
+   * W17-HF2: reassigned once at the top of {@link #compile} to the
+   * region-escape-rewritten document. Every pre-pass and every emitter then
+   * sees the exact JSTG that will be emitted.
+   */
+  private Doc doc;
   private final Map<String, Verdict> verdicts;
   private final WorkerBridge.Sub workerSub;
   private final PlanBridge.Selected planSel;
@@ -1944,6 +1949,16 @@ final class Codegen {
     if (collectionSel != null && (workerSub != null || planSel != null || frameSel != null)) {
       throw new Failure("one substitution lane per module: collection and another sidecar both present");
     }
+    // W17-HF2: document-level region escape rewrite, once per compilation.
+    // Runs after Admission (top-level binders, rec flags, and ConRhs statics
+    // are untouched, so verdict keys stay valid) and after bridge selection
+    // (substituted bindings keep their exact admitted AST for the
+    // worker/plan/frame/collection matchers), but before the entry-label
+    // pass below. isSmallFrameTarget, the constructor manifest, allRhs,
+    // topFns, PureWorkerLowering, SccSupermethodLowering, and the blocks
+    // pre-pass therefore all see the exact JSTG that will be emitted.
+    // Let-level rewriting during emission is redundant after this point.
+    this.doc = RegionEscapeLowering.rewriteDoc(this.doc, this::substituted);
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -2006,18 +2021,6 @@ final class Codegen {
       }
     }
     pureBlocked = Set.copyOf(blockedKeys);
-    // W17-3: SCC supermethod analysis over the entry-label pass results.
-    // Candidates are same-module admitted FUNCTIONs that keep a scalar
-    // $direct entry (the forwarder target); substitution lanes are excluded.
-    // Fail-closed: refusals inside keep the legacy per-function bodies.
-    // Runs alongside the W16-5a blocked set above and the W14-3/W16-5a
-    // purity fixpoint below: SCC candidates and pure workers read the same
-    // admitted entry-label pass results and the same constructor manifest,
-    // so scc$<id> supermethods and $pureRec workers see consistent JSTG.
-    // RegionEscapeLowering (W17-2) rewrites per-let at emission, so
-    // supermethod and worker bodies virtualize identically; the manifest
-    // union keeps refs a subset of emitted constructors.
-    sccPlans = SccSupermethodLowering.maybePlan(doc, sccCandidates());
     // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
     // after the entry-label pass (all callees visible) and before emission
     // (verdicts gate the shadow/$pure call sites and worker emission). The
@@ -2025,12 +2028,23 @@ final class Codegen {
     // included), restricted to FUNCTION keys, so a leaf referenced only
     // from a CAF still counts as called. W16-5a threads the full caller map
     // plus the blocked set so recursive SCCs get the external-caller and
-    // substitution gates.
+    // substitution gates. W17-HF2: runs on the region-escape-rewritten
+    // closures (rewritten once above), so verdicts match the emitted JSTG.
     pureVerdicts = PureWorkerLowering.analyze(topFns, allRhs, key -> {
       Constructor kc = doc.constructors().get(key);
       return kc == null ? null : kc.fieldReps();
     }, pureBlocked::contains);
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
+    // W17-3: SCC supermethod analysis over the entry-label pass results.
+    // Candidates are same-module admitted FUNCTIONs that keep a scalar
+    // $direct entry (the forwarder target); substitution lanes are excluded.
+    // Fail-closed: refusals inside keep the legacy per-function bodies.
+    // W17-HF2: runs after the purity fixpoint above and excludes every
+    // $pureRec-admitted function (and every called $pure leaf), so
+    // SccSupermethodLowering never overwrites a $pure/$pureRec $direct body
+    // or routes $pureRec recursion through scc$<id>. The manifest union
+    // keeps refs a subset of emitted constructors.
+    sccPlans = SccSupermethodLowering.maybePlan(doc, sccCandidates());
     // W14-3: pre-populate the $pure signature on every eligible FUNCTION
     // entry now (verdict leaf + raw signature + called + no substitution
     // lane, mirroring directCapable). Call-site emission runs in binding
@@ -3175,6 +3189,18 @@ final class Codegen {
             continue;
           }
           if (substituted(b.binder().id())) {
+            continue;
+          }
+          // W17-HF2: never swallow a $pure/$pureRec function into scc$<id>.
+          // $pureRec mutual/self recursion (tak-style SCCs) and called $pure
+          // leaves keep their worker bodies and direct entries; SCC
+          // supermethods own only the allocating/stateful remainder.
+          PureWorkerLowering.Verdict pv = pureVerdicts.getOrDefault(b.binder().id().key(),
+              PureWorkerLowering.Verdict.NONE);
+          if (pv.pureRec()) {
+            continue;
+          }
+          if (pv.leaf() && pv.pureSig() && pureCalled.contains(b.binder().id().key())) {
             continue;
           }
           out.put(b.binder().id().key(), cl);
@@ -5163,7 +5189,49 @@ final class Codegen {
                 mm.locals.put(a.id().key(), slot);
                 mm.repEnv.put(a.id().key(), a.reps().get(0));
               }
+              // W17-HF2: per-arm self-loop. The arm's own head label plus
+              // this member as the loop function routes f_i -> f_i tail
+              // calls through the shared selfTailCall path (direct goto,
+              // zero state store, zero tableswitch dispatch), sharing the
+              // SCC-hoisted fuel local so fuel/yield accounting is exact on
+              // both the self-loop and cross-member transitions
+              // (INV-STACK-004). loopLabel names the member's own entry
+              // block, so a fuel-exhaustion yield resumes exactly where the
+              // cross-member transition would resume. Restored afterwards so
+              // sibling arms start clean.
+              Integer armEntry = entryLabel.get(member.key());
+              if (armEntry == null) {
+                throw new Failure("SCC member has no entry block: " + member.key());
+              }
+              Label armHead = cb.newLabel();
+              cb.labelBinding(armHead);
+              List<Local> armParams = new ArrayList<>(member.closure().args().size());
+              for (Binder a : member.closure().args()) {
+                armParams.add(SccSupermethodLowering.isVoidBinder(a)
+                    ? null
+                    : mm.locals.get(a.id().key()));
+              }
+              Ident savedLoopFunction = mm.loopFunction;
+              List<Local> savedLoopParams = mm.loopParams;
+              Label savedLoopHead = mm.loopHead;
+              int savedLoopLabel = mm.loopLabel;
+              int savedLoopArity = mm.loopArity;
+              List<Local> savedLoopExtra = mm.loopExtra;
+              mm.loopHead = armHead;
+              mm.loopFunction = member.id();
+              // Void formals occupy null lanes (as in emitFunctionTail);
+              // ArrayList (not List.copyOf) tolerates those nulls.
+              mm.loopParams = new ArrayList<>(armParams);
+              mm.loopLabel = armEntry;
+              mm.loopArity = member.closure().args().size();
+              mm.loopExtra = List.of();
               expr(member.closure().body(), new Tail(), mm);
+              mm.loopFunction = savedLoopFunction;
+              mm.loopParams = savedLoopParams;
+              mm.loopHead = savedLoopHead;
+              mm.loopLabel = savedLoopLabel;
+              mm.loopArity = savedLoopArity;
+              mm.loopExtra = savedLoopExtra;
             }
             cb.labelBinding(bad);
             cb.aload(1);
@@ -6638,14 +6706,12 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
-    // Wave 17-2: JSTG region escape analysis & constructor/closure
-    // virtualization (pure JSTG rewrite, fail-closed): scalarizes
-    // non-escaping join-carried constructors into tag+field formals, folds
-    // known-constructor cases, sinks single cold escapes, and inlines
-    // saturated local closures. Disabled by -Dghcjvm.regionEscape=false.
-    emitLetInline(
-        RegionEscapeLowering.rewriteLet(let, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
-        k, m);
+    // W17-HF2: the document/closure-level RegionEscapeLowering rewrite
+    // already ran once in compile(), before every pre-pass, so the group
+    // arriving here is final. Rewriting again on the fly would re-run the
+    // pipeline on an already-rewritten shape (and against a stale
+    // method-local avoid set); emit directly.
+    emitLetInline(let, k, m);
   }
 
   private void emitLetInline(LetE let, Cont k, Method m) throws Failure {
@@ -8320,6 +8386,18 @@ final class Codegen {
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // W17-HF2: a self tail call keeps the direct intra-method loop even
+    // inside an scc$<id> arm (each arm binds its own loopFunction/loopHead
+    // below, sharing the SCC-hoisted fuel local): f_i -> f_i is a plain
+    // goto to the arm's own loop label with zero state store and zero
+    // tableswitch dispatch, while cross-member f_i -> f_j (i != j) still
+    // routes through sccTransition. Checking the loop first is exact in
+    // ordinary methods too (m.scc is null there), and local-function loops
+    // can never collide (their keys live in the local namespace).
+    if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
+      selfTailCall(vals, m);
+      return;
+    }
     if (k instanceof Tail && m.scc != null) {
       int sccState = own ? m.scc.plan().indexOf(f.key()) : -1;
       if (sccState >= 0) {
@@ -8333,10 +8411,6 @@ final class Codegen {
       // first so the legacy field-based fuel path below (and the
       // dispatcher's quantum accounting) observes the consumed fuel.
       flushFuel(m);
-    }
-    if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
-      selfTailCall(vals, m);
-      return;
     }
     if (k instanceof Tail) {
       writeArgs(vals, m);
