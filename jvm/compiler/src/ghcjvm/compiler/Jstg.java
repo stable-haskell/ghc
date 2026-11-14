@@ -278,6 +278,28 @@ public final class Jstg {
   /** {@code deadEnd} is the Revision 3 dead-end claim (spec V6.4'), false when the document carries no key. */
   public record External(Ident id, int arity, String lf, String details, List<Rep> reps, boolean deadEnd) {}
 
+  /**
+   * W17-1 (Revision 4): normalized 2.3-draft optimization facts for one
+   * binds[] entry. Every field is optional in the document; null means the
+   * key was omitted and the consumer must use the sound conservative
+   * fallback (no elision, no direct-link change). {@code tagSig} is one of
+   * {@code unknown}, {@code whnf}, {@code con_tag_1}..{@code con_tag_8};
+   * {@code oneShot} parallels the closure argument list; {@code strictness}
+   * holds {@code S}/{@code L}/{@code A} per closure argument; {@code cpr} is
+   * {@code none} or {@code flat_con}.
+   */
+  public record OptFacts(String tagSig, List<Boolean> oneShot, List<String> strictness, String cpr) {
+    /** True when the bound value is provably already evaluated (WHNF). */
+    public boolean whnf() {
+      return "whnf".equals(tagSig);
+    }
+
+    /** Canonical empty facts: every key omitted. */
+    public static OptFacts none() {
+      return new OptFacts(null, null, null, null);
+    }
+  }
+
   /** One module document. Table maps are keyed by identity key. */
   public record Doc(
       String unit,

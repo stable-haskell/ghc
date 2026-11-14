@@ -17,8 +17,14 @@ final class Header {
   static final String FORMAT = "jstg";
   static final String VERSION = "2.2-draft";
 
-  /** Versions readers accept: the written 2.2-draft plus its predecessors. */
-  static final List<String> ACCEPTED_VERSIONS = List.of("2.0-draft", "2.1-draft", "2.2-draft");
+  /**
+   * Versions readers accept: the written 2.2-draft plus its predecessors,
+   * and 2.3-draft (W17-1 Revision 4). The writer constant stays 2.2-draft:
+   * this engine writes nothing, and written-version bumps belong to the
+   * producer slice.
+   */
+  static final List<String> ACCEPTED_VERSIONS =
+      List.of("2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft");
 
   static final List<String> TOP_KEYS =
       List.of(

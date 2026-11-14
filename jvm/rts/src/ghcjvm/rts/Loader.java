@@ -180,6 +180,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/S0ManagedSnapshotOps",
       "ghcjvm/rts/ApplyBootstrap",
       "ghcjvm/rts/FfiDowncallBootstrap",
+      "ghcjvm/rts/ImportBootstrap",
       "ghcjvm/rts/BigNatOps");
 
   /** A generated class that failed a check. */
@@ -346,6 +347,23 @@ public final class Loader extends ClassLoader {
                 + ": FFI bootstrap argument must be a single CONSTANT_String, got "
                 + bsm.arguments().size() + " argument(s)");
           }
+        } else if ("ghcjvm/rts/ImportBootstrap".equals(bsmOwner)) {
+          // W17-1: import bootstraps take exactly three CONSTANT_String
+          // coordinates (unit, module, symbol) plus one CONSTANT_Integer
+          // arity, in order. MethodHandle, MethodType, Class, and Dynamic
+          // bootstrap arguments are refused: no guest-supplied handle
+          // constant can reach a bootstrap.
+          var importArgs = bsm.arguments();
+          if (importArgs.size() != 4
+              || !(importArgs.get(0) instanceof StringEntry)
+              || !(importArgs.get(1) instanceof StringEntry)
+              || !(importArgs.get(2) instanceof StringEntry)
+              || !(importArgs.get(3) instanceof IntegerEntry)) {
+            throw new Rejected(internalName
+                + ": import bootstrap arguments must be CONSTANT_String, CONSTANT_String,"
+                + " CONSTANT_String, CONSTANT_Integer, got "
+                + importArgKinds(importArgs));
+          }
         } else {
           for (var arg : bsm.arguments()) {
             if (!(arg instanceof IntegerEntry)) {
@@ -358,11 +376,25 @@ public final class Loader extends ClassLoader {
     }
   }
 
+  /** Render one import-bootstrap argument list for a refusal message. */
+  private static String importArgKinds(java.util.List<? extends PoolEntry> args) {
+    StringBuilder out = new StringBuilder("[");
+    for (int i = 0; i < args.size(); i++) {
+      if (i > 0) {
+        out.append(", ");
+      }
+      out.append(args.get(i).getClass().getSimpleName());
+    }
+    return out.append("]").toString();
+  }
+
   /**
-   * ADR 0012 §1a (W16-1 amendment): the only resolvable method handles are
-   * static bootstraps on {@code ghcjvm/rts/ApplyBootstrap} (unknown
-   * application PIC) or {@code ghcjvm/rts/FfiDowncallBootstrap} (FFM
-   * downcalls), each with an allowlisted name and one of the exact bootstrap
+   * ADR 0012 §1a (W16-1 amendment) and §1c (W17-1 amendment): the only
+   * resolvable method handles are static bootstraps on
+   * {@code ghcjvm/rts/ApplyBootstrap} (unknown application PIC),
+   * {@code ghcjvm/rts/FfiDowncallBootstrap} (FFM downcalls), or
+   * {@code ghcjvm/rts/ImportBootstrap} (cross-module {@code $direct} calls),
+   * each with an allowlisted name and one of the exact bootstrap
    * descriptors. Anything else (LambdaMetafactory, JDK/RTS methods, guest
    * methods, virtual/interface/special kinds) is refused.
    */
@@ -392,8 +424,17 @@ public final class Loader extends ClassLoader {
       }
       return;
     }
-    throw new Rejected(owner + ": method handle owner must be ghcjvm/rts/ApplyBootstrap or "
-        + "ghcjvm/rts/FfiDowncallBootstrap, got " + handleOwner);
+    if ("ghcjvm/rts/ImportBootstrap".equals(handleOwner)) {
+      if (!ImportBootstrap.ALLOWED_BOOTSTRAPS.contains(name)) {
+        throw new Rejected(owner + ": method handle names unknown import bootstrap " + name);
+      }
+      if (!IMPORT_BOOTSTRAP_DESCS.contains(desc)) {
+        throw new Rejected(owner + ": method handle has bad import bootstrap descriptor " + desc);
+      }
+      return;
+    }
+    throw new Rejected(owner + ": method handle owner must be ghcjvm/rts/ApplyBootstrap, "
+        + "ghcjvm/rts/FfiDowncallBootstrap or ghcjvm/rts/ImportBootstrap, got " + handleOwner);
   }
 
   /** The two exact bootstrap descriptors (zero or one int shape flag). */
@@ -410,15 +451,27 @@ public final class Loader extends ClassLoader {
   private static final Set<String> FFI_BOOTSTRAP_DESCS = Set.of(
       "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;");
 
+  /**
+   * W17-1: the one exact import bootstrap descriptor ({@code (Lookup,
+   * String, MethodType, String, String, String, int) CallSite}): the three
+   * trailing strings are the callee coordinates {@code (unit, module,
+   * symbol)} and the trailing int is the call-site arity, passed as three
+   * {@code CONSTANT_String} entries plus one {@code CONSTANT_Integer} entry
+   * (validated in {@link #check}). The single source of truth for the string
+   * is {@link ImportBootstrap#BOOTSTRAP_DESC}.
+   */
+  private static final Set<String> IMPORT_BOOTSTRAP_DESCS = Set.of(ImportBootstrap.BOOTSTRAP_DESC);
+
   private static void descriptor(String owner, String prefix, String desc) throws Rejected {
-    // ADR 0012 §1a: the exact bootstrap descriptors name only the bootstrap
-    // linkage types (Lookup/String/MethodType/int/CallSite). They grant no
-    // capability on their own: resolution still needs an allowlisted
+    // ADR 0012 §1a/§1c: the exact bootstrap descriptors name only the
+    // bootstrap linkage types (Lookup/String/MethodType/int/CallSite). They
+    // grant no capability on their own: resolution still needs an allowlisted
     // MethodHandleEntry/InvokeDynamicEntry/BootstrapMethodEntry, each checked
-    // separately. Exempting the exact strings keeps the emitted ApplyBootstrap
-    // and FfiDowncallBootstrap sites loader-clean without allowlisting
-    // java/lang/invoke classes.
-    if (BOOTSTRAP_DESCS.contains(desc) || FFI_BOOTSTRAP_DESCS.contains(desc)) {
+    // separately. Exempting the exact strings keeps the emitted
+    // ApplyBootstrap, FfiDowncallBootstrap and ImportBootstrap sites
+    // loader-clean without allowlisting java/lang/invoke classes.
+    if (BOOTSTRAP_DESCS.contains(desc) || FFI_BOOTSTRAP_DESCS.contains(desc)
+        || IMPORT_BOOTSTRAP_DESCS.contains(desc)) {
       return;
     }
     try {
