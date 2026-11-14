@@ -809,6 +809,11 @@ final class Codegen {
      * bits once at the boundary.
      */
     Rep pureResult;
+    /**
+     * W20-4: true when the {@code $pure} worker takes a trailing {@code
+     * int[1]} abort cell (the leaf body holds a guarded division).
+     */
+    boolean pureNeedsAbort;
     /** Set once the {@code $pure} method is emitted. */
     boolean pureEmitted;
     /**
@@ -2164,6 +2169,11 @@ final class Codegen {
               spec.pureParams = pureParamsOf(cl);
               spec.pureWordResult = pv.wordResult();
               spec.pureResult = singleValueRep(cl);
+              // W20-4: the same order-independence argument applies to the
+              // abort cell: a caller ordered before its guarded callee must
+              // already see the trailing int[1] (entryBlock attaches the
+              // identical value later).
+              spec.pureNeedsAbort = pv.pureGuarded();
             }
             // W16-5a: pre-populate the $pureRec signature on every emitted
             // SCC member (same order-independence argument as $pure above).
@@ -2366,7 +2376,8 @@ final class Codegen {
       if (b.pureBody != null && !b.pureEmitted) {
         b.pureEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureResult),
+        clb.withMethodBody("b" + b.label + "$pure",
+            pureMt(b.pureParams, b.pureResult, b.pureNeedsAbort),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureBody);
       }
     }
@@ -10056,12 +10067,20 @@ final class Codegen {
    * agree by construction. The public {@code $direct} ABI is untouched
    * (every word lane a {@code long}), which is what keeps cross-module
    * callers free of {@code NoSuchMethodError}.
+   *
+   * <p>W20-4: a guarded leaf ({@code needsAbort}) takes a trailing {@code
+   * int[1]} abort cell and the root callsite runs the eager path when the
+   * flag is set (the same bailout contract as {@code $pureRec}, whose
+   * trailing {@code int} depth plus {@code int[2]} cell stay unchanged).
    */
-  static MethodTypeDesc pureMt(List<Rep> params, Rep result) {
+  static MethodTypeDesc pureMt(List<Rep> params, Rep result, boolean needsAbort) {
     List<ClassDesc> ps = new ArrayList<>();
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
+    }
+    if (needsAbort) {
+      ps.add(CD_int.arrayType());
     }
     return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
   }
@@ -10135,6 +10154,7 @@ final class Codegen {
       spec.pureParams = pureParamsOf(cl);
       spec.pureWordResult = v.wordResult();
       spec.pureResult = singleValueRep(cl);
+      spec.pureNeedsAbort = v.pureGuarded();
       spec.pureBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         int s = 2;
@@ -10146,8 +10166,16 @@ final class Codegen {
           m.locals.put(a.id().key(), p);
           m.repEnv.put(a.id().key(), a.reps().get(0));
         }
+        // W20-4: a guarded leaf binds its trailing int[1] abort cell after
+        // the value formals (word lanes take two slots, refs and the cell
+        // take one each).
+        Local guardFlag = null;
+        if (v.pureGuarded()) {
+          guardFlag = new Local(s, true);
+          s += 1;
+        }
         m.next = s;
-        PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult());
+        PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult(), guardFlag);
       });
     }
     // W16-5a: attach the $pureRec worker body for an emitted SCC member.
@@ -10231,12 +10259,13 @@ final class Codegen {
         if (tv.pureRec() && ts.pureRecParams != null && ts.pureRecResult != null
             && !pureBlocked.contains(key)) {
           return new PureWorkerLowering.RecTarget(
-              lab, ts.pureRecParams, ts.pureRecWordResult, ts.pureRecResult, true);
+              lab, ts.pureRecParams, ts.pureRecWordResult, ts.pureRecResult, true, false);
         }
         if (tv.leaf() && tv.pureSig() && ts.pureParams != null && ts.pureResult != null
             && !pureBlocked.contains(key) && pureCalled.contains(key)) {
           return new PureWorkerLowering.RecTarget(
-              lab, ts.pureParams, ts.pureWordResult, ts.pureResult, false);
+              lab, ts.pureParams, ts.pureWordResult, ts.pureResult, false,
+              tv.pureGuarded() && ts.pureNeedsAbort);
         }
         return null;
       }
@@ -10309,6 +10338,12 @@ final class Codegen {
    * non-{@code RETURN} outcome is impossible from {@code $pure} itself; the
    * eager fallback covers the guard/grant/fuel edges with the standard
    * register path.
+   *
+   * <p>W20-4: a guarded leaf takes a trailing {@code int[1]} abort cell. A
+   * zero divisor inside sets the flag and the invoke returns a dummy, so
+   * the callsite takes the eager path exactly like a {@code $pureRec}
+   * bailout and the standard RTS division-by-zero path runs with exact
+   * Haskell frames.
    */
   private void pureLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
@@ -10346,12 +10381,31 @@ final class Codegen {
     cb.labelBinding(fuelOk);
     cb.aload(0);
     cb.aload(1);
+    // W19-1: lane-aware loads (raw long bits convert to double/float once
+    // at the worker boundary); word/ref lanes load unchanged.
     loadPureArgs(vals, target.pureParams, m);
+    // W20-4: a guarded leaf receives a fresh int[1] abort cell; a zero
+    // divisor inside sets slot 0 and the check below takes the eager path
+    // (same bailout contract as pureRecCall).
+    Local abortCell = null;
+    if (target.pureNeedsAbort) {
+      cb.ldc(1);
+      cb.newarray(java.lang.classfile.TypeKind.INT);
+      cb.dup();
+      abortCell = m.alloc(true);
+      cb.astore(abortCell.slot());
+    }
     cb.invokevirtual(thisClass, "b" + targetLabel + "$pure",
-        pureMt(target.pureParams, target.pureResult));
+        pureMt(target.pureParams, target.pureResult, target.pureNeedsAbort));
     Local out = storePureResult(m, results.get(0), target.pureResult, cb);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    if (abortCell != null) {
+      cb.aload(abortCell.slot());
+      cb.ldc(0);
+      cb.iaload();
+      cb.ifne(eager);
+    }
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);

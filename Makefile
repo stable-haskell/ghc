@@ -5581,6 +5581,13 @@ compiler-wave18-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave18TrufflePeAndValhallaMultiReturnCheck "$(BUILD_ROOT)/tmp/w18-tv" </dev/null
 	@timeout -k 60 1800 $(PYTHON) -B -u -m unittest tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py -v </dev/null
 
+.PHONY: compiler-wave20-check
+compiler-wave20-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20-4 checks (unpoisoned $pure/$pureRec: Int64 detours, narrow, guarded quot/rem, carry primops) plus Wave 14/16 pure-worker gates
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20PureWorkerUnpoisonCheck </dev/null
+
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)
 	@mkdir -p "$(BUILD_ROOT)/tmp"
