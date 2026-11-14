@@ -899,23 +899,24 @@ public final class Fiber implements Stack {
    * Record a special-frame push on the range-unwind side stack (W17-4,
    * W17-HF1). Cold: runs only for non-normal frames.
    *
-   * <p>Nothing is recorded while {@link #deliveringAsync} (the range
-   * pre-pass bails on async delivery, so the side stack is unused there),
-   * and nothing is recorded for a non-catch frame while {@link
-   * #lowestCatchRsp} is empty (the pre-pass only runs with a catch entry
-   * present and never unwinds past the lowest one). A push at or below the
-   * lowest recorded catch proves every recorded entry was already popped
-   * (normal returns decrement {@code rsp} directly), so the side stack is
-   * cleared wholesale instead of appending a duplicate. Otherwise stale
-   * entries at or above the push depth are popped first — an equal-depth
-   * re-push replaces the dead entry instead of appending a second copy —
-   * keeping the side stack bounded (Bug B fix: the old strict-{@code >}
-   * trim never dropped equal-depth entries).
+   * <p>Pushes are recorded even while {@link #deliveringAsync}: the range
+   * pre-pass itself still bails on async delivery, but the handler-install
+   * {@code MaskFrame} that {@code CatchFrame} pushes runs while delivery is
+   * armed and stays live afterwards, so a later synchronous {@code raise#}
+   * must see it — skipping it lets the pre-pass bulk-clear the live mask
+   * restore without running its unwind (INV-STACK-002). Nothing is recorded
+   * for a non-catch frame while {@link #lowestCatchRsp} is empty (the
+   * pre-pass only runs with a catch entry present and never unwinds past
+   * the lowest one). A push at or below the lowest recorded catch proves
+   * every recorded entry was already popped (normal returns decrement
+   * {@code rsp} directly), so the side stack is cleared wholesale instead
+   * of appending a duplicate. Otherwise stale entries at or above the push
+   * depth are popped first — an equal-depth re-push replaces the dead entry
+   * instead of appending a second copy — keeping the side stack bounded
+   * (Bug B fix: the old strict-{@code >} trim never dropped equal-depth
+   * entries).
    */
   private void noteSpecialPushSlow(Info i, int postPushRsp) {
-    if (deliveringAsync) {
-      return;
-    }
     if (lowestCatchRsp != Integer.MAX_VALUE && postPushRsp <= lowestCatchRsp) {
       trimSpecialsFrom(0);
       lowestCatchRsp = Integer.MAX_VALUE;

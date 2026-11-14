@@ -35,7 +35,11 @@ import java.util.List;
  *       raise reverts updatees.</li>
  *   <li>Async {@code throwTo} delivery to the same stack shape still
  *       installs the handler and terminates the fiber.</li>
- *   <li>{@code deliveringAsync} pushes record nothing.</li>
+ *   <li>Special pushes during {@code deliveringAsync} are still recorded:
+ *       the handler-install {@code MaskFrame} that {@code CatchFrame}
+ *       pushes while delivery is armed stays live afterwards, so a later
+ *       synchronous {@code raise#} must run its unwind instead of
+ *       bulk-skipping it (INV-STACK-002).</li>
  *   <li>Alternating contended {@code MVar} ping-pong across 2 fibers for
  *       50,000 rounds uses a single sticky episode, then uninstalls to the
  *       flat lock-free word after the hysteresis bound with zero retention
@@ -530,24 +534,86 @@ public final class Wave17HotfixRtsCheck {
     }
   }
 
-  // ------------------------------------------------------------ async guard
+  // ------------------------------------------- async delivery recording
 
-  private static void asyncGuard() throws Exception {
+  private static boolean sideStackHas(Fiber f, Info want) throws Exception {
+    Info[] infos = (Info[]) fiberField(f, "specialInfo");
+    int top = fiberInt(f, "specialTop");
+    if (infos == null) {
+      return false;
+    }
+    for (int i = 0; i < top; i++) {
+      if (infos[i] == want) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void asyncDeliveryRecords() throws Exception {
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
     f.pushInfo(Stop.frame(0, 0));
+    if (!CatchFrame.push(f, new RecordingHandler().self(), Abi.UNMASKED)) {
+      throw new AssertionError("catch reserve failed");
+    }
     if (!f.reserve(0, 32)) {
       throw new AssertionError("reserve failed");
     }
-    Thunk dummy = dummyThunk();
+    // A live special must be recorded even while async delivery is armed:
+    // the handler-install MaskFrame that CatchFrame pushes runs with
+    // deliveringAsync still set and stays live afterwards. The range
+    // pre-pass itself still bails during delivery; only the record path
+    // stays exact.
     f.deliveringAsync = true;
-    f.pushR(dummy);
-    f.pushInfo(ThunkUpdate.frame());
-    f.popR();
-    f.popR();
+    f.pushW(Abi.UNMASKED);
+    f.pushInfo(MaskFrame.frame());
     f.deliveringAsync = false;
     check(
-        "async: nothing recorded while delivering",
-        fiberField(f, "specialWsp") == null && fiberInt(f, "specialTop") == 0);
+        "async: delivery push is recorded",
+        fiberField(f, "specialWsp") != null && sideStackHas(f, MaskFrame.frame()));
+    f.popR();
+    f.popW();
+  }
+
+  // ------------------------------- async-install mask survives sync raise
+
+  private static void asyncInstallMaskSurvivesSyncRaise() throws Exception {
+    RecordingHandler outer = new RecordingHandler();
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    f.pushInfo(Stop.frame(0, 0));
+    if (!CatchFrame.push(f, outer.self(), Abi.UNMASKED)) {
+      throw new AssertionError("catch reserve failed");
+    }
+    // Simulate an async delivery to an inner catch: CatchFrame.installHandler
+    // pushes the restore Mask while deliveringAsync is still armed, then
+    // clears it. The Mask stays live above the outer catch.
+    f.mask = Abi.UNMASKED;
+    f.deliveringAsync = true;
+    f.pushW(f.mask);
+    f.pushInfo(MaskFrame.frame());
+    f.mask = Abi.MASKED_INTERRUPTIBLE;
+    f.raised = null;
+    f.deliveringAsync = false;
+    check("async-mask: install mask recorded", sideStackHas(f, MaskFrame.frame()));
+    pushCases(f, 3);
+    Object payload = new Object();
+    int st = f.raise(new HsException(HsException.USER, payload));
+    check("async-mask: raise arms", st == Abi.RAISE, "st=" + st);
+    // The pre-pass must have run the live Mask unwind, not bulk-skipped it:
+    // the install word (UNMASKED) is restored before the outer catch takes
+    // over. Skipping it leaves the fiber over-masked (INTERRUPTIBLE).
+    check(
+        "async-mask: mask restored by pre-pass",
+        f.mask == Abi.UNMASKED,
+        "mask=" + f.mask);
+    check("async-mask: outer catch on top", f.topInfo() == CatchFrame.frame());
+    check("async-mask: pre-pass engaged", f.unwindFastJumps > 0);
+    // Complete through the dispatcher the standard way: the Raiser re-arms
+    // the (idempotent) raise and the armed handler installs and runs.
+    f.next = new Raiser(HsException.USER, payload).entry();
+    int done = Dispatcher.run(f);
+    check("async-mask: done", done == Abi.DONE, "st=" + done + " fault=" + f.faultMessage());
+    check("async-mask: outer handler caught", outer.got == payload);
   }
 
   // -------------------------------------------------------- MVar ping-pong
@@ -649,7 +715,8 @@ public final class Wave17HotfixRtsCheck {
     catchResetAfterNormalReturn();
     raiseL3L4();
     throwToDelivers();
-    asyncGuard();
+    asyncDeliveryRecords();
+    asyncInstallMaskSurvivesSyncRaise();
     mvarPingpong();
     System.out.println("wave17-hotfix: " + checks + " checks, " + failures + " failures");
     if (failures != 0) {
