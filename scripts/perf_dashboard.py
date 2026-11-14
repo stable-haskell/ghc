@@ -1254,18 +1254,37 @@ def _ab_side_ms(entry: dict, warm_key: str, cold_key: str) -> float | None:
     return _ab_finite_ms(entry.get(warm_key, entry.get(cold_key)))
 
 
+def _is_subtick_native_timer_degeneracy(entry: dict) -> bool:
+    """True when all JVM blocks completed cleanly with finite ``jvm_mean_ns``,
+    zero censored blocks, and ``ratio`` is ``None`` solely because a sub-tick
+    native fork sample was non-positive (e.g. ``sentinel-t22671`` ~44 ns on M1).
+    """
+    try:
+        jvm_blocks = int(entry.get("jvm_blocks", 0) or 0)
+        censored = int(entry.get("censored_blocks", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    if jvm_blocks <= 0 or censored != 0:
+        return False
+    if _ab_finite_ms(entry.get("jvm_mean_ns")) is None:
+        return False
+    note = str(entry.get("note") or "")
+    return "nonpositive fork statistic" in note
+
+
 def _ab_raw_attempts(
     raw_cells: list[dict] | None, runtime: str
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[str], set[str], set[str]]:
     """Warm cells attempted in raw campaign cells for *runtime*.
 
-    Returns ``(attempted, with_native)``: every warm-kind cell id seen for
-    the runtime, and the subset with a positive native block count or a
-    valid native mean (i.e. the native side measured something while the
-    JVM side failed).
+    Returns ``(attempted, with_native, subtick_degenerate)``: every warm-kind
+    cell id seen for the runtime, the subset with a positive native block count
+    or a valid native mean, and the subset whose only exclusion is sub-tick
+    native timer degeneracy while all JVM blocks succeeded cleanly.
     """
     attempted: set[str] = set()
     with_native: set[str] = set()
+    subtick_degenerate: set[str] = set()
     for entry in raw_cells or []:
         if not isinstance(entry, dict) or entry.get("runtime") != runtime:
             continue
@@ -1276,6 +1295,8 @@ def _ab_raw_attempts(
         if kind != "warm":
             continue
         attempted.add(cell_id)
+        if _is_subtick_native_timer_degeneracy(entry):
+            subtick_degenerate.add(cell_id)
         try:
             native_blocks = int(entry.get("native_blocks", 0) or 0)
         except (TypeError, ValueError):
@@ -1284,7 +1305,7 @@ def _ab_raw_attempts(
             entry.get("native_mean_ns")
         ) is not None:
             with_native.add(cell_id)
-    return attempted, with_native
+    return attempted, with_native, subtick_degenerate
 
 
 def _ab_crashed_warm_cells(
@@ -1292,21 +1313,37 @@ def _ab_crashed_warm_cells(
     exp: dict[str, dict],
     exp_raw_cells: list[dict] | None,
     runtime: str,
+    base_raw_cells: list[dict] | None = None,
 ) -> list[str]:
     """Cells valid in base (or native-measured in exp) that exp dropped.
 
     A cell counts as crashed/dropped when it had a valid JVM measurement
-    in ``base`` — or a positive native block count in the experiment arm —
-    was attempted in the experiment arm, but carries no valid experiment
-    measurement (``jvm_blocks == 0``, non-``ok`` classification, or any
-    other exclusion). Cells never attempted in exp (subset experiments)
-    are NOT flagged.
+    in ``base`` — or a positive native block count in the experiment arm
+    without already failing in ``base_raw_cells`` — was attempted in the
+    experiment arm, and failed to produce a valid JVM measurement (excluding
+    sub-tick native timer degeneracy where all JVM blocks succeeded cleanly).
+    Cells never attempted in exp (subset experiments) are NOT flagged.
     """
     if not exp_raw_cells:
         return []
-    attempted, with_native = _ab_raw_attempts(exp_raw_cells, runtime)
-    candidates = (set(base) | with_native) & attempted
-    return sorted(candidate for candidate in candidates if candidate not in exp)
+    attempted, with_native, exp_subtick = _ab_raw_attempts(
+        exp_raw_cells, runtime
+    )
+    base_preexisting_fail: set[str] = set()
+    if base_raw_cells:
+        base_attempted, _, base_subtick = _ab_raw_attempts(
+            base_raw_cells, runtime
+        )
+        base_preexisting_fail = (
+            base_attempted - set(base) - base_subtick
+        )
+    unilateral_with_native = with_native - base_preexisting_fail
+    candidates = (set(base) | unilateral_with_native) & attempted
+    return sorted(
+        candidate
+        for candidate in candidates
+        if candidate not in exp and candidate not in exp_subtick
+    )
 
 
 def ab_warm_metric(
@@ -1421,7 +1458,9 @@ def ab_warm_metric(
     auto_shared = bool(comparable_native) and all(
         base_ms == exp_ms for base_ms, exp_ms in comparable_native
     )
-    crashed = _ab_crashed_warm_cells(base, exp, exp_raw_cells, runtime)
+    crashed = _ab_crashed_warm_cells(
+        base, exp, exp_raw_cells, runtime, base_raw_cells=base_raw_cells
+    )
     return {
         "paired": len(cells),
         "base_geomean": base_geo,
@@ -1526,6 +1565,7 @@ def _nofib_crashed_benchmarks(
     experiments) are NOT flagged.
     """
     base_ok = _nofib_ok_records(base_data)
+    base_results = _nofib_results_by_name(base_data)
     exp_results = _nofib_results_by_name(exp_data)
     crashed: set[str] = set()
     for name in base_ok:
@@ -1533,6 +1573,8 @@ def _nofib_crashed_benchmarks(
             crashed.add(name)
     for name, entry in exp_results.items():
         if _is_ok_nofib_result(entry):
+            continue
+        if name in base_results and not _is_ok_nofib_result(base_results[name]):
             continue
         if _ab_finite_ms(entry.get("native_ms_median")) is not None:
             crashed.add(name)

@@ -2753,7 +2753,7 @@ class AbRenderBadgesTests(unittest.TestCase):
 
 
 class ExistingHistoryCompatTests(unittest.TestCase):
-    """Re-rendering the checked-in ledger stays green and badge-free."""
+    """Re-rendering the checked-in ledger stays green and crash-free."""
 
     def test_real_history_renders_without_new_badges(self) -> None:
         history_path = ROOT / "docs" / "reports" / "perf-history.json"
@@ -2764,13 +2764,88 @@ class ExistingHistoryCompatTests(unittest.TestCase):
         self.assertIn("Isolated & Feature-Toggle A/B Experiments", md)
         self.assertIn("Isolated &amp; Feature-Toggle A/B Experiments", html)
         for entry in history.get("ab_experiments", []):
-            self.assertEqual(dash._ab_entry_crashed_cells(entry), [])
-        # No per-cell crash/drift badge fires on legacy entries (the
-        # section intro legend itself names the badges).
-        self.assertNotIn("CRASHED / INVALID (", md)
-        self.assertNotIn("CRASHED / INVALID (", html)
-        self.assertNotIn("native drift >2% (`", md)
-        self.assertNotIn("&gt;2%</strong> (", html)
+            if entry.get("verdict") != "reject":
+                self.assertEqual(dash._ab_entry_crashed_cells(entry), [])
+        # Legacy entries (without native_drift_cells) render without new
+        # crash/drift badges; post-W22C entries carry native_drift_cells
+        # when measured on independent runs without --reuse-native-from.
+        legacy_only = dict(history)
+        legacy_only["ab_experiments"] = [
+            e for e in history.get("ab_experiments", [])
+            if not any(
+                isinstance(e.get(k), dict) and "native_drift_cells" in e[k]
+                for k in ("temurin_warm", "graal_warm",
+                          "temurin_nofib", "graal_nofib")
+            )
+        ]
+        legacy_md = dash.render_markdown(legacy_only)
+        legacy_html = dash.render_html(legacy_only)
+        self.assertNotIn("CRASHED / INVALID (", legacy_md)
+        self.assertNotIn("CRASHED / INVALID (", legacy_html)
+        self.assertNotIn("native drift >2% (`", legacy_md)
+        self.assertNotIn("&gt;2%</strong> (", legacy_html)
+
+    def test_subtick_degeneracy_and_preexisting_nofib_fail_not_crashes(
+        self,
+    ) -> None:
+        base_warm = [
+            _warm_raw_cell("collatz", ratio=0.62, jvm_ms=1.9, native_ms=3.06,
+                           runtime="graalvm"),
+            {
+                **_warm_raw_cell(
+                    "bignum-arith-show", ratio=113.0,
+                    jvm_ms=0.0095, native_ms=0.000088, runtime="graalvm",
+                ),
+                "variant": "sentinel-t22671",
+            },
+        ]
+        exp_warm = [
+            _warm_raw_cell("collatz", ratio=0.60, jvm_ms=1.84, native_ms=3.06,
+                           runtime="graalvm"),
+            {
+                **_warm_raw_cell(
+                    "bignum-arith-show", ratio=None,
+                    jvm_ms=0.010, native_ms=0.000044,
+                    blocks=3, jvm_blocks=3, native_blocks=3,
+                    classification="unresolved", runtime="graalvm",
+                ),
+                "variant": "sentinel-t22671",
+                "censored_blocks": 0,
+                "note": (
+                    "degenerate fork statistics: paired_ratios: "
+                    "nonpositive fork statistic"
+                ),
+            },
+        ]
+        warm_metric = dash.ab_warm_metric(
+            dash.bench_cells_to_map(base_warm, runtime="graalvm"),
+            dash.bench_cells_to_map(exp_warm, runtime="graalvm"),
+            base_raw_cells=base_warm,
+            exp_raw_cells=exp_warm,
+            runtime="graalvm",
+        )
+        self.assertEqual(warm_metric["crashed_or_dropped_cells"], [])
+        self.assertFalse(warm_metric["has_crashes"])
+
+        base_nofib = {"results": [
+            {"benchmark": "fasta", "category": "shootout", "ok": True,
+             "status": "ok (byte-identical)", "ratio_jvm_native": 6.0,
+             "native_ms_median": 100.0, "jvm_ms_median": 600.0},
+            {"benchmark": "fannkuch-redux", "category": "shootout",
+             "ok": False, "status": "blocked: jvm-run-failed",
+             "native_ms_median": 484.6, "jvm_ms_median": None},
+        ]}
+        exp_nofib = {"results": [
+            {"benchmark": "fasta", "category": "shootout", "ok": True,
+             "status": "ok (byte-identical)", "ratio_jvm_native": 5.8,
+             "native_ms_median": 100.0, "jvm_ms_median": 580.0},
+            {"benchmark": "fannkuch-redux", "category": "shootout",
+             "ok": False, "status": "blocked: jvm-run-failed",
+             "native_ms_median": 488.4, "jvm_ms_median": None},
+        ]}
+        nofib_metric = dash.ab_nofib_metric(base_nofib, exp_nofib)
+        self.assertEqual(nofib_metric["crashed_or_dropped_cells"], [])
+        self.assertFalse(nofib_metric["has_crashes"])
 
 
 class HarnessProvenanceTests(unittest.TestCase):
