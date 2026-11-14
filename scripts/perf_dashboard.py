@@ -240,6 +240,43 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`-XX:AOTCache` + Valhalla `value class` carrier probe + GraalVM "
         "Truffle Bytecode-DSL guest engine prototype."
     ),
+    "wave-16": (
+        "Compiler+RTS SHA-stamped `boot-archive.jar` refresh, `Con.boxInt` "
+        "C2 escape-analysis restoration, `ADR 0005` Mach-O/ELF binary-verified "
+        "`critical(false)` leaf FFI + `FfiDowncallBootstrap`, `PapSpecializer` "
+        "`BSM_CLASS_DATA` `$direct` dispatch + `CombinatorSpecializer` "
+        "step-cloning, `ADR 0022` D2b zero-fence `ByteArray` + 2-object lazy "
+        "`Pin` + SWAR `elemIndex`, inline `IS` `BigNat`/`Ratio` intrinsics, "
+        "depth-bounded `$pureRec` recursive workers + 64-bit ALU/bitops, "
+        "16-stripe $O(1)$ intrusive `Weak` registry."
+    ),
+    "wave-17": (
+        "`ADR 0001`/`0010`/`0012` §1c `jstg-2.3` scalar optimization facts + "
+        "cross-JAR `invokedynamic` `ImportBootstrap` `$direct` "
+        "`ConstantCallSite` dispatch & WHNF `Enter` elision, intra-function "
+        "`RegionEscapeLowering` constructor virtualization, multi-function "
+        "`SccSupermethodLowering` `tableswitch` loops, range-unwind "
+        "`CatchFrame` skipping + lock-free uncontended `MVar` CAS + pooled "
+        "inline-scan `StmTxn`."
+    ),
+    "wave-18": (
+        "Owner-preserving `MemchrIntrinsic` (`MallocOps.memchrOffset`, zero "
+        "pinning/FFI) + selective frontend `--frontend-cotune` (`-fdicts-strict "
+        "-fspec-constr -flate-dmd-anal`), `native-hs` fast-path parity "
+        "(`ApplyBootstrap`/`ImportBootstrap`, `$direct`, `$pure`, Tier-1 "
+        "`OptimisticEval`) + `ghcd` `.jstg`->`.jar` cache + Stage-2 `--worker`, "
+        "opt-in GraalVM Truffle PE `eff/*` tier & Valhalla `ValueMultiReturn`."
+    ),
+    "wave-19": (
+        "Native JVM `double`/`float` register lanes (`dload`/`fload`) + `$pure` "
+        "FP admission + `NativeMath` `critical(false)` + Hacker's Delight "
+        "magic-multiply constant `div`/`mod`, fused `unpackCString#`/"
+        "`unpackCStringUtf8#` intrinsics + ASCII `Char` tables + zero-alloc "
+        "`MutVar.modify2` + 64KB buffered-FD stdout, zero-byte inline "
+        "`Con.tag` in 4B slack + single-acquire `Thunk` WHNF peek, "
+        "`SP_SINGLE_FIBER_UNBOUNDED` fuel/alloc elision + `<325B` `$direct` "
+        "outlining + `Dispatcher` `pollFlags`, default Leyden `-XX:AOTCache`."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
@@ -268,16 +305,22 @@ def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
 # waves are ever ingested (the accessor wraps around).
 WAVE_NOFIB_COLORS: list[str] = [
     "#94a3b8",
+    "#64748b",
+    "#818cf8",
     "#60a5fa",
     "#38bdf8",
     "#22d3ee",
     "#2dd4bf",
     "#34d399",
+    "#4ade80",
     "#a3e635",
     "#facc15",
+    "#fbbf24",
     "#fb923c",
+    "#f97316",
     "#f87171",
     "#dc2626",
+    "#db2777",
     "#0f766e",
 ]
 
