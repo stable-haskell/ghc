@@ -52,12 +52,14 @@ from compile_adapters import (  # noqa: E402
     CompileFailed,
     CompileRefused,
     FullBackendDriver,
+    aot_program_argv,
     build_command,
     full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
     package_self_contained_jar,
     resolve_toolchain,
+    suite_aot_state,
 )
 from agent_env import sanitize_env  # noqa: E402
 import jvm_sandbox  # noqa: E402
@@ -2526,11 +2528,15 @@ def run_benchmark(
     run_timeout: float,
     compile_timeout: float,
     jvm_extra_flags: list[str] | None = None,
+    aot: tuple | None = None,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
     ``driver`` is a ``FullBackendDriver``, a restartable holder dict, or
-    None (JVM side recorded as missing-prerequisite)."""
+    None (JVM side recorded as missing-prerequisite). ``aot`` is the
+    ``suite_aot_state`` triple ``(helper, shared_jar, aot_path)`` (or None):
+    when the shared cache is usable, JVM forks launch with
+    ``-XX:AOTCache`` on the appended ``-cp`` prefix instead of ``-jar``."""
     stem = bench.directory.name
     mode, args = resolve_speed_args(bench.make, speed)
     prog_args, rts_args = split_rts_args(bench.make.get("prog_args", []))
@@ -2581,6 +2587,19 @@ def run_benchmark(
     bench_id = f"{bench.category}/{bench.name}"
     frontend_opt = frontend_opt_for(bench_id)
     jvm_heap = jvm_heap_for(bench_id)
+    # Validated extras + heap slot shared by the plain -jar argv and the
+    # shared-cache -cp argv (computed once so every fork launches alike).
+    _validated_extra = validate_jvm_extra_flags(list(jvm_extra_flags or []))
+    _heap_override = _jvm_extra_heap_override(_validated_extra)
+    _cached_jvm_flags = [
+        *jvm_ergonomics_flags(_validated_extra),
+        *_validated_extra,
+        *([] if _heap_override is not None else [jvm_heap]),
+    ]
+    # Shared-cache triple (unbound-safe: provenance below reads these even
+    # when compilation never produced a runnable program JAR).
+    aot_helper, aot_shared, aot_path = (
+        aot if aot is not None else (None, None, None))
     record: dict = {
         "benchmark": bench.name,
         "category": bench.category,
@@ -2665,6 +2684,13 @@ def run_benchmark(
         jvm_readable_list = [out_jar, *plan["roots"]]
         if staged_stdin is not None:
             jvm_readable_list.append(staged_stdin)
+        # Shared-cache -cp launches read the shared JAR and the .aot file
+        # from outside the program JAR: allowlist both for the sandbox.
+        for aot_input in (aot_shared, aot_path):
+            if aot_input is not None:
+                probe = Path(aot_input)
+                if probe not in jvm_readable_list:
+                    jvm_readable_list.append(probe)
     # ABBA fork interleaving: even forks run native-then-JVM, odd forks run
     # JVM-then-native, so a transient host spike biases no side
     # systematically. Sandbox limits, exit-code checks, the byte-exact
@@ -2707,13 +2733,28 @@ def run_benchmark(
             else:
                 if jvm_readable_list is None or jvm_failed:
                     continue
-                argv = [
-                    *jvm_argv(
-                        java, out_jar, jvm_heap,
-                        jvm_extra_flags=jvm_extra_flags,
-                    ),
-                    *run_argv,
-                ]
+                # Default shared Leyden cache (Temurin): map the
+                # content-hashed RTS+boot-archive .aot on the appended -cp
+                # prefix; fall back to the plain -jar launch when the suite
+                # resolved no cache (opt-outs, GraalVM, missing inputs).
+                cached_argv = aot_program_argv(
+                    aot_helper, java=java,
+                    shared_jar=aot_shared, program_jar=out_jar,
+                    aot_path=aot_path,
+                    jvm_flags=_cached_jvm_flags,
+                    profile_flags=jvm_profile_defines("native"),
+                    program_args=run_argv, tmpdir="{work}",
+                )
+                if cached_argv is not None:
+                    argv = cached_argv
+                else:
+                    argv = [
+                        *jvm_argv(
+                            java, out_jar, jvm_heap,
+                            jvm_extra_flags=jvm_extra_flags,
+                        ),
+                        *run_argv,
+                    ]
                 try:
                     fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                     fork_extra = (
@@ -2809,6 +2850,11 @@ def run_benchmark(
         )
         record.update(verdict)
         record["stdout_bytes"] = record.get("native_stdout_bytes")
+    record["jvm_aot"] = {
+        "enabled": aot_path is not None,
+        "shared_jar": str(aot_shared) if aot_shared is not None else None,
+        "cache": str(aot_path) if aot_path is not None else None,
+    }
     native_successful = _successful_ms(native_runs)
     jvm_successful = _successful_ms(jvm_runs)
     record["native_ms_median"] = (
@@ -3271,6 +3317,23 @@ def run_campaign(args: argparse.Namespace) -> int:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
 
+    # Wave 19-5 default shared Leyden cache: build/reuse the content-hashed
+    # RTS+boot-archive -XX:AOTCache ONCE at suite start (Temurin only,
+    # unless --no-aot-cache / GHC_JVM_NO_AOT=1 / explicit -XX:AOT* flags).
+    # GraalVM and missing inputs fall back to plain -jar launches with zero
+    # warnings (INV-COMP-003).
+    aot_helper, aot_shared, aot_cache = suite_aot_state(
+        java=java, variant=args.jvm,
+        extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+    )
+    aot_triple = (aot_helper, aot_shared, aot_cache)
+    if aot_cache is not None:
+        print(f"run_nofib: shared AOT cache {aot_cache} "
+              f"(shared {aot_shared})", flush=True)
+    else:
+        print("run_nofib: shared AOT cache disabled/unavailable "
+              "(plain -jar launches)", flush=True)
+
     work_root = Path(tempfile.mkdtemp(prefix="nofib-campaign-"))
     home = work_root / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -3301,7 +3364,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                     java=java, jdk=jdk, driver=holder, work_root=work_root,
                     home=home, run_timeout=args.run_timeout,
                     compile_timeout=args.compile_timeout,
-                    jvm_extra_flags=jvm_extra_flags,
+                    jvm_extra_flags=jvm_extra_flags, aot=aot_triple,
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {
@@ -3369,6 +3432,11 @@ def run_campaign(args: argparse.Namespace) -> int:
         },
         "jvm_variant": args.jvm,
         "jvm_extra_flags": list(jvm_extra_flags),
+        "jvm_aot": {
+            "enabled": aot_cache is not None,
+            "shared_jar": str(aot_shared) if aot_shared is not None else None,
+            "cache": str(aot_cache) if aot_cache is not None else None,
+        },
         "summary": summary,
         "results": records,
     }
@@ -3418,6 +3486,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "-Xmx / ActiveProcessorCount / UseCompactObjectHeaders / "
                         "DontCompileHugeMethods override defaults; env fallback "
                         f"{JVM_EXTRA_FLAGS_ENV} when not passed)")
+    parser.add_argument("--no-aot-cache", action="store_true", default=False,
+                        help="disable the default shared Leyden -XX:AOTCache "
+                        "(RTS+boot-archive content-hashed cache, mapped on "
+                        "Temurin via -cp <shared>:<program> JarMain launches; "
+                        "also disabled by GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, "
+                        "explicit -XX:AOT* flags, or --jvm graal)")
     parser.add_argument("--out", default=str(ROOT / "docs" / "reports"
                                              / "nofib-baseline.json"),
                         help="JSON results path")

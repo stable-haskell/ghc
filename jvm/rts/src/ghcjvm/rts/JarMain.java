@@ -41,6 +41,56 @@ public final class JarMain {
   /** Program-entry resource, recorded by the compiler at build time. */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
 
+  /**
+   * System property naming the program JAR explicitly (Wave 19-5 shared
+   * Leyden {@code -XX:AOTCache} launches): {@code -cp
+   * <shared-rts-boot.jar>:<program.jar>
+   * -Dghcjvm.app.jar=<program.jar> ghcjvm.rts.JarMain}. When
+   * {@code JarMain} is loaded from the shared cache JAR, its own code
+   * source points at the shared JAR, not the program — so the program JAR
+   * (entry metadata, user modules, native assets) must come from this
+   * property (or {@link #APP_JAR_ENV}) instead of the code source.
+   */
+  static final String APP_JAR_PROPERTY = "ghcjvm.app.jar";
+
+  /** Environment fallback for {@link #APP_JAR_PROPERTY}. */
+  static final String APP_JAR_ENV = "GHC_JVM_APP_JAR";
+
+  /**
+   * Resolve the program JAR: explicit {@code -Dghcjvm.app.jar} wins, then
+   * {@code GHC_JVM_APP_JAR}, else the code-source JAR (classic
+   * {@code java -jar} layout where {@code JarMain} lives in the program).
+   * An explicitly named but missing JAR is a loud load refusal, never a
+   * silent fallback to the wrong archive.
+   */
+  static Path resolveAppJar(Path selfJar) {
+    String prop = System.getProperty(APP_JAR_PROPERTY);
+    if (prop != null && !prop.isBlank()) {
+      return requireAppJar("-D" + APP_JAR_PROPERTY, prop);
+    }
+    String env = System.getenv(APP_JAR_ENV);
+    if (env != null && !env.isBlank()) {
+      return requireAppJar(APP_JAR_ENV, env);
+    }
+    return selfJar;
+  }
+
+  /** Resolve one explicit program-JAR pointer (fail-closed, never null). */
+  static Path requireAppJar(String what, String raw) {
+    Path named;
+    try {
+      named = Path.of(raw);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "REFUSED: " + what + " is not a valid path: " + e.getMessage());
+    }
+    if (!named.toFile().isFile()) {
+      throw new IllegalStateException(
+          "REFUSED: " + what + " is not an existing regular file: " + raw);
+    }
+    return named;
+  }
+
   public static void main(String[] argv) {
     StartupTimings.startImage();
     int status = run(argv);
@@ -94,6 +144,16 @@ public final class JarMain {
     if (System.getProperty("ghcjvm.fastRuntime") == null) {
       System.setProperty("ghcjvm.fastRuntime", "true");
     }
+    // (1b) Program JAR: explicit -Dghcjvm.app.jar / GHC_JVM_APP_JAR for
+    // shared-cache -cp launches (JarMain loaded from the shared JAR),
+    // else the code-source JAR (classic java -jar layout).
+    Path appJar;
+    try {
+      appJar = resolveAppJar(selfJar);
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
     // (2) Packaged native assets for this platform. The owned dir is
     // captured: after the lanes bind successfully the extracted FILES
     // are unlinked (the loaded library stays usable through the global
@@ -104,7 +164,7 @@ public final class JarMain {
     StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
     try {
       try {
-        ownedDir = NativeAssets.bindPackagedAssets(selfJar);
+        ownedDir = bindProgramAssets(selfJar, appJar);
       } catch (IllegalStateException | NullPointerException e) {
         System.err.println("ghc-jvm: " + e.getMessage());
         return Abi.EXIT_LOAD;
@@ -125,7 +185,7 @@ public final class JarMain {
     Map<String, Object> rootId;
     String declaringModule;
     StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
-    try (JarFile jar = new JarFile(selfJar.toFile())) {
+    try (JarFile jar = new JarFile(appJar.toFile())) {
       JarEntry entry = jar.getJarEntry(ENTRY_RESOURCE);
       if (entry == null) {
         System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
@@ -160,11 +220,13 @@ public final class JarMain {
     } finally {
       entryMetadataPhase.close();
     }
-    // (4) The program, through the recorded root. argv0 = jar path.
+    // (4) The program, through the recorded root. argv0 = program jar path
+    // (the app JAR, not the shared cache JAR, so runPackaged links user
+    // modules from the program archive in -cp shared:program launches).
     // (Native selection already succeeded above; runPackaged re-selects
     // idempotently and keeps the fail-closed gate for direct callers.)
     int status = Main.runPackaged(
-        selfJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
+        appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
         args.toArray(new String[0]));
     if (status == Main.SIGNAL_TERMINAL_PENDING) {
       // SOLE packaged delivery site (with Main.main): cleanup done and
@@ -175,6 +237,31 @@ public final class JarMain {
       status = Main.deliverSignalTerminal();
     }
     return Main.hsExit(status);
+  }
+
+  /**
+   * Bind packaged native assets for a launch: the program JAR wins when it
+   * carries the native index (full self-contained program JAR); a
+   * user-only program JAR without one falls back to the shared cache JAR
+   * (which carries {@code NATIVE/} in shared-cache {@code -cp} launches).
+   * Any other bind refusal (missing asset, hash mismatch, unreadable jar)
+   * still fails loudly — only the absent-index case falls back, never a
+   * corrupt asset.
+   */
+  static Path bindProgramAssets(Path selfJar, Path appJar) {
+    if (appJar.equals(selfJar) || hasNativeIndex(appJar)) {
+      return NativeAssets.bindPackagedAssets(appJar);
+    }
+    return NativeAssets.bindPackagedAssets(selfJar);
+  }
+
+  /** Whether {@code jar} carries the packaged native-asset index. */
+  static boolean hasNativeIndex(Path jar) {
+    try (JarFile jf = new JarFile(jar.toFile())) {
+      return jf.getJarEntry(NativeAssets.INDEX_ENTRY) != null;
+    } catch (IOException | SecurityException e) {
+      return false;
+    }
   }
 
   /**

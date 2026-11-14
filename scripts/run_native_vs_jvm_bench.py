@@ -60,6 +60,7 @@ from compile_adapters import (  # noqa: E402
     jvm_profile_defines,
     package_self_contained_jar,
     resolve_toolchain,
+    suite_aot_state,
 )
 from protocol import (  # noqa: E402
     aggregate_phase_images,
@@ -851,6 +852,7 @@ def jvm_runtime_argv(
     java: str, program: Path, profile: str,
     *, tmpdir: Path | str | None = None,
     jvm_extra_flags: list[str] | None = None,
+    aot: tuple | None = None,
 ) -> list[str]:
     """Launch argv for a JVM program JAR under the campaign profile.
 
@@ -872,6 +874,14 @@ def jvm_runtime_argv(
     ``UseCompactObjectHeaders`` / ``DontCompileHugeMethods`` polarities
     suppress their ``with_reexec_jvm_defaults`` counterpart (each
     dimension independent, mirroring ``Reexec``).
+
+    ``aot`` is the ``suite_aot_state`` triple ``(helper, shared_jar,
+    aot_path)`` (Wave 19-5 default shared Leyden cache): when usable, the
+    ``-jar <program>`` tail is replaced by ``-XX:AOTCache=<cache> -cp
+    <shared>:<program> -Dghcjvm.app.jar=<program> ghcjvm.rts.JarMain``
+    (the flag prefix is built identically either way, so cached and
+    uncached forks differ only in the launch tail). None (or an unusable
+    triple) keeps the plain ``-jar`` launch byte-identical to before.
     """
     extra = validate_jvm_extra_flags(list(jvm_extra_flags or []))
     argv: list[str] = [
@@ -890,8 +900,51 @@ def jvm_runtime_argv(
     argv = with_reexec_jvm_defaults(argv)
     if _jvm_extra_heap_override(extra) is None:
         argv += ["-Xmx1g"]
+    if aot is not None:
+        helper, shared_jar, aot_path = aot
+        cached_tail = _cached_launch_tail(
+            helper, shared_jar=shared_jar,
+            program_jar=program, aot_path=aot_path,
+        )
+        if cached_tail is not None:
+            return [*argv, *cached_tail]
     argv += ["-jar", str(program)]
     return argv
+
+
+def _cached_launch_tail(
+    helper, *, shared_jar, program_jar, aot_path,
+) -> list[str] | None:
+    """Shared-cache launch tail (None when any input is unusable).
+
+    Pure argv splice (no process launch): callers fall back to ``-jar``
+    on None. Paths ride as single argv elements (no shell), so no
+    allowlist validation is needed here — the cache files themselves were
+    content-hash resolved by ``suite_aot_state``.
+    """
+    if helper is None or shared_jar is None or aot_path is None:
+        return None
+    try:
+        shared = str(shared_jar)
+        program = str(program_jar)
+        cache = str(aot_path)
+        if not shared or not program or not cache:
+            return None
+        for value in (shared, program, cache):
+            if "\0" in value or "\n" in value or "\r" in value:
+                return None
+    except Exception:  # noqa: BLE001 - fall back to uncached launch
+        return None
+    return [
+        f"-XX:AOTCache={cache}",
+        # Cache diagnostics to stderr: a graceful-fallback refusal must
+        # never pollute the program's byte-exact stdout (verified on
+        # Temurin 25.0.3; mirrors leyden_aot_cache.AOT_LOG_STDERR).
+        "-Xlog:aot:stderr",
+        "-cp", f"{shared}{os.pathsep}{program}",
+        f"-Dghcjvm.app.jar={program}",
+        "ghcjvm.rts.JarMain",
+    ]
 
 
 def run_cold_cell(
@@ -906,6 +959,8 @@ def run_cold_cell(
     timeout_s: float,
     out_dir: Path,
     profile: str = "native",
+    jvm_extra_flags: list[str] | None = None,
+    aot: tuple | None = None,
 ) -> list[dict]:
     """Fresh-process randomized paired blocks for cold-e2e (Section 3)."""
     if runtime == "native":
@@ -915,7 +970,8 @@ def run_cold_cell(
             out_dir, f"jvm-tmp-{cell['id']}-{cell['variant']}-cold"
         )
         base_argv = jvm_runtime_argv(
-            java, program, profile, tmpdir=jvm_tmp
+            java, program, profile, tmpdir=jvm_tmp,
+            jvm_extra_flags=jvm_extra_flags, aot=aot,
         )
     samples = []
     for fork in range(forks):
@@ -978,6 +1034,7 @@ def run_warm_cell(
     extra_args: list[str] | None = None,
     profile: str = "native",
     jvm_extra_flags: list[str] | None = None,
+    aot: tuple | None = None,
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -992,7 +1049,7 @@ def run_warm_cell(
         jvm_tmp = ensure_private_jvm_tmpdir(out_dir, f"jvm-tmp-{cell_label}")
         argv = jvm_runtime_argv(
             java, program, profile, tmpdir=jvm_tmp,
-            jvm_extra_flags=jvm_extra_flags,
+            jvm_extra_flags=jvm_extra_flags, aot=aot,
         )
     argv += [
         f"--seed={seed_base}",
@@ -1254,6 +1311,12 @@ def build_parser() -> argparse.ArgumentParser:
         f"DontCompileHugeMethods override defaults; env fallback "
         f"{JVM_EXTRA_FLAGS_ENV} when not passed)",
     )
+    parser.add_argument("--no-aot-cache", action="store_true", default=False,
+                        help="disable the default shared Leyden -XX:AOTCache "
+                        "(RTS+boot-archive content-hashed cache mapped on "
+                        "Temurin cold-e2e forks; also disabled by "
+                        "GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, explicit "
+                        "-XX:AOT* flags, or a GraalVM runtime)")
     parser.add_argument("--compiler", default="all",
                         choices=["native", "stage1", "ghcd", "stage2", "java-batch", "all"])
     parser.add_argument("--compile", action="store_true", help="run the compile matrix")
@@ -2138,6 +2201,23 @@ def main(argv: list[str] | None = None) -> int:
     ensure_supervisor_binary(out)
     prune_default = PRUNE_FOR_ARTIFACT[args.artifact][0]
 
+    # Wave 19-5 default shared Leyden cache: build/reuse the content-hashed
+    # RTS+boot-archive -XX:AOTCache ONCE at suite start (Temurin cold-e2e
+    # forks map it on the appended -cp prefix; every other shape falls
+    # back to plain -jar launches with zero warnings).
+    _aot_variant = "temurin" if args.jvm in ("temurin", "both") else "graalvm"
+    _aot_helper, _aot_shared, _aot_cache = suite_aot_state(
+        java=args.java, variant=_aot_variant,
+        extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+    )
+    suite_aot = (_aot_helper, _aot_shared, _aot_cache)
+    if _aot_cache is not None:
+        print(f"run_native_vs_jvm_bench: shared AOT cache {_aot_cache} "
+              f"(shared {_aot_shared})", flush=True)
+    else:
+        print("run_native_vs_jvm_bench: shared AOT cache disabled/unavailable "
+              "(plain -jar launches)", flush=True)
+
     deadline = time.monotonic() + args.budget_seconds
     raw_path = out / "samples.jsonl"
     samples_by_cell: dict[str, dict[str, list[dict]]] = {}
@@ -2290,6 +2370,7 @@ def main(argv: list[str] | None = None) -> int:
                             extra_args=prep["extra"],
                             profile=args.profile,
                             jvm_extra_flags=jvm_extra_flags,
+                            aot=suite_aot,
                         )
                         load = host_loadavg_1m()
                         if load is not None:
@@ -2414,6 +2495,7 @@ def main(argv: list[str] | None = None) -> int:
                                 args.java, prep["program"], args.profile,
                                 tmpdir=fork_tmp,
                                 jvm_extra_flags=jvm_extra_flags,
+                                aot=suite_aot,
                             )
                         sample_rec = run_cold_fork(
                             cell, runtime=runtime, base_argv=base_argv,
