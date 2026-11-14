@@ -199,6 +199,19 @@ public final class RtsSwitchPoints {
     return noPinOrShrink;
   }
 
+  /**
+   * W20-1: combined single-capability zero-fence gate. True while only one RTS
+   * capability is active and no array was ever pinned-from-unpinned or
+   * shrunk. C2 folds the paired {@code SwitchPoint} guards
+   * ({@link #mhSingleCapability} + {@link #mhNoPinOrShrink}) to a constant
+   * {@code true} while both specs hold, so JIT-compiled scalar loops observe
+   * zero fence traffic; the volatile boolean read here is the interpreted /
+   * deopt path only.
+   */
+  public static boolean isSingleCapabilityAndNoPinOrShrink() {
+    return singleCapabilityActive && noPinOrShrink;
+  }
+
   /** True while no {@code Compact#} region has ever been allocated. */
   public static boolean isNoCompactRegions() {
     return noCompactRegions;

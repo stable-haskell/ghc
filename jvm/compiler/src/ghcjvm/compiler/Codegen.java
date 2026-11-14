@@ -11684,6 +11684,50 @@ final class Codegen {
     cb.ifgt(go);
   }
 
+  /**
+   * W20-1: counted-loop / basic-block hoisting for tight scalar
+   * {@code ByteArray} byte loops. The JIT cannot hoist
+   * {@code lengthOwner.pin} (volatile), {@code inlineLength} (volatile), or
+   * {@code heapView} (volatile + allocation) across an index loop on its own;
+   * generated loops call
+   * {@code ByteArray.countedLoopView(ba)} once before the loop to hoist
+   * {@code words}/{@code length}/{@code pin == null} into locals, then guard
+   * the fast lane with {@code ByteArray.countedLoopSingleCap(view)} (the
+   * single-capability zero-volatile {@code words[]} lane, race-free, C2
+   * vectorizable/loop-unrollable) and fall back to the exact D2 locked body
+   * on any doubt. {@code lazy heapView} stays allocated only for
+   * multi-capability / unaligned / FFM callers.
+   */
+  static String countedLoopHoistNote() {
+    return "W20-1: hoist ByteArray.countedLoopView(ba);"
+        + " guard with countedLoopSingleCap(view);"
+        + " words[] shift/mask lane, heapView lazily allocated";
+  }
+
+  /**
+   * W20-1: speculative unboxed {@code IS} loop accumulator hook. Strict
+   * {@code IS}-closed {@code Integer} tail loops
+   * ({@code integerFromInt} + {@code add}/{@code sub}/{@code xor}/
+   * {@code and}/{@code or}) validate via
+   * {@link BigNatIntrinsic#isSpeculativeLoopAccum} and lower the accumulator
+   * to an unboxed {@code long} register with overflow deopt to heap
+   * {@code Integer} (same predicate as the per-op IS speculation).
+   */
+  static boolean isSpeculativeIsLoopOp(String fnName) {
+    return BigNatIntrinsic.isSpeculativeLoopAccum(fnName);
+  }
+
+  /**
+   * W20-1: ASCII {@code byte[]} show consumer fusion hook. {@code length}
+   * over {@code show (n :: Integer)} folds to
+   * {@code BigNatOps.integerShowLength}, and strict {@code foldl'} char-folds
+   * scan {@code BigNatOps.integerToStringBytes} via
+   * {@code BigNatOps.foldShowBytes} with no {@code Con.R2} {@code (:)} cells.
+   */
+  static boolean isShowFusionOp(String fnName) {
+    return BigNatIntrinsic.isShowFusionOp(fnName);
+  }
+
   // (pollFuel callers own their continue label: create it, poll into it,
   // and bind it after the yield arm, exactly as continueOrYield does.)
 

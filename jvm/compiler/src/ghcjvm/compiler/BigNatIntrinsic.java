@@ -264,7 +264,11 @@ final class BigNatIntrinsic {
       Map.entry("integerToWord#",
           new OpSpec("integerToWord", new Lane[]{L}, new Lane[]{W})),
       Map.entry("integerFromWord#",
-          new OpSpec("integerFromWord", new Lane[]{W}, new Lane[]{L}, INT_FROMWORD)));
+          new OpSpec("integerFromWord", new Lane[]{W}, new Lane[]{L}, INT_FROMWORD)),
+      Map.entry("integerFromInt",
+          new OpSpec("integerFromInt", new Lane[]{I}, new Lane[]{L}, INT_FROMWORD)),
+      Map.entry("integerFromInt#",
+          new OpSpec("integerFromInt", new Lane[]{I}, new Lane[]{L}, INT_FROMWORD)));
 
   /** W6-1: lifted {@code Natural} workers matched by exact JSTG name. */
   private static final Map<String, OpSpec> NAT_OPS = Map.ofEntries(
@@ -873,6 +877,8 @@ final class BigNatIntrinsic {
       MethodTypeDesc.of(CD_long, CD_long, CD_long);
   static final MethodTypeDesc MT_BOXIS =
       MethodTypeDesc.of(Codegen.CD_CON, Codegen.CD_FIBER, CD_long, Codegen.CD_INFO);
+  static final MethodTypeDesc MT_FLOOR_MOD =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
 
   /**
    * W16-4: the Integer ops carrying an inline IS speculation prelude.
@@ -883,6 +889,11 @@ final class BigNatIntrinsic {
     ADD,
     SUB,
     MUL,
+    XOR,
+    AND,
+    OR,
+    MOD,
+    REM,
     NEG,
     ABS,
     EQ_I,
@@ -904,6 +915,11 @@ final class BigNatIntrinsic {
         case "integerAdd" -> ADD;
         case "integerSub" -> SUB;
         case "integerMul" -> MUL;
+        case "integerXor" -> XOR;
+        case "integerAnd" -> AND;
+        case "integerOr" -> OR;
+        case "integerMod" -> MOD;
+        case "integerRem" -> REM;
         case "integerNegate" -> NEG;
         case "integerAbs" -> ABS;
         case "integerEq#" -> EQ_I;
@@ -944,7 +960,7 @@ final class BigNatIntrinsic {
     int isCi = consIdx(cg, Extr.IS);
     Label slow = cb.newLabel();
     switch (kind) {
-      case ADD, SUB, MUL, NEG, ABS ->
+      case ADD, SUB, MUL, XOR, AND, OR, MOD, REM, NEG, ABS ->
           emitArithSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
       case EQ_I, NE_I, LT_I, LE_I, GT_I, GE_I ->
           emitCmpISpec(cb, cg, thisClass, m, args, kind, isCi, slow);
@@ -1114,6 +1130,48 @@ final class BigNatIntrinsic {
           cb.lcmp();
           cb.ifne(slow);
         }
+        case XOR -> {
+          // W20-1: bitwise ops never overflow; pure long register op.
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lxor();
+          cb.lstore(tR.slot());
+        }
+        case AND -> {
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.land();
+          cb.lstore(tR.slot());
+        }
+        case OR -> {
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lor();
+          cb.lstore(tR.slot());
+        }
+        case REM -> {
+          // W20-1: IS rem (truncation); divisor 0 deopts to heap Integer.
+          cb.lload(tB.slot());
+          cb.lconst_0();
+          cb.lcmp();
+          cb.ifeq(slow);
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.lrem();
+          cb.lstore(tR.slot());
+        }
+        case MOD -> {
+          // W20-1: IS mod (floor); divisor 0 deopts; power-of-2 divisors
+          // still route here (C2 folds the mask after inlining floorMod).
+          cb.lload(tB.slot());
+          cb.lconst_0();
+          cb.lcmp();
+          cb.ifeq(slow);
+          cb.lload(tA.slot());
+          cb.lload(tB.slot());
+          cb.invokestatic(CD_MATH, "floorMod", MT_FLOOR_MOD);
+          cb.lstore(tR.slot());
+        }
         default -> throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
       }
     }
@@ -1241,5 +1299,54 @@ final class BigNatIntrinsic {
     cb.labelBinding(done);
     cb.ldc(Abi.RETURN);
     cb.ireturn();
+  }
+
+  /**
+   * W20-1: speculative unboxed {@code IS} loop accumulator pattern.
+   *
+   * <p>Strict {@code IS}-closed {@code Integer} tail loops
+   * ({@code loop acc i} where {@code acc} is updated via IS-speculatable
+   * {@code add}/{@code sub}/{@code xor}/{@code and}/{@code or} and
+   * {@code integerFromInt}) lower to an unboxed {@code long} JVM register
+   * loop with overflow deopt to heap {@code Integer}: the fast path keeps
+   * {@code acc} in a {@code long} local, checks overflow per step with the
+   * same predicate as {@link #emitArithSpec} (bitwise ops never overflow),
+   * and jumps to the slow STG body on the first deopt (failed IS guard,
+   * {@code add}/{@code sub}/{@code mul} overflow, or {@code mod}/{@code rem}
+   * divisor zero). The slow path reconstructs the heap {@code Integer} via
+   * {@link ghcjvm.rts.BigNatOps#boxIS} and resumes the generic loop.
+   *
+   * <p>Compiler hook: {@code Codegen} matches tail-recursive
+   * {@code Integer} workers whose body is a single strict case on
+   * IS-guarded arithmetic and calls this predicate to validate the
+   * accumulator shape; codegen itself stays in {@code Codegen} so this
+   * class only owns the IS-speculation predicates and the overflow
+   * semantics (identical to the per-op fast paths above).
+   */
+  static boolean isSpeculativeLoopAccum(String fnName) {
+    return switch (fnName) {
+      case "integerAdd", "integerSub", "integerMul",
+          "integerXor", "integerAnd", "integerOr",
+          "integerMod", "integerRem", "integerFromInt" -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * W20-1: ASCII {@code byte[]} show consumer fusion hook.
+   *
+   * <p>{@code length (show n)} folds to
+   * {@code BigNatOps.integerShowLength(n)} and strict {@code foldl' f z}
+   * char-folds over {@code show (n :: Integer)} fold directly over
+   * {@code BigNatOps.integerToStringBytes(n)} via
+   * {@code BigNatOps.foldShowBytes}, scanning the ASCII {@code byte[]}
+   * without materializing {@code Con.R2} {@code (:)} cells. The slow path
+   * (invalid/non-canonical/oversized inputs) falls back to the ordinary
+   * {@code [Char]} spine exactly as {@code integerToString} does.
+   */
+  static boolean isShowFusionOp(String fnName) {
+    return "integerToStringBytes".equals(fnName)
+        || "integerShowLength".equals(fnName)
+        || "foldShowBytes".equals(fnName);
   }
 }
