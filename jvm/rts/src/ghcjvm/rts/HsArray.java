@@ -20,7 +20,13 @@ import java.util.Arrays;
  * for same-array copies required by {@code copyMutableArray#}.
  *
  * <p>Element access uses {@link VarHandle} array-element modes (plain get/set /
- * compareAndExchange for the single-capability harness).
+ * compareAndExchange for the single-capability harness), except that
+ * {@link #read} on a proven-frozen array uses a plain {@code payload[i]}
+ * load (W21-4): once {@code frozen} is observed set, the contents are
+ * immutable for that observer and C2 can hoist bounds checks across
+ * stencil loops. The frozen flag itself is volatile plus an explicit
+ * release fence on every freeze path, so the freeze publishes all prior
+ * writes (INV-RTS-004: mutable arrays keep full {@code VarHandle} ordering).
  */
 public final class HsArray {
   private static final VarHandle ELEM;
@@ -35,7 +41,12 @@ public final class HsArray {
 
   private final Object[] payload;
   private int logical;
-  private boolean frozen;
+  /**
+   * W21-4: volatile so observing {@code true} in {@link #read} acquires
+   * every write published before the freezing store, which licenses the
+   * plain {@code payload[i]} load on the frozen path (INV-RTS-004).
+   */
+  private volatile boolean frozen;
 
   public HsArray(int capacity) {
     if (capacity < 0) {
@@ -75,6 +86,11 @@ public final class HsArray {
 
   public Object read(int i) {
     bounds(i);
+    // W21-4: frozen/immutable contents use a plain load (bounds checks
+    // hoist); mutable arrays keep VarHandle ordering (INV-RTS-004).
+    if (frozen) {
+      return payload[i];
+    }
     return ELEM.get(payload, i);
   }
 
@@ -105,8 +121,14 @@ public final class HsArray {
   /**
    * {@code unsafeFreezeArray#} / {@code unsafeFreezeSmallArray#}: same closure
    * (MM-8 alias). Sets the informational frozen flag; does not trap later writes.
+   *
+   * <p>W21-4: the release fence plus the volatile {@code frozen} store
+   * publishes every prior element write (including plain bulk fills) to any
+   * thread that subsequently observes the frozen flag, so frozen
+   * {@link #read} plain loads are JMM-sound (INV-RTS-004).
    */
   public HsArray unsafeFreeze() {
+    VarHandle.releaseFence();
     frozen = true;
     return this;
   }
@@ -123,9 +145,15 @@ public final class HsArray {
   /**
    * Full defensive copy freeze ({@code freezeArray#} over the whole logical
    * range). Prefer {@link #freezeSlice(int, int)} for the primop shape.
+   *
+   * <p>W21-4: the release fence publishes the copy to any thread that
+   * observes the frozen array through a synchronizing edge (same pairing
+   * as {@link #unsafeFreeze}).
    */
   public HsArray freezeCopy() {
-    return new HsArray(Arrays.copyOf(payload, logical), logical, true);
+    HsArray c = new HsArray(Arrays.copyOf(payload, logical), logical, true);
+    VarHandle.releaseFence();
+    return c;
   }
 
   /**
@@ -134,6 +162,7 @@ public final class HsArray {
    */
   public HsArray freezeSlice(int offset, int n) {
     HsArray c = cloneSlice(offset, n);
+    VarHandle.releaseFence();
     c.frozen = true;
     return c;
   }

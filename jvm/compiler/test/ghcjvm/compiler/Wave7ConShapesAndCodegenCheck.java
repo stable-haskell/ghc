@@ -150,7 +150,13 @@ public final class Wave7ConShapesAndCodegenCheck {
     check("shape.r5", Con.shape(0, 5) == Con.Shape.N, String.valueOf(Con.shape(0, 5)));
     check("shape.w3r1", Con.shape(3, 1) == Con.Shape.N, String.valueOf(Con.shape(3, 1)));
     check("shape.w2r4", Con.shape(2, 4) == Con.Shape.N, String.valueOf(Con.shape(2, 4)));
-    check("shape.w3", Con.shape(3, 0) == Con.Shape.N, String.valueOf(Con.shape(3, 0)));
+    // W21-1 cliff shapes (were Shape.N before Wave 21): 3/4-word vectors
+    // and 1-word/3-4-ref records allocate flat, zero arrays.
+    check("shape.w3", Con.shape(3, 0) == Con.Shape.W3, String.valueOf(Con.shape(3, 0)));
+    check("shape.w4", Con.shape(4, 0) == Con.Shape.W4, String.valueOf(Con.shape(4, 0)));
+    check("shape.w1r3", Con.shape(1, 3) == Con.Shape.W1R3, String.valueOf(Con.shape(1, 3)));
+    check("shape.w1r4", Con.shape(1, 4) == Con.Shape.W1R4, String.valueOf(Con.shape(1, 4)));
+    check("shape.w5", Con.shape(5, 0) == Con.Shape.N, String.valueOf(Con.shape(5, 0)));
     // Codegen maps every flat shape to its Con$ class (Loader permits Con$*).
     check("shapeclass.r3",
         Codegen.shapeClass(Con.Shape.R3).equals(ClassDesc.of("ghcjvm.rts.Con$R3")),
@@ -170,6 +176,18 @@ public final class Wave7ConShapesAndCodegenCheck {
     check("shapeclass.w2r3",
         Codegen.shapeClass(Con.Shape.W2R3).equals(ClassDesc.of("ghcjvm.rts.Con$W2R3")),
         String.valueOf(Codegen.shapeClass(Con.Shape.W2R3)));
+    check("shapeclass.w3",
+        Codegen.shapeClass(Con.Shape.W3).equals(ClassDesc.of("ghcjvm.rts.Con$W3")),
+        String.valueOf(Codegen.shapeClass(Con.Shape.W3)));
+    check("shapeclass.w4",
+        Codegen.shapeClass(Con.Shape.W4).equals(ClassDesc.of("ghcjvm.rts.Con$W4")),
+        String.valueOf(Codegen.shapeClass(Con.Shape.W4)));
+    check("shapeclass.w1r3",
+        Codegen.shapeClass(Con.Shape.W1R3).equals(ClassDesc.of("ghcjvm.rts.Con$W1R3")),
+        String.valueOf(Codegen.shapeClass(Con.Shape.W1R3)));
+    check("shapeclass.w1r4",
+        Codegen.shapeClass(Con.Shape.W1R4).equals(ClassDesc.of("ghcjvm.rts.Con$W1R4")),
+        String.valueOf(Codegen.shapeClass(Con.Shape.W1R4)));
   }
 
   private static Info anonCon(int tag, int words, int refs) {

@@ -4,8 +4,10 @@ package ghcjvm.rts;
 import java.io.IOException;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.LockSupport;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -199,7 +201,7 @@ public final class Main {
     Info flushInfo = null;
     Linker linker;
     try {
-      linker = new Linker(readJar(jar));
+      linker = new Linker(readJarFiltered(jar));
       if (io) {
         // Union link: the shutdown flush root (when the program
         // exports it) joins main's reachability in this single
@@ -353,7 +355,7 @@ public final class Main {
       Map<String, byte[]> files;
       StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
       try {
-        files = readJar(jarPath);
+        files = readJarFiltered(jarPath);
       } finally {
         jarReadPhase.close();
       }
@@ -1201,8 +1203,42 @@ public final class Main {
   /** Cap on file entries in one program jar (central-directory sanity). */
   static final int MAX_JAR_ENTRIES = 200_000;
 
+  /**
+   * Entry prefixes never inflated by {@link #readJarFiltered} (W21-2
+   * cold-start floor): the fat JAR's {@code org/bouncycastle/} classes (~6,000
+   * never linked; guest code cannot name them under the loader allowlist),
+   * {@code ghcjvm/rts/} classes (~200 duplicates of the RTS already on the
+   * app classpath; generated code resolves the RTS through the parent
+   * loader), and {@code NATIVE/} dylibs (consumed by {@link NativeAssets}
+   * through its own {@code JarFile}, never through this map). Every other
+   * entry — guest {@code .class}, {@code .link.json}, {@code
+   * META-INF/ghcjvm/*}, {@code META-INF/native/lib*} (user FFI registration),
+   * manifests — is retained, so {@link Linker} observes exactly the entries
+   * it inspects.
+   */
+  static final Set<String> READJAR_FILTERED_SKIP_PREFIXES =
+      Set.of("org/bouncycastle/", "ghcjvm/rts/", "NATIVE/");
+
   static Map<String, byte[]> readJar(String path) throws IOException {
+    return readJarInternal(path, false);
+  }
+
+  /**
+   * Product startup reader: like {@link #readJar} but entries under {@link
+   * #READJAR_FILTERED_SKIP_PREFIXES} are never inflated or stored (their
+   * names still count toward the entry cap and still refuse duplicates, so a
+   * malformed fat JAR is refused identically). Registration of {@code
+   * META-INF/native/lib*} user libraries is unchanged (that prefix is never
+   * skipped).
+   */
+  static Map<String, byte[]> readJarFiltered(String path) throws IOException {
+    return readJarInternal(path, true);
+  }
+
+  private static Map<String, byte[]> readJarInternal(String path, boolean filtered)
+      throws IOException {
     Map<String, byte[]> files = new HashMap<>();
+    Set<String> seen = new HashSet<>();
     try (JarFile jf = new JarFile(path)) {
       Enumeration<JarEntry> entries = jf.entries();
       int count = 0;
@@ -1213,8 +1249,12 @@ public final class Main {
           if (++count > MAX_JAR_ENTRIES) {
             throw new IOException("program jar has too many entries");
           }
-          if (files.containsKey(e.getName())) {
-            throw new IOException("program jar has duplicate entry " + e.getName());
+          String name = e.getName();
+          if (!seen.add(name)) {
+            throw new IOException("program jar has duplicate entry " + name);
+          }
+          if (filtered && isFilteredJarPrefix(name)) {
+            continue;
           }
           byte[] bytes;
           try (var in = jf.getInputStream(e)) {
@@ -1225,30 +1265,39 @@ public final class Main {
               bytes = new byte[(int) size];
               int read = in.readNBytes(bytes, 0, (int) size);
               if (read != (int) size) {
-                throw new IOException("program jar entry truncated: " + e.getName());
+                throw new IOException("program jar entry truncated: " + name);
               }
               if (in.read() != -1) {
-                throw new IOException("program jar entry has trailing bytes: " + e.getName());
+                throw new IOException("program jar entry has trailing bytes: " + name);
               }
             } else if (size > MAX_JAR_ENTRY_BYTES) {
-              throw new IOException("program jar entry too large: " + e.getName());
+              throw new IOException("program jar entry too large: " + name);
             } else {
-              bytes = readBounded(in, e.getName());
+              bytes = readBounded(in, name);
             }
           }
           total += bytes.length;
           if (total > MAX_JAR_BYTES) {
             throw new IOException("program jar exceeds size cap");
           }
-          files.put(e.getName(), bytes);
-          if (e.getName().startsWith("META-INF/native/lib")) {
+          files.put(name, bytes);
+          if (name.startsWith("META-INF/native/lib")) {
             System.setProperty("ghcjvm.allowUserFfi", "true");
-            MallocOps.registerEmbeddedLibrary(e.getName(), bytes);
+            MallocOps.registerEmbeddedLibrary(name, bytes);
           }
         }
       }
     }
     return files;
+  }
+
+  private static boolean isFilteredJarPrefix(String name) {
+    for (String prefix : READJAR_FILTERED_SKIP_PREFIXES) {
+      if (name.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

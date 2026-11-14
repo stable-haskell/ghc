@@ -53,10 +53,19 @@ public final class ThreadObserveOps {
     if (sched == null) {
       throw new NullPointerException("ThreadObserveOps.listThreads scheduler");
     }
+    // W21-3 epoch cache: censusEligibleSnapshot reuses the snapshot array
+    // while membership is unchanged (bumped on spawn/termination), so
+    // repeated listThreads# avoid ArrayList rebuilds. Holders resolve via
+    // the lazy Fiber.threadId field (1 volatile load on hit).
     List<Fiber> fibers = sched.censusEligibleSnapshot();
     HsArray out = HsArray.newFilled(fibers.size(), null);
     for (int i = 0; i < fibers.size(); i++) {
-      out.write(i, ThreadId.forFiber(fibers.get(i)));
+      Fiber fib = fibers.get(i);
+      ThreadId tid = fib.threadId;
+      if (tid == null || tid.fiber != fib) {
+        tid = ThreadId.forFiber(fib);
+      }
+      out.write(i, tid);
     }
     return out.unsafeFreeze();
   }
@@ -194,7 +203,11 @@ public final class ThreadObserveOps {
     List<Fiber> fibers = f.scheduler.censusEligibleSnapshot();
     Object acc = nilCon;
     for (int i = fibers.size() - 1; i >= 0; i--) {
-      ThreadId tid = ThreadId.forFiber(fibers.get(i));
+      Fiber fib = fibers.get(i);
+      ThreadId tid = fib.threadId;
+      if (tid == null || tid.fiber != fib) {
+        tid = ThreadId.forFiber(fib);
+      }
       Con.R1 boxedTid = new Con.R1(infoThreadId, tid);
       acc = new Con.R2(infoCons, boxedTid, acc);
     }

@@ -196,7 +196,8 @@ public final class XsProbe {
 
   /** Reference fields of a constructor in field order. */
   private static List<Object> conRefs(Con c) throws ReflectiveOperationException {
-    if (c instanceof Con.C0 || c instanceof Con.W1 || c instanceof Con.W2) {
+    if (c instanceof Con.C0 || c instanceof Con.W1 || c instanceof Con.W2
+        || c instanceof Con.W3 || c instanceof Con.W4) {
       return List.of();
     }
     if (c instanceof Con.R1 r) {
@@ -216,6 +217,12 @@ public final class XsProbe {
     }
     if (c instanceof Con.W1R2 r) {
       return List.of(r.r0, r.r1);
+    }
+    if (c instanceof Con.W1R3 r) {
+      return List.of(r.r0, r.r1, r.r2);
+    }
+    if (c instanceof Con.W1R4 r) {
+      return List.of(r.r0, r.r1, r.r2, r.r3);
     }
     if (c instanceof Con.W2R1 r) {
       return List.of(r.r0);

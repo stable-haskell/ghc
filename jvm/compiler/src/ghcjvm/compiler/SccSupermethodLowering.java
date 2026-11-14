@@ -529,6 +529,24 @@ public final class SccSupermethodLowering {
     return rep.isRef() ? 1 : 0;
   }
 
+  /**
+   * W21-5: true when an intra-SCC transition source already names the
+   * destination union slot (same JVM slot and lane), so the parallel-move
+   * copy for that loop-invariant parameter is redundant and elided: no
+   * {@code astore}/{@code lstore} and no register shuffle is emitted for
+   * it. Loop-invariant dictionary/function references threaded unchanged
+   * ({@code arg_i == formal_i}) therefore never touch the union ref slots
+   * on the fast path; they stay live in the shared JVM locals, which the
+   * fuel-exhaustion spill reads back into the registers plus {@code f.next}
+   * exactly like any other live slot (INV-STACK-003 holds by construction).
+   * Shadowing is safe by construction: the transition source is the
+   * in-scope value at the tail site, which names the union slot exactly
+   * when no rebinding intervenes.
+   */
+  public static boolean isSameSlot(Codegen.Val v, Codegen.Local dst) {
+    return v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref();
+  }
+
   /** True when the binder carries no payload lane (ADR 0018 §2). */
   public static boolean isVoidBinder(Binder b) {
     return b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid());

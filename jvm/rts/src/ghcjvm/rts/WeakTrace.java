@@ -1187,7 +1187,11 @@ public final class WeakTrace {
         offer(work, compactOwner, marked, ledger);
       }
     }
-    if (o instanceof Con.C0 || o instanceof Con.W1 || o instanceof Con.W2) {
+    if (o instanceof Con.C0
+        || o instanceof Con.W1
+        || o instanceof Con.W2
+        || o instanceof Con.W3
+        || o instanceof Con.W4) {
       return;
     }
     if (o instanceof Con.R1 c) {
@@ -1280,6 +1284,32 @@ public final class WeakTrace {
       offer(work, r0, marked, ledger);
       offer(work, r1, marked, ledger);
       offer(work, r2, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W1R3 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      if (r0 == null || r1 == null || r2 == null) {
+        throw new UnsupportedRootException("Con.W1R3 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W1R4 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      if (r0 == null || r1 == null || r2 == null || r3 == null) {
+        throw new UnsupportedRootException("Con.W1R4 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
       return;
     }
     if (o instanceof Con.ConN c) {

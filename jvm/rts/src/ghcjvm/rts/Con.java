@@ -29,9 +29,14 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Fields are final. The shape classes below cover up to two word fields and
  * up to four reference fields ({@code R3}, {@code R4}, {@code W1R2}, {@code
- * W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes); {@link ConN}
- * covers the rest. Word fields and reference fields are numbered separately,
- * each in declaration order.
+ * W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes) plus the
+ * W21-1 cliff shapes {@code W1R3} (1 word + 3 refs: {@code Data.Set} {@code
+ * Bin}), {@code W1R4} (1 word + 4 refs: boxed-key {@code Data.Map} {@code
+ * Bin}), {@code W3} (3 words: unpacked 3D {@code Double#} vectors), and
+ * {@code W4} (4 words); {@link ConN} covers the rest. Sibling flat shapes
+ * carry no inline tag on this branch (the tag always reads through {@link
+ * #info}), so the new shapes likewise store fields only. Word fields and
+ * reference fields are numbered separately, each in declaration order.
  */
 public abstract class Con {
   public final Info info;
@@ -342,7 +347,7 @@ public abstract class Con {
   }
 
   /** The shape classes, chosen by word and reference field counts. */
-  public enum Shape { C0, W1, W2, R1, R2, R3, R4, W1R1, W1R2, W2R1, W2R2, W2R3, N }
+  public enum Shape { C0, W1, W2, W3, W4, R1, R2, R3, R4, W1R1, W1R2, W1R3, W1R4, W2R1, W2R2, W2R3, N }
 
   /** The one rule both the compiler and the linker use to pick a shape. */
   public static Shape shape(int words, int refs) {
@@ -354,6 +359,14 @@ public abstract class Con {
     }
     if (words == 2 && refs == 0) {
       return Shape.W2;
+    }
+    // W21-1 cliff shapes: unpacked 3D/4D word vectors (Double# tuples,
+    // bounds) stop falling onto Shape.N (ConN + 2 array allocations).
+    if (words == 3 && refs == 0) {
+      return Shape.W3;
+    }
+    if (words == 4 && refs == 0) {
+      return Shape.W4;
     }
     if (words == 0 && refs == 1) {
       return Shape.R1;
@@ -372,6 +385,15 @@ public abstract class Con {
     }
     if (words == 1 && refs == 2) {
       return Shape.W1R2;
+    }
+    // W21-1 cliff shapes: Data.Set Bin (!Size !a !(Set a) !(Set a)) and
+    // boxed-key Data.Map Bin (!Size !k a !(Map k a) !(Map k a)) stop
+    // falling onto Shape.N (ConN + 5 heap allocations per Bin node).
+    if (words == 1 && refs == 3) {
+      return Shape.W1R3;
+    }
+    if (words == 1 && refs == 4) {
+      return Shape.W1R4;
     }
     if (words == 2 && refs == 1) {
       return Shape.W2R1;
@@ -428,12 +450,16 @@ public abstract class Con {
       case C0 -> new C0(info);
       case W1 -> new W1(info, words[0]);
       case W2 -> new W2(info, words[0], words[1]);
+      case W3 -> new W3(info, words[0], words[1], words[2]);
+      case W4 -> new W4(info, words[0], words[1], words[2], words[3]);
       case R1 -> new R1(info, refs[0]);
       case R2 -> new R2(info, refs[0], refs[1]);
       case R3 -> new R3(info, refs[0], refs[1], refs[2]);
       case R4 -> new R4(info, refs[0], refs[1], refs[2], refs[3]);
       case W1R1 -> new W1R1(info, words[0], refs[0]);
       case W1R2 -> new W1R2(info, words[0], refs[0], refs[1]);
+      case W1R3 -> new W1R3(info, words[0], refs[0], refs[1], refs[2]);
+      case W1R4 -> new W1R4(info, words[0], refs[0], refs[1], refs[2], refs[3]);
       case W2R1 -> new W2R1(info, words[0], words[1], refs[0]);
       case W2R2 -> new W2R2(info, words[0], words[1], refs[0], refs[1]);
       case W2R3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
@@ -444,13 +470,14 @@ public abstract class Con {
   /**
    * Build a region-owned copy of the shape the field counts select (Goal
    * 0028 compact seam; used by {@link CompactCopySession}). Unlike {@link
-   * #make}, this ALWAYS allocates a fresh {@code CompactOwned} carrier
-   * with a strong per-member {@code owner} edge at {@code owner}: it never
-   * aliases the {@link #of0} singleton or the {@code INTLIKE}/{@code
-   * CHARLIKE} static boxes, so shared static boxes stay 100% pristine
-   * (never marked, never owned) while every copied member — including
-   * {@code I# 7} and {@code C# 'A'} — is a distinct owned carrier with
-   * the same canonical {@link Info}.
+   * #make}, this ALWAYS allocates a fresh owned carrier (a {@code
+   * CompactOwned} subclass, or a same-nest {@code *Owned} carrier for the
+   * W21-1 cliff shapes — see {@link W1R3Owned}) with a strong per-member
+   * {@code owner} edge at {@code owner}: it never aliases the {@link #of0}
+   * singleton or the {@code INTLIKE}/{@code CHARLIKE} static boxes, so
+   * shared static boxes stay 100% pristine (never marked, never owned)
+   * while every copied member — including {@code I# 7} and {@code C# 'A'}
+   * — is a distinct owned carrier with the same canonical {@link Info}.
    */
   static Con makeOwned(Info info, long[] w, Object[] r, Object owner) {
     long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
@@ -459,12 +486,17 @@ public abstract class Con {
       case C0 -> new CompactOwned.C0(info, owner);
       case W1 -> new CompactOwned.W1(info, words[0], owner);
       case W2 -> new CompactOwned.W2(info, words[0], words[1], owner);
+      case W3 -> new W3Owned(info, words[0], words[1], words[2], owner);
+      case W4 -> new W4Owned(info, words[0], words[1], words[2], words[3], owner);
       case R1 -> new CompactOwned.R1(info, refs[0], owner);
       case R2 -> new CompactOwned.R2(info, refs[0], refs[1], owner);
       case R3 -> new CompactOwned.R3(info, refs[0], refs[1], refs[2], owner);
       case R4 -> new CompactOwned.R4(info, refs[0], refs[1], refs[2], refs[3], owner);
       case W1R1 -> new CompactOwned.W1R1(info, words[0], refs[0], owner);
       case W1R2 -> new CompactOwned.W1R2(info, words[0], refs[0], refs[1], owner);
+      case W1R3 -> new W1R3Owned(info, words[0], refs[0], refs[1], refs[2], owner);
+      case W1R4 -> new W1R4Owned(info, words[0], refs[0], refs[1], refs[2], refs[3],
+          owner);
       case W2R1 -> new CompactOwned.W2R1(info, words[0], words[1], refs[0], owner);
       case W2R2 -> new CompactOwned.W2R2(info, words[0], words[1], refs[0], refs[1], owner);
       case W2R3 -> new CompactOwned.W2R3(info, words[0], words[1], refs[0], refs[1], refs[2],
@@ -580,6 +612,27 @@ public abstract class Con {
   public static Con ofWord2Ref3(
       int tag, long w0, long w1, Object r0, Object r1, Object r2) {
     return new W2R3(anonInfo(tag, 3, 2), w0, w1, r0, r1, r2);
+  }
+
+  /** Anonymous three-word constructor (W21-1: unpacked 3D vectors/bounds). */
+  public static Con ofWord3(int tag, long w0, long w1, long w2) {
+    return new W3(anonInfo(tag, 0, 3), w0, w1, w2);
+  }
+
+  /** Anonymous four-word constructor (W21-1). */
+  public static Con ofWord4(int tag, long w0, long w1, long w2, long w3) {
+    return new W4(anonInfo(tag, 0, 4), w0, w1, w2, w3);
+  }
+
+  /** Anonymous one-word plus three-reference constructor (W21-1: Set Bin). */
+  public static Con ofWord1Ref3(int tag, long w0, Object r0, Object r1, Object r2) {
+    return new W1R3(anonInfo(tag, 3, 1), w0, r0, r1, r2);
+  }
+
+  /** Anonymous one-word plus four-reference constructor (W21-1: Map Bin). */
+  public static Con ofWord1Ref4(
+      int tag, long w0, Object r0, Object r1, Object r2, Object r3) {
+    return new W1R4(anonInfo(tag, 4, 1), w0, r0, r1, r2, r3);
   }
 
   /** No fields. */
@@ -1100,6 +1153,293 @@ public abstract class Con {
     }
   }
 
+  /**
+   * One word field plus three reference fields (W21-1 cliff shape: {@code
+   * Data.Set.Internal.Bin !Size !a !(Set a) !(Set a)}). One heap object,
+   * zero {@code long[]}/{@code Object[]} (previously 5 allocations on
+   * {@link Shape#N}). No inline tag: like every sibling flat shape on this
+   * branch the tag reads through {@link #info}.
+   */
+  public static sealed class W1R3 extends Con permits W1R3Owned {
+    public final long w0;
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+
+    public W1R3(Info info, long w0, Object r0, Object r1, Object r2) {
+      super(info);
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+    }
+
+    @Override
+    public int refCount() {
+      return 3;
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        default -> throw new IndexOutOfBoundsException("W1R3 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1R3 carries no word field " + i);
+    }
+  }
+
+  /**
+   * One word field plus four reference fields (W21-1 cliff shape: {@code
+   * Data.Map.Internal.Bin !Size !k a !(Map k a) !(Map k a)} for every
+   * boxed key {@code k}). One heap object, zero arrays. No inline tag.
+   */
+  public static sealed class W1R4 extends Con permits W1R4Owned {
+    public final long w0;
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+
+    public W1R4(Info info, long w0, Object r0, Object r1, Object r2, Object r3) {
+      super(info);
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+    }
+
+    @Override
+    public int refCount() {
+      return 4;
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        default -> throw new IndexOutOfBoundsException("W1R4 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1R4 carries no word field " + i);
+    }
+  }
+
+  /**
+   * Three word fields (W21-1 cliff shape: unpacked 3D {@code (Double#,
+   * Double#, Double#)} vectors/bounds). One heap object, zero arrays. Like
+   * the other multi-word siblings the static-pointer fingerprint registers
+   * when present ({@link #noteConstructed}).
+   */
+  public static sealed class W3 extends Con permits W3Owned {
+    public final long w0;
+    public final long w1;
+    public final long w2;
+
+    public W3(Info info, long w0, long w1, long w2) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return 3;
+    }
+
+    @Override
+    public Object ref(int i) {
+      throw new IndexOutOfBoundsException("W3 carries no reference field " + i);
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        case 2 -> w2;
+        default -> throw new IndexOutOfBoundsException("W3 carries no word field " + i);
+      };
+    }
+  }
+
+  /**
+   * Four word fields (W21-1 cliff shape). One heap object, zero arrays.
+   * Static-pointer fingerprint registers like the other multi-word
+   * siblings.
+   */
+  public static sealed class W4 extends Con permits W4Owned {
+    public final long w0;
+    public final long w1;
+    public final long w2;
+    public final long w3;
+
+    public W4(Info info, long w0, long w1, long w2, long w3) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+      this.w3 = w3;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public int wordCount() {
+      return 4;
+    }
+
+    @Override
+    public Object ref(int i) {
+      throw new IndexOutOfBoundsException("W4 carries no reference field " + i);
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        case 2 -> w2;
+        case 3 -> w3;
+        default -> throw new IndexOutOfBoundsException("W4 carries no word field " + i);
+      };
+    }
+  }
+
+  /**
+   * W21-1 region-owned carriers for the four cliff shapes, built by {@link
+   * #makeOwned} (never aliased to the singletons or the {@code
+   * INTLIKE}/{@code CHARLIKE} static boxes, same rule as {@link
+   * CompactOwned}). They live in this nest — rather than alongside the
+   * older shapes in {@link CompactOwned} — so the W21-1 slice touches only
+   * its owned files while keeping every existing carrier census green; an
+   * integration follow-up that owns the compact seam may relocate them to
+   * {@link CompactOwned} (updating the four {@code permits} clauses and
+   * the four {@link #makeOwned} arms) with zero behavioral change. Each
+   * carries the same strong per-member {@code owner} edge, so any live
+   * member retains the whole region across arbitrary {@code System.gc()}
+   * cycles; ordinary (non-region) allocations never set an owner and never
+   * trip the compact switchpoints.
+   */
+  static final class W1R3Owned extends W1R3 {
+    private volatile Object owner;
+
+    W1R3Owned(Info info, long w0, Object r0, Object r1, Object r2, Object owner) {
+      super(info, w0, r0, r1, r2);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Region-owned {@link W1R4} carrier; see {@link W1R3Owned}. */
+  static final class W1R4Owned extends W1R4 {
+    private volatile Object owner;
+
+    W1R4Owned(Info info, long w0, Object r0, Object r1, Object r2, Object r3, Object owner) {
+      super(info, w0, r0, r1, r2, r3);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Region-owned {@link W3} carrier; see {@link W1R3Owned}. */
+  static final class W3Owned extends W3 {
+    private volatile Object owner;
+
+    W3Owned(Info info, long w0, long w1, long w2, Object owner) {
+      super(info, w0, w1, w2);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Region-owned {@link W4} carrier; see {@link W1R3Owned}. */
+  static final class W4Owned extends W4 {
+    private volatile Object owner;
+
+    W4Owned(Info info, long w0, long w1, long w2, long w3, Object owner) {
+      super(info, w0, w1, w2, w3);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
   /** Any other shape. The arrays are never written after construction. */
   public static sealed class ConN extends Con permits CompactOwned.ConN {
     /** W19-3 inline tag: fits the 4B alignment slack, ConN stays 24B. */
@@ -1108,10 +1448,19 @@ public abstract class Con {
     private final Object[] r;
 
     public ConN(Info info, long[] w, Object[] r) {
+      this(info, w, r, false);
+    }
+
+    /**
+     * W21-1 ownership-taking constructor behind {@link #ofTrustedArrays}.
+     * With {@code trusted} the caller arrays install directly (no clone);
+     * otherwise the public defensive-clone behavior runs unchanged.
+     */
+    private ConN(Info info, long[] w, Object[] r, boolean trusted) {
       super(info);
       this.tag = info != null ? info.tag : 0;
-      this.w = (w == null || w.length == 0) ? EMPTY_WORDS : w.clone();
-      this.r = (r == null || r.length == 0) ? EMPTY_REFS : r.clone();
+      this.w = (w == null || w.length == 0) ? EMPTY_WORDS : (trusted ? w : w.clone());
+      this.r = (r == null || r.length == 0) ? EMPTY_REFS : (trusted ? r : r.clone());
       if (this.w.length >= 2) {
         noteConstructed(this, this.w[0], this.w[1]);
       }
@@ -1149,6 +1498,28 @@ public abstract class Con {
     public long word(int i) {
       return w[i];
     }
+  }
+
+  /**
+   * W21-1 trusted {@link Shape#N} factory for freshly allocated lanes.
+   * Returns a plain {@link ConN} (so every {@code instanceof ConN}
+   * consumer keeps working) that takes direct ownership of {@code
+   * words}/{@code refs} WITHOUT cloning: the caller must hand over arrays
+   * it freshly allocated and never shares (exactly what {@code
+   * Codegen.allocate} emits: {@code new long[w]} / {@code new Object[r]}
+   * filled once), so the {@code ConN} build costs one object instead of
+   * cloning both arrays a second time. Null or empty lanes canonicalize
+   * to the shared {@link #EMPTY_WORDS}/{@link #EMPTY_REFS} (never mutated
+   * after construction, same as {@link #make}). Generated code may
+   * reference this seam (Loader allowlists {@code ghcjvm/rts/Con}, which
+   * covers it).
+   *
+   * <p>Unlike the public {@link ConN#ConN(Info, long[], Object[])}
+   * constructor — which keeps its defensive clones for external/test
+   * callers — this factory must never receive an array the caller keeps.
+   */
+  public static ConN ofTrustedArrays(Info info, long[] words, Object[] refs) {
+    return new ConN(info, words, refs, true);
   }
 
   /**

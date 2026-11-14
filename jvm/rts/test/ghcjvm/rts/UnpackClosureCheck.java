@@ -200,6 +200,15 @@ public final class UnpackClosureCheck {
     return info;
   }
 
+  /** Five-word descriptor for the past-the-cliff ConN word-path block. */
+  private static Info hpInfo5(String name, int tag) {
+    Info info = Info.constructor(name, tag,
+        new byte[] {Abi.REP_INT, Abi.REP_WORD, Abi.REP_DOUBLE, Abi.REP_WORD, Abi.REP_WORD},
+        new String[] {"int", "word", "double", "word2", "word3"});
+    linkExact(info);
+    return info;
+  }
+
   /**
    * The registry roundtrip for one struct image: {@code struct + 16}
    * resolves to the registered pair carrying this struct and the pinned
@@ -254,7 +263,9 @@ public final class UnpackClosureCheck {
     long[] pWords = new long[] {INT_BITS, WORD_BITS, DBL_BITS};
     Info p = hpInfo("UC.P", 1);
     Con pCon = Con.make(p, pWords, new Object[0]);
-    check("p is ConN", pCon instanceof Con.ConN);
+    // W21-1: three words allocate as the flat W3 (was ConN); the ConN
+    // word path below is pinned by the five-word block instead.
+    check("p is W3", pCon instanceof Con.W3);
     Unpacked first = expectUnpack("p", pCon, 0, 3, 7, 0, pWords);
     expectRoundtrip("p", first.structAddr, 7);
     // Second unpack: canonical struct identity, stable ordinal, fresh
@@ -294,6 +305,17 @@ public final class UnpackClosureCheck {
     expectRoundtrip("q-tag2", qu.structAddr, 7);
     check("q distinct struct", qu.structAddr != first.structAddr);
     check("q distinct ordinal", qu.ordinal != first.ordinal);
+    // Five full-word fields stay ConN (past the W4 cliff): the generic
+    // word-lane path keeps working with zero descriptor disagreement.
+    // Pointer-free, so the native type stays CONSTR_NOCAF (7).
+    Info p5 = hpInfo5("UC.P5", 1);
+    long[] p5Words = new long[] {INT_BITS, WORD_BITS, DBL_BITS, 11L, 13L};
+    Con p5Con = Con.make(p5, p5Words, new Object[0]);
+    check("p5 is ConN", p5Con instanceof Con.ConN);
+    Unpacked p5u = expectUnpack("p5", p5Con, 0, 5, 7, 0, p5Words);
+    expectRoundtrip("p5", p5u.structAddr, 7);
+    check("p5 distinct struct", p5u.structAddr != first.structAddr);
+    check("p5 distinct ordinal", p5u.ordinal != first.ordinal);
     // Same lanes and tag, distinct Info identity: distinct image + ordinal
     // (canonicalization is by identity, never by content).
     Info p2 = hpInfo("UC.P", 1);

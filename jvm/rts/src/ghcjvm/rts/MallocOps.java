@@ -86,10 +86,15 @@ public final class MallocOps {
       suffix = entryName.substring(dot);
     }
     try {
-      java.nio.file.Path tmp =
-          java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
-      try {
+      // W21-2: reuse the verified AMFI-cached inode for user dylibs when
+      // possible (same content-addressed cache as NativeAssets); any anomaly
+      // falls back to the legacy fresh temp write below.
+      java.nio.file.Path tmp = tryLinkCachedUserLib(entryName, bytes, suffix);
+      if (tmp == null) {
+        tmp = java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
         java.nio.file.Files.write(tmp, bytes);
+      }
+      try {
         java.lang.foreign.SymbolLookup sl =
             java.lang.foreign.SymbolLookup.libraryLookup(
                 tmp, java.lang.foreign.Arena.global());
@@ -108,6 +113,55 @@ public final class MallocOps {
     } catch (Throwable t) {
       throw new IllegalStateException(
           "failed to load embedded native library " + entryName + ": " + t, t);
+    }
+  }
+
+  /**
+   * W21-2: hard-links the verified content-addressed cache inode for a user
+   * FFI dylib into a fresh temp path for immediate {@code libraryLookup} (the
+   * caller unlinks it right after, as before; the cache inode persists).
+   * Returns null on ANY anomaly (bad name, disabled seam, unsafe cache,
+   * missing hardlink support); the caller then uses the legacy fresh write.
+   */
+  private static java.nio.file.Path tryLinkCachedUserLib(
+      String entryName, byte[] bytes, String suffix) {
+    try {
+      if (entryName == null || bytes == null || bytes.length == 0) {
+        return null;
+      }
+      if (suffix == null || !suffix.matches("[A-Za-z0-9._-]+")) {
+        return null;
+      }
+      String base = entryName.substring(entryName.lastIndexOf('/') + 1);
+      java.nio.file.Path cached = NativeAssets.cachedFileForBytes(base, bytes);
+      if (cached == null) {
+        return null;
+      }
+      byte[] nonce = new byte[4];
+      new java.security.SecureRandom().nextBytes(nonce);
+      StringBuilder hex = new StringBuilder(8);
+      for (byte b : nonce) {
+        hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+        hex.append(Character.forDigit(b & 0xF, 16));
+      }
+      java.nio.file.Path tmp =
+          java.nio.file.Path.of(System.getProperty("java.io.tmpdir", ""))
+              .resolve(
+                  "ghcjvm-user-cbits-"
+                      + ProcessHandle.current().pid()
+                      + "-"
+                      + hex
+                      + suffix);
+      java.nio.file.Files.createLink(tmp, cached);
+      try {
+        java.nio.file.Files.setPosixFilePermissions(
+            tmp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+      } catch (Exception ignored) {
+        // Best effort on non-POSIX filesystems; the temp is unlinked below.
+      }
+      return tmp;
+    } catch (Exception e) {
+      return null;
     }
   }
 
@@ -5554,7 +5608,283 @@ public final class MallocOps {
    *       and restores the enclosing bound fiber and removes the completed
    *       upcall fiber from the scheduler registry in {@code finally}.</li>
    * </ul>
+   *
+   * <p>W21-4: the per-call {@code newUpcallFiber} allocation is pooled per OS
+   * carrier thread. The pool slot holds at most one idle fiber plus an
+   * in-use flag: the outermost callback on a carrier checks the fiber out
+   * (or installs a fresh one on first use) while a nested re-entrant
+   * C-&gt;HS-&gt;C-&gt;HS callback on the same carrier observes
+   * {@code inUse == true} and falls back to the exact legacy
+   * {@code newUpcallFiber}/{@code finishUpcallFiber} path, so nesting depth
+   * is unbounded and state can never be clobbered. Checkout resets
+   * stack/registers/exception/masking to {@code newUpcallFiber} parity
+   * ({@code UNMASKED} per INV-FFI-002); checkin mirrors
+   * {@code finishUpcallFiber} (DONE + throwTo unlink + dead-ack) minus the
+   * registry removal and then clears every closure reference, so zero roots
+   * are retained after return (INV-HEAP-002). The pooled fiber stays
+   * registered on the dedicated per-carrier upcall scheduler only: program
+   * {@code listThreads#} census reads enumerate the program scheduler and
+   * never observe it.
    */
+  private static final class PooledUpcall {
+    Fiber fiber;
+    boolean inUse;
+  }
+
+  private static final ThreadLocal<PooledUpcall> UPCALL_POOL =
+      ThreadLocal.withInitial(PooledUpcall::new);
+
+  /** W21-4 observability: pooled-fiber checkouts reusing the carrier fiber. */
+  private static long upcallPoolHits;
+
+  /** W21-4 observability: whole-callback {@code $direct} fast-path engagements. */
+  private static long upcallDirectHits;
+
+  /**
+   * Check out the carrier pool fiber, resetting all user-visible state to
+   * {@code newUpcallFiber} parity. Returns {@code null} when the slot is
+   * empty (the caller allocates and installs a fresh fiber) or when the
+   * pooled fiber no longer matches the carrier scheduler/limit (the stale
+   * fiber is finished with exact legacy semantics and the slot cleared).
+   */
+  private static Fiber checkoutUpcallFiber(Scheduler subSched, PooledUpcall slot) {
+    Fiber pooled = slot.fiber;
+    if (pooled == null) {
+      return null;
+    }
+    if (pooled.scheduler != subSched || pooled.stackLimit() != subSched.configuredStackLimit()) {
+      slot.fiber = null;
+      try {
+        subSched.finishUpcallFiber(pooled);
+      } catch (RuntimeException | Error ignored) {
+        // Best effort: the stale fiber is dropped either way.
+      }
+      return null;
+    }
+    pooled.capId = 0;
+    pooled.yieldToScheduler = false;
+    pooled.mask = Abi.UNMASKED;
+    pooled.osBound = true;
+    pooled.asyncHarness = subSched.caps.get(0).async;
+    pooled.scheduler = subSched;
+    pooled.state = FiberState.RUNNING;
+    pooled.resetFuel();
+    pooled.clearFault();
+    pooled.raised = null;
+    pooled.next = null;
+    pooled.deliveringAsync = false;
+    pooled.skipAsyncPoll = false;
+    pooled.blockedOn = null;
+    pooled.waitToken = null;
+    pooled.deferredAsync = null;
+    pooled.lastThrowToWaitIndex = null;
+    pooled.directDepth = 0;
+    pooled.inAccelerator = false;
+    pooled.capabilityLocked = false;
+    pooled.runQueueCap = -1;
+    pooled.deviceErrno = 0;
+    pooled.allocCounter.set(0L);
+    pooled.allocLimitEnabled = false;
+    pooled.yields = 0L;
+    pooled.framesPushed = 0L;
+    pooled.stmTxnCache = null;
+    pooled.drainPendingAsync();
+    // Explicit-stack banks were returned by {@code releaseDoneStorage} at
+    // checkin; restore the fresh-fiber initial window. Fail-closed: a fiber
+    // that no longer fits is retired and the caller allocates fresh.
+    // All poll ground state above is cleared (delivering/skip/deferred/
+    // queue/limit), so republish the summary word: a stale SKIP/QUEUED bit
+    // would otherwise survive into the next callback's first poll check
+    // (INV-RTS-002). Reads only volatile/owner state; no locks.
+    pooled.refreshPollFlags();
+    if (!pooled.reserve(64, 64)) {
+      slot.fiber = null;
+      try {
+        subSched.finishUpcallFiber(pooled);
+      } catch (RuntimeException | Error ignored) {
+        // Best effort: the stale fiber is dropped either way.
+      }
+      return null;
+    }
+    return pooled;
+  }
+
+  /**
+   * Check a pooled fiber back in. Mirrors {@code finishUpcallFiber} (DONE +
+   * throwTo unlink + dead-ack, so parked senders observe the same
+   * {@code "dead"} outcome) minus the registry removal, then clears every
+   * closure reference (INV-HEAP-002). A parked-then-aborted fiber has its
+   * wait cancelled first so no live waiter can corrupt the next checkout.
+   */
+  private static void checkinUpcallFiber(Scheduler subSched, Fiber sub, PooledUpcall slot) {
+    try {
+      if (sub.state == FiberState.BLOCKED || sub.blockedOn != null || sub.waitToken != null) {
+        sub.clearBlockForAsync();
+      }
+    } catch (RuntimeException | Error ignored) {
+      // Best effort: the clears below still detach every reference.
+    }
+    synchronized (RtsLock.LOCK) {
+      sub.state = FiberState.DONE;
+      subSched.unlinkThrowToWaiter(sub.blockedOn, sub);
+    }
+    try {
+      subSched.ackThrowers(sub, "dead");
+    } catch (RuntimeException | Error ignored) {
+      // Best effort: waiter acknowledgement never blocks pool return.
+    }
+    sub.releaseDoneStorage();
+    try {
+      sub.drainPendingAsync();
+    } catch (RuntimeException | Error ignored) {
+      // Best effort: the queue is already detached above.
+    }
+    sub.raised = null;
+    sub.next = null;
+    sub.blockedOn = null;
+    sub.waitToken = null;
+    sub.deferredAsync = null;
+    sub.lastThrowToWaitIndex = null;
+    sub.mask = Abi.UNMASKED;
+    sub.deliveringAsync = false;
+    sub.skipAsyncPoll = false;
+    sub.directDepth = 0;
+    sub.inAccelerator = false;
+    sub.capabilityLocked = false;
+    sub.deviceErrno = 0;
+    // Publish the cleared poll summary now (see the checkout note): the
+    // slot may sit idle across callbacks, and no reader should observe a
+    // stale SKIP/QUEUED bit from the finished callback.
+    sub.refreshPollFlags();
+    slot.inUse = false;
+  }
+
+  /**
+   * W21-4 whole-callback {@code $direct} fast path: when the forced head is
+   * a fresh first-order function (an {@code Info FUNCTION} or a captur-less
+   * {@code Pap}) and every boxed argument forms one saturated application
+   * whose callee exposes a compiled scalar {@code $direct} entry, push the
+   * single return frame and invoke it with the full lanes at once instead
+   * of one {@code Stop.frame} + generic {@code Apply} per argument. Boxes
+   * travel whole in the reference lanes exactly as the saturated
+   * {@code Apply.tryDirectRef} path passes them (the callee unwraps); only
+   * the pure reference shapes {@code (0,1..3)} engage. Gates ({@link
+   * Apply#drainGateOpen}, arity, lane shape, entry, grant) and the grant
+   * protocol mirror {@code Apply.tryDirectVoid} exactly; any
+   * non-{@code RETURN} status flows through the shared
+   * {@code runApplyStatus} drive, so parking/enter behavior is identical and
+   * only the immediate-{@code RETURN} path skips the dispatcher. Anything
+   * else (captured lanes, non-box args, arity/lane mismatch) misses to the
+   * generic loop with zero state change.
+   *
+   * @return the direct status, or {@link Integer#MIN_VALUE} on miss
+   */
+  private static int tryDirectUpcall(Fiber sub, Object head, Object[] boxedArgs) {
+    int n = boxedArgs.length;
+    if (n < 1 || n > 3) {
+      return Integer.MIN_VALUE;
+    }
+    Object target = head;
+    if (target instanceof Info info && info.kind == Abi.FUNCTION) {
+      target = Pap.ofFunction(info);
+    }
+    if (!(target instanceof Pap pap)) {
+      return Integer.MIN_VALUE;
+    }
+    if (pap.wordCount() != 0 || pap.refCount() != 0 || pap.arityLeft != n) {
+      return Integer.MIN_VALUE;
+    }
+    Info fun = pap.fun;
+    if (fun == null || fun.wordArgs != 0 || fun.refArgs != n || fun.directEntry() == null) {
+      return Integer.MIN_VALUE;
+    }
+    for (Object a : boxedArgs) {
+      if (!(a instanceof Con)) {
+        return Integer.MIN_VALUE;
+      }
+    }
+    if (!Apply.drainGateOpen(sub)) {
+      return Integer.MIN_VALUE;
+    }
+    if (!sub.tryEnterDirect()) {
+      return Integer.MIN_VALUE;
+    }
+    sub.pushInfo(Stop.frame(0, 1));
+    int st;
+    try {
+      if (n == 1) {
+        st = fun.invokeDirectR1(sub, boxedArgs[0]);
+      } else if (n == 2) {
+        st = fun.invokeDirectR2(sub, boxedArgs[0], boxedArgs[1]);
+      } else {
+        st = fun.invokeDirectR3(sub, boxedArgs[0], boxedArgs[1], boxedArgs[2]);
+      }
+    } catch (RuntimeException | Error t) {
+      sub.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      // BLOCK leaves the depth zeroed via the park path, exactly as in
+      // Apply.tryDirectVoid: every other status releases the grant here and
+      // the shared runApplyStatus drive observes identical state.
+      sub.leaveDirect();
+    }
+    return st;
+  }
+
+  /**
+   * Test seam: evaluate an upcall closure exactly as a C callback would
+   * (pool checkout, fast path, reset, checkin). Package-visible for the
+   * W21-4 check; production entries are the native upcall paths above.
+   */
+  static Object evalUpcallForTest(Object closure, Object[] boxedArgs) {
+    return evalUpcallClosure(closure, boxedArgs);
+  }
+
+  /** Test seam: the carrier pool fiber currently installed, or null. */
+  static Fiber pooledUpcallFiberForTest() {
+    return UPCALL_POOL.get().fiber;
+  }
+
+  /** Test seam: whether the carrier pool fiber is currently checked out. */
+  static boolean pooledUpcallInUseForTest() {
+    return UPCALL_POOL.get().inUse;
+  }
+
+  /** Test seam: pooled checkouts since the last reset. */
+  static long upcallPoolHitsForTest() {
+    return upcallPoolHits;
+  }
+
+  /** Test seam: whole-callback {@code $direct} engagements since the last reset. */
+  static long upcallDirectHitsForTest() {
+    return upcallDirectHits;
+  }
+
+  /** Test seam: reset the W21-4 pool counters. */
+  static void resetUpcallPoolStatsForTest() {
+    upcallPoolHits = 0L;
+    upcallDirectHits = 0L;
+  }
+
+  /**
+   * Test seam: retire the installed pool fiber with exact finish semantics
+   * (used to isolate test sections). No-op while checked out.
+   */
+  static void retireUpcallPoolForTest() {
+    PooledUpcall slot = UPCALL_POOL.get();
+    if (slot.inUse || slot.fiber == null) {
+      return;
+    }
+    Fiber stale = slot.fiber;
+    slot.fiber = null;
+    try {
+      UPCALL_SCHEDULER.get().finishUpcallFiber(stale);
+    } catch (RuntimeException | Error ignored) {
+      // Best effort: the slot is cleared either way.
+    }
+  }
+
   private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
     // P2-5: C ran immediately before this upcall entry; mark then drain.
     markCStdioDirty();
@@ -5588,7 +5918,26 @@ public final class MallocOps {
       System.err.flush();
       System.exit(1);
     }
-    Fiber sub = subSched.newUpcallFiber();
+    // W21-4: outermost callback reuses the carrier pool fiber; a nested
+    // re-entrant callback observes inUse and takes the exact legacy path.
+    PooledUpcall slot = UPCALL_POOL.get();
+    Fiber sub;
+    boolean pooled;
+    if (!slot.inUse) {
+      Fiber reuse = checkoutUpcallFiber(subSched, slot);
+      if (reuse != null) {
+        sub = reuse;
+        upcallPoolHits++;
+      } else {
+        sub = subSched.newUpcallFiber();
+        slot.fiber = sub;
+      }
+      slot.inUse = true;
+      pooled = true;
+    } else {
+      sub = subSched.newUpcallFiber();
+      pooled = false;
+    }
     Fiber prevBound = DeviceErrno.bindFiber(sub);
     try {
       Object val = closure;
@@ -5603,18 +5952,29 @@ public final class MallocOps {
         }
         val = sub.r[0];
       }
-      for (Object arg : boxedArgs) {
-        if (val instanceof Info info && info.kind == Abi.FUNCTION) {
-          val = Pap.ofFunction(info);
-        }
-        sub.pushInfo(Stop.frame(0, 1));
-        int st = Apply.applyRef(sub, val, arg);
-        int rc = runApplyStatus(sub, subSched, st);
+      int directStatus = tryDirectUpcall(sub, val, boxedArgs);
+      if (directStatus != Integer.MIN_VALUE) {
+        upcallDirectHits++;
+        int rc = runApplyStatus(sub, subSched, directStatus);
         if (rc != Abi.DONE) {
           propagateSubAbort(sub, subSched, callingFiber);
           return null;
         }
         val = sub.r[0];
+      } else {
+        for (Object arg : boxedArgs) {
+          if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+            val = Pap.ofFunction(info);
+          }
+          sub.pushInfo(Stop.frame(0, 1));
+          int st = Apply.applyRef(sub, val, arg);
+          int rc = runApplyStatus(sub, subSched, st);
+          if (rc != Abi.DONE) {
+            propagateSubAbort(sub, subSched, callingFiber);
+            return null;
+          }
+          val = sub.r[0];
+        }
       }
       if (val instanceof Thunk || val instanceof ApStack) {
         int rc = forceThunk(sub, subSched, val);
@@ -5648,7 +6008,11 @@ public final class MallocOps {
       return val;
     } finally {
       DeviceErrno.unbindFiber(prevBound);
-      subSched.finishUpcallFiber(sub);
+      if (pooled) {
+        checkinUpcallFiber(subSched, sub, slot);
+      } else {
+        subSched.finishUpcallFiber(sub);
+      }
       // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
       // putchar FFI); drain before returning to native C.
       flushCStdioIfNeeded();
@@ -5851,6 +6215,15 @@ public final class MallocOps {
     } else if (con instanceof Con.W1R2 w1r2) {
       refs.add(w1r2.r0);
       refs.add(w1r2.r1);
+    } else if (con instanceof Con.W1R3 w1r3) {
+      refs.add(w1r3.r0);
+      refs.add(w1r3.r1);
+      refs.add(w1r3.r2);
+    } else if (con instanceof Con.W1R4 w1r4) {
+      refs.add(w1r4.r0);
+      refs.add(w1r4.r1);
+      refs.add(w1r4.r2);
+      refs.add(w1r4.r3);
     } else if (con instanceof Con.W2R1 w2r1) {
       refs.add(w2r1.r0);
     } else if (con instanceof Con.W2R2 w2r2) {

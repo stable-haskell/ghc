@@ -329,7 +329,10 @@ public final class PapSpecializer {
       }
       if (r0 instanceof Con) {
         // Scalar wrappers carry no reference fields: never dictionaries.
-        if (r0 instanceof Con.C0 || r0 instanceof Con.W1 || r0 instanceof Con.W2) {
+        // (W21-1: W3/W4 are word-only too; they were ConN-with-no-refs,
+        // hence null, before the cliff shapes landed.)
+        if (r0 instanceof Con.C0 || r0 instanceof Con.W1 || r0 instanceof Con.W2
+            || r0 instanceof Con.W3 || r0 instanceof Con.W4) {
           return null;
         }
         if (r0 instanceof Con.ConN cn) {
