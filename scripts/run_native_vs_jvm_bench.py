@@ -128,7 +128,11 @@ def select_cells(manifest: dict, *, tier: str, only: list[str]) -> list[dict]:
     A full 25-family, three-runtime, multi-optimization campaign exceeds one
     shard; selection keeps every launch inside the bounded schedule.
     """
-    wanted_tiers = {1, 2, 3, 4} if tier == "all" else {int(tier)}
+    wanted_tiers = (
+        {1, 2, 3, 4}
+        if tier == "all"
+        else {int(part) for part in tier.split(",") if part}
+    )
     only_set = set(only or [])
     cells = []
     for family in manifest["families"]:
@@ -229,6 +233,34 @@ def load_reuse_native(
             blocks = int(entry.get("native_blocks", 0) or 0)
         except (TypeError, ValueError):
             blocks = 0
+        try:
+            jvm_blocks = int(entry.get("jvm_blocks", 0) or 0)
+        except (TypeError, ValueError):
+            jvm_blocks = 0
+        key = (
+            str(benchmark),
+            str(variant),
+            str(entry.get("mode", "")),
+            str(entry.get("opt_level", entry.get("opt", ""))),
+        )
+        if (
+            blocks == 0
+            and jvm_blocks == 0
+            and entry.get("classification") == "unresolved"
+        ):
+            # Cold-only cells (e.g. Tier-4 compile-module-graph /
+            # self-compile-hello) record 0 blocks on both sides under
+            # --tier all --mode warm; preserve that fact so warm A/B
+            # --reuse-native-from runs do not reject the campaign while
+            # crashed native cells (jvm_blocks > 0, native_blocks < 2)
+            # still fail closed.
+            native_by_key.setdefault(key, {
+                "native_mean_ns": None,
+                "native_blocks": 0,
+                "unpaired_zero_blocks": True,
+                "input_manifest_sha256": entry.get("input_manifest_sha256"),
+            })
+            continue
         if (
             not isinstance(mean_ns, (int, float))
             or isinstance(mean_ns, bool)
@@ -237,17 +269,11 @@ def load_reuse_native(
             or blocks < 2
         ):
             continue
-        key = (
-            str(benchmark),
-            str(variant),
-            str(entry.get("mode", "")),
-            str(entry.get("opt_level", entry.get("opt", ""))),
-        )
-        native_by_key.setdefault(key, {
+        native_by_key[key] = {
             "native_mean_ns": float(mean_ns),
             "native_blocks": blocks,
             "input_manifest_sha256": entry.get("input_manifest_sha256"),
-        })
+        }
     seed = None
     if isinstance(env, dict) and isinstance(env.get("seed"), int):
         seed = int(env["seed"])
@@ -1423,8 +1449,10 @@ def build_parser() -> argparse.ArgumentParser:
     # self-compile-hello) and --compile campaigns reuse the persistent ghcd
     # daemon and the warm full-backend batch JVM (warmed before the timed
     # region) instead of cold-spawning per module.
-    parser.add_argument("--tier", default="1", choices=["1", "2", "3", "4", "all"],
-                        help="benchmark tier subset (default: 1; tier 4 runs "
+    parser.add_argument("--tier", default="1",
+                        choices=["1", "2", "3", "4", "1,2", "1,2,3", "all"],
+                        help="benchmark tier subset (default: 1; '1,2,3' "
+                        "selects all warm-capable runtime tiers; tier 4 runs "
                         "the compile-module-graph and self-compile-hello "
                         "cells through the warm persistent compilers)")
     parser.add_argument("--only", default="", help="comma-separated family IDs")
@@ -2876,24 +2904,25 @@ def main(argv: list[str] | None = None) -> int:
                 recorded = reuse_native[
                     (cell["id"], cell["variant"], mode, args.opt)
                 ]
-                live_vals = list(_eligible_fork_map(
-                    samples_by_cell[ck].get("native", [])
-                ).values())
-                reuse_live_means[ck] = (
-                    sum(live_vals) / len(live_vals)
-                    if live_vals else None
-                )
-                samples_by_cell[ck]["native"] = [
-                    {
-                        "fork": fork,
-                        "value": recorded["native_mean_ns"],
-                        "censored": False,
-                        "eligible": True,
-                        "loadavg_1m": None,
-                        "native_reused": True,
-                    }
-                    for fork in range(recorded["native_blocks"])
-                ]
+                if not recorded.get("unpaired_zero_blocks"):
+                    live_vals = list(_eligible_fork_map(
+                        samples_by_cell[ck].get("native", [])
+                    ).values())
+                    reuse_live_means[ck] = (
+                        sum(live_vals) / len(live_vals)
+                        if live_vals else None
+                    )
+                    samples_by_cell[ck]["native"] = [
+                        {
+                            "fork": fork,
+                            "value": recorded["native_mean_ns"],
+                            "censored": False,
+                            "eligible": True,
+                            "loadavg_1m": None,
+                            "native_reused": True,
+                        }
+                        for fork in range(recorded["native_blocks"])
+                    ]
             if args.calibrate:
                 missing_key = f"{cell['id']}:{cell['variant']}"
                 if missing_key not in calibrated:

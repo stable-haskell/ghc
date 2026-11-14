@@ -3035,6 +3035,59 @@ class ReuseNativeCampaignTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("no recorded native cell", err.getvalue())
 
+    def test_reuse_native_allows_cold_only_zero_block_cells_but_rejects_crashed_native(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            reuse_path = tmp_path / "warm-all-summary.json"
+            reuse_path.write_text(
+                json.dumps({
+                    "environment": {"seed": 0},
+                    "cells": [
+                        {
+                            "benchmark": "compile-module-graph",
+                            "variant": "default",
+                            "mode": "warm-jit",
+                            "opt_level": "O1",
+                            "native_blocks": 0,
+                            "jvm_blocks": 0,
+                            "native_mean_ns": None,
+                            "classification": "unresolved",
+                            "input_manifest_sha256": "abc123",
+                        },
+                        {
+                            "benchmark": "fib",
+                            "variant": "default",
+                            "mode": "warm-jit",
+                            "opt_level": "O1",
+                            "native_blocks": 0,
+                            "jvm_blocks": 3,
+                            "native_mean_ns": None,
+                            "classification": "unresolved",
+                            "input_manifest_sha256": "def456",
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            native_by_key, _ = bench_runner.load_reuse_native(reuse_path)
+            self.assertIn(
+                ("compile-module-graph", "default", "warm-jit", "O1"),
+                native_by_key,
+            )
+            self.assertTrue(
+                native_by_key[
+                    ("compile-module-graph", "default", "warm-jit", "O1")
+                ].get("unpaired_zero_blocks")
+            )
+            self.assertNotIn(
+                ("fib", "default", "warm-jit", "O1"),
+                native_by_key,
+            )
+            manifest = bench_runner.load_manifest()
+            t123 = bench_runner.select_cells(manifest, tier="1,2,3", only=[])
+            self.assertEqual(len(t123), 35)
+            self.assertTrue(all(c["tier"] in (1, 2, 3) for c in t123))
+
 
 if __name__ == "__main__":
     unittest.main()
