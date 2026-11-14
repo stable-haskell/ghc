@@ -519,19 +519,17 @@ final class PureWorkerLowering {
       Map.entry("fnmaddFloat#",
           new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
       Map.entry("fnmsubFloat#",
-          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
-      // W19-1: constant-divisor quot/rem (the divisor literal is checked in
-      // Scan.primOp; the emitter lowers via EmitterSupport magic/pow2).
-      Map.entry("quotInt#",
-          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
-      Map.entry("remInt#",
-          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0))
       // Note: quotRemInt#/quotRemWord# stay refused (two results; the value
       // evaluator lowers exactly one stack value).
-      Map.entry("quotWord#",
-          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
-      Map.entry("remWord#",
-          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)));
+      //
+      // W19-1/W20-4 union: the INT/WORD quot/rem keys stay single DIV
+      // entries (general guarded division). A site whose divisor is a pure
+      // constant takes the W19-1 DIVCONST magic path instead (total, no
+      // abort cell): Scan.primOp skips the abort-cell flag and
+      // Emitter.primOp routes to constDiv. The old per-key DIVCONST entries
+      // were removed: duplicate keys crash Map.ofEntries at class init.
+      ));
 
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
   private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(
@@ -980,6 +978,77 @@ final class PureWorkerLowering {
     }
   }
 
+  /**
+   * W19-1/W20-4 union: word value of a numeric literal, or null. Single
+   * shared implementation for Scan admission and Emitter routing so a DIV
+   * site is classified identically on both sides (const divisor takes the
+   * total DIVCONST magic path with no abort cell; anything else takes the
+   * guarded DIV path). FP literals carry raw bits; only the {@code number}
+   * kind feeds divisors.
+   */
+  static Long litWordOrNull(Lit l) {
+    if ("double".equals(l.kind())) {
+      if (l.bits() == null) {
+        return null;
+      }
+      try {
+        return Long.parseUnsignedLong(l.bits(), 16);
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if ("float".equals(l.kind())) {
+      if (l.bits() == null) {
+        return null;
+      }
+      try {
+        return Long.parseLong(l.bits(), 16);
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if (!"number".equals(l.kind())) {
+      return null;
+    }
+    try {
+      if ("int".equals(l.type()) || "int64".equals(l.type())) {
+        return Long.parseLong(l.value());
+      }
+      if ("word".equals(l.type()) || "word64".equals(l.type())) {
+        return Long.parseUnsignedLong(l.value());
+      }
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * W19-1/W20-4 union: whether a DIV site takes the total DIVCONST path: an
+   * INT/WORD lane with a nonzero literal divisor (powers of two only on
+   * WORD lanes, where the emitter uses the shift/mask chain).
+   */
+  static boolean isConstDivisorSite(OpE op, PrimDef def) {
+    if (def.in0() != Rep.Kind.INT && def.in0() != Rep.Kind.WORD) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2) {
+      return false;
+    }
+    Arg a = op.args().get(1);
+    if (!(a instanceof LitArg la) || la.lit() == null) {
+      return false;
+    }
+    Long w = litWordOrNull(la.lit());
+    if (w == null || w == 0L) {
+      return false;
+    }
+    if (def.in0() == Rep.Kind.WORD) {
+      return Long.bitCount(w) == 1;
+    }
+    return true;
+  }
+
   /** One body scan: purity plus whether any call was seen. */
   private static final class Scan {
     final Map<String, Closure> fns;
@@ -1364,7 +1433,10 @@ final class PureWorkerLowering {
       // W20-4: a guarded division needs the worker abort channel; record it
       // so the verdict can select the abort-carrying $pure shape (a $pureRec
       // worker carries its own cell, so the flag is harmless there).
-      if (ok && def.cat() == PrimCat.DIV) {
+      // W19-1/W20-4 union: a DIV site with a pure-const divisor takes the
+      // total DIVCONST path (no abort cell needed) — skip the flag exactly
+      // when Emitter.primOp will route to constDiv (same shared predicate).
+      if (ok && def.cat() == PrimCat.DIV && !isConstDivisorSite(op, def)) {
         sawGuarded = true;
       }
       return ok;
@@ -2465,7 +2537,18 @@ final class PureWorkerLowering {
             throw new Codegen.Failure("pure worker: bad primop " + name);
           }
         }
-        case DIV -> divOp(op);
+        case DIV -> {
+          // W19-1/W20-4 union: a DIV site with a pure-const divisor takes
+          // the total magic path (constDiv proves the literal itself, so no
+          // abort cell is needed); anything else takes the guarded path
+          // (divOp throws without an abort channel, which Scan guarantees
+          // by setting sawGuarded on exactly the non-const sites).
+          if (isConstDivisorSite(op, def)) {
+            constDiv(op, def);
+          } else {
+            divOp(op);
+          }
+        }
         case CMP -> {
           // W19-1: FP comparisons use dcmpl/dcmpg/fcmpl/fcmpg with the same
           // NaN polarity as the bit-lane families (see FloatLaneLowering).
