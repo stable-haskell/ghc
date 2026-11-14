@@ -277,6 +277,57 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`SP_SINGLE_FIBER_UNBOUNDED` fuel/alloc elision + `<325B` `$direct` "
         "outlining + `Dispatcher` `pollFlags`, default Leyden `-XX:AOTCache`."
     ),
+    "wave-20": (
+        "Zero-volatile `ByteArray` `long[] words` scalar fast path + `BigNatOps` "
+        "direct limbs & Toom-3, `invokedynamic` `FfiDowncallBootstrap` + inline "
+        "`checkPostCall` + small `memcmp`/`memcpy` intrinsics, lock-free single-"
+        "carrier `Thunk.publish` + guarded `quot`/`rem` `OptimisticEval`, "
+        "`ISSpec` bitwise/mod & ASCII `show` consumer fusion, unpoisoned `$pure`/"
+        "`$pureRec` 64-bit/narrow/carry/quot ops, hoisted `NativeSegment` loop "
+        "validation, cached `ALLOW_USER_FFI` + `Info.isUnwindSpecial` + `Pap` "
+        "chain coalescing."
+    ),
+    "wave-21": (
+        "Flat `Con.W1R3`/`W1R4`/`W3`/`W4` shapes + zero-reclone `ConN` + escape-"
+        "aware `boxCharW1`/`boxIntW1` + depth-1 `allowInlineCase`, SHA-256 "
+        "content-addressed macOS AMFI native-asset cache + prefix-filtered "
+        "`Main.readJar`, single-waiter `MVar` handoff + epoch-cached "
+        "`listThreads#` + prefix `StmTxn.reset` + direct `byte[]` `VarHandle` "
+        "atomics, pooled upcall `Fiber` + un-vararged FFI adapters + frozen "
+        "`HsArray` plain loads, loop-invariant `$pureRec` ref specialization + "
+        "binary-call guard amortization + `ComprehensionSumLowering`."
+    ),
+    "wave-22": (
+        "`boot-archive` re-exported with `--frontend-cotune`, promoted "
+        "`boundedDirectTail` (`ISO-02a`) + `singleEntryThunk` & `selectorThunk` "
+        "(`ISO-03`) + Leyden `BigNat` warmup (`W22A`), plus post-`Loader.check` "
+        "`java.lang.classfile` `condy` constant folding of `cons[]`/`infos[]`/"
+        "`statics[]` & cross-module static worker devirtualization (`W22B`)."
+    ),
+    "wave-23": (
+        "Dedicated static `$unboxed` sibling worker ABI (`<=4` scalar + `<=2` "
+        "ref lanes via `Capability` scratch registers) + multi-result unboxed-"
+        "tuple `(# a, b #)` admission into `$pure` and `$pureRec` without "
+        "polymorphic `Code.run` return bloat."
+    ),
+    "wave-24": (
+        "Generalized bounded-depth `$jvmDirect` (`MAX_JVM_DIRECT_DEPTH=64`) "
+        "structured recursion over strict/WHNF ADTs, `ByteArray`, and `HsArray` "
+        "with inline `Con.tag` switches and $O(1)$-bounded explicit `Fiber` "
+        "fallback."
+    ),
+    "wave-25": (
+        "Default `-O1`/`-O2` frontend co-tuning + `-funbox-small-strict-fields` "
+        "(including `boot-archive` re-export) + wide flat sealed `Con` shapes "
+        "(`W3R1`, `R5..R8`) + peephole-clean `double`/`float` constructor lanes."
+    ),
+    "wave-26": (
+        "Dispatch-observed non-CAS single-cap `Thunk` claim + flat `Pap` "
+        "(`ISO-05`) + `TMC` (`ISO-06` `map`/`filter`/`++`/`replicate`) + "
+        "`Double`/nested stream deforestation (`W26A`), plus allocation-free "
+        "1-2 limb `BigNat` `div`/`mod` + cold switch-arm outlining curing the "
+        "Graal huge-method compile cliff (`W26B`)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
