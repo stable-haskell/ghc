@@ -73,6 +73,13 @@ public final class MutVar {
    * {@link #compareAndExchange}, whose holder-transparent match could commit against a different
    * raw cell than the captured {@code old}.
    *
+   * <p>W19-2 allocation audit: the result pair is allocated exactly once, on the
+   * winning CAS only (a contended retry allocates just its two losing capture
+   * thunks, which are semantically required to be fresh per attempt). The sole
+   * in-tree caller ({@code MutVarFamily}'s {@code atomicModifyMutVar2#}
+   * emitter) unpacks slots {@code [0]} and {@code [1]} immediately with no
+   * intervening safe point, so no caller-side copy or scratch slot is needed.
+   *
    * @return {@code {old, z}}: the raw previous cell contents and the shared application thunk
    *     ({@code z} is also the installed selector's argument).
    */

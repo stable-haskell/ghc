@@ -48,9 +48,11 @@ public final class JarMain {
     // returned, so any signal delivery attempt already ran inside it; a
     // real signal died first and never reaches here, while a surviving
     // fallback (the helper's 255) still flushes. C flush first, then the
-    // Java streams, mirroring Main.main; the C result is discarded and
-    // the requested status is preserved.
+    // coalesced stdout drain (already done in runIo; a no-op when empty),
+    // then the Java streams, mirroring Main.main; the C result is discarded
+    // and the requested status is preserved.
     Main.flushLibcStdioForProcessExit();
+    DeviceWrite.flushStdout();
     System.out.flush();
     System.err.flush();
     StartupTimings.finish(status);

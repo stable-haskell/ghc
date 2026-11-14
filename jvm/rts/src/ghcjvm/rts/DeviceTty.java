@@ -64,6 +64,9 @@ public final class DeviceTty {
       DeviceErrno.set(DeviceErrno.EBADF);
       return 0L;
     }
+    // W19-2: an isatty probe observes a drained stdout (the query itself
+    // sets errno appropriately below, so the flush never leaks errno).
+    DeviceWrite.flushStdout();
     FileChannel ch = channelFor(fd);
     if (!ch.isOpen()) {
       // Closed after startup through its own channel, the only way this

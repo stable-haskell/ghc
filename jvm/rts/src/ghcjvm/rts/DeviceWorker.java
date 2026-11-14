@@ -95,6 +95,18 @@ public final class DeviceWorker {
     };
   }
 
+  /**
+   * Whether the fd-1 lane can still take work (W19-2: the stdout buffer
+   * bypasses coalescing onto the direct path when the lane is dead, so a
+   * small write fails promptly with the named error instead of buffering
+   * a byte that can never drain — DV6-4). Mirrors {@code submitAndAwait}'s
+   * pre-check exactly.
+   */
+  static boolean isOutLaneDead() {
+    WorkerLane lane = OUT_LANE;
+    return lane.death != null || !lane.worker.isAlive();
+  }
+
   /** A lane's FIFO queue and its owning daemon worker. */
   private static final class WorkerLane {
     /** Lock-free FIFO of pending tasks for this lane. */
