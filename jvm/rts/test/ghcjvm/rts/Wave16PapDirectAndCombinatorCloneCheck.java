@@ -71,6 +71,7 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
     papDirectEphemeralNotRetained();
     papDirectProfilerQuiescence();
     combinatorExtract();
+    combinatorExtractDictIdentity();
     combinatorStepClones();
     combinatorEphemeralNotRetained();
     combinatorCapAndUnload();
@@ -804,7 +805,7 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
 
   // --------------------------------------------- combinator codes
 
-  /** Dictionary-dispatch combinator: {@code comb(methodPap, arg)}. */
+  /** Dictionary-dispatch combinator: {@code comb(dict, arg)}. */
   public static final class CombCode extends Code {
     static Object seenFirst;
     static Object seenSecond;
@@ -936,16 +937,104 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
   private static final CombCode COMB = new CombCode();
   private static final StepCode STEP = new StepCode();
   private static final StepCloneCode CLONE = new StepCloneCode();
+  private static final DictCombCode DICTCOMB = new DictCombCode();
+
+  /**
+   * Real dictionary-consuming combinator: casts {@code r0} to {@link Con}
+   * and invokes {@code dict.ref(0)}, exactly as compiled STG dictionary
+   * code does. Under the EXTRACT {@code r0} corruption this cast threw
+   * {@link ClassCastException} (or silently consumed a {@link Pap} where a
+   * {@link Con} was expected) on every post-hot FAST call.
+   */
+  public static final class DictCombCode extends Code {
+    static Object seenDict;
+    static Object seenMethod;
+    static Object seenArg;
+    static int calls;
+
+    static void reset() {
+      seenDict = null;
+      seenMethod = null;
+      seenArg = null;
+      calls = 0;
+    }
+
+    public int b60$direct(Fiber f, Object first, Object second) {
+      Con dict = (Con) first;
+      Pap m = (Pap) dict.ref(0);
+      seenDict = dict;
+      seenMethod = m;
+      seenArg = second;
+      calls++;
+      int st = DictStepCode.CODE.b61$direct(f, second);
+      if (st != Abi.RETURN) {
+        f.r[0] = "w16-c60-badstep";
+        return st;
+      }
+      f.r[0] = "w16-c60";
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int runDirectR2(int label, Fiber f, Object r0, Object r1) {
+      if (label == 60) {
+        return b60$direct(f, r0, r1);
+      }
+      return super.runDirectR2(label, f, r0, r1);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
+
+  /** Dictionary method invoked through the extracted {@code dict.ref(0)}. */
+  public static final class DictStepCode extends Code {
+    static final DictStepCode CODE = new DictStepCode();
+    static Object seenX;
+    static int calls;
+
+    static void reset() {
+      seenX = null;
+      calls = 0;
+    }
+
+    public int b61$direct(Fiber f, Object x) {
+      seenX = x;
+      calls++;
+      f.r[0] = "w16-s61";
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new UnsupportedOperationException("probe");
+    }
+  }
 
   // --------------------------------------------- dictionary-method extraction
 
   /**
    * A hot {@code Pap(combinator, r0 = dict)} pattern synthesizes an
    * {@code EXTRACT} clone that dispatches straight to the combinator's
-   * {@code $direct} entry with the extracted method Pap: post-hot
-   * {@code tryEnterRef} answers {@code RETURN} in fast mode (never a register
-   * bounce; the {@code CONTINUE} register fallback in default mode), while
-   * mismatched dictionaries/steps fall back with {@code MISS}.
+   * {@code $direct} entry with the {@link Con} dictionary itself at
+   * reference ordinal 0 (matching {@link Pap#enterWithRef} and the
+   * non-FAST register path, which installs {@code f.r[0] == dict}):
+   * post-hot {@code tryEnterRef} answers {@code RETURN} in fast mode
+   * (never a register bounce; the {@code CONTINUE} register fallback in
+   * default mode), while mismatched dictionaries/steps fall back with
+   * {@code MISS}.
    */
   private static void combinatorExtract() throws Throwable {
     Info combFun = funInfo("w16-comb", COMB, 30, 0, 2, 2);
@@ -980,14 +1069,15 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
                 CombinatorSpecializer.Kind.EXTRACT, combFun, dictInfo, 0, methodFun)
             >= PapSpecializer.HOT_THRESHOLD);
     // Post-hot: tryEnterRef prefers the extraction clone over the
-    // shared-class path, calling comb(methodPap, marker).
+    // shared-class path, calling comb(dict, marker) (referential
+    // transparency with the non-FAST register path below).
     CombCode.reset();
     Fiber f2 = fiber();
     f2.next = null;
     int st = PapSpecializer.tryEnterRef(f2, pap, marker);
     if (FAST) {
       check("w16-ext-return", st == Abi.RETURN);
-      check("w16-ext-lanes", CombCode.seenFirst == methodPap && CombCode.seenSecond == marker
+      check("w16-ext-lanes", CombCode.seenFirst == dict && CombCode.seenSecond == marker
           && CombCode.calls == 1);
       check("w16-ext-no-bounce", f2.next == null);
     } else {
@@ -1033,6 +1123,59 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
     check("w16-ext-shape-hidden", clazz.isHidden());
     check("w16-ext-shape-loader", clazz.getClassLoader()
         == CombinatorSpecializer.class.getClassLoader());
+  }
+
+  /**
+   * Referential-transparency regression for EXTRACT {@code r0}: a real
+   * dictionary-consuming combinator (casts {@code r0} to {@link Con},
+   * extracts and invokes {@code dict.ref(slot)}) runs past {@link
+   * PapSpecializer#HOT_THRESHOLD} plus 50 calls through {@link
+   * PapSpecializer#tryEnterRef}. Pre-fix, every post-hot FAST call threw
+   * {@link ClassCastException} (the clone substituted the method {@link Pap}
+   * for the {@link Con} dictionary); post-fix both modes agree with {@link
+   * Pap#enterWithRef} ({@code r0 == dict}).
+   */
+  private static void combinatorExtractDictIdentity() throws Throwable {
+    Info combFun = funInfo("w16-dict-comb", DICTCOMB, 60, 0, 2, 2);
+    Info methodFun = funInfo("w16-dict-method", DictStepCode.CODE, 61, 0, 1, 1);
+    Info dictInfo = Info.constructor("W16DictCombDict", 1, new byte[] {Abi.REP_REF});
+    Pap methodPap = Pap.ofFunction(methodFun);
+    Con dict = new Con.R1(dictInfo, methodPap);
+    Pap pap = (Pap) Pap.ofFunction(combFun).applyRef(dict);
+    Object marker = new Object();
+    for (int i = 0; i < PapSpecializer.HOT_THRESHOLD + 50; i++) {
+      Fiber g = fiber();
+      int st = PapSpecializer.tryEnterRef(g, pap, marker);
+      if (!scalarHotOk(st)) {
+        throw new AssertionError("w16-dict i=" + i + " status=" + st);
+      }
+      if (FAST && st == Abi.RETURN && !"w16-c60".equals(g.r[0])) {
+        throw new AssertionError("w16-dict i=" + i + " result=" + g.r[0]);
+      }
+    }
+    check("w16-dict-clone",
+        CombinatorSpecializer.hiddenClassFor(
+                CombinatorSpecializer.Kind.EXTRACT, combFun, dictInfo, 0, methodFun)
+            != null);
+    DictCombCode.reset();
+    DictStepCode.reset();
+    Fiber f2 = fiber();
+    f2.next = null;
+    int st = PapSpecializer.tryEnterRef(f2, pap, marker);
+    if (FAST) {
+      check("w16-dict-return", st == Abi.RETURN);
+      // FAST agrees with !FAST: r0 is the Con dictionary itself.
+      check("w16-dict-r0", DictCombCode.seenDict == dict);
+      check("w16-dict-method", DictCombCode.seenMethod == methodPap
+          && DictStepCode.seenX == marker && DictStepCode.calls == 1);
+      check("w16-dict-arg", DictCombCode.seenArg == marker && DictCombCode.calls == 1);
+      check("w16-dict-result", "w16-c60".equals(f2.r[0]));
+      check("w16-dict-no-bounce", f2.next == null);
+    } else {
+      check("w16-dict-return", st == Abi.CONTINUE);
+      check("w16-dict-regs", f2.next == combFun && f2.r[0] == dict && f2.r[1] == marker
+          && DictCombCode.calls == 0);
+    }
   }
 
   // --------------------------------------------- step-clone templates
@@ -1294,7 +1437,7 @@ public final class Wave16PapDirectAndCombinatorCloneCheck {
     int st = CombinatorSpecializer.tryExtractRef(f, freshPap, marker);
     if (FAST) {
       check("w16-eph-live", st == Abi.RETURN);
-      check("w16-eph-lanes", CombCode.seenFirst == methodPap && CombCode.seenSecond == marker);
+      check("w16-eph-lanes", CombCode.seenFirst == fresh && CombCode.seenSecond == marker);
     } else {
       check("w16-eph-live", st == CombinatorSpecializer.MISS);
       check("w16-eph-lanes", CombCode.calls == 0);

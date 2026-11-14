@@ -310,6 +310,8 @@ def discover_nofib_root(explicit: str | Path | None = None) -> Path:
             return candidate / "nofib"
         raise FileNotFoundError(f"nofib tree not found under --nofib-root {candidate}")
     patterns = (
+        "/nix/store/*-ghc-9.14*-raw-src/nofib",
+        "/nix/store/*-ghc-9.14*-source/nofib",
         "/nix/store/*-ghc-*-raw-src/nofib",
         "/nix/store/*-ghc-*-source/nofib",
     )

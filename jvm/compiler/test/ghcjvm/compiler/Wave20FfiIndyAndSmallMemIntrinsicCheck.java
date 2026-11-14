@@ -1017,6 +1017,45 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
     // The NUL terminator itself reads as 0.
     Addr ab = Addr.staticBytes(new byte[] {'a', 'b'});
     check("w20-memcmp-static-nul", memcmpCall(ab, ab, 3) == 0L, "NUL self-compare nonzero");
+    // W20-HF2: non-zero token offset via plusAddr# over a STATIC table (e.g.
+    // Data.ByteString.singleton1 + 10# == '\n' in shootout/fasta): byte, word,
+    // bulk (>64B), and NUL-terminated slices must honour Addr.token, never read
+    // from index 0.
+    byte[] table = new byte[256];
+    for (int i = 0; i < 256; i++) {
+      table[i] = (byte) i;
+    }
+    Addr tableAddr = Addr.staticBytes(table);
+    NativeSegment nlSeg = new NativeSegment(80);
+    try {
+      memcpyCall(nlSeg.addr(0), tableAddr.plus(10), 1);
+      check("w20-memcpy-static-plus10-nl", nlSeg.getByte(0) == (byte) '\n',
+          "singleton1+10 copied " + nlSeg.getByte(0) + ", want 10 ('\\n')");
+      memcpyCall(nlSeg.addr(0), tableAddr.plus(37), 9);
+      boolean wordSliceOk = true;
+      for (int i = 0; i < 9; i++) {
+        wordSliceOk &= nlSeg.getByte(i) == (byte) (37 + i);
+      }
+      check("w20-memcpy-static-plus37-word", wordSliceOk, "STATIC plus37 9B copy mismatch");
+      memcpyCall(nlSeg.addr(0), tableAddr.plus(100), 70);
+      boolean bulkSliceOk = true;
+      for (int i = 0; i < 70; i++) {
+        bulkSliceOk &= nlSeg.getByte(i) == (byte) (100 + i);
+      }
+      check("w20-memcpy-static-plus100-bulk", bulkSliceOk, "STATIC plus100 70B bulk copy mismatch");
+      check("w20-memcmp-static-plus100-bulk",
+          memcmpCall(nlSeg.addr(0), tableAddr.plus(100), 70) == 0L,
+          "STATIC plus100 70B memcmp mismatch");
+      memcpyCall(nlSeg.addr(0), tableAddr.plus(250), 7);
+      boolean nulTailOk = nlSeg.getByte(6) == 0;
+      for (int i = 0; i < 6; i++) {
+        nulTailOk &= nlSeg.getByte(i) == (byte) (250 + i);
+      }
+      check("w20-memcpy-static-plus250-nultail", nulTailOk,
+          "STATIC plus250 NUL-tail copy mismatch");
+    } finally {
+      nlSeg.close();
+    }
     System.out.println("ok w20-memcmp-heap-static-sweep (" + checked + " compares)");
   }
 
