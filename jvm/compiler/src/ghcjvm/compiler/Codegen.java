@@ -8320,6 +8320,12 @@ final class Codegen {
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // W19-2 fused CString unpack / Latin-1 Char predicates (bulk spine and
+    // foldr driver via RTS CStringOps, tables via CharPredTables; the
+    // reference body stays as the miss target). Fail-closed inside.
+    if (!own && CStringIntrinsic.emitCallSiteIfApplicable(this, f, top, callee, vals, k, m)) {
+      return;
+    }
     if (k instanceof Tail && m.scc != null) {
       int sccState = own ? m.scc.plan().indexOf(f.key()) : -1;
       if (sccState >= 0) {

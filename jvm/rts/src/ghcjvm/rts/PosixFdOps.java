@@ -353,6 +353,11 @@ public final class PosixFdOps {
    */
   public static long read(long fd, Addr buf, long count) {
     MallocOps.flushCStdioIfNeeded();
+    if (fd == 0L) {
+      // W19-2: prompts precede blocking input — drain buffered stdout
+      // before any stdin read (cheap no-op when nothing is buffered).
+      DeviceWrite.flushStdout();
+    }
     MethodHandle h = handle(READ, "read");
     int ifd = checkedFd(fd, "read");
     MemorySegment dst = storageSlice(buf, count, "read", true);
@@ -387,6 +392,12 @@ public final class PosixFdOps {
     MethodHandle h = handle(WRITE, "write");
     int ifd = checkedFd(fd, "write");
     MemorySegment src = storageSlice(buf, count, "write", false);
+    if (ifd == 1) {
+      // W19-2: stdout coalescing — validation above already ran with the
+      // exact legacy refusals (null/non-NATIVE/overrun); the buffered
+      // copy keeps the same return contract.
+      return DeviceWrite.writeStdoutNative(src, count);
+    }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       long rc = (long) h.invokeExact(state, ifd, src, count);
@@ -440,6 +451,11 @@ public final class PosixFdOps {
    */
   public static int close(long fd) {
     MallocOps.flushCStdioIfNeeded();
+    if (fd == 1L) {
+      // W19-2: closing stdout first drains the coalesced bytes (outside
+      // the lifecycle lock; a concurrent write races as in native code).
+      DeviceWrite.flushStdout();
+    }
     MethodHandle h = handle(CLOSE, "close");
     int ifd = checkedFd(fd, "close");
     synchronized (PosixFdTable.lifecycleLock()) {
@@ -501,6 +517,12 @@ public final class PosixFdOps {
    */
   public static int dup2(long oldfd, long newfd) {
     MallocOps.flushCStdioIfNeeded();
+    if (oldfd == 1L || newfd == 1L) {
+      // W19-2: replacing or aliasing fd 1 first drains the coalesced
+      // bytes so they land on the pre-dup2 target (outside the lifecycle
+      // lock; concurrent writes race as in native code).
+      DeviceWrite.flushStdout();
+    }
     MethodHandle h = handle(DUP2, "dup2");
     int iold = checkedFd(oldfd, "dup2 oldfd");
     int inew = checkedFd(newfd, "dup2 newfd");

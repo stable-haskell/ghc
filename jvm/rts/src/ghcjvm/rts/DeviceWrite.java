@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.Arrays;
 
@@ -53,6 +54,11 @@ import java.util.Arrays;
  * 1100 ms pipe / 810 ms null for the byte-wise write this replaced and
  * about 5 ms for the pre-regression direct channel write. No gate pins
  * this; the quote is the measurement.
+ *
+ * <p>W19-2 fd-1 coalescing: see the buffer note below. The per-call
+ * single-write contract above still holds for fd 2 and for every bypass
+ * (terminal, opt-out, buffer-empty large writes); small fd-1 writes to
+ * pipes/files coalesce and drain under the documented flush rules.
  */
 public final class DeviceWrite {
   private DeviceWrite() {}
@@ -85,21 +91,33 @@ public final class DeviceWrite {
       DeviceErrno.set(DeviceErrno.EBADF);
       return -1L;
     }
+    if (fd == 1L) {
+      // W19-2: stdout coalescing (see the buffer note on OUT_LOCK).
+      byte[] bytes = payload(addr, count);
+      if (bytes.length == 0) {
+        // A zero write accepts nothing and fails nowhere: C returns 0 with
+        // errno preserved. No syscall is needed (and none is made).
+        return 0L;
+      }
+      return writeStdout(bytes, 0, bytes.length);
+    }
+    // W19-2: stderr ordering — drain buffered stdout bytes first so they
+    // precede any stderr byte on the kernel timeline (the flush takes only
+    // OUT_LOCK, never while holding ERR_LOCK, so no lock cycle exists).
+    flushStdout();
     byte[] bytes = payload(addr, count);
     if (bytes.length == 0) {
       // A zero write accepts nothing and fails nowhere: C returns 0 with
       // errno preserved. No syscall is needed (and none is made).
       return 0L;
     }
-    FileChannel dst = fd == 1L ? OUT : ERR;
-    Object lock = fd == 1L ? OUT_LOCK : ERR_LOCK;
     // One FileChannel.write is one write(2), so the accepted count is
     // exact and a short write of at most PIPE_BUF bytes stays atomic.
     // The monitor still serializes whole calls, so a thread arriving
     // while another fills an undrained pipe blocks on entry (DV3F3-1)
     // and writes once the pipe drains. There is no flag dance: the flag
     // is only read, never cleared or restored.
-    synchronized (lock) {
+    synchronized (ERR_LOCK) {
       // Every write runs on the fd lane's worker thread, never on the
       // caller: a FileChannel.write on the calling thread would throw
       // ClosedByInterruptException and close fd 1/2 when the caller's
@@ -107,8 +125,7 @@ public final class DeviceWrite {
       // leaves a race where an interrupt arriving mid-write still closes
       // the shared channel. The worker thread is never interrupted, so
       // the channel stays open however the caller's flag is set.
-      DeviceWorker.Lane lane = fd == 1L ? DeviceWorker.Lane.OUT : DeviceWorker.Lane.ERR;
-      DeviceWorker.WriteOutcome outcome = DeviceWorker.write(lane, dst, bytes);
+      DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.ERR, ERR, bytes);
       if (outcome.failure() != null) {
         // The host accepted nothing reportable: C reports -1 here (EAGAIN
         // on a nonblocking-full pipe, EPIPE on a broken pipe), and the
@@ -126,6 +143,348 @@ public final class DeviceWrite {
       // Bytes accepted, all or short: C returns the count, errno preserved.
       return written;
     }
+  }
+
+  // ------------------------------------------------- W19-2 stdout buffering
+  //
+  // Small Haskell Handle writes to fd 1 (line-buffered NoFib text loops)
+  // used to cost one FFM/host write(2) per chunk. When fd 1 is not a
+  // terminal (a pipe or regular file, as in benchmarks and captures) and
+  // the {@code ghcjvm.rts.stdoutBuffer} property is not {@code "false"},
+  // up to 64 KiB coalesce in a plain Java buffer drained by the same lane
+  // worker with the same errno mapping. Flush rules (all cheap no-ops
+  // when the buffer is empty):
+  // <ul>
+  //   <li>before every fd-2 write (interleaved stdout/stderr ordering);</li>
+  //   <li>before every fd-0 read (prompts precede blocking input);</li>
+  //   <li>on {@code close}/{@code dup2} touching fd 1 and on {@code
+  //   isatty} for fd 0-2;</li>
+  //   <li>at RTS exit (runIo teardown, hsExit, JarMain) and at JVM exit
+  //   via a lazily-armed shutdown hook (covers forked probes that never
+  //   enter Main).</li>
+  // </ul>
+  // A terminal fd 1 (or the opt-out property) bypasses entirely: byte and
+  // syscall behavior is then exactly today's. Large writes (at least the
+  // buffer size with an empty buffer) also bypass with one native write
+  // and exact short/EAGAIN semantics, preserving the blocked-pipe
+  // backpressure the DV6 probes assert.
+
+  /** Coalescing capacity for fd 1 when buffering engages. */
+  static final int STDOUT_BUF_CAP = 65536;
+
+  /** Coalesced fd-1 bytes, allocated lazily on first buffered write. */
+  private static byte[] stdoutBuf;
+
+  /** Live prefix length of {@link #stdoutBuf}. Guarded by {@link #OUT_LOCK}. */
+  private static int stdoutLen;
+
+  /**
+   * Cached buffering decision (null until the first fd-1 write): buffer
+   * unless the opt-out property is set or fd 1 is a terminal. The
+   * {@code isatty} probe sets the device errno, so the decision saves and
+   * restores it; later writes reuse the bit with no probe and no errno
+   * contact.
+   */
+  private static volatile Boolean stdoutBuffered;
+
+  /** True once the JVM-exit drain hook is armed (lazily, with the buffer). */
+  private static volatile boolean stdoutHookArmed;
+
+  /**
+   * Native fd-1 channel writes issued (every {@code write(2)}, full or
+   * short). Guarded by {@link #OUT_LOCK}. The coalescing gate compares
+   * this across phases: buffered small writes issue hundreds, unbuffered
+   * issue one per call, independent of machine speed.
+   */
+  private static long directWriteCount;
+
+  /** False only under {@code -Dghcjvm.rts.stdoutBuffer=false}. */
+  private static boolean stdoutBufferProp() {
+    return !"false".equals(System.getProperty("ghcjvm.rts.stdoutBuffer"));
+  }
+
+  /** Whether fd-1 writes coalesce (decided once, errno-preserving). */
+  private static boolean bufferingStdout() {
+    Boolean b = stdoutBuffered;
+    if (b != null) {
+      return b.booleanValue();
+    }
+    synchronized (OUT_LOCK) {
+      b = stdoutBuffered;
+      if (b == null) {
+        int savedErrno = DeviceErrno.get();
+        boolean on;
+        try {
+          on = stdoutBufferProp() && DeviceTty.isatty(1L) == 0L;
+        } finally {
+          DeviceErrno.set(savedErrno);
+        }
+        stdoutBuffered = Boolean.valueOf(on);
+        b = Boolean.valueOf(on);
+      }
+      return b.booleanValue();
+    }
+  }
+
+  /**
+   * One native fd-1 write with the exact legacy contract (single channel
+   * write, short/EAGAIN mapping). Used for the bypass paths and for flush
+   * chunks. The caller holds {@link #OUT_LOCK}.
+   */
+  private static long directWrite1(byte[] src, int off, int len) {
+    byte[] bytes = (off == 0 && len == src.length) ? src : Arrays.copyOfRange(src, off, off + len);
+    directWriteCount++;
+    DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, bytes);
+    if (outcome.failure() != null) {
+      DeviceErrno.set(errnoFor(outcome.failure()));
+      return -1L;
+    }
+    int written = outcome.written();
+    if (written == 0) {
+      DeviceErrno.set(DeviceErrno.EAGAIN);
+      return -1L;
+    }
+    return written;
+  }
+
+  /**
+   * Drain the buffer with direct channel writes (caller holds {@link
+   * #OUT_LOCK}). True when empty afterwards; on host failure or EAGAIN the
+   * undrained remainder stays buffered, errno is set, and false returns
+   * (the triggering write reports {@code -1}, matching a host write that
+   * accepted nothing).
+   */
+  private static boolean flushLocked() {
+    while (stdoutLen > 0) {
+      byte[] chunk = Arrays.copyOfRange(stdoutBuf, 0, stdoutLen);
+      directWriteCount++;
+      DeviceWorker.WriteOutcome outcome = DeviceWorker.write(DeviceWorker.Lane.OUT, OUT, chunk);
+      if (outcome.failure() != null) {
+        DeviceErrno.set(errnoFor(outcome.failure()));
+        return false;
+      }
+      int written = outcome.written();
+      if (written <= 0) {
+        DeviceErrno.set(DeviceErrno.EAGAIN);
+        return false;
+      }
+      if (written >= stdoutLen) {
+        stdoutLen = 0;
+        return true;
+      }
+      int left = stdoutLen - written;
+      System.arraycopy(stdoutBuf, written, stdoutBuf, 0, left);
+      stdoutLen = left;
+    }
+    return true;
+  }
+
+  /** Ensure the buffer (and the JVM-exit drain hook) exist. */
+  private static void ensureStdoutBuf() {
+    if (stdoutBuf == null) {
+      stdoutBuf = new byte[STDOUT_BUF_CAP];
+      armShutdownFlush();
+    }
+  }
+
+  /** Arm the once-per-process JVM-exit drain (best-effort, never throws). */
+  private static void armShutdownFlush() {
+    if (stdoutHookArmed) {
+      return;
+    }
+    stdoutHookArmed = true;
+    try {
+      Runtime.getRuntime()
+          .addShutdownHook(new Thread(DeviceWrite::shutdownFlush, "ghcjvm-stdout-flush"));
+    } catch (IllegalStateException | SecurityException e) {
+      stdoutHookArmed = false;
+    }
+  }
+
+  /**
+   * JVM-exit drain: direct channel writes (the lane workers are daemon and
+   * may be gone), never throws, never blocks the hook with a stale errno.
+   * EPIPE and any failure are swallowed: the descriptor is dying with the
+   * process and there is no Haskell layer left to report to.
+   */
+  private static void shutdownFlush() {
+    try {
+      byte[] chunk;
+      synchronized (OUT_LOCK) {
+        if (stdoutBuf == null || stdoutLen == 0) {
+          return;
+        }
+        chunk = Arrays.copyOfRange(stdoutBuf, 0, stdoutLen);
+        stdoutLen = 0;
+      }
+      ByteBuffer bb = ByteBuffer.wrap(chunk);
+      while (bb.hasRemaining()) {
+        try {
+          if (OUT.write(bb) <= 0) {
+            break;
+          }
+        } catch (IOException e) {
+          break;
+        }
+      }
+    } catch (Throwable t) {
+      // Never fail JVM shutdown for buffered stdout.
+    }
+  }
+
+  /**
+   * Append {@code len} bytes at {@code src[off]} to the stdout buffer,
+   * flushing as needed. Returns {@code len} with errno preserved, or
+   * {@code -1} with errno set when a flush could not complete.
+   */
+  private static long bufferStdoutLocked(byte[] src, int off, int len) {
+    int at = off;
+    int remaining = len;
+    while (remaining > 0) {
+      int room = STDOUT_BUF_CAP - stdoutLen;
+      if (room == 0) {
+        if (!flushLocked()) {
+          return -1L;
+        }
+        room = STDOUT_BUF_CAP - stdoutLen;
+        if (room == 0) {
+          DeviceErrno.set(DeviceErrno.EAGAIN);
+          return -1L;
+        }
+      }
+      int take = Math.min(room, remaining);
+      System.arraycopy(src, at, stdoutBuf, stdoutLen, take);
+      stdoutLen += take;
+      at += take;
+      remaining -= take;
+    }
+    return (long) len;
+  }
+
+  /**
+   * fd-1 sink shared by {@link #write} and the raw-fd path: buffers small
+   * writes when coalescing engages, otherwise (terminal, opt-out, or a
+   * buffer-empty write of at least the buffer size) performs one native
+   * write with exact short/EAGAIN semantics. Zero lengths return 0 with
+   * no probe, no syscall, and no errno contact.
+   */
+  static long writeStdout(byte[] src, int off, int len) {
+    if (len == 0) {
+      return 0L;
+    }
+    synchronized (OUT_LOCK) {
+      if (!bufferingStdout() || DeviceWorker.isOutLaneDead()) {
+        // Dead lane: bypass coalescing so the write fails promptly with
+        // the named error instead of buffering an undrainable byte (DV6-4).
+        return directWrite1(src, off, len);
+      }
+      ensureStdoutBuf();
+      if (stdoutLen == 0 && len >= STDOUT_BUF_CAP) {
+        return directWrite1(src, off, len);
+      }
+      if (bufferStdoutLocked(src, off, len) < 0) {
+        return -1L;
+      }
+      return (long) len;
+    }
+  }
+
+  /**
+   * fd-1 sink for the native-segment raw-fd path ({@code PosixFdOps.write}
+   * copies the validated in-span slice in buffer-sized pieces through
+   * {@link #writeStdout}, so buffering, bypass, and short-count rules all
+   * match the descriptor path). A flush/direct failure reports the
+   * accepted prefix (or {@code -1} with errno when nothing was accepted),
+   * matching one native {@code write(2)}.
+   */
+  static long writeStdoutNative(java.lang.foreign.MemorySegment src, long count) {
+    if (count == 0) {
+      return 0L;
+    }
+    long at = 0;
+    while (Long.compareUnsigned(at, count) < 0) {
+      long pieceLong = Math.min((long) STDOUT_BUF_CAP, count - at);
+      int piece = (int) pieceLong;
+      byte[] one = new byte[piece];
+      java.lang.foreign.MemorySegment.copy(src, at, java.lang.foreign.MemorySegment.ofArray(one), 0, piece);
+      long w = writeStdout(one, 0, piece);
+      if (w < 0) {
+        return at > 0 ? at : -1L;
+      }
+      if (w < (long) piece) {
+        // Short native write (bypass path only; the buffered path returns
+        // full or -1): the accepted prefix, for the Haskell retry layer.
+        return at + w;
+      }
+      at += w;
+    }
+    return count;
+  }
+
+  /**
+   * Drain buffered stdout bytes (no-op when empty or never buffered).
+   * Called before stderr writes, stdin reads, fd-1 close/dup2, qualifying
+   * isatty probes, and at RTS/JVM exit. Errors stay in {@link DeviceErrno}
+   * for the triggering write to report.
+   */
+  public static void flushStdout() {
+    synchronized (OUT_LOCK) {
+      if (stdoutBuf == null || stdoutLen == 0) {
+        return;
+      }
+      flushLocked();
+    }
+  }
+
+  /**
+   * Test-only reset: drop buffered bytes and the cached decision without
+   * a syscall. Call only when the buffer is known empty (or its loss is
+   * the point of the test).
+   */
+  public static void resetStdoutForTests() {
+    synchronized (OUT_LOCK) {
+      stdoutBuf = null;
+      stdoutLen = 0;
+      stdoutBuffered = null;
+      directWriteCount = 0;
+    }
+  }
+
+  /**
+   * Native fd-1 channel writes issued since the last
+   * {@link #resetStdoutForTests}. Test-only probe for the coalescing
+   * gate (buffered phases issue ~bytes/64K, direct phases one per call).
+   */
+  public static long directWriteCountForTests() {
+    synchronized (OUT_LOCK) {
+      return directWriteCount;
+    }
+  }
+
+  /**
+   * Test-only buffering override: force coalescing on ({@code true}) or
+   * off ({@code false}) regardless of the terminal probe and the opt-out
+   * property, allocating the buffer on enable. Lets gates verify the
+   * coalescing path deterministically even when the harness stdout is a
+   * terminal. Pair with {@link #resetStdoutForTests} to restore the
+   * probed decision.
+   */
+  public static void setStdoutBufferForTests(boolean on) {
+    synchronized (OUT_LOCK) {
+      if (on) {
+        ensureStdoutBuf();
+      }
+      stdoutBuffered = Boolean.valueOf(on);
+    }
+  }
+
+  /**
+   * Whether fd-1 writes currently coalesce (decision bit only; allocating
+   * nothing). Test-only probe for the buffering gate.
+   */
+  public static boolean isBufferingStdoutForTests() {
+    Boolean b = stdoutBuffered;
+    return b != null && b.booleanValue();
   }
 
   /**

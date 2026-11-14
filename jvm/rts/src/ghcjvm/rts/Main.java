@@ -49,8 +49,10 @@ import java.util.jar.JarFile;
  * compiled {@code GHC.Internal.TopHandler.flushStdHandles} closure
  * from the program's own closure, on the same live session. Programs
  * whose closure lacks that binding skip flushing (stats-only note);
- * their block-buffered Handles behave as before. Device writes
- * (FdWrite/DeviceWrite) are unbuffered host streams and need no flush.
+ * their block-buffered Handles behave as before. Coalesced fd-1 bytes
+ * (W19-2 {@code DeviceWrite} stdout buffering) drain in {@code runIo}
+ * teardown, {@code hsExit}, and at JVM exit; direct fd writes
+ * (FdWrite, fd-2 DeviceWrite) stay unbuffered host streams.
  */
 public final class Main {
   private Main() {}
@@ -110,6 +112,9 @@ public final class Main {
    * {@code flushStdHandles}, not here.
    */
   static int hsExit(int status) {
+    // W19-2: drain coalesced stdout on every exit path (covers the non-io
+    // run shape, where no Haskell flush exists; a no-op when empty).
+    DeviceWrite.flushStdout();
     flushLauncherOutput();
     return status;
   }
@@ -676,6 +681,14 @@ public final class Main {
       } finally {
         boolean owned = ownedBySelf(s);
         o.owned = owned;
+        // W19-2: drain coalesced stdout before teardown on every runIo
+        // outcome (normal, fault, signal, breach): the lanes are still
+        // alive here, and the Haskell flushStdHandles (when it ran) already
+        // ordered Handle bytes ahead of this drain. A drain failure only
+        // lands in this thread's DeviceErrno cell: EPIPE there is as silent
+        // as the native silent-exit rule (no message, status from the
+        // already-snapshotted outcome).
+        DeviceWrite.flushStdout();
         if (owned) {
           if (!o.saved) {
             try {
