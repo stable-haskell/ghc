@@ -1090,11 +1090,15 @@ emitOp tables cp op = case op of
     let (cp1, ref) = cpMethod owner name desc cp
     in (cp1, [0xb6, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
   FInvokeDynamic bsm name desc ->
-    let slot = Map.findWithDefault 0 bsm (applySlots tables)
+    let slot = case Map.lookup bsm (applySlots tables) of
+          Just s -> s
+          Nothing -> error "ClassFileWriter: missing BootstrapMethods slot"
         (cp1, ref) = cpInvokeDynamic slot name desc cp
     in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
   FImportDynamic unit module_ symbol arity desc ->
-    let slot = Map.findWithDefault 0 (unit, module_, symbol, arity) (importSlots tables)
+    let slot = case Map.lookup (unit, module_, symbol, arity) (importSlots tables) of
+          Just s -> s
+          Nothing -> error "ClassFileWriter: missing BootstrapMethods slot"
         (cp1, ref) = cpInvokeDynamic slot importSiteName desc cp
     in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
   FIAdd -> (cp, [0x60])

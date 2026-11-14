@@ -35,6 +35,7 @@ import FinishedMethod
 import PureCompilerDaemon
   ( insertJarCache
   , jarCacheKey
+  , jarCacheKeyWithExe
   , jarCacheMaxBytes
   , jarCacheMaxEntries
   , jarCacheStats
@@ -200,6 +201,9 @@ main = do
   let badArity = mkBase probeClass 11 "b11"
         [FLoadRef 1, FImportDynamic "base" "GHC.Base" "map" (-1) "(Lghcjvm/rts/Fiber;)I", FIReturn] 2
   expectLeft "import-bad-arity" (writeModuleCodeClass (specOf [badArity]))
+  let badArityHuge = mkBase probeClass 14 "b14"
+        [FLoadRef 1, FImportDynamic "base" "GHC.Base" "map" 256 "(Lghcjvm/rts/Fiber;)I", FIReturn] 2
+  expectLeft "import-bad-arity-huge" (writeModuleCodeClass (specOf [badArityHuge]))
   let orphan = mkMethod probeClass "b9$direct" "(Lghcjvm/rts/Fiber;J)I" 9 4
         [FLoadWord 2, FL2I, FIReturn]
   expectLeft "direct-orphan" (writeModuleCodeClass (specOf [orphan]))
@@ -247,14 +251,32 @@ main = do
     Right back -> assert "carrier-roundtrip-lreturn" (back == pureW)
   -- 7. Warm cache: bounds, determinism, hit, miss, timing.
   assert "cache-bounds" (jarCacheMaxEntries == 256 && jarCacheMaxBytes == 128 * 1024 * 1024)
-  let k1 = jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
-      k1b = jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
-      k2 = jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 4])
-      k3 = jarCacheKey "c1" "/other" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
+  k1 <- jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
+  k1b <- jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
+  k2 <- jarCacheKey "c1" "/work" ["-O1", "A.jstg"] (BS.pack [1, 2, 4])
+  k3 <- jarCacheKey "c1" "/other" ["-O1", "A.jstg"] (BS.pack [1, 2, 3])
   assert "cache-key-deterministic" (k1 == k1b)
   assert "cache-key-bytes" (k1 /= k2)
   assert "cache-key-cwd" (k1 /= k3)
   assert "cache-key-hex" (length k1 == 32 && all (`elem` "0123456789abcdef") k1)
+  -- 7b. The key tracks input file bytes and toolchain bytes at the
+  -- same path: editing either immediately changes the key (B2).
+  tmpKey <- getTemporaryDirectory
+  let keyDir = tmpKey </> "w18-cachekey-probe"
+  createDirectoryIfMissing True keyDir
+  let jstgPath = keyDir </> "M.jstg"
+      fakeExe = keyDir </> "fake-ghc"
+  BS.writeFile jstgPath (BS.pack [1, 2, 3])
+  BS.writeFile fakeExe (BS.pack [10, 20, 30])
+  kk1 <- jarCacheKeyWithExe fakeExe "c1" keyDir ["-O1", jstgPath] BS.empty
+  kk1b <- jarCacheKeyWithExe fakeExe "c1" keyDir ["-O1", jstgPath] BS.empty
+  assert "cachekey-input-deterministic" (kk1 == kk1b)
+  BS.writeFile jstgPath (BS.pack [1, 2, 4])
+  kk2 <- jarCacheKeyWithExe fakeExe "c1" keyDir ["-O1", jstgPath] BS.empty
+  assert "cachekey-input-bytes" (kk1 /= kk2)
+  BS.writeFile fakeExe (BS.pack [10, 20, 31, 40])
+  kk3 <- jarCacheKeyWithExe fakeExe "c1" keyDir ["-O1", jstgPath] BS.empty
+  assert "cachekey-exe-bytes" (kk2 /= kk3)
   cache <- newJarCache Nothing
   miss0 <- lookupJarCache cache k1
   assert "cache-miss" (miss0 == Nothing)
@@ -299,10 +321,25 @@ main = do
   closeWorkerPool pool
   idle2 <- workerPoolIdleCount pool
   assert "worker-close" (idle2 == 0)
-  -- 10. Stage-2 request recognition.
+  -- 10. Stage-2 request recognition: the strict total parser (B1)
+  -- accepts only @--jar@/@-o@ plus an optional explicit @-O1@ with
+  -- positional @.jstg@ inputs, and declines every other flag so a
+  -- flag-carrying request falls through to full-argv compilation.
   assert "stage2-ok"
     (stage2WorkerRequest "/cwd" ["-o", "out.jar", "A.jstg.json"] BS.empty
       == Just ("/cwd/out.jar", ["/cwd/A.jstg.json"]))
+  assert "stage2-jar"
+    (stage2WorkerRequest "/cwd" ["--jar", "out.jar", "a.jstg.json"] BS.empty
+      == Just ("/cwd/out.jar", ["/cwd/a.jstg.json"]))
+  assert "stage2-jar-o1"
+    (stage2WorkerRequest "/cwd" ["-O1", "--jar", "out.jar", "a.jstg.json"] BS.empty
+      == Just ("/cwd/out.jar", ["/cwd/a.jstg.json"]))
+  assert "stage2-reject-o2"
+    (stage2WorkerRequest "/cwd" ["-O2", "--jar", "out.jar", "a.jstg.json"] BS.empty == Nothing)
+  assert "stage2-reject-prune"
+    (stage2WorkerRequest "/cwd" ["--prune", "--jar", "out.jar", "a.jstg.json"] BS.empty == Nothing)
+  assert "stage2-reject-reporoot"
+    (stage2WorkerRequest "/cwd" ["--repo-root", "/x", "--jar", "out.jar", "a.jstg.json"] BS.empty == Nothing)
   assert "stage2-stdin" (stage2WorkerRequest "/cwd" ["-o", "out.jar", "A.jstg"] (BS.pack [1]) == Nothing)
   assert "stage2-no-out" (stage2WorkerRequest "/cwd" ["A.jstg"] BS.empty == Nothing)
   assert "stage2-hs" (stage2WorkerRequest "/cwd" ["-o", "out.jar", "A.hs"] BS.empty == Nothing)

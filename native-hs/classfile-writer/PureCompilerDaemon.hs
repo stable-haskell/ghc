@@ -41,6 +41,7 @@ module PureCompilerDaemon
   , jarCacheMaxEntries
   , jarCacheMaxBytes
   , jarCacheKey
+  , jarCacheKeyWithExe
   , newJarCache
   , lookupJarCache
   , insertJarCache
@@ -73,7 +74,7 @@ import Control.Monad (when)
 import Data.Bits (shiftL, shiftR, xor, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
@@ -82,7 +83,14 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, removeFile, renameFile)
+import GHC.Fingerprint
+  ( Fingerprint
+  , fingerprintData
+  , fingerprintFingerprints
+  , fingerprintString
+  , getFileHash
+  )
+import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getFileSize, getModificationTime, removeFile, renameFile)
 import System.Environment (getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), isRelative, takeDirectory)
@@ -635,13 +643,14 @@ decodeCompileResp bs0 = do
 --
 -- Wave 18 Track W18-2a: a bounded, content-addressed in-memory + disk
 -- @.jstg -> .jar@ module artifact cache across @ghcd@ requests. Keys
--- are 128-bit FNV-1a digests (two 64-bit lanes over distinct offset
--- bases, rendered as 32 lowercase hex digits) of @(compilerId,
--- clientCwd, normalized argv, stdin bytes)@: a hit fires only when the
--- effective codegen-relevant flags and input bytes match identically,
--- and per-request @cwd@ is part of the key so strict @cwd@ isolation
--- holds (a different working directory never observes another
--- request's bytes). The cache is bounded to 'jarCacheMaxEntries'
+-- are 128-bit MD5 'Fingerprint' digests (GHC's built-in content digest
+-- in @base@: no hand-written crypto, rendered as 32 lowercase hex
+-- digits) of @(compilerId, clientCwd, normalized argv, stdin bytes)@
+-- plus the toolchain and input file state (see 'jarCacheKey'): a hit
+-- fires only when the effective codegen-relevant flags and input bytes
+-- match identically, and per-request @cwd@ is part of the key so strict
+-- @cwd@ isolation holds (a different working directory never observes
+-- another request's bytes). The cache is bounded to 'jarCacheMaxEntries'
 -- entries \/ 'jarCacheMaxBytes' bytes with oldest-first eviction; an
 -- entry larger than the whole budget is dropped instead of evicting
 -- everything. Memory hits serve in microseconds (one 'MVar' read);
@@ -656,30 +665,99 @@ jarCacheMaxEntries = 256
 jarCacheMaxBytes :: Int
 jarCacheMaxBytes = 128 * 1024 * 1024
 
--- | 64-bit FNV-1a over the input bytes, rendered as 16 lowercase hex
--- digits. The basis is a parameter so two lanes give 128 key bits.
-fnv1aHex64 :: Word64 -> BS.ByteString -> String
-fnv1aHex64 basis bs =
-  let h = BS.foldl' step basis bs
-      step :: Word64 -> Word8 -> Word64
-      step acc b = (acc `xor` fromIntegral b) * 1099511628211
-  in [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
-  where
-    hexNybble :: Word64 -> Char
-    hexNybble n = "0123456789abcdef" !! fromIntegral n
+-- | Content key for one compile request: 128-bit MD5 'Fingerprint'
+-- over the request identity @(compilerId, clientCwd, normalized argv,
+-- stdin bytes)@ plus the toolchain and input file state, rendered as 32
+-- lowercase hex digits ('show' of the combined 'Fingerprint').
+--
+-- Beyond the request identity, the key folds in:
+--
+--   * the compiler executable binary on disk (see 'jarCacheKeyWithExe'),
+--   * the @GHC_JVM_STAGE2_WORKER_EXE@ binary on disk (when set),
+--   * the companion @.build\/jvm\/ghc-jvm-compiler.jar@ and
+--     @.build\/jvm\/ghc-jvm-rts.jar@ files (when present relative to
+--     the compiler executable or the client working directory),
+--   * the content ('getFileHash') of every @.jstg@ input file named in
+--     @argv@, resolved against @clientCwd@.
+--
+-- Toolchain binaries fold in as @(mtime, size)@ stats rather than full
+-- content hashes so warm cache hits stay cheap: any in-place rebuild
+-- changes both, producing a new key without a daemon restart (identical
+-- rebuilt bytes would be cache-correct anyway). Request inputs are
+-- small, so they fold in as full content hashes: editing a @.jstg@
+-- file at the same path immediately produces a new key even if its
+-- stat were preserved. Missing\/unreadable files fold in as stable
+-- path markers, so the key stays total and never throws.
+jarCacheKey :: String -> FilePath -> [String] -> BS.ByteString -> IO String
+jarCacheKey compilerId clientCwd argv stdinBytes = do
+  exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
+  jarCacheKeyWithExe (either (const "") id exeResult) compilerId clientCwd argv stdinBytes
 
--- | Content key for one compile request: 128-bit FNV-1a over
--- @(compilerId, NUL, cwd, NUL, argv lines, NUL, stdin bytes)@.
-jarCacheKey :: String -> FilePath -> [String] -> BS.ByteString -> String
-jarCacheKey compilerId cwd argv stdinBytes =
-  let tag = BS.concat
-        [utf8 compilerId, BS.singleton 0, utf8 cwd, BS.singleton 0
-        , utf8 (unlines argv), BS.singleton 0, stdinBytes]
-      utf8 s = case encodeUtf8 s of
-        Right b -> b
-        Left _ -> BS.empty
-  in fnv1aHex64 14695981039346656037 tag
-    ++ fnv1aHex64 (14695981039346656037 `xor` 0x9e3779b97f4a7c15) tag
+-- | 'jarCacheKey' with an explicit compiler executable path: the
+-- daemon passes its resolved 'getExecutablePath', while tests pass a
+-- scratch file to prove same-path toolchain edits change the key.
+jarCacheKeyWithExe :: FilePath -> String -> FilePath -> [String] -> BS.ByteString -> IO String
+jarCacheKeyWithExe exePath compilerId clientCwd argv stdinBytes = do
+  exeFp <- hashToolchainFile exePath
+  workerFp <- do
+    mWorker <- lookupEnv "GHC_JVM_STAGE2_WORKER_EXE"
+    case mWorker of
+      Just p | not (null (trim p)) -> hashToolchainFile (trim p)
+      _ -> return (fingerprintString "w18-no-stage2-worker")
+  jarFps <- mapM hashToolchainFile (companionJarCandidates exePath clientCwd)
+  inputFps <- mapM hashJstgInput [resolveClientPath clientCwd a | a <- argv, isJstgInput a]
+  stdinFp <- BS.useAsCStringLen stdinBytes
+    (\(ptr, len) -> fingerprintData (castPtr ptr) len)
+  return (show (fingerprintFingerprints
+    ([ fingerprintString compilerId
+     , fingerprintString clientCwd
+     , fingerprintString (unlines argv)
+     , stdinFp
+     , exeFp
+     , workerFp
+     ] ++ jarFps ++ inputFps)))
+
+-- | A @.jstg@ document contributes its content hash; a missing or
+-- unreadable input contributes a stable path marker instead.
+hashJstgInput :: FilePath -> IO Fingerprint
+hashJstgInput path = do
+  contentResult <- try (getFileHash path) :: IO (Either SomeException Fingerprint)
+  case contentResult of
+    Right fp -> return fp
+    Left _ -> return (fingerprintString ("w18-missing-input:" ++ path))
+
+-- | A toolchain binary contributes its @(mtime, size)@ stat; a missing
+-- or unreadable path contributes a stable marker instead. Both @""@
+-- and absent files map to markers, so this never throws.
+hashToolchainFile :: FilePath -> IO Fingerprint
+hashToolchainFile path
+  | null path = return (fingerprintString "w18-missing-toolchain:")
+  | otherwise = do
+      statResult <- try (do
+        mtime <- getModificationTime path
+        size <- getFileSize path
+        return ("w18-toolchain:" ++ path ++ "\x00" ++ show mtime ++ "\x00" ++ show size))
+        :: IO (Either SomeException String)
+      case statResult of
+        Right tag -> return (fingerprintString tag)
+        Left _ -> return (fingerprintString ("w18-missing-toolchain:" ++ path))
+
+-- | Candidate companion jars, most client-local first: every entry
+-- folds into the key (present as a stat, absent as a marker), so a jar
+-- appearing, disappearing, or being rebuilt changes the key.
+companionJarCandidates :: FilePath -> FilePath -> [FilePath]
+companionJarCandidates exePath clientCwd =
+  nub ([clientCwd </> rel | rel <- rels] ++ [dir </> rel | dir <- exeAncestors, rel <- rels])
+  where
+    rels =
+      [ ".build/jvm/ghc-jvm-compiler.jar"
+      , ".build/jvm/ghc-jvm-rts.jar"
+      ]
+    exeAncestors = take 3 (iterate takeDirectory (takeDirectory exePath))
+
+-- | True for @.jstg@ document inputs (shared with 'stage2WorkerRequest').
+isJstgInput :: FilePath -> Bool
+isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
 
 -- | One cached successful compilation: exit code plus the response
 -- payloads, with the last-use timestamp for LRU eviction.
@@ -1018,11 +1096,15 @@ resolveStage2WorkerExe = do
     _ -> return Nothing
 
 -- | Recognize a Stage-2-shaped compile request: no piped stdin, an
--- explicit @-o@ output, every input a @.jstg@ document, and no
--- tabs\/newlines in paths (the tab-framed worker line cannot carry
--- them). Returns @(outJar, jstgInputs)@ with client-absolute paths.
--- Anything else is 'Nothing' and falls through to the one-shot
--- runner, so unrecognized requests never change behavior.
+-- explicit @--jar@ (or @-o@) output, an optional explicit @-O1@ (the
+-- only optimization level the fixed @--worker@ pool serves), every
+-- other element a positional @.jstg@ document, and no tabs\/newlines
+-- in paths (the tab-framed worker line cannot carry them). Returns
+-- @(outJar, jstgInputs)@ with client-absolute paths. ANY other flag
+-- (@-O0@, @-O2@, @--prune@, @--repo-root@, @--doc-hash@, @-i...@,
+-- unknown @-*@, ...) is 'Nothing' and falls through to the one-shot
+-- runner, so a flag-carrying request can never be served (or cached)
+-- as fixed @-O1@\/unpruned worker bytes.
 stage2WorkerRequest :: FilePath -> [String] -> BS.ByteString -> Maybe (FilePath, [FilePath])
 stage2WorkerRequest clientCwd argv stdinBytes
   | not (BS.null stdinBytes) = Nothing
@@ -1039,16 +1121,32 @@ stage2WorkerRequest clientCwd argv stdinBytes
     guardJust True = Just ()
     guardJust False = Nothing
     noBreaks s = not (null s) && all (\c -> c /= '\t' && c /= '\n' && c /= '\r') s
-    isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
+    -- Strict total parse: exactly one output flag (@--jar@ or @-o@
+    -- with a non-empty operand), any number of explicit @-O1@ flags,
+    -- and positional inputs. Anything else is 'Nothing'.
     splitOut :: [String] -> Maybe (FilePath, [FilePath])
     splitOut = go Nothing []
       where
-        go out acc [] = fmap (\o -> (o, reverse acc)) out
+        go out acc [] = do
+          o <- out
+          guardJust (not (null o))
+          return (o, reverse acc)
         go _ _ ("-o" : []) = Nothing
-        go _ acc ("-o" : o : rest) = go (Just o) acc rest
-        go out acc (a : rest)
-          | "-" `isPrefixOf` a = go out acc rest
-          | otherwise = go out (a : acc) rest
+        go _ _ ("--jar" : []) = Nothing
+        go out acc ("-o" : o : rest) = case out of
+          Just _ -> Nothing
+          Nothing
+            | null o -> Nothing
+            | otherwise -> go (Just o) acc rest
+        go out acc ("--jar" : o : rest) = case out of
+          Just _ -> Nothing
+          Nothing
+            | null o -> Nothing
+            | otherwise -> go (Just o) acc rest
+        go out acc ("-O1" : rest) = go out acc rest
+        go _ _ (flag : _)
+          | "-" `isPrefixOf` flag = Nothing
+        go out acc (pos : rest) = go out (pos : acc) rest
 
 writeFrame :: CInt -> Word8 -> BS.ByteString -> IO (Either String ())
 writeFrame fd tag payload =
@@ -1304,7 +1402,7 @@ handleClient runner clientFd pid maxJobs warmEntries repo bootCache sem stateVar
               return ()
             Right (clientCwd, rawArgv, stdinBytes) -> do
               let normArgv = normalizeDaemonArgv rawArgv
-                  key = jarCacheKey compilerId clientCwd normArgv stdinBytes
+              key <- jarCacheKey compilerId clientCwd normArgv stdinBytes
               cached <- lookupJarCache jarCache key
               case cached of
                 Just triple -> completeRequest triple True

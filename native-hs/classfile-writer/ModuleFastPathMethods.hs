@@ -145,16 +145,18 @@ isImportBootstrap owner bsm =
   owner == importBootstrapOwner && bsm == importBootstrapMethod
 
 -- | True for valid cross-module @$direct@ import coordinates plus
--- call-site descriptor: nonempty @(unit, module, symbol)@, non-negative
--- arity (mirroring @ImportDirectLowering.importSite#'s refusal
--- boundary), and an admitted scalar lane signature (identical to the
--- matching @Info.invokeDirect*@ trampoline).
+-- call-site descriptor: nonempty @(unit, module, symbol)@, arity within
+-- the JVM method descriptor parameter limit (@0..255@, mirroring
+-- @ImportDirectLowering.importSite#'s refusal boundary), and an admitted
+-- scalar lane signature (identical to the matching
+-- @Info.invokeDirect*@ trampoline).
 importSiteOk :: String -> String -> String -> Int -> String -> Bool
 importSiteOk unit module_ symbol arity desc =
   not (null unit)
     && not (null module_)
     && not (null symbol)
     && arity >= 0
+    && arity <= 255
     && isDirectDescriptor desc
 
 -- | Linkage descriptor of every bootstrap:
