@@ -235,8 +235,10 @@ public final class HeapClosureOps {
    * Payload byte width of one non-pointer lane byte: word lanes by
    * representation, any reference lane by machine word ({@code addr} is
    * payload, never a pointer). Returns -1 for an unknown lane.
+   * Package-visible for {@link Info}'s cached charge computation, which
+   * replicates this packing at construction time.
    */
-  private static int fieldBytes(byte rep) {
+  static int fieldBytes(byte rep) {
     return switch (rep) {
       case Abi.REP_REF -> WORD_BYTES;
       case Abi.REP_INT, Abi.REP_WORD, Abi.REP_DOUBLE -> WORD_BYTES;

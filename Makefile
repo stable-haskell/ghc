@@ -5493,6 +5493,16 @@ rts-wave15-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run 
 	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
 
+.PHONY: rts-wave16-check
+rts-wave16-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 16 RTS checks (FFI leaf verifier+indy, Pap direct+clone, ByteArray litmus/simd, BigNat+Ratio, intrusive Weak)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16FfiLeafVerifierAndIndyCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16PapDirectAndCombinatorCloneCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16PapDirectAndCombinatorCloneCheck </dev/null
+	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ByteArrayLockFreeLitmusCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16ByteArraySimdAndSlimCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16BigNatAndRatioCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16IntrusiveWeakCheck </dev/null
+
 .PHONY: compiler-wave-perf-check
 compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
 	@mkdir -p "$(BUILD_ROOT)/tmp"
@@ -5521,6 +5531,14 @@ compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build
 compiler-wave15-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 15 compiler check (optimistic let evaluation, default enabled)
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
+
+.PHONY: compiler-wave16-check
+compiler-wave16-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 16 compiler checks (ByteArray direct lowering, BigNat inline spec, recursive pure+bitops, Con box escape)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ByteArrayDirectLoweringCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16BigNatInlineSpecCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ConBoxEscapeCheck </dev/null
 
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)

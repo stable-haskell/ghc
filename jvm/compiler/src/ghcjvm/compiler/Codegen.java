@@ -13738,6 +13738,19 @@ final class Codegen {
         && n >= 0
         && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
+    // W16-6: eligible static downcalls stay on the MallocOps plan path
+    // (lazy per-module plan load above, then invokeForeignPlan* with the
+    // W16-1 statically binary-verified critical(false) leaf handle and
+    // carrier stripe cache) instead of an invokedynamic
+    // FfiDowncallBootstrap site. The bootstrap binds verified leaves
+    // directly and would elide the per-call checkPostCall below, but that
+    // poll also delivers f.raised async exceptions and scheduler exit
+    // requests raised during the call: eliding it needs an INV-RTS-002
+    // throwTo-responsiveness conformance argument (plus errno-capture
+    // classification for safe/interruptible and dynamic targets), which
+    // is out of scope for this slice. The bootstrap stays proven at RTS
+    // level (Wave16FfiLeafVerifierAndIndyCheck) for a future slice with
+    // that conformance in hand.
     if (planIdx != null) {
       emitLazyPlanLoad(cb, planIdx, label, sigStr);
       cb.ldc(label);
@@ -16653,15 +16666,48 @@ final class Codegen {
     String boxSeam = canonicalBoxSeam(conId, con, fields);
     if (boxSeam != null) {
       // W12-5 canonical I#/C# seam: the linker's cons-table Info plus the
-      // single word lane through Con.boxInt/boxChar (today: one W1, exactly
-      // as the legacy path, with the INTLIKE/CHARLIKE static table behind
-      // the same seam). The constructor charge below is unchanged.
-      cb.aload(0);
-      cb.getfield(thisClass, "cons", CD_INFO_ARR);
-      cb.ldc(ci);
-      cb.aaload();
-      load(words.get(0), cb);
-      cb.invokestatic(CD_CON, boxSeam, MethodTypeDesc.of(CD_CON, CD_INFO, CD_long));
+      // single word lane. W16-6 C2 escape-analysis restoration: a
+      // compile-time literal inside the cached range shares the
+      // zero-allocation INTLIKE/CHARLIKE box through the concrete-typed
+      // Con.boxIntW1/boxCharW1 seam, while a literal outside the range
+      // or a dynamic long compiles to a direct new Con.W1(info, w0).
+      // Routing dynamic payloads through Con.boxInt/boxChar would let C2
+      // inline boxInt and see Phi(cache[idx], new W1) where the cache
+      // side escapes globally via Info.boxedStaticCache: C2 propagates
+      // GlobalEscape across the Phi onto the fresh box and scalar
+      // replacement of short-lived I#/C# boxes is lost. The direct W1 is
+      // an un-aliased exact-type allocation C2 fully scalar-replaces. The
+      // constructor charge below is unchanged on every leg.
+      Val w0 = words.get(0);
+      Long lit = w0.word();
+      boolean inRange;
+      if (lit == null) {
+        inRange = false;
+      } else if ("boxInt".equals(boxSeam)) {
+        inRange = lit >= -128L && lit <= 255L;
+      } else {
+        inRange = lit >= 0L && lit <= 255L;
+      }
+      if (inRange) {
+        String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
+        cb.aload(0);
+        cb.getfield(thisClass, "cons", CD_INFO_ARR);
+        cb.ldc(ci);
+        cb.aaload();
+        load(w0, cb);
+        cb.invokestatic(CD_CON, w1Seam,
+            MethodTypeDesc.of(shapeClass(Con.Shape.W1), CD_INFO, CD_long));
+      } else {
+        ClassDesc w1 = shapeClass(Con.Shape.W1);
+        cb.new_(w1);
+        cb.dup();
+        cb.aload(0);
+        cb.getfield(thisClass, "cons", CD_INFO_ARR);
+        cb.ldc(ci);
+        cb.aaload();
+        load(w0, cb);
+        cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      }
       chargeOrAccumulate(fields, m);
       return;
     }

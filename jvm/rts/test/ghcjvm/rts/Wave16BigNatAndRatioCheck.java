@@ -27,10 +27,12 @@ import java.util.Random;
  * {@code RatioZeroDenominatorError} still raises from STG, negative
  * denominators flip, {@code Long.MIN_VALUE} and large {@code IP}/
  * {@code IN} shapes run the pure-limb {@code BigNat} GCD plus quotient
- * path), the lifted {@code SHOW_MAX_BYTES} cap ({@code 10,000}-digit
- * {@code show} stays on the fast D&amp;C path and matches
- * {@link BigInteger#toString()}, with exact per-chunk
- * {@code allocLimitEnabled} charging), 1-4 limb scalar fast paths and the
+ * path), the explicit-cap show overloads ({@code 10,000}-digit {@code
+ * show} stays on the fast D&amp;C path and matches {@link
+ * BigInteger#toString()} through the explicit cap, while the default
+ * 2048-byte cap still refuses with registers and allocation counter
+ * untouched and non-canonical zero-padded backings always refuse, with
+ * exact per-chunk {@code allocLimitEnabled} charging), 1-4 limb scalar fast paths and the
  * fused {@code mulMod}/{@code powMod} for 1-4 limb moduli (all against a
  * {@link BigInteger} oracle, used only inside this test), and a
  * benchmark-only unshipped {@code libgmp} {@code mpn_*} FFM A/B headroom
@@ -201,28 +203,52 @@ public final class Wave16BigNatAndRatioCheck {
   // ---------------------------------------------------------- chargeBytes
 
   private static void chargeBytes() {
-    // The W16-4 formula: 16 + 8 * (wordFields + refFields) (two header
-    // words plus one word per field, matching the AllocationCharge
-    // 2-header-word convention; deliberately 8 bytes above the old
-    // 1-header-word constructorSizeWords accounting, which stays in
-    // place for closureSize#).
-    check("chargeBytes-IS", INFO_IS.chargeBytes == 24L);
-    check("chargeBytes-IP", INFO_IP.chargeBytes == 24L);
-    check("chargeBytes-IN", INFO_IN.chargeBytes == 24L);
-    check("chargeBytes-CONS", INFO_CONS.chargeBytes == 32L);
-    check("chargeBytes-RATIO", INFO_RATIO.chargeBytes == 32L);
-    check("chargeBytes-CHAR", INFO_CHAR.chargeBytes == 24L);
-    // Mixed reference/word fields count one word each.
+    // The W16-6 formula: 8 * constructorSizeWords (one STG header word
+    // plus packed payload words), byte-identical to the Codegen
+    // per-constructor charge and the HeapClosureOps runtime query.
+    // IS/IP/IN/C# carry one payload word (16 bytes); (:) and (:%) carry
+    // two (24 bytes).
+    check("chargeBytes-IS", INFO_IS.chargeBytes == 16L);
+    check("chargeBytes-IP", INFO_IP.chargeBytes == 16L);
+    check("chargeBytes-IN", INFO_IN.chargeBytes == 16L);
+    check("chargeBytes-CONS", INFO_CONS.chargeBytes == 24L);
+    check("chargeBytes-RATIO", INFO_RATIO.chargeBytes == 24L);
+    check("chargeBytes-CHAR", INFO_CHAR.chargeBytes == 16L);
+    // Parity with the runtime size query on every constructor fixture.
+    check("chargeBytes-parity-IS",
+        INFO_IS.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_IS));
+    check("chargeBytes-parity-IP",
+        INFO_IP.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_IP));
+    check("chargeBytes-parity-IN",
+        INFO_IN.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_IN));
+    check("chargeBytes-parity-CONS",
+        INFO_CONS.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_CONS));
+    check("chargeBytes-parity-RATIO",
+        INFO_RATIO.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_RATIO));
+    check("chargeBytes-parity-CHAR",
+        INFO_CHAR.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(INFO_CHAR));
+    // Mixed reference/word fields: one pointer word plus one payload word,
+    // one header word (24 bytes), again matching the runtime query.
     Info mixed = linkedInfo("T", 1, new byte[] {Abi.REP_REF, Abi.REP_INT},
         new String[] {"lifted", "int"});
-    check("chargeBytes-mixed", mixed.chargeBytes == 32L);
+    check("chargeBytes-mixed", mixed.chargeBytes == 24L);
+    check("chargeBytes-parity-mixed",
+        mixed.chargeBytes == 8L * HeapClosureOps.constructorSizeWords(mixed));
     // Non-constructor descriptors count entry widths instead of fields.
     Info thunkish = Info.thunk(null, 0, "t");
     check("chargeBytes-thunk", thunkish.chargeBytes == 16L);
-    // Legacy descriptors without semantic tags charge nothing at runtime,
-    // but the cached width is still the same formula.
+    // Legacy descriptors without semantic tags keep the same packing on
+    // raw lanes (one word here); the runtime size query still refuses
+    // them instead of inferring semantics.
     Info legacy = Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
-    check("chargeBytes-legacy-formula", legacy.chargeBytes == 24L);
+    check("chargeBytes-legacy-formula", legacy.chargeBytes == 16L);
+    boolean refused = false;
+    try {
+      HeapClosureOps.constructorSizeWords(legacy);
+    } catch (IllegalStateException expected) {
+      refused = true;
+    }
+    check("chargeBytes-legacy-refused", refused);
   }
 
   // ----------------------------------------------------------------- boxIS
@@ -246,10 +272,10 @@ public final class Wave16BigNatAndRatioCheck {
     // Exact one-constructor charge on every leg (INTLIKE hits included).
     long before = f.allocCounter.get();
     BigNatOps.boxIS(f, 7L, INFO_IS);
-    check("boxIS-charge-hit", before - f.allocCounter.get() == 24L);
+    check("boxIS-charge-hit", before - f.allocCounter.get() == 16L);
     before = f.allocCounter.get();
     BigNatOps.boxIS(f, 10_000L, INFO_IS);
-    check("boxIS-charge-miss", before - f.allocCounter.get() == 24L);
+    check("boxIS-charge-miss", before - f.allocCounter.get() == 16L);
   }
 
   // -------------------------------------------------- Integer differentials
@@ -446,23 +472,84 @@ public final class Wave16BigNatAndRatioCheck {
   // ------------------------------------------------------------- show lift
 
   private static void showLift() {
-    // 10,000-digit show stays on the fast D&C path and matches BigInteger.
+    // Wide magnitudes render on the fast D&C path through the
+    // explicit-cap overload and match BigInteger.
     BigInteger big = BigInteger.TEN.pow(10_000).subtract(BigInteger.ONE);
     String want = big.toString();
     check("show-10k-digits", want.length() == 10_000);
     Fiber f = fiber();
     Object tail = new Object();
     check("show-10k-fires",
-        BigNatOps.integerToString(f, conInteger(big), tail, INFO_CONS, INFO_CHAR));
+        BigNatOps.integerToString(f, conInteger(big), tail, INFO_CONS, INFO_CHAR, 8 << 20));
     check("show-10k-value", listToString(f.r[0], tail).equals(want));
-    // The old 2048-byte refusal boundary (257+ limbs) now renders.
+    // The default cap still refuses them (lazy STG chunking fallback),
+    // with registers, tail, and allocation counter untouched.
+    Fiber fCap = fiber();
+    Object tailCap = new Object();
+    armSentinels(fCap);
+    long capBefore = fCap.allocCounter.get();
+    check("show-10k-capped",
+        !BigNatOps.integerToString(fCap, conInteger(big), tailCap, INFO_CONS, INFO_CHAR));
+    checkUntouched("show-10k-capped", fCap);
+    check("show-10k-capped-alloc", fCap.allocCounter.get() == capBefore);
+    // The old 2048-byte refusal boundary (257 limbs) renders through the
+    // explicit-cap overload ...
     BigInteger limb257 = BigInteger.ONE.shiftLeft(257 * 64 - 1).add(BigInteger.valueOf(12345));
     Fiber f2 = fiber();
     Object tail2 = new Object();
     check("show-257limb-fires",
-        BigNatOps.integerToString(f2, conInteger(limb257), tail2, INFO_CONS, INFO_CHAR));
+        BigNatOps.integerToString(f2, conInteger(limb257), tail2, INFO_CONS, INFO_CHAR, 8 << 20));
     check("show-257limb-value",
         listToString(f2.r[0], tail2).equals(limb257.toString()));
+    // ... but still refuses at the default cap.
+    Fiber f2c = fiber();
+    Object tail2c = new Object();
+    armSentinels(f2c);
+    long limbBefore = f2c.allocCounter.get();
+    check("show-257limb-capped",
+        !BigNatOps.integerToString(f2c, conInteger(limb257), tail2c, INFO_CONS, INFO_CHAR));
+    checkUntouched("show-257limb-capped", f2c);
+    check("show-257limb-capped-alloc", f2c.allocCounter.get() == limbBefore);
+    // Non-canonical zero-padded magnitudes (257 raw limbs, one effective
+    // limb) refuse on every leg: the default cap and the explicit-cap
+    // overload, integerToString and cshowsPrec2, IP and IN, with
+    // registers, tail, and allocation counter untouched.
+    long[] paddedLimbs = new long[257];
+    paddedLimbs[0] = 1L;
+    Object[] paddedCons = {
+        new Con.R1(INFO_IP, raw(paddedLimbs)),
+        new Con.R1(INFO_IN, raw(paddedLimbs)),
+    };
+    String[] paddedTags = {"show-pad-ip", "show-pad-in"};
+    for (int i = 0; i < paddedCons.length; i++) {
+      Fiber fp = fiber();
+      Object tailP = new Object();
+      armSentinels(fp);
+      long padBefore = fp.allocCounter.get();
+      check(paddedTags[i] + "-tostr",
+          !BigNatOps.integerToString(fp, paddedCons[i], tailP, INFO_CONS, INFO_CHAR));
+      checkUntouched(paddedTags[i] + "-tostr", fp);
+      check(paddedTags[i] + "-tostr-alloc", fp.allocCounter.get() == padBefore);
+      Fiber fpWide = fiber();
+      Object tailWide = new Object();
+      armSentinels(fpWide);
+      long padWideBefore = fpWide.allocCounter.get();
+      check(paddedTags[i] + "-tostr-wide",
+          !BigNatOps.integerToString(fpWide, paddedCons[i], tailWide,
+              INFO_CONS, INFO_CHAR, 8 << 20));
+      checkUntouched(paddedTags[i] + "-tostr-wide", fpWide);
+      check(paddedTags[i] + "-tostr-wide-alloc", fpWide.allocCounter.get() == padWideBefore);
+      for (long p : new long[] {0L, 7L}) {
+        Fiber fq = fiber();
+        Object tailQ = new Object();
+        armSentinels(fq);
+        long precBefore = fq.allocCounter.get();
+        check(paddedTags[i] + "-prec-" + p,
+            !BigNatOps.cshowsPrec2(fq, p, paddedCons[i], tailQ, INFO_CONS, INFO_CHAR));
+        checkUntouched(paddedTags[i] + "-prec-" + p, fq);
+        check(paddedTags[i] + "-prec-alloc-" + p, fq.allocCounter.get() == precBefore);
+      }
+    }
     // Zero fresh C# allocation: repeated digits share the static box,
     // within one show and across separate shows.
     Fiber f3 = fiber();
@@ -502,8 +589,9 @@ public final class Wave16BigNatAndRatioCheck {
   }
 
   private static void showCharging() {
-    // Exact per-chunk [Char] charging under allocLimitEnabled: 56 bytes
-    // per char (32-byte CONS + 24-byte C#) for the semantic fixtures.
+    // Exact per-chunk [Char] charging under allocLimitEnabled: 40 bytes
+    // per char (24-byte CONS + 16-byte C#) for the semantic fixtures,
+    // matching 8 * constructorSizeWords on each descriptor.
     BigInteger v = BigInteger.TEN.pow(3000).subtract(BigInteger.ONE);
     Fiber f = fiber();
     f.allocLimitEnabled = true;
@@ -512,7 +600,7 @@ public final class Wave16BigNatAndRatioCheck {
     check("show-charge-fires",
         BigNatOps.integerToString(f, conInteger(v), tail, INFO_CONS, INFO_CHAR));
     long debit = 10_000_000L - f.allocCounter.get();
-    check("show-charge-exact", debit == 3000L * 56L);
+    check("show-charge-exact", debit == 3000L * 40L);
     check("show-charge-value", listToString(f.r[0], tail).equals(v.toString()));
     // A nearly-exhausted limit goes negative promptly (the dispatcher
     // trips AllocationLimitExceeded at the next safe point).

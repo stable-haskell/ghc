@@ -77,17 +77,15 @@ public final class Info {
    * W16-4: precomputed guest-logical allocation charge in bytes for one
    * freshly allocated value of this descriptor, so RTS intrinsics (such as
    * {@code BigNatOps}) read a single final {@code long} instead of
-   * recomputing field-width math on every allocation:
-   * {@code 16L + 8L * ((long) Math.max(0, wordFields) + (long)
-   * Math.max(0, refFields))}. For {@link Abi#CONSTRUCTOR} descriptors the
-   * field counts come from the constructor's field representations
-   * (reference lanes count as reference fields, every other lane counts as
-   * one word field, using the additive semantic tags when available and the
-   * raw lane bytes otherwise); for every other descriptor the entry widths
-   * ({@code wordArgs}/{@code refArgs}) play the same role. Matches the
-   * constructor charge arithmetic ({@code 8L *
-   * HeapClosureOps.constructorSizeWords} on the word-width shapes the RTS
-   * allocates, e.g. {@code IS}/{@code IP}/{@code IN}/{@code (:)}/{@code C#}).
+   * recomputing field-width math on every allocation. For {@link
+   * Abi#CONSTRUCTOR} descriptors this is byte-identical to {@code 8L *
+   * HeapClosureOps.constructorSizeWords(info)} wherever the runtime
+   * defines it (one STG header word plus packed payload words, e.g. 16
+   * bytes for {@code IS}/{@code IP}/{@code IN}/{@code C#} and 24 bytes
+   * for {@code (:)}); for every other descriptor the entry widths ({@code
+   * wordArgs}/{@code refArgs}) keep the two-header-word convention
+   * ({@code 16L + 8L * (wordArgs + refArgs)}). Matches the Codegen
+   * per-constructor charge arithmetic exactly.
    */
   public final long chargeBytes;
   /**
@@ -377,16 +375,23 @@ public final class Info {
   }
 
   /**
-   * W16-4: the {@link #chargeBytes} formula. Constructor descriptors count
-   * reference fields (closure lanes) versus word fields (every other lane);
-   * every other descriptor counts its entry widths.
+   * W16-4: the {@link #chargeBytes} formula. Constructor descriptors
+   * replicate {@link HeapClosureOps#constructorSizeWords} packing exactly
+   * (one STG header word plus packed payload words with the {@code
+   * max(1, payload)} floor): closure lanes ({@code lifted}/{@code
+   * unlifted}/{@code boxed} with semantic tags, else raw {@code REP_REF}
+   * lanes) pack first at one word each, payload lanes pack with {@code
+   * min(8, width)} alignment via {@link HeapClosureOps#fieldBytes}, and
+   * unknown lanes conservatively count one word (the runtime refuses
+   * those descriptors instead of inferring them, so parity is only
+   * required where the runtime defines the size). Every other descriptor
+   * counts its entry widths with the two-header-word convention.
    */
   private static long chargeBytesOf(
       int kind, int wordArgs, int refArgs, byte[] fieldReps, String[] semanticReps) {
-    final int wordFields;
-    final int refFields;
     if (kind == Abi.CONSTRUCTOR) {
-      int refs = 0;
+      int pointers = 0;
+      long sectionBytes = 0;
       int total = fieldReps == null ? 0 : fieldReps.length;
       for (int i = 0; i < total; i++) {
         boolean isRef;
@@ -397,16 +402,21 @@ public final class Info {
           isRef = fieldReps[i] == Abi.REP_REF;
         }
         if (isRef) {
-          refs++;
+          pointers++;
+          continue;
         }
+        int bytes = HeapClosureOps.fieldBytes(fieldReps[i]);
+        if (bytes < 0) {
+          bytes = 8;
+        }
+        int align = Math.min(8, bytes);
+        sectionBytes = ((sectionBytes + align - 1) / align) * align + bytes;
       }
-      refFields = refs;
-      wordFields = total - refs;
-    } else {
-      wordFields = wordArgs;
-      refFields = refArgs;
+      long payloadWords = (long) pointers + (sectionBytes + 8 - 1) / 8;
+      int sizeWords = 1 + (int) Math.max(1, payloadWords);
+      return 8L * sizeWords;
     }
-    return 16L + 8L * ((long) Math.max(0, wordFields) + (long) Math.max(0, refFields));
+    return 16L + 8L * ((long) Math.max(0, wordArgs) + (long) Math.max(0, refArgs));
   }
 
   /**

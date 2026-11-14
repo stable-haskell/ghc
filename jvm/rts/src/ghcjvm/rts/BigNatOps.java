@@ -80,20 +80,24 @@ public final class BigNatOps {
   private static final int SHOW_DC_THRESHOLD = 16;
 
   /**
-   * W16-4: maximum raw backing bytes accepted by either show leg. Any
-   * {@code IP}/{@code IN} whose {@code ByteArray} exceeds this refuses
-   * ({@code false}) before the limb-direct fast path, before touching
-   * registers, and before any allocation charge. Lifted from 2048 to
-   * 8 MiB so multi-thousand-digit {@code Integer} {@code show} stays on
-   * the fast D&amp;C path; the per-chunk batched
+   * W11-2 (restored W16-6): maximum raw backing bytes accepted by either
+   * show leg. Any {@code IP}/{@code IN} whose {@code ByteArray} exceeds
+   * this refuses ({@code false}) before the limb-direct fast path,
+   * before touching registers, and before any allocation charge, so huge
+   * lazy prefix consumers (e.g. {@code t22671}) fall back to lazy STG
+   * chunking. Configurable via {@code -Dghcjvm.bignat.showMaxBytes};
+   * defaults to 2048 bytes (the Wave-10/Wave-11 pinned refusal
+   * boundary). Callers that knowingly render wider magnitudes use the
+   * explicit-{@code maxBytes} overloads below; the per-chunk batched
    * {@link AllocationCharge#chargeAfterSuccess} below keeps
    * {@code allocLimitEnabled} fibers (e.g. {@code t22671}) charging
    * exact {@code [Char]} {@code Con.R2} bytes and tripping
    * {@code AllocationLimitExceeded} promptly instead of OOMing the
-   * Java heap. (Wave-10/Wave-11 checks pinning the old 2048-byte
-   * refusal boundary need their expectations updated alongside.)
+   * Java heap. Non-canonical (high-zero-padded or ragged) backings
+   * always refuse, independent of this cap.
    */
-  private static final int SHOW_MAX_BYTES = 8388608;
+  private static final int SHOW_MAX_BYTES =
+      Integer.getInteger("ghcjvm.bignat.showMaxBytes", 2048);
 
   /**
    * W10-3: decimal chunk modulus ({@code 10^19 < 2^64}; the literal is the
@@ -3932,6 +3936,29 @@ public final class BigNatOps {
   }
 
   /**
+   * W16-6: true when an {@code IP}/{@code IN} limb array is
+   * non-canonical: ragged (not a whole number of 64-bit limbs) or
+   * zero-padded (a high zero limb, so the effective trimmed length is
+   * below the raw backing length). Canonical {@code BigNat#} values trim
+   * high zero limbs (zero itself is the empty array), so such backings
+   * are malformed inputs; both show legs refuse them before touching
+   * registers, the allocation counter, or the tail. Independent of the
+   * {@code maxBytes} cap (always refuses, even on the explicit-cap
+   * overloads).
+   */
+  private static boolean isNonCanonicalBigNat(Con c) {
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      int len = ba.length();
+      if ((len & 7) != 0) {
+        return true;
+      }
+      int n = len >>> 3;
+      return n > 0 && ba.readInt64((n - 1) << 3) == 0L;
+    }
+    return false;
+  }
+
+  /**
    * W11-8 (P2-6): evaluated {@code Integer} value of an already-unwrapped
    * {@link Con} snapshot, or {@code null} for any invalid shape. Same
    * acceptance as {@link #integerValue(Object)} without re-unwrapping the
@@ -7383,6 +7410,18 @@ public final class BigNatOps {
    * {@code SHOW_MAX_BYTES} refusal is unchanged (no register/charge mutation).
    */
   public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
+    return integerToString(f, n, cs, infoCons, infoChar, SHOW_MAX_BYTES);
+  }
+
+  /**
+   * W16-6 explicit-cap {@code $w$integerToString}: renders magnitudes up
+   * to {@code maxBytes} raw backing bytes on the same fast path (used
+   * for knowingly wide magnitudes such as multi-thousand-digit test
+   * vectors). Non-canonical backings still refuse, independent of {@code
+   * maxBytes}.
+   */
+  public static boolean integerToString(
+      Fiber f, Object n, Object cs, Info infoCons, Info infoChar, int maxBytes) {
     // W11-8 (P2-6): single-snapshot unwrap. A concurrent Thunk -> INDIRECTION
     // publication between a pre-check and a second unwrap could flip a null
     // (unevaluated, refuse) into an evaluated oversized Con (or vice versa);
@@ -7391,7 +7430,10 @@ public final class BigNatOps {
     if (c == null) {
       return false;
     }
-    if (limbsTooBigCon(c, SHOW_MAX_BYTES)) {
+    if (isNonCanonicalBigNat(c)) {
+      return false;
+    }
+    if (limbsTooBigCon(c, maxBytes)) {
       return false;
     }
     if (isValidIntCon(c) && intSignOfValid(c) >= 0) {
@@ -7423,12 +7465,26 @@ public final class BigNatOps {
    */
   public static boolean cshowsPrec2(
       Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
+    return cshowsPrec2(f, p, n, r, infoCons, infoChar, SHOW_MAX_BYTES);
+  }
+
+  /**
+   * W16-6 explicit-cap {@code $w$cshowsPrec2}: same rendering contract as
+   * {@link #cshowsPrec2(Fiber,long,Object,Object,Info,Info)} for
+   * magnitudes up to {@code maxBytes} raw backing bytes. Non-canonical
+   * backings still refuse, independent of {@code maxBytes}.
+   */
+  public static boolean cshowsPrec2(
+      Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar, int maxBytes) {
     // W11-8 (P2-6): single-snapshot unwrap; see integerToString above.
     Con c = unwrapEvaluatedCon(n);
     if (c == null) {
       return false;
     }
-    if (limbsTooBigCon(c, SHOW_MAX_BYTES)) {
+    if (isNonCanonicalBigNat(c)) {
+      return false;
+    }
+    if (limbsTooBigCon(c, maxBytes)) {
       return false;
     }
     if (isValidIntCon(c)) {

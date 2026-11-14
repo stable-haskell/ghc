@@ -584,8 +584,9 @@ public final class Wave16BigNatInlineSpecCheck {
       check(tag + "-wreduce-value",
           integerOf(w.r[0]).equals(rn) && integerOf(w.r[1]).equals(rd));
     }
-    // chargeBytes is visible to RTS intrinsics as a single final load.
-    check("replay-chargeBytes-IS", T_IS.chargeBytes == 24L);
-    check("replay-chargeBytes-ratio", T_RATIO.chargeBytes == 32L);
+    // chargeBytes is visible to RTS intrinsics as a single final load
+    // (W16-6: 8 * constructorSizeWords: one header word plus payload).
+    check("replay-chargeBytes-IS", T_IS.chargeBytes == 16L);
+    check("replay-chargeBytes-ratio", T_RATIO.chargeBytes == 24L);
   }
 }
