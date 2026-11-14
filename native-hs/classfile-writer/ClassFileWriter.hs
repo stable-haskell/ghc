@@ -37,6 +37,15 @@ import qualified Data.ByteString as BS
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.List (sortOn)
+import ModuleFastPathMethods
+  ( admittedIndySites
+  , applyBootstrapOwner
+  , bootstrapBsmDescriptor
+  , isDirectDescriptor
+  , isPureDescriptor
+  , refInvokeStaticKind
+  , workerSuffix
+  )
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
 import qualified Data.Map.Strict as Map
@@ -99,38 +108,62 @@ writeModuleCodeClass spec = do
   mapM_ (validateMethod cls) methods
   let names = map fmName methods
   check (hasNoDups names) "duplicate method name"
-  vals <- mapM dispatchValue methods
+  -- Fast-path siblings share their base entry's dispatch identity:
+  -- @run@ dispatches base @b\<N\>@ workers only, while @b\<N\>$direct@
+  -- and @b\<N\>$pure@ ride the same info index as extra methods.
+  -- A sibling without its base worker refuses: an orphan entrypoint
+  -- would never be reachable through @Info.directEntry@. The suffix
+  -- check comes first because 'isWorkerName' also admits '$'
+  -- (historical label charset), so siblings would otherwise
+  -- partition as base workers and collide on dispatch labels.
+  let isBaseMethod m = case workerSuffix (fmName m) of
+        Just (_, "") -> True
+        _ -> False
+      baseMethods = [m | m <- methods, isBaseMethod m]
+      fastMethods = [m | m <- methods, not (isBaseMethod m)]
+      baseIdxs = [miIndex i | m <- baseMethods, i <- fmInfos m]
+  mapM_ (checkSibling baseIdxs) fastMethods
+  vals <- mapM dispatchValue baseMethods
   check (hasNoDupsInt vals) "duplicate dispatch label"
   validatePublicNames allInfos pubNames
   validateBodyLiterals lits
   validateCafs allInfos cafs
+  let bsmNames = collectIndyBootstraps methods
+      bsmTable = Map.fromList (zip bsmNames [0 ..])
   (cp1, ctor) <- emitConstructor cls pubNames lits cafs emptyCP methods
   (cp2, infoM) <- emitInfoLookup cls cp1
-  (cp3, runM) <- emitRun cls cp2 methods vals
-  (cp4, workers) <- threadWorkers cls cp3 methods
+  (cp3, runM) <- emitRun cls cp2 baseMethods vals
+  (cp4, workers) <- threadWorkers bsmTable cls cp3 methods
   (cp5, fieldBytes) <- buildFields fields cp4
   (cp6, methodBytes) <- buildMethods cp5 (ctor : infoM : runM : workers)
-  let (cp7, thisIdx) = cpClass cls cp6
-      (cp8, superIdx) = cpClass superClass cp7
-  check (cpNext cp8 <= 65535) "constant pool overflow"
-  mapM_ checkUtf8Length (utf8Texts cp8)
+  (cp7, bsmAttrBytes, bsmAttrCount) <- buildBootstrapMethods bsmNames cp6
+  let (cp8, thisIdx) = cpClass cls cp7
+      (cp9, superIdx) = cpClass superClass cp8
+  check (cpNext cp9 <= 65535) "constant pool overflow"
+  mapM_ checkUtf8Length (utf8Texts cp9)
   let header =
         [0xca, 0xfe, 0xba, 0xbe] ++ u2 0 ++ u2 69
-          ++ u2 (cpCount cp8) ++ serializeCP cp8
+          ++ u2 (cpCount cp9) ++ serializeCP cp9
           ++ u2 0x0031 ++ u2 thisIdx ++ u2 superIdx
           ++ u2 0
           ++ u2 (length fields) ++ fieldBytes
           ++ u2 (1 + 2 + length workers) ++ methodBytes
-          ++ u2 0
+          ++ u2 bsmAttrCount ++ bsmAttrBytes
   Right (BS.pack header)
   where
     check :: Bool -> String -> Either String ()
     check cond msg = if cond then Right () else Left ("classfile writer: " ++ msg)
-    threadWorkers :: String -> CP -> [FinishedMethod] -> Either String (CP, [BuiltMethod])
-    threadWorkers _ cp [] = Right (cp, [])
-    threadWorkers c cp (m : rest) = do
-      (cp1, built) <- emitMethodCode c cp m
-      (cp2, others) <- threadWorkers c cp1 rest
+    checkSibling :: [Int] -> FinishedMethod -> Either String ()
+    checkSibling baseIdxs m = case fmInfos m of
+      (info : _) ->
+        check (miIndex info `elem` baseIdxs)
+          ("orphan fast-path sibling without a base worker: " ++ fmName m)
+      [] -> Left ("classfile writer: method without infos: " ++ fmName m)
+    threadWorkers :: Map.Map String Int -> String -> CP -> [FinishedMethod] -> Either String (CP, [BuiltMethod])
+    threadWorkers _ _ cp [] = Right (cp, [])
+    threadWorkers table c cp (m : rest) = do
+      (cp1, built) <- emitMethodCode table c cp m
+      (cp2, others) <- threadWorkers table c cp1 rest
       Right (cp2, built : others)
     buildFields :: [(String, String)] -> CP -> Either String (CP, [Word8])
     buildFields specs cp = Right (foldl buildOne (cp, []) specs)
@@ -246,6 +279,29 @@ buildField cp (name, desc) =
       (cp2, descIdx) = cpUtf8 desc cp1
   in (cp2, u2 0x0012 ++ u2 nameIdx ++ u2 descIdx ++ u2 0)
 
+-- | The class-level @BootstrapMethods@ attribute (JVMS §4.7.23)
+-- for the used @ApplyBootstrap@ entrypoints: one entry per used
+-- bootstrap, each a @REF_invokeStatic@ handle with zero static
+-- arguments (the @(Lookup,String,MethodType)@ linkage is implicit).
+-- Empty (zero class attributes) when no worker carries an
+-- unknown-apply site, so existing modules are bit-identical.
+buildBootstrapMethods :: [String] -> CP -> Either String (CP, [Word8], Int)
+buildBootstrapMethods [] cp = Right (cp, [], 0)
+buildBootstrapMethods bsms cp = do
+  let (cp1, nameIdx) = cpUtf8 "BootstrapMethods" cp
+      (cp2, revHandles) = foldl intern (cp1, []) bsms
+      entries = concatMap entryBytes (reverse revHandles)
+      body = u2 (length bsms) ++ entries
+      attr = u2 nameIdx ++ u4 (toInteger (length body)) ++ body
+  Right (cp2, attr, 1)
+  where
+    intern :: (CP, [Int]) -> String -> (CP, [Int])
+    intern (c, rev) bsm =
+      let (c1, h) = cpMethodHandle refInvokeStaticKind applyBootstrapOwner bsm bootstrapBsmDescriptor c
+      in (c1, h : rev)
+    entryBytes :: Int -> [Word8]
+    entryBytes h = u2 h ++ u2 0
+
 -- | A method with its @Code@ attribute (plus @StackMapTable@ when
 -- the body branches).
 buildMethod :: CP -> BuiltMethod -> (CP, [Word8])
@@ -321,10 +377,18 @@ validateMethod cls m = do
   let ctx = "classfile writer method(" ++ fmName m ++ ")"
   unless (fmOwner m == cls)
     (Left (ctx ++ ": owner disagrees with the class: " ++ fmOwner m))
-  unless (isWorkerName (fmName m))
-    (Left (ctx ++ ": name is not b<label>"))
-  unless (fmDescriptor m == "(Lghcjvm/rts/Fiber;)I")
-    (Left (ctx ++ ": descriptor is not (Lghcjvm/rts/Fiber;)I"))
+  case workerSuffix (fmName m) of
+    Just (_, "") ->
+      unless (fmDescriptor m == "(Lghcjvm/rts/Fiber;)I")
+        (Left (ctx ++ ": descriptor is not (Lghcjvm/rts/Fiber;)I"))
+    Just (_, "$direct") ->
+      unless (isDirectDescriptor (fmDescriptor m))
+        (Left (ctx ++ ": $direct descriptor is not an admitted scalar shape: " ++ fmDescriptor m))
+    Just (_, "$pure") ->
+      unless (isPureDescriptor (fmDescriptor m))
+        (Left (ctx ++ ": $pure descriptor is not an admitted unboxed shape: " ++ fmDescriptor m))
+    _ ->
+      Left (ctx ++ ": name is not b<label>, b<label>$direct or b<label>$pure")
   unless (fmMaxLocals m >= 2)
     (Left (ctx ++ ": max_locals below receiver+fiber"))
   unless (fmMaxLocals m <= 65535)
@@ -335,6 +399,11 @@ validateMethod cls m = do
     (Left (ctx ++ ": method without code"))
   unless (isTerminal (last (fmCode m)))
     (Left (ctx ++ ": code without a terminal return or goto"))
+  case parseMethodDesc (fmDescriptor m) of
+    Left why -> Left (ctx ++ ": " ++ why)
+    Right (args, _) ->
+      unless (fmMaxLocals m >= 1 + sum (map ftWords args))
+        (Left (ctx ++ ": max_locals below descriptor lanes: " ++ fmDescriptor m))
   let labels = [name | FLabel name <- fmCode m]
   unless (all validLabel labels)
     (Left (ctx ++ ": bad label"))
@@ -354,9 +423,9 @@ validateMethod cls m = do
     unless :: Bool -> Either String () -> Either String ()
     unless cond act = if cond then Right () else act
 
-isWorkerName :: String -> Bool
-isWorkerName ('b' : rest) = not (null rest) && all validLabelChar rest
-isWorkerName _ = False
+-- Wave 18 fast paths live in 'ModuleFastPathMethods' (the single
+-- source of truth shared with the carrier); the writer only adds the
+-- call-site collection used to lay out the class attribute.
 
 validLabel :: String -> Bool
 validLabel name = not (null name) && all validLabelChar name
@@ -371,6 +440,7 @@ validLabelChar c =
 isTerminal :: FinishedOp -> Bool
 isTerminal FIReturn = True
 isTerminal FAReturn = True
+isTerminal FLReturn = True
 isTerminal FReturn = True
 isTerminal (FGoto _) = True
 isTerminal _ = False
@@ -449,6 +519,10 @@ checkOp ctx maxLocals op = case op of
   FInvokeSpecial o n d -> refTripleMethod ctx o n d
   FInvokeStatic o n d -> refTripleMethod ctx o n d
   FInvokeVirtual o n d -> refTripleMethod ctx o n d
+  FInvokeDynamic bsm name desc ->
+    if (bsm, name, desc) `elem` admittedIndySites
+      then Right ()
+      else Left (ctx ++ ": invokedynamic site is not an admitted ApplyBootstrap shape: " ++ bsm ++ "." ++ name ++ " " ++ desc)
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()
@@ -476,6 +550,7 @@ checkOp ctx maxLocals op = case op of
   FDCmpL -> Right ()
   FIReturn -> Right ()
   FAReturn -> Right ()
+  FLReturn -> Right ()
   FReturn -> Right ()
 
 loadSlot :: String -> Int -> Bool -> Int -> Either String ()
@@ -701,6 +776,13 @@ data CPKey
   | KNT Int Int
   | KField Int Int
   | KMethod Int Int
+  -- | Wave 18 fast path: @CONSTANT_MethodHandle@ (tag 15) with the
+  -- @REF_invokeStatic@ kind, @CONSTANT_MethodType@ (tag 16), and
+  -- @CONSTANT_InvokeDynamic@ (tag 18) carrying the zero-based
+  -- @BootstrapMethods@ table slot plus the @NameAndType@ index.
+  | KMethodHandle Int Int
+  | KMethodType Int
+  | KInvokeDynamic Int Int
   deriving (Eq, Ord, Show)
 
 -- | The pool under construction: assigned indices plus the next free
@@ -772,6 +854,22 @@ cpMethod owner name desc cp =
       (cp4, ntIdx) = addKey (KNT nameIdx descIdx) cp3
   in addKey (KMethod clsIdx ntIdx) cp4
 
+-- | Intern a @REF_invokeStatic@ method handle for the ADR 0012 §1a
+-- bootstrap linkage.
+cpMethodHandle :: Int -> String -> String -> String -> CP -> (CP, Int)
+cpMethodHandle kind owner name desc cp =
+  let (cp1, ref) = cpMethod owner name desc cp
+  in addKey (KMethodHandle kind ref) cp1
+
+-- | Intern an @invokedynamic@ call site: the zero-based
+-- @BootstrapMethods@ table slot plus the call-site name/descriptor.
+cpInvokeDynamic :: Int -> String -> String -> CP -> (CP, Int)
+cpInvokeDynamic bsmSlot name desc cp =
+  let (cp1, nameIdx) = cpUtf8 name cp
+      (cp2, descIdx) = cpUtf8 desc cp1
+      (cp3, ntIdx) = addKey (KNT nameIdx descIdx) cp2
+  in addKey (KInvokeDynamic bsmSlot ntIdx) cp3
+
 -- | Pool entries in index order (skipping the padding slot after a
 -- @Long@): the inverse map sorted by assigned index.
 cpOrdered :: CP -> [(Int, CPKey)]
@@ -840,6 +938,9 @@ serializeEntry key = case key of
   KField clsIdx ntIdx -> 0x09 : u2 clsIdx ++ u2 ntIdx
   KMethod clsIdx ntIdx -> 0x0a : u2 clsIdx ++ u2 ntIdx
   KNT nameIdx descIdx -> 0x0c : u2 nameIdx ++ u2 descIdx
+  KMethodHandle kind ref -> 0x0f : [fromIntegral kind] ++ u2 ref
+  KMethodType descIdx -> 0x10 : u2 descIdx
+  KInvokeDynamic bsmSlot ntIdx -> 0x12 : u2 bsmSlot ++ u2 ntIdx
 
 serializeCP :: CP -> [Word8]
 serializeCP cp = concatMap serializeEntry (map snd (cpOrdered cp))
@@ -893,9 +994,11 @@ storeOp :: Word8 -> Word8 -> Int -> [Word8]
 storeOp = loadOp
 
 -- | Replay one operand-level op into bytes, interning every pool
--- reference. Mirrors the mechanical Java replay op for op.
-emitOp :: CP -> FinishedOp -> (CP, [Word8])
-emitOp cp op = case op of
+-- reference. Mirrors the mechanical Java replay op for op. The first
+-- argument maps each used @ApplyBootstrap@ method to its zero-based
+-- @BootstrapMethods@ table slot ('collectIndyBootstraps').
+emitOp :: Map.Map String Int -> CP -> FinishedOp -> (CP, [Word8])
+emitOp bsmTable cp op = case op of
   FLoadWord slot -> (cp, loadOp 0x1e 0x16 slot)
   FLoadRef slot -> (cp, loadOp 0x2a 0x19 slot)
   FLoadInt slot -> (cp, loadOp 0x1a 0x15 slot)
@@ -946,6 +1049,10 @@ emitOp cp op = case op of
   FInvokeVirtual owner name desc ->
     let (cp1, ref) = cpMethod owner name desc cp
     in (cp1, [0xb6, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
+  FInvokeDynamic bsm name desc ->
+    let slot = Map.findWithDefault 0 bsm bsmTable
+        (cp1, ref) = cpInvokeDynamic slot name desc cp
+    in (cp1, [0xba, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff), 0x00, 0x00])
   FIAdd -> (cp, [0x60])
   FI2L -> (cp, [0x85])
   FLMul -> (cp, [0x69])
@@ -978,18 +1085,27 @@ emitOp cp op = case op of
   FIfLt _ -> (cp, [])
   FIReturn -> (cp, [0xac])
   FAReturn -> (cp, [0xb0])
+  FLReturn -> (cp, [0xad])
   FReturn -> (cp, [0xb1])
 
 -- | One worker op into items: labels and branches stay symbolic,
 -- everything else becomes fixed bytes.
-opToItem :: CP -> FinishedOp -> (CP, [Item])
-opToItem cp op = case op of
+opToItem :: Map.Map String Int -> CP -> FinishedOp -> (CP, [Item])
+opToItem bsmTable cp op = case op of
   FLabel name -> (cp, [ILab name])
   FGoto target -> (cp, [IBr 0xa7 target])
   FIfNe target -> (cp, [IBr 0x9a target])
   FIfEq target -> (cp, [IBr 0x99 target])
   FIfLt target -> (cp, [IBr 0x9b target])
-  _ -> let (cp1, bytes) = emitOp cp op in (cp1, [IRaw bytes])
+  _ -> let (cp1, bytes) = emitOp bsmTable cp op in (cp1, [IRaw bytes])
+
+-- | Used @ApplyBootstrap@ methods in first-use order across the
+-- module: the zero-based @BootstrapMethods@ table. Empty when no
+-- worker carries an unknown-apply site, so existing modules keep
+-- zero class attributes bit for bit.
+collectIndyBootstraps :: [FinishedMethod] -> [String]
+collectIndyBootstraps methods =
+  ordNub [bsm | m <- methods, FInvokeDynamic bsm _ _ <- fmCode m]
 
 -- | Inverse conditions for the over-@goto_w@ trampoline.
 invertCond :: Word8 -> Word8
@@ -1268,6 +1384,16 @@ transferOp pos op st = case op of
   FInvokeSpecial owner name desc -> invoke False owner name desc st
   FInvokeStatic owner name desc -> invoke True owner name desc st
   FInvokeVirtual owner name desc -> invoke False owner name desc st
+  -- | An unknown-apply site pops its call-site lanes and pushes the
+  -- target label exactly like the static @Apply.apply*@ entrypoint
+  -- with the same descriptor: no receiver, no bootstrap linkage on
+  -- the operand stack (the linkage is a class attribute).
+  FInvokeDynamic _ _ desc -> do
+    (args, ret) <- parseMethodDesc desc
+    rest <- popWords (sum (map ftWords args)) (flowStack st)
+    case ret of
+      Nothing -> Right st { flowStack = rest }
+      Just typ -> Right st { flowStack = typ : rest }
   FIAdd -> popPush 2 FInt st
   FI2L -> popPush 1 FLong st
   FLMul -> popPush 4 FLong st
@@ -1295,6 +1421,7 @@ transferOp pos op st = case op of
   FDCmpL -> popPush 4 FInt st
   FIReturn -> popOnly 1 st
   FAReturn -> popOnly 1 st
+  FLReturn -> popOnly 2 st
   FReturn -> Right st
   where
     push :: FT -> FlowState -> Either String FlowState
@@ -1793,7 +1920,7 @@ emitRun cls cp methods vals = do
   where
     buildCall :: (CP, [(Int, [Word8])]) -> (Int, FinishedMethod) -> (CP, [(Int, [Word8])])
     buildCall (c, rev) (v, m) =
-      let (c1, callB) = methodRefBytes 0xb7 cls (fmName m) "(Lghcjvm/rts/Fiber;)I" c
+      let (c1, callB) = methodRefBytes 0xb7 cls (fmName m) (fmDescriptor m) c
       in (c1, (v, callB) : rev)
     armItems :: (Int -> String) -> (Int, [Word8]) -> [Item]
     armItems nameOf (v, callB) =
@@ -1824,12 +1951,18 @@ elideFallthroughGotos (op : rest) = op : elideFallthroughGotos rest
 -- compute @max_stack@ by dataflow, and frame every label past the
 -- entry. Fallthrough @goto@s are elided before analysis and replay
 -- (see 'elideFallthroughGotos'); every offset, frame and pool map
--- below already observes the elided stream.
-emitMethodCode :: String -> CP -> FinishedMethod -> Either String (CP, BuiltMethod)
-emitMethodCode cls cp m = do
+-- below already observes the elided stream. Base @b\<N\>@ workers
+-- stay @PRIVATE|FINAL@; @b\<N\>$direct@ and @b\<N\>$pure@ siblings
+-- are @PUBLIC|FINAL@ so @Info.directEntry@ resolves them with an
+-- unqualified @findVirtual@, matching @Codegen@.
+emitMethodCode :: Map.Map String Int -> String -> CP -> FinishedMethod -> Either String (CP, BuiltMethod)
+emitMethodCode bsmTable cls cp m = do
   let maxL = fmMaxLocals m
       code = elideFallthroughGotos (fmCode m)
-      entry = FlowState (FObj cls : FObj fiberClass : replicate (maxL - 2) FTop) []
+  entryArgs <- case parseMethodDesc (fmDescriptor m) of
+    Left why -> Left ("classfile writer: malformed worker descriptor: " ++ why)
+    Right (args, _) -> Right args
+  let entry = FlowState (entryLocals maxL entryArgs) []
   (states, peak) <- analyzeFlow code entry
   -- Instruction items accumulate in reverse and flatten once, so
   -- replaying @n@ ops is @O(n)@ instead of @O(n^2)@.
@@ -1857,11 +1990,28 @@ emitMethodCode cls cp m = do
       frameStates = dedupeOffsets rawFrames
   (cp2, frameBytes) <- encodeFrames cp1 newOffsets frameStates
   let frames = if null frameStates then Nothing else Just frameBytes
-  Right (cp2, BuiltMethod 0x0012 (fmName m) (fmDescriptor m) peak maxL bytes frames)
+      flags = case workerSuffix (fmName m) of
+        Just (_, "") -> 0x0012
+        _ -> 0x0011
+  Right (cp2, BuiltMethod flags (fmName m) (fmDescriptor m) peak maxL bytes frames)
   where
+    -- | Entry locals for the worker descriptor: the receiver plus the
+    -- declared lanes (wide @long@ lanes occupy their start slot plus
+    -- a @Top@ pad), padded with @Top@ to @maxLocals@. For base
+    -- @(Fiber)I@ workers this is exactly the historical
+    -- @[this, fiber, Top..]@ state.
+    entryLocals :: Int -> [FT] -> [FT]
+    entryLocals maxL args =
+      take maxL (expand (FObj cls : args) ++ repeat FTop)
+      where
+        expand :: [FT] -> [FT]
+        expand [] = []
+        expand (FLong : rest) = FLong : FTop : expand rest
+        expand (FDouble : rest) = FDouble : FTop : expand rest
+        expand (t : rest) = t : expand rest
     buildItem :: (CP, [Item]) -> FinishedOp -> (CP, [Item])
     buildItem (c, rev) op =
-      let (c1, eItems) = opToItem c op
+      let (c1, eItems) = opToItem bsmTable c op
       in (c1, reverse eItems ++ rev)
     opTargets :: FinishedOp -> [String]
     opTargets (FGoto t) = [t]

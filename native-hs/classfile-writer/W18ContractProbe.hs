@@ -1,0 +1,104 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Wave 18 Track W18-2a contract probe: standalone assertions over
+-- 'ModuleFastPathMethods' (kept on a classfile-writer-only include
+-- path so it resolves uniquely). Built with
+-- @ghc --make -Wall -Werror -inative-hs/classfile-writer@ only.
+module Main (main) where
+
+import ModuleFastPathMethods
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+
+assert :: String -> Bool -> IO ()
+assert label True = putStrLn ("PASS " ++ label)
+assert label False = do
+  hPutStrLn stderr ("FAIL " ++ label)
+  exitFailure
+
+main :: IO ()
+main = do
+  -- ApplyBootstrap allowlist and linkage.
+  assert "apply-owner" (applyBootstrapOwner == "ghcjvm/rts/ApplyBootstrap")
+  assert "allowlist-7"
+    (allowedBootstraps
+      == ["bootstrapVoid", "bootstrapRef", "bootstrapWord", "bootstrapRR", "bootstrapRW", "bootstrapWR", "bootstrapWW"])
+  assert "linkage-desc"
+    (bootstrapBsmDescriptor
+      == "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;")
+  assert "site-desc-word"
+    (applySiteDescriptor "applyWord" == Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+  assert "site-desc-void"
+    (applySiteDescriptor "applyVoid" == Just "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  assert "site-desc-unknown" (applySiteDescriptor "applyXYZ" == Nothing)
+  assert "bootstrap-for" (bootstrapForApply "applyWW" == Just "bootstrapWW")
+  assert "site-name" (applySiteName 1 1 == Just "applyWord")
+  assert "site-name-bad" (applySiteName 4 0 == Nothing)
+  assert "indy-sites-7" (length admittedIndySites == 7)
+  assert "indy-kind" (refInvokeStaticKind == 6)
+  assert "suffix-direct" (workerSuffix "b7$direct" == Just ("b7", "$direct"))
+  assert "suffix-pure" (workerSuffix "b7$pure" == Just ("b7", "$pure"))
+  assert "suffix-base" (workerSuffix "b7" == Just ("b7", ""))
+  assert "suffix-bad" (workerSuffix "xyz" == Nothing)
+  -- $direct shapes.
+  assert "direct-shapes-10" (length runDirectShapes == 10)
+  assert "direct-shape-30" (isDirectShape 3 0)
+  assert "direct-shape-12" (isDirectShape 1 2)
+  assert "direct-shape-00" (isDirectShape 0 0)
+  assert "direct-shape-40" (not (isDirectShape 4 0))
+  assert "direct-shape-22" (not (isDirectShape 2 2))
+  assert "direct-desc"
+    (directDescriptor 2 1 == "(Lghcjvm/rts/Fiber;JJLjava/lang/Object;)I")
+  assert "direct-desc-ok" (isDirectDescriptor "(Lghcjvm/rts/Fiber;JJLjava/lang/Object;)I")
+  assert "direct-desc-wide" (not (isDirectDescriptor "(Lghcjvm/rts/Fiber;JJJJ)I"))
+  assert "direct-name" (directMethodName "b7" == "b7$direct")
+  assert "direct-name-ok" (isDirectMethodName "b7$direct")
+  assert "direct-name-base" (isBaseWorkerName "b7")
+  assert "direct-name-bad" (not (isDirectMethodName "b7$pure"))
+  assert "saturated-ok" (saturatedDirectOk "function" 2 1 2 1)
+  assert "saturated-kind" (not (saturatedDirectOk "thunk" 2 1 2 1))
+  assert "saturated-lanes" (not (saturatedDirectOk "function" 2 1 1 1))
+  -- $pure clones.
+  assert "pure-name" (pureMethodName "b7" == "b7$pure")
+  assert "pure-name-ok" (isPureMethodName "b7$pure")
+  assert "pure-word-desc"
+    (pureWordDescriptor 2 1 == "(Lghcjvm/rts/Fiber;JJLjava/lang/Object;)J")
+  assert "pure-desc-ok" (isPureDescriptor "(Lghcjvm/rts/Fiber;JJLjava/lang/Object;)J")
+  assert "pure-desc-ref" (isPureDescriptor "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Ljava/lang/Object;")
+  assert "pure-desc-wide"
+    (not (isPureDescriptor "(Lghcjvm/rts/Fiber;JJJJJJJ)J"))
+  assert "pure-sig" (isPureSignature ["INT", "WORD", "LIFTED"] "INT")
+  assert "pure-sig-many" (not (isPureSignature (replicate 7 "INT") "INT"))
+  assert "pure-sig-void" (not (isPureSignature ["INT"] "VOID"))
+  -- Total primops.
+  assert "total-add" (isTotalPrimop "+#")
+  assert "total-unchecked" (isTotalPrimop "uncheckedShiftL#")
+  assert "total-narrow" (isTotalPrimop "narrow32Word#")
+  assert "total-not-div" (not (isTotalPrimop "divInt#"))
+  assert "total-not-raise" (not (isTotalPrimop "raise#"))
+  assert "partial-div" (isPartialPrimop "divInt#")
+  assert "partial-quot" (isPartialPrimop "quotInt#")
+  assert "partial-rem" (isPartialPrimop "remWord#")
+  assert "partial-raise" (isPartialPrimop "raise#")
+  assert "partial-tag" (isPartialPrimop "tagToEnum#")
+  assert "partial-not-add" (not (isPartialPrimop "+#"))
+  -- Tier-1 classification.
+  assert "tier1-con"
+    (classifyTier1Rhs ["x"] [] (RhsCon "Pair" [RhsLocalRef "x", RhsLit]) == Tier1Unbox)
+  assert "tier1-self"
+    (classifyTier1Rhs ["x"] ["x"] (RhsLocalRef "x") == Tier1Lazy "self-reference")
+  assert "tier1-unproven"
+    (classifyTier1Rhs [] [] (RhsLocalRef "q") == Tier1Lazy "unproven-selector")
+  assert "tier1-prim"
+    (classifyTier1Rhs ["a", "b"] [] (RhsPrim "+#" [RhsLocalRef "a", RhsLocalRef "b"]) == Tier1Unbox)
+  assert "tier1-partial"
+    (classifyTier1Rhs ["a", "b"] [] (RhsPrim "divInt#" [RhsLocalRef "a", RhsLocalRef "b"])
+      == Tier1Lazy "partial-primop")
+  assert "tier1-case"
+    (classifyTier1Rhs ["s"] []
+      (RhsCase (RhsLocalRef "s") [(0, RhsLit), (1, RhsLit)] (Just RhsLit)) == Tier1Unbox)
+  assert "tier1-no-default"
+    (classifyTier1Rhs ["s"] [] (RhsCase (RhsLocalRef "s") [(0, RhsLit)] Nothing)
+      == Tier1Lazy "no-default")
+  assert "tier1-other"
+    (classifyTier1Rhs [] [] RhsOther == Tier1Lazy "non-total-shape")
+  putStrLn "W18-CONTRACT-PROBE-DONE"

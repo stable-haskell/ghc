@@ -98,6 +98,7 @@ import Data.List (isPrefixOf, nub)
 import qualified Data.List as List
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
+import ModuleFastPathMethods (admittedIndySites)
 import PlanModel
   ( PJson (..)
   , asArr
@@ -194,6 +195,12 @@ data FinishedOp
   | FInvokeSpecial String String String
   | FInvokeStatic String String String
   | FInvokeVirtual String String String
+  -- | Wave 18 fast path: unknown-apply @invokedynamic@ sites
+  -- bootstrapped by @ghcjvm.rts.ApplyBootstrap@ (ADR 0012 §1a).
+  -- Fields are the bootstrap method name, the call-site name and the
+  -- call-site descriptor; the bootstrap owner is fixed to
+  -- @ghcjvm.rts.ApplyBootstrap@ at emission.
+  | FInvokeDynamic String String String
   | FIAdd
   | FI2L
   | FLMul
@@ -223,6 +230,7 @@ data FinishedOp
   | FIfLt String
   | FIReturn
   | FAReturn
+  | FLReturn
   | FReturn
   deriving (Eq, Show)
 
@@ -321,6 +329,9 @@ encodeOp op = case op of
   FInvokeVirtual owner name descriptor -> PObj
     [("descriptor", PStr descriptor), ("name", PStr name)
     , ("op", PStr "invokevirtual"), ("owner", PStr owner)]
+  FInvokeDynamic bootstrap name descriptor -> PObj
+    [("bootstrap", PStr bootstrap), ("descriptor", PStr descriptor)
+    , ("name", PStr name), ("op", PStr "invokedynamic")]
   FIAdd -> PObj [("op", PStr "iadd")]
   FI2L -> PObj [("op", PStr "i2l")]
   FLMul -> PObj [("op", PStr "lmul")]
@@ -350,6 +361,7 @@ encodeOp op = case op of
   FIfLt target -> PObj [("op", PStr "iflt"), ("target", PStr target)]
   FIReturn -> PObj [("op", PStr "ireturn")]
   FAReturn -> PObj [("op", PStr "areturn")]
+  FLReturn -> PObj [("op", PStr "lreturn")]
   FReturn -> PObj [("op", PStr "return")]
 
 -- | Full seven-field identity, mirroring the manifest codec key order
@@ -502,6 +514,12 @@ decodeOp ctx val = do
     "invokespecial" -> uncurry3 FInvokeSpecial <$> refFields ctx kvs
     "invokestatic" -> uncurry3 FInvokeStatic <$> refFields ctx kvs
     "invokevirtual" -> uncurry3 FInvokeVirtual <$> refFields ctx kvs
+    "invokedynamic" -> do
+      checkKeys ctx ["bootstrap", "descriptor", "name", "op"] [] kvs
+      bsm <- planField "bootstrap" kvs >>= reqNonempty (ctx ++ ".bootstrap")
+      name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+      desc <- planField "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+      pure (FInvokeDynamic bsm name desc)
     "iadd" -> bare ctx kvs FIAdd
     "i2l" -> bare ctx kvs FI2L
     "lmul" -> bare ctx kvs FLMul
@@ -535,6 +553,7 @@ decodeOp ctx val = do
       FIfLt <$> (planField "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "ireturn" -> bare ctx kvs FIReturn
     "areturn" -> bare ctx kvs FAReturn
+    "lreturn" -> bare ctx kvs FLReturn
     "return" -> bare ctx kvs FReturn
     _ -> Left ("unknown method op at " ++ ctx ++ ": " ++ tag)
   where
@@ -2900,6 +2919,14 @@ checkOp ctx owner maxLocals op = case op of
   FInvokeVirtual o n d ->
     unless ((o, n, d) `elem` admittedVirtuals)
       (Left ("unlisted virtual call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
+  -- | Wave 18 fast path: unknown-apply @invokedynamic@ sites stay on
+  -- the exact @ApplyBootstrap@ allowlist with their matching
+  -- call-site descriptor (ADR 0012 §1a), shared with the emitter via
+  -- 'ModuleFastPathMethods'; a drift refuses here instead of
+  -- emitting a shape the loader rejects.
+  FInvokeDynamic bsm name desc ->
+    unless ((bsm, name, desc) `elem` admittedIndySites)
+      (Left ("unlisted invokedynamic site at " ++ ctx ++ ": " ++ bsm ++ "." ++ name ++ " " ++ desc))
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()
@@ -2929,6 +2956,7 @@ checkOp ctx owner maxLocals op = case op of
   FIfLt _ -> Right ()
   FIReturn -> Right ()
   FAReturn -> Right ()
+  FLReturn -> Right ()
   FReturn -> Right ()
   where
     slotOk slot =
