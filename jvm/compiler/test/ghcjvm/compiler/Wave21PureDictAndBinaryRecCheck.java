@@ -723,7 +723,10 @@ public final class Wave21PureDictAndBinaryRecCheck {
     check("w21: captured-dict eager run is exact", fc.w[0] == 7L, "w0=" + fc.w[0]);
     // Intra-SCC invariant references: a mutually-recursive pair threading
     // an unchanged dictionary admits one scc$ supermethod whose
-    // transitions emit no ASTORE for the invariant ref slot.
+    // transitions emit no ASTORE for the invariant ref slot. A
+    // negative-input raise# arm keeps the pair scc$-owned: $pureRec
+    // refuses effects fail-closed (W17-HF2 precedence), and the raise
+    // unwinds through the scc$ frame with the dictionary live.
     sccDict();
   }
 
@@ -791,10 +794,16 @@ public final class Wave21PureDictAndBinaryRecCheck {
         new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
         localBinder(n1, INT), new AltType("prim", 0, null, Rep.INT),
         List.of(new Alt("default", null, null, List.of(), tail)));
+    // W21-1 integration: the negative-input arm raises with the threaded
+    // dictionary as payload, so $pureRec refuses the pair fail-closed
+    // (raise# is no $pure primop) and the SCC stays scc$-owned with
+    // invariant-slot transitions. Non-negative inputs never take it.
+    OpE boomF = new OpE(primop("raise#"), List.of(new VarArg(dict)), List.of(Rep.INT), null);
     Expr body = new CaseE(new App(n, List.of()),
         localBinder(lid("sft"), INT), new AltType("prim", 0, null, Rep.INT),
         List.of(
             new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("lit", null, intLit("-1"), List.of(), boomF),
             new Alt("default", null, null, List.of(), dec)));
     return new Bind(topBinder(f, INT),
         new Closure("reentrant", "none", List.of(),
@@ -903,6 +912,28 @@ public final class Wave21PureDictAndBinaryRecCheck {
     Fiber fy = runEntry(on, module, "goScc", 2, List.of("lifted", "int"), List.of("int"),
         new long[] {5000L}, new Object[] {payload}, 2000L, 1 << 20);
     check("w21: scc dict tiny-fuel bounce is exact", fy.w[0] == 0L, "w0=" + fy.w[0]);
+    // The negative-input raise arm faults on and off the switch with the
+    // threaded dictionary as payload (never taken by the parity domain).
+    for (boolean enabled : new boolean[] {true, false}) {
+      Compiled cc = enabled ? on : off;
+      Info entry = linkEntry(cc, module, "goScc", 2, List.of("lifted", "int"), List.of("int"));
+      Fiber fn = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+      if (!fn.reserve(4, 8)) {
+        check("w21: scc raise reserve " + enabled, false, fn.faultMessage());
+        continue;
+      }
+      fn.pushInfo(Stop.frame(1, 0));
+      fn.w[0] = -1L;
+      fn.r[0] = payload;
+      fn.next = entry;
+      int st = Dispatcher.run(fn);
+      while (st == Abi.YIELD) {
+        st = Dispatcher.run(fn);
+      }
+      check("w21: scc negative input faults " + enabled, st == Abi.FAULT, "st=" + st);
+      check("w21: scc raise payload survives " + enabled, fn.raised != null,
+          "raised=null fault=" + fn.faultMessage());
+    }
   }
 
   // ------------------------------------------------------- 3: sum fusion

@@ -1242,8 +1242,8 @@ public final class DirectCallAndLoopPerfCheck {
   }
 
   /**
-   * An N-shape constructor with an empty words lane. The empty lane loads
-   * the shared module array; no empty array is allocated per construction.
+   * A W3-shape constructor (W21-1: three words allocate flat, zero arrays).
+   * No lane array is allocated per construction at all.
    */
   private static Doc tripleDoc() {
     Ident conId = conIdent("T3");
@@ -1260,6 +1260,32 @@ public final class DirectCallAndLoopPerfCheck {
     return doc(false, List.of(mk), Map.of(conId.key(), t3));
   }
 
+  /**
+   * An N-shape constructor (five words) with an empty refs lane. The empty
+   * lane loads the shared module array; no empty array is allocated per
+   * construction.
+   */
+  private static Doc quintDoc() {
+    Ident conId = conIdent("T5");
+    Constructor t5 = new Constructor(conId, null, 0, 5,
+        List.of(Rep.INT, Rep.INT, Rep.INT, Rep.INT, Rep.INT), null);
+    Ident a = lid("a");
+    Ident b = lid("b");
+    Ident c = lid("c");
+    Ident d = lid("d");
+    Ident e = lid("e");
+    Bind mk = fun(gid("mk5"),
+        List.of(localBinder(a, List.of(Rep.INT)), localBinder(b, List.of(Rep.INT)),
+            localBinder(c, List.of(Rep.INT)), localBinder(d, List.of(Rep.INT)),
+            localBinder(e, List.of(Rep.INT))),
+        List.of(Rep.LIFTED),
+        new ConE(conId,
+            List.of(new VarArg(a), new VarArg(b), new VarArg(c), new VarArg(d),
+                new VarArg(e)),
+            List.of()));
+    return doc(false, List.of(mk), Map.of(conId.key(), t5));
+  }
+
   private static void sharedEmptyLanes() {
     try {
       Compiled c = compileDoc(tripleDoc());
@@ -1271,13 +1297,11 @@ public final class DirectCallAndLoopPerfCheck {
           : blocks.get(0).methodName().stringValue();
       long newArrays = countOpcode(cm, block, Opcode.NEWARRAY);
       long anewArrays = countOpcode(cm, block, Opcode.ANEWARRAY);
-      check("empty: words lane still allocates its real array", newArrays == 1,
+      // W21-1: the (3,0) triple is a flat W3 now, so neither lane allocates.
+      check("empty: W3 triple allocates no words array", newArrays == 0,
           "newarray=" + newArrays);
-      check("empty: no empty refs array allocated", anewArrays == 0,
+      check("empty: W3 triple allocates no refs array", anewArrays == 0,
           "anewarray=" + anewArrays);
-      long sharedLoads = countGetfield(cm, block, "emptyRefs");
-      check("empty: empty refs lane loads the shared array", sharedLoads >= 1,
-          "loads=" + sharedLoads);
       check("empty: module declares shared empty arrays",
           declaresField(cm, "emptyWords") && declaresField(cm, "emptyRefs")
               && declaresField(cm, "emptyReps"),
@@ -1298,11 +1322,55 @@ public final class DirectCallAndLoopPerfCheck {
       int status = Dispatcher.run(f);
       check("empty: triple constructor runs to DONE", status == Abi.DONE,
           "status=" + status + " fault=" + f.faultMessage());
-      boolean isCon = f.r[0] instanceof ghcjvm.rts.Con;
-      check("empty: triple constructor returns a Con", isCon,
+      boolean isW3 = f.r[0] instanceof ghcjvm.rts.Con.W3 w3
+          && w3.word(0) == 7L && w3.word(1) == 8L && w3.word(2) == 9L;
+      check("empty: triple constructor returns a W3 with its words", isW3,
           "r0=" + f.r[0]);
     } catch (Throwable t) {
       check("empty: triple module compiles and runs", false, t.toString());
+    }
+    try {
+      Compiled c = compileDoc(quintDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      check("empty: quint allocates in one block", blocks.size() == 1,
+          "blocks=" + blocks.size());
+      String block = blocks.isEmpty() ? ""
+          : blocks.get(0).methodName().stringValue();
+      long newArrays = countOpcode(cm, block, Opcode.NEWARRAY);
+      long anewArrays = countOpcode(cm, block, Opcode.ANEWARRAY);
+      check("empty: words lane still allocates its real array", newArrays == 1,
+          "newarray=" + newArrays);
+      check("empty: no empty refs array allocated", anewArrays == 0,
+          "anewarray=" + anewArrays);
+      long sharedLoads = countGetfield(cm, block, "emptyRefs");
+      check("empty: empty refs lane loads the shared array", sharedLoads >= 1,
+          "loads=" + sharedLoads);
+      // Execution: applying the constructor still builds the value.
+      Info entry = linkEntry(c, "mk5", 5, List.of("int", "int", "int", "int", "int"),
+          List.of("lifted"));
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(5, 1)) {
+        check("empty: quint reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(0, 1));
+      f.w[0] = 7L;
+      f.w[1] = 8L;
+      f.w[2] = 9L;
+      f.w[3] = 10L;
+      f.w[4] = 11L;
+      f.next = entry;
+      int status = Dispatcher.run(f);
+      check("empty: quint constructor runs to DONE", status == Abi.DONE,
+          "status=" + status + " fault=" + f.faultMessage());
+      boolean isConN = f.r[0] instanceof ghcjvm.rts.Con.ConN nn
+          && nn.word(0) == 7L && nn.word(4) == 11L;
+      check("empty: quint constructor returns a ConN with its words", isConN,
+          "r0=" + f.r[0]);
+    } catch (Throwable t) {
+      check("empty: quint module compiles and runs", false, t.toString());
     }
   }
 

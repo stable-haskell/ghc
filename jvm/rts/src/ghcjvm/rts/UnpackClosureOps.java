@@ -339,6 +339,22 @@ public final class UnpackClosureOps {
       }
       return new long[] {w2.w0, w2.w1};
     }
+    if (con instanceof Con.W3 w3) {
+      if (fields != 3) {
+        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
+            + " fields but shape carries 3 words");
+        return null;
+      }
+      return new long[] {w3.w0, w3.w1, w3.w2};
+    }
+    if (con instanceof Con.W4 w4) {
+      if (fields != 4) {
+        f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + fields
+            + " fields but shape carries 4 words");
+        return null;
+      }
+      return new long[] {w4.w0, w4.w1, w4.w2, w4.w3};
+    }
     if (con instanceof Con.ConN nn) {
       try {
         nn.r(0);
@@ -367,13 +383,14 @@ public final class UnpackClosureOps {
     }
     if (con instanceof Con.R1 || con instanceof Con.R2 || con instanceof Con.W1R1
         || con instanceof Con.R3 || con instanceof Con.R4 || con instanceof Con.W1R2
+        || con instanceof Con.W1R3 || con instanceof Con.W1R4
         || con instanceof Con.W2R1 || con instanceof Con.W2R2 || con instanceof Con.W2R3) {
       f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
           + " field(s) but the descriptor admits none (partial: pointer-free only)");
       return null;
     }
     f.fault("REFUSED: unpackClosure# on an unknown Con shape"
-        + " (partial: W1/W2/ConN word shapes only)");
+        + " (partial: W1/W2/W3/W4/ConN word shapes only)");
     return null;
   }
 

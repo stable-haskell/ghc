@@ -2503,6 +2503,9 @@ public final class Scheduler implements Waker {
         fin.threadId = ThreadId.forFiber(fin);
         registry.add(fin);
         censusEligible.add(fin);
+        // W21-3 epoch cache: a spawned finalizer changes census membership
+        // exactly like any other spawn (caller holds RtsLock.LOCK).
+        bumpThreadCensusLocked();
         enqueueLocked(fin);
         trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
         spawned++;

@@ -331,6 +331,14 @@ public final class CompactCopySession {
         words = new long[] {c.w0, c.w1};
         refs = new Object[0];
       }
+      case Con.W3 c -> {
+        words = new long[] {c.w0, c.w1, c.w2};
+        refs = new Object[0];
+      }
+      case Con.W4 c -> {
+        words = new long[] {c.w0, c.w1, c.w2, c.w3};
+        refs = new Object[0];
+      }
       case Con.R1 c -> {
         words = new long[0];
         refs = new Object[] {c.r0};
@@ -354,6 +362,14 @@ public final class CompactCopySession {
       case Con.W1R2 c -> {
         words = new long[] {c.w0};
         refs = new Object[] {c.r0, c.r1};
+      }
+      case Con.W1R3 c -> {
+        words = new long[] {c.w0};
+        refs = new Object[] {c.r0, c.r1, c.r2};
+      }
+      case Con.W1R4 c -> {
+        words = new long[] {c.w0};
+        refs = new Object[] {c.r0, c.r1, c.r2, c.r3};
       }
       case Con.W2R1 c -> {
         words = new long[] {c.w0, c.w1};

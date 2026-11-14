@@ -346,7 +346,15 @@ public final class SelfCheck {
         Con.make(info, new long[0], new Object[0]) instanceof Con.C0
             && Con.make(info, new long[] {1}, new Object[0]) instanceof Con.W1
             && Con.make(info, new long[] {1}, new Object[] {"r"}) instanceof Con.W1R1
-            && Con.make(info, new long[] {1, 2, 3}, new Object[0]) instanceof Con.ConN,
+            // W21-1 cliff shapes (were ConN before Wave 21).
+            && Con.make(info, new long[] {1, 2, 3}, new Object[0]) instanceof Con.W3
+            && Con.make(info, new long[] {1, 2, 3, 4}, new Object[0]) instanceof Con.W4
+            && Con.make(info, new long[] {1}, new Object[] {"a", "b", "c"})
+                instanceof Con.W1R3
+            && Con.make(info, new long[] {1}, new Object[] {"a", "b", "c", "d"})
+                instanceof Con.W1R4
+            && Con.make(info, new long[] {1, 2, 3, 4, 5}, new Object[0])
+                instanceof Con.ConN,
         "wrong shape");
   }
   /**

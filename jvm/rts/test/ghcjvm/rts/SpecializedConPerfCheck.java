@@ -67,6 +67,11 @@ public final class SpecializedConPerfCheck {
       check("specialized-con-conn-boundaries-ran", false, t.toString());
     }
     try {
+      flatBoundaries();
+    } catch (Throwable t) {
+      check("specialized-con-flat-boundaries-ran", false, t.toString());
+    }
+    try {
       canonicalEmpties();
     } catch (Throwable t) {
       check("specialized-con-empties-ran", false, t.toString());
@@ -207,8 +212,19 @@ public final class SpecializedConPerfCheck {
     Con snap = Con.of(12, refs, words);
     refs[0] = "mutated";
     words[0] = -1L;
+    // W21-1: (1,3) is the flat W1R3 now (was ConN); the factory still
+    // takes ownership of the values, never the caller arrays.
+    check("factory-w1r3-copies",
+        snap instanceof Con.W1R3 && "m1".equals(snap.ref(0)) && snap.word(0) == 11L
+            && snap.tag() == 12 && snap.refCount() == 3 && snap.wordCount() == 1,
+        "W1R3 aliases the caller arrays: " + snap.getClass());
+    Object[] refsN = new Object[] {"n1", "n2", "n3"};
+    long[] wordsN = new long[] {11L, 12L, 13L};
+    Con snapN = Con.of(13, refsN, wordsN);
+    refsN[0] = "mutated";
+    wordsN[0] = -1L;
     check("factory-conn-copies",
-        snap instanceof Con.ConN && "m1".equals(snap.ref(0)) && snap.word(0) == 11L,
+        snapN instanceof Con.ConN && "n1".equals(snapN.ref(0)) && snapN.word(0) == 11L,
         "ConN aliases the caller arrays");
   }
 
@@ -239,6 +255,40 @@ public final class SpecializedConPerfCheck {
             && w2r4.wordCount() == 2 && w2r4.ref(1) == b && w2r4.ref(3) == d
             && w2r4.word(0) == 7L && w2r4.word(1) == 8L,
         "W2R4 missed the ConN fallback: " + w2r4.getClass());
+  }
+
+  /**
+   * W21-1 cliff shapes allocate flat with exact payloads: three/four word
+   * fields and one word plus three/four reference fields never touch
+   * {@link Con.ConN} or any lane array.
+   */
+  private static void flatBoundaries() {
+    Object a = new Object();
+    Object b = new Object();
+    Object c = new Object();
+    Object d = new Object();
+    Con w3 = Con.of(50, new Object[0], new long[] {1L, 2L, 3L});
+    check("flat-w3",
+        w3 instanceof Con.W3 && w3.tag() == 50 && w3.refCount() == 0 && w3.wordCount() == 3
+            && w3.word(0) == 1L && w3.word(1) == 2L && w3.word(2) == 3L,
+        "W3 missed the flat tier: " + w3.getClass());
+    Con w4 = Con.of(51, new Object[0], new long[] {1L, 2L, 3L, 4L});
+    check("flat-w4",
+        w4 instanceof Con.W4 && w4.tag() == 51 && w4.refCount() == 0 && w4.wordCount() == 4
+            && w4.word(0) == 1L && w4.word(3) == 4L,
+        "W4 missed the flat tier: " + w4.getClass());
+    Con w1r3 = Con.of(52, new Object[] {a, b, c}, new long[] {9L});
+    check("flat-w1r3",
+        w1r3 instanceof Con.W1R3 && w1r3.tag() == 52 && w1r3.refCount() == 3
+            && w1r3.wordCount() == 1 && w1r3.ref(0) == a && w1r3.ref(2) == c
+            && w1r3.word(0) == 9L,
+        "W1R3 missed the flat tier: " + w1r3.getClass());
+    Con w1r4 = Con.of(53, new Object[] {a, b, c, d}, new long[] {9L});
+    check("flat-w1r4",
+        w1r4 instanceof Con.W1R4 && w1r4.tag() == 53 && w1r4.refCount() == 4
+            && w1r4.wordCount() == 1 && w1r4.ref(0) == a && w1r4.ref(3) == d
+            && w1r4.word(0) == 9L,
+        "W1R4 missed the flat tier: " + w1r4.getClass());
   }
 
   private static void canonicalEmpties() {

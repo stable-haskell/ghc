@@ -5627,6 +5627,11 @@ public final class MallocOps {
     // Explicit-stack banks were returned by {@code releaseDoneStorage} at
     // checkin; restore the fresh-fiber initial window. Fail-closed: a fiber
     // that no longer fits is retired and the caller allocates fresh.
+    // All poll ground state above is cleared (delivering/skip/deferred/
+    // queue/limit), so republish the summary word: a stale SKIP/QUEUED bit
+    // would otherwise survive into the next callback's first poll check
+    // (INV-RTS-002). Reads only volatile/owner state; no locks.
+    pooled.refreshPollFlags();
     if (!pooled.reserve(64, 64)) {
       slot.fiber = null;
       try {
@@ -5682,6 +5687,10 @@ public final class MallocOps {
     sub.inAccelerator = false;
     sub.capabilityLocked = false;
     sub.deviceErrno = 0;
+    // Publish the cleared poll summary now (see the checkout note): the
+    // slot may sit idle across callbacks, and no reader should observe a
+    // stale SKIP/QUEUED bit from the finished callback.
+    sub.refreshPollFlags();
     slot.inUse = false;
   }
 
@@ -6141,6 +6150,15 @@ public final class MallocOps {
     } else if (con instanceof Con.W1R2 w1r2) {
       refs.add(w1r2.r0);
       refs.add(w1r2.r1);
+    } else if (con instanceof Con.W1R3 w1r3) {
+      refs.add(w1r3.r0);
+      refs.add(w1r3.r1);
+      refs.add(w1r3.r2);
+    } else if (con instanceof Con.W1R4 w1r4) {
+      refs.add(w1r4.r0);
+      refs.add(w1r4.r1);
+      refs.add(w1r4.r2);
+      refs.add(w1r4.r3);
     } else if (con instanceof Con.W2R1 w2r1) {
       refs.add(w2r1.r0);
     } else if (con instanceof Con.W2R2 w2r2) {

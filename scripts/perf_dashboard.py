@@ -286,6 +286,23 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "primop fusion, curried `Pap` coalescing + `(cw <= 1, cr <= 2)` "
         "`CombinatorSpecializer`."
     ),
+    "wave-21": (
+        "Flat `Con` shapes `W1R3`/`W1R4`/`W3`/`W4` + `CompactOwned` mirrors "
+        "+ zero-clone `ConN` trusted factory + escape-aware "
+        "`boxChar`/`boxInt` + 2-arm tag compare, SHA-256 content-addressed "
+        "native-asset cache + prefix-filtered `readJar`, `Fiber`-embedded "
+        "`MVar` `Waiter` + single-waiter handoff + epoch-cached "
+        "`listThreads#` census + prefix-only `StmTxn.reset` + direct "
+        "`long[]` `ByteArray` atomics, pooled upcall `Fiber` + 0-4 scalar "
+        "downcall adapters + carrier-`ThreadLocal` errno, `$pureRec` "
+        "dict/funcref specialization + binary guard amortization + strict "
+        "comprehension `sum` fusion."
+    ),
+    "wave-22": (
+        "Isolated ADR/leftfield promotion wave: carries forward only "
+        "winners that survive isolated A/B against the Wave 21 baseline, "
+        "with no bundled leftfield experiments."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
@@ -314,6 +331,7 @@ def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
 # waves are ever ingested (the accessor wraps around).
 # W20-6: 22 distinct colors (was 18) so every ingested NoFib wave renders
 # distinctly before the accessor wraps around.
+# W21-int: 24 distinct colors for the wave-21/wave-22 registrations.
 WAVE_NOFIB_COLORS: list[str] = [
     "#94a3b8",
     "#64748b",
@@ -337,6 +355,8 @@ WAVE_NOFIB_COLORS: list[str] = [
     "#0ea5e9",
     "#14b8a6",
     "#0f766e",
+    "#e879f9",
+    "#f472b6",
 ]
 
 NOFIB_CATEGORY_ORDER: list[str] = ["imaginary", "spectral", "shootout", "real"]

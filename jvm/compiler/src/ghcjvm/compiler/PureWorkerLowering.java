@@ -158,13 +158,6 @@ final class PureWorkerLowering {
   static final String NO_PURE_WORKER_PROPERTY = "ghcjvm.noPureWorker";
 
   /**
-   * Verdict for one same-module top-level {@code FUNCTION} closure.
-   * {@code pureGuarded} (W20-4) marks a leaf whose body holds a guarded
-   * division or other abort-capable primop: its {@code $pure} worker takes
-   * a trailing {@code int[1]} abort cell and its root callsite runs the
-   * eager path when the flag is set (the same bailout contract as {@code
-   * $pureRec}, which carries its own cell).
-   */
    * W21-5 kill switch for binary-call guard amortization: when {@code
    * -Dghcjvm.pureRecAmortize=false}, every recursive call in a {@code
    * $pureRec} worker emits its own depth countdown check (legacy W16-5a
@@ -271,7 +264,14 @@ final class PureWorkerLowering {
     }
   }
 
-  /** Verdict for one same-module top-level {@code FUNCTION} closure. */
+  /**
+   * Verdict for one same-module top-level {@code FUNCTION} closure.
+   * {@code pureGuarded} (W20-4) marks a leaf whose body holds a guarded
+   * division or other abort-capable primop: its {@code $pure} worker takes
+   * a trailing {@code int[1]} abort cell and its root callsite runs the
+   * eager path when the flag is set (the same bailout contract as {@code
+   * $pureRec}, which carries its own cell).
+   */
   record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult,
       boolean pureRec, boolean pureGuarded) {
     static final Verdict NONE = new Verdict(false, false, false, false, false, false);
@@ -1471,7 +1471,16 @@ final class PureWorkerLowering {
       if (words == 1 && refs >= 1 && refs <= 2) {
         return true;
       }
+      // W21-1 cliff shapes: the $pure emitter builds them positionally
+      // through the generic shapeClass/<init> path (see Emitter#con), so
+      // admitting them here only widens the worker, never the risks.
+      if (words == 1 && refs >= 3 && refs <= 4) {
+        return true;
+      }
       if (words == 2 && refs >= 1 && refs <= 3) {
+        return true;
+      }
+      if ((words == 3 || words == 4) && refs == 0) {
         return true;
       }
       return false;
