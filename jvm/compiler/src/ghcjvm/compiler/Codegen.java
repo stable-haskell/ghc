@@ -13742,6 +13742,11 @@ final class Codegen {
    * non-allowlisted foreign op; the per-label guards below stay as backstops.
    */
   private void emitForeign(OpE op, Cont k, Method m) throws Failure {
+    // W18-1: owner-relative heap memchr intrinsic (no pin, no FFI downcall).
+    // Fail-closed: any shape surprise keeps the legacy foreign path below.
+    if (MemchrIntrinsic.emitIfApplicable(ctx, op, k, m)) {
+      return;
+    }
     String label = op.op().name();
     if (Admission.H1_WRITE_LABEL.equals(label)) {
       emitH1Write(op, k, m);
