@@ -20445,18 +20445,19 @@
     },
     {
       "id": "2026-11-14-post-wave19-darwin3",
-      "timestamp": "2026-11-14T14:26:19Z",
+      "timestamp": "2026-11-14T14:38:29Z",
       "commit": "5cac04ee3",
-      "label": "wave-19 (Temurin 25 warm 11.21x & cold 15.08x \u2014 new all-time bests)",
+      "label": "wave-19 (Temurin warm 11.21x, cold 15.08x; Graal warm 12.37x \u2014 new all-time bests)",
       "method": {
         "sources": [
           "/tmp/results-w19/temurin-warm.json",
-          "/tmp/results-w19/temurin-cold.json"
+          "/tmp/results-w19/temurin-cold.json",
+          "/tmp/results-w19/graal-warm.json"
         ]
       },
       "host": "aarch64-darwin-3",
       "ncpu": 8,
-      "max_loadavg_1m": 3.041015625,
+      "max_loadavg_1m": 3.30712890625,
       "noisy_host": false,
       "suite_summary": {
         "paired_cells": 35,

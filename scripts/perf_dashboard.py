@@ -328,6 +328,40 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "1-2 limb `BigNat` `div`/`mod` + cold switch-arm outlining curing the "
         "Graal huge-method compile cliff (`W26B`)."
     ),
+    "wave-27": (
+        "Pure `Con`/`Pap` `<init>` constructors unlocking C2 escape analysis & "
+        "Graal PEA scalar replacement, basic-block coalesced `Fiber` alloc-"
+        "limit charges, compact 8B object headers + Generational ZGC."
+    ),
+    "wave-28": (
+        "Typed virtual `Closure`/`Pap` `applyW`/`applyR`/`applyWW`/`applyRR` "
+        "fast-apply entrypoints invoking `$jvmDirect` in registers with C2 "
+        "bimorphic receiver inline caching across higher-order boundaries."
+    ),
+    "wave-29": (
+        "4-instruction `Fiber.pushContinuation` split, $O(1)$ `lowestCatchRsp` "
+        "bitmap unwind, inline uncontended `MVar` CAS + stack-reused 2-slot "
+        "`StmTxn`, and direct `$jvmDirect` `ccall unsafe` FFM `MethodHandle`s."
+    ),
+    "wave-30": (
+        "Hadrian-equivalent `-O2` cross-module unfoldings & aggressive "
+        "specialization (`-fexpose-all-unfoldings -fspecialise-aggressively`) "
+        "paired with load-time cross-JAR monomorphization."
+    ),
+    "wave-31": (
+        "Runtime profile-guided higher-order devirtualization + `1024`-step "
+        "strip-mined `$pureRec`/`$jvmDirect` loops for C2/Graal NEON/AVX2 "
+        "auto-SIMD + `jdk.incubator.vector` `ByteArray`/`Addr`/`BigNat` kernels."
+    ),
+    "wave-32": (
+        "Fault-reverting runtime force-rate `OptimisticEval` speculative thunk "
+        "elision under bounded fuel with exact non-strict `Thunk` fallback."
+    ),
+    "wave-33": (
+        "Graal Partial Escape Analysis + opt-in Valhalla `value class` "
+        "flattened `Con`/`Pap` carriers & contiguous arrays + Leyden Tier-4 "
+        "`-XX:AOTCache` code/profile pre-warming."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
