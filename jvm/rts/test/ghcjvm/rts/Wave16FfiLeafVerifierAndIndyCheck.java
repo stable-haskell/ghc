@@ -613,6 +613,82 @@ public final class Wave16FfiLeafVerifierAndIndyCheck {
     check("w16-elf-x86-sys",
         !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86Sys, "w16_sys", x86Sys.length, null), "w16_sys"), "syscall verified?!");
 
+    // Regression: mid-immediate jump smuggling MUST be rejected. The linear
+    // scan decodes `jmp; mov eax, imm32; ret` as benign, but an unconditional
+    // jump over never-targeted bytes hides whatever the runtime decodes there.
+    byte[] x86SmuggleJmp = new byte[] {
+      (byte) 0xEB, 0x05, (byte) 0xB8, 0x05, 0x0F, 0x00, 0x00, (byte) 0xC3};
+    // True mid-immediate landings: rel +2 targets offset 4, the 0x0F 0x05
+    // bytes inside the mov imm32, so the taken path executes syscall while
+    // the linear scan only ever sees mov+ret.
+    byte[] x86SmuggleMidJmp = new byte[] {
+      (byte) 0xEB, 0x02, (byte) 0xB8, (byte) 0xAA, 0x0F, 0x05, (byte) 0xBB,
+      (byte) 0xC3, (byte) 0xC3};
+    byte[] x86SmuggleMidJcc = new byte[] {
+      0x74, 0x02, (byte) 0xB8, (byte) 0xAA, 0x0F, 0x05, (byte) 0xBB, (byte) 0xC3};
+    // Conditional smuggling shape: `74 05` skips the mov to the final ret.
+    // The canonical-shape gate rejects conditional branches to the final
+    // instruction that skip anything but architectural nops (contrast the
+    // je-over-nops positive above, which stays accepted).
+    byte[] x86SmuggleJcc = new byte[] {
+      0x74, 0x05, (byte) 0xB8, 0x05, 0x0F, 0x00, 0x00, (byte) 0xC3};
+    check("w16-macho-x86-smuggle-jmp",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleJmp, "_w16_smj", "_w16_next", new int[0]), "w16_smj"), "smuggled jmp verified?!");
+    check("w16-elf-x86-smuggle-jmp",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleJmp, "w16_smj", x86SmuggleJmp.length, null), "w16_smj"), "smuggled jmp verified?!");
+    check("w16-macho-x86-smuggle-midjmp",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleMidJmp, "_w16_smm", "_w16_next", new int[0]), "w16_smm"), "mid-imm jmp verified?!");
+    check("w16-elf-x86-smuggle-midjmp",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleMidJmp, "w16_smm", x86SmuggleMidJmp.length, null), "w16_smm"), "mid-imm jmp verified?!");
+    check("w16-macho-x86-smuggle-midjcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleMidJcc, "_w16_smc", "_w16_next", new int[0]), "w16_smc"), "mid-imm jcc verified?!");
+    check("w16-elf-x86-smuggle-midjcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleMidJcc, "w16_smc", x86SmuggleMidJcc.length, null), "w16_smc"), "mid-imm jcc verified?!");
+    check("w16-macho-x86-smuggle-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86SmuggleJcc, "_w16_smjc", "_w16_next", new int[0]), "w16_smjc"), "smuggled jcc verified?!");
+    check("w16-elf-x86-smuggle-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86SmuggleJcc, "w16_smjc", x86SmuggleJcc.length, null), "w16_smjc"), "smuggled jcc verified?!");
+
+    // Regression: falling off symEnd into the adjacent symbol MUST be
+    // rejected, even when another path still hits ret.
+    byte[] x86FallNop = new byte[] {(byte) 0x90};
+    // je taken lands on the last (non-ret) nop and falls off the end.
+    byte[] x86FallJcc = new byte[] {
+      (byte) 0x90, 0x74, 0x01, (byte) 0xC3, (byte) 0x90};
+    byte[] armFallNop = arm(0xD503201F);
+    // cbz taken lands on the last (non-ret) nop and falls off the end.
+    byte[] armFallCbz = arm(0x34000040, 0xD65F03C0, 0xD503201F);
+    check("w16-macho-x86-fall-nop",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86FallNop, "_w16_fnp", "_w16_next", new int[0]), "w16_fnp"), "fall-through verified?!");
+    check("w16-elf-x86-fall-nop",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86FallNop, "w16_fnp", x86FallNop.length, null), "w16_fnp"), "fall-through verified?!");
+    check("w16-macho-x86-fall-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86FallJcc, "_w16_fjc", "_w16_next", new int[0]), "w16_fjc"), "fall-through verified?!");
+    check("w16-elf-x86-fall-jcc",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86FallJcc, "w16_fjc", x86FallJcc.length, null), "w16_fjc"), "fall-through verified?!");
+    check("w16-macho-arm-fall-nop",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(true, armFallNop, "_w16_fnp", "_w16_next", new int[0]), "w16_fnp"), "fall-through verified?!");
+    check("w16-elf-arm-fall-nop",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(true, armFallNop, "w16_fnp", armFallNop.length, null), "w16_fnp"), "fall-through verified?!");
+    check("w16-macho-arm-fall-cbz",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(true, armFallCbz, "_w16_fcb", "_w16_next", new int[0]), "w16_fcb"), "fall-through verified?!");
+    check("w16-elf-arm-fall-cbz",
+        !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(true, armFallCbz, "w16_fcb", armFallCbz.length, null), "w16_fcb"), "fall-through verified?!");
+
+    // Trailing nop alignment padding after the final ret (real cc -O2
+    // Mach-O/ELF output) MUST stay accepted.
+    byte[] armPad = arm(0x8B010000, 0xD65F03C0, 0xD503201F, 0xD503201F);
+    byte[] x86Pad = new byte[] {
+      0x48, 0x01, (byte) 0xD8, (byte) 0xC3, (byte) 0x90, (byte) 0x90};
+    check("w16-macho-arm-pad",
+        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(true, armPad, "_w16_pad", "_w16_next", new int[0]), "w16_pad"), "padded ret rejected");
+    check("w16-elf-arm-pad",
+        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(true, armPad, "w16_pad", armPad.length, null), "w16_pad"), "padded ret rejected");
+    check("w16-macho-x86-pad",
+        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(macho64(false, x86Pad, "_w16_pad", "_w16_next", new int[0]), "w16_pad"), "padded ret rejected");
+    check("w16-elf-x86-pad",
+        StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(elf64(false, x86Pad, "w16_pad", x86Pad.length, null), "w16_pad"), "padded ret rejected");
+
     // Malformed inputs fail closed.
     check("w16-bad-tiny", !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(new byte[64], "w16_add"), "tiny verified?!");
     check("w16-bad-empty", !StaticCLeafVerifier.isVerifiedErrnoFreeLeafImage(new byte[0], "w16_add"), "empty verified?!");

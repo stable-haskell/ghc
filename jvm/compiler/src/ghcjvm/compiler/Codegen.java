@@ -9610,10 +9610,11 @@ final class Codegen {
     }
     MethodTypeDesc invokeMt = invokeDirectMt(nw, nr);
     java.util.function.Consumer<CodeBuilder> target = importLoad(f, callee);
-    // W17-1: 2.3-draft callers link cross-module $direct calls through
-    // per-callsite invokedynamic ImportBootstrap (ADR 0012 §1c); older
-    // callers keep the Info.invokeDirect* path byte-identically (the site
-    // is null unless the caller document is 2.3-draft).
+    // W17-1/int: Reader-registered callers (2.0-draft .. 2.3-draft) link
+    // cross-module $direct calls through per-callsite invokedynamic
+    // ImportBootstrap (ADR 0012 §1c); hand-built callers keep the
+    // Info.invokeDirect* path byte-identically (the site is null unless
+    // ImportDirectLowering.isImportBootstrapDoc holds).
     java.lang.constant.DynamicCallSiteDesc importSite =
         ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);
     cb.aload(1);
