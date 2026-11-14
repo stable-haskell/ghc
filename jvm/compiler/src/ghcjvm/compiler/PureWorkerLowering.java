@@ -75,13 +75,15 @@ import java.util.function.Predicate;
  *
  * <p>{@code $pure} unboxed workers are emitted for leaves whose signature
  * fits the raw convention: at most 6 single-rep formals of kind {@code INT,
- * WORD, INT64, WORD64, CHAR, LIFTED, UNLIFTED} and exactly one single-rep
- * result of a word kind (returned as {@code long}) or {@code LIFTED}/{@code
- * UNLIFTED} (returned as {@code Object}). The worker takes unboxed JVM
- * arguments, performs no {@code f.w}/{@code f.r} traffic, touches no
- * explicit stack, and consumes no fuel itself (bounded straight-line code
- * needs no safe point; the caller's {@code tryEnterDirect} grant accounts
- * the call).
+ * WORD, INT64, WORD64, CHAR, DOUBLE, FLOAT, LIFTED, UNLIFTED} and exactly
+ * one single-rep result of a word kind (returned as {@code long}), a
+ * {@code DOUBLE}/{@code FLOAT} kind (returned native as {@code double} /
+ * {@code float}; the call-site shim converts back to raw {@code long} bits
+ * once), or {@code LIFTED}/{@code UNLIFTED} (returned as {@code Object}).
+ * The worker takes unboxed JVM arguments, performs no {@code f.w}/{@code
+ * f.r} traffic, touches no explicit stack, and consumes no fuel itself
+ * (bounded straight-line code needs no safe point; the caller's {@code
+ * tryEnterDirect} grant accounts the call).
  *
  * <p>W16-5a adds depth-bounded {@code $pureRec} workers for self/mutually
  * recursive pure scalar SCCs ({@code tak}, {@code fib}, {@code ack},
@@ -180,6 +182,16 @@ final class PureWorkerLowering {
     return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
   }
 
+  /**
+   * W19-1: native FP lanes admitted as {@code $pure} formals/results and
+   * {@code OpE} operands. Inside workers they ride native {@code double} /
+   * {@code float} locals and stack slots (zero bit-lane round-trips); the
+   * call-site shim converts once at the boundary (see {@code Codegen}).
+   */
+  private static boolean isFloatKind(Rep.Kind k) {
+    return k == Rep.Kind.DOUBLE || k == Rep.Kind.FLOAT;
+  }
+
   /** W16-5a: shape categories of the total scalar primops admitted in {@code $pure}. */
   private enum PrimCat {
     /** Lane-preserving binary ALU/bitop (two same-lane args, one same-lane result). */
@@ -193,7 +205,16 @@ final class PureWorkerLowering {
     /** One arg, arithmetic negation or bitwise complement. */
     NEGNOT,
     /** One arg, population/zero-count, byte-swap, or bit-reversal. */
-    BITOP
+    BITOP,
+    /** W19-1: three same-lane FP args, one same-lane result (fused multiply-add). */
+    FMA,
+    /**
+     * W19-1: two word-lane args with a compile-time nonzero constant divisor
+     * (second arg must be a nonzero {@code LitArg}; powers of two for
+     * {@code WORD}, any nonzero constant for {@code INT}), one same-lane
+     * result. A zero divisor would raise, so only constants are total.
+     */
+    DIVCONST
   }
 
   /** W16-5a: admission shape of one {@code $pure} primop. */
@@ -319,7 +340,90 @@ final class PureWorkerLowering {
       Map.entry("bitReverse8#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 8)),
       Map.entry("bitReverse16#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 16)),
       Map.entry("bitReverse32#", bitop(Rep.Kind.WORD, Rep.Kind.WORD, 32)),
-      Map.entry("bitReverse64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD64, 64)));
+      Map.entry("bitReverse64#", bitop(Rep.Kind.WORD64, Rep.Kind.WORD64, 64)),
+      // W19-1: native-lane FP primops (see FloatLaneLowering for the IEEE
+      // analysis). Arithmetic, comparisons, int/float/double conversions,
+      // fabs/sqrt/negate and the explicit fma rows. Bit-cast primops
+      // (castDoubleToWord64#, decodeDouble_*, ...) stay refused: they inspect
+      // raw payloads, which the bit-lane path already serves.
+      Map.entry("+##",
+          def(PrimCat.BINARY, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("-##",
+          def(PrimCat.BINARY, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("*##",
+          def(PrimCat.BINARY, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("/##",
+          def(PrimCat.BINARY, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("==##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry("/=##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry("<##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry("<=##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry(">##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry(">=##", def(PrimCat.CMP, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry("negateDouble#",
+          def(PrimCat.NEGNOT, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("fabsDouble#",
+          def(PrimCat.NEGNOT, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("sqrtDouble#",
+          def(PrimCat.NEGNOT, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE)),
+      Map.entry("plusFloat#",
+          def(PrimCat.BINARY, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("minusFloat#",
+          def(PrimCat.BINARY, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("timesFloat#",
+          def(PrimCat.BINARY, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("divideFloat#",
+          def(PrimCat.BINARY, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("eqFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("neFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("ltFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("leFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("gtFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("geFloat#", def(PrimCat.CMP, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("negateFloat#",
+          def(PrimCat.NEGNOT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("fabsFloat#",
+          def(PrimCat.NEGNOT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("sqrtFloat#",
+          def(PrimCat.NEGNOT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT)),
+      Map.entry("int2Double#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.DOUBLE)),
+      Map.entry("word2Double#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.DOUBLE)),
+      Map.entry("int2Float#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.FLOAT)),
+      Map.entry("word2Float#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.FLOAT)),
+      Map.entry("double2Int#", def(PrimCat.CONV, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.INT)),
+      Map.entry("float2Int#", def(PrimCat.CONV, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.INT)),
+      Map.entry("float2Double#",
+          def(PrimCat.CONV, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.DOUBLE)),
+      Map.entry("double2Float#",
+          def(PrimCat.CONV, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.FLOAT)),
+      Map.entry("fmaddDouble#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, 0)),
+      Map.entry("fmsubDouble#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, 0)),
+      Map.entry("fnmaddDouble#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, 0)),
+      Map.entry("fnmsubDouble#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, 0)),
+      Map.entry("fmaddFloat#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
+      Map.entry("fmsubFloat#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
+      Map.entry("fnmaddFloat#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
+      Map.entry("fnmsubFloat#",
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
+      // W19-1: constant-divisor quot/rem (the divisor literal is checked in
+      // Scan.primOp; the emitter lowers via EmitterSupport magic/pow2).
+      Map.entry("quotInt#",
+          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("remInt#",
+          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      // Note: quotRemInt#/quotRemWord# stay refused (two results; the value
+      // evaluator lowers exactly one stack value).
+      Map.entry("quotWord#",
+          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("remWord#",
+          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)));
 
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
   private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(
@@ -372,11 +476,11 @@ final class PureWorkerLowering {
       leaf.put(e.getKey(), true);
       boolean s = pureSig(e.getValue());
       sig.put(e.getKey(), s);
-      // The $pure worker returns a raw long for every non-reference result
-      // (word and opaque 64-bit kinds alike, matching pureMt/Emitter, which
-      // split lanes on isRef, not on isWordKind). Gating on isWordKind here
-      // would type the INT64/WORD64 worker as returning Object while the
-      // emitter leaves a long on the stack.
+      // wordResult means "non-reference result": a raw long for word and
+      // opaque 64-bit kinds, native double/float for DOUBLE/FLOAT (see the
+      // lane-aware pureMt/Emitter). Gating on isWordKind here would type
+      // the INT64/WORD64 worker as returning Object while the emitter
+      // leaves a long on the stack.
       Rep single = singleResult(e.getValue());
       wordRes.put(e.getKey(), s && single != null && !single.isRef());
     }
@@ -661,7 +765,7 @@ final class PureWorkerLowering {
         return false;
       }
       Rep.Kind k = a.reps().get(0).kind();
-      if (!isWordKind(k) && !isOpaqueWordKind(k) && !isRefKind(k)) {
+      if (!isWordKind(k) && !isOpaqueWordKind(k) && !isRefKind(k) && !isFloatKind(k)) {
         return false;
       }
     }
@@ -670,7 +774,7 @@ final class PureWorkerLowering {
       return false;
     }
     Rep.Kind k = r.kind();
-    return isWordKind(k) || isOpaqueWordKind(k) || isRefKind(k);
+    return isWordKind(k) || isOpaqueWordKind(k) || isRefKind(k) || isFloatKind(k);
   }
 
   /**
@@ -769,8 +873,32 @@ final class PureWorkerLowering {
       return scope;
     }
 
-    /** Word value of a numeric literal, or null. */
+    /**
+     * Word value of a numeric literal, or null. W19-1: FP literals carry raw
+     * bits (kind {@code double}/{@code float}, hex in {@code bits}), which
+     * are the word-lane payload the emitter/analysis threads through.
+     */
     Long litWord(Lit l) {
+      if ("double".equals(l.kind())) {
+        if (l.bits() == null) {
+          return null;
+        }
+        try {
+          return Long.parseUnsignedLong(l.bits(), 16);
+        } catch (NumberFormatException e) {
+          return null;
+        }
+      }
+      if ("float".equals(l.kind())) {
+        if (l.bits() == null) {
+          return null;
+        }
+        try {
+          return Long.parseLong(l.bits(), 16);
+        } catch (NumberFormatException e) {
+          return null;
+        }
+      }
       if (!"number".equals(l.kind())) {
         return null;
       }
@@ -793,6 +921,13 @@ final class PureWorkerLowering {
         return scope.get(va.id().key());
       }
       if (a instanceof LitArg la) {
+        // W19-1: FP literals name their lane by kind (their type is null).
+        if ("double".equals(la.lit().kind())) {
+          return litWord(la.lit()) == null ? null : Rep.DOUBLE;
+        }
+        if ("float".equals(la.lit().kind())) {
+          return litWord(la.lit()) == null ? null : Rep.FLOAT;
+        }
         Long w = litWord(la.lit());
         if (w == null) {
           return null;
@@ -845,6 +980,13 @@ final class PureWorkerLowering {
     /** Lane produced by an expression, or null when not a plain value. */
     Rep laneOf(Expr e, Map<String, Rep> scope) {
       if (e instanceof LitE le) {
+        // W19-1: FP literals keep their lane (emission is native per lane).
+        if ("double".equals(le.lit().kind())) {
+          return Rep.DOUBLE;
+        }
+        if ("float".equals(le.lit().kind())) {
+          return Rep.FLOAT;
+        }
         // Opaque 64-bit literals keep their exact lane; the final
         // body/declared gate compares ref-ness, and emission is lane-agnostic
         // (every word lane is a JVM long), so this only sharpens alt agreement.
@@ -878,9 +1020,27 @@ final class PureWorkerLowering {
         return singleResult(fns.get(app.fun().key()));
       }
       if (e instanceof CaseE c) {
+        // W19-1: thread the case binder and alt binders like kase does.
+        // Without this, any arm referencing a case-bound temporary (the
+        // normal shape of a multi-op FP chain) yields a null lane and the
+        // leaf gate drops an otherwise verdict-pure closure.
         Rep lane = null;
         for (Alt a : c.alts()) {
-          Rep r = laneOf(a.rhs(), scope);
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          if (c.binder() != null && c.binder().reps() != null
+              && c.binder().reps().size() == 1
+              && !c.binder().reps().get(0).isVoid()) {
+            inner.put(c.binder().id().key(), c.binder().reps().get(0));
+          }
+          if (a.binders() != null) {
+            for (Binder b : a.binders()) {
+              if (b.reps() != null && b.reps().size() == 1
+                  && !b.reps().get(0).isVoid()) {
+                inner.put(b.id().key(), b.reps().get(0));
+              }
+            }
+          }
+          Rep r = laneOf(a.rhs(), inner);
           if (r == null) {
             return null;
           }
@@ -937,6 +1097,12 @@ final class PureWorkerLowering {
         if (a == null || a.isRef() != f.isRef()) {
           return false;
         }
+        // W19-1: FP constructor fields convert at the heap boundary, so the
+        // value lane must match exactly (an INT in a DOUBLE field would
+        // otherwise silently reinterpret bits).
+        if (isFloatKind(f.kind()) && !f.equals(a)) {
+          return false;
+        }
         if (f.isRef()) {
           refs++;
         } else {
@@ -975,6 +1141,25 @@ final class PureWorkerLowering {
       return r == null || r.isVoid() ? null : r.kind();
     }
 
+    /**
+     * W19-1: whether an argument is a total constant divisor for
+     * {@code DIVCONST}: a nonzero literal (powers of two only on
+     * {@code WORD} lanes, where the emitter uses the shift/mask chain).
+     */
+    private boolean isPureConstDivisor(Arg a, Rep.Kind lane) {
+      if (!(a instanceof LitArg la)) {
+        return false;
+      }
+      Long w = litWord(la.lit());
+      if (w == null || w == 0L) {
+        return false;
+      }
+      if (lane == Rep.Kind.WORD) {
+        return Long.bitCount(w) == 1;
+      }
+      return true;
+    }
+
     boolean primOp(OpE op, Map<String, Rep> scope) {
       if (!"primop".equals(op.op().k())) {
         return false;
@@ -1002,6 +1187,13 @@ final class PureWorkerLowering {
             && argKind(op.args().get(1), scope) == Rep.Kind.INT;
         case CONV, NEGNOT, BITOP -> op.args().size() == 1
             && argKind(op.args().get(0), scope) == def.in0();
+        case FMA -> op.args().size() == 3
+            && argKind(op.args().get(0), scope) == def.in0()
+            && argKind(op.args().get(1), scope) == def.in1()
+            && argKind(op.args().get(2), scope) == def.in0();
+        case DIVCONST -> op.args().size() == 2
+            && argKind(op.args().get(0), scope) == def.in0()
+            && isPureConstDivisor(op.args().get(1), def.in0());
       };
     }
 
@@ -1072,6 +1264,13 @@ final class PureWorkerLowering {
       if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
         return false;
       }
+      // W19-1: native FP lanes cannot reinterpret bits, so the value lane
+      // and the declared case lane must match exactly when either side is
+      // FP. Word lanes keep the legacy bits-compatible behavior.
+      if ((isFloatKind(scrutLane.kind()) || isFloatKind(scrutRep.kind()))
+          && !scrutLane.equals(scrutRep)) {
+        return false;
+      }
       boolean scrutEval = evalOf(c.scrut(), scope, eval);
       if (scrutRep.isRef() && !scrutEval) {
         return false;
@@ -1089,6 +1288,16 @@ final class PureWorkerLowering {
           }
           if (a.lit() == null || litWord(a.lit()) == null) {
             return false;
+          }
+          // W19-1: an FP scrutinee compares by value, so literal arms must
+          // carry the same FP kind (a stray INT literal would compare
+          // against reinterpreted bits instead of refusing).
+          if (isFloatKind(scrutRep.kind())) {
+            String wantKind =
+                scrutRep.kind() == Rep.Kind.DOUBLE ? "double" : "float";
+            if (!wantKind.equals(a.lit().kind())) {
+              return false;
+            }
           }
         } else {
           return false;
@@ -1116,11 +1325,27 @@ final class PureWorkerLowering {
                 || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
               return false;
             }
+            // W19-1: FP fields/extracted lanes must match exactly (see conApp).
+            if ((isFloatKind(f.kind()) || isFloatKind(breps.get(0).kind()))
+                && !breps.get(0).equals(f)) {
+              return false;
+            }
           }
         }
         if (dataAlts >= 2 && !hasDefault) {
           return false;
         }
+      }
+      // W19-1: a case binder carrying (or aliasing) an FP lane must match
+      // it exactly: native locals cannot reinterpret bits, and a ref/word
+      // copy into an FP local (or vice versa) would fail verification.
+      // Non-FP lanes keep the legacy bits-copy behavior.
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()
+          && (isFloatKind(scrutLane.kind())
+              || isFloatKind(c.binder().reps().get(0).kind()))
+          && !c.binder().reps().get(0).equals(scrutLane)) {
+        return false;
       }
       Rep lane = null;
       for (Alt a : c.alts()) {
@@ -1179,7 +1404,7 @@ final class PureWorkerLowering {
    * @param recursive true for a fellow SCC member ({@code $pureRec} with
    *     depth/flag), false for a pure leaf (plain {@code $pure})
    */
-  record RecTarget(int label, List<Rep> params, boolean wordResult, boolean recursive) {}
+  record RecTarget(int label, List<Rep> params, boolean wordResult, Rep resultRep, boolean recursive) {}
 
   /**
    * W16-5a: linkage of one {@code $pureRec} worker: its own identity key,
@@ -1188,7 +1413,9 @@ final class PureWorkerLowering {
    * path, and whether the result is a word.
    */
   record RecInfo(String selfKey, List<Rep> formalReps, List<Codegen.Local> formals,
-      Codegen.Local depth, Codegen.Local flag, Codegen.Local tmp, boolean wordResult) {}
+      Codegen.Local depth, Codegen.Local flag, Codegen.Local tmp, boolean wordResult,
+      // W19-1: declared result lane; DOUBLE/FLOAT return native (dreturn/freturn).
+      Rep resultRep) {}
 
   /**
    * Codegen-provided construction context: constructor metadata plus index
@@ -1226,11 +1453,34 @@ final class PureWorkerLowering {
       throws Codegen.Failure {
     Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
     Emitter emitter = new Emitter(m, ctx, env);
+    registerFormals(emitter, cl, m);
     emitter.value(cl.body());
-    if (wordResult) {
+    Rep result = singleResult(cl);
+    if (result != null && result.kind() == Rep.Kind.DOUBLE) {
+      m.cb.dreturn();
+    } else if (result != null && result.kind() == Rep.Kind.FLOAT) {
+      m.cb.freturn();
+    } else if (wordResult) {
       m.cb.lreturn();
     } else {
       m.cb.areturn();
+    }
+  }
+
+  /**
+   * W19-1: record the native lane of every formal so {@code loadLocal} /
+   * {@code storeLocal} emit {@code dload}/{@code fload} for FP formals.
+   * Formals were bound into {@code m.locals} by the caller before this runs.
+   */
+  private static void registerFormals(Emitter emitter, Closure cl, Codegen.Method m) {
+    for (Binder a : cl.args()) {
+      if (a.reps() == null || a.reps().size() != 1 || a.reps().get(0).isVoid()) {
+        continue;
+      }
+      Codegen.Local l = m.locals.get(a.id().key());
+      if (l != null) {
+        emitter.lanes.put(l, a.reps().get(0));
+      }
     }
   }
 
@@ -1248,6 +1498,7 @@ final class PureWorkerLowering {
       throws Codegen.Failure {
     Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
     Emitter emitter = new Emitter(m, ctx, env);
+    registerFormals(emitter, cl, m);
     emitter.rec = info;
     emitter.loopHead = m.cb.newLabel();
     emitter.abortLab = m.cb.newLabel();
@@ -1268,6 +1519,12 @@ final class PureWorkerLowering {
     final Codegen.Method m;
     final Ctx ctx;
     final Map<String, Codegen.Local> env;
+    /**
+     * W19-1: native lane per allocated local. Only FP lanes change code
+     * generation ({@code dload}/{@code fload}); absent entries keep the
+     * legacy ref/word behavior, so unconverted call sites stay correct.
+     */
+    final Map<Codegen.Local, Rep> lanes = new java.util.IdentityHashMap<>();
     /** W16-5a: non-null while emitting a {@code $pureRec} worker body. */
     RecInfo rec;
     /** W16-5a: loop header for self-tail backedges. */
@@ -1281,8 +1538,20 @@ final class PureWorkerLowering {
       this.env = env;
     }
 
+    /** Allocate a temp of an explicit lane and record it for lane-aware access. */
+    Codegen.Local tmp(Rep rep) {
+      Codegen.Local t = m.allocLane(rep);
+      lanes.put(t, rep);
+      return t;
+    }
+
     void loadLocal(Codegen.Local l) {
-      if (l.ref()) {
+      Rep r = lanes.get(l);
+      if (r != null && r.kind() == Rep.Kind.DOUBLE) {
+        m.cb.dload(l.slot());
+      } else if (r != null && r.kind() == Rep.Kind.FLOAT) {
+        m.cb.fload(l.slot());
+      } else if (l.ref()) {
         m.cb.aload(l.slot());
       } else {
         m.cb.lload(l.slot());
@@ -1290,7 +1559,12 @@ final class PureWorkerLowering {
     }
 
     void storeLocal(Codegen.Local l) {
-      if (l.ref()) {
+      Rep r = lanes.get(l);
+      if (r != null && r.kind() == Rep.Kind.DOUBLE) {
+        m.cb.dstore(l.slot());
+      } else if (r != null && r.kind() == Rep.Kind.FLOAT) {
+        m.cb.fstore(l.slot());
+      } else if (l.ref()) {
         m.cb.astore(l.slot());
       } else {
         m.cb.lstore(l.slot());
@@ -1305,13 +1579,40 @@ final class PureWorkerLowering {
         }
         loadLocal(l);
       } else if (a instanceof LitArg la) {
-        m.cb.ldc(litWord(la.lit()));
+        Lit lit = la.lit();
+        if ("double".equals(lit.kind())) {
+          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+        } else if ("float".equals(lit.kind())) {
+          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+        } else {
+          m.cb.ldc(litWord(lit));
+        }
       } else {
         throw new Codegen.Failure("pure worker: bad argument");
       }
     }
 
     static long litWord(Lit l) throws Codegen.Failure {
+      if ("double".equals(l.kind())) {
+        if (l.bits() == null) {
+          throw new Codegen.Failure("pure worker: double literal without bits");
+        }
+        try {
+          return Long.parseUnsignedLong(l.bits(), 16);
+        } catch (NumberFormatException e) {
+          throw new Codegen.Failure("pure worker: bad double literal " + l.bits());
+        }
+      }
+      if ("float".equals(l.kind())) {
+        if (l.bits() == null) {
+          throw new Codegen.Failure("pure worker: float literal without bits");
+        }
+        try {
+          return Long.parseLong(l.bits(), 16);
+        } catch (NumberFormatException e) {
+          throw new Codegen.Failure("pure worker: bad float literal " + l.bits());
+        }
+      }
       if (!"number".equals(l.kind())) {
         throw new Codegen.Failure("pure worker: literal kind " + l.kind());
       }
@@ -1331,7 +1632,16 @@ final class PureWorkerLowering {
     /** Evaluate {@code e} to one stack value of the lane the gate proved. */
     void value(Expr e) throws Codegen.Failure {
       if (e instanceof LitE l) {
-        m.cb.ldc(litWord(l.lit()));
+        Lit lit = l.lit();
+        if ("double".equals(lit.kind())) {
+          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          return;
+        }
+        if ("float".equals(lit.kind())) {
+          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          return;
+        }
+        m.cb.ldc(litWord(lit));
         return;
       }
       if (e instanceof TickE t) {
@@ -1418,7 +1728,12 @@ final class PureWorkerLowering {
 
     /** W16-5a: return the stack top as the {@code $pureRec} method result. */
     void returnResult() {
-      if (rec.wordResult()) {
+      // W19-1: FP results return native; wordResult stays long, refs Object.
+      if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
+        m.cb.dreturn();
+      } else if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.FLOAT) {
+        m.cb.freturn();
+      } else if (rec.wordResult()) {
         m.cb.lreturn();
       } else {
         m.cb.areturn();
@@ -1427,7 +1742,13 @@ final class PureWorkerLowering {
 
     /** W16-5a: return a dummy value on an abort unwind (flag already set). */
     void returnDummy() {
-      if (rec.wordResult()) {
+      if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
+        m.cb.ldc(0.0);
+        m.cb.dreturn();
+      } else if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.FLOAT) {
+        m.cb.ldc(0.0f);
+        m.cb.freturn();
+      } else if (rec.wordResult()) {
         m.cb.lconst_0();
         m.cb.lreturn();
       } else {
@@ -1471,7 +1792,7 @@ final class PureWorkerLowering {
         m.cb.isub();
         loadLocal(rec.flag());
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
-            Codegen.pureRecMt(t.params(), t.wordResult()));
+            Codegen.pureRecMt(t.params(), t.resultRep()));
         flagPropagate();
         return;
       }
@@ -1481,7 +1802,7 @@ final class PureWorkerLowering {
         loadArg(a);
       }
       m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
-          Codegen.pureMt(t.params(), t.wordResult()));
+          Codegen.pureMt(t.params(), t.resultRep()));
     }
 
     /**
@@ -1503,7 +1824,7 @@ final class PureWorkerLowering {
           loadArg(a);
         }
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
-            Codegen.pureMt(t.params(), t.wordResult()));
+            Codegen.pureMt(t.params(), t.resultRep()));
         returnResult();
         return;
       }
@@ -1513,7 +1834,7 @@ final class PureWorkerLowering {
         }
         List<Codegen.Local> tmps = new ArrayList<>();
         for (int i = 0; i < app.args().size(); i++) {
-          Codegen.Local tmp = m.alloc(rec.formalReps().get(i).isRef());
+          Codegen.Local tmp = tmp(rec.formalReps().get(i));
           loadArg(app.args().get(i));
           storeLocal(tmp);
           tmps.add(tmp);
@@ -1538,7 +1859,7 @@ final class PureWorkerLowering {
       m.cb.isub();
       loadLocal(rec.flag());
       m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
-          Codegen.pureRecMt(t.params(), t.wordResult()));
+          Codegen.pureRecMt(t.params(), t.resultRep()));
       returnResult();
     }
 
@@ -1634,12 +1955,25 @@ final class PureWorkerLowering {
       List<Codegen.Local> refs = new ArrayList<>();
       for (int i = 0; i < args.size(); i++) {
         if (fields.get(i).isRef()) {
-          Codegen.Local t = m.alloc(true);
+          Codegen.Local t = tmp(fields.get(i));
           loadArg(args.get(i));
           storeLocal(t);
           refs.add(t);
+        } else if (isFloatKind(fields.get(i).kind())) {
+          // W19-1: heap constructor fields are raw-bit longs, so a native
+          // FP value converts once at this boundary (the Scan gate proved
+          // the exact lane, so no silent truncation can happen here).
+          Codegen.Local t = tmp(Rep.INT);
+          loadArg(args.get(i));
+          if (fields.get(i).kind() == Rep.Kind.DOUBLE) {
+            FloatLaneLowering.emitDoubleToLongBits(m.cb);
+          } else {
+            FloatLaneLowering.emitFloatToLongBits(m.cb);
+          }
+          storeLocal(t);
+          words.add(t);
         } else {
-          Codegen.Local t = m.alloc(false);
+          Codegen.Local t = tmp(Rep.INT);
           loadArg(args.get(i));
           storeLocal(t);
           words.add(t);
@@ -1679,6 +2013,13 @@ final class PureWorkerLowering {
     }
 
     void primOp(OpE op) throws Codegen.Failure {
+      // W19-1: the exact-pow2 div peephole fires inside workers too: the
+      // rewritten multiply is bit-identical and stays total.
+      java.util.Optional<OpE> fused = FloatLaneLowering.tryDivPow2(op);
+      if (fused.isPresent()) {
+        primOp(fused.get());
+        return;
+      }
       String name = op.op().name();
       PrimDef def = PURE_PRIMOPS.get(name);
       if (def == null) {
@@ -1686,6 +2027,13 @@ final class PureWorkerLowering {
       }
       switch (def.cat()) {
         case BINARY -> {
+          // W19-1: FP lanes stay native end to end (no bit-lane round-trip).
+          if (isFloatKind(def.in0())) {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            FloatLaneLowering.emitFpBinary(name, m.cb);
+            break;
+          }
           Consumer<CodeBuilder> emit = BINARY_EMIT.get(name);
           if (emit == null) {
             throw new Codegen.Failure("pure worker: bad primop " + name);
@@ -1706,10 +2054,24 @@ final class PureWorkerLowering {
           emit.accept(m.cb);
         }
         case CONV -> {
+          // W19-1: int/float/double conversions are single JVM instructions
+          // on the native lane; word2Double#/word2Float# reuse the exact
+          // sticky-bit unsigned widening the bit-lane families use.
+          if (isFloatKind(def.in0()) || isFloatKind(def.out())) {
+            fpConv(name, op);
+            break;
+          }
           // Conversions between word lanes are bitwise identities.
           loadArg(op.args().get(0));
         }
         case NEGNOT -> {
+          // W19-1: FP negate/fabs/sqrt are single native ops (Math.abs/sqrt
+          // match C fabs/sqrt bit-for-bit; see FloatLaneLowering).
+          if (isFloatKind(def.in0())) {
+            loadArg(op.args().get(0));
+            FloatLaneLowering.emitFpUnary(name, m.cb);
+            break;
+          }
           loadArg(op.args().get(0));
           if (name.equals("negateInt64#")) {
             m.cb.lneg();
@@ -1721,13 +2083,22 @@ final class PureWorkerLowering {
           }
         }
         case CMP -> {
+          // W19-1: FP comparisons use dcmpl/dcmpg/fcmpl/fcmpg with the same
+          // NaN polarity as the bit-lane families (see FloatLaneLowering).
+          if (isFloatKind(def.in0())) {
+            loadArg(op.args().get(0));
+            loadArg(op.args().get(1));
+            FloatLaneLowering.emitFpCmp(name, m.cb);
+            cmpBranch(name);
+            break;
+          }
           // Unsigned lanes (WORD, WORD64) bias by MIN_VALUE so a signed
           // lcmp orders them; signed lanes (INT, INT64) compare directly.
           boolean unsigned =
               def.in0() == Rep.Kind.WORD || def.in0() == Rep.Kind.WORD64;
           if (unsigned) {
-            Codegen.Local a = m.alloc(false);
-            Codegen.Local b = m.alloc(false);
+            Codegen.Local a = tmp(Rep.INT);
+            Codegen.Local b = tmp(Rep.INT);
             loadArg(op.args().get(0));
             storeLocal(a);
             loadArg(op.args().get(1));
@@ -1747,7 +2118,72 @@ final class PureWorkerLowering {
           cmpBranch(name);
         }
         case BITOP -> bitOp(op, def);
+        case FMA -> {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          FloatLaneLowering.emitFpFma(name, m.cb);
+        }
+        case DIVCONST -> constDiv(op, def);
       }
+    }
+
+    /**
+     * W19-1: constant-divisor quot/rem on the native worker stack. The Scan
+     * gate proved the divisor is a nonzero literal (powers of two on WORD),
+     * so no sequence here can raise; magnitudes follow the magic/shift chain
+     * in {@link EmitterSupport}.
+     */
+    void constDiv(OpE op, PrimDef def) throws Codegen.Failure {
+      Arg divArg = op.args().get(1);
+      if (!(divArg instanceof LitArg la)) {
+        throw new Codegen.Failure("pure worker: const divisor is not a literal");
+      }
+      long d = litWord(la.lit());
+      Rep lane = def.in0() == Rep.Kind.WORD ? Rep.WORD : Rep.INT;
+      Codegen.Local num = tmp(lane);
+      Codegen.Local res = tmp(lane);
+      loadArg(op.args().get(0));
+      storeLocal(num);
+      if (def.in0() == Rep.Kind.WORD) {
+        if ("quotWord#".equals(op.op().name())) {
+          EmitterSupport.emitQuotWordPow2(m.cb, num.slot(), d, res.slot());
+        } else {
+          EmitterSupport.emitRemWordPow2(m.cb, num.slot(), d, res.slot());
+        }
+      } else {
+        if ("quotInt#".equals(op.op().name())) {
+          EmitterSupport.emitQuotIntConst(m.cb, num.slot(), d, res.slot());
+        } else {
+          Codegen.Local t = tmp(Rep.INT);
+          EmitterSupport.emitRemIntConst(m.cb, num.slot(), d, res.slot(), t.slot());
+        }
+      }
+      loadLocal(res);
+    }
+
+    /**
+     * W19-1: FP lane conversion. Lane-crossing conversions are single JVM
+     * instructions; unsigned word widening materializes through a temp so it
+     * reuses {@link EmitterSupport#unsignedToFloating} bit-for-bit.
+     */
+    void fpConv(String name, OpE op) throws Codegen.Failure {
+      if ("word2Double#".equals(name)) {
+        Codegen.Local t = tmp(Rep.WORD);
+        loadArg(op.args().get(0));
+        storeLocal(t);
+        EmitterSupport.unsignedToFloating(m.cb, t.slot(), true);
+        return;
+      }
+      if ("word2Float#".equals(name)) {
+        Codegen.Local t = tmp(Rep.WORD);
+        loadArg(op.args().get(0));
+        storeLocal(t);
+        EmitterSupport.unsignedToFloating(m.cb, t.slot(), false);
+        return;
+      }
+      loadArg(op.args().get(0));
+      FloatLaneLowering.emitFpConv(name, m.cb);
     }
 
     /**
@@ -1816,6 +2252,12 @@ final class PureWorkerLowering {
       Label isTrue = m.cb.newLabel();
       Label end = m.cb.newLabel();
       switch (name) {
+        // W19-1: FP names (double ## and float) branch the
+        // dcmpl/dcmpg/fcmpl/fcmpg int via the single FloatLaneLowering
+        // polarity table, matching the bit-lane families.
+        case "==##", "/=##", "<##", "<=##", ">##", ">=##",
+            "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#" ->
+            FloatLaneLowering.emitFpCmpBranch(name, m.cb, isTrue);
         case "==#", "eqInt64#", "eqWord64#" -> m.cb.ifeq(isTrue);
         case "/=#", "neInt64#", "neWord64#" -> m.cb.ifne(isTrue);
         case "<#", "ltInt64#", "ltWord64#" -> m.cb.iflt(isTrue);
@@ -1864,7 +2306,7 @@ final class PureWorkerLowering {
             || b.binder().reps().get(0).isVoid()) {
           throw new Codegen.Failure("pure worker: bad let binder");
         }
-        Codegen.Local t = m.alloc(b.binder().reps().get(0).isRef());
+        Codegen.Local t = tmp(b.binder().reps().get(0));
         storeLocal(t);
         keys.add(b.binder().id().key());
         prevs.add(env.put(b.binder().id().key(), t));
@@ -1899,8 +2341,12 @@ final class PureWorkerLowering {
     }
 
     void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
+      // W19-1: an FP scrutinee stays native; literal arms compare by value
+      // (dcmpl/fcmpl), so NaN matches nothing — exactly like compareLiteral.
+      Rep scrutLane = c.altType() != null ? c.altType().rep() : Rep.INT;
+      boolean fp = isFloatKind(scrutLane.kind());
       value(c.scrut());
-      Codegen.Local t = m.alloc(false);
+      Codegen.Local t = tmp(fp ? scrutLane : Rep.INT);
       storeLocal(t);
       Label end = m.cb.newLabel();
       Label dflt = null;
@@ -1921,8 +2367,17 @@ final class PureWorkerLowering {
       }
       for (int i = 0; i < lits.size(); i++) {
         loadLocal(t);
-        m.cb.ldc(litWord(lits.get(i).lit()));
-        m.cb.lcmp();
+        Lit lit = lits.get(i).lit();
+        if ("double".equals(lit.kind())) {
+          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          m.cb.dcmpl();
+        } else if ("float".equals(lit.kind())) {
+          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          m.cb.fcmpl();
+        } else {
+          m.cb.ldc(litWord(lit));
+          m.cb.lcmp();
+        }
         m.cb.ifeq(arms.get(i));
       }
       m.cb.goto_(dflt);
@@ -1948,7 +2403,14 @@ final class PureWorkerLowering {
     void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
-        Codegen.Local t = m.alloc(c.binder().reps().get(0).isRef());
+        // W19-1: fail closed on an FP lane surprise the Scan gate missed
+        // (a cross-lane copy would fail verification downstream).
+        Rep sl = lanes.get(scrut);
+        Rep bl = c.binder().reps().get(0);
+        if (sl != null && (isFloatKind(sl.kind()) || isFloatKind(bl.kind())) && !bl.equals(sl)) {
+          throw new Codegen.Failure("pure worker: case binder lane mismatch");
+        }
+        Codegen.Local t = tmp(c.binder().reps().get(0));
         loadLocal(scrut);
         storeLocal(t);
         if (tail) {
@@ -1967,7 +2429,7 @@ final class PureWorkerLowering {
 
     void dataCase(CaseE c, boolean tail) throws Codegen.Failure {
       value(c.scrut());
-      Codegen.Local t = m.alloc(true);
+      Codegen.Local t = tmp(Rep.LIFTED);
       storeLocal(t);
       Label end = m.cb.newLabel();
       List<Alt> datas = new ArrayList<>();
@@ -2054,14 +2516,39 @@ final class PureWorkerLowering {
             || breps.get(0).isRef() != ref) {
           throw new Codegen.Failure("pure worker: bad field binder");
         }
-        Codegen.Local l = m.alloc(ref);
+        // W19-1: heap fields are raw-bit longs; an FP field converts once
+        // here (the Scan gate proved the exact lane). Fail closed on any
+        // lane surprise instead of reinterpreting bits.
+        if (!ref && isFloatKind(fields.get(i).kind())) {
+          if (!breps.get(0).equals(fields.get(i))) {
+            throw new Codegen.Failure("pure worker: FP field lane mismatch");
+          }
+          Codegen.Local bits = tmp(Rep.INT);
+          storeLocal(bits);
+          loadLocal(bits);
+          if (fields.get(i).kind() == Rep.Kind.DOUBLE) {
+            FloatLaneLowering.emitLongBitsToDouble(m.cb);
+          } else {
+            FloatLaneLowering.emitLongBitsToFloat(m.cb);
+          }
+          Codegen.Local l = tmp(fields.get(i));
+          storeLocal(l);
+          added.add(a.binders().get(i).id().key());
+          prevs.add(env.put(a.binders().get(i).id().key(), l));
+          continue;
+        }
+        if (!ref
+            && (isFloatKind(breps.get(0).kind()))) {
+          throw new Codegen.Failure("pure worker: FP binder on word field");
+        }
+        Codegen.Local l = tmp(breps.get(0));
         storeLocal(l);
         added.add(a.binders().get(i).id().key());
         prevs.add(env.put(a.binders().get(i).id().key(), l));
       }
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid()) {
-        Codegen.Local t = m.alloc(c.binder().reps().get(0).isRef());
+        Codegen.Local t = tmp(c.binder().reps().get(0));
         loadLocal(scrut);
         storeLocal(t);
         added.add(c.binder().id().key());
