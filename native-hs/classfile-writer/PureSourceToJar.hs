@@ -56,14 +56,20 @@ module PureSourceToJar
   , collectClassRowsPure
   , assembleLibraryEnvelopesPureBytes
   , assembleRowsWithBootCachePureBytes
+  -- Wave 18 content-addressed artifact engine (W18-2a, INV-COMP-006).
+  , jstgArtifactKey
+  , moduleArtifactDiskPath
+  , readModuleArtifactDisk
+  , writeModuleArtifactDisk
   ) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, SomeException, bracket, try)
 import Control.Monad (forM)
-import Data.Bits (shiftL, (.&.), (.|.))
+import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.Word (Word64, Word8)
 import System.Info (os)
 import System.Directory
   ( createDirectory
@@ -76,6 +82,7 @@ import System.Directory
   , makeAbsolute
   , removeDirectoryRecursive
   , removeFile
+  , renameFile
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -2137,3 +2144,73 @@ readPrebuiltClassRowsPure pairs = do
         Left why -> return (Left (why ++ " (" ++ diskPath ++ ", requested as " ++ rowPath ++ ")") :: Either String (FilePath, BS.ByteString))
         Right binary -> return (Right (binary ++ ".class", bytes))
   return (sequence results)
+
+-- ------------------------------------------------------------ content-addressed artifact engine
+--
+-- Wave 18 Track W18-2a: the canonical-bytes lane of the warm
+-- @.jstg -> .jar@ module artifact cache. 'jstgArtifactKey' digests
+-- @(compilerVersion, codegen-relevant flags, canonical .jstg bytes)@
+-- into a 128-bit FNV-1a key (two 64-bit lanes over distinct offset
+-- bases, 32 lowercase hex digits): identical inputs hash
+-- identically, so repeated compilations of unchanged modules return
+-- byte-identical artifacts. The cross-request memory index with LRU
+-- bounds lives in 'PureCompilerDaemon' (which fronts this engine);
+-- the disk spill below is best-effort and pruned when its key leaves
+-- that memory index.
+
+-- | Content key for canonical module inputs: 128-bit FNV-1a over
+-- @(version, NUL, flags, NUL, canonical .jstg bytes)@.
+jstgArtifactKey :: String -> [String] -> BS.ByteString -> String
+jstgArtifactKey version flags canonicalBytes =
+  let tag = BS.concat
+        [utf8 version, BS.singleton 0, utf8 (unlines flags), BS.singleton 0, canonicalBytes]
+      utf8 s = case encodeUtf8 s of
+        Right b -> b
+        Left _ -> BS.empty
+  in fnvHex 14695981039346656037 tag
+    ++ fnvHex (14695981039346656037 `xor` 0x9e3779b97f4a7c15) tag
+  where
+    fnvHex :: Word64 -> BS.ByteString -> String
+    fnvHex basis bs =
+      let h = BS.foldl' step basis bs
+          step :: Word64 -> Word8 -> Word64
+          step acc b = (acc `xor` fromIntegral b) * 1099511628211
+      in [hexNybble ((h `shiftR` s) .&. 0xf) | s <- [60, 56 .. 0]]
+    hexNybble :: Word64 -> Char
+    hexNybble n = "0123456789abcdef" !! fromIntegral n
+
+-- | Disk path for one artifact key. Keys are 32 hex digits, so the
+-- name is path-safe by construction.
+moduleArtifactDiskPath :: FilePath -> String -> FilePath
+moduleArtifactDiskPath dir key = dir </> ("w18-artifact-" ++ key ++ ".jar")
+
+-- | Read one spilled artifact. Any failure (missing file, short
+-- read) is 'Nothing': the caller falls through to a fresh build.
+readModuleArtifactDisk :: FilePath -> String -> IO (Maybe BS.ByteString)
+readModuleArtifactDisk dir key = do
+  let path = moduleArtifactDiskPath dir key
+  exists <- doesFileExist path
+  if not exists
+    then return Nothing
+    else do
+      raw <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+      case raw of
+        Left _ -> return Nothing
+        Right bs -> return (Just bs)
+
+-- | Spill one artifact to disk atomically (temporary file plus
+-- rename). Any failure is swallowed: disk is best-effort only.
+writeModuleArtifactDisk :: FilePath -> String -> BS.ByteString -> IO ()
+writeModuleArtifactDisk dir key bytes = do
+  res <- try go :: IO (Either SomeException ())
+  case res of
+    Left _ -> return ()
+    Right () -> return ()
+  where
+    go :: IO ()
+    go = do
+      createDirectoryIfMissing True dir
+      let path = moduleArtifactDiskPath dir key
+          tmp = path ++ ".tmp"
+      BS.writeFile tmp bytes
+      renameFile tmp path

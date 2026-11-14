@@ -252,6 +252,17 @@ public final class JstgGuestEngine {
       return new AppNode(null, null, stats);
     }
 
+    /**
+     * W18-2b unspecialized control: a site that starts megamorphic, so every
+     * apply takes the generic {@code enter} path (the "unspecialized
+     * megamorphic Closure apply" leg of the eff-kernel/PE comparison).
+     */
+    public static AppNode megaSite(Stats stats) {
+      AppNode site = new AppNode(null, null, stats);
+      site.megamorphic = true;
+      return site;
+    }
+
     @Override
     public Object execute(Frame f) {
       Object target = fun.execute(f);
@@ -285,15 +296,33 @@ public final class JstgGuestEngine {
             "oversaturated application is outside the JSTG subset");
       }
       if (!megamorphic) {
-        for (int i = 0; i < cached; i++) {
-          if (cache[i] == clo) {
-            return enter(clo, full);
-          }
+        // Manually unrolled 4-shape dispatch chain: the same bounded
+        // constant dispatch tree an `@ExplodeLoop`-unrolled PIC compiles to
+        // under Truffle PE (and what C2 unrolls on Temurin 25 from the
+        // bounded loop). One comparison per cached shape, then the
+        // extend-or-overflow tail.
+        if (cached > 0 && cache[0] == clo) {
+          return enter(clo, full);
+        }
+        if (cached > 1 && cache[1] == clo) {
+          return enter(clo, full);
+        }
+        if (cached > 2 && cache[2] == clo) {
+          return enter(clo, full);
+        }
+        if (cached > 3 && cache[3] == clo) {
+          return enter(clo, full);
         }
         if (cached < cache.length) {
           cache[cached++] = clo;
           return enter(clo, full);
         }
+        // Uncommon trap: megamorphic tier change. With real Graal Truffle
+        // APIs on GRAALVM_HOME this is
+        // `CompilerDirectives.transferToInterpreterAndInvalidate()`; the
+        // reflective hook below forwards when Truffle is present and is a
+        // no-op on stock Temurin 25 (zero compile-time dependency).
+        TruffleHints.transferToInterpreterAndInvalidate();
         megamorphic = true;
         stats.picMisses++;
       }
@@ -305,7 +334,7 @@ public final class JstgGuestEngine {
      * Slot 0 of a recursive frame holds `self`; word args shift by one
      * there, and `self` is reinstalled so the body sees it in-frame.
      */
-    private static Object enter(VirtualClosure clo, Val[] full) {
+    static Object enter(VirtualClosure clo, Val[] full) {
       boolean selfed = clo.captured.r.length > 0 && clo.captured.r[0] == clo;
       Frame body = new Frame(clo.captured, full.length + (selfed ? 1 : 0), selfed ? 1 : 0);
       int shift = 0;
@@ -404,6 +433,131 @@ public final class JstgGuestEngine {
     }
   }
 
+  // ------------------------------------------ W18-2b opt-in Truffle PE tier
+  //
+  // Partial-evaluation specialization tier for the nofib `real/eff/*`
+  // (`eff/S`, `eff/FS`, `eff/VS`, `eff/CS`, `eff/CSD`) effect-handler /
+  // delimited-continuation + state-passing monadic bind (`>>=`) dispatch
+  // loop. Zero-dependency Truffle-AST/Bytecode-DSL-shaped nodes: per-site
+  // inline caches (`AppNode`), a monomorphic direct-call ideal
+  // (`DirectCallNode`), and tiered handler loops, so the prototype
+  // compiles and runs on both stock Temurin 25 (HotSpot C2) and GraalVM 25
+  // (partial escape analysis / Truffle PE) with no Truffle jars.
+  //
+  // Truffle-API mapping (source-level; no compile-time dependency):
+  // `DirectCallNode.target` is `final` exactly where a real Truffle node
+  // would carry `@CompilationFinal`; the unrolled 4-shape PIC chain in
+  // `AppNode.apply` is the shape an `@ExplodeLoop`-unrolled dispatch
+  // compiles to; tier changes funnel through
+  // `TruffleHints.transferToInterpreterAndInvalidate()`, which forwards to
+  // `CompilerDirectives.transferToInterpreterAndInvalidate()` via
+  // reflection when `GRAALVM_HOME` Truffle APIs are present and is a no-op
+  // otherwise (see `TruffleHints.trufflePresent()`).
+
+  /**
+   * W18-2b: zero-dependency bridge to real Graal Truffle APIs. Every method
+   * is reflective, so this class loads on stock Temurin 25 without Truffle
+   * jars and lights up only when `com.oracle.truffle.api` is present.
+   */
+  public static final class TruffleHints {
+    private TruffleHints() {}
+
+    /** True when real Graal Truffle APIs are on the classpath. */
+    public static boolean trufflePresent() {
+      try {
+        Class.forName("com.oracle.truffle.api.CompilerDirectives");
+        return true;
+      } catch (ClassNotFoundException | LinkageError e) {
+        return false;
+      }
+    }
+
+    /**
+     * Uncommon-trap hook for PIC megamorphic tier changes. Forwards to
+     * `CompilerDirectives.transferToInterpreterAndInvalidate()` when
+     * Truffle is present; no-op on stock Temurin 25.
+     */
+    public static void transferToInterpreterAndInvalidate() {
+      try {
+        Class<?> directives = Class.forName("com.oracle.truffle.api.CompilerDirectives");
+        directives.getMethod("transferToInterpreterAndInvalidate").invoke(null);
+      } catch (ReflectiveOperationException | LinkageError e) {
+        // Zero-dependency fallback: plain uncommon-trap shape for C2.
+      }
+    }
+
+    /** One-line capability report for bench/check output. */
+    public static String describe() {
+      return "trufflePresent=" + trufflePresent();
+    }
+  }
+
+  /**
+   * W18-2b: monomorphic direct-call node (the Truffle `DirectCallNode` /
+   * `@CompilationFinal` target ideal): the PE-tier shape for a handler
+   * continuation that has settled to one shape. No PIC probe and no
+   * megamorphic fallback; the fixed target lets PE/C2 inline straight
+   * through `enter`. Only exact-arity calls are admitted (the eff subset
+   * saturates exactly).
+   */
+  public static final class DirectCallNode extends Node {
+    private final Val target; // VirtualClosure or PapVal; final ~ @CompilationFinal
+    private final Stats stats;
+
+    public DirectCallNode(Val target, Stats stats) {
+      if (!(target instanceof VirtualClosure) && !(target instanceof PapVal)) {
+        throw new IllegalArgumentException("DirectCallNode needs a closure target");
+      }
+      this.target = target;
+      this.stats = stats;
+      stats.specializations++;
+    }
+
+    /** Directly enter the cached target (exact arity only). */
+    public Val call(Val[] argv) {
+      VirtualClosure clo;
+      Val[] full;
+      if (target instanceof PapVal pap) {
+        full = new Val[pap.prefix.length + argv.length];
+        System.arraycopy(pap.prefix, 0, full, 0, pap.prefix.length);
+        System.arraycopy(argv, 0, full, pap.prefix.length, argv.length);
+        clo = pap.fun;
+      } else {
+        clo = (VirtualClosure) target;
+        full = argv;
+      }
+      if (full.length != clo.lam.arity) {
+        throw new UnsupportedOperationException(
+            "DirectCallNode arity mismatch is outside the eff subset");
+      }
+      return (Val) AppNode.enter(clo, full);
+    }
+
+    @Override
+    public Object execute(Frame f) {
+      throw new UnsupportedOperationException(
+          "DirectCallNode is an apply helper, not an AST node");
+    }
+  }
+
+  /**
+   * W18-2b: delimited-continuation handler frame for `eff/FS` and `eff/CS`
+   * (`Continue k` steps). The word lane carries the op tag, the reference
+   * lane the continuation. The specialized freer loop keeps the live frame
+   * in JVM locals (what the PE tier scalarizes); the megamorphic control
+   * reifies one frame object per step through a handler queue, modelling
+   * the heap-allocated `Continue k` constructors of the unoptimized path.
+   */
+  public static final class HandlerFrame {
+    public final long op;
+    public final Val cont;
+
+    public HandlerFrame(long op, Val cont) {
+      this.op = op;
+      this.cont = cont;
+    }
+  }
+
   // ------------------------------------------------------------- programs
 
   /** `inc = \x -> x + 1` (word slot 0). */
@@ -436,5 +590,93 @@ public final class JstgGuestEngine {
     VirtualClosure real = new VirtualClosure(new LamNode(1, body), env);
     env.r[0] = real;
     return real;
+  }
+
+  // ----------------------------------------------- W18-2b eff/* programs
+  //
+  // Models of the nofib `real/eff/*` (`eff/S`, `eff/FS`, `eff/VS`,
+  // `eff/CS`, `eff/CSD`) effect-handler / delimited-continuation +
+  // state-passing monadic bind (`>>=`) dispatch loop. Each kernel has a
+  // specialized leg (inline-cached PE-virtualized handler specialization:
+  // one monomorphic call site, or a `DirectCallNode` ideal) and an
+  // unspecialized leg (every step through an always-megamorphic site, plus
+  // reified handler frames) with identical closed forms, so the bench and
+  // the Wave 18 harness check exact numerical parity alongside ns/op and
+  // allocation deltas.
+
+  /** Reader environment baked into the `eff/CS` continuation. */
+  public static final long EFF_READER_ENV = 3L;
+
+  /** `addEnv = \x -> x + ENV`: reader continuation with env baked in. */
+  public static VirtualClosure addEnvClosure(Engine eng) {
+    return new VirtualClosure(
+        new LamNode(1,
+            new AddNode(new VarNode(0, true), new LitNode(EFF_READER_ENV), eng.stats)),
+        eng.top);
+  }
+
+  /**
+   * `eff/S` + `eff/VS` tight state loop: `n` bind steps of
+   * `get >>= \s -> put (s + 1)` through one monomorphic call site (the
+   * inline-cached PE-virtualized leg). Closed form: `n`.
+   */
+  public static long effStateLoop(Engine eng, long n) {
+    VirtualClosure step = incClosure(eng);
+    AppNode site = AppNode.callSite(eng.stats);
+    long s = 0;
+    for (long i = 0; i < n; i++) {
+      s = ((W) site.apply(step, new Val[] {new W(s)})).v();
+    }
+    return s;
+  }
+
+  /**
+   * Unspecialized `eff/S` control: identical bind steps through an
+   * always-megamorphic site. Closed form: `n` (must equal
+   * {@link #effStateLoop}).
+   */
+  public static long effStateLoopMega(Engine eng, long n) {
+    VirtualClosure step = incClosure(eng);
+    AppNode site = AppNode.megaSite(eng.stats);
+    long s = 0;
+    for (long i = 0; i < n; i++) {
+      s = ((W) site.apply(step, new Val[] {new W(s)})).v();
+    }
+    return s;
+  }
+
+  /**
+   * `eff/FS` + `eff/CS` freer/reader loop: `n` handled `Continue k` steps
+   * where the handler applies the reader continuation through a monomorphic
+   * `DirectCallNode`, so the handler frame stays virtual (locals only, no
+   * per-step frame object). Closed form: `n * EFF_READER_ENV`.
+   */
+  public static long effFreerReader(Engine eng, long n) {
+    DirectCallNode handler = new DirectCallNode(addEnvClosure(eng), eng.stats);
+    long acc = 0;
+    for (long i = 0; i < n; i++) {
+      acc = ((W) handler.call(new Val[] {new W(acc)})).v();
+    }
+    return acc;
+  }
+
+  /**
+   * Unspecialized `eff/FS` control: identical handler steps, but each step
+   * reifies a `HandlerFrame` through a handler queue (heap-allocated
+   * `Continue k`, as in the unoptimized freer monad) and dispatches through
+   * an always-megamorphic site. Closed form: `n * EFF_READER_ENV` (must
+   * equal {@link #effFreerReader}).
+   */
+  public static long effFreerReaderMega(Engine eng, long n) {
+    VirtualClosure k = addEnvClosure(eng);
+    AppNode handler = AppNode.megaSite(eng.stats);
+    java.util.ArrayDeque<HandlerFrame> queue = new java.util.ArrayDeque<>();
+    long acc = 0;
+    for (long i = 0; i < n; i++) {
+      queue.addLast(new HandlerFrame(1L, k));
+      HandlerFrame frame = queue.removeFirst();
+      acc = ((W) handler.apply(frame.cont, new Val[] {new W(acc)})).v();
+    }
+    return acc;
   }
 }

@@ -49,6 +49,11 @@ public final class SourceDriver {
    *     (after full production validation of the unchanged original);
    *     a pruner refusal fails the build loudly rather than silently
    *     skipping the prune
+   * @param frontendCotune when true, the frontend also receives the
+   *     selective W18-1 co-tuning passes ({@code -fdicts-strict},
+   *     {@code -fspec-constr}, {@code -flate-dmd-anal}) on top of
+   *     {@code opt}. Default {@code false}: plain {@code opt} is unchanged,
+   *     so boot-archive {@code .hi} compatibility never breaks
    */
   public record Request(
       String sourceSpelling,
@@ -57,7 +62,8 @@ public final class SourceDriver {
       String opt,
       Duration timeout,
       boolean timings,
-      boolean prune) {
+      boolean prune,
+      boolean frontendCotune) {
     public Request {
       Objects.requireNonNull(sourceSpelling, "sourceSpelling");
       Objects.requireNonNull(invocationCwd, "invocationCwd");
@@ -133,12 +139,20 @@ public final class SourceDriver {
     System.exit(run(argv));
   }
 
+  /** W18-1 selective frontend co-tuning passes, appended after {@code opt}. */
+  public static final java.util.List<String> FRONTEND_COTUNE_FLAGS =
+      java.util.List.of("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal");
+
+  /** Env opt-in for selective frontend co-tuning (CLI flag wins when set). */
+  public static final String FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE";
+
   static int run(String[] argv) {
     String output = null;
     String opt = "-O1";
     double timeoutS = 1800;
     boolean timings = false;
     boolean prune = false;
+    boolean frontendCotune = false;
     String source = null;
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
@@ -157,7 +171,11 @@ public final class SourceDriver {
           break;
         case "-O0":
         case "-O1":
+        case "-O2":
           opt = arg;
+          break;
+        case "--frontend-cotune":
+          frontendCotune = true;
           break;
         case "--timeout":
           if (++i >= argv.length) {
@@ -216,10 +234,13 @@ public final class SourceDriver {
     if (src.toAbsolutePath().normalize().equals(out.normalize())) {
       return usageError("output is the source file (" + src + "); refusing to overwrite it");
     }
+    if (!frontendCotune) {
+      frontendCotune = "1".equals(System.getenv(FRONTEND_COTUNE_ENV));
+    }
     Request request;
     try {
       request = new Request(source, cwd, out, opt,
-          Duration.ofMillis((long) (timeoutS * 1000)), timings, prune);
+          Duration.ofMillis((long) (timeoutS * 1000)), timings, prune, frontendCotune);
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
@@ -248,10 +269,13 @@ public final class SourceDriver {
   private static final double MAX_TIMEOUT_S = 1_000_000;
 
   private static final String USAGE =
-      "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1]\n"
-          + "       [--timeout S] [--timings] [--prune-metadata] Main.hs\n"
+      "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1|-O2]\n"
+          + "       [--timeout S] [--timings] [--prune-metadata] [--frontend-cotune] Main.hs\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
-          + "  Exit codes: 0 published, 2 usage, 3 validator/pruner refusal, 1 failure.\n";
+          + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W18-1\n"
+          + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal;\n"
+          + "  default is plain -O1. Exit codes: 0 published, 2 usage,\n"
+          + "  3 validator/pruner refusal, 1 failure.\n";
 
   private static int usageError(String message) {
     System.err.println("jvm-unknown-java25-ghc-java: " + message);
