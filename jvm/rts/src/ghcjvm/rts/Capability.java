@@ -66,6 +66,17 @@ public final class Capability {
   volatile boolean inboxPending;
 
   /**
+   * Wave 19 Track 4: the fiber currently mounted on this capability's
+   * scratch (see {@link Fiber#mountedCap}), or null while none is mounted.
+   * Maintained by {@link Fiber#mount} / {@link Fiber#saveAndUnmount} on the
+   * owning carrier; read by foreign inbox posters to refresh the running
+   * fiber's {@link Fiber#pollFlags} inbox bit promptly. Volatile so a
+   * cross-thread post observes the current mount (a missed refresh only
+   * delays delivery to the retained 1024-tick periodic drain backstop).
+   */
+  volatile Fiber mountedFiber;
+
+  /**
    * Wave 10: per-capability ingress cadence counter for the runnable fast
    * path. Read and stepped only by the owning carrier inside {@link
    * Scheduler#stepCapability} / {@link Scheduler#step}, so no
@@ -81,6 +92,15 @@ public final class Capability {
 
     private void raised() {
       inboxPending = true;
+      // Wave 19 Track 4: refresh the mounted fiber's poll word so its hot
+      // summary check observes the post promptly (volatile chain:
+      // poster's store release-pairs with the owner's acquire load).
+      // Missing the mount (unmounted/queued fiber) is safe: dispatch entry
+      // drains with a fresh inbox read before running the fiber.
+      Fiber mounted = mountedFiber;
+      if (mounted != null) {
+        mounted.refreshPollFlags();
+      }
     }
 
     @Override

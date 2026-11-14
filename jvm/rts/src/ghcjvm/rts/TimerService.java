@@ -224,6 +224,9 @@ public final class TimerService {
    */
   public Handle arm(Fiber fiber, long delayMs) {
     refuseForeignCarrier(fiber);
+    // Wave 19 Track 4: an armed timeout can interrupt an unbounded loop, so
+    // arming ends the speculation before the fiber parks on the deadline.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     long deadline = now() + delayMs;
     long id = nextId.getAndIncrement();
     WaitEdge edge =
@@ -287,6 +290,11 @@ public final class TimerService {
     }
     for (Handle h : due) {
       postWake(h);
+    }
+    if (!due.isEmpty()) {
+      // Wave 19 Track 4: a fired timeout is an interrupt of the unbounded
+      // lane; invalidate before the posted wakes are applied.
+      RtsSwitchPoints.invalidateSingleFiberUnbounded();
     }
     return due.size();
   }

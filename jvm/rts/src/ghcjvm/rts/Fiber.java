@@ -579,6 +579,40 @@ public final class Fiber implements Stack {
   public boolean deliveringAsync;
 
   /**
+   * Wave 19 Track 4: the capability this fiber is currently mounted on, or
+   * null while unmounted (queued, parked, or standalone). Set by {@link
+   * #mount} and cleared by {@link #saveAndUnmount}; read by the hot
+   * inbox/async probes instead of walking {@code scheduler -> caps ->
+   * capability} (a 4-pointer chain) on every block boundary. Written only
+   * by the owning carrier at mount/unmount; read by the owner on hot paths
+   * and by posting threads through {@link Capability} (volatile), so the
+   * field itself is volatile for cross-thread publication.
+   */
+  public volatile Capability mountedCap;
+
+  /**
+   * Wave 19 Track 4: summary poll word for the hot {@code CONTINUE} /
+   * {@code RETURN} path. Bitwise OR of {@link #POLL_INBOX_BIT},
+   * {@link #POLL_DELIVERING_BIT}, {@link #POLL_LIMIT_BIT}, {@link
+   * #POLL_SKIP_BIT}, and {@link #POLL_QUEUED_BIT}; zero means no inbox,
+   * async, limit, skip, or queued work is pending. Refreshed by {@link
+   * #refreshPollFlags} at mount/unmount, drain, poll, enqueue, and
+   * limit-toggle points, and by foreign inbox posts through the mounted
+   * capability back-pointer. Volatile: foreign posts release-store it and
+   * the owner acquire-loads it (a stale true only costs a slow-path drain;
+   * a stale false is bounded by the 1024-tick periodic fresh drain, which
+   * is retained as the backstop).
+   */
+  public volatile int pollFlags;
+
+  /** Poll word bits (see {@link #pollFlags}). */
+  public static final int POLL_INBOX_BIT = 1;
+  public static final int POLL_DELIVERING_BIT = 2;
+  public static final int POLL_LIMIT_BIT = 4;
+  public static final int POLL_SKIP_BIT = 8;
+  public static final int POLL_QUEUED_BIT = 16;
+
+  /**
    * When set, the next dispatcher safe-point poll skips delivery so a catch
    * handler runs with the exception before another request is considered.
    */
@@ -1245,6 +1279,10 @@ public final class Fiber implements Stack {
       return;
     }
     if (w == cap.scratchW && r == cap.scratchR) {
+      // Already mounted: the cache links are current (mount is a no-op).
+      mountedCap = cap;
+      cap.mountedFiber = this;
+      refreshPollFlags();
       return;
     }
     w = cap.scratchW;
@@ -1267,6 +1305,11 @@ public final class Fiber implements Stack {
     } else if (r.length > 0) {
       r[0] = parkR0;
     }
+    // Wave 19 Track 4: cache the mount for the hot inbox/async probes and
+    // link the capability back-pointer used by foreign inbox posts.
+    mountedCap = cap;
+    cap.mountedFiber = this;
+    refreshPollFlags();
   }
 
   /**
@@ -1352,6 +1395,60 @@ public final class Fiber implements Stack {
     Arrays.fill(rLane, 0, Math.min(Math.max(sr, liveRefs), rLane.length), null);
     w = UNMOUNTED_W;
     r = UNMOUNTED_R;
+    // Wave 19 Track 4: clear the mount cache (and the capability
+    // back-pointer when it still names this fiber) so hot probes fall back
+    // to the scheduler walk; unmounted fibers are never dispatched, so the
+    // refreshed word only matters at the next mount.
+    Capability was = mountedCap;
+    mountedCap = null;
+    if (was != null && was.mountedFiber == this) {
+      was.mountedFiber = null;
+    }
+    refreshPollFlags();
+  }
+
+  /**
+   * Wave 19 Track 4: recompute {@link #pollFlags} from current state and
+   * publish it (volatile store). Owner-only, except for foreign inbox posts
+   * via {@link Capability} (which only ever <em>set</em> the inbox bit
+   * through this same recompute, never clear bits). Reads the mounted
+   * capability when available (one volatile load) instead of the
+   * scheduler walk; every other leg is owner-local or lock-guarded.
+   *
+   * @return the refreshed summary word
+   */
+  public int refreshPollFlags() {
+    int p = 0;
+    Capability cap = mountedCap;
+    boolean pending;
+    if (cap != null) {
+      pending = cap.inboxPending;
+    } else {
+      Scheduler s = scheduler;
+      if (s == null) {
+        pending = false;
+      } else {
+        int id = capId;
+        pending = id >= 0 && id < s.caps.size() && s.caps.get(id).inboxPending;
+      }
+    }
+    if (pending) {
+      p |= POLL_INBOX_BIT;
+    }
+    if (deliveringAsync) {
+      p |= POLL_DELIVERING_BIT;
+    }
+    if (allocLimitEnabled) {
+      p |= POLL_LIMIT_BIT;
+    }
+    if (skipAsyncPoll) {
+      p |= POLL_SKIP_BIT;
+    }
+    if (deferredAsync != null || !this.pending.isEmpty()) {
+      p |= POLL_QUEUED_BIT;
+    }
+    pollFlags = p;
+    return p;
   }
 
   /**
@@ -1617,6 +1714,8 @@ public final class Fiber implements Stack {
   public int raise(HsException ex) {
     deliveringAsync = false;
     raised = ex;
+    // Wave 19 Track 4: the delivering leg of the poll word changes here.
+    refreshPollFlags();
     return unwindRangeFast();
   }
 
@@ -1753,6 +1852,8 @@ public final class Fiber implements Stack {
     // a global safepoint (idempotent; every throwTo path funnels here).
     RtsSwitchPoints.invalidateNoAsyncThrow();
     pending.addFirst(req);
+    // Wave 19 Track 4: the queued leg of the poll word changes here.
+    refreshPollFlags();
   }
 
   boolean hasPendingAsync() {
@@ -2235,8 +2336,16 @@ public final class Fiber implements Stack {
    * Whether the owning capability has undrained inbox work (same read as the
    * dispatcher's fast path: a volatile flag instead of a queue poll; false
    * when the fiber has no scheduler or names no live capability).
+   *
+   * <p>Wave 19 Track 4: reads the mounted capability directly (one volatile
+   * load) while mounted, falling back to the scheduler walk only when
+   * unmounted.
    */
   private boolean inboxPending() {
+    Capability cap = mountedCap;
+    if (cap != null) {
+      return cap.inboxPending;
+    }
     Scheduler s = scheduler;
     if (s == null) {
       return false;

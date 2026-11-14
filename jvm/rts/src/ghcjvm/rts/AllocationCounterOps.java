@@ -149,6 +149,10 @@ public final class AllocationCounterOps {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.setCurrent fiber");
     }
+    // Wave 19 Track 4: installing an allocation counter arms observation of
+    // every future charge, so the unbounded charge fast path ends BEFORE the
+    // buffer is dropped and the raw value stored.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     f.unchargedAllocBytes = 0L;
     f.allocCounter.set(value);
     clearStaleRefs(f);
@@ -182,6 +186,9 @@ public final class AllocationCounterOps {
       return current.fault("REFUSED: setOtherThreadAllocationCounter# of unresolvable ThreadId#"
           + " carrier " + describe(tidCarrier));
     }
+    // Wave 19 Track 4: same arming contract as {@link #setCurrent}: the
+    // unbounded charge fast path ends before the raw write lands.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     if (target == current) {
       target.flushNurseryAlloc();
     }
@@ -283,10 +290,20 @@ public final class AllocationCounterOps {
    * The result carries no refs: stale reference registers are cleared on the
    * success path (the {@link HeapClosureOps} precedent; the fault path never
    * reaches here and preserves registers).
+   *
+   * <p>Wave 19 Track 4: scheduled-but-unmounted fibers stage their registers
+   * in the parked slots / overflow banks (where {@code f.r} is the shared
+   * zero-length sentinel), so the clearing contract covers those lanes as
+   * well — otherwise a stale parked reference survives a setter entry on an
+   * undispatched fiber (AllocationCounterCheck.other-clears-current-refs).
+   * Word lanes are preserved exactly as before.
    */
   private static void clearStaleRefs(Fiber f) {
     for (int i = 0; i < f.r.length; i++) {
       f.r[i] = null;
     }
+    f.parkR0 = null;
+    f.parkR1 = null;
+    f.savedR = null;
   }
 }

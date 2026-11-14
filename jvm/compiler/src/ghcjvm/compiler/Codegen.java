@@ -147,6 +147,24 @@ final class Codegen {
     return Boolean.parseBoolean(
         System.getProperty(PureWorkerLowering.NO_PURE_WORKER_PROPERTY, "false"));
   }
+
+  /**
+   * Wave 19 Track 4: cold-tail outlining kill switch (test-only measurement
+   * knob; production default {@code true}). Read at emit time so the unit
+   * check can compile the same fixture with and without outlining and report
+   * the before/after {@code code_length} delta. Generated code never names
+   * this property (same discipline as {@link #noPureRecSpeculation}).
+   */
+  static final String OUTLINE_COLD_TAILS_PROPERTY = "ghcjvm.codegen.outlineColdTails";
+
+  static boolean outlineColdTails() {
+    return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_TAILS_PROPERTY, "true"));
+  }
+
+  /** Whether this method's cold tails delegate to {@link HotMethodOutliner}. */
+  private static boolean useOutliner(Method m) {
+    return m.directLane && outlineColdTails();
+  }
   static final ClassDesc CD_LIBDW = ClassDesc.of("ghcjvm.rts.LibdwDisabled");
   static final MethodTypeDesc MT_LIBDW_TAKE = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_LIBDW_CLEAR = MethodTypeDesc.of(CD_void);
@@ -688,6 +706,13 @@ final class Codegen {
 
   /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
   private Ident owner;
+
+  /**
+   * Wave 19 Track 4: cold slow-path helper ledger for this class. Minted
+   * during lowering (see the {@code $direct}-gated delegation sites) and
+   * emitted once after the {@code $direct} fixpoint.
+   */
+  private final HotMethodOutliner outliner = new HotMethodOutliner();
 
   /** The {@link CodegenCtx} this codegen offers family handlers (S2-3 adapter). */
   private final CodegenCtx ctx = new CtxAdapter();
@@ -1797,6 +1822,14 @@ final class Codegen {
     Local fuelHoist = null;
 
     /**
+     * Wave 19 Track 4: true while emitting a hot {@code b<N>$direct} body.
+     * Only direct-lane backedges take the {@code SP_SINGLE_FIBER_UNBOUNDED}
+     * fuel-skip guard ({@link #pollFuel}); ordinary block methods keep the
+     * legacy shape-pinned fuel traffic byte-identical.
+     */
+    boolean directLane = false;
+
+    /**
      * W12-4: shared block label of the multi-join state machine this method
      * emits, or {@code -1} in ordinary methods. Jumps whose target carries
      * a non-negative {@link Join#state} and whose label equals this field
@@ -2276,6 +2309,11 @@ final class Codegen {
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
       }
     }
+    // Wave 19 Track 4: outlined cold slow-path helpers (shared per shape
+    // across the class). Emitted after the $direct fixpoint so every
+    // delegation site has minted its helper; bodies reference only Fiber
+    // lanes, so order within the class is irrelevant.
+    outliner.emitHelpers(clb);
     // W17-3: SCC supermethods (member $direct bodies already swapped to
     // forwarders above, so the $direct fixpoint emitted them). Arm
     // compilation creates ordinary blocks; the trailing sweep inside emits
@@ -3769,6 +3807,9 @@ final class Codegen {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.smallFrame = isSmallFrameTarget(cl);
         m.allowInlineCase = true;
+        // Wave 19 Track 4: this is a hot $direct body: backedges may skip
+        // the fuel decrement while SP_SINGLE_FIBER_UNBOUNDED holds.
+        m.directLane = true;
         // Scalar parameters arrive as JVM arguments (this=0, fiber=1,
         // words first, then refs): rebind the formals to those slots,
         // keeping formal order in the loop parameters.
@@ -9617,11 +9658,35 @@ final class Codegen {
     cb.labelBinding(bounce);
     if (direct) {
       // Bounce lane: materialize the registers exactly like the legacy path.
-      writeArgs(vals, m);
-      setNext(infoLoad(targetLabel), m);
+      if (useOutliner(m)) {
+        // Wave 19 Track 4: outline the cold bounce materialization into a
+        // shared per-shape helper (see $direct budget notes above).
+        String slowBounce = outliner.bounceHelper(nw, nr);
+        cb.aload(1);
+        infoLoad(targetLabel).accept(cb);
+        for (Val v : vals) {
+          if (!v.ref()) {
+            load(v, cb);
+          }
+        }
+        for (Val v : vals) {
+          if (v.ref()) {
+            load(v, cb);
+          }
+        }
+        cb.invokestatic(thisClass, slowBounce,
+            HotMethodOutliner.helperMt(nw, nr, true));
+        cb.ireturn();
+      } else {
+        writeArgs(vals, m);
+        setNext(infoLoad(targetLabel), m);
+        cb.ldc(Abi.CONTINUE);
+        cb.ireturn();
+      }
+    } else {
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
     }
-    cb.ldc(Abi.CONTINUE);
-    cb.ireturn();
   }
 
   /**
@@ -10364,19 +10429,71 @@ final class Codegen {
     }
     deliver(rvals, k, m);
     cb.labelBinding(slowmat);
-    emitPushFrame(saved, returnLabel, m);
+    if (useOutliner(m)) {
+      // Wave 19 Track 4: outlined slow lanes (shared per-shape helpers).
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+    } else {
+      emitPushFrame(saved, returnLabel, m);
+    }
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(bounce);
-    emitPushFrame(saved, returnLabel, m);
-    writeArgs(vals, m);
-    setNext(infoLoad(targetLabel), m);
-    cb.ldc(Abi.CONTINUE);
-    cb.ireturn();
+    if (useOutliner(m)) {
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+      String slowBounce = outliner.bounceHelper(nw, nr);
+      cb.aload(1);
+      infoLoad(targetLabel).accept(cb);
+      for (Val v : vals) {
+        if (!v.ref()) {
+          load(v, cb);
+        }
+      }
+      for (Val v : vals) {
+        if (v.ref()) {
+          load(v, cb);
+        }
+      }
+      cb.invokestatic(thisClass, slowBounce,
+          HotMethodOutliner.helperMt(nw, nr, true));
+      cb.ireturn();
+    } else {
+      emitPushFrame(saved, returnLabel, m);
+      writeArgs(vals, m);
+      setNext(infoLoad(targetLabel), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    }
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * Wave 19 Track 4: emit a call to the shared per-shape frame-materialization
+   * helper for the given saved set (words then refs, then the return
+   * {@code Info}). Identical values and order to {@link #emitPushFrame}.
+   */
+  private void emitSlowPushRet(List<Ident> saved, int[] savedLanes, int returnLabel, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    String slowPush = outliner.pushRetHelper(savedLanes[0], savedLanes[1]);
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        load(new Val(l, null), cb);
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        load(new Val(l, null), cb);
+      }
+    }
+    cb.invokestatic(thisClass, slowPush,
+        HotMethodOutliner.helperMt(savedLanes[0], savedLanes[1], false));
   }
 
   private static ClassDesc ghcjvm_boolean() {
@@ -11533,6 +11650,26 @@ final class Codegen {
    */
   private static void pollFuel(Method m, Label go) {
     CodeBuilder cb = m.cb;
+    if (m.directLane) {
+      // Wave 19 Track 4: while SP_SINGLE_FIBER_UNBOUNDED holds and fuel is
+      // fresh, skip the decrement entirely (zero fuel traffic on the
+      // backedge). Every falsifying transition invalidates the guard
+      // BEFORE delivery, so an interrupt/throwTo/second-fiber takes the
+      // legacy lane at the next backedge and the loop still terminates
+      // promptly. The fuel>0 conjunct preserves exact legacy exhaustion:
+      // fuel spent through tryEnterDirect (or a prior invalid era) still
+      // decrements into the yield.
+      cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MethodTypeDesc.of(ghcjvm_boolean()));
+      Label slow = cb.newLabel();
+      cb.ifeq(slow);
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "fuel", CD_long);
+      cb.lconst_1();
+      cb.lcmp();
+      cb.ifle(slow);
+      cb.goto_(go);
+      cb.labelBinding(slow);
+    }
     if (m.fuelHoist != null) {
       cb.lload(m.fuelHoist.slot());
       cb.lconst_1();
@@ -11616,25 +11753,33 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (!l.ref()) {
-        cb.aload(1);
-        cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+    if (useOutliner(m)) {
+      // Wave 19 Track 4: outline the cold continuation materialization into
+      // a shared per-shape helper so the hot $direct body stays under
+      // FreqInlineSize. Identical push order and values; only the call
+      // shape differs.
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+    } else {
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (!l.ref()) {
+          cb.aload(1);
+          cb.lload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        }
       }
-    }
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (l.ref()) {
-        cb.aload(1);
-        cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (l.ref()) {
+          cb.aload(1);
+          cb.aload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        }
       }
+      cb.aload(1);
+      infoLoad(returnLabel).accept(cb);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     }
-    cb.aload(1);
-    infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
     cb.ldc(0);
