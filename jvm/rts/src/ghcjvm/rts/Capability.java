@@ -43,6 +43,12 @@ public final class Capability {
   public final AsyncHarness async = new AsyncHarness();
   /** Per-capability spark deque owned by the scheduler's {@link SparkPool}. */
   public SparkPool sparks;
+  /**
+   * W20-3: bounded pool of default-sized fiber overflow-bank pairs for
+   * short-lived {@code forkIO} fibers. Opportunistic (never semantic): a
+   * missed acquire allocates fresh, a declined release drops for GC.
+   */
+  final StackBankPool bankPool = new StackBankPool();
 
   /**
    * Owner inbox (W1.2 / WE-3). Append under {@link RtsLock#LOCK}; {@link #drainInbox}

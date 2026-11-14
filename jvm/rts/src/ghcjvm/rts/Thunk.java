@@ -65,11 +65,16 @@ import java.util.List;
  * lifetime; every standalone litmus/raw-test fiber takes this same path.
  *
  * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
- * first contention. Every waiter-affecting mutation (publish, revert,
- * link, unlink, drain) runs under {@link RtsLock#LOCK}, so a publish can
- * never orphan a concurrently linked waiter: the waiter list survives until
- * the publisher drains it under the same lock the parker holds across
- * link-plus-recheck (INV-RTS-004, no lost wakeup).
+ * first contention. Every waiter-affecting mutation (slow-path publish,
+ * revert, link, unlink, drain) runs under {@link RtsLock#LOCK}, so a
+ * publish can never orphan a concurrently linked waiter: the waiter list
+ * survives until the publisher drains it under the same lock the parker
+ * holds across link-plus-recheck (INV-RTS-004, no lost wakeup). The
+ * lock-free {@link #publish} fast path fires only while the slot holds the
+ * bare claiming {@link Fiber}, which structurally means no
+ * {@code ContendedBlackhole} was ever installed and zero waiters exist;
+ * its single release CAS fails atomically if a contender installs the
+ * black hole first, falling back to the locked slow path (L3).
  *
  * <p>Hello subset: black-hole waiters park through {@link Fiber#park} with
  * {@link WaitEdge.Kind#BLACK_HOLE} and wake via {@link MessageBlackHoleWake}
@@ -166,6 +171,40 @@ public sealed class Thunk implements Blocker
 
   private static Object unboxPayload(Object raw) {
     return raw instanceof BoxedPayload b ? b.value : raw;
+  }
+
+  /**
+   * Reduce {@code value} to weak-head normal form for publication: while the
+   * value is itself an evaluated ({@link #INDIRECTION}) thunk, replace it
+   * with that thunk's single-acquire payload snapshot, so the multiplexed
+   * slot never points to a {@link Thunk}.
+   *
+   * <p>Two shapes stop the walk with the thunk kept as-is: a thunk that is
+   * not an indirection (unevaluated or black-holed — still lazy or shared,
+   * so the reference is the value), and an indirection over an {@link
+   * ApStack} suspension (the suspension is single-entry: unwrapping it here
+   * while another fiber resumes the same instance would run its one-shot
+   * frames twice, so the indirection thunk is published instead and entering
+   * it resumes exactly once). Every other payload (constructors, PAPs,
+   * {@link RaiseClosure}, published collision carriers) is immutable and
+   * freely shareable, so unwrapping converges to the same value entering
+   * the thunk would return. A published {@code null} reads back as null and
+   * ends the walk.
+   */
+  private static Object unwrapWhnf(Object value) {
+    Object v = value;
+    while (v instanceof Thunk t) {
+      Object raw = STATE_OR_PAYLOAD.getAcquire(t);
+      if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
+        return v;
+      }
+      Object inner = unboxPayload(raw);
+      if (inner instanceof ApStack) {
+        return v;
+      }
+      v = inner;
+    }
+    return v;
   }
 
   static int decodeState(Object cur) {
@@ -1282,6 +1321,21 @@ public sealed class Thunk implements Blocker
    * unit tests) are wrapped in a {@link BoxedPayload} and round-trip
    * through {@link #payload()}.
    *
+   * <p>W20-3 lock-free fast path: while the slot still holds the bare
+   * claiming {@link Fiber}, no {@link ContendedBlackhole} was ever installed
+   * and zero waiters exist, so the value publishes with a single
+   * release-ordered CAS ({@code f -> v}, ADR 0013 L1: pairs with the
+   * reader's {@code STATE_OR_PAYLOAD.getAcquire}; state and payload stay
+   * atomically one reference, so observers can never see INDIRECTION with a
+   * stale payload) and no {@link RtsLock#LOCK}. The CAS fails atomically
+   * when a concurrent contender installed the black hole first (or a
+   * concurrent publisher won): the locked slow path then drains and wakes
+   * exactly as before (L3, no lost wakeup). Safe on any carrier count: the
+   * CAS is the linearization point, so a lost fast CAS always retries under
+   * the lock the contender's link holds. An evaluated-{@link Thunk} value
+   * is first reduced by {@link #unwrapWhnf} so the slot never points to a
+   * {@code Thunk}.
+   *
   * <p>INV-HEAP-002: the captured environment is semantically unreachable
    * once an indirection is published (reachability follows the payload for
    * INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so the lanes
@@ -1295,7 +1349,26 @@ public sealed class Thunk implements Blocker
    * never-published black hole, whose environment is intact.)
    */
   public void publish(Object value) {
-    Object v = boxIfNeeded(value);
+    Object v = boxIfNeeded(unwrapWhnf(value));
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur instanceof Fiber
+        && !(v instanceof Thunk)
+        && !(v instanceof Fiber)
+        && !(v instanceof ContendedBlackhole)
+        && STATE_OR_PAYLOAD.compareAndSet(this, cur, v)) {
+      clearEnv();
+      return;
+    }
+    slowPublish(v);
+  }
+
+  /**
+   * Locked publish slow path: drains waiters from the displaced black hole
+   * before the single release store, then wakes them. Last writer wins
+   * among concurrent updaters (duplicate evaluation, resumed async
+   * suspensions).
+   */
+  private void slowPublish(Object v) {
     List<Waiter> ws;
     synchronized (RtsLock.LOCK) {
       ws = drainWaitersLocked();
@@ -1514,6 +1587,21 @@ public sealed class Thunk implements Blocker
       f.r[0] = this;
       ContendedBlackhole cb =
           cur instanceof ContendedBlackhole c ? c : installContended((Fiber) cur);
+      if (cb == null) {
+        // W20-3: a lock-free publish won between the state read and the
+        // install. Share the published value (or retry on a concurrent
+        // revert); never park on the displaced owner.
+        Object raced = STATE_OR_PAYLOAD.getAcquire(this);
+        if (raced == UNEVAL_SENTINEL) {
+          f.r[0] = this;
+          return Abi.ENTER;
+        }
+        if (raced instanceof Fiber || raced instanceof ContendedBlackhole) {
+          f.r[0] = this;
+          return Abi.ENTER;
+        }
+        return enterIndirectee(f, raced);
+      }
       cb.linking = new Waiter(f, edge);
       try {
         Fiber.park(f, this, edge);
@@ -1545,11 +1633,19 @@ public sealed class Thunk implements Blocker
    * owner. Caller must hold {@link RtsLock#LOCK}; lock-free readers decode
    * both the fiber and the installed carrier as BLACKHOLE, so the swap is
    * invisible to them.
+   *
+   * <p>W20-3: a CAS, never a blind store — a lock-free {@link #publish} fast
+   * CAS may win between the caller's state read and this install. A lost
+   * CAS returns null and the caller re-resolves (shares the published value
+   * or retries on revert) instead of overwriting the published value with
+   * the black hole (ADR 0013 L1/L3).
    */
   private ContendedBlackhole installContended(Fiber owner) {
     ContendedBlackhole cb = new ContendedBlackhole();
     cb.owner = owner;
-    STATE_OR_PAYLOAD.setRelease(this, cb);
+    if (!STATE_OR_PAYLOAD.compareAndSet(this, owner, cb)) {
+      return null;
+    }
     return cb;
   }
 

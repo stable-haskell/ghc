@@ -129,7 +129,7 @@ public final class Fiber implements Stack {
    * demand through {@link #reserve}; the spill quantum stays {@link
    * Abi#INITIAL_STACK}.
    */
-  private static final int INITIAL_BANK_SLOTS = 64;
+  static final int INITIAL_BANK_SLOTS = 64;
 
   private long[] ws;
   private Object[] rs;
@@ -289,6 +289,10 @@ public final class Fiber implements Stack {
     maxW = 0;
     maxR = 0;
     allocatedStackSlots = 0L;
+    // W20-3: offer default-sized banks to the capability pool before
+    // dropping them (scrubbed inside the pool; declined banks drop for GC
+    // exactly as before).
+    offerBanksToPool(ws, rs);
     ws = EMPTY_WORDS_0;
     rs = EMPTY_REFS_0;
     Arrays.fill(r, null);
@@ -302,6 +306,25 @@ public final class Fiber implements Stack {
     retAddrOwner = null;
     retAddrOffset = 0L;
     hasUnboxedAddrReturn = false;
+  }
+
+  /**
+   * W20-3: return default-sized overflow banks to the owning capability's
+   * {@link StackBankPool}. Best-effort: schedulerless fibers, foreign
+   * capabilities, and non-default (grown/spilled) banks are declined by the
+   * pool and drop for GC exactly as before — missing a release only loses
+   * the optimization, never correctness.
+   */
+  private void offerBanksToPool(long[] oldWs, Object[] oldRs) {
+    Scheduler s = scheduler;
+    if (s == null || oldWs == null || oldRs == null) {
+      return;
+    }
+    int c = capId;
+    if (c < 0 || c >= s.caps.size()) {
+      return;
+    }
+    s.caps.get(c).bankPool.release(oldWs, oldRs);
   }
 
   /**
@@ -609,6 +632,58 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * W20-3 pooled scheduled-fiber allocator: reuses a default-sized bank
+   * pair from the owning capability's {@link StackBankPool} when the
+   * requested shape matches (the limit admits default banks), else
+   * allocates fresh. Used by production {@code forkIO} paths (short-lived
+   * fibers); roots, upcalls and test scaffolding keep private banks.
+   */
+  static Fiber newPooledScheduledFiber(
+      Scheduler owner, int cap, long fuel, int stackLimit, boolean checking) {
+    StackBankPool.BankPair pooled = null;
+    if (owner != null
+        && stackLimit >= INITIAL_BANK_SLOTS
+        && cap >= 0
+        && cap < owner.caps.size()) {
+      pooled = owner.caps.get(cap).bankPool.acquire();
+    }
+    if (pooled != null) {
+      return new Fiber(fuel, stackLimit, checking, pooled);
+    }
+    return newScheduledFiber(fuel, stackLimit, checking);
+  }
+
+  /**
+   * W20-3 pooled-bank constructor: installs an exclusive pool pair instead
+   * of allocating. The pair is caller-owned from here until {@link
+   * #releaseDoneStorage} offers it back; shapes are validated defensively
+   * (the pool only stores default-sized pairs).
+   */
+  private Fiber(
+      long fuel, int stackLimit, boolean checking, StackBankPool.BankPair pooled) {
+    if (fuel <= 0 || stackLimit <= 0) {
+      throw new IllegalArgumentException("fuel and stack limit must be positive");
+    }
+    if (pooled == null
+        || pooled.ws().length != INITIAL_BANK_SLOTS
+        || pooled.rs().length != INITIAL_BANK_SLOTS
+        || stackLimit < INITIAL_BANK_SLOTS) {
+      throw new IllegalArgumentException("pooled banks have wrong shape");
+    }
+    this.ws = pooled.ws();
+    this.rs = pooled.rs();
+    this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    this.scheduled = true;
+    this.w = UNMOUNTED_W;
+    this.r = UNMOUNTED_R;
+    this.fuel = fuel;
+    this.fuelReset = fuel;
+    this.stackLimit = stackLimit;
+    this.checking = checking;
+    recomputeMax();
+  }
+
+  /**
    * True while this fiber runs on capability-local scratch (W14-2). Set
    * only by the scheduled constructor; standalone fibers keep private
    * banks for their whole life and never mount or unmount. Read by {@link
@@ -907,9 +982,15 @@ public final class Fiber implements Stack {
         || "ghcjvm.rts.Scheduler$FinalizerReturn".equals(n);
   }
 
-  /** Record a special-frame push on the range-unwind side stack (W17-4). */
+  /**
+   * Record a special-frame push on the range-unwind side stack (W17-4).
+   * W20-3: tests the precomputed {@link Info#isUnwindSpecial} field (one
+   * boolean) instead of the 13-branch {@link #isUnwindSpecial} chain; the
+   * method stays the audit source of truth and the Wave 20 check asserts
+   * field/method agreement on every known frame.
+   */
   private void noteSpecialPush(Info i) {
-    if (!isUnwindSpecial(i)) {
+    if (i == null || !i.isUnwindSpecial) {
       return;
     }
     trimSpecials();

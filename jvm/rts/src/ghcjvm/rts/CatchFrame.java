@@ -95,7 +95,7 @@ public final class CatchFrame extends Code {
     // Pinned native rule (Exception.cmm:579-620, T23513): the handler runs
     // masked at least interruptibly, and the raise-context (pre-catch) mask
     // is restored exactly when it returns.
-    installHandler(f, handler, handlerArgument(f.raised));
+    installHandler(f, handler, handlerArgument(f.raised), Scheduler.isAllowUserFfi());
     return Abi.CONTINUE;
   }
 
@@ -105,14 +105,22 @@ public final class CatchFrame extends Code {
    * entry follows the raise-context mask, and the raised state clears. The
    * caller sets any extra delivery registers (compiled {@code r[1]}) before
    * calling; {@code argument} is the already-computed {@code r[0]} value.
+   *
+   * <p>W20-3: the caller passes the per-unwind {@code allowUserFfi} snapshot
+   * ({@link Scheduler#isAllowUserFfi}) so each unwind pays one cached read
+   * instead of one {@code Hashtable} lookup per level. Semantics are
+   * identical to the old live {@code Boolean.getBoolean} read: the snapshot
+   * honors mid-JVM {@code System.setProperty} toggles on every call (the
+   * Wave 8 toggle stress pins this), it just skips re-parsing when the
+   * property reference is unchanged.
    */
-  private static void installHandler(Fiber f, Info handler, Object argument) {
+  private static void installHandler(
+      Fiber f, Info handler, Object argument, boolean allowUserFfi) {
     int raiseMask = f.mask;
     // WT-7-5: mask condition first so the common unmasked catch# never pays
-    // the System.getProperty lookup; the live read still honors dynamic
+    // even the cached read; the snapshot still honors dynamic
     // System.setProperty toggles whenever the mask condition holds.
-    if ((raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask))
-        && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+    if ((raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask)) && allowUserFfi) {
       // Native Exception.cmm:601 only pushes a mask restore frame when
       // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
     } else {
@@ -187,7 +195,10 @@ public final class CatchFrame extends Code {
       // D-103: clear the stack-overflow fault on every compiled unwind, not
       // only under allowUserFfi (installHandler below repeats the clear).
       f.clearStackOverflowFault();
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      // W20-3: one snapshot per unwind, shared with installHandler below
+      // (was two Hashtable lookups per level).
+      boolean allowUserFfi = Scheduler.isAllowUserFfi();
+      if (allowUserFfi) {
         if (f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
           f.clearFault();
         }
@@ -197,7 +208,7 @@ public final class CatchFrame extends Code {
         }
       }
       f.r[1] = closure;
-      installHandler(f, trampoline, argument);
+      installHandler(f, trampoline, argument, allowUserFfi);
       return Abi.CONTINUE;
     }
 
