@@ -6278,6 +6278,17 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
+    // Wave 17-2: JSTG region escape analysis & constructor/closure
+    // virtualization (pure JSTG rewrite, fail-closed): scalarizes
+    // non-escaping join-carried constructors into tag+field formals, folds
+    // known-constructor cases, sinks single cold escapes, and inlines
+    // saturated local closures. Disabled by -Dghcjvm.regionEscape=false.
+    emitLetInline(
+        RegionEscapeLowering.rewriteLet(let, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
+        k, m);
+  }
+
+  private void emitLetInline(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
       // R-1: recursive groups mix thunks and fun-values; bind every slot,
       // allocate every Thunk/Pap, then fill environments so free-variable
@@ -17217,7 +17228,16 @@ final class Codegen {
     }
     m.put("statics", st);
     List<Object> cs = new ArrayList<>();
-    for (String key : cons.keySet()) {
+    // Wave 17-2: virtualization can eliminate every emission of a
+    // constructor while admission refs (pre-rewrite JSTG) still name it.
+    // The union keeps refs a subset of the manifest constructors; when
+    // nothing was virtualized it equals the emitted set exactly.
+    List<List<String>> allRefs = new ArrayList<>(effective.size());
+    for (Verdict v : effective) {
+      allRefs.add(List.copyOf(v.refs()));
+    }
+    for (String key :
+        RegionEscapeLowering.manifestConstructorKeys(doc.constructors(), cons.keySet(), allRefs)) {
       Constructor c = doc.constructors().get(key);
       if (c == null) {
         throw new Failure("constructor " + key + " has no descriptor");

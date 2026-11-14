@@ -5526,6 +5526,7 @@ compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave13IndyPicAndLoaderCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave17RegionEscapeCheck </dev/null
 
 .PHONY: compiler-wave15-check
 compiler-wave15-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 15 compiler check (optimistic let evaluation, default enabled)
