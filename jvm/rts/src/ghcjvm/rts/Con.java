@@ -16,6 +16,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * with zero per-{@code Con} volatile semantics and zero overhead in
  * runs that never create a compact region or a linker static.
  *
+ * <p>W19-3 packs a {@code public final int tag} copy into the shapes
+ * whose 4-byte alignment slack absorbs it with zero heap growth under
+ * {@code -XX:+UseCompactObjectHeaders}: {@code C0} (16B), {@code W1}
+ * (24B), {@code W2} (32B), {@code R2} (24B), {@code R4} (32B), {@code
+ * W1R2} (32B), {@code W2R2} (40B), and {@code ConN} (24B). The five
+ * shapes with no slack ({@code R1}, {@code R3}, {@code W1R1}, {@code
+ * W2R1}, {@code W2R3}) carry no copy: a base-{@code Con} field would
+ * push each over its 8-byte row (e.g. {@code R1} 16B -&gt; 24B), so
+ * they inherit the {@link #info} chase. {@link Info#tag} is final, so
+ * every inline copy agrees with its descriptor forever.
+ *
  * <p>Fields are final. The shape classes below cover up to two word fields and
  * up to four reference fields ({@code R3}, {@code R4}, {@code W1R2}, {@code
  * W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes); {@link ConN}
@@ -286,7 +297,14 @@ public abstract class Con {
     this.info = info;
   }
 
-  public final int tag() {
+  /**
+   * Constructor tag, 1-based (mirrors {@link Info#tag}). The slack-bearing
+   * shapes ({@code C0}, {@code W1}, {@code W2}, {@code R2}, {@code R4},
+   * {@code W1R2}, {@code W2R2}, {@code ConN}) override this with their
+   * inline copy (one load); the rest inherit this two-load chase. Deliberately
+   * non-final so the tagged shapes can serve the inline field (W19-3).
+   */
+  public int tag() {
     return info.tag;
   }
 
@@ -566,8 +584,17 @@ public abstract class Con {
 
   /** No fields. */
   public static sealed class C0 extends Con permits CompactOwned.C0 {
+    /** W19-3 inline tag: fits the 4B alignment slack, C0 stays 16B. */
+    public final int tag;
+
     public C0(Info info) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -593,11 +620,19 @@ public abstract class Con {
 
   /** One word field. */
   public static sealed class W1 extends Con permits CompactOwned.W1 {
+    /** W19-3 inline tag: fits the 4B alignment slack, W1 stays 24B. */
+    public final int tag;
     public final long w0;
 
     public W1(Info info, long w0) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.w0 = w0;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -626,14 +661,22 @@ public abstract class Con {
 
   /** Two word fields. */
   public static sealed class W2 extends Con permits CompactOwned.W2 {
+    /** W19-3 inline tag: fits the 4B alignment slack, W2 stays 32B. */
+    public final int tag;
     public final long w0;
     public final long w1;
 
     public W2(Info info, long w0, long w1) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.w0 = w0;
       this.w1 = w1;
       noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -696,13 +739,21 @@ public abstract class Con {
 
   /** Two reference fields. */
   public static sealed class R2 extends Con permits CompactOwned.R2 {
+    /** W19-3 inline tag: fits the 4B alignment slack, R2 stays 24B. */
+    public final int tag;
     public final Object r0;
     public final Object r1;
 
     public R2(Info info, Object r0, Object r1) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.r0 = r0;
       this.r1 = r1;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -809,6 +860,8 @@ public abstract class Con {
 
   /** Four reference fields. */
   public static sealed class R4 extends Con permits CompactOwned.R4 {
+    /** W19-3 inline tag: fits the 4B alignment slack, R4 stays 32B. */
+    public final int tag;
     public final Object r0;
     public final Object r1;
     public final Object r2;
@@ -816,10 +869,16 @@ public abstract class Con {
 
     public R4(Info info, Object r0, Object r1, Object r2, Object r3) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.r0 = r0;
       this.r1 = r1;
       this.r2 = r2;
       this.r3 = r3;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -851,15 +910,23 @@ public abstract class Con {
 
   /** One word field and two reference fields. */
   public static sealed class W1R2 extends Con permits CompactOwned.W1R2 {
+    /** W19-3 inline tag: fits the 4B alignment slack, W1R2 stays 32B. */
+    public final int tag;
     public final long w0;
     public final Object r0;
     public final Object r1;
 
     public W1R2(Info info, long w0, Object r0, Object r1) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.w0 = w0;
       this.r0 = r0;
       this.r1 = r1;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -934,6 +1001,8 @@ public abstract class Con {
 
   /** Two word fields and two reference fields. */
   public static sealed class W2R2 extends Con permits CompactOwned.W2R2 {
+    /** W19-3 inline tag: fits the 4B alignment slack, W2R2 stays 40B. */
+    public final int tag;
     public final long w0;
     public final long w1;
     public final Object r0;
@@ -941,11 +1010,17 @@ public abstract class Con {
 
     public W2R2(Info info, long w0, long w1, Object r0, Object r1) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.w0 = w0;
       this.w1 = w1;
       this.r0 = r0;
       this.r1 = r1;
       noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     @Override
@@ -1027,16 +1102,24 @@ public abstract class Con {
 
   /** Any other shape. The arrays are never written after construction. */
   public static sealed class ConN extends Con permits CompactOwned.ConN {
+    /** W19-3 inline tag: fits the 4B alignment slack, ConN stays 24B. */
+    public final int tag;
     private final long[] w;
     private final Object[] r;
 
     public ConN(Info info, long[] w, Object[] r) {
       super(info);
+      this.tag = info != null ? info.tag : 0;
       this.w = (w == null || w.length == 0) ? EMPTY_WORDS : w.clone();
       this.r = (r == null || r.length == 0) ? EMPTY_REFS : r.clone();
       if (this.w.length >= 2) {
         noteConstructed(this, this.w[0], this.w[1]);
       }
+    }
+
+    @Override
+    public int tag() {
+      return tag;
     }
 
     public long w(int i) {

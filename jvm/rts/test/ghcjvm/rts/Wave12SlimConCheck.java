@@ -12,7 +12,9 @@ import java.util.List;
  * {@code INTLIKE}/{@code CHARLIKE} static box tables.
  *
  * <p>Pins: {@code Con} declares exactly one instance field ({@code info});
- * every shape subclass declares only its payload fields; per-class heap
+ * every shape subclass declares only its payload fields plus the W19-3
+ * inline {@code tag} copy on the zero-growth shapes ({@code C0}, {@code
+ * W1}, {@code W2}, {@code R2}); per-class heap
  * sizes from field offsets agree with per-thread allocation deltas
  * (16B for {@code C0}/{@code R1}, 24B for {@code W1}/{@code R2} under
  * {@code -XX:+UseCompactObjectHeaders}); {@code boxInt} ({@code -128..255})
@@ -119,11 +121,11 @@ public final class Wave12SlimConCheck {
       }
     }
     check("slim.con-fields", instance.equals(List.of("info:ghcjvm.rts.Info")), instance.toString());
-    checkShapeFields(Con.C0.class, List.of());
-    checkShapeFields(Con.W1.class, List.of("w0:long"));
-    checkShapeFields(Con.W2.class, List.of("w0:long", "w1:long"));
+    checkShapeFields(Con.C0.class, List.of("tag:int"));
+    checkShapeFields(Con.W1.class, List.of("tag:int", "w0:long"));
+    checkShapeFields(Con.W2.class, List.of("tag:int", "w0:long", "w1:long"));
     checkShapeFields(Con.R1.class, List.of("r0:java.lang.Object"));
-    checkShapeFields(Con.R2.class, List.of("r0:java.lang.Object", "r1:java.lang.Object"));
+    checkShapeFields(Con.R2.class, List.of("tag:int", "r0:java.lang.Object", "r1:java.lang.Object"));
   }
 
   private static void checkShapeFields(Class<?> cls, List<String> expected) {
