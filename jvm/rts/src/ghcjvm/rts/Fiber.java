@@ -302,6 +302,12 @@ public final class Fiber implements Stack {
     retAddrOwner = null;
     retAddrOffset = 0L;
     hasUnboxedAddrReturn = false;
+    // W21-3: drop any cached MVar waiter token so a DONE fiber retains no
+    // MVar/edge closure (INV-HEAP-002). The node itself is fiber-private.
+    if (mvarWaiterCache != null) {
+      mvarWaiterCache.edge = null;
+      mvarWaiterLive = false;
+    }
   }
 
   /**
@@ -493,6 +499,18 @@ public final class Fiber implements Stack {
    * {@link RtsLock#LOCK}.
    */
   ThrowToWaitIndex lastThrowToWaitIndex;
+
+  /**
+   * W21-3 reusable MVar waiter node (zero per-park heap allocation while
+   * parked on a single MVar). The cached node is reused by {@link MVar}
+   * when this fiber is not already parked on an MVar wait ({@code
+   * mvarWaiterLive == false}); when somehow already in use the MVar falls
+   * back to a fresh node. Guarded by {@link RtsLock#LOCK} together with the
+   * MVar queues. Release clears the edge reference so no dead closure
+   * leaks (INV-HEAP-002: the cached node retains only its owning fiber).
+   */
+  MVar.Waiter mvarWaiterCache = null;
+  boolean mvarWaiterLive = false;
 
   /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the

@@ -156,24 +156,114 @@ public final class StmTxn {
   }
 
   /**
+   * W21-3 white-box log retention gate: when true, a finished root keeps
+   * its log in the fiber pool until the next {@link #acquire} so white-box
+   * tests can inspect post-commit/abort snapshots; when false (production),
+   * {@link #finish} scrubs immediately so pooled transactions retain zero
+   * TVar references. Test-only seam; production never sets this.
+   */
+  private static volatile boolean retainLogForInspection = false;
+
+  /** W21-3 test seam: enable/disable post-finish log retention. */
+  static void setRetainLogForInspection(boolean retain) {
+    retainLogForInspection = retain;
+  }
+
+  /** W21-3 test seam: current retention flag. */
+  static boolean retainLogForInspection() {
+    return retainLogForInspection;
+  }
+
+  /**
    * Reset this transaction to an empty root log over {@code trace}
    * (W17-4 pooling). The parent chain is untouched: only parentless roots
    * are ever pooled.
+   *
+   * <p>W21-3 prefix-only scrub: only slots {@code [0, inlineSize)} actually
+   * used by the transaction are cleared (1–2 TVar transactions touch 1–2
+   * slots, not all 15 inline/overflow fields), plus the overflow maps only
+   * when non-null. Write slots are cleared only when their {@link
+   * #writeMask} bit is set.
    */
   private void reset(List<String> trace) {
     this.trace = trace;
-    t0 = null;
-    t1 = null;
-    t2 = null;
-    t3 = null;
-    s0 = null;
-    s1 = null;
-    s2 = null;
-    s3 = null;
-    w0 = null;
-    w1 = null;
-    w2 = null;
-    w3 = null;
+    int n = inlineSize;
+    int wm = writeMask;
+    // Prefix-only scrub of the slots actually used (fall-through clears
+    // exactly 0..n-1; write slots only when the mask bit is set).
+    if (n > 3) {
+      t3 = null;
+      s3 = null;
+      if ((wm & 8) != 0) {
+        w3 = null;
+      }
+    }
+    if (n > 2) {
+      t2 = null;
+      s2 = null;
+      if ((wm & 4) != 0) {
+        w2 = null;
+      }
+    }
+    if (n > 1) {
+      t1 = null;
+      s1 = null;
+      if ((wm & 2) != 0) {
+        w1 = null;
+      }
+    }
+    if (n > 0) {
+      t0 = null;
+      s0 = null;
+      if ((wm & 1) != 0) {
+        w0 = null;
+      }
+    }
+    writeMask = 0;
+    inlineSize = 0;
+    overflowReads = null;
+    overflowWrites = null;
+    overflowOrder = null;
+    retryRequested = false;
+    condemned = false;
+  }
+
+  /**
+   * W21-3: immediate prefix scrub of the live log (production path of
+   * {@link #finish} when retention is disabled). Clears exactly the slots
+   * in use so the pooled transaction retains zero TVar references.
+   */
+  private void scrubForPool() {
+    int n = inlineSize;
+    int wm = writeMask;
+    if (n > 3) {
+      t3 = null;
+      s3 = null;
+      if ((wm & 8) != 0) {
+        w3 = null;
+      }
+    }
+    if (n > 2) {
+      t2 = null;
+      s2 = null;
+      if ((wm & 4) != 0) {
+        w2 = null;
+      }
+    }
+    if (n > 1) {
+      t1 = null;
+      s1 = null;
+      if ((wm & 2) != 0) {
+        w1 = null;
+      }
+    }
+    if (n > 0) {
+      t0 = null;
+      s0 = null;
+      if ((wm & 1) != 0) {
+        w0 = null;
+      }
+    }
     writeMask = 0;
     inlineSize = 0;
     overflowReads = null;
@@ -977,11 +1067,15 @@ public final class StmTxn {
     // W17-4 pool: a parentless root is dropped by every caller on
     // COMMITTED/ABORTED (Stm.atomically loops with a fresh transaction,
     // AtomicallyFrame re-enters or parks under a fresh one), so stash it
-    // for acquire(). The log is scrubbed lazily by acquire(), never here:
-    // post-finish log reads (white-box tests, abort-retention checks) must
-    // observe exactly what the pre-pool code left behind. RETRY/CONFLICT
-    // stay uncached (cold paths).
+    // for acquire(). W21-3: when white-box retention is disabled
+    // (production), scrub immediately so the pooled transaction retains
+    // zero TVar references; when enabled, the log is scrubbed lazily by
+    // acquire() so post-finish reads observe exactly what the pre-pool code
+    // left behind. RETRY/CONFLICT stay uncached (cold paths).
     if (fiber != null && parent == null && (out == Outcome.COMMITTED || out == Outcome.ABORTED)) {
+      if (!retainLogForInspection) {
+        scrubForPool();
+      }
       fiber.stmTxnCache = this;
     }
     return out;

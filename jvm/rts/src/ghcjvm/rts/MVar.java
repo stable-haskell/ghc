@@ -67,6 +67,15 @@ public final class MVar implements Blocker {
   private static final class Contended {
     Object val;
     boolean full;
+    /**
+     * W21-3 fast single-waiter slots: when at most one taker (or putter) is
+     * queued, the waiter lives here instead of an {@link ArrayDeque} node.
+     * Guarded by the per-MVar monitor (under {@link RtsLock#LOCK} on slow
+     * paths), exactly like the queues. A second waiter of the same kind
+     * spills to the deque while preserving FIFO (single slot is the head).
+     */
+    Waiter singleTaker;
+    Waiter singlePutter;
   }
 
   static {
@@ -88,11 +97,67 @@ public final class MVar implements Blocker {
   /** Queued waiter with the token observed at link time (Decision 5). */
   static final class Waiter {
     final Fiber fiber;
-    final WaitEdge edge;
+    // W21-3: mutable for Fiber-embedded reuse (guarded by the MVar monitor
+    // under RtsLock.LOCK). Release clears this so no dead closure leaks.
+    WaitEdge edge;
 
     Waiter(Fiber fiber, WaitEdge edge) {
       this.fiber = fiber;
       this.edge = edge;
+    }
+  }
+
+  /**
+   * W21-3 waiter allocation census (test seam): counts fresh {@link Waiter}
+   * heap allocations (cache misses + fallbacks). Steady-state ping-pong on
+   * one capability must not grow this after warmup (Fiber-embedded reuse +
+   * single-waiter slot). Monotonic; read under any lock.
+   */
+  private static final AtomicLong waiterAllocCount = new AtomicLong(0L);
+
+  /** W21-3 test seam: fresh Waiter allocations so far. */
+  static long waiterAllocations() {
+    return waiterAllocCount.get();
+  }
+
+  /**
+   * W21-3: acquire a waiter node for {@code (fiber, edge)}. Reuses the
+   * Fiber-embedded cached node when the fiber is not already parked on an
+   * MVar wait; otherwise falls back to a fresh heap node. Caller holds
+   * {@link RtsLock#LOCK} and the per-MVar monitor.
+   */
+  private static Waiter acquireWaiter(Fiber fiber, WaitEdge edge) {
+    Waiter cached = fiber.mvarWaiterCache;
+    if (cached != null && !fiber.mvarWaiterLive) {
+      cached.edge = edge;
+      fiber.mvarWaiterLive = true;
+      return cached;
+    }
+    if (cached == null) {
+      Waiter w = new Waiter(fiber, edge);
+      waiterAllocCount.incrementAndGet();
+      fiber.mvarWaiterCache = w;
+      fiber.mvarWaiterLive = true;
+      return w;
+    }
+    // Fiber somehow already parked on an MVar wait: fresh fallback, never
+    // disturbing the live cached node (preserves FIFO + cancellation).
+    waiterAllocCount.incrementAndGet();
+    return new Waiter(fiber, edge);
+  }
+
+  /**
+   * W21-3: release a waiter node after it leaves every queue (wake or
+   * unlink). Clears the edge reference so no dead closure leaks
+   * (INV-HEAP-002). The Fiber-embedded node stays cached for reuse but
+   * unmarked; fallback nodes become garbage. Caller holds the locks.
+   */
+  private static void releaseWaiter(Waiter w) {
+    Fiber f = w.fiber;
+    // Clear the token/edge reference first: zero dead closures.
+    w.edge = null;
+    if (f.mvarWaiterCache == w) {
+      f.mvarWaiterLive = false;
     }
   }
 
@@ -170,12 +235,22 @@ public final class MVar implements Blocker {
 
   /** True when at least one taker is queued (null-safe; never allocates). */
   private boolean hasTakeWaiters() {
-    return takeQ != null && !takeQ.isEmpty();
+    if (takeQ != null && !takeQ.isEmpty()) {
+      return true;
+    }
+    // W21-3: fast single-waiter slot lives on the Contended episode.
+    Object s = state;
+    return s instanceof Contended c && c.singleTaker != null;
   }
 
   /** True when at least one putter is queued (null-safe; never allocates). */
   private boolean hasPutWaiters() {
-    return putQ != null && !putQ.isEmpty();
+    if (putQ != null && !putQ.isEmpty()) {
+      return true;
+    }
+    // W21-3: fast single-waiter slot lives on the Contended episode.
+    Object s = state;
+    return s instanceof Contended c && c.singlePutter != null;
   }
 
   /** True when at least one reader is queued (null-safe; never allocates). */
@@ -229,17 +304,55 @@ public final class MVar implements Blocker {
     }
   }
 
-  /** Null-safe head poll of the taker queue. */
+  /** Null-safe head poll of the taker queue (W21-3: single slot is the head). */
   private Waiter pollValidTaker() {
+    Object s = state;
+    if (s instanceof Contended c && c.singleTaker != null) {
+      Waiter w = c.singleTaker;
+      c.singleTaker = null;
+      return w;
+    }
     return takeQ == null ? null : takeQ.pollFirst();
   }
 
-  /** Null-safe head poll of the putter queue. */
+  /** Null-safe head poll of the putter queue (W21-3: single slot is the head). */
   private Waiter pollValidPutter() {
+    Object s = state;
+    if (s instanceof Contended c && c.singlePutter != null) {
+      Waiter w = c.singlePutter;
+      c.singlePutter = null;
+      return w;
+    }
     return putQ == null ? null : putQ.pollFirst();
   }
 
-  private static boolean unlink(ArrayDeque<Waiter> q, Fiber fiber, Object token) {
+  private boolean unlinkTaker(Fiber fiber, Object token) {
+    Object s = state;
+    if (s instanceof Contended c && c.singleTaker != null) {
+      Waiter w = c.singleTaker;
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        c.singleTaker = null;
+        releaseWaiter(w);
+        return true;
+      }
+    }
+    return unlinkDeque(takeQ, fiber, token);
+  }
+
+  private boolean unlinkPutter(Fiber fiber, Object token) {
+    Object s = state;
+    if (s instanceof Contended c && c.singlePutter != null) {
+      Waiter w = c.singlePutter;
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        c.singlePutter = null;
+        releaseWaiter(w);
+        return true;
+      }
+    }
+    return unlinkDeque(putQ, fiber, token);
+  }
+
+  private static boolean unlinkDeque(ArrayDeque<Waiter> q, Fiber fiber, Object token) {
     if (q == null) {
       return false;
     }
@@ -247,19 +360,44 @@ public final class MVar implements Blocker {
       Waiter w = it.next();
       if (w.fiber == fiber && (token == null || w.edge == token)) {
         it.remove();
+        releaseWaiter(w);
         return true;
       }
     }
     return false;
   }
 
-  private static boolean unlinkAny(ArrayDeque<Waiter> q, Fiber fiber) {
+  private boolean unlinkAnyTaker(Fiber fiber) {
+    Object s = state;
+    if (s instanceof Contended c && c.singleTaker != null && c.singleTaker.fiber == fiber) {
+      Waiter w = c.singleTaker;
+      c.singleTaker = null;
+      releaseWaiter(w);
+      return true;
+    }
+    return unlinkAnyDeque(takeQ, fiber);
+  }
+
+  private boolean unlinkAnyPutter(Fiber fiber) {
+    Object s = state;
+    if (s instanceof Contended c && c.singlePutter != null && c.singlePutter.fiber == fiber) {
+      Waiter w = c.singlePutter;
+      c.singlePutter = null;
+      releaseWaiter(w);
+      return true;
+    }
+    return unlinkAnyDeque(putQ, fiber);
+  }
+
+  private static boolean unlinkAnyDeque(ArrayDeque<Waiter> q, Fiber fiber) {
     if (q == null) {
       return false;
     }
     for (var it = q.iterator(); it.hasNext(); ) {
-      if (it.next().fiber == fiber) {
+      Waiter w = it.next();
+      if (w.fiber == fiber) {
         it.remove();
+        releaseWaiter(w);
         return true;
       }
     }
@@ -268,6 +406,26 @@ public final class MVar implements Blocker {
 
   private static int queueSize(ArrayDeque<Waiter> q) {
     return q == null ? 0 : q.size();
+  }
+
+  /** W21-3: deque size plus the fast single slot (caller holds the locks). */
+  private int takeQueueSize() {
+    int n = queueSize(takeQ);
+    Object s = state;
+    if (s instanceof Contended c && c.singleTaker != null) {
+      n += 1;
+    }
+    return n;
+  }
+
+  /** W21-3: deque size plus the fast single slot (caller holds the locks). */
+  private int putQueueSize() {
+    int n = queueSize(putQ);
+    Object s = state;
+    if (s instanceof Contended c && c.singlePutter != null) {
+      n += 1;
+    }
+    return n;
   }
 
   public boolean isFull() {
@@ -312,13 +470,51 @@ public final class MVar implements Blocker {
     return Interruptibility.INTERRUPTIBLE;
   }
 
+  /** W21-3 park kinds for the fast single-waiter slot. */
+  static final int KIND_TAKE = 0;
+  static final int KIND_PUT = 1;
+  static final int KIND_READ = 2;
+
+  /** W21-3: kind of the in-progress {@link #parkLocked} link (guarded by locks). */
+  private int linkingKind = -1;
+
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
-    Waiter w = new Waiter(fiber, edge);
-    if (linkingReader) {
-      linkingInto.addFirst(w);
+    Waiter w = acquireWaiter(fiber, edge);
+    Object s = state;
+    Contended c = s instanceof Contended ? (Contended) s : null;
+    if (linkingKind == KIND_TAKE
+        && c != null
+        && c.singleTaker == null
+        && (takeQ == null || takeQ.isEmpty())) {
+      c.singleTaker = w;
+      return;
+    }
+    if (linkingKind == KIND_PUT
+        && c != null
+        && c.singlePutter == null
+        && (putQ == null || putQ.isEmpty())) {
+      c.singlePutter = w;
+      return;
+    }
+    // FIFO spill: the single slot (when present) is the head, the deque is
+    // the tail. Readers always use the deque (head-inserted LIFO among
+    // readers, tail FIFO overall).
+    ArrayDeque<Waiter> q;
+    if (linkingKind == KIND_TAKE) {
+      q = takeQueue();
+    } else if (linkingKind == KIND_PUT) {
+      q = putQueue();
+    } else if (linkingKind == KIND_READ) {
+      q = readQueue();
     } else {
-      linkingInto.addLast(w);
+      q = linkingInto;
+    }
+    linkingInto = q;
+    if (linkingKind == KIND_READ && linkingReader) {
+      q.addFirst(w);
+    } else {
+      q.addLast(w);
     }
   }
 
@@ -330,9 +526,9 @@ public final class MVar implements Blocker {
     // queues stay mutually excluded with the lock-free fast paths.
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
-        if (!unlink(takeQ, fiber, token)
-            && !unlink(putQ, fiber, token)
-            && !unlink(readQ, fiber, token)) {
+        if (!unlinkTaker(fiber, token)
+            && !unlinkPutter(fiber, token)
+            && !unlinkDeque(readQ, fiber, token)) {
           return CancelResult.LOST;
         }
         note("mvar-cancel");
@@ -393,7 +589,7 @@ public final class MVar implements Blocker {
             maybeUninstallLocked();
             return Abi.CONTINUE;
           }
-          return parkLocked(f, putQueue(), false, "mvar-block-put");
+          return parkLocked(f, KIND_PUT, false, "mvar-block-put");
         }
       }
     }
@@ -463,7 +659,7 @@ public final class MVar implements Blocker {
                 f.r[0] = null;
                 f.r[1] = this;
               }
-              return parkLocked(f, takeQueue(), false, "mvar-block-take");
+              return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
             }
             continue;
           }
@@ -474,7 +670,7 @@ public final class MVar implements Blocker {
                 f.r[0] = null;
                 f.r[1] = this;
               }
-              return parkLocked(f, takeQueue(), false, "mvar-block-take");
+              return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
             }
             Object raw = decode(c.val);
             c.val = null;
@@ -795,7 +991,7 @@ public final class MVar implements Blocker {
           f.r[0] = null;
           f.r[1] = this;
         }
-        return parkLocked(f, readQueue(), true, "mvar-block-read");
+        return parkLocked(f, KIND_READ, true, "mvar-block-read");
       }
     }
   }
@@ -989,6 +1185,7 @@ public final class MVar implements Blocker {
       // Hand off without publishing FULL — cell stays EMPTY.
       note("mvar-put");
       postHandOff(taker, raw);
+      releaseWaiter(taker);
       note("mvar-wake");
       c.val = null;
       c.full = false;
@@ -1025,6 +1222,7 @@ public final class MVar implements Blocker {
     // result. Cancellation that won earlier never reaches this queue entry.
     consumePut(putter.fiber);
     postWake(putter);
+    releaseWaiter(putter);
   }
 
   /** Caller holds RtsLock; null r[0] is the put-resume completion marker. */
@@ -1042,7 +1240,7 @@ public final class MVar implements Blocker {
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
         boolean removed =
-            unlinkAny(takeQ, f) || unlinkAny(putQ, f) || unlinkAny(readQ, f);
+            unlinkAnyTaker(f) || unlinkAnyPutter(f) || unlinkAnyDeque(readQ, f);
         maybeUninstallLocked();
         if (f.blockedOn == this) {
           f.blockedOn = null;
@@ -1063,7 +1261,18 @@ public final class MVar implements Blocker {
 
   public int waiters() {
     synchronized (RtsLock.LOCK) {
-      return queueSize(takeQ) + queueSize(putQ) + queueSize(readQ);
+      synchronized (this) {
+        return takeQueueSize() + putQueueSize() + queueSize(readQ);
+      }
+    }
+  }
+
+  /** W21-3 test seam: true when a take/put overflow deque exists (single slot bypassed it when false). */
+  boolean hasOverflowDequeForTest() {
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        return takeQ != null || putQ != null;
+      }
     }
   }
 
@@ -1093,7 +1302,7 @@ public final class MVar implements Blocker {
    * the caller must install ReEnter / {@link Abi#RETURN_POINT} Info (W0.7);
    * {@link Fiber#park} faults loudly when {@code f.next} is missing that.
    */
-  private int parkLocked(Fiber f, ArrayDeque<Waiter> q, boolean reader, String traceLine) {
+  private int parkLocked(Fiber f, int kind, boolean reader, String traceLine) {
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.MVAR,
@@ -1101,13 +1310,15 @@ public final class MVar implements Blocker {
             this,
             f,
             nextEdge.getAndIncrement());
-    linkingInto = q;
+    linkingKind = kind;
+    linkingInto = null;
     linkingReader = reader;
     try {
       Fiber.park(f, this, edge);
     } finally {
       linkingInto = null;
       linkingReader = false;
+      linkingKind = -1;
     }
     note(traceLine);
     if (f.state != FiberState.BLOCKED) {
@@ -1127,6 +1338,7 @@ public final class MVar implements Blocker {
     Waiter w;
     while ((w = q.pollFirst()) != null) {
       postHandOff(w, v);
+      releaseWaiter(w);
       note("mvar-wake-read");
     }
   }

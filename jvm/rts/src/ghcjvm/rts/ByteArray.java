@@ -128,6 +128,15 @@ public final class ByteArray {
       ValueLayout.JAVA_INT_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
   private static final VarHandle VH_I64_PLAIN =
       ValueLayout.JAVA_LONG_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
+  /**
+   * W21-3 direct words[] atomic handle (8-byte aligned Int64/word ops on
+   * unpinned heap arrays). Little-endian host only (gated by {@link
+   * #HEAP_WORDS_LE}, mirroring the D2 scalar words[] lanes): on an LE host
+   * a {@code long} array element IS the LE 64-bit lane, so volatile array
+   * ops coincide exactly with the {@link #VH_I64_ATOMIC} segment lane.
+   */
+  private static final VarHandle VH_WORDS_ATOMIC =
+      MethodHandles.arrayElementVarHandle(long[].class);
   private static final VarHandle VH_F32_PLAIN =
       ValueLayout.JAVA_FLOAT_UNALIGNED.withOrder(NATIVE_ORDER).varHandle();
   private static final VarHandle VH_F64_PLAIN =
@@ -1473,10 +1482,71 @@ public final class ByteArray {
   // --- Word/32/64 atomics (ADR 0022 D4; int BYTE offsets, SC + Pin). ---
 
   /**
+   * W21-3 unpinned direct-words fast-path guard (BA-L1..BA-L8 intact).
+   * Returns {@code -2} for the zero-fence single-capability direct lane
+   * (no epoch enrolled), a non-negative striped-epoch slot for the
+   * epoch-guarded lane under {@code -N > 1}, or {@code -1} on any doubt
+   * (caller takes the exact D2 locked body, which owns frozen/bounds/
+   * lifted precedence). Fast lanes run only when {@code pin == null}
+   * (unpinned birth with no monitor history, hence no native owner and no
+   * lifted cells per {@link #liftedLocked}), LE host, 8-byte aligned lane
+   * inside the logical length, and {@code SP_NO_PIN_OR_SHRINK} holds;
+   * {@code pin()}/{@code shrink()}/{@code resize()} invalidate and drain
+   * the epoch before mutating, so no fast atomic lands after the
+   * pin-copy/shrink-zero it raced (D2a/D2b, BA-L7). The array VarHandle
+   * volatile ops coincide exactly with the segment {@link #VH_I64_ATOMIC}
+   * lane on LE hosts (BA-L1/L2/L3).
+   */
+  private int enterAtomicWordsFast(int i) {
+    if (!HEAP_WORDS_LE || frozen) {
+      return -1;
+    }
+    int len = lengthOwner.inlineLength;
+    if (i < 0 || (i & 7) != 0 || (long) i + 8 > len) {
+      return -1;
+    }
+    if (lengthOwner.pin == null
+        && RtsSwitchPoints.isSingleCapability()
+        && RtsSwitchPoints.isNoPinOrShrink()) {
+      return -2;
+    }
+    if (!RtsSwitchPoints.isNoPinOrShrink()) {
+      return -1;
+    }
+    int slot = epochSlot();
+    EPOCH.getAndIncrement(slot);
+    if (!RtsSwitchPoints.isNoPinOrShrink() || lengthOwner.pin != null || frozen) {
+      EPOCH.getAndDecrement(slot);
+      return -1;
+    }
+    int cur = lengthOwner.inlineLength;
+    if (i < 0 || (i & 7) != 0 || (long) i + 8 > cur) {
+      EPOCH.getAndDecrement(slot);
+      return -1;
+    }
+    return slot;
+  }
+
+  /** W21-3: exits a lane entered via {@link #enterAtomicWordsFast}. */
+  private static void exitAtomicWordsFast(int slot) {
+    if (slot >= 0) {
+      EPOCH.getAndDecrement(slot);
+    }
+  }
+
+  /**
    * Volatile word read. Refuses frozen arrays (native takes {@code
    * MutableByteArray#}; frozen reachability is aliasing only).
    */
   public long atomicReadWord(int i) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getVolatile(words, i >>> 3);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1490,6 +1560,15 @@ public final class ByteArray {
 
   /** Volatile word write. */
   public void atomicWriteWord(int i, long v) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        VH_WORDS_ATOMIC.setVolatile(words, i >>> 3, v);
+        return;
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1507,6 +1586,14 @@ public final class ByteArray {
    * later get); no retries.
    */
   public long casWord(int i, long expected, long desired) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1535,6 +1622,14 @@ public final class ByteArray {
 
   /** 64-bit compare-and-exchange. */
   public long casInt64(int i, long expected, long desired) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.compareAndExchange(words, i >>> 3, expected, desired);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1549,6 +1644,14 @@ public final class ByteArray {
 
   /** Atomic fetch-and-add; returns the old value. */
   public long fetchAddWord(int i, long operand) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, operand);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1566,6 +1669,14 @@ public final class ByteArray {
    * including {@link Long#MIN_VALUE}; returns the old value.
    */
   public long fetchSubWord(int i, long operand) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getAndAdd(words, i >>> 3, -operand);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1580,6 +1691,14 @@ public final class ByteArray {
 
   /** Atomic fetch-and-AND; returns the old value. */
   public long fetchAndWord(int i, long operand) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getAndBitwiseAnd(words, i >>> 3, operand);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1594,6 +1713,14 @@ public final class ByteArray {
 
   /** Atomic fetch-and-OR; returns the old value. */
   public long fetchOrWord(int i, long operand) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getAndBitwiseOr(words, i >>> 3, operand);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
@@ -1608,6 +1735,14 @@ public final class ByteArray {
 
   /** Atomic fetch-and-XOR; returns the old value. */
   public long fetchXorWord(int i, long operand) {
+    int fast = enterAtomicWordsFast(i);
+    if (fast != -1) {
+      try {
+        return (long) VH_WORDS_ATOMIC.getAndBitwiseXor(words, i >>> 3, operand);
+      } finally {
+        exitAtomicWordsFast(fast);
+      }
+    }
     synchronized (ensurePin()) {
       mutate();
       bounds(i, 8);
