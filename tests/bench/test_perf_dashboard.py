@@ -1886,6 +1886,30 @@ class DumbbellSubParityTests(unittest.TestCase):
         self.assertIn("parity", svg)
         self.assertIn("dashed", svg)
 
+    def test_multiplier_label_centered_under_post_circle(self) -> None:
+        import re
+
+        old = {"collatz:default": {"warm_ratio": 9.10}}
+        new = {"collatz:default": {"warm_ratio": 0.63}}
+        svg = dash.svg_dumbbell(old, new, "pre", "post")
+        post_circle = re.search(
+            r'<circle cx="([0-9.]+)" cy="([0-9.]+)" r="([0-9.]+)" fill="#0f766e"',
+            svg,
+        )
+        self.assertIsNotNone(post_circle)
+        cx = float(post_circle.group(1))
+        cy = float(post_circle.group(2))
+        cr = float(post_circle.group(3))
+        val_text = re.search(
+            r'<text x="([0-9.]+)" y="([0-9.]+)" text-anchor="middle"[^>]*>0\.63x</text>',
+            svg,
+        )
+        self.assertIsNotNone(val_text)
+        tx = float(val_text.group(1))
+        ty = float(val_text.group(2))
+        self.assertAlmostEqual(tx, cx, places=1)
+        self.assertGreater(ty, cy + cr + 6.0)
+
 
 class AbWarmMetricTests(unittest.TestCase):
     """Paired warm A/B metrics: geomeans and per-cell deltas."""

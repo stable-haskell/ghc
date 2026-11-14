@@ -2166,7 +2166,7 @@ def _dumbbell_order(old: dict, new: dict) -> list[str]:
 
 
 def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
-                 width: int = 880, row_h: int = 24) -> str:
+                 width: int = 880, row_h: int = 30) -> str:
     """Per-cell ○ vs ● comparison on a horizontal log axis (1x..2000x+).
 
     Hover tooltips lead with ultra-short ``wave-N`` names while keeping
@@ -2179,7 +2179,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         return "<svg><text>No paired data</text></svg>"
     hi = _svg_log_hi(old, new)
     lo = _svg_log_lo(old, new)
-    margin = {"l": 250, "r": 90, "t": 34, "b": 30}
+    margin = {"l": 250, "r": 90, "t": 34, "b": 38}
     plot_w = width - margin["l"] - margin["r"]
     height = margin["t"] + margin["b"] + row_h * len(cell_ids)
     parts = [
@@ -2193,7 +2193,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         if tick == 1.0:
             parts.append(
                 f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
-                f'y2="{height - margin["b"] + 6}" stroke="#9ca3af" '
+                f'y2="{height - margin["b"] + 10}" stroke="#9ca3af" '
                 f'stroke-dasharray="3,3"/>'
                 f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
                 f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
@@ -2201,7 +2201,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         else:
             parts.append(
                 f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
-                f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+                f'y2="{height - margin["b"] + 10}" stroke="#e5e7eb"/>'
                 f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
                 f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
             )
@@ -2211,7 +2211,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         f"(dashed) \u2192 slower on JVM (right), log scale</text>"
     )
     for i, cell_id in enumerate(cell_ids):
-        y = margin["t"] + i * row_h + row_h / 2
+        y = margin["t"] + i * row_h + 10.0
         old_ratio = old.get(cell_id, {}).get("warm_ratio")
         new_ratio = new.get(cell_id, {}).get("warm_ratio")
         old_ratio = (
@@ -2263,8 +2263,8 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                 f"({xml_escape(tip)})</title></circle>"
             )
             parts.append(
-                f'<text x="{x + 8:.1f}" y="{y + 4:.1f}" font-size="10" '
-                f'fill="{color}">{fmt_ratio(new_ratio)}</text>'
+                f'<text x="{x:.1f}" y="{y + 15.5:.1f}" text-anchor="middle" '
+                f'font-size="10" fill="{color}">{fmt_ratio(new_ratio)}</text>'
             )
     parts.append("</svg>")
     return "".join(parts)
