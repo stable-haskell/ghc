@@ -109,7 +109,7 @@ public final class TimerService {
         }
         cancelled = true;
         edge.tryCancel();
-        svc.q.remove(this);
+        svc.removeHandle(this);
         svc.pruneEdgeLocked(edge);
         svc.trace.add("timer-cancel");
         return CancelResult.REMOVED;
@@ -130,7 +130,7 @@ public final class TimerService {
         return;
       }
       synchronized (RtsLock.LOCK) {
-        svc.q.remove(this);
+        svc.removeHandle(this);
         svc.pruneEdgeLocked(this.edge);
       }
     }
@@ -237,11 +237,48 @@ public final class TimerService {
             fiber,
             id);
     Handle h = new Handle(this, id, deadline, fiber, edge);
+    // W20-3 already-due fast path: delayMs <= 0 makes deadline <= now()
+    // by construction, so the timer is due before it is even queued. Settle
+    // it on the spot instead of waiting for the next ingress fireDue: same
+    // BLOCK, same edge settlement, same "timer-arm"+"timer-fire" trace, wake
+    // posted outside the lock — observationally identical to arm plus an
+    // instant ingress fire, minus the queue insert/remove round-trip. A
+    // later cancel observes the standard post-fire outcome (false / LOST),
+    // exactly as if the ingress had fired it first.
+    if (delayMs <= 0) {
+      boolean settled = false;
+      synchronized (RtsLock.LOCK) {
+        Fiber.park(fiber, h, edge);
+        trace.add("timer-arm");
+        if (!h.cancelled && h.edge.tryAwake()) {
+          removeHandle(h);
+          trace.add("timer-fire");
+          settled = true;
+        }
+      }
+      if (settled) {
+        postWake(h);
+      }
+      return h;
+    }
     synchronized (RtsLock.LOCK) {
       Fiber.park(fiber, h, edge);
       trace.add("timer-arm");
     }
     return h;
+  }
+
+  /**
+   * W20-3: drop {@code h} from the deadline queue, polling when it is the
+   * head (the uncontended single-shot shape: O(log n)) and scanning only
+   * otherwise. Caller holds {@link RtsLock#LOCK}.
+   */
+  private void removeHandle(Handle h) {
+    if (q.peek() == h) {
+      q.poll();
+    } else {
+      q.remove(h);
+    }
   }
 
   /**
@@ -258,7 +295,7 @@ public final class TimerService {
         return false;
       }
       if (svc != null) {
-        svc.q.remove(h);
+        svc.removeHandle(h);
       }
       trace.add("timer-cancel");
     }

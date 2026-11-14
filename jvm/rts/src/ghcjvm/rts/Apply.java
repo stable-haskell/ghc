@@ -723,6 +723,90 @@ public final class Apply {
   }
 
   /**
+   * W20-6 combined two-argument extensions: the runtime counterpart of the
+   * {@code Codegen} curried-{@code Pap} fusion. Each builds the extension in
+   * a single pass over the source lanes (one allocation per lane, canonical
+   * reps) with no intermediate single-argument {@link Pap}: extending {@code
+   * pap} by two arguments sequentially would materialize a throwaway middle
+   * {@code Pap} plus its lane array and then copy both lanes again. With
+   * {@code arityLeft == 2} the extension saturates and returns a {@link
+   * Pap.Saturated} package (the fused {@code (f a) b} shape that saturates
+   * on the very next instruction); with fewer outstanding arguments the
+   * extension would oversaturate and is refused. Lane order and {@code
+   * argReps} match sequential single-argument extension exactly.
+   */
+  static Object papExtendRR(Pap pap, Object a0, Object a1) {
+    if (pap.arityLeft < 2) {
+      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+    }
+    // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
+    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
+    // W11-5: grownWords preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; results array-backed.
+    long[] words = grownWords(pap, 0);
+    Object[] refs = appendRefsTo(pap, a0, a1);
+    if (pap.arityLeft == 2) {
+      return new Pap.Saturated(pap.fun, words, refs);
+    }
+    return Pap.adopt(pap.info, pap.fun, words, refs,
+        Pap.concatReps(pap.argReps, 0b11, 2), pap.arityLeft - 2);
+  }
+
+  /** W20-6 combined reference+word extension; see {@link #papExtendRR}. */
+  static Object papExtendRW(Pap pap, Object a0, long a1) {
+    if (pap.arityLeft < 2) {
+      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+    }
+    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
+    // W10-2: canonical reps ([REF, INT] in application order), zero byte[]
+    // allocation for total <= 8.
+    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
+    long[] words = appendWordsTo(pap, a1);
+    Object[] refs = appendRefsTo(pap, a0);
+    if (pap.arityLeft == 2) {
+      return new Pap.Saturated(pap.fun, words, refs);
+    }
+    return Pap.adopt(pap.info, pap.fun, words, refs,
+        Pap.concatReps(pap.argReps, 0b01, 2), pap.arityLeft - 2);
+  }
+
+  /** W20-6 combined word+reference extension; see {@link #papExtendRR}. */
+  static Object papExtendWR(Pap pap, long a0, Object a1) {
+    if (pap.arityLeft < 2) {
+      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+    }
+    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
+    // W10-2: canonical reps ([INT, REF] in application order), zero byte[]
+    // allocation for total <= 8.
+    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
+    long[] words = appendWordsTo(pap, a0);
+    Object[] refs = appendRefsTo(pap, a1);
+    if (pap.arityLeft == 2) {
+      return new Pap.Saturated(pap.fun, words, refs);
+    }
+    return Pap.adopt(pap.info, pap.fun, words, refs,
+        Pap.concatReps(pap.argReps, 0b10, 2), pap.arityLeft - 2);
+  }
+
+  /** W20-6 combined two-word extension; see {@link #papExtendRR}. */
+  static Object papExtendWW(Pap pap, long a0, long a1) {
+    if (pap.arityLeft < 2) {
+      throw new IllegalStateException("Pap extension oversaturates: arityLeft " + pap.arityLeft);
+    }
+    // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
+    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
+    // W11-5: grownRefs preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; results array-backed.
+    long[] words = appendWordsTo(pap, a0, a1);
+    Object[] refs = grownRefs(pap, 0);
+    if (pap.arityLeft == 2) {
+      return new Pap.Saturated(pap.fun, words, refs);
+    }
+    return Pap.adopt(pap.info, pap.fun, words, refs,
+        Pap.concatReps(pap.argReps, 0b00, 2), pap.arityLeft - 2);
+  }
+
+  /**
    * W12-4/W13-fix: try entering a saturated {@link Pap} through the callee's
    * scalar direct entry instead of the register file. Captured lanes are read
    * with {@link Pap#wordAt}/{@link Pap#refAt} (flat PAPs serve these from
@@ -1207,18 +1291,8 @@ public final class Apply {
       f.pushInfo(ApplyFrame.ref());
       return Pap.enterWithRef(f, pap, a0);
     }
-    // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
-    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
-    // W11-5: grownWords preserves the zero-growth sharing identity for
-    // array-backed sources and materializes flat ones; results array-backed.
-    f.r[0] =
-        Pap.adopt(
-            pap.info,
-            pap.fun,
-            grownWords(pap, 0),
-            appendRefsTo(pap, a0, a1),
-            Pap.concatReps(pap.argReps, 0b11, 2),
-            pap.arityLeft - 2);
+    // W20-6: single-pass combined extension (no intermediate Pap).
+    f.r[0] = papExtendRR(pap, a0, a1);
     return Abi.RETURN;
   }
 
@@ -1258,18 +1332,8 @@ public final class Apply {
       f.pushInfo(ApplyFrame.word());
       return Pap.enterWithRef(f, pap, a0);
     }
-    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
-    // W10-2: canonical reps ([REF, INT] in application order), zero byte[]
-    // allocation for total <= 8.
-    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
-    f.r[0] =
-        Pap.adopt(
-            pap.info,
-            pap.fun,
-            appendWordsTo(pap, a1),
-            appendRefsTo(pap, a0),
-            Pap.concatReps(pap.argReps, 0b01, 2),
-            pap.arityLeft - 2);
+    // W20-6: single-pass combined extension (no intermediate Pap).
+    f.r[0] = papExtendRW(pap, a0, a1);
     return Abi.RETURN;
   }
 
@@ -1308,18 +1372,8 @@ public final class Apply {
       f.pushInfo(ApplyFrame.ref());
       return Pap.enterWithWord(f, pap, a0);
     }
-    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
-    // W10-2: canonical reps ([INT, REF] in application order), zero byte[]
-    // allocation for total <= 8.
-    // W11-5: Pap-aware appends (see appendRefsTo); results stay array-backed.
-    f.r[0] =
-        Pap.adopt(
-            pap.info,
-            pap.fun,
-            appendWordsTo(pap, a0),
-            appendRefsTo(pap, a1),
-            Pap.concatReps(pap.argReps, 0b10, 2),
-            pap.arityLeft - 2);
+    // W20-6: single-pass combined extension (no intermediate Pap).
+    f.r[0] = papExtendWR(pap, a0, a1);
     return Abi.RETURN;
   }
 
@@ -1358,18 +1412,8 @@ public final class Apply {
       f.pushInfo(ApplyFrame.word());
       return Pap.enterWithWord(f, pap, a0);
     }
-    // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
-    // W10-2: canonical reps, zero byte[] allocation for total <= 8.
-    // W11-5: grownRefs preserves the zero-growth sharing identity for
-    // array-backed sources and materializes flat ones; results array-backed.
-    f.r[0] =
-        Pap.adopt(
-            pap.info,
-            pap.fun,
-            appendWordsTo(pap, a0, a1),
-            grownRefs(pap, 0),
-            Pap.concatReps(pap.argReps, 0b00, 2),
-            pap.arityLeft - 2);
+    // W20-6: single-pass combined extension (no intermediate Pap).
+    f.r[0] = papExtendWW(pap, a0, a1);
     return Abi.RETURN;
   }
 

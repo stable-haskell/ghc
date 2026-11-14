@@ -5,7 +5,9 @@ import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_String;
 import static java.lang.constant.ConstantDescs.CD_byte;
 import static java.lang.constant.ConstantDescs.CD_boolean;
+import static java.lang.constant.ConstantDescs.CD_char;
 import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_short;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
@@ -478,6 +480,29 @@ final class Codegen {
    */
   static final MethodTypeDesc MT_ADDR_VALIDATE_PLUS_CARRIER =
       MethodTypeDesc.of(CD_void, CD_Object, CD_long);
+  /**
+   * W20-5 lane fusion: static 2-lane {@code Addr} calls taking the tracked
+   * {@code (owner, offset)} lanes directly, with the plus delta folded into
+   * the offset by wrapping JVM arithmetic (bit-identical to the unfused
+   * {@code plusAddr#} composition, whose offset arithmetic wraps and whose
+   * overflow is refused exactly once at use). Reuses
+   * {@link AddrAbiLowering}'s shapes where they match; the validate/span
+   * helpers are new.
+   */
+  static final MethodTypeDesc MT_ADDR_VALIDATE_PLUS_LANE =
+      MethodTypeDesc.of(CD_void, CD_Object);
+  static final MethodTypeDesc MT_ADDR_VALIDATE_SPAN =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_boolean);
+  static final MethodTypeDesc MT_LANE_CMP2 =
+      MethodTypeDesc.of(CD_boolean, CD_Object, CD_long, CD_Object, CD_long);
+  static final MethodTypeDesc MT_LANE_FAST_READ8 =
+      MethodTypeDesc.of(CD_byte, CD_Object, CD_long);
+  static final MethodTypeDesc MT_LANE_FAST_WRITE8 =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_byte);
+  static final MethodTypeDesc MT_LANE_FAST_READ3264 =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long);
+  static final MethodTypeDesc MT_LANE_FAST_WRITE3264 =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
   static final MethodTypeDesc MT_APPLY_WORD =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
@@ -550,6 +575,44 @@ final class Codegen {
       case "applyWR" -> BSM_WR;
       case "applyWW" -> BSM_WW;
       default -> throw new IllegalArgumentException("unknown pair apply " + apply2);
+    };
+  }
+
+  /**
+   * W20-2 (ADR 0012 §1b): per-arity FFI downcall bootstraps on {@code
+   * ghcjvm.rts.FfiDowncallBootstrap} ({@code bootstrapPlan0..6}, descriptor
+   * {@code (Lookup, String, MethodType, String) CallSite} where the trailing
+   * {@code String} is the FFI signature). The {@code invokedynamic} name
+   * carries the C symbol; the single bootstrap argument carries the
+   * signature — exactly the shape {@link ghcjvm.rts.Loader} allowlists (one
+   * {@code CONSTANT_String} argument, zero guest {@code MethodHandle}s).
+   */
+  static final ClassDesc CD_FFI_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.FfiDowncallBootstrap");
+  static final MethodTypeDesc MT_FFI_BSM = MethodTypeDesc.ofDescriptor(
+      "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;");
+
+  /** The allowlisted bootstrap for one unboxed FFI arity (0..6). */
+  static java.lang.constant.DirectMethodHandleDesc bsmForFfiArity(int arity) {
+    return java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapPlan" + arity, MT_FFI_BSM);
+  }
+
+  /**
+   * W20-2: whether this user-foreign call takes the {@code invokedynamic
+   * FfiDowncallBootstrap} fast path: {@code ccall unsafe} non-interruptible
+   * static C symbols with {@code 0..6} scalar {@code long}-lane arguments
+   * and a {@code void}/{@code long} result. Pointer ({@code addr}/{@code
+   * unlifted}) and floating ({@code float}/{@code double}) lanes, safe /
+   * interruptible targets, dynamic targets, and variadic CAPI-printf shapes
+   * stay on the plan-call path with identical semantics.
+   */
+  static boolean isIndyWordRep(String repName) {
+    return switch (repName) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
     };
   }
 
@@ -771,6 +834,11 @@ final class Codegen {
      * bits once at the boundary.
      */
     Rep pureResult;
+    /**
+     * W20-4: true when the {@code $pure} worker takes a trailing {@code
+     * int[1]} abort cell (the leaf body holds a guarded division).
+     */
+    boolean pureNeedsAbort;
     /** Set once the {@code $pure} method is emitted. */
     boolean pureEmitted;
     /**
@@ -975,6 +1043,20 @@ final class Codegen {
    * method's map (child block methods start empty, like {@link InlineJoin}).
    */
   record PlusBinding(String baseKey, Arg deltaArg) {}
+
+  /**
+   * W20-5 lane-carried {@code Addr#}: a value tracked as the unboxed
+   * {@code (Object owner, long offset)} lane pair instead of a boxed
+   * {@code Addr}. The owner lane never changes through {@code plusAddr#}
+   * chains (plus keeps the owner); the offset lane advances by wrapping
+   * adds at each plus site. Loop-carried lane parameters are unboxed once
+   * at method entry and forwarded lane-wise across self-tail-call
+   * backedges, so pointer-walking loops allocate zero {@code Addr}
+   * transients. Any use that needs a genuine object materializes one on
+   * demand ({@link #materializeLane}), so carrying is always sound; the
+   * lane analysis merely decides where it is profitable.
+   */
+  record LaneBinding(Local owner, Local off) {}
 
   /** A plus-bound use resolved to a root base local plus a combined-delta slot. */
   private record PlusResolved(Local base, int deltaSlot) {}
@@ -1704,6 +1786,16 @@ final class Codegen {
      */
     final Map<String, PlusBinding> plusAddrs = new HashMap<>();
     /**
+     * W20-5 lane-carried {@code Addr} keys in this method (binder key to
+     * its {@code (owner, offset)} lane pair). Entries are created for
+     * qualifying loop parameters at entry and for {@code plusAddr#}
+     * results over lane bases at their case sites; the boxed slot for a
+     * lane key holds dead null (fail-loud on any missed use). Child block
+     * methods start empty, so cross-block uses materialize through
+     * {@link #argVal} instead of reading dead slots.
+     */
+    final Map<String, LaneBinding> addrLanes = new HashMap<>();
+    /**
      * Binder representation per local key (Goal 0024 THUNK/PAP seam):
      * populated by {@link #bind} and propagated at every copy/restore
      * site alongside {@link #locals}, so thunk capture sites can prove
@@ -1727,6 +1819,13 @@ final class Codegen {
     Label loopHead;
     Ident loopFunction;
     List<Local> loopParams;
+    /**
+     * W20-5 binder keys aligned with {@link #loopParams} (null for void or
+     * unbound slots). Set for local-function block methods so the
+     * self-tail-call backedge can forward lane-carried parameters; null
+     * elsewhere (no lane forwarding).
+     */
+    List<String> loopParamKeys = null;
     /**
      * Intra-method self-recursive join backedge (W3-2): the key of the
      * recursive join whose body this method emits, or null outside a join
@@ -1960,6 +2059,10 @@ final class Codegen {
       Local l = alloc(b.reps().get(0).isRef());
       locals.put(b.id().key(), l);
       repEnv.put(b.id().key(), b.reps().get(0));
+      // W20-5: rebinding a lane-carried key hides the lanes (shadowing):
+      // drop the entry so later uses of the new slot never resolve stale
+      // lanes. Lane binders re-record their entry after binding.
+      addrLanes.remove(b.id().key());
       return l;
     }
 
@@ -2126,6 +2229,11 @@ final class Codegen {
               spec.pureParams = pureParamsOf(cl);
               spec.pureWordResult = pv.wordResult();
               spec.pureResult = singleValueRep(cl);
+              // W20-4: the same order-independence argument applies to the
+              // abort cell: a caller ordered before its guarded callee must
+              // already see the trailing int[1] (entryBlock attaches the
+              // identical value later).
+              spec.pureNeedsAbort = pv.pureGuarded();
             }
             // W16-5a: pre-populate the $pureRec signature on every emitted
             // SCC member (same order-independence argument as $pure above).
@@ -2328,7 +2436,8 @@ final class Codegen {
       if (b.pureBody != null && !b.pureEmitted) {
         b.pureEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureResult),
+        clb.withMethodBody("b" + b.label + "$pure",
+            pureMt(b.pureParams, b.pureResult, b.pureNeedsAbort),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureBody);
       }
     }
@@ -4492,6 +4601,9 @@ final class Codegen {
         ChainSlot down = (slot != null && c.scrut() instanceof OpE) ? slot : null;
         if (c.alts().isEmpty()) {
           expr(c.scrut(), k, m, down);
+        } else if (tryLanePlusCase(c, k, m)) {
+          // W20-5 lane-fused: plus transient eliminated, (owner, offset)
+          // lanes tracked instead of a boxed Addr.
         } else if (tryScalarPlusCase(c, k, m)) {
           // Wave 10-4 fused: plus transient eliminated, body already emitted.
           // Fires under an otherwise chain slot too: the fused body lowers
@@ -4574,8 +4686,9 @@ final class Codegen {
     // method; outlining the remainder into a spill block would resume it in
     // a child method whose plusAddrs map is empty (INV-STACK-003: no unique
     // live Haskell state stays only in the outlined frame). Decline the
-    // spill so letInline stays in the current method.
-    if (!m.plusAddrs.isEmpty()) {
+    // spill so letInline stays in the current method. W20-5: lane-carried
+    // Addr keys ride dead slots with the same constraint.
+    if (!m.plusAddrs.isEmpty() || !m.addrLanes.isEmpty()) {
       for (Ident v : live) {
         if (m.plusAddrs.containsKey(v.key())) {
           return false;
@@ -5406,6 +5519,8 @@ final class Codegen {
       Local s = slots.get(vi++);
       m.locals.put(a.id().key(), s);
       m.repEnv.put(a.id().key(), a.reps().get(0));
+      // W20-5: same-method inline-join rebind hides any outer lane entry.
+      m.addrLanes.remove(a.id().key());
     }
     expr(cl.body(), k, m);
     cb.labelBinding(bodyLabel);
@@ -5428,7 +5543,7 @@ final class Codegen {
     return true;
   }
 
-  /**
+  /*
    * Wave 10-4: try fusing {@code case plusAddr#(base, delta) of r -> body}.
    * When every use of {@code r} in the single default body is a fused
    * dereference, the transient is never materialized: {@code r} is bound to
@@ -5438,6 +5553,102 @@ final class Codegen {
    * normally. Only runs with a null chain slot; otherwise-chained plus
    * cases keep the legacy path.
    */
+  /**
+   * W20-5: fuse {@code case plusAddr#(base, delta) of r -> body} when
+   * {@code base} is lane-carried. The carrier validation runs once at the
+   * case site ({@link Addr#validatePlusLane}, same checks as the unfused
+   * {@code plusAddr#}); the advanced offset is a wrapping add (bit-identical
+   * to the unfused token arithmetic, whose overflow is refused exactly once
+   * at use). {@code r} is bound to a dead slot plus a lane entry instead
+   * of a boxed transient, so consumers lower to static 2-lane calls and
+   * self-tail backedges forward lanes with zero {@code new Addr} per
+   * iteration. Fails closed (returns false) on any shape surprise, leaving
+   * the boxed/generic paths to materialize.
+   */
+  private boolean tryLanePlusCase(CaseE c, Cont k, Method m) throws Failure {
+    if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
+        || !"plusAddr#".equals(op.op().name()) || op.args().size() != 2) {
+      return false;
+    }
+    if (c.alts().size() != 1) {
+      return false;
+    }
+    Alt alt = c.alts().get(0);
+    if (!alt.c().equals("default") || !alt.binders().isEmpty()) {
+      return false;
+    }
+    if (isVoidFormal(c.binder()) || c.binder().reps().size() != 1
+        || c.binder().reps().get(0) != Rep.ADDR) {
+      return false;
+    }
+    if (!(op.args().get(0) instanceof VarArg base)) {
+      return false;
+    }
+    LaneBinding bb = m.addrLanes.get(base.id().key());
+    if (bb == null) {
+      return false;
+    }
+    Arg delta = op.args().get(1);
+    if (delta instanceof VarArg dv) {
+      Local dl = m.locals.get(dv.id().key());
+      if (dl == null || dl.ref() || m.addrLanes.containsKey(dv.id().key())) {
+        return false;
+      }
+    } else if (!(delta instanceof LitArg)) {
+      return false;
+    }
+    String r = c.binder().id().key();
+    // A shadowed binder would clobber a live slot (boxed and lane alike);
+    // decline so the generic path binds a genuine object.
+    if (m.plusAddrs.containsKey(r) || m.zeroWidth.contains(r)
+        || m.locals.containsKey(r) || m.joins.containsKey(r) || m.fns.containsKey(r)
+        || m.inlineJoins.containsKey(r)) {
+      return false;
+    }
+    // Validate the carrier lanes once, exactly the unfused checks.
+    int deltaSlot = wordSlot(delta, m);
+    m.cb.aload(bb.owner().slot());
+    m.cb.invokestatic(CD_ADDR, "validatePlusLane", MT_ADDR_VALIDATE_PLUS_LANE);
+    Local rOff = m.alloc(false);
+    m.cb.lload(bb.off().slot());
+    m.cb.lload(deltaSlot);
+    m.cb.ladd();
+    m.cb.lstore(rOff.slot());
+    Local prevLocal = m.locals.get(r);
+    Rep prevRep = m.repEnv.get(r);
+    boolean prevZero = m.zeroWidth.contains(r);
+    LaneBinding prevLane = m.addrLanes.get(r);
+    Local rl = m.bind(c.binder());
+    if (rl != null) {
+      m.cb.aconst_null();
+      m.cb.astore(rl.slot());
+    }
+    m.addrLanes.put(r, new LaneBinding(bb.owner(), rOff));
+    try {
+      expr(alt.rhs(), k, m);
+    } finally {
+      if (prevLane == null) {
+        m.addrLanes.remove(r);
+      } else {
+        m.addrLanes.put(r, prevLane);
+      }
+      if (prevLocal == null) {
+        m.locals.remove(r);
+      } else {
+        m.locals.put(r, prevLocal);
+      }
+      if (prevRep == null) {
+        m.repEnv.remove(r);
+      } else {
+        m.repEnv.put(r, prevRep);
+      }
+      if (!prevZero) {
+        m.zeroWidth.remove(r);
+      }
+    }
+    return true;
+  }
+
   private boolean tryScalarPlusCase(CaseE c, Cont k, Method m) throws Failure {
     if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
         || !"plusAddr#".equals(op.op().name()) || op.args().size() != 2) {
@@ -5457,6 +5668,12 @@ final class Codegen {
     if (!(op.args().get(0) instanceof VarArg base)
         || !m.locals.containsKey(base.id().key())
         || !m.locals.get(base.id().key()).ref()) {
+      return false;
+    }
+    // W20-5: lane-carried bases fuse through the lane path (which tracks
+    // (owner, offset) pairs without materializing); the boxed path below
+    // would read a dead slot.
+    if (m.addrLanes.containsKey(base.id().key())) {
       return false;
     }
     Arg delta = op.args().get(1);
@@ -6452,6 +6669,624 @@ final class Codegen {
   }
 
   /**
+   * W20-5: materialize a lane-carried {@code Addr} key into a genuine boxed
+   * {@code Addr} local on demand. Used by the generic paths ({@link #argVal}
+   * and the lane escape hatch) whenever a value use needs an object: the
+   * lanes always describe a valid address, so reboxing plus revalidation at
+   * the use site is exactly the unfused behavior, just allocated lazily.
+   * Never returns the dead boxed slot.
+   */
+  private Local materializeLane(String key, Method m) throws Failure {
+    LaneBinding lb = m.addrLanes.get(key);
+    if (lb == null) {
+      throw new Failure("materializeLane of non-lane " + key);
+    }
+    Local out = m.alloc(true);
+    CodeBuilder cb = m.cb;
+    cb.aload(lb.owner().slot());
+    cb.lload(lb.off().slot());
+    cb.invokestatic(CD_ADDR, "box", AddrAbiLowering.MT_BOX);
+    cb.astore(out.slot());
+    return out;
+  }
+
+  /**
+   * W20-5: unbox carried {@code Addr} params into {@code (owner, offset)}
+   * lanes at method entry (fresh call and yield-resume alike: both reload
+   * the boxed registers first, so the lanes are always re-derived from a
+   * genuine object). The boxed slot is poisoned with null so any missed
+   * use fails loudly instead of reading a stale object.
+   */
+  private void bindLaneParams(Method m, Closure cl, Set<String> laneKeys) throws Failure {
+    CodeBuilder cb = m.cb;
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a) || !laneKeys.contains(a.id().key())) {
+        continue;
+      }
+      Local boxed = m.locals.get(a.id().key());
+      if (boxed == null || !boxed.ref()) {
+        throw new Failure("lane param " + a.id() + " has no boxed slot");
+      }
+      Local owner = m.alloc(true);
+      Local off = m.alloc(false);
+      cb.aload(boxed.slot());
+      cb.checkcast(CD_ADDR);
+      cb.getfield(CD_ADDR, "owner", CD_Object);
+      cb.astore(owner.slot());
+      cb.aload(boxed.slot());
+      cb.checkcast(CD_ADDR);
+      cb.getfield(CD_ADDR, "token", CD_long);
+      cb.lstore(off.slot());
+      cb.aconst_null();
+      cb.astore(boxed.slot());
+      m.addrLanes.put(a.id().key(), new LaneBinding(owner, off));
+    }
+  }
+
+  /** W20-5 lane-analysis context: the enclosing function plus backedge records. */
+  private record LaneCtx(String fnKey, List<Binder> formals, Set<String> forwarded,
+      List<LaneCall> calls, boolean inClosure) {
+    LaneCtx(String fnKey, List<Binder> formals) {
+      this(fnKey, formals, new HashSet<>(), new ArrayList<>(), false);
+    }
+  }
+
+  /** W20-5 one recorded self-call argument: formal index, formal key, lane root (or null). */
+  private record LaneCall(int formalIdx, String formalKey, String argRoot) {}
+
+  /**
+   * W20-5: which {@code ADDR} formals of a directly self-recursive local
+   * function can ride {@code (owner, offset)} lanes. A formal is carried
+   * when the body is a pointer-walking loop over it: every self-backedge
+   * forwards it (or a plus-derived value with the same owner), witnessed
+   * by at least one derived forwarding. All other uses are harmless by
+   * construction ({@link #argVal} materializes lane keys on demand), so
+   * the walk only tracks plus-chains/aliases and records backedge args;
+   * anything unexpected simply never becomes lane-tracked at emission.
+   * Fail-closed: any doubt drops the formal (boxed behavior unchanged).
+   */
+  private static Set<String> analyzeLaneParams(Closure cl, Ident fnId) {
+    Set<String> cands = new LinkedHashSet<>();
+    for (Binder a : cl.args()) {
+      if (!isVoidFormal(a) && a.reps().size() == 1 && a.reps().get(0) == Rep.ADDR) {
+        cands.add(a.id().key());
+      }
+    }
+    if (cands.isEmpty()) {
+      return Set.of();
+    }
+    LaneCtx ctx = new LaneCtx(fnId.key(), cl.args());
+    Map<String, String> env = new HashMap<>();
+    for (String p : cands) {
+      env.put(p, p);
+    }
+    walkLane(cl.body(), env, ctx);
+    // Post-pass: a carried formal needs every recorded backedge arg to be
+    // lane-forwarded with the same root (otherwise the emission backedge
+    // could not move lanes and would fail loudly).
+    Set<String> bad = new HashSet<>();
+    for (LaneCall c : ctx.calls()) {
+      if (cands.contains(c.formalKey()) && !c.formalKey().equals(c.argRoot())) {
+        bad.add(c.formalKey());
+      }
+    }
+    Set<String> out = new LinkedHashSet<>(cands);
+    out.removeAll(bad);
+    // Gate: at least one derived (non-identity) forwarding into a carried
+    // formal, i.e. a genuine pointer-advance backedge. Pure threading
+    // (`go p` with `p` unchanged) gains nothing from lanes. Derived
+    // values use a different binder key than the formal while sharing its
+    // root; identity forwarding reuses the formal key.
+    boolean advancing = false;
+    for (String f : out) {
+      if (ctx.forwarded().contains(f)) {
+        advancing = true;
+        break;
+      }
+    }
+    if (!advancing) {
+      return Set.of();
+    }
+    return out;
+  }
+
+  /**
+   * W20-5 lane walk: tracks {@code (owner, offset)} values through
+   * {@code plusAddr#} chains and unboxed eval-aliases, and records
+   * self-backedge arguments. Binder shadowing hides outer lane entries
+   * within the shadowing subtree (the inner value is a different object).
+   * Value uses (constructors, calls, captures) need no action: emission
+   * materializes them on demand.
+   */
+  private static void walkLane(Expr e, Map<String, String> env, LaneCtx ctx) {
+    switch (e) {
+      case LitE ignored -> {}
+      case App a -> {
+        if (a.fun().key().equals(ctx.fnKey())) {
+          List<Binder> formals = ctx.formals();
+          for (int i = 0; i < a.args().size() && i < formals.size(); i++) {
+            Binder formal = formals.get(i);
+            if (isVoidFormal(formal)) {
+              continue;
+            }
+            Arg arg = a.args().get(i);
+            if (arg instanceof VarArg va) {
+              String root = ctx.inClosure() ? null : env.get(va.id().key());
+              ctx.calls().add(new LaneCall(i, formal.id().key(), root));
+              if (root != null && root.equals(formal.id().key())
+                  && !va.id().key().equals(formal.id().key())) {
+                ctx.forwarded().add(formal.id().key());
+              }
+            } else {
+              ctx.calls().add(new LaneCall(i, formal.id().key(), null));
+            }
+          }
+        }
+      }
+      case ConE ignored -> {}
+      case OpE ignored -> {}
+      case TickE t -> walkLane(t.body(), env, ctx);
+      case CaseE c -> {
+        if (c.scrut() instanceof OpE sop && isPlusOp(sop)
+            && sop.args().get(0) instanceof VarArg vb
+            && env.containsKey(vb.id().key())
+            && laneDeltaOk(sop.args().get(1), env)
+            && c.alts().size() == 1
+            && c.alts().get(0).c().equals("default")
+            && c.alts().get(0).binders().isEmpty()
+            && !isVoidFormal(c.binder())
+            && c.binder().reps().size() == 1
+            && c.binder().reps().get(0) == Rep.ADDR) {
+          String r = c.binder().id().key();
+          String root = env.get(vb.id().key());
+          String prev = env.put(r, root);
+          walkLane(c.alts().get(0).rhs(), env, ctx);
+          if (prev == null) {
+            env.remove(r);
+          } else {
+            env.put(r, prev);
+          }
+          return;
+        }
+        if (c.scrut() instanceof App vapp && vapp.args().isEmpty()
+            && env.containsKey(vapp.fun().key())
+            && c.alts().size() == 1
+            && c.alts().get(0).c().equals("default")
+            && c.alts().get(0).binders().isEmpty()
+            && !isVoidFormal(c.binder())
+            && c.binder().reps().size() == 1
+            && c.binder().reps().get(0) == Rep.ADDR) {
+          // Unboxed eval-alias (`case r of q -> ...`): Addr# values are
+          // always in WHNF, so this is a pure rename.
+          String q = c.binder().id().key();
+          String root = env.get(vapp.fun().key());
+          String prev = env.put(q, root);
+          walkLane(c.alts().get(0).rhs(), env, ctx);
+          if (prev == null) {
+            env.remove(q);
+          } else {
+            env.put(q, prev);
+          }
+          return;
+        }
+        walkLane(c.scrut(), env, ctx);
+        Set<String> hidden = laneBinders(c);
+        Map<String, String> saved = hideAll(env, hidden);
+        for (Alt a : c.alts()) {
+          walkLane(a.rhs(), env, ctx);
+        }
+        restoreAll(env, saved);
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          switch (b.rhs()) {
+            case ConRhs ignored -> {}
+            case Closure cl2 -> {
+              Set<String> hidden = new HashSet<>();
+              for (Binder f : cl2.args()) {
+                if (!isVoidFormal(f)) {
+                  hidden.add(f.id().key());
+                }
+              }
+              Map<String, String> saved = hideAll(env, hidden);
+              LaneCtx inner = new LaneCtx(ctx.fnKey(), ctx.formals(),
+                  ctx.forwarded(), ctx.calls(), true);
+              walkLane(cl2.body(), env, inner);
+              restoreAll(env, saved);
+            }
+          }
+        }
+        Set<String> hidden = new HashSet<>();
+        for (Bind b : l.binds()) {
+          hidden.add(b.binder().id().key());
+        }
+        Map<String, String> saved = hideAll(env, hidden);
+        walkLane(l.body(), env, ctx);
+        restoreAll(env, saved);
+      }
+    }
+  }
+
+  /** W20-5: a plus delta is lane-compatible when it is a literal or a non-lane word local. */
+  private static boolean laneDeltaOk(Arg d, Map<String, String> env) {
+    if (d instanceof LitArg) {
+      return true;
+    }
+    if (d instanceof VarArg dv) {
+      return !env.containsKey(dv.id().key());
+    }
+    return false;
+  }
+
+  /** W20-5: every binder key introduced by a case (binder plus alternative binders). */
+  private static Set<String> laneBinders(CaseE c) {
+    Set<String> out = new HashSet<>();
+    if (!isVoidFormal(c.binder())) {
+      out.add(c.binder().id().key());
+    }
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        if (!isVoidFormal(b)) {
+          out.add(b.id().key());
+        }
+      }
+    }
+    return out;
+  }
+
+  /** W20-5: hide keys from the lane env, returning the saved entries for restore. */
+  private static Map<String, String> hideAll(Map<String, String> env, Set<String> keys) {
+    Map<String, String> saved = new HashMap<>();
+    for (String k : keys) {
+      if (env.containsKey(k)) {
+        saved.put(k, env.get(k));
+        env.remove(k);
+      }
+    }
+    return saved;
+  }
+
+  /** W20-5: restore hidden lane entries. */
+  private static void restoreAll(Map<String, String> env, Map<String, String> saved) {
+    env.putAll(saved);
+  }
+
+  /**
+   * W20-5 lane consumer fusion: when a designated {@code Addr} operand of a
+   * scalar primop is lane-carried, lower to the static 2-lane
+   * {@code Addr} helper with the already-combined {@code (owner, offset)}
+   * lanes (no transient, no virtual dispatch). Non-lane designated
+   * operands lower from their boxed locals inline. Returns false when no
+   * designated operand is lane-carried (the boxed/generic paths own the
+   * op), and also when any designated operand is plus-bound (the boxed
+   * path owns mixed ops: reading a dead plus slot here would be wrong).
+   */
+  private boolean tryLanePlusOp(OpE op, Primops.Spec spec, Cont k, Method m) throws Failure {
+    if (m.addrLanes.isEmpty() || !"primop".equals(op.op().k())) {
+      return false;
+    }
+    int[] positions = SCALAR_PLUS_ADDR.get(op.op().name());
+    if (positions == null) {
+      return false;
+    }
+    List<Arg> args = op.args();
+    for (int p : positions) {
+      if (p < args.size() && args.get(p) instanceof VarArg va
+          && m.plusAddrs.containsKey(va.id().key())) {
+        return false;
+      }
+    }
+    LaneBinding[] lanes = new LaneBinding[args.size()];
+    boolean any = false;
+    for (int p : positions) {
+      if (p < args.size() && args.get(p) instanceof VarArg va) {
+        LaneBinding lb = m.addrLanes.get(va.id().key());
+        if (lb != null) {
+          lanes[p] = lb;
+          any = true;
+        }
+      }
+    }
+    if (!any) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassLimits.requireMethodCode("lane:" + op.op().name(), 64 + args.size() * 8);
+    String name = op.op().name();
+    if (isReadGroup(name)) {
+      emitLaneRead(name, args, lanes, m);
+    } else if (isWriteGroup(name)) {
+      emitLaneWrite(name, args, lanes, m);
+    } else if (isCompareGroup(name)) {
+      emitLaneCompare(name, args, lanes, m);
+    } else if ("minusAddr#".equals(name)) {
+      emitLaneMinus(args, lanes, m);
+    } else {
+      return false;
+    }
+    List<Val> results = new ArrayList<>();
+    for (int i = 0; i < spec.results(); i++) {
+      if (spec.resultReps().get(i).isVoid()) {
+        continue;
+      }
+      Local r = m.alloc(spec.resultIsRef(i));
+      results.add(new Val(r, null));
+    }
+    storeFusedResults(results, m);
+    deliver(results, k, m);
+    return true;
+  }
+
+  /** W20-5: load (owner, offset, opOffset) for a lane-resolved read/index head. */
+  private void loadLaneReadHead(List<Arg> args, LaneBinding[] lanes, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    LaneBinding lb = lanes[0];
+    int offSlot = wordSlot(args.get(1), m);
+    cb.aload(lb.owner().slot());
+    cb.lload(lb.off().slot());
+    cb.lload(offSlot);
+  }
+
+  /**
+   * W20-5: mirror of {@link #emitFusedRead} over static 2-lane helpers.
+   * The grouping and post-processing are exactly the boxed fused ones
+   * (same order of loads, same conversions); only the carrier call shape
+   * changes from virtual {@code *Plus} to static 2-lane with the
+   * already-combined offset.
+   */
+  private void emitLaneRead(String name, List<Arg> args, LaneBinding[] lanes, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    switch (name) {
+      case "readInt8OffAddr#", "indexInt8OffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt8Off",
+            MethodTypeDesc.of(CD_byte, CD_Object, CD_long, CD_long));
+        cb.i2l();
+      }
+      case "readWord8OffAddr#", "readCharOffAddr#", "readWord8OffAddrAsChar#",
+          "indexWord8OffAddr#", "indexWord8OffAddrAsChar#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt8Off",
+            MethodTypeDesc.of(CD_byte, CD_Object, CD_long, CD_long));
+        cb.sipush(0xFF);
+        cb.iand();
+        cb.i2l();
+      }
+      case "readInt8OffAddrAsInt#", "indexInt8OffAddrAsInt#" -> {
+        // Narrow int8 loads lifted into the word lane: not in the scalar
+        // map (unfused lowers them generically), so this arm only keeps the
+        // mirror total if the map ever admits them; today it is dead.
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt8Off",
+            MethodTypeDesc.of(CD_byte, CD_Object, CD_long, CD_long));
+        cb.sipush(0xFF);
+        cb.iand();
+        cb.i2l();
+      }
+      case "indexCharOffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readCharOff",
+            MethodTypeDesc.of(CD_char, CD_Object, CD_long, CD_long));
+        cb.i2l();
+      }
+      case "readInt16OffAddr#", "indexInt16OffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt16Off",
+            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
+        cb.i2l();
+      }
+      case "readWord16OffAddr#", "indexWord16OffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt16Off",
+            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
+        cb.i2l();
+        cb.ldc(0xffffL);
+        cb.land();
+      }
+      case "readWord8OffAddrAsInt16#", "indexWord8OffAddrAsInt16#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt16OffAt",
+            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
+        cb.i2l();
+      }
+      case "readWord8OffAddrAsWord16#", "indexWord8OffAddrAsWord16#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt16OffAt",
+            MethodTypeDesc.of(CD_short, CD_Object, CD_long, CD_long));
+        cb.i2l();
+        cb.ldc(0xffffL);
+        cb.land();
+      }
+      case "readInt32OffAddr#", "indexInt32OffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readWideCharOff",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+        cb.l2i();
+        cb.i2l();
+      }
+      case "readWord32OffAddr#", "readFloatOffAddr#", "indexWord32OffAddr#", "indexFloatOffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readWideCharOff",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+      }
+      case "readWord8OffAddrAsWideChar#", "indexWord8OffAddrAsWideChar#",
+          "readWord8OffAddrAsWord32#", "indexWord8OffAddrAsWord32#",
+          "readWord8OffAddrAsFloat#", "indexWord8OffAddrAsFloat#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt32OffAt",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+        cb.ldc(0xFFFF_FFFFL);
+        cb.land();
+      }
+      case "readWord8OffAddrAsInt32#", "indexWord8OffAddrAsInt32#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt32OffAt",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+        cb.l2i();
+        cb.i2l();
+      }
+      case "readWideCharOffAddr#", "indexWideCharOffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readWideCharOff",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+      }
+      case "readIntOffAddr#", "indexIntOffAddr#", "readWordOffAddr#", "indexWordOffAddr#",
+          "readInt64OffAddr#", "indexInt64OffAddr#", "readWord64OffAddr#", "indexWord64OffAddr#",
+          "readDoubleOffAddr#", "indexDoubleOffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt64Off",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+      }
+      case "readWord8OffAddrAsInt#", "indexWord8OffAddrAsInt#", "readWord8OffAddrAsWord#",
+          "indexWord8OffAddrAsWord#", "readWord8OffAddrAsInt64#", "indexWord8OffAddrAsInt64#",
+          "readWord8OffAddrAsWord64#", "indexWord8OffAddrAsWord64#", "readWord8OffAddrAsDouble#",
+          "indexWord8OffAddrAsDouble#" -> {
+        loadLaneReadHead(args, lanes, m);
+        cb.invokestatic(CD_ADDR, "readInt64OffAt",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long));
+      }
+      default -> throw new Failure("no lane read emitter for " + name);
+    }
+  }
+
+  /** W20-5: load (owner, offset, opOffset) plus the value slot for a lane write. */
+  private void loadLaneWriteHead(List<Arg> args, LaneBinding[] lanes, Method m) throws Failure {
+    loadLaneReadHead(args, lanes, m);
+    int valueSlot = wordSlot(args.get(2), m);
+    m.cb.lload(valueSlot);
+  }
+
+  /**
+   * W20-5: mirror of {@link #emitFusedWrite} over static 2-lane helpers.
+   * Same grouping split as the boxed path (element group uses the scaled
+   * helper, the {@code Word8} byte group the raw one); the 8/16-bit stores
+   * truncate exactly like the unfused emitters.
+   */
+  private void emitLaneWrite(String name, List<Arg> args, LaneBinding[] lanes, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    switch (name) {
+      case "writeInt8OffAddr#", "writeWord8OffAddr#", "writeCharOffAddr#",
+          "writeWord8OffAddrAsChar#" -> {
+        loadLaneWriteHead(args, lanes, m);
+        cb.l2i();
+        cb.i2b();
+        cb.invokestatic(CD_ADDR, "writeInt8Off",
+            MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_byte));
+      }
+      case "writeInt16OffAddr#", "writeWord16OffAddr#", "writeWord8OffAddrAsInt16#",
+          "writeWord8OffAddrAsWord16#" -> {
+        loadLaneWriteHead(args, lanes, m);
+        cb.l2i();
+        cb.i2s();
+        if (name.contains("Word8")) {
+          cb.invokestatic(CD_ADDR, "writeInt16OffAt",
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_short));
+        } else {
+          cb.invokestatic(CD_ADDR, "writeInt16Off",
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_short));
+        }
+      }
+      case "writeInt32OffAddr#", "writeWord32OffAddr#", "writeFloatOffAddr#",
+          "writeWideCharOffAddr#" -> {
+        loadLaneReadHead(args, lanes, m);
+        int valueSlot = wordSlot(args.get(2), m);
+        cb.lload(valueSlot);
+        cb.invokestatic(CD_ADDR, "writeWideCharOff",
+            MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
+      }
+      case "writeWord8OffAddrAsWideChar#", "writeWord8OffAddrAsInt32#",
+          "writeWord8OffAddrAsWord32#", "writeWord8OffAddrAsFloat#" -> {
+        loadLaneReadHead(args, lanes, m);
+        int valueSlot = wordSlot(args.get(2), m);
+        cb.lload(valueSlot);
+        cb.invokestatic(CD_ADDR, "writeInt32OffAt",
+            MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
+      }
+      case "writeIntOffAddr#", "writeWordOffAddr#", "writeInt64OffAddr#", "writeWord64OffAddr#",
+          "writeDoubleOffAddr#", "writeWord8OffAddrAsInt#", "writeWord8OffAddrAsWord#",
+          "writeWord8OffAddrAsInt64#", "writeWord8OffAddrAsWord64#",
+          "writeWord8OffAddrAsDouble#" -> {
+        loadLaneReadHead(args, lanes, m);
+        int valueSlot = wordSlot(args.get(2), m);
+        cb.lload(valueSlot);
+        if (name.contains("Word8")) {
+          cb.invokestatic(CD_ADDR, "writeInt64OffAt",
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
+        } else {
+          cb.invokestatic(CD_ADDR, "writeInt64Off",
+              MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long));
+        }
+      }
+      default -> throw new Failure("no lane write emitter for " + name);
+    }
+  }
+
+  /**
+   * W20-5: push one compare/minus side as {@code (owner, offset)}. A
+   * lane-carried side uses its tracked lanes; any other side is a genuine
+   * boxed {@code Addr} unboxed inline (the lane path refuses plus-bound
+   * sides up front, so no dead slot can reach here).
+   */
+  private void loadLaneAddrSide(Arg a, LaneBinding lane, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    if (lane != null) {
+      cb.aload(lane.owner().slot());
+      cb.lload(lane.off().slot());
+      return;
+    }
+    Val v = argVal(a, m);
+    if (v.local() == null || !v.local().ref()) {
+      throw new Failure("lane compare side is not a boxed Addr");
+    }
+    cb.aload(v.local().slot());
+    cb.checkcast(CD_ADDR);
+    cb.getfield(CD_ADDR, "owner", CD_Object);
+    cb.aload(v.local().slot());
+    cb.checkcast(CD_ADDR);
+    cb.getfield(CD_ADDR, "token", CD_long);
+  }
+
+  /** W20-5: lane equality/ordering over static 2-lane helpers, same 0/1 delivery as fused. */
+  private void emitLaneCompare(String name, List<Arg> args, LaneBinding[] lanes, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    loadLaneAddrSide(args.get(0), lanes[0], m);
+    loadLaneAddrSide(args.get(1), lanes.length > 1 ? lanes[1] : null, m);
+    String method = switch (name) {
+      case "eqAddr#", "neAddr#" -> "eqAddr";
+      case "ltAddr#" -> "ltAddr";
+      case "leAddr#" -> "leAddr";
+      case "gtAddr#" -> "gtAddr";
+      case "geAddr#" -> "geAddr";
+      default -> throw new Failure("no lane compare emitter for " + name);
+    };
+    cb.invokestatic(CD_ADDR, method, MT_LANE_CMP2);
+    Label yes = cb.newLabel();
+    Label done = cb.newLabel();
+    if ("neAddr#".equals(name)) {
+      cb.ifeq(yes);
+    } else {
+      cb.ifne(yes);
+    }
+    cb.lconst_0();
+    cb.goto_(done);
+    cb.labelBinding(yes);
+    cb.lconst_1();
+    cb.labelBinding(done);
+  }
+
+  /** W20-5: lane {@code minusAddr#} over the static 2-lane helper. */
+  private void emitLaneMinus(List<Arg> args, LaneBinding[] lanes, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    loadLaneAddrSide(args.get(0), lanes[0], m);
+    loadLaneAddrSide(args.get(1), lanes.length > 1 ? lanes[1] : null, m);
+    cb.invokestatic(CD_ADDR, "minusAddr",
+        MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_Object, CD_long));
+  }
+
+  /**
    * Wave 10-4: try lowering {@code op} with a plus-bound Addr operand as a
    * fused {@code Addr.*Plus} call (no transient). Returns false when no
    * designated operand is plus-bound, so the caller takes the generic
@@ -6459,6 +7294,11 @@ final class Codegen {
    * escaping uses, so a committed fusion always emits.
    */
   private boolean tryScalarPlusOp(OpE op, Primops.Spec spec, Cont k, Method m) throws Failure {
+    if (m.addrLanes.isEmpty()) {
+      // W20-5 fast path: no lane state, the boxed path below owns the op.
+    } else if (tryLanePlusOp(op, spec, k, m)) {
+      return true;
+    }
     if (m.plusAddrs.isEmpty() || !"primop".equals(op.op().k())) {
       return false;
     }
@@ -6778,12 +7618,32 @@ final class Codegen {
   }
 
   private void letInline(LetE let, Cont k, Method m) throws Failure {
-    // W17-HF2: the document/closure-level RegionEscapeLowering rewrite
-    // already ran once in compile(), before every pre-pass, so the group
-    // arriving here is final. Rewriting again on the fly would re-run the
-    // pipeline on an already-rewritten shape (and against a stale
-    // method-local avoid set); emit directly.
-    emitLetInline(let, k, m);
+    // W20-6: fuse single-use staged unknown applications (let p1 =
+    // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
+    // region analysis, so the fused shape is what escape analysis and
+    // emission see. Fixed-arity callees (local functions, joins, inline
+    // joins, the loop function) keep their exact-arity calls.
+    Expr fusedRoot =
+        PapCoalesce.coalesceLets(
+            let,
+            key ->
+                m.fns.containsKey(key)
+                    || m.joins.containsKey(key)
+                    || m.inlineJoins.containsKey(key)
+                    || (m.loopFunction != null && m.loopFunction.key().equals(key)));
+    if (!(fusedRoot instanceof LetE fusedLet)) {
+      expr(fusedRoot, k, m);
+      return;
+    }
+    // W17-HF2 note: the document-level RegionEscapeLowering rewrite already
+    // ran in compile(); this per-let rewrite re-runs only on the freshly
+    // fused shape with a freshly computed method-local scope (not the stale
+    // avoid set HF2 removed), so the fused App is what escape analysis and
+    // emission see. Disabled by -Dghcjvm.regionEscape=false.
+    emitLetInline(
+        RegionEscapeLowering.rewriteLet(
+            fusedLet, doc.constructors(), RegionEscapeLowering.scopeKeys(m)),
+        k, m);
   }
 
   private void emitLetInline(LetE let, Cont k, Method m) throws Failure {
@@ -7092,6 +7952,19 @@ final class Codegen {
         fm.loopExtra = extra;
         fm.loopLabel = spec.label;
         fm.loopArity = cl.args().size();
+        // W20-5: lane-carry pointer-walking loops. The analysis is purely
+        // syntactic and fail-closed; carried Addr params are unboxed once
+        // here (no validation yet: deferred to the first lane use, exactly
+        // like the boxed path) and their boxed slots poisoned.
+        Set<String> laneKeys = analyzeLaneParams(cl, b.binder().id());
+        if (!laneKeys.isEmpty()) {
+          List<String> keys = new ArrayList<>();
+          for (Binder a : cl.args()) {
+            keys.add(isVoidFormal(a) ? null : a.id().key());
+          }
+          fm.loopParamKeys = keys;
+          bindLaneParams(fm, cl, laneKeys);
+        }
         cb.labelBinding(fm.loopHead);
         expr(cl.body(), new Tail(), fm);
       });
@@ -7277,6 +8150,60 @@ final class Codegen {
         optimistic = OptimisticEval.classify(((Closure) p.bind().rhs()).body(), ctx);
         optimisticSites.put(doc.module() + "::" + bindKey, optimistic.reason());
         if (optimistic.eager()) {
+          List<Arg> guardDivisors = guardedDivisors(optimistic.tree());
+          if (!guardDivisors.isEmpty()) {
+            // W20-3 guarded division: the tree divides by an outer word
+            // local, so evaluate eagerly only when every divisor is non-zero
+            // and allocate the lazy Thunk otherwise (divZeroError laziness
+            // preserved: an unused zero-divisor bind never throws).
+            BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+            gspec.captureWordsFullWidth =
+                captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
+            Label fallback = m.cb.newLabel();
+            Label done = m.cb.newLabel();
+            for (Arg d : guardDivisors) {
+              Val dv;
+              try {
+                dv = argVal(d, m);
+              } catch (Failure f2) {
+                throw new Failure(
+                    "optimistic guarded division has no emittable divisor: " + d);
+              }
+              if (dv.ref() || (dv.local() == null && dv.word() == null)) {
+                throw new Failure(
+                    "optimistic guarded division divisor is not a word value: " + d);
+              }
+              load(dv, m.cb);
+              m.cb.ldc(0L);
+              m.cb.lcmp();
+              m.cb.ifeq(fallback);
+            }
+            emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
+            // The zero path stores a Thunk, so the slot is NOT proven WHNF:
+            // scrub any per-slot provenance the eager emission recorded so
+            // later selectors revalidate instead of trusting it.
+            m.optimisticWhnfFields.remove(p.slot());
+            m.optimisticFieldCtors.remove(p.slot());
+            m.optimisticFieldLocals.remove(p.slot());
+            m.cb.goto_(done);
+            m.cb.labelBinding(fallback);
+            boolean gfilled = emitLazyThunkAlloc(m.cb, p, gspec, words, refs, envLocals, m,
+                !let.rec() && isSmallFlatShape(words.size(), refs.size()));
+            if (!gfilled) {
+              // The slot provably holds the fresh thunk on this branch: fill
+              // its environment now. The post-join fill must skip this plan
+              // (the slot may hold an evaluated Con instead).
+              fillOneThunkEnv(m.cb, p.slot(), words, refs, envLocals);
+              gfilled = true;
+            }
+            m.cb.labelBinding(done);
+            optimisticSites.put(doc.module() + "::" + bindKey,
+                optimistic.reason() + "+guarded-div");
+            available.add(bindKey);
+            optimisticRefOf.put(bindKey, true);
+            plans.set(i, new ThunkPlan(p.bind(), gspec, p.slot(), p.free(), gfilled));
+            continue;
+          }
           Ident produced = emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
           // W8-3 Cause A: the slot now holds a direct WHNF value, so later
           // uses skip ENTER through the proven path.
@@ -7297,32 +8224,9 @@ final class Codegen {
       BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
       spec.captureWordsFullWidth =
           captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
-      if (!let.rec() && isSmallFlatShape(words.size(), refs.size())) {
-        emitFlatThunkAlloc(cb, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), false), words,
-            refs, envLocals);
-        // P1: flat factories still build a Thunk object: never WHNF.
-        if (p.slot() != null) {
-          m.knownWhnf.remove(p.slot());
-        }
-        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), true));
-      } else {
-        cb.new_(CD_THUNK);
-        cb.dup();
-        infoLoad(spec.label).accept(cb);
-        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
-        cb.astore(p.slot().slot());
-        // P1: Thunk slots never hold WHNF (not even after evaluation: the
-        // slot still names the Thunk object; the entered path must ENTER).
-        // Remove defensively so a later knot-tie of a different binding
-        // reusing this Local object cannot inherit WHNF status.
-        if (p.slot() != null) {
-          m.knownWhnf.remove(p.slot());
-        }
-        // `new Thunk(info)` already initializes the empty environment, so a
-        // capture-free plan needs no fill even in a recursive group.
-        boolean filled = words.isEmpty() && refs.isEmpty();
-        plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), filled));
-      }
+      boolean filled = emitLazyThunkAlloc(cb, p, spec, words, refs, envLocals, m,
+          !let.rec() && isSmallFlatShape(words.size(), refs.size()));
+      plans.set(i, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), filled));
       available.add(bindKey);
       if (p.slot() != null) {
         optimisticRefOf.put(bindKey, p.slot().ref());
@@ -7792,6 +8696,37 @@ final class Codegen {
       if (words != 1) {
         throw new Failure("optimistic primop " + op.op().name() + " has no single word result");
       }
+      if (OptimisticEval.isGuardedDivPrimop(op.op().name())) {
+        // W20-3 revalidation: the bind-level divisor guard dominates this
+        // emission, so the divisor must be a provably non-zero literal or a
+        // word local the guard loaded. Anything else means the classifier
+        // admitted a shape the emitter cannot guard: fail the compile,
+        // never miscompile (a literal-zero divisor must stay lazy so
+        // divZeroError bottom is preserved).
+        if (op.args().size() != 2) {
+          throw new Failure(
+              "optimistic guarded division " + op.op().name() + " arity mismatch");
+        }
+        Arg div = op.args().get(1);
+        if (div instanceof LitArg la) {
+          if (!OptimisticEval.isNonZeroDivisorLit(la.lit())) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " has a zero divisor");
+          }
+        } else if (div instanceof VarArg va) {
+          if (!va.id().isLocal()) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " divisor is not local");
+          }
+          if (m.local(va.id()).ref()) {
+            throw new Failure(
+                "optimistic guarded division " + op.op().name() + " divisor is not a word");
+          }
+        } else {
+          throw new Failure(
+              "optimistic guarded division " + op.op().name() + " has no emittable divisor");
+        }
+      }
       int[] argSlots = new int[spec.argSlots()];
       int ai = 0;
       for (int i = 0; i < op.args().size(); i++) {
@@ -7820,6 +8755,75 @@ final class Codegen {
       return result;
     }
     throw new Failure("optimistic evaluation reached a non-word shape: " + e);
+  }
+
+  /**
+   * W15-2/W20-3: allocate one lazy thunk (flat factory or general shape) and
+   * store it in the plan slot. Returns whether the environment is filled at
+   * this point (flat shapes always are; general shapes still need
+   * {@link #fillLocalThunkEnvs}). Shared by the plain lazy path and the
+   * W20-3 guarded-division zero fallback.
+   */
+  private boolean emitLazyThunkAlloc(CodeBuilder cb, ThunkPlan p, BlockSpec spec,
+      List<Ident> words, List<Ident> refs, Map<String, Local> envLocals, Method m,
+      boolean flat) {
+    if (flat) {
+      emitFlatThunkAlloc(cb, new ThunkPlan(p.bind(), spec, p.slot(), p.free(), false), words,
+          refs, envLocals);
+      // P1: flat factories still build a Thunk object: never WHNF.
+      if (p.slot() != null) {
+        m.knownWhnf.remove(p.slot());
+      }
+      return true;
+    }
+    cb.new_(CD_THUNK);
+    cb.dup();
+    infoLoad(spec.label).accept(cb);
+    cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+    cb.astore(p.slot().slot());
+    // P1: Thunk slots never hold WHNF (not even after evaluation: the
+    // slot still names the Thunk object; the entered path must ENTER).
+    // Remove defensively so a later knot-tie of a different binding
+    // reusing this Local object cannot inherit WHNF status.
+    if (p.slot() != null) {
+      m.knownWhnf.remove(p.slot());
+    }
+    // `new Thunk(info)` already initializes the empty environment, so a
+    // capture-free plan needs no fill even in a recursive group.
+    return words.isEmpty() && refs.isEmpty();
+  }
+
+  /**
+   * W20-3: non-literal divisors of guarded-division primops in an eager
+   * tree. The classifier admitted each one as an outer available word local;
+   * the caller emits one combined {@code divisor != 0} branch over them
+   * before the eager tree. Empty when the tree needs no runtime guard
+   * (non-zero literals only).
+   */
+  private static List<Arg> guardedDivisors(Expr tree) {
+    List<Arg> out = new ArrayList<>();
+    collectGuardedDivisors(tree, out);
+    return out;
+  }
+
+  /** Walk an eager tree collecting guarded-division divisors (see above). */
+  private static void collectGuardedDivisors(Expr e, List<Arg> out) {
+    if (e instanceof OpE op) {
+      // OpE arguments are Args, never nested Exprs: nothing below.
+      if (OptimisticEval.isGuardedDivPrimop(op.op().name()) && op.args().size() == 2
+          && !(op.args().get(1) instanceof LitArg)) {
+        out.add(op.args().get(1));
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectGuardedDivisors(c.scrut(), out);
+      for (Alt alt : c.alts()) {
+        collectGuardedDivisors(alt.rhs(), out);
+      }
+      return;
+    }
+    // ConE, App, LitE and TickE carry no nested Exprs.
   }
 
   /** Allocate a small-shape non-recursive thunk through a flat factory. */
@@ -7852,41 +8856,54 @@ final class Codegen {
         continue;
       }
       Map<String, Local> envLocals = new HashMap<>(m.locals);
-      CodeBuilder cb = m.cb;
       List<Ident> words = new ArrayList<>();
       List<Ident> refs = new ArrayList<>();
       for (Ident v : p.free()) {
         (envLocals.get(v.key()).ref() ? refs : words).add(v);
       }
+      fillOneThunkEnv(m.cb, p.slot(), words, refs, envLocals);
+    }
+  }
+
+  /**
+   * W20-3: emit the environment fill for one general-shape lazy thunk into
+   * {@code cb}: {@code slot.setEnv(words, refs)}. The slot must hold the
+   * freshly allocated {@link Thunk} at this point — never a speculatively
+   * evaluated value — so the guarded-division fallback calls this inside
+   * its zero branch (where the slot is provably the new thunk) instead of
+   * letting the post-join fill run over a maybe-{@code Con} slot.
+   */
+  private void fillOneThunkEnv(CodeBuilder cb, Local slot, List<Ident> words,
+      List<Ident> refs, Map<String, Local> envLocals) {
       if (isSmallFlatShape(words.size(), refs.size())) {
-        cb.aload(p.slot().slot());
+        cb.aload(slot.slot());
         if (words.isEmpty() && refs.size() == 1) {
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvRef1", MT_THUNK_SET_REF1);
-          continue;
+          return;
         }
         if (words.isEmpty() && refs.size() == 2) {
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.aload(envLocals.get(refs.get(1).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvRef2", MT_THUNK_SET_REF2);
-          continue;
+          return;
         }
         if (words.size() == 1 && refs.isEmpty()) {
           cb.lload(envLocals.get(words.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvWord1", MT_THUNK_SET_WORD1);
-          continue;
+          return;
         }
         if (words.size() == 1 && refs.size() == 1) {
           cb.lload(envLocals.get(words.get(0).key()).slot());
           cb.aload(envLocals.get(refs.get(0).key()).slot());
           cb.invokevirtual(CD_THUNK, "setEnvWord1Ref1", MT_THUNK_SET_WORD1_REF1);
-          continue;
+          return;
         }
         // (0, 0) plans are envFilled at allocation; the constructor state is
         // already correct if one ever arrives here.
-        continue;
+        return;
       }
-      cb.aload(p.slot().slot());
+      cb.aload(slot.slot());
       // WT-2 Slice 3: capture-free thunks share the module empty arrays;
       // setEnv substitutes its own EMPTY for zero-length lanes, so the
       // shared arrays are never retained.
@@ -7915,7 +8932,6 @@ final class Codegen {
         }
       }
       cb.invokevirtual(CD_THUNK, "setEnv", MT_THUNK_ENV);
-    }
   }
 
   /**
@@ -8168,6 +9184,14 @@ final class Codegen {
 
   /** A call of a local known function: ADR 0012 section 3, lifted free variables after the arguments. */
   private void localCall(Ident f, LocalFn fn, List<Arg> args, Cont k, Method m) throws Failure {
+    if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())
+        && m.loopParamKeys != null && !m.addrLanes.isEmpty()) {
+      // W20-5: self-tail backedge in a lane-carrying method. Lane
+      // positions move (owner, offset) pairs instead of boxed Addrs, so
+      // pointer-walking loops allocate zero transients per iteration.
+      selfTailCallLane(f, fn, args, m);
+      return;
+    }
     List<Val> vals = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {
       if (!isVoidFormal(fn.args().get(i))) {
@@ -9882,12 +10906,20 @@ final class Codegen {
    * agree by construction. The public {@code $direct} ABI is untouched
    * (every word lane a {@code long}), which is what keeps cross-module
    * callers free of {@code NoSuchMethodError}.
+   *
+   * <p>W20-4: a guarded leaf ({@code needsAbort}) takes a trailing {@code
+   * int[1]} abort cell and the root callsite runs the eager path when the
+   * flag is set (the same bailout contract as {@code $pureRec}, whose
+   * trailing {@code int} depth plus {@code int[2]} cell stay unchanged).
    */
-  static MethodTypeDesc pureMt(List<Rep> params, Rep result) {
+  static MethodTypeDesc pureMt(List<Rep> params, Rep result, boolean needsAbort) {
     List<ClassDesc> ps = new ArrayList<>();
     ps.add(CD_FIBER);
     for (Rep r : params) {
       ps.add(FloatLaneLowering.laneDesc(r));
+    }
+    if (needsAbort) {
+      ps.add(CD_int.arrayType());
     }
     return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
   }
@@ -9961,6 +10993,7 @@ final class Codegen {
       spec.pureParams = pureParamsOf(cl);
       spec.pureWordResult = v.wordResult();
       spec.pureResult = singleValueRep(cl);
+      spec.pureNeedsAbort = v.pureGuarded();
       spec.pureBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         int s = 2;
@@ -9972,8 +11005,16 @@ final class Codegen {
           m.locals.put(a.id().key(), p);
           m.repEnv.put(a.id().key(), a.reps().get(0));
         }
+        // W20-4: a guarded leaf binds its trailing int[1] abort cell after
+        // the value formals (word lanes take two slots, refs and the cell
+        // take one each).
+        Local guardFlag = null;
+        if (v.pureGuarded()) {
+          guardFlag = new Local(s, true);
+          s += 1;
+        }
         m.next = s;
-        PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult());
+        PureWorkerLowering.emitPure(m, cl, pureCtx(), v.wordResult(), guardFlag);
       });
     }
     // W16-5a: attach the $pureRec worker body for an emitted SCC member.
@@ -10057,12 +11098,13 @@ final class Codegen {
         if (tv.pureRec() && ts.pureRecParams != null && ts.pureRecResult != null
             && !pureBlocked.contains(key)) {
           return new PureWorkerLowering.RecTarget(
-              lab, ts.pureRecParams, ts.pureRecWordResult, ts.pureRecResult, true);
+              lab, ts.pureRecParams, ts.pureRecWordResult, ts.pureRecResult, true, false);
         }
         if (tv.leaf() && tv.pureSig() && ts.pureParams != null && ts.pureResult != null
             && !pureBlocked.contains(key) && pureCalled.contains(key)) {
           return new PureWorkerLowering.RecTarget(
-              lab, ts.pureParams, ts.pureWordResult, ts.pureResult, false);
+              lab, ts.pureParams, ts.pureWordResult, ts.pureResult, false,
+              tv.pureGuarded() && ts.pureNeedsAbort);
         }
         return null;
       }
@@ -10135,6 +11177,12 @@ final class Codegen {
    * non-{@code RETURN} outcome is impossible from {@code $pure} itself; the
    * eager fallback covers the guard/grant/fuel edges with the standard
    * register path.
+   *
+   * <p>W20-4: a guarded leaf takes a trailing {@code int[1]} abort cell. A
+   * zero divisor inside sets the flag and the invoke returns a dummy, so
+   * the callsite takes the eager path exactly like a {@code $pureRec}
+   * bailout and the standard RTS division-by-zero path runs with exact
+   * Haskell frames.
    */
   private void pureLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
@@ -10172,12 +11220,31 @@ final class Codegen {
     cb.labelBinding(fuelOk);
     cb.aload(0);
     cb.aload(1);
+    // W19-1: lane-aware loads (raw long bits convert to double/float once
+    // at the worker boundary); word/ref lanes load unchanged.
     loadPureArgs(vals, target.pureParams, m);
+    // W20-4: a guarded leaf receives a fresh int[1] abort cell; a zero
+    // divisor inside sets slot 0 and the check below takes the eager path
+    // (same bailout contract as pureRecCall).
+    Local abortCell = null;
+    if (target.pureNeedsAbort) {
+      cb.ldc(1);
+      cb.newarray(java.lang.classfile.TypeKind.INT);
+      cb.dup();
+      abortCell = m.alloc(true);
+      cb.astore(abortCell.slot());
+    }
     cb.invokevirtual(thisClass, "b" + targetLabel + "$pure",
-        pureMt(target.pureParams, target.pureResult));
+        pureMt(target.pureParams, target.pureResult, target.pureNeedsAbort));
     Local out = storePureResult(m, results.get(0), target.pureResult, cb);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    if (abortCell != null) {
+      cb.aload(abortCell.slot());
+      cb.ldc(0);
+      cb.iaload();
+      cb.ifne(eager);
+    }
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
@@ -10507,8 +11574,159 @@ final class Codegen {
     return java.lang.constant.ConstantDescs.CD_boolean;
   }
 
+  /**
+   * W20-5 lane self-tail backedge. Same parallel-assignment, identity
+   * skipping, and fuel-poll discipline as {@link #selfTailCall}, but
+   * lane-carried {@code Addr} positions move {@code (owner, offset)} pairs:
+   * a lane-forwarded argument (same owner lane) moves only its offset lane,
+   * while any other argument for a lane position re-syncs the lanes from
+   * its materialized box (fail-closed: always sound, at most one
+   * allocation on a path the analysis proved cold). The yield arm boxes
+   * the new lanes so the register image stays exactly the legacy boxed
+   * one (resume re-enters at the block top and re-unboxes); the goto arm
+   * stores lanes only, allocating nothing per iteration.
+   */
+  private void selfTailCallLane(Ident f, LocalFn fn, List<Arg> args, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    // Aligned plan per loopParam position: legacy boxed move, lane fast
+    // move (offset snapshot only), or lane re-sync (owner+offset snapshots
+    // from a materialized box; fail-closed on any input the analysis did
+    // not prove lane-forwarded).
+    record Move(Local dst, Local tmp, LaneBinding formal, Local laneOff, Local laneOwner) {}
+    List<Move> plan = new ArrayList<>();
+    int ai = 0;
+    for (int pi = 0; pi < m.loopParams.size(); pi++) {
+      Local p = m.loopParams.get(pi);
+      if (p == null) {
+        plan.add(null);
+        continue;
+      }
+      String formalKey = m.loopParamKeys != null && pi < m.loopParamKeys.size()
+          ? m.loopParamKeys.get(pi) : null;
+      // Advance ai past void formals to the arg feeding this position.
+      while (ai < fn.args().size() && isVoidFormal(fn.args().get(ai))) {
+        ai++;
+      }
+      if (ai >= args.size()) {
+        throw new Failure("lane backedge arity mismatch for " + f);
+      }
+      Arg arg = args.get(ai++);
+      LaneBinding formalLane = formalKey == null ? null : m.addrLanes.get(formalKey);
+      if (formalLane == null) {
+        Val v = argVal(arg, m);
+        if (v.local() != null && v.local().slot() == p.slot() && v.local().ref() == p.ref()) {
+          plan.add(new Move(p, null, null, null, null));
+        } else {
+          Local t = m.alloc(v.ref());
+          load(v, cb);
+          store(t, cb);
+          plan.add(new Move(p, t, null, null, null));
+        }
+        continue;
+      }
+      // Lane-carried formal: resolve the argument without materializing
+      // when it forwards lanes with the same owner.
+      Local srcOff = null;
+      boolean resync = true;
+      if (arg instanceof VarArg va && va.id().isLocal()) {
+        LaneBinding src = m.addrLanes.get(va.id().key());
+        if (src != null && src.owner().slot() == formalLane.owner().slot()) {
+          srcOff = src.off();
+          resync = false;
+        }
+      }
+      if (resync) {
+        // Fail-closed re-sync: materialize the argument, then snapshot
+        // both lanes from the box. Sound on any input; the analysis keeps
+        // this path cold.
+        Val v = argVal(arg, m);
+        if (v.local() == null || !v.local().ref()) {
+          throw new Failure("lane backedge re-sync needs a boxed Addr for " + f);
+        }
+        Local box = v.local();
+        Local ownerTmp = m.alloc(true);
+        Local offTmp = m.alloc(false);
+        cb.aload(box.slot());
+        cb.checkcast(CD_ADDR);
+        cb.getfield(CD_ADDR, "owner", CD_Object);
+        cb.astore(ownerTmp.slot());
+        cb.aload(box.slot());
+        cb.checkcast(CD_ADDR);
+        cb.getfield(CD_ADDR, "token", CD_long);
+        cb.lstore(offTmp.slot());
+        plan.add(new Move(p, null, formalLane, offTmp, ownerTmp));
+        continue;
+      }
+      if (srcOff.slot() == formalLane.off().slot()) {
+        plan.add(new Move(p, null, formalLane, formalLane.off(), null));
+      } else {
+        Local offTmp = m.alloc(false);
+        cb.lload(srcOff.slot());
+        cb.lstore(offTmp.slot());
+        plan.add(new Move(p, null, formalLane, offTmp, null));
+      }
+    }
+    // Yield arm: box the new lanes so the spilled register image matches
+    // the legacy boxed one exactly (resume re-enters at the block top and
+    // re-unboxes).
+    Label go = cb.newLabel();
+    pollFuel(m, go);
+    List<Val> tempVals = new ArrayList<>();
+    for (Move mv : plan) {
+      if (mv == null) {
+        continue;
+      }
+      if (mv.formal() == null) {
+        tempVals.add(mv.tmp() == null ? new Val(mv.dst(), null) : new Val(mv.tmp(), null));
+        continue;
+      }
+      Local ownerSrc = mv.laneOwner() != null ? mv.laneOwner() : mv.formal().owner();
+      Local box = m.alloc(true);
+      cb.aload(ownerSrc.slot());
+      cb.lload(mv.laneOff().slot());
+      cb.invokestatic(CD_ADDR, "box", AddrAbiLowering.MT_BOX);
+      cb.astore(box.slot());
+      tempVals.add(new Val(box, null));
+    }
+    for (Local x : m.loopExtra) {
+      tempVals.add(new Val(x, null));
+    }
+    yieldAt(m.loopLabel, tempVals, m);
+    cb.labelBinding(go);
+    for (Move mv : plan) {
+      if (mv == null) {
+        continue;
+      }
+      if (mv.formal() == null) {
+        if (mv.tmp() == null) {
+          continue;
+        }
+        load(new Val(mv.tmp(), null), cb);
+        store(mv.dst(), cb);
+        continue;
+      }
+      if (mv.laneOwner() != null) {
+        load(new Val(mv.laneOwner(), null), cb);
+        store(mv.formal().owner(), cb);
+      }
+      // Identity (self-forward) needs no store; every other lane source
+      // was snapshotted before any store, preserving parallel semantics.
+      if (mv.laneOff().slot() != mv.formal().off().slot()) {
+        load(new Val(mv.laneOff(), null), cb);
+        store(mv.formal().off(), cb);
+      }
+    }
+    cb.goto_(m.loopHead);
+  }
+
   private void selfTailCall(List<Val> vals, Method m) throws Failure {
     CodeBuilder cb = m.cb;
+    // W20-5: a lane-carrying method must use the lane backedge (which keeps
+    // the offset lanes in step); the legacy boxed move would leave stale
+    // lanes behind silently. Route through selfTailCallLane instead.
+    if (m.loopParamKeys != null && !m.addrLanes.isEmpty()) {
+      throw new Failure("lane-carrying method on legacy backedge");
+    }
     // Compute the new arguments first: a parallel assignment. A parameter
     // whose new value already lives in its own slot (same slot and lane)
     // needs no temp and no writeback (WT-2 Slice 2: state-machine loops
@@ -11691,6 +12909,50 @@ final class Codegen {
     cb.ifgt(go);
   }
 
+  /**
+   * W20-1: counted-loop / basic-block hoisting for tight scalar
+   * {@code ByteArray} byte loops. The JIT cannot hoist
+   * {@code lengthOwner.pin} (volatile), {@code inlineLength} (volatile), or
+   * {@code heapView} (volatile + allocation) across an index loop on its own;
+   * generated loops call
+   * {@code ByteArray.countedLoopView(ba)} once before the loop to hoist
+   * {@code words}/{@code length}/{@code pin == null} into locals, then guard
+   * the fast lane with {@code ByteArray.countedLoopSingleCap(view)} (the
+   * single-capability zero-volatile {@code words[]} lane, race-free, C2
+   * vectorizable/loop-unrollable) and fall back to the exact D2 locked body
+   * on any doubt. {@code lazy heapView} stays allocated only for
+   * multi-capability / unaligned / FFM callers.
+   */
+  static String countedLoopHoistNote() {
+    return "W20-1: hoist ByteArray.countedLoopView(ba);"
+        + " guard with countedLoopSingleCap(view);"
+        + " words[] shift/mask lane, heapView lazily allocated";
+  }
+
+  /**
+   * W20-1: speculative unboxed {@code IS} loop accumulator hook. Strict
+   * {@code IS}-closed {@code Integer} tail loops
+   * ({@code integerFromInt} + {@code add}/{@code sub}/{@code xor}/
+   * {@code and}/{@code or}) validate via
+   * {@link BigNatIntrinsic#isSpeculativeLoopAccum} and lower the accumulator
+   * to an unboxed {@code long} register with overflow deopt to heap
+   * {@code Integer} (same predicate as the per-op IS speculation).
+   */
+  static boolean isSpeculativeIsLoopOp(String fnName) {
+    return BigNatIntrinsic.isSpeculativeLoopAccum(fnName);
+  }
+
+  /**
+   * W20-1: ASCII {@code byte[]} show consumer fusion hook. {@code length}
+   * over {@code show (n :: Integer)} folds to
+   * {@code BigNatOps.integerShowLength}, and strict {@code foldl'} char-folds
+   * scan {@code BigNatOps.integerToStringBytes} via
+   * {@code BigNatOps.foldShowBytes} with no {@code Con.R2} {@code (:)} cells.
+   */
+  static boolean isShowFusionOp(String fnName) {
+    return BigNatIntrinsic.isShowFusionOp(fnName);
+  }
+
   // (pollFuel callers own their continue label: create it, poll into it,
   // and bind it after the yield arm, exactly as continueOrYield does.)
 
@@ -12797,6 +14059,13 @@ final class Codegen {
       case LitArg la -> litVal(la.lit(), m);
       case VarArg va -> {
         if (va.id().isLocal()) {
+          // W20-5: a lane-carried key's boxed slot is dead (fail-loud);
+          // value positions rebox the lanes on demand, exactly the unfused
+          // behavior, allocated lazily. Lane fusion sites resolve lanes
+          // before reaching this path.
+          if (m.addrLanes.containsKey(va.id().key())) {
+            yield new Val(materializeLane(va.id().key(), m), null);
+          }
           yield new Val(m.local(va.id()), null);
         }
         Admission.Top top = admission.top(va.id());
@@ -14550,6 +15819,7 @@ final class Codegen {
     }
     StringBuilder sig = new StringBuilder();
     List<Val> vals = new ArrayList<>(n);
+    List<String> argRepNames = new ArrayList<>(n);
     for (int i = 0; i < n; i++) {
       Arg a = op.args().get(i);
       Val v = argVal(a, m);
@@ -14563,6 +15833,7 @@ final class Codegen {
       }
       sig.append(rn);
       vals.add(v);
+      argRepNames.add(rn);
     }
     sig.append("->").append(resRepName);
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64 + 16 * n);
@@ -14609,20 +15880,43 @@ final class Codegen {
         && n >= 0
         && n <= 6
         && vals.stream().allMatch(v -> !v.ref());
-    // W16-6: eligible static downcalls stay on the MallocOps plan path
-    // (lazy per-module plan load above, then invokeForeignPlan* with the
-    // W16-1 statically binary-verified critical(false) leaf handle and
-    // carrier stripe cache) instead of an invokedynamic
-    // FfiDowncallBootstrap site. The bootstrap binds verified leaves
-    // directly and would elide the per-call checkPostCall below, but that
-    // poll also delivers f.raised async exceptions and scheduler exit
-    // requests raised during the call: eliding it needs an INV-RTS-002
-    // throwTo-responsiveness conformance argument (plus errno-capture
-    // classification for safe/interruptible and dynamic targets), which
-    // is out of scope for this slice. The bootstrap stays proven at RTS
-    // level (Wave16FfiLeafVerifierAndIndyCheck) for a future slice with
-    // that conformance in hand.
-    if (planIdx != null) {
+    // W20-2: ccall unsafe non-interruptible static C symbols with 0..6
+    // scalar long-lane arguments and a void/long result emit an
+    // invokedynamic FfiDowncallBootstrap site (ADR 0012 §1b) instead of
+    // the plan-call path. The bootstrap links through the same cached
+    // DowncallPlan the per-call path uses: verified leaves bind their
+    // unboxed handle directly (a compile-time constant for C2), every other
+    // symbol binds the zero-box invokeForeignPlan<N>L adapter. The inline
+    // checkPostCall below is preserved verbatim, so f.raised async
+    // exceptions and scheduler exit requests still deliver immediately
+    // post-call (INV-RTS-002). Every other shape (pointer/float lanes,
+    // safe/interruptible/dynamic targets, wrapper labels) stays on the
+    // plan-call path with identical semantics.
+    boolean indy = !dynamic
+        && "ccall".equals(o.conv())
+        && "unsafe".equals(o.safety())
+        && "static".equals(o.target())
+        && !"wrapper".equals(label)
+        && !"<wrapper>".equals(label)
+        && !label.startsWith("&")
+        && !label.startsWith("<")
+        && collectedPlanKeys == null
+        && !refResult
+        && n >= 0
+        && n <= 6
+        && vals.stream().allMatch(v -> !v.ref())
+        && ("void".equals(resRepName) || isIndyWordRep(resRepName))
+        && argRepNames.stream().allMatch(Codegen::isIndyWordRep);
+    if (indy) {
+      for (Val v : vals) {
+        load(v, cb);
+      }
+      ClassDesc[] indyParams = new ClassDesc[n];
+      java.util.Arrays.fill(indyParams, CD_long);
+      MethodTypeDesc indyMt = MethodTypeDesc.of(CD_long, indyParams);
+      cb.invokedynamic(
+          java.lang.constant.DynamicCallSiteDesc.of(bsmForFfiArity(n), label, indyMt, sigStr));
+    } else if (planIdx != null) {
       emitLazyPlanLoad(cb, planIdx, label, sigStr);
       cb.ldc(label);
       cb.ldc(sigStr);
@@ -14631,7 +15925,13 @@ final class Codegen {
       cb.ldc(sigStr);
     }
     Local unboxedTmp = null;
-    if (!unboxed) {
+    if (indy) {
+      // The indy site already consumed the loaded longs and answered a
+      // long: stash it first so the status check runs on an empty stack,
+      // exactly like the unboxed plan path below.
+      unboxedTmp = m.alloc(false);
+      cb.lstore(unboxedTmp.slot());
+    } else if (!unboxed) {
       cb.ldc(n);
       cb.anewarray(CD_Object);
       for (int i = 0; i < n; i++) {
@@ -14673,7 +15973,7 @@ final class Codegen {
     cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_MALLOCOPS_CHECK_POST_CALL);
     cb.dup();
     cb.ifeq(postCallOk);
-    if (!unboxed) {
+    if (!unboxed && !indy) {
       cb.swap();
       cb.pop();
       cb.ireturn();

@@ -311,6 +311,8 @@ def discover_nofib_root(explicit: str | Path | None = None) -> Path:
             return candidate / "nofib"
         raise FileNotFoundError(f"nofib tree not found under --nofib-root {candidate}")
     patterns = (
+        "/nix/store/*-ghc-9.14*-raw-src/nofib",
+        "/nix/store/*-ghc-9.14*-source/nofib",
         "/nix/store/*-ghc-*-raw-src/nofib",
         "/nix/store/*-ghc-*-source/nofib",
     )
@@ -3585,8 +3587,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="comma list of benchmark names (basename or hartel/wang)")
     parser.add_argument("--speed", default="fast", choices=("fast", "norm"),
                         help="FAST_OPTS (default) or NORM_OPTS with fallback")
-    parser.add_argument("--forks", type=int, default=2,
-                        help="sandboxed runs per side (median reported)")
+    # W20-6: default 3 forks so the cold fork-0 page-cache outlier cannot
+    # skew the native baseline median by ~29% (median of [cold_0, warm_1,
+    # warm_2] discards the cold fork). Fork counts stay explicit in every
+    # stored record and evaluate_verdict pins fork-completeness, so existing
+    # gates are unaffected by the new default.
+    parser.add_argument("--forks", type=int, default=3,
+                        help="sandboxed runs per side (median reported; "
+                        "default 3 so the cold fork-0 page-cache outlier "
+                        "cannot skew the native baseline)")
     parser.add_argument("--run-timeout", type=float, default=120.0,
                         help="wall/CPU seconds per sandboxed program run")
     parser.add_argument("--compile-timeout", type=float, default=600.0,

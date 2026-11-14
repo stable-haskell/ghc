@@ -917,7 +917,10 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw new IllegalArgumentException("forkConfigured: cap " + cap);
     }
-    Fiber f = Fiber.newScheduledFiber(Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+    // W20-3: short-lived forkIO fibers reuse default-sized overflow banks
+    // from the capability pool when available (otherwise fresh).
+    Fiber f =
+        Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
     f.capId = cap;
     f.mask = parent.mask;
     f.scheduler = this;

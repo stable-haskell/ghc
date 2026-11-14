@@ -1444,7 +1444,9 @@ public final class MallocOps {
       boolean critical,
       boolean heapCriticalArmed,
       CriticalHeapLink heapCritical,
-      boolean verifiedErrnoFreeLeaf) {}
+      boolean verifiedErrnoFreeLeaf,
+      boolean touchesStdio,
+      boolean smallMemDirect) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -1504,23 +1506,59 @@ public final class MallocOps {
    * or pure integer/word result on a non-heap-allocator symbol. {@link
    * java.lang.invoke.MethodHandles#explicitCastArguments} narrows {@code
    * long} params by low-bit truncation (matching {@link #convertArgForRep}
-   * for in-range integer/word params) and sign-extends narrow signed
-   * returns (matching {@code int8}/{@code int16}/{@code int32}); the
-   * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
+   * for in-range integer/word params: {@code int16}/{@code word16} keep
+   * the low 16 bits, {@code int32}/{@code word32} the low 32 bits, {@code
+   * int8} and stack {@code word8} the low 8 bits; GP-register {@code word8}
+   * params take the {@code char}-carrier pre-filter below so bits 8..15
+   * never leak through) and sign-extends narrow signed returns (matching
+   * {@code int8}/{@code int16}/{@code int32}). Unsigned narrow returns
+   * ({@code word8}/{@code word16}/{@code word32}) are zero-extended inside
+   * this handle via {@link java.lang.invoke.MethodHandles#filterReturnValue},
+   * so every consumer — including the verified-leaf {@code ConstantCallSite}
+   * direct binding, which bypasses the {@code invokeForeignPlan<N>L} mask —
+   * observes canonical values. The per-call {@code & wordResMask} in {@code
+   * invokeForeignPlan<N>L} stays as a (now idempotent) second layer.
    * Catalog #18: arities {@code 0..6} share one adapter.
    */
   private static char maskWord8GpToChar(long v) {
     return (char) (v & 0xffL);
   }
 
+  // W20-HF1: zero-extension filters for unsigned narrow returns. Applied
+  // inside the cached unboxed handle (see {@link #unboxedMhFor}) so the
+  // verified-leaf direct binding observes canonical values. Kept as named
+  // static methods (not lambdas) so HotSpot C2 folds the
+  // filterReturnValue combinator into a single zero-extending register
+  // move (uxtb/uxth/uxtw) through the ConstantCallSite constant.
+  private static long maskWord8Long(long v) {
+    return v & 0xffL;
+  }
+
+  private static long maskWord16Long(long v) {
+    return v & 0xffffL;
+  }
+
+  private static long maskWord32Long(long v) {
+    return v & 0xffffffffL;
+  }
+
   private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_GP_TO_CHAR;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_LONG;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD16_LONG;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD32_LONG;
   static {
     try {
+      java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
       MH_MASK_WORD8_GP_TO_CHAR =
-          java.lang.invoke.MethodHandles.lookup().findStatic(
+          lk.findStatic(
               MallocOps.class,
               "maskWord8GpToChar",
               java.lang.invoke.MethodType.methodType(char.class, long.class));
+      java.lang.invoke.MethodType longToLong =
+          java.lang.invoke.MethodType.methodType(long.class, long.class);
+      MH_MASK_WORD8_LONG = lk.findStatic(MallocOps.class, "maskWord8Long", longToLong);
+      MH_MASK_WORD16_LONG = lk.findStatic(MallocOps.class, "maskWord16Long", longToLong);
+      MH_MASK_WORD32_LONG = lk.findStatic(MallocOps.class, "maskWord32Long", longToLong);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -1562,8 +1600,35 @@ public final class MallocOps {
       for (int i = 0; i < arity; i++) {
         params[segSlots + i] = long.class;
       }
-      return java.lang.invoke.MethodHandles.explicitCastArguments(
-          h, java.lang.invoke.MethodType.methodType(long.class, params));
+      java.lang.invoke.MethodHandle adapted =
+          java.lang.invoke.MethodHandles.explicitCastArguments(
+              h, java.lang.invoke.MethodType.methodType(long.class, params));
+      // W20-HF1: zero-extend unsigned narrow returns inside the cached
+      // handle. explicitCastArguments sign-extends the signed narrow
+      // carriers (byte -> long, short -> long, int -> long), which is
+      // correct for signed int8/int16/int32 but wrong for unsigned
+      // word8 (JAVA_BYTE carrier at gpIndex -1) and word32 (JAVA_INT
+      // carrier) with the sign bit set. word16 rides the JAVA_CHAR
+      // carrier, which already zero-extends; its mask below is a
+      // canonicalizing no-op kept for uniformity. The mask lives here —
+      // not only in the invokeForeignPlan<N>L callers — so the
+      // verified-leaf ConstantCallSite direct binding (which bypasses
+      // those callers) observes canonical zero-extended values too.
+      // Audited rep closure: word8/word16/word32 are the only unsigned
+      // narrow reps (no "uint" spelling exists in MallocOps or
+      // Codegen.isIndyWordRep); 64-bit word/int/long/ulong/size/ssize
+      // reps need no mask.
+      java.lang.invoke.MethodHandle resFilter =
+          switch (resRep) {
+            case "word8" -> MH_MASK_WORD8_LONG;
+            case "word16" -> MH_MASK_WORD16_LONG;
+            case "word32" -> MH_MASK_WORD32_LONG;
+            default -> null;
+          };
+      if (resFilter != null) {
+        adapted = java.lang.invoke.MethodHandles.filterReturnValue(adapted, resFilter);
+      }
+      return adapted;
     } catch (Throwable ignored) {
       return null;
     }
@@ -1610,8 +1675,32 @@ public final class MallocOps {
    * #executePlan} fast paths invoke it directly with no {@link
    * CarrierFfiState} lookup and no errno publish/capture.
    */
-  static boolean planIsVerifiedLeaf(Object planObj) {
+  public static boolean planIsVerifiedLeaf(Object planObj) {
     return planObj instanceof DowncallPlan p && p.verifiedErrnoFreeLeaf();
+  }
+
+  /**
+   * W20-2: whether the plan may touch C stdio. Statically verified leaves
+   * are proven call/syscall/global-free (they cannot touch {@code FILE*}
+   * buffers), so they skip both {@link #markCStdioDirty} bumps; every other
+   * plan stays conservatively dirty.
+   */
+  public static boolean planTouchesStdio(Object planObj) {
+    return !(planObj instanceof DowncallPlan p) || p.touchesStdio();
+  }
+
+  /**
+   * W20-2: whether the plan's {@code memcmp}/{@code memcpy}/{@code
+   * memmove}/{@code memset} symbol resolves to genuine system libc and
+   * takes the pure-Java intrinsic (test observability).
+   */
+  public static boolean planSmallMemDirect(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.smallMemDirect();
+  }
+
+  /** W20-2: test-observable count of {@link #markCStdioDirty} bumps. */
+  public static long stdioDirtyCount() {
+    return CSTDIO_DIRTY_SEQ.get();
   }
 
   /**
@@ -1625,6 +1714,20 @@ public final class MallocOps {
     if (!(planObj instanceof DowncallPlan p) || !p.verifiedErrnoFreeLeaf()) {
       return null;
     }
+    return directUnboxedHandle(p, arity);
+  }
+
+  /**
+   * W20-2: the plan's pre-adapted unboxed handle for {@code arity} ({@code
+   * (MemorySegment, long x arity) -> long} on the capture-segment path,
+   * {@code (long x arity) -> long} on the verified-leaf capture-free path),
+   * or {@code null} when the plan carries no unboxed handle for the arity.
+   * Consumed by {@link FfiDowncallBootstrap} linkage and introspection.
+   */
+  public static java.lang.invoke.MethodHandle directUnboxedHandle(Object planObj, int arity) {
+    if (!(planObj instanceof DowncallPlan p)) {
+      return null;
+    }
     return switch (arity) {
       case 0 -> p.mh0L();
       case 1 -> p.mh1L();
@@ -1635,6 +1738,594 @@ public final class MallocOps {
       case 6 -> p.mh6L();
       default -> null;
     };
+  }
+
+  // ---------------------------------------------------------- W20-2 small mem intrinsics
+
+  /**
+   * W20-2: maximum byte count handled by the word-at-a-time small path.
+   * {@code Data.ByteString} invokes {@code memcmp}/{@code memcpy} 100,000+
+   * times on 1..18 byte k-mer keys; crossing FFM into libc for 8 bytes
+   * wastes ~95% of the call in transition overhead.
+   */
+  static final int SMALL_MEM_MAX = 64;
+
+  /** W20-2: libc symbols answered in pure Java, never via a downcall. */
+  private static final java.util.Set<String> SMALL_MEM_SYMBOLS =
+      java.util.Set.of("memcmp", "bcmp", "memcpy", "memmove", "memset");
+
+  /** W20-2: whether {@code cleanSym} names a pure-Java small-mem intrinsic. */
+  static boolean isSmallMemIntrinsic(String cleanSym) {
+    return cleanSym != null && SMALL_MEM_SYMBOLS.contains(cleanSym);
+  }
+
+  /**
+   * W20-2: whether {@code targetSeg} is the genuine system-libc resolution
+   * of {@code name}: {@code defaultLookup()} resolves the name to the same
+   * address. A user library that merely re-exports libc (the native linker's
+   * dependency scope makes every user library "contain" libc symbols) does
+   * not disqualify the genuine address; a user library that defines its own
+   * divergent symbol does (its address differs, so the legacy path calls
+   * the user's code, exactly like the Wave12 shadow stub).
+   */
+  private static boolean resolvesToDefaultLibc(
+      String name, java.lang.foreign.MemorySegment targetSeg) {
+    if (name == null || name.isEmpty() || targetSeg == null) {
+      return false;
+    }
+    try {
+      java.util.Optional<java.lang.foreign.MemorySegment> def =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find(name);
+      return def.isPresent() && def.get().address() == targetSeg.address();
+    } catch (Throwable ignored) {
+      return false;
+    }
+  }
+
+  /**
+   * W20-2: pure-Java {@code memcmp}/{@code bcmp}/{@code memcpy}/{@code
+   * memmove}/{@code memset} for genuine (unshadowed {@code defaultLookup()})
+   * libc symbols, or {@link #HEAP_CRITICAL_MISS} for a clean fallback to the
+   * heap-critical/legacy downcall path with bit-identical behavior.
+   *
+   * <p>The intrinsic runs only for fully validated in-bounds spans over
+   * {@link NativeSegment}, {@link ByteArray}, or {@code STATIC} {@link Addr}
+   * carriers ({@code [off, off + n)} validated identically on the small and
+   * bulk paths): any doubt — shadowed/user-library symbol, dynamic target,
+   * fd-ordering plan, unsupported carrier (raw absolute addresses, lifted
+   * cells, non-pointer objects), closed owner, frozen destination, static
+   * destination, overrun span, or negative length — misses so the exact
+   * legacy path below runs. Native/STATIC overruns and NULL dereferences
+   * fail closed ({@link IndexOutOfBoundsException}) instead of running an
+   * unsafe libc over-read; {@link ByteArray} overruns miss (the legacy
+   * path's historical over-read behavior is preserved).
+   *
+   * <p>{@code n == 0} answers without dereferencing (0 for compare, the
+   * destination for copy/fill), matching C. Small spans ({@code n <= 64})
+   * run word-at-a-time ({@code JAVA_LONG_UNALIGNED} with {@code
+   * Long.reverseBytes} on little-endian for lexicographic unsigned {@code
+   * memcmp}, load-first {@code memmove} for overlap safety, word {@code
+   * memset}); larger spans delegate to the bulk {@code
+   * MemorySegment.mismatch}/{@code copy}/{@code fill} path when both spans
+   * are segment-backed, else a word loop over the same validated lanes.
+   * The intrinsic never touches errno (libc {@code mem*} never does) and
+   * never marks C stdio: the values and refusals are identical with zero
+   * FFM transitions.
+   */
+  private static Object trySmallMemIntrinsic(
+      DowncallPlan plan, String symbol, String cleanSym, Object[] args) {
+    if (!plan.smallMemDirect() || plan.fdOrdering() || plan.isCapiPrintf()) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (plan.arity() != 3) {
+      return HEAP_CRITICAL_MISS;
+    }
+    int si = plan.startIdx();
+    if (args == null || args.length < si + 3 || !(args[si + 2] instanceof Number nn)) {
+      return HEAP_CRITICAL_MISS;
+    }
+    long n = nn.longValue();
+    if (n < 0L) {
+      return HEAP_CRITICAL_MISS;
+    }
+    String[] reps = plan.rawArgReps();
+    if (reps == null || reps.length < si + 3) {
+      return HEAP_CRITICAL_MISS;
+    }
+    if (!isHeapCriticalAddrRep(reps[si]) || !isPureIntWordRep(reps[si + 2])) {
+      return HEAP_CRITICAL_MISS;
+    }
+    String resRep = plan.resRep();
+    switch (cleanSym) {
+      case "memcmp", "bcmp" -> {
+        if (!isHeapCriticalAddrRep(reps[si + 1]) || !isPureIntWordRep(resRep)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        if (n == 0L) {
+          return 0L;
+        }
+        SmallSpan s0 = smallReadSpan(args[si], n);
+        SmallSpan s1 = smallReadSpan(args[si + 1], n);
+        if (s0 == null || s1 == null) {
+          return HEAP_CRITICAL_MISS;
+        }
+        int cmp = smallMemcmp(s0, s1, n);
+        smallFence(s0);
+        smallFence(s1);
+        return (long) cmp & plan.wordResMask();
+      }
+      case "memcpy", "memmove" -> {
+        if (!isHeapCriticalAddrRep(reps[si + 1])) {
+          return HEAP_CRITICAL_MISS;
+        }
+        boolean wantAddr = "addr".equals(resRep);
+        if (!wantAddr && !"void".equals(resRep)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        Object dst = args[si];
+        if (n == 0L) {
+          if (wantAddr) {
+            return dst instanceof Addr a ? a : HEAP_CRITICAL_MISS;
+          }
+          return null;
+        }
+        if (wantAddr && !(dst instanceof Addr)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        SmallSpan d = smallWriteSpan(dst, n);
+        SmallSpan s = smallReadSpan(args[si + 1], n);
+        if (d == null || s == null) {
+          return HEAP_CRITICAL_MISS;
+        }
+        smallMemmove(d, s, n);
+        smallFence(d);
+        smallFence(s);
+        if (wantAddr) {
+          return dst;
+        }
+        return null;
+      }
+      case "memset" -> {
+        if (!isPureIntWordRep(reps[si + 1])) {
+          return HEAP_CRITICAL_MISS;
+        }
+        if (!(args[si + 1] instanceof Number cn)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        // C unsigned-char conversion of the fill value.
+        byte c = (byte) (cn.longValue() & 0xFFL);
+        boolean wantAddr = "addr".equals(resRep);
+        if (!wantAddr && !"void".equals(resRep)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        Object dst = args[si];
+        if (n == 0L) {
+          if (wantAddr) {
+            return dst instanceof Addr a ? a : HEAP_CRITICAL_MISS;
+          }
+          return null;
+        }
+        if (wantAddr && !(dst instanceof Addr)) {
+          return HEAP_CRITICAL_MISS;
+        }
+        SmallSpan d = smallWriteSpan(dst, n);
+        if (d == null) {
+          return HEAP_CRITICAL_MISS;
+        }
+        smallMemset(d, c, n);
+        smallFence(d);
+        if (wantAddr) {
+          return dst;
+        }
+        return null;
+      }
+      default -> {
+        return HEAP_CRITICAL_MISS;
+      }
+    }
+  }
+
+  /**
+   * W20-2: validated readable span of at least {@code n} bytes, or {@code
+   * null} to miss back to the legacy path. Native/STATIC spans overrun or
+   * NULL with {@code n > 0} fail closed; every other doubt (closed owner,
+   * frozen is fine for reads, unsupported carrier, raw absolute address,
+   * overrun heap array) misses so legacy behavior runs bit-identically.
+   */
+  private static SmallSpan smallReadSpan(Object arg, long n) {
+    if (arg == null) {
+      throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+    }
+    if (arg instanceof Addr a) {
+      return switch (a.profile()) {
+        case NATIVE -> {
+          if (!(a.owner instanceof NativeSegment ns)) {
+            throw new IllegalStateException("REFUSED: mem* NATIVE Addr without a segment");
+          }
+          if (ns.isClosed()) {
+            yield null;
+          }
+          long size = ns.byteSize();
+          long tok = a.token;
+          if (tok < 0L || tok > size) {
+            throw new IndexOutOfBoundsException("REFUSED: mem* base outside its segment");
+          }
+          if (n > size - tok) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: mem* range [" + tok + ", " + (tok + n) + ") over span " + size);
+          }
+          try {
+            ns.markNativeTouched();
+          } catch (RuntimeException ignored) {
+          }
+          yield new SmallSpan(ns, ns.segment().asSlice(tok, n), 0L, null, null, n);
+        }
+        case STATIC -> {
+          if (!(a.owner instanceof byte[] bytes)) {
+            throw new IllegalStateException("REFUSED: mem* STATIC Addr without bytes");
+          }
+          long tok = a.token;
+          if (tok < 0L || tok > bytes.length) {
+            throw new IndexOutOfBoundsException("REFUSED: mem* base outside its literal");
+          }
+          // The NUL terminator one past the payload reads as 0 (C string
+          // semantics); anything past it fails closed.
+          long avail = (long) bytes.length - tok + 1L;
+          if (n > avail) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: mem* range over STATIC span " + bytes.length);
+          }
+          yield SmallSpan.ofBytes(bytes, tok, n);
+        }
+        case PURE -> {
+          if (a.token == 0L) {
+            throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+          }
+          // Raw absolute address: unbounded span, legacy FFI shape. Miss so
+          // the legacy path performs the identical raw access.
+          yield null;
+        }
+        default -> {
+          // MANAGED (no machine bytes): miss; the legacy converter refuses
+          // loudly with the identical diagnostic.
+          yield null;
+        }
+      };
+    }
+    if (arg instanceof ByteArray ba) {
+      long len = ba.length();
+      if (n > len) {
+        return null;
+      }
+      return SmallSpan.ofByteArray(ba, n);
+    }
+    // HsArray/StablePtr/raw segments: miss; legacy converts or refuses.
+    return null;
+  }
+
+  /**
+   * W20-2: validated writable span of at least {@code n} bytes, or {@code
+   * null} to miss back to the legacy path. Frozen destinations, {@code
+   * STATIC} literals, and NULL with {@code n > 0} miss (legacy preserves
+   * its exact historical behavior there); native overruns fail closed.
+   */
+  private static SmallSpan smallWriteSpan(Object arg, long n) {
+    if (arg == null) {
+      throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+    }
+    if (arg instanceof Addr a) {
+      return switch (a.profile()) {
+        case NATIVE -> {
+          if (!(a.owner instanceof NativeSegment ns)) {
+            throw new IllegalStateException("REFUSED: mem* NATIVE Addr without a segment");
+          }
+          if (ns.isClosed()) {
+            yield null;
+          }
+          long size = ns.byteSize();
+          long tok = a.token;
+          if (tok < 0L || tok > size) {
+            throw new IndexOutOfBoundsException("REFUSED: mem* base outside its segment");
+          }
+          if (n > size - tok) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: mem* range [" + tok + ", " + (tok + n) + ") over span " + size);
+          }
+          try {
+            ns.markNativeTouched();
+          } catch (RuntimeException ignored) {
+          }
+          yield new SmallSpan(ns, ns.segment().asSlice(tok, n), 0L, null, null, n);
+        }
+        case STATIC -> {
+          // Immutable literal: miss; legacy keeps its exact shape (an
+          // arena-copy write that callers discard).
+          yield null;
+        }
+        case PURE -> {
+          if (a.token == 0L) {
+            throw new IndexOutOfBoundsException("REFUSED: mem* over NULL with n=" + n);
+          }
+          // Raw absolute address: unbounded span, legacy FFI shape. Miss so
+          // the legacy path performs the identical raw access.
+          yield null;
+        }
+        default -> {
+          // MANAGED: miss; legacy refuses loudly.
+          yield null;
+        }
+      };
+    }
+    if (arg instanceof ByteArray ba) {
+      if (ba.isFrozen()) {
+        return null;
+      }
+      long len = ba.length();
+      if (n > len) {
+        return null;
+      }
+      return SmallSpan.ofByteArray(ba, n);
+    }
+    return null;
+  }
+
+  /**
+   * W20-2: one validated span for the small-mem intrinsics. Exactly one of
+   * the carriers is set: a native slice ({@code ns} + {@code seg}), a
+   * static literal ({@code bytes} + {@code base}, NUL-terminated reads), or
+   * a heap array ({@code ba}). The span covers at least {@code len} bytes
+   * from its base; every accessor fails closed past it.
+   */
+  private static final class SmallSpan {
+    final NativeSegment ns;
+    final java.lang.foreign.MemorySegment seg;
+    final long base;
+    final byte[] bytes;
+    final ByteArray ba;
+    final long len;
+
+    SmallSpan(
+        NativeSegment ns,
+        java.lang.foreign.MemorySegment seg,
+        long base,
+        byte[] bytes,
+        ByteArray ba,
+        long len) {
+      this.ns = ns;
+      this.seg = seg;
+      this.base = base;
+      this.bytes = bytes;
+      this.ba = ba;
+      this.len = len;
+    }
+
+    static SmallSpan ofBytes(byte[] bytes, long base, long n) {
+      return new SmallSpan(
+          null, java.lang.foreign.MemorySegment.ofArray(bytes), base, bytes, null, n);
+    }
+
+    static SmallSpan ofByteArray(ByteArray ba, long n) {
+      return new SmallSpan(null, null, 0L, null, ba, n);
+    }
+
+    byte get(long i) {
+      if (i < 0L || i >= len) {
+        throw new IndexOutOfBoundsException("mem* span read past " + len + ": " + i);
+      }
+      if (ba != null) {
+        return ba.readInt8((int) i);
+      }
+      if (bytes != null) {
+        long at = base + i;
+        if (at == bytes.length) {
+          return 0;
+        }
+        return bytes[(int) at];
+      }
+      return seg.get(java.lang.foreign.ValueLayout.JAVA_BYTE, base + i);
+    }
+
+    void set(long i, byte v) {
+      if (i < 0L || i >= len) {
+        throw new IndexOutOfBoundsException("mem* span write past " + len + ": " + i);
+      }
+      if (ba != null) {
+        ba.writeInt8((int) i, v);
+        return;
+      }
+      if (bytes != null) {
+        throw new IllegalStateException("REFUSED: mem* write to a STATIC span");
+      }
+      seg.set(java.lang.foreign.ValueLayout.JAVA_BYTE, base + i, v);
+    }
+
+    long getWord(long i) {
+      if (i < 0L || i + 8L > len) {
+        throw new IndexOutOfBoundsException("mem* span word read past " + len + ": " + i);
+      }
+      if (ba != null) {
+        return ba.readInt64((int) i);
+      }
+      if (bytes != null) {
+        long at = base + i;
+        long w = 0L;
+        for (int k = 0; k < 8; k++) {
+          long b;
+          if (at + k == bytes.length) {
+            b = 0L;
+          } else {
+            b = bytes[(int) (at + k)] & 0xFFL;
+          }
+          w |= b << (k * 8);
+        }
+        return w;
+      }
+      return seg.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, base + i);
+    }
+
+    void setWord(long i, long w) {
+      if (i < 0L || i + 8L > len) {
+        throw new IndexOutOfBoundsException("mem* span word write past " + len + ": " + i);
+      }
+      if (ba != null) {
+        ba.writeInt64((int) i, w);
+        return;
+      }
+      if (bytes != null) {
+        // Byte-array carriers are read-only in this intrinsic (writes only
+        // ever target native or ByteArray spans); fail closed loudly.
+        throw new IllegalStateException("REFUSED: mem* write to a STATIC span");
+      }
+      seg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, base + i, w);
+    }
+
+    /**
+     * Bulk segment view of {@code [0, n)}, or {@code null} when this span
+     * has no backing segment for the whole range (heap array, or a static
+     * read covering the NUL terminator).
+     */
+    java.lang.foreign.MemorySegment bulkView(long n) {
+      if (ba != null || seg == null || n > len) {
+        return null;
+      }
+      if (bytes != null && base + n > bytes.length) {
+        return null;
+      }
+      try {
+        return seg.asSlice(base, n);
+      } catch (RuntimeException e) {
+        return null;
+      }
+    }
+  }
+
+  /** Keep a native owner reachable across the pure-Java span operation. */
+  private static void smallFence(SmallSpan s) {
+    if (s != null && s.ns != null) {
+      java.lang.ref.Reference.reachabilityFence(s.ns);
+    }
+    if (s != null && s.bytes != null) {
+      java.lang.ref.Reference.reachabilityFence(s.bytes);
+    }
+    if (s != null && s.ba != null) {
+      java.lang.ref.Reference.reachabilityFence(s.ba);
+    }
+  }
+
+  /**
+   * W20-2: lexicographic unsigned {@code memcmp} over two validated spans:
+   * negative when {@code s0 < s1}, zero when equal, positive when greater
+   * (the first differing unsigned byte's difference, exactly like C).
+   */
+  private static int smallMemcmp(SmallSpan s0, SmallSpan s1, long n) {
+    java.lang.foreign.MemorySegment v0 = s0.bulkView(n);
+    java.lang.foreign.MemorySegment v1 = s1.bulkView(n);
+    if (v0 != null && v1 != null && n > SMALL_MEM_MAX) {
+      long mm = java.lang.foreign.MemorySegment.mismatch(v0, 0L, n, v1, 0L, n);
+      if (mm < 0L) {
+        return 0;
+      }
+      return (v0.get(java.lang.foreign.ValueLayout.JAVA_BYTE, mm) & 0xFF)
+          - (v1.get(java.lang.foreign.ValueLayout.JAVA_BYTE, mm) & 0xFF);
+    }
+    boolean le = java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.LITTLE_ENDIAN;
+    long off = 0L;
+    long end = n & ~7L;
+    while (off < end) {
+      long w0 = s0.getWord(off);
+      long w1 = s1.getWord(off);
+      if (w0 != w1) {
+        if (le) {
+          w0 = Long.reverseBytes(w0);
+          w1 = Long.reverseBytes(w1);
+        }
+        int idx = Long.numberOfLeadingZeros(w0 ^ w1) >>> 3;
+        int shift = (7 - idx) * 8;
+        return (int) (((w0 >>> shift) & 0xFFL) - ((w1 >>> shift) & 0xFFL));
+      }
+      off += 8L;
+    }
+    while (off < n) {
+      int b0 = s0.get(off) & 0xFF;
+      int b1 = s1.get(off) & 0xFF;
+      if (b0 != b1) {
+        return b0 - b1;
+      }
+      off++;
+    }
+    return 0;
+  }
+
+  /**
+   * W20-2: overlap-safe {@code memmove} over validated spans (load-first for
+   * {@code n <= 64}, so {@code [off, off+n) -> [off+1, off+1+n)} copies
+   * exactly; bulk {@code MemorySegment.copy} past that, which already has
+   * {@code memmove} semantics).
+   */
+  private static void smallMemmove(SmallSpan d, SmallSpan s, long n) {
+    java.lang.foreign.MemorySegment vd = d.bulkView(n);
+    java.lang.foreign.MemorySegment vs = s.bulkView(n);
+    if (vd != null && vs != null && n > SMALL_MEM_MAX) {
+      java.lang.foreign.MemorySegment.copy(vs, 0L, vd, 0L, n);
+      return;
+    }
+    if (n <= SMALL_MEM_MAX) {
+      int m = (int) n;
+      long[] words = new long[(m + 7) >>> 3];
+      int wi = 0;
+      long off = 0L;
+      long end = n & ~7L;
+      while (off < end) {
+        words[wi++] = s.getWord(off);
+        off += 8L;
+      }
+      int tailStart = (int) off;
+      // Load the tail before any store: fully overlap-safe.
+      byte[] tail = new byte[m - tailStart];
+      for (int i = 0; i < tail.length; i++) {
+        tail[i] = s.get(tailStart + i);
+      }
+      off = 0L;
+      wi = 0;
+      while (off < end) {
+        d.setWord(off, words[wi++]);
+        off += 8L;
+      }
+      for (int i = 0; i < tail.length; i++) {
+        d.set(tailStart + i, tail[i]);
+      }
+      return;
+    }
+    long off = 0L;
+    long end = n & ~7L;
+    while (off < end) {
+      d.setWord(off, s.getWord(off));
+      off += 8L;
+    }
+    while (off < n) {
+      d.set(off, s.get(off));
+      off++;
+    }
+  }
+
+  /** W20-2: word {@code memset} over a validated span. */
+  private static void smallMemset(SmallSpan d, byte c, long n) {
+    java.lang.foreign.MemorySegment vd = d.bulkView(n);
+    if (vd != null && n > SMALL_MEM_MAX) {
+      vd.fill(c);
+      return;
+    }
+    long repeated = (c & 0xFFL) * 0x0101010101010101L;
+    long off = 0L;
+    long end = n & ~7L;
+    while (off < end) {
+      d.setWord(off, repeated);
+      off += 8L;
+    }
+    while (off < n) {
+      d.set(off, c);
+      off++;
+    }
   }
 
   /**
@@ -3176,7 +3867,10 @@ public final class MallocOps {
             freshCritical,
             heapArmed,
             new CriticalHeapLink(),
-            verifiedLeaf);
+            verifiedLeaf,
+            !verifiedLeaf,
+            isSmallMemIntrinsic(cleanSym)
+                && resolvesToDefaultLibc(cleanSym, targetSeg));
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -3293,11 +3987,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh1L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh1L().invokeExact(a0);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3357,11 +4051,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh2L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh2L().invokeExact(a0, a1);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3430,11 +4124,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh0L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh0L().invokeExact();
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3488,11 +4182,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh3L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh3L().invokeExact(a0, a1, a2);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3546,11 +4240,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh4L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh4L().invokeExact(a0, a1, a2, a3);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3604,11 +4298,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh5L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh5L().invokeExact(a0, a1, a2, a3, a4);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -3670,11 +4364,11 @@ public final class MallocOps {
     if (planObj instanceof DowncallPlan plan && plan.mh6L() != null) {
       // W16-1: verified leaf (capture-free critical handle): invoke
       // directly with no carrier lookup and no errno publish/capture.
+      // W20-2: verified leaves are proven call/syscall/global-free, so
+      // both markCStdioDirty bumps are elided (plan.touchesStdio == false).
       if (plan.verifiedErrnoFreeLeaf()) {
-        markCStdioDirty();
         try {
           long raw = (long) plan.mh6L().invokeExact(a0, a1, a2, a3, a4, a5);
-          markCStdioDirty();
           return raw & plan.wordResMask();
         } catch (Throwable t) {
           throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
@@ -4144,6 +4838,8 @@ public final class MallocOps {
               false,
               false,
               new CriticalHeapLink(),
+              false,
+              true,
               false);
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
@@ -4183,13 +4879,27 @@ public final class MallocOps {
         return fast;
       }
     }
+    // W20-2: pure-Java memcmp/bcmp/memcpy/memmove/memset for genuine libc
+    // symbols (strictly after the heap-critical path, so every Wave12
+    // hit/fallback assertion still observes the critical transition first).
+    // Any doubt misses to the legacy path bit-identically.
+    if (!fdOrdering) {
+      Object small = trySmallMemIntrinsic(plan, symbol, cleanSym, args);
+      if (small != HEAP_CRITICAL_MISS) {
+        return small;
+      }
+    }
     // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
     if (fdOrdering) {
       flushCStdioIfNeeded();
     }
     // P2-5: mark BEFORE the downcall so C code that prints and then
     // re-enters Haskell via an upcall is already dirty at upcall entry.
-    markCStdioDirty();
+    // W20-2: verified leaves cannot touch FILE* stdio (proven
+    // call/syscall/global-free), so both bumps are elided.
+    if (plan.touchesStdio()) {
+      markCStdioDirty();
+    }
     java.lang.invoke.MethodHandle spreaderMh = plan.spreaderMh();
     String resRep = plan.resRep();
     String[] rawArgReps = plan.rawArgReps();
@@ -4334,9 +5044,8 @@ public final class MallocOps {
         } else {
           setNativeErrno(postErrno);
         }
-      } else {
-        markCStdioDirty();
-      }
+      } // W20-2: verified leaves elide the post-call mark (touchesStdio
+      // == false: proven call/syscall/global-free, cannot touch FILE*).
       Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
       Object conv =
           libcHeap != null ? libcHeap : convertResultForRep(resRep, res, args, startIdx, arity);

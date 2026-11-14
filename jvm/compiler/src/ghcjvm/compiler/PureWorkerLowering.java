@@ -157,10 +157,17 @@ final class PureWorkerLowering {
    */
   static final String NO_PURE_WORKER_PROPERTY = "ghcjvm.noPureWorker";
 
-  /** Verdict for one same-module top-level {@code FUNCTION} closure. */
+  /**
+   * Verdict for one same-module top-level {@code FUNCTION} closure.
+   * {@code pureGuarded} (W20-4) marks a leaf whose body holds a guarded
+   * division or other abort-capable primop: its {@code $pure} worker takes
+   * a trailing {@code int[1]} abort cell and its root callsite runs the
+   * eager path when the flag is set (the same bailout contract as {@code
+   * $pureRec}, which carries its own cell).
+   */
   record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult,
-      boolean pureRec) {
-    static final Verdict NONE = new Verdict(false, false, false, false, false);
+      boolean pureRec, boolean pureGuarded) {
+    static final Verdict NONE = new Verdict(false, false, false, false, false, false);
   }
 
   /**
@@ -214,7 +221,27 @@ final class PureWorkerLowering {
      * {@code WORD}, any nonzero constant for {@code INT}), one same-lane
      * result. A zero divisor would raise, so only constants are total.
      */
-    DIVCONST
+    DIVCONST,
+    /**
+     * W20-4: guarded division (two same-lane args, one same-lane result).
+     * The divisor is checked nonzero before the divide and bails out to the
+     * shared abort block (which the root callsite turns into the normal
+     * explicit-stack path, so the standard RTS division-by-zero path runs
+     * with exact Haskell frames); a nonzero divisor executes the native
+     * divide inline. Signed lanes use {@code ldiv}/{@code lrem} (Java wraps
+     * {@code MIN_VALUE / -1} exactly like GHC, so no {@code -1} guard) and
+     * unsigned lanes use {@code Long.divideUnsigned}/{@code
+     * Long.remainderUnsigned}.
+     */
+    DIV,
+    /**
+     * W20-4: narrowing (one word-lane arg, one same-lane result of
+     * {@code bits} significant bits). {@code INT} lanes sign-extend
+     * ({@code (x << (64 - bits)) >> (64 - bits)}, matching {@code
+     * EmitterSupport.narrow} bit-for-bit) and {@code WORD} lanes
+     * zero-extend ({@code x & ((1L << bits) - 1)}).
+     */
+    NARROW
   }
 
   /** W16-5a: admission shape of one {@code $pure} primop. */
@@ -227,6 +254,36 @@ final class PureWorkerLowering {
   private static PrimDef bitop(Rep.Kind in, Rep.Kind out, int bits) {
     return new PrimDef(PrimCat.BITOP, in, Rep.Kind.INT, out, bits);
   }
+
+  private static PrimDef narrow(Rep.Kind lane, int bits) {
+    return new PrimDef(PrimCat.NARROW, lane, lane, lane, bits);
+  }
+
+  /**
+   * W20-4: an admitted two-result carry/overflow primop: two same-lane args
+   * and two word-lane results, bound by a {@code multi} unboxed-tuple
+   * {@code case} (never in value position). Lanes mirror the authoritative
+   * {@code Spec} shapes in {@code Primops} exactly (note {@code subWordC#}'s
+   * borrow-out is {@code INT}, and {@code plusWord2#}'s high carry comes
+   * first, matching {@code WordArithmeticFamily}).
+   */
+  private record MultiDef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out0, Rep.Kind out1) {}
+
+  /** W20-4: every two-result carry/overflow primop admitted in {@code $pure} multi cases. */
+  private static final Map<String, MultiDef> MULTI_OPS = Map.of(
+      "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
+      "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
+      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
+
+  /**
+   * W20-4: unsigned guarded-division primops (the signed ones use {@code
+   * ldiv}/{@code lrem}). Every name here must have a {@code DIV} entry in
+   * {@code PURE_PRIMOPS}.
+   */
+  private static final Set<String> DIV_UNSIGNED =
+      Set.of("quotWord#", "remWord#", "quotWord64#", "remWord64#");
 
   /**
    * W16-5a: every total scalar primop admitted in {@code $pure} workers.
@@ -247,8 +304,13 @@ final class PureWorkerLowering {
    *   {@code byteSwap16#}, {@code bitReverse32#}, ...) use the
    *   {@code WordFamily} mask-then-operate semantics, reproduced bit-for-bit
    *   in the emitter below.</li>
-   *   <li>Division, remainder, and overflow-carry primops stay rejected (a
-   *   zero divisor would raise, which needs the explicit-stack path).</li>
+   *   <li>W20-4: guarded division ({@code DIV}) checks the divisor nonzero
+   *   and bails out to the shared abort block (the root callsite runs the
+   *   normal explicit-stack path, so the standard RTS division-by-zero path
+   *   executes with exact Haskell frames); only {@code MULTI_OPS} overflow
+   *   primops and the simultaneous {@code quotRem} pairs stay out of value
+   *   position (multi-result primops bind only through {@code multi}
+   *   unboxed-tuple cases).</li>
    * </ul>
    */
   private static final Map<String, PrimDef> PURE_PRIMOPS = Map.ofEntries(
@@ -267,6 +329,52 @@ final class PureWorkerLowering {
           def(PrimCat.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       Map.entry("uncheckedIShiftRL#",
           def(PrimCat.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("andI#",
+          def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("orI#",
+          def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("xorI#",
+          def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("notI#",
+          def(PrimCat.NEGNOT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("and#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("or#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("xor#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("not#",
+          def(PrimCat.NEGNOT, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("uncheckedShiftL#",
+          def(PrimCat.SHIFT, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("uncheckedShiftRL#",
+          def(PrimCat.SHIFT, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("quotInt#",
+          def(PrimCat.DIV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("remInt#",
+          def(PrimCat.DIV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("quotWord#",
+          def(PrimCat.DIV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("remWord#",
+          def(PrimCat.DIV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("quotInt64#",
+          def(PrimCat.DIV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("remInt64#",
+          def(PrimCat.DIV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("quotWord64#",
+          def(PrimCat.DIV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("remWord64#",
+          def(PrimCat.DIV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("int2Word#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("word2Int#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("chr#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ord#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("narrow8Int#", narrow(Rep.Kind.INT, 8)),
+      Map.entry("narrow16Int#", narrow(Rep.Kind.INT, 16)),
+      Map.entry("narrow32Int#", narrow(Rep.Kind.INT, 32)),
+      Map.entry("narrow8Word#", narrow(Rep.Kind.WORD, 8)),
+      Map.entry("narrow16Word#", narrow(Rep.Kind.WORD, 16)),
+      Map.entry("narrow32Word#", narrow(Rep.Kind.WORD, 32)),
       Map.entry("plusInt64#",
           def(PrimCat.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
       Map.entry("subInt64#",
@@ -411,25 +519,29 @@ final class PureWorkerLowering {
       Map.entry("fnmaddFloat#",
           new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
       Map.entry("fnmsubFloat#",
-          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0)),
-      // W19-1: constant-divisor quot/rem (the divisor literal is checked in
-      // Scan.primOp; the emitter lowers via EmitterSupport magic/pow2).
-      Map.entry("quotInt#",
-          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
-      Map.entry("remInt#",
-          def(PrimCat.DIVCONST, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+          new PrimDef(PrimCat.FMA, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.FLOAT, 0))
       // Note: quotRemInt#/quotRemWord# stay refused (two results; the value
       // evaluator lowers exactly one stack value).
-      Map.entry("quotWord#",
-          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
-      Map.entry("remWord#",
-          def(PrimCat.DIVCONST, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)));
+      //
+      // W19-1/W20-4 union: the INT/WORD quot/rem keys stay single DIV
+      // entries (general guarded division). A site whose divisor is a pure
+      // constant takes the W19-1 DIVCONST magic path instead (total, no
+      // abort cell): Scan.primOp skips the abort-cell flag and
+      // Emitter.primOp routes to constDiv. The old per-key DIVCONST entries
+      // were removed: duplicate keys crash Map.ofEntries at class init.
+      );
 
   /** W16-5a: binary lane-preserving primop to JVM arithmetic/bitop. */
   private static final Map<String, Consumer<CodeBuilder>> BINARY_EMIT = Map.ofEntries(
       Map.entry("+#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
       Map.entry("-#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
       Map.entry("*#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
+      Map.entry("andI#", (Consumer<CodeBuilder>) CodeBuilder::land),
+      Map.entry("orI#", (Consumer<CodeBuilder>) CodeBuilder::lor),
+      Map.entry("xorI#", (Consumer<CodeBuilder>) CodeBuilder::lxor),
+      Map.entry("and#", (Consumer<CodeBuilder>) CodeBuilder::land),
+      Map.entry("or#", (Consumer<CodeBuilder>) CodeBuilder::lor),
+      Map.entry("xor#", (Consumer<CodeBuilder>) CodeBuilder::lxor),
       Map.entry("plusInt64#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
       Map.entry("subInt64#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
       Map.entry("timesInt64#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
@@ -440,11 +552,18 @@ final class PureWorkerLowering {
       Map.entry("or64#", (Consumer<CodeBuilder>) CodeBuilder::lor),
       Map.entry("xor64#", (Consumer<CodeBuilder>) CodeBuilder::lxor));
 
-  /** W16-5a: shift primop to JVM shift (the count is narrowed to int first). */
+  /**
+   * W16-5a: shift primop to JVM shift (the count is narrowed to int first).
+   * W20-4: raw {@code lshl}/{@code lshr}/{@code lushr} exactly like {@code
+   * EmitterSupport.shift}, so counts {@code >= 64} or negative mask by
+   * {@code & 63} bit-for-bit identically in both paths.
+   */
   private static final Map<String, Consumer<CodeBuilder>> SHIFT_EMIT = Map.of(
       "uncheckedIShiftL#", CodeBuilder::lshl,
       "uncheckedIShiftRA#", CodeBuilder::lshr,
       "uncheckedIShiftRL#", CodeBuilder::lushr,
+      "uncheckedShiftL#", CodeBuilder::lshl,
+      "uncheckedShiftRL#", CodeBuilder::lushr,
       "uncheckedIShiftL64#", CodeBuilder::lshl,
       "uncheckedIShiftRA64#", CodeBuilder::lshr,
       "uncheckedIShiftRL64#", CodeBuilder::lushr,
@@ -508,9 +627,17 @@ final class PureWorkerLowering {
     // sites keep the register-based paths. The $pureRec emitter shares the
     // value evaluator, so candidates get the same gate.
     Map<String, Rep> bodyLane = new LinkedHashMap<>();
+    // W20-4: whether the body holds a guarded division (or any future
+    // abort-capable primop). Admitted DIVs always set the flag during the
+    // same probe, so no second walk is needed; the flag is only consulted
+    // for leaves (a $pureRec worker carries its own abort cell anyway).
+    Map<String, Boolean> guarded = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       Scan probe = new Scan(fns, pure, conFields);
       bodyLane.put(e.getKey(), probe.laneOf(e.getValue().body(), probe.scopeFor(e.getValue())));
+      Scan admit = new Scan(fns, pure, conFields);
+      admit.expr(e.getValue().body(), admit.scopeFor(e.getValue()), new HashSet<>());
+      guarded.put(e.getKey(), admit.sawGuarded);
     }
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       if (!leaf.get(e.getKey())) {
@@ -525,7 +652,10 @@ final class PureWorkerLowering {
     Map<String, Boolean> rec = pureRecScc(fns, callers, pure, leaf, sig, bodyLane, blocked, conFields);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
-      out.put(k, new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), rec.get(k)));
+      // W20-4: a guarded leaf needs the abort cell exactly when it is
+      // emitted as a $pure worker (a $pureRec member carries its own cell).
+      boolean g = Boolean.TRUE.equals(leaf.get(k)) && Boolean.TRUE.equals(guarded.get(k));
+      out.put(k, new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), rec.get(k), g));
     }
     return out;
   }
@@ -848,12 +978,85 @@ final class PureWorkerLowering {
     }
   }
 
+  /**
+   * W19-1/W20-4 union: word value of a numeric literal, or null. Single
+   * shared implementation for Scan admission and Emitter routing so a DIV
+   * site is classified identically on both sides (const divisor takes the
+   * total DIVCONST magic path with no abort cell; anything else takes the
+   * guarded DIV path). FP literals carry raw bits; only the {@code number}
+   * kind feeds divisors.
+   */
+  static Long litWordOrNull(Lit l) {
+    if ("double".equals(l.kind())) {
+      if (l.bits() == null) {
+        return null;
+      }
+      try {
+        return Long.parseUnsignedLong(l.bits(), 16);
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if ("float".equals(l.kind())) {
+      if (l.bits() == null) {
+        return null;
+      }
+      try {
+        return Long.parseLong(l.bits(), 16);
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    if (!"number".equals(l.kind())) {
+      return null;
+    }
+    try {
+      if ("int".equals(l.type()) || "int64".equals(l.type())) {
+        return Long.parseLong(l.value());
+      }
+      if ("word".equals(l.type()) || "word64".equals(l.type())) {
+        return Long.parseUnsignedLong(l.value());
+      }
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * W19-1/W20-4 union: whether a DIV site takes the total DIVCONST path: an
+   * INT/WORD lane with a nonzero literal divisor (powers of two only on
+   * WORD lanes, where the emitter uses the shift/mask chain).
+   */
+  static boolean isConstDivisorSite(OpE op, PrimDef def) {
+    if (def.in0() != Rep.Kind.INT && def.in0() != Rep.Kind.WORD) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() != 2) {
+      return false;
+    }
+    Arg a = op.args().get(1);
+    if (!(a instanceof LitArg la) || la.lit() == null) {
+      return false;
+    }
+    Long w = litWordOrNull(la.lit());
+    if (w == null || w == 0L) {
+      return false;
+    }
+    if (def.in0() == Rep.Kind.WORD) {
+      return Long.bitCount(w) == 1;
+    }
+    return true;
+  }
+
   /** One body scan: purity plus whether any call was seen. */
   private static final class Scan {
     final Map<String, Closure> fns;
     final Map<String, Boolean> pureNow;
     final Function<String, List<Rep>> conFields;
     boolean calls;
+    /** W20-4: whether an admitted guarded-division primop was seen. */
+    boolean sawGuarded;
 
     Scan(Map<String, Closure> fns, Map<String, Boolean> pureNow,
         Function<String, List<Rep>> conFields) {
@@ -1020,23 +1223,55 @@ final class PureWorkerLowering {
         return singleResult(fns.get(app.fun().key()));
       }
       if (e instanceof CaseE c) {
-        // W19-1: thread the case binder and alt binders like kase does.
-        // Without this, any arm referencing a case-bound temporary (the
-        // normal shape of a multi-op FP chain) yields a null lane and the
-        // leaf gate drops an otherwise verdict-pure closure.
+        // W20-4: a multi case binds both carry results before taking the
+        // alternative body lane (the scrutinee itself has no value lane).
+        if (multiAlt(c) != null) {
+          return multiLane(c, scope);
+        }
+        // Bind the case binder and alt binders before taking each
+        // alternative body lane, mirroring the admission gate. W19-1: thread
+        // the case binder and alt binders like kase does — without this, any
+        // arm referencing a case-bound temporary (the normal shape of a
+        // multi-op FP chain) yields a null lane and the leaf gate drops an
+        // otherwise verdict-pure closure. W20-4: prefer the scrutinee lane
+        // for the case binder when known (a pass-through body such as
+        // {@code case f x of r -> r} otherwise loses its lane and needlessly
+        // poisons the enclosing worker), falling back to the declared rep.
+        Rep scrutLane = laneOf(c.scrut(), scope);
         Rep lane = null;
         for (Alt a : c.alts()) {
           Map<String, Rep> inner = new LinkedHashMap<>(scope);
           if (c.binder() != null && c.binder().reps() != null
               && c.binder().reps().size() == 1
               && !c.binder().reps().get(0).isVoid()) {
-            inner.put(c.binder().id().key(), c.binder().reps().get(0));
+            inner.put(c.binder().id().key(),
+                scrutLane != null ? scrutLane : c.binder().reps().get(0));
           }
           if (a.binders() != null) {
-            for (Binder b : a.binders()) {
-              if (b.reps() != null && b.reps().size() == 1
-                  && !b.reps().get(0).isVoid()) {
-                inner.put(b.id().key(), b.reps().get(0));
+            boolean boundByCon = false;
+            if ("data".equals(a.c()) && a.con() != null) {
+              List<Rep> fields = conFields.apply(a.con().key());
+              if (fields != null && fields.size() == a.binders().size()) {
+                boundByCon = true;
+                for (int i = 0; i < fields.size(); i++) {
+                  Rep f = fields.get(i);
+                  List<Rep> breps = a.binders().get(i).reps();
+                  if (f != null && !f.isVoid() && breps != null && breps.size() == 1
+                      && !breps.get(0).isVoid() && breps.get(0).isRef() == f.isRef()) {
+                    inner.put(a.binders().get(i).id().key(), breps.get(0));
+                  }
+                }
+              }
+            }
+            if (!boundByCon) {
+              // W19-1: thread alt binders by declared rep (covers default /
+              // literal alts and data alts with unknown constructors, so
+              // multi-op FP chains keep their lanes).
+              for (Binder b : a.binders()) {
+                if (b.reps() != null && b.reps().size() == 1
+                    && !b.reps().get(0).isVoid()) {
+                  inner.put(b.id().key(), b.reps().get(0));
+                }
               }
             }
           }
@@ -1178,14 +1413,14 @@ final class PureWorkerLowering {
       if (op.args() == null) {
         return false;
       }
-      return switch (def.cat()) {
-        case BINARY, CMP -> op.args().size() == 2
+      boolean ok = switch (def.cat()) {
+        case BINARY, CMP, DIV -> op.args().size() == 2
             && argKind(op.args().get(0), scope) == def.in0()
             && argKind(op.args().get(1), scope) == def.in1();
         case SHIFT -> op.args().size() == 2
             && argKind(op.args().get(0), scope) == def.in0()
             && argKind(op.args().get(1), scope) == Rep.Kind.INT;
-        case CONV, NEGNOT, BITOP -> op.args().size() == 1
+        case CONV, NEGNOT, BITOP, NARROW -> op.args().size() == 1
             && argKind(op.args().get(0), scope) == def.in0();
         case FMA -> op.args().size() == 3
             && argKind(op.args().get(0), scope) == def.in0()
@@ -1195,6 +1430,140 @@ final class PureWorkerLowering {
             && argKind(op.args().get(0), scope) == def.in0()
             && isPureConstDivisor(op.args().get(1), def.in0());
       };
+      // W20-4: a guarded division needs the worker abort channel; record it
+      // so the verdict can select the abort-carrying $pure shape (a $pureRec
+      // worker carries its own cell, so the flag is harmless there).
+      // W19-1/W20-4 union: a DIV site with a pure-const divisor takes the
+      // total DIVCONST path (no abort cell needed) — skip the flag exactly
+      // when Emitter.primOp will route to constDiv (same shared predicate).
+      if (ok && def.cat() == PrimCat.DIV && !isConstDivisorSite(op, def)) {
+        sawGuarded = true;
+      }
+      return ok;
+    }
+
+    /**
+     * W20-4: the operative alternative of a {@code multi} unboxed-tuple
+     * case over an admitted two-result carry primop, or null when the shape
+     * is anything else. Mirrors the eager {@code bindAndDispatch} multi arm
+     * (which dispatches to the last alternative): real GHC output carries
+     * exactly one {@code data} alternative for the {@code (##)} tuple.
+     */
+    Alt multiAlt(CaseE c) {
+      if (c.altType() == null || !"multi".equals(c.altType().t())) {
+        return null;
+      }
+      if (!(c.scrut() instanceof OpE op)
+          || !"primop".equals(op.op().k())
+          || !MULTI_OPS.containsKey(op.op().name())) {
+        return null;
+      }
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c())) {
+        return null;
+      }
+      return a;
+    }
+
+    /** W20-4: validate an admitted multi primop scrutinee and its binders. */
+    MultiDef multiScrut(OpE op, Alt a, Map<String, Rep> scope) {
+      MultiDef md = MULTI_OPS.get(op.op().name());
+      if (md == null) {
+        return null;
+      }
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (argKind(op.args().get(0), scope) != md.in0()
+          || argKind(op.args().get(1), scope) != md.in1()) {
+        return null;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 2) {
+        return null;
+      }
+      Rep r0 = op.resultReps().get(0);
+      Rep r1 = op.resultReps().get(1);
+      if (r0 == null || r1 == null || r0.isVoid() || r1.isVoid()
+          || r0.kind() != md.out0() || r1.kind() != md.out1()) {
+        return null;
+      }
+      if (a.binders() == null || a.binders().size() != 2) {
+        return null;
+      }
+      for (int i = 0; i < 2; i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        Rep.Kind want = i == 0 ? md.out0() : md.out1();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+            || breps.get(0).kind() != want) {
+          return null;
+        }
+      }
+      return md;
+    }
+
+    /** W20-4: lane of an admitted multi scrutinee result by position. */
+    Rep multiRep(Rep.Kind kind) {
+      // The admitted MULTI_OPS table uses INT/WORD lanes only; anything else
+      // fails closed at the callers below.
+      return switch (kind) {
+        case INT -> Rep.INT;
+        case WORD -> Rep.WORD;
+        case INT64 -> Rep.INT64;
+        case WORD64 -> Rep.WORD64;
+        default -> null;
+      };
+    }
+
+    /**
+     * W20-4: admit a {@code multi} case over an admitted two-result carry
+     * primop: both results are evaluated words, so both binders join the
+     * evaluated scope and only the alternative body must be pure.
+     */
+    boolean multiCaseOk(CaseE c, Map<String, Rep> scope, Set<String> eval) {
+      Alt a = multiAlt(c);
+      if (a == null || !(c.scrut() instanceof OpE op)) {
+        return false;
+      }
+      MultiDef md = multiScrut(op, a, scope);
+      if (md == null) {
+        return false;
+      }
+      Rep b0 = multiRep(md.out0());
+      Rep b1 = multiRep(md.out1());
+      if (b0 == null || b1 == null) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      inner.put(a.binders().get(0).id().key(), b0);
+      innerEval.add(a.binders().get(0).id().key());
+      inner.put(a.binders().get(1).id().key(), b1);
+      innerEval.add(a.binders().get(1).id().key());
+      return expr(a.rhs(), inner, innerEval);
+    }
+
+    /** W20-4: value lane of a {@code multi} case (its alternative body lane). */
+    Rep multiLane(CaseE c, Map<String, Rep> scope) {
+      Alt a = multiAlt(c);
+      if (a == null || !(c.scrut() instanceof OpE op)) {
+        return null;
+      }
+      MultiDef md = multiScrut(op, a, scope);
+      if (md == null) {
+        return null;
+      }
+      Rep b0 = multiRep(md.out0());
+      Rep b1 = multiRep(md.out1());
+      if (b0 == null || b1 == null) {
+        return null;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      inner.put(a.binders().get(0).id().key(), b0);
+      inner.put(a.binders().get(1).id().key(), b1);
+      return laneOf(a.rhs(), inner);
     }
 
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
@@ -1252,6 +1621,11 @@ final class PureWorkerLowering {
     boolean kase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
       if (c.alts() == null || c.alts().isEmpty()) {
         return false;
+      }
+      // W20-4: a multi unboxed-tuple case over an admitted two-result carry
+      // primop binds both evaluated word results and checks only the body.
+      if (multiAlt(c) != null) {
+        return multiCaseOk(c, scope, eval);
       }
       if (!expr(c.scrut(), scope, eval)) {
         return false;
@@ -1403,8 +1777,13 @@ final class PureWorkerLowering {
    * @param wordResult true when the callee returns a raw word ({@code long})
    * @param recursive true for a fellow SCC member ({@code $pureRec} with
    *     depth/flag), false for a pure leaf (plain {@code $pure})
+   * @param needsAbort W20-4: true when the leaf callee is guarded (its
+   *     {@code $pure} worker takes a trailing abort cell, which the caller
+   *     threads through from its own cell); always false for recursive
+   *     targets (which carry depth plus the shared cell by shape)
    */
-  record RecTarget(int label, List<Rep> params, boolean wordResult, Rep resultRep, boolean recursive) {}
+  record RecTarget(int label, List<Rep> params, boolean wordResult, Rep resultRep, boolean recursive,
+      boolean needsAbort) {}
 
   /**
    * W16-5a: linkage of one {@code $pureRec} worker: its own identity key,
@@ -1448,12 +1827,27 @@ final class PureWorkerLowering {
    * bound in the method locals; evaluate the closure body to one stack
    * value and return it. Only verdict-pure leaves reach here; anything else
    * fails loudly instead of emitting an unsound worker.
+   *
+   * <p>W20-4: a guarded leaf passes its trailing {@code int[1]} abort cell
+   * as {@code guardFlag} (null for total leaves). A guarded division that
+   * sees a zero divisor jumps to the shared abort block, which sets the
+   * flag and returns a dummy value so the root callsite can run the normal
+   * explicit-stack path (the same bailout contract as {@code $pureRec}).
    */
-  static void emitPure(Codegen.Method m, Closure cl, Ctx ctx, boolean wordResult)
+  static void emitPure(Codegen.Method m, Closure cl, Ctx ctx, boolean wordResult,
+      Codegen.Local guardFlag)
       throws Codegen.Failure {
     Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
     Emitter emitter = new Emitter(m, ctx, env);
+    // W19-1: record FP formal lanes so load/store use dload/fload.
     registerFormals(emitter, cl, m);
+    Label abortLab = null;
+    if (guardFlag != null) {
+      abortLab = m.cb.newLabel();
+      emitter.guardFlag = guardFlag;
+      emitter.guardAbort = abortLab;
+      emitter.guardWordResult = wordResult;
+    }
     emitter.value(cl.body());
     Rep result = singleResult(cl);
     if (result != null && result.kind() == Rep.Kind.DOUBLE) {
@@ -1464,6 +1858,13 @@ final class PureWorkerLowering {
       m.cb.lreturn();
     } else {
       m.cb.areturn();
+    }
+    if (abortLab != null) {
+      // The value path above always returns, so this block is unreachable
+      // on the fall-through; bind it anyway to keep the label table
+      // well-formed (same discipline as the word-case join).
+      m.cb.labelBinding(abortLab);
+      emitter.emitGuardAbort();
     }
   }
 
@@ -1502,6 +1903,11 @@ final class PureWorkerLowering {
     emitter.rec = info;
     emitter.loopHead = m.cb.newLabel();
     emitter.abortLab = m.cb.newLabel();
+    // W20-4: guarded divisions in a $pureRec worker reuse the worker's own
+    // abort cell and block through the same guard channel as $pure leaves.
+    emitter.guardFlag = info.flag();
+    emitter.guardAbort = emitter.abortLab;
+    emitter.guardWordResult = info.wordResult();
     m.cb.labelBinding(emitter.loopHead);
     emitter.tail(cl.body());
     m.cb.labelBinding(emitter.abortLab);
@@ -1511,6 +1917,8 @@ final class PureWorkerLowering {
   /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
+  /** W20-4: {@code Math.unsignedMultiplyHigh} for {@code timesWord2#}. */
+  private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
   private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
   private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
 
@@ -1531,6 +1939,18 @@ final class PureWorkerLowering {
     Label loopHead;
     /** W16-5a: shared abort block (sets the flag, returns a dummy value). */
     Label abortLab;
+    /**
+     * W20-4: guard channel for abort-capable primops (guarded division).
+     * Points at the worker's own abort cell/block: the {@code $pureRec}
+     * cell for recursive workers, a trailing {@code int[1]} formal for
+     * guarded {@code $pure} leaves, null for total leaves (any guarded
+     * primop there fails loudly instead of emitting an unguarded divide).
+     */
+    Codegen.Local guardFlag;
+    /** W20-4: shared abort block for the guard channel (null when unguarded). */
+    Label guardAbort;
+    /** W20-4: whether the guard abort dummy is a word ({@code long}). */
+    boolean guardWordResult;
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -1801,8 +2221,18 @@ final class PureWorkerLowering {
       for (Arg a : app.args()) {
         loadArg(a);
       }
+      if (t.needsAbort()) {
+        // W20-4: thread the worker's own abort cell through the guarded
+        // leaf; a zero-divisor bail inside unwinds via the shared flag
+        // exactly like a nested $pureRec bailout.
+        loadLocal(rec.flag());
+        m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
+            Codegen.pureMt(t.params(), t.resultRep(), true));
+        flagPropagate();
+        return;
+      }
       m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
-          Codegen.pureMt(t.params(), t.resultRep()));
+          Codegen.pureMt(t.params(), t.resultRep(), false));
     }
 
     /**
@@ -1823,8 +2253,18 @@ final class PureWorkerLowering {
         for (Arg a : app.args()) {
           loadArg(a);
         }
+        if (t.needsAbort()) {
+          // W20-4: guarded leaf in tail position threads the worker's own
+          // cell; the flag check below unwinds a bailout before returning.
+          loadLocal(rec.flag());
+          m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
+              Codegen.pureMt(t.params(), t.resultRep(), true));
+          flagPropagate();
+          returnResult();
+          return;
+        }
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
-            Codegen.pureMt(t.params(), t.resultRep()));
+            Codegen.pureMt(t.params(), t.resultRep(), false));
         returnResult();
         return;
       }
@@ -2064,6 +2504,21 @@ final class PureWorkerLowering {
           // Conversions between word lanes are bitwise identities.
           loadArg(op.args().get(0));
         }
+        case NARROW -> {
+          // W20-4: re-establish the canonical form of a narrow value,
+          // bit-for-bit like EmitterSupport.narrow: INT lanes sign-extend
+          // ((x << (64 - bits)) >> (64 - bits)), WORD lanes zero-extend
+          // (x & ((1L << bits) - 1)).
+          loadArg(op.args().get(0));
+          if (def.in0() == Rep.Kind.INT) {
+            m.cb.bipush(64 - def.bits());
+            m.cb.lshl();
+            m.cb.bipush(64 - def.bits());
+            m.cb.lshr();
+          } else {
+            narrow(def.bits());
+          }
+        }
         case NEGNOT -> {
           // W19-1: FP negate/fabs/sqrt are single native ops (Math.abs/sqrt
           // match C fabs/sqrt bit-for-bit; see FloatLaneLowering).
@@ -2075,11 +2530,23 @@ final class PureWorkerLowering {
           loadArg(op.args().get(0));
           if (name.equals("negateInt64#")) {
             m.cb.lneg();
-          } else if (name.equals("not64#")) {
+          } else if (name.equals("not64#") || name.equals("notI#") || name.equals("not#")) {
             m.cb.ldc(-1L);
             m.cb.lxor();
           } else {
             throw new Codegen.Failure("pure worker: bad primop " + name);
+          }
+        }
+        case DIV -> {
+          // W19-1/W20-4 union: a DIV site with a pure-const divisor takes
+          // the total magic path (constDiv proves the literal itself, so no
+          // abort cell is needed); anything else takes the guarded path
+          // (divOp throws without an abort channel, which Scan guarantees
+          // by setting sawGuarded on exactly the non-const sites).
+          if (isConstDivisorSite(op, def)) {
+            constDiv(op, def);
+          } else {
+            divOp(op);
           }
         }
         case CMP -> {
@@ -2248,6 +2715,64 @@ final class PureWorkerLowering {
       m.cb.land();
     }
 
+    /**
+     * W20-4: guarded division. The divisor is materialized once, compared
+     * against zero, and a zero divisor bails out to the guard abort block
+     * (the root callsite then runs the normal explicit-stack path, so the
+     * standard RTS division-by-zero path executes with exact Haskell
+     * frames). Signed lanes use raw {@code ldiv}/{@code lrem} exactly like
+     * the eager emitters (Java wraps {@code MIN_VALUE / -1} to {@code
+     * MIN_VALUE} and {@code MIN_VALUE % -1} to {@code 0} precisely as GHC
+     * does, so no {@code -1} guard); unsigned lanes use {@code
+     * Long.divideUnsigned}/{@code Long.remainderUnsigned}.
+     */
+    void divOp(OpE op) throws Codegen.Failure {
+      if (guardFlag == null || guardAbort == null) {
+        throw new Codegen.Failure(
+            "pure worker: guarded division needs an abort channel: " + op.op().name());
+      }
+      String name = op.op().name();
+      boolean unsigned = DIV_UNSIGNED.contains(name);
+      if (!unsigned
+          && !name.equals("quotInt#") && !name.equals("remInt#")
+          && !name.equals("quotInt64#") && !name.equals("remInt64#")) {
+        throw new Codegen.Failure("pure worker: bad division primop " + name);
+      }
+      Codegen.Local divisor = m.alloc(false);
+      loadArg(op.args().get(1));
+      storeLocal(divisor);
+      loadLocal(divisor);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.ifeq(guardAbort);
+      loadArg(op.args().get(0));
+      loadLocal(divisor);
+      switch (name) {
+        case "quotInt#", "quotInt64#" -> m.cb.ldiv();
+        case "remInt#", "remInt64#" -> m.cb.lrem();
+        case "quotWord#", "quotWord64#" ->
+            m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+        case "remWord#", "remWord64#" ->
+            m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
+        default -> throw new Codegen.Failure("pure worker: bad division primop " + name);
+      }
+    }
+
+    /** W20-4: guard-channel abort block: set the flag, return a dummy value. */
+    void emitGuardAbort() {
+      loadLocal(guardFlag);
+      m.cb.ldc(0);
+      m.cb.ldc(1);
+      m.cb.iastore();
+      if (guardWordResult) {
+        m.cb.lconst_0();
+        m.cb.lreturn();
+      } else {
+        m.cb.aconst_null();
+        m.cb.areturn();
+      }
+    }
+
     void cmpBranch(String name) throws Codegen.Failure {
       Label isTrue = m.cb.newLabel();
       Label end = m.cb.newLabel();
@@ -2329,6 +2854,15 @@ final class PureWorkerLowering {
     }
 
     void kase(CaseE c, boolean tail) throws Codegen.Failure {
+      // W20-4: a multi unboxed-tuple case over an admitted two-result carry
+      // primop binds both results to locals and lowers the body (the eager
+      // path's bindAndDispatch multi arm binds the same way).
+      if (c.scrut() instanceof OpE mop
+          && "primop".equals(mop.op().k())
+          && MULTI_OPS.containsKey(mop.op().name())) {
+        multiCase(c, mop, tail);
+        return;
+      }
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
       if (scrutRep == null || scrutRep.isVoid()) {
         throw new Codegen.Failure("pure worker: bad case scrutinee type");
@@ -2338,6 +2872,175 @@ final class PureWorkerLowering {
         return;
       }
       dataCase(c, tail);
+    }
+
+    /**
+     * W20-4: lower a {@code multi} case over an admitted two-result carry
+     * primop. Both args are materialized once, the emitter stores both
+     * results to scratch locals with the exact eager formulas ({@code
+     * IntFamily.signedOverflow} for {@code addIntC#}/{@code subIntC#}, the
+     * unsigned carry/borrow test for {@code plusWord2#}/{@code subWordC#},
+     * {@code Math.unsignedMultiplyHigh} plus the truncated product for
+     * {@code timesWord2#}), both alternative binders are scoped, and the
+     * body lowers in value or tail position.
+     */
+    void multiCase(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      MultiDef md = MULTI_OPS.get(op.op().name());
+      if (md == null) {
+        throw new Codegen.Failure("pure worker: bad multi primop " + op.op().name());
+      }
+      if (c.altType() == null || !"multi".equals(c.altType().t())
+          || c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("pure worker: bad multi case shape");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.binders() == null || a.binders().size() != 2) {
+        throw new Codegen.Failure("pure worker: bad multi alternative");
+      }
+      if (op.args() == null || op.args().size() != 2
+          || op.resultReps() == null || op.resultReps().size() != 2) {
+        throw new Codegen.Failure("pure worker: bad multi scrutinee arity");
+      }
+      Codegen.Local x = m.alloc(false);
+      Codegen.Local y = m.alloc(false);
+      loadArg(op.args().get(0));
+      storeLocal(x);
+      loadArg(op.args().get(1));
+      storeLocal(y);
+      Codegen.Local r0 = m.alloc(false);
+      Codegen.Local r1 = m.alloc(false);
+      emitMultiBody(op.op().name(), x, y, r0, r1);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      try {
+        for (int i = 0; i < 2; i++) {
+          List<Rep> breps = a.binders().get(i).reps();
+          Rep.Kind want = i == 0 ? md.out0() : md.out1();
+          if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+              || breps.get(0).isRef() || breps.get(0).kind() != want) {
+            throw new Codegen.Failure("pure worker: bad multi field binder");
+          }
+          Codegen.Local l = m.alloc(false);
+          if (i == 0) {
+            loadLocal(r0);
+          } else {
+            loadLocal(r1);
+          }
+          storeLocal(l);
+          added.add(a.binders().get(i).id().key());
+          prevs.add(env.put(a.binders().get(i).id().key(), l));
+        }
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W20-4: two-result carry/overflow body with results in {@code r0} (first
+     * result) and {@code r1} (second result), mirroring the eager family
+     * emitters exactly: signed overflow via the double-xor test ({@code
+     * IntFamily.signedOverflow}), unsigned carry/borrow via {@code
+     * Long.compareUnsigned} ({@code WordArithmeticFamily.carryOp}; note
+     * {@code plusWord2#} stores the sum second and the carry first), and the
+     * unsigned wide multiply via {@code Math.unsignedMultiplyHigh} plus the
+     * truncated product.
+     */
+    void emitMultiBody(String name, Codegen.Local x, Codegen.Local y, Codegen.Local r0,
+        Codegen.Local r1) throws Codegen.Failure {
+      switch (name) {
+        case "addIntC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lxor();
+          m.cb.ldc(-1L);
+          m.cb.lxor();
+          loadLocal(x);
+          loadLocal(r0);
+          m.cb.lxor();
+          m.cb.land();
+          m.cb.bipush(63);
+          m.cb.lushr();
+          storeLocal(r1);
+        }
+        case "subIntC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lsub();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lxor();
+          loadLocal(x);
+          loadLocal(r0);
+          m.cb.lxor();
+          m.cb.land();
+          m.cb.bipush(63);
+          m.cb.lushr();
+          storeLocal(r1);
+        }
+        case "plusWord2#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r1);
+          loadLocal(r1);
+          loadLocal(x);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r0);
+        }
+        case "subWordC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lsub();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r1);
+        }
+        case "timesWord2#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_MATH, "unsignedMultiplyHigh", EmitterSupport.JJ_J);
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lmul();
+          storeLocal(r1);
+        }
+        default -> throw new Codegen.Failure("pure worker: bad multi primop " + name);
+      }
     }
 
     void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
