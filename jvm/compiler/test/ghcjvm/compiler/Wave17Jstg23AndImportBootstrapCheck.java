@@ -95,6 +95,11 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
       check("w17-indy-ran", false, String.valueOf(t));
     }
     try {
+      crossJarIndy22();
+    } catch (Throwable t) {
+      check("w17-indy22-ran", false, String.valueOf(t));
+    }
+    try {
       importFallback();
     } catch (Throwable t) {
       check("w17-fallback-ran", false, String.valueOf(t));
@@ -703,6 +708,11 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
 
   /** {@code f x y = case (x *# y) of s -> s} with 2.3 facts. */
   private static Map<String, Object> mulBind(String unit, String module) {
+    return mulBindWith(unit, module, facts("whnf", List.of(true, true), List.of("S", "S"), "none"));
+  }
+
+  /** Same shape without frontend facts (2.2-draft: intra-module WHNF only). */
+  private static Map<String, Object> mulBindWith(String unit, String module, Map<String, Object> f) {
     Map<String, Object> body = casePrim(
         opPrim("*#", List.of(varArg(lid("ma", 0)), varArg(lid("mb", 0))), List.of("int")),
         localBinder("s", 0, List.of("int")),
@@ -711,19 +721,24 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         closureRhs(
             List.of(localBinder("ma", 0, List.of("int")), localBinder("mb", 0, List.of("int"))),
             body, List.of("int")),
-        facts("whnf", List.of(true, true), List.of("S", "S"), "none"));
+        f);
   }
 
   /** {@code stepCon x = case (x +# 1#) of t -> t} with 2.3 facts. */
   private static Map<String, Object> stepBind(String unit, String module) {
+    return stepBindWith(unit, module, facts("whnf", List.of(true), List.of("S"), "none"));
+  }
+
+  /** Same shape without frontend facts (2.2-draft: intra-module WHNF only). */
+  private static Map<String, Object> stepBindWith(
+      String unit, String module, Map<String, Object> f) {
     Map<String, Object> body = casePrim(
         opPrim("+#",
             List.of(varArg(lid("sc", 0)), m("lit", numLit("int", "1"))), List.of("int")),
         localBinder("t", 0, List.of("int")),
         List.of(altDefault(app(lid("t", 0), List.of()))));
     return bindEntry(topBinder(unit, module, "stepCon", List.of("int")),
-        closureRhs(List.of(localBinder("sc", 0, List.of("int"))), body, List.of("int")),
-        facts("whnf", List.of(true), List.of("S"), "none"));
+        closureRhs(List.of(localBinder("sc", 0, List.of("int"))), body, List.of("int")), f);
   }
 
   private static byte[] moduleABytes() {
@@ -734,7 +749,22 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         List.of(importOf("W17B")), List.of(), List.of());
   }
 
+  /** 2.2-draft twin of {@link #moduleABytes}: same shapes, no opt facts. */
+  private static byte[] moduleABytes22() {
+    Map<String, Object> mutualA = mutualBindAWith(null);
+    return docBytes("2.2-draft", "jstg-2.2-draft", "u", "W17A",
+        List.of(bindItem(
+            List.of(mulBindWith("u", "W17A", null), stepBindWith("u", "W17A", null), mutualA),
+            false)),
+        List.of(external("u", "W17B", "mutualB", 1, List.of("int"))),
+        List.of(importOf("W17B")), List.of(), List.of());
+  }
+
   private static Map<String, Object> mutualBindA() {
+    return mutualBindAWith(facts("whnf", List.of(true), List.of("S"), "none"));
+  }
+
+  private static Map<String, Object> mutualBindAWith(Map<String, Object> f) {
     Map<String, Object> inner = casePrim(
         app(gid("u", "W17B", "mutualB"), List.of(varArg(lid("nm", 0)))),
         localBinder("r", 0, List.of("int")),
@@ -746,11 +776,22 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         localBinder("nz", 0, List.of("int")),
         List.of(altDefault(dec), altLit(numLit("int", "0"), litExpr(numLit("int", "0")))));
     return bindEntry(topBinder("u", "W17A", "mutualA", List.of("int")),
-        closureRhs(List.of(localBinder("n", 0, List.of("int"))), body, List.of("int")),
-        facts("whnf", List.of(true), List.of("S"), "none"));
+        closureRhs(List.of(localBinder("n", 0, List.of("int"))), body, List.of("int")), f);
   }
 
   private static byte[] moduleBBytes() {
+    return moduleBBytesWith(
+        facts("whnf", List.of(true, true), List.of("S", "S"), "none"),
+        facts("whnf", List.of(true), List.of("S"), "none"), "2.3-draft", "jstg-2.3-draft");
+  }
+
+  /** 2.2-draft twin of {@link #moduleBBytes}: same shapes, no opt facts. */
+  private static byte[] moduleBBytes22() {
+    return moduleBBytesWith(null, null, "2.2-draft", "jstg-2.2-draft");
+  }
+
+  private static byte[] moduleBBytesWith(
+      Map<String, Object> goFacts, Map<String, Object> mutualFacts, String version, String abi) {
     Map<String, Object> inner = casePrim(
         app(gid("u", "W17A", "stepCon"), List.of(varArg(lid("s", 0)))),
         localBinder("t", 0, List.of("int")),
@@ -763,7 +804,7 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         closureRhs(
             List.of(localBinder("ga", 0, List.of("int")), localBinder("gb", 0, List.of("int"))),
             goBody, List.of("int")),
-        facts("whnf", List.of(true, true), List.of("S", "S"), "none"));
+        goFacts);
     Map<String, Object> innerB = casePrim(
         app(gid("u", "W17A", "mutualA"), List.of(varArg(lid("nm", 0)))),
         localBinder("r", 0, List.of("int")),
@@ -776,8 +817,8 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         List.of(altDefault(decB), altLit(numLit("int", "0"), litExpr(numLit("int", "0")))));
     Map<String, Object> mutualB = bindEntry(topBinder("u", "W17B", "mutualB", List.of("int")),
         closureRhs(List.of(localBinder("n", 0, List.of("int"))), mutualBBody, List.of("int")),
-        facts("whnf", List.of(true), List.of("S"), "none"));
-    return docBytes("2.3-draft", "jstg-2.3-draft", "u", "W17B",
+        mutualFacts);
+    return docBytes(version, abi, "u", "W17B",
         List.of(bindItem(List.of(go, mutualB), false)),
         List.of(
             external("u", "W17A", "addMul", 2, List.of("int", "int")),
@@ -869,6 +910,62 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         cs.getClass().getSimpleName());
   }
 
+  /**
+   * W17-int: the 2.2-draft caller read through {@link Reader} links the
+   * same cross-module {@code $direct} calls through per-callsite
+   * {@code invokedynamic ImportBootstrap} and runs end-to-end across
+   * separately compiled JARs (same shapes as {@link #crossJarIndy}, no
+   * frontend facts). Additive: no 2.3 assertion above is weakened.
+   */
+  private static void crossJarIndy22() throws Exception {
+    TwoMods mods = compileTwo(moduleABytes22(), moduleBBytes22());
+    check("w17-indy22-present",
+        hasIndyOwner(mods.b.bytes(), "ghcjvm.rts.ImportBootstrap"), "no ImportBootstrap indy in B");
+    check("w17-indy22-no-legacy-w2",
+        !hasInvoke(mods.b.bytes(), "ghcjvm.rts.Info", "invokeDirectW2"), "legacy invokeDirectW2");
+    check("w17-indy22-no-legacy-w1",
+        !hasInvoke(mods.b.bytes(), "ghcjvm.rts.Info", "invokeDirectW1"), "legacy invokeDirectW1");
+    try {
+      Loader.check(mods.b.cg().className, mods.b.cg().className, mods.b.bytes());
+      check("w17-indy22-loader-clean", true, null);
+    } catch (Loader.Rejected e) {
+      check("w17-indy22-loader-clean", false, String.valueOf(e));
+    }
+    Map<String, byte[]> files = filesOf(mods);
+    Info goInfo = new Linker(files).link("W17B", "go", 2, List.of("int", "int"), List.of("int"));
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    if (!f.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.w[0] = 6L;
+    f.w[1] = 7L;
+    f.next = goInfo;
+    runToDone(f);
+    check("w17-indy22-exact", f.w[0] == 43L, "w0=" + f.w[0]);
+    check("w17-indy22-depth", f.directDepth == 0, "depth=" + f.directDepth);
+    Info mutualInfo =
+        new Linker(files).link("W17B", "mutualB", 1, List.of("int"), List.of("int"));
+    Fiber f2 = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    if (!f2.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f2.pushInfo(Stop.frame(1, 0));
+    f2.w[0] = 3L;
+    f2.next = mutualInfo;
+    runToDone(f2);
+    check("w17-indy22-mutual-exact", f2.w[0] == 0L, "w0=" + f2.w[0]);
+    check("w17-indy22-published", ImportBootstrap.lookup("u", "W17A", "addMul") != null,
+        "addMul not published");
+    java.lang.invoke.MethodType directType = java.lang.invoke.MethodType.methodType(int.class,
+        Fiber.class, long.class, long.class);
+    java.lang.invoke.CallSite cs = ImportBootstrap.bootstrap(
+        java.lang.invoke.MethodHandles.lookup(), "runDirect", directType, "u", "W17A", "addMul",
+        2);
+    check("w17-indy22-direct-site", cs instanceof java.lang.invoke.ConstantCallSite,
+        cs.getClass().getSimpleName());
+  }
+
   // ------------------------------------------------- WHNF elision + benchmark
 
   /** Case on a lifted formal with the evaluated case binder tail-entered: 2.3 vs 2.2. */
@@ -908,7 +1005,7 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
     Doc parsed23 = Reader.read(doc23);
     Doc parsed22 = Reader.read(doc22);
     // Predicate wiring: frontend fact, intra-module propagation (evaluated
-    // case binder), and the version gate.
+    // case binder), live on every Reader-registered draft (W17-int).
     String goKey = Reader.ident(gid("u", "W17W", "go")).key();
     String bKey = Reader.ident(lid("b", 0)).key();
     String xKey = Reader.ident(lid("x", 0)).key();
@@ -917,15 +1014,17 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
         "case binder not WHNF");
     check("w17-whnf-formal", !ImportDirectLowering.isProvablyWhnf(parsed23, xKey),
         "formal x claimed WHNF");
-    check("w17-whnf-gated", !ImportDirectLowering.isProvablyWhnf(parsed22, bKey),
-        "2.2 doc elides");
+    // W17-int: 2.2-draft callers are live too (intra-module propagation,
+    // no frontend facts on 2.2), so the evaluated case binder is WHNF.
+    check("w17-whnf-gated", ImportDirectLowering.isProvablyWhnf(parsed22, bKey),
+        "2.2 doc should elide via intra-module WHNF");
     Doc db = Reader.read(moduleBBytes());
     String sKey = Reader.ident(lid("s", 0)).key();
     check("w17-whnf-case-int", ImportDirectLowering.isProvablyWhnf(db, sKey),
         "int case binder not WHNF");
-    // Emission: the scrutinee enter probe stays in both versions (the formal
-    // is genuinely unknown), while the 2.3 module drops exactly the case
-    // binder's redundant Thunk probe.
+    // Emission: the scrutinee enter probe stays in every version (the formal
+    // is genuinely unknown), while both Reader drafts drop the case
+    // binder's redundant Thunk probe (W17-int live on 2.2 and 2.3).
     Admission a23 = new Admission(Map.of(parsed23.module(), parsed23));
     Map<String, Admission.Verdict> v23 = admitAll(a23, parsed23);
     Codegen cg23 = new Codegen(a23, parsed23, v23);
@@ -937,12 +1036,28 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
     int probes23 = countThunkProbes(bytes23);
     int probes22 = countThunkProbes(bytes22);
     check("w17-whnf-kept", probes23 >= 1, "scrutinee enter probe missing: " + probes23);
-    // The evaluated case binder's redundant Enter probes are gone in 2.3
-    // (the inlined fast path and the alt block), while the genuinely
-    // unknown scrutinee probe stays; exact results are checked below.
-    check("w17-whnf-elided", probes23 < probes22,
-        "no probe elided, 2.3=" + probes23 + " [" + probeBreakdown(bytes23) + "] 2.2=" + probes22
-            + " [" + probeBreakdown(bytes22) + "]");
+    check("w17-whnf-kept22", probes22 >= 1, "scrutinee enter probe missing: " + probes22);
+    // Hand-built twin (same bindings, never through Reader) keeps the
+    // legacy full probes: the baseline both Reader drafts must beat.
+    Doc legacy22 = new Doc(parsed22.unit(), parsed22.module(), parsed22.requires(),
+        parsed22.bindings(), parsed22.constructors(), parsed22.tycons(), parsed22.externals(),
+        parsed22.iface());
+    Admission aLegacy = new Admission(Map.of(legacy22.module(), legacy22));
+    Map<String, Admission.Verdict> vLegacy = admitAll(aLegacy, legacy22);
+    Codegen cgLegacy = new Codegen(aLegacy, legacy22, vLegacy);
+    byte[] bytesLegacy = cgLegacy.compile();
+    int probesLegacy = countThunkProbes(bytesLegacy);
+    check("w17-whnf-legacy-baseline", probesLegacy > probes23,
+        "legacy should keep more probes, legacy=" + probesLegacy + " 2.3=" + probes23);
+    // The evaluated case binder's redundant Enter probes are gone in both
+    // Reader drafts (the inlined fast path and the alt block), identically,
+    // while the genuinely unknown scrutinee probe stays; exact results are
+    // checked below. Stronger than the old 2.3-only elision: both drafts
+    // elide vs the hand-built legacy baseline.
+    check("w17-whnf-elided", probes23 == probes22 && probes22 < probesLegacy,
+        "both drafts should elide identically vs legacy, 2.3=" + probes23 + " ["
+            + probeBreakdown(bytes23) + "] 2.2=" + probes22 + " [" + probeBreakdown(bytes22)
+            + "] legacy=" + probesLegacy + " [" + probeBreakdown(bytesLegacy) + "]");
     // Exactness: both evaluate the scrutinee constructor and return it (identity).
     ghcjvm.rts.Con conArg = ghcjvm.rts.Con.make(
         Info.constructor("W17W.U.MkU", 1, new byte[0]), new long[0], new Object[0]);

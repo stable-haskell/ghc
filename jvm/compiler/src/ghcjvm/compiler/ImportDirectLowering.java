@@ -43,17 +43,22 @@ import java.util.WeakHashMap;
  * {@code invokedynamic} emission branch). Responsibilities:
  *
  * <ul>
- *   <li>Hold the per-document 2.3 intake ({@link #registerDoc}, filed by
+ *   <li>Hold the per-document intake ({@link #registerDoc}, filed by
  *       {@link Reader}): the document version plus the per-binder
  *       {@link OptFacts}. The registry is identity-keyed (two equal
  *       documents from different reads keep independent entries) and weak
  *       (documents are collectable). Hand-built documents that never pass
- *       through {@link Reader} have no entry and compile exactly like
- *       pre-2.3 documents, so every existing fixture keeps its bytecode.
+ *       through {@link Reader} have no entry and keep the legacy
+ *       {@code Info.invokeDirect*} path and full probes (unless {@code
+ *       -Dghcjvm.codegen.importBootstrapForce=true}), so every existing
+ *       hand-built fixture keeps its bytecode.
  *   <li>Decide per cross-module call site whether to link through
- *       {@code ImportBootstrap} ({@link #importSite}): only for 2.3-draft
- *       caller documents, so pre-2.3 callers keep the established
- *       {@code Info.invokeDirect*} path byte-identically.
+ *       {@code ImportBootstrap} ({@link #importSite}): live by default on
+ *       every {@link Reader}-registered document ({@code 2.0-draft ..
+ *       2.3-draft}) via {@link #isImportBootstrapDoc}, so real 2.2-draft
+ *       frontend output links through {@code invokedynamic}; hand-built
+ *       callers keep the established {@code Info.invokeDirect*} path
+ *       byte-identically.
  *   <li>Prove WHNF statically ({@link #isProvablyWhnf}): frontend
  *       {@code tag_sig == "whnf"} facts plus intra-module propagation for
  *       known {@code Con}-bound values and evaluated {@code case} binders,
@@ -166,9 +171,42 @@ public final class ImportDirectLowering {
     return meta == null ? null : meta.version();
   }
 
-  /** True when the caller document is 2.3-draft (gates indy + WHNF elision). */
+  /** True when the caller document is 2.3-draft (gates 2.3 opt-facts intake). */
   public static boolean isV23(Doc doc) {
     return V23.equals(docVersion(doc));
+  }
+
+  /**
+   * Live {@code ImportBootstrap} / WHNF-elision switch (W17-int).
+   *
+   * <p>Default {@code true} via {@code -Dghcjvm.codegen.importBootstrap}
+   * (parsed with {@code Boolean.parseBoolean(..., "true")}). When on, every
+   * {@link Reader}-registered document ({@code 2.0-draft .. 2.3-draft},
+   * i.e. {@link #docVersion(Doc)} non-null) links known cross-module
+   * {@code $direct} calls through per-callsite {@code invokedynamic
+   * ImportBootstrap} and elides provably-WHNF {@code Thunk} probes
+   * (frontend {@code tag_sig} facts where present plus intra-module
+   * {@code Con}/case propagation). Hand-built documents that never pass
+   * through {@link Reader} keep the legacy {@code Info.invokeDirect*}
+   * path and full probes unless the opt-in {@code
+   * -Dghcjvm.codegen.importBootstrapForce=true} is set: {@link
+   * Wave12CodegenAndAllocPerfCheck} pins {@code invokeDirectW2} on
+   * hand-built docs, so flipping those by default would weaken that
+   * oracle (INV-TEST-003). {@link #checkOptFacts} stays strictly
+   * 2.3-gated below; 2.0 .. 2.2 JSON schema rules are unchanged.
+   */
+  public static final boolean IMPORT_BOOTSTRAP_ENABLED = Boolean.parseBoolean(
+      System.getProperty("ghcjvm.codegen.importBootstrap", "true"));
+
+  /** True when the document links through {@code ImportBootstrap} / WHNF elision. */
+  public static boolean isImportBootstrapDoc(Doc doc) {
+    if (!IMPORT_BOOTSTRAP_ENABLED) {
+      return false;
+    }
+    if (docVersion(doc) != null) {
+      return true;
+    }
+    return Boolean.getBoolean("ghcjvm.codegen.importBootstrapForce");
   }
 
   /** The filed 2.3 facts for one binder key, or null when absent/omitted. */
@@ -236,15 +274,19 @@ public final class ImportDirectLowering {
 
   /**
    * The {@code invokedynamic ImportBootstrap} site for one cross-module
-   * direct call, or null when the caller document is not 2.3-draft (legacy
-   * {@code Info.invokeDirect*} path). The invocation type is the scalar lane
-   * signature the caller already computed (identical to the matching
-   * {@code Info.invokeDirect*} trampoline); the static arguments are the
-   * callee coordinates {@code (unit, module, symbol, arity)}.
+   * direct call, or null when the caller document is not live for
+   * {@code ImportBootstrap} (legacy {@code Info.invokeDirect*} path).
+   * Live by default on every {@link Reader}-registered document
+   * ({@code 2.0-draft .. 2.3-draft}); hand-built documents stay legacy
+   * unless {@code -Dghcjvm.codegen.importBootstrapForce=true}. The
+   * invocation type is the scalar lane signature the caller already
+   * computed (identical to the matching {@code Info.invokeDirect*}
+   * trampoline); the static arguments are the callee coordinates
+   * {@code (unit, module, symbol, arity)}.
    */
   public static DynamicCallSiteDesc importSite(
       Doc callerDoc, Ident callee, int arity, MethodTypeDesc invokeType) {
-    if (!isV23(callerDoc)) {
+    if (!isImportBootstrapDoc(callerDoc)) {
       return null;
     }
     if (callee.isLocal() || invokeType == null) {
@@ -264,10 +306,14 @@ public final class ImportDirectLowering {
 
   /**
    * True when the binder is provably already evaluated (WHNF) <em>and</em>
-   * the document is 2.3-draft, so a {@code Thunk} probe / {@code Enter}
-   * slow path on it can be elided with identical results. The version gate
-   * keeps every pre-2.3 document's bytecode identical; older callers always
-   * keep the probe. Sources, in order:
+   * the document is live for {@code ImportBootstrap} (every {@link
+   * Reader}-registered {@code 2.0-draft .. 2.3-draft} document by default;
+   * hand-built documents only with {@code
+   * -Dghcjvm.codegen.importBootstrapForce=true}), so a {@code Thunk}
+   * probe / {@code Enter} slow path on it can be elided with identical
+   * results. Frontend facts apply where present (2.3-draft {@code tag_sig
+   * == "whnf"}; older drafts carry no facts so only the intra-module
+   * propagation below fires there). Sources, in order:
    *
    * <ol>
    *   <li>Frontend facts: {@code tag_sig == "whnf"} on the binding.
@@ -286,7 +332,7 @@ public final class ImportDirectLowering {
     if (doc == null || binderKey == null) {
       return false;
     }
-    if (!isV23(doc)) {
+    if (!isImportBootstrapDoc(doc)) {
       return false;
     }
     OptFacts facts = optFactsFor(doc, binderKey);
