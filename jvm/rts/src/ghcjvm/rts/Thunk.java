@@ -418,8 +418,8 @@ public sealed class Thunk implements Blocker
    * cannot change.
    */
   public static Object derefLinkHolder(Object value) {
-    if (value instanceof Thunk t && t.info == HOLDER_INFO && t.stateAcquire() == INDIRECTION) {
-      Object p = t.payload();
+    if (value instanceof Thunk t && t.info == HOLDER_INFO) {
+      Object p = t.unwrapWhnfOrNull();
       return p != null ? p : value;
     }
     return value;
@@ -987,6 +987,42 @@ public sealed class Thunk implements Blocker
       return null;
     }
     return unboxPayload(cur);
+  }
+
+  /**
+   * Single-acquire WHNF peek (W19-3): one {@code
+   * STATE_OR_PAYLOAD.getAcquire} read suffices to test whether this thunk
+   * holds an evaluated value and fetch it. Returns the evaluated
+   * indirectee (unboxed, exactly as {@link #payload()} reports it) when
+   * the slot holds an evaluated value, otherwise null (unevaluated,
+   * black-holed, or a null-payload indirection). A payload that is itself
+   * an unevaluated {@link Thunk} is returned as-is (single level, exactly
+   * like the {@link #stateAcquire}/{@link #payload} pair it replaces);
+   * callers that require a {@link Con} gate with {@code instanceof} and
+   * take the slow path otherwise, so chained indirections stay clean.
+   * ADR 0013 multiplexes state and payload into this one reference, so
+   * the single acquire can never observe a torn state/payload pair.
+   */
+  public final Object unwrapWhnfOrNull() {
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+      return null;
+    }
+    return unboxPayload(cur);
+  }
+
+  /**
+   * Static single-acquire WHNF peek over any value (W19-3): a {@link Thunk}
+   * resolves through {@link #unwrapWhnfOrNull()}, every other value rides
+   * through unchanged (mirrors the W3-1 fast-path normalization in
+   * generated code, which replaces an evaluated-thunk indirection with its
+   * payload and leaves anything else alone).
+   */
+  public static Object unwrapWhnf(Object c) {
+    if (c instanceof Thunk t) {
+      return t.unwrapWhnfOrNull();
+    }
+    return c;
   }
 
   /**

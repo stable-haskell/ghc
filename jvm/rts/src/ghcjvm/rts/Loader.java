@@ -137,6 +137,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/AddrCopyOps",
       "ghcjvm/rts/MemMoveOps",
       "ghcjvm/rts/CStringOps",
+      "ghcjvm/rts/CharPredTables",
       "ghcjvm/rts/FloatClassifyOps",
       "ghcjvm/rts/DoubleClassifyOps",
       "ghcjvm/rts/ByteArrayAddrCopyOps",

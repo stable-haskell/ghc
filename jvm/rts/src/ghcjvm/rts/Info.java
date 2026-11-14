@@ -760,6 +760,19 @@ public final class Info {
     return RtsSwitchPoints.isNoPrompts();
   }
 
+  /**
+   * Wave 19 Track 4: Loader-safe read of {@link
+   * RtsSwitchPoints#isSingleFiberUnbounded()} for generated fuel/alloc
+   * guards. Same allowlist routing as {@link #isNoPrompts}: generated
+   * {@code $direct} backedges gate the fuel-decrement skip on this entry.
+   * While valid the loop still terminates promptly on interrupt: every
+   * interrupt path invalidates the guard <em>before</em> delivering, so
+   * the next backedge takes the legacy fuel/yield lane.
+   */
+  public static boolean isSingleFiberUnbounded() {
+    return RtsSwitchPoints.isSingleFiberUnbounded();
+  }
+
   @Override
   public String toString() {
     return name;

@@ -147,6 +147,24 @@ final class Codegen {
     return Boolean.parseBoolean(
         System.getProperty(PureWorkerLowering.NO_PURE_WORKER_PROPERTY, "false"));
   }
+
+  /**
+   * Wave 19 Track 4: cold-tail outlining kill switch (test-only measurement
+   * knob; production default {@code true}). Read at emit time so the unit
+   * check can compile the same fixture with and without outlining and report
+   * the before/after {@code code_length} delta. Generated code never names
+   * this property (same discipline as {@link #noPureRecSpeculation}).
+   */
+  static final String OUTLINE_COLD_TAILS_PROPERTY = "ghcjvm.codegen.outlineColdTails";
+
+  static boolean outlineColdTails() {
+    return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_TAILS_PROPERTY, "true"));
+  }
+
+  /** Whether this method's cold tails delegate to {@link HotMethodOutliner}. */
+  private static boolean useOutliner(Method m) {
+    return m.directLane && outlineColdTails();
+  }
   static final ClassDesc CD_LIBDW = ClassDesc.of("ghcjvm.rts.LibdwDisabled");
   static final MethodTypeDesc MT_LIBDW_TAKE = MethodTypeDesc.of(CD_ADDR);
   static final MethodTypeDesc MT_LIBDW_CLEAR = MethodTypeDesc.of(CD_void);
@@ -405,9 +423,18 @@ final class Codegen {
    * {@link Thunk#stateAcquire} and {@link Thunk#payload} are the public
    * JMM acquire reads (INV-RTS-004) mirroring {@code Thunk.enter}: a
    * settled {@link Thunk#INDIRECTION} over a {@link Con} dispatches inline.
+   * W19-3 adds the single-acquire form below; new emission prefers it.
    */
   static final MethodTypeDesc MT_THUNK_STATE_ACQUIRE = MethodTypeDesc.of(CD_int);
   static final MethodTypeDesc MT_THUNK_PAYLOAD = MethodTypeDesc.of(CD_Object);
+  /**
+   * W19-3 single-acquire WHNF peek: one {@code STATE_OR_PAYLOAD.getAcquire}
+   * read replaces the {@code stateAcquire}/{@code payload} pair (ADR 0013
+   * multiplexes state and payload into one reference, so one acquire can
+   * never tear). Null means unevaluated, black-holed, or a null-payload
+   * indirection — all slow-path cases, exactly as before.
+   */
+  static final MethodTypeDesc MT_THUNK_UNWRAP = MethodTypeDesc.of(CD_Object);
   static final MethodTypeDesc MT_PAP_INIT =
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
@@ -680,6 +707,13 @@ final class Codegen {
   /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
   private Ident owner;
 
+  /**
+   * Wave 19 Track 4: cold slow-path helper ledger for this class. Minted
+   * during lowering (see the {@code $direct}-gated delegation sites) and
+   * emitted once after the {@code $direct} fixpoint.
+   */
+  private final HotMethodOutliner outliner = new HotMethodOutliner();
+
   /** The {@link CodegenCtx} this codegen offers family handlers (S2-3 adapter). */
   private final CodegenCtx ctx = new CtxAdapter();
 
@@ -730,6 +764,13 @@ final class Codegen {
     List<Rep> pureParams;
     /** True when the {@code $pure} result is a word ({@code long}). */
     boolean pureWordResult;
+    /**
+     * W19-1: declared result rep of the {@code $pure} worker. The descriptor
+     * maps it lane-aware ({@code DOUBLE} to {@code double}, {@code FLOAT} to
+     * {@code float}); the call-site shim converts back to raw {@code long}
+     * bits once at the boundary.
+     */
+    Rep pureResult;
     /** Set once the {@code $pure} method is emitted. */
     boolean pureEmitted;
     /**
@@ -746,6 +787,8 @@ final class Codegen {
     List<Rep> pureRecParams;
     /** True when the {@code $pureRec} result is a word ({@code long}). */
     boolean pureRecWordResult;
+    /** W19-1: declared result rep of the {@code $pureRec} worker (see {@code pureResult}). */
+    Rep pureRecResult;
     /** Set once the {@code $pureRec} method is emitted. */
     boolean pureRecEmitted;
     /**
@@ -1779,6 +1822,14 @@ final class Codegen {
     Local fuelHoist = null;
 
     /**
+     * Wave 19 Track 4: true while emitting a hot {@code b<N>$direct} body.
+     * Only direct-lane backedges take the {@code SP_SINGLE_FIBER_UNBOUNDED}
+     * fuel-skip guard ({@link #pollFuel}); ordinary block methods keep the
+     * legacy shape-pinned fuel traffic byte-identical.
+     */
+    boolean directLane = false;
+
+    /**
      * W12-4: shared block label of the multi-join state machine this method
      * emits, or {@code -1} in ordinary methods. Jumps whose target carries
      * a non-negative {@link Join#state} and whose label equals this field
@@ -1884,6 +1935,17 @@ final class Codegen {
     Local alloc(boolean ref) {
       Local l = new Local(next, ref);
       next += ref ? 1 : 2;
+      return l;
+    }
+
+    /**
+     * W19-1: lane-aware allocation for {@code $pure} workers carrying native
+     * FP lanes: {@code FLOAT} takes one JVM local slot, refs one, every
+     * other lane two. Ordinary lanes allocate exactly as {@link #alloc}.
+     */
+    Local allocLane(Rep rep) {
+      Local l = new Local(next, rep.isRef());
+      next += FloatLaneLowering.slotSize(rep);
       return l;
     }
 
@@ -2063,6 +2125,7 @@ final class Codegen {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureParams = pureParamsOf(cl);
               spec.pureWordResult = pv.wordResult();
+              spec.pureResult = singleValueRep(cl);
             }
             // W16-5a: pre-populate the $pureRec signature on every emitted
             // SCC member (same order-independence argument as $pure above).
@@ -2072,6 +2135,7 @@ final class Codegen {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureRecParams = pureParamsOf(cl);
               spec.pureRecWordResult = pv.wordResult();
+              spec.pureRecResult = singleValueRep(cl);
             }
           }
         }
@@ -2245,6 +2309,11 @@ final class Codegen {
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
       }
     }
+    // Wave 19 Track 4: outlined cold slow-path helpers (shared per shape
+    // across the class). Emitted after the $direct fixpoint so every
+    // delegation site has minted its helper; bodies reference only Fiber
+    // lanes, so order within the class is irrelevant.
+    outliner.emitHelpers(clb);
     // W17-3: SCC supermethods (member $direct bodies already swapped to
     // forwarders above, so the $direct fixpoint emitted them). Arm
     // compilation creates ordinary blocks; the trailing sweep inside emits
@@ -2259,7 +2328,7 @@ final class Codegen {
       if (b.pureBody != null && !b.pureEmitted) {
         b.pureEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureWordResult),
+        clb.withMethodBody("b" + b.label + "$pure", pureMt(b.pureParams, b.pureResult),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureBody);
       }
     }
@@ -2272,7 +2341,7 @@ final class Codegen {
         b.pureRecEmitted = true;
         owner = b.owner;
         clb.withMethodBody("b" + b.label + "$pureRec",
-            pureRecMt(b.pureRecParams, b.pureRecWordResult),
+            pureRecMt(b.pureRecParams, b.pureRecResult),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureRecBody);
       }
     }
@@ -3738,6 +3807,9 @@ final class Codegen {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.smallFrame = isSmallFrameTarget(cl);
         m.allowInlineCase = true;
+        // Wave 19 Track 4: this is a hot $direct body: backedges may skip
+        // the fuel decrement while SP_SINGLE_FIBER_UNBOUNDED holds.
+        m.directLane = true;
         // Scalar parameters arrive as JVM arguments (this=0, fiber=1,
         // words first, then refs): rebind the formals to those slots,
         // keeping formal order in the loop parameters.
@@ -8405,6 +8477,12 @@ final class Codegen {
       selfTailCall(vals, m);
       return;
     }
+    // W19-2 fused CString unpack / Latin-1 Char predicates (bulk spine and
+    // foldr driver via RTS CStringOps, tables via CharPredTables; the
+    // reference body stays as the miss target). Fail-closed inside.
+    if (!own && CStringIntrinsic.emitCallSiteIfApplicable(this, f, top, callee, vals, k, m)) {
+      return;
+    }
     if (k instanceof Tail && m.scc != null) {
       int sccState = own ? m.scc.plan().indexOf(f.key()) : -1;
       if (sccState >= 0) {
@@ -8459,7 +8537,8 @@ final class Codegen {
       // order-independently right after the fixpoint): a null pureParams
       // means the callee never qualified (uncalled, substituted, or no
       // raw-signature fit) even when the local verdict bits agree.
-      if (pv.pureSig() && target.pureParams != null && callResults.size() == 1
+      if (pv.pureSig() && target.pureParams != null && target.pureResult != null
+          && callResults.size() == 1
           && !callResults.get(0).isVoid()) {
         pureLeafCall(lab, vals, k, m);
         return;
@@ -8482,7 +8561,8 @@ final class Codegen {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
-      if (target.pureRecParams != null && callResults.size() == 1
+      if (target.pureRecParams != null && target.pureRecResult != null
+          && callResults.size() == 1
           && !callResults.get(0).isVoid()
           && callResults.get(0).isRef() == !target.pureRecWordResult
           && rawLanesMatch(vals, target.pureRecParams)) {
@@ -9585,11 +9665,35 @@ final class Codegen {
     cb.labelBinding(bounce);
     if (direct) {
       // Bounce lane: materialize the registers exactly like the legacy path.
-      writeArgs(vals, m);
-      setNext(infoLoad(targetLabel), m);
+      if (useOutliner(m)) {
+        // Wave 19 Track 4: outline the cold bounce materialization into a
+        // shared per-shape helper (see $direct budget notes above).
+        String slowBounce = outliner.bounceHelper(nw, nr);
+        cb.aload(1);
+        infoLoad(targetLabel).accept(cb);
+        for (Val v : vals) {
+          if (!v.ref()) {
+            load(v, cb);
+          }
+        }
+        for (Val v : vals) {
+          if (v.ref()) {
+            load(v, cb);
+          }
+        }
+        cb.invokestatic(thisClass, slowBounce,
+            HotMethodOutliner.helperMt(nw, nr, true));
+        cb.ireturn();
+      } else {
+        writeArgs(vals, m);
+        setNext(infoLoad(targetLabel), m);
+        cb.ldc(Abi.CONTINUE);
+        cb.ireturn();
+      }
+    } else {
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
     }
-    cb.ldc(Abi.CONTINUE);
-    cb.ireturn();
   }
 
   /**
@@ -9769,14 +9873,23 @@ final class Codegen {
    * W14-3: method type of a {@code b<N>$pure} worker entry: {@code (Fiber,
    * formals in order) -> long} for word results, {@code -> Object} for
    * reference results.
+   *
+   * <p>W19-1: lane-aware. Word lanes stay {@code long} (bit-lane ABI, so
+   * cross-module callers built from the same helper can never disagree),
+   * but {@code DOUBLE}/{@code FLOAT} lanes ride native {@code double} /
+   * {@code float} inside these private workers: the descriptors are built
+   * from the same reps on both the emission and the call sides, so they
+   * agree by construction. The public {@code $direct} ABI is untouched
+   * (every word lane a {@code long}), which is what keeps cross-module
+   * callers free of {@code NoSuchMethodError}.
    */
-  static MethodTypeDesc pureMt(List<Rep> params, boolean wordResult) {
+  static MethodTypeDesc pureMt(List<Rep> params, Rep result) {
     List<ClassDesc> ps = new ArrayList<>();
     ps.add(CD_FIBER);
     for (Rep r : params) {
-      ps.add(r.isRef() ? CD_Object : CD_long);
+      ps.add(FloatLaneLowering.laneDesc(r));
     }
-    return MethodTypeDesc.of(wordResult ? CD_long : CD_Object, ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
   }
 
   /**
@@ -9785,16 +9898,19 @@ final class Codegen {
    * results, {@code -> Object} for reference results. The depth countdown
    * bounds Java-frame nesting; the shared abort cell carries the bailout
    * flag (slot 0) and the total-step counter (slot 1).
+   *
+   * <p>W19-1: lane-aware like {@link #pureMt}; see that method for the ABI
+   * argument.
    */
-  static MethodTypeDesc pureRecMt(List<Rep> params, boolean wordResult) {
+  static MethodTypeDesc pureRecMt(List<Rep> params, Rep result) {
     List<ClassDesc> ps = new ArrayList<>();
     ps.add(CD_FIBER);
     for (Rep r : params) {
-      ps.add(r.isRef() ? CD_Object : CD_long);
+      ps.add(FloatLaneLowering.laneDesc(r));
     }
     ps.add(CD_int);
     ps.add(CD_int.arrayType());
-    return MethodTypeDesc.of(wordResult ? CD_long : CD_Object, ps.toArray(new ClassDesc[0]));
+    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
   }
 
   /**
@@ -9811,6 +9927,28 @@ final class Codegen {
   }
 
   /**
+   * W19-1: the single non-void result rep of a verdict-qualified closure
+   * (pureSig guarantees exactly one). Feeds the lane-aware {@code $pure} /
+   * {@code $pureRec} descriptors.
+   */
+  private static Rep singleValueRep(Closure cl) {
+    if (cl.typeReps() == null) {
+      return null;
+    }
+    Rep out = null;
+    for (Rep r : cl.typeReps()) {
+      if (r.isVoid()) {
+        continue;
+      }
+      if (out != null) {
+        return null;
+      }
+      out = r;
+    }
+    return out;
+  }
+
+  /**
    * W14-3: attach the {@code $pure} worker body for a pure-stack leaf whose
    * signature fits the raw convention. Skipped for substituted entries (the
    * worker/plan lane owns the body) and for thunk-kind bindings (their
@@ -9822,12 +9960,15 @@ final class Codegen {
     if (v.leaf() && v.pureSig() && pureCalled.contains(fn.key())) {
       spec.pureParams = pureParamsOf(cl);
       spec.pureWordResult = v.wordResult();
+      spec.pureResult = singleValueRep(cl);
       spec.pureBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         int s = 2;
         for (Binder a : cl.args()) {
           Local p = new Local(s, a.reps().get(0).isRef());
-          s += p.ref() ? 1 : 2;
+          // W19-1: native lane widths (FLOAT takes one slot; refs one; all
+          // other lanes two) so FP formals land on correctly spaced slots.
+          s += FloatLaneLowering.slotSize(a.reps().get(0));
           m.locals.put(a.id().key(), p);
           m.repEnv.put(a.id().key(), a.reps().get(0));
         }
@@ -9842,6 +9983,7 @@ final class Codegen {
     if (v.pureRec()) {
       spec.pureRecParams = pureParamsOf(cl);
       spec.pureRecWordResult = v.wordResult();
+      spec.pureRecResult = singleValueRep(cl);
       spec.pureRecBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         int s = 2;
@@ -9849,7 +9991,8 @@ final class Codegen {
         List<Local> formals = new ArrayList<>();
         for (Binder a : cl.args()) {
           Local p = new Local(s, a.reps().get(0).isRef());
-          s += p.ref() ? 1 : 2;
+          // W19-1: native lane widths, as in the $pure formal loop above.
+          s += FloatLaneLowering.slotSize(a.reps().get(0));
           m.locals.put(a.id().key(), p);
           m.repEnv.put(a.id().key(), a.reps().get(0));
           formalReps.add(a.reps().get(0));
@@ -9866,7 +10009,7 @@ final class Codegen {
         m.next = s;
         PureWorkerLowering.emitPureRec(m, cl, pureCtx(),
             new PureWorkerLowering.RecInfo(fn.key(), List.copyOf(formalReps), List.copyOf(formals),
-                depth, flag, tmp, v.wordResult()));
+                depth, flag, tmp, v.wordResult(), singleValueRep(cl)));
       });
     }
   }
@@ -9911,12 +10054,15 @@ final class Codegen {
           return null;
         }
         BlockSpec ts = blocks.get(lab);
-        if (tv.pureRec() && ts.pureRecParams != null && !pureBlocked.contains(key)) {
-          return new PureWorkerLowering.RecTarget(lab, ts.pureRecParams, ts.pureRecWordResult, true);
+        if (tv.pureRec() && ts.pureRecParams != null && ts.pureRecResult != null
+            && !pureBlocked.contains(key)) {
+          return new PureWorkerLowering.RecTarget(
+              lab, ts.pureRecParams, ts.pureRecWordResult, ts.pureRecResult, true);
         }
-        if (tv.leaf() && tv.pureSig() && ts.pureParams != null && !pureBlocked.contains(key)
-            && pureCalled.contains(key)) {
-          return new PureWorkerLowering.RecTarget(lab, ts.pureParams, ts.pureWordResult, false);
+        if (tv.leaf() && tv.pureSig() && ts.pureParams != null && ts.pureResult != null
+            && !pureBlocked.contains(key) && pureCalled.contains(key)) {
+          return new PureWorkerLowering.RecTarget(
+              lab, ts.pureParams, ts.pureWordResult, ts.pureResult, false);
         }
         return null;
       }
@@ -10026,18 +10172,59 @@ final class Codegen {
     cb.labelBinding(fuelOk);
     cb.aload(0);
     cb.aload(1);
-    for (Val v : vals) {
-      load(v, cb);
-    }
+    loadPureArgs(vals, target.pureParams, m);
     cb.invokevirtual(thisClass, "b" + targetLabel + "$pure",
-        pureMt(target.pureParams, target.pureWordResult));
-    Local out = m.alloc(results.get(0).isRef());
-    store(out, cb);
+        pureMt(target.pureParams, target.pureResult));
+    Local out = storePureResult(m, results.get(0), target.pureResult, cb);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W19-1: load {@code $pure}/{$pureRec} actuals, converting raw
+   * {@code long} bits to native {@code double}/{@code float} exactly once
+   * at the worker boundary. Word/ref lanes load unchanged; the worker body
+   * itself then runs conversion-free. The public {@code $direct} ABI is
+   * untouched: only these private-worker invokes convert.
+   */
+  private void loadPureArgs(List<Val> vals, List<Rep> params, Method m) throws Failure {
+    if (params == null || vals.size() != params.size()) {
+      for (Val v : vals) {
+        load(v, m.cb);
+      }
+      return;
+    }
+    for (int i = 0; i < vals.size(); i++) {
+      load(vals.get(i), m.cb);
+      Rep p = params.get(i);
+      if (p != null && !p.isRef()) {
+        if (p.kind() == Rep.Kind.DOUBLE) {
+          FloatLaneLowering.emitLongBitsToDouble(m.cb);
+        } else if (p.kind() == Rep.Kind.FLOAT) {
+          FloatLaneLowering.emitLongBitsToFloat(m.cb);
+        }
+      }
+    }
+  }
+
+  /**
+   * W19-1: store a {@code $pure}/{$pureRec} result into a mainline local.
+   * Mainline lanes always hold FP values as raw {@code long} bits, so a
+   * native worker result converts back once here; word/ref results store
+   * directly. Returns the bound local.
+   */
+  private Local storePureResult(Method m, Rep mainResult, Rep workerResult, CodeBuilder cb) {
+    if (workerResult != null && workerResult.kind() == Rep.Kind.DOUBLE) {
+      FloatLaneLowering.emitDoubleToLongBits(cb);
+    } else if (workerResult != null && workerResult.kind() == Rep.Kind.FLOAT) {
+      FloatLaneLowering.emitFloatToLongBits(cb);
+    }
+    Local out = m.alloc(mainResult.isRef());
+    store(out, cb);
+    return out;
   }
 
   /**
@@ -10128,15 +10315,12 @@ final class Codegen {
     cb.astore(abortCell.slot());
     cb.aload(0);
     cb.aload(1);
-    for (Val v : vals) {
-      load(v, cb);
-    }
+    loadPureArgs(vals, target.pureRecParams, m);
     cb.ldc(PureWorkerLowering.MAX_PURE_DEPTH);
     cb.aload(abortCell.slot());
     cb.invokevirtual(thisClass, "b" + targetLabel + "$pureRec",
-        pureRecMt(target.pureRecParams, target.pureRecWordResult));
-    Local out = m.alloc(results.get(0).isRef());
-    store(out, cb);
+        pureRecMt(target.pureRecParams, target.pureRecResult));
+    Local out = storePureResult(m, results.get(0), target.pureRecResult, cb);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.aload(abortCell.slot());
@@ -10252,19 +10436,71 @@ final class Codegen {
     }
     deliver(rvals, k, m);
     cb.labelBinding(slowmat);
-    emitPushFrame(saved, returnLabel, m);
+    if (useOutliner(m)) {
+      // Wave 19 Track 4: outlined slow lanes (shared per-shape helpers).
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+    } else {
+      emitPushFrame(saved, returnLabel, m);
+    }
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(bounce);
-    emitPushFrame(saved, returnLabel, m);
-    writeArgs(vals, m);
-    setNext(infoLoad(targetLabel), m);
-    cb.ldc(Abi.CONTINUE);
-    cb.ireturn();
+    if (useOutliner(m)) {
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+      String slowBounce = outliner.bounceHelper(nw, nr);
+      cb.aload(1);
+      infoLoad(targetLabel).accept(cb);
+      for (Val v : vals) {
+        if (!v.ref()) {
+          load(v, cb);
+        }
+      }
+      for (Val v : vals) {
+        if (v.ref()) {
+          load(v, cb);
+        }
+      }
+      cb.invokestatic(thisClass, slowBounce,
+          HotMethodOutliner.helperMt(nw, nr, true));
+      cb.ireturn();
+    } else {
+      emitPushFrame(saved, returnLabel, m);
+      writeArgs(vals, m);
+      setNext(infoLoad(targetLabel), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    }
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * Wave 19 Track 4: emit a call to the shared per-shape frame-materialization
+   * helper for the given saved set (words then refs, then the return
+   * {@code Info}). Identical values and order to {@link #emitPushFrame}.
+   */
+  private void emitSlowPushRet(List<Ident> saved, int[] savedLanes, int returnLabel, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    String slowPush = outliner.pushRetHelper(savedLanes[0], savedLanes[1]);
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        load(new Val(l, null), cb);
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        load(new Val(l, null), cb);
+      }
+    }
+    cb.invokestatic(thisClass, slowPush,
+        HotMethodOutliner.helperMt(savedLanes[0], savedLanes[1], false));
   }
 
   private static ClassDesc ghcjvm_boolean() {
@@ -10733,12 +10969,115 @@ final class Codegen {
   }
 
   /**
+   * W19-1: constant-divisor {@code quotInt#}/{@code remInt#} (any nonzero
+   * constant, via the Hacker's Delight magic chain) and {@code quotWord#}/
+   * {@code remWord#} (powers of two, via shift/mask) without {@code ldiv}/
+   * {@code lrem}. A zero divisor keeps the generic raising emitter
+   * (fail-closed: division by zero must raise); every other constant is
+   * total, so the fast path preserves exact semantics. Unboxed
+   * {@code divInt#}/{@code modInt#} have no Spec rows in this codebase
+   * (flooring lives in the boxed {@code Base} fast path, which keeps its
+   * reference shape); the flooring helpers in {@link EmitterSupport} cover
+   * those semantics and are verified against {@code Math.floorDiv}/
+   * {@code floorMod} by the Wave 19 check.
+   */
+  private boolean tryConstDiv(OpE op, Primops.Spec spec, Cont k, Method m, ChainSlot slot)
+      throws Failure {
+    String name = op.op().name();
+    boolean isQuot;
+    boolean isWord;
+    switch (name) {
+      case "quotInt#" -> {
+        isQuot = true;
+        isWord = false;
+      }
+      case "remInt#" -> {
+        isQuot = false;
+        isWord = false;
+      }
+      case "quotWord#" -> {
+        isQuot = true;
+        isWord = true;
+      }
+      case "remWord#" -> {
+        isQuot = false;
+        isWord = true;
+      }
+      default -> {
+        return false;
+      }
+    }
+    if (op.args().size() != 2 || spec.argReps().size() != 2) {
+      return false;
+    }
+    Arg divArg = op.args().get(1);
+    if (!(divArg instanceof LitArg la)) {
+      return false;
+    }
+    long d;
+    try {
+      Val lit = literal(la.lit());
+      if (lit.word() == null) {
+        return false;
+      }
+      d = lit.word();
+    } catch (Failure f) {
+      return false;
+    }
+    if (d == 0) {
+      return false;
+    }
+    if (isWord && !EmitterSupport.isPow2Divisor(d)) {
+      return false;
+    }
+    Val dv = argVal(op.args().get(0), m);
+    if (dv.ref() != spec.argIsRef(0)) {
+      throw new Failure("primop " + name + " argument 0 expects "
+          + (spec.argIsRef(0) ? "reference" : "word") + " lane");
+    }
+    Local num;
+    if (dv.local() != null) {
+      num = dv.local();
+    } else {
+      num = m.alloc(false);
+      m.cb.ldc(dv.word());
+      m.cb.lstore(num.slot());
+    }
+    Local res = m.alloc(false);
+    ClassLimits.requireMethodCode(
+        owner == null ? name : owner.pretty(), 64);
+    if (!isWord) {
+      if (isQuot) {
+        EmitterSupport.emitQuotIntConst(m.cb, num.slot(), d, res.slot());
+      } else {
+        Local t = m.alloc(false);
+        EmitterSupport.emitRemIntConst(m.cb, num.slot(), d, res.slot(), t.slot());
+      }
+    } else {
+      if (isQuot) {
+        EmitterSupport.emitQuotWordPow2(m.cb, num.slot(), d, res.slot());
+      } else {
+        EmitterSupport.emitRemWordPow2(m.cb, num.slot(), d, res.slot());
+      }
+    }
+    deliver(List.of(new Val(res, null)), k, m, slot);
+    return true;
+  }
+
+  /**
    * Primop lowering with otherwise-tail scheduling. The {@code h.lower}
    * handler path keeps the shared legacy context; only the direct lower
    * path threads {@code slot} to its terminal delivery. A {@code null}
    * slot behaves exactly like the legacy entry.
    */
   private void primop(OpE op, Cont k, Method m, ChainSlot slot) throws Failure {
+    // W19-1: exact-pow2 FP division peephole (bit-identical multiply by the
+    // exact reciprocal; see FloatLaneLowering for the IEEE argument).
+    java.util.Optional<OpE> divPow2 = FloatLaneLowering.tryDivPow2(op);
+    if (divPow2.isPresent()) {
+      primop(divPow2.get(), k, m, slot);
+      return;
+    }
     Primops.Spec spec = Primops.spec(op.op().name());
     List<Arg> args = op.args();
     if (args.size() != spec.arity()) {
@@ -10751,6 +11090,10 @@ final class Codegen {
     }
     // Wave 10-4: plus-bound Addr operands fuse into Addr.*Plus calls.
     if (tryScalarPlusOp(op, spec, k, m)) {
+      return;
+    }
+    // W19-1: constant-divisor magic division (no ldiv/lrem stall).
+    if (tryConstDiv(op, spec, k, m, slot)) {
       return;
     }
     int[] argSlots = new int[spec.argSlots()];
@@ -11314,6 +11657,26 @@ final class Codegen {
    */
   private static void pollFuel(Method m, Label go) {
     CodeBuilder cb = m.cb;
+    if (m.directLane) {
+      // Wave 19 Track 4: while SP_SINGLE_FIBER_UNBOUNDED holds and fuel is
+      // fresh, skip the decrement entirely (zero fuel traffic on the
+      // backedge). Every falsifying transition invalidates the guard
+      // BEFORE delivery, so an interrupt/throwTo/second-fiber takes the
+      // legacy lane at the next backedge and the loop still terminates
+      // promptly. The fuel>0 conjunct preserves exact legacy exhaustion:
+      // fuel spent through tryEnterDirect (or a prior invalid era) still
+      // decrements into the yield.
+      cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MethodTypeDesc.of(ghcjvm_boolean()));
+      Label slow = cb.newLabel();
+      cb.ifeq(slow);
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "fuel", CD_long);
+      cb.lconst_1();
+      cb.lcmp();
+      cb.ifle(slow);
+      cb.goto_(go);
+      cb.labelBinding(slow);
+    }
     if (m.fuelHoist != null) {
       cb.lload(m.fuelHoist.slot());
       cb.lconst_1();
@@ -11397,25 +11760,33 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (!l.ref()) {
-        cb.aload(1);
-        cb.lload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+    if (useOutliner(m)) {
+      // Wave 19 Track 4: outline the cold continuation materialization into
+      // a shared per-shape helper so the hot $direct body stays under
+      // FreqInlineSize. Identical push order and values; only the call
+      // shape differs.
+      emitSlowPushRet(saved, savedLanes, returnLabel, m);
+    } else {
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (!l.ref()) {
+          cb.aload(1);
+          cb.lload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        }
       }
-    }
-    for (Ident v : saved) {
-      Local l = m.local(v);
-      if (l.ref()) {
-        cb.aload(1);
-        cb.aload(l.slot());
-        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (l.ref()) {
+          cb.aload(1);
+          cb.aload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        }
       }
+      cb.aload(1);
+      infoLoad(returnLabel).accept(cb);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     }
-    cb.aload(1);
-    infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
     cb.ldc(0);
@@ -11580,9 +11951,10 @@ final class Codegen {
         // dispatches inline with every local intact, so a recursive call in
         // tail position still sees this method's loop head.
         // W8-3 Cause B: a settled evaluated-thunk indirection over a Con
-        // takes the same fast edge. stateAcquire/payload are the public
-        // acquire reads (INV-RTS-004, mirroring Thunk.enter); anything else
-        // (unevaluated, black-holed, raising, suspended, or non-Con payload)
+        // takes the same fast edge. unwrapWhnfOrNull is the single public
+        // acquire read (W19-3; INV-RTS-004, mirroring Thunk.enter): one
+        // getAcquire replaces the old stateAcquire/payload pair, and null
+        // (unevaluated, black-holed, raising, suspended, or null-payload)
         // keeps the slow path below with its update frames and black-hole
         // semantics (INV-RTS-002). No safe point is crossed on the fast edge.
         m.inlinedCases++;
@@ -11595,21 +11967,18 @@ final class Codegen {
         Label slow = cb.newLabel();
         Label go = cb.newLabel();
         // Normalize first: an evaluated-thunk indirection over any payload
-        // is replaced by its payload (acquire reads, INV-RTS-004); anything
-        // else rides through unchanged. Exactly one instanceof-Con follows,
-        // so the W3-1 per-split shape is unchanged.
+        // is replaced by its payload (one acquire read, INV-RTS-004);
+        // anything else rides through unchanged. Exactly one instanceof-Con
+        // follows, so the W3-1 per-split shape is unchanged.
         load(target, cb);
         cb.instanceOf(CD_THUNK);
         cb.ifeq(notThunk);
         load(target, cb);
         cb.checkcast(CD_THUNK);
-        cb.invokevirtual(CD_THUNK, "stateAcquire", MT_THUNK_STATE_ACQUIRE);
-        cb.ldc(Thunk.INDIRECTION);
-        cb.if_icmpne(slow);
-        load(target, cb);
-        cb.checkcast(CD_THUNK);
-        cb.invokevirtual(CD_THUNK, "payload", MT_THUNK_PAYLOAD);
+        cb.invokevirtual(CD_THUNK, "unwrapWhnfOrNull", MT_THUNK_UNWRAP);
         cb.astore(dispatch.slot());
+        cb.aload(dispatch.slot());
+        cb.ifnull(slow);
         cb.goto_(check);
         cb.labelBinding(notThunk);
         load(target, cb);

@@ -1045,3 +1045,156 @@ class FullBackendDriver:
                     pipe.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+# ---------------------------------------------------------------------------
+# Wave 19-5 shared Leyden -XX:AOTCache launcher wiring (default RTS +
+# boot-archive cache in whole-process launcher builds).
+# ---------------------------------------------------------------------------
+#
+# The shared cache is recorded ONCE per suite over a content-hashed shared
+# JAR (RTS + boot-archive + bcprov) and mapped by every downstream program
+# via the appended ``-cp`` prefix (``-cp <shared>:<program>
+# -Dghcjvm.app.jar=<program> ghcjvm.rts.JarMain``). Mechanics live in
+# ``scripts/leyden_aot_cache.py`` (loaded lazily by path so this harness
+# module never hard-depends on the scripts directory); these wrappers add
+# the campaign defaults (opt-outs, GraalVM guard, provenance).
+
+_LEYDEN_HELPER = None
+
+
+def _load_leyden():
+    """Import ``scripts/leyden_aot_cache.py`` by path (``None`` if absent)."""
+    global _LEYDEN_HELPER
+    if _LEYDEN_HELPER is not None:
+        return _LEYDEN_HELPER
+    try:
+        import importlib.util as _importlib_util
+
+        helper_path = REPO_ROOT / "scripts" / "leyden_aot_cache.py"
+        spec = _importlib_util.spec_from_file_location(
+            "leyden_aot_cache", helper_path
+        )
+        if spec is None or spec.loader is None:
+            return None
+        module = _importlib_util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _LEYDEN_HELPER = module
+    except Exception:  # noqa: BLE001 - AOT is an optimization, never a gate
+        return None
+    return _LEYDEN_HELPER
+
+
+def suite_aot_state(
+    *,
+    java: str,
+    variant: str = "temurin",
+    cache_dir=None,
+    extra_jvm_flags: list[str] | None = None,
+    disabled: bool = False,
+):
+    """Resolve the shared AOT cache for a campaign (None when not usable).
+
+    Returns ``(helper, shared_jar, aot_path)`` with ``aot_path`` None when
+    the suite must run uncached: explicit ``disabled`` (``--no-aot-cache``),
+    the ``GHC_JVM_NO_AOT`` / ``-Dghcjvm.aot=false`` opt-outs, a GraalVM
+    launcher (HotSpot AOTCache does not apply, preserving INV-COMP-003),
+    explicit user ``-XX:AOT*`` flags (user owns the dimension), or missing
+    RTS/boot/bcprov inputs. Assembles the shared JAR and records/creates
+    the cache on first use (lockfile-serialized, atomic); reuses the
+    content-hashed artifacts on later campaigns. Never raises for missing
+    prerequisites: callers treat ``(helper, None, None)`` as "run uncached".
+    """
+    helper = _load_leyden()
+    if helper is None or disabled:
+        return helper, None, None
+    if variant != "temurin":
+        return helper, None, None
+    try:
+        if helper.aot_dimension_disabled(extra_jvm_flags):
+            return helper, None, None
+        if helper.is_graal_java(java):
+            return helper, None, None
+        rts_jar = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
+        rts_source = rts_jar if rts_jar.is_file() else BUILD_ROOT / "jvm" / "rts"
+        boot_jar = BUILD_ROOT / "boot-archive" / "boot-archive.jar"
+        bc_jar = BUILD_ROOT / "deps" / "bcprov-jdk18on-1.83.jar"
+        for required in (boot_jar, bc_jar):
+            if not required.is_file():
+                return helper, None, None
+        if not (rts_source.is_dir() or rts_source.is_file()):
+            return helper, None, None
+        out_dir = Path(cache_dir) if cache_dir is not None else helper.default_cache_dir()
+        # Shared-JAR identity includes RTS+boot+bcprov bytes; hash a stable
+        # probe of inputs first so unchanged suites skip reassembly fast.
+        import hashlib as _hashlib
+
+        digest = _hashlib.sha256()
+        for probe in (boot_jar, bc_jar):
+            with open(probe, "rb") as handle:
+                while True:
+                    chunk = handle.read(1 << 20)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+        if rts_source.is_dir():
+            for path in sorted(rts_source.rglob("*.class")):
+                digest.update(path.relative_to(rts_source).as_posix().encode())
+                digest.update(path.read_bytes())
+        else:
+            digest.update(rts_source.read_bytes())
+        inputs_key = digest.hexdigest()
+        shared_jar = out_dir / f"ghc-jvm-shared-inputs-{inputs_key}.jar"
+        if not shared_jar.is_file():
+            helper.assemble_shared_jar(rts_source, boot_jar, bc_jar, shared_jar)
+        aot_path = helper.ensure_shared_cache(
+            java, shared_jar, out_dir, extra_jvm_flags=extra_jvm_flags
+        )
+        return helper, shared_jar, aot_path
+    except Exception:  # noqa: BLE001 - AOT is an optimization, never a gate
+        return helper, None, None
+
+
+def aot_program_argv(
+    helper,
+    *,
+    java: str,
+    shared_jar,
+    program_jar,
+    aot_path,
+    jvm_flags: list[str] | None = None,
+    profile_flags: list[str] | None = None,
+    program_args: list[str] | None = None,
+    tmpdir=None,
+) -> list[str] | None:
+    """Cached launch argv for one program, or None when uncached.
+
+    ``jvm_flags`` are the campaign ergonomics + validated extras (heap
+    included); ``profile_flags`` pin the RTS profile. Returns None when any
+    input is missing so callers fall back to their plain ``-jar`` argv.
+    """
+    if helper is None or shared_jar is None or aot_path is None:
+        return None
+    try:
+        return helper.cached_program_argv(
+            java,
+            Path(shared_jar),
+            Path(program_jar),
+            Path(aot_path),
+            jvm_flags=jvm_flags,
+            profile_flags=profile_flags,
+            program_args=program_args,
+            tmpdir=str(tmpdir) if tmpdir is not None else None,
+        )
+    except Exception:  # noqa: BLE001 - fall back to uncached launch
+        return None
+
+
+def launcher_env_for_aot(helper, *, shared_jar, aot_path) -> dict[str, str]:
+    """Thin-launcher environment for shared-cache mode (empty when uncached)."""
+    if helper is None or shared_jar is None or aot_path is None:
+        return {}
+    try:
+        return helper.launcher_env_for_aot(Path(aot_path), Path(shared_jar))
+    except Exception:  # noqa: BLE001 - fall back to uncached launch
+        return {}

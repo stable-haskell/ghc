@@ -5507,6 +5507,10 @@ rts-wave16-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run 
 rts-wave17-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 17 RTS checks (CatchFrame range-unwind skips, lock-free MVar, pooled StmTxn)
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave17CatchMVarStmCheck </dev/null
 
+.PHONY: rts-wave19-inline-con-tag-check
+rts-wave19-inline-con-tag-check: rts-build-fast rts-test-build-fast ## Run Wave 19 Track 3 checks (inline Con.tag, single-acquire Thunk peek, dead-lane pins)
+	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave19InlineConTagAndThunkCheck </dev/null
+
 .PHONY: compiler-wave-perf-check
 compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
 	@mkdir -p "$(BUILD_ROOT)/tmp"

@@ -461,6 +461,11 @@ public final class SignalIngressDrain {
           throw failed("read", t);
         }
         if (rrc > 0) {
+          // Wave 19 Track 4: a delivered OS signal (e.g. SIGINT) is an
+          // interrupt of the unbounded lane; invalidate before the owner
+          // applies the payload, so timeout/Ctrl-C never hangs a loop that
+          // skipped its fuel checks while the guard held.
+          RtsSwitchPoints.invalidateSingleFiberUnbounded();
           return Outcome.delivered(buf.asSlice(0, rrc).toArray(ValueLayout.JAVA_BYTE));
         }
         if (rrc == 0) {

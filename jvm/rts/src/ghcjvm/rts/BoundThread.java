@@ -36,6 +36,9 @@ public final class BoundThread {
     // W13-0: a dedicated foreign OS thread entering the runtime is always
     // off-carrier, so it ends single-capability speculation (idempotent).
     RtsSwitchPoints.invalidateSingleCapability();
+    // Wave 19 Track 4: a bound-thread callback is a foreign fiber-creation
+    // path; end unbounded speculation before the callback runs.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch done = new CountDownLatch(1);
     AtomicReference<T> result = new AtomicReference<>();

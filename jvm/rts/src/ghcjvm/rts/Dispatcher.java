@@ -29,6 +29,10 @@ public final class Dispatcher {
    * bind touches no Fiber field, so the WE-1 park window is unaffected.
    */
   public static int run(Fiber f) {
+    // Wave 19 integration: dispatch observes distinct live fibers for
+    // SP_SINGLE_FIBER_UNBOUNDED (see RtsSwitchPoints.noteFiberDispatched).
+    // Null rides through to the legacy failure below (hook returns early).
+    RtsSwitchPoints.noteFiberDispatched(f);
     Fiber prev = DeviceErrno.bindFiber(f);
     try {
       Capability cap = mountForRun(f);
@@ -86,6 +90,10 @@ public final class Dispatcher {
     // W12-4: nursery buffering is active while the fiber is owned and
     // executing in this loop; charges buffer until a safe-point flush.
     AllocationCounterOps.enterNurseryBuffering(f);
+    // Wave 19 Track 4: sync the poll summary word at dispatch entry (covers
+    // standalone fibers that never mount, plus any owner-local mutation
+    // since the last refresh).
+    f.refreshPollFlags();
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
@@ -115,11 +123,11 @@ public final class Dispatcher {
             f.state = FiberState.RUNNING;
           }
           if (FAST_RUNTIME && !f.checking) {
-            while (!f.deliveringAsync
-                && !f.allocLimitEnabled
-                && !f.skipAsyncPoll
-                && f.deferredAsync == null
-                && !f.hasPendingAsync()) {
+            // Wave 19 Track 4: the five per-return interrupt/inbox/yield
+            // legs fold into the single summary-word check; the inbox leg
+            // stays fresh through the mounted capability (foreign posts
+            // refresh the word, and the periodic drain below re-syncs).
+            while (f.pollFlags == 0) {
               // W3-5b: same pending-inbox fast drain as the outer arm; the
               // volatile read replaces a queue poll on the empty fast path.
               if ((tick++ & 1023) == 0 || inboxPending(f)) {
@@ -444,11 +452,7 @@ public final class Dispatcher {
     if (FAST_RUNTIME
         && top == ThunkUpdate.frame()
         && !f.checking
-        && !f.deliveringAsync
-        && !f.allocLimitEnabled
-        && !f.skipAsyncPoll
-        && f.deferredAsync == null
-        && !f.hasPendingAsync()) {
+        && f.pollFlags == 0) {
       Object result = f.r[0];
       do {
         // Wave 9-5: one checked two-slot pop per collapsed update — half
@@ -473,6 +477,12 @@ public final class Dispatcher {
    * scheduler or names no live capability).
    */
   private static boolean inboxPending(Fiber f) {
+    // Wave 19 Track 4: the mounted capability short-circuits the
+    // scheduler -> caps -> capability walk while mounted.
+    Capability cap = f.mountedCap;
+    if (cap != null) {
+      return cap.inboxPending;
+    }
     Scheduler s = f.scheduler;
     if (s == null) {
       return false;
@@ -491,13 +501,21 @@ public final class Dispatcher {
   static void drainAtSafePoint(Fiber f) {
     Scheduler s = f.scheduler;
     if (s == null) {
+      // Wave 19 Track 4: keep the poll word synced even with no scheduler.
+      f.refreshPollFlags();
       return;
     }
     int id = f.capId;
     if (id < 0 || id >= s.caps.size()) {
+      // Wave 19 Track 4: keep the poll word synced on a dead capability.
+      f.refreshPollFlags();
       return;
     }
     s.caps.get(id).drainInbox();
+    // Wave 19 Track 4: the drain may have cleared the inbox bit and applied
+    // messages that queue async work; re-sync the summary word here so the
+    // hot check observes the post-drain state without a second walk.
+    f.refreshPollFlags();
   }
 
   /**
@@ -531,17 +549,17 @@ public final class Dispatcher {
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static int pollAsync(Fiber f, String site) {
-    if (FAST_RUNTIME
-        && !f.deliveringAsync
-        && !f.allocLimitEnabled
-        && !f.skipAsyncPoll
-        && f.deferredAsync == null
-        && !f.hasPendingAsync()) {
+    // Wave 19 Track 4: the five per-return legs fold into the summary word;
+    // slow paths re-sync it afterwards so the hot check stays exact.
+    if (FAST_RUNTIME && f.pollFlags == 0) {
       return -1;
     }
+    int delivered;
     synchronized (RtsLock.LOCK) {
-      return pollAsyncLocked(f, site);
+      delivered = pollAsyncLocked(f, site);
     }
+    f.refreshPollFlags();
+    return delivered;
   }
 
   /** Keep the fallback path's check, dequeue, cancel, and request claim atomic. */
