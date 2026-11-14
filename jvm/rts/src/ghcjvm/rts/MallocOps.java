@@ -1560,23 +1560,59 @@ public final class MallocOps {
    * or pure integer/word result on a non-heap-allocator symbol. {@link
    * java.lang.invoke.MethodHandles#explicitCastArguments} narrows {@code
    * long} params by low-bit truncation (matching {@link #convertArgForRep}
-   * for in-range integer/word params) and sign-extends narrow signed
-   * returns (matching {@code int8}/{@code int16}/{@code int32}); the
-   * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
+   * for in-range integer/word params: {@code int16}/{@code word16} keep
+   * the low 16 bits, {@code int32}/{@code word32} the low 32 bits, {@code
+   * int8} and stack {@code word8} the low 8 bits; GP-register {@code word8}
+   * params take the {@code char}-carrier pre-filter below so bits 8..15
+   * never leak through) and sign-extends narrow signed returns (matching
+   * {@code int8}/{@code int16}/{@code int32}). Unsigned narrow returns
+   * ({@code word8}/{@code word16}/{@code word32}) are zero-extended inside
+   * this handle via {@link java.lang.invoke.MethodHandles#filterReturnValue},
+   * so every consumer — including the verified-leaf {@code ConstantCallSite}
+   * direct binding, which bypasses the {@code invokeForeignPlan<N>L} mask —
+   * observes canonical values. The per-call {@code & wordResMask} in {@code
+   * invokeForeignPlan<N>L} stays as a (now idempotent) second layer.
    * Catalog #18: arities {@code 0..6} share one adapter.
    */
   private static char maskWord8GpToChar(long v) {
     return (char) (v & 0xffL);
   }
 
+  // W20-HF1: zero-extension filters for unsigned narrow returns. Applied
+  // inside the cached unboxed handle (see {@link #unboxedMhFor}) so the
+  // verified-leaf direct binding observes canonical values. Kept as named
+  // static methods (not lambdas) so HotSpot C2 folds the
+  // filterReturnValue combinator into a single zero-extending register
+  // move (uxtb/uxth/uxtw) through the ConstantCallSite constant.
+  private static long maskWord8Long(long v) {
+    return v & 0xffL;
+  }
+
+  private static long maskWord16Long(long v) {
+    return v & 0xffffL;
+  }
+
+  private static long maskWord32Long(long v) {
+    return v & 0xffffffffL;
+  }
+
   private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_GP_TO_CHAR;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_LONG;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD16_LONG;
+  private static final java.lang.invoke.MethodHandle MH_MASK_WORD32_LONG;
   static {
     try {
+      java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
       MH_MASK_WORD8_GP_TO_CHAR =
-          java.lang.invoke.MethodHandles.lookup().findStatic(
+          lk.findStatic(
               MallocOps.class,
               "maskWord8GpToChar",
               java.lang.invoke.MethodType.methodType(char.class, long.class));
+      java.lang.invoke.MethodType longToLong =
+          java.lang.invoke.MethodType.methodType(long.class, long.class);
+      MH_MASK_WORD8_LONG = lk.findStatic(MallocOps.class, "maskWord8Long", longToLong);
+      MH_MASK_WORD16_LONG = lk.findStatic(MallocOps.class, "maskWord16Long", longToLong);
+      MH_MASK_WORD32_LONG = lk.findStatic(MallocOps.class, "maskWord32Long", longToLong);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -1618,8 +1654,35 @@ public final class MallocOps {
       for (int i = 0; i < arity; i++) {
         params[segSlots + i] = long.class;
       }
-      return java.lang.invoke.MethodHandles.explicitCastArguments(
-          h, java.lang.invoke.MethodType.methodType(long.class, params));
+      java.lang.invoke.MethodHandle adapted =
+          java.lang.invoke.MethodHandles.explicitCastArguments(
+              h, java.lang.invoke.MethodType.methodType(long.class, params));
+      // W20-HF1: zero-extend unsigned narrow returns inside the cached
+      // handle. explicitCastArguments sign-extends the signed narrow
+      // carriers (byte -> long, short -> long, int -> long), which is
+      // correct for signed int8/int16/int32 but wrong for unsigned
+      // word8 (JAVA_BYTE carrier at gpIndex -1) and word32 (JAVA_INT
+      // carrier) with the sign bit set. word16 rides the JAVA_CHAR
+      // carrier, which already zero-extends; its mask below is a
+      // canonicalizing no-op kept for uniformity. The mask lives here —
+      // not only in the invokeForeignPlan<N>L callers — so the
+      // verified-leaf ConstantCallSite direct binding (which bypasses
+      // those callers) observes canonical zero-extended values too.
+      // Audited rep closure: word8/word16/word32 are the only unsigned
+      // narrow reps (no "uint" spelling exists in MallocOps or
+      // Codegen.isIndyWordRep); 64-bit word/int/long/ulong/size/ssize
+      // reps need no mask.
+      java.lang.invoke.MethodHandle resFilter =
+          switch (resRep) {
+            case "word8" -> MH_MASK_WORD8_LONG;
+            case "word16" -> MH_MASK_WORD16_LONG;
+            case "word32" -> MH_MASK_WORD32_LONG;
+            default -> null;
+          };
+      if (resFilter != null) {
+        adapted = java.lang.invoke.MethodHandles.filterReturnValue(adapted, resFilter);
+      }
+      return adapted;
     } catch (Throwable ignored) {
       return null;
     }

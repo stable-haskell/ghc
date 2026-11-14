@@ -59,6 +59,14 @@ import java.util.TreeMap;
  * for {@code 0..64}), {@code memset}, and out-of-bounds refusal parity
  * between the small and bulk paths.
  *
+ * <p>W20-HF1: narrow-return coverage. Unsigned {@code word8}/{@code
+ * word16}/{@code word32} verified leaves zero-extend through the direct
+ * {@code ConstantCallSite} binding (signed {@code int8}/{@code int16}/
+ * {@code int32} stay sign-extended), narrow reps take the same
+ * {@code invokedynamic} shape as the {@code int64} lanes, and the tier-3
+ * {@code bench_transform} kernel accumulates the exact unsigned total
+ * over 10,000 calls.
+ *
  * <p>Run with {@code --enable-native-access=ALL-UNNAMED} like the other RTS
  * FFI checks. Output contract: every line printed by {@link #run} starts
  * with {@code ok } on success; a failure prints {@code FAIL ...} and {@link
@@ -100,6 +108,11 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
         bootstrapLink();
       } catch (Throwable t) {
         check("w20-bootstrap-ran", false, String.valueOf(t));
+      }
+      try {
+        narrowReturns();
+      } catch (Throwable t) {
+        check("w20-narrow-ran", false, String.valueOf(t));
       }
       try {
         asyncDelivery();
@@ -161,6 +174,13 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
       long w20_nl5(long a, long b, long c, long d, long e) { long s = 0; for (volatile long i = 0; i < a + b + c + d + e; i++) s += i; return s; }
       long w20_nl6(long a, long b, long c, long d, long e, long f) { long s = 0; for (volatile long i = 0; i < a + b + c + d + e + f; i++) s += i; return s; }
       long w20_touch_errno(long x) { errno = EINVAL; return x + 1; }
+      uint8_t w20_u8id(uint8_t x) { return x; }
+      uint16_t w20_u16id(uint16_t x) { return x; }
+      uint32_t w20_u32id(uint32_t x) { return x; }
+      int8_t w20_i8id(int8_t x) { return x; }
+      int16_t w20_i16id(int16_t x) { return x; }
+      int32_t w20_i32id(int32_t x) { return x; }
+      uint32_t bench_transform(uint32_t x) { return x * 2654435761u + 1013904223u; }
       """;
 
   /** Compile the probe C file to a user shared library; returns its path. */
@@ -257,42 +277,66 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
   }
 
   private static Map<String, Object> caseInt(Object scrut) {
-    return m("alt_type", m("rep", "int", "t", "prim"),
+    return caseRep(scrut, "int");
+  }
+
+  private static Map<String, Object> caseRep(Object scrut, String rep) {
+    return m("alt_type", m("rep", rep, "t", "prim"),
         "alts", List.of(m("binders", List.of(), "con", m("c", "default"),
-            "rhs", m("e", "lit", "lit", m("l", "number", "type", "int", "value", "0")))),
-        "binder", m("id", lid("wild", 0), "reps", List.of("int")),
+            "rhs", m("e", "lit", "lit", m("l", "number", "type", rep, "value", "0")))),
+        "binder", m("id", lid("wild", 0), "reps", List.of(rep)),
         "e", "case", "scrut", scrut);
   }
 
   /** One top-level scalar foreign entry of the given arity. */
   private static Map<String, Object> scalarBind(String unit, String module, String fn,
       String label, int arity) {
+    return scalarBindRep(unit, module, fn, label, arity, "int64", "int");
+  }
+
+  /**
+   * W20-HF1: one top-level scalar foreign entry with explicit argument and
+   * result reps (narrow {@code word8}/{@code word16}/{@code word32} and
+   * signed {@code int8}/{@code int16}/{@code int32} downcalls take the same
+   * {@code invokedynamic} shape as the {@code int64} lanes: {@code (J)J}).
+   */
+  private static Map<String, Object> scalarBindRep(String unit, String module, String fn,
+      String label, int arity, String argRep, String resRep) {
     List<Object> params = new ArrayList<>();
     List<Object> callArgs = new ArrayList<>();
     for (int i = 0; i < arity; i++) {
-      params.add(m("id", lid("a" + i, i), "reps", List.of("int64")));
+      params.add(m("id", lid("a" + i, i), "reps", List.of(argRep)));
       callArgs.add(m("var", lid("a" + i, i)));
     }
     if (arity == 0) {
       // Admission refuses argument-less top-level closures (a function
       // value or CAF): carry one dummy parameter. The downcall itself
       // still takes zero value lanes and links bootstrapPlan0.
-      params.add(m("id", lid("a0", 0), "reps", List.of("int64")));
+      params.add(m("id", lid("a0", 0), "reps", List.of(argRep)));
     }
     callArgs.add(voidToken());
     Map<String, Object> body =
-        caseInt(foreignOp(label, "ccall", "unsafe", "static", callArgs, List.of("int")));
+        caseRep(foreignOp(label, "ccall", "unsafe", "static", callArgs, List.of(resRep)), resRep);
     return m("binder",
         m("exported", true, "id", gid(unit, module, fn), "reps", List.of("lifted")),
         "rhs", m("args", params, "body", body, "ccs", "dont-care", "free", List.of(),
-            "kind", "closure", "type_reps", List.of("int"), "update", "reentrant"));
+            "kind", "closure", "type_reps", List.of(resRep), "update", "reentrant"));
   }
+
+  /** W20-HF1: narrow reps covered by the indy-emission and leaf-binding checks. */
+  private static final String[] NARROW_REPS =
+      {"word8", "word16", "word32", "int8", "int16", "int32"};
 
   private static byte[] indyDoc(String module, boolean safeVariant, boolean addrVariant) {
     List<Object> binds = new ArrayList<>();
     if (!safeVariant && !addrVariant) {
       for (int k = 0; k <= 6; k++) {
         binds.add(scalarBind("main", module, "w20f" + k, "w20_indy_f" + k, k));
+      }
+      // W20-HF1: one arity-1 entry per narrow rep: the downcall takes the
+      // same invokedynamic shape ((long) -> long) as the int64 lanes.
+      for (String rep : NARROW_REPS) {
+        binds.add(scalarBindRep("main", module, "w20n_" + rep, "w20_indy_n_" + rep, 1, rep, rep));
       }
     } else {
       // Safe-safety scalar shape: stays on the plan path (no indy).
@@ -398,6 +442,12 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
     // zero-box (long x arity) -> long call type, followed by checkPostCall,
     // and no plan-call invoke remains anywhere in the module.
     boolean[] seenArity = new boolean[7];
+    // W20-HF1: every scalar downcall in the module — the 7 int64 arities
+    // plus the 6 narrow-rep arity-1 entries — emits an FFI-owner
+    // longs-only long-return indy site. The narrow entries share
+    // bootstrapPlan1/(J)J with the arity-1 int64 entry, so they are
+    // counted rather than matched by name.
+    int indyLongSites = 0;
     boolean sawCheckPostCall = false;
     boolean sawPlanCall = false;
     for (String key : classes) {
@@ -406,6 +456,15 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
       for (IndySite site : indySites(bytes)) {
         if (!FFI_BOOTSTRAP_OWNER.equals(site.owner())) {
           continue;
+        }
+        if (site.type().returnType().equals(ConstantDescs.CD_long)) {
+          boolean longsOnly = true;
+          for (ClassDesc p : site.type().parameterList()) {
+            longsOnly &= p.equals(ConstantDescs.CD_long);
+          }
+          if (longsOnly) {
+            indyLongSites++;
+          }
         }
         for (int k = 0; k <= 6; k++) {
           if (site.name().equals("bootstrapPlan" + k) && site.type().parameterCount() == k
@@ -444,6 +503,9 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
     }
     check("w20-codegen-check-post-call", sawCheckPostCall, "no checkPostCall after indy");
     check("w20-codegen-no-plan-call", !sawPlanCall, "scalar site stayed on the plan path");
+    // W20-HF1: 7 int64 arities + 6 narrow-rep entries, all on the indy path.
+    check("w20-codegen-indy-count", indyLongSites == 7 + NARROW_REPS.length,
+        "expected " + (7 + NARROW_REPS.length) + " longs-only indy sites, saw " + indyLongSites);
     // Safe-safety and pointer-lane shapes keep the plan path (no indy).
     Path jstg2 = dir.resolve("W20LegacyOk.jstg.json");
     Files.write(jstg2, indyDoc("W20LegacyOk", true, true));
@@ -605,6 +667,118 @@ public final class Wave20FfiIndyAndSmallMemIntrinsicCheck {
         ptrSite.getTarget() != null && ptrSite.getTarget().type().equals(MethodType.methodType(
             Object.class, Object.class, Object.class, long.class)),
         "memcmp site type " + ptrSite.getTarget());
+  }
+
+  /**
+   * W20-HF1: unsigned narrow returns are zero-extended (not sign-extended)
+   * through the verified-leaf {@code ConstantCallSite} direct binding, and
+   * signed narrow returns stay sign-extended. Every probe resolves its
+   * plan, links {@code bootstrapPlan1} against the plan's own unboxed
+   * handle (the exact direct-binding shape), and checks the boundary
+   * values plus the 10,000-call {@code bench_transform} accumulation.
+   */
+  private static void narrowReturns() throws Throwable {
+    MethodHandles.Lookup lookup = MethodHandles.lookup();
+    narrowIdentity(lookup, "w20_u8id", "word8",
+        new long[] {0x00L, 0x7fL, 0x80L, 0xffL},
+        new long[] {0L, 127L, 128L, 255L});
+    narrowIdentity(lookup, "w20_u16id", "word16",
+        new long[] {0x0000L, 0x7fffL, 0x8000L, 0xffffL},
+        new long[] {0L, 32767L, 32768L, 65535L});
+    narrowIdentity(lookup, "w20_u32id", "word32",
+        new long[] {0x00000000L, 0x7fffffffL, 0x80000000L, 0xffffffffL},
+        new long[] {0L, 2147483647L, 2147483648L, 4294967295L});
+    narrowIdentity(lookup, "w20_i8id", "int8",
+        new long[] {-1L, -128L}, new long[] {-1L, -128L});
+    narrowIdentity(lookup, "w20_i16id", "int16",
+        new long[] {-1L, -32768L}, new long[] {-1L, -32768L});
+    narrowIdentity(lookup, "w20_i32id", "int32",
+        new long[] {-1L, (long) Integer.MIN_VALUE},
+        new long[] {-1L, (long) Integer.MIN_VALUE});
+    benchTransformSum(lookup);
+  }
+
+  /**
+   * W20-HF1: one arity-1 narrow identity through the verified-leaf direct
+   * path. {@code args} double as the return-value probes (identity), so
+   * the checked values also exercise narrow *parameter* narrowing on the
+   * direct handle.
+   */
+  private static void narrowIdentity(MethodHandles.Lookup lookup, String sym, String rep,
+      long[] args, long[] want) throws Throwable {
+    String sig = rep + "->" + rep;
+    check("w20-narrow-verify-" + sym,
+        ghcjvm.rts.StaticCLeafVerifier.isVerifiedErrnoFreeLeaf(
+            Path.of(System.getProperty("ghcjvm.user.libs")), sym),
+        sym + " not a verified leaf");
+    Object plan = MallocOps.resolveDowncallPlan(sym, sig);
+    check("w20-narrow-leaf-" + sym, plan != null && MallocOps.planIsVerifiedLeaf(plan),
+        sym + " plan not a verified leaf");
+    check("w20-narrow-nostdio-" + sym,
+        plan != null && !MallocOps.planTouchesStdio(plan),
+        sym + " plan touches stdio");
+    CallSite cs = FfiDowncallBootstrap.bootstrapPlan1(lookup, sym, longType(1), sig);
+    check("w20-narrow-site-constant-" + sym, cs instanceof ConstantCallSite,
+        sym + " site is " + cs.getClass().getSimpleName());
+    check("w20-narrow-site-direct-" + sym,
+        cs.getTarget() != null && cs.getTarget().equals(MallocOps.directUnboxedHandle(plan, 1)),
+        sym + " site did not bind the plan handle directly");
+    check("w20-narrow-site-type-" + sym,
+        cs.getTarget() != null && cs.getTarget().type().equals(longType(1)),
+        sym + " site type " + (cs.getTarget() == null ? "null" : cs.getTarget().type()));
+    for (int i = 0; i < args.length; i++) {
+      long got = callSiteLong(cs, args[i]);
+      check("w20-narrow-direct-" + sym + "-" + args[i], got == want[i],
+          sym + "(" + args[i] + ") direct answered " + got + ", want " + want[i]);
+      // The unboxed plan adapter agrees (its & wordResMask is now a
+      // second, idempotent layer over the in-handle mask).
+      long via = MallocOps.invokeForeignPlan1L(plan, sym, sig, args[i]);
+      check("w20-narrow-plan1l-" + sym + "-" + args[i], via == want[i],
+          sym + "(" + args[i] + ") plan1L answered " + via + ", want " + want[i]);
+      Object boxed = MallocOps.invokeForeign(sym, sig, new Object[] {args[i]});
+      long back = boxed instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+      check("w20-narrow-boxed-" + sym + "-" + args[i], back == want[i],
+          sym + "(" + args[i] + ") boxed answered " + boxed + ", want " + want[i]);
+    }
+  }
+
+  /**
+   * W20-HF1: {@code bench_transform} is the tier-3 {@code unsafe-downcall}
+   * kernel ({@code Word32 -> Word32}). Summed as unsigned {@code Word32 ->
+   * Int64} over 10,000 calls with successive inputs starting at seed
+   * 670615 through the verified-leaf direct binding, the total is exactly
+   * {@code 21_475_849_766_360L} (the sign-extending bug answered {@code
+   * 1_013_286_360L}). A pure-Java unsigned-32-bit oracle pins the constant
+   * independently of the FFI.
+   */
+  private static void benchTransformSum(MethodHandles.Lookup lookup) throws Throwable {
+    String sym = "bench_transform";
+    String sig = "word32->word32";
+    check("w20-bench-verify",
+        ghcjvm.rts.StaticCLeafVerifier.isVerifiedErrnoFreeLeaf(
+            Path.of(System.getProperty("ghcjvm.user.libs")), sym),
+        sym + " not a verified leaf");
+    Object plan = MallocOps.resolveDowncallPlan(sym, sig);
+    check("w20-bench-leaf", plan != null && MallocOps.planIsVerifiedLeaf(plan),
+        sym + " plan not a verified leaf");
+    CallSite cs = FfiDowncallBootstrap.bootstrapPlan1(lookup, sym, longType(1), sig);
+    check("w20-bench-site-constant", cs instanceof ConstantCallSite,
+        sym + " site is " + cs.getClass().getSimpleName());
+    check("w20-bench-site-direct",
+        cs.getTarget() != null && cs.getTarget().equals(MallocOps.directUnboxedHandle(plan, 1)),
+        sym + " site did not bind the plan handle directly");
+    long oracle = 0L;
+    for (int i = 0; i < 10_000; i++) {
+      oracle += ((670615L + i) * 2654435761L + 1013904223L) & 0xffffffffL;
+    }
+    check("w20-bench-oracle", oracle == 21_475_849_766_360L, "oracle=" + oracle);
+    long total = 0L;
+    for (int i = 0; i < 10_000; i++) {
+      total += callSiteLong(cs, 670615L + i);
+    }
+    check("w20-bench-ffi-sum", total == 21_475_849_766_360L, "ffi sum=" + total);
+    check("w20-bench-ffi-oracle-agree", total == oracle,
+        "ffi sum=" + total + " oracle=" + oracle);
   }
 
   /**
