@@ -53,6 +53,10 @@ public final class Loader extends ClassLoader {
   /** The runtime classes generated code may reference, besides the {@code Con$} shapes. */
   public static final Set<String> RTS_ALLOWLIST = Set.of(
       "ghcjvm/rts/Code",
+      // W28: runtime-internal typed fast-apply receiver (Closure is not a
+      // public interop surface per INV-COMP-005; RTS-verified module code
+      // only, like the other entries here).
+      "ghcjvm/rts/Closure",
       "ghcjvm/rts/Con",
       // W21-1 cliff shapes, listed explicitly (the ghcjvm/rts/Con$ prefix
       // rule below already admits every Con$ nested class; these entries

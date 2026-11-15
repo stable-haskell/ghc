@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * {@link #fun}. Oversaturation leaves surplus args for a later APPLY frame
  * (installed by the caller / codegen).
  */
-public final class Pap {
+public final class Pap implements Closure {
   /** Descriptor; kind {@link Abi#PAP}. */
   public final Info info;
   /** The function entry ({@link Info} of kind {@link Abi#FUNCTION}). */
@@ -884,6 +884,352 @@ public final class Pap {
     }
     f.next = pap.fun;
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  // ------------------------------------------------- W28 typed fast-apply
+
+  /**
+   * W28 shape tag for the single flat polymorphic dispatcher (ISO-05): flat
+   * captures ({@code nw <= 2 && nr <= 2}) map to {@code nw * 3 + nr}
+   * ({@code 0..8}); array-backed captures map to {@code 9}. Callers switch
+   * on this value with one flat {@code tableswitch} instead of fanning out
+   * across virtual subclasses ({@link Pap} stays a single final class, so
+   * every {@link Closure} site is monomorphic to C2 within
+   * {@code TypeProfileWidth = 2}).
+   */
+  @Override
+  public int shapeTag() {
+    int nw = wordCount();
+    int nr = refCount();
+    if (nw <= 2 && nr <= 2) {
+      return nw * 3 + nr;
+    }
+    return 9;
+  }
+
+  /**
+   * W28 single flat polymorphic capture installer (ISO-05): one
+   * {@code tableswitch} on {@link #shapeTag} selects the unrolled install
+   * for flat captures or the bulk array install otherwise. Every arm
+   * installs exactly the captured lanes at {@code f.w[0..]}/{@code f.r[0..]}
+   * and nothing else; new-argument stores, lane clearing, {@code f.next}
+   * and fuel are the caller's saturating contract (mirroring {@link
+   * #enterWithWord} and friends exactly). Reads go through {@link
+   * #wordAt}/{@link #refAt}, so small array-backed sources landing on a
+   * flat tag install identical values.
+   */
+  private void installCaptures(Fiber f) {
+    switch (shapeTag()) {
+      case 0:
+        break;
+      case 1:
+        f.r[0] = refAt(0);
+        break;
+      case 2:
+        f.r[0] = refAt(0);
+        f.r[1] = refAt(1);
+        break;
+      case 3:
+        f.w[0] = wordAt(0);
+        break;
+      case 4:
+        f.w[0] = wordAt(0);
+        f.r[0] = refAt(0);
+        break;
+      case 5:
+        f.w[0] = wordAt(0);
+        f.r[0] = refAt(0);
+        f.r[1] = refAt(1);
+        break;
+      case 6:
+        f.w[0] = wordAt(0);
+        f.w[1] = wordAt(1);
+        break;
+      case 7:
+        f.w[0] = wordAt(0);
+        f.w[1] = wordAt(1);
+        f.r[0] = refAt(0);
+        break;
+      case 8:
+        f.w[0] = wordAt(0);
+        f.w[1] = wordAt(1);
+        f.r[0] = refAt(0);
+        f.r[1] = refAt(1);
+        break;
+      default:
+        copyWordsInto(f.w, 0);
+        copyRefsInto(f.r, 0);
+        break;
+    }
+  }
+
+  /**
+   * W28 {@link Closure#apply1W}: one word-lane argument. Saturates exactly
+   * like {@link Apply#applyWord} on a {@link Pap} target ({@code $direct},
+   * hidden-class specialization, then register install); undersaturates to a
+   * larger {@link Pap} in {@code f.r[0]} with {@link Abi#RETURN}.
+   */
+  @Override
+  public int apply1W(Fiber f, long w) {
+    if (arityLeft == 1) {
+      int direct = Apply.tryDirectWord(f, this, w);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterWord(f, this, w);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int nw = wordCount();
+      int rLen = refCount();
+      int wLen = nw + 1;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.w[nw] = w;
+      if (FAST_RUNTIME && !f.checking) {
+        if (rLen == 0) {
+          f.r[0] = null;
+        }
+      } else {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    return finishUnder(f, applyWord(w));
+  }
+
+  /**
+   * W28 {@link Closure#apply1R}: one reference-lane argument. Saturates
+   * exactly like {@link Apply#applyRef} on a {@link Pap} target;
+   * undersaturates to a larger {@link Pap} in {@code f.r[0]} with {@link
+   * Abi#RETURN}.
+   */
+  @Override
+  public int apply1R(Fiber f, Object r) {
+    if (arityLeft == 1) {
+      int direct = Apply.tryDirectRef(f, this, r);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterRef(f, this, r);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int wLen = wordCount();
+      int nr = refCount();
+      int rLen = nr + 1;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.r[nr] = r;
+      if (!FAST_RUNTIME || f.checking) {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    return finishUnder(f, applyRef(r));
+  }
+
+  /**
+   * W28 {@link Closure#apply2WW}: two word-lane arguments. Exact-arity
+   * saturation installs both and enters; one outstanding argument pushes
+   * the second frame and enters with the head (the {@link Apply#applyWW}
+   * over-application protocol); wider undersaturation builds one combined
+   * {@link Pap} with {@link Abi#RETURN}.
+   */
+  @Override
+  public int apply2WW(Fiber f, long w0, long w1) {
+    if (arityLeft == 2) {
+      int direct = Apply.tryDirectWW(f, this, w0, w1);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterWW(f, this, w0, w1);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int nw = wordCount();
+      int rLen = refCount();
+      int wLen = nw + 2;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.w[nw] = w0;
+      f.w[nw + 1] = w1;
+      if (!FAST_RUNTIME || f.checking) {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      } else if (rLen == 0) {
+        f.r[0] = null;
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    if (arityLeft == 1) {
+      if (!f.reserve(1, 1)) {
+        return f.reserveFailed();
+      }
+      f.pushW(w1);
+      f.pushInfo(ApplyFrame.word());
+      return Pap.enterWithWord(f, this, w0);
+    }
+    return finishUnder(f, Apply.papExtendWW(this, w0, w1));
+  }
+
+  /**
+   * W28 {@link Closure#apply2RR}: two reference-lane arguments. Saturation,
+   * over-application and combined undersaturation mirror {@link
+   * Apply#applyRR} exactly.
+   */
+  @Override
+  public int apply2RR(Fiber f, Object r0, Object r1) {
+    if (arityLeft == 2) {
+      int direct = Apply.tryDirectRR(f, this, r0, r1);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterRR(f, this, r0, r1);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int wLen = wordCount();
+      int nr = refCount();
+      int rLen = nr + 2;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.r[nr] = r0;
+      f.r[nr + 1] = r1;
+      if (!FAST_RUNTIME || f.checking) {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    if (arityLeft == 1) {
+      if (!f.reserve(0, 2)) {
+        return f.reserveFailed();
+      }
+      f.pushR(r1);
+      f.pushInfo(ApplyFrame.ref());
+      return Pap.enterWithRef(f, this, r0);
+    }
+    return finishUnder(f, Apply.papExtendRR(this, r0, r1));
+  }
+
+  /**
+   * W28 {@link Closure#apply2WR}: word then reference. Saturation,
+   * over-application and combined undersaturation mirror {@link
+   * Apply#applyWR} exactly.
+   */
+  @Override
+  public int apply2WR(Fiber f, long w0, Object r1) {
+    if (arityLeft == 2) {
+      int direct = Apply.tryDirectWR(f, this, w0, r1);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterWR(f, this, w0, r1);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int nw = wordCount();
+      int nr = refCount();
+      int wLen = nw + 1;
+      int rLen = nr + 1;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.w[nw] = w0;
+      f.r[nr] = r1;
+      if (!FAST_RUNTIME || f.checking) {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    if (arityLeft == 1) {
+      if (!f.reserve(0, 2)) {
+        return f.reserveFailed();
+      }
+      f.pushR(r1);
+      f.pushInfo(ApplyFrame.ref());
+      return Pap.enterWithWord(f, this, w0);
+    }
+    return finishUnder(f, Apply.papExtendWR(this, w0, r1));
+  }
+
+  /**
+   * W28 {@link Closure#apply2RW}: reference then word. Saturation,
+   * over-application and combined undersaturation mirror {@link
+   * Apply#applyRW} exactly.
+   */
+  @Override
+  public int apply2RW(Fiber f, Object r0, long w1) {
+    if (arityLeft == 2) {
+      int direct = Apply.tryDirectRW(f, this, r0, w1);
+      if (direct != Integer.MIN_VALUE) {
+        return direct;
+      }
+      int specialized = PapSpecializer.tryEnterRW(f, this, r0, w1);
+      if (specialized != Integer.MIN_VALUE) {
+        return specialized;
+      }
+      int nw = wordCount();
+      int nr = refCount();
+      int wLen = nw + 1;
+      int rLen = nr + 1;
+      if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+        return f.fault("PAP saturation exceeds register capacity");
+      }
+      installCaptures(f);
+      f.w[nw] = w1;
+      f.r[nr] = r0;
+      if (!FAST_RUNTIME || f.checking) {
+        Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+        Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+      }
+      f.next = fun;
+      return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    if (arityLeft == 1) {
+      if (!f.reserve(1, 1)) {
+        return f.reserveFailed();
+      }
+      f.pushW(w1);
+      f.pushInfo(ApplyFrame.word());
+      return Pap.enterWithRef(f, this, r0);
+    }
+    return finishUnder(f, Apply.papExtendRW(this, r0, w1));
+  }
+
+  /**
+   * W28 undersaturation tail: a larger {@link Pap} lands in {@code f.r[0]}
+   * with {@link Abi#RETURN}; a {@link Saturated} package (defensive: the
+   * callers above only route here with {@code arityLeft} above the supplied
+   * count) enters. Mirrors {@link Apply}'s private finish exactly.
+   */
+  private static int finishUnder(Fiber f, Object result) {
+    if (result instanceof Pap pap) {
+      f.r[0] = pap;
+      return Abi.RETURN;
+    }
+    if (result instanceof Pap.Saturated sat) {
+      return Pap.enter(f, sat);
+    }
+    return f.fault("PAP apply returned unexpected " + result.getClass().getName());
   }
 
   /**

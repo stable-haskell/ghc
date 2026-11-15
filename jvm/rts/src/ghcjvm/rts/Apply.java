@@ -896,7 +896,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating word apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectWord(Fiber f, Pap pap, long w) {
+  static int tryDirectWord(Fiber f, Pap pap, long w) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -944,7 +944,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating reference apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectRef(Fiber f, Pap pap, Object r) {
+  static int tryDirectRef(Fiber f, Pap pap, Object r) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -993,7 +993,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating two-word apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectWW(Fiber f, Pap pap, long w0, long w1) {
+  static int tryDirectWW(Fiber f, Pap pap, long w0, long w1) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -1035,7 +1035,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating word+reference apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectWR(Fiber f, Pap pap, long w0, Object r0) {
+  static int tryDirectWR(Fiber f, Pap pap, long w0, Object r0) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -1078,7 +1078,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating reference+word apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectRW(Fiber f, Pap pap, Object r0, long w0) {
+  static int tryDirectRW(Fiber f, Pap pap, Object r0, long w0) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -1121,7 +1121,7 @@ public final class Apply {
   }
 
   /** W13-fix: saturating two-reference apply through the callee's direct entry (zero alloc). */
-  private static int tryDirectRR(Fiber f, Pap pap, Object r0, Object r1) {
+  static int tryDirectRR(Fiber f, Pap pap, Object r0, Object r1) {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
@@ -1415,6 +1415,146 @@ public final class Apply {
     // W20-6: single-pass combined extension (no intermediate Pap).
     f.r[0] = papExtendWW(pap, a0, a1);
     return Abi.RETURN;
+  }
+
+  // ------------------------------------------------- W28 typed fast-apply
+  //
+  // Typed entrypoints for unknown higher-order call sites (TODO.md Wave 28).
+  // Each resolves thunk/Info targets exactly like its untyped sibling
+  // below, then dispatches through the virtual {@link Closure} fast-apply
+  // method. The receiver at every site is the single final {@link Pap}
+  // class, so C2 sees a monomorphic call (well within {@code
+  // TypeProfileWidth = 2}) and inlines the target in registers; polymorphic
+  // capture shapes switch on {@link Pap#shapeTag} inside, never across
+  // subclasses (ISO-05). No {@code Fiber.w}/{@code Fiber.r} traffic and no
+  // {@code EvalBootstrap} PIC is consulted to dispatch.
+
+  /** W28 typed one-word apply (cf. {@link #applyWord}). */
+  public static int apply1W(Fiber f, Object target, long w) {
+    if (target instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 2);
+      if (ind == null) {
+        return enterThenApplyWord(f, thunk, w);
+      }
+      target = ind;
+    }
+    Pap pap = asPap(f, target);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply1W(f, w);
+  }
+
+  /** W28 typed one-reference apply (cf. {@link #applyRef}). */
+  public static int apply1R(Fiber f, Object target, Object arg) {
+    if (target instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 3);
+      if (ind == null) {
+        return enterThenApplyRef(f, thunk, arg);
+      }
+      target = ind;
+    }
+    Pap pap = asPap(f, target);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply1R(f, arg);
+  }
+
+  /** W28 typed two-word apply (cf. {@link #applyWW}). */
+  public static int apply2WW(Fiber f, Object fn, long w0, long w1) {
+    if (fn instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
+      if (ind == null) {
+        if (!f.reserve(2, 2)) {
+          return f.reserveFailed();
+        }
+        f.pushW(w1);
+        f.pushInfo(ApplyFrame.word());
+        f.pushW(w0);
+        f.pushInfo(ApplyFrame.word());
+        f.r[0] = thunk;
+        return Abi.ENTER;
+      }
+      fn = ind;
+    }
+    Pap pap = asPap(f, fn);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply2WW(f, w0, w1);
+  }
+
+  /** W28 typed two-reference apply (cf. {@link #applyRR}). */
+  public static int apply2RR(Fiber f, Object fn, Object r0, Object r1) {
+    if (fn instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
+      if (ind == null) {
+        if (!f.reserve(0, 4)) {
+          return f.reserveFailed();
+        }
+        f.pushR(r1);
+        f.pushInfo(ApplyFrame.ref());
+        f.pushR(r0);
+        f.pushInfo(ApplyFrame.ref());
+        f.r[0] = thunk;
+        return Abi.ENTER;
+      }
+      fn = ind;
+    }
+    Pap pap = asPap(f, fn);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply2RR(f, r0, r1);
+  }
+
+  /** W28 typed word-then-reference apply (cf. {@link #applyWR}). */
+  public static int apply2WR(Fiber f, Object fn, long w0, Object r1) {
+    if (fn instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
+      if (ind == null) {
+        if (!f.reserve(1, 3)) {
+          return f.reserveFailed();
+        }
+        f.pushR(r1);
+        f.pushInfo(ApplyFrame.ref());
+        f.pushW(w0);
+        f.pushInfo(ApplyFrame.word());
+        f.r[0] = thunk;
+        return Abi.ENTER;
+      }
+      fn = ind;
+    }
+    Pap pap = asPap(f, fn);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply2WR(f, w0, r1);
+  }
+
+  /** W28 typed reference-then-word apply (cf. {@link #applyRW}). */
+  public static int apply2RW(Fiber f, Object fn, Object r0, long w1) {
+    if (fn instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
+      if (ind == null) {
+        if (!f.reserve(1, 3)) {
+          return f.reserveFailed();
+        }
+        f.pushW(w1);
+        f.pushInfo(ApplyFrame.word());
+        f.pushR(r0);
+        f.pushInfo(ApplyFrame.ref());
+        f.r[0] = thunk;
+        return Abi.ENTER;
+      }
+      fn = ind;
+    }
+    Pap pap = asPap(f, fn);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    return pap.apply2RW(f, r0, w1);
   }
 
   private static int enterSaturatedRR(Fiber f, Pap pap, Object a0, Object a1) {
