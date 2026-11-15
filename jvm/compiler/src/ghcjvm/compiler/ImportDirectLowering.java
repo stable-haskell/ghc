@@ -24,14 +24,15 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * W17-1: the compiler side of {@code jstg-2.3-draft} optimization facts and
@@ -137,42 +138,127 @@ public final class ImportDirectLowering {
   /** Intake for one document: its version plus per-binder 2.3 facts. */
   private record DocMeta(String version, Map<String, OptFacts> facts) {}
 
-  /** Identity-keyed intake (equal documents from different reads stay apart). */
-  private static final class DocRef {
-    final Doc doc;
+  /**
+   * Identity-keyed intake (equal documents from different reads stay apart).
+   *
+   * <p>W22B: the registry key holds the document weakly (documents stay
+   * collectable) but the key object itself is strongly held by the map — the
+   * previous {@code WeakHashMap<DocRef, ...>} keyed on a freshly allocated
+   * {@code DocRef} per lookup collected the key on the first minor GC while
+   * the document was still live, wiping {@code docVersion} / {@code
+   * optFacts} to null. Drained via {@link #DOC_QUEUE} on every access.
+   */
+  private static final class WeakDocKey extends WeakReference<Doc> {
+    final int hash;
 
-    DocRef(Doc doc) {
-      this.doc = doc;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      return o instanceof DocRef other && other.doc == doc;
+    WeakDocKey(Doc doc) {
+      super(doc, DOC_QUEUE);
+      this.hash = System.identityHashCode(doc);
     }
 
     @Override
     public int hashCode() {
-      return System.identityHashCode(doc);
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      Doc mine = get();
+      if (mine == null) {
+        return o == this;
+      }
+      if (o instanceof WeakDocKey other) {
+        return mine == other.get();
+      }
+      if (o instanceof LookupKey lookup) {
+        return mine == lookup.doc;
+      }
+      return false;
     }
   }
 
-  private static final Map<DocRef, DocMeta> METAS =
-      Collections.synchronizedMap(new WeakHashMap<>());
+  /**
+   * Lookup-only key: same identity hash and referent-{@code ==} equality as
+   * {@link WeakDocKey} without allocating a {@code WeakReference}. Never
+   * stored in the map.
+   */
+  private static final class LookupKey {
+    final Doc doc;
+    final int hash;
+
+    LookupKey(Doc doc) {
+      this.doc = doc;
+      this.hash = System.identityHashCode(doc);
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (o instanceof WeakDocKey other) {
+        return doc == other.get();
+      }
+      if (o instanceof LookupKey other) {
+        return doc == other.doc;
+      }
+      return false;
+    }
+  }
+
+  private static final ReferenceQueue<Doc> DOC_QUEUE = new ReferenceQueue<>();
+
+  private static final Map<Object, DocMeta> METAS = new ConcurrentHashMap<>();
+
+  private static final Map<Object, Set<String>> WHNF_CACHE = new ConcurrentHashMap<>();
+
+  /** Drop entries whose documents were collected since the last access. */
+  private static void drainDocQueue() {
+    WeakDocKey dead;
+    while ((dead = (WeakDocKey) DOC_QUEUE.poll()) != null) {
+      METAS.remove(dead);
+      WHNF_CACHE.remove(dead);
+    }
+  }
 
   /**
    * File one document's intake. Called by {@link Reader} once per read;
    * later reads of equal documents file independent entries.
    */
   public static void registerDoc(Doc doc, String version, Map<String, OptFacts> facts) {
+    if (doc == null) {
+      return;
+    }
+    drainDocQueue();
     Map<String, OptFacts> copy = Map.copyOf(new HashMap<>(facts));
-    METAS.put(new DocRef(doc), new DocMeta(version, copy));
+    METAS.put(new WeakDocKey(doc), new DocMeta(version, copy));
+  }
+
+  /**
+   * Carry a filed intake across a {@code Doc -> Doc} rewrite (region-escape,
+   * SrcLoc normalization, cold-arm outlining): the rewritten document links
+   * through the same {@code ImportBootstrap} / WHNF intake as its input.
+   * Hand-built documents with no intake stay intake-free (null).
+   */
+  public static void propagateDoc(Doc from, Doc to) {
+    if (from == null || to == null || from == to) {
+      return;
+    }
+    drainDocQueue();
+    DocMeta meta = METAS.get(new LookupKey(from));
+    if (meta != null) {
+      METAS.put(new WeakDocKey(to), meta);
+    }
   }
 
   private static DocMeta metaFor(Doc doc) {
     if (doc == null) {
       return null;
     }
-    return METAS.get(new DocRef(doc));
+    drainDocQueue();
+    return METAS.get(new LookupKey(doc));
   }
 
   /** The filed version for a document, or null when it never passed through {@link Reader}. */
@@ -481,11 +567,9 @@ public final class ImportDirectLowering {
   }
 
   /** Lazily computed per-document WHNF binder set (identity-keyed cache). */
-  private static final Map<DocRef, Set<String>> WHNF_CACHE =
-      Collections.synchronizedMap(new WeakHashMap<>());
-
   private static Set<String> whnfBinders(Doc doc) {
-    DocRef ref = new DocRef(doc);
+    drainDocQueue();
+    LookupKey ref = new LookupKey(doc);
     Set<String> hit = WHNF_CACHE.get(ref);
     if (hit != null) {
       return hit;
@@ -511,7 +595,7 @@ public final class ImportDirectLowering {
     whnfCandidates.removeAll(nonWhnfBinders);
     whnfCandidates.removeAll(duplicateLocalBinders);
     Set<String> frozen = Set.copyOf(whnfCandidates);
-    WHNF_CACHE.put(ref, frozen);
+    WHNF_CACHE.put(new WeakDocKey(doc), frozen);
     return frozen;
   }
 

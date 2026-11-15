@@ -451,7 +451,7 @@ public final class Loader extends ClassLoader {
     // Zero-bytecode-decode fast path: without a cross-module hs/* worker
     // MethodRef, no bytecode is decoded at all (O(CP) scan only).
     if (directWorkers != null && !directWorkers.isEmpty()) {
-      checkDirectWorkers(internalName, model, directWorkers);
+      checkDirectWorkers(internalName, modulePrefix, model, directWorkers);
     }
     java.util.Optional<BootstrapMethodsAttribute> bsmAttr =
         model.findAttribute(Attributes.bootstrapMethods());
@@ -630,10 +630,7 @@ public final class Loader extends ClassLoader {
       if (!owner.startsWith("hs/")) {
         continue;
       }
-      if (owner.equals(internalName)) {
-        continue;
-      }
-      if (owner.equals(modulePrefix) || owner.startsWith(modulePrefix + "$")) {
+      if (sameModule(internalName, modulePrefix, owner)) {
         continue;
       }
       String refName = mr.name().stringValue();
@@ -650,6 +647,23 @@ public final class Loader extends ClassLoader {
   }
 
   /**
+   * Wave 22B: whether a referenced owner lives in the checked class's own
+   * module: the class itself, its module prefix, or either side of a
+   * module/companion {@code $} pair. Companions ({@code <module>$*}, loaded
+   * and verified with their module) may reference their module and vice
+   * versa; only genuinely cross-module references take the direct-worker
+   * rules. The trailing {@code $} separator keeps unrelated {@code hs/*}
+   * prefixes apart.
+   */
+  private static boolean sameModule(String internalName, String modulePrefix, String owner) {
+    return owner.equals(internalName)
+        || owner.equals(modulePrefix)
+        || owner.startsWith(modulePrefix + "$")
+        || internalName.startsWith(owner + "$")
+        || owner.startsWith(internalName + "$");
+  }
+
+  /**
    * Wave 22B: single-pass bytecode gate over an already-discovered
    * non-empty {@code directWorkers} set. Streams {@code for (CodeElement el
    * : code)} directly (never {@code code.elementList()}). Verifies both:
@@ -661,7 +675,8 @@ public final class Loader extends ClassLoader {
    * {@code ldc ClassEntry}).
    */
   private static void checkDirectWorkers(
-      String internalName, ClassModel model, java.util.Set<String> directWorkers)
+      String internalName, String modulePrefix, ClassModel model,
+      java.util.Set<String> directWorkers)
       throws Rejected {
     String self = model.thisClass().asInternalName();
     for (MethodModel mm : model.methods()) {
@@ -675,7 +690,7 @@ public final class Loader extends ClassLoader {
           if (!owner.startsWith("hs/")) {
             continue;
           }
-          if (owner.equals(self)) {
+          if (sameModule(self, modulePrefix, owner)) {
             continue;
           }
           String name = invoke.name().stringValue();

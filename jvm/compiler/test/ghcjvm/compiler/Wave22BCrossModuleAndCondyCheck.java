@@ -22,6 +22,8 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.attribute.BootstrapMethodsAttribute;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.constantpool.DynamicConstantPoolEntry;
@@ -42,6 +44,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.MutableCallSite;
+import java.lang.reflect.AccessFlag;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -110,6 +113,16 @@ public final class Wave22BCrossModuleAndCondyCheck {
       importDirectBinding();
     } catch (Throwable t) {
       check("w22b: import binding ran", false, String.valueOf(t));
+    }
+    try {
+      gcImportBootstrap();
+    } catch (Throwable t) {
+      check("w22b: gc import bootstrap ran", false, String.valueOf(t));
+    }
+    try {
+      staticLinkEndToEnd();
+    } catch (Throwable t) {
+      check("w22b: static link ran", false, String.valueOf(t));
     }
     try {
       linkerCondyBehavior();
@@ -740,6 +753,282 @@ public final class Wave22BCrossModuleAndCondyCheck {
     ImportBootstrap.resetForTests();
   }
 
+  // --------------------------------- GC/rewrite intake survival (W22B Fix 1)
+
+  private static Map<String, Object> gcM(Object... kv) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (int i = 0; i < kv.length; i += 2) {
+      out.put((String) kv[i], kv[i + 1]);
+    }
+    return out;
+  }
+
+  private static Map<String, Object> gcGid(String unit, String module, String name) {
+    return gcM("entity", "binding", "module", module, "name", name, "ns", "v", "unit", unit);
+  }
+
+  private static Map<String, Object> gcLid(String name, int ord) {
+    return gcM("entity", "binding", "name", name, "ns", "v", "ord", ord);
+  }
+
+  private static Map<String, Object> gcTopBinder(
+      String unit, String module, String name, List<String> reps) {
+    return gcM("exported", true, "id", gcGid(unit, module, name), "reps", reps);
+  }
+
+  private static Map<String, Object> gcLocalBinder(String name, int ord, List<String> reps) {
+    return gcM("id", gcLid(name, ord), "reps", reps);
+  }
+
+  private static Map<String, Object> gcBindEntry(
+      Map<String, Object> binder, Map<String, Object> rhs) {
+    Map<String, Object> e = new LinkedHashMap<>();
+    e.put("binder", binder);
+    e.put("rhs", rhs);
+    return e;
+  }
+
+  private static Map<String, Object> gcClosureRhs(
+      List<Object> args, Object body, List<String> typeReps) {
+    return gcM("args", args, "body", body, "ccs", "dont-care", "free", List.of(),
+        "kind", "closure", "type_reps", typeReps, "update", "reentrant");
+  }
+
+  private static Map<String, Object> gcApp(Object fun, List<Object> args) {
+    return gcM("args", args, "e", "app", "fun", fun);
+  }
+
+  private static Map<String, Object> gcVarArg(Map<String, Object> id) {
+    return gcM("var", id);
+  }
+
+  private static Map<String, Object> gcOpPrim(String name, List<Object> args, List<String> reps) {
+    return gcM("args", args, "e", "op", "op", gcM("k", "primop", "name", name),
+        "result_reps", reps);
+  }
+
+  private static Map<String, Object> gcCasePrim(
+      Object scrut, Map<String, Object> binder, List<Object> alts) {
+    return gcM("alt_type", gcM("rep", "int", "t", "prim"), "alts", alts, "binder", binder,
+        "e", "case", "scrut", scrut);
+  }
+
+  private static Map<String, Object> gcAltDefault(Object rhs) {
+    return gcM("binders", List.of(), "con", gcM("c", "default"), "rhs", rhs);
+  }
+
+  private static Map<String, Object> gcExternal(
+      String unit, String module, String name, int arity, List<String> reps) {
+    return gcM("arity", arity, "details", "other", "id", gcGid(unit, module, name),
+        "lf", "function", "reps", reps);
+  }
+
+  private static Map<String, Object> gcImportOf(String module) {
+    // The import hash must equal the callee document's own interface hash
+    // (agree() rejects version skew, like the real frontend stamps).
+    return gcM("hash", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "module", module);
+  }
+
+  private static Map<String, Object> gcNumLit(String value) {
+    return gcM("l", "number", "type", "int", "value", value);
+  }
+
+  private static Map<String, Object> gcBindItem(List<Object> binds, boolean rec) {
+    return gcM("binds", binds, "kind", "bind", "rec", rec);
+  }
+
+  private static byte[] gcDocBytes(
+      String module, List<Object> bindings, List<Object> externals, List<Object> imports) {
+    Map<String, Object> doc = gcM("bindings", bindings, "constructors", List.of(),
+        "externals", externals, "format", "jstg",
+        "interface", gcM("hash", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "imports", imports),
+        "module", gcM("name", module, "unit", "u"),
+        "opt", "-O1", "opt_flags", List.of(),
+        "producer", gcM("frontend", "w22b-check", "ghc", "9.14"),
+        "profile", gcM("jstg_abi", "jstg-2.0-draft", "machine_model", "jvm64",
+            "profile_id", "stable-ghc-9.14", "source_profile", "stable-ghc-9.14",
+            "word_bits", 64),
+        "requires", List.of(), "tycons", List.of(), "version", "2.0-draft");
+    return ghcjvm.rts.Json.render(doc).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static byte[] gcCalleeBytes() {
+    Map<String, Object> body = gcCasePrim(
+        gcOpPrim("+#",
+            List.of(gcVarArg(gcLid("sc", 0)), gcM("lit", gcNumLit("1"))), List.of("int")),
+        gcLocalBinder("t", 0, List.of("int")),
+        List.of(gcAltDefault(gcApp(gcLid("t", 0), List.of()))));
+    Map<String, Object> entry = gcBindEntry(
+        gcTopBinder("u", "W22Gc", "callee", List.of("int")),
+        gcClosureRhs(List.of(gcLocalBinder("sc", 0, List.of("int"))), body, List.of("int")));
+    return gcDocBytes("W22Gc", List.of(gcBindItem(List.of(entry), false)),
+        List.of(), List.of());
+  }
+
+  private static byte[] gcCallerBytes() {
+    Map<String, Object> inner = gcCasePrim(
+        gcApp(gcGid("u", "W22Gc", "callee"), List.of(gcVarArg(gcLid("n", 0)))),
+        gcLocalBinder("r", 0, List.of("int")),
+        List.of(gcAltDefault(gcApp(gcLid("r", 0), List.of()))));
+    Map<String, Object> entry = gcBindEntry(
+        gcTopBinder("u", "W22Gd", "go", List.of("int")),
+        gcClosureRhs(List.of(gcLocalBinder("n", 0, List.of("int"))), inner, List.of("int")));
+    return gcDocBytes("W22Gd", List.of(gcBindItem(List.of(entry), false)),
+        List.of(gcExternal("u", "W22Gc", "callee", 1, List.of("int"))),
+        List.of(gcImportOf("W22Gc")));
+  }
+
+  /**
+   * W22B Fix 1: a {@link Reader}-read document keeps its intake across GC
+   * pressure and {@code Doc -> Doc} rewrites, so the caller's cross-module
+   * call still links through {@code invokedynamic ImportBootstrap} in the
+   * emitted constant pool (the old {@code WeakHashMap<DocRef, ...>} dropped
+   * the intake on the first minor GC: {@code 0 / 207} boot classes).
+   */
+  private static void gcImportBootstrap() throws Exception {
+    Jstg.Doc caller = Reader.read(gcCallerBytes());
+    Jstg.Doc callee = Reader.read(gcCalleeBytes());
+    // Heap pressure plus two full collections: nothing may hold the registry
+    // keys strongly, so a weak-keyed intake would be gone by now.
+    byte[] pressure = new byte[32 << 20];
+    for (int i = 0; i < pressure.length; i += 4096) {
+      pressure[i] = (byte) i;
+    }
+    if (pressure[12345] == 42) {
+      throw new IllegalStateException("unreachable");
+    }
+    pressure = null;
+    System.gc();
+    Thread.yield();
+    System.gc();
+    check("w22b: intake survives gc", ImportDirectLowering.docVersion(caller) != null,
+        "docVersion=" + ImportDirectLowering.docVersion(caller));
+    Admission admission = new Admission(Map.of(callee.module(), callee, caller.module(), caller));
+    Map<String, Admission.Verdict> verdicts = new LinkedHashMap<>();
+    for (Jstg.Item item : caller.bindings()) {
+      if (item instanceof Jstg.BindGroup g) {
+        for (Jstg.Bind b : g.binds()) {
+          Admission.Verdict v = admission.admitBind(caller, b);
+          if (v.refusal() != null) {
+            throw new IllegalStateException("refused " + v.id() + ": " + v.refusal());
+          }
+          verdicts.put(v.id().key(), v);
+        }
+      }
+    }
+    Codegen cg = new Codegen(admission, caller, verdicts);
+    byte[] bytes = cg.compile();
+    check("w22b: gc caller keeps ImportBootstrap",
+        indyBootstrapOwners(bytes).contains("ghcjvm/rts/ImportBootstrap#bootstrap"),
+        String.valueOf(indyBootstrapOwners(bytes)));
+    Loader.check(cg.className, cg.className, bytes);
+    check("w22b: gc caller passes loader", true, "");
+  }
+
+  // --------------------------------- cross-JAR static linking (W22B Fix 2)
+
+  private static List<String> staticTwinTargets(byte[] bytes) throws Exception {
+    List<String> out = new ArrayList<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get().elementList()) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKESTATIC
+            && inv.method().owner().asInternalName().startsWith("hs/")
+            && inv.method().name().stringValue().matches("b\\d+\\$direct")) {
+          out.add(inv.method().owner().asInternalName() + "."
+              + inv.method().name().stringValue());
+        }
+      }
+    }
+    return out;
+  }
+
+  private static long runGoEntry(Map<String, byte[]> files, long input) throws Exception {
+    Info entry = new Linker(files).link("W22Gd", "go", 1, List.of("int"), List.of("int"));
+    Fiber f = new Fiber(1000, 1 << 20, true);
+    f.pushInfo(Stop.frame(1, 0));
+    f.w[0] = input;
+    f.next = entry;
+    int status = Dispatcher.run(f);
+    if (status != Abi.DONE) {
+      throw new IllegalStateException("status=" + status);
+    }
+    return f.w[0];
+  }
+
+  /**
+   * W22B Gates 1+2, end to end on {@link Reader}-read documents: the callee
+   * emits a public static {@code b<N>$direct} twin in its {@code
+   * $StaticLink} companion and advertises it in {@code workers}; the caller,
+   * compiled against the stored links, emits {@code invokestatic} to the
+   * twin instead of an {@code ImportBootstrap} site; linking publishes the
+   * module singleton so the twin's condy resolves; execution matches the
+   * dynamic build exactly.
+   */
+  private static void staticLinkEndToEnd() throws Exception {
+    Path work = Files.createTempDirectory("w22b-staticlink-");
+    Path calleePath = work.resolve("W22Gc.jstg.json");
+    Path callerPath = work.resolve("W22Gd.jstg.json");
+    Files.write(calleePath, gcCalleeBytes());
+    Files.write(callerPath, gcCallerBytes());
+    Map<String, byte[]> calleeFiles = Main.compile(List.of(calleePath));
+    String twinKey = "hs/u/W22Gc$StaticLink.class";
+    check("w22b: static twin companion emitted", calleeFiles.containsKey(twinKey),
+        String.valueOf(calleeFiles.keySet()));
+    byte[] twinBytes = calleeFiles.get(twinKey);
+    boolean twinPublicStatic = false;
+    for (MethodModel m : ClassFile.of().parse(twinBytes).methods()) {
+      if (m.methodName().stringValue().contains("$direct")) {
+        twinPublicStatic = m.flags().has(AccessFlag.PUBLIC)
+            && m.flags().has(AccessFlag.STATIC);
+      }
+    }
+    check("w22b: twin is public static", twinPublicStatic, "no public static $direct");
+    // Production loads companions under their module's prefix
+    // (Loader.loadCompanions), so verify with the module prefix.
+    new Loader(classesOnly(calleeFiles)).verify("hs/u/W22Gc$StaticLink", "hs/u/W22Gc");
+    check("w22b: twin passes loader", true, "");
+    Object parsed = ghcjvm.rts.Json.parse(calleeFiles.get("hs/u/W22Gc.link.json"));
+    Object calleeWorker = ((Map<?, ?>) ((Map<?, ?>) parsed).get("workers")).get("callee");
+    check("w22b: manifest advertises static twin",
+        calleeWorker instanceof Map<?, ?> w
+            && Boolean.TRUE.equals(w.get("directStatic"))
+            && "hs/u/W22Gc$StaticLink".equals(w.get("staticClass")),
+        String.valueOf(calleeWorker));
+    Path linksDir = Files.createTempDirectory("w22b-staticlinks-");
+    Files.write(linksDir.resolve("W22Gc.link.json"), calleeFiles.get("hs/u/W22Gc.link.json"));
+    // The --cp equivalent: callers compiled against the stored links resolve
+    // the callee twin; Main.compile without it keeps ImportBootstrap.
+    Map<String, byte[]> staticFiles =
+        Main.compile(List.of(calleePath, callerPath), List.of(linksDir));
+    byte[] callerBytes = staticFiles.get("hs/u/W22Gd.class");
+    List<String> statics = staticTwinTargets(callerBytes);
+    check("w22b: caller links twin statically",
+        statics.size() == 1 && statics.get(0).startsWith("hs/u/W22Gc$StaticLink.b"),
+        String.valueOf(statics));
+    check("w22b: static caller needs no ImportBootstrap",
+        indyBootstrapOwners(callerBytes).isEmpty(),
+        String.valueOf(indyBootstrapOwners(callerBytes)));
+    new Loader(classesOnly(staticFiles)).verify("hs/u/W22Gd", "hs/u/W22Gd");
+    check("w22b: static caller passes loader", true, "");
+    Map<String, byte[]> dynamicFiles = Main.compile(List.of(calleePath, callerPath));
+    byte[] dynamicCaller = dynamicFiles.get("hs/u/W22Gd.class");
+    check("w22b: dynamic caller keeps ImportBootstrap",
+        indyBootstrapOwners(dynamicCaller).contains("ghcjvm/rts/ImportBootstrap#bootstrap"),
+        String.valueOf(indyBootstrapOwners(dynamicCaller)));
+    check("w22b: dynamic caller has no static twin",
+        staticTwinTargets(dynamicCaller).isEmpty(),
+        String.valueOf(staticTwinTargets(dynamicCaller)));
+    long staticOut = runGoEntry(staticFiles, 41L);
+    long dynamicOut = runGoEntry(dynamicFiles, 41L);
+    check("w22b: static link runs", staticOut == 42L, "w0=" + staticOut);
+    check("w22b: static/dynamic parity", staticOut == dynamicOut,
+        "static=" + staticOut + " dynamic=" + dynamicOut);
+  }
+
   private static long countInfosLoads(byte[] bytes) throws Exception {
     long n = 0;
     for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
@@ -1161,6 +1450,28 @@ public final class Wave22BCrossModuleAndCondyCheck {
         "b7$pure".equals(Codegen.directStaticWorkerName(
             new Jstg.Ident("k", "v", "main", "W22B", "d", "b7$pure", null, -1))),
         "unresolved");
+    // CrossJarWorkers: an empty index resolves nothing, so plain callers
+    // keep the ImportBootstrap ConstantCallSite.
+    check("w22b: worker index empty misses",
+        Codegen.CrossJarWorkers.resolve("u", "W22B", "map") == null, "resolved");
+    Map<String, Codegen.CrossJarWorkers.Entry> idx = new LinkedHashMap<>();
+    idx.put("u\0W22B\0map",
+        new Codegen.CrossJarWorkers.Entry("hs/u/W22B", 1, "b3$direct",
+            "(Lghcjvm/rts/Fiber;J)I", "hs/u/W22B$StaticLink", true));
+    Codegen.CrossJarWorkers.setActive(idx);
+    try {
+      Codegen.CrossJarWorkers.Entry e =
+          Codegen.CrossJarWorkers.resolve("u", "W22B", "map");
+      check("w22b: worker index resolves direct",
+          e != null && e.cls().equals("hs/u/W22B") && e.direct().equals("b3$direct")
+              && e.directDesc().equals("(Lghcjvm/rts/Fiber;J)I") && e.arity() == 1
+              && e.staticClass().equals("hs/u/W22B$StaticLink") && e.directStatic(),
+          String.valueOf(e));
+      check("w22b: worker index unknown misses",
+          Codegen.CrossJarWorkers.resolve("u", "W22B", "nope") == null, "resolved");
+    } finally {
+      Codegen.CrossJarWorkers.setActive(null);
+    }
     // inlineBaseIntWrappersEnabled: default on, toggleable in tests.
     String old = System.getProperty("ghcjvm.codegen.inlineBaseIntWrappers");
     try {

@@ -61,6 +61,17 @@ public final class Linker {
 
   private record Binding(String module, Map<String, Object> entry) {}
 
+  /**
+   * Wave 22B: the link-published symbol for a module's {@code Code} singleton
+   * instance (see {@link #defineModule}). Must equal {@code
+   * ghcjvm.compiler.Codegen#codeSingletonSymbol}: the internal class name is
+   * unique per module, and the {@code #$code} suffix cannot collide with the
+   * JSON-rendered constructor keys in the same table.
+   */
+  private static String codeSingletonSymbol(String className) {
+    return className + "#$code";
+  }
+
   /** A checked module: its class, namespace prefix, imports, statics and constructors. */
   private record Plan(String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics,
       Info[] constructors, List<CafFill> cafFills, List<OwnCaf> ownCafs, List<ClosureFunctionFill> closureFunctions,
@@ -1711,6 +1722,14 @@ public final class Linker {
     code.markTrusted();
     instances.put(module, code);
     importTables.put(module, imports);
+    // Wave 22B: publish the module singleton for static-link companion
+    // twins (Codegen's public static b<N>$direct delegates load it through
+    // a LinkerCondyBootstrap constant). The symbol is derivable identically
+    // at compile time; the instance is immutable post-construction (fixed
+    // imports/constructors tables), so a cached constant stays valid, and a
+    // later link simply republishes (last link wins, like every entry in
+    // the shared condy tables).
+    LinkerCondyBootstrap.publish(codeSingletonSymbol(p.className()), code);
   }
 
   /**

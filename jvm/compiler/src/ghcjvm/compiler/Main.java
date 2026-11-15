@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream;
  * The JSTG v2 to classfile compiler (ADR 0011).
  *
  * <pre>
- * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] --jar OUT.jar DOC.jstg.json...
+ * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] [--cp CP] --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
  * <p>All documents form one program, with distinct module names across units.
@@ -61,8 +61,9 @@ public final class Main {
   static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
-      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs")) && i + 1 < argv.length) {
-        i++; // An output filename or boot-docs directory is not an option.
+      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--cp"))
+          && i + 1 < argv.length) {
+        i++; // An output filename, boot-docs directory, or --cp entry is not an option.
       } else if (argv[i].equals("--trace-phases")) {
         trace = new Trace(System.err);
         break;
@@ -80,6 +81,7 @@ public final class Main {
     Path jar = null;
     List<Path> bootDirs = new ArrayList<>();
     List<Path> docs = new ArrayList<>();
+    List<Path> cpEntries = new ArrayList<>();
     boolean requireEntry = false;
     Path recordTargets = null;
     for (int i = 0; i < argv.length; i++) {
@@ -87,6 +89,12 @@ public final class Main {
         jar = Path.of(argv[++i]);
       } else if (argv[i].equals("--boot-docs") && i + 1 < argv.length) {
         bootDirs.add(Path.of(argv[++i]));
+      } else if (argv[i].equals("--cp") && i + 1 < argv.length) {
+        for (String part : argv[++i].split(java.io.File.pathSeparator)) {
+          if (!part.isEmpty()) {
+            cpEntries.add(Path.of(part));
+          }
+        }
       } else if (argv[i].equals("--trace-phases")) {
         // Diagnostic only; never affects the program or emitted entries.
       } else if (argv[i].equals("--require-entry")) {
@@ -113,7 +121,8 @@ public final class Main {
       }
     }
     try {
-      CompileOutcome result = compileFull(docs, bootDirs, trace, requireEntry, recordTargets);
+      CompileOutcome result =
+          compileFull(docs, bootDirs, cpEntries, trace, requireEntry, recordTargets);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, result.entries);
@@ -143,13 +152,24 @@ public final class Main {
   private static int usage(String message) {
     System.err.println("ghc-jvm-compiler: " + message);
     System.err.println(
-        "usage: ghcjvm.compiler.Main [--require-entry] --jar OUT.jar DOC.jstg.json...");
+        "usage: ghcjvm.compiler.Main [--require-entry] [--cp CP] --jar OUT.jar DOC.jstg.json...");
     return 2;
   }
 
   /** Compile documents to JAR entries: entry name to bytes. */
   static Map<String, byte[]> compile(List<Path> paths) throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, null, false, null).entries;
+    return compile(paths, List.of());
+  }
+
+  /**
+   * Wave 22B: compile documents with an explicit cross-JAR worker classpath
+   * (link {@code .link.json} jars or directories, as with {@code --cp}).
+   * Callee workers recorded there resolve to static twin targets; anything
+   * else keeps the {@code ImportBootstrap} fallback.
+   */
+  static Map<String, byte[]> compile(List<Path> paths, List<Path> cpEntries)
+      throws IOException, Json.Refused, Codegen.Failure {
+    return compileFull(paths, List.of(), cpEntries, null, false, null).entries;
   }
 
   private static Map<String, byte[]> compile(
@@ -178,23 +198,41 @@ public final class Main {
   private static CompileOutcome compileFull(
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, List.of(), trace, requireEntry, recordTargets);
+    return compileFull(paths, List.of(), List.of(), trace, requireEntry, recordTargets);
   }
 
   private static CompileOutcome compileFull(
       List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
+    return compileFull(paths, bootDirs, List.of(), trace, requireEntry, recordTargets);
+  }
+
+  private static CompileOutcome compileFull(
+      List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
+      boolean requireEntry, Path recordTargets)
+      throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, bootDirs, trace, requireEntry, recordTargets);
+      return compileProgram(paths, bootDirs, cpEntries, trace, requireEntry, recordTargets);
     } finally {
       end(compiling);
     }
   }
 
   private static CompileOutcome compileProgram(
-      List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets)
+      List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
+      boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
+    // Wave 22B: resolve the cross-JAR static worker index before emitting
+    // any module: explicit --cp entries first, then the default stored
+    // boot links when present. Unresolved callees keep ImportBootstrap.
+    List<Path> workerCp = new ArrayList<>(cpEntries == null ? List.of() : cpEntries);
+    Path storedLinks = Path.of(System.getProperty("user.dir", "."))
+        .resolve(".build").resolve("boot-archive").resolve("boot-links-stored.jar");
+    if (Files.isRegularFile(storedLinks) && !workerCp.contains(storedLinks)) {
+      workerCp.add(storedLinks);
+    }
+    Codegen.CrossJarWorkers.setActive(Codegen.CrossJarWorkers.indexOf(workerCp));
     Map<String, Doc> program = new LinkedHashMap<>();
     for (Path bootDir : bootDirs) {
       // D-121: a --boot-docs path that is not an existing directory refuses.

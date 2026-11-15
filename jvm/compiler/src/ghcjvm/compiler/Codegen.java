@@ -61,6 +61,8 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -75,6 +77,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Lowers one module to a class and a link manifest (ADR 0012).
@@ -791,6 +794,191 @@ final class Codegen {
   }
 
   /**
+   * Wave 22B: compile-time cross-JAR static worker index. {@link Main}
+   * populates it from {@code --cp} entries (plus the default
+   * {@code .build/boot-archive/boot-links-stored.jar} when present) before
+   * compiling: every indexed {@code .link.json} {@code workers} section maps
+   * {@code unit + module + symbol} to the owning class and its public
+   * workers. A cross-module call whose callee resolves here with an exactly
+   * matching lane descriptor emits a direct {@code invokestatic
+   * TargetClass.b<N>$direct} (zero {@code this.infos[]} loads,
+   * {@code -XX:AOTCache}-clean; {@link ghcjvm.rts.Loader} allowlists the
+   * shape); anything unresolved keeps the {@code ImportBootstrap}
+   * {@code ConstantCallSite} path.
+   */
+  static final class CrossJarWorkers {
+    /**
+     * One indexed static worker target: owning class plus its public static
+     * twin. Only entries with {@code directStatic} (a companion twin emitted
+     * at the callee's compile) are valid {@code invokestatic} targets; an
+     * instance worker name must never be called statically.
+     */
+    record Entry(String cls, int arity, String direct, String directDesc,
+        String staticClass, boolean directStatic) {}
+
+    private record CacheKey(String canonicalPath, long lastModified, long size) {}
+
+    /**
+     * Per-classpath-entry parse cache keyed by {@code (canonicalPath,
+     * lastModified, size)}, so daemon/batch runs parse each entry once
+     * (a hit is one map lookup, well under 5 ms).
+     */
+    private static final ConcurrentHashMap<CacheKey, Map<String, Entry>> CACHE =
+        new ConcurrentHashMap<>();
+
+    /** The merged index for the current compilation (empty when no --cp). */
+    private static volatile Map<String, Entry> active = Map.of();
+
+    static void setActive(Map<String, Entry> index) {
+      active = index == null || index.isEmpty() ? Map.of() : Map.copyOf(index);
+    }
+
+    /** Merge the cached per-entry indexes of every --cp path, in order. */
+    static Map<String, Entry> indexOf(List<Path> cpEntries) {
+      Map<String, Entry> merged = new LinkedHashMap<>();
+      if (cpEntries == null) {
+        return merged;
+      }
+      for (Path p : cpEntries) {
+        if (p == null) {
+          continue;
+        }
+        for (Map.Entry<String, Entry> e : forPath(p).entrySet()) {
+          merged.putIfAbsent(e.getKey(), e.getValue());
+        }
+      }
+      return merged;
+    }
+
+    /**
+     * Resolve one cross-module callee by coordinates, or null when no
+     * indexed static worker exists (the caller keeps ImportBootstrap).
+     */
+    static Entry resolve(String unit, String module, String name) {
+      if (unit == null || module == null || name == null) {
+        return null;
+      }
+      return active.get(unit + "\0" + module + "\0" + name);
+    }
+
+    private static Map<String, Entry> forPath(Path p) {
+      String canonical;
+      long lastModified;
+      long size;
+      try {
+        Path real = p.toRealPath();
+        canonical = real.toString();
+        lastModified = Files.getLastModifiedTime(real).toMillis();
+        size = Files.isDirectory(real) ? 0L : Files.size(real);
+      } catch (java.io.IOException e) {
+        canonical = p.toAbsolutePath().normalize().toString();
+        lastModified = -1L;
+        size = -1L;
+      }
+      CacheKey key = new CacheKey(canonical, lastModified, size);
+      Map<String, Entry> hit = CACHE.get(key);
+      if (hit != null) {
+        return hit;
+      }
+      Map<String, Entry> parsed = parsePath(p);
+      Map<String, Entry> prior = CACHE.putIfAbsent(key, parsed);
+      return prior != null ? prior : parsed;
+    }
+
+    private static Map<String, Entry> parsePath(Path p) {
+      Map<String, Entry> out = new LinkedHashMap<>();
+      try {
+        Path real = p.toRealPath();
+        if (Files.isDirectory(real)) {
+          List<Path> files = new ArrayList<>();
+          try (var stream = Files.walk(real)) {
+            stream.forEach(files::add);
+          }
+          files.sort(java.util.Comparator.comparing(Path::toString));
+          for (Path f : files) {
+            if (f.getFileName().toString().endsWith(".link.json")) {
+              try {
+                parseManifest(Files.readAllBytes(f), out);
+              } catch (java.io.IOException | RuntimeException ignored) {
+                // Auxiliary index data: one bad file never breaks the compile.
+              }
+            }
+          }
+        } else {
+          String leaf = real.getFileName().toString();
+          if (leaf.endsWith(".jar") || leaf.endsWith(".zip")) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(real.toFile())) {
+              List<? extends java.util.zip.ZipEntry> entries = zip.stream()
+                  .filter(e -> !e.isDirectory() && e.getName().endsWith(".link.json"))
+                  .sorted(java.util.Comparator.comparing(java.util.zip.ZipEntry::getName))
+                  .toList();
+              for (java.util.zip.ZipEntry e : entries) {
+                try (var in = zip.getInputStream(e)) {
+                  parseManifest(in.readAllBytes(), out);
+                } catch (java.io.IOException | RuntimeException ignored) {
+                  // Auxiliary index data: one bad entry never breaks the compile.
+                }
+              }
+            }
+          } else if (leaf.endsWith(".link.json")) {
+            parseManifest(Files.readAllBytes(real), out);
+          }
+        }
+      } catch (java.io.IOException | RuntimeException ignored) {
+        // Best-effort auxiliary index: a missing/unreadable --cp entry
+        // simply yields no static targets (ImportBootstrap fallback).
+      }
+      return Map.copyOf(out);
+    }
+
+    private static void parseManifest(byte[] bytes, Map<String, Entry> out) {
+      Object parsed;
+      try {
+        parsed = Json.parse(bytes);
+      } catch (Json.Refused | RuntimeException e) {
+        return;
+      }
+      if (!(parsed instanceof Map<?, ?> m)) {
+        return;
+      }
+      Object unit = m.get("unit");
+      Object module = m.get("module");
+      Object workers = m.get("workers");
+      if (!(unit instanceof String us) || !(module instanceof String ms)
+          || !(workers instanceof Map<?, ?> wm)) {
+        return;
+      }
+      for (Map.Entry<?, ?> e : wm.entrySet()) {
+        if (!(e.getKey() instanceof String sym) || !(e.getValue() instanceof Map<?, ?> w)) {
+          continue;
+        }
+        if (!(w.get("class") instanceof String cs) || !(w.get("arity") instanceof Number an)) {
+          continue;
+        }
+        Object direct = w.get("direct");
+        Object directDesc = w.get("directDesc");
+        if (!(direct instanceof String ds) || !(directDesc instanceof String dd)) {
+          continue;
+        }
+        if (!ds.matches("b\\d+\\$direct") || !cs.startsWith("hs/")) {
+          continue;
+        }
+        // Only a companion twin is a valid invokestatic target: manifests
+        // without the static section (older emitters, condy-off compiles)
+        // keep the ImportBootstrap fallback.
+        Object staticClass = w.get("staticClass");
+        Object directStatic = w.get("directStatic");
+        if (!(staticClass instanceof String sc) || !sc.startsWith("hs/")
+            || !(directStatic instanceof Boolean db) || !db) {
+          continue;
+        }
+        out.putIfAbsent(us + "\0" + ms + "\0" + sym,
+            new Entry(cs, an.intValue(), ds, dd, sc, true));
+      }
+    }
+  }
+
+  /**
    * Wave 22B item (4): inline tiny settled {@code ghc-internal}/{@code base}
    * {@code Int} wrappers. Reads {@code -Dghcjvm.codegen.inlineBaseIntWrappers}
    * (default {@code true}); {@code false} keeps the normal imported call.
@@ -967,6 +1155,17 @@ final class Codegen {
   final LinkedHashMap<String, byte[]> wideConBytes = new LinkedHashMap<>();
 
   /**
+   * Wave 22B: static-link companion bytes built by the last {@link #compile},
+   * if any (one {@code <Module>$StaticLink} class holding the public static
+   * {@code b<N>$direct} twins). Emitted only with linker condy on, so
+   * condy-off compiles keep today's shape byte-identical.
+   */
+  final LinkedHashMap<String, byte[]> staticLinkBytes = new LinkedHashMap<>();
+
+  /** True once {@link #compile} emitted the static-link companion. */
+  boolean staticLinkEmitted = false;
+
+  /**
    * Companion class bytes ({@code <internalName>.class} entries) emitted by
    * the last {@link #compile} for wide shapes. Empty unless {@code
    * -Dghcjvm.codegen.wideConSubclasses=true} met a wide constructor.
@@ -974,6 +1173,9 @@ final class Codegen {
   Map<String, byte[]> extraClasses() {
     LinkedHashMap<String, byte[]> out = new LinkedHashMap<>();
     for (Map.Entry<String, byte[]> e : wideConBytes.entrySet()) {
+      out.put(e.getKey() + ".class", e.getValue());
+    }
+    for (Map.Entry<String, byte[]> e : staticLinkBytes.entrySet()) {
       out.put(e.getKey() + ".class", e.getValue());
     }
     return out;
@@ -1171,6 +1373,7 @@ final class Codegen {
     // file string is already private to its SrcLoc position.
     SrcLocRewrite rewrite = rewriteSrcLoc(doc);
     Doc fixed = rewrite.doc();
+    ImportDirectLowering.propagateDoc(doc, fixed);
     Admission adm = admission;
     Map<String, Verdict> vs = verdicts;
     if (fixed != doc) {
@@ -1188,6 +1391,7 @@ final class Codegen {
     ColdArmOutlining.Result outlined =
         ColdArmOutlining.rewrite(fixed, adm, this::substituted);
     Doc fixed2 = outlined.doc();
+    ImportDirectLowering.propagateDoc(fixed, fixed2);
     if (fixed2 != fixed && !outlined.added().isEmpty()) {
       adm = adm.withOverlay(Map.of(fixed2.module(), fixed2));
       vs = ColdArmOutlining.extendVerdicts(adm, fixed2, outlined.added(), vs);
@@ -2433,7 +2637,10 @@ final class Codegen {
     // topFns, PureWorkerLowering, SccSupermethodLowering, and the blocks
     // pre-pass therefore all see the exact JSTG that will be emitted.
     // Let-level rewriting during emission is redundant after this point.
-    this.doc = RegionEscapeLowering.rewriteDoc(this.doc, this::substituted);
+    Doc preRegion = this.doc;
+    Doc postRegion = RegionEscapeLowering.rewriteDoc(preRegion, this::substituted);
+    ImportDirectLowering.propagateDoc(preRegion, postRegion);
+    this.doc = postRegion;
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -2674,6 +2881,9 @@ final class Codegen {
         int[] wr = need.getValue();
         wideConBytes.put(need.getKey(), WideConSubclass.emit(need.getKey(), wr[0], wr[1]));
       }
+      // Wave 22B: build the static-link companion (public static $direct
+      // twins for cross-JAR invokestatic); a no-op without condy or workers.
+      buildStaticLinkCompanion();
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
       assertBuiltSizes(bytes);
@@ -10670,6 +10880,12 @@ final class Codegen {
         && emitBaseIntWrapperCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // Wave 22B item (4b): Bits/Word/Char wrappers (shiftL/shiftR/.|./.&./
+    // xor/complement/popCount/byteSwap/ord) at exact scalar/boxed arity.
+    if (!own && inlineBaseIntWrappersEnabled()
+        && emitBaseBitsCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     // W17-HF2: a self tail call keeps the direct intra-method loop even
     // inside an scc$<id> arm (each arm binds its own loopFunction/loopHead
     // below, sharing the SCC-hoisted fuel local): f_i -> f_i is a plain
@@ -12078,6 +12294,372 @@ final class Codegen {
   }
 
   /**
+   * Wave 22B item (4b): inline tiny settled cross-module {@code Bits} /
+   * {@code Word} / {@code Char} wrappers called as known external functions.
+   * Covered, all on single-word boxes with exact scalar/boxed signatures:
+   *
+   * <ul>
+   *   <li>{@code $fBits<Int|Word|Int64|Word64|Int32|Word32>_$c} {@code
+   *       shiftL}/{@code shiftR}/{@code unsafeShiftL}/{@code
+   *       unsafeShiftR}/{@code shift} at arity 2, {@code .|.}/{@code .&.}/
+   *       {@code xor} at arity 2, {@code complement} at arity 1, {@code
+   *       popCount} at arity 1 (result is an {@code I#} box);</li>
+   *   <li>{@code byteSwap64}/{@code byteSwap32} (1 arg, same box back);</li>
+   *   <li>{@code ord} (1 arg, {@code C#} box to {@code I#} box).</li>
+   * </ul>
+   *
+   * <p>Every value stays a canonical box: both operands (plus the {@code
+   * Int} shift amount) must already be evaluated boxes proven by info
+   * identity, shifts run only for {@code 0 <= n < width} (anything else —
+   * including a {@code Thunk} — takes the fallback, which runs the normal
+   * imported call with identical results), and narrow results are masked to
+   * their width. {@code fromIntegral} has no entry here: its target box is
+   * not identifiable from the call-site {@code LIFTED} reps, so guessing
+   * would risk miscompilation; the Bits selectors above are fully
+   * determined by the callee coordinates.
+   */
+  private boolean emitBaseBitsCallSite(Ident f, Admission.Top top, Closure callee,
+      List<Val> vals, Cont k, Method m) throws Failure {
+    final int opAnd = 0;
+    final int opOr = 1;
+    final int opXor = 2;
+    final int opCompl = 3;
+    final int opShl = 4;
+    final int opShr = 5;
+    final int opPop = 6;
+    final int opBswap = 7;
+    final int opOrd = 8;
+    final int boxI = 0;
+    final int boxW = 1;
+    final int boxI64 = 2;
+    final int boxW64 = 3;
+    final int boxI32 = 4;
+    final int boxW32 = 5;
+    final int boxC = 6;
+    int op = -1;
+    int box = -1;
+    int arity = -1;
+    String unit = f.unit();
+    String mod = f.module();
+    String name = f.name();
+    boolean bitsUnit = "ghc-internal".equals(unit) || "base".equals(unit);
+    if (bitsUnit && ("GHC.Internal.Bits".equals(mod) || "GHC.Bits".equals(mod)) && name != null) {
+      int sep = name.indexOf("_$c");
+      if (sep > 6 && name.startsWith("$fBits")) {
+        String dict = name.substring(0, sep);
+        String meth = name.substring(sep + 3);
+        if ("$fBitsInt".equals(dict)) {
+          box = boxI;
+        } else if ("$fBitsWord".equals(dict)) {
+          box = boxW;
+        } else if ("$fBitsInt64".equals(dict)) {
+          box = boxI64;
+        } else if ("$fBitsWord64".equals(dict)) {
+          box = boxW64;
+        } else if ("$fBitsInt32".equals(dict)) {
+          box = boxI32;
+        } else if ("$fBitsWord32".equals(dict)) {
+          box = boxW32;
+        }
+        if (box >= 0) {
+          if (".&.".equals(meth)) {
+            op = opAnd;
+            arity = 2;
+          } else if (".|.".equals(meth)) {
+            op = opOr;
+            arity = 2;
+          } else if ("xor".equals(meth)) {
+            op = opXor;
+            arity = 2;
+          } else if ("complement".equals(meth)) {
+            op = opCompl;
+            arity = 1;
+          } else if ("shiftL".equals(meth) || "unsafeShiftL".equals(meth)
+              || "shift".equals(meth)) {
+            op = opShl;
+            arity = 2;
+          } else if ("shiftR".equals(meth) || "unsafeShiftR".equals(meth)) {
+            op = opShr;
+            arity = 2;
+          } else if ("popCount".equals(meth)) {
+            op = opPop;
+            arity = 1;
+          }
+        }
+      }
+    } else if (bitsUnit && ("GHC.Internal.Word".equals(mod) || "GHC.Word".equals(mod))) {
+      if ("byteSwap64".equals(name)) {
+        box = boxW64;
+        op = opBswap;
+        arity = 1;
+      } else if ("byteSwap32".equals(name)) {
+        box = boxW32;
+        op = opBswap;
+        arity = 1;
+      }
+    } else if (bitsUnit && ("GHC.Internal.Char".equals(mod) || "GHC.Char".equals(mod))) {
+      if ("ord".equals(name)) {
+        box = boxC;
+        op = opOrd;
+        arity = 1;
+      }
+    }
+    if (op < 0 || box < 0) {
+      return false;
+    }
+    if (top.arity() != arity || callee.args().size() != arity || vals.size() != arity) {
+      return false;
+    }
+    for (Binder a : callee.args()) {
+      if (a.reps().size() != 1 || a.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    if (callee.typeReps() != null) {
+      List<Rep> results = new ArrayList<>();
+      for (Rep r : callee.typeReps()) {
+        if (!r.isVoid()) {
+          results.add(r);
+        }
+      }
+      if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    for (Val v : vals) {
+      if (!v.ref() || v.local() == null) {
+        return false;
+      }
+    }
+    boolean shift = op == opShl || op == opShr;
+    boolean narrow = box == boxI32 || box == boxW32;
+    boolean signed = box == boxI || box == boxI64 || box == boxI32;
+    long width = narrow ? 32L : 64L;
+    Constructor srcBox = bitsBoxCon(box);
+    if (srcBox == null) {
+      return false;
+    }
+    Constructor resBox = (op == opPop || op == opOrd) ? bitsBoxCon(boxI) : srcBox;
+    if (resBox == null) {
+      return false;
+    }
+    Constructor amtBox = shift ? bitsBoxCon(boxI) : null;
+    if (shift && amtBox == null) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc w1 = shapeClass(Con.shape(1, 0));
+    Label fallback = cb.newLabel();
+    Local infoSrc = bitsBoxInfo(srcBox, w1, m);
+    Local infoRes = resBox == srcBox ? infoSrc : bitsBoxInfo(resBox, w1, m);
+    Local infoAmt = null;
+    if (shift) {
+      infoAmt = amtBox == srcBox ? infoSrc
+          : amtBox == resBox ? infoRes : bitsBoxInfo(amtBox, w1, m);
+    }
+    bitsGuardBox(vals.get(0).local(), infoSrc, w1, cb, fallback);
+    Local xs = m.alloc(false);
+    cb.getfield(w1, "w0", CD_long);
+    normalizeBitsPayload(box, cb);
+    cb.lstore(xs.slot());
+    Local ys = null;
+    Local ns = null;
+    if (arity == 2 && !shift) {
+      bitsGuardBox(vals.get(1).local(), infoSrc, w1, cb, fallback);
+      ys = m.alloc(false);
+      cb.getfield(w1, "w0", CD_long);
+      normalizeBitsPayload(box, cb);
+      cb.lstore(ys.slot());
+    }
+    if (shift) {
+      bitsGuardBox(vals.get(1).local(), infoAmt, w1, cb, fallback);
+      ns = m.alloc(false);
+      cb.getfield(w1, "w0", CD_long);
+      cb.lstore(ns.slot());
+      // Haskell shifts outside [0, width) take the reference path.
+      cb.lload(ns.slot());
+      cb.lconst_0();
+      cb.lcmp();
+      cb.iflt(fallback);
+      cb.lload(ns.slot());
+      cb.ldc(width);
+      cb.lcmp();
+      cb.ifge(fallback);
+    }
+    cb.lload(xs.slot());
+    if (op == opAnd || op == opOr || op == opXor) {
+      cb.lload(ys.slot());
+      if (op == opAnd) {
+        cb.land();
+      } else if (op == opOr) {
+        cb.lor();
+      } else {
+        cb.lxor();
+      }
+    } else if (op == opCompl) {
+      cb.ldc(narrow ? 0xFFFFFFFFL : -1L);
+      cb.lxor();
+    } else if (op == opShl || op == opShr) {
+      cb.lload(ns.slot());
+      if (op == opShl) {
+        cb.lshl();
+      } else if (signed) {
+        cb.lshr();
+      } else {
+        cb.lushr();
+      }
+    } else if (op == opPop) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "bitCount",
+          MethodTypeDesc.of(CD_int, CD_long));
+      cb.i2l();
+    } else if (op == opBswap) {
+      if (narrow) {
+        cb.l2i();
+        cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
+            MethodTypeDesc.of(CD_int, CD_int));
+        cb.i2l();
+      } else {
+        cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverseBytes",
+            MethodTypeDesc.of(CD_long, CD_long));
+      }
+    }
+    if (narrow && op != opOrd) {
+      cb.ldc(0xFFFFFFFFL);
+      cb.land();
+    }
+    Local res = m.alloc(false);
+    cb.lstore(res.slot());
+    bitsRebox(resBox, infoRes, res, w1, cb, m);
+    chargeOrAccumulate(List.of(resBox.fieldReps().get(0)), m);
+    Local out = m.alloc(true);
+    cb.astore(out.slot());
+    // The fast path always terminates in deliver (every continuation ends
+    // in ireturn; a Scrut case with a null slot cannot fall through), so no
+    // join point follows.
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(fallback);
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(importLoad(f, callee), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    } else {
+      call(vals, importLoad(f, callee), k, m);
+    }
+    return true;
+  }
+
+  /**
+   * The canonical single-word box constructor for a Bits box kind, or null
+   * when the document has no matching descriptor (the caller falls back).
+   * Fail-closed: any shape surprise keeps the normal imported call.
+   */
+  private Constructor bitsBoxCon(int box) {
+    String wantName;
+    List<String> wantModules;
+    switch (box) {
+      case 0 -> {
+        wantName = "I#";
+        wantModules = List.of("GHC.Internal.Types", "GHC.Types");
+      }
+      case 1 -> {
+        wantName = "W#";
+        wantModules = List.of("GHC.Internal.Types", "GHC.Types");
+      }
+      case 2 -> {
+        wantName = "I64#";
+        wantModules = List.of("GHC.Internal.Int", "GHC.Int");
+      }
+      case 3 -> {
+        wantName = "W64#";
+        wantModules = List.of("GHC.Internal.Word", "GHC.Word");
+      }
+      case 4 -> {
+        wantName = "I32#";
+        wantModules = List.of("GHC.Internal.Int", "GHC.Int");
+      }
+      case 5 -> {
+        wantName = "W32#";
+        wantModules = List.of("GHC.Internal.Word", "GHC.Word");
+      }
+      default -> {
+        wantName = "C#";
+        wantModules = List.of("GHC.Internal.Types", "GHC.Types");
+      }
+    }
+    for (String mod : wantModules) {
+      for (Constructor c : doc.constructors().values()) {
+        if (mod.equals(c.id().module())
+            && "ghc-internal".equals(c.id().unit())
+            && wantName.equals(c.id().name())
+            && "d".equals(c.id().ns())) {
+          // Any single scalar lane rides Con.W1.w0 as a long; the info
+          // identity guard distinguishes the boxes.
+          if (c.unboxed() == null && c.fieldReps() != null && c.fieldReps().size() == 1) {
+            return c;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Load a box constructor's info and stash it in a fresh local. */
+  private Local bitsBoxInfo(Constructor con, ClassDesc w1, Method m) throws Failure {
+    int ci = cons.computeIfAbsent(con.id().key(), x -> cons.size());
+    Local info = m.alloc(true);
+    loadConsInfo(con.id().unit(), con.id().module(), con.id().key(), ci, m.cb);
+    m.cb.astore(info.slot());
+    return info;
+  }
+
+  /** Guard that a local is an evaluated box with the expected info. */
+  private void bitsGuardBox(Local xa, Local info, ClassDesc w1, CodeBuilder cb, Label fallback) {
+    cb.aload(xa.slot());
+    cb.instanceOf(w1);
+    cb.ifeq(fallback);
+    cb.aload(xa.slot());
+    cb.checkcast(w1);
+    cb.getfield(w1, "info", CD_INFO);
+    cb.aload(info.slot());
+    cb.if_acmpne(fallback);
+    cb.aload(xa.slot());
+    cb.checkcast(w1);
+  }
+
+  /**
+   * Canonicalize a just-unboxed narrow payload: zero-extend unsigned lanes
+   * and sign-extend signed lanes from the low 32 bits, so every op below is
+   * exact even if the box carried high-bit garbage.
+   */
+  private void normalizeBitsPayload(int box, CodeBuilder cb) {
+    if (box != 4 && box != 5) {
+      return;
+    }
+    if (box == 5) {
+      cb.ldc(0xFFFFFFFFL);
+      cb.land();
+    } else {
+      cb.ldc(0xFFFFFFFFL);
+      cb.land();
+      cb.ldc(32);
+      cb.lshl();
+      cb.ldc(32);
+      cb.lshr();
+    }
+  }
+
+  /** Box a computed long into the target box constructor. */
+  private void bitsRebox(Constructor resBox, Local infoRes, Local res, ClassDesc w1,
+      CodeBuilder cb, Method m) {
+    cb.new_(w1);
+    cb.dup();
+    cb.aload(infoRes.slot());
+    cb.lload(res.slot());
+    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+  }
+
+  /**
    * Whether a top-level function body fits the W4-1 whole-method frame
    * budget: the entry prologue ({@code this}, formals, free variables) fits
    * 16 slots and the body's entire slot demand across all branches fits the
@@ -12483,6 +13065,28 @@ final class Codegen {
     if (directWorker != null && !directWorker.endsWith("$direct")) {
       directWorker = null;
     }
+    // Wave 22B: real cross-JAR static linking. A plain Haskell symbol (the
+    // 0-occurrence case for directStaticWorkerName) resolves through the
+    // --cp worker index: the callee module's own manifest filed its
+    // b<N>$direct label plus its public static companion twin at its compile
+    // time, so this compile can name it. The target is always the companion
+    // twin (static, condy-singleton delegate): an instance worker must never
+    // be called statically, so entries without a twin keep the
+    // ImportBootstrap ConstantCallSite below. The lane descriptor must match
+    // exactly; anything else (unknown module, arity/lane drift, non-public
+    // owner) falls back cleanly to ImportBootstrap below.
+    ClassDesc directWorkerClass = null;
+    if (directWorker == null && !f.isLocal() && f.unit() != null && f.module() != null
+        && f.name() != null) {
+      CrossJarWorkers.Entry xe = CrossJarWorkers.resolve(f.unit(), f.module(), f.name());
+      if (xe != null && xe.direct() != null && xe.directDesc() != null
+          && xe.directDesc().equals(invokeMt.descriptorString())
+          && xe.staticClass() != null && xe.staticClass().startsWith("hs/")
+          && xe.directStatic()) {
+        directWorker = xe.direct();
+        directWorkerClass = ClassDesc.ofInternalName(xe.staticClass());
+      }
+    }
     // W17-1/int: Reader-registered callers (2.0-draft .. 2.3-draft) link
     // cross-module $direct calls through per-callsite invokedynamic
     // ImportBootstrap (ADR 0012 §1c); hand-built callers keep the
@@ -12513,7 +13117,10 @@ final class Codegen {
     }
     if (directWorker != null) {
       directStaticImport(cb,
-          ClassDesc.ofInternalName(classNameOf(f.unit(), f.module())), directWorker, invokeMt);
+          directWorkerClass != null
+              ? directWorkerClass
+              : ClassDesc.ofInternalName(classNameOf(f.unit(), f.module())),
+          directWorker, invokeMt);
     } else if (importSite == null) {
       cb.invokevirtual(CD_INFO, invokeName, invokeMt);
     } else {
@@ -22155,6 +22762,82 @@ final class Codegen {
       imp.add(e);
     }
     m.put("imports", imp);
+    // Wave 22B: optional static-worker descriptors for compile-time
+    // cross-module static linking. The Linker ignores this section
+    // (backwards compatible): each exported top-level function that emitted
+    // static workers maps its symbol to the owning class plus worker
+    // names/descriptors, so a later compile indexing this manifest via
+    // --cp can emit a direct invokestatic TargetClass.b<N>$direct/$unboxed
+    // when arity and the lane descriptor match exactly, falling back to
+    // ImportBootstrap otherwise. Private $pure/$pureRec workers are
+    // recorded for tooling but never called cross-module.
+    Map<String, Object> workers = new LinkedHashMap<>();
+    for (Verdict v : effective) {
+      if (v.refusal() != null) {
+        continue;
+      }
+      Object indexed = topIndex.get(v.id().key());
+      Closure wcl = null;
+      if (indexed instanceof Bind bd && bd.rhs() instanceof Closure cl) {
+        Admission.Top wt = Admission.classify(doc, bd);
+        if (wt == null || wt.kind() != Admission.TopKind.FUNCTION) {
+          continue;
+        }
+        wcl = cl;
+      } else {
+        continue;
+      }
+      Integer lab = entryLabel.get(v.id().key());
+      if (lab == null || lab < 0 || lab >= blocks.size()) {
+        continue;
+      }
+      BlockSpec spec = blocks.get(lab);
+      Map<String, Object> w = new LinkedHashMap<>();
+      w.put("class", className);
+      w.put("arity", wcl.args().size());
+      boolean any = false;
+      if (spec.directBody != null) {
+        w.put("direct", "b" + lab + "$direct");
+        w.put("directDesc", directMt(spec.directWords, spec.directRefs).descriptorString());
+        any = true;
+        // Wave 22B: the companion twin (public static, condy-singleton
+        // delegate) is the only valid invokestatic target; the instance
+        // worker keeps serving same-module callers, runDirect overrides,
+        // and the ImportBootstrap handle path.
+        if (staticLinkEmitted) {
+          w.put("staticClass", staticLinkCompanion());
+          w.put("directStatic", true);
+        }
+      }
+      if (spec.pureBody != null) {
+        w.put("pure", "b" + lab + "$pure");
+        w.put("pureDesc",
+            pureMt(spec.pureParams, spec.pureResult, spec.pureNeedsAbort).descriptorString());
+        any = true;
+      }
+      if (spec.pureRecBody != null) {
+        w.put("pureRec", "b" + lab + "$pureRec");
+        if (spec.pureRecMultiLanes != null) {
+          w.put("pureRecDesc",
+              pureRecCarrierMt(spec.pureRecParams, spec.pureRecMultiLanes).descriptorString());
+        } else {
+          w.put("pureRecDesc",
+              pureRecMt(spec.pureRecParams, spec.pureRecResult).descriptorString());
+        }
+        any = true;
+      }
+      if (spec.pureUnboxedBody != null) {
+        w.put("unboxed", "b" + lab + "$unboxed");
+        w.put("unboxedDesc",
+            unboxedMt(spec.pureUnboxedParams, spec.pureUnboxedLanes,
+                spec.pureUnboxedNeedsAbort).descriptorString());
+        any = true;
+      }
+      if (any) {
+        workers.putIfAbsent(v.id().name(), w);
+      }
+    }
+    m.put("workers", workers);
     List<Object> st = new ArrayList<>();
     for (String key : statics.keySet()) {
       st.add(Map.of("id", parse(key), "kind", staticKinds.get(key)));
@@ -22244,4 +22927,110 @@ final class Codegen {
     External e = doc.externals().get(id.key());
     return e != null && e.details().equals("con-worker");
   }
+  /**
+   * Wave 22B: the link-published symbol for a module's {@code Code} singleton
+   * instance. The key must be computable identically at compile time (twin
+   * emission below) and at link time ({@link ghcjvm.rts.Linker#defineModule},
+   * which publishes the instance): the internal class name is unique per
+   * module, and the {@code #$code} suffix cannot collide with the JSON-render
+   * constructor keys in the same table.
+   */
+  static String codeSingletonSymbol(String className) {
+    return className + "#$code";
+  }
+
+  /**
+   * Wave 22B: internal name of the per-module static-link companion holding
+   * the public static {@code b<N>$direct} twins. Follows the {@code
+   * <module>$*} prefix convention so {@link ghcjvm.rts.Loader#loadCompanions}
+   * defines it with its module; it carries no state and no
+   * {@code <clinit>}.
+   */
+  String staticLinkCompanion() {
+    return className + "$StaticLink";
+  }
+
+  /**
+   * Wave 22B: build the static-link companion ({@link #staticLinkCompanion})
+   * with one public static {@code b<N>$direct} twin per emitted instance
+   * worker. Each twin loads the module singleton through a
+   * {@code LinkerCondyBootstrap} constant (zero {@code this} traffic, so the
+   * twin is a valid {@code invokestatic} target for cross-JAR callers) and
+   * tail-delegates to the instance worker, which keeps its exact shape for
+   * same-module callers, {@code runDirect} overrides, and the
+   * {@code ImportBootstrap} handle path. Emitted only with linker condy on;
+   * with condy off every module keeps today's shape byte-identical.
+   */
+  void buildStaticLinkCompanion() throws Failure {
+    staticLinkEmitted = false;
+    if (!LinkerCondyBootstrap.isEnabled()) {
+      return;
+    }
+    List<BlockSpec> twinned = new ArrayList<>();
+    for (BlockSpec b : blocks) {
+      if (b.directBody != null) {
+        twinned.add(b);
+      }
+    }
+    if (twinned.isEmpty()) {
+      return;
+    }
+    ClassDesc companion = ClassDesc.ofInternalName(staticLinkCompanion());
+    ClassDesc codeBase = ClassDesc.of("ghcjvm.rts.Code");
+    byte[] bytes;
+    try {
+      bytes = ClassFile.of().build(companion, clb -> {
+        clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+        // Loader.load defines <module>$* companions as modules: they must
+        // extend Code like every generated module. The companion is never
+        // instantiated (twins are static; the singleton comes from the real
+        // module), so run/info stay inherited-abstract.
+        clb.withSuperclass(codeBase);
+        for (BlockSpec b : twinned) {
+          emitStaticDirectTwin(clb, companion, b);
+        }
+      });
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      throw new Failure(className + ": static-link companion emission failed: " + e.getMessage());
+    }
+    ClassLimits.requireMethodCount(staticLinkCompanion(), twinned.size());
+    staticLinkBytes.put(staticLinkCompanion(), bytes);
+    staticLinkEmitted = true;
+  }
+
+  /** One delegating twin; see {@link #buildStaticLinkCompanion}. */
+  private void emitStaticDirectTwin(ClassBuilder clb, ClassDesc companion, BlockSpec b) {
+    MethodTypeDesc mt = directMt(b.directWords, b.directRefs);
+    clb.withMethodBody("b" + b.label + "$direct", mt,
+        ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
+        cb -> {
+          cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+              BSM_LINKER_CONDY, "code", CD_Object,
+              doc.unit(), doc.module(), codeSingletonSymbol(className)));
+          cb.checkcast(thisClass);
+          int slot = 1;
+          cb.aload(0);
+          for (ClassDesc param : mt.parameterList().subList(1, mt.parameterList().size())) {
+            if (param.equals(CD_long)) {
+              cb.lload(slot);
+              slot += 2;
+            } else if (param.equals(java.lang.constant.ConstantDescs.CD_double)) {
+              cb.dload(slot);
+              slot += 2;
+            } else if (param.equals(java.lang.constant.ConstantDescs.CD_float)) {
+              cb.fload(slot);
+              slot += 1;
+            } else if (param.equals(CD_int)) {
+              cb.iload(slot);
+              slot += 1;
+            } else {
+              cb.aload(slot);
+              slot += 1;
+            }
+          }
+          cb.invokevirtual(thisClass, "b" + b.label + "$direct", mt);
+          cb.ireturn();
+        });
+  }
+
 }
