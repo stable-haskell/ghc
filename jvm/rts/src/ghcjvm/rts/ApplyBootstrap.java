@@ -41,8 +41,13 @@ public final class ApplyBootstrap {
       "bootstrapWR",
       "bootstrapWW");
 
-  /** Maximum polymorphic entries per site before megamorphic. */
-  static final int MAX_DEPTH = 4;
+  /**
+   * W28: cap inline PIC guard chains at 2 shapes (matching HotSpot C2's
+   * {@code TypeProfileWidth = 2} bimorphic receiver inline cache); sites seeing
+   * {@code >= 3} distinct shapes transition to the typed {@code Apply.apply1*}/
+   * {@code apply2*} dispatcher backed by {@code Pap.shapeTag} {@code tableswitch}.
+   */
+  static final int MAX_DEPTH = 2;
 
   /**
    * W16-2: per-PIC-site state registry for test seams. Weak keys so a
@@ -1386,7 +1391,7 @@ public final class ApplyBootstrap {
   }
 
   static int fallbackRef(RefPic st, Fiber f, Object target, Object arg) throws Throwable {
-    int result = Apply.applyRef(f, target, arg);
+    int result = Apply.apply1R(f, target, arg);
     noteShape(st, target, "testRef",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
             Info.class, int.class, int.class),
@@ -1395,13 +1400,13 @@ public final class ApplyBootstrap {
         "directRef",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Info.class,
             int.class, int.class, MethodHandle.class),
-        "applyRef",
+        "apply1R",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
     return result;
   }
 
   static int fallbackWord(WordPic st, Fiber f, Object target, long arg) throws Throwable {
-    int result = Apply.applyWord(f, target, arg);
+    int result = Apply.apply1W(f, target, arg);
     noteShape(st, target, "testWord",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
             Info.class, int.class, int.class),
@@ -1410,14 +1415,14 @@ public final class ApplyBootstrap {
         "directWord",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Info.class,
             int.class, int.class, MethodHandle.class),
-        "applyWord",
+        "apply1W",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
     return result;
   }
 
   static int fallbackRR(RRPic st, Fiber f, Object target, Object a0, Object a1)
       throws Throwable {
-    int result = Apply.applyRR(f, target, a0, a1);
+    int result = Apply.apply2RR(f, target, a0, a1);
     noteShape(st, target, "testRR",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
             Object.class, Info.class, int.class, int.class),
@@ -1427,7 +1432,7 @@ public final class ApplyBootstrap {
         "directRR",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Object.class,
             Info.class, int.class, int.class, MethodHandle.class),
-        "applyRR",
+        "apply2RR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, Object.class));
     return result;
@@ -1435,7 +1440,7 @@ public final class ApplyBootstrap {
 
   static int fallbackRW(RWPic st, Fiber f, Object target, Object a0, long a1)
       throws Throwable {
-    int result = Apply.applyRW(f, target, a0, a1);
+    int result = Apply.apply2RW(f, target, a0, a1);
     noteShape(st, target, "testRW",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
             long.class, Info.class, int.class, int.class),
@@ -1445,7 +1450,7 @@ public final class ApplyBootstrap {
         "directRW",
         MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, long.class,
             Info.class, int.class, int.class, MethodHandle.class),
-        "applyRW",
+        "apply2RW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, Object.class, long.class));
     return result;
@@ -1453,7 +1458,7 @@ public final class ApplyBootstrap {
 
   static int fallbackWR(WRPic st, Fiber f, Object target, long a0, Object a1)
       throws Throwable {
-    int result = Apply.applyWR(f, target, a0, a1);
+    int result = Apply.apply2WR(f, target, a0, a1);
     noteShape(st, target, "testWR",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
             Object.class, Info.class, int.class, int.class),
@@ -1463,7 +1468,7 @@ public final class ApplyBootstrap {
         "directWR",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Object.class,
             Info.class, int.class, int.class, MethodHandle.class),
-        "applyWR",
+        "apply2WR",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, Object.class));
     return result;
@@ -1471,7 +1476,7 @@ public final class ApplyBootstrap {
 
   static int fallbackWW(WWPic st, Fiber f, Object target, long a0, long a1)
       throws Throwable {
-    int result = Apply.applyWW(f, target, a0, a1);
+    int result = Apply.apply2WW(f, target, a0, a1);
     noteShape(st, target, "testWW",
         MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
             long.class, Info.class, int.class, int.class),
@@ -1481,7 +1486,7 @@ public final class ApplyBootstrap {
         "directWW",
         MethodType.methodType(int.class, Fiber.class, Object.class, long.class, long.class,
             Info.class, int.class, int.class, MethodHandle.class),
-        "applyWW",
+        "apply2WW",
         MethodType.methodType(
             int.class, Fiber.class, Object.class, long.class, long.class));
     return result;
