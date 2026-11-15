@@ -1070,6 +1070,10 @@ compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWrit
 compiler-module-stm-seq-check: compiler-test-build ## Focused StmSeqMethodsCheck over the STM terminal-worker vectors (existing driver build; heavy, run batched under owned lease)
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.StmSeqMethodsCheck
 
+.PHONY: compiler-wave26b-check
+compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 26B: allocation-free 1-2 limb BigNat div/mod differential, mega-switch cold-arm outlining, suspend/unwind (heavy, run batched under owned lease)
+	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26BBigNatDivAndMethodSplitCheck
+
 SCHEDULING_ENVELOPE ?=
 .PHONY: compiler-module-scheduling-envelope-check
 compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)

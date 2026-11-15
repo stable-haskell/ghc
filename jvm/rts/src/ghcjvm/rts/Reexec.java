@@ -141,6 +141,12 @@ public final class Reexec {
    * Haskell module methods in the interpreter. The exec'd child always
    * carries the opt-out (a user-supplied {@code DontCompileHugeMethods} of
    * either polarity wins and suppresses the default).
+   *
+   * <p>Wave 26B keeps this default as a backstop: cold-arm outlining
+   * ({@code -Dghcjvm.codegen.outlineColdArms}, default on) splits
+   * mega-switch methods below the cliff, so the flag rarely changes
+   * behavior anymore, but removing it would regress any module whose
+   * dispatch still exceeds the limit.
    */
   static final String HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods";
   /**
