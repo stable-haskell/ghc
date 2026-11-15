@@ -413,6 +413,17 @@ public abstract class Con {
    * ({@code putIfAbsent}); the table owns no GC roots beyond the closures
    * themselves (INV-HEAP-002: the registered {@code Con} is already live).
    * The unit-qualified form ({@code ghc-internal:...}) matches too.
+   *
+   * <p>W27: deliberately NOT called from any {@code Con} constructor. Every
+   * constructor performs only pure {@code final}-field stores so HotSpot C2
+   * {@code -XX:+DoEscapeAnalysis} and Graal Partial Escape Analysis can
+   * scalar-replace non-escaping allocations (no {@code invokestatic}, no
+   * escaping-{@code this}, no fence inside {@code <init>}). Factories that
+   * build two-or-more-word constructors ({@link #make}, {@link #makeOwned},
+   * {@link #ofTrustedArrays}) invoke this explicitly after construction
+   * completes; generated code emits a compile-time-gated {@link
+   * MallocOps#registerStaticPtr} call only for the {@code StaticPtr}
+   * constructor itself, so every other shape keeps a pure allocation path.
    */
   static void noteConstructed(Con c, long w0, long w1) {
     Info i = c.info;
@@ -446,7 +457,7 @@ public abstract class Con {
         return boxChar(info, words[0]);
       }
     }
-    return switch (shape(words.length, refs.length)) {
+    Con c = switch (shape(words.length, refs.length)) {
       case C0 -> new C0(info);
       case W1 -> new W1(info, words[0]);
       case W2 -> new W2(info, words[0], words[1]);
@@ -465,6 +476,12 @@ public abstract class Con {
       case W2R3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
       case N -> new ConN(info, words, refs);
     };
+    // W27: constructors stay pure for C2/Graal escape analysis; the
+    // static-pointer fingerprint registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
+    return c;
   }
 
   /**
@@ -482,7 +499,7 @@ public abstract class Con {
   static Con makeOwned(Info info, long[] w, Object[] r, Object owner) {
     long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
     Object[] refs = (r == null || r.length == 0) ? EMPTY_REFS : r;
-    return switch (shape(words.length, refs.length)) {
+    Con c = switch (shape(words.length, refs.length)) {
       case C0 -> new CompactOwned.C0(info, owner);
       case W1 -> new CompactOwned.W1(info, words[0], owner);
       case W2 -> new CompactOwned.W2(info, words[0], words[1], owner);
@@ -503,6 +520,12 @@ public abstract class Con {
           owner);
       case N -> new CompactOwned.ConN(info, words, refs, owner);
     };
+    // W27: constructors stay pure for C2/Graal escape analysis; the
+    // static-pointer fingerprint registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
+    return c;
   }
 
   /**
@@ -724,7 +747,6 @@ public abstract class Con {
       this.tag = info != null ? info.tag : 0;
       this.w0 = w0;
       this.w1 = w1;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1021,7 +1043,6 @@ public abstract class Con {
       this.w0 = w0;
       this.w1 = w1;
       this.r0 = r0;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1068,7 +1089,6 @@ public abstract class Con {
       this.w1 = w1;
       this.r0 = r0;
       this.r1 = r1;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1120,7 +1140,6 @@ public abstract class Con {
       this.r0 = r0;
       this.r1 = r1;
       this.r2 = r2;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1270,7 +1289,6 @@ public abstract class Con {
       this.w0 = w0;
       this.w1 = w1;
       this.w2 = w2;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1316,7 +1334,6 @@ public abstract class Con {
       this.w1 = w1;
       this.w2 = w2;
       this.w3 = w3;
-      noteConstructed(this, w0, w1);
     }
 
     @Override
@@ -1461,9 +1478,6 @@ public abstract class Con {
       this.tag = info != null ? info.tag : 0;
       this.w = (w == null || w.length == 0) ? EMPTY_WORDS : (trusted ? w : w.clone());
       this.r = (r == null || r.length == 0) ? EMPTY_REFS : (trusted ? r : r.clone());
-      if (this.w.length >= 2) {
-        noteConstructed(this, this.w[0], this.w[1]);
-      }
     }
 
     @Override
@@ -1519,7 +1533,13 @@ public abstract class Con {
    * callers — this factory must never receive an array the caller keeps.
    */
   public static ConN ofTrustedArrays(Info info, long[] words, Object[] refs) {
-    return new ConN(info, words, refs, true);
+    ConN c = new ConN(info, words, refs, true);
+    // W27: the constructor stays pure for C2/Graal escape analysis; the
+    // static-pointer fingerprint registers here, after construction.
+    if (c.wordCount() >= 2) {
+      noteConstructed(c, c.word(0), c.word(1));
+    }
+    return c;
   }
 
   /**
