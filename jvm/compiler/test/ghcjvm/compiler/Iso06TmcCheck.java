@@ -476,12 +476,25 @@ public final class Iso06TmcCheck {
     return tail;
   }
 
+  /** True for either sealed-spine cell shape (ordinary or TMC-built). */
+  private static boolean isConsCell(Object o) {
+    return o instanceof Con.R2 || o instanceof Con.TmcR2;
+  }
+
+  private static Object cellHead(Object o) {
+    return ((Con) o).ref(0);
+  }
+
+  private static Object cellTail(Object o) {
+    return ((Con) o).ref(1);
+  }
+
   private static long listSum(Object list) {
     long sum = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      sum += ((Con.W1) c.r0).w0;
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      sum += ((Con.W1) cellHead(cur)).w0;
+      cur = cellTail(cur);
     }
     require(cur == TMC_NIL, "result spine does not end at NIL");
     return sum;
@@ -490,8 +503,8 @@ public final class Iso06TmcCheck {
   private static long listLength(Object list) {
     long n = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      cur = cellTail(cur);
       n++;
     }
     require(cur == TMC_NIL, "result spine does not end at NIL");
@@ -547,11 +560,11 @@ public final class Iso06TmcCheck {
     check("tmc-small-sum", listSum(small.value()) == 22, "sum=" + listSum(small.value()));
     Object cur = small.value();
     long expect = 1;
-    while (cur instanceof Con.R2 c) {
-      long got = ((Con.W1) c.r0).w0;
+    while (isConsCell(cur)) {
+      long got = ((Con.W1) cellHead(cur)).w0;
       long want = expect <= 5 ? expect : 7;
       require(got == want, "element drift at position " + expect + ": " + got);
-      cur = c.r1;
+      cur = cellTail(cur);
       expect++;
     }
     check("tmc-small-exact", expect == 7, "walked=" + expect);

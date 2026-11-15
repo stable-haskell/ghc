@@ -585,15 +585,16 @@ public abstract class Con {
   public static final Object TMC_EMPTY = new Object();
 
   /**
-   * ISO-06 TMC cell allocation: a fresh {@link R2} carrying {@code info}
+   * ISO-06 TMC cell allocation: a fresh {@link TmcR2} carrying {@code info}
    * with {@code head} in {@code r0} and a null tail. The cell is strictly
    * thread-local until {@link #tmcSeal} publishes the finished spine;
-   * never expose it to another thread before the seal. The transient null
-   * tail is the same benign window every ordinary {@code new R2} passes
-   * through between allocation and constructor stores.
+   * never expose it to another thread before the seal. Ordinary {@link
+   * R2} cells keep exact JLS §17.5 constructor-return freeze semantics
+   * (both fields final, no fence); only TMC cells use the explicit-link
+   * plus single-seal-fence protocol below.
    */
-  public static Con.R2 tmcCell(Info info, Object head) {
-    return new R2(info, head, null);
+  public static TmcR2 tmcCell(Info info, Object head) {
+    return new TmcR2(info, head, null);
   }
 
   private static boolean tmcIsEmpty(Object v) {
@@ -610,7 +611,7 @@ public abstract class Con {
    */
   public static Object tmcLink(Object head, Object prev, Object cell) {
     if (!tmcIsEmpty(prev)) {
-      ((R2) prev).setTailTmc(cell);
+      ((TmcR2) prev).setTailTmc(cell);
     }
     return tmcIsEmpty(head) ? cell : head;
   }
@@ -626,7 +627,7 @@ public abstract class Con {
    */
   public static Object tmcSeal(Object head, Object prev, Object tail) {
     if (!tmcIsEmpty(prev)) {
-      ((R2) prev).setTailTmc(tail);
+      ((TmcR2) prev).setTailTmc(tail);
     }
     if (tmcIsEmpty(head)) {
       return tail;
@@ -862,58 +863,29 @@ public abstract class Con {
     }
   }
 
-  /** Two reference fields. */
+  /**
+   * Two reference fields.
+   *
+   * <p>Both fields are {@code final}: ordinary construction publishes
+   * through the exact JLS §17.5 constructor-return freeze with zero
+   * fences and full C2 final-field folding. The ISO-06 TMC
+   * destination-passing loop never mutates this class; it links through
+   * {@link TmcR2} and publishes with the single {@link Con#tmcSeal} fence.
+   * The W19-3 inline tag keeps its declaration order, name, and descriptor,
+   * so separate JARs link and lay out identically (still 24 bytes under
+   * {@code -XX:+UseCompactObjectHeaders}).
+   */
   public static sealed class R2 extends Con permits CompactOwned.R2 {
     /** W19-3 inline tag: fits the 4B alignment slack, R2 stays 24B. */
     public final int tag;
     public final Object r0;
-    /**
-     * ISO-06 (Tail Modulo Cons) tail slot: intentionally non-{@code final}
-     * so a thread-local destination-passing loop can link each fresh cell
-     * exactly once via {@link #setTailTmc} before the spine escapes. The
-     * field keeps its declaration order, name, and descriptor, so separate
-     * JARs reading {@code (Con.R2) obj} field {@code r1} link and lay out
-     * identically (still 24 bytes under {@code -XX:+UseCompactObjectHeaders}).
-     * Ordinary publication keeps exact JLS §17.5 constructor-return freeze
-     * semantics through the explicit {@link VarHandle#storeStoreFence()}
-     * below (required now that the freeze no longer covers this slot);
-     * TMC-built spines are sealed by {@link Con#tmcSeal} instead.
-     */
-    public Object r1;
-
-    /** Opaque access to {@link #r1} for the TMC link protocol. */
-    private static final VarHandle R1_VH;
-
-    static {
-      try {
-        R1_VH = MethodHandles.lookup().findVarHandle(R2.class, "r1", Object.class);
-      } catch (ReflectiveOperationException e) {
-        throw new ExceptionInInitializerError(e);
-      }
-    }
+    public final Object r1;
 
     public R2(Info info, Object r0, Object r1) {
       super(info);
       this.tag = info != null ? info.tag : 0;
       this.r0 = r0;
       this.r1 = r1;
-      // ADR 0013 §1 freeze replacement for the non-final tail slot: every
-      // ordinary construction publishes both fields before the reference
-      // can escape, exactly as the old final-field freeze did. TMC cells
-      // built with a null tail are never published until tmcSeal fences.
-      VarHandle.storeStoreFence();
-    }
-
-    /**
-     * ISO-06 TMC tail link: stores {@code next} into this cell's tail slot.
-     * Call only while the spine under construction is strictly thread-local
-     * and unescaped (the destination-passing loop phase); once per cell.
-     * An opaque store keeps concurrent reads coherent; cross-thread
-     * publication is established later by the single {@code tmcSeal} fence
-     * over the whole spine, never by per-link fences.
-     */
-    public void setTailTmc(Object next) {
-      R1_VH.setOpaque(this, next);
     }
 
     @Override
@@ -943,6 +915,81 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw new IndexOutOfBoundsException("R2 carries no word field " + i);
+    }
+  }
+
+  /**
+   * ISO-06 (Tail Modulo Cons) destination-passing cell: a two-reference
+   * constructor like {@link R2}, except the tail slot is a package-private
+   * mutable link used exclusively by the thread-local TMC spine protocol
+   * ({@link Con#tmcCell}, {@link Con#tmcLink}, {@link Con#tmcSeal}).
+   *
+   * <p>Cells under construction are strictly thread-local and unescaped;
+   * each tail slot is stored exactly once (opaque, never a per-link
+   * fence) and the finished spine is published by the single {@link
+   * VarHandle#storeStoreFence()} in {@link Con#tmcSeal} before the head
+   * escapes. Never publish a {@code TmcR2} by any other path: unlike
+   * {@link R2}, this class has no JLS §17.5 freeze covering the tail
+   * slot. The head field stays final and the layout stays 24 bytes under
+   * {@code -XX:+UseCompactObjectHeaders}, so sealed spines trace and copy
+   * exactly like {@link R2}.
+   */
+  public static final class TmcR2 extends Con {
+    public final Object r0;
+    /** TMC tail link: written once pre-seal, read after the seal fence. */
+    Object r1;
+
+    /** Opaque access to {@link #r1} for the TMC link protocol. */
+    private static final VarHandle R1_VH;
+
+    static {
+      try {
+        R1_VH = MethodHandles.lookup().findVarHandle(TmcR2.class, "r1", Object.class);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    public TmcR2(Info info, Object r0, Object r1) {
+      super(info);
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    /**
+     * ISO-06 TMC tail link: stores {@code next} into this cell's tail slot.
+     * Call only while the spine under construction is strictly thread-local
+     * and unescaped (the destination-passing loop phase); once per cell.
+     * An opaque store keeps concurrent reads coherent; cross-thread
+     * publication is established later by the single {@code tmcSeal} fence
+     * over the whole spine, never by per-link fences.
+     */
+    void setTailTmc(Object next) {
+      R1_VH.setOpaque(this, next);
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("TmcR2 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("TmcR2 carries no word field " + i);
     }
   }
 

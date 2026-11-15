@@ -390,9 +390,10 @@ public final class Wave11FlatPapCheck {
   // ------------------------------------------------------ undersaturation
 
   /**
-   * Flat 0 -&gt; 1 -&gt; 2 -&gt; 3 transitions across word/ref mixes: extension
-   * results stay array-backed (existing {@code .arrayWordsOrNull()}/{@code .arrayRefsOrNull()}
-   * assertions keep holding) with lanes in application order.
+   * Flat 0 -&gt; 1 -&gt; 2 -&gt; 3 transitions across word/ref mixes: Iso-05
+   * flat-preserving extension keeps lane-only captures that fit a flat shape
+   * in the flat subclass (with lanes in application order); wider or exotic
+   * captures still land in array-backed {@code N}.
    */
   private static void extensions() {
     // Words then ref: (0,0) -> (1,0) -> (1,1) -> Saturated.
@@ -400,17 +401,15 @@ public final class Wave11FlatPapCheck {
       Info fun = funInfo("w11-ext-wr", 2, 1, 3);
       Pap p0 = Pap.of0(papInfo("w11-ext-wr/pap"), fun, 3);
       Object s1 = p0.applyWord(11L);
-      boolean b1 = s1 instanceof Pap p1 && !p1.isFlatEnv()
-          && p1.arrayWordsOrNull().length == 1 && p1.arrayWordsOrNull()[0] == 11L && p1.arrayRefsOrNull().length == 0
-          && p1.wordCount() == 1 && p1.wordAt(0) == 11L && p1.arityLeft == 2;
+      boolean b1 = s1 instanceof Pap.W1 p1 && p1.isFlatEnv() && p1.shapeTag == Pap.TAG_W1
+          && p1.wordCount() == 1 && p1.refCount() == 0 && p1.wordAt(0) == 11L && p1.arityLeft == 2;
       check("w11-ext-1", b1, papDesc(s1));
       if (!b1) {
         return;
       }
       Object s2 = ((Pap) s1).applyRef("r");
-      boolean b2 = s2 instanceof Pap p2
-          && p2.arrayWordsOrNull().length == 1 && p2.arrayWordsOrNull()[0] == 11L
-          && p2.arrayRefsOrNull().length == 1 && "r".equals(p2.arrayRefsOrNull()[0])
+      boolean b2 = s2 instanceof Pap.W1R1 p2 && p2.isFlatEnv() && p2.shapeTag == Pap.TAG_W1R1
+          && p2.wordCount() == 1 && p2.refCount() == 1 && p2.wordAt(0) == 11L && "r".equals(p2.refAt(0))
           && p2.argReps().length == 2 && p2.arityLeft == 1;
       check("w11-ext-2", b2, papDesc(s2));
       if (!b2) {
@@ -450,13 +449,13 @@ public final class Wave11FlatPapCheck {
           && sat.refs().length == 0;
       check("w11-ext-fsat", ok, String.valueOf(s));
     }
-    // Void on a flat word capture preserves the lane, array-backed.
+    // Void on a flat word capture preserves the lane and the flat shape.
     {
       Info fun = funInfo("w11-ext-v", 1, 0, 2);
       Pap p0 = Pap.ofW1(papInfo("w11-ext-v/pap"), fun, 9L, reps(0), 2);
       Object s = p0.applyVoid();
-      boolean ok = s instanceof Pap p1 && !p1.isFlatEnv() && p1.arityLeft == 1
-          && p1.arrayWordsOrNull().length == 1 && p1.arrayWordsOrNull()[0] == 9L && p1.arrayRefsOrNull().length == 0;
+      boolean ok = s instanceof Pap.W1 p1 && p1.isFlatEnv() && p1.shapeTag == Pap.TAG_W1
+          && p1.arityLeft == 1 && p1.wordCount() == 1 && p1.wordAt(0) == 9L && p1.refCount() == 0;
       check("w11-ext-void", ok, papDesc(s));
       if (!ok) {
         return;
@@ -600,9 +599,9 @@ public final class Wave11FlatPapCheck {
       Info other = funInfo("w11-ov-rr-next", 0, 2, 2);
       f.r[0] = Pap.ofFunction(other);
       int st2 = f.topInfo().code.run(0, f);
-      boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap p
-          && p.fun == other && p.arityLeft == 1
-          && p.arrayRefsOrNull().length == 1 && "a1".equals(p.arrayRefsOrNull()[0])
+      boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv() && p.fun == other && p.arityLeft == 1
+          && p.refCount() == 1 && "a1".equals(p.refAt(0))
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check("w11-ov-rr-frame", ok, "status=" + st2 + " r0=" + papDesc(f.r[0]));
     }
@@ -623,9 +622,9 @@ public final class Wave11FlatPapCheck {
       Info other = funInfo("w11-ov-ww-next", 2, 0, 2);
       f.r[0] = Pap.ofFunction(other);
       int st2 = f.topInfo().code.run(0, f);
-      boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap p
-          && p.fun == other && p.arityLeft == 1
-          && p.arrayWordsOrNull().length == 1 && p.arrayWordsOrNull()[0] == 11L
+      boolean ok = st2 == Abi.RETURN && f.r[0] instanceof Pap.W1 p
+          && p.isFlatEnv() && p.fun == other && p.arityLeft == 1
+          && p.wordCount() == 1 && p.wordAt(0) == 11L
           && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
       check("w11-ov-ww-frame", ok, "status=" + st2 + " r0=" + papDesc(f.r[0]));
     }
@@ -636,8 +635,8 @@ public final class Wave11FlatPapCheck {
   /**
    * Head plus stacked frames fold into one combined PAP over a flat source:
    * one call in fast mode, step-by-step in default mode, identical contents.
-   * Fold results stay array-backed, so {@code .arrayWordsOrNull()}/{@code .arrayRefsOrNull()} read
-   * exactly as they did before flattening.
+   * Lane-only folds that fit a flat shape stay flat (Iso-05); wider folds
+   * still land in array-backed {@code N} with the same lanes.
    */
   private static void stackedDrains() {
     // k = 1: head ref over one ref frame on a flat ofFunction source.
@@ -648,24 +647,22 @@ public final class Wave11FlatPapCheck {
       pushRefFrame(f, "y");
       if (FAST_RUNTIME) {
         int st = Apply.applyRef(f, pap, "x");
-        boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
-            && p.arityLeft == 2 && p.arrayRefsOrNull().length == 2
-            && "x".equals(p.arrayRefsOrNull()[0]) && "y".equals(p.arrayRefsOrNull()[1])
-            && p.arrayWordsOrNull().length == 0
-            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap.R2 p
+            && p.isFlatEnv() && p.shapeTag == Pap.TAG_R2 && p.arityLeft == 2
+            && p.refCount() == 2 && "x".equals(p.refAt(0)) && "y".equals(p.refAt(1))
+            && p.wordCount() == 0 && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
         check("w11-dr-k1", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
       } else {
         int st = Apply.applyRef(f, pap, "x");
-        boolean single = st == Abi.RETURN && f.r[0] instanceof Pap p
-            && p.arityLeft == 3 && p.arrayRefsOrNull().length == 1 && f.stackDepthRefs() == 2;
+        boolean single = st == Abi.RETURN && f.r[0] instanceof Pap.R1 p
+            && p.isFlatEnv() && p.arityLeft == 3 && "x".equals(p.refAt(0)) && f.stackDepthRefs() == 2;
         check("w11-dr-k1-single", single, "status=" + st + " r0=" + papDesc(f.r[0]));
         if (!single) {
           return;
         }
         Pap fin = stepAllFrames(f);
-        boolean ok = fin.arityLeft == 2 && fin.arrayRefsOrNull().length == 2
-            && "x".equals(fin.arrayRefsOrNull()[0]) && "y".equals(fin.arrayRefsOrNull()[1])
-            && fin.arrayWordsOrNull().length == 0;
+        boolean ok = fin instanceof Pap.R2 q && q.isFlatEnv() && q.arityLeft == 2
+            && "x".equals(q.refAt(0)) && "y".equals(q.refAt(1)) && q.wordCount() == 0;
         check("w11-dr-k1", ok, papDesc(fin));
       }
     }
@@ -687,8 +684,9 @@ public final class Wave11FlatPapCheck {
         check("w11-dr-k2", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
       } else {
         int st = Apply.applyWord(f, pap, 9L);
-        boolean single = st == Abi.RETURN && f.r[0] instanceof Pap p
-            && p.arityLeft == 5 && p.arrayWordsOrNull().length == 2 && p.arrayRefsOrNull().length == 1;
+        boolean single = st == Abi.RETURN && f.r[0] instanceof Pap.W2R1 p
+            && p.isFlatEnv() && p.arityLeft == 5 && p.wordCount() == 2 && p.wordAt(1) == 9L
+            && p.refCount() == 1 && "a".equals(p.refAt(0));
         check("w11-dr-k2-single", single, "status=" + st + " r0=" + papDesc(f.r[0]));
         if (!single) {
           return;
@@ -741,9 +739,10 @@ public final class Wave11FlatPapCheck {
     }
     Fiber f = fiber();
     int st = Apply.applyWord(f, p, 9L);
-    boolean folded = st == Abi.RETURN && f.r[0] instanceof Pap q && q.arityLeft == 1
-        && q.arrayWordsOrNull().length == 2 && q.arrayWordsOrNull()[0] == 7L && q.arrayWordsOrNull()[1] == 9L
-        && q.arrayRefsOrNull().length == 1 && "s".equals(q.arrayRefsOrNull()[0]);
+    boolean folded = st == Abi.RETURN && f.r[0] instanceof Pap.W2R1 q && q.isFlatEnv()
+        && q.shapeTag == Pap.TAG_W2R1 && q.arityLeft == 1
+        && q.wordCount() == 2 && q.wordAt(0) == 7L && q.wordAt(1) == 9L
+        && q.refCount() == 1 && "s".equals(q.refAt(0));
     check("w11-share-extend", folded, "status=" + st + " r0=" + papDesc(f.r[0]));
     if (!folded) {
       return;

@@ -4058,7 +4058,7 @@ final class Codegen {
    * plus an entry trampoline, all under existing dispatcher contracts (no
    * new frame kinds, no Loader allowlist deltas: the only cross-method
    * references are {@code ghcjvm/rts/Con} statics and the already
-   * allowlisted {@code ghcjvm/rts/Con$R2} shape):
+   * allowlisted {@code ghcjvm/rts/Con$TmcR2} shape):
    *
    * <ul>
    *   <li>Entry trampoline (this method's tail): seeds {@code tmcHead}/
@@ -4070,8 +4070,8 @@ final class Codegen {
    *       to the seal block. Cons arms allocate no frames (binding lets
    *       only allocate, the jump is a frame-free transfer); base
    *       evaluation runs exactly once at loop exit.
-   *   <li>Link helper block: allocates one {@code Con.R2} cell, links it
-   *       after {@code tmcPrev} ({@link Con#tmcCell}/{@link Con#tmcLink}),
+   *   <li>Link helper block: allocates one {@code Con.TmcR2} cell, links
+   *       it after {@code tmcPrev} ({@link Con#tmcCell}/{@link Con#tmcLink}),
    *       and takes the loop backedge (which ticks fuel and may yield with
    *       the full loop state already in registers and {@code f.next} set,
    *       so INV-STACK-003 holds and async unwind simply discards the
@@ -4383,7 +4383,7 @@ final class Codegen {
     cb.aaload();
     load(new Val(headLocal, null), cb);
     cb.invokestatic(CD_CON, "tmcCell",
-        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Con$R2"), CD_INFO, CD_Object));
+        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Con$TmcR2"), CD_INFO, CD_Object));
     Local cell = cm.alloc(true);
     cb.astore(cell.slot());
     load(new Val(argLocals.get(1), null), cb);

@@ -49,13 +49,36 @@ public abstract sealed class Pap
   /** Arguments still required before {@link #fun} can enter. */
   public final int arityLeft;
 
-  protected Pap(Info fun, int arityLeft) {
+  /**
+   * Sealed-subclass identity as a {@code final byte} so hot paths (e.g.
+   * {@code Apply}) can dispatch on it with a {@code tableswitch} instead of
+   * megamorphic virtual {@code wordAt}/{@code refAt}/{@code
+   * argReps}/{@code copyWordsInto} dispatch (HotSpot C2 {@code
+   * TypeProfileWidth=2} cliff). Tags are dense ({@code 0..9}) so {@code
+   * javac} emits a single jump table.
+   */
+  public static final byte TAG_C0 = 0;
+  public static final byte TAG_W1 = 1;
+  public static final byte TAG_W2 = 2;
+  public static final byte TAG_R1 = 3;
+  public static final byte TAG_R2 = 4;
+  public static final byte TAG_W1R1 = 5;
+  public static final byte TAG_W1R2 = 6;
+  public static final byte TAG_W2R1 = 7;
+  public static final byte TAG_W2R2 = 8;
+  public static final byte TAG_N = 9;
+
+  /** Sealed-subclass identity tag; see the {@code TAG_*} constants. */
+  public final byte shapeTag;
+
+  protected Pap(Info fun, int arityLeft, byte shapeTag) {
     if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
       throw new IllegalArgumentException(
           "PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
     }
     this.fun = fun;
     this.arityLeft = arityLeft;
+    this.shapeTag = shapeTag;
   }
 
   /**
@@ -138,7 +161,7 @@ public abstract sealed class Pap
 
   /** Whether this PAP stores its captures in flat fields (every shape except {@link N}). */
   boolean isFlatEnv() {
-    return !(this instanceof N);
+    return shapeTag != TAG_N;
   }
 
   /**
@@ -172,7 +195,7 @@ public abstract sealed class Pap
   /** No captured arguments. 16B under {@code -XX:+UseCompactObjectHeaders}. */
   public static final class C0 extends Pap {
     public C0(Info fun, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_C0);
     }
 
     @Override
@@ -217,7 +240,7 @@ public abstract sealed class Pap
     public final Object r0;
 
     public R1(Info fun, Object r0, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_R1);
       this.r0 = r0;
     }
 
@@ -269,7 +292,7 @@ public abstract sealed class Pap
     public final Object r1;
 
     public R2(Info fun, Object r0, Object r1, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_R2);
       this.r0 = r0;
       this.r1 = r1;
     }
@@ -323,7 +346,7 @@ public abstract sealed class Pap
     public final long w0;
 
     public W1(Info fun, long w0, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W1);
       this.w0 = w0;
     }
 
@@ -375,7 +398,7 @@ public abstract sealed class Pap
     public final long w1;
 
     public W2(Info fun, long w0, long w1, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W2);
       this.w0 = w0;
       this.w1 = w1;
     }
@@ -428,10 +451,10 @@ public abstract sealed class Pap
   public static final class W1R1 extends Pap {
     public final long w0;
     public final Object r0;
-    private final byte[] reps;
+    final byte[] reps;
 
     public W1R1(Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W1R1);
       if (argReps == null || argReps.length != 2) {
         throw new IllegalArgumentException("argReps length must equal words+refs");
       }
@@ -492,10 +515,10 @@ public abstract sealed class Pap
     public final long w0;
     public final Object r0;
     public final Object r1;
-    private final byte[] reps;
+    final byte[] reps;
 
     public W1R2(Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W1R2);
       if (argReps == null || argReps.length != 3) {
         throw new IllegalArgumentException("argReps length must equal words+refs");
       }
@@ -559,10 +582,10 @@ public abstract sealed class Pap
     public final long w0;
     public final long w1;
     public final Object r0;
-    private final byte[] reps;
+    final byte[] reps;
 
     public W2R1(Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W2R1);
       if (argReps == null || argReps.length != 3) {
         throw new IllegalArgumentException("argReps length must equal words+refs");
       }
@@ -627,11 +650,11 @@ public abstract sealed class Pap
     public final long w1;
     public final Object r0;
     public final Object r1;
-    private final byte[] reps;
+    final byte[] reps;
 
     public W2R2(
         Info fun, long w0, long w1, Object r0, Object r1, byte[] argReps, int arityLeft) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_W2R2);
       if (argReps == null || argReps.length != 4) {
         throw new IllegalArgumentException("argReps length must equal words+refs");
       }
@@ -724,7 +747,7 @@ public abstract sealed class Pap
         byte[] argReps,
         int arityLeft,
         boolean cloneArrays) {
-      super(fun, arityLeft);
+      super(fun, arityLeft, TAG_N);
       if (info == null || info.kind != Abi.PAP) {
         throw new IllegalArgumentException("PAP requires a PAP Info");
       }
@@ -1010,9 +1033,55 @@ public abstract sealed class Pap
    * a second time. Callers must not retain or mutate the arrays afterwards;
    * post-construction PAP payloads are never mutated. The {@link #ofN}
    * factory keeps defensive clones for external callers.
+   *
+   * <p>Flat-preserving extension: lane-only captures that fit a flat shape
+   * ({@code R1 + R1 -> ofR2}, {@code W1 + W1 -> ofW2}, {@code W1 + R1 ->
+   * ofW1R1}, etc.) land in the flat subclass instead of re-boxing into an
+   * array-backed {@link N}; wider and exotic captures still land in {@link
+   * N} with identical validation, so every undersaturated multi-step
+   * partial application keeps exact lanes, reps, {@code info()}, and {@code
+   * arityLeft} while shedding the lane arrays. Respects the {@link
+   * #isFlatPapEnabled} kill-switch: disabled means every extension lands
+   * in {@link N}, exactly like the factories.
    */
   static Pap adopt(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    if (isFlatPapEnabled()
+        && words != null
+        && refs != null
+        && argReps != null
+        && argReps.length == words.length + refs.length
+        && repsMaskOrNegative(argReps) >= 0) {
+      int nw = words.length;
+      int nr = refs.length;
+      if (nw == 0 && nr == 0) {
+        return of0(info, fun, arityLeft);
+      }
+      if (nw == 1 && nr == 0) {
+        return ofW1(info, fun, words[0], argReps, arityLeft);
+      }
+      if (nw == 2 && nr == 0) {
+        return ofW2(info, fun, words[0], words[1], argReps, arityLeft);
+      }
+      if (nw == 0 && nr == 1) {
+        return ofR1(info, fun, refs[0], argReps, arityLeft);
+      }
+      if (nw == 0 && nr == 2) {
+        return ofR2(info, fun, refs[0], refs[1], argReps, arityLeft);
+      }
+      if (nw == 1 && nr == 1) {
+        return ofW1R1(info, fun, words[0], refs[0], argReps, arityLeft);
+      }
+      if (nw == 1 && nr == 2) {
+        return ofW1R2(info, fun, words[0], refs[0], refs[1], argReps, arityLeft);
+      }
+      if (nw == 2 && nr == 1) {
+        return ofW2R1(info, fun, words[0], words[1], refs[0], argReps, arityLeft);
+      }
+      if (nw == 2 && nr == 2) {
+        return ofW2R2(info, fun, words[0], words[1], refs[0], refs[1], argReps, arityLeft);
+      }
+    }
     return new N(info, fun, words, refs, argReps, arityLeft, false);
   }
 
@@ -1245,8 +1314,9 @@ public abstract sealed class Pap
    * a {@link Saturated} package; otherwise returns a new PAP.
    *
    * <p>Reads go through the subclass accessors so flat sources extend
-   * correctly. Results stay array-backed ({@link N}): checks assert lane
-   * length, elements, and lane-sharing identity on undersaturated extensions.
+   * correctly. Undersaturated results go through {@link #adopt}: lane-only
+   * captures that fit a flat shape stay flat, wider or exotic captures land
+   * in array-backed ({@link N}).
    */
   public Object applyWord(long w) {
     if (arityLeft <= 0) {

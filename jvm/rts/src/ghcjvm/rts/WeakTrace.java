@@ -1212,6 +1212,16 @@ public final class WeakTrace {
       offer(work, r1, marked, ledger);
       return;
     }
+    if (o instanceof Con.TmcR2 c) {
+      Object r0 = c.ref0();
+      Object r1 = c.ref1();
+      if (r0 == null || r1 == null) {
+        throw new UnsupportedRootException("Con.TmcR2 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      return;
+    }
     if (o instanceof Con.W1R1 c) {
       Object r0 = c.ref0();
       if (r0 == null) {

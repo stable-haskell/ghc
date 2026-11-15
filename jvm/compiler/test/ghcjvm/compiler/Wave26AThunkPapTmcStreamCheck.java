@@ -751,12 +751,17 @@ public final class Wave26AThunkPapTmcStreamCheck {
     return tail;
   }
 
+  /** True for either sealed-spine cell shape (ordinary or TMC-built). */
+  private static boolean isConsCell(Object o) {
+    return o instanceof Con.R2 || o instanceof Con.TmcR2;
+  }
+
   private static long tmcListSum(Object list) {
     long sum = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      sum += ((Con.W1) c.r0).w0;
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      sum += ((Con.W1) ((Con) cur).ref(0)).w0;
+      cur = ((Con) cur).ref(1);
     }
     check("w26a: spine ends at NIL", cur instanceof Con.C0, String.valueOf(cur));
     return sum;
@@ -765,8 +770,8 @@ public final class Wave26AThunkPapTmcStreamCheck {
   private static long tmcListLength(Object list) {
     long n = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      cur = ((Con) cur).ref(1);
       n++;
     }
     check("w26a: length spine ends at NIL", cur instanceof Con.C0, String.valueOf(cur));
@@ -978,17 +983,17 @@ public final class Wave26AThunkPapTmcStreamCheck {
           }
           Object cur = o;
           for (int j = 0; j < heads.length; j++) {
-            if (!(cur instanceof Con.R2 c)) {
+            if (!isConsCell(cur)) {
               torn.incrementAndGet();
               break;
             }
-            if (c.r0 != heads[j]) {
+            if (((Con) cur).ref(0) != heads[j]) {
               torn.incrementAndGet();
               break;
             }
-            cur = c.r1;
+            cur = ((Con) cur).ref(1);
           }
-          if (cur != TMC_NIL && cur != null && !(cur instanceof Con.R2)) {
+          if (cur != TMC_NIL && cur != null && !isConsCell(cur)) {
             torn.incrementAndGet();
           }
           reads.incrementAndGet();

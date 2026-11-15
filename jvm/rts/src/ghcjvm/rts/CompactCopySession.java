@@ -347,6 +347,13 @@ public final class CompactCopySession {
         words = new long[0];
         refs = new Object[] {c.r0, c.r1};
       }
+      case Con.TmcR2 c -> {
+        // A sealed TMC spine copies exactly like R2: same Info, same two
+        // fields. The region copy is a fresh CompactOwned.R2 (final
+        // fields), so TMC-ness never survives into the region.
+        words = new long[0];
+        refs = new Object[] {c.r0, c.r1};
+      }
       case Con.W1R1 c -> {
         words = new long[] {c.w0};
         refs = new Object[] {c.r0};

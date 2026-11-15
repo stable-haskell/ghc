@@ -61,6 +61,166 @@ public final class Apply {
   }
 
   /**
+   * {@code tableswitch (pap.shapeTag)} lane readers: a single jump table
+   * over the dense {@code 0..9} tags instead of megamorphic virtual
+   * dispatch across the 10 sealed {@code Pap} subclasses (HotSpot C2 {@code
+   * TypeProfileWidth=2} vtable cliff on {@code wordAt}/{@code refAt}/{@code
+   * argReps}/{@code copyWordsInto} and friends). The {@code default} arms
+   * keep the virtual fallback for forward compatibility; they are
+   * unreachable for the sealed hierarchy.
+   */
+  private static int wordCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> 0;
+      case Pap.TAG_W1, Pap.TAG_W1R1, Pap.TAG_W1R2 -> 1;
+      case Pap.TAG_W2, Pap.TAG_W2R1, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).words.length;
+      default -> pap.wordCount();
+    };
+  }
+
+  private static int refCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> 0;
+      case Pap.TAG_R1, Pap.TAG_W1R1, Pap.TAG_W2R1 -> 1;
+      case Pap.TAG_R2, Pap.TAG_W1R2, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).refs.length;
+      default -> pap.refCount();
+    };
+  }
+
+  /**
+   * Out-of-range indices fall back to the virtual accessor so the thrown
+   * {@link IndexOutOfBoundsException} is exactly the subclass one; every
+   * in-repo call site passes an in-range index (guarded by the counts above).
+   */
+  private static long wordAt(Pap pap, int index) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_W1 -> index == 0 ? ((Pap.W1) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W2 ->
+          index == 0 ? ((Pap.W2) pap).w0 : index == 1 ? ((Pap.W2) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W1R2 -> index == 0 ? ((Pap.W1R2) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W2R1 ->
+          index == 0 ? ((Pap.W2R1) pap).w0 : index == 1 ? ((Pap.W2R1) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_W2R2 ->
+          index == 0 ? ((Pap.W2R2) pap).w0 : index == 1 ? ((Pap.W2R2) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_N -> ((Pap.N) pap).words[index];
+      default -> pap.wordAt(index);
+    };
+  }
+
+  private static Object refAt(Pap pap, int index) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_R2 ->
+          index == 0 ? ((Pap.R2) pap).r0 : index == 1 ? ((Pap.R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W2R1 -> index == 0 ? ((Pap.W2R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W1R2 ->
+          index == 0 ? ((Pap.W1R2) pap).r0 : index == 1 ? ((Pap.W1R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W2R2 ->
+          index == 0 ? ((Pap.W2R2) pap).r0 : index == 1 ? ((Pap.W2R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_N -> ((Pap.N) pap).refs[index];
+      default -> pap.refAt(index);
+    };
+  }
+
+  private static byte[] argRepsOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0 -> Pap.canonicalReps(0, 0);
+      case Pap.TAG_W1 -> Pap.canonicalReps(0, 1);
+      case Pap.TAG_W2 -> Pap.canonicalReps(0, 2);
+      case Pap.TAG_R1 -> Pap.canonicalReps(1, 1);
+      case Pap.TAG_R2 -> Pap.canonicalReps(0b11, 2);
+      case Pap.TAG_W1R1 -> ((Pap.W1R1) pap).reps;
+      case Pap.TAG_W1R2 -> ((Pap.W1R2) pap).reps;
+      case Pap.TAG_W2R1 -> ((Pap.W2R1) pap).reps;
+      case Pap.TAG_W2R2 -> ((Pap.W2R2) pap).reps;
+      case Pap.TAG_N -> ((Pap.N) pap).argReps();
+      default -> pap.argReps();
+    };
+  }
+
+  private static void copyWordsInto(Pap pap, long[] dst, int dstPos) {
+    switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> {}
+      case Pap.TAG_W1 -> dst[dstPos] = ((Pap.W1) pap).w0;
+      case Pap.TAG_W2 -> {
+        Pap.W2 w = (Pap.W2) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_W1R1 -> dst[dstPos] = ((Pap.W1R1) pap).w0;
+      case Pap.TAG_W1R2 -> dst[dstPos] = ((Pap.W1R2) pap).w0;
+      case Pap.TAG_W2R1 -> {
+        Pap.W2R1 w = (Pap.W2R1) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_W2R2 -> {
+        Pap.W2R2 w = (Pap.W2R2) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_N -> {
+        long[] w = ((Pap.N) pap).words;
+        if (w.length > 0) {
+          System.arraycopy(w, 0, dst, dstPos, w.length);
+        }
+      }
+      default -> pap.copyWordsInto(dst, dstPos);
+    }
+  }
+
+  private static void copyRefsInto(Pap pap, Object[] dst, int dstPos) {
+    switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> {}
+      case Pap.TAG_R1 -> dst[dstPos] = ((Pap.R1) pap).r0;
+      case Pap.TAG_R2 -> {
+        Pap.R2 r = (Pap.R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_W1R1 -> dst[dstPos] = ((Pap.W1R1) pap).r0;
+      case Pap.TAG_W2R1 -> dst[dstPos] = ((Pap.W2R1) pap).r0;
+      case Pap.TAG_W1R2 -> {
+        Pap.W1R2 r = (Pap.W1R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_W2R2 -> {
+        Pap.W2R2 r = (Pap.W2R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_N -> {
+        Object[] r = ((Pap.N) pap).refs;
+        if (r.length > 0) {
+          System.arraycopy(r, 0, dst, dstPos, r.length);
+        }
+      }
+      default -> pap.copyRefsInto(dst, dstPos);
+    }
+  }
+
+  private static Info infoOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0,
+          Pap.TAG_W1,
+          Pap.TAG_W2,
+          Pap.TAG_R1,
+          Pap.TAG_R2,
+          Pap.TAG_W1R1,
+          Pap.TAG_W1R2,
+          Pap.TAG_W2R1,
+          Pap.TAG_W2R2 ->
+          Pap.derivedInfo(pap.fun);
+      default -> pap.info();
+    };
+  }
+
+  /**
    * Resolve an evaluated-thunk target to its {@link Pap} without pushing
    * frames (W9-4 {@code INDIRECTION -> Pap} shortcut). Walks a bounded chain
    * of evaluated ({@link Thunk#INDIRECTION}) thunks with acquire reads (the
@@ -236,8 +396,8 @@ public final class Apply {
         kinds[i] = HEAD_VOID;
       }
     }
-    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps();
+    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
+    byte[] pa = argRepsOf(pap);
     long[] nw = grownWords(pap, wNew + (headKind == HEAD_WORD ? 1 : 0));
     Object[] nr = grownRefs(pap, rNew + (headKind == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
@@ -283,8 +443,8 @@ public final class Apply {
         }
       }
     }
-    int wi = pap.wordCount();
-    int ri = pap.refCount();
+    int wi = wordCountOf(pap);
+    int ri = refCountOf(pap);
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -300,7 +460,7 @@ public final class Apply {
     // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.
     // W9-4: zero-growth lanes are shared, never cloned (adopt stores them by
     // reference; post-seal PAP payloads are never mutated).
-    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
+    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
   }
 
   /**
@@ -326,8 +486,8 @@ public final class Apply {
     } else {
       k0 = HEAD_VOID;
     }
-    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps();
+    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
+    byte[] pa = argRepsOf(pap);
     long[] nw = grownWords(pap, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
     Object[] nr = grownRefs(pap, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps; suffix bits in application order (head, then k0).
@@ -335,8 +495,8 @@ public final class Apply {
     int suffixMask = (headKind == HEAD_REF ? 1 : 0) | (k0 == HEAD_REF ? (1 << headLane) : 0);
     int suffixLen = headLane + (k0 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pap.wordCount();
-    int ri = pap.refCount();
+    int wi = wordCountOf(pap);
+    int ri = refCountOf(pap);
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -347,7 +507,7 @@ public final class Apply {
     } else if (k0 == HEAD_REF) {
       nr[ri++] = r0;
     }
-    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 2);
+    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - 2);
   }
 
   /**
@@ -386,8 +546,8 @@ public final class Apply {
     } else {
       k1 = HEAD_VOID;
     }
-    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps();
+    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
+    byte[] pa = argRepsOf(pap);
     long[] nw =
         grownWords(
             pap,
@@ -404,8 +564,8 @@ public final class Apply {
             | (k1 == HEAD_REF ? (1 << (headLane + k0Lane)) : 0);
     int suffixLen = headLane + k0Lane + (k1 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pap.wordCount();
-    int ri = pap.refCount();
+    int wi = wordCountOf(pap);
+    int ri = refCountOf(pap);
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -421,7 +581,7 @@ public final class Apply {
     } else if (k1 == HEAD_REF) {
       nr[ri++] = r1;
     }
-    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - 3);
+    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - 3);
   }
 
   /**
@@ -570,8 +730,8 @@ public final class Apply {
       long w2,
       Object r2,
       int aritySub) {
-    // W11-5: Pap-aware lanes; results stay array-backed (see grownWords).
-    byte[] pa = pap.argReps();
+    // Flat-preserving lanes; adopt keeps flat shapes flat (see grownWords).
+    byte[] pa = argRepsOf(pap);
     long[] nw =
         grownWords(
             pap,
@@ -592,8 +752,8 @@ public final class Apply {
             | (k2 == HEAD_REF ? (1 << (headLane + k0Lane + k1Lane)) : 0);
     int suffixLen = headLane + k0Lane + k1Lane + (k2 == HEAD_VOID ? 0 : 1);
     byte[] na = Pap.concatReps(pa, suffixMask, suffixLen);
-    int wi = pap.wordCount();
-    int ri = pap.refCount();
+    int wi = wordCountOf(pap);
+    int ri = refCountOf(pap);
     if (headKind == HEAD_WORD) {
       nw[wi++] = headW;
     } else if (headKind == HEAD_REF) {
@@ -614,7 +774,7 @@ public final class Apply {
     } else if (k2 == HEAD_REF) {
       nr[ri++] = r2;
     }
-    return Pap.adopt(pap.info(), pap.fun, nw, nr, na, pap.arityLeft - aritySub);
+    return Pap.adopt(infoOf(pap), pap.fun, nw, nr, na, pap.arityLeft - aritySub);
   }
 
   /**
@@ -625,40 +785,40 @@ public final class Apply {
    * Pap#concatReps}.
    */
   private static Pap foldOneMore(Pap folded, int k, long w, Object r) {
-    // W11-5: accessor reads (folded is array-backed in practice, but the
-    // accessors keep this correct for any source shape); results array-backed.
+    // Tableswitch reads (folded is N in practice, but the switch
+    // keeps this correct for any source shape); adopt keeps flat shapes flat.
     if (k == HEAD_VOID) {
       return Pap.adopt(
-          folded.info(),
+          infoOf(folded),
           folded.fun,
           grownWords(folded, 0),
           grownRefs(folded, 0),
-          folded.argReps().length == 0 ? Pap.EMPTY_REPS : folded.argReps(),
+          argRepsOf(folded).length == 0 ? Pap.EMPTY_REPS : argRepsOf(folded),
           folded.arityLeft - 1);
     }
     if (k == HEAD_WORD) {
       long[] nw = grownWords(folded, 1);
-      nw[folded.wordCount()] = w;
-      byte[] na = Pap.concatReps(folded.argReps(), 0, 1);
+      nw[wordCountOf(folded)] = w;
+      byte[] na = Pap.concatReps(argRepsOf(folded), 0, 1);
       Object[] sharedRefs = grownRefs(folded, 0);
-      return Pap.adopt(folded.info(), folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
+      return Pap.adopt(infoOf(folded), folded.fun, nw, sharedRefs, na, folded.arityLeft - 1);
     }
     Object[] nr = grownRefs(folded, 1);
-    nr[folded.refCount()] = r;
-    byte[] na = Pap.concatReps(folded.argReps(), 1, 1);
+    nr[refCountOf(folded)] = r;
+    byte[] na = Pap.concatReps(argRepsOf(folded), 1, 1);
     long[] sharedWords = grownWords(folded, 0);
-    return Pap.adopt(folded.info(), folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
+    return Pap.adopt(infoOf(folded), folded.fun, sharedWords, nr, na, folded.arityLeft - 1);
   }
 
   /**
-   * W11-5 Pap-aware lane growth for undersaturated folds: array-backed
+   * Pap-aware lane growth for undersaturated folds: array-backed
    * sources keep the exact W9-4 zero-growth sharing identity (pinned by the
    * {@code w9-share-*} checks); flat sources have no backing array, so an
    * unchanged non-empty lane materializes one fresh array while an empty
-   * lane still shares the singleton. Results stay array-backed.
+   * lane still shares the singleton. Flat-fitting results adopt flat shapes.
    */
   private static long[] grownWords(Pap pap, int added) {
-    int n = pap.wordCount();
+    int n = wordCountOf(pap);
     if (added == 0) {
       if (n == 0) {
         return Pap.EMPTY_WORDS;
@@ -669,12 +829,12 @@ public final class Apply {
       }
     }
     long[] out = new long[n + added];
-    pap.copyWordsInto(out, 0);
+    copyWordsInto(pap, out, 0);
     return out;
   }
 
   private static Object[] grownRefs(Pap pap, int added) {
-    int n = pap.refCount();
+    int n = refCountOf(pap);
     if (added == 0) {
       if (n == 0) {
         return Pap.EMPTY_REFS;
@@ -685,27 +845,28 @@ public final class Apply {
       }
     }
     Object[] out = new Object[n + added];
-    pap.copyRefsInto(out, 0);
+    copyRefsInto(pap, out, 0);
     return out;
   }
 
   /**
-   * W11-5 Pap-aware append: fresh array holding the source lanes (via the
-   * flat/array accessors) plus {@code more} appended in order. Results stay
-   * array-backed.
+   * Pap-aware append: fresh array holding the source lanes (via the
+   * {@code tableswitch} readers above) plus {@code more} appended in order.
+   * The caller passes the result to {@link Pap#adopt}, which keeps
+   * flat-fitting shapes flat.
    */
   private static long[] appendWordsTo(Pap pap, long... more) {
-    int n = pap.wordCount();
+    int n = wordCountOf(pap);
     long[] out = new long[n + more.length];
-    pap.copyWordsInto(out, 0);
+    copyWordsInto(pap, out, 0);
     System.arraycopy(more, 0, out, n, more.length);
     return out;
   }
 
   private static Object[] appendRefsTo(Pap pap, Object... more) {
-    int n = pap.refCount();
+    int n = refCountOf(pap);
     Object[] out = new Object[n + more.length];
-    pap.copyRefsInto(out, 0);
+    copyRefsInto(pap, out, 0);
     System.arraycopy(more, 0, out, n, more.length);
     return out;
   }
@@ -741,15 +902,15 @@ public final class Apply {
     }
     // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
-    // W11-5: grownWords preserves the zero-growth sharing identity for
-    // array-backed sources and materializes flat ones; results array-backed.
+    // grownWords preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; adopt keeps flat shapes flat.
     long[] words = grownWords(pap, 0);
     Object[] refs = appendRefsTo(pap, a0, a1);
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info(), pap.fun, words, refs,
-        Pap.concatReps(pap.argReps(), 0b11, 2), pap.arityLeft - 2);
+    return Pap.adopt(infoOf(pap), pap.fun, words, refs,
+        Pap.concatReps(argRepsOf(pap), 0b11, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined reference+word extension; see {@link #papExtendRR}. */
@@ -766,8 +927,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info(), pap.fun, words, refs,
-        Pap.concatReps(pap.argReps(), 0b01, 2), pap.arityLeft - 2);
+    return Pap.adopt(infoOf(pap), pap.fun, words, refs,
+        Pap.concatReps(argRepsOf(pap), 0b01, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined word+reference extension; see {@link #papExtendRR}. */
@@ -784,8 +945,8 @@ public final class Apply {
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info(), pap.fun, words, refs,
-        Pap.concatReps(pap.argReps(), 0b10, 2), pap.arityLeft - 2);
+    return Pap.adopt(infoOf(pap), pap.fun, words, refs,
+        Pap.concatReps(argRepsOf(pap), 0b10, 2), pap.arityLeft - 2);
   }
 
   /** W20-6 combined two-word extension; see {@link #papExtendRR}. */
@@ -795,15 +956,15 @@ public final class Apply {
     }
     // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
     // W10-2: canonical reps, zero byte[] allocation for total <= 8.
-    // W11-5: grownRefs preserves the zero-growth sharing identity for
-    // array-backed sources and materializes flat ones; results array-backed.
+    // grownRefs preserves the zero-growth sharing identity for
+    // array-backed sources and materializes flat ones; adopt keeps flat shapes flat.
     long[] words = appendWordsTo(pap, a0, a1);
     Object[] refs = grownRefs(pap, 0);
     if (pap.arityLeft == 2) {
       return new Pap.Saturated(pap.fun, words, refs);
     }
-    return Pap.adopt(pap.info(), pap.fun, words, refs,
-        Pap.concatReps(pap.argReps(), 0b00, 2), pap.arityLeft - 2);
+    return Pap.adopt(infoOf(pap), pap.fun, words, refs,
+        Pap.concatReps(argRepsOf(pap), 0b00, 2), pap.arityLeft - 2);
   }
 
   /**
@@ -839,8 +1000,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int nw = pap.wordCount();
-    int nr = pap.refCount();
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
     if (nw != fun.wordArgs || nr != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -864,26 +1025,26 @@ public final class Apply {
       st = fun.invokeDirect0(f);
     } else if (nr == 0 && nw >= 1 && nw <= 3) {
       if (nw == 1) {
-        st = fun.invokeDirectW1(f, pap.wordAt(0));
+        st = fun.invokeDirectW1(f, wordAt(pap, 0));
       } else if (nw == 2) {
-        st = fun.invokeDirectW2(f, pap.wordAt(0), pap.wordAt(1));
+        st = fun.invokeDirectW2(f, wordAt(pap, 0), wordAt(pap, 1));
       } else {
-        st = fun.invokeDirectW3(f, pap.wordAt(0), pap.wordAt(1), pap.wordAt(2));
+        st = fun.invokeDirectW3(f, wordAt(pap, 0), wordAt(pap, 1), wordAt(pap, 2));
       }
     } else if (nw == 0 && nr >= 1 && nr <= 3) {
       if (nr == 1) {
-        st = fun.invokeDirectR1(f, pap.refAt(0));
+        st = fun.invokeDirectR1(f, refAt(pap, 0));
       } else if (nr == 2) {
-        st = fun.invokeDirectR2(f, pap.refAt(0), pap.refAt(1));
+        st = fun.invokeDirectR2(f, refAt(pap, 0), refAt(pap, 1));
       } else {
-        st = fun.invokeDirectR3(f, pap.refAt(0), pap.refAt(1), pap.refAt(2));
+        st = fun.invokeDirectR3(f, refAt(pap, 0), refAt(pap, 1), refAt(pap, 2));
       }
     } else if (nw == 1 && nr == 1) {
-      st = fun.invokeDirectW1R1(f, pap.wordAt(0), pap.refAt(0));
+      st = fun.invokeDirectW1R1(f, wordAt(pap, 0), refAt(pap, 0));
     } else if (nw == 2 && nr == 1) {
-      st = fun.invokeDirectW2R1(f, pap.wordAt(0), pap.wordAt(1), pap.refAt(0));
+      st = fun.invokeDirectW2R1(f, wordAt(pap, 0), wordAt(pap, 1), refAt(pap, 0));
     } else if (nw == 1 && nr == 2) {
-      st = fun.invokeDirectW1R2(f, pap.wordAt(0), pap.refAt(0), pap.refAt(1));
+      st = fun.invokeDirectW1R2(f, wordAt(pap, 0), refAt(pap, 0), refAt(pap, 1));
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -904,8 +1065,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -923,15 +1084,15 @@ public final class Apply {
     if (cr == 0 && nw == 1) {
       st = fun.invokeDirectW1(f, w);
     } else if (cr == 0 && nw == 2) {
-      st = fun.invokeDirectW2(f, pap.wordAt(0), w);
+      st = fun.invokeDirectW2(f, wordAt(pap, 0), w);
     } else if (cr == 0 && nw == 3) {
-      st = fun.invokeDirectW3(f, pap.wordAt(0), pap.wordAt(1), w);
+      st = fun.invokeDirectW3(f, wordAt(pap, 0), wordAt(pap, 1), w);
     } else if (nw == 1 && cr == 1) {
-      st = fun.invokeDirectW1R1(f, w, pap.refAt(0));
+      st = fun.invokeDirectW1R1(f, w, refAt(pap, 0));
     } else if (nw == 2 && cr == 1) {
-      st = fun.invokeDirectW2R1(f, pap.wordAt(0), w, pap.refAt(0));
+      st = fun.invokeDirectW2R1(f, wordAt(pap, 0), w, refAt(pap, 0));
     } else if (nw == 1 && cr == 2) {
-      st = fun.invokeDirectW1R2(f, w, pap.refAt(0), pap.refAt(1));
+      st = fun.invokeDirectW1R2(f, w, refAt(pap, 0), refAt(pap, 1));
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -952,8 +1113,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -972,15 +1133,15 @@ public final class Apply {
       st = fun.invokeDirectR1(f, r);
     } else if (cw == 0 && nr == 2) {
       // Saturation (nr == cr + 1) pins cr == 1: captured ref first, new second.
-      st = fun.invokeDirectR2(f, pap.refAt(0), r);
+      st = fun.invokeDirectR2(f, refAt(pap, 0), r);
     } else if (cw == 0 && nr == 3) {
-      st = fun.invokeDirectR3(f, pap.refAt(0), pap.refAt(1), r);
+      st = fun.invokeDirectR3(f, refAt(pap, 0), refAt(pap, 1), r);
     } else if (cw == 1 && nr == 1) {
-      st = fun.invokeDirectW1R1(f, pap.wordAt(0), r);
+      st = fun.invokeDirectW1R1(f, wordAt(pap, 0), r);
     } else if (cw == 1 && nr == 2) {
-      st = fun.invokeDirectW1R2(f, pap.wordAt(0), pap.refAt(0), r);
+      st = fun.invokeDirectW1R2(f, wordAt(pap, 0), refAt(pap, 0), r);
     } else if (cw == 2 && nr == 1) {
-      st = fun.invokeDirectW2R1(f, pap.wordAt(0), pap.wordAt(1), r);
+      st = fun.invokeDirectW2R1(f, wordAt(pap, 0), wordAt(pap, 1), r);
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -1001,8 +1162,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw + 2 != fun.wordArgs || cr != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -1020,9 +1181,9 @@ public final class Apply {
     if (cr == 0 && nw == 2) {
       st = fun.invokeDirectW2(f, w0, w1);
     } else if (cr == 0 && nw == 3) {
-      st = fun.invokeDirectW3(f, pap.wordAt(0), w0, w1);
+      st = fun.invokeDirectW3(f, wordAt(pap, 0), w0, w1);
     } else if (nw == 2 && cr == 1) {
-      st = fun.invokeDirectW2R1(f, w0, w1, pap.refAt(0));
+      st = fun.invokeDirectW2R1(f, w0, w1, refAt(pap, 0));
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -1043,8 +1204,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -1063,9 +1224,9 @@ public final class Apply {
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
     } else if (nw == 2 && nr == 1) {
-      st = fun.invokeDirectW2R1(f, pap.wordAt(0), w0, r0);
+      st = fun.invokeDirectW2R1(f, wordAt(pap, 0), w0, r0);
     } else if (nw == 1 && nr == 2) {
-      st = fun.invokeDirectW1R2(f, w0, pap.refAt(0), r0);
+      st = fun.invokeDirectW1R2(f, w0, refAt(pap, 0), r0);
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -1086,8 +1247,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -1106,9 +1267,9 @@ public final class Apply {
     if (nw == 1 && nr == 1) {
       st = fun.invokeDirectW1R1(f, w0, r0);
     } else if (nw == 2 && nr == 1) {
-      st = fun.invokeDirectW2R1(f, pap.wordAt(0), w0, r0);
+      st = fun.invokeDirectW2R1(f, wordAt(pap, 0), w0, r0);
     } else if (nw == 1 && nr == 2) {
-      st = fun.invokeDirectW1R2(f, w0, pap.refAt(0), r0);
+      st = fun.invokeDirectW1R2(f, w0, refAt(pap, 0), r0);
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -1129,8 +1290,8 @@ public final class Apply {
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     if (cw != fun.wordArgs || cr + 2 != fun.refArgs) {
       return Integer.MIN_VALUE;
     }
@@ -1148,9 +1309,9 @@ public final class Apply {
     if (cw == 0 && nr == 2) {
       st = fun.invokeDirectR2(f, r0, r1);
     } else if (cw == 0 && nr == 3) {
-      st = fun.invokeDirectR3(f, pap.refAt(0), r0, r1);
+      st = fun.invokeDirectR3(f, refAt(pap, 0), r0, r1);
     } else if (cw == 1 && nr == 2) {
-      st = fun.invokeDirectW1R2(f, pap.wordAt(0), r0, r1);
+      st = fun.invokeDirectW1R2(f, wordAt(pap, 0), r0, r1);
     } else {
       f.leaveDirect();
       return Integer.MIN_VALUE;
@@ -1428,14 +1589,14 @@ public final class Apply {
       return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
-    int wLen = pap.wordCount();
-    int nr = pap.refCount();
+    int wLen = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
-    pap.copyRefsInto(f.r, 0);
+    copyWordsInto(pap, f.w, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     f.r[nr + 1] = a1;
     if (!FAST_RUNTIME || f.checking) {
@@ -1457,16 +1618,16 @@ public final class Apply {
       return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
-    int nw = pap.wordCount();
-    int nr = pap.refCount();
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a1;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1487,16 +1648,16 @@ public final class Apply {
       return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
-    int nw = pap.wordCount();
-    int nr = pap.refCount();
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a0;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1517,16 +1678,16 @@ public final class Apply {
       return specialized;
     }
     // W11-5: accessor reads; flat captures install via unrolled field stores.
-    int nw = pap.wordCount();
-    int rLen = pap.refCount();
+    int nw = wordCountOf(pap);
+    int rLen = refCountOf(pap);
     int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a0;
     f.w[nw + 1] = a1;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);

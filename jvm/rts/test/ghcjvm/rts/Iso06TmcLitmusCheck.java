@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -12,18 +16,21 @@ import java.util.concurrent.atomic.AtomicLong;
  * ISO-06 Tail Modulo Cons RTS checks (ADR 0013 §1, isolated experiment).
  *
  * <p>Pins the {@link Con} TMC surface used by the {@code -Dghcjvm.codegen.tmc}
- * loop lowering: the {@code R2} tail-link protocol ({@code setTailTmc},
- * {@code tmcCell}/{@code tmcLink}/{@code tmcSeal}, {@code TMC_EMPTY}, the
- * constructor {@code storeStoreFence}), the thread-local discipline (a
- * partial spine never escapes before the seal, so abandoning it mid-loop
- * frees everything), fuel-bounce resumption producing identical output,
- * and multi-threaded publication with zero torn reads.
+ * loop lowering: ordinary {@link Con.R2} keeps both fields final with zero
+ * fences (JLS §17.5 freeze, full C2 final-field folding), while the
+ * dedicated {@link Con.TmcR2} cell carries the thread-local
+ * destination-passing link ({@code tmcCell}/{@code tmcLink}/{@code
+ * tmcSeal}, {@code TMC_EMPTY}, one seal {@code storeStoreFence}), the
+ * thread-local discipline (a partial spine never escapes before the seal,
+ * so abandoning it mid-loop frees everything), fuel-bounce resumption
+ * producing identical output, and multi-threaded publication with zero
+ * torn reads.
  *
  * <p>Does not weaken {@code Wave12SlimConCheck} (run unmodified alongside):
- * the extra assertion here that {@code r1} is deliberately non-final
- * documents the experiment's mechanism (opaque link store plus an explicit
- * fence replacing the JLS §17.5 freeze for that slot), it does not relax
- * any Wave 12 pin.
+ * the assertions here that {@code R2.r1} is final, that {@code
+ * R2.<init>} executes no fence, and that only {@code Con.tmcSeal} fences
+ * document the Wave 22C pre-benchmark fix (the per-construction fence and
+ * the de-finalized {@code R2.r1} are gone).
  *
  * <p>Run: {@code timeout 600 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.Iso06TmcLitmusCheck}. Prints one PASS/FAIL line per probe
@@ -83,13 +90,26 @@ public final class Iso06TmcLitmusCheck {
     return Con.tmcSeal(head, prev, NIL);
   }
 
+  /** True for either sealed-spine cell shape (ordinary or TMC-built). */
+  private static boolean isConsCell(Object o) {
+    return o instanceof Con.R2 || o instanceof Con.TmcR2;
+  }
+
+  private static Object cellHead(Object o) {
+    return ((Con) o).ref(0);
+  }
+
+  private static Object cellTail(Object o) {
+    return ((Con) o).ref(1);
+  }
+
   private static long listSum(Object list) {
     long sum = 0;
     long n = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      sum += ((Con.W1) c.r0).w0;
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      sum += ((Con.W1) cellHead(cur)).w0;
+      cur = cellTail(cur);
       n++;
       if (n > 10_000_000L) {
         throw new IllegalStateException("cycle in sealed list");
@@ -104,8 +124,8 @@ public final class Iso06TmcLitmusCheck {
   private static long listLength(Object list) {
     long n = 0;
     Object cur = list;
-    while (cur instanceof Con.R2 c) {
-      cur = c.r1;
+    while (isConsCell(cur)) {
+      cur = cellTail(cur);
       n++;
     }
     if (cur != NIL) {
@@ -117,8 +137,8 @@ public final class Iso06TmcLitmusCheck {
   /** The link/seal unit protocol, including the empty-input path. */
   private static void linkSealProtocolLeg() {
     Object h0 = Con.tmcCell(CONS_INFO, box(1));
-    check("tmc.cell-shape", h0 instanceof Con.R2, String.valueOf(h0));
-    check("tmc.cell-null-tail", ((Con.R2) h0).r1 == null, "tail must start null");
+    check("tmc.cell-shape", h0 instanceof Con.TmcR2, String.valueOf(h0));
+    check("tmc.cell-null-tail", cellTail(h0) == null, "tail must start null");
     Object head = Con.TMC_EMPTY;
     Object prev = Con.TMC_EMPTY;
     head = Con.tmcLink(head, prev, h0);
@@ -127,10 +147,10 @@ public final class Iso06TmcLitmusCheck {
     Object h1 = Con.tmcCell(CONS_INFO, box(2));
     Object head2 = Con.tmcLink(head, prev, h1);
     check("tmc.second-link-head", head2 == h0, "later links keep the head");
-    check("tmc.second-link-prev", ((Con.R2) h0).r1 == h1, "prev points at the new cell");
+    check("tmc.second-link-prev", cellTail(h0) == h1, "prev points at the new cell");
     Object sealed = Con.tmcSeal(head2, h1, NIL);
     check("tmc.seal-head", sealed == h0, "seal answers the head");
-    check("tmc.seal-tail", ((Con.R2) h1).r1 == NIL, "seal links the base value");
+    check("tmc.seal-tail", cellTail(h1) == NIL, "seal links the base value");
     check("tmc.seal-length", listLength(sealed) == 2, "length drift");
     check("tmc.seal-sum", listSum(sealed) == 3, "payload drift");
     Object empty = Con.tmcSeal(Con.TMC_EMPTY, Con.TMC_EMPTY, NIL);
@@ -139,17 +159,73 @@ public final class Iso06TmcLitmusCheck {
         Con.TMC_EMPTY != null && !(Con.TMC_EMPTY instanceof Con), "sentinel must be a plain marker");
   }
 
-  /** Deliberate mechanism pin: {@code r0} stays final, {@code r1} is the
-   * TMC tail slot (opaque store + constructor/seal fences). */
+  private static byte[] classBytes(String internalName) throws Exception {
+    String resource = "/" + internalName + ".class";
+    try (var in = Iso06TmcLitmusCheck.class.getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new IllegalStateException("missing class resource " + resource);
+      }
+      return in.readAllBytes();
+    }
+  }
+
+  /** Count {@code VarHandle.storeStoreFence()} calls in one method body. */
+  private static long countSealFences(byte[] classBytes, String methodName) throws Exception {
+    List<CodeElement> els = ClassFile.of().parse(classBytes).methods().stream()
+        .filter(m -> m.methodName().stringValue().equals(methodName))
+        .flatMap(m -> m.code().stream())
+        .flatMap(b -> b.elementStream())
+        .toList();
+    return els.stream()
+        .filter(
+            e -> e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+                && i.method().owner().asInternalName().equals("java/lang/invoke/VarHandle")
+                && i.method().name().stringValue().equals("storeStoreFence"))
+        .count();
+  }
+
+  /** Wave 22C mechanism pins: ordinary {@code R2} is fence-free and frozen;
+   * only the dedicated {@code TmcR2} links, sealed once by {@code tmcSeal}. */
   private static void tailSlotMechanismLeg() throws Exception {
     Field r0 = Con.R2.class.getDeclaredField("r0");
     Field r1 = Con.R2.class.getDeclaredField("r1");
     check("tmc.r0-final", Modifier.isFinal(r0.getModifiers()), "r0 lost final");
-    check("tmc.r1-nonfinal", !Modifier.isFinal(r1.getModifiers()), "r1 must be the link slot");
+    check("tmc.r1-final", Modifier.isFinal(r1.getModifiers()), "r1 must be final again");
     check("tmc.r1-public", Modifier.isPublic(r1.getModifiers()), "cross-JAR field access");
-    Con.R2 cell = new Con.R2(CONS_INFO, box(9), box(10));
-    cell.setTailTmc(NIL);
-    check("tmc.setter-links", cell.r1 == NIL, "setTailTmc did not store");
+    check("tmc.r2-ctor-no-fence",
+        countSealFences(classBytes("ghcjvm/rts/Con$R2"), "<init>") == 0,
+        "ordinary R2 construction must not fence");
+    check("tmc.r2-no-linker",
+        !hasMethod(Con.R2.class, "setTailTmc"), "R2 must not carry the TMC link protocol");
+    check("tmc.tmcr2-extends-con", Con.TmcR2.class.getSuperclass() == Con.class,
+        String.valueOf(Con.TmcR2.class.getSuperclass()));
+    check("tmc.tmcr2-final", Modifier.isFinal(Con.TmcR2.class.getModifiers()),
+        "TmcR2 must be a dedicated final cell");
+    Field t0 = Con.TmcR2.class.getDeclaredField("r0");
+    Field t1 = Con.TmcR2.class.getDeclaredField("r1");
+    check("tmc.tmcr2-r0-final", Modifier.isFinal(t0.getModifiers()), "head lost final");
+    check("tmc.tmcr2-tail-mutable", !Modifier.isFinal(t1.getModifiers()), "tail must link");
+    check("tmc.tmcr2-tail-package",
+        !Modifier.isPublic(t1.getModifiers()) && !Modifier.isPrivate(t1.getModifiers())
+            && !Modifier.isProtected(t1.getModifiers()),
+        "tail link must be package-private, used only by the TmcLowering spine protocol");
+    check("tmc.seal-fences-once",
+        countSealFences(classBytes("ghcjvm/rts/Con"), "tmcSeal") == 1,
+        "exactly one seal fence per finished spine");
+    check("tmc.tmcr2-ctor-no-fence",
+        countSealFences(classBytes("ghcjvm/rts/Con$TmcR2"), "<init>") == 0,
+        "TmcR2 construction must not fence; only the seal publishes");
+    Con.TmcR2 cell = Con.tmcCell(CONS_INFO, box(9));
+    check("tmc.cell-head-frozen", ((Con.W1) cell.r0).w0 == 9, "head drift");
+  }
+
+  private static boolean hasMethod(Class<?> c, String name) {
+    for (var m : c.getDeclaredMethods()) {
+      if (m.getName().equals(name)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Deep strict build: exact output with zero Fiber stack interaction. */
@@ -189,13 +265,13 @@ public final class Iso06TmcLitmusCheck {
     Object curB = bounced;
     Object curD = direct;
     boolean same = true;
-    while (curB instanceof Con.R2 b && curD instanceof Con.R2 d) {
-      if (((Con.W1) b.r0).w0 != ((Con.W1) d.r0).w0) {
+    while (isConsCell(curB) && isConsCell(curD)) {
+      if (((Con.W1) cellHead(curB)).w0 != ((Con.W1) cellHead(curD)).w0) {
         same = false;
         break;
       }
-      curB = b.r1;
-      curD = d.r1;
+      curB = cellTail(curB);
+      curD = cellTail(curD);
     }
     check("tmc.bounce-identical", same && curB == NIL && curD == NIL, "element drift");
   }
@@ -273,21 +349,21 @@ public final class Iso06TmcLitmusCheck {
           }
           Object cur = o;
           for (int j = 0; j < cells; j++) {
-            if (!(cur instanceof Con.R2 c)) {
+            if (!isConsCell(cur)) {
               torn.incrementAndGet();
               break;
             }
-            if (c.r0 != heads[j]) {
+            if (cellHead(cur) != heads[j]) {
               torn.incrementAndGet();
               break;
             }
-            cur = c.r1;
+            cur = cellTail(cur);
             reads.incrementAndGet();
           }
           if (cur != NIL && cur != null) {
             // A fully linked spine always ends at NIL; anything else is a
             // torn tail read.
-            if (!(cur instanceof Con.R2)) {
+            if (!isConsCell(cur)) {
               torn.incrementAndGet();
             }
           }

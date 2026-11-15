@@ -40,7 +40,7 @@ import java.util.Set;
  * must keep its thunk, or termination on infinite streams
  * ({@code take 5 (map (+1) [1..])}) would change. The analyzed plan feeds
  * the {@code Codegen} loop emitter, which threads thread-local
- * {@code tmcHead}/{@code tmcPrev} {@code Con.R2} links through ordinary
+ * {@code tmcHead}/{@code tmcPrev} {@code Con.TmcR2} links through ordinary
  * block transfers (zero explicit-stack frames per element) and seals the
  * spine with a single {@code VarHandle.storeStoreFence()} before return.
  *
