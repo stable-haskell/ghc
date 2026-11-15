@@ -360,17 +360,30 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "with inline `Con.tag` switches and $O(1)$-bounded explicit `Fiber` "
         "fallback."
     ),
+    "wave-21-5": (
+        "True `static final MutableCallSite` guards in `RtsSwitchPoints` "
+        "(0 `ldar`s), `ByteArray.unpinnedAtBirth`, wired Wave-20 `Codegen` "
+        "loop/show/IS-loop hooks, and `2^k` / small-vs-wide `BigNatOps.integerMod`."
+    ),
     "wave-25": (
         "Default `-O1`/`-O2` frontend co-tuning + `-funbox-small-strict-fields` "
         "(including `boot-archive` re-export) + wide flat sealed `Con` shapes "
         "(`W3R1`, `R5..R8`) + peephole-clean `double`/`float` constructor lanes."
     ),
     "wave-26": (
-        "Dispatch-observed non-CAS single-cap `Thunk` claim + flat `Pap` "
-        "(`ISO-05`) + `TMC` (`ISO-06` `map`/`filter`/`++`/`replicate`) + "
-        "`Double`/nested stream deforestation (`W26A`), plus allocation-free "
-        "1-2 limb `BigNat` `div`/`mod` + cold switch-arm outlining curing the "
-        "Graal huge-method compile cliff (`W26B`)."
+        "LSE-safe `Thunk` fast path + flat `Pap` (`ISO-05`) + `Con.TmcR2` `TMC` "
+        "(`ISO-06`) + `Double`/nested stream deforestation (`W26A`), plus "
+        "1-2 limb `BigNat` `div`/`mod` + `<200B` `ColdArmOutlining` (`W26B`)."
+    ),
+    "wave-26a": (
+        "L2/L5-safe `Thunk` fast path + flat `Pap` (`ISO-05` with `tableswitch "
+        "(pap.shapeTag)`) + `Con.TmcR2` Tail-Modulo-Cons (`ISO-06`) + "
+        "generalized `Double`/nested stream deforestation."
+    ),
+    "wave-26b": (
+        "Allocation-free 1-2 limb `BigNat` `div`/`mod`/`quot`/`rem` + "
+        "`Rational` (`:%`), `<200B` `ColdArmOutlining` curing the GraalVM "
+        "huge-method compile cliff, and NoFib `--warmup-forks`."
     ),
     "wave-27": (
         "Pure `Con`/`Pap` `<init>` constructors unlocking C2 escape analysis & "
@@ -381,6 +394,32 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "Typed virtual `Closure`/`Pap` `applyW`/`applyR`/`applyWW`/`applyRR` "
         "fast-apply entrypoints invoking `$jvmDirect` in registers with C2 "
         "bimorphic receiver inline caching across higher-order boundaries."
+    ),
+    "wave-28a": (
+        "Post-merge reconciliation of in-flight Waves 22-28 (`Thunk` L2/L5 "
+        "safety, pure-`<init>` `Ret*` carriers, `TypeProfileWidth=2` audit, "
+        "and `<200B` hot fast-path bytecode caps)."
+    ),
+    "wave-28b": (
+        "Principled `opt :: MSTG -> MSTG` (`JstgOpt` `Doc -> Doc`) optimizer "
+        "pipeline, lossless `Writer.java` round-trip, `JstgVerify` pre/post "
+        "linter, `LambdaLiftPass` + `PeepholeLicmPass`, and 4-rule migration gate."
+    ),
+    "wave-28c": (
+        "`CountedArrayLoopPass` (`opt :: MSTG -> MSTG`) bulk/SWAR 64-bit word-"
+        "lane lowering for `ByteArray#` & `Addr#` fill/checksum/copy/compare loops."
+    ),
+    "wave-28d": (
+        "`StreamFoldFusionPass` (`opt :: MSTG -> MSTG`) producer-to-consumer "
+        "`foldl'` deforestation over `take`/`iterate`/`replicate`/`enumFromTo`/`map`/`filter`."
+    ),
+    "wave-28e": (
+        "`CharBuilderSinkPass` (`opt :: MSTG -> MSTG`) chunked `[Char]`/`String` "
+        "builder sink & `unpackAppendCString#` fusion."
+    ),
+    "wave-28f": (
+        "Calibrated `>=32`-limb `BigNatOps` crossover to C2/Graal-intrinsified "
+        "`java.math.BigInteger` (`_multiplyToLen`/`_montgomeryMultiply`) + D&C `show`."
     ),
     "wave-29": (
         "4-instruction `Fiber.pushContinuation` split, $O(1)$ `lowestCatchRsp` "
@@ -439,8 +478,10 @@ def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
 WAVE_ORDER: list[str] = (
     ["baseline", "wave-1"]
     + [f"wave-{n}" for n in range(2, 22)]
-    + ["wave-22-gate", "wave-22", "wave-22a", "wave-22b", "wave-22c"]
-    + [f"wave-{n}" for n in range(23, 34)]
+    + ["wave-21-5", "wave-22-gate", "wave-22", "wave-22a", "wave-22b", "wave-22c"]
+    + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
+    + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
+    + [f"wave-{n}" for n in range(29, 34)]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
