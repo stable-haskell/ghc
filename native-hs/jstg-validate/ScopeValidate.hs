@@ -72,7 +72,7 @@ validateScope value = either id (const Pass) $ do
              "tycons", "version"] [] doc
   format <- field "#" "format" doc >>= text "#/format"
   version <- field "#" "version" doc >>= text "#/version"
-  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header validation prerequisite not met"
   home <- field "#" "module" doc >>= modulePair "#/module"
   items <- field "#" "bindings" doc >>= array "#/bindings"
@@ -106,7 +106,7 @@ topItem path value = do
 bindEntry :: Bool -> String -> JVal -> Check (Ident, (String, JVal))
 bindEntry top path value = do
   entry <- object path value
-  keys path ["binder", "rhs"] [] entry
+  keys path ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] entry
   ident <- field path "binder" entry >>= binder top (path ++ "/binder")
   body <- field path "rhs" entry
   pure (ident, (path ++ "/rhs", body))

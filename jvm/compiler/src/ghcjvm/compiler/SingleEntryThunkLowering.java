@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Iso-03 sub-toggle 1: non-updating {@code "single-entry"} thunk lowering.
+ *
+ * <p>Safety contract (ADR 0013 §§2–4): GHC's demand/cardinality analyser marks
+ * some bindings {@code "single-entry"}, but that marker alone authorizes
+ * nothing. Dropping the update frame, the {@code BLACKHOLE} claim CAS, and
+ * the completion indirection is sound only for <em>local non-recursive</em>
+ * {@code let} bindings whose binder is referenced <em>at most once along any
+ * single control-flow path</em> and never escapes into heap {@link ConE
+ * constructors} or multi-shot continuations ({@code control0#} capture would
+ * let a resumed continuation re-enter the frame, duplicating work and
+ * observing an unmemoized re-execution).
+ *
+ * <p>Eligibility (all must hold; fail closed):
+ *
+ * <ul>
+ *   <li>the toggle {@code -Dghcjvm.codegen.singleEntryThunk} holds
+ *   (Wave 22A: default true; {@code -D...=false} kills the feature);
+ *   <li>the {@code let} is non-recursive and the right-hand side is a
+ *   0-argument {@code "single-entry"} closure;
+ *   <li>the binder's own body never names itself;
+ *   <li>no sibling binding's body names the binder (otherwise the reference
+ *   is captured into another heap closure that may be forced repeatedly);
+ *   <li>the {@code let} body names the binder at most once in total (which
+ *   implies at most once along any control-flow path), and that single use
+ *   is a forcing scrutinee ({@code case <binder> of ...}, i.e. {@code
+ *   App(binder, [])} as a {@link CaseE} scrutinee), never inside a {@link
+ *   ConE} argument, a call argument, or a nested closure body;
+ *   <li>neither the thunk body nor the {@code let} scope captures or
+ *   resumes a multi-shot continuation ({@code control0#} and stack-capture
+ *   family primops).
+ * </ul>
+ *
+ * <p>A dead binding (zero uses) is eligible: it never forces, so skipping
+ * the update machinery is unobservable.
+ */
+final class SingleEntryThunkLowering {
+  private SingleEntryThunkLowering() {}
+
+  /** Compiler toggle (Wave 22A: default true; kill switch sets false). */
+  static final String PROP = "ghcjvm.codegen.singleEntryThunk";
+
+  static boolean enabled() {
+    return Boolean.parseBoolean(System.getProperty(PROP, "true"));
+  }
+
+  /**
+   * True when {@code bind} inside {@code let} may lower to a non-updating
+   * {@code Thunk.SingleEntry}. Fail-closed: any unrecognized shape returns
+   * false and the caller keeps the legacy updatable path.
+   */
+  static boolean isEligible(LetE let, Bind bind) {
+    if (!enabled()) {
+      return false;
+    }
+    if (let.rec()) {
+      return false;
+    }
+    if (!(bind.rhs() instanceof Closure cl) || !cl.isSingleEntryThunk()) {
+      return false;
+    }
+    String key = bind.binder().id().key();
+    // The thunk body must not name itself (non-recursive groups have no
+    // knot, but refuse a forward self-reference loudly by staying lazy).
+    if (pathUses(cl.body(), key, false, false).maxCount() != 0) {
+      return false;
+    }
+    // Multi-shot continuations anywhere in scope veto the lowering: a
+    // resumed capture could re-enter the frame.
+    if (containsSuspiciousOp(cl.body())) {
+      return false;
+    }
+    // Sibling bodies must not capture the binder into another heap closure.
+    for (Bind sib : let.binds()) {
+      if (sib == bind) {
+        continue;
+      }
+      if (containsSuspiciousOp(rhsExpr(sib))) {
+        return false;
+      }
+      if (pathUses(rhsExpr(sib), key, false, false).maxCount() != 0) {
+        return false;
+      }
+    }
+    if (containsSuspiciousOp(let.body())) {
+      return false;
+    }
+    // Body uses: at most once along any single control-flow path (a
+    // diamond whose mutually exclusive arms each force once is eligible),
+    // and every use in a forcing position outside constructors and nested
+    // closures. A dead binding (zero uses on every path) is eligible: it
+    // never forces, so skipping the update machinery is unobservable.
+    PathUses uses = pathUses(let.body(), key, false, false);
+    return uses.maxCount() <= 1 && uses.allForcing();
+  }
+
+  private static Expr rhsExpr(Bind b) {
+    if (b.rhs() instanceof Closure cl) {
+      return cl.body();
+    }
+    return null;
+  }
+
+  /**
+   * Per-path use summary: {@code maxCount} is the maximum number of
+   * mentions along any single control-flow path (capped at 2), and {@code
+   * allForcing} is true when every mention sits in a forcing position
+   * (bare demanded variable or case scrutinee) outside constructors and
+   * nested closures.
+   */
+  record PathUses(int maxCount, boolean allForcing) {
+    static final PathUses NONE = new PathUses(0, true);
+
+    /** Sequential composition: counts add (capped), forcing conjoins. */
+    PathUses then(PathUses next) {
+      return new PathUses(Math.min(2, maxCount + next.maxCount), allForcing && next.allForcing);
+    }
+  }
+
+  /** One mention: forcing exactly when it is demanded in place. */
+  private static PathUses mention(boolean forcing) {
+    return new PathUses(1, forcing);
+  }
+
+  private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure) {
+    if (e == null) {
+      return PathUses.NONE;
+    }
+    switch (e) {
+      case App app -> {
+        PathUses acc = app.fun().key().equals(key)
+            // A bare variable in demand position is forced; applying it
+            // (or naming it inside a constructor/closure) is not a plain
+            // force and vetoes the lowering.
+            ? mention(app.args().isEmpty() && !insideCon && !insideClosure)
+            : PathUses.NONE;
+        for (Arg a : app.args()) {
+          acc = acc.then(argUses(a, key, insideCon, insideClosure));
+        }
+        return acc;
+      }
+      case LitE ignored -> {
+        return PathUses.NONE;
+      }
+      case ConE con -> {
+        PathUses acc = con.con().key().equals(key) ? mention(false) : PathUses.NONE;
+        for (Arg a : con.args()) {
+          acc = acc.then(argUses(a, key, true, insideClosure));
+        }
+        return acc;
+      }
+      case OpE op -> {
+        PathUses acc = PathUses.NONE;
+        for (Arg a : op.args()) {
+          acc = acc.then(argUses(a, key, insideCon, insideClosure));
+        }
+        return acc;
+      }
+      case CaseE c -> {
+        // A scrutinee App(key, []) is the canonical forcing use.
+        PathUses scrut;
+        if (c.scrut() instanceof App sa
+            && sa.fun().key().equals(key)
+            && sa.args().isEmpty()) {
+          scrut = mention(!insideCon && !insideClosure);
+        } else {
+          scrut = pathUses(c.scrut(), key, insideCon, insideClosure);
+        }
+        // Mutually exclusive arms: the path count is the scrutinee plus
+        // the worst arm; every arm must still force in place.
+        PathUses arms = PathUses.NONE;
+        int worst = 0;
+        boolean forcing = true;
+        for (Alt alt : c.alts()) {
+          Set<String> bound = new HashSet<>();
+          for (Binder b : alt.binders()) {
+            bound.add(b.id().key());
+          }
+          if (c.binder() != null) {
+            bound.add(c.binder().id().key());
+          }
+          PathUses arm = bound.contains(key)
+              ? PathUses.NONE
+              : pathUses(alt.rhs(), key, insideCon, insideClosure);
+          worst = Math.max(worst, arm.maxCount());
+          forcing = forcing && arm.allForcing();
+        }
+        arms = new PathUses(Math.min(2, worst), forcing);
+        return scrut.then(arms);
+      }
+      case LetE l -> {
+        // Sequence (fail-closed: every binding is charged even though laziness
+        // may skip some). Nested binding bodies are heap closures: capture
+        // counts as inside-closure even for the forcing-position test.
+        PathUses acc = PathUses.NONE;
+        for (Bind b : l.binds()) {
+          acc = acc.then(pathUses(rhsExpr(b), key, insideCon, true));
+        }
+        return acc.then(pathUses(l.body(), key, insideCon, insideClosure));
+      }
+      case TickE t -> {
+        return pathUses(t.body(), key, insideCon, insideClosure);
+      }
+    }
+  }
+
+  private static PathUses argUses(Arg a, String key, boolean insideCon, boolean insideClosure) {
+    if (a instanceof VarArg va && va.id().key().equals(key)) {
+      // A variable carried as a call/constructor argument is captured,
+      // not forced in place.
+      return mention(false);
+    }
+    return PathUses.NONE;
+  }
+
+  /**
+   * True when the tree captures or resumes a multi-shot continuation.
+   * Fail-closed: unknown foreign/primcall shapes are not suspicious by
+   * themselves; only the true continuation-capture primops veto.
+   */
+  static boolean containsSuspiciousOp(Expr e) {
+    if (e == null) {
+      return false;
+    }
+    return switch (e) {
+      case App ignored -> false;
+      case LitE ignored -> false;
+      case ConE con -> con.args().stream().anyMatch(a -> false);
+      case OpE op -> isSuspiciousOpName(op.op().name());
+      case CaseE c -> containsSuspiciousOp(c.scrut())
+          || c.alts().stream().anyMatch(a -> containsSuspiciousOp(a.rhs()));
+      case LetE l -> l.binds().stream()
+              .anyMatch(b -> containsSuspiciousOp(rhsExpr(b)))
+          || containsSuspiciousOp(l.body());
+      case TickE t -> containsSuspiciousOp(t.body());
+    };
+  }
+
+  /**
+   * Wave 22C (ISO-03a): veto only the true continuation-capture primops
+   * ({@code control0#}, {@code prompt#}). The old {@code "clone"}
+   * substring veto wrongly rejected {@code cloneArray#} and {@code
+   * cloneMutableByteArray#}, which allocate but never capture or resume a
+   * continuation.
+   */
+  private static boolean isSuspiciousOpName(String name) {
+    if (name == null) {
+      return false;
+    }
+    String n = name.toLowerCase(java.util.Locale.ROOT);
+    return n.contains("control0") || n.contains("prompt");
+  }
+}

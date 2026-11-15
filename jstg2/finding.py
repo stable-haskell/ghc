@@ -15,6 +15,12 @@ class Finding:
 
 
 def rule_key(rule):
-    """Order rules by section, then number: V2.5 before V10.1."""
-    section, number = rule[1:].split(".")
-    return int(section), int(number)
+    """Order rules by section, then number: V2.5 before V10.1.
+
+    Revision 4 (W22A): the V-opt rule (2.3-draft optimization facts,
+    mirroring Reader.java) is not section-numbered; it sorts after the
+    numbered V1-V9 sections."""
+    section, dot, number = rule[1:].partition(".")
+    if dot and section.isdigit() and number.isdigit():
+        return int(section), int(number)
+    return 10, 0

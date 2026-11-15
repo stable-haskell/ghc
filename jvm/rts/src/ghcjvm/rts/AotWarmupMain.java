@@ -32,6 +32,9 @@ import java.util.Map;
  *       boxInt}/{@code boxChar}), {@link Thunk}, {@link Pap} (seal fence),
  *       {@link ByteArray} (plain + pinned + freeze), and {@link BigNatOps}
  *       round-trips.</li>
+ *   <li>Wave 22A {@link BigNatOps} training turn ({@link
+ *       #trainBigNatOps}): multi-thousand-iteration arithmetic/mod/show
+ *       over multi-limb operands, past the C2 compile threshold.</li>
  *   <li>Link/load lanes: {@link ImportBootstrap} register/lookup round-trip
  *       (reset afterwards), an empty {@link Linker} construction, and —
  *       only with {@code --expect-boot} or when the resources are visible —
@@ -60,6 +63,110 @@ public final class AotWarmupMain {
 
   /** Program iterations for the block-recursive dispatcher turn. */
   static final long WARMUP_N = 20000L;
+
+  /**
+   * Wave 22A: BigNatOps training rounds. Every hot arithmetic/mod/show
+   * method below runs at least this many invocations, well past HotSpot
+   * C2's 10,000-invocation compile threshold, so the training run
+   * pre-compiles them at Tier-4 C2 into the {@code -XX:AOTCache}.
+   * Public so qualification checks can execute the turn directly.
+   */
+  public static final int BIGNAT_WARMUP_ROUNDS = 12000;
+
+  /**
+   * Wave 22A: representative {@link BigNatOps} arithmetic/mod/show
+   * training turn over multi-limb operands (add, sub, mul, quotRem,
+   * powMod, gcd, integerMod, D&amp;C show length + show-byte fold).
+   * Operands rotate through a small pool so no call folds to a constant
+   * while sizes stay bounded; every call must succeed or the training
+   * run refuses loudly. Returns 1.
+   */
+  public static int trainBigNatOps(int rounds) {
+    if (rounds <= 0) {
+      throw new IllegalArgumentException("BigNatOps warmup needs positive rounds: " + rounds);
+    }
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    ByteArray[] pool = {
+      BigNatOps.fromBigInteger(new BigInteger("123456789012345678901234567890123456789012345678901234567890")),
+      BigNatOps.fromBigInteger(new BigInteger("987654321098765432109876543210987654321098761234567890123456789")),
+      BigNatOps.fromBigInteger(new BigInteger("170141183460469231731687303715884105729")),
+      BigNatOps.fromBigInteger(new BigInteger("340282366920938463463374607431768211457")),
+      BigNatOps.fromBigInteger(new BigInteger("115792089237316195423570985008687907853")),
+      BigNatOps.fromBigInteger(new BigInteger("104729")),
+      BigNatOps.fromBigInteger(new BigInteger("1299709")),
+      BigNatOps.fromBigInteger(new BigInteger("15485863")),
+    };
+    Info infoIS = Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
+    Info infoIP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
+    Info infoIN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
+    Con[] ints = {
+      new Con.W1(infoIS, 123456789L),
+      new Con.R1(infoIP, pool[0]),
+      new Con.R1(infoIP, pool[1]),
+      new Con.W1(infoIS, -987654321L),
+    };
+    // Fixed sub direction (a >= b provably: pool[1] is the largest entry)
+    // and odd prime powMod moduli, so every call below must succeed.
+    if (BigNatOps.toBigInteger(pool[1]).compareTo(BigNatOps.toBigInteger(pool[0])) < 0) {
+      throw new IllegalStateException("warmup pool order changed");
+    }
+    for (int k = 5; k < 8; k++) {
+      if (BigNatOps.toBigInteger(pool[k]).signum() == 0) {
+        throw new IllegalStateException("warmup mod pool holds zero");
+      }
+    }
+    long checksum = 0;
+    for (int i = 0; i < rounds; i++) {
+      ByteArray a = pool[i & 7];
+      ByteArray b = pool[(i + 3) & 7];
+      if (!BigNatOps.bigNatAdd(f, a, b) || !(f.r[0] instanceof ByteArray addR)) {
+        throw new IllegalStateException("warmup add failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs(addR);
+      if (!BigNatOps.bigNatSub(f, pool[1], pool[0]) || !(f.r[0] instanceof ByteArray subR)) {
+        throw new IllegalStateException("warmup sub failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs(subR);
+      if (!BigNatOps.bigNatMul(f, a, b) || !(f.r[0] instanceof ByteArray mulR)) {
+        throw new IllegalStateException("warmup mul failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs(mulR);
+      if (!BigNatOps.bigNatQuotRem(f, mulR, b)
+          || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
+        throw new IllegalStateException("warmup quotRem failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + BigNatOps.nLimbs((ByteArray) f.r[1]);
+      ByteArray base = pool[(i + 1) & 7];
+      ByteArray exp = pool[(i + 2) & 7];
+      ByteArray mod = pool[5 + (i & 1)];
+      if (!BigNatOps.bigNatPowMod(f, base, exp, mod) || !(f.r[0] instanceof ByteArray powR)) {
+        throw new IllegalStateException("warmup powMod failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs(powR);
+      if (!BigNatOps.bigNatGcd(f, a, b) || !(f.r[0] instanceof ByteArray gcdR)) {
+        throw new IllegalStateException("warmup gcd failed at round " + i);
+      }
+      checksum += BigNatOps.nLimbs(gcdR);
+      Object ma = ints[i & 3];
+      Object mb = ints[(i + 1) & 3];
+      if (!BigNatOps.integerMod(f, ma, mb, infoIS, infoIP, infoIN)
+          || !(f.r[0] instanceof Con modR)) {
+        throw new IllegalStateException("warmup integerMod failed at round " + i);
+      }
+      checksum += BigNatOps.integerShowLength(modR);
+      Con n = ints[(i + 2) & 3];
+      long len = BigNatOps.integerShowLength(n);
+      if (len <= 0) {
+        throw new IllegalStateException("warmup show length failed at round " + i);
+      }
+      checksum += len;
+      checksum += BigNatOps.foldShowBytes(n, 0L, (acc, v) -> acc * 131 + v);
+    }
+    if (checksum == 0) {
+      throw new IllegalStateException("BigNatOps warmup checksum is zero");
+    }
+    return 1;
+  }
 
   public static void main(String[] argv) {
     StartupTimings.startImage();
@@ -154,6 +261,13 @@ public final class AotWarmupMain {
     BigInteger back = BigNatOps.toBigInteger(nat);
     if (!BigInteger.valueOf(1234567890123456789L).equals(back)) {
       throw new IllegalStateException("BigNatOps round-trip mismatch: " + back);
+    }
+    // Wave 22A: representative multi-thousand-iteration BigNatOps
+    // arithmetic/mod/show training (sub-millisecond bignum-arith-show
+    // otherwise runs below HotSpot C2's 10,000-invocation threshold in
+    // Tier-0/C1, so -XX:AOTCache would keep BigNatOps lukewarm).
+    if (trainBigNatOps(BIGNAT_WARMUP_ROUNDS) != 1) {
+      throw new IllegalStateException("BigNatOps warmup turn mismatch");
     }
     // Import/bootstrap seam round-trip (reset afterwards: the training JVM
     // must not leak registrations into any later in-process use).

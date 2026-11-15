@@ -36,7 +36,7 @@ validateFeatures value = either id id $ do
                     "tycons", "version"] [] value
   format <- stringField "#" "format" doc
   version <- stringField "#" "version" doc
-  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header prerequisite not met"
   declared <- field "#" "requires" doc >>= array "#/requires" >>= mapM (string "#/requires")
   ensure (all (`elem` features) declared && declared == sort (nub declared))
@@ -80,7 +80,7 @@ inspect (Item, path, value) = do
       pure ([], bs)
     _ -> uncovered (path ++ ": unknown item kind " ++ tag)
 inspect (Bind, path, value) = do
-  obj <- node path ["binder", "rhs"] [] value
+  obj <- node path ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] value
   b <- child Binder path "binder" obj
   r <- child Rhs path "rhs" obj
   pure ([], [b, r])
@@ -246,7 +246,7 @@ letTasks path obj = do
   where
     entry (i, val) = do
       let here = path ++ "/binds/" ++ show i
-      bind <- node here ["binder", "rhs"] [] val
+      bind <- node here ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] val
       b <- child Binder here "binder" bind
       r <- child Rhs here "rhs" bind
       pure (b, r)

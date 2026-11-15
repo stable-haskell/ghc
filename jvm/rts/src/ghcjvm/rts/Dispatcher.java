@@ -147,6 +147,13 @@ public final class Dispatcher {
               }
               // W12-4: buffer charges while running Haskell code.
               AllocationCounterOps.enterNurseryBuffering(f);
+              // Wave 22A (ISO-02a): re-arm the direct tail-call budget. Every
+              // block entry starts a fresh excursion of at most TAIL_BUDGET
+              // nested $direct tail frames (covers both the bounce path and
+              // plain iteration).
+              if (cap != null) {
+                cap.tailBudget = Capability.TAIL_BUDGET;
+              }
               status = next.code.run(next.label, f);
               if (status == Abi.CONTINUE) {
                 if (f.fuel <= 0) {
@@ -234,6 +241,11 @@ public final class Dispatcher {
           }
           // W12-4: buffer charges while running Haskell code.
           AllocationCounterOps.enterNurseryBuffering(f);
+          // Wave 22A (ISO-02a): same re-arm as the fast loop above
+          // (fallback block entry).
+          if (cap != null) {
+            cap.tailBudget = Capability.TAIL_BUDGET;
+          }
           status = i.code.run(i.label, f);
           if (status == Abi.CONTINUE && f.fuel <= 0) {
             status = Abi.YIELD;

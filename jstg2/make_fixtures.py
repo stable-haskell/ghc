@@ -1291,6 +1291,58 @@ def _(doc, data):
     first_op(doc)["result_tycon"] = copy.deepcopy(table_entry(doc["tycons"], "Module")["id"])
 
 
+# -- V-opt: 2.3-draft optimization facts (Revision 4, W22A) -------------------
+
+# Token enums are structural (schemas/jstg-v2.schema.json); the semantic
+# V-opt rule owns the version gate, the closure-only placement, and the
+# per-argument arity match, mirroring Reader.java.
+
+
+def _bump_2_3(doc):
+    doc["version"] = "2.3-draft"
+    doc["profile"]["jstg_abi"] = "jstg-2.3-draft"
+
+
+@synthetic("V-opt", "opt-facts", C5)
+def _(doc):
+    """W22A: well-formed 2.3-draft facts on closure and con entries."""
+    _bump_2_3(doc)
+    entry = bind(doc, "swapTup")
+    assert entry["rhs"]["kind"] == "closure" and len(entry["rhs"]["args"]) == 2
+    entry["tag_sig"] = "whnf"
+    entry["one_shot"] = [True, False]
+    entry["strictness"] = ["S", "L"]
+    entry["cpr"] = "flat_con"
+    con = bind(doc, "$trModule3")
+    assert con["rhs"]["kind"] == "con"
+    con["tag_sig"] = "con_tag_1"
+
+
+@negative("V-opt", "opt-facts-on-2-2", C5)
+def _(doc, data):
+    """W22A: facts need 2.3-draft; the 2.2 base refuses them."""
+    bind(doc, "swapTup")["tag_sig"] = "whnf"
+
+
+@negative("V-opt", "opt-facts-arity", C5)
+def _(doc, data):
+    """W22A: one_shot length must match the closure argument count."""
+    _bump_2_3(doc)
+    entry = bind(doc, "swapTup")
+    assert entry["rhs"]["kind"] == "closure" and len(entry["rhs"]["args"]) == 2
+    entry["one_shot"] = [True]
+    entry["strictness"] = ["S", "L"]
+
+
+@negative("V-opt", "opt-facts-con-one-shot", C5)
+def _(doc, data):
+    """W22A: one_shot rides closures only, never a constructor RHS."""
+    _bump_2_3(doc)
+    con = bind(doc, "$trModule3")
+    assert con["rhs"]["kind"] == "con"
+    con["one_shot"] = [True]
+
+
 # -- V7: arguments and literals ----------------------------------------------
 
 

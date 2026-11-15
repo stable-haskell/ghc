@@ -69,6 +69,20 @@ claim, a misplaced `dead_end` key, and any shape that breaks the
 binder or `alt_type` rule; a forged `dead_end` claim on a returning
 callee is target-defined undefined behavior (see V6.4).
 
+**Revision 4 — 2026-11-15 — optimization facts, version `2.3-draft`.**
+A top-level or let-nested `BIND` may carry the optimization facts
+`tag_sig`, `one_shot`, `strictness`, and `cpr` (V-opt): the producer
+emits a fact only when GHC's own analysis proves it — never `whnf` on
+an unevaluated thunk — and omits what it cannot prove. The document
+version is `2.3-draft`; a reader accepts `2.3-draft`, `2.2-draft`,
+`2.1-draft`, and pre-Revision-2 `2.0-draft`, and enforces V6.6 on all
+four (V1.2). A reader and validator must accept well-formed facts on
+`2.3-draft` and must still refuse the keys on older documents, an
+unknown `tag_sig` or `cpr` value, `one_shot`/`strictness` on a
+constructor right-hand side or with a length other than the closure's
+formal count, and non-boolean `one_shot` or non-`S`/`L`/`A`
+`strictness` entries.
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
@@ -265,6 +279,15 @@ of the closure's result type, which `StgRhsClosure` records
 **V5.4 — constructor right-hand sides.** A constructor right-hand side has the
 keys `args` (array of `ARG`), `ccs`, `con` (a constructor identity), `kind`
 (`"con"`), and optionally `ticks`, a non-empty array of tick kinds (§6).
+
+**V-opt — optimization facts (Revision 4).** On a top-level or let-nested
+`BIND`, the keys `tag_sig`, `one_shot`, `strictness`, and `cpr` are the
+2.3-draft optimization facts; they are refused on older documents.
+`tag_sig` is one of `unknown`, `whnf`, `con_tag_1` … `con_tag_8`; `cpr`
+is `none` or `flat_con`. `one_shot` (array of boolean) and `strictness`
+(array of `S`, `L`, `A`) ride closure right-hand sides only, with exactly
+one element per formal argument. The producer omits a fact it cannot
+prove; in particular an unevaluated thunk never carries `whnf`.
 
 ## 6. Expressions
 

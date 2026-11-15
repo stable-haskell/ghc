@@ -47,7 +47,7 @@ validateTables value = either id (const Pass) $ do
              "tycons", "version"] [] doc
   format <- field "#" "format" doc >>= text "#/format"
   version <- field "#" "version" doc >>= text "#/version"
-  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header prerequisite not met"
   cons <- field "#" "constructors" doc >>= array "#/constructors" >>= indexedM constructor "#/constructors"
   types <- field "#" "tycons" doc >>= array "#/tycons" >>= indexedM tycon "#/tycons"
@@ -141,7 +141,7 @@ topItem path value = do
 binding :: String -> JVal -> Check Uses
 binding path value = do
   row <- object path value
-  keys path ["binder", "rhs"] [] row
+  keys path ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] row
   field path "rhs" row >>= rhs (path ++ "/rhs")
 
 rhs :: String -> JVal -> Check Uses

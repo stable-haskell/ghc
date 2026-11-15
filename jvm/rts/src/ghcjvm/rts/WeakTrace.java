@@ -1420,6 +1420,12 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Thunk t) {
+      // Wave 22C (ISO-03b): no per-object selector shortening during the
+      // trace. Shortening is strictly in-place at allocation/enter time
+      // (settled target with a settled field publishes; otherwise the
+      // parent is retained until publish), so tracing stays conservative
+      // and never mutates heap state (INV-HEAP-002 release still happens
+      // at publish, which clears the target slot).
       if (t.stateAcquire() == Thunk.INDIRECTION) {
         Object payload = t.payload();
         if (payload == null) {

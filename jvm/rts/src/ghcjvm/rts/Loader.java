@@ -73,6 +73,12 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Info",
       "ghcjvm/rts/Thunk",
       "ghcjvm/rts/ThunkUpdate",
+      // Wave 22A (ISO-03): guest code allocates selectors/single-entry
+      // thunks through Thunk factories (owner stays ghcjvm/rts/Thunk),
+      // but the shapes are named RTS types; pin them explicitly.
+      "ghcjvm/rts/Thunk$Selector",
+      "ghcjvm/rts/Thunk$SelectorFrame",
+      "ghcjvm/rts/Thunk$SingleEntry",
       "ghcjvm/rts/Pap",
       "ghcjvm/rts/Apply",
       "ghcjvm/rts/ApplyFrame",
