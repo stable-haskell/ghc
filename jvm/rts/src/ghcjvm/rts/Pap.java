@@ -999,6 +999,10 @@ public final class Pap implements Closure {
       f.next = fun;
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
+    int drained = Apply.drainApply(f, this, Apply.HEAD_WORD, w, null);
+    if (drained >= 0) {
+      return drained;
+    }
     return finishUnder(f, applyWord(w));
   }
 
@@ -1033,6 +1037,10 @@ public final class Pap implements Closure {
       }
       f.next = fun;
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    }
+    int drained = Apply.drainApply(f, this, Apply.HEAD_REF, 0L, r);
+    if (drained >= 0) {
+      return drained;
     }
     return finishUnder(f, applyRef(r));
   }

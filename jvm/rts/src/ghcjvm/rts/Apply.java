@@ -1189,24 +1189,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 1) {
-      int direct = tryDirectWord(f, pap, w);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-      int specialized = PapSpecializer.tryEnterWord(f, pap, w);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      return Pap.enterWithWord(f, pap, w);
-    }
-    int drained = drainApply(f, pap, HEAD_WORD, w, null);
-    if (drained >= 0) {
-      return drained;
-    }
-    Object result = pap.applyWord(w);
-    return finish(f, result);
+    return pap.apply1W(f, w);
   }
 
   /** Apply one reference-lane argument to {@code target}. */
@@ -1222,24 +1205,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 1) {
-      int direct = tryDirectRef(f, pap, arg);
-      if (direct != Integer.MIN_VALUE) {
-        return direct;
-      }
-      // W15-1: hot-shape hidden-class specialization (refusal-free fallback below).
-      int specialized = PapSpecializer.tryEnterRef(f, pap, arg);
-      if (specialized != Integer.MIN_VALUE) {
-        return specialized;
-      }
-      return Pap.enterWithRef(f, pap, arg);
-    }
-    int drained = drainApply(f, pap, HEAD_REF, 0L, arg);
-    if (drained >= 0) {
-      return drained;
-    }
-    Object result = pap.applyRef(arg);
-    return finish(f, result);
+    return pap.apply1R(f, arg);
   }
 
   /**
@@ -1280,20 +1246,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 2) {
-      return enterSaturatedRR(f, pap, a0, a1);
-    }
-    if (pap.arityLeft == 1) {
-      if (!f.reserve(0, 2)) {
-        return f.reserveFailed();
-      }
-      f.pushR(a1);
-      f.pushInfo(ApplyFrame.ref());
-      return Pap.enterWithRef(f, pap, a0);
-    }
-    // W20-6: single-pass combined extension (no intermediate Pap).
-    f.r[0] = papExtendRR(pap, a0, a1);
-    return Abi.RETURN;
+    return pap.apply2RR(f, a0, a1);
   }
 
   /**
@@ -1321,20 +1274,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 2) {
-      return enterSaturatedRW(f, pap, a0, a1);
-    }
-    if (pap.arityLeft == 1) {
-      if (!f.reserve(1, 1)) {
-        return f.reserveFailed();
-      }
-      f.pushW(a1);
-      f.pushInfo(ApplyFrame.word());
-      return Pap.enterWithRef(f, pap, a0);
-    }
-    // W20-6: single-pass combined extension (no intermediate Pap).
-    f.r[0] = papExtendRW(pap, a0, a1);
-    return Abi.RETURN;
+    return pap.apply2RW(f, a0, a1);
   }
 
   /**
@@ -1361,20 +1301,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 2) {
-      return enterSaturatedWR(f, pap, a0, a1);
-    }
-    if (pap.arityLeft == 1) {
-      if (!f.reserve(0, 2)) {
-        return f.reserveFailed();
-      }
-      f.pushR(a1);
-      f.pushInfo(ApplyFrame.ref());
-      return Pap.enterWithWord(f, pap, a0);
-    }
-    // W20-6: single-pass combined extension (no intermediate Pap).
-    f.r[0] = papExtendWR(pap, a0, a1);
-    return Abi.RETURN;
+    return pap.apply2WR(f, a0, a1);
   }
 
   /**
@@ -1401,20 +1328,7 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    if (pap.arityLeft == 2) {
-      return enterSaturatedWW(f, pap, a0, a1);
-    }
-    if (pap.arityLeft == 1) {
-      if (!f.reserve(1, 1)) {
-        return f.reserveFailed();
-      }
-      f.pushW(a1);
-      f.pushInfo(ApplyFrame.word());
-      return Pap.enterWithWord(f, pap, a0);
-    }
-    // W20-6: single-pass combined extension (no intermediate Pap).
-    f.r[0] = papExtendWW(pap, a0, a1);
-    return Abi.RETURN;
+    return pap.apply2WW(f, a0, a1);
   }
 
   // ------------------------------------------------- W28 typed fast-apply

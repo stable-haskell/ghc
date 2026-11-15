@@ -112,6 +112,11 @@ public final class Wave28VirtualFastApplyCheck {
     } catch (Throwable t) {
       check("w28-loader-ran", false, t.toString());
     }
+    try {
+      picBimorphicCutoffAndDrain();
+    } catch (Throwable t) {
+      check("w28-pic-cutoff-ran", false, t.toString());
+    }
   }
 
   // ---------------------------------------------------------- scaffolding
@@ -987,5 +992,51 @@ public final class Wave28VirtualFastApplyCheck {
     String outside = rejection(name, planted(name, false, ClassDesc.of("java.io.File")));
     check("w28-loader-rejects-outside",
         outside != null && outside.contains("java/io/File"), String.valueOf(outside));
+  }
+
+  private static void picBimorphicCutoffAndDrain() throws Throwable {
+    check("w28-pic-max-depth-2", ApplyBootstrap.MAX_DEPTH == 2,
+        "MAX_DEPTH=" + ApplyBootstrap.MAX_DEPTH);
+    java.lang.invoke.MethodType type = java.lang.invoke.MethodType.methodType(
+        int.class, Fiber.class, Object.class, long.class);
+    java.lang.invoke.CallSite site = ApplyBootstrap.bootstrapWord(
+        java.lang.invoke.MethodHandles.lookup(), "w28pic", type);
+    java.lang.invoke.MethodHandle inv = site.dynamicInvoker();
+    Pap p0 = Pap.ofFunction(funInfo("w28-pic0", 1, 0, 1));
+    Pap p1 = Pap.ofFunction(funInfo("w28-pic1", 1, 0, 1));
+    Pap p2 = Pap.ofFunction(funInfo("w28-pic2", 1, 0, 1));
+    Fiber f = fiber();
+    int st0 = (int) inv.invokeExact(f, (Object) p0, 10L);
+    check("w28-pic-mono-ok", st0 == Abi.CONTINUE && !ApplyBootstrap.isMegamorphicForTests(site),
+        "st0=" + st0);
+    f.fuel = Abi.DEFAULT_FUEL;
+    int st1 = (int) inv.invokeExact(f, (Object) p1, 20L);
+    check("w28-pic-bi-ok", st1 == Abi.CONTINUE && !ApplyBootstrap.isMegamorphicForTests(site),
+        "st1=" + st1);
+    f.fuel = Abi.DEFAULT_FUEL;
+    int st2 = (int) inv.invokeExact(f, (Object) p2, 30L);
+    check("w28-pic-poly3-flips-to-typed-apply",
+        st2 == Abi.CONTINUE && ApplyBootstrap.isMegamorphicForTests(site) && f.w[0] == 30L,
+        "st2=" + st2 + " mega=" + ApplyBootstrap.isMegamorphicForTests(site));
+
+    // Verify drainApply parity in Pap.apply1W for 3-arg curried stack frames.
+    Info fun3 = funInfo("w28-drain3", 3, 0, 3);
+    Pap base3 = Pap.ofFunction(fun3);
+    Fiber fd = fiber();
+    fd.pushW(300L);
+    fd.pushInfo(ApplyFrame.word());
+    fd.pushW(200L);
+    fd.pushInfo(ApplyFrame.word());
+    int std = Apply.apply1W(fd, base3, 100L);
+    if (FAST_RUNTIME) {
+      check("w28-drain-1w-fast",
+          std == Abi.CONTINUE && fd.next == fun3 && fd.w[0] == 100L
+              && fd.w[1] == 200L && fd.w[2] == 300L && fd.stackDepthRefs() == 0,
+          "std=" + std + " refs=" + fd.stackDepthRefs());
+    } else {
+      check("w28-drain-1w-default",
+          std == Abi.RETURN && fd.r[0] instanceof Pap g && g.arityLeft == 2,
+          "std=" + std);
+    }
   }
 }
