@@ -1,4 +1,14 @@
 {
+  "V-opt": {
+    "negative": [
+      "V-opt.neg.opt-facts-arity.json",
+      "V-opt.neg.opt-facts-con-one-shot.json",
+      "V-opt.neg.opt-facts-on-2-2.json"
+    ],
+    "positive": [
+      "V-opt.pos.synthetic-opt-facts.json"
+    ]
+  },
   "V1.1": {
     "negative": [
       "V1.1.neg.byte-order-mark.bin",

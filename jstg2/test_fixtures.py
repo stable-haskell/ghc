@@ -21,7 +21,7 @@ SPEC = ROOT / "docs" / "spec" / "JSTG-V2.md"
 V1_BUNDLE = ROOT / "patches" / "ghc" / "corpus" / "observed" / "bundle.txt"
 NOT_FIXTURES = {"INDEX.json", "PROVENANCE.json"}
 
-RULE_ID = re.compile(r"^\*\*(V[0-9]+\.[0-9]+) —", re.MULTILINE)
+RULE_ID = re.compile(r"^\*\*(V[0-9]+\.[0-9]+|V-opt) —", re.MULTILINE)
 
 
 def spec_rules(text):
@@ -54,13 +54,15 @@ class SpecGuard(unittest.TestCase):
         self.assertGreaterEqual(len(self.rules), 25)
         self.assertLessEqual(len(self.rules), 60)
         self.assertEqual(len(self.rules), len(set(self.rules)), "a rule id is defined twice")
-        self.assertEqual({int(rule[1:].split(".")[0]) for rule in self.rules}, set(range(1, 10)))
+        numbered = [rule for rule in self.rules if rule != "V-opt"]
+        self.assertIn("V-opt", self.rules, "the Revision 4 opt-facts rule is documented")
+        self.assertEqual({int(rule[1:].split(".")[0]) for rule in numbered}, set(range(1, 10)))
         for rule in ("V1.1", "V3.4", "V6.4", "V9.4"):
             self.assertIn(rule, self.rules)
 
     def test_parser_control(self):
-        text = "**V1.1 — first.** text\n**V12.3 — second**\nprose **V2.2 — inline** only\n  **V3.3 — indented**\n**V4.4** no dash\n"
-        self.assertEqual(spec_rules(text), ["V1.1", "V12.3"])
+        text = "**V1.1 — first.** text\n**V12.3 — second**\nprose **V2.2 — inline** only\n  **V3.3 — indented**\n**V4.4** no dash\n**V-opt — facts.**\n"
+        self.assertEqual(spec_rules(text), ["V1.1", "V12.3", "V-opt"])
 
     def test_every_spec_rule_has_a_positive_and_a_negative_fixture(self):
         self.assertEqual(index_problems(load_index(), self.rules), [])

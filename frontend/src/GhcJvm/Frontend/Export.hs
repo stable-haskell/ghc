@@ -57,9 +57,10 @@ import GHC.Core.TyCon
 import GHC.Data.FastString (unpackFS)
 import GHC.Stg.Syntax
 import GHC.StgToCmm.Types (LambdaFormInfo (..))
-import GHC.Types.Basic (FunctionOrData (..), Levity (..))
+import GHC.Types.Basic (FunctionOrData (..), Levity (..), isOneShotInfo)
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
-import GHC.Types.Demand (isDeadEndAppSig)
+import GHC.Types.Cpr (CprSig (..), CprType (..), asConCpr, flatConCpr)
+import GHC.Types.Demand (isAbsDmd, isDeadEndAppSig, isStrictDmd, splitDmdSig)
 import GHC.Types.ForeignCall
   ( CCallConv (..)
   , CCallSpec (..)
@@ -67,7 +68,7 @@ import GHC.Types.ForeignCall
   , ForeignCall (..)
   , Safety (..)
   )
-import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, isExportedId)
+import GHC.Types.Id (Id, idArity, idCprSig, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idOneShotInfo, idType, isExportedId)
 import GHC.Types.Id.Info (IdDetails (..))
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
@@ -164,7 +165,7 @@ profileJ =
   obj
     [ ("profile_id", JStr "stable-ghc-9.14")
     , ("source_profile", JStr "stable-ghc-9.14")
-    , ("jstg_abi", JStr "jstg-2.2-draft")
+    , ("jstg_abi", JStr "jstg-2.3-draft")
     , ("machine_model", JStr "jvm64")
     , ("word_bits", JNum 64)
     ]
@@ -187,7 +188,7 @@ exportModule ei = case reverse (stErr final) of
       pure $
         obj
           [ ("format", JStr "jstg")
-          , ("version", JStr "2.2-draft")
+          , ("version", JStr "2.3-draft")
           , ("producer", obj [("ghc", JStr (eiGhcVersion ei)), ("frontend", JStr (eiFrontendVersion ei))])
           , ("module", obj [("unit", JStr unit), ("name", JStr modName)])
           , ("opt", JStr (eiOpt ei))
@@ -262,7 +263,7 @@ exportModule ei = case reverse (stErr final) of
           j <- topRef i
           reps <- idReps i
           rj <- rhsTop i r
-          pure (obj [("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))]), ("rhs", rj)])
+          pure (obj ([("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))]), ("rhs", rj)] ++ optFactsFields i r))
         pure (obj [("kind", JStr "bind"), ("rec", JBool isRec), ("binds", JArr binds)])
 
     topRef i = getsSt (M.lookup (key i) . stTop) >>= maybe (failWith ("top-level binder not assigned: " ++ occOf i)) pure
@@ -816,6 +817,84 @@ deadEndFieldExt i = case idLFInfo_maybe i of
     | isDeadEndAppSig (idDmdSig i) (idFunRepArity i) -> pure [("dead_end", JBool True)]
   _ -> pure []
 
+-- Note [OptFacts WHNF soundness]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The 2.3-draft @opt_facts@ keys on a @binds[]@ entry (@tag_sig@,
+-- @one_shot@, @strictness@, @cpr@) may only claim what GHC's own
+-- analysis guarantees; an unevaluated thunk must never be announced as
+-- evaluated. @tag_sig@ is therefore emitted only when WHNF is certain:
+-- a constructor RHS ('StgRhsCon') is that constructor's application, an
+-- STG closure with formals is a function (a value by construction), and
+-- 'idLFInfo_maybe' is trusted only for 'LFCon' (known constructor),
+-- 'LFReEntrant' on a function, and 'LFUnlifted' (always evaluated).
+-- 'LFThunk', 'LFUnknown', and a bare 'LFReEntrant' on a nullary closure
+-- claim nothing. Tags outside the reader's @con_tag_1..8@ vocabulary,
+-- and unboxed tuple/sum constructors (whose tag is not a case-dispatch
+-- tag), fall back to @"whnf"@. @strictness@ reuses GHC's own demand
+-- predicates ('isAbsDmd' to @"A"@, 'isStrictDmd' to @"S"@, anything else
+-- to @"L"@) and @one_shot@ reuses 'isOneShotInfo'; both ride closures
+-- only and only when the demand arity matches the closure's formal
+-- count, so the reader's V-opt arity gate can never refuse our own
+-- documents. @cpr@ is @"flat_con"@ exactly when 'idCprSig' says so.
+-- Absent facts are omitted keys, never @"unknown"@ sentinels.
+
+-- | The 2.3-draft @opt_facts@ keys for one @binds[]@ entry (pure: the
+-- tag arithmetic needs no table). See Note [OptFacts WHNF soundness].
+optFactsFields :: Id -> CgStgRhs -> [(String, J)]
+optFactsFields i r = tagField ++ cprField ++ argFields
+  where
+    tagField = maybe [] (\t -> [("tag_sig", JStr t)]) (tagSigOf i r)
+    -- The raw 'Cpr' constructors are hidden; 'asConCpr' maps both the
+    -- nested and the flat constructor form to 'Just (tag, [])', so flatness
+    -- is decided by structural equality against the 'flatConCpr' smart
+    -- constructor. A nested 'ConCpr_' (even nullary) is never "flat_con".
+    cprField =
+      let CprSig (CprType _ cpr) = idCprSig i
+       in case asConCpr cpr of
+            Just (tag, []) | cpr == flatConCpr tag -> [("cpr", JStr "flat_con")]
+            _ -> []
+    argFields = case r of
+      StgRhsClosure _ _ _ args _ _
+        | not (null args)
+        , ds <- fst (splitDmdSig (idDmdSig i))
+        , length ds == length args ->
+            [ ("one_shot", JArr (map (JBool . isOneShotInfo . idOneShotInfo) args))
+            , ("strictness", JArr (map (JStr . demandToken) ds))
+            ]
+      _ -> []
+    demandToken d
+      | isAbsDmd d = "A"
+      | isStrictDmd d = "S"
+      | otherwise = "L"
+
+-- | The @tag_sig@ value for one binder, or 'Nothing' when WHNF cannot
+-- be proven. See Note [OptFacts WHNF soundness].
+tagSigOf :: Id -> CgStgRhs -> Maybe String
+tagSigOf _ (StgRhsCon _ dc _ _ _ _) = Just (conTagName dc)
+tagSigOf i (StgRhsClosure _ _ _ args _ _) = case idLFInfo_maybe i of
+  Just (LFCon dc) -> Just (conTagName dc)
+  Just LFReEntrant {}
+    | not (null args) -> Just "whnf"
+  Just LFUnlifted {} -> Just "whnf"
+  Just LFLetNoEscape {}
+    | not (null args) -> Just "whnf"
+  Just LFThunk {} -> Nothing
+  Just (LFUnknown _) -> Nothing
+  Nothing
+    | not (null args) -> Just "whnf"
+  _ -> Nothing
+
+-- | A constructor's @tag_sig@: @con_tag_k@ inside the reader's
+-- vocabulary, @"whnf"@ otherwise. Unboxed tuple/sum constructors are
+-- values but carry no case-dispatch tag.
+conTagName :: DataCon -> String
+conTagName dc
+  | isUnboxedTupleDataCon dc || isUnboxedSumDataCon dc = "whnf"
+  | tag >= 1 && tag <= 8 = "con_tag_" ++ show tag
+  | otherwise = "whnf"
+  where
+    tag = dataConTag dc
+
 addFields :: [(String, J)] -> J -> J
 addFields fs (JObj kvs) = JObj (kvs ++ fs)
 addFields _ j = j
@@ -926,7 +1005,7 @@ exprExp mTail = \case
       pure . obj $
         [ ("e", JStr tag)
         , ("rec", JBool isRec)
-        , ("binds", JArr [obj [("binder", x), ("rhs", r)] | (x, r) <- zip binders rhss])
+        , ("binds", JArr [obj ([("binder", x), ("rhs", rj)] ++ optFactsFields i rhs) | ((i, rhs), x, rj) <- zip3 ps binders rhss])
         , ("body", bj)
         ]
     alt mTailAlt (GenStgAlt con bs r) = do

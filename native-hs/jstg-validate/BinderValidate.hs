@@ -28,7 +28,7 @@ validateBinders value = either id (const Pass) $ do
              "tycons", "version"] [] doc
   format <- field "#" "format" doc >>= text "#/format"
   version <- field "#" "version" doc >>= text "#/version"
-  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header validation prerequisite not met"
   home <- field "#" "module" doc >>= modulePair "#/module"
   items <- field "#" "bindings" doc >>= array "#/bindings"
@@ -129,7 +129,10 @@ topItem path value = do
 bindEntry :: Bool -> String -> JVal -> Check (Binder, (String, JVal))
 bindEntry top path value = do
   entry <- object path value
-  keys path ["binder", "rhs"] [] entry
+  -- Revision 4 (W22A): the 2.3-draft opt_facts keys ride a binds[] entry
+  -- next to binder/rhs. This checker owns binder identity only; the V-opt
+  -- version gate and value rules live in jstg2 and Reader.java.
+  keys path ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] entry
   bound <- field path "binder" entry >>= binder top (path ++ "/binder")
   rhs <- field path "rhs" entry
   pure (bound, (path ++ "/rhs", rhs))

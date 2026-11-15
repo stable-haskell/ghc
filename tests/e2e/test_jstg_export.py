@@ -226,5 +226,51 @@ class HeaderRecordsTheEffectiveFlagsAndProfile(unittest.TestCase):
         self.assertEqual(doc["profile"]["jstg_abi"], "jstg-" + doc["version"])
 
 
+OPT_FACT_KEYS = ("tag_sig", "one_shot", "strictness", "cpr")
+
+
+def _binds_entries(node):
+    """Every binds[] entry under node, top-level or let-nested."""
+    if isinstance(node, dict):
+        binds = node.get("binds")
+        if isinstance(binds, list):
+            for entry in binds:
+                yield entry
+        for value in node.values():
+            yield from _binds_entries(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _binds_entries(value)
+
+
+class ExportedDocumentsCarry23DraftOptFacts(unittest.TestCase):
+    """W22A Step 0: the exporter stamps 2.3-draft and populates opt_facts.
+
+    Every emitted document carries version 2.3-draft with a matching
+    profile ABI, and at least one binds[] entry carries a 2.3-draft
+    optimization fact. jstg2 validates the fresh export cleanly
+    (V-opt included)."""
+
+    C3 = CORPUS / "C3Clos.hs"
+
+    def test_emitted_version_is_2_3_draft_with_matching_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = export_one(Path(tmp), self.C3, "-O1")
+        self.assertEqual(doc["version"], "2.3-draft")
+        self.assertEqual(doc["profile"]["jstg_abi"], "jstg-2.3-draft")
+
+    def test_opt_facts_populate_and_validate_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = export_one(Path(tmp), self.C3, "-O1")
+            having = [e for e in _binds_entries(doc) if any(k in e for k in OPT_FACT_KEYS)]
+            self.assertNotEqual(having, [], "no binds[] entry carries opt_facts")
+            path = Path(tmp) / "C3Clos.jstg.json"
+            path.write_bytes(
+                json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            )
+            r = procgroup.run([sys.executable, "-m", "jstg2", str(path)], cwd=ROOT, timeout=TIMEOUT)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
