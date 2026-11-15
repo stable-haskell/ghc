@@ -281,6 +281,21 @@ public final class ByteArray {
   private final ByteArray lengthOwner;
   private final boolean frozen;
   /**
+   * W21-5: true for ordinary unpinned allocations, false when allocated
+   * pinned (freeze/thaw aliases copy the owner's value). Final, so compiled
+   * scalar loops observe it with a plain (non-volatile) load. While {@link
+   * RtsSwitchPoints#fastSingleCapNoPinOrShrink()} holds, an
+   * unpinned-at-birth array's {@code lengthOwner.pin} is provably still
+   * {@code null} (every {@code pin()} retires the folded MCS guard via
+   * {@code MutableCallSite.syncAll} <em>before</em> installing the Pin) and
+   * {@code lengthOwner.inlineLength == capacity} (only {@code shrink()} /
+   * {@code resize()} mutate the length, and both retire the guard first), so
+   * scalar ops skip all four volatile reads ({@code pin}, the two folded
+   * guard flags, {@code inlineLength}) and bound against the final {@code
+   * capacity} instead: per-byte volatile reads drop from {@code 4 -> 0}.
+   */
+  private final boolean unpinnedAtBirth;
+  /**
    * D2b: lazily installed shared monitor slot ({@code null} on unpinned
    * birth until the first {@code pin()} / monitor use, CAS-installed on the
    * {@link #lengthOwner} so {@code freeze()} aliases always synchronize on
@@ -310,6 +325,8 @@ public final class ByteArray {
     this.lengthOwner = this;
     this.inlineLength = capacity;
     this.frozen = false;
+    // W21-5: ordinary unpinned allocations are unpinned at birth.
+    this.unpinnedAtBirth = !pinned;
     // D2b: unpinned birth installs no Pin (2-object allocation); pinned
     // birth installs eagerly with pinnedAtBirth isolation.
     this.pin = pinned ? new Pin(true, alignment, true) : null;
@@ -324,6 +341,9 @@ public final class ByteArray {
     this.capacity = capacity;
     this.lengthOwner = lengthOwner;
     this.frozen = frozen;
+    // W21-5: aliases share the owner's birth state (the fast lane always
+    // consults lengthOwner.unpinnedAtBirth).
+    this.unpinnedAtBirth = lengthOwner.unpinnedAtBirth;
     // Shared lazily on lengthOwner via ensurePin(); never installed here.
     this.pin = null;
   }
@@ -451,6 +471,24 @@ public final class ByteArray {
     return lengthOwner.pin == null && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink();
   }
 
+  /**
+   * W21-5: zero-volatile-read fast-lane predicate. True when this allocation
+   * was born unpinned (final flag, plain load) and the folded
+   * single-capability + no-pin-or-shrink speculation still holds (true
+   * {@code static final} MCS invoker, C2/Graal-folded to a constant). Then
+   * {@code lengthOwner.pin} is provably still {@code null} and {@code
+   * lengthOwner.inlineLength == capacity} (final), so scalar ops skip all
+   * four volatile reads and bound against {@code capacity} directly.
+   */
+  private boolean unpinnedBirthFast() {
+    return lengthOwner.unpinnedAtBirth && RtsSwitchPoints.fastSingleCapNoPinOrShrink();
+  }
+
+  /** W21-5: test-visible birth flag (aliases report the owner's value). */
+  boolean isUnpinnedAtBirth() {
+    return lengthOwner.unpinnedAtBirth;
+  }
+
   /** W20-1: plain pin check for hoisted counted loops (1 volatile read). */
   public boolean isPinnedPlain() {
     return lengthOwner.pin != null;
@@ -495,6 +533,8 @@ public final class ByteArray {
     this.lengthOwner = this;
     this.inlineLength = byteLen;
     this.frozen = false;
+    // W21-5: wrapped limbs are ordinary unpinned heap allocations.
+    this.unpinnedAtBirth = true;
     this.pin = null;
   }
 
@@ -534,7 +574,8 @@ public final class ByteArray {
 
   /** W20-1: single-capability counted-loop gate over a hoisted view. */
   public static boolean countedLoopSingleCap(CountedLoopView v) {
-    return v.unpinned && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink();
+    // W21-5: folded single-invoker guard (C2/Graal-constant while valid).
+    return v.unpinned && RtsSwitchPoints.fastSingleCapNoPinOrShrink();
   }
 
   /**
@@ -789,6 +830,16 @@ public final class ByteArray {
    * and re-checks {@link #usePinViewLocked()}.
    */
   public byte readInt8(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar): the final
+    // unpinnedAtBirth flag plus the folded MCS guard prove pin == null and
+    // inlineLength == capacity, so bounds use the final capacity field and
+    // no volatile state is read on this path.
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 1 <= len) {
+        return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (no heapView
     // volatiles, no MemorySegment dispatch; pure shift/mask, C2 vectorizable).
     if (HEAP_WORDS_LE && singleCapWords()) {
@@ -846,6 +897,17 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 1 <= len) {
+        int wi = i >>> 3;
+        int sh = (i & 7) << 3;
+        long mask = 0xFFL << sh;
+        words[wi] = (words[wi] & ~mask) | (((v & 0xFFL)) << sh);
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] RMW (race-free: one
     // capability thread, zero concurrent pinners/shrinkers; C2 unrollable).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
@@ -913,6 +975,13 @@ public final class ByteArray {
   }
 
   public short readInt16(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 2 <= len) {
+        return load16Heap(words, i);
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane.
     if (HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -961,6 +1030,14 @@ public final class ByteArray {
   }
 
   public void writeInt16(int i, short v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 2 <= len) {
+        store16Heap(words, i, v);
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1018,6 +1095,13 @@ public final class ByteArray {
   }
 
   public int readInt32(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 4 <= len) {
+        return load32Heap(words, i);
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane.
     if (HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1066,6 +1150,14 @@ public final class ByteArray {
   }
 
   public void writeInt32(int i, int v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 4 <= len) {
+        store32Heap(words, i, v);
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (race-free RMW).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1123,6 +1215,16 @@ public final class ByteArray {
   }
 
   public long readInt64(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          return words[i >>> 3];
+        }
+        return load64Heap(words, i);
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane: direct laload
     // for 8-byte aligned Int64/Word64, words[] composition otherwise.
     if (HEAP_WORDS_LE && singleCapWords()) {
@@ -1175,6 +1277,18 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          words[i >>> 3] = v;
+        } else {
+          store64Heap(words, i, v);
+        }
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (direct saload
     // for aligned, words[] RMW otherwise; race-free under single-cap).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
@@ -1238,6 +1352,13 @@ public final class ByteArray {
   }
 
   public float readFloat(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 4 <= len) {
+        return Float.intBitsToFloat(load32Heap(words, i));
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (raw bits).
     if (HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1286,6 +1407,14 @@ public final class ByteArray {
   }
 
   public void writeFloat(int i, float v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 4 <= len) {
+        store32Heap(words, i, Float.floatToRawIntBits(v));
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (raw bits).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1343,6 +1472,16 @@ public final class ByteArray {
   }
 
   public double readDouble(int i) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 8 <= len) {
+        if ((i & 7) == 0) {
+          return Double.longBitsToDouble(words[i >>> 3]);
+        }
+        return Double.longBitsToDouble(load64Heap(words, i));
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (raw bits).
     if (HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;
@@ -1394,6 +1533,19 @@ public final class ByteArray {
   }
 
   public void writeDouble(int i, double v) {
+    // W21-5: unpinned-at-birth zero-volatile lane (0 ldar; see readInt8).
+    if (!frozen && HEAP_WORDS_LE && unpinnedBirthFast()) {
+      int len = capacity;
+      if (i >= 0 && (long) i + 8 <= len) {
+        long bits = Double.doubleToRawLongBits(v);
+        if ((i & 7) == 0) {
+          words[i >>> 3] = bits;
+        } else {
+          store64Heap(words, i, bits);
+        }
+        return;
+      }
+    }
     // W20-1: single-capability zero-volatile words[] lane (raw bits).
     if (!frozen && HEAP_WORDS_LE && singleCapWords()) {
       int len = lengthOwner.inlineLength;

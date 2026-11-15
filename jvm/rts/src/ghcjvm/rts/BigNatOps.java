@@ -5972,6 +5972,13 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    // W21-5: O(1) small-vs-wide quot: 0 <= a < m (m > 0) truncates to IS(0)
+    // with zero copy and zero division. Negative a/m keep exact sign rules
+    // on the slow path.
+    if (isSmallVsWide(ca, cb)) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -6064,6 +6071,13 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
+    // W21-5: O(1) small-vs-wide div: 0 <= a < m (m > 0) floors to IS(0)
+    // with zero copy and zero division. Negative a/m keep exact sign rules
+    // on the slow path.
+    if (isSmallVsWide(ca, cb)) {
+      f.r[0] = newIS(f, 0L, infoIS);
+      return true;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -6102,49 +6116,80 @@ public final class BigNatOps {
   }
 
   /**
+   * W21-5: $O(1)$ small-vs-wide condition for {@code integerMod} / {@code
+   * integerRem} / {@code integerDiv} / {@code integerQuot} (and the {@code
+   * QuotRem} / {@code DivMod} pairs): true exactly when {@code 0 <= a < m}
+   * with {@code m > 0}, proven by canonical limb length alone with zero
+   * division, zero copy, and no {@code new Con[2]}. Covers both a
+   * non-negative {@code IS} dividend against a positive {@code IP} modulus
+   * (any multi-limb {@code m} exceeds every {@code IS}; a single-limb
+   * {@code m} compares unsigned against the dividend) and the
+   * positive-{@code IP} vs positive-{@code IP} case (fewer effective limbs,
+   * or equal limbs with a smaller top limb, read via direct {@code words[]}
+   * {@code laload}). Negative {@code a} or negative/zero {@code m} always
+   * return false so {@code divMod} (floor) vs {@code quotRem} (truncation)
+   * sign rules stay exact on the slow path: e.g. {@code mod(3, -5) == -2}
+   * and {@code rem(-3, 5) == -3} never take this lane.
+   */
+  static boolean isSmallVsWide(Con ca, Con cb) {
+    if (ca == null || cb == null || ca.info == null || cb.info == null) {
+      return false;
+    }
+    // m must be a positive IP with non-zero magnitude.
+    if (!(cb instanceof Con.R1 rb) || cb.info.tag != 2 || !(rb.r0 instanceof ByteArray bm)) {
+      return false;
+    }
+    int bn = effLen(bm, bm.length() >>> 3);
+    if (bn == 0) {
+      return false; // m == 0: divisor-zero refusal on the slow path.
+    }
+    long[] mw = bm.wordsIfUnpinned();
+    if (ca instanceof Con.W1 w) {
+      // IS dividend: must be non-negative (tag 1).
+      if (ca.info.tag != 1) {
+        return false;
+      }
+      long x = w.w0;
+      if (x < 0L) {
+        return false;
+      }
+      if (bn >= 2) {
+        return true; // m >= 2^64 > x for every non-negative IS x.
+      }
+      long m0 = mw != null ? mw[0] : bm.readInt64(0);
+      return Long.compareUnsigned(x, m0) < 0;
+    }
+    if (ca instanceof Con.R1 ra && ca.info.tag == 2 && ra.r0 instanceof ByteArray ba) {
+      int an = effLen(ba, ba.length() >>> 3);
+      if (an == 0) {
+        return false;
+      }
+      if (an < bn) {
+        return true;
+      }
+      if (an == bn) {
+        long[] aw = ba.wordsIfUnpinned();
+        long aTop = aw != null ? aw[an - 1] : ba.readInt64((an - 1) << 3);
+        long mTop = mw != null ? mw[bn - 1] : bm.readInt64((bn - 1) << 3);
+        return Long.compareUnsigned(aTop, mTop) < 0;
+      }
+    }
+    return false;
+  }
+
+  /**
    * W20-1: $O(1)$ canonical limb-count + top-limb fast path for
    * {@code integerMod}/{@code integerRem}/{@code integerQuotRem}/
    * {@code integerDivMod} when {@code 0 <= a < m} (both positive {@code IP}):
    * returns {@code a} directly with no {@code new Con[2]} and no division.
-   * Reads top limbs via direct {@code words[]} ({@code laload}).
+   * W21-5: condition widened to {@link #isSmallVsWide} (non-negative {@code
+   * IS} vs positive {@code IP} included). Reads top limbs via direct {@code
+   * words[]} ({@code laload}).
    */
   static boolean fastModReturnA(Fiber f, Con ca, Con cb) {
-    if (!(ca instanceof Con.R1 ra) || !(cb instanceof Con.R1 rb)) {
-      return false;
-    }
-    if (ca.info == null || cb.info == null || ca.info.tag != 2 || cb.info.tag != 2) {
-      return false;
-    }
-    if (!(ra.r0 instanceof ByteArray ba) || !(rb.r0 instanceof ByteArray bm)) {
-      return false;
-    }
-    int an = ba.length() >>> 3;
-    int bn = bm.length() >>> 3;
-    if (an == 0 || bn == 0) {
-      return false;
-    }
-    long[] aw = ba.wordsIfUnpinned();
-    long[] mw = bm.wordsIfUnpinned();
-    while (an > 0 && (aw != null ? aw[an - 1] : ba.readInt64((an - 1) << 3)) == 0L) {
-      an--;
-    }
-    while (bn > 0 && (mw != null ? mw[bn - 1] : bm.readInt64((bn - 1) << 3)) == 0L) {
-      bn--;
-    }
-    if (an == 0 || bn == 0) {
-      return false;
-    }
-    if (an < bn) {
+    if (isSmallVsWide(ca, cb)) {
       f.r[0] = ca;
       return true;
-    }
-    if (an == bn) {
-      long aTop = aw != null ? aw[an - 1] : ba.readInt64((an - 1) << 3);
-      long mTop = mw != null ? mw[bn - 1] : bm.readInt64((bn - 1) << 3);
-      if (Long.compareUnsigned(aTop, mTop) < 0) {
-        f.r[0] = ca;
-        return true;
-      }
     }
     return false;
   }
@@ -6171,6 +6216,19 @@ public final class BigNatOps {
     Con c = new Con.R1(infoIP, ba);
     chargeCon(f, infoIP);
     return c;
+  }
+
+  /**
+   * W21-5: {@code (2 :: Integer) ^ k} bit-shift intrinsic for {@code k >= 0}:
+   * single-allocation power of two, {@code IS(1L << k)} when {@code 0 <= k <
+   * 62}, else a single-{@code IP} limb allocation with {@code 1L << (k &
+   * 63)} at limb {@code k >>> 6}. Returns {@code null} for {@code k < 0}
+   * (the caller falls back to the generic {@code (^)} squaring loop).
+   * Replaces the 12-step generic squaring loop for the {@code base == 2}
+   * case with one allocation and zero multiplies.
+   */
+  public static Con pow2(Fiber f, long k, Info infoIS, Info infoIP) {
+    return pow2Integer(f, 2L, k, infoIS, infoIP);
   }
 
   /**
@@ -6304,9 +6362,9 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    if (ca instanceof Con.R1 && cb instanceof Con.R1
-        && ca.info != null && cb.info != null && ca.info.tag == 2 && cb.info.tag == 2
-        && fastModReturnA(f, ca, cb)) {
+    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
+    // non-negative IS vs positive IP too), so call it directly.
+    if (fastModReturnA(f, ca, cb)) {
       // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
       f.r[1] = f.r[0];
       f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
@@ -6364,9 +6422,9 @@ public final class BigNatOps {
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
     Con cb = unwrapEvaluatedCon(b);
-    if (ca instanceof Con.R1 && cb instanceof Con.R1
-        && ca.info != null && cb.info != null && ca.info.tag == 2 && cb.info.tag == 2
-        && fastModReturnA(f, ca, cb)) {
+    // W21-5: shape checks live in fastModReturnA/isSmallVsWide (now covering
+    // non-negative IS vs positive IP too), so call it directly.
+    if (fastModReturnA(f, ca, cb)) {
       // W20-1: O(1) divMod fast path for 0 <= a < m (q = 0, r = a).
       f.r[1] = f.r[0];
       f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
@@ -8440,6 +8498,29 @@ public final class BigNatOps {
       acc = step.apply(acc, b[i] & 0xFFL);
     }
     return acc;
+  }
+
+  /**
+   * W21-5: the {@code integerToStringBytes#} primop box. The exact ASCII
+   * bytes {@link #integerToStringBytes(Object)} would render (including
+   * {@code '-'} for negatives), wrapped in an ordinary unpinned {@code
+   * ByteArray}; an empty array for invalid inputs (unevaluated thunks,
+   * non-canonical backings, oversized limbs) so the fused consumer loop can
+   * test {@code sizeofByteArray#} for emptiness and take the slow {@code
+   * [Char]} leg without forcing anything here. Never returns null and never
+   * forces {@code n}: a snapshot peek only, exactly like {@code
+   * integerToStringBytes}.
+   */
+  public static ByteArray integerToStringBytesBoxed(Object n) {
+    byte[] b = integerToStringBytes(n, Integer.MAX_VALUE);
+    if (b == null) {
+      return new ByteArray(0);
+    }
+    ByteArray out = new ByteArray(b.length);
+    for (int i = 0; i < b.length; i++) {
+      out.writeInt8(i, b[i]);
+    }
+    return out;
   }
 
   /**

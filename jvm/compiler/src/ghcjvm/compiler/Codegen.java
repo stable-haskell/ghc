@@ -134,6 +134,15 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_Object, CD_long, CD_long);
   static final MethodTypeDesc MT_S0_RELEASE = MethodTypeDesc.of(CD_int, CD_long, CD_long);
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
+  static final ClassDesc CD_BA_VIEW = ClassDesc.of("ghcjvm.rts.ByteArray$CountedLoopView");
+  static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
+  static final MethodTypeDesc MT_COUNTED_LOOP_VIEW =
+      MethodTypeDesc.of(CD_BA_VIEW, CD_BA);
+  static final MethodTypeDesc MT_INDEX_WORD8_HOISTED =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_BA_VIEW, CD_long);
+  static final MethodTypeDesc MT_WRITE_WORD8_HOISTED =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_BA_VIEW, CD_long, CD_long);
   static final ClassDesc CD_SCHEDULER = ClassDesc.of("ghcjvm.rts.Scheduler");
   static final MethodTypeDesc MT_SCHEDULER_ENABLED_CAPABILITIES =
       MethodTypeDesc.of(CD_ADDR, CD_FIBER);
@@ -1911,6 +1920,15 @@ final class Codegen {
      * elsewhere (no lane forwarding).
      */
     List<String> loopParamKeys = null;
+    /**
+     * W21-5: counted-loop hoisted view (plus the loop-carried array local
+     * it was hoisted from). Set once per top-level method by
+     * {@link Codegen#maybeHoistCountedLoop} for self-recursive
+     * single-{@code ByteArray} loops; both stay null otherwise, and the
+     * byte-primop sites fall back to the legacy lanes.
+     */
+    Local countedLoopView = null;
+    Local countedLoopArray = null;
     /**
      * Intra-method self-recursive join backedge (W3-2): the key of the
      * recursive join whose body this method emits, or null outside a join
@@ -4325,6 +4343,15 @@ final class Codegen {
     m.loopParams = params;
     m.loopLabel = spec.label;
     m.loopArity = cl.args().size();
+    if (sub == null) {
+      // W21-5: whole-function fast-path preludes. Each emits a fast path
+      // plus a slow label and falls through to the legacy body below when
+      // taken; all fail closed. The counted-loop view hoists ahead of the
+      // loop head (backedges target the head, so it runs once per call).
+      BigNatIntrinsic.tryEmitPow2(this, doc, fn, cl, m);
+      BigNatIntrinsic.tryEmitShowLength(this, doc, fn, cl, m);
+      maybeHoistCountedLoop(fn, cl, m);
+    }
     m.cb.labelBinding(m.loopHead);
     if (sub == null) {
       BigNatIntrinsic.emitFastPathIfApplicable(this, doc.unit(), doc.module(), fn, cl, m);
@@ -7991,6 +8018,27 @@ final class Codegen {
         ? ComprehensionSumLowering.rewriteLet(let, doc.constructors(),
             RegionEscapeLowering.scopeKeys(m))
         : let;
+    // W21-5: speculative unboxed IS loop (strict Integer tail loops run
+    // their accumulator/index in long registers with exact overflow deopt
+    // to the kept boxed loop). Total and fail-closed like the pass above;
+    // runs after it so an already-fused comprehension loop is never
+    // re-matched (the IS recognizer only fires on boxed Integer updates).
+    LetE specFused = SpeculativeIsLoopLowering.isEnabled()
+        ? SpeculativeIsLoopLowering.rewriteLet(fused, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m))
+        : fused;
+    // W21-5: strict foldl'-over-show consumer fusion (pure JSTG rewrite,
+    // fail-closed): a foldl' whose list is a recognized show producer with a
+    // provably nil tail becomes a recursive byte-index loop over
+    // integerToStringBytes# with the consumer applied per byte (no Con.R2
+    // spine). Runs after the speculative loop pass so an already-fused
+    // register loop is never re-matched (the fused loop has no foldl'
+    // shape); both passes are fail-closed, so either order preserves
+    // non-matching shapes exactly.
+    LetE foldFused = FoldShowLowering.isEnabled()
+        ? FoldShowLowering.rewriteLet(specFused, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m))
+        : specFused;
     // W20-6: fuse single-use staged unknown applications (let p1 =
     // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
     // region analysis, so the fused shape is what escape analysis and
@@ -7998,7 +8046,7 @@ final class Codegen {
     // joins, the loop function) keep their exact-arity calls.
     Expr fusedRoot =
         PapCoalesce.coalesceLets(
-            fused,
+            foldFused,
             key ->
                 m.fns.containsKey(key)
                     || m.joins.containsKey(key)
@@ -12956,6 +13004,11 @@ final class Codegen {
     if (tryConstDiv(op, spec, k, m, slot)) {
       return;
     }
+    // W21-5: counted-loop byte lane over the preheader-hoisted view
+    // (zero-volatile words[] call, exact legacy fallback).
+    if (tryCountedLoopByteOp(op, k, m, slot)) {
+      return;
+    }
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {
@@ -13581,11 +13634,272 @@ final class Codegen {
    * vectorizable/loop-unrollable) and fall back to the exact D2 locked body
    * on any doubt. {@code lazy heapView} stays allocated only for
    * multi-capability / unaligned / FFM callers.
+   *
+   * <p>W21-5: counted-loop hoist classification (replaces the dead W20-1
+   * {@code countedLoopHoistNote} string).
+   * {@code countedLoopHoistNote} string). True when {@code fn}/{@code cl}
+   * is a top-level self-recursive loop over exactly one lifted {@code
+   * ByteArray} formal with no void formals whose body applies a byte-array
+   * scalar primop: every direct self-call threads the array formal at its
+   * own index (so the loop-head slot always holds the same array), which
+   * lets {@link #maybeHoistCountedLoop} float one {@code countedLoopView}
+   * allocation to the loop preheader while the byte-primop sites select
+   * the zero-volatile {@code words[]} lane with a legacy fallback. Total
+   * and fail-closed: shadowing, multiple arrays, void formals, and
+   * non-conforming call shapes all refuse.
    */
-  static String countedLoopHoistNote() {
-    return "W20-1: hoist ByteArray.countedLoopView(ba);"
-        + " guard with countedLoopSingleCap(view);"
-        + " words[] shift/mask lane, heapView lazily allocated";
+  static boolean isCountedByteLoopFn(Ident fn, Closure cl) {
+    try {
+      if (fn == null || cl == null || cl.args() == null) {
+        return false;
+      }
+      String selfKey = fn.key();
+      String arrayKey = null;
+      int arrayIdx = -1;
+      List<Binder> formals = cl.args();
+      for (int i = 0; i < formals.size(); i++) {
+        Binder b = formals.get(i);
+        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+          return false;
+        }
+        if (Rep.LIFTED.equals(b.reps().get(0))) {
+          if (arrayKey != null) {
+            return false;
+          }
+          arrayKey = b.id().key();
+          arrayIdx = i;
+        }
+      }
+      if (arrayKey == null) {
+        return false;
+      }
+      return scanCountedBody(cl.body(), selfKey, arrayKey, arrayIdx,
+          formals.size(), new java.util.HashSet<>(), false);
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** Byte-array scalar primops eligible for the hoisted view lane. */
+  private static final java.util.Set<String> COUNTED_BYTE_PRIMOPS =
+      java.util.Set.of("readWord8Array#", "writeWord8Array#");
+
+  private static boolean scanCountedBody(Expr e, String selfKey, String arrayKey,
+      int arrayIdx, int arity, java.util.Set<String> shadowed, boolean nestedFn) {
+    // found[0]: a direct self-call threading the array; found[1]: a
+    // hoist-eligible byte primop. Both are required: no loop, or no
+    // primop sites, means no hoist.
+    boolean[] found = new boolean[] {false, false};
+    if (!walkCounted(e, selfKey, arrayKey, arrayIdx, arity, shadowed, nestedFn, found)) {
+      return false;
+    }
+    return found[0] && found[1];
+  }
+
+  private static boolean walkCounted(Expr e, String selfKey, String arrayKey,
+      int arrayIdx, int arity, java.util.Set<String> shadowed, boolean nestedFn,
+      boolean[] found) {
+    if (e == null) {
+      return true;
+    }
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(selfKey)) {
+        if (!nestedFn) {
+          found[0] = true;
+          if (a.args().size() != arity) {
+            return false;
+          }
+          Arg at = a.args().get(arrayIdx);
+          if (!(at instanceof VarArg v) || !v.id().key().equals(arrayKey)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    if (e instanceof OpE o) {
+      if ("primop".equals(o.op().k()) && COUNTED_BYTE_PRIMOPS.contains(o.op().name())) {
+        found[1] = true;
+      }
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (!walkCounted(c.scrut(), selfKey, arrayKey, arrayIdx, arity, shadowed, nestedFn, found)) {
+        return false;
+      }
+      for (Alt alt : c.alts()) {
+        java.util.Set<String> under = new java.util.HashSet<>(shadowed);
+        if (c.binder() != null) {
+          under.add(c.binder().id().key());
+        }
+        if (alt.binders() != null) {
+          for (Binder bd : alt.binders()) {
+            under.add(bd.id().key());
+          }
+        }
+        if (!walkCounted(alt.rhs(), selfKey, arrayKey, arrayIdx, arity, under, nestedFn, found)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      java.util.Set<String> under = new java.util.HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        String bk = b.binder().id().key();
+        if (bk.equals(selfKey) || bk.equals(arrayKey)) {
+          return false;
+        }
+        under.add(bk);
+      }
+      boolean innerFn = nestedFn;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          innerFn = true;
+          java.util.Set<String> scope = new java.util.HashSet<>(under);
+          for (Ident v : cl.free()) {
+            scope.add(v.key());
+          }
+          for (Binder a : cl.args()) {
+            if (a.id().key().equals(selfKey) || a.id().key().equals(arrayKey)) {
+              return false;
+            }
+            scope.add(a.id().key());
+          }
+          if (!walkCounted(cl.body(), selfKey, arrayKey, arrayIdx, arity, scope, true, found)) {
+            return false;
+          }
+        }
+      }
+      return walkCounted(l.body(), selfKey, arrayKey, arrayIdx, arity, under, innerFn, found);
+    }
+    if (e instanceof TickE t) {
+      return walkCounted(t.body(), selfKey, arrayKey, arrayIdx, arity, shadowed, nestedFn, found);
+    }
+    return true;
+  }
+
+  /** W21-5: hoisted counted-loop views installed by {@link #maybeHoistCountedLoop}. */
+  static long countedLoopHoists = 0;
+
+  /**
+   * W21-5: loop-preheader hoist for classified counted loops. Hoists one
+   * {@code ByteArray.countedLoopView(array)} allocation ahead of the loop
+   * head (backedges target the head, so the hoist runs once per call) and
+   * records the view plus the array local on the method for the
+   * byte-primop sites. The hoist tolerates a non-{@code ByteArray} actual
+   * argument: the view folds to {@code null} and every site takes the
+   * legacy lane, preserving crash behavior bit-for-bit (the reference
+   * lane would raise at the first primop instead).
+   */
+  private void maybeHoistCountedLoop(Ident fn, Closure cl, Method m) throws Failure {
+    if (!isCountedByteLoopFn(fn, cl)) {
+      return;
+    }
+    String arrayKey = null;
+    for (Binder b : cl.args()) {
+      if (Rep.LIFTED.equals(b.reps().get(0))) {
+        arrayKey = b.id().key();
+      }
+    }
+    if (arrayKey == null) {
+      return;
+    }
+    Local arr;
+    try {
+      arr = m.local(new Ident(arrayKey, "", null, null, "", arrayKey, "", -1));
+    } catch (Failure e) {
+      return;
+    }
+    if (!arr.ref()) {
+      return;
+    }
+    CodeBuilder cb = m.cb;
+    Local view = m.alloc(true);
+    m.countedLoopArray = arr;
+    m.countedLoopView = view;
+    Label isBa = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.aload(arr.slot());
+    cb.instanceOf(CD_BA);
+    cb.ifeq(isBa);
+    cb.aload(arr.slot());
+    cb.checkcast(CD_BA);
+    cb.invokestatic(CD_BA, "countedLoopView", MT_COUNTED_LOOP_VIEW);
+    cb.goto_(done);
+    cb.labelBinding(isBa);
+    cb.aconst_null();
+    cb.labelBinding(done);
+    cb.astore(view.slot());
+    countedLoopHoists++;
+  }
+
+  /**
+   * W21-5: counted-loop byte-primop lane. When the method carries a hoisted
+   * view and the array operand is the hoisted array local, emit the
+   * view-guarded {@code words[]} call with exact legacy fallback;
+   * otherwise return false so the generic lane runs.
+   */
+  private boolean tryCountedLoopByteOp(OpE op, Cont k, Method m, ChainSlot slot)
+      throws Failure {
+    String name = op.op().name();
+    boolean isRead = name.equals("readWord8Array#");
+    if (!isRead && !name.equals("writeWord8Array#")) {
+      return false;
+    }
+    if (m.countedLoopView == null || m.countedLoopArray == null) {
+      return false;
+    }
+    int want = isRead ? 2 : 3;
+    if (op.args().size() != want) {
+      return false;
+    }
+    Val arr = argVal(op.args().get(0), m);
+    if (arr.local() == null || !arr.local().ref()
+        || arr.local().slot() != m.countedLoopArray.slot()) {
+      return false;
+    }
+    Val idx = wordOperand(op.args().get(1), m);
+    if (idx == null) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    cb.aload(arr.local().slot());
+    cb.aload(m.countedLoopView.slot());
+    cb.lload(idx.local().slot());
+    if (isRead) {
+      cb.invokestatic(CD_BA_OPS, "indexWord8Hoisted", MT_INDEX_WORD8_HOISTED);
+      Local res = m.alloc(false);
+      cb.lstore(res.slot());
+      deliver(List.of(new Val(res, null)), k, m, slot);
+    } else {
+      Val val = wordOperand(op.args().get(2), m);
+      if (val == null) {
+        return false;
+      }
+      cb.lload(val.local().slot());
+      cb.invokestatic(CD_BA_OPS, "writeWord8Hoisted", MT_WRITE_WORD8_HOISTED);
+      deliver(List.of(), k, m, slot);
+    }
+    return true;
+  }
+
+  /**
+   * A word-lane operand: an unboxed local, or a literal materialized into
+   * a fresh temp (mirroring the generic primop lane). Null on any doubt.
+   */
+  private Val wordOperand(Arg a, Method m) throws Failure {
+    Val v = argVal(a, m);
+    if (v.local() != null) {
+      return v.local().ref() ? null : v;
+    }
+    if (v.word() == null) {
+      return null;
+    }
+    Local t = m.alloc(false);
+    m.cb.ldc(v.word());
+    m.cb.lstore(t.slot());
+    return new Val(t, null);
   }
 
   /**
@@ -13596,6 +13910,9 @@ final class Codegen {
    * {@link BigNatIntrinsic#isSpeculativeLoopAccum} and lower the accumulator
    * to an unboxed {@code long} register with overflow deopt to heap
    * {@code Integer} (same predicate as the per-op IS speculation).
+   *
+   * <p>W21-5: wired. {@link SpeculativeIsLoopLowering} consults this hook
+   * for every update operator when validating a loop candidate.
    */
   static boolean isSpeculativeIsLoopOp(String fnName) {
     return BigNatIntrinsic.isSpeculativeLoopAccum(fnName);
@@ -13605,8 +13922,16 @@ final class Codegen {
    * W20-1: ASCII {@code byte[]} show consumer fusion hook. {@code length}
    * over {@code show (n :: Integer)} folds to
    * {@code BigNatOps.integerShowLength}, and strict {@code foldl'} char-folds
-   * scan {@code BigNatOps.integerToStringBytes} via
-   * {@code BigNatOps.foldShowBytes} with no {@code Con.R2} {@code (:)} cells.
+   * scan the {@code integerToStringBytes#} primop box via
+   * {@link FoldShowLowering} with no {@code Con.R2} {@code (:)} cells
+   * (the {@code BigNatOps.foldShowBytes} entry serves the same byte scan to
+   * direct Java callers with a {@code AsciiStep} step).
+   *
+   * <p>W21-5: wired. The show-producer match in
+   * {@code BigNatIntrinsic.showProducerArg} consults this hook, the
+   * {@code length}-of-{@code show} prelude emits the fused call, and the
+   * {@code foldl'}-over-{@code show} consumer loop rewrites in
+   * {@code letInline} through {@link FoldShowLowering}.
    */
   static boolean isShowFusionOp(String fnName) {
     return BigNatIntrinsic.isShowFusionOp(fnName);

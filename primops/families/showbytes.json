@@ -1,0 +1,12 @@
+{
+  "claims": {
+    "IntegerToStringBytesOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "showbytes",
+  "java_class": "ShowBytesFamily",
+  "schema_version": 1
+}
