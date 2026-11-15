@@ -293,7 +293,7 @@ rhsErr _ = Left "rhs is not an object"
 -- closed @binder@\/@rhs@ pair.
 bindErr :: JVal -> Either String ()
 bindErr (JObj kvs) = do
-  closedKeys ["binder", "rhs"] [] kvs
+  closedKeys ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] kvs
   binder <- getKey "binder" kvs
   case binder of
     JObj bkvs -> binderErr bkvs

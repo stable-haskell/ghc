@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, Revision 3: 2.2-draft, also accepting 2.1-draft and pre-Revision-2 2.0-draft).
+"""Validator for JSTG v2 module documents (docs/spec/JSTG-V2.md, Revision 4: 2.3-draft with opt_facts, also accepting 2.2-draft, 2.1-draft and pre-Revision-2 2.0-draft).
 
 validate(data) checks, in this order, and stops after the first phase that
 finds anything:
@@ -506,6 +506,24 @@ R = canonical.rendering
 # empty-alts shape and the dead_end key (V6.4'c version gate).
 PRE_2_2_VERSIONS = frozenset(("2.0-draft", "2.1-draft"))
 
+# Revision 4 (W22A): the 2.3-draft optimization facts on a binds[] entry.
+OPT_FACT_KEYS = ("tag_sig", "one_shot", "strictness", "cpr")
+TAG_SIGS = frozenset(
+    (
+        "unknown",
+        "whnf",
+        "con_tag_1",
+        "con_tag_2",
+        "con_tag_3",
+        "con_tag_4",
+        "con_tag_5",
+        "con_tag_6",
+        "con_tag_7",
+        "con_tag_8",
+    )
+)
+CPRS = frozenset(("none", "flat_con"))
+
 
 def _local_binders(rhs, path, out):
     """Append (binder, path) for the binders of a right-hand side, in the pre-order of section 4."""
@@ -592,6 +610,7 @@ class _Semantics:
                 self.reps(bind["binder"]["reps"], path + "/binder/reps")
                 self.local_ordinals(bind["rhs"], path + "/rhs")
                 self.rhs(bind["rhs"], path + "/rhs", top=True)
+                self.opt_facts(bind, path)
         self.tables()
         self.externals()
         self.exact_features()
@@ -775,6 +794,54 @@ class _Semantics:
         self.enter(rhs["args"])
         self.expr(rhs["body"], path + "/body")
         self.leave(rhs["args"])
+
+    def opt_facts(self, bind, path):
+        """V-opt (Revision 4, W22A): the 2.3-draft optimization facts on
+        one binds[] entry, mirroring Reader.java. The keys are refused on
+        older documents; every present value is validated strictly:
+        tag_sig/cpr enums, booleans-only one_shot, S/L/A strictness, and
+        lengths exactly matching the closure argument count (closure RHS
+        only; one_shot/strictness on a constructor RHS is refused)."""
+        present = [key for key in OPT_FACT_KEYS if key in bind]
+        if not present:
+            return
+        if self.doc["version"] != "2.3-draft":
+            for key in present:
+                self.add(
+                    "V-opt",
+                    path + "/" + key,
+                    f"{key} is present on version {self.doc['version']}; the key needs 2.3-draft",
+                )
+            return
+        rhs = bind["rhs"]
+        if "tag_sig" in bind and bind["tag_sig"] not in TAG_SIGS:
+            self.add("V-opt", path + "/tag_sig", f"unknown tag_sig {bind['tag_sig']!r}")
+        if "cpr" in bind and bind["cpr"] not in CPRS:
+            self.add("V-opt", path + "/cpr", f"unknown cpr {bind['cpr']!r}")
+        for key in ("one_shot", "strictness"):
+            if key not in bind:
+                continue
+            if rhs["kind"] != "closure":
+                self.add(
+                    "V-opt",
+                    path + "/" + key,
+                    f"{key} on a {rhs['kind']} right-hand side needs a closure RHS",
+                )
+                continue
+            values = bind[key]
+            if key == "one_shot":
+                if any(value is not True and value is not False for value in values):
+                    self.add("V-opt", path + "/one_shot", "one_shot holds non-boolean entries")
+                    continue
+            elif any(value != "S" and value != "L" and value != "A" for value in values):
+                self.add("V-opt", path + "/strictness", "strictness holds tokens outside S/L/A")
+                continue
+            if len(values) != len(rhs["args"]):
+                self.add(
+                    "V-opt",
+                    path + "/" + key,
+                    f"{key} has length {len(values)} but the closure has {len(rhs['args'])} arguments",
+                )
 
     def use_constructor(self, ident, path):
         self.used_constructors.setdefault(R(ident), (ident, path))
@@ -974,6 +1041,7 @@ class _Semantics:
             self.enter(binders)
         for k, bind in enumerate(binds):
             self.rhs(bind["rhs"], f"{path}/binds/{k}/rhs")
+            self.opt_facts(bind, f"{path}/binds/{k}")
         if not expr["rec"]:
             self.enter(binders)
         self.expr(expr["body"], path + "/body")

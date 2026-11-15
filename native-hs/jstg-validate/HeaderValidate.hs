@@ -27,7 +27,7 @@ topKeys :: [String]
 topKeys = ["bindings", "constructors", "externals", "format", "interface", "module",
            "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"]
 versions :: [JVal]
-versions = map JStr ["2.0-draft", "2.1-draft", "2.2-draft"]
+versions = map JStr ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"]
 
 validateHeader :: JVal -> Verdict
 validateHeader input = either id id $ do

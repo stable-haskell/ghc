@@ -31,7 +31,7 @@ validateLiterals value = either id id $ do
                     "tycons", "version"] [] value
   format <- textField "#" "format" doc
   version <- textField "#" "version" doc
-  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft"])
+  ensure (format == "jstg" && version `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"])
     "#: schema/header prerequisite not met"
   tasks <- children Item "#" "bindings" doc
   errors <- walk [] tasks
@@ -58,7 +58,7 @@ inspect (Item, path, value) = do
       pure ([], bs)
     _ -> uncovered (path ++ ": unknown item kind " ++ tag)
 inspect (Binding, path, value) = do
-  obj <- node path ["binder", "rhs"] [] value
+  obj <- node path ["binder", "rhs"] ["tag_sig", "one_shot", "strictness", "cpr"] value
   r <- child Rhs path "rhs" obj
   pure ([], [r])
 inspect (Rhs, path, value) = do

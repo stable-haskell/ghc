@@ -192,7 +192,19 @@ public final class Jstg {
   public sealed interface Rhs permits Closure, ConRhs {}
 
   /** {@code typeReps} is the result type's representation (spec V5.3), or null when the document gives none. {@code deadEnd} is the Revision 3 dead-end claim (spec V6.4'), false when the document carries no key. */
-  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps, boolean deadEnd) implements Rhs {}
+  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps, boolean deadEnd) implements Rhs {
+    /**
+     * Wave 22A (ISO-03): true for GHC's demand/cardinality {@code
+     * "single-entry"} marker on a 0-argument closure (a thunk). The marker
+     * alone authorizes nothing: {@link SingleEntryThunkLowering} must
+     * additionally prove local non-recursive single-use with no heap
+     * escape and no multi-shot continuation capture before the compiler
+     * may drop the update frame.
+     */
+    public boolean isSingleEntryThunk() {
+      return args.isEmpty() && "single-entry".equals(update);
+    }
+  }
 
   /**
    * Constructor RHS. {@code ticks} is empty when absent; otherwise the non-empty

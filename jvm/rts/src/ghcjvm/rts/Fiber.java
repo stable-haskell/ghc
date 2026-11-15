@@ -2398,6 +2398,46 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 22A promotion of the proven ISO-02a winner: grant for a
+   * depth-bounded direct cross-function tail call {@code f -> g} (ADR
+   * 0012 §§3–4). Returns true and consumes one unit of {@link
+   * Capability#tailBudget} plus one unit of fuel when the mounted (or
+   * scheduler-resolved) capability holds budget, fuel remains, and no
+   * owner inbox work is pending, so at most {@link
+   * Capability#TAIL_BUDGET} {@code $direct} tail frames nest between two
+   * dispatcher iterations (INV-STACK-001/004/005: no {@code
+   * StackOverflowError} on unbounded mutual tail recursion). Otherwise
+   * returns false and the caller takes the exact {@code Abi.CONTINUE}
+   * bounce path unchanged (which re-arms the budget at the next
+   * dispatcher iteration).
+   *
+   * <p>A tail call transfers with zero live caller state after it
+   * (INV-STACK-003), so no frame is pushed and no register image is
+   * materialized; the next dispatcher visit (at the latest {@link
+   * Capability#TAIL_BUDGET} links out) still owns delivery, inbox drain,
+   * and yield cadence (fuel is consumed per link, so exhaustion still
+   * bounces to the dispatcher exactly as before).
+   */
+  public boolean tryEnterBoundedTail() {
+    Capability c = mountedCap;
+    if (c == null) {
+      Scheduler s = scheduler;
+      if (s != null && capId >= 0 && capId < s.caps.size()) {
+        c = s.caps.get(capId);
+      }
+    }
+    if (c == null || c.tailBudget <= 0 || fuel <= 0) {
+      return false;
+    }
+    if (inboxPending()) {
+      return false;
+    }
+    c.tailBudget--;
+    fuel--;
+    return true;
+  }
+
+  /**
    * Checks whether a direct callee that returned {@code st} may continue
    * directly into the caller's return block. Returns true only when {@code
    * st} is {@link Abi#RETURN}, the top frame on the explicit Haskell stack is

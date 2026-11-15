@@ -152,7 +152,7 @@ checkConst top name want next =
 checkVersion :: [(String, JVal)] -> Verdict -> Verdict
 checkVersion top next =
   case lookup "version" top of
-    Just (JStr v) | v `elem` ["2.0-draft", "2.1-draft", "2.2-draft"] -> next
+    Just (JStr v) | v `elem` ["2.0-draft", "2.1-draft", "2.2-draft", "2.3-draft"] -> next
     _ -> Fail "R-TOP: wrong value for field: version"
 
 -- | Apply one envelope-section rule to an R-TOP-admitted field.
@@ -253,7 +253,7 @@ checkProfile (JObj kvs) = do
   closedKeys ["jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits"] [] kvs
   abi <- getKey "jstg_abi" kvs
   case abi of
-    JStr a | a `elem` ["jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft"] -> Right ()
+    JStr a | a `elem` ["jstg-2.0-draft", "jstg-2.1-draft", "jstg-2.2-draft", "jstg-2.3-draft"] -> Right ()
     _ -> Left "jstg_abi is not a known draft"
   machine <- getKey "machine_model" kvs
   case machine of
