@@ -16,9 +16,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -85,7 +83,7 @@ final class SingleEntryThunkLowering {
     String key = bind.binder().id().key();
     // The thunk body must not name itself (non-recursive groups have no
     // knot, but refuse a forward self-reference loudly by staying lazy).
-    if (countUses(cl.body(), key, false) != 0) {
+    if (pathUses(cl.body(), key, false, false).maxCount() != 0) {
       return false;
     }
     // Multi-shot continuations anywhere in scope veto the lowering: a
@@ -101,25 +99,20 @@ final class SingleEntryThunkLowering {
       if (containsSuspiciousOp(rhsExpr(sib))) {
         return false;
       }
-      if (countUses(rhsExpr(sib), key, false) != 0) {
+      if (pathUses(rhsExpr(sib), key, false, false).maxCount() != 0) {
         return false;
       }
     }
     if (containsSuspiciousOp(let.body())) {
       return false;
     }
-    // Body uses: at most one in total, in a forcing scrutinee position,
-    // outside constructors and nested closures.
-    List<UseSite> uses = new ArrayList<>();
-    collectUses(let.body(), key, false, false, uses);
-    if (uses.size() > 1) {
-      return false;
-    }
-    if (uses.isEmpty()) {
-      return true;
-    }
-    UseSite sole = uses.get(0);
-    return sole.forcingScrutinee() && !sole.insideCon() && !sole.insideClosure();
+    // Body uses: at most once along any single control-flow path (a
+    // diamond whose mutually exclusive arms each force once is eligible),
+    // and every use in a forcing position outside constructors and nested
+    // closures. A dead binding (zero uses on every path) is eligible: it
+    // never forces, so skipping the update machinery is unobservable.
+    PathUses uses = pathUses(let.body(), key, false, false);
+    return uses.maxCount() <= 1 && uses.allForcing();
   }
 
   private static Expr rhsExpr(Bind b) {
@@ -129,56 +122,76 @@ final class SingleEntryThunkLowering {
     return null;
   }
 
-  /** One syntactic mention of the binder with its enclosing context. */
-  private record UseSite(boolean forcingScrutinee, boolean insideCon, boolean insideClosure) {}
+  /**
+   * Per-path use summary: {@code maxCount} is the maximum number of
+   * mentions along any single control-flow path (capped at 2), and {@code
+   * allForcing} is true when every mention sits in a forcing position
+   * (bare demanded variable or case scrutinee) outside constructors and
+   * nested closures.
+   */
+  record PathUses(int maxCount, boolean allForcing) {
+    static final PathUses NONE = new PathUses(0, true);
 
-  private static int countUses(Expr e, String key, boolean insideClosure) {
-    if (e == null) {
-      return 0;
+    /** Sequential composition: counts add (capped), forcing conjoins. */
+    PathUses then(PathUses next) {
+      return new PathUses(Math.min(2, maxCount + next.maxCount), allForcing && next.allForcing);
     }
-    List<UseSite> out = new ArrayList<>();
-    collectUses(e, key, false, insideClosure, out);
-    return out.size();
   }
 
-  private static void collectUses(
-      Expr e, String key, boolean insideCon, boolean insideClosure, List<UseSite> out) {
+  /** One mention: forcing exactly when it is demanded in place. */
+  private static PathUses mention(boolean forcing) {
+    return new PathUses(1, forcing);
+  }
+
+  private static PathUses pathUses(Expr e, String key, boolean insideCon, boolean insideClosure) {
     if (e == null) {
-      return;
+      return PathUses.NONE;
     }
     switch (e) {
       case App app -> {
-        if (app.fun().key().equals(key)) {
-          out.add(new UseSite(app.args().isEmpty(), insideCon, insideClosure));
-        }
+        PathUses acc = app.fun().key().equals(key)
+            // A bare variable in demand position is forced; applying it
+            // (or naming it inside a constructor/closure) is not a plain
+            // force and vetoes the lowering.
+            ? mention(app.args().isEmpty() && !insideCon && !insideClosure)
+            : PathUses.NONE;
         for (Arg a : app.args()) {
-          collectArgUses(a, key, insideCon, insideClosure, out);
+          acc = acc.then(argUses(a, key, insideCon, insideClosure));
         }
+        return acc;
       }
-      case LitE ignored -> {}
+      case LitE ignored -> {
+        return PathUses.NONE;
+      }
       case ConE con -> {
-        if (con.con().key().equals(key)) {
-          out.add(new UseSite(false, true, insideClosure));
-        }
+        PathUses acc = con.con().key().equals(key) ? mention(false) : PathUses.NONE;
         for (Arg a : con.args()) {
-          collectArgUses(a, key, true, insideClosure, out);
+          acc = acc.then(argUses(a, key, true, insideClosure));
         }
+        return acc;
       }
       case OpE op -> {
+        PathUses acc = PathUses.NONE;
         for (Arg a : op.args()) {
-          collectArgUses(a, key, insideCon, insideClosure, out);
+          acc = acc.then(argUses(a, key, insideCon, insideClosure));
         }
+        return acc;
       }
       case CaseE c -> {
         // A scrutinee App(key, []) is the canonical forcing use.
-        if (c.scrut() instanceof App sa && sa.fun().key().equals(key) && sa.args().isEmpty()) {
-          out.add(new UseSite(true, insideCon, insideClosure));
-          for (Arg a : sa.args()) {
-            collectArgUses(a, key, insideCon, insideClosure, out);
-          }
+        PathUses scrut;
+        if (c.scrut() instanceof App sa
+            && sa.fun().key().equals(key)
+            && sa.args().isEmpty()) {
+          scrut = mention(!insideCon && !insideClosure);
         } else {
-          collectUses(c.scrut(), key, insideCon, insideClosure, out);
+          scrut = pathUses(c.scrut(), key, insideCon, insideClosure);
         }
+        // Mutually exclusive arms: the path count is the scrutinee plus
+        // the worst arm; every arm must still force in place.
+        PathUses arms = PathUses.NONE;
+        int worst = 0;
+        boolean forcing = true;
         for (Alt alt : c.alts()) {
           Set<String> bound = new HashSet<>();
           for (Binder b : alt.binders()) {
@@ -187,38 +200,44 @@ final class SingleEntryThunkLowering {
           if (c.binder() != null) {
             bound.add(c.binder().id().key());
           }
-          if (!bound.contains(key)) {
-            collectUses(alt.rhs(), key, insideCon, insideClosure, out);
-          }
+          PathUses arm = bound.contains(key)
+              ? PathUses.NONE
+              : pathUses(alt.rhs(), key, insideCon, insideClosure);
+          worst = Math.max(worst, arm.maxCount());
+          forcing = forcing && arm.allForcing();
         }
+        arms = new PathUses(Math.min(2, worst), forcing);
+        return scrut.then(arms);
       }
       case LetE l -> {
+        // Sequence (fail-closed: every binding is charged even though laziness
+        // may skip some). Nested binding bodies are heap closures: capture
+        // counts as inside-closure even for the forcing-position test.
+        PathUses acc = PathUses.NONE;
         for (Bind b : l.binds()) {
-          Expr rhs = rhsExpr(b);
-          if (rhs != null) {
-            // Nested binding bodies are heap closures: capture counts as
-            // inside-closure even for the forcing-position test.
-            collectUses(rhs, key, insideCon, true, out);
-          }
+          acc = acc.then(pathUses(rhsExpr(b), key, insideCon, true));
         }
-        collectUses(l.body(), key, insideCon, insideClosure, out);
+        return acc.then(pathUses(l.body(), key, insideCon, insideClosure));
       }
-      case TickE t -> collectUses(t.body(), key, insideCon, insideClosure, out);
+      case TickE t -> {
+        return pathUses(t.body(), key, insideCon, insideClosure);
+      }
     }
   }
 
-  private static void collectArgUses(
-      Arg a, String key, boolean insideCon, boolean insideClosure, List<UseSite> out) {
+  private static PathUses argUses(Arg a, String key, boolean insideCon, boolean insideClosure) {
     if (a instanceof VarArg va && va.id().key().equals(key)) {
-      out.add(new UseSite(false, insideCon, insideClosure));
+      // A variable carried as a call/constructor argument is captured,
+      // not forced in place.
+      return mention(false);
     }
+    return PathUses.NONE;
   }
 
   /**
-   * True when the tree captures or resumes a multi-shot continuation (or a
-   * stack-clone family op that could duplicate the evaluation). Fail-closed:
-   * unknown foreign/primcall shapes are not suspicious by themselves; only
-   * the capture family vetoes.
+   * True when the tree captures or resumes a multi-shot continuation.
+   * Fail-closed: unknown foreign/primcall shapes are not suspicious by
+   * themselves; only the true continuation-capture primops veto.
    */
   static boolean containsSuspiciousOp(Expr e) {
     if (e == null) {
@@ -238,14 +257,18 @@ final class SingleEntryThunkLowering {
     };
   }
 
+  /**
+   * Wave 22C (ISO-03a): veto only the true continuation-capture primops
+   * ({@code control0#}, {@code prompt#}). The old {@code "clone"}
+   * substring veto wrongly rejected {@code cloneArray#} and {@code
+   * cloneMutableByteArray#}, which allocate but never capture or resume a
+   * continuation.
+   */
   private static boolean isSuspiciousOpName(String name) {
     if (name == null) {
       return false;
     }
     String n = name.toLowerCase(java.util.Locale.ROOT);
-    return n.contains("control0")
-        || n.contains("clone")
-        || n.contains("capture")
-        || n.contains("prompt");
+    return n.contains("control0") || n.contains("prompt");
   }
 }

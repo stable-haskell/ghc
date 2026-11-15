@@ -1334,14 +1334,12 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Thunk t) {
-      if (t instanceof Thunk.Selector s) {
-        // Wave 22A (ISO-03): a selector whose target has settled since
-        // allocation shortens during the trace, so the trace itself never
-        // retains the parent (INV-HEAP-002). Gated inside tryShorten by
-        // the selector toggle; when killed this is a no-op peek and
-        // tracing stays conservative.
-        s.tryShorten();
-      }
+      // Wave 22C (ISO-03b): no per-object selector shortening during the
+      // trace. Shortening is strictly in-place at allocation/enter time
+      // (settled target with a settled field publishes; otherwise the
+      // parent is retained until publish), so tracing stays conservative
+      // and never mutates heap state (INV-HEAP-002 release still happens
+      // at publish, which clears the target slot).
       if (t.stateAcquire() == Thunk.INDIRECTION) {
         Object payload = t.payload();
         if (payload == null) {

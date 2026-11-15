@@ -426,6 +426,13 @@ final class Codegen {
   static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_REF2 =
       MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_Object);
   /**
+   * Wave 22C (ISO-03a): general single-entry factory {@code
+   * Thunk.singleEntry(Info, long[], Object[])} for word-capturing and
+   * wider-than-2-ref shapes. Names only {@code ghcjvm.rts.Thunk}.
+   */
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long.arrayType(), CD_Object.arrayType());
+  /**
    * Wave 22A (ISO-03): selector-thunk factory {@code Thunk.selector(Info,
    * Object, int)}. Likewise names only {@code ghcjvm.rts.Thunk}.
    */
@@ -717,6 +724,22 @@ final class Codegen {
    * completes; consulted by the call-site chooser and {@code $pure} emission.
    */
   private Map<String, PureWorkerLowering.Verdict> pureVerdicts = Map.of();
+
+  /**
+   * Wave 22C (ISO-02a): same-module FUNCTION keys whose {@code $direct}
+   * body contains no further tail calls (no tail-position {@code App}
+   * anywhere in the body, including nested thunk/closure bodies, which
+   * the emitter also compiles with a tail continuation). A bounded tail
+   * link to one of these callees skips the {@code tryEnterBoundedTail}
+   * grant entirely: the callee can nest at most one Java frame (its own
+   * body never chains another tail link, and its non-tail nesting is
+   * independently bounded by {@code tryEnterDirect} depth), so the
+   * excursion bound holds without spending budget. Computed once per
+   * compilation after the entry-label pass; substituted and
+   * {@code $pureRec} bodies (emitted as workers, not the scanned JSTG)
+   * are excluded fail-closed.
+   */
+  private Set<String> leafTailCallees = Set.of();
   /**
    * W14-3: same-module call targets (identity keys). {@code $pure} workers
    * are only emitted for called leaves, so uncalled entries stay
@@ -815,6 +838,15 @@ final class Codegen {
      * allocation site from binder reps; default false.
      */
     boolean captureWordsFullWidth;
+    /**
+     * Wave 22C (ISO-03b): the block carries its label and Info (allocation
+     * sites and the run-switch metadata need them) but no emitted {@code
+     * b<label>} method body and no run-switch case: the RTS entry never
+     * dispatches to it (selector thunks drive the shared target under a
+     * frame instead). A dispatched bodyless label faults exactly like an
+     * unknown label.
+     */
+    boolean bodyless;
     boolean bodyEmitted;
     boolean directEmitted;
     java.util.function.Consumer<CodeBuilder> body;
@@ -1953,6 +1985,26 @@ final class Codegen {
     boolean directLane = false;
 
     /**
+     * Wave 22C (ISO-02a): key of the enclosing top-level function whose
+     * body this method emits, or null when unknown. Set on function-body
+     * methods alongside {@link #loopFunction} and copied parent to child
+     * at block-method creation, so the bounded-tail site can exclude
+     * self-tail calls ({@code caller == callee}) that loop lowering did
+     * not already divert. Null is fail-open (the bounded path stays
+     * available): exclusion is purely an optimization, never a
+     * correctness gate.
+     */
+    String callerKey = null;
+
+    /**
+     * Wave 22C (ISO-02b): false while emitting an inlined
+     * immediate-return continuation, so a nested direct call inside the
+     * inlined region keeps the legacy {@code bReturn} path (zero nested
+     * AST duplication). True everywhere else.
+     */
+    boolean inlineReturnOk = true;
+
+    /**
      * W12-4: shared block label of the multi-join state machine this method
      * emits, or {@code -1} in ordinary methods. Jumps whose target carries
      * a non-negative {@link Join#state} and whose label equals this field
@@ -2224,6 +2276,11 @@ final class Codegen {
       return kc == null ? null : kc.fieldReps();
     }, pureBlocked::contains);
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
+    // Wave 22C (ISO-02a): leaf-tail callee set for budget-free tail links.
+    // Order-independent: topFns is complete after the entry-label pass,
+    // and substituted/$pureRec bodies are excluded (their emitted
+    // $direct bodies are workers, not the scanned closures).
+    leafTailCallees = computeLeafTailCallees();
     // W17-3: SCC supermethod analysis over the entry-label pass results.
     // Candidates are same-module admitted FUNCTIONs that keep a scalar
     // $direct entry (the forwarder target); substitution lanes are excluded.
@@ -2406,6 +2463,13 @@ final class Codegen {
     // list; the index loop reaches them too.
     for (int i = 0; i < blocks.size(); i++) {
       BlockSpec b = blocks.get(i);
+      if (b.bodyless) {
+        // Wave 22C (ISO-03b): bodyless blocks emit no method. The label,
+        // Info, and run-switch metadata stay; dispatching to one faults
+        // like an unknown label.
+        b.bodyEmitted = true;
+        continue;
+      }
       if (b.body == null) {
         throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
       }
@@ -2432,10 +2496,12 @@ final class Codegen {
             directMt(b.directWords, b.directRefs),
             ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL, b.directBody);
       }
-      if (b.body == null) {
+      if (b.bodyless) {
+        // Wave 22C (ISO-03b): bodyless blocks emit no method (see above).
+        b.bodyEmitted = true;
+      } else if (b.body == null) {
         throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
-      }
-      if (!b.bodyEmitted) {
+      } else if (!b.bodyEmitted) {
         b.bodyEmitted = true;
         owner = b.owner;
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
@@ -3065,6 +3131,12 @@ final class Codegen {
       List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
       List<Label> targets = new ArrayList<>();
       for (BlockSpec b : blocks) {
+        if (b.bodyless) {
+          // Wave 22C (ISO-03b): a bodyless label dispatches to the same
+          // fault as an unknown label; no case body, no method reference.
+          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, bad));
+          continue;
+        }
         Label l = cb.newLabel();
         targets.add(l);
         cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
@@ -3076,8 +3148,12 @@ final class Codegen {
       } else {
         cb.tableswitch(0, blocks.size() - 1, bad, cases);
       }
+      int t = 0;
       for (int i = 0; i < blocks.size(); i++) {
-        cb.labelBinding(targets.get(i));
+        if (blocks.get(i).bodyless) {
+          continue;
+        }
+        cb.labelBinding(targets.get(t++));
         cb.aload(0);
         cb.aload(2);
         cb.invokevirtual(thisClass, "b" + blocks.get(i).label, MT_BLOCK);
@@ -3169,18 +3245,29 @@ final class Codegen {
       List<Label> targets = new ArrayList<>();
       for (int i = lo; i < hi; i++) {
         BlockSpec b = blocks.get(i);
+        if (b.bodyless) {
+          // Wave 22C (ISO-03b): a bodyless label dispatches to the same
+          // fault as an unknown label; no case body, no method reference.
+          cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, bad));
+          continue;
+        }
         Label l = cb.newLabel();
         targets.add(l);
         cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
       }
       cb.iload(1);
       cb.tableswitch(blocks.get(lo).label, blocks.get(hi - 1).label, bad, cases);
+      int t = lo;
       for (int j = 0; j < targets.size(); j++) {
+        while (blocks.get(t).bodyless) {
+          t++;
+        }
         cb.labelBinding(targets.get(j));
         cb.aload(0);
         cb.aload(2);
-        cb.invokevirtual(thisClass, "b" + blocks.get(lo + j).label, MT_BLOCK);
+        cb.invokevirtual(thisClass, "b" + blocks.get(t).label, MT_BLOCK);
         cb.ireturn();
+        t++;
       }
       cb.labelBinding(bad);
       cb.aload(2);
@@ -3475,16 +3562,28 @@ final class Codegen {
   };
 
   /**
-   * Wave 22A (ISO-02a) eligibility: a known cross-function tail call may
-   * go direct only when the callee has a scalar {@code $direct} entry of
-   * the exact call shape. Same-module targets need a direct-capable
-   * FUNCTION block with matching lanes; cross-module targets need a
-   * scalar {@code RUN_DIRECT_SHAPES} lane count (the callee's own {@code
-   * runDirect*} override runs its {@code $direct} entry, or the {@code
-   * Code} fallback materializes the registers — one bounded Java frame
-   * either way). Anything else keeps the exact bounce path.
+   * Wave 22A (ISO-02a) eligibility, Wave 22C-refined: a known
+   * cross-function tail call may go direct only when the callee has a
+   * scalar {@code $direct} entry of the exact call shape. Same-module
+   * targets need a direct-capable FUNCTION block with matching lanes;
+   * cross-module targets need a scalar {@code RUN_DIRECT_SHAPES} lane
+   * count (the callee's own {@code runDirect*} override runs its {@code
+   * $direct} entry, or the {@code Code} fallback materializes the
+   * registers — one bounded Java frame either way). Anything else keeps
+   * the exact bounce path.
+   *
+   * <p>Wave 22C (ISO-02a): self-tail calls ({@code callerKey} names the
+   * callee) are excluded: self-recursive tail calls that loop lowering
+   * did not divert keep their dedicated loop/backedge handling instead
+   * of consuming budget and bouncing every {@code tailBudget}
+   * iterations. A null {@code callerKey} (unknown enclosing function) is
+   * fail-open.
    */
-  private boolean boundedTailEligible(Ident f, Closure callee, List<Val> vals, boolean own) {
+  private boolean boundedTailEligible(
+      Ident f, Closure callee, List<Val> vals, boolean own, String callerKey) {
+    if (own && callerKey != null && callerKey.equals(f.key())) {
+      return false;
+    }
     int nw = 0;
     int nr = 0;
     for (Val v : vals) {
@@ -3509,6 +3608,126 @@ final class Codegen {
       }
     }
     return false;
+  }
+
+  /**
+   * Wave 22C (ISO-02a): leaf-tail callee set. A same-module FUNCTION is a
+   * leaf when its {@code $direct} body contains no tail-position {@code
+   * App} anywhere — the top body or any nested thunk/closure body, which
+   * the emitter also compiles with a tail continuation (a scrutinee call
+   * is non-tail and never chains, so only the alternatives and let
+   * bodies/closures count). Substituted bodies (emitted as workers, not
+   * the scanned JSTG) and {@code $pureRec} members are excluded
+   * fail-closed.
+   */
+  private Set<String> computeLeafTailCallees() {
+    Set<String> out = new HashSet<>();
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup g)) {
+        continue;
+      }
+      for (Bind b : g.binds()) {
+        if (!(b.rhs() instanceof Closure cl)) {
+          continue;
+        }
+        String key = b.binder().id().key();
+        if (!topFns.containsKey(key)) {
+          // THUNK/CAF/refused: never a direct-capable FUNCTION callee.
+          continue;
+        }
+        PureWorkerLowering.Verdict pv =
+            pureVerdicts.getOrDefault(key, PureWorkerLowering.Verdict.NONE);
+        if (pv.pureRec()) {
+          continue;
+        }
+        if (substituted(b.binder().id())) {
+          // Worker/plan/frame/collection bridges emit a worker body, not
+          // the scanned JSTG: exclude fail-closed.
+          continue;
+        }
+        Set<String> bound = new HashSet<>();
+        for (Binder a : cl.args()) {
+          bound.add(a.id().key());
+        }
+        if (hasTailCall(cl.body(), true, bound)) {
+          continue;
+        }
+        out.add(key);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * True when {@code e} contains a static tail call: a tail-position
+   * {@code App} whose function is not locally bound (formals, case/alt
+   * binders, let binders, and nested closure formals are tracked in
+   * {@code bound}). A locally bound variable in tail position enters a
+   * heap value (never a {@code $direct} link: the bounded path requires
+   * an admitted top-level entry), so only free references can chain;
+   * unknown free references (imports) count fail-closed. Covered
+   * positions: the expression itself (when {@code tail}), any
+   * case-alternative RHS, any let body, and any nested closure body
+   * (thunk bodies compile with a tail continuation). Scrutinees and call
+   * arguments are non-tail.
+   */
+  private static boolean hasTailCall(Expr e, boolean tail, Set<String> bound) {
+    if (e == null) {
+      return false;
+    }
+    switch (e) {
+      case App app -> {
+        return tail && !bound.contains(app.fun().key());
+      }
+      case LitE ignored -> {
+        return false;
+      }
+      case ConE ignored -> {
+        return false;
+      }
+      case OpE ignored -> {
+        return false;
+      }
+      case TickE t -> {
+        return hasTailCall(t.body(), tail, bound);
+      }
+      case CaseE c -> {
+        for (Alt alt : c.alts()) {
+          Set<String> inner = new HashSet<>(bound);
+          if (c.binder() != null) {
+            inner.add(c.binder().id().key());
+          }
+          for (Binder b : alt.binders()) {
+            inner.add(b.id().key());
+          }
+          if (hasTailCall(alt.rhs(), tail, inner)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      case LetE l -> {
+        // Body scope: all bound binders (both rec and non-rec). Binding
+        // bodies see siblings only in a rec group (non-rec STG scopes
+        // each rhs over the outer scope alone).
+        Set<String> bodyBound = new HashSet<>(bound);
+        for (Bind b : l.binds()) {
+          bodyBound.add(b.binder().id().key());
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            Set<String> nested = new HashSet<>(l.rec() ? bodyBound : bound);
+            for (Binder a : cl.args()) {
+              nested.add(a.id().key());
+            }
+            if (hasTailCall(cl.body(), true, nested)) {
+              return true;
+            }
+          }
+        }
+        return hasTailCall(l.body(), tail, bodyBound);
+      }
+    }
   }
 
   /**
@@ -4069,6 +4288,7 @@ final class Codegen {
       Method m, List<Local> params) throws Failure {
     m.loopHead = m.cb.newLabel();
     m.loopFunction = fn;
+    m.callerKey = fn.key();
     m.loopParams = params;
     m.loopLabel = spec.label;
     m.loopArity = cl.args().size();
@@ -4825,6 +5045,7 @@ final class Codegen {
     Set<Local> spillWhnf = Set.copyOf(m.knownWhnf);
     spec.body = scb -> guarded(() -> {
       Method rm = new Method(scb, joins, fns, known);
+      rm.callerKey = m.callerKey;
       rm.zeroWidth.addAll(outerZero);
       scb.aload(1);
       scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
@@ -5055,6 +5276,7 @@ final class Codegen {
     List<Binder> firstFormals = List.copyOf(members.get(0).args());
     spec.body = cb -> guarded(() -> {
       Method mm = new Method(cb, joinsForBody, fnsForBody, known);
+      mm.callerKey = m.callerKey;
       mm.allowInlineCase = false;
       mm.smallFrame = false;
       mm.multiJoinLabel = spec.label;
@@ -7892,6 +8114,7 @@ final class Codegen {
       Set<Local> joinWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
+        jm.callerKey = m.callerKey;
         jm.allowInlineCase = allowInline;
         Counter c = new Counter();
         // W3-2: formal parameter slots in jump order (non-void formals only,
@@ -8044,6 +8267,7 @@ final class Codegen {
         propagateWhnf(funWhnf, fm, outerLocals, fn.lifted());
         fm.loopHead = cb.newLabel();
         fm.loopFunction = b.binder().id();
+        fm.callerKey = b.binder().id().key();
         fm.loopParams = params;
         fm.loopExtra = extra;
         fm.loopLabel = spec.label;
@@ -8317,37 +8541,39 @@ final class Codegen {
         optimisticSites.put(doc.module() + "::" + bindKey,
             let.rec() ? "lazy:recursive-group" : "lazy:non-reference-slot");
       }
-      // Wave 22A (ISO-03) single-entry thunks (ref-only shapes). Runs after
-      // optimistic eager evaluation (which already eliminates total/cheap
-      // bodies with zero allocation); a lowering hit allocates a
-      // SingleEntry with the environment at construction and never pushes
-      // an update frame. Kill switch:
+      // Wave 22A (ISO-03) single-entry thunks, Wave 22C-widened to every
+      // environment shape. Runs after optimistic eager evaluation (which
+      // already eliminates total/cheap bodies with zero allocation); a
+      // lowering hit allocates a SingleEntry with the environment at
+      // construction and never pushes an update frame. Word-capturing and
+      // wider-than-2-ref shapes route through the general
+      // Thunk.singleEntry(words, refs) factory. Kill switch:
       // -Dghcjvm.codegen.singleEntryThunk=false.
       if (!let.rec()
           && singleEntryThunkEnabled()
           && p.slot() != null
           && p.slot().ref()
-          && words.isEmpty()
-          && refs.size() <= 2
           && SingleEntryThunkLowering.isEligible(let, p.bind())) {
         BlockSpec seSpec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
         seSpec.captureWordsFullWidth = true;
         emitSingleEntryAlloc(cb,
-            new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), false), refs, envLocals);
+            new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), false), words, refs, envLocals);
         m.knownWhnf.remove(p.slot());
         plans.set(i, new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), true));
         available.add(bindKey);
         optimisticRefOf.put(bindKey, p.slot().ref());
         continue;
       }
-      // Wave 22A (ISO-03) selector thunks. A matched projection allocates
-      // Selector(info, target, fieldIndex) with the eager WHNF peek in the
-      // factory; the entry block below still carries the faithful selector
-      // body for debuggability (Selector.enter never runs it, driving the
-      // shared target under a SelectorFrame instead). Field projection
-      // reads Con.ref(i), covering the Wave 21 W1R3/W1R4/W3/W4 shapes.
-      // Kill switches: -Dghcjvm.codegen.selectorThunk=false (or the RTS
-      // shortening switch).
+      // Wave 22A (ISO-03) selector thunks, Wave 22C-trimmed. A matched
+      // projection allocates Selector(info, target, fieldIndex) with the
+      // eager in-place WHNF peek in the factory; the block carries the
+      // selector's Info but no emitted body (Selector.enter never runs
+      // block code, driving the shared target under a SelectorFrame or
+      // the lazy field under a ThunkUpdate frame instead). Field
+      // projection reads Con.ref(i), covering the Wave 21
+      // W1R3/W1R4/W3/W4 shapes. Kill switches:
+      // -Dghcjvm.codegen.selectorThunk=false (or the RTS shortening
+      // switch).
       if (!let.rec()
           && selectorThunkEnabled()
           && p.slot() != null
@@ -8363,6 +8589,10 @@ final class Codegen {
             && m.locals.containsKey(selSpec.get().targetKey())) {
           BlockSpec selBlock = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
           selBlock.captureWordsFullWidth = true;
+          // Wave 22C (ISO-03b): dead selector body blocks are not
+          // emitted (see BlockSpec.bodyless): allocation needs the
+          // label's Info only.
+          selBlock.bodyless = true;
           infoLoad(selBlock.label).accept(cb);
           cb.aload(m.locals.get(selSpec.get().targetKey()).slot());
           cb.ldc(selSpec.get().fieldRefIndex());
@@ -8407,6 +8637,12 @@ final class Codegen {
       capacity(lanes, "thunk " + p.bind().binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
+      if (spec.bodyless) {
+        // Wave 22C (ISO-03b): dead selector body blocks are not emitted.
+        // Lane metadata above still feeds the block's Info; the RTS
+        // entry never runs block code.
+        continue;
+      }
       List<Ident> freeList = p.free();
       // P1: snapshot WHNF eagerly at thunk emission. In a recursive letrec
       // this precedes the Con knot-tying publish: a sibling Con slot still
@@ -8416,6 +8652,7 @@ final class Codegen {
       Set<Local> thunkWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
+        tm.callerKey = m.callerKey;
         Counter c = new Counter();
         for (Ident v : freeList) {
           Local outer = envLocals.get(v.key());
@@ -8981,24 +9218,53 @@ final class Codegen {
   }
 
   /**
-   * Wave 22A (ISO-03): allocate a non-updating {@code SingleEntry} with
-   * the environment filled at construction (ref-only shapes). The entry
-   * block still carries the faithful body: {@code SingleEntry.enter} jumps
-   * straight to it with no update frame, no claim CAS, and no completion
-   * indirection.
+   * Wave 22A (ISO-03), Wave 22C-widened (ISO-03a): allocate a non-updating
+   * {@code SingleEntry} with the environment filled at construction. The
+   * entry block still carries the faithful body: {@code SingleEntry.enter}
+   * jumps straight to it with no update frame, no claim CAS, and no
+   * completion indirection. Word-capturing and wider-than-2-ref shapes
+   * route through the general {@code Thunk.singleEntry(words, refs)}
+   * factory with inline array builds (mirroring the general lazy-thunk
+   * fill); the 0/1/2-ref wordless shapes keep their thin factories.
    */
-  private void emitSingleEntryAlloc(CodeBuilder cb, ThunkPlan p, List<Ident> refs,
-      Map<String, Local> envLocals) {
+  private void emitSingleEntryAlloc(CodeBuilder cb, ThunkPlan p, List<Ident> words,
+      List<Ident> refs, Map<String, Local> envLocals) {
     infoLoad(p.spec().label).accept(cb);
-    if (refs.isEmpty()) {
+    if (words.isEmpty() && refs.isEmpty()) {
       cb.invokestatic(CD_THUNK, "singleEntryOf0", MT_THUNK_SINGLEENTRY_OF0);
-    } else if (refs.size() == 1) {
+    } else if (words.isEmpty() && refs.size() == 1) {
       cb.aload(envLocals.get(refs.get(0).key()).slot());
       cb.invokestatic(CD_THUNK, "singleEntryOfRef1", MT_THUNK_SINGLEENTRY_OF_REF1);
-    } else {
+    } else if (words.isEmpty() && refs.size() == 2) {
       cb.aload(envLocals.get(refs.get(0).key()).slot());
       cb.aload(envLocals.get(refs.get(1).key()).slot());
       cb.invokestatic(CD_THUNK, "singleEntryOfRef2", MT_THUNK_SINGLEENTRY_OF_REF2);
+    } else {
+      if (words.isEmpty()) {
+        loadEmptyWords(cb);
+      } else {
+        cb.ldc(words.size());
+        cb.newarray(java.lang.classfile.TypeKind.LONG);
+        for (int i = 0; i < words.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          cb.lload(envLocals.get(words.get(i).key()).slot());
+          cb.lastore();
+        }
+      }
+      if (refs.isEmpty()) {
+        loadEmptyRefs(cb);
+      } else {
+        cb.ldc(refs.size());
+        cb.anewarray(CD_Object);
+        for (int i = 0; i < refs.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          cb.aload(envLocals.get(refs.get(i).key()).slot());
+          cb.aastore();
+        }
+      }
+      cb.invokestatic(CD_THUNK, "singleEntry", MT_THUNK_SINGLEENTRY);
     }
     cb.astore(p.slot().slot());
   }
@@ -9274,6 +9540,7 @@ final class Codegen {
         // preserving INV-STACK-001..005.
         fm.loopHead = cb.newLabel();
         fm.loopFunction = p.bind().binder().id();
+        fm.callerKey = p.bind().binder().id().key();
         fm.loopParams = params;
         fm.loopExtra = captured;
         fm.loopLabel = spec.label;
@@ -9709,13 +9976,19 @@ final class Codegen {
       // which re-arms the budget at the next dispatcher iteration and
       // bounds Java nesting to <= TAIL_BUDGET (INV-STACK-001/004/005).
       // Kill switch: -Dghcjvm.codegen.boundedDirectTail=false.
+      //
+      // Wave 22C (ISO-02a) refinements: self-tail calls are excluded in
+      // boundedTailEligible (dedicated loop/backedge handling instead);
+      // statically proven leaf callees skip the grant entirely; and the
+      // slow lane shares its argument spill through the outlined
+      // per-shape bounce helper.
+      // A statically proven leaf callee (§leafTailCallees) makes no
+      // further tail calls, so its link needs no budget, fuel, or inbox
+      // check: at most one Java frame nests, and its non-tail nesting is
+      // independently depth-bounded.
+      boolean leafLink = own && leafTailCallees.contains(f.key());
       if (ImmediateContAndTailLowering.boundedDirectTail()
-          && boundedTailEligible(f, callee, vals, own)) {
-        Label slowTail = m.cb.newLabel();
-        m.cb.aload(1);
-        m.cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail",
-            MethodTypeDesc.of(CD_boolean));
-        m.cb.ifeq(slowTail);
+          && boundedTailEligible(f, callee, vals, own, m.callerKey)) {
         int nw = 0;
         int nr = 0;
         for (Val v : vals) {
@@ -9724,6 +9997,14 @@ final class Codegen {
           } else {
             nw++;
           }
+        }
+        Label slowTail = null;
+        if (!leafLink) {
+          slowTail = m.cb.newLabel();
+          m.cb.aload(1);
+          m.cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail",
+              MethodTypeDesc.of(CD_boolean));
+          m.cb.ifeq(slowTail);
         }
         if (own) {
           int lab = entryLabel.get(f.key());
@@ -9756,7 +10037,47 @@ final class Codegen {
           m.cb.invokevirtual(CD_INFO, invokeDirectName(nw, nr), invokeDirectMt(nw, nr));
         }
         m.cb.ireturn();
-        m.cb.labelBinding(slowTail);
+        if (!leafLink) {
+          m.cb.labelBinding(slowTail);
+          if (useOutliner(m) && !(own && recursiveTop.contains(f.key()))) {
+            // Share the slow-path argument spill through the per-shape
+            // outlined bounce helper (one helper plus a call per site
+            // instead of re-emitted loads/stores). The recursive-group
+            // backedge keeps its fuel-polling legacy lane below.
+            String slowBounce = outliner.bounceHelper(nw, nr);
+            m.cb.aload(1);
+            (own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee)).accept(m.cb);
+            for (Val v : vals) {
+              if (!v.ref()) {
+                load(v, m.cb);
+              }
+            }
+            for (Val v : vals) {
+              if (v.ref()) {
+                load(v, m.cb);
+              }
+            }
+            m.cb.invokestatic(thisClass, slowBounce,
+                HotMethodOutliner.helperMt(nw, nr, true));
+            m.cb.ireturn();
+          } else {
+            writeArgs(vals, m);
+            setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
+            if (own && recursiveTop.contains(f.key())) {
+              // A tail call within a recursive group is a backedge (ADR 0012 section 5).
+              continueOrYield(m);
+            } else {
+              m.cb.ldc(Abi.CONTINUE);
+              m.cb.ireturn();
+            }
+          }
+        }
+        // Wave 22C: the eligible call is fully emitted above (every lane
+        // ends in a return). Falling through would leave dead code the
+        // class builder rewrites with athrow + Throwable handler, which
+        // the Loader refuses. The legacy bounce below serves only the
+        // ineligible fall-through.
+        return;
       }
       writeArgs(vals, m);
       setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
@@ -10771,6 +11092,95 @@ final class Codegen {
   }
 
   /**
+   * Wave 22C (ISO-02b): shared immediate-return epilogue for the two
+   * {@code $direct} non-tail call shapes ({@link #directCall} and {@link
+   * #directImportCall}). After the {@code BLOCK} isolation, a granted
+   * {@code tryDirectReturn} (immediate {@code RETURN} with fuel and
+   * inbox clearance) either pops the pushed continuation frame and
+   * continues straight-line into a tiny inlined continuation ({@link
+   * #inlineImmediateReturn}, only when {@link
+   * ImmediateContAndTailLowering#immediateReturnEligible} admits the
+   * single-alternative scalar/unbox shape) or dispatches through {@code
+   * b<return>} exactly like the legacy path. The frame is still pushed
+   * before the call and {@code b<return>} is still emitted, so every
+   * non-{@code RETURN} status suspends with a canonical inspectable
+   * stack and resumes through the slow path (INV-STACK-001..003).
+   * Pop-then-inline is status-agnostic exactly like the return-block
+   * prologue: {@code popFrame} nulls the popped ref slots (INV-HEAP-002)
+   * and the results ride the registers, which the inlined continuation
+   * reads via the same {@code loadParam} image the return block would
+   * have read.
+   */
+  private void emitDirectReturnEpilogue(CodeBuilder cb, Local st, int returnLabel,
+      List<Rep> results, Cont k, Method m) throws Failure {
+    cb.aload(1);
+    cb.iload(st.slot());
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
+    Label skipReturn = cb.newLabel();
+    cb.ifeq(skipReturn);
+    if (ImmediateContAndTailLowering.immediateReturnCont() && m.inlineReturnOk
+        && k instanceof Scrut s && s.outer() instanceof Tail
+        && ImmediateContAndTailLowering.immediateReturnEligible(s.caseE(), true, results)) {
+      inlineImmediateReturn(returnLabel, results, k, m);
+    } else {
+      cb.aload(0);
+      cb.aload(1);
+      cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+      cb.istore(st.slot());
+      // Same isolation for a BLOCK raised inside the return block.
+      cb.iload(st.slot());
+      cb.ldc(Abi.BLOCK);
+      Label blockReturn = cb.newLabel();
+      cb.if_icmpne(blockReturn);
+      cb.iload(st.slot());
+      cb.ireturn();
+      cb.labelBinding(blockReturn);
+    }
+    cb.labelBinding(skipReturn);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+  }
+
+  /**
+   * Wave 22C (ISO-02b): pop the eagerly-pushed continuation frame,
+   * release the direct grant, and lower the continuation inline. Only
+   * called after a granted {@code tryDirectReturn} (immediate {@code
+   * RETURN} with fuel and inbox clearance), so no safe point is crossed
+   * and no stack or register state is disturbed before the inlined
+   * continuation reads it. While the continuation emits, {@link
+   * Method#inlineReturnOk} is false so a nested direct call inside the
+   * inlined region keeps the legacy {@code bReturn} path (zero nested
+   * AST duplication).
+   */
+  private void inlineImmediateReturn(int returnLabel, List<Rep> results, Cont k, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Counter c = new Counter();
+    List<Val> rvals = new ArrayList<>();
+    for (Rep r : results) {
+      Local l = m.alloc(r.isRef());
+      loadParam(cb, l, c);
+      rvals.add(new Val(l, null));
+    }
+    boolean saved = m.inlineReturnOk;
+    m.inlineReturnOk = false;
+    try {
+      deliver(rvals, k, m);
+    } finally {
+      m.inlineReturnOk = saved;
+    }
+  }
+
+  /**
    * W4-1 bounded direct-call accelerator for a non-tail, exactly-saturated
    * call to a same-module {@code FUNCTION} entry block ({@code targetLabel}).
    *
@@ -10898,30 +11308,7 @@ final class Codegen {
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(blockTarget);
-    cb.aload(1);
-    cb.iload(st.slot());
-    infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
-    Label skipReturn = cb.newLabel();
-    cb.ifeq(skipReturn);
-    cb.aload(0);
-    cb.aload(1);
-    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
-    cb.istore(st.slot());
-    // Same isolation for a BLOCK raised inside the return block.
-    cb.iload(st.slot());
-    cb.ldc(Abi.BLOCK);
-    Label blockReturn = cb.newLabel();
-    cb.if_icmpne(blockReturn);
-    cb.iload(st.slot());
-    cb.ireturn();
-    cb.labelBinding(blockReturn);
-    cb.labelBinding(skipReturn);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
-    cb.iload(st.slot());
-    cb.ireturn();
+    emitDirectReturnEpilogue(cb, st, returnLabel, results, k, m);
     cb.labelBinding(bounce);
     if (direct) {
       // Bounce lane: materialize the registers exactly like the legacy path.
@@ -11098,29 +11485,7 @@ final class Codegen {
     cb.iload(st.slot());
     cb.ireturn();
     cb.labelBinding(blockTarget);
-    cb.aload(1);
-    cb.iload(st.slot());
-    infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
-        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
-    Label skipReturn = cb.newLabel();
-    cb.ifeq(skipReturn);
-    cb.aload(0);
-    cb.aload(1);
-    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
-    cb.istore(st.slot());
-    cb.iload(st.slot());
-    cb.ldc(Abi.BLOCK);
-    Label blockReturn = cb.newLabel();
-    cb.if_icmpne(blockReturn);
-    cb.iload(st.slot());
-    cb.ireturn();
-    cb.labelBinding(blockReturn);
-    cb.labelBinding(skipReturn);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
-    cb.iload(st.slot());
-    cb.ireturn();
+    emitDirectReturnEpilogue(cb, st, returnLabel, results, k, m);
     cb.labelBinding(bounce);
     // Bounce lane: materialize the registers exactly like the legacy path.
     writeArgs(vals, m);
@@ -11232,6 +11597,7 @@ final class Codegen {
       spec.pureNeedsAbort = v.pureGuarded();
       spec.pureBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.callerKey = fn.key();
         int s = 2;
         for (Binder a : cl.args()) {
           Local p = new Local(s, a.reps().get(0).isRef());
@@ -11263,6 +11629,7 @@ final class Codegen {
       spec.pureRecResult = singleValueRep(cl);
       spec.pureRecBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.callerKey = fn.key();
         int s = 2;
         List<Rep> formalReps = new ArrayList<>();
         List<Local> formals = new ArrayList<>();
@@ -12628,6 +12995,7 @@ final class Codegen {
     Set<Local> dataToTagWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      rm.callerKey = m.callerKey;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself
@@ -13338,6 +13706,7 @@ final class Codegen {
     Set<Local> enterWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      rm.callerKey = m.callerKey;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself
@@ -14045,6 +14414,7 @@ final class Codegen {
     LocalFunctions known = m.known;
     spec.body = cb -> guarded(() -> {
       Method jm = new Method(cb, joins, fns, known);
+      jm.callerKey = m.callerKey;
       Counter c = new Counter();
       List<Val> vals = new ArrayList<>();
       for (Rep r : valueReps) {
@@ -14112,6 +14482,7 @@ final class Codegen {
     Set<Local> returnWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      rm.callerKey = m.callerKey;
       rm.smallFrame = returnSmallFrame;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
@@ -15413,6 +15784,7 @@ final class Codegen {
     LocalFunctions known = m.known;
     cap.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      rm.callerKey = m.callerKey;
       Local snap = rm.alloc(true);
       Local exc = rm.alloc(true);
       Label start = cb.newLabel();

@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import java.util.List;
+
 /**
  * Wave 22A promotion of the proven ISO-02a winner (ADR 0012 sections 3-4).
  *
@@ -19,13 +33,24 @@ package ghcjvm.compiler;
  * -Dghcjvm.codegen.boundedDirectTail=false}. The tail budget rides
  * {@code -Dghcjvm.codegen.tailBudget} (default 24).
  *
- * <p>ISO-02b ({@code immediateReturnCont}) is deliberately omitted in
- * Wave 22A: the isolated A/B showed ~1.7x slower {@code tak} from
- * continuation-duplication code bloat vs C2 inlining, so it stays out
- * until a size-gated variant is proven.
+ * <p>ISO-02b ({@code immediateReturnCont}) rejoins in Wave 22C behind a
+ * strict size gate: the isolated A/B showed ~1.7x slower {@code tak} from
+ * continuation-duplication code bloat vs C2 inlining, so only tiny
+ * single-alternative scalar/unbox continuations inline (see {@link
+ * #immediateReturnEligible}).
  */
 public final class ImmediateContAndTailLowering {
   private ImmediateContAndTailLowering() {}
+
+  /**
+   * Immediate-return continuation bypass (Wave 22C default true). On an
+   * immediate {@code Abi.RETURN} from a bounded {@code $direct} non-tail
+   * call, pop the pushed continuation frame and continue straight-line
+   * into a tiny inlined continuation instead of dispatching through
+   * {@code bReturn}. Gated by {@link #immediateReturnEligible} so
+   * recursive multi-call functions see zero bytecode blowup.
+   */
+  public static final String IMMEDIATE_RETURN_CONT_PROPERTY = "ghcjvm.codegen.immediateReturnCont";
 
   /** Depth-bounded direct cross-function tail calls (default true). */
   public static final String BOUNDED_DIRECT_TAIL_PROPERTY = "ghcjvm.codegen.boundedDirectTail";
@@ -46,6 +71,113 @@ public final class ImmediateContAndTailLowering {
   public static boolean boundedDirectTail() {
     return Boolean.parseBoolean(
         System.getProperty(BOUNDED_DIRECT_TAIL_PROPERTY, "true"));
+  }
+
+  /** Whether tiny immediate-return continuations may inline (default true). */
+  public static boolean immediateReturnCont() {
+    return Boolean.parseBoolean(
+        System.getProperty(IMMEDIATE_RETURN_CONT_PROPERTY, "true"));
+  }
+
+  /**
+   * Wave 22C (ISO-02b) strict size gate: at most {@value
+   * #IMMEDIATE_RETURN_MAX_NODES} AST nodes. Counts every node in the case
+   * tree transitively (closure bodies included, so the walk can never
+   * under-count what an inliner keeps inline); returns {@code budget + 1}
+   * as soon as the count exceeds {@code budget} or the walk nests past 32
+   * levels (fail-closed, no overflow: children charge the remaining
+   * budget, so the sentinel propagates unchanged).
+   */
+  static final int IMMEDIATE_RETURN_MAX_NODES = 8;
+
+  /**
+   * True when a non-tail call's continuation may bypass {@code bReturn}
+   * and inline straight-line after an immediate {@code Abi.RETURN}. All
+   * must hold (fail closed): the continuation resumes a single
+   * {@code Scrut} layer over a tail, the case has exactly one
+   * alternative, every delivered result rides a scalar (unboxed word)
+   * lane, and the whole case tree is at most {@value
+   * #IMMEDIATE_RETURN_MAX_NODES} AST nodes. Multi-alternative dispatches
+   * and recursive multi-call shapes (such as {@code tak}'s nested
+   * continuations) refuse, so they keep the exact legacy path with zero
+   * bytecode blowup.
+   */
+  static boolean immediateReturnEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
+    if (c == null || !outerIsTail) {
+      return false;
+    }
+    if (c.alts().size() != 1) {
+      return false;
+    }
+    for (Rep r : results) {
+      if (r.isRef()) {
+        return false;
+      }
+    }
+    return astNodes(c, IMMEDIATE_RETURN_MAX_NODES) <= IMMEDIATE_RETURN_MAX_NODES;
+  }
+
+  /** Bounded AST node count for {@link #immediateReturnEligible}. */
+  static int astNodes(Expr e, int budget) {
+    return astNodes(e, budget, 0);
+  }
+
+  private static int astNodes(Expr e, int budget, int depth) {
+    if (e == null || depth > 32) {
+      return budget + 1;
+    }
+    int n = 1;
+    if (n > budget) {
+      return budget + 1;
+    }
+    if (e instanceof App a) {
+      n += a.args().size();
+    } else if (e instanceof ConE c) {
+      n += c.args().size();
+    } else if (e instanceof OpE op) {
+      n += op.args().size();
+    } else if (e instanceof TickE t) {
+      n += astNodes(t.body(), budget - n, depth + 1);
+    } else if (e instanceof LetE l) {
+      n += l.binds().size();
+      if (n > budget) {
+        return budget + 1;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          n += 1 + cl.args().size();
+          if (n > budget) {
+            return budget + 1;
+          }
+          n += astNodes(cl.body(), budget - n, depth + 1);
+        } else {
+          n += 1;
+        }
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      n += astNodes(l.body(), budget - n, depth + 1);
+    } else if (e instanceof CaseE c) {
+      n += astNodes(c.scrut(), budget - n, depth + 1);
+      if (n > budget) {
+        return budget + 1;
+      }
+      for (Alt a : c.alts()) {
+        n += 1 + a.binders().size();
+        if (n > budget) {
+          return budget + 1;
+        }
+        n += astNodes(a.rhs(), budget - n, depth + 1);
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+    } else if (!(e instanceof LitE)) {
+      // Unknown future shape: fail closed.
+      return budget + 1;
+    }
+    return n > budget ? budget + 1 : n;
   }
 
   /**
