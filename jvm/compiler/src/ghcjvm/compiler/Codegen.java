@@ -45,8 +45,10 @@ import ghcjvm.compiler.plan.PlanFrame111;
 import ghcjvm.compiler.plan.PlanRefused;
 import ghcjvm.compiler.plan.PlanReplay;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.CafBootstrap;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.LinkerCondyBootstrap;
 import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
@@ -614,6 +616,91 @@ final class Codegen {
         true;
       default -> false;
     };
+  }
+
+  /**
+   * Wave 22B: compile-time cross-module linking (ADR 0012 §1a, ADR 0013 L4/L5,
+   * INV-RTS-003). The on-disk {@code .class} bytes stay 100% immutable (no
+   * load-time rewrite, {@code -XX:AOTCache}-clean):
+   *
+   * <ul>
+   *   <li>Exact-arity cross-module {@code $direct} calls already link via
+   *       per-callsite {@code invokedynamic ImportBootstrap} (ADR 0012 §1c),
+   *       whose {@code ConstantCallSite} binds directly to the target
+   *       module's static {@code b&lt;N&gt;$direct} worker with zero
+   *       {@code this.infos[]} loads. When the target's class and worker are
+   *       statically bound, {@link #directStaticImport} emits a direct
+   *       {@code invokestatic} the {@link ghcjvm.rts.Loader} allowlists.</li>
+   *   <li>Settled immutable descriptors (constructor {@code Info} tables,
+   *       nullary {@code Con} singletons, manifest non-CAF statics) load via
+   *       {@code CONSTANT_Dynamic LinkerCondyBootstrap} behind
+   *       {@code -Dghcjvm.codegen.linkerCondy=true}, so C2/Graal fold them to
+   *       constants.</li>
+   *   <li>Mutable CAFs load via {@code invokedynamic CafBootstrap} behind
+   *       {@code -Dghcjvm.codegen.cafBootstrap=true}, whose
+   *       {@code MutableCallSite} runs the standard {@link Thunk}
+   *       claim/black-hole/update machine until WHNF settles, then seals.
+   *       CAFs never resolve via condy (JVMS §5.4.3.6 sticky-exception
+   *       rule).</li>
+   * </ul>
+   */
+  static final ClassDesc CD_CAF_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.CafBootstrap");
+  static final ClassDesc CD_LINKER_CONDY_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.LinkerCondyBootstrap");
+  static final ClassDesc CD_CLASS = ClassDesc.of("java.lang.Class");
+  static final MethodTypeDesc MT_CAF_BSM =
+      MethodTypeDesc.of(CD_BSM_CALLSITE, CD_BSM_LOOKUP, CD_String, CD_BSM_TYPE,
+          CD_String, CD_String, CD_String);
+  static final MethodTypeDesc MT_CONDY_BSM =
+      MethodTypeDesc.of(CD_Object, CD_BSM_LOOKUP, CD_String, CD_CLASS,
+          CD_String, CD_String, CD_String);
+  static final MethodTypeDesc MT_CAF_SITE = MethodTypeDesc.of(CD_Object);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_CAF =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_CAF_BOOTSTRAP, "bootstrap", MT_CAF_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_LINKER_CONDY =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_LINKER_CONDY_BOOTSTRAP, "bootstrap", MT_CONDY_BSM);
+
+  /** Emit one CAF {@code invokedynamic} (Wave 22B, flag-gated). */
+  static void indyCaf(CodeBuilder cb, String unit, String module, String symbol) {
+    cb.invokedynamic(java.lang.constant.DynamicCallSiteDesc.of(BSM_CAF, "caf",
+        MT_CAF_SITE, unit, module, symbol));
+  }
+
+  /** Load one {@code cons[]} constructor descriptor, or its condy. */
+  private void loadConsInfo(String unit, String module, String conKey, int ci, CodeBuilder cb) {
+    if (LinkerCondyBootstrap.isEnabled()) {
+      cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "info", CD_INFO, unit, module, conKey));
+    } else {
+      cb.aload(0);
+      cb.getfield(thisClass, "cons", CD_INFO_ARR);
+      cb.ldc(ci);
+      cb.aaload();
+    }
+  }
+
+  /**
+   * Wave 22B: direct statically-bound cross-module worker call. Emits
+   * {@code invokestatic TargetClass.b&lt;N&gt;$direct/$pure/$pureRec} when the
+   * target module's class and worker are known at compile time (separate
+   * modular compilation is preserved: the caller still compiles against its
+   * own manifest, and {@link ghcjvm.rts.Loader} allowlists only
+   * {@code b&lt;N&gt;$worker} shapes with a Fiber-led descriptor). Import
+   * coordinates ride the manifest; the class/method pair is the link-time
+   * static target.
+   */
+  static void directStaticImport(
+      CodeBuilder cb, ClassDesc targetClass, String worker, MethodTypeDesc type) {
+    if (targetClass == null || worker == null || type == null) {
+      throw new IllegalArgumentException("directStaticImport requires target class, worker, type");
+    }
+    if (!worker.matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+      throw new IllegalArgumentException("directStaticImport worker must be b<N>$worker, got " + worker);
+    }
+    cb.invokestatic(targetClass, worker, type);
   }
 
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
@@ -10426,10 +10513,7 @@ final class Codegen {
     int ci = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
     Label fallback = cb.newLabel();
     Local infoI = m.alloc(true);
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
+    loadConsInfo(icon.id().unit(), icon.id().module(), icon.id().key(), ci, cb);
     cb.astore(infoI.slot());
     // Fast-path guard: both values are I# boxes (info identity, so a Word#
     // box with the same W1 shape cannot alias), the divisor is nonzero, and
@@ -14211,12 +14295,37 @@ final class Codegen {
       cons.computeIfAbsent(key, x -> cons.size());
     }
     Local l = m.alloc(true);
-    m.cb.aload(0);
-    m.cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
-    m.cb.ldc(index);
-    m.cb.aaload();
+    if (kind.equals("caf") && CafBootstrap.isEnabled()) {
+      // Wave 22B: self-sealing MutableCallSite; seals to the published WHNF
+      // value once evaluation completes, else runs the standard machine.
+      indyCaf(m.cb, id.unit(), id.module(), key);
+    } else if (kind.equals("caf") && LinkerCondyBootstrap.isEnabled()) {
+      // Wave 22B: CAFs never resolve via condy (INV-RTS-003 sticky
+      // exception). Even with linkerCondy on, CAF loads stay on the array
+      // path unless cafBootstrap is on.
+      arrayStaticLoad(index, m.cb);
+    } else if (kind.equals("constructor") && LinkerCondyBootstrap.isEnabled()) {
+      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+    } else if (kind.equals("binding") && LinkerCondyBootstrap.isEnabled()
+        && doc.constructors().containsKey(key)) {
+      // Manifest non-CAF statics with a constructor descriptor share the
+      // settled-immutable condy path (same object the array path delivers).
+      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+    } else {
+      arrayStaticLoad(index, m.cb);
+    }
     m.cb.astore(l.slot());
     return new Val(l, null);
+  }
+
+  /** The plain statics-array load, kept for the flags-off path and as fallback. */
+  private void arrayStaticLoad(int index, CodeBuilder cb) {
+    cb.aload(0);
+    cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+    cb.ldc(index);
+    cb.aaload();
   }
 
   private boolean program(Ident id) {
@@ -19002,10 +19111,15 @@ final class Codegen {
       int index = statics.computeIfAbsent(conId.key(), x -> statics.size());
       staticKinds.put(conId.key(), "constructor");
       CodeBuilder cb = m.cb;
-      cb.aload(0);
-      cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
-      cb.ldc(index);
-      cb.aaload();
+      if (LinkerCondyBootstrap.isEnabled()) {
+        cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+            BSM_LINKER_CONDY, "con", CD_CON, conId.unit(), conId.module(), conId.key()));
+      } else {
+        cb.aload(0);
+        cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+        cb.ldc(index);
+        cb.aaload();
+      }
       return;
     }
     List<Val> words = new ArrayList<>();
@@ -19055,10 +19169,7 @@ final class Codegen {
       }
       if (escaping || inRange) {
         String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
-        cb.aload(0);
-        cb.getfield(thisClass, "cons", CD_INFO_ARR);
-        cb.ldc(ci);
-        cb.aaload();
+        loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
         cb.invokestatic(CD_CON, w1Seam,
             MethodTypeDesc.of(shapeClass(Con.Shape.W1), CD_INFO, CD_long));
@@ -19066,10 +19177,7 @@ final class Codegen {
         ClassDesc w1 = shapeClass(Con.Shape.W1);
         cb.new_(w1);
         cb.dup();
-        cb.aload(0);
-        cb.getfield(thisClass, "cons", CD_INFO_ARR);
-        cb.ldc(ci);
-        cb.aaload();
+        loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
         cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
       }
@@ -19082,10 +19190,7 @@ final class Codegen {
       // W21-1: the N leg calls the static ownership-taking factory (no
       // trailing uninitialized carrier), so it loads only the Info plus
       // the two lanes — no new_/dup_ pair here.
-      cb.aload(0);
-      cb.getfield(thisClass, "cons", CD_INFO_ARR);
-      cb.ldc(ci);
-      cb.aaload();
+      loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
       // WT-2 Slice 3: an empty lane loads the shared module array instead
       // of allocating (and ConN-cloning) a fresh empty array per
       // construction. Either lane may be empty (the other still fills).
@@ -19124,10 +19229,7 @@ final class Codegen {
     }
     cb.new_(cls);
     cb.dup();
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
+    loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
     List<ClassDesc> params = new ArrayList<>();
     params.add(CD_INFO);
     for (Val w : words) {

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.invoke.MutableCallSite;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+
+/**
+ * Bootstrap for top-level CAF (constant applicative form) loads (Wave 22B,
+ * ADR 0012 §1a, ADR 0013 L4/L5, INV-RTS-003).
+ *
+ * <p>On {@code invokedynamic CafBootstrap(unit, module, symbol)()Object} the
+ * bootstrap creates a {@link CafSite} initially targeting {@link #slowGet}
+ * (or a manifest constant when the cell already holds a sealable value).
+ * The site registers itself so {@link Linker#resetCafSites} can unseal every
+ * site when a unit is re-initialized. {@link #slowGet} resolves the cell
+ * from {@link CafRegistry} and seals the site to a constant only after the
+ * {@link Thunk} has published a final WHNF value; while the thunk is
+ * {@link Thunk#UNEVALUATED} or {@link Thunk#BLACKHOLE} (or reverts there via
+ * async {@code throwTo} owner-death) the site keeps returning the cell, so
+ * callers run the standard {@link Thunk} claim/black-hole/update state
+ * machine and never observe a sticky failure (ADR 0013 L5, INV-RTS-003: no
+ * {@code <clinit>} anywhere on this path, and no {@code CONSTANT_Dynamic}
+ * caching of a bootstrap exception per JVMS §5.4.3.6).
+ *
+ * <p>Guest classes reach this bootstrap only through {@code invokedynamic}
+ * sites the compiler emits behind {@code -Dghcjvm.codegen.cafBootstrap=true}
+ * and {@link Loader} allowlists (integer/String-only static args).
+ */
+public final class CafBootstrap {
+  /** Bootstrap method names the loader allowlists (ADR 0012 §1a). */
+  public static final Set<String> ALLOWED_BOOTSTRAPS = Set.of("bootstrap");
+
+  /** The exact bootstrap descriptor {@link Loader} allowlists. */
+  public static final String BOOTSTRAP_DESC =
+      "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+          + "Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;"
+          + "Ljava/lang/String;)Ljava/lang/invoke/CallSite;";
+
+  /** The exact call-site type Codegen emits: {@code ()Object}. */
+  public static final MethodType CALLSITE_TYPE = MethodType.methodType(Object.class);
+
+  private static final MethodHandle SLOW_GET;
+
+  static {
+    try {
+      SLOW_GET =
+          MethodHandles.lookup()
+              .findStatic(
+                  CafBootstrap.class,
+                  "slowGet",
+                  MethodType.methodType(
+                      Object.class, CafSite.class, String.class, String.class, String.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /**
+   * Registered live sites (weak keys: a collected call site never survives
+   * here; values are the site itself, alive exactly while reachable from its
+   * class). Guarded by its own monitor.
+   */
+  private static final Set<CafSite> SITES =
+      Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+  private CafBootstrap() {}
+
+  /** Whether the compiler may emit {@code CafBootstrap} call sites. */
+  public static boolean isEnabled() {
+    return Boolean.getBoolean("ghcjvm.codegen.cafBootstrap");
+  }
+
+  /**
+   * Link a CAF call site. Static args are {@code (unit, module, symbol)}; the
+   * registry key is {@code module + "." + symbol}, mirroring
+   * {@code Linker.cafKey}. When the resident cell already holds a sealable
+   * manifest value the site seals immediately; otherwise it targets
+   * {@link #slowGet} and seals on first use after evaluation completes.
+   */
+  public static CallSite bootstrap(
+      MethodHandles.Lookup lookup,
+      String name,
+      MethodType type,
+      String unit,
+      String module,
+      String symbol)
+      throws BootstrapMethodError {
+    if (!CALLSITE_TYPE.equals(type)) {
+      throw new BootstrapMethodError(
+          "CafBootstrap call-site type must be " + CALLSITE_TYPE + ", got " + type);
+    }
+    if (unit == null || module == null || symbol == null) {
+      throw new BootstrapMethodError("CafBootstrap requires (unit, module, symbol)");
+    }
+    CafSite site = new CafSite(type, unit, module, symbol);
+    register(site);
+    Object cell = CafRegistry.lookup(module + "." + symbol);
+    if (isSealableCell(cell)) {
+      site.seal(cell);
+    }
+    return site;
+  }
+
+  /**
+   * A CAF call site. Starts on the slow path and seals to a constant once
+   * (and only once) its thunk publishes a final WHNF value; {@link
+   * Linker#resetCafSites} returns it to the slow path.
+   */
+  public static final class CafSite extends MutableCallSite {
+    private final String unit;
+    private final String module;
+    private final String symbol;
+    private final MethodHandle slow;
+
+    CafSite(MethodType type, String unit, String module, String symbol) {
+      super(type);
+      this.unit = unit;
+      this.module = module;
+      this.symbol = symbol;
+      this.slow =
+          MethodHandles.insertArguments(SLOW_GET, 0, this, unit, module, symbol);
+      setTarget(slow);
+    }
+
+    void seal(Object value) {
+      setTarget(MethodHandles.constant(Object.class, value));
+      MutableCallSite.syncAll(new MutableCallSite[] {this});
+    }
+
+    void resetToSlow() {
+      setTarget(slow);
+      MutableCallSite.syncAll(new MutableCallSite[] {this});
+    }
+  }
+
+  /**
+   * Resolve one CAF load. Returns the cell while its thunk is unevaluated,
+   * black-holed, suspended, or published to a non-sealable carrier (raise
+   * closure, {@link ApStack}, {@link ByteArray}); seals to and returns the
+   * final value only for {@link Con}/{@link Pap} WHNF.
+   */
+  static Object slowGet(CafSite site, String unit, String module, String symbol) {
+    Object cell = CafRegistry.lookup(module + "." + symbol);
+    if (cell == null) {
+      throw new IllegalStateException(
+          "CafBootstrap: no CAF cell for " + module + "." + symbol);
+    }
+    if (cell instanceof Thunk t) {
+      if (t.stateAcquire() == Thunk.INDIRECTION) {
+        Object v = t.payload();
+        if (isSealableValue(v)) {
+          site.seal(v);
+          return v;
+        }
+      }
+      return cell;
+    }
+    if (isSealableValue(cell)) {
+      site.seal(cell);
+      return cell;
+    }
+    return cell;
+  }
+
+  /** A cell already holding a manifest constant (not a thunk). */
+  private static boolean isSealableCell(Object cell) {
+    return cell != null && !(cell instanceof Thunk) && isSealableValue(cell);
+  }
+
+  /**
+   * Only manifest value closures seal: {@link Con} and {@link Pap}
+   * (functions). A published {@link Thunk} (shared indirection), raise
+   * closure (sync failure carrier), {@link ApStack} (async suspension), or
+   * {@link ByteArray} never seals, so owner-death revert and retry keep
+   * working through the standard state machine.
+   */
+  static boolean isSealableValue(Object v) {
+    return v instanceof Con || v instanceof Pap;
+  }
+
+  static void register(CafSite site) {
+    SITES.add(site);
+  }
+
+  /** Unseal every live site back to the slow path (unit re-initialization). */
+  public static void resetAll() {
+    CafSite[] snapshot;
+    synchronized (SITES) {
+      snapshot = SITES.toArray(new CafSite[0]);
+    }
+    for (CafSite site : snapshot) {
+      site.resetToSlow();
+    }
+    // Batched fence: one syncAll for the whole unseal generation so C2/Graal
+    // observe a single safepoint instead of one per site.
+    if (snapshot.length > 0) {
+      MutableCallSite.syncAll(snapshot);
+    }
+  }
+
+  /** Test seam: whether the site's target is a sealed constant. */
+  public static boolean isSealedForTest(CallSite site) {
+    if (!(site instanceof CafSite)) {
+      return false;
+    }
+    return ((CafSite) site).slow != site.getTarget();
+  }
+
+  /** Test seam: number of live registered sites. */
+  public static int registeredSiteCountForTest() {
+    synchronized (SITES) {
+      return SITES.size();
+    }
+  }
+
+  /** Test seam: clear registry state (test isolation; Linker owns production reset). */
+  static void resetForTest() {
+    resetAll();
+    synchronized (SITES) {
+      SITES.clear();
+    }
+  }
+}
