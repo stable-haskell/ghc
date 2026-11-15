@@ -258,11 +258,11 @@ public final class RtsSwitchPoints {
   /**
    * W20-1: combined single-capability zero-fence gate. True while only one RTS
    * capability is active and no array was ever pinned-from-unpinned or
-   * shrunk. C2 folds the paired {@code SwitchPoint} guards
-   * ({@link #mhSingleCapability} + {@link #mhNoPinOrShrink}) to a constant
-   * {@code true} while both specs hold, so JIT-compiled scalar loops observe
-   * zero fence traffic; the volatile boolean read here is the interpreted /
-   * deopt path only.
+   * shrunk. W21-5: delegates to {@link #fastSingleCapNoPinOrShrink()}, so
+   * C2/Graal fold the single {@code MCS_SINGLE_CAP_NO_PIN_OR_SHRINK} invoker
+   * to a constant {@code true} while both specs hold and JIT-compiled scalar
+   * loops observe zero fence traffic; the volatile conjunction inside the
+   * fallback is the interpreted / deopt path only.
    */
   public static boolean isSingleCapabilityAndNoPinOrShrink() {
     return fastSingleCapNoPinOrShrink();
@@ -378,8 +378,13 @@ public final class RtsSwitchPoints {
       }
       fiberSpawnTotal++;
       if (fiberSpawnTotal >= 2) {
-        singleFiberUnbounded = false;
-        SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleFiberUnbounded});
+        // W21-5: retire through the locked leg so the folded
+        // MCS_SINGLE_FIBER_UNBOUNDED target flips to constant-false with a
+        // syncAll fence, exactly like invalidateSingleFiberUnbounded. A bare
+        // flag write plus SwitchPoint.invalidateAll would leave the
+        // INVOKER_SINGLE_FIBER_UNBOUNDED target reading true after the
+        // second spawn.
+        invalidateSingleFiberUnboundedLocked();
       }
     }
   }

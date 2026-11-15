@@ -8003,6 +8003,29 @@ public final class BigNatOps {
   }
 
   /**
+   * W21-5: the {@code integerToStringBytes#} primop box. The exact ASCII
+   * bytes {@link #integerToStringBytes(Object)} would render (including
+   * {@code '-'} for negatives), wrapped in an ordinary unpinned {@code
+   * ByteArray}; an empty array for invalid inputs (unevaluated thunks,
+   * non-canonical backings, oversized limbs) so the fused consumer loop can
+   * test {@code sizeofByteArray#} for emptiness and take the slow {@code
+   * [Char]} leg without forcing anything here. Never returns null and never
+   * forces {@code n}: a snapshot peek only, exactly like {@code
+   * integerToStringBytes}.
+   */
+  public static ByteArray integerToStringBytesBoxed(Object n) {
+    byte[] b = integerToStringBytes(n, Integer.MAX_VALUE);
+    if (b == null) {
+      return new ByteArray(0);
+    }
+    ByteArray out = new ByteArray(b.length);
+    for (int i = 0; i < b.length; i++) {
+      out.writeInt8(i, b[i]);
+    }
+    return out;
+  }
+
+  /**
    * {@code $fShowInteger_integerToString'}: prepend the decimal digits of a
    * non-negative {@code Integer} onto the (never forced) tail {@code cs}.
    * Negative inputs and oversized limb arrays return {@code false}.

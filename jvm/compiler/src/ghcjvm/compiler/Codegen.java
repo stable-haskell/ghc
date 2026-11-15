@@ -7678,6 +7678,18 @@ final class Codegen {
         ? SpeculativeIsLoopLowering.rewriteLet(fused, doc.constructors(),
             RegionEscapeLowering.scopeKeys(m))
         : fused;
+    // W21-5: strict foldl'-over-show consumer fusion (pure JSTG rewrite,
+    // fail-closed): a foldl' whose list is a recognized show producer with a
+    // provably nil tail becomes a recursive byte-index loop over
+    // integerToStringBytes# with the consumer applied per byte (no Con.R2
+    // spine). Runs after the speculative loop pass so an already-fused
+    // register loop is never re-matched (the fused loop has no foldl'
+    // shape); both passes are fail-closed, so either order preserves
+    // non-matching shapes exactly.
+    LetE foldFused = FoldShowLowering.isEnabled()
+        ? FoldShowLowering.rewriteLet(specFused, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m))
+        : specFused;
     // W20-6: fuse single-use staged unknown applications (let p1 =
     // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
     // region analysis, so the fused shape is what escape analysis and
@@ -7685,7 +7697,7 @@ final class Codegen {
     // joins, the loop function) keep their exact-arity calls.
     Expr fusedRoot =
         PapCoalesce.coalesceLets(
-            specFused,
+            foldFused,
             key ->
                 m.fns.containsKey(key)
                     || m.joins.containsKey(key)
@@ -13275,12 +13287,16 @@ final class Codegen {
    * W20-1: ASCII {@code byte[]} show consumer fusion hook. {@code length}
    * over {@code show (n :: Integer)} folds to
    * {@code BigNatOps.integerShowLength}, and strict {@code foldl'} char-folds
-   * scan {@code BigNatOps.integerToStringBytes} via
-   * {@code BigNatOps.foldShowBytes} with no {@code Con.R2} {@code (:)} cells.
+   * scan the {@code integerToStringBytes#} primop box via
+   * {@link FoldShowLowering} with no {@code Con.R2} {@code (:)} cells
+   * (the {@code BigNatOps.foldShowBytes} entry serves the same byte scan to
+   * direct Java callers with a {@code AsciiStep} step).
    *
    * <p>W21-5: wired. The show-producer match in
-   * {@code BigNatIntrinsic.showProducerArg} consults this hook, and the
-   * {@code length}-of-{@code show} prelude emits the fused call.
+   * {@code BigNatIntrinsic.showProducerArg} consults this hook, the
+   * {@code length}-of-{@code show} prelude emits the fused call, and the
+   * {@code foldl'}-over-{@code show} consumer loop rewrites in
+   * {@code letInline} through {@link FoldShowLowering}.
    */
   static boolean isShowFusionOp(String fnName) {
     return BigNatIntrinsic.isShowFusionOp(fnName);

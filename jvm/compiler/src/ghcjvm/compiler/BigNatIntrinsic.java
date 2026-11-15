@@ -1351,10 +1351,11 @@ final class BigNatIntrinsic {
    *
    * <p>{@code length (show n)} folds to
    * {@code BigNatOps.integerShowLength(n)} and strict {@code foldl' f z}
-   * char-folds over {@code show (n :: Integer)} fold directly over
-   * {@code BigNatOps.integerToStringBytes(n)} via
-   * {@code BigNatOps.foldShowBytes}, scanning the ASCII {@code byte[]}
-   * without materializing {@code Con.R2} {@code (:)} cells. The slow path
+   * char-folds over {@code show (n :: Integer)} scan the
+   * {@code integerToStringBytes#} primop box (W21-5 {@link FoldShowLowering}
+   * consumer-loop rewrite; the {@code BigNatOps.foldShowBytes} entry serves
+   * the same scan to direct Java callers), without materializing
+   * {@code Con.R2} {@code (:)} cells. The slow path
    * (invalid/non-canonical/oversized inputs) falls back to the ordinary
    * {@code [Char]} spine exactly as {@code integerToString} does.
    */
@@ -1452,8 +1453,11 @@ final class BigNatIntrinsic {
    * {@code cshowsPrec2} worker application (W6-1 exact names, gated through
    * {@link Codegen#isShowFusionOp} so the hook has a production caller)
    * with a provably nil tail, returning the rendered {@code Integer}.
+   *
+   * <p>W21-5: package-visible for {@code FoldShowLowering}, which reuses
+   * this exact gate for the {@code foldl'}-over-{@code show} consumer loop.
    */
-  private static VarArg showProducerArg(Map<String, Rhs> env, String key) {
+  static VarArg showProducerArg(Map<String, Rhs> env, String key) {
     Expr e = rhsExpr(env.get(key));
     if (e == null) {
       return null;

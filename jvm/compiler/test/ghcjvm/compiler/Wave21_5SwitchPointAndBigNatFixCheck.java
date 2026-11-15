@@ -9,12 +9,15 @@ import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
@@ -22,6 +25,7 @@ import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Addr;
 import ghcjvm.rts.BigNatOps;
 import ghcjvm.rts.ByteArray;
 import ghcjvm.rts.ByteArrayOps;
@@ -35,6 +39,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Wave 21.5 regression + litmus suite (shipped-code bugfix).
@@ -109,6 +114,7 @@ public final class Wave21_5SwitchPointAndBigNatFixCheck {
   public static void main(String[] args) {
     RtsSwitchPoints.resetForTests();
     switchPointRoundTrips();
+    infoAddrGuardRouting();
     byteArrayBirthLanes();
     hoistedByteLanes();
     codegenHookPredicates();
@@ -116,10 +122,12 @@ public final class Wave21_5SwitchPointAndBigNatFixCheck {
     pow2Shapes();
     countedLoopShapes();
     speculativeLoopShapes();
+    foldShowShapes();
     pow2Values();
     smallVsWideDifferentials();
     speculativeLoopSums();
     showFusionValues();
+    showBytesBoxedValues();
     RtsSwitchPoints.resetForTests();
     if (failures != 0) {
       System.out.println("Wave21_5SwitchPointAndBigNatFixCheck FAILURES=" + failures);
@@ -865,6 +873,230 @@ public final class Wave21_5SwitchPointAndBigNatFixCheck {
     }
   }
 
+  // ------------------------------------------------ Info/Addr guard routing
+  //
+  // Production fast paths in Info/Addr reach the guards only through the
+  // static-final INVOKER_* dynamic invokers: the flags are private to
+  // RtsSwitchPoints (no direct reads exist elsewhere), and every is*()
+  // body routes via (boolean) INVOKER_*.invokeExact() with the volatile
+  // flag as the fallback. These round-trips prove the routing is live:
+  // retirement is visible through Info/Addr entry points and reset
+  // restores it JVM-wide.
+
+  private static void infoAddrGuardRouting() {
+    RtsSwitchPoints.resetForTests();
+    check("w21.5: info no-prompts valid", Info.isNoPrompts());
+    check("w21.5: info single-fiber-unbounded valid", Info.isSingleFiberUnbounded());
+    RtsSwitchPoints.invalidateNoPrompts();
+    check("w21.5: info observes prompt retirement", !Info.isNoPrompts());
+    check("w21.5: capability survives prompt (info)",
+        RtsSwitchPoints.isSingleCapability());
+
+    // Second-spawn retirement must flip the folded MCS target, not just the
+    // legacy SwitchPoint: isSingleFiberUnbounded reads the invoker.
+    RtsSwitchPoints.resetForTests();
+    RtsSwitchPoints.noteFiberSpawned();
+    check("w21.5: first spawn keeps unbounded",
+        RtsSwitchPoints.isSingleFiberUnbounded() && Info.isSingleFiberUnbounded());
+    RtsSwitchPoints.noteFiberSpawned();
+    check("w21.5: second spawn retires unbounded (MCS)",
+        !RtsSwitchPoints.isSingleFiberUnbounded());
+    check("w21.5: second spawn visible through info",
+        !Info.isSingleFiberUnbounded());
+    RtsSwitchPoints.resetForTests();
+    check("w21.5: reset restores unbounded (info)",
+        Info.isSingleFiberUnbounded() && RtsSwitchPoints.isSingleFiberUnbounded());
+
+    // Addr static reads stay exact across guard retirement and reset.
+    byte[] payload = new byte[] {0, 1, 2, 3, 4, 5, 6, 7};
+    Addr a = Addr.staticBytes(payload);
+    RtsSwitchPoints.invalidateSingleCapability();
+    RtsSwitchPoints.invalidateNoPinOrShrink();
+    boolean exact = true;
+    for (int i = 0; i < payload.length; i++) {
+      exact &= a.readInt8Off(i) == payload[i];
+    }
+    check("w21.5: addr static exact while retired", exact);
+    RtsSwitchPoints.resetForTests();
+    exact = true;
+    for (int i = 0; i < payload.length; i++) {
+      exact &= a.readInt8Off(i) == payload[i];
+    }
+    check("w21.5: addr static exact after reset", exact);
+    RtsSwitchPoints.resetForTests();
+  }
+
+  // ------------------------------------------------ fold-show loop shapes
+
+  private static Ident foldlFun() {
+    return id("foldl'", "base", "GHC.Internal.List", "foldl'");
+  }
+
+  private static Map<String, Constructor> charCtors() {
+    Ident tycon = id("Char", "ghc-internal", "GHC.Internal.Types", "Char");
+    Ident ch = id("C#", "ghc-internal", "GHC.Internal.Types", "C#");
+    return Map.of("char", new Constructor(ch, tycon, 1, 1, List.of(Rep.INT), "boxed"));
+  }
+
+  /**
+   * Flat ANF group fusing {@code foldl' f z list} over a show producer.
+   * {@code prec} selects the producer (null for {@code integerToString'},
+   * an {@code Int#} literal for {@code $w$cshowsPrec2}); {@code bindZ}
+   * controls whether the accumulator is let-bound locally (a formal
+   * reference must refuse: no reps are visible at this level).
+   */
+  private static LetE foldShowGroup(Ident foldFun, Arg showTail, Arg prec, boolean bindZ) {
+    Ident fId = localId("f");
+    Ident zId = localId("z");
+    Ident listId = localId("list");
+    Ident nId = localId("n");
+    List<Bind> binds = new ArrayList<>();
+    binds.add(new Bind(new Binder(fId, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", "none", List.of(),
+            List.of(liftedBinder("a"), liftedBinder("b")),
+            new App(localId("a"), List.of()), List.of(Rep.LIFTED), false)));
+    if (bindZ) {
+      binds.add(new Bind(new Binder(zId, List.of(Rep.LIFTED), false),
+          thunk(new LitE(intLit("0")))));
+    }
+    App showApp;
+    if (prec != null) {
+      Ident precFun =
+          id("$w$cshowsPrec2", "base", "GHC.Internal.Show", "$w$cshowsPrec2");
+      showApp = new App(precFun, List.of(prec, new VarArg(nId), showTail));
+    } else {
+      Ident showFun = id("$fShowInteger_integerToString'", "base", "GHC.Internal.Show",
+          "$fShowInteger_integerToString'");
+      showApp = new App(showFun, List.of(new VarArg(nId), showTail));
+    }
+    binds.add(new Bind(new Binder(listId, List.of(Rep.LIFTED), false), thunk(showApp)));
+    binds.add(new Bind(new Binder(nId, List.of(Rep.LIFTED), false),
+        thunk(new App(nId, List.of()))));
+    App fold = new App(foldFun,
+        List.of(new VarArg(fId), new VarArg(zId), new VarArg(listId)));
+    return new LetE(false, false, binds, fold);
+  }
+
+  private static void checkFoldShowRefusal(String name, LetE let, Map<String, Constructor> ctors) {
+    FoldShowLowering.drainStats();
+    FoldShowLowering.drainRefusal();
+    LetE out = FoldShowLowering.rewriteLet(let, ctors, Set.of());
+    check("w21.5: " + name + " refuses", out == let);
+    check("w21.5: " + name + " records no fuse",
+        FoldShowLowering.drainStats().fusedLoops() == 0);
+    check("w21.5: " + name + " pins reason",
+        !FoldShowLowering.drainRefusal().isEmpty());
+  }
+
+  private static void foldShowShapes() {
+    Ident nilId = id("nil", "base", "GHC.Types", "[]");
+    FoldShowLowering.drainStats();
+    FoldShowLowering.drainRefusal();
+    LetE firing = foldShowGroup(foldlFun(), new VarArg(nilId), null, true);
+    LetE out = FoldShowLowering.rewriteLet(firing, charCtors(), Set.of());
+    check("w21.5: fold-show fuses", out != firing);
+    check("w21.5: fold-show stats", FoldShowLowering.drainStats().fusedLoops() == 1);
+    check("w21.5: fold-show no refusal", FoldShowLowering.drainRefusal().isEmpty());
+    check("w21.5: fold-show renders bytes",
+        mentionsPrimop(out, "integerToStringBytes#"));
+    check("w21.5: fold-show sizes bytes", mentionsPrimop(out, "sizeofByteArray#"));
+    check("w21.5: fold-show indexes bytes", mentionsPrimop(out, "indexWord8Array#"));
+    check("w21.5: fold-show keeps slow foldl'", mentionsApp(out, "foldl'"));
+    check("w21.5: fold-show boxes chars", mentionsCon(out, "C#"));
+
+    // showsPrec 0 renders identically and fuses the same way.
+    FoldShowLowering.drainStats();
+    LetE precFiring =
+        foldShowGroup(foldlFun(), new VarArg(nilId), new LitArg(intLit("0")), true);
+    check("w21.5: fold-show fuses on showsPrec 0",
+        FoldShowLowering.rewriteLet(precFiring, charCtors(), Set.of()) != precFiring
+            && FoldShowLowering.drainStats().fusedLoops() == 1);
+
+    // An already-evaluated Integer skips the force case but still fuses.
+    Ident isId =
+        id("IS", "ghc-internal", "GHC.Internal.Bignum.Integer", "IS");
+    LetE evalN = foldShowGroup(foldlFun(), new VarArg(nilId), null, true);
+    List<Bind> evalBinds = new ArrayList<>();
+    for (Bind b : evalN.binds()) {
+      if (b.binder().id().key().equals("n")) {
+        evalBinds.add(new Bind(b.binder(), new ConRhs("none", isId,
+            List.of(new LitArg(intLit("5"))), List.of())));
+      } else {
+        evalBinds.add(b);
+      }
+    }
+    FoldShowLowering.drainStats();
+    LetE evalIn = new LetE(false, false, evalBinds, evalN.body());
+    check("w21.5: fold-show fuses evaluated integer",
+        FoldShowLowering.rewriteLet(evalIn, charCtors(), Set.of()) != evalIn
+            && FoldShowLowering.drainStats().fusedLoops() == 1);
+
+    // Refusals: non-strict fold, user-land foldl', open tail, nonzero
+    // precedence, formal (unbound) accumulator, missing C#.
+    checkFoldShowRefusal("fold-show rejects fold",
+        foldShowGroup(id("fold", "base", "GHC.Internal.List", "fold"),
+            new VarArg(nilId), null, true),
+        charCtors());
+    checkFoldShowRefusal("fold-show rejects user foldl'",
+        foldShowGroup(id("foldl'", null, null, "foldl'"), new VarArg(nilId), null, true),
+        charCtors());
+    checkFoldShowRefusal("fold-show rejects open tail",
+        foldShowGroup(foldlFun(), new VarArg(localId("cs")), null, true), charCtors());
+    checkFoldShowRefusal("fold-show rejects nonzero prec",
+        foldShowGroup(foldlFun(), new VarArg(nilId), new LitArg(intLit("1")), true),
+        charCtors());
+    checkFoldShowRefusal("fold-show rejects formal accumulator",
+        foldShowGroup(foldlFun(), new VarArg(nilId), null, false), charCtors());
+    checkFoldShowRefusal("fold-show rejects missing char",
+        foldShowGroup(foldlFun(), new VarArg(nilId), null, true), Map.of());
+    RtsSwitchPoints.resetForTests();
+  }
+
+  // ------------------------------------------------ boxed show bytes values
+
+  private static void showBytesBoxedValues() {
+    RtsSwitchPoints.resetForTests();
+    BigInteger[] vec = {
+      BigInteger.ZERO,
+      BigInteger.ONE,
+      BigInteger.valueOf(-1),
+      BigInteger.valueOf(Long.MAX_VALUE),
+      BigInteger.valueOf(Long.MIN_VALUE),
+      BigInteger.ONE.shiftLeft(100).add(BigInteger.valueOf(12345)),
+      BigInteger.ONE.shiftLeft(100).negate().subtract(BigInteger.valueOf(7)),
+      new BigInteger("123456789123456789123456789123456789"),
+    };
+    for (BigInteger v : vec) {
+      Object con = conInteger(v);
+      byte[] raw = BigNatOps.integerToStringBytes(con);
+      ByteArray boxed = BigNatOps.integerToStringBytesBoxed(con);
+      boolean same = raw != null && boxed != null
+          && ByteArrayOps.sizeof(boxed) == raw.length;
+      if (same) {
+        for (int i = 0; i < raw.length; i++) {
+          same &= boxed.readInt8(i) == raw[i];
+        }
+      }
+      check("w21.5: boxed show bytes len=" + v.toString().length(), same);
+    }
+    // Invalid (non-Integer) input renders empty, never null, never forcing.
+    ByteArray empty = BigNatOps.integerToStringBytesBoxed(new Object());
+    check("w21.5: boxed show invalid empty",
+        empty != null && ByteArrayOps.sizeof(empty) == 0);
+    // Empty decodes back through the length entry.
+    check("w21.5: boxed show empty length",
+        BigNatOps.integerShowLength(new Object()) == -1);
+    // Boxed arrays are ordinary unpinned births: scalar lanes round-trip.
+    Object con = conInteger(BigInteger.valueOf(-123456789));
+    ByteArray boxed = BigNatOps.integerToStringBytesBoxed(con);
+    boxed.writeInt8(0, (byte) '9');
+    check("w21.5: boxed show mutable lane",
+        boxed.readInt8(0) == (byte) '9'
+            && ByteArrayOps.sizeof(boxed)
+                == BigNatOps.integerToStringBytes(con).length);
+    RtsSwitchPoints.resetForTests();
+  }
+
   private static boolean mentionsPrimop(Expr e, String name) {
     ArrayList<Expr> work = new ArrayList<>();
     if (e != null) {
@@ -891,6 +1123,64 @@ public final class Wave21_5SwitchPointAndBigNatFixCheck {
       } else if (x instanceof TickE t) {
         work.add(t.body());
       }
+    }
+    return false;
+  }
+
+  private static void pushChildren(ArrayList<Expr> work, Expr x) {
+    if (x instanceof OpE) {
+      // No child expressions.
+    } else if (x instanceof App) {
+      // Call arguments are atomic.
+    } else if (x instanceof ConE) {
+      // Constructor arguments are atomic.
+    } else if (x instanceof CaseE c) {
+      work.add(c.scrut());
+      for (Alt a : c.alts()) {
+        work.add(a.rhs());
+      }
+    } else if (x instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          work.add(cl.body());
+        }
+      }
+      work.add(l.body());
+    } else if (x instanceof TickE t) {
+      work.add(t.body());
+    }
+  }
+
+  private static boolean mentionsApp(Expr e, String name) {
+    ArrayList<Expr> work = new ArrayList<>();
+    if (e != null) {
+      work.add(e);
+    }
+    while (!work.isEmpty()) {
+      Expr x = work.remove(work.size() - 1);
+      if (x instanceof App a) {
+        if (name.equals(a.fun().name())) {
+          return true;
+        }
+      }
+      pushChildren(work, x);
+    }
+    return false;
+  }
+
+  private static boolean mentionsCon(Expr e, String name) {
+    ArrayList<Expr> work = new ArrayList<>();
+    if (e != null) {
+      work.add(e);
+    }
+    while (!work.isEmpty()) {
+      Expr x = work.remove(work.size() - 1);
+      if (x instanceof ConE c) {
+        if (name.equals(c.con().name())) {
+          return true;
+        }
+      }
+      pushChildren(work, x);
     }
     return false;
   }
