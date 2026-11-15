@@ -31,6 +31,7 @@ module ClassFileWriter
   ( writeCodeClass
   , writeModuleCodeClass
   , ModuleCodeSpec (..)
+  , wave22bLinkingContract
   ) where
 
 import qualified Data.ByteString as BS
@@ -41,13 +42,23 @@ import ModuleFastPathMethods
   ( admittedIndySites
   , applyBootstrapOwner
   , bootstrapBsmDescriptor
+  , cafBootstrapDescriptor
+  , cafBootstrapMethod
+  , cafBootstrapOwner
   , importBootstrapDescriptor
   , importBootstrapMethod
   , importBootstrapOwner
   , importSiteName
   , importSiteOk
   , isDirectDescriptor
+  , isDirectWorkerDescriptor
+  , isDirectWorkerName
   , isPureDescriptor
+  , linkerCondyBootstrapDescriptor
+  , linkerCondyBootstrapMethod
+  , linkerCondyBootstrapOwner
+  , linkerCondySiteOk
+  , cafSiteOk
   , refInvokeStaticKind
   , workerSuffix
   )
@@ -89,6 +100,27 @@ data ModuleCodeSpec = ModuleCodeSpec
   , mcsBodyLiterals :: [(Int, [Word8])]
   , mcsCafs :: [(Int, String, Int)]
   } deriving (Show)
+
+-- | Wave 22B linking contract (INV-RTS-003, -XX:AOTCache-clean).
+-- The native writer keeps emitting legacy table loads plus
+-- @ImportBootstrap@ sites by default, byte-identically; 'Loader' accepts
+-- both those and the Java-only @LinkerCondyBootstrap@ condy /
+-- @CafBootstrap@ indy plus direct @invokestatic@ workers. This predicate
+-- pins the shared owner/method/descriptor contract so drift refuses.
+wave22bLinkingContract :: Bool
+wave22bLinkingContract =
+  cafBootstrapOwner == "ghcjvm/rts/CafBootstrap"
+    && cafBootstrapMethod == "bootstrap"
+    && cafBootstrapDescriptor
+      == "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/invoke/CallSite;"
+    && linkerCondyBootstrapOwner == "ghcjvm/rts/LinkerCondyBootstrap"
+    && linkerCondyBootstrapMethod == "bootstrap"
+    && linkerCondyBootstrapDescriptor
+      == "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
+    && cafSiteOk "u" "m" "s" "()Ljava/lang/Object;"
+    && linkerCondySiteOk "u" "m" "s" "Lghcjvm/rts/Info;"
+    && isDirectWorkerName "b0$direct"
+    && isDirectWorkerDescriptor "(Lghcjvm/rts/Fiber;)I"
 
 -- | Encode one @ghcjvm.rts.Code@ subclass with full module tables:
 -- public info names rename the recorded entry names (non-public

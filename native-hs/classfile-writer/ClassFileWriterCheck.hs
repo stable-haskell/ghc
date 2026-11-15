@@ -78,7 +78,8 @@ import PlanModel
   , planGate
   , validatePlan
   )
-import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
+import ClassFileWriter
+  (ModuleCodeSpec (..), wave22bLinkingContract, writeCodeClass, writeModuleCodeClass)
 import JarWriter
   ( ZipEntryRaw (..)
   , crc32
@@ -3257,7 +3258,15 @@ runChecks = do
   checkAlgDefaultOnlySkipsConCheckcast
   checkStockHcFhpcRefused
   checkStockHcStderrPassthrough
+  checkLinkingContract
   putStrLn "ClassFileWriterCheck: focused checks passed"
+
+-- | Wave 22B linking contract: the shared CafBootstrap / LinkerCondyBootstrap
+-- owner+method+descriptor constants and the direct-worker shapes agree with
+-- the Java side (Loader allowlist, CafBootstrap.BOOTSTRAP_DESC,
+-- LinkerCondyBootstrap.BOOTSTRAP_DESC). Drift refuses here, not at link time.
+checkLinkingContract :: IO ()
+checkLinkingContract = assert "wave22b linking contract" wave22bLinkingContract
 
 -- ------------------------------------------------------------ SrcLoc file rewrite
 

@@ -42,6 +42,19 @@ module ModuleFastPathMethods
   , importSiteName
   , isImportBootstrap
   , importSiteOk
+    -- * Wave 22B compile-time linking (LinkerCondyBootstrap + CafBootstrap + direct workers)
+  , cafBootstrapOwner
+  , cafBootstrapMethod
+  , cafBootstrapDescriptor
+  , isCafBootstrap
+  , cafSiteOk
+  , linkerCondyBootstrapOwner
+  , linkerCondyBootstrapMethod
+  , linkerCondyBootstrapDescriptor
+  , isLinkerCondyBootstrap
+  , linkerCondySiteOk
+  , isDirectWorkerName
+  , isDirectWorkerDescriptor
     -- * Scalar $direct entrypoints (Info.directEntry shapes)
   , runDirectShapes
   , isDirectShape
@@ -158,6 +171,94 @@ importSiteOk unit module_ symbol arity desc =
     && arity >= 0
     && arity <= 255
     && isDirectDescriptor desc
+
+-- ------------------------------------------------------------ Wave 22B linking
+-- | RTS owner of every mutable-CAF @invokedynamic@ bootstrap (Wave 22B,
+-- ADR 0012 §1a, INV-RTS-003). Byte-identical to
+-- @CafBootstrap.BOOTSTRAP_DESC@ and @Loader#'s @CAF_BOOTSTRAP_DESCS@ entry.
+cafBootstrapOwner :: String
+cafBootstrapOwner = "ghcjvm/rts/CafBootstrap"
+
+-- | The single bootstrap method name 'Loader' allowlists.
+cafBootstrapMethod :: String
+cafBootstrapMethod = "bootstrap"
+
+-- | Linkage descriptor of the CAF bootstrap:
+-- @(Lookup,String,MethodType,String,String,String)->CallSite@.
+cafBootstrapDescriptor :: String
+cafBootstrapDescriptor =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/invoke/CallSite;"
+
+-- | True for owner+method pairs the loader allowlists.
+isCafBootstrap :: String -> String -> Bool
+isCafBootstrap owner bsm =
+  owner == cafBootstrapOwner && bsm == cafBootstrapMethod
+
+-- | True for valid CAF coordinates plus the exact @()Object@ call-site type.
+-- CAFs never resolve via condy (JVMS §5.4.3.6 sticky-exception rule).
+cafSiteOk :: String -> String -> String -> String -> Bool
+cafSiteOk unit module_ symbol siteDesc =
+  not (null unit)
+    && not (null module_)
+    && not (null symbol)
+    && siteDesc == "()Ljava/lang/Object;"
+
+-- | RTS owner of every settled-immutable @CONSTANT_Dynamic@ bootstrap
+-- (Wave 22B, ADR 0012 §1a, INV-RTS-003). Byte-identical to
+-- @LinkerCondyBootstrap.BOOTSTRAP_DESC@ and @Loader#'s
+-- @CONDY_BOOTSTRAP_DESCS@ entry. Mutable CAFs never resolve here.
+linkerCondyBootstrapOwner :: String
+linkerCondyBootstrapOwner = "ghcjvm/rts/LinkerCondyBootstrap"
+
+-- | The single bootstrap method name 'Loader' allowlists.
+linkerCondyBootstrapMethod :: String
+linkerCondyBootstrapMethod = "bootstrap"
+
+-- | Linkage descriptor of the linker-condy bootstrap:
+-- @(Lookup,String,Class,String,String,String)->Object@.
+linkerCondyBootstrapDescriptor :: String
+linkerCondyBootstrapDescriptor =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
+
+-- | True for owner+method pairs the loader allowlists.
+isLinkerCondyBootstrap :: String -> String -> Bool
+isLinkerCondyBootstrap owner bsm =
+  owner == linkerCondyBootstrapOwner && bsm == linkerCondyBootstrapMethod
+
+-- | True for valid settled-immutable condy coordinates plus an allowlisted
+-- value type (@Object@ manifest non-CAF statics, @Con@ nullary singletons,
+-- @Info@ descriptors). Any other type refuses fail-closed.
+linkerCondySiteOk :: String -> String -> String -> String -> Bool
+linkerCondySiteOk unit module_ symbol valueType =
+  not (null unit)
+    && not (null module_)
+    && not (null symbol)
+    && valueType `elem`
+      [ "Ljava/lang/Object;"
+      , "Lghcjvm/rts/Con;"
+      , "Lghcjvm/rts/Info;"
+      ]
+
+-- | True for statically-bound cross-module worker names the loader
+-- allowlists: @b\<N\>$direct\/$pure\/$pureRec\/$unboxed\/$jvmDirect@.
+-- Separate modular compilation is preserved: the native writer keeps
+-- emitting legacy table loads plus @ImportBootstrap@ sites by default
+-- ('Loader' accepts both shapes), and only an explicit export-metadata
+-- binding opts into a direct @invokestatic@ to one of these names.
+isDirectWorkerName :: String -> Bool
+isDirectWorkerName name
+  | "$direct" `isSuffixOf` name = isBaseWorkerName (take (length name - 7) name)
+  | "$pureRec" `isSuffixOf` name = isBaseWorkerName (take (length name - 8) name)
+  | "$jvmDirect" `isSuffixOf` name = isBaseWorkerName (take (length name - 10) name)
+  | "$unboxed" `isSuffixOf` name = isBaseWorkerName (take (length name - 8) name)
+  | "$pure" `isSuffixOf` name = isBaseWorkerName (take (length name - 5) name)
+  | otherwise = False
+
+-- | True for Fiber-led worker descriptors the loader allowlists.
+-- All workers lead with @Fiber@; the rest is lane-shaped.
+isDirectWorkerDescriptor :: String -> Bool
+isDirectWorkerDescriptor desc =
+  "(Lghcjvm/rts/Fiber;" `isPrefixOf` desc
 
 -- | Linkage descriptor of every bootstrap:
 -- @(Lookup,String,MethodType)->CallSite@.

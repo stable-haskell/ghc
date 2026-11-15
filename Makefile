@@ -5619,6 +5619,11 @@ compiler-wave27-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave27PureInitAndCoalescedAllocCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck </dev/null
 
+.PHONY: compiler-wave22b-crossmodule-condy-check
+compiler-wave22b-crossmodule-condy-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 22B -XX:AOTCache-clean cross-module linking + LinkerCondy/CafBootstrap check (ADR 0012 §1a/§1c, INV-RTS-003)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave22BCrossModuleAndCondyCheck </dev/null
+
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)
 	@mkdir -p "$(BUILD_ROOT)/tmp"

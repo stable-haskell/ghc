@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.CallSite;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.ArrayDeque;
@@ -1529,7 +1530,13 @@ public final class Linker {
     List<Object> cs = Json.arr(m.get("constructors"), "constructors");
     Info[] cons = new Info[cs.size()];
     for (int c = 0; c < cons.length; c++) {
-      cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
+      String conKey = key(Json.obj(cs.get(c), "constructor").get("id"));
+      cons[c] = constructors.get(conKey);
+      // Wave 22B: publish the settled descriptor the cons[] array path
+      // delivers, keyed by the canonical constructor symbol Codegen emits in
+      // LinkerCondyBootstrap condy sites. Link-published immutables only;
+      // mutable CAFs never publish here (INV-RTS-003).
+      LinkerCondyBootstrap.publishInfo(conKey, cons[c]);
     }
     String unit = Json.str(m.get("unit"), "unit");
     String className = Json.str(m.get("class"), "class");
@@ -1649,6 +1656,10 @@ public final class Linker {
         throw new Refused("entry module " + start + " was deferred by lazy shards; "
             + "it must be in the eager entry closure");
       }
+      // Wave 22B: link-burst completion. Any CAF seals queued while defining
+      // and constructing this burst get one batched syncAll fence here
+      // instead of one global fence per sealed site.
+      CafBootstrap.flushPendingSeals();
       return code;
     } finally {
       generatedPhase.close();
@@ -1841,6 +1852,9 @@ public final class Linker {
       throw e;
     }
     pendingAuxExtras.removeAll(pending);
+    // Wave 22B: lazy-burst completion gets the same single batched seal
+    // fence as the eager burst in instance().
+    CafBootstrap.flushPendingSeals();
     int done = definedShards.size() - before;
     // P2: refresh the demand hook: disarm when nothing remains deferred,
     // otherwise keep it armed for further misses.
@@ -1960,6 +1974,9 @@ public final class Linker {
       throw e;
     }
     pendingAuxExtras.removeAll(pending);
+    // Wave 22B: lazy-burst completion gets the same single batched seal
+    // fence as the eager burst in instance().
+    CafBootstrap.flushPendingSeals();
     int done = definedShards.size() - before;
     try {
       armDemandHookIfDeferred();
@@ -2610,11 +2627,45 @@ public final class Linker {
       throw new Refused("constructor " + prettyKey(k) + " has " + info.fieldCount()
           + " fields; a nullary value requires 0");
     }
-    return nullary.computeIfAbsent(k, x -> {
-      Con value = Con.make(info, Con.EMPTY_WORDS, Con.EMPTY_REFS);
-      value.markGuestStatic();
-      return value;
+    Con value = nullary.computeIfAbsent(k, x -> {
+      Con v = Con.make(info, Con.EMPTY_WORDS, Con.EMPTY_REFS);
+      v.markGuestStatic();
+      return v;
     });
+    // Wave 22B: publish the canonical nullary value the array path delivers,
+    // so CONSTANT_Dynamic sites resolve to the identical object. Shared
+    // INTLIKE/CHARLIKE cache occupants never publish: each array-path static
+    // mints its own fresh carrier for those shapes, so no single object is
+    // the array path's answer.
+    if (!Con.isSharedStaticBox(value)) {
+      LinkerCondyBootstrap.publish(k, value);
+    }
+    return value;
+  }
+
+  /**
+   * Register a {@link CafBootstrap} call site so unit re-initialization can
+   * unseal it (Wave 22B, ADR 0012 §1a, ADR 0013 L4/L5). The compiler emits
+   * one site per CAF load behind
+   * {@code -Dghcjvm.codegen.cafBootstrap=true}; every site registers at
+   * bootstrap time.
+   */
+  public static void registerCafSite(CallSite site) {
+    if (site instanceof CafBootstrap.CafSite cafSite) {
+      CafBootstrap.register(cafSite);
+    } else {
+      throw new IllegalArgumentException(
+          "Linker.registerCafSite requires a CafBootstrap.CafSite");
+    }
+  }
+
+  /**
+   * Unseal every registered {@link CafBootstrap} site back to its slow path.
+   * Call when a unit's CAFs are reset, unloaded, or re-initialized: sealed
+   * constants from the previous incarnation must never survive (INV-RTS-003).
+   */
+  public static void resetCafSites() {
+    CafBootstrap.resetAll();
   }
 
   /**

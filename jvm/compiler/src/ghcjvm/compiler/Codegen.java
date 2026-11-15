@@ -45,8 +45,10 @@ import ghcjvm.compiler.plan.PlanFrame111;
 import ghcjvm.compiler.plan.PlanRefused;
 import ghcjvm.compiler.plan.PlanReplay;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.CafBootstrap;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.LinkerCondyBootstrap;
 import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
@@ -663,6 +665,124 @@ final class Codegen {
         true;
       default -> false;
     };
+  }
+
+  /**
+   * Wave 22B: compile-time cross-module linking (ADR 0012 §1a, ADR 0013 L4/L5,
+   * INV-RTS-003). The on-disk {@code .class} bytes stay 100% immutable (no
+   * load-time rewrite, {@code -XX:AOTCache}-clean):
+   *
+   * <ul>
+   *   <li>Exact-arity cross-module {@code $direct} calls already link via
+   *       per-callsite {@code invokedynamic ImportBootstrap} (ADR 0012 §1c),
+   *       whose {@code ConstantCallSite} binds directly to the target
+   *       module's static {@code b&lt;N&gt;$direct} worker with zero
+   *       {@code this.infos[]} loads. When the target's class and worker are
+   *       statically bound, {@link #directStaticImport} emits a direct
+   *       {@code invokestatic} the {@link ghcjvm.rts.Loader} allowlists.</li>
+   *   <li>Settled immutable descriptors (constructor {@code Info} tables,
+   *       nullary {@code Con} singletons, manifest non-CAF statics) load via
+   *       {@code CONSTANT_Dynamic LinkerCondyBootstrap} behind
+   *       {@code -Dghcjvm.codegen.linkerCondy=true}, so C2/Graal fold them to
+   *       constants.</li>
+   *   <li>Mutable CAFs load via {@code invokedynamic CafBootstrap} behind
+   *       {@code -Dghcjvm.codegen.cafBootstrap=true}, whose
+   *       {@code MutableCallSite} runs the standard {@link Thunk}
+   *       claim/black-hole/update machine until WHNF settles, then seals.
+   *       CAFs never resolve via condy (JVMS §5.4.3.6 sticky-exception
+   *       rule).</li>
+   * </ul>
+   */
+  static final ClassDesc CD_CAF_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.CafBootstrap");
+  static final ClassDesc CD_LINKER_CONDY_BOOTSTRAP = ClassDesc.of("ghcjvm.rts.LinkerCondyBootstrap");
+  static final ClassDesc CD_CLASS = ClassDesc.of("java.lang.Class");
+  static final MethodTypeDesc MT_CAF_BSM =
+      MethodTypeDesc.of(CD_BSM_CALLSITE, CD_BSM_LOOKUP, CD_String, CD_BSM_TYPE,
+          CD_String, CD_String, CD_String);
+  static final MethodTypeDesc MT_CONDY_BSM =
+      MethodTypeDesc.of(CD_Object, CD_BSM_LOOKUP, CD_String, CD_CLASS,
+          CD_String, CD_String, CD_String);
+  static final MethodTypeDesc MT_CAF_SITE = MethodTypeDesc.of(CD_Object);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_CAF =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_CAF_BOOTSTRAP, "bootstrap", MT_CAF_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_LINKER_CONDY =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_LINKER_CONDY_BOOTSTRAP, "bootstrap", MT_CONDY_BSM);
+
+  /** Emit one CAF {@code invokedynamic} (Wave 22B, flag-gated). */
+  static void indyCaf(CodeBuilder cb, String unit, String module, String symbol) {
+    cb.invokedynamic(java.lang.constant.DynamicCallSiteDesc.of(BSM_CAF, "caf",
+        MT_CAF_SITE, unit, module, symbol));
+  }
+
+  /** Load one {@code cons[]} constructor descriptor, or its condy. */
+  private void loadConsInfo(String unit, String module, String conKey, int ci, CodeBuilder cb) {
+    if (LinkerCondyBootstrap.isEnabled()) {
+      cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "info", CD_INFO, unit, module, conKey));
+    } else {
+      cb.aload(0);
+      cb.getfield(thisClass, "cons", CD_INFO_ARR);
+      cb.ldc(ci);
+      cb.aaload();
+    }
+  }
+
+  /**
+   * Wave 22B: direct statically-bound cross-module worker call. Emits
+   * {@code invokestatic TargetClass.b&lt;N&gt;$direct/$pure/$pureRec} when the
+   * target module's class and worker are known at compile time (separate
+   * modular compilation is preserved: the caller still compiles against its
+   * own manifest, and {@link ghcjvm.rts.Loader} allowlists only
+   * {@code b&lt;N&gt;$worker} shapes with a Fiber-led descriptor). Import
+   * coordinates ride the manifest; the class/method pair is the link-time
+   * static target.
+   */
+  static void directStaticImport(
+      CodeBuilder cb, ClassDesc targetClass, String worker, MethodTypeDesc type) {
+    if (targetClass == null || worker == null || type == null) {
+      throw new IllegalArgumentException("directStaticImport requires target class, worker, type");
+    }
+    if (!worker.matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+      throw new IllegalArgumentException("directStaticImport worker must be b<N>$worker, got " + worker);
+    }
+    cb.invokestatic(targetClass, worker, type);
+  }
+
+  /**
+   * Wave 22B: the statically-known worker name for a cross-module call, or
+   * null when the target is a plain Haskell name. Joint with {@link
+   * ImportDirectLowering#importSite}: a plain name keeps the per-callsite
+   * {@code invokedynamic ImportBootstrap} {@code ConstantCallSite} (bound
+   * directly to the callee's {@code b<N>$direct} with zero {@code
+   * this.infos[]} loads); a name that already is a {@code b<N>$worker} (export
+   * metadata carrying the label, or a hand-built worker reference) takes the
+   * {@link #directStaticImport} {@code invokestatic} above. Same allowlist
+   * shape ({@code Loader.checkDirectWorkers}), same lane type.
+   */
+  static String directStaticWorkerName(Ident f) {
+    if (f == null || f.isLocal() || f.name() == null) {
+      return null;
+    }
+    if (f.unit() == null || f.module() == null) {
+      return null;
+    }
+    if (f.name().matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+      return f.name();
+    }
+    return null;
+  }
+
+  /**
+   * Wave 22B item (4): inline tiny settled {@code ghc-internal}/{@code base}
+   * {@code Int} wrappers. Reads {@code -Dghcjvm.codegen.inlineBaseIntWrappers}
+   * (default {@code true}); {@code false} keeps the normal imported call.
+   */
+  static boolean inlineBaseIntWrappersEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.inlineBaseIntWrappers", "true"));
   }
 
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
@@ -10444,6 +10564,14 @@ final class Codegen {
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // Wave 22B item (4): inline tiny settled ghc-internal/base Int wrappers
+    // ($fNumInt $c+/$c-/$c*/$cnegate, $fIntegralInt $cquot/$crem) at exact
+    // arity on REP_REF Int boxes. Gated (default on); off keeps the normal
+    // imported call byte-identically.
+    if (!own && inlineBaseIntWrappersEnabled()
+        && emitBaseIntWrapperCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     // W17-HF2: a self tail call keeps the direct intra-method loop even
     // inside an scc$<id> arm (each arm binds its own loopFunction/loopHead
     // below, sharing the SCC-hoisted fuel local): f_i -> f_i is a plain
@@ -11472,10 +11600,7 @@ final class Codegen {
     int ci = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
     Label fallback = cb.newLabel();
     Local infoI = m.alloc(true);
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
+    loadConsInfo(icon.id().unit(), icon.id().module(), icon.id().key(), ci, cb);
     cb.astore(infoI.slot());
     // Fast-path guard: both values are I# boxes (info identity, so a Word#
     // box with the same W1 shape cannot alias), the divisor is nonzero, and
@@ -11560,6 +11685,257 @@ final class Codegen {
       call(vals, importLoad(f, callee), k, m);
     }
     return true;
+  }
+
+  /**
+   * Wave 22B item (4): inline tiny settled {@code ghc-internal}/{@code base}
+   * {@code Int} wrappers called as known external functions ({@code
+   * GHC.Internal.Num.$fNumInt} {@code $c+} / {@code $c-} / {@code $c*} /
+   * {@code $cnegate} at exact arity 2/2/2/1 and {@code
+   * GHC.Internal.Real.$fIntegralInt} {@code $cquot} / {@code $crem} at exact
+   * arity 2 on {@code REP_REF} {@code Int} boxes). Both arguments (or the
+   * single one)
+   * must already be evaluated {@code I#} ({@code Con.W1}) boxes proven by
+   * info identity; anything else — including a {@code Thunk} — takes the
+   * fallback, which runs the normal imported call and forces through the
+   * standard WHNF machine with identical results. Scalar ops use wrapping
+   * two's-complement {@code ladd}/{@code lsub}/{@code lmul} ({@code NOT}
+   * {@code addExact}: Haskell {@code Int} wraps) and {@code lneg}; {@code
+   * quot}/{@code rem} check {@code divisor == 0} and fall back to the normal
+   * call so {@code DivideByZero} Haskell-exception semantics stay 100%
+   * identical (plus the {@code MIN_VALUE}/-{@code 1} overflow bail shared
+   * with {@link #emitBaseArithCallSite}).
+   */
+  private boolean emitBaseIntWrapperCallSite(Ident f, Admission.Top top, Closure callee,
+      List<Val> vals, Cont k, Method m) throws Failure {
+    final int opAdd = 0;
+    final int opSub = 1;
+    final int opMul = 2;
+    final int opNeg = 3;
+    final int opQuot = 4;
+    final int opRem = 5;
+    int op = -1;
+    int arity = -1;
+    String unit = f.unit();
+    String mod = f.module();
+    String name = f.name();
+    boolean intUnit = "ghc-internal".equals(unit) || "base".equals(unit);
+    if (intUnit && ("GHC.Internal.Num".equals(mod) || "GHC.Num".equals(mod))) {
+      switch (name) {
+        case "$fNumInt_$c+" -> {
+          op = opAdd;
+          arity = 2;
+        }
+        case "$fNumInt_$c-" -> {
+          op = opSub;
+          arity = 2;
+        }
+        case "$fNumInt_$c*" -> {
+          op = opMul;
+          arity = 2;
+        }
+        case "$fNumInt_$cnegate" -> {
+          op = opNeg;
+          arity = 1;
+        }
+        default -> {
+        }
+      }
+    } else if (intUnit && ("GHC.Internal.Real".equals(mod) || "GHC.Real".equals(mod))) {
+      switch (name) {
+        case "$fIntegralInt_$cquot" -> {
+          op = opQuot;
+          arity = 2;
+        }
+        case "$fIntegralInt_$crem" -> {
+          op = opRem;
+          arity = 2;
+        }
+        default -> {
+        }
+      }
+    }
+    if (op < 0) {
+      return false;
+    }
+    if (top.arity() != arity || callee.args().size() != arity || vals.size() != arity) {
+      return false;
+    }
+    for (Binder a : callee.args()) {
+      if (a.reps().size() != 1 || a.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    if (callee.typeReps() != null) {
+      List<Rep> results = new ArrayList<>();
+      for (Rep r : callee.typeReps()) {
+        if (!r.isVoid()) {
+          results.add(r);
+        }
+      }
+      if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    for (Val v : vals) {
+      if (!v.ref() || v.local() == null) {
+        return false;
+      }
+    }
+    Constructor icon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Types".equals(c.id().module())
+          && "I#".equals(c.id().name())
+          && "d".equals(c.id().ns())) {
+        icon = c;
+        break;
+      }
+    }
+    if (icon == null
+        || icon.unboxed() != null
+        || icon.fieldReps() == null
+        || !icon.fieldReps().equals(List.of(Rep.INT))) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc w1 = shapeClass(Con.shape(1, 0));
+    int ci = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
+    Label fallback = cb.newLabel();
+    Local infoI = m.alloc(true);
+    loadConsInfo(icon.id().unit(), icon.id().module(), icon.id().key(), ci, cb);
+    cb.astore(infoI.slot());
+    if (op == opNeg) {
+      // Single-box guard: an I# box with the matching descriptor; thunks and
+      // other shapes fall back to the normal call (standard WHNF forcing).
+      Local xa = vals.get(0).local();
+      cb.aload(xa.slot());
+      cb.instanceOf(w1);
+      cb.ifeq(fallback);
+      cb.aload(xa.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "info", CD_INFO);
+      cb.aload(infoI.slot());
+      cb.if_acmpne(fallback);
+      cb.aload(xa.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "w0", CD_long);
+      cb.lneg();
+      Local rs = m.alloc(false);
+      cb.lstore(rs.slot());
+      cb.new_(w1);
+      cb.dup();
+      cb.aload(infoI.slot());
+      cb.lload(rs.slot());
+      cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      chargeOrAccumulate(List.of(Rep.INT), m);
+      Local negOut = m.alloc(true);
+      cb.astore(negOut.slot());
+      deliver(List.of(new Val(negOut, null)), k, m);
+      cb.labelBinding(fallback);
+      if (k instanceof Tail) {
+        writeArgs(vals, m);
+        setNext(importLoad(f, callee), m);
+        cb.ldc(Abi.CONTINUE);
+        cb.ireturn();
+      } else {
+        call(vals, importLoad(f, callee), k, m);
+      }
+      return true;
+    } else {
+      // Fast-path guard: both values are I# boxes (info identity, so a Word#
+      // box with the same W1 shape cannot alias). Thunks take the fallback.
+      Local xa = vals.get(0).local();
+      Local xb = vals.get(1).local();
+      cb.aload(xa.slot());
+      cb.instanceOf(w1);
+      cb.ifeq(fallback);
+      cb.aload(xa.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "info", CD_INFO);
+      cb.aload(infoI.slot());
+      cb.if_acmpne(fallback);
+      cb.aload(xb.slot());
+      cb.instanceOf(w1);
+      cb.ifeq(fallback);
+      cb.aload(xb.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "info", CD_INFO);
+      cb.aload(infoI.slot());
+      cb.if_acmpne(fallback);
+      cb.aload(xa.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "w0", CD_long);
+      cb.aload(xb.slot());
+      cb.checkcast(w1);
+      cb.getfield(w1, "w0", CD_long);
+      Local xs = m.alloc(false);
+      Local ys = m.alloc(false);
+      cb.lstore(ys.slot());
+      cb.lstore(xs.slot());
+      if (op == opQuot || op == opRem) {
+        // Zero divisor (and MIN_VALUE/-1) raises through the normal call so
+        // DivideByZero semantics stay identical.
+        cb.lload(ys.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifeq(fallback);
+        cb.lload(xs.slot());
+        cb.ldc(Long.MIN_VALUE);
+        cb.lcmp();
+        Label noOverflow = cb.newLabel();
+        cb.ifne(noOverflow);
+        cb.lload(ys.slot());
+        cb.ldc(-1L);
+        cb.lcmp();
+        cb.ifeq(fallback);
+        cb.labelBinding(noOverflow);
+      } else {
+        cb.lload(xs.slot());
+        cb.lload(ys.slot());
+      }
+      // Wrapping two's-complement: Haskell Int wraps (never addExact).
+      if (op == opAdd) {
+        cb.ladd();
+      } else if (op == opSub) {
+        cb.lsub();
+      } else if (op == opMul) {
+        cb.lmul();
+      } else if (op == opQuot) {
+        cb.lload(xs.slot());
+        cb.lload(ys.slot());
+        cb.ldiv();
+      } else {
+        cb.lload(xs.slot());
+        cb.lload(ys.slot());
+        cb.lrem();
+      }
+      // Non-negate ops leave the scalar on the stack; stash it for boxing.
+      Local res = m.alloc(false);
+      cb.lstore(res.slot());
+      cb.new_(w1);
+      cb.dup();
+      cb.aload(infoI.slot());
+      cb.lload(res.slot());
+      cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+      chargeOrAccumulate(List.of(Rep.INT), m);
+      Local out = m.alloc(true);
+      cb.astore(out.slot());
+      // The fast path always terminates in deliver (every continuation ends
+      // in ireturn; a Scrut case with a null slot cannot fall through), so no
+      // join point follows.
+      deliver(List.of(new Val(out, null)), k, m);
+      cb.labelBinding(fallback);
+      if (k instanceof Tail) {
+        writeArgs(vals, m);
+        setNext(importLoad(f, callee), m);
+        cb.ldc(Abi.CONTINUE);
+        cb.ireturn();
+      } else {
+        call(vals, importLoad(f, callee), k, m);
+      }
+      return true;
+    }
   }
 
   /**
@@ -11955,20 +12331,34 @@ final class Codegen {
     }
     MethodTypeDesc invokeMt = invokeDirectMt(nw, nr);
     java.util.function.Consumer<CodeBuilder> target = importLoad(f, callee);
+    // Wave 22B: when the imported target's static worker name is statically
+    // known (the callee Ident already names a b<N>$worker), emit a direct
+    // invokestatic to the target module's class (zero this.infos[] loads,
+    // -XX:AOTCache-clean; Loader.checkDirectWorkers allowlists the shape).
+    // Otherwise keep the ImportBootstrap ConstantCallSite for separate-JAR
+    // $direct imports whose exact label index b<N> is not in this doc.
+    String directWorker = directStaticWorkerName(f);
+    // Only $direct workers share this path's (Fiber, lanes...)->int shape;
+    // $pure/$pureRec/$unboxed/$jvmDirect have their own conventions and keep
+    // the bootstrap/register path.
+    if (directWorker != null && !directWorker.endsWith("$direct")) {
+      directWorker = null;
+    }
     // W17-1/int: Reader-registered callers (2.0-draft .. 2.3-draft) link
     // cross-module $direct calls through per-callsite invokedynamic
     // ImportBootstrap (ADR 0012 §1c); hand-built callers keep the
     // Info.invokeDirect* path byte-identically (the site is null unless
     // ImportDirectLowering.isImportBootstrapDoc holds).
-    java.lang.constant.DynamicCallSiteDesc importSite =
-        ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);
+    java.lang.constant.DynamicCallSiteDesc importSite = directWorker != null
+        ? null
+        : ImportDirectLowering.importSite(doc, f, vals.size(), invokeMt);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect",
         MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
     Label bounce = cb.newLabel();
     cb.ifeq(bounce);
     Local st = m.alloc(false);
-    if (importSite == null) {
+    if (importSite == null && directWorker == null) {
       target.accept(cb);
     }
     cb.aload(1);
@@ -11982,7 +12372,10 @@ final class Codegen {
         load(v, cb);
       }
     }
-    if (importSite == null) {
+    if (directWorker != null) {
+      directStaticImport(cb,
+          ClassDesc.ofInternalName(classNameOf(f.unit(), f.module())), directWorker, invokeMt);
+    } else if (importSite == null) {
       cb.invokevirtual(CD_INFO, invokeName, invokeMt);
     } else {
       cb.invokedynamic(importSite);
@@ -15613,12 +16006,37 @@ final class Codegen {
       cons.computeIfAbsent(key, x -> cons.size());
     }
     Local l = m.alloc(true);
-    m.cb.aload(0);
-    m.cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
-    m.cb.ldc(index);
-    m.cb.aaload();
+    if (kind.equals("caf") && CafBootstrap.isEnabled()) {
+      // Wave 22B: self-sealing MutableCallSite; seals to the published WHNF
+      // value once evaluation completes, else runs the standard machine.
+      indyCaf(m.cb, id.unit(), id.module(), key);
+    } else if (kind.equals("caf") && LinkerCondyBootstrap.isEnabled()) {
+      // Wave 22B: CAFs never resolve via condy (INV-RTS-003 sticky
+      // exception). Even with linkerCondy on, CAF loads stay on the array
+      // path unless cafBootstrap is on.
+      arrayStaticLoad(index, m.cb);
+    } else if (kind.equals("constructor") && LinkerCondyBootstrap.isEnabled()) {
+      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+    } else if (kind.equals("binding") && LinkerCondyBootstrap.isEnabled()
+        && doc.constructors().containsKey(key)) {
+      // Manifest non-CAF statics with a constructor descriptor share the
+      // settled-immutable condy path (same object the array path delivers).
+      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+    } else {
+      arrayStaticLoad(index, m.cb);
+    }
     m.cb.astore(l.slot());
     return new Val(l, null);
+  }
+
+  /** The plain statics-array load, kept for the flags-off path and as fallback. */
+  private void arrayStaticLoad(int index, CodeBuilder cb) {
+    cb.aload(0);
+    cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+    cb.ldc(index);
+    cb.aaload();
   }
 
   private boolean program(Ident id) {
@@ -20429,10 +20847,15 @@ final class Codegen {
       int index = statics.computeIfAbsent(conId.key(), x -> statics.size());
       staticKinds.put(conId.key(), "constructor");
       CodeBuilder cb = m.cb;
-      cb.aload(0);
-      cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
-      cb.ldc(index);
-      cb.aaload();
+      if (LinkerCondyBootstrap.isEnabled()) {
+        cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+            BSM_LINKER_CONDY, "con", CD_CON, conId.unit(), conId.module(), conId.key()));
+      } else {
+        cb.aload(0);
+        cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+        cb.ldc(index);
+        cb.aaload();
+      }
       return;
     }
     List<Val> words = new ArrayList<>();
@@ -20482,10 +20905,7 @@ final class Codegen {
       }
       if (escaping || inRange) {
         String w1Seam = "boxInt".equals(boxSeam) ? "boxIntW1" : "boxCharW1";
-        cb.aload(0);
-        cb.getfield(thisClass, "cons", CD_INFO_ARR);
-        cb.ldc(ci);
-        cb.aaload();
+        loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
         cb.invokestatic(CD_CON, w1Seam,
             MethodTypeDesc.of(shapeClass(Con.Shape.W1), CD_INFO, CD_long));
@@ -20493,10 +20913,7 @@ final class Codegen {
         ClassDesc w1 = shapeClass(Con.Shape.W1);
         cb.new_(w1);
         cb.dup();
-        cb.aload(0);
-        cb.getfield(thisClass, "cons", CD_INFO_ARR);
-        cb.ldc(ci);
-        cb.aaload();
+        loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
         load(w0, cb);
         cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
       }
@@ -20513,10 +20930,7 @@ final class Codegen {
       // W21-1: the N leg calls the static ownership-taking factory (no
       // trailing uninitialized carrier), so it loads only the Info plus
       // the two lanes — no new_/dup_ pair here.
-      cb.aload(0);
-      cb.getfield(thisClass, "cons", CD_INFO_ARR);
-      cb.ldc(ci);
-      cb.aaload();
+      loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
       // WT-2 Slice 3: an empty lane loads the shared module array instead
       // of allocating (and ConN-cloning) a fresh empty array per
       // construction. Either lane may be empty (the other still fills).
@@ -20555,10 +20969,7 @@ final class Codegen {
     }
     cb.new_(cls);
     cb.dup();
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
+    loadConsInfo(conId.unit(), conId.module(), conId.key(), ci, cb);
     List<ClassDesc> params = new ArrayList<>();
     params.add(CD_INFO);
     for (Val w : words) {
