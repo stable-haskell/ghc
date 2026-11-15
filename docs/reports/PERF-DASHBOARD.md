@@ -289,4 +289,6 @@ _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). 
 - Longitudinal wave snapshots require `--tier all` (39 cells including Tier-4 `json-parse-render`); partial `--tier 1,2,3` ingests are rejected unless `--allow-partial-tier` is passed.
 - `--reuse-native-from` preserves per-fork `native_fork_ns` / `native_geomean_ns` (never substituting the arithmetic-mean `native_mean_ns` into geometric-mean ratios) and keeps sub-tick `0 ns` cells (`bignum-arith-show:sentinel-t22671`) `unresolved`.
 - `nofib_summary` is strictly Temurin (`jvm_variant == "temurin"`); GraalVM NoFib JSONs use `--ingest-graal-nofib-json` (`graal_nofib_summary`).
+- Longitudinal `post-wave*` snapshots require `--claim-target <cell>[:<min_drop_pct>]` (default `>= 15%` drop on the wave's named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless `--allow-plumbing-stage` is explicitly authorized); non-moving experiments belong in `--ingest-ab` (`opt-in` / `reject`).
+- Longitudinal wave and NoFib ingests enforce host consistency against the canonical wave host (`aarch64-darwin-3`) unless `--allow-cross-host` is explicitly passed.
 - Chart scale is `log10` (`docs/reports/perf-history.json`, `schema_version=1`).
