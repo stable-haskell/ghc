@@ -317,10 +317,12 @@ public final class Wave21ConFlatAndInlineCaseCheck {
     check("w21.shape.r4", Con.shape(0, 4) == Con.Shape.R4, String.valueOf(Con.shape(0, 4)));
     check("w21.shape.w1r2", Con.shape(1, 2) == Con.Shape.W1R2, String.valueOf(Con.shape(1, 2)));
     check("w21.shape.w2r3", Con.shape(2, 3) == Con.Shape.W2R3, String.valueOf(Con.shape(2, 3)));
-    // Beyond the extended flat tier, ConN still covers the rest.
-    check("w21.shape.r5", Con.shape(0, 5) == Con.Shape.N, String.valueOf(Con.shape(0, 5)));
+    // Beyond the extended flat tier, ConN still covers the rest. W25 closes
+    // two more cliffs: (3,1)->W3R1 and (0,5..8)->R5..R8 (see
+    // Wave25UnboxStrictAndWideConCheck for the full W25 matrix).
+    check("w21.shape.r5", Con.shape(0, 5) == Con.Shape.R5, String.valueOf(Con.shape(0, 5)));
     check("w21.shape.w5", Con.shape(5, 0) == Con.Shape.N, String.valueOf(Con.shape(5, 0)));
-    check("w21.shape.w3r1", Con.shape(3, 1) == Con.Shape.N, String.valueOf(Con.shape(3, 1)));
+    check("w21.shape.w3r1", Con.shape(3, 1) == Con.Shape.W3R1, String.valueOf(Con.shape(3, 1)));
     check("w21.shape.w2r4", Con.shape(2, 4) == Con.Shape.N, String.valueOf(Con.shape(2, 4)));
     check("w21.shape.w1r5", Con.shape(1, 5) == Con.Shape.N, String.valueOf(Con.shape(1, 5)));
     check("w21.shapeclass.w1r3",
@@ -705,22 +707,27 @@ public final class Wave21ConFlatAndInlineCaseCheck {
 
   private static void nLegSingleAllocation() {
     try {
+      // W25: (3,1) is the flat W3R1 shape now, so the N leg uses a (3,2)
+      // constructor (still general-shape ConN through ofTrustedArrays).
       Map<String, Constructor> ctors = new LinkedHashMap<>();
       Ident big = conIdent("Big");
-      ctors.put(big.key(), new Constructor(big, null, 5, 4,
-          List.of(Rep.INT, Rep.INT, Rep.INT, Rep.LIFTED), null));
+      ctors.put(big.key(), new Constructor(big, null, 5, 5,
+          List.of(Rep.INT, Rep.INT, Rep.INT, Rep.LIFTED, Rep.LIFTED), null));
       Ident w1 = lid("w1");
       Ident w2 = lid("w2");
       Ident w3 = lid("w3");
       Ident r = lid("r");
+      Ident r2 = lid("r2");
       Bind mkBig = fun(gid("mkBig"),
           List.of(localBinder(w1, List.of(Rep.INT)), localBinder(w2, List.of(Rep.INT)),
-              localBinder(w3, List.of(Rep.INT)), localBinder(r, List.of(Rep.LIFTED))),
+              localBinder(w3, List.of(Rep.INT)), localBinder(r, List.of(Rep.LIFTED)),
+              localBinder(r2, List.of(Rep.LIFTED))),
           List.of(Rep.LIFTED),
           new ConE(big,
-              List.of(new VarArg(w1), new VarArg(w2), new VarArg(w3), new VarArg(r)),
+              List.of(new VarArg(w1), new VarArg(w2), new VarArg(w3), new VarArg(r),
+                  new VarArg(r2)),
               List.of(List.of(Rep.INT), List.of(Rep.INT), List.of(Rep.INT),
-                  List.of(Rep.LIFTED))));
+                  List.of(Rep.LIFTED), List.of(Rep.LIFTED))));
       Compiled c = compileDoc(doc(false, List.of(mkBig), ctors));
       List<CodeElement> code = blockCode(c.bytes());
       check("w21.conn.one-newarray", countOpcode(code, Opcode.NEWARRAY) == 1,
@@ -734,23 +741,24 @@ public final class Wave21ConFlatAndInlineCaseCheck {
           !hasInvoke(code, Opcode.INVOKESPECIAL, "ghcjvm/rts/Con$ConN", "<init>"),
           "cloning ConN init still emitted");
       // End to end: the single-allocation path builds the exact ConN.
-      Info entry = linkEntry(c, "mkBig", 4, List.of("int", "int", "int", "lifted"),
+      Info entry = linkEntry(c, "mkBig", 5, List.of("int", "int", "int", "lifted", "lifted"),
           List.of("lifted"));
       Con marker = Con.make(flatInfo("W21.Marker", 0), new long[0], new Object[0]);
       Fiber f = freshFiber();
-      if (!f.reserve(3, 1)) {
+      if (!f.reserve(3, 2)) {
         check("w21.conn.reserve", false, f.faultMessage());
         return;
       }
-      f.pushInfo(Stop.frame(3, 0));
+      f.pushInfo(Stop.frame(3, 1));
       f.w[0] = 1L;
       f.w[1] = 2L;
       f.w[2] = 3L;
       f.r[0] = marker;
+      f.r[1] = marker;
       f.next = entry;
       runToDone(f);
-      boolean exact = f.r[0] instanceof Con.ConN n && n.wordCount() == 3 && n.refCount() == 1
-          && n.word(2) == 3L && n.r(0) == marker;
+      boolean exact = f.r[0] instanceof Con.ConN n && n.wordCount() == 3 && n.refCount() == 2
+          && n.word(2) == 3L && n.r(0) == marker && n.r(1) == marker;
       check("w21.conn.runs-exact", exact, "r0=" + f.r[0]);
     } catch (Throwable t) {
       check("w21.conn.compiles-runs", false, String.valueOf(t));

@@ -485,8 +485,8 @@ public final class Wave18FrontendCoTuningAndMemchrCheck {
 
   private static void partCoTuneWiring() {
     check("w18: cotune flags pinned",
-        SourceDriver.FRONTEND_COTUNE_FLAGS.equals(
-            List.of("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")),
+        SourceDriver.FRONTEND_COTUNE_FLAGS.equals(List.of(
+            "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields")),
         String.valueOf(SourceDriver.FRONTEND_COTUNE_FLAGS));
     check("w18: cotune env pinned",
         "GHC_JVM_FRONTEND_COTUNE".equals(SourceDriver.FRONTEND_COTUNE_ENV),

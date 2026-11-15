@@ -58,25 +58,43 @@ class CompileFailed(Exception):
 PROFILES = ("native", "pure")
 
 
-# W18-1 selective GHC frontend co-tuning passes: dictionary-strictness,
-# constructor specialization, and late demand analysis. They ride the real
-# frontend invocation (composite step 1 / SourceDriver), never the native
-# control compiler, and default off so stock -O1 argv is byte-identical.
-FRONTEND_COTUNE_FLAGS = ("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")
+# W25 selective GHC frontend co-tuning passes: dictionary-strictness,
+# constructor specialization, late demand analysis, and small-strict-field
+# unboxing. They ride the real frontend invocation (composite step 1 /
+# SourceDriver), never the native control compiler. W18-1 carried the
+# first three with an opt-in default; W25 adds ``-funbox-small-strict-fields``
+# and enables the set by default at ``-O1``/``-O2`` (never at ``-O0``),
+# mirroring ``SourceDriver.resolveFrontendCotune``.
+FRONTEND_COTUNE_FLAGS = (
+    "-fdicts-strict",
+    "-fspec-constr",
+    "-flate-dmd-anal",
+    "-funbox-small-strict-fields",
+)
 
-#: Env opt-in mirror of the CLI-level ``--frontend-cotune`` switch.
+#: Env override mirror of the CLI-level ``--frontend-cotune`` /
+#: ``--no-frontend-cotune`` switches: ``=1`` enables, ``=0`` disables.
 FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE"
 
 
-def frontend_cotune_enabled(explicit: bool | None = None) -> bool:
-    """Whether selective frontend co-tuning is opted in.
+def frontend_cotune_enabled(explicit: bool | None = None, opt: str = "O1") -> bool:
+    """Whether selective frontend co-tuning applies.
 
-    An explicit argument wins; otherwise ``GHC_JVM_FRONTEND_COTUNE=1`` opts
-    in. Default (neither) is off, keeping stock ``-O1`` behavior unchanged.
+    An explicit argument wins; otherwise ``GHC_JVM_FRONTEND_COTUNE=1``
+    enables and ``GHC_JVM_FRONTEND_COTUNE=0`` disables. Default
+    (neither) is level-gated: on at ``-O1``/``-O2``, never at ``-O0``.
+    ``opt`` is normally dashless (``build_command`` spells ``-O1`` as
+    ``f"-{opt}"``); a leading dash is tolerated so dashed callers get
+    the same gate.
     """
     if explicit is not None:
         return bool(explicit)
-    return os.environ.get(FRONTEND_COTUNE_ENV) == "1"
+    env = os.environ.get(FRONTEND_COTUNE_ENV)
+    if env == "1":
+        return True
+    if env == "0":
+        return False
+    return opt.lstrip("-") in ("O1", "O2")
 
 
 def jvm_profile_defines(profile: str) -> list[str]:
@@ -143,10 +161,12 @@ def build_command(
         # under this label would misattribute server work to CLI latency.
         argv = [tool, "--no-daemon", f"-{opt}", "--prune",
                 "--profile", profile]
-        if frontend_cotune_enabled(frontend_cotune):
+        if frontend_cotune_enabled(frontend_cotune, opt):
             # CLI-level contract (SourceDriver --frontend-cotune): the raw
             # -f flags ride the real frontend invocation inside the tool.
             argv += ["--frontend-cotune"]
+        else:
+            argv += ["--no-frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         for inc in include_dirs:
@@ -157,8 +177,10 @@ def build_command(
             raise CompileRefused("jvm-ghcd requires an explicit daemon socket")
         argv = [tool, "--daemon", "--socket", str(socket), f"-{opt}",
                 "--prune", "--profile", profile]
-        if frontend_cotune_enabled(frontend_cotune):
+        if frontend_cotune_enabled(frontend_cotune, opt):
             argv += ["--frontend-cotune"]
+        else:
+            argv += ["--no-frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         for inc in include_dirs:
@@ -191,8 +213,10 @@ def build_command(
         # Separate optional Java backend variant.
         argv = [tool, "--admission-trace", f"-{opt}",
                 "--profile", profile]
-        if frontend_cotune_enabled(frontend_cotune):
+        if frontend_cotune_enabled(frontend_cotune, opt):
             argv += ["--frontend-cotune"]
+        else:
+            argv += ["--no-frontend-cotune"]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
@@ -236,7 +260,7 @@ def build_composite_steps(
     jstg_dir = output.parent / "stage1-jstg"
     jstg_path = jstg_dir / (source.stem + ".jstg.json")
     step1 = [stage1_tool, "--jstg-out", str(jstg_dir), f"-{opt}", str(source)]
-    if frontend_cotune_enabled(frontend_cotune):
+    if frontend_cotune_enabled(frontend_cotune, opt):
         # Raw GHC passes on the real frontend invocation (verified against
         # the pinned ghc-jvm-frontend); position mirrors SourceDriver.
         step1[4:4] = list(FRONTEND_COTUNE_FLAGS)

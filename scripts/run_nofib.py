@@ -1674,25 +1674,38 @@ def frontend_opt_for(bench_id: str) -> str:
     return _FRONTEND_OPT_OVERRIDES.get(bench_id.split("/")[-1], "-O1")
 
 
-#: W18-1 selective GHC frontend co-tuning passes, appended after the
+#: W25 selective GHC frontend co-tuning passes, appended after the
 #: frontend opt level on the real ``ghc-jvm-frontend`` invocation.
 #: Mirrors ``benchmarks/harness/compile_adapters.FRONTEND_COTUNE_FLAGS``.
-FRONTEND_COTUNE_FLAGS = ("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")
+FRONTEND_COTUNE_FLAGS = (
+    "-fdicts-strict",
+    "-fspec-constr",
+    "-flate-dmd-anal",
+    "-funbox-small-strict-fields",
+)
 
-#: Env opt-in mirror of the CLI-level ``--frontend-cotune`` switch.
+#: Env override mirror of the CLI-level ``--frontend-cotune`` /
+#: ``--no-frontend-cotune`` switches: ``=1`` enables, ``=0`` disables.
 FRONTEND_COTUNE_ENV = "GHC_JVM_FRONTEND_COTUNE"
 
 
-def frontend_cotune_enabled(explicit: bool | None = None) -> bool:
-    """Whether selective frontend co-tuning is opted in.
+def frontend_cotune_enabled(explicit: bool | None = None, opt: str = "O1") -> bool:
+    """Whether selective frontend co-tuning applies.
 
     An explicit argument wins; otherwise ``GHC_JVM_FRONTEND_COTUNE=1``
-    opts in. Default (neither) is off, keeping stock ``-O1`` behavior
-    unchanged.
+    enables and ``GHC_JVM_FRONTEND_COTUNE=0`` disables. Default
+    (neither) is level-gated: on at ``-O1``/``-O2``, never at ``-O0``.
+    ``opt`` may carry the leading dash (``frontend_opt_for`` returns
+    ``-O1``-style levels); strip it before the level comparison.
     """
     if explicit is not None:
         return bool(explicit)
-    return os.environ.get(FRONTEND_COTUNE_ENV) == "1"
+    env = os.environ.get(FRONTEND_COTUNE_ENV)
+    if env == "1":
+        return True
+    if env == "0":
+        return False
+    return opt.lstrip("-") in ("O1", "O2")
 
 
 def compile_jvm(
@@ -1758,7 +1771,7 @@ def compile_jvm(
     frontend_opt = frontend_opt_for(bench_id)
     cotune_flags = (
         list(FRONTEND_COTUNE_FLAGS)
-        if frontend_cotune_enabled(frontend_cotune) else []
+        if frontend_cotune_enabled(frontend_cotune, frontend_opt) else []
     )
     argv = [
         frontend, "--jstg-out", str(jstg_dir), "-no-link",
@@ -2637,7 +2650,7 @@ def run_benchmark(
         "prog_args": prog_args,
         "rts_args": rts_args,
         "frontend_opt": frontend_opt,
-        "frontend_cotune": frontend_cotune_enabled(frontend_cotune),
+        "frontend_cotune": frontend_cotune_enabled(frontend_cotune, frontend_opt),
         "jvm_heap": jvm_heap,
         "golden": golden_path.name if golden_path else generated_golden_name,
         "stdin": stdin_path.name if stdin_path is not None else (
@@ -3512,11 +3525,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--compile-timeout", type=float, default=600.0,
                         help="seconds per compiler invocation")
     parser.add_argument("--frontend-cotune", dest="frontend_cotune",
-                        action="store_true", default=None,
-                        help="append W18-1 selective frontend passes "
-                        "(-fdicts-strict -fspec-constr -flate-dmd-anal) "
-                        "after the opt level (or GHC_JVM_FRONTEND_COTUNE=1); "
-                        "default is plain -O1")
+                        action="store_const", const=True, default=None,
+                        help="append W25 selective frontend passes "
+                        "(-fdicts-strict -fspec-constr -flate-dmd-anal "
+                        "-funbox-small-strict-fields) after the opt level "
+                        "(or GHC_JVM_FRONTEND_COTUNE=1); default is co-tuned "
+                        "at -O1/-O2, plain at -O0")
+    parser.add_argument("--no-frontend-cotune", dest="frontend_cotune",
+                        action="store_const", const=False, default=None,
+                        help="withhold the selective frontend passes "
+                        "(or GHC_JVM_FRONTEND_COTUNE=0)")
     parser.add_argument("--ghc", default=None, help="native GHC binary")
     parser.add_argument("--java", default=None, help="java launcher for JVM runs")
     parser.add_argument("--jvm", default="temurin", choices=list(JVM_VARIANTS),

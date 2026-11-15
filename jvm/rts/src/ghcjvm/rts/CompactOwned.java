@@ -263,6 +263,109 @@ final class CompactOwned {
     }
   }
 
+  /** Three-word plus one-reference region copy (W25). */
+  static final class W3R1 extends Con.W3R1 {
+    private volatile Object owner;
+
+    W3R1(Info info, long w0, long w1, long w2, Object r0, Object owner) {
+      super(info, w0, w1, w2, r0);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Five-reference region copy (W25). */
+  static final class R5 extends Con.R5 {
+    private volatile Object owner;
+
+    R5(Info info, Object r0, Object r1, Object r2, Object r3, Object r4, Object owner) {
+      super(info, r0, r1, r2, r3, r4);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Six-reference region copy (W25). */
+  static final class R6 extends Con.R6 {
+    private volatile Object owner;
+
+    R6(Info info, Object r0, Object r1, Object r2, Object r3, Object r4, Object r5,
+        Object owner) {
+      super(info, r0, r1, r2, r3, r4, r5);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Seven-reference region copy (W25). */
+  static final class R7 extends Con.R7 {
+    private volatile Object owner;
+
+    R7(Info info, Object r0, Object r1, Object r2, Object r3, Object r4, Object r5,
+        Object r6, Object owner) {
+      super(info, r0, r1, r2, r3, r4, r5, r6);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
+  /** Eight-reference region copy (W25). */
+  static final class R8 extends Con.R8 {
+    private volatile Object owner;
+
+    R8(Info info, Object r0, Object r1, Object r2, Object r3, Object r4, Object r5,
+        Object r6, Object r7, Object owner) {
+      super(info, r0, r1, r2, r3, r4, r5, r6, r7);
+      this.owner = owner;
+    }
+
+    @Override
+    public Object compactOwner() {
+      return owner;
+    }
+
+    @Override
+    public void setCompactOwner(Object region) {
+      owner = region;
+    }
+  }
+
   /** General-shape region copy. */
   static final class ConN extends Con.ConN {
     private volatile Object owner;

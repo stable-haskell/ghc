@@ -6168,6 +6168,38 @@ public final class MallocOps {
       refs.add(w2r3.r0);
       refs.add(w2r3.r1);
       refs.add(w2r3.r2);
+    } else if (con instanceof Con.W3R1 w3r1) {
+      refs.add(w3r1.r0);
+    } else if (con instanceof Con.R5 r5) {
+      refs.add(r5.r0);
+      refs.add(r5.r1);
+      refs.add(r5.r2);
+      refs.add(r5.r3);
+      refs.add(r5.r4);
+    } else if (con instanceof Con.R6 r6) {
+      refs.add(r6.r0);
+      refs.add(r6.r1);
+      refs.add(r6.r2);
+      refs.add(r6.r3);
+      refs.add(r6.r4);
+      refs.add(r6.r5);
+    } else if (con instanceof Con.R7 r7) {
+      refs.add(r7.r0);
+      refs.add(r7.r1);
+      refs.add(r7.r2);
+      refs.add(r7.r3);
+      refs.add(r7.r4);
+      refs.add(r7.r5);
+      refs.add(r7.r6);
+    } else if (con instanceof Con.R8 r8) {
+      refs.add(r8.r0);
+      refs.add(r8.r1);
+      refs.add(r8.r2);
+      refs.add(r8.r3);
+      refs.add(r8.r4);
+      refs.add(r8.r5);
+      refs.add(r8.r6);
+      refs.add(r8.r7);
     } else if (con instanceof Con.ConN cn) {
       for (int i = 0; ; i++) {
         try {

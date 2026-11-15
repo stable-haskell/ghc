@@ -19248,6 +19248,11 @@ final class Codegen {
       case W2R1 -> "W2R1";
       case W2R2 -> "W2R2";
       case W2R3 -> "W2R3";
+      case W3R1 -> "W3R1";
+      case R5 -> "R5";
+      case R6 -> "R6";
+      case R7 -> "R7";
+      case R8 -> "R8";
       case N -> "ConN";
     });
   }

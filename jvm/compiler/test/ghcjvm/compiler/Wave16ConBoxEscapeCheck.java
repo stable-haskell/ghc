@@ -349,8 +349,10 @@ public final class Wave16ConBoxEscapeCheck {
 
   private static void chaIsolation() {
     try {
-      String[] shapes =
-          {"C0", "W1", "W2", "R1", "R2", "W1R1", "R3", "R4", "W1R2", "W2R1", "W2R2", "W2R3", "ConN"};
+      // W25 adds the wide-flat W3R1/R5..R8 carriers (each sealed with
+      // exactly one CompactOwned mirror, like every older flat shape).
+      String[] shapes = {"C0", "W1", "W2", "R1", "R2", "W1R1", "R3", "R4", "W1R2", "W2R1", "W2R2",
+          "W2R3", "W3R1", "R5", "R6", "R7", "R8", "ConN"};
       for (String shape : shapes) {
         Class<?> cls = Class.forName("ghcjvm.rts.Con$" + shape);
         boolean sealed = cls.isSealed();

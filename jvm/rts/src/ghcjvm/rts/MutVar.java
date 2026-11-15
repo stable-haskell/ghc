@@ -196,6 +196,11 @@ public final class MutVar {
         case Con.W2R1 c -> field = c.r0;
         case Con.W2R2 c -> field = c.r0;
         case Con.W2R3 c -> field = c.r0;
+        case Con.W3R1 c -> field = c.r0;
+        case Con.R5 c -> field = c.r0;
+        case Con.R6 c -> field = c.r0;
+        case Con.R7 c -> field = c.r0;
+        case Con.R8 c -> field = c.r0;
         case Con.ConN c -> field = c.r(0);
         default -> {
           return f.fault(

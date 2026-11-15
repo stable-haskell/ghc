@@ -91,7 +91,7 @@ usageString :: String
 usageString =
   "usage: jvm-unknown-java25-ghc [--daemon|--no-daemon|--daemon-serve|--daemon-status|--daemon-stop]"
     ++ " [--socket PATH] [--daemon-cores K] [--idle-timeout-ms MS]"
-    ++ " [--prune] [-O0|-O1|-O2] [--frontend-cotune] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
+    ++ " [--prune] [-O0|-O1|-O2] [--frontend-cotune|--no-frontend-cotune] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
     ++ " [-x LANG] [-fjvm-target=N] [-fjvm-cp PATH]"
     ++ " [--cabal-jvm-sources F.cabal | --cabal-file F.cabal]"
     ++ " [--cabal-flag=NAME[=BOOL]] [-fFLAG | -f-FLAG] [--flags=FLAGS]"
@@ -136,35 +136,51 @@ data Options = Options
   , optXOverrides :: ![(FilePath, String)]
   , optJvmLauncher :: !Bool
   , optOptJvm :: ![String]
-  , optFrontendCotune :: !Bool
+  , optFrontendCotune :: !(Maybe Bool)
   } deriving (Show, Eq)
 
 emptyOptions :: Options
 emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False StopLink False [] Nothing False
-  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] False
+  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] Nothing
 
--- | Env opt-in for selective frontend co-tuning, mirroring the JVM
--- 'SourceDriver' contract: @GHC_JVM_FRONTEND_COTUNE=1@.
+-- | Env override for selective frontend co-tuning, mirroring the JVM
+-- 'SourceDriver' contract: @GHC_JVM_FRONTEND_COTUNE=1@ enables,
+-- @GHC_JVM_FRONTEND_COTUNE=0@ disables.
 frontendCotuneEnv :: String
 frontendCotuneEnv = "GHC_JVM_FRONTEND_COTUNE"
 
--- | W18-1 selective GHC frontend co-tuning passes, appended after the
+-- | W25 selective GHC frontend co-tuning passes, appended after the
 -- opt level on the real frontend invocation. Byte-identical to
 -- 'SourceDriver.FRONTEND_COTUNE_FLAGS'.
 frontendCotuneFlags :: [String]
-frontendCotuneFlags = ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"]
+frontendCotuneFlags =
+  ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields"]
 
--- | Env opt-in for selective frontend co-tuning: when the
--- @--frontend-cotune@ flag is absent and
--- @GHC_JVM_FRONTEND_COTUNE=1@, append the flag so per-request argv
--- (and the daemon content key) carries the choice explicitly. The
--- CLI flag wins when present; the default stays plain @-O1@.
+-- | Whether the frontend receives the co-tuning passes: an explicit
+-- CLI choice wins; otherwise the default is level-gated (on at
+-- @-O1@/@-O2@, never at @-O0@).
+effectiveFrontendCotune :: Options -> Bool
+effectiveFrontendCotune opts = case optFrontendCotune opts of
+  Just explicit -> explicit
+  Nothing -> optLevel opts /= "-O0"
+
+-- | Env override for selective frontend co-tuning: when neither
+-- @--frontend-cotune@ nor @--no-frontend-cotune@ is present,
+-- @GHC_JVM_FRONTEND_COTUNE=1@ appends the former and
+-- @GHC_JVM_FRONTEND_COTUNE=0@ the latter, so per-request argv (and
+-- the daemon content key) carries the choice explicitly. An explicit
+-- CLI flag wins over the environment; when neither is set the opt
+-- level decides ('effectiveFrontendCotune').
 applyFrontendCotuneEnv :: [String] -> IO [String]
 applyFrontendCotuneEnv args
   | "--frontend-cotune" `elem` args = return args
+  | "--no-frontend-cotune" `elem` args = return args
   | otherwise = do
       mEnv <- lookupEnv frontendCotuneEnv
-      return (if mEnv == Just "1" then args ++ ["--frontend-cotune"] else args)
+      return (case mEnv of
+        Just "1" -> args ++ ["--frontend-cotune"]
+        Just "0" -> args ++ ["--no-frontend-cotune"]
+        _ -> args)
 
 -- | The CPP macro a @-D@/@-U@ flag names: the symbol before an
 -- optional @=@ value.
@@ -347,7 +363,9 @@ parseArgs = go emptyOptions
     go opts ("-O0" : rest) = go (opts { optLevel = "-O0" }) rest
     go opts ("-O1" : rest) = go (opts { optLevel = "-O1" }) rest
     go opts ("-O2" : rest) = go (opts { optLevel = "-O2" }) rest
-    go opts ("--frontend-cotune" : rest) = go (opts { optFrontendCotune = True }) rest
+    go opts ("--frontend-cotune" : rest) = go (opts { optFrontendCotune = Just True }) rest
+    go opts ("--no-frontend-cotune" : rest) =
+      go (opts { optFrontendCotune = Just False }) rest
     go _ ("--help" : _) = Left "__help__"
     go _ ("--version" : _) = Left "__version__"
     go opts ("--repo-root" : dir : rest) = go (opts { optRepoRoot = Just dir }) rest
@@ -669,7 +687,7 @@ buildSpec repo opts = do
               , petjOptLevel = optLevel opts
               , petjExtraFrontendArgs =
                   (if optCpp opts then ["-cpp"] else []) ++ optExtraArgs opts
-                    ++ (if optFrontendCotune opts then frontendCotuneFlags else [])
+                    ++ (if effectiveFrontendCotune opts then frontendCotuneFlags else [])
               })
 
 -- | Report a fatal diagnostic and exit non-zero.

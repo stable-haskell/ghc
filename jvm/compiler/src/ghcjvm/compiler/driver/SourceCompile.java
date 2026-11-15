@@ -96,10 +96,11 @@ public final class SourceCompile {
   }
 
   /**
-   * W18-1 co-tuning overload: when {@code frontendCotune} is true, the
-   * selective passes ({@code -fdicts-strict}, {@code -fspec-constr}, {@code
-   * -flate-dmd-anal}) are appended right after {@code opt}, keeping the
-   * default ({@code false}) argv byte-identical to the plain form above.
+   * W25 co-tuning overload: when {@code frontendCotune} is true, the
+   * selective passes ({@code -fdicts-strict}, {@code -fspec-constr},
+   * {@code -flate-dmd-anal}, {@code -funbox-small-strict-fields}) are
+   * appended right after {@code opt}, keeping the default ({@code false})
+   * argv byte-identical to the plain form above.
    */
   public static List<String> frontendArgv(
       Resources resources,
