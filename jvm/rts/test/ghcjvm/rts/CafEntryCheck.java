@@ -324,21 +324,21 @@ public final class CafEntryCheck {
     // Pap.enter would silently zero the missing lane.
     int[] shortFun = {0};
     FunBody shortCode = new FunBody("cafentry-short-fun", 1, 0, 2, shortFun, probe);
-    Pap shortPap = new Pap(
+    Pap shortPap = Pap.ofN(
         Pap.descriptor("cafentry-short/pap"), shortCode.self,
         new long[0], new Object[0], new byte[0], 1);
     refuse("pap-short-capture", shortPap, shortFun);
     // An over-captured PAP (more lanes than the function's) must refuse.
     int[] overFun = {0};
     FunBody overCode = new FunBody("cafentry-over-fun", 0, 0, 1, overFun, probe);
-    Pap overPap = new Pap(
+    Pap overPap = Pap.ofN(
         Pap.descriptor("cafentry-over/pap"), overCode.self,
         new long[0], new Object[] {probe}, new byte[] {Abi.REP_REF}, 1);
     refuse("pap-over-capture", overPap, overFun);
     // A PAP that still needs two arguments is not a saturated action.
     int[] twoLeft = {0};
     FunBody twoCode = new FunBody("cafentry-twoleft-fun", 0, 0, 2, twoLeft, probe);
-    Pap twoPap = new Pap(
+    Pap twoPap = Pap.ofN(
         Pap.descriptor("cafentry-twoleft/pap"), twoCode.self,
         new long[0], new Object[0], new byte[0], 2);
     refuse("pap-arityleft2", twoPap, twoLeft);
@@ -365,7 +365,7 @@ public final class CafEntryCheck {
     Con sentinel = con(19);
     Con done = con(23);
     FunBody code = new FunBody("cafentry-lanes-fun", 1, 1, 3, fun, done);
-    Pap pap = new Pap(
+    Pap pap = Pap.ofN(
         Pap.descriptor("cafentry-lanes/pap"), code.self,
         new long[] {0xC0FFEEL}, new Object[] {sentinel},
         new byte[] {Abi.REP_INT, Abi.REP_REF}, 1);
@@ -399,7 +399,7 @@ public final class CafEntryCheck {
     // A malformed PAP nested under a thunk is still refused, never mis-entered.
     int[] funRuns = {0};
     FunBody badFun = new FunBody("cafentry-nested-badfun", 1, 0, 2, funRuns, done);
-    Pap badPap = new Pap(
+    Pap badPap = Pap.ofN(
         Pap.descriptor("cafentry-nested-bad/pap"), badFun.self,
         new long[0], new Object[0], new byte[0], 1);
     int[] inner2 = {0};

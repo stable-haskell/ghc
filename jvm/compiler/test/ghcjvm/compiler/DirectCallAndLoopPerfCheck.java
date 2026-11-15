@@ -1410,7 +1410,7 @@ public final class DirectCallAndLoopPerfCheck {
       check("pap: flat capture needs no Pap.words field read", wordsLoads == 0,
           "loads=" + wordsLoads);
       // Wave 10-4: the argReps lane arrives pre-populated from the hoisted
-      // module template, so no per-construction Pap.argReps field read or
+      // module template, so no per-construction Pap.argReps() accessor or
       // bastore remains; the template itself loads from the instance once.
       check("pap: Pap argReps needs no per-construction field read", argRepsLoads == 0,
           "loads=" + argRepsLoads);

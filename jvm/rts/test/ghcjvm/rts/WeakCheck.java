@@ -1783,7 +1783,7 @@ public final class WeakCheck {
 
     FailCode pbody = new FailCode();
     Info pfun = Info.blockWithFormal(pbody, 0, Abi.FUNCTION, "pf", 0, 1, 1, 0, 0);
-    Pap badPap = new Pap(
+    Pap badPap = Pap.ofN(
         Pap.descriptor("bad"), pfun, new long[0], new Object[] {null},
         new byte[] {Abi.REP_REF}, 1);
     RootSnapshot papSnap =

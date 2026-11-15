@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *       folds store the canonical instance (zero {@code byte[]} allocation
  *       for {@code <= 8} captured args); {@code > 8} and exotic prefixes
  *       fall back to fresh verbatim copies.</li>
- *   <li>{@code new Pap(...)} keeps defensive cloning; {@code
+ *   <li>{@code Pap.ofN(...)} keeps defensive cloning; {@code
  *       unsafeSharingEnv} shares array references with {@code seal()}
  *       publication.</li>
  *   <li>Descriptor cache: anonymous-canonical sharing, name correctness
@@ -297,8 +297,8 @@ public final class Wave10PapMetadataCheck {
         cur = f.r[0];
       }
       Pap p = (Pap) cur;
-      check("w10-meta-w8", p.arityLeft == 1 && p.words.length == 8
-          && p.argReps == Pap.canonicalReps(0, 8), "reps not canonical");
+      check("w10-meta-w8", p.arityLeft == 1 && p.arrayWordsOrNull().length == 8
+          && p.argReps() == Pap.canonicalReps(0, 8), "reps not canonical");
     }
     // Mixed chain W,R,W,R,W,R,W,R: mask 0b10101010 = 170, length 8.
     {
@@ -321,8 +321,8 @@ public final class Wave10PapMetadataCheck {
       }
       Pap p = (Pap) cur;
       byte[] want = Pap.canonicalReps(0b10101010, 8);
-      check("w10-meta-mix8", p.arityLeft == 1 && p.argReps == want
-          && p.words.length == 4 && p.refs.length == 4, "reps not canonical mix8");
+      check("w10-meta-mix8", p.arityLeft == 1 && p.argReps() == want
+          && p.arrayWordsOrNull().length == 4 && p.arrayRefsOrNull().length == 4, "reps not canonical mix8");
     }
     // Void actuals add no reps: the prefix instance is shared as-is.
     {
@@ -331,11 +331,11 @@ public final class Wave10PapMetadataCheck {
       Fiber f = fiber();
       int st = Apply.applyWord(f, pap, 9L);
       Pap p1 = (Pap) f.r[0];
-      byte[] before = p1.argReps;
+      byte[] before = p1.argReps();
       int st2 = Apply.applyVoid(f, p1);
       Pap p2 = (Pap) f.r[0];
       check("w10-meta-void-share", st == Abi.RETURN && st2 == Abi.RETURN
-          && p2.argReps == before && p2.arityLeft == 1, "status=" + st + "/" + st2);
+          && p2.argReps() == before && p2.arityLeft == 1, "status=" + st + "/" + st2);
     }
   }
 
@@ -365,8 +365,8 @@ public final class Wave10PapMetadataCheck {
       Pap p = (Pap) cur;
       byte[] expect = new byte[9];
       Arrays.fill(expect, Abi.REP_INT);
-      check("w10-meta-w9", p.arityLeft == 1 && Arrays.equals(p.argReps, expect)
-          && Pap.repsMaskOrNegative(p.argReps) == 0, "len=" + p.argReps.length);
+      check("w10-meta-w9", p.arityLeft == 1 && Arrays.equals(p.argReps(), expect)
+          && Pap.repsMaskOrNegative(p.argReps()) == 0, "len=" + p.argReps().length);
     }
     // Exotic external prefix (REP_WORD) survives the cloning constructor
     // and extends verbatim through applyWord.
@@ -374,15 +374,15 @@ public final class Wave10PapMetadataCheck {
       Info fun = funInfo("w10-meta-exotic-fun", 1, 0, 3);
       Info pi = Pap.descriptor("w10-meta-exotic-pap");
       byte[] exotic = new byte[] {Abi.REP_WORD};
-      Pap p0 = new Pap(pi, fun, new long[] {1L}, new Object[0], exotic, 2);
+      Pap p0 = Pap.ofN(pi, fun, new long[] {1L}, new Object[0], exotic, 2);
       Object res = p0.applyWord(2L);
       Pap p1 = (Pap) res;
-      check("w10-meta-exotic", p1.words.length == 2
-          && p1.argReps.length == 2
-          && p1.argReps[0] == Abi.REP_WORD
-          && p1.argReps[1] == Abi.REP_INT
-          && Pap.repsMaskOrNegative(p1.argReps) == -1,
-          "exotic=" + Arrays.toString(p1.argReps));
+      check("w10-meta-exotic", p1.arrayWordsOrNull().length == 2
+          && p1.argReps().length == 2
+          && p1.argReps()[0] == Abi.REP_WORD
+          && p1.argReps()[1] == Abi.REP_INT
+          && Pap.repsMaskOrNegative(p1.argReps()) == -1,
+          "exotic=" + Arrays.toString(p1.argReps()));
     }
   }
 
@@ -401,7 +401,7 @@ public final class Wave10PapMetadataCheck {
       default: st = Apply.applyWW(f, pap, w0, w1); break;
     }
     boolean good = st == Abi.RETURN && f.r[0] instanceof Pap p
-        && p.arityLeft == 2 && p.argReps == Pap.canonicalReps(mask, 2);
+        && p.arityLeft == 2 && p.argReps() == Pap.canonicalReps(mask, 2);
     check("w10-meta-pair-" + nm, good, "status=" + st);
   }
 
@@ -412,15 +412,15 @@ public final class Wave10PapMetadataCheck {
     long[] words = {11L};
     Object[] refs = {"r"};
     byte[] reps = {Abi.REP_INT, Abi.REP_REF};
-    Pap p = new Pap(pi, fun, words, refs, reps, 2);
+    Pap p = Pap.ofN(pi, fun, words, refs, reps, 2);
     words[0] = 99L;
     refs[0] = "mut";
     reps[0] = Abi.REP_REF;
     reps[1] = Abi.REP_INT;
-    check("w10-meta-copy", p.words[0] == 11L && "r".equals(p.refs[0])
-        && p.argReps != reps
-        && p.argReps[0] == Abi.REP_INT && p.argReps[1] == Abi.REP_REF,
-        "words=" + Arrays.toString(p.words) + " reps=" + Arrays.toString(p.argReps));
+    check("w10-meta-copy", p.arrayWordsOrNull()[0] == 11L && "r".equals(p.arrayRefsOrNull()[0])
+        && p.argReps() != reps
+        && p.argReps()[0] == Abi.REP_INT && p.argReps()[1] == Abi.REP_REF,
+        "words=" + Arrays.toString(p.arrayWordsOrNull()) + " reps=" + Arrays.toString(p.argReps()));
   }
 
   /**
@@ -436,15 +436,15 @@ public final class Wave10PapMetadataCheck {
     byte[] reps = new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_REF};
     Pap p1 = Pap.unsafeSharingEnv(pi, fun, words, refs, reps, 4);
     Pap p2 = Pap.unsafeSharingEnv(pi, fun, words, refs, reps, 4);
-    boolean shared = p1.words == words && p2.words == words
-        && p1.refs == refs && p2.refs == refs && p1.argReps == reps;
+    boolean shared = p1.arrayWordsOrNull() == words && p2.arrayWordsOrNull() == words
+        && p1.arrayRefsOrNull() == refs && p2.arrayRefsOrNull() == refs && p1.argReps() == reps;
     words[0] = 5L;
     words[1] = 6L;
     refs[0] = "shared";
     Pap.seal();
     check("w10-meta-seal", shared
-        && p1.words[0] == 5L && p1.words[1] == 6L && "shared".equals(p1.refs[0])
-        && p2.words[0] == 5L && p2.words[1] == 6L && "shared".equals(p2.refs[0]),
+        && p1.arrayWordsOrNull()[0] == 5L && p1.arrayWordsOrNull()[1] == 6L && "shared".equals(p1.arrayRefsOrNull()[0])
+        && p2.arrayWordsOrNull()[0] == 5L && p2.arrayWordsOrNull()[1] == 6L && "shared".equals(p2.arrayRefsOrNull()[0]),
         "shared=" + shared);
   }
 
@@ -558,8 +558,8 @@ public final class Wave10PapMetadataCheck {
     Info fun = funInfo("w10-meta-offun", 2, 1, 3);
     Pap p1 = Pap.ofFunction(fun);
     Pap p2 = Pap.ofFunction(fun);
-    check("w10-meta-offun-hit", p1 == p2 && p1.words.length == 0 && p1.refs.length == 0
-        && p1.argReps.length == 0 && p1.arityLeft == 3 && p1.fun == fun,
+    check("w10-meta-offun-hit", p1 == p2 && p1.arrayWordsOrNull().length == 0 && p1.arrayRefsOrNull().length == 0
+        && p1.argReps().length == 0 && p1.arityLeft == 3 && p1.fun == fun,
         "miss or wrong payload");
     boolean faults = true;
     try {

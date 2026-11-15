@@ -825,9 +825,9 @@ public final class WhereFromThunkPapCheck {
    * ONE generic entry with the same key echo and no conflict.
    */
   private static void papRaceLeg() throws InterruptedException {
-    Pap gamma = new Pap(Pap.descriptor("pap-gamma"), papFun("gamma-fun"),
+    Pap gamma = Pap.ofN(Pap.descriptor("pap-gamma"), papFun("gamma-fun"),
         new long[] {1L}, new Object[0], new byte[] {Abi.REP_INT}, 1);
-    Pap delta = new Pap(Pap.descriptor("pap-delta"), papFun("delta-fun"),
+    Pap delta = Pap.ofN(Pap.descriptor("pap-delta"), papFun("delta-fun"),
         new long[0], new Object[] {ELEM_CON}, new byte[] {Abi.REP_REF}, 1);
     CountDownLatch start = new CountDownLatch(1);
     Pap[] paps = {gamma, delta};
@@ -883,12 +883,12 @@ public final class WhereFromThunkPapCheck {
    * entry; per-PAP provenance is NOT claimed.
    */
   private static void papHitLegs() {
-    Pap alpha = new Pap(Pap.descriptor("pap-alpha"), papFun("alpha-fun"),
+    Pap alpha = Pap.ofN(Pap.descriptor("pap-alpha"), papFun("alpha-fun"),
         new long[] {1L}, new Object[] {ELEM_ARR}, new byte[] {Abi.REP_INT, Abi.REP_REF}, 1);
-    Pap beta = new Pap(Pap.descriptor("pap-beta"), papFun("beta-fun"),
+    Pap beta = Pap.ofN(Pap.descriptor("pap-beta"), papFun("beta-fun"),
         new long[] {1L, 2L}, new Object[0], new byte[] {Abi.REP_WORD, Abi.REP_WORD}, 2);
     check("pap-names-not-generic",
-        !alpha.info.name.equals(PAP_LABEL) && !beta.info.name.equals(PAP_LABEL));
+        !alpha.info().name.equals(PAP_LABEL) && !beta.info().name.equals(PAP_LABEL));
     Pap[] paps = {alpha, beta};
     for (int i = 0; i < paps.length; i++) {
       try (NativeSegment out = new NativeSegment(IpeOps.ENT_BYTES)) {
@@ -925,7 +925,7 @@ public final class WhereFromThunkPapCheck {
    */
   private static void papBareFunLeg() {
     Pap bare = Pap.ofFunction(WF_BAREFUN);
-    Pap packed = new Pap(Pap.descriptor("pap-packed"), papFun("packed-fun"),
+    Pap packed = Pap.ofN(Pap.descriptor("pap-packed"), papFun("packed-fun"),
         new long[] {5L}, new Object[] {ELEM_BYTES},
         new byte[] {Abi.REP_WORD, Abi.REP_REF}, 1);
     try (NativeSegment out = new NativeSegment(IpeOps.ENT_BYTES)) {

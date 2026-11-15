@@ -715,10 +715,10 @@ public final class UnpackThunkPapCheck {
    * distinction).
    */
   private static void papRefusals() {
-    Pap pap = new Pap(Pap.descriptor("ut-pap"), papFun("ut-pap-fun"),
+    Pap pap = Pap.ofN(Pap.descriptor("ut-pap"), papFun("ut-pap-fun"),
         new long[] {1L}, new Object[] {ELEM_CON}, new byte[] {Abi.REP_INT, Abi.REP_REF}, 1);
     expectRefused("pap-unpack", pap, "PAP", "descriptor, not a closure");
-    Pap bare = new Pap(Pap.descriptor("ut-pap-bare"), papFun("ut-pap-bare-fun"),
+    Pap bare = Pap.ofN(Pap.descriptor("ut-pap-bare"), papFun("ut-pap-bare-fun"),
         new long[0], new Object[0], new byte[0], 2);
     expectRefused("pap-unpack-empty", bare, "PAP", "descriptor, not a closure");
     expectRefused("pap-unpack-barefun", Pap.ofFunction(UT_BAREFUN),

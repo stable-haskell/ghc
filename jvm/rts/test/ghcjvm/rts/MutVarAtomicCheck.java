@@ -175,8 +175,8 @@ public final class MutVarAtomicCheck {
       return;
     }
     check("thunk-function: forcing to a 2-argument PAP then applying old returns a 1-argument PAP",
-        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.words.length == 0
-            && p.refs.length == 1 && p.refs[0] == ten,
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 0
+            && p.arrayRefsOrNull().length == 1 && p.arrayRefsOrNull()[0] == ten,
         "r0=" + f.r[0]);
     check("thunk-function: the target thunk was evaluated once",
         fn.stateAcquire() == Thunk.INDIRECTION,
@@ -193,8 +193,8 @@ public final class MutVarAtomicCheck {
       return;
     }
     check("function-value: _# application returns an under-saturated PAP",
-        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.words.length == 0
-            && p.refs.length == 1 && p.refs[0] == ten,
+        f.r[0] instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 0
+            && p.arrayRefsOrNull().length == 1 && p.arrayRefsOrNull()[0] == ten,
         "r0=" + f.r[0]);
   }
 

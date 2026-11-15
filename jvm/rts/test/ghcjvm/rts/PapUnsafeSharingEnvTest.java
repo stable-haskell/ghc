@@ -25,16 +25,16 @@ public final class PapUnsafeSharingEnvTest {
     Object[] refs = new Object[0];
     byte[] reps = new byte[] {Abi.REP_INT};
     Pap p = Pap.unsafeSharingEnv(Pap.descriptor("t/pap"), fun, words, refs, reps, 1);
-    if (p.words[0] != 0L) {
+    if (p.arrayWordsOrNull()[0] != 0L) {
       throw new AssertionError("expected zero before fill");
     }
     words[0] = 42L;
-    if (p.words[0] != 42L) {
+    if (p.arrayWordsOrNull()[0] != 42L) {
       throw new AssertionError("unsafeSharingEnv must share the array (no clone)");
     }
-    Pap cloned = new Pap(Pap.descriptor("t2/pap"), fun, words, refs, reps, 1);
+    Pap cloned = Pap.ofN(Pap.descriptor("t2/pap"), fun, words, refs, reps, 1);
     words[0] = 99L;
-    if (cloned.words[0] != 42L) {
+    if (cloned.arrayWordsOrNull()[0] != 42L) {
       throw new AssertionError("cloning constructor must snapshot");
     }
     Pap.seal(); // smoke: must not throw

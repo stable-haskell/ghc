@@ -121,20 +121,20 @@ public final class RtsTier1PerfCheck {
     Info fun = Info.blockWithFormal(new Done(), 0, Abi.FUNCTION, "tier1-pap-fun", 0, 0, 2, 0, 0);
     Pap base = Pap.ofFunction(fun);
     Pap afterWord = (Pap) base.applyWord(7L);
-    check("tier1-pap-apply-word-shares-refs", afterWord.refs == base.refs,
-        "refs shared=" + (afterWord.refs == base.refs));
+    check("tier1-pap-apply-word-shares-refs", afterWord.arrayRefsOrNull() == base.arrayRefsOrNull(),
+        "refs shared=" + (afterWord.arrayRefsOrNull() == base.arrayRefsOrNull()));
     Object arg = new Object();
     Pap afterRef = (Pap) base.applyRef(arg);
-    check("tier1-pap-apply-ref-shares-words", afterRef.words == base.words,
-        "words shared=" + (afterRef.words == base.words));
+    check("tier1-pap-apply-ref-shares-words", afterRef.arrayWordsOrNull() == base.arrayWordsOrNull(),
+        "words shared=" + (afterRef.arrayWordsOrNull() == base.arrayWordsOrNull()));
     Pap afterVoid = (Pap) base.applyVoid();
     check("tier1-pap-apply-void-shares-all",
-        afterVoid.words == base.words
-            && afterVoid.refs == base.refs
-            && afterVoid.argReps == base.argReps,
-        "all shared=" + (afterVoid.words == base.words
-            && afterVoid.refs == base.refs
-            && afterVoid.argReps == base.argReps));
+        afterVoid.arrayWordsOrNull() == base.arrayWordsOrNull()
+            && afterVoid.arrayRefsOrNull() == base.arrayRefsOrNull()
+            && afterVoid.argReps() == base.argReps(),
+        "all shared=" + (afterVoid.arrayWordsOrNull() == base.arrayWordsOrNull()
+            && afterVoid.arrayRefsOrNull() == base.arrayRefsOrNull()
+            && afterVoid.argReps() == base.argReps()));
   }
 
   private static Fiber fresh() {

@@ -1202,10 +1202,10 @@ public final class SelfCheck {
 
   private static void papApply() {
     Info fun = Info.block(new Done(), 0, Abi.FUNCTION, "f", 2, 0, 0, 0);
-    Pap p0 = new Pap(Pap.descriptor("f/pap"), fun, new long[0], new Object[0], new byte[0], 2);
+    Pap p0 = Pap.ofN(Pap.descriptor("f/pap"), fun, new long[0], new Object[0], new byte[0], 2);
     Object p1 = p0.applyWord(1);
     check("pap: undersaturation yields another PAP",
-        p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.words.length == 1 && pap1.words[0] == 1,
+        p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.arrayWordsOrNull().length == 1 && pap1.arrayWordsOrNull()[0] == 1,
         String.valueOf(p1));
     Object sat = ((Pap) p1).applyWord(2);
     check("pap: saturation returns words and the function Info",
@@ -1216,7 +1216,7 @@ public final class SelfCheck {
             && s.words()[1] == 2
             && s.refs().length == 0,
         String.valueOf(sat));
-    Pap withRef = new Pap(Pap.descriptor("g/pap"), fun, new long[0], new Object[0], new byte[0], 1);
+    Pap withRef = Pap.ofN(Pap.descriptor("g/pap"), fun, new long[0], new Object[0], new byte[0], 1);
     Object afterRef = withRef.applyRef("x");
     check("pap: reference-argument capture saturates when arityLeft is 1",
         afterRef instanceof Pap.Saturated s2 && s2.fun() == fun && s2.refs().length == 1 && s2.refs()[0].equals("x"),
@@ -1257,21 +1257,21 @@ public final class SelfCheck {
 
     // Pap.applyVoid: single void saturates, multi-void decrements without entering.
     Info kFun = Info.blockWithFormal(new Done(), 0, Abi.FUNCTION, "k", 1, 0, 2, 0, 0);
-    Pap k1 = new Pap(Pap.descriptor("k/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 1);
+    Pap k1 = Pap.ofN(Pap.descriptor("k/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 1);
     Object kSat = k1.applyVoid();
     check("void: Pap.applyVoid on arityLeft 1 saturates with lane payload kept",
         kSat instanceof Pap.Saturated s && s.fun() == kFun && s.words().length == 1 && s.words()[0] == 7,
         String.valueOf(kSat));
-    Pap k2 = new Pap(Pap.descriptor("k2/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 2);
+    Pap k2 = Pap.ofN(Pap.descriptor("k2/pap"), kFun, new long[] {7}, new Object[0], new byte[] {Abi.REP_INT}, 2);
     Object kPap = k2.applyVoid();
     check("void: Pap.applyVoid on arityLeft 2 decrements once without entering",
-        kPap instanceof Pap p && p.arityLeft == 1 && p.words.length == 1 && p.words[0] == 7,
+        kPap instanceof Pap p && p.arityLeft == 1 && p.arrayWordsOrNull().length == 1 && p.arrayWordsOrNull()[0] == 7,
         String.valueOf(kPap));
 
     // Structural arityLeft >= 1 (R-7): the constructor faults on 0.
     boolean ctorFault = false;
     try {
-      new Pap(Pap.descriptor("z/pap"), kFun, new long[0], new Object[0], new byte[0], 0);
+      Pap.ofN(Pap.descriptor("z/pap"), kFun, new long[0], new Object[0], new byte[0], 0);
     } catch (IllegalArgumentException e) {
       ctorFault = e.getMessage().contains("arityLeft >= 1");
     }
@@ -1376,7 +1376,7 @@ public final class SelfCheck {
         "status " + s10 + " fault=" + f10.faultMessage());
 
     // No-0 regression: saturating lane applies return Saturated, never a 0-arity Pap.
-    Pap one = new Pap(Pap.descriptor("o/pap"), oneFun, new long[0], new Object[0], new byte[0], 1);
+    Pap one = Pap.ofN(Pap.descriptor("o/pap"), oneFun, new long[0], new Object[0], new byte[0], 1);
     Object laneSat = one.applyVoid();
     check("void: no Pap ever has arityLeft == 0 (void saturation yields Saturated)",
         laneSat instanceof Pap.Saturated, String.valueOf(laneSat));

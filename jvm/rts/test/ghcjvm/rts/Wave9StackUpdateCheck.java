@@ -149,7 +149,7 @@ public final class Wave9StackUpdateCheck {
   private static Pap pap() {
     Info fun = new Nop0("w9-fun", Abi.FUNCTION).self;
     Info info = new Nop0("w9-pap", Abi.PAP).self;
-    return new Pap(info, fun, new long[0], new Object[0], new byte[0], 1);
+    return Pap.ofN(info, fun, new long[0], new Object[0], new byte[0], 1);
   }
 
   /**

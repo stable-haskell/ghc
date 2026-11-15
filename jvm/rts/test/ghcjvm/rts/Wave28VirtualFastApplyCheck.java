@@ -156,6 +156,36 @@ public final class Wave28VirtualFastApplyCheck {
     }
   }
 
+  /** Sealed-flat guard: the six bimorphic entrypoints stay final on the Pap base. */
+  private static boolean isPapApplyFinal() {
+    try {
+      String[] names = {"apply1W", "apply1R", "apply2WW", "apply2RR", "apply2WR", "apply2RW"};
+      for (String name : names) {
+        java.lang.reflect.Method m = null;
+        for (java.lang.reflect.Method cand : Pap.class.getDeclaredMethods()) {
+          if (cand.getName().equals(name)) {
+            m = cand;
+            break;
+          }
+        }
+        if (m == null || !Modifier.isFinal(m.getModifiers())) {
+          return false;
+        }
+        for (Class<?> sub : Pap.class.getPermittedSubclasses()) {
+          try {
+            sub.getDeclaredMethod(m.getName(), m.getParameterTypes());
+            return false;
+          } catch (NoSuchMethodException expected) {
+            // No override: required for TypeProfileWidth=2.
+          }
+        }
+      }
+      return true;
+    } catch (Throwable t) {
+      return false;
+    }
+  }
+
   /** Lane reps: 0 = word lane, 1 = reference lane. */
   private static byte[] reps(int... lanes) {
     byte[] out = new byte[lanes.length];
@@ -169,8 +199,12 @@ public final class Wave28VirtualFastApplyCheck {
     if (!(r0 instanceof Pap p)) {
       return String.valueOf(r0);
     }
-    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(p.words)
-        + " refs=" + Arrays.toString(p.refs) + " reps=" + Arrays.toString(p.argReps) + ")";
+    long[] words = new long[p.wordCount()];
+    p.copyWordsInto(words, 0);
+    Object[] refs = new Object[p.refCount()];
+    p.copyRefsInto(refs, 0);
+    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(words)
+        + " refs=" + Arrays.toString(refs) + " reps=" + Arrays.toString(p.argReps()) + ")";
   }
 
   /**
@@ -206,7 +240,8 @@ public final class Wave28VirtualFastApplyCheck {
     check("w28-closure-is-interface", Closure.class.isInterface(), Closure.class.toString());
     check("w28-pap-is-closure",
         Closure.class.isAssignableFrom(Pap.class), "Pap must implement Closure");
-    check("w28-pap-final", Modifier.isFinal(Pap.class.getModifiers()), "Pap must stay final (no virtual fan-out)");
+    check("w28-pap-sealed", Pap.class.isSealed(), "Pap must stay sealed (flat shapes, no virtual fan-out)");
+    check("w28-pap-apply-final", isPapApplyFinal(), "Pap.apply1*/2* must stay final on the base");
     check("w28-allowlist",
         Loader.RTS_ALLOWLIST.contains("ghcjvm/rts/Closure"), "Closure must be Loader-allowlisted");
     // No second Closure implementor ships with the RTS: every typed site is
@@ -218,23 +253,28 @@ public final class Wave28VirtualFastApplyCheck {
 
     Info fun = funInfo("w28-tag", 2, 2, 5);
     Info pi = Pap.descriptor("w28-tag/pap");
-    check("w28-tag-00", Pap.of0(pi, fun, 5).shapeTag() == 0, "of0");
-    check("w28-tag-01", Pap.ofR1(pi, fun, "r", reps(1), 2).shapeTag() == 1, "ofR1");
-    check("w28-tag-02", Pap.ofR2(pi, fun, "r0", "r1", reps(1, 1), 3).shapeTag() == 2, "ofR2");
-    check("w28-tag-10", Pap.ofW1(pi, fun, 7L, reps(0), 2).shapeTag() == 3, "ofW1");
-    check("w28-tag-11", Pap.ofW1R1(pi, fun, 7L, "r", reps(0, 1), 2).shapeTag() == 4, "ofW1R1");
+    check("w28-tag-00", Pap.of0(pi, fun, 5).shapeTag() == Pap.TAG_C0, "of0");
+    check("w28-tag-01", Pap.ofR1(pi, fun, "r", reps(1), 2).shapeTag() == Pap.TAG_R1, "ofR1");
+    check("w28-tag-02",
+        Pap.ofR2(pi, fun, "r0", "r1", reps(1, 1), 3).shapeTag() == Pap.TAG_R2, "ofR2");
+    check("w28-tag-10", Pap.ofW1(pi, fun, 7L, reps(0), 2).shapeTag() == Pap.TAG_W1, "ofW1");
+    check("w28-tag-11",
+        Pap.ofW1R1(pi, fun, 7L, "r", reps(0, 1), 2).shapeTag() == Pap.TAG_W1R1, "ofW1R1");
     check("w28-tag-12",
-        Pap.ofW1R2(pi, fun, 7L, "r0", "r1", reps(0, 1, 1), 2).shapeTag() == 5, "ofW1R2");
-    check("w28-tag-20", Pap.ofW2(pi, fun, 7L, 8L, reps(0, 0), 3).shapeTag() == 6, "ofW2");
+        Pap.ofW1R2(pi, fun, 7L, "r0", "r1", reps(0, 1, 1), 2).shapeTag() == Pap.TAG_W1R2,
+        "ofW1R2");
+    check("w28-tag-20",
+        Pap.ofW2(pi, fun, 7L, 8L, reps(0, 0), 3).shapeTag() == Pap.TAG_W2, "ofW2");
     check("w28-tag-21",
-        Pap.ofW2R1(pi, fun, 7L, 8L, "r", reps(0, 0, 1), 2).shapeTag() == 7, "ofW2R1");
+        Pap.ofW2R1(pi, fun, 7L, 8L, "r", reps(0, 0, 1), 2).shapeTag() == Pap.TAG_W2R1,
+        "ofW2R1");
     check("w28-tag-22",
-        Pap.ofW2R2(pi, fun, 7L, 8L, "r0", "r1", reps(0, 0, 1, 1), 2).shapeTag() == 8,
+        Pap.ofW2R2(pi, fun, 7L, 8L, "r0", "r1", reps(0, 0, 1, 1), 2).shapeTag() == Pap.TAG_W2R2,
         "ofW2R2");
-    Pap arrayBacked = new Pap(Pap.descriptor("w28-tag/arr"), fun,
+    Pap arrayBacked = Pap.ofN(Pap.descriptor("w28-tag/arr"), fun,
         new long[] {1L, 2L, 3L}, new Object[0],
         new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_INT}, 2);
-    check("w28-tag-array", arrayBacked.shapeTag() == 9, "tag=" + arrayBacked.shapeTag());
+    check("w28-tag-array", arrayBacked.shapeTag() == Pap.TAG_N, "tag=" + arrayBacked.shapeTag());
     check("w28-tag-fun", Pap.ofFunction(funInfo("w28-tag-f", 0, 1, 1)).shapeTag() == 0,
         "zero-capture function value");
   }
@@ -419,7 +459,7 @@ public final class Wave28VirtualFastApplyCheck {
         detail = "tag0 status=" + st;
       }
     }
-    // tag 3: (1,0) + new ref.
+    // W1 (1,0) + new ref.
     {
       Info fun = funInfo("w28-p-10", 1, 1, 2);
       Fiber t = fiber();
@@ -431,10 +471,10 @@ public final class Wave28VirtualFastApplyCheck {
       if (!(saturatedOk(st, f.fuel + (FAST_RUNTIME ? 1 : 0), f.fuel)
           && f.next == fun && f.w[0] == 101L && "p1".equals(f.r[0]))) {
         ok = false;
-        detail = "tag3 status=" + st + " " + papDesc(pap);
+        detail = "W1 status=" + st + " " + papDesc(pap);
       }
     }
-    // tag 1: (0,1) + new ref via 2RR.
+    // R1 (0,1) + new ref via 2RR.
     {
       Info fun = funInfo("w28-p-01", 0, 2, 2);
       Fiber t = fiber();
@@ -446,10 +486,10 @@ public final class Wave28VirtualFastApplyCheck {
       if (!(saturatedOk(st, f.fuel + (FAST_RUNTIME ? 1 : 0), f.fuel)
           && f.next == fun && "cap".equals(f.r[0]) && "p2".equals(f.r[1]))) {
         ok = false;
-        detail = "tag1 status=" + st + " " + papDesc(pap);
+        detail = "R1 status=" + st + " " + papDesc(pap);
       }
     }
-    // tag 4: (1,1) + new word.
+    // W1R1 (1,1) + new word.
     {
       Info fun = funInfo("w28-p-11", 1, 1, 3);
       Fiber t = fiber();
@@ -465,10 +505,10 @@ public final class Wave28VirtualFastApplyCheck {
           && f.next == fun && f.w[0] == 111L && f.w[1] == 112L
           && "cap".equals(f.r[0]))) {
         ok = false;
-        detail = "tag4 status=" + st + " " + papDesc(pap);
+        detail = "W1R1 status=" + st + " " + papDesc(pap);
       }
     }
-    // tag 8: (2,2) + new ref via 2RR.
+    // W2R2 (2,2) + new ref via 2RR.
     {
       Info fun = funInfo("w28-p-22", 2, 2, 5);
       Fiber t = fiber();
@@ -477,9 +517,9 @@ public final class Wave28VirtualFastApplyCheck {
       Fiber t2 = fiber();
       Apply.applyRR(t2, m1, "u", "v");
       Pap pap = (Pap) t2.r[0];
-      if (pap.shapeTag() != 8) {
+      if (pap.shapeTag() != Pap.TAG_W2R2) {
         ok = false;
-        detail = "tag8 build tag=" + pap.shapeTag();
+        detail = "W2R2 build tag=" + pap.shapeTag();
       } else {
         Fiber f = fiber();
         int st = Apply.apply1R(f, pap, "p3");
@@ -488,11 +528,11 @@ public final class Wave28VirtualFastApplyCheck {
             && f.next == fun && f.w[0] == 1L && f.w[1] == 2L
             && "u".equals(f.r[0]) && "v".equals(f.r[1]) && "p3".equals(f.r[2]))) {
           ok = false;
-          detail = "tag8 status=" + st;
+          detail = "W2R2 status=" + st;
         }
       }
     }
-    // tag 9: array-backed (3 captured words) + new word.
+    // N (array-backed, 3 captured words) + new word.
     {
       Info fun = funInfo("w28-p-arr", 3, 1, 5);
       Fiber t = fiber();
@@ -506,16 +546,16 @@ public final class Wave28VirtualFastApplyCheck {
           ok = false;
           detail = "tag9 build2 " + papDesc(t2.r[0]);
         } else {
-          // Force the array-backed shape through the public cloning
-          // constructor (flat builders only cover nw <= 2).
+          // Force the array-backed shape through the public cloning factory
+          // (flat builders only cover nw <= 2).
           Pap src = (Pap) t2.r[0];
-          Pap pap = new Pap(Pap.descriptor("w28-p-arr/snap"), fun,
+          Pap pap = Pap.ofN(Pap.descriptor("w28-p-arr/snap"), fun,
               new long[] {src.wordAt(0), src.wordAt(1), src.wordAt(2)},
               new Object[0],
               new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_INT}, 2);
-          if (pap.shapeTag() != 9) {
+          if (pap.shapeTag() != Pap.TAG_N) {
             ok = false;
-            detail = "tag9 shape=" + pap.shapeTag();
+            detail = "N shape=" + pap.shapeTag();
           } else {
             Fiber f = fiber();
             int st = Apply.apply2WR(f, pap, 204L, "p4");
@@ -524,7 +564,7 @@ public final class Wave28VirtualFastApplyCheck {
                 && f.next == fun && f.w[0] == 201L && f.w[1] == 202L
                 && f.w[2] == 203L && f.w[3] == 204L && "p4".equals(f.r[0]))) {
               ok = false;
-              detail = "tag9 status=" + st;
+              detail = "N status=" + st;
             }
           }
         }
@@ -546,7 +586,7 @@ public final class Wave28VirtualFastApplyCheck {
       int st = Apply.apply1R(f, pap, "a0");
       boolean ok = st == Abi.RETURN && f.fuel == fuelBefore && f.r[0] instanceof Pap p
           && p.fun == fun && p.arityLeft == 2 && p.refCount() == 1
-          && "a0".equals(p.refAt(0)) && p.argReps.length == 1;
+          && "a0".equals(p.refAt(0)) && p.argReps().length == 1;
       check("w28-u-1r", ok, "status=" + st + " " + papDesc(f.r[0]));
     }
     // 1W under arity 2.
@@ -569,7 +609,7 @@ public final class Wave28VirtualFastApplyCheck {
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == fun && p.arityLeft == 2 && p.refCount() == 2
           && "b0".equals(p.refAt(0)) && "b1".equals(p.refAt(1))
-          && p.argReps.length == 2;
+          && p.argReps().length == 2;
       check("w28-u-2rr", ok, "status=" + st + " " + papDesc(f.r[0]));
     }
     // 2WW under arity 3.
@@ -592,7 +632,7 @@ public final class Wave28VirtualFastApplyCheck {
       boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
           && p.fun == fun && p.arityLeft == 1 && p.wordCount() == 1
           && p.refCount() == 1 && p.wordAt(0) == 71L && "c1".equals(p.refAt(0))
-          && p.argReps.length == 2;
+          && p.argReps().length == 2;
       check("w28-u-2wr", ok, "status=" + st + " " + papDesc(f.r[0]));
     }
     // 2RW under arity 3.
@@ -919,7 +959,7 @@ public final class Wave28VirtualFastApplyCheck {
           && pT.fun == pU.fun && pT.arityLeft == pU.arityLeft
           && pT.wordCount() == pU.wordCount() && pT.refCount() == pU.refCount()
           && pT.wordAt(0) == pU.wordAt(0) && pT.refAt(0).equals(pU.refAt(0))
-          && Arrays.equals(pT.argReps, pU.argReps);
+          && Arrays.equals(pT.argReps(), pU.argReps());
       check("w28-e-under", ok, "typed=" + stT + " " + papDesc(fT.r[0])
           + " untyped=" + stU + " " + papDesc(fU.r[0]));
     }

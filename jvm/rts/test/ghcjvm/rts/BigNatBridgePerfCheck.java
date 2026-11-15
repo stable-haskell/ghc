@@ -1378,7 +1378,7 @@ public final class BigNatBridgePerfCheck {
     check("unwrap-null", BigNatOps.unwrapEvaluatedCon(null) == null);
     check("unwrap-foreign", BigNatOps.unwrapEvaluatedCon("x") == null);
     check("unwrap-bytearray", BigNatOps.unwrapEvaluatedCon(bn(BigInteger.TEN)) == null);
-    Object pap = new Pap(Pap.descriptor("w61-p"),
+    Object pap = Pap.ofN(Pap.descriptor("w61-p"),
         new Info(null, 0, Abi.FUNCTION, "w61-f", 0, 0, 0, 0, 0, new byte[0]),
         new long[0], new Object[0], new byte[0], 1);
     check("unwrap-pap", BigNatOps.unwrapEvaluatedCon(pap) == null);
@@ -1771,7 +1771,7 @@ public final class BigNatBridgePerfCheck {
   // ---------------------------------------------------------- W6-1 negatives
 
   private static Pap papValue() {
-    return new Pap(Pap.descriptor("w61-p"),
+    return Pap.ofN(Pap.descriptor("w61-p"),
         new Info(null, 0, Abi.FUNCTION, "w61-f", 0, 0, 0, 0, 0, new byte[0]),
         new long[0], new Object[0], new byte[0], 1);
   }

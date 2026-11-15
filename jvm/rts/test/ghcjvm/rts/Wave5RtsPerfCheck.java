@@ -338,7 +338,7 @@ public final class Wave5RtsPerfCheck {
     Con value = intBox(0xBEA7);
     Info fun =
         Info.blockWithFormal(Wide.CODE, 0, Abi.FUNCTION, "w5-finalizer-fun", 0, 0, 1, 0, 0);
-    Pap action = new Pap(Pap.descriptor("w5-finalizer"), fun, new long[0],
+    Pap action = Pap.ofN(Pap.descriptor("w5-finalizer"), fun, new long[0],
         new Object[] {holder}, new byte[] {Abi.REP_REF}, 1);
     Fiber mut = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     mut.pushInfo(Stop.frame(0, 1));

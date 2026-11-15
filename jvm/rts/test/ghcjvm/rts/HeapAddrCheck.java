@@ -155,7 +155,7 @@ public final class HeapAddrCheck {
     check("con-conn-shape", conn instanceof Con.ConN);
     roundTrip("con-conn", conn);
     roundTrip("fun", Pap.ofFunction(FUN_INFO));
-    Pap pap = new Pap(Pap.descriptor("heapaddr-pap"), FUN_INFO,
+    Pap pap = Pap.ofN(Pap.descriptor("heapaddr-pap"), FUN_INFO,
         new long[] {7L}, new Object[] {box("cap")},
         new byte[] {Abi.REP_INT, Abi.REP_REF}, 1);
     roundTrip("pap", pap);

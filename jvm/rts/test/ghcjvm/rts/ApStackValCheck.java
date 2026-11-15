@@ -469,7 +469,7 @@ public final class ApStackValCheck {
     Thunk fresh = new Thunk(new NeverEntered("apstack-val-payload").entry());
     expectHit("hand thunk", singlePayload(fresh), 1, fresh);
     Info papInfo = Info.block(new Nop(), 0, Abi.PAP, "<apstack-val-pap>", 0, 0, 0, 0);
-    Pap pap = new Pap(papInfo, funInfo(), new long[0], new Object[0], new byte[0], 1);
+    Pap pap = Pap.ofN(papInfo, funInfo(), new long[0], new Object[0], new byte[0], 1);
     expectHit("hand pap", singlePayload(pap), 1, pap);
   }
 
