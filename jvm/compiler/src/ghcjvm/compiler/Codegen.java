@@ -111,6 +111,10 @@ final class Codegen {
   static final ClassDesc CD_HEAP_CLOSURE_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
   static final MethodTypeDesc MT_CONSTRUCTOR_SIZE_WORDS = MethodTypeDesc.of(CD_int, CD_INFO);
   static final MethodTypeDesc MT_CHARGE_AFTER_SUCCESS = MethodTypeDesc.of(CD_void, CD_FIBER, CD_long);
+  // W27: MallocOps.registerStaticPtr(long, long, Con) — emitted only for a
+  // multi-word StaticPtr-constructor allocation site (see isStaticPtrConSite).
+  static final MethodTypeDesc MT_REGISTER_STATIC_PTR =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long, CD_CON);
   static final ClassDesc CD_MASK_FRAME = ClassDesc.of("ghcjvm.rts.MaskFrame");
   static final ClassDesc CD_ATOMICALLY_FRAME = ClassDesc.of("ghcjvm.rts.AtomicallyFrame");
   static final ClassDesc CD_CATCH_RETRY_FRAME = ClassDesc.of("ghcjvm.rts.CatchRetryFrame");
@@ -1912,17 +1916,21 @@ final class Codegen {
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
     /**
-     * W12-5: accumulated constructor-allocation charge bytes for a let group
-     * binding two or more charged boxed constructors. While {@link
-     * #coalesceAllocCharge} is set, {@code allocate} adds each site's
-     * compile-time charge here instead of emitting a per-site debit; the
-     * group then pays one combined charge after all of its constructors. A
-     * fresh {@code Method} starts unset, so no charge leaks across method
-     * boundaries (join/function/return/spill bodies each use their own).
+     * W27: accumulated constructor-allocation charge bytes for the current
+     * straight-line run of this block method. Every {@link
+     * Codegen#chargeOrAccumulate} site adds its compile-time charge here
+     * instead of emitting a per-site debit; {@link Codegen#flushAllocCharge}
+     * emits the single combined debit at the next basic-block boundary
+     * (call, case dispatch, yield, transfer, tail return, fault, or fuel
+     * poll) and resets the accumulator. A fresh {@code Method} starts at
+     * zero, so no charge leaks across method boundaries
+     * (join/function/return/spill bodies each use their own). Merges are
+     * safe by construction: every in-method merge target is reached only
+     * through a boundary flush (tail jumps, join jumps, and case splits all
+     * flush first), and loop backedges re-execute their allocations, so the
+     * accumulated sum always matches exactly the allocations that ran.
      */
     long pendingAllocChargeBytes = 0;
-    /** W12-5: whether {@code allocate} accumulates instead of charging. */
-    boolean coalesceAllocCharge = false;
     /**
      * P2: cumulative transitive node cost of proven-WHNF dispatches inlined
      * into this method. Each successful {@link Codegen#allowProvenSkip}
@@ -4631,6 +4639,10 @@ final class Codegen {
       // below-intake tests drive this arm with empty alts.
       // A1-TODO(SDR) SDR-3/SDA-5: the V6.4'b per-binding re-check plugs in at Admission.
       case CaseE c -> {
+        // W27: no flush here — the scrutinee evaluates straight-line, so
+        // its charges merge with the prefix run; deliver(Scrut) flushes the
+        // single combined debit before dispatch, and every alternative then
+        // starts with an empty accumulator (merges stay exact).
         ChainSlot down = (slot != null && c.scrut() instanceof OpE) ? slot : null;
         if (c.alts().isEmpty()) {
           expr(c.scrut(), k, m, down);
@@ -4647,10 +4659,20 @@ final class Codegen {
         }
       }
       case LetE let -> let(let, k, m);
-      case App app -> app(app, k, m);
+      case App app -> {
+        // W27: a call ends the straight-line run and may observe the
+        // counter (or arm a limit): flush the exact block bytes first.
+        flushAllocCharge(m);
+        app(app, k, m);
+      }
       case LitE l -> deliver(List.of(litVal(l.lit(), m)), k, m, null);
       case ConE c -> conApp(c, k, m);
       case OpE op -> {
+        // W27: a primop/foreign call ends the straight-line run and may
+        // read the counter (getAllocationCounter) or arm/replace it
+        // (setters drop the nursery buffer, so pending bytes must land
+        // first): flush the exact block bytes before any call emission.
+        flushAllocCharge(m);
         if ("foreign".equals(op.op().k())) {
           emitForeign(op, k, m);
         } else if ("primcall".equals(op.op().k())) {
@@ -4744,6 +4766,11 @@ final class Codegen {
     spec.refArgs = 0;
     spec.wordSlots = words.size();
     spec.refSlots = refs.size();
+    // W27: deep let-nests may carry pending block bytes here; both spill
+    // exits below (reserve-fail ireturn, spill+ireturn) leave this method,
+    // so flush the exact prefix bytes first. The spill block uses a fresh
+    // method and starts empty.
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.ldc(words.size());
@@ -5115,6 +5142,9 @@ final class Codegen {
    */
   private void multiJoinJump(int state, int label, List<Val> vals, List<Ident> free, Method m)
       throws Failure {
+    // W27: in-machine transition to the shared dispatch head (a merge
+    // target) — flush first so iterations stay exact.
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     List<Val> sources = new ArrayList<>(vals.size() + 1);
     sources.add(new Val(null, (long) state));
@@ -7708,70 +7738,44 @@ final class Codegen {
       List<FunPlan> funs = allocateLocalFunValues(let, m);
       fillLocalThunkEnvs(thunks, m);
       fillLocalFunValueEnvs(funs, m);
-      // W12-5: a let group binding two or more charged (non-shared-nullary)
-      // boxed constructors pays one combined allocation charge after all of
-      // its constructors instead of one debit per site. A single charged
-      // constructor keeps the legacy per-site charge (scanner-pinned shape:
-      // one aload_1, one ldc2_w constant, one chargeAfterSuccess).
-      int chargedConSites = 0;
+      // W27: every charged boxed constructor in the group accumulates into
+      // the block-method window (no per-group open/close, no site-count
+      // gate): the next basic-block boundary flushes one combined debit
+      // for the whole straight-line run, so sibling groups in one block
+      // share a single charge. A lone constructor keeps the exact legacy
+      // shape (one aload_1, one ldc2_w constant, one chargeAfterSuccess)
+      // via the boundary flush.
       for (Bind b : let.binds()) {
-        if (b.rhs() instanceof ConRhs conRhs
-            && !isSharedNullary(doc.constructors().get(conRhs.con().key()), conRhs.args())) {
-          chargedConSites++;
-        }
-      }
-      boolean coalesceCharge = chargedConSites >= 2;
-      if (coalesceCharge) {
-        m.coalesceAllocCharge = true;
-        m.pendingAllocChargeBytes = 0;
-      }
-      try {
-        for (Bind b : let.binds()) {
-          if (b.rhs() instanceof ConRhs con) {
-            if (let.rec()) {
-              Local l = m.locals.get(b.binder().id().key());
-              m.cb.aload(l.slot());
-              allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
-              m.cb.dup_x1();
-              m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
-              m.cb.astore(l.slot());
-              // W8-3 Cause A (P1): the slot now holds the fresh Con directly
-              // (stack before publish is [holder, Con]; dup_x1 + publish
-              // consumes both and leaves [Con]; astore writes the Con). The
-              // holder object itself is updated to an INDIRECTION Thunk, but
-              // the JVM local no longer names it, so ONLY this outer slot is
-              // WHNF. Sibling thunk/Pap envs filled BEFORE this publish still
-              // name the holder Thunk object: their deferred bodies snapshot
-              // pre-knot WHNF (thunkWhnf/papWhnf) and correctly do NOT inherit
-              // WHNF for the captured constructor. SSA: m.alloc/m.bind always
-              // mint fresh slots (m.next++); this knot overwrite is the sole
-              // store to an already-live slot, and it stores WHNF.
+        if (b.rhs() instanceof ConRhs con) {
+          if (let.rec()) {
+            Local l = m.locals.get(b.binder().id().key());
+            m.cb.aload(l.slot());
+            allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
+            m.cb.dup_x1();
+            m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
+            m.cb.astore(l.slot());
+            // W8-3 Cause A (P1): the slot now holds the fresh Con directly
+            // (stack before publish is [holder, Con]; dup_x1 + publish
+            // consumes both and leaves [Con]; astore writes the Con). The
+            // holder object itself is updated to an INDIRECTION Thunk, but
+            // the JVM local no longer names it, so ONLY this outer slot is
+            // WHNF. Sibling thunk/Pap envs filled BEFORE this publish still
+            // name the holder Thunk object: their deferred bodies snapshot
+            // pre-knot WHNF (thunkWhnf/papWhnf) and correctly do NOT inherit
+            // WHNF for the captured constructor. SSA: m.alloc/m.bind always
+            // mint fresh slots (m.next++); this knot overwrite is the sole
+            // store to an already-live slot, and it stores WHNF.
+            m.knownWhnf.add(l);
+          } else {
+            Local l = m.bind(b.binder());
+            allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
+            m.cb.astore(l.slot());
+            // W8-3 Cause A: direct constructor allocation is WHNF already.
+            if (l != null) {
               m.knownWhnf.add(l);
-            } else {
-              Local l = m.bind(b.binder());
-              allocate(con.con(), con.args(), m, letBoxEscapes(let, b, k, m));
-              m.cb.astore(l.slot());
-              // W8-3 Cause A: direct constructor allocation is WHNF already.
-              if (l != null) {
-                m.knownWhnf.add(l);
-              }
             }
           }
         }
-        if (coalesceCharge) {
-          // W12-5: one combined debit for the whole group: the running
-          // fiber, one ldc2_w total, one chargeAfterSuccess.
-          long total = m.pendingAllocChargeBytes;
-          m.pendingAllocChargeBytes = 0;
-          if (total != 0) {
-            m.cb.aload(1);
-            m.cb.ldc(total);
-            m.cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
-          }
-        }
-      } finally {
-        m.coalesceAllocCharge = false;
-        m.pendingAllocChargeBytes = 0;
       }
       expr(let.body(), k, m);
       return;
@@ -10520,7 +10524,7 @@ final class Codegen {
     cb.aload(infoI.slot());
     cb.lload(xs.slot());
     cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
-    emitConstructorCharge(List.of(Rep.INT), m);
+    chargeOrAccumulate(List.of(Rep.INT), m);
     Local out = m.alloc(true);
     cb.astore(out.slot());
     // The fast path always terminates in deliver (every continuation ends in
@@ -11769,6 +11773,9 @@ final class Codegen {
   }
 
   private void selfTailCall(List<Val> vals, Method m) throws Failure {
+    // W27: loop backedge — flush before the poll so each iteration's bytes
+    // land exactly (re-executed allocations stay exact across iterations).
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     // W20-5: a lane-carrying method must use the lane backedge (which keeps
     // the offset lanes in step); the legacy boxed move would leave stale
@@ -11843,6 +11850,8 @@ final class Codegen {
    * registers plus {@code f.next} are fully written before the yield).
    */
   private void selfTailCallFunValue(List<Val> vals, Method m) throws Failure {
+    // W27: loop backedge — flush before the poll (see selfTailCall).
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     List<Local> temps = new ArrayList<>();
     int vi = 0;
@@ -11905,6 +11914,8 @@ final class Codegen {
    */
   private void selfTailCallJoin(int label, List<Val> vals, List<Ident> free, Method m)
       throws Failure {
+    // W27: join backedge — flush before the poll (see selfTailCall).
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     if (m.loopParams == null || vals.size() != m.loopParams.size()) {
       throw new Failure("join backedge arity " + vals.size() + " does not match loop parameters "
@@ -11979,6 +11990,9 @@ final class Codegen {
    * temporary; every other move is direct.
    */
   private void inlineJoinJump(InlineJoin ij, List<Val> vals, Method m) throws Failure {
+    // W27: the region copy is a merge target for possibly several jumps —
+    // flush first so it always starts with an empty accumulator.
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     List<Local> dsts = ij.slots();
     if (vals.size() != dsts.size()) {
@@ -12812,6 +12826,10 @@ final class Codegen {
    * slot behaves exactly like the legacy entry.
    */
   private void deliver(List<Val> vals, Cont k, Method m, ChainSlot slot) throws Failure {
+    // W27: every continuation leaves the straight-line run (tail return,
+    // block transfer, or case dispatch): flush the exact block bytes so the
+    // counter is exact at the safe point. No-op when nothing accumulated.
+    flushAllocCharge(m);
     switch (k) {
       case Tail t -> {
         writeResults(vals, m);
@@ -12825,6 +12843,8 @@ final class Codegen {
 
   /** Write values then free variables to registers, set next, return status. */
   private void transfer(int label, List<Val> vals, List<Ident> free, Method m, int status) throws Failure {
+    // W27: block exit — the counter must observe every allocation that ran.
+    flushAllocCharge(m);
     writeTransfer(label, vals, free, m);
     m.cb.ldc(status);
     m.cb.ireturn();
@@ -12832,6 +12852,8 @@ final class Codegen {
 
   /** A transfer inside a recursive group: a backedge (ADR 0012 section 5). */
   private void backedge(int label, List<Val> vals, List<Ident> free, Method m) throws Failure {
+    // W27: block exit — flush before the register spill and yield poll.
+    flushAllocCharge(m);
     writeTransfer(label, vals, free, m);
     continueOrYield(m);
   }
@@ -12851,6 +12873,8 @@ final class Codegen {
    * dispatcher resumes at the target either way.
    */
   private static void continueOrYield(Method m) {
+    // W27: the yield arm suspends across a dispatcher visit — flush first.
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     Label go = cb.newLabel();
     pollFuel(m, go);
@@ -12874,6 +12898,8 @@ final class Codegen {
    * locals at the safe point).
    */
   private void yieldAt(int label, List<Val> regVals, Method m) throws Failure {
+    // W27: dispatcher-visible yield — the counter must be exact across it.
+    flushAllocCharge(m);
     flushFuel(m);
     writeArgs(regVals, m);
     setNext(infoLoad(label), m);
@@ -12923,6 +12949,10 @@ final class Codegen {
    * registers across the yield.
    */
   private static void pollFuel(Method m, Label go) {
+    // W27: the fall-through arm yields across a dispatcher visit, and a
+    // backedge poll also bounds straight-line accumulation across loop
+    // iterations — flush the exact bytes charged so far.
+    flushAllocCharge(m);
     CodeBuilder cb = m.cb;
     if (m.directLane) {
       // Wave 19 Track 4: while SP_SINGLE_FIBER_UNBOUNDED holds and fuel is
@@ -13055,6 +13085,9 @@ final class Codegen {
    * so a constructor is not re-entered forever.
    */
   private void enterThenCase(Val target, CaseE c, Cont outer, Method m) throws Failure {
+    // W27: the reserve-fail and ENTER exits below leave this method —
+    // flush first so neither path loses the straight-line prefix bytes.
+    flushAllocCharge(m);
     Cont after = new Scrut(c, outer);
     List<Ident> saved = List.copyOf(freeCont(after, m));
     List<Rep> results = List.of(Rep.LIFTED);
@@ -18852,27 +18885,51 @@ final class Codegen {
     return ((offset + align - 1) / align) * align;
   }
 
-  private void emitConstructorCharge(List<Rep> fields, Method m) throws Failure {
-    long bytes = constructorChargeBytes(fields);
-    CodeBuilder cb = m.cb;
-    cb.aload(1); // running fiber (ByteArrayFamily charged-emitter precedent)
-    cb.ldc(bytes);
-    cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
-  }
-
   /**
-   * W12-5: per-site constructor charge, or accumulation into {@link
-   * Method#pendingAllocChargeBytes} while a multi-constructor let group
-   * coalesces its charge into one combined debit. The single-constructor
-   * shape is unchanged (one {@code aload_1}, one {@code ldc2_w} constant,
+   * W27: basic-block coalesced constructor charge. Every static-size
+   * constructor allocation adds its compile-time byte count to {@link
+   * Method#pendingAllocChargeBytes}; the next {@link #flushAllocCharge}
+   * boundary emits one combined {@code chargeAfterSuccess} debit for the
+   * whole straight-line run (native GHC's single {@code Hp += block_bytes}
+   * check per basic block). A run holding a single allocation emits the
+   * exact legacy shape (one {@code aload_1}, one {@code ldc2_w} constant,
    * one {@code chargeAfterSuccess}).
    */
   private void chargeOrAccumulate(List<Rep> fields, Method m) throws Failure {
-    if (m.coalesceAllocCharge) {
-      m.pendingAllocChargeBytes += constructorChargeBytes(fields);
-    } else {
-      emitConstructorCharge(fields, m);
+    m.pendingAllocChargeBytes += constructorChargeBytes(fields);
+  }
+
+  /**
+   * W27: emit the accumulated block charge, if any, and reset the
+   * accumulator. Called at every basic-block boundary (call, case dispatch,
+   * yield, transfer, tail return, fault, fuel poll): the accumulated bytes
+   * correspond exactly to the allocations that already executed on this
+   * path, so the counter stays exact at every safe point that can observe
+   * it or trip {@code AllocationLimitExceeded} (INV-STACK-003). A zero
+   * accumulator emits nothing.
+   */
+  static void flushAllocCharge(Method m) {
+    long total = m.pendingAllocChargeBytes;
+    m.pendingAllocChargeBytes = 0;
+    if (total != 0) {
+      CodeBuilder cb = m.cb;
+      cb.aload(1); // running fiber (ByteArrayFamily charged-emitter precedent)
+      cb.ldc(total);
+      cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
     }
+  }
+
+  /**
+   * W27: compile-time static-pointer-constructor test, mirroring {@link
+   * Info#isStaticPtrCon} ({@code GHC.Internal.StaticPtr.StaticPtr}, any
+   * unit). Only a multi-word allocation of exactly this constructor gates
+   * the post-construction {@code MallocOps.registerStaticPtr} call, so
+   * every other constructor keeps a pure allocation path for C2/Graal
+   * escape analysis.
+   */
+  private static boolean isStaticPtrConSite(Ident conId) {
+    return "StaticPtr".equals(conId.name())
+        && "GHC.Internal.StaticPtr".equals(conId.module());
   }
 
   /**
@@ -19164,6 +19221,21 @@ final class Codegen {
       params.add(CD_Object);
     }
     cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+    // W27: the constructor itself stays pure (no in-<init> registration, so
+    // C2/Graal can scalar-replace non-escaping allocations). The
+    // static-pointer fingerprint registers here, after construction — and
+    // only for the StaticPtr constructor, which is the single shape whose
+    // runtime Info carries isStaticPtrCon (every other shape emits zero
+    // extra bytecode and keeps the pure allocation path).
+    if (words.size() >= 2 && isStaticPtrConSite(conId)) {
+      Local conTmp = m.alloc(true);
+      cb.astore(conTmp.slot());
+      load(words.get(0), cb);
+      load(words.get(1), cb);
+      cb.aload(conTmp.slot());
+      cb.invokestatic(CD_MALLOCOPS, "registerStaticPtr", MT_REGISTER_STATIC_PTR);
+      cb.aload(conTmp.slot());
+    }
     chargeOrAccumulate(fields, m);
   }
 
