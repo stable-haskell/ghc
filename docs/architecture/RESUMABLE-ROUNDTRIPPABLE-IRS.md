@@ -57,9 +57,9 @@ Equivalent piped sub-program / single-phase invocation (byte-identical final `.c
      - **Compact binary stream** (`.bcore`, `.bstg`, `.bustg`, `.bmstg`, `.bcmm`) for sub-millisecond Unix `stdin | stdout` piping; and
      - **Deterministic textual / S-expression / canonical JSON projection** (`.core`, `.stg`, `.ustg`, `.mstg`, `.cmm-ir`) for human-readable golden tests, `git diff`, and syntax-aware delta-debugging (`creduce` / `ghc-reduce`).
 
-3. **Three Non-Negotiable Laws (Mechanically Checked in CI):**
+3. **Three Non-Negotiable Laws (Mechanically Checked in CI, Phased Back-to-Front):**
    - **Law 1 — Round-Trip Identity:** `thaw(freeze(ir)) === ir` and `freeze(thaw(bytes)) === bytes` (including every `IdInfo` / `OptFacts` / coercion / `TagSig` field — verified automatically across all `207` `boot-archive` modules).
-   - **Law 2 — Pipeline Commutation:** Monolithic `ghc -O2 -c M.hs` **must emit byte-identical object/bytecode** to breaking the pipeline at *any* subset of IR seams and resuming from disk or `stdin | stdout` pipes (`INV-COMP-001`, deterministic emission).
+   - **Law 2 — Pipeline Commutation (Backend-First Rollout):** Monolithic `ghc -O2 -c M.hs` **must emit byte-identical object/bytecode** to breaking the pipeline at resumable IR seams and resuming from disk or `stdin | stdout` pipes (`INV-COMP-001`, deterministic emission). Roll out strict byte-identical commutation **back-to-front** — starting from Day 1 on the self-contained backend seams (**`USTG → MSTG-Core → MSTG-Opt → ClassFile / CIL / Bitcode`**) where typechecker/rule closures are absent, and then extending outward to `STG` and canonical `Core` checkpoints (`core-prep` / post-simplifier) using deterministic scoped binder numbering so internal `Core2Core` unfolding/rule cache state never blocks initial adoption.
    - **Law 3 — Verifier/Linter at Every Seam:** Every resumable phase begins with an `O(N)` structural + type/rep verifier (`CoreLint`, `StgLint`, `UstgLint`, `MstgVerify`, `CmmLint`) so malformed or fuzzed inputs fail closed with a source-spanned diagnostic rather than panicking downstream codegen.
 
 ---
