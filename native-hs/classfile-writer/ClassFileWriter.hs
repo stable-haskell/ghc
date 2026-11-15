@@ -48,6 +48,7 @@ import ModuleFastPathMethods
   , importSiteOk
   , isDirectDescriptor
   , isPureDescriptor
+  , isUnboxedDescriptor
   , refInvokeStaticKind
   , workerSuffix
   )
@@ -421,6 +422,15 @@ validateMethod cls m = do
     Just (_, "$pure") ->
       unless (isPureDescriptor (fmDescriptor m))
         (Left (ctx ++ ": $pure descriptor is not an admitted unboxed shape: " ++ fmDescriptor m))
+    -- Wave 23: multi-result $unboxed siblings carry one admitted
+    -- carrier return with at most six raw-worker formals (checked by
+    -- isUnboxedDescriptor, mirroring Codegen.unboxedMt).
+    Just (_, "$unboxed") ->
+      unless (isUnboxedDescriptor (fmDescriptor m))
+        (Left
+          (ctx
+            ++ ": $unboxed descriptor is not an admitted carrier shape: "
+            ++ fmDescriptor m))
     _ ->
       Left (ctx ++ ": name is not b<label>, b<label>$direct or b<label>$pure")
   unless (fmMaxLocals m >= 2)

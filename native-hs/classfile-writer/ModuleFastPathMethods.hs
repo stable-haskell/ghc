@@ -59,6 +59,13 @@ module ModuleFastPathMethods
   , pureRefDescriptor
   , isPureDescriptor
   , isPureSignature
+    -- * Multi-result $unboxed siblings (Wave 23 carriers)
+  , unboxedMethodName
+  , isUnboxedMethodName
+  , unboxedCarrierNames
+  , unboxedDescriptor
+  , isUnboxedDescriptor
+  , isUnboxedSignature
     -- * Total primops (OptimisticEval TOTAL_PRIMOPS)
   , totalPrimops
   , isTotalPrimop
@@ -296,11 +303,12 @@ isPureMethodName name =
     validBase _ = False
 
 -- | Split a worker name into its base label plus fast-path suffix:
--- @b\<N\> -> ("b\<N\>", "")@, @b\<N\>$direct@ and @b\<N\>$pure@ to
--- their base plus suffix. Anything else is 'Nothing'.
+-- @b\<N\> -> ("b\<N\>", "")@, @b\<N\>$direct@, @b\<N\>$pure@ and
+-- @b\<N\>$unboxed@ to their base plus suffix. Anything else is 'Nothing'.
 workerSuffix :: String -> Maybe (String, String)
 workerSuffix name
   | isDirectMethodName name = Just (take (length name - 7) name, "$direct")
+  | isUnboxedMethodName name = Just (take (length name - 8) name, "$unboxed")
   | isPureMethodName name = Just (take (length name - 5) name, "$pure")
   | isBaseWorkerName name = Just (name, "")
   | otherwise = Nothing
@@ -350,6 +358,118 @@ isPureSignature formalKinds resultKind =
   length formalKinds <= 6
     && all (`elem` ["INT", "WORD", "INT64", "WORD64", "LIFTED", "UNLIFTED"]) formalKinds
     && resultKind `elem` ["INT", "WORD", "INT64", "WORD64", "LIFTED", "UNLIFTED"]
+
+-- ------------------------------------------------- multi-result $unboxed
+
+-- | Method name of the multi-result sibling for base label @b\<N\>@.
+unboxedMethodName :: String -> String
+unboxedMethodName base = base ++ "$unboxed"
+
+-- | True for @b\<N\>$unboxed@ names with a nonempty base label.
+isUnboxedMethodName :: String -> Bool
+isUnboxedMethodName name =
+  "$unboxed" `isSuffixOf` name && validBase (take (length name - 8) name)
+  where
+    validBase ('b' : rest) = not (null rest) && all validWorkerChar rest
+    validBase _ = False
+
+-- | The eight admitted carrier simple names, mirroring
+-- @PureWorkerLowering.CARRIER_SHAPES@ (doubles only in trailing
+-- positions; at most four scalar and two reference lanes).
+unboxedCarrierNames :: [String]
+unboxedCarrierNames =
+  ["RetWW", "RetWWW", "RetWWWW", "RetWD", "RetDD", "RetWR", "RetW2R1", "RetRR"]
+
+-- | Carrier simple name for one lane list, or 'Nothing' outside the
+-- admitted shapes. Lane tokens are the JSTG kinds (@INT@\/@WORD@\/@INT64@
+-- \/@WORD64@ ride a long, @DOUBLE@ rides a double, @LIFTED@\/@UNLIFTED@
+-- ride a reference); anything else refuses, mirroring
+-- @PureWorkerLowering.carrierLane@.
+unboxedCarrierFor :: [String] -> Maybe String
+unboxedCarrierFor [w1, w2]
+  | all isWordKind [w1, w2] = Just "RetWW"
+unboxedCarrierFor [w1, w2, w3]
+  | all isWordKind [w1, w2, w3] = Just "RetWWW"
+unboxedCarrierFor [w1, w2, w3, w4]
+  | all isWordKind [w1, w2, w3, w4] = Just "RetWWWW"
+unboxedCarrierFor [w, "DOUBLE"]
+  | isWordKind w = Just "RetWD"
+unboxedCarrierFor ["DOUBLE", "DOUBLE"] = Just "RetDD"
+unboxedCarrierFor [w, r]
+  | isWordKind w && isRefKind r = Just "RetWR"
+unboxedCarrierFor [w1, w2, r]
+  | isWordKind w1 && isWordKind w2 && isRefKind r = Just "RetW2R1"
+unboxedCarrierFor [r1, r2]
+  | isRefKind r1 && isRefKind r2 = Just "RetRR"
+unboxedCarrierFor _ = Nothing
+  where
+    isWordKind k = k `elem` ["INT", "WORD", "INT64", "WORD64"]
+    isRefKind k = k `elem` ["LIFTED", "UNLIFTED"]
+
+-- | @b\<N\>$unboxed@ descriptor for admitted formal/result lanes:
+-- @(Fiber,formals..[int[]])Lghcjvm/rts/UnboxedRet$\<Carrier\>;@,
+-- mirroring @Codegen.unboxedMt@ (guarded leaves thread the trailing
+-- @int[]@ abort cell).
+unboxedDescriptor :: [String] -> [String] -> Bool -> Maybe String
+unboxedDescriptor formalKinds resultKinds needsAbort = do
+  carrier <- unboxedCarrierFor resultKinds
+  formals <- mapM laneDesc formalKinds
+  let abort = if needsAbort then "[I" else ""
+  Just ("(Lghcjvm/rts/Fiber;" ++ concat formals ++ abort
+    ++ ")Lghcjvm/rts/UnboxedRet$" ++ carrier ++ ";")
+  where
+    laneDesc "INT" = Just "J"
+    laneDesc "WORD" = Just "J"
+    laneDesc "INT64" = Just "J"
+    laneDesc "WORD64" = Just "J"
+    laneDesc "DOUBLE" = Just "D"
+    laneDesc "FLOAT" = Just "F"
+    laneDesc "LIFTED" = Just "Ljava/lang/Object;"
+    laneDesc "UNLIFTED" = Just "Ljava/lang/Object;"
+    laneDesc _ = Nothing
+
+-- | True for @\$unboxed@ descriptors of exactly the 'unboxedDescriptor'
+-- shape with admitted lanes (at most six formals, mirroring
+-- @PureWorkerLowering.pureFormals@, and one admitted carrier return).
+isUnboxedDescriptor :: String -> Bool
+isUnboxedDescriptor desc = case parseUnboxedDesc desc of
+  Just (nformals, carrier) ->
+    nformals <= 6 && carrier `elem` unboxedCarrierNames
+  Nothing -> False
+
+parseUnboxedDesc :: String -> Maybe (Int, String)
+parseUnboxedDesc desc = do
+  rest1 <- stripPrefix "(Lghcjvm/rts/Fiber;" desc
+  let (nformals, r1) = spanFormals rest1
+  r2 <- stripPrefix ")Lghcjvm/rts/UnboxedRet$" r1
+  carrier <- stripSuffix ";" r2
+  if null carrier then Nothing else Just (nformals, carrier)
+  where
+    spanFormals :: String -> (Int, String)
+    spanFormals s =
+      let (nprims, r1) = span (`elem` "JDF") s
+          (nobjs, r2) = spanObjects r1
+          (nabort, r3) = case stripPrefix "[I" r2 of
+            Just rest -> (1, rest)
+            Nothing -> (0, r2)
+      in (length nprims + nobjs + nabort, r3)
+    spanObjects :: String -> (Int, String)
+    spanObjects s
+      | "Ljava/lang/Object;" `isPrefixOf` s =
+          let (n, rest) = spanObjects (drop 18 s) in (n + 1, rest)
+      | otherwise = (0, s)
+
+-- | True for admitted @\$unboxed@ signatures: at most six raw-worker
+-- formals (word\/opaque-64\/float\/reference, mirroring
+-- @PureWorkerLowering.pureFormals@) and one admitted carrier result,
+-- mirroring @PureWorkerLowering.unboxedSig@.
+isUnboxedSignature :: [String] -> [String] -> Bool
+isUnboxedSignature formalKinds resultKinds =
+  length formalKinds <= 6
+    && all
+      (`elem` ["INT", "WORD", "INT64", "WORD64", "DOUBLE", "FLOAT", "LIFTED", "UNLIFTED"])
+      formalKinds
+    && unboxedCarrierFor resultKinds /= Nothing
 
 -- ------------------------------------------------------------ total primops
 

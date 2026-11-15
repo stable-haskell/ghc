@@ -56,6 +56,7 @@ import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -148,6 +149,19 @@ final class Codegen {
   static boolean noPureRecSpeculation() {
     return Boolean.parseBoolean(
         System.getProperty(PureWorkerLowering.NO_PURE_WORKER_PROPERTY, "false"));
+  }
+
+  /**
+   * W23: compiler-side {@code $unboxed} / carrier-{@code $pureRec} kill
+   * switch. When {@code -Dghcjvm.noUnboxedWorker=true}, multi case
+   * callsites compile straight to the eager explicit-stack path (same
+   * discipline as {@link #noPureRecSpeculation}), so A/B measurement
+   * compiles the module twice.
+   */
+  static final String NO_UNBOXED_WORKER_PROPERTY = "ghcjvm.noUnboxedWorker";
+
+  static boolean noUnboxedSpeculation() {
+    return Boolean.parseBoolean(System.getProperty(NO_UNBOXED_WORKER_PROPERTY, "false"));
   }
 
   /**
@@ -859,6 +873,33 @@ final class Codegen {
     Rep pureRecResult;
     /** Set once the {@code $pureRec} method is emitted. */
     boolean pureRecEmitted;
+    /**
+     * W23: body of {@code b<label>$unboxed}, the multi-result sibling for
+     * an acyclic multi leaf; null unless emitted. Formal reps in order
+     * for the carrier signature; the worker takes unboxed JVM arguments
+     * plus a trailing {@code int[1]} cell when guarded and returns a
+     * pure-{@code <init>} {@code UnboxedRet} carrier (or null on bounce)
+     * with zero {@code f.w}/{@code f.r} traffic.
+     */
+    java.util.function.Consumer<CodeBuilder> pureUnboxedBody;
+    /** Formal reps in order for the {@code $unboxed} signature. */
+    List<Rep> pureUnboxedParams;
+    /**
+     * W23: declared non-void result lanes for the {@code $unboxed} carrier
+     * (null unless emitted; exactly the verdict's multi lanes).
+     */
+    List<Rep> pureUnboxedLanes;
+    /** W23: true when the {@code $unboxed} worker takes a trailing abort cell. */
+    boolean pureUnboxedNeedsAbort;
+    /** Set once the {@code $unboxed} method is emitted. */
+    boolean pureUnboxedEmitted;
+    /**
+     * W23: declared non-void result lanes for a recursive multi member
+     * (null unless emitted; the {@code $pureRec} method returns the
+     * carrier instead of a raw lane). The formals reuse {@link
+     * #pureRecParams}.
+     */
+    List<Rep> pureRecMultiLanes;
     /**
      * W13-4 2-lane {@code (Object owner, long offset)} {@code Addr#} entry:
      * true when this entry's formals are exactly 1-2 {@code Addr#} formals
@@ -2247,11 +2288,28 @@ final class Codegen {
             // SCC member (same order-independence argument as $pure above).
             // The verdict already carries the cycle, target-closure,
             // substitution, and external-caller gates.
-            if (pv.pureRec()) {
+            if (pv.pureRec() && pv.multi() == null) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureRecParams = pureParamsOf(cl);
               spec.pureRecWordResult = pv.wordResult();
               spec.pureRecResult = singleValueRep(cl);
+            }
+            // W23: pre-populate the multi-result signatures (same
+            // order-independence argument). A leaf multi verdict feeds the
+            // dedicated $unboxed sibling; a recursive multi verdict reuses
+            // the $pureRec name with a carrier return (the single-lane
+            // $pureRec branch above is disabled for multi closures so the
+            // two flavors never share a method name).
+            if (pv.unboxed() && pureCalled.contains(b.binder().id().key())) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              spec.pureUnboxedParams = pureParamsOf(cl);
+              spec.pureUnboxedLanes = List.copyOf(pv.multi());
+              spec.pureUnboxedNeedsAbort = pv.pureGuarded();
+            }
+            if (pv.pureRec() && pv.multi() != null) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              spec.pureRecParams = pureParamsOf(cl);
+              spec.pureRecMultiLanes = List.copyOf(pv.multi());
             }
           }
         }
@@ -2308,6 +2366,15 @@ final class Codegen {
           pureCount++;
         }
       }
+      // W23: every emitted multi-result entry adds one $unboxed sibling
+      // (recursive multi members reuse the counted $pureRec slot above via
+      // pureRecBody, so only leaves count here).
+      int unboxedCount = 0;
+      for (BlockSpec b : blocks) {
+        if (b.pureUnboxedBody != null) {
+          unboxedCount++;
+        }
+      }
       // W12-4: one runDirect* override per scalar shape with a directCapable
       // entry (at most RUN_DIRECT_SHAPES.length; computed from the same
       // entry pass, so the pre-check stays exact).
@@ -2334,7 +2401,7 @@ final class Codegen {
       // W17-3: one synthetic scc$<id> method per admitted plan.
       ClassLimits.requireMethodCount(ownerPretty,
           blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount
-              + pureCount + sccPlans.size()); // b* + <init> + run + info
+              + pureCount + unboxedCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
@@ -2457,9 +2524,33 @@ final class Codegen {
       if (b.pureRecBody != null && !b.pureRecEmitted) {
         b.pureRecEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label + "$pureRec",
-            pureRecMt(b.pureRecParams, b.pureRecResult),
-            ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureRecBody);
+        // W23: a carrier $pureRec (recursive multi member) returns the
+        // carrier instead of a raw lane; it stays private (recursive multi
+        // workers are an intra-module linkage in v1; cross-module callers
+        // link the $unboxed sibling or fall back to the eager path).
+        if (b.pureRecMultiLanes != null) {
+          clb.withMethodBody("b" + b.label + "$pureRec",
+              pureRecCarrierMt(b.pureRecParams, b.pureRecMultiLanes),
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureRecBody);
+        } else {
+          clb.withMethodBody("b" + b.label + "$pureRec",
+              pureRecMt(b.pureRecParams, b.pureRecResult),
+              ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.pureRecBody);
+        }
+      }
+    }
+    // W23: $unboxed multi-result siblings. Leaf bodies create no blocks
+    // either, so one pass suffices. Public (unlike the private $pure
+    // workers) so cross-module ImportBootstrap linkage resolves them
+    // through MethodHandles.publicLookup, exactly like $direct.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.pureUnboxedBody != null && !b.pureUnboxedEmitted) {
+        b.pureUnboxedEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label + "$unboxed",
+            unboxedMt(b.pureUnboxedParams, b.pureUnboxedLanes, b.pureUnboxedNeedsAbort),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL, b.pureUnboxedBody);
       }
     }
     // W12-4: cross-module scalar entry overrides. The block list ran to a
@@ -3387,6 +3478,13 @@ final class Codegen {
             continue;
           }
           if (pv.leaf() && pv.pureSig() && pureCalled.contains(b.binder().id().key())) {
+            continue;
+          }
+          // W23: never swallow an emitted multi-result worker's $direct
+          // entry either (the entry is the eager fallback target; the
+          // $unboxed sibling is independent of it). Multi-recursion is
+          // already excluded by the pureRec() gate above.
+          if (pv.unboxed() && pureCalled.contains(b.binder().id().key())) {
             continue;
           }
           out.put(b.binder().id().key(), cl);
@@ -9585,7 +9683,10 @@ final class Codegen {
       // order-independently right after the fixpoint): a null pureParams
       // means the callee never qualified (uncalled, substituted, or no
       // raw-signature fit) even when the local verdict bits agree.
-      if (pv.pureSig() && target.pureParams != null && target.pureResult != null
+      // Multi-result callees never take this path (their workers return
+      // carriers, not raw lanes); the W23 branch above owns them.
+      if (pv.multi() == null && pv.pureSig() && target.pureParams != null
+          && target.pureResult != null
           && callResults.size() == 1
           && !callResults.get(0).isVoid()) {
         pureLeafCall(lab, vals, k, m);
@@ -9604,7 +9705,7 @@ final class Codegen {
     // emitted), so nested speculation re-enters $pureRec with a fresh depth
     // budget; self-contained SCCs are never emitted and keep the eager
     // path, which keeps their modules byte-identical.
-    if (pv.pureRec() && own && entryLabel.containsKey(f.key())
+    if (pv.pureRec() && pv.multi() == null && own && entryLabel.containsKey(f.key())
         && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
@@ -9618,6 +9719,34 @@ final class Codegen {
         return;
       }
     }
+    // W23: case-of-$unboxed-call. A case scrutinee that is a saturated
+    // call to a multi-admitted callee with a matching multi continuation
+    // runs the dedicated sibling worker ($unboxed for leaves, carrier
+    // $pureRec for recursive members) with zero f.w[]/f.r[] traffic; a
+    // null bounce falls back to the eager path below. Unknown and
+    // indirect callers keep the standard $direct wrapper entrypoints, so
+    // the universal return ABI is untouched.
+    if (k instanceof Scrut s && isMultiScrutiny(s.caseE()) && own
+        && entryLabel.containsKey(f.key())
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
+        && !noUnboxedSpeculation()) {
+      int lab = entryLabel.get(f.key());
+      BlockSpec target = blocks.get(lab);
+      List<Rep> callResults = valueReps(k);
+      if (pv.unboxed() && target.pureUnboxedParams != null && target.pureUnboxedLanes != null
+          && callShapeMatches(callResults, pv.multi())
+          && rawLanesMatch(vals, target.pureUnboxedParams)) {
+        unboxedLeafCall(lab, vals, k, m);
+        return;
+      }
+      if (pv.pureRec() && pv.multi() != null && target.pureRecParams != null
+          && target.pureRecMultiLanes != null
+          && callShapeMatches(callResults, pv.multi())
+          && rawLanesMatch(vals, target.pureRecParams)) {
+        unboxedRecCall(lab, vals, k, m);
+        return;
+      }
+    }
     if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(callee, vals, k, m)) {
       // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
       // The return frame, argument registers and f.next are materialized
@@ -9625,6 +9754,16 @@ final class Codegen {
       // runs when Fiber grants bounded depth, fuel, and inbox clearance.
       // Wide frames/argument lists keep the bounce path (P1 frame budget).
       directCall(entryLabel.get(f.key()), vals, k, m);
+      return;
+    }
+    // W23: cross-module case-of-call to a multi-result callee. Routes
+    // ahead of the scalar $direct import below: a compatible $unboxed
+    // sibling skips the register round-trip, anything else falls back to
+    // the eager trampoline at link time, still correct.
+    if (!own && k instanceof Scrut s2 && isMultiScrutiny(s2.caseE())
+        && directCallBudgetOk(callee, vals, k, m) && importUnboxedShapeOk(callee, vals)
+        && !noUnboxedSpeculation()) {
+      unboxedImportCall(f, callee, vals, k, m);
       return;
     }
     if (!own && directCallBudgetOk(callee, vals, k, m) && importDirectShapeOk(vals)) {
@@ -10970,6 +11109,79 @@ final class Codegen {
   }
 
   /**
+   * W23: method type of a {@code b<N>$unboxed} worker entry: {@code
+   * (Fiber, formals in order[, int[1]]) -> UnboxedRet$<Carrier>}. The
+   * carrier class is the verdict's shape (see {@link
+   * PureWorkerLowering#carrierClassFor}); the null bounce needs no
+   * sentinel type, so it stays verifier-clean for every shape. A guarded
+   * leaf takes the same trailing {@code int[1]} abort cell as {@code
+   * $pure}. The method is {@code public} (unlike the private {@code $pure}
+   * workers) so cross-module {@code ImportBootstrap} linkage can resolve
+   * it through {@code MethodHandles.publicLookup}, exactly like {@code
+   * $direct}.
+   */
+  static MethodTypeDesc unboxedMt(List<Rep> params, List<Rep> lanes, boolean needsAbort) {
+    ClassDesc carrier = PureWorkerLowering.carrierClassFor(lanes);
+    if (carrier == null) {
+      throw new IllegalArgumentException("no carrier for lanes " + lanes);
+    }
+    List<ClassDesc> ps = new ArrayList<>();
+    ps.add(CD_FIBER);
+    for (Rep r : params) {
+      ps.add(FloatLaneLowering.laneDesc(r));
+    }
+    if (needsAbort) {
+      ps.add(CD_int.arrayType());
+    }
+    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[0]));
+  }
+
+  /**
+   * W23: method type of a recursive multi-result worker (a {@code $pureRec}
+   * method with a carrier return): {@code (Fiber, formals in order, int
+   * depth, int[] abort) -> UnboxedRet$<Carrier>}. Public like {@code
+   * $unboxed} so cross-module linkage resolves it.
+   */
+  static MethodTypeDesc pureRecCarrierMt(List<Rep> params, List<Rep> lanes) {
+    ClassDesc carrier = PureWorkerLowering.carrierClassFor(lanes);
+    if (carrier == null) {
+      throw new IllegalArgumentException("no carrier for lanes " + lanes);
+    }
+    List<ClassDesc> ps = new ArrayList<>();
+    ps.add(CD_FIBER);
+    for (Rep r : params) {
+      ps.add(FloatLaneLowering.laneDesc(r));
+    }
+    ps.add(CD_int);
+    ps.add(CD_int.arrayType());
+    return MethodTypeDesc.of(carrier, ps.toArray(new ClassDesc[0]));
+  }
+
+  /**
+   * W23: native lane descriptor of one carrier lane for mainline
+   * extraction: word lanes ride {@code long}, doubles ride {@code double}
+   * at the worker boundary (converted to raw bits once, like {@link
+   * #storePureResult}), refs ride {@code Object}.
+   */
+  static ClassDesc carrierLaneDesc(Rep lane) {
+    if (lane == null || lane.isVoid()) {
+      throw new IllegalArgumentException("no carrier lane for " + lane);
+    }
+    return switch (lane.kind()) {
+      case DOUBLE -> java.lang.constant.ConstantDescs.CD_double;
+      case LIFTED, UNLIFTED -> CD_Object;
+      default -> CD_long;
+    };
+  }
+
+  /**
+   * W23: the invocation name of a cross-module {@code $unboxed} site,
+   * mirroring {@link ImportDirectLowering#importSite}: observational only,
+   * the callee coordinates ride the four static bootstrap arguments.
+   */
+  static final String UNBOXED_SITE_NAME = "runUnboxed";
+
+  /**
    * W14-3: raw {@code $pure} formal lanes of a signature-fitting closure.
    * Only called for verdict-qualified entries, so every formal has exactly
    * one non-void rep.
@@ -11045,7 +11257,7 @@ final class Codegen {
     // The formals stay mutable for self-tail loop-back; depth, abort-cell,
     // and quantum-scratch locals follow them (slot 1 is still the fiber, so
     // constructor charge paths keep working).
-    if (v.pureRec()) {
+    if (v.pureRec() && v.multi() == null) {
       spec.pureRecParams = pureParamsOf(cl);
       spec.pureRecWordResult = v.wordResult();
       spec.pureRecResult = singleValueRep(cl);
@@ -11075,6 +11287,66 @@ final class Codegen {
         PureWorkerLowering.emitPureRec(m, cl, pureCtx(),
             new PureWorkerLowering.RecInfo(fn.key(), List.copyOf(formalReps), List.copyOf(formals),
                 depth, flag, tmp, v.wordResult(), singleValueRep(cl)));
+      });
+    }
+    // W23: attach the $unboxed worker body for an emitted multi leaf (the
+    // dedicated sibling; guarded leaves thread a trailing int[1] cell like
+    // $pure). Recursive multi members reuse the $pureRec name with a
+    // carrier return (attached below).
+    if (v.unboxed() && pureCalled.contains(fn.key())) {
+      spec.pureUnboxedParams = pureParamsOf(cl);
+      spec.pureUnboxedLanes = List.copyOf(v.multi());
+      spec.pureUnboxedNeedsAbort = v.pureGuarded();
+      List<Rep> lanes = spec.pureUnboxedLanes;
+      boolean needsAbort = spec.pureUnboxedNeedsAbort;
+      spec.pureUnboxedBody = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        int s = 2;
+        for (Binder a : cl.args()) {
+          Local p = new Local(s, a.reps().get(0).isRef());
+          s += FloatLaneLowering.slotSize(a.reps().get(0));
+          m.locals.put(a.id().key(), p);
+          m.repEnv.put(a.id().key(), a.reps().get(0));
+        }
+        Local guardFlag = null;
+        if (needsAbort) {
+          guardFlag = new Local(s, true);
+          s += 1;
+        }
+        m.next = s;
+        PureWorkerLowering.emitUnboxed(m, cl, pureCtx(), lanes, guardFlag);
+      });
+    }
+    // W23: attach the carrier $pureRec body for an emitted recursive
+    // multi member (same linkage as single $pureRec, carrier return).
+    if (v.pureRec() && v.multi() != null) {
+      spec.pureRecParams = pureParamsOf(cl);
+      spec.pureRecMultiLanes = List.copyOf(v.multi());
+      List<Rep> lanes = spec.pureRecMultiLanes;
+      spec.pureRecBody = cb -> guarded(() -> {
+        Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        int s = 2;
+        List<Rep> formalReps = new ArrayList<>();
+        List<Local> formals = new ArrayList<>();
+        for (Binder a : cl.args()) {
+          Local p = new Local(s, a.reps().get(0).isRef());
+          s += FloatLaneLowering.slotSize(a.reps().get(0));
+          m.locals.put(a.id().key(), p);
+          m.repEnv.put(a.id().key(), a.reps().get(0));
+          formalReps.add(a.reps().get(0));
+          formals.add(p);
+        }
+        Local depth = new Local(s, false);
+        s += 1;
+        Local flag = new Local(s, true);
+        s += 1;
+        Local tmp = new Local(s, false);
+        s += 1;
+        m.next = s;
+        PureWorkerLowering.emitPureRecMulti(m, cl, pureCtx(),
+            new PureWorkerLowering.RecInfo(fn.key(), List.copyOf(formalReps), List.copyOf(formals),
+                depth, flag, tmp, false, null),
+            lanes);
       });
     }
   }
@@ -11132,6 +11404,31 @@ final class Codegen {
         }
         return null;
       }
+
+      @Override
+      public PureWorkerLowering.UnboxedTarget unboxedTarget(String key) {
+        PureWorkerLowering.Verdict tv =
+            pureVerdicts.getOrDefault(key, PureWorkerLowering.Verdict.NONE);
+        if (tv.multi() == null || pureBlocked.contains(key)) {
+          return null;
+        }
+        Integer lab = entryLabel.get(key);
+        if (lab == null) {
+          return null;
+        }
+        BlockSpec ts = blocks.get(lab);
+        if (tv.unboxed() && ts.pureUnboxedParams != null && ts.pureUnboxedLanes != null
+            && pureCalled.contains(key)) {
+          return new PureWorkerLowering.UnboxedTarget(
+              lab, ts.pureUnboxedParams, ts.pureUnboxedLanes, false,
+              tv.pureGuarded() && ts.pureUnboxedNeedsAbort);
+        }
+        if (tv.pureRec() && ts.pureRecParams != null && ts.pureRecMultiLanes != null) {
+          return new PureWorkerLowering.UnboxedTarget(
+              lab, ts.pureRecParams, ts.pureRecMultiLanes, true, false);
+        }
+        return null;
+      }
     };
   }
 
@@ -11175,6 +11472,394 @@ final class Codegen {
     List<Rep> results = valueReps(k);
     int base = 2 + 2 * saved.size() + 2 * results.size();
     return contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - 2 * base) >= 0;
+  }
+
+  /**
+   * W23: whether a case dispatches on a produced unboxed tuple: exactly one
+   * {@code data} alternative (the multi shape the JSTG frontend emits for
+   * {@code case f args of (# x, y #) -> ...}). Only consulted by the
+   * case-of-call interception; every other case keeps its path.
+   */
+  private static boolean isMultiScrutiny(CaseE c) {
+    return c != null && c.altType() != null && "multi".equals(c.altType().t())
+        && c.alts() != null && c.alts().size() == 1
+        && "data".equals(c.alts().get(0).c());
+  }
+
+  /**
+   * W23: whether a multi continuation's binder reps (void lanes filtered)
+   * land on a declared carrier shape. Both sides canonicalize through the
+   * one carrier table, so kind spellings that share a lane class (e.g.
+   * {@code INT} vs {@code WORD} binders against a word lane) agree while
+   * shape mismatches keep the eager path, fail-closed.
+   */
+  private static boolean callShapeMatches(List<Rep> results, List<Rep> decl) {
+    if (results == null || decl == null) {
+      return false;
+    }
+    List<Rep> got = new ArrayList<>();
+    for (Rep r : results) {
+      if (!r.isVoid()) {
+        got.add(r);
+      }
+    }
+    PureWorkerLowering.CarrierShape have = PureWorkerLowering.carrierShapeFor(got);
+    PureWorkerLowering.CarrierShape want = PureWorkerLowering.carrierShapeFor(decl);
+    return have != null && have.equals(want);
+  }
+
+  /**
+   * W23: whether a cross-module case-of-call may link the {@code $unboxed}
+   * sibling. The indy site descriptor carries {@code long}/{@code Object}
+   * lanes only (the {@code ImportBootstrap} lane gate), so float-lane
+   * formals keep the eager path; the result must be an admitted carrier
+   * shape and the actuals must match the declared formal ref-ness.
+   * Recursive members are not excluded: when the callee exposes no
+   * compatible {@code $unboxed} entry, link-time falls back to the eager
+   * trampoline, still correct.
+   */
+  private static boolean importUnboxedShapeOk(Closure callee, List<Val> vals) {
+    if (callee.args() == null) {
+      return false;
+    }
+    List<Rep> formals = new ArrayList<>();
+    for (Binder b : callee.args()) {
+      if (isVoidFormal(b)) {
+        continue;
+      }
+      if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+        return false;
+      }
+      Rep r = b.reps().get(0);
+      if (!PureWorkerLowering.importFormalOk(r)) {
+        return false;
+      }
+      formals.add(r);
+    }
+    if (PureWorkerLowering.multiResult(callee) == null) {
+      return false;
+    }
+    if (!rawLanesMatch(vals, formals)) {
+      return false;
+    }
+    // The eager trampoline only exists for the scalar lane table (the
+    // link-time fallback for callees without a compiled $unboxed entry);
+    // anything else keeps the eager path. Mirrors importDirectShapeOk.
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    return invokeDirectName(nw, nr) != null;
+  }
+
+  /**
+   * W23: non-void formal reps of a call target, skipping zero-width
+   * formals exactly like the actuals construction at the call site.
+   */
+  private static List<Rep> callFormals(Closure callee) {
+    List<Rep> formals = new ArrayList<>();
+    for (Binder b : callee.args()) {
+      if (isVoidFormal(b)) {
+        continue;
+      }
+      formals.add(b.reps().get(0));
+    }
+    return List.copyOf(formals);
+  }
+
+  /**
+   * W23: extract carrier lanes into mainline values for a multi
+   * continuation. The multi alternative's binders are consumed
+   * positionally (void binders skipped, mirroring {@code
+   * bindAndDispatch}); double lanes convert to raw bits once, word lanes
+   * ride {@code long}, refs ride {@code Object}. The carrier temp is the
+   * only new local, so nested multi calls compose with zero Capability
+   * scratch.
+   */
+  private List<Val> extractCarrier(CodeBuilder cb, Method m, List<Rep> lanes, Cont k)
+      throws Failure {
+    if (!(k instanceof Scrut s) || !isMultiScrutiny(s.caseE())) {
+      throw new Failure("unboxed worker: bad multi continuation");
+    }
+    Alt alt = s.caseE().alts().get(s.caseE().alts().size() - 1);
+    ClassDesc carrier = PureWorkerLowering.carrierClassFor(lanes);
+    if (carrier == null || alt.binders() == null) {
+      throw new Failure("unboxed worker: no carrier for lanes");
+    }
+    Local car = m.alloc(true);
+    cb.astore(car.slot());
+    List<Val> out = new ArrayList<>();
+    int wi = 0;
+    int di = 0;
+    int ri = 0;
+    int bi = 0;
+    for (Binder b : alt.binders()) {
+      if (isVoidFormal(b)) {
+        continue;
+      }
+      if (bi >= lanes.size()) {
+        throw new Failure("unboxed worker: binder/lane mismatch");
+      }
+      Rep lane = lanes.get(bi++);
+      cb.aload(car.slot());
+      PureWorkerLowering.UnboxedLane ul = PureWorkerLowering.carrierLane(lane);
+      if (ul == PureWorkerLowering.UnboxedLane.WORD) {
+        cb.getfield(carrier, "w" + wi++, CD_long);
+      } else if (ul == PureWorkerLowering.UnboxedLane.DOUBLE) {
+        cb.getfield(carrier, "d" + di++, carrierLaneDesc(lane));
+        FloatLaneLowering.emitDoubleToLongBits(cb);
+      } else if (ul == PureWorkerLowering.UnboxedLane.REF) {
+        cb.getfield(carrier, "r" + ri++, CD_Object);
+      } else {
+        throw new Failure("unboxed worker: bad carrier lane");
+      }
+      Local l = m.alloc(ul == PureWorkerLowering.UnboxedLane.REF);
+      store(l, cb);
+      out.add(new Val(l, null));
+    }
+    if (bi != lanes.size()) {
+      throw new Failure("unboxed worker: binder/lane mismatch");
+    }
+    return List.copyOf(out);
+  }
+
+  /**
+   * W23: non-tail case-of-call to a multi leaf. The caller reserves its
+   * frame (stack-limit check only; nothing is written), and while {@code
+   * SP_NO_PROMPTS} holds the callee runs as a {@code $unboxed} invoke with
+   * zero register traffic: a null bounce runs the eager path, a carrier
+   * extracts into the multi continuation. The standard {@code $direct}
+   * wrapper entrypoint is untouched, so unknown callers keep the universal
+   * return ABI.
+   */
+  private void unboxedLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc(1L);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifgt(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    cb.aload(0);
+    cb.aload(1);
+    loadPureArgs(vals, target.pureUnboxedParams, m);
+    Local abortCell = null;
+    if (target.pureUnboxedNeedsAbort) {
+      // W20-4, carrier flavor: a guarded leaf's zero divisor sets this
+      // cell and returns null; the root site runs the eager path on it.
+      cb.ldc(1);
+      cb.newarray(java.lang.classfile.TypeKind.INT);
+      cb.dup();
+      abortCell = m.alloc(true);
+      cb.astore(abortCell.slot());
+    }
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$unboxed",
+        unboxedMt(target.pureUnboxedParams, target.pureUnboxedLanes,
+            target.pureUnboxedNeedsAbort));
+    Label present = cb.newLabel();
+    cb.dup();
+    cb.ifnonnull(present);
+    cb.pop();
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(present);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
+    if (abortCell != null) {
+      cb.aload(abortCell.slot());
+      cb.ldc(0);
+      cb.iaload();
+      cb.ifne(eager);
+    }
+    deliver(laneVals, k, m);
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W23: non-tail case-of-call to a recursive multi member. Same frame and
+   * grant discipline as {@code pureRecCall} (fresh depth budget plus a
+   * shared step counter); the invoke returns the carrier instead of a raw
+   * lane, so a null bounce or a set abort flag runs the eager path and a
+   * carrier extracts into the multi continuation.
+   */
+  private void unboxedRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    if (noUnboxedSpeculation()) {
+      call(vals, infoLoad(targetLabel), k, m);
+      return;
+    }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    Label eager = cb.newLabel();
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc((long) PureWorkerLowering.PURE_MIN_FUEL);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifge(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    Local ab = m.alloc(true);
+    cb.ldc(2);
+    cb.newarray(java.lang.classfile.TypeKind.INT);
+    cb.astore(ab.slot());
+    cb.aload(0);
+    cb.aload(1);
+    loadPureArgs(vals, target.pureRecParams, m);
+    cb.ldc(PureWorkerLowering.MAX_PURE_DEPTH);
+    cb.aload(ab.slot());
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$pureRec",
+        pureRecCarrierMt(target.pureRecParams, target.pureRecMultiLanes));
+    Label present = cb.newLabel();
+    cb.dup();
+    cb.ifnonnull(present);
+    cb.pop();
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(present);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    List<Val> laneVals = extractCarrier(cb, m, target.pureRecMultiLanes, k);
+    // The abort check runs after the extract with an empty operand stack:
+    // the carrier is already consumed into locals, so the abort-taken edge
+    // merges at eager: cleanly. Checking above the extract would carry the
+    // live carrier into the merge and fail verification (same discipline
+    // as the leaf call's guarded abort check).
+    cb.aload(ab.slot());
+    cb.ldc(0);
+    cb.iaload();
+    cb.ifne(eager);
+    deliver(laneVals, k, m);
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W23: cross-module case-of-call to a multi-result callee. Links the
+   * {@code $unboxed} sibling through {@code ImportBootstrap} with an
+   * exact-typed site {@code (Fiber, formals..) -> UnboxedRet$<Carrier>};
+   * link-time resolves a bound worker handle or falls back to the eager
+   * trampoline (still correct for callees compiled without Wave 23 or for
+   * guarded callees, whose {@code int[1]} cell the importer cannot know).
+   * A null bounce runs the legacy cross-module path, so every status the
+   * eager path can produce still propagates.
+   */
+  private void unboxedImportCall(Ident f, Closure callee, List<Val> vals, Cont k, Method m)
+      throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    List<Rep> formals = callFormals(callee);
+    List<Rep> lanes = PureWorkerLowering.multiResult(callee);
+    if (lanes == null || !rawLanesMatch(vals, formals)) {
+      call(vals, importLoad(f, callee), k, m);
+      return;
+    }
+    DynamicCallSiteDesc importSite = ImportDirectLowering.importSiteUnboxed(
+        doc, f, vals.size(), unboxedMt(formals, lanes, false));
+    if (importSite == null) {
+      call(vals, importLoad(f, callee), k, m);
+      return;
+    }
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc(1L);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifgt(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    cb.aload(1);
+    loadPureArgs(vals, formals, m);
+    cb.invokedynamic(importSite);
+    Label present = cb.newLabel();
+    cb.dup();
+    cb.ifnonnull(present);
+    cb.pop();
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(present);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    List<Val> laneVals = extractCarrier(cb, m, lanes, k);
+    deliver(laneVals, k, m);
+    cb.labelBinding(eager);
+    call(vals, importLoad(f, callee), k, m);
   }
 
   /**

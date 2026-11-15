@@ -7,6 +7,8 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.MutableCallSite;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -55,7 +57,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ImportBootstrap {
   /** Bootstrap methods the loader allowlists (ADR 0012 §1c, W17-1). */
-  public static final Set<String> ALLOWED_BOOTSTRAPS = Set.of("bootstrap");
+  public static final Set<String> ALLOWED_BOOTSTRAPS = Set.of("bootstrap", "bootstrapUnboxed");
 
   /**
    * The one exact bootstrap descriptor, mirrored by the compiler
@@ -377,6 +379,149 @@ public final class ImportBootstrap {
     }
   }
 
+  // ------------------------------------------------------- W23 $unboxed link
+
+  /**
+   * W23: bootstrap for an exact-typed cross-module case-of-call to a
+   * multi-result callee. Same four static arguments {@code (unit, module,
+   * symbol, arity)} and descriptor as {@link #bootstrap}; the call-site
+   * type is {@code (Fiber, formals..) -> UnboxedRet$<Carrier>}. Link-time
+   * binds the callee's {@code $unboxed} worker directly when the resolved
+   * {@link Info} exposes a compatible entry (the site then runs with zero
+   * {@code f.w}/{@code f.r} traffic, exactly like the same-module path);
+   * otherwise the site stays mutable and every call retries the registry,
+   * running the eager {@code invokeDirect*} trampoline plus bank read once
+   * the target registers, or throwing until it does (same liveness rule
+   * as the scalar bootstrap).
+   */
+  public static CallSite bootstrapUnboxed(
+      MethodHandles.Lookup caller,
+      String name,
+      MethodType type,
+      String unit,
+      String module,
+      String symbol,
+      int arity) {
+    if (type == null || unit == null || unit.isEmpty() || module == null || module.isEmpty()
+        || symbol == null || symbol.isEmpty() || arity < 0) {
+      throw new IllegalArgumentException("REFUSED: malformed ImportBootstrap $unboxed site");
+    }
+    checkSiteTypeUnboxed(type);
+    int[] in = lanesOf(type);
+    if (arity != in[0] + in[1]) {
+      throw new LinkageError("REFUSED: ImportBootstrap $unboxed arity mismatch for " + unit + "."
+          + module + "." + symbol + ": expected " + (in[0] + in[1]) + " but got " + arity);
+    }
+    int[] res = resLanesOf(type.returnType());
+    if (res == null) {
+      throw new LinkageError(
+          "REFUSED: ImportBootstrap has no carrier for " + type.returnType());
+    }
+    Info target = lookup(unit, module, symbol);
+    if (target != null && target.kind == Abi.FUNCTION
+        && target.wordArgs == in[0] && target.refArgs == in[1]) {
+      MethodHandle direct = target.unboxedEntry(type);
+      if (direct != null && direct.type().equals(type)) {
+        return new ConstantCallSite(direct);
+      }
+    }
+    // Registered after the caller links (or never): a MutableCallSite whose
+    // per-shape fallback relinks on every call until a compatible $unboxed
+    // entry appears (then it freezes), running the eager trampoline plus
+    // bank read in the meantime.
+    MutableCallSite site = new MutableCallSite(type);
+    MethodHandle fallback = fallbackUnboxedHandle(site, in[0], in[1], res, type,
+        unit, module, symbol, arity);
+    if (fallback == null) {
+      throw new LinkageError("REFUSED: ImportBootstrap has no $unboxed shape for " + unit + "."
+          + module + "." + symbol + " (" + in[0] + " words, " + in[1] + " refs)");
+    }
+    site.setTarget(fallback);
+    return site;
+  }
+
+  /**
+   * W23: validate an {@code $unboxed} call-site type: a leading {@code
+   * Fiber}, {@code long} / {@code Object} lanes only (the lane gate), and
+   * a specific {@code UnboxedRet} carrier return (the base class never
+   * appears on a site).
+   */
+  private static void checkSiteTypeUnboxed(MethodType type) {
+    if (type.parameterCount() < 1 || type.parameterType(0) != Fiber.class) {
+      throw new IllegalArgumentException("REFUSED: ImportBootstrap $unboxed site must lead with Fiber");
+    }
+    lanesOf(type);
+    Class<?> rt = type.returnType();
+    if (rt == null || rt == UnboxedRet.class || !UnboxedRet.class.isAssignableFrom(rt)
+        || resLanesOf(rt) == null) {
+      throw new IllegalArgumentException(
+          "REFUSED: ImportBootstrap $unboxed site needs an UnboxedRet carrier return");
+    }
+  }
+
+  /**
+   * W23: result-bank shape of one carrier class: {@code [wordBankLanes,
+   * refLanes, doubleLanes]} where word-bank lanes include the doubles (both
+   * ride the word bank; doubles convert on read). Mirrors the compiler's
+   * carrier table exactly; unknown classes refuse fail-closed.
+   */
+  static int[] resLanesOf(Class<?> rt) {
+    if (rt == null) {
+      return null;
+    }
+    return switch (rt.getName()) {
+      case "ghcjvm.rts.UnboxedRet$RetWW" -> new int[] {2, 0, 0};
+      case "ghcjvm.rts.UnboxedRet$RetWWW" -> new int[] {3, 0, 0};
+      case "ghcjvm.rts.UnboxedRet$RetWWWW" -> new int[] {4, 0, 0};
+      case "ghcjvm.rts.UnboxedRet$RetWD" -> new int[] {2, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetDD" -> new int[] {2, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetWR" -> new int[] {1, 1, 0};
+      case "ghcjvm.rts.UnboxedRet$RetW2R1" -> new int[] {2, 1, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRR" -> new int[] {0, 2, 0};
+      default -> null;
+    };
+  }
+
+  /**
+   * W23: the per-shape fallback handle for an {@code $unboxed} site. The
+   * input shape picks the fallback method (only the nine trampoline shapes
+   * have one, mirroring the compiler gate); the result shape binds as
+   * three ints and the four import coordinates bind like the scalar path.
+   * The remaining live type is exactly the call-site type.
+   */
+  private static MethodHandle fallbackUnboxedHandle(MutableCallSite site, int words, int refs,
+      int[] res, MethodType type, String unit, String module, String symbol, int arity) {
+    String name = switch (words * 10 + refs) {
+      case 0 -> "fallbackUnboxed00";
+      case 10 -> "fallbackUnboxed10";
+      case 20 -> "fallbackUnboxed20";
+      case 30 -> "fallbackUnboxed30";
+      case 1 -> "fallbackUnboxed01";
+      case 2 -> "fallbackUnboxed02";
+      case 11 -> "fallbackUnboxed11";
+      case 21 -> "fallbackUnboxed21";
+      case 12 -> "fallbackUnboxed12";
+      default -> null;
+    };
+    if (name == null) {
+      return null;
+    }
+    try {
+      List<Class<?>> params = new ArrayList<>(
+          List.of(MutableCallSite.class, String.class, String.class, String.class, int.class,
+              int.class, int.class, int.class));
+      params.addAll(type.parameterList());
+      MethodType mt = MethodType.methodType(UnboxedRet.class, params);
+      // Bound like bindFallback (leading references via bindTo, the four
+      // trailing ints via insertArguments, which bindTo cannot fix).
+      MethodHandle h = MethodHandles.lookup().findStatic(ImportBootstrap.class, name, mt);
+      h = h.bindTo(site).bindTo(unit).bindTo(module).bindTo(symbol);
+      return MethodHandles.insertArguments(h, 0, arity, res[0], res[1], res[2]).asType(type);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
   // Per-shape fallbacks: one bound method per scalar lane shape so the
   // initial MutableCallSite target has exactly the call-site type. Each
   // collects its lanes and delegates to the shared relink-or-invoke above.
@@ -432,5 +577,166 @@ public final class ImportBootstrap {
   private static int fallback12(MutableCallSite site, String unit, String module, String symbol,
       int arity, Fiber f, long w0, Object r0, Object r1) throws Throwable {
     return relinked(site, unit, module, symbol, arity, new Object[] {f, w0, r0, r1});
+  }
+
+  // --------------------------------------------- W23 $unboxed fallbacks
+
+  /**
+   * W23: one {@code $unboxed} fallback call: resolve the target, freeze to
+   * a bound worker handle when the site type matches exactly, else run the
+   * eager {@code invokeDirect*} trampoline plus bank read. A non-{@code
+   * RETURN} status carries no lanes, so the fallback returns null and the
+   * caller runs its eager path (which reproduces the exact legacy status
+   * handling). Until the target registers, every call throws, same as the
+   * scalar path.
+   */
+  private static MethodHandle resolveUnboxedDirect(MutableCallSite site, Info target,
+      String unit, String module, String symbol, int words, int refs) {
+    if (target == null) {
+      throw new IllegalStateException("REFUSED: ImportBootstrap $unboxed " + unit + "." + module
+          + "." + symbol + " is not registered (target module links after the caller, or never)");
+    }
+    if (target.kind != Abi.FUNCTION || target.wordArgs != words || target.refArgs != refs) {
+      throw new LinkageError("REFUSED: ImportBootstrap $unboxed " + unit + "." + module + "."
+          + symbol + " has no compatible entry for call-site type " + site.type());
+    }
+    MethodHandle direct = target.unboxedEntry(site.type());
+    if (direct != null && direct.type().equals(site.type())) {
+      freeze(site, direct);
+      return direct;
+    }
+    return null;
+  }
+
+  private static UnboxedRet fallbackUnboxed00(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f) throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 0);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f);
+    }
+    int st = target.invokeDirect0(f);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed10(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0) throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 0);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0);
+    }
+    int st = target.invokeDirectW1(f, w0);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed20(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 0);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0, w1);
+    }
+    int st = target.invokeDirectW2(f, w0, w1);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed30(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1, long w2)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 3, 0);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0, w1, w2);
+    }
+    int st = target.invokeDirectW3(f, w0, w1, w2);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed01(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, Object r0) throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 1);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, r0);
+    }
+    int st = target.invokeDirectR1(f, r0);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed02(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, Object r0, Object r1)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 2);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, r0, r1);
+    }
+    int st = target.invokeDirectR2(f, r0, r1);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed11(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, Object r0)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 1);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0, r0);
+    }
+    int st = target.invokeDirectW1R1(f, w0, r0);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed21(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1, Object r0)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 1);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0, w1, r0);
+    }
+    int st = target.invokeDirectW2R1(f, w0, w1, r0);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
+  }
+
+  private static UnboxedRet fallbackUnboxed12(MutableCallSite site, String unit, String module,
+      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, Object r0,
+      Object r1) throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 2);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, w0, r0, r1);
+    }
+    int st = target.invokeDirectW1R2(f, w0, r0, r1);
+    if (st != Abi.RETURN) {
+      return null;
+    }
+    return UnboxedRet.fromBanks(f, resW, resR, resD);
   }
 }

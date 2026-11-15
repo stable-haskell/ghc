@@ -89,6 +89,31 @@ main = do
   assert "pure-sig" (isPureSignature ["INT", "WORD", "LIFTED"] "INT")
   assert "pure-sig-many" (not (isPureSignature (replicate 7 "INT") "INT"))
   assert "pure-sig-void" (not (isPureSignature ["INT"] "VOID"))
+  -- Wave 23 multi-result $unboxed siblings.
+  assert "suffix-unboxed" (workerSuffix "b7$unboxed" == Just ("b7", "$unboxed"))
+  assert "unboxed-name" (unboxedMethodName "b7" == "b7$unboxed")
+  assert "unboxed-name-ok" (isUnboxedMethodName "b7$unboxed")
+  assert "unboxed-name-pure" (not (isUnboxedMethodName "b7$pure"))
+  assert "unboxed-carriers" (length unboxedCarrierNames == 8)
+  assert "unboxed-desc"
+    (unboxedDescriptor ["INT", "WORD"] ["INT", "WORD"] False
+      == Just "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/UnboxedRet$RetWW;")
+  assert "unboxed-desc-guard"
+    (unboxedDescriptor ["INT"] ["INT", "DOUBLE"] True
+      == Just "(Lghcjvm/rts/Fiber;J[I)Lghcjvm/rts/UnboxedRet$RetWD;")
+  assert "unboxed-desc-bad" (unboxedDescriptor ["INT"] ["INT"] False == Nothing)
+  assert "unboxed-desc-ok"
+    (isUnboxedDescriptor "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/UnboxedRet$RetWW;")
+  assert "unboxed-desc-guard-ok"
+    (isUnboxedDescriptor "(Lghcjvm/rts/Fiber;J[I)Lghcjvm/rts/UnboxedRet$RetWD;")
+  assert "unboxed-desc-wide"
+    (not (isUnboxedDescriptor "(Lghcjvm/rts/Fiber;JJJJJJJ)Lghcjvm/rts/UnboxedRet$RetWW;"))
+  assert "unboxed-desc-base"
+    (not (isUnboxedDescriptor "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/UnboxedRet;"))
+  assert "unboxed-sig" (isUnboxedSignature ["INT", "LIFTED"] ["INT", "LIFTED"])
+  assert "unboxed-sig-many" (not (isUnboxedSignature (replicate 7 "INT") ["INT", "INT"]))
+  assert "unboxed-sig-single" (not (isUnboxedSignature ["INT"] ["INT"]))
+  assert "unboxed-sig-float-res" (not (isUnboxedSignature ["FLOAT"] ["FLOAT", "FLOAT"]))
   -- Total primops.
   assert "total-add" (isTotalPrimop "+#")
   assert "total-unchecked" (isTotalPrimop "uncheckedShiftL#")

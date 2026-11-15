@@ -198,7 +198,12 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/FfiDowncallBootstrap",
       "ghcjvm/rts/ImportBootstrap",
       "ghcjvm/rts/BigNatOps",
-      "ghcjvm/rts/ByteStringPackOps");
+      "ghcjvm/rts/ByteStringPackOps",
+      // Wave 23: pure-<init> multi-result return carriers. The outer
+      // entry covers exact references; the explicit startsWith rule in
+      // allowed() below admits every ghcjvm/rts/UnboxedRet$* nested
+      // carrier.
+      "ghcjvm/rts/UnboxedRet");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
@@ -527,7 +532,7 @@ public final class Loader extends ClassLoader {
       name = name.substring(1, name.length() - 1);
     }
     if (name.equals(prefix) || name.startsWith(prefix + "$") || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
-        || JAVA_ALLOWLIST.contains(name)) {
+        || name.startsWith("ghcjvm/rts/UnboxedRet$") || JAVA_ALLOWLIST.contains(name)) {
       return;
     }
     throw new Rejected(owner + ": references " + name + ", outside its module, the runtime allowlist and the java.lang allowlist");
