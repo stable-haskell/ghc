@@ -797,8 +797,8 @@ def cached_program_argv(
         # Cache diagnostics to stderr: a graceful-fallback refusal must
         # never pollute the program's byte-exact stdout (verified).
         AOT_LOG_STDERR,
-        "-Xlog:cds=warning:stderr",
-        "-Xlog:aot+*=warning:stderr",
+        "-Xlog:cds*=warning:stderr",
+        "-Xlog:aot*=warning:stderr",
         "-cp", f"{shared_jar}{os.pathsep}{program_jar}",
         f"-Dghcjvm.app.jar={program_jar}",
         main,
