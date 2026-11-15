@@ -146,6 +146,11 @@ public final class Wave22BCrossModuleAndCondyCheck {
     } catch (Throwable t) {
       check("w22b: link and run ran", false, String.valueOf(t));
     }
+    try {
+      loaderColdStartFastPath();
+    } catch (Throwable t) {
+      check("w22b: loader cold-start ran", false, String.valueOf(t));
+    }
     return FAILURES.size();
   }
 
@@ -379,6 +384,143 @@ public final class Wave22BCrossModuleAndCondyCheck {
       });
       expectRejected("w22b: cross-module non-worker refused", internal, bytes);
     }
+    // 13. Valid worker + illegal NEW of the exempted owner is refused.
+    {
+      String internal = "hs/w22b/NegSmuggleNew";
+      ClassDesc other = ClassDesc.ofInternalName("hs/other/Mod");
+      byte[] bytes = ClassFile.of().build(ClassDesc.ofInternalName(internal), builder -> {
+        builder.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER);
+        builder.withSuperclass(CD_CODE);
+        builder.withMethodBody("probe", MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)V"),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+            code -> {
+              code.aload(0);
+              code.invokestatic(other, "b0$direct",
+                  MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)I"));
+              code.pop();
+              code.new_(other);
+              code.pop();
+              code.return_();
+            });
+      });
+      expectRejected("w22b: smuggled new with valid worker refused", internal, bytes);
+    }
+    // 14. Valid worker + illegal CHECKCAST of the exempted owner is refused.
+    // Combined shape: valid invokestatic exempts the ClassEntry so only the
+    // bytecode smuggling guard can refuse the checkcast.
+    {
+      String internal = "hs/w22b/NegSmuggleCheckcast";
+      ClassDesc other = ClassDesc.ofInternalName("hs/other/Mod");
+      byte[] combined = ClassFile.of().build(ClassDesc.ofInternalName(internal), builder -> {
+        builder.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER);
+        builder.withSuperclass(CD_CODE);
+        builder.withMethodBody("probe", MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)V"),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+            code -> {
+              code.aload(0);
+              code.invokestatic(other, "b0$direct",
+                  MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)I"));
+              code.pop();
+              code.aload(0);
+              code.checkcast(other);
+              code.pop();
+              code.return_();
+            });
+      });
+      expectRejected("w22b: smuggled checkcast with valid worker refused", internal, combined);
+    }
+    // 15. Valid worker + illegal invokevirtual of the exempted owner is refused.
+    {
+      String internal = "hs/w22b/NegSmuggleInvokevirtual";
+      ClassDesc other = ClassDesc.ofInternalName("hs/other/Mod");
+      byte[] bytes = ClassFile.of().build(ClassDesc.ofInternalName(internal), builder -> {
+        builder.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER);
+        builder.withSuperclass(CD_CODE);
+        builder.withMethodBody("probe", MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)V"),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+            code -> {
+              code.aload(0);
+              code.invokestatic(other, "b0$direct",
+                  MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)I"));
+              code.pop();
+              code.aload(0);
+              code.aload(0);
+              code.invokevirtual(other, "b0$direct",
+                  MethodTypeDesc.ofDescriptor("(Lghcjvm/rts/Fiber;)I"));
+              code.pop();
+              code.return_();
+            });
+      });
+      expectRejected("w22b: smuggled invokevirtual with valid worker refused", internal, bytes);
+    }
+  }
+
+  /**
+   * Wave 22B cold-start guard: {@link Loader#check} on a large {@code Code}
+   * class without cross-module {@code hs/*} {@code MethodRefEntry}s takes
+   * {@code < 0.5 ms} steady-state and performs zero bytecode decode (O(CP)
+   * fast path only, matching pre-W22B speed).
+   */
+  private static void loaderColdStartFastPath() throws Exception {
+    String internal = "hs/w22b/ColdFast";
+    // Large Code class: dozens of methods with sizable bytecode but no
+    // cross-module hs/* MethodRefEntry (pure-int ops only). Old code decoded
+    // every method body twice here; the fast path scans only the CP.
+    byte[] bytes = buildLargeColdClass(internal, 80, 15);
+    // Structural proof of the fast-path condition: no cross-module hs/*
+    // MethodRefEntry exists, so directWorkers is null and check() must not
+    // touch mm.code()/elementList() at all.
+    int hsRefs = 0;
+    for (PoolEntry e : ClassFile.of().parse(bytes).constantPool()) {
+      if (e instanceof java.lang.classfile.constantpool.MethodRefEntry mr
+          && mr.owner().asInternalName().startsWith("hs/")
+          && !mr.owner().asInternalName().equals(internal)) {
+        hsRefs++;
+      }
+    }
+    check("w22b: cold class has zero cross-module hs MethodRefs", hsRefs == 0,
+        "hsRefs=" + hsRefs);
+    // Warm up (JIT + verifier caches), then measure steady-state. GC pauses
+    // inflate outliers, so the gate is the minimum (best steady-state);
+    // median/p25 are printed for context.
+    for (int i = 0; i < 100; i++) {
+      Loader.check(internal, internal, bytes);
+    }
+    int iters = 30;
+    long[] samples = new long[iters];
+    for (int i = 0; i < iters; i++) {
+      long t0 = System.nanoTime();
+      Loader.check(internal, internal, bytes);
+      samples[i] = System.nanoTime() - t0;
+    }
+    java.util.Arrays.sort(samples);
+    long min = samples[0];
+    long p25 = samples[iters / 4];
+    long median = samples[iters / 2];
+    System.out.println("w22b: cold-fast min ns=" + min + " p25 ns=" + p25
+        + " median ns=" + median + " bytes=" + bytes.length);
+    check("w22b: cold fast path < 0.5ms steady-state", min < 500_000L,
+        "min ns=" + min + " median ns=" + median);
+  }
+
+  /** Large Code class with {@code methods} x {@code intsPerMethod} pure-int ops. */
+  private static byte[] buildLargeColdClass(String internal, int methods, int intsPerMethod) {
+    return ClassFile.of().build(ClassDesc.ofInternalName(internal), builder -> {
+      builder.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER);
+      builder.withSuperclass(CD_CODE);
+      for (int m = 0; m < methods; m++) {
+        final int seed = m;
+        builder.withMethodBody("m" + m, MethodTypeDesc.ofDescriptor("()I"),
+            ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, code -> {
+              code.ldc(seed);
+              for (int k = 0; k < intsPerMethod; k++) {
+                code.ldc(k);
+                code.iadd();
+              }
+              code.ireturn();
+            });
+      }
+    });
   }
 
   private static void loaderPositives() {

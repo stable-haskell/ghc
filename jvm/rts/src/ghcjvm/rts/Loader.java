@@ -14,9 +14,12 @@ import java.lang.classfile.Opcode;
 import java.lang.classfile.attribute.BootstrapMethodsAttribute;
 import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.constantpool.DynamicConstantPoolEntry;
+import java.lang.classfile.constantpool.FieldRefEntry;
 import java.lang.classfile.constantpool.IntegerEntry;
+import java.lang.classfile.constantpool.InterfaceMethodRefEntry;
 import java.lang.classfile.constantpool.InvokeDynamicEntry;
 import java.lang.classfile.constantpool.MethodHandleEntry;
+import java.lang.classfile.constantpool.MethodRefEntry;
 import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.classfile.constantpool.PoolEntry;
@@ -28,6 +31,7 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.MonitorInstruction;
 import java.lang.classfile.instruction.NewMultiArrayInstruction;
 import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.NewReferenceArrayInstruction;
 import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -396,7 +400,8 @@ public final class Loader extends ClassLoader {
     // so the ClassEntry allowlist below can exempt exactly those owners.
     // A direct worker is invokestatic to hs/... with a b<N>$worker name and
     // a Fiber-led descriptor; anything else stays refused by allowed().
-    java.util.Set<String> directWorkers = directWorkerOwners(model);
+    // O(CP) constant-pool scan only: no bytecode decode here (cold-start).
+    java.util.Set<String> directWorkers = directWorkerOwners(internalName, modulePrefix, model);
     java.util.ArrayList<InvokeDynamicEntry> indys = new java.util.ArrayList<>();
     java.util.ArrayList<DynamicConstantPoolEntry> condys = new java.util.ArrayList<>();
     for (PoolEntry e : model.constantPool()) {
@@ -411,8 +416,31 @@ public final class Loader extends ClassLoader {
         checkBootstrapHandle(internalName, mh);
       } else if (e instanceof ClassEntry ce) {
         String ref = ce.asInternalName();
-        if (!directWorkers.contains(ref)) {
+        if (directWorkers == null || !directWorkers.contains(ref)) {
           allowed(internalName, modulePrefix, ref);
+        }
+      } else if (e instanceof FieldRefEntry fre) {
+        String owner = fre.owner().asInternalName();
+        if (directWorkers != null && directWorkers.contains(owner)) {
+          throw new Rejected(internalName + ": field reference to direct-worker owner "
+              + owner + " is refused");
+        }
+      } else if (e instanceof InterfaceMethodRefEntry imre) {
+        String owner = imre.owner().asInternalName();
+        if (directWorkers != null && directWorkers.contains(owner)) {
+          throw new Rejected(internalName + ": interface-method reference to direct-worker owner "
+              + owner + " is refused");
+        }
+      } else if (e instanceof MethodRefEntry mre) {
+        String owner = mre.owner().asInternalName();
+        if (directWorkers != null && directWorkers.contains(owner)) {
+          String refName = mre.name().stringValue();
+          String refDesc = mre.type().stringValue();
+          if (!isDirectWorkerRef(owner, refName, refDesc)) {
+            throw new Rejected(internalName + ": method reference to direct-worker owner "
+                + owner + " must be a b<N>$direct/$pure/$pureRec/$unboxed/$jvmDirect worker, got "
+                + owner + "." + refName + refDesc);
+          }
         }
       } else if (e instanceof NameAndTypeEntry nt) {
         descriptor(internalName, modulePrefix, nt.type().stringValue());
@@ -420,8 +448,11 @@ public final class Loader extends ClassLoader {
         descriptor(internalName, modulePrefix, mt.descriptor().stringValue());
       }
     }
-    // Every direct invokestatic to another hs/* class must be a worker call.
-    checkDirectWorkers(internalName, model);
+    // Zero-bytecode-decode fast path: without a cross-module hs/* worker
+    // MethodRef, no bytecode is decoded at all (O(CP) scan only).
+    if (directWorkers != null && !directWorkers.isEmpty()) {
+      checkDirectWorkers(internalName, model, directWorkers);
+    }
     java.util.Optional<BootstrapMethodsAttribute> bsmAttr =
         model.findAttribute(Attributes.bootstrapMethods());
     if (!indys.isEmpty() || !condys.isEmpty()) {
@@ -579,70 +610,183 @@ public final class Loader extends ClassLoader {
   }
 
   /**
-   * Wave 22B: owners of direct cross-module static worker calls. A worker
+   * Wave 22B: owners of direct cross-module static worker calls, discovered
+   * in O(CP) directly from the constant pool (no bytecode decode). A worker
    * call is {@code invokestatic} to an {@code hs/...} class with a
    * {@code b&lt;N&gt;$direct/$pure/$pureRec/$unboxed/$jvmDirect} method whose
    * descriptor leads with {@code Fiber}. Collected before the ClassEntry
    * allowlist so exactly those owners are exempt from the same-module rule.
+   * Returns {@code null} when no candidate exists so callers keep the
+   * zero-bytecode-decode fast path (lazily allocates only on a hit).
    */
-  private static java.util.Set<String> directWorkerOwners(ClassModel model) {
-    java.util.Set<String> out = new java.util.HashSet<>();
-    for (MethodModel mm : model.methods()) {
-      var code = mm.code().orElse(null);
-      if (code == null) {
+  private static java.util.Set<String> directWorkerOwners(
+      String internalName, String modulePrefix, ClassModel model) {
+    java.util.Set<String> out = null;
+    for (PoolEntry e : model.constantPool()) {
+      if (!(e instanceof MethodRefEntry mr)) {
         continue;
       }
-      for (CodeElement el : code.elementList()) {
-        if (el instanceof InvokeInstruction invoke
-            && invoke.opcode() == Opcode.INVOKESTATIC) {
-          String owner = invoke.owner().asInternalName();
-          String name = invoke.name().stringValue();
-          String desc = invoke.type().stringValue();
-          if (isDirectWorkerRef(owner, name, desc)) {
-            out.add(owner);
-          }
-        }
+      String owner = mr.owner().asInternalName();
+      if (!owner.startsWith("hs/")) {
+        continue;
       }
+      if (owner.equals(internalName)) {
+        continue;
+      }
+      if (owner.equals(modulePrefix) || owner.startsWith(modulePrefix + "$")) {
+        continue;
+      }
+      String refName = mr.name().stringValue();
+      String refDesc = mr.type().stringValue();
+      if (!isDirectWorkerRef(owner, refName, refDesc)) {
+        continue;
+      }
+      if (out == null) {
+        out = new java.util.HashSet<>();
+      }
+      out.add(owner);
     }
     return out;
   }
 
   /**
-   * Wave 22B: every direct invokestatic to another {@code hs/...} class must
-   * be a statically-bound worker call. Same-module invokestatic (constructors,
-   * helpers) and RTS/JDK calls are untouched; only cross-module
-   * {@code hs/...} owners are gated here.
+   * Wave 22B: single-pass bytecode gate over an already-discovered
+   * non-empty {@code directWorkers} set. Streams {@code for (CodeElement el
+   * : code)} directly (never {@code code.elementList()}). Verifies both:
+   * (a) every cross-module {@code hs/*} {@code InvokeInstruction} is
+   * {@code INVOKESTATIC} and satisfies {@link #isDirectWorkerRef}; (b) no
+   * non-{@code INVOKESTATIC} instruction smuggles a reference to a
+   * {@code directWorkers}-exempted owner ({@code NEW}/{@code ANEWARRAY}/
+   * {@code CHECKCAST}/{@code INSTANCEOF}, {@code FieldInstruction},
+   * {@code ldc ClassEntry}).
    */
-  private static void checkDirectWorkers(String internalName, ClassModel model) throws Rejected {
+  private static void checkDirectWorkers(
+      String internalName, ClassModel model, java.util.Set<String> directWorkers)
+      throws Rejected {
     String self = model.thisClass().asInternalName();
     for (MethodModel mm : model.methods()) {
-      var code = mm.code().orElse(null);
-      if (code == null) {
+      var codeOpt = mm.code();
+      if (codeOpt.isEmpty()) {
         continue;
       }
-      for (CodeElement el : code.elementList()) {
-        if (!(el instanceof InvokeInstruction invoke)) {
+      for (CodeElement el : codeOpt.get()) {
+        if (el instanceof InvokeInstruction invoke) {
+          String owner = invoke.owner().asInternalName();
+          if (!owner.startsWith("hs/")) {
+            continue;
+          }
+          if (owner.equals(self)) {
+            continue;
+          }
+          String name = invoke.name().stringValue();
+          String desc = invoke.type().stringValue();
+          if (invoke.opcode() != Opcode.INVOKESTATIC || !isDirectWorkerRef(owner, name, desc)) {
+            throw new Rejected(internalName + ": cross-module invokestatic must target a "
+                + "b<N>$direct/$pure/$pureRec/$unboxed/$jvmDirect worker with a Fiber-led descriptor, got "
+                + owner + "." + name + desc);
+          }
           continue;
         }
-        if (invoke.opcode() != Opcode.INVOKESTATIC) {
+        if (el instanceof FieldInstruction fi) {
+          String owner = fi.field().owner().asInternalName();
+          if (directWorkers.contains(owner)) {
+            throw new Rejected(internalName + ": field access to direct-worker owner "
+                + owner + " is refused");
+          }
           continue;
         }
-        String owner = invoke.owner().asInternalName();
-        if (!owner.startsWith("hs/")) {
+        if (el instanceof TypeCheckInstruction tci) {
+          if (directWorkers.contains(tci.type().asInternalName())) {
+            throw new Rejected(internalName + ": type check against direct-worker owner "
+                + tci.type().asInternalName() + " is refused");
+          }
           continue;
         }
-        if (owner.equals(self)) {
+        if (el instanceof NewObjectInstruction noi) {
+          if (directWorkers.contains(noi.className().asInternalName())) {
+            throw new Rejected(internalName + ": allocation of direct-worker owner "
+                + noi.className().asInternalName() + " is refused");
+          }
           continue;
         }
-        String name = invoke.name().stringValue();
-        String desc = invoke.type().stringValue();
-        if (!isDirectWorkerRef(owner, name, desc)) {
-          throw new Rejected(internalName + ": cross-module invokestatic must target a "
-              + "b<N>$direct/$pure/$pureRec/$unboxed/$jvmDirect worker with a Fiber-led descriptor, got "
-              + owner + "." + name + desc);
+        if (el instanceof NewReferenceArrayInstruction nrai) {
+          if (directWorkers.contains(nrai.componentType().asInternalName())) {
+            throw new Rejected(internalName + ": array of direct-worker owner "
+                + nrai.componentType().asInternalName() + " is refused");
+          }
+          continue;
+        }
+        if (el instanceof NewMultiArrayInstruction nmai) {
+          String t = nmai.arrayType().asInternalName();
+          String n = t;
+          while (n.startsWith("[")) {
+            n = n.substring(1);
+          }
+          if (n.startsWith("L") && n.endsWith(";")) {
+            n = n.substring(1, n.length() - 1);
+          }
+          if (directWorkers.contains(n)) {
+            throw new Rejected(internalName + ": multi-array of direct-worker owner "
+                + n + " is refused");
+          }
+          continue;
+        }
+        if (el instanceof ConstantInstruction.LoadConstantInstruction lci) {
+          if (lci.constantEntry() instanceof ClassEntry ce
+              && directWorkers.contains(ce.asInternalName())) {
+            throw new Rejected(internalName + ": class constant of direct-worker owner "
+                + ce.asInternalName() + " is refused");
+          }
         }
       }
     }
+  }
+
+  /** Wave 22B: zero-allocation, zero-regex worker-name check ({@code b<N>$worker}). */
+  private static boolean isDirectWorkerName(String name) {
+    if (name == null) {
+      return false;
+    }
+    int n = name.length();
+    // Shortest valid name is b0$pure (7 chars).
+    if (n < 7) {
+      return false;
+    }
+    if (name.charAt(0) != 'b') {
+      return false;
+    }
+    int i = 1;
+    char c = name.charAt(i);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+    while (i < n) {
+      c = name.charAt(i);
+      if (c < '0' || c > '9') {
+        break;
+      }
+      i++;
+    }
+    if (i >= n || name.charAt(i) != '$') {
+      return false;
+    }
+    i++;
+    int rem = n - i;
+    if (rem == 6 && name.regionMatches(i, "direct", 0, 6)) {
+      return true;
+    }
+    if (rem == 4 && name.regionMatches(i, "pure", 0, 4)) {
+      return true;
+    }
+    if (rem == 7) {
+      if (name.regionMatches(i, "pureRec", 0, 7)) {
+        return true;
+      }
+      if (name.regionMatches(i, "unboxed", 0, 7)) {
+        return true;
+      }
+    }
+    return rem == 9 && name.regionMatches(i, "jvmDirect", 0, 9);
   }
 
   /** Wave 22B: whether an invokestatic reference is a statically-bound worker call. */
@@ -653,7 +797,7 @@ public final class Loader extends ClassLoader {
     if (!owner.startsWith("hs/")) {
       return false;
     }
-    if (!name.matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+    if (!isDirectWorkerName(name)) {
       return false;
     }
     // All workers lead with Fiber; the rest is lane-shaped. Reject
