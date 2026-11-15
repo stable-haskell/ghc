@@ -31,17 +31,21 @@ Extend the phase-resumability pattern already proven at our `JSTG`/`MSTG` seam (
 
 ```text
 Monolithic fast path (default `ghc -O2 -c Main.hs` — zero serialization, pure in-memory AST handoff):
-  Frontend ──► Core ──► CoreOpt ──► Core2Stg ──► Unarise ──► Stg2Mstg ──► MstgOpt ──► Codegen
+  Frontend ──► Core ──► (Core->Core)* ──► Core2Stg ──► (STG->STG)* ──► Stg2Mstg ──► (MSTG->MSTG)* ──► Codegen
 
-Equivalent piped sub-program / single-phase invocation (byte-identical final `.class` / `.dll` / `.bc` / `.o`):
-  ghc --emit-core  - Main.hs        \
-  | ghc -x core    --opt-core  -    \
-  | ghc -x core    --core2stg  -    \
-  | ghc -x stg     --unarise   -    \
-  | ghc -x ustg    --stg2mstg  -    \
-  | ghc -x mstg    --mstg-opt  -    \
+Equivalent piped sub-program / per-IR endomorphic `opt` invocation (byte-identical final `.class` / `.dll` / `.bc` / `.o`):
+  ghc --emit-core  - Main.hs                     \
+  | ghc -x core    --opt-core  -                 \
+  | ghc -x core    --core2stg  -                 \
+  | ghc -x stg     --opt-stg=cse,unarise -       \
+  | ghc -x ustg    --stg2mstg  -                 \
+  | ghc -x mstg    --opt-mstg=lambda-lift,tmc -  \
+  | custom-mstg-pass                             \
+  | ghc -x mstg    --opt-mstg=virtual-con,simd - \
   | ghc -x mstg    -c - -o Main.o
 ```
+
+Every compiler IR `IR_k` (`Core`, `STG`, `USTG`, `MSTG`, `Cmm`, `Bitcode`) uniformly separates **cross-IR lowering morphisms** (`IR_k -> IR_{k+1}`) from **composable endomorphic `opt :: IR_k -> IR_k` pass pipelines** (`Core2Core`, `Stg2Stg`, `Mstg2Mstg`, `Cmm2Cmm`, `Bitcode2Bitcode`), exposed symmetrically via **both** in-memory GHC plugin hooks (`installCoreToDos`, `installStgToDos`, `installMstgToDos`, `installCmmToDos`) and standalone `stdin -> stdout` CLI/pipe transformers (`--opt-core`, `--opt-stg`, `--opt-mstg`, `--opt-cmm`) verified before and after every pass by `-d<ir>-lint`.
 
 ---
 

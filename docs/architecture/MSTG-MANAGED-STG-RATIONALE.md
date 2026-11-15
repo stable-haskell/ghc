@@ -43,12 +43,17 @@ Choosing **`MSTG` (*Managed STG*)** over **`NSTG` (*Normalized STG*)** is not me
 
 ```text
 GHC STG (post-unarise)
-  ──► GHC.StgToMstg     ──► MSTG-Core  (canonical frontend handoff; INV-COMP-001/002)
-  ──► GHC.Mstg.Optimize ──► MSTG-Opt   (shared pure-Haskell managed-runtime IR optimizations)
+  ──► GHC.StgToMstg     ──► MSTG  (single closed IR `MstgModule`; canonical `-O0` subset at entry; INV-COMP-001/002)
+  ──► GHC.Mstg.Opt      ──► MSTG  (`Mstg2Mstg`: composable `opt :: MstgModule -> MstgModule` `[MstgToDo]` passes + `installMstgToDos` plugins + `-dmstg-lint`)
                               ├──► ClassFileWriter.hs  (jvm-unknown-java25-ghc  → .class / .jar)
                               ├──► CilDllWriter.hs     (clr-unknown-net10-ghc   → .dll / NativeAOT)
+                              ├──► MstgToLlvmBitcode   (Phase B native LLVM     → .bc)
                               └──► [future] WasmGcWriter.hs
 ```
+
+Crucially, **`MSTG` is one unified, closed algebraic IR (`MstgModule`) — not two divergent `MSTG-Core` vs `MSTG-Opt` schemas** — equipped with composable **`Mstg2Mstg` (`opt :: MstgOptEnv -> MstgModule -> MstgModule`)** endomorphisms, directly mirroring GHC's `Core2Core`, `Stg2Stg`, and `Cmm2Cmm` (and LLVM's `opt :: .bc -> .bc`):
+- **Any pass count (`0`, `1`, or `N`) is valid input to codegen:** `GHC.StgToMstg` emits the unoptimized subset of `MstgModule` (directly consumable by backends at `-O0`), and each `MstgToDo` pass (`lambda-lift`, `worker-tier`, `stream-fuse`, `virtual-con`, `tmc`, `single-entry`, `selector-shorten`, `charge-coalesce`, `simd-tile`, `cse`) transforms `MstgModule -> MstgModule` under pre/post `-dmstg-lint` (`GHC.Mstg.Verify`).
+- **In-memory plugin hooks & external pipe transformers:** Both GHC plugins (`installMstgToDos :: [CommandLineOption] -> [MstgToDo] -> IO [MstgToDo]`) and standalone Unix-pipe filters (`ghc --emit-mstg - M.hs | my-mstg-opt | ghc -x mstg -c -`) can run arbitrary `MSTG -> MSTG` transformations without touching backend emitters.
 
 Specifically, **`MSTG` legitimately admits five classes of mid-level managed-IR constructs** that pure/normalized STG (`NSTG`) has no way to express:
 
@@ -94,8 +99,8 @@ Specifically, **`MSTG` legitimately admits five classes of mid-level managed-IR 
 - **`[Decision]` Sequencing rule:**
   1. **During `jvm-ghc` Waves 22–26:** Keep `jstg-2.3`, `Codegen.java`, `.jstg.json`, and all existing test fixtures **100% untouched**. Do **not** perform a mechanical mid-wave rename.
   2. **At Phase 0 (In-Tree Pure-Haskell Middle-End Extraction):** When extracting the empirically proven Wave 22–26 lowering passes out of `Codegen.java` into pure Haskell inside GHC (serving both `jvm-unknown-java25-ghc` and `clr-unknown-net10-ghc`), create the permanent modules directly under **`MSTG` (`mstg-3.0`)**:
-     - `GHC.StgToMstg` (`STG` post-`unarise` → `MSTG-Core`)
-     - `GHC.Mstg.Syntax` / `GHC.Mstg.Binary` / `GHC.Mstg.Json` / `GHC.Mstg.Verify`
-     - `GHC.Mstg.Optimize` (`MSTG-Core` → `MSTG-Opt`, shared 100% across JVM & CLR)
-     - Driver flags: `--mstg-out`, `-ddump-mstg-core`, `-ddump-mstg`, `.mstg` / `.mstg.json` (`-x mstg`)
+     - `GHC.StgToMstg` (`STG` post-`unarise` → `MstgModule`)
+     - `GHC.Mstg.Syntax` / `GHC.Mstg.Binary` / `GHC.Mstg.Json` / `GHC.Mstg.Verify` (`-dmstg-lint`)
+     - `GHC.Mstg.Opt` (`Mstg2Mstg`: composable `opt :: MstgOptEnv -> MstgModule -> MstgModule` `[MstgToDo]` passes + `installMstgToDos` plugin hook, shared across JVM, CLR, & LLVM Phase B)
+     - Driver flags: `--mstg-out`, `--mstg-opt[=<passes>]`, `-ddump-mstg-raw`, `-ddump-mstg`, `-dmstg-lint`, `.mstg` / `.bmstg` (`-x mstg`)
   3. **Backwards-compatible transition aliases:** `jvm-unknown-java25-ghc` retains `--jstg-out`, `-ddump-jstg`, and `.jstg` / `.jstg.json` input acceptance as aliases while legacy `jstg-2.x` fixtures age out cleanly.
