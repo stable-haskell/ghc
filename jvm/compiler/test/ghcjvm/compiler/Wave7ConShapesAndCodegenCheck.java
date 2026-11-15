@@ -146,9 +146,10 @@ public final class Wave7ConShapesAndCodegenCheck {
     check("shape.w2r1", Con.shape(2, 1) == Con.Shape.W2R1, String.valueOf(Con.shape(2, 1)));
     check("shape.w2r2", Con.shape(2, 2) == Con.Shape.W2R2, String.valueOf(Con.shape(2, 2)));
     check("shape.w2r3", Con.shape(2, 3) == Con.Shape.W2R3, String.valueOf(Con.shape(2, 3)));
-    // Beyond the flat shapes: ConN covers the rest.
-    check("shape.r5", Con.shape(0, 5) == Con.Shape.N, String.valueOf(Con.shape(0, 5)));
-    check("shape.w3r1", Con.shape(3, 1) == Con.Shape.N, String.valueOf(Con.shape(3, 1)));
+    // Beyond the flat shapes: ConN covers the rest. W25 closes two more
+    // cliffs: (3,1)->W3R1 and (0,5..8)->R5..R8.
+    check("shape.r5", Con.shape(0, 5) == Con.Shape.R5, String.valueOf(Con.shape(0, 5)));
+    check("shape.w3r1", Con.shape(3, 1) == Con.Shape.W3R1, String.valueOf(Con.shape(3, 1)));
     check("shape.w2r4", Con.shape(2, 4) == Con.Shape.N, String.valueOf(Con.shape(2, 4)));
     // W21-1 cliff shapes (were Shape.N before Wave 21): 3/4-word vectors
     // and 1-word/3-4-ref records allocate flat, zero arrays.
@@ -245,11 +246,17 @@ public final class Wave7ConShapesAndCodegenCheck {
         String.valueOf(w2r3.getClass()));
     check("w2r3.factory", Con.ofWord2Ref3(6, 5L, 6L, a, b, c) instanceof Con.W2R3,
         "ofWord2Ref3");
-    // Beyond-flat fallbacks stay ConN.
+    // W25 wide-flat shapes allocate flat (were ConN before Wave 25).
     Con r5 = Con.make(anonCon(7, 0, 5), new long[0], new Object[] {a, b, c, d, a});
-    check("r5.conn", r5 instanceof Con.ConN && r5.refCount() == 5, String.valueOf(r5.getClass()));
+    check("r5.conn",
+        r5 instanceof Con.R5 && r5.refCount() == 5 && r5.ref(4) == a && r5.wordCount() == 0,
+        String.valueOf(r5.getClass()));
     Con w3r1 = Con.make(anonCon(8, 3, 1), new long[] {1L, 2L, 3L}, new Object[] {a});
-    check("w3r1.conn", w3r1 instanceof Con.ConN, String.valueOf(w3r1.getClass()));
+    check("w3r1.conn",
+        w3r1 instanceof Con.W3R1 && w3r1.wordCount() == 3 && w3r1.refCount() == 1
+            && w3r1.word(2) == 3L && w3r1.ref(0) == a,
+        String.valueOf(w3r1.getClass()));
+    // Beyond-flat fallbacks stay ConN.
     Con w2r4 = Con.make(anonCon(9, 2, 4), new long[] {1L, 2L}, new Object[] {a, b, c, d});
     check("w2r4.conn", w2r4 instanceof Con.ConN, String.valueOf(w2r4.getClass()));
   }

@@ -383,6 +383,26 @@ public final class CompactCopySession {
         words = new long[] {c.w0, c.w1};
         refs = new Object[] {c.r0, c.r1, c.r2};
       }
+      case Con.W3R1 c -> {
+        words = new long[] {c.w0, c.w1, c.w2};
+        refs = new Object[] {c.r0};
+      }
+      case Con.R5 c -> {
+        words = new long[0];
+        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4};
+      }
+      case Con.R6 c -> {
+        words = new long[0];
+        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5};
+      }
+      case Con.R7 c -> {
+        words = new long[0];
+        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6};
+      }
+      case Con.R8 c -> {
+        words = new long[0];
+        refs = new Object[] {c.r0, c.r1, c.r2, c.r3, c.r4, c.r5, c.r6, c.r7};
+      }
       case Con.ConN c -> {
         words = new long[wantWords];
         refs = new Object[wantRefs];

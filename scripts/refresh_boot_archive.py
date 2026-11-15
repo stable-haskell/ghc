@@ -26,6 +26,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: W25 selective frontend co-tuning passes recorded as boot-archive
+#: producer metadata. The boot libraries compile at a fixed plain
+#: configuration; recording the pinned flag set documents which
+#: frontend flags the archive is (and is not) built with, so a
+#: default-on co-tuning toolchain never silently invalidates the
+#: archive's ``.hi`` compatibility.
+FRONTEND_FLAGS_DEFAULT = (
+    "-fdicts-strict -fspec-constr -flate-dmd-anal -funbox-small-strict-fields"
+)
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -66,7 +76,7 @@ def find_java() -> Path:
     raise SystemExit("refresh_boot_archive: JAVA_HOME/bin/java or java on PATH required")
 
 
-def refresh(repo_root: Path) -> dict[str, object]:
+def refresh(repo_root: Path, frontend_flags: str = FRONTEND_FLAGS_DEFAULT) -> dict[str, object]:
     build_root = repo_root / ".build"
     boot_dir = build_root / "boot-archive"
     index_path = boot_dir / "bootlib.index.json"
@@ -171,6 +181,7 @@ def refresh(repo_root: Path) -> dict[str, object]:
         evidence_lines = [
             "producer reference-java-bootstrap",
             f"argv: {argv_str}",
+            f"frontend_flags: {frontend_flags}",
             f"archive_sha256: {arch_sha}",
             f"output_bytes: {tmp_jar.stat().st_size}",
             f"compiler_jar_sha256: {compiler_sha}",
@@ -277,8 +288,14 @@ def refresh(repo_root: Path) -> dict[str, object]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument(
+        "--frontend-flags",
+        default=FRONTEND_FLAGS_DEFAULT,
+        help="space-separated frontend flag set recorded as "
+        "producer metadata (default: pinned W25 co-tune set)",
+    )
     args = parser.parse_args(argv)
-    summary = refresh(args.root.resolve())
+    summary = refresh(args.root.resolve(), frontend_flags=args.frontend_flags)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 

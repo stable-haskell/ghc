@@ -384,7 +384,10 @@ public final class UnpackClosureOps {
     if (con instanceof Con.R1 || con instanceof Con.R2 || con instanceof Con.W1R1
         || con instanceof Con.R3 || con instanceof Con.R4 || con instanceof Con.W1R2
         || con instanceof Con.W1R3 || con instanceof Con.W1R4
-        || con instanceof Con.W2R1 || con instanceof Con.W2R2 || con instanceof Con.W2R3) {
+        || con instanceof Con.W2R1 || con instanceof Con.W2R2 || con instanceof Con.W2R3
+        || con instanceof Con.W3R1
+        || con instanceof Con.R5 || con instanceof Con.R6
+        || con instanceof Con.R7 || con instanceof Con.R8) {
       f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
           + " field(s) but the descriptor admits none (partial: pointer-free only)");
       return null;

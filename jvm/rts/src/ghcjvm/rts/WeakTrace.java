@@ -1312,6 +1312,92 @@ public final class WeakTrace {
       offer(work, r3, marked, ledger);
       return;
     }
+    if (o instanceof Con.W3R1 c) {
+      Object r0 = c.ref0();
+      if (r0 == null) {
+        throw new UnsupportedRootException("Con.W3R1 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R5 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      Object r4 = c.ref(4);
+      if (r0 == null || r1 == null || r2 == null || r3 == null || r4 == null) {
+        throw new UnsupportedRootException("Con.R5 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
+      offer(work, r4, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R6 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      Object r4 = c.ref(4);
+      Object r5 = c.ref(5);
+      if (r0 == null || r1 == null || r2 == null || r3 == null || r4 == null || r5 == null) {
+        throw new UnsupportedRootException("Con.R6 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
+      offer(work, r4, marked, ledger);
+      offer(work, r5, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R7 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      Object r4 = c.ref(4);
+      Object r5 = c.ref(5);
+      Object r6 = c.ref(6);
+      if (r0 == null || r1 == null || r2 == null || r3 == null || r4 == null || r5 == null
+          || r6 == null) {
+        throw new UnsupportedRootException("Con.R7 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
+      offer(work, r4, marked, ledger);
+      offer(work, r5, marked, ledger);
+      offer(work, r6, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R8 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      Object r4 = c.ref(4);
+      Object r5 = c.ref(5);
+      Object r6 = c.ref(6);
+      Object r7 = c.ref(7);
+      if (r0 == null || r1 == null || r2 == null || r3 == null || r4 == null || r5 == null
+          || r6 == null || r7 == null) {
+        throw new UnsupportedRootException("Con.R8 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
+      offer(work, r4, marked, ledger);
+      offer(work, r5, marked, ledger);
+      offer(work, r6, marked, ledger);
+      offer(work, r7, marked, ledger);
+      return;
+    }
     if (o instanceof Con.ConN c) {
       pushConN(c, work, marked, ledger);
       return;

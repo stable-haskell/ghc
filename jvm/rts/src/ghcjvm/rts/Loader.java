@@ -61,6 +61,13 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Con$W1R4",
       "ghcjvm/rts/Con$W3",
       "ghcjvm/rts/Con$W4",
+      // W25 wide-flat shapes, listed explicitly for the same reason
+      // (3D-plus-child and wide-AST/octree constructors).
+      "ghcjvm/rts/Con$W3R1",
+      "ghcjvm/rts/Con$R5",
+      "ghcjvm/rts/Con$R6",
+      "ghcjvm/rts/Con$R7",
+      "ghcjvm/rts/Con$R8",
       "ghcjvm/rts/Con$ConN",
       "ghcjvm/rts/Fiber",
       "ghcjvm/rts/Info",

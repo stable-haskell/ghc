@@ -20,23 +20,26 @@ import java.util.concurrent.ConcurrentHashMap;
  * whose 4-byte alignment slack absorbs it with zero heap growth under
  * {@code -XX:+UseCompactObjectHeaders}: {@code C0} (16B), {@code W1}
  * (24B), {@code W2} (32B), {@code R2} (24B), {@code R4} (32B), {@code
- * W1R2} (32B), {@code W2R2} (40B), and {@code ConN} (24B). The five
- * shapes with no slack ({@code R1}, {@code R3}, {@code W1R1}, {@code
- * W2R1}, {@code W2R3}) carry no copy: a base-{@code Con} field would
- * push each over its 8-byte row (e.g. {@code R1} 16B -&gt; 24B), so
- * they inherit the {@link #info} chase. {@link Info#tag} is final, so
+ * W1R2} (32B), {@code W2R2} (40B), {@code R6} (40B), {@code R8} (48B),
+ * and {@code ConN} (24B). The shapes with no slack ({@code R1}, {@code R3},
+ * {@code R5}, {@code R7}, {@code W1R1}, {@code W2R1}, {@code W2R3}, {@code
+ * W3R1}) carry no copy: a base-{@code Con} field would push each over its
+ * 8-byte row (e.g. {@code R1} 16B -&gt; 24B), so they inherit the {@link
+ * #info} chase. {@link Info#tag} is final, so
  * every inline copy agrees with its descriptor forever.
  *
- * <p>Fields are final. The shape classes below cover up to two word fields and
- * up to four reference fields ({@code R3}, {@code R4}, {@code W1R2}, {@code
- * W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes) plus the
- * W21-1 cliff shapes {@code W1R3} (1 word + 3 refs: {@code Data.Set} {@code
- * Bin}), {@code W1R4} (1 word + 4 refs: boxed-key {@code Data.Map} {@code
- * Bin}), {@code W3} (3 words: unpacked 3D {@code Double#} vectors), and
- * {@code W4} (4 words); {@link ConN} covers the rest. Sibling flat shapes
- * carry no inline tag on this branch (the tag always reads through {@link
- * #info}), so the new shapes likewise store fields only. Word fields and
- * reference fields are numbered separately, each in declaration order.
+ * <p>Fields are final. The shape classes below cover up to three word fields
+ * and up to eight reference fields ({@code R3}, {@code R4}, {@code W1R2},
+ * {@code W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes) plus
+ * the W21-1 cliff shapes {@code W1R3} (1 word + 3 refs: {@code Data.Set}
+ * {@code Bin}), {@code W1R4} (1 word + 4 refs: boxed-key {@code Data.Map}
+ * {@code Bin}), {@code W3} (3 words: unpacked 3D {@code Double#} vectors),
+ * and {@code W4} (4 words), plus the W25 wide-flat shapes {@code W3R1} (3
+ * words + 1 ref), {@code R5}/{@code R6}/{@code R7}/{@code R8} (5..8 refs:
+ * CSG octrees, wide AST nodes); {@link ConN} covers the rest. Shapes with
+ * no alignment slack store fields only (the tag always reads through {@link
+ * #info}). Word fields and reference fields are numbered separately, each
+ * in declaration order.
  */
 public abstract class Con {
   public final Info info;
@@ -347,7 +350,7 @@ public abstract class Con {
   }
 
   /** The shape classes, chosen by word and reference field counts. */
-  public enum Shape { C0, W1, W2, W3, W4, R1, R2, R3, R4, W1R1, W1R2, W1R3, W1R4, W2R1, W2R2, W2R3, N }
+  public enum Shape { C0, W1, W2, W3, W4, R1, R2, R3, R4, W1R1, W1R2, W1R3, W1R4, W2R1, W2R2, W2R3, W3R1, R5, R6, R7, R8, N }
 
   /** The one rule both the compiler and the linker use to pick a shape. */
   public static Shape shape(int words, int refs) {
@@ -403,6 +406,24 @@ public abstract class Con {
     }
     if (words == 2 && refs == 3) {
       return Shape.W2R3;
+    }
+    // W25 wide-flat shapes: (3,1) mixed 3D-plus-child nodes, (0,5..8)
+    // wide reference nodes (CSG octrees, wide AST constructors) stop
+    // falling onto Shape.N (ConN + 2 array allocations).
+    if (words == 3 && refs == 1) {
+      return Shape.W3R1;
+    }
+    if (words == 0 && refs == 5) {
+      return Shape.R5;
+    }
+    if (words == 0 && refs == 6) {
+      return Shape.R6;
+    }
+    if (words == 0 && refs == 7) {
+      return Shape.R7;
+    }
+    if (words == 0 && refs == 8) {
+      return Shape.R8;
     }
     return Shape.N;
   }
@@ -463,6 +484,13 @@ public abstract class Con {
       case W2R1 -> new W2R1(info, words[0], words[1], refs[0]);
       case W2R2 -> new W2R2(info, words[0], words[1], refs[0], refs[1]);
       case W2R3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
+      case W3R1 -> new W3R1(info, words[0], words[1], words[2], refs[0]);
+      case R5 -> new R5(info, refs[0], refs[1], refs[2], refs[3], refs[4]);
+      case R6 -> new R6(info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5]);
+      case R7 -> new R7(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6]);
+      case R8 -> new R8(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7]);
       case N -> new ConN(info, words, refs);
     };
   }
@@ -501,6 +529,16 @@ public abstract class Con {
       case W2R2 -> new CompactOwned.W2R2(info, words[0], words[1], refs[0], refs[1], owner);
       case W2R3 -> new CompactOwned.W2R3(info, words[0], words[1], refs[0], refs[1], refs[2],
           owner);
+      case W3R1 -> new CompactOwned.W3R1(
+          info, words[0], words[1], words[2], refs[0], owner);
+      case R5 -> new CompactOwned.R5(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], owner);
+      case R6 -> new CompactOwned.R6(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], owner);
+      case R7 -> new CompactOwned.R7(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], owner);
+      case R8 -> new CompactOwned.R8(
+          info, refs[0], refs[1], refs[2], refs[3], refs[4], refs[5], refs[6], refs[7], owner);
       case N -> new CompactOwned.ConN(info, words, refs, owner);
     };
   }
@@ -573,6 +611,30 @@ public abstract class Con {
     return new R4(anonInfo(tag, 4, 0), r0, r1, r2, r3);
   }
 
+  /** Anonymous five-reference constructor (W25: wide AST nodes). */
+  public static Con ofRef5(
+      int tag, Object r0, Object r1, Object r2, Object r3, Object r4) {
+    return new R5(anonInfo(tag, 5, 0), r0, r1, r2, r3, r4);
+  }
+
+  /** Anonymous six-reference constructor (W25). */
+  public static Con ofRef6(
+      int tag, Object r0, Object r1, Object r2, Object r3, Object r4, Object r5) {
+    return new R6(anonInfo(tag, 6, 0), r0, r1, r2, r3, r4, r5);
+  }
+
+  /** Anonymous seven-reference constructor (W25). */
+  public static Con ofRef7(int tag, Object r0, Object r1, Object r2, Object r3,
+      Object r4, Object r5, Object r6) {
+    return new R7(anonInfo(tag, 7, 0), r0, r1, r2, r3, r4, r5, r6);
+  }
+
+  /** Anonymous eight-reference constructor (W25: CSG octrees). */
+  public static Con ofRef8(int tag, Object r0, Object r1, Object r2, Object r3,
+      Object r4, Object r5, Object r6, Object r7) {
+    return new R8(anonInfo(tag, 8, 0), r0, r1, r2, r3, r4, r5, r6, r7);
+  }
+
   /** Anonymous one-word constructor. */
   public static Con ofWord1(int tag, long w0) {
     return new W1(anonInfo(tag, 0, 1), w0);
@@ -633,6 +695,11 @@ public abstract class Con {
   public static Con ofWord1Ref4(
       int tag, long w0, Object r0, Object r1, Object r2, Object r3) {
     return new W1R4(anonInfo(tag, 4, 1), w0, r0, r1, r2, r3);
+  }
+
+  /** Anonymous three-word plus one-reference constructor (W25: 3D-plus-child). */
+  public static Con ofWord3Ref1(int tag, long w0, long w1, long w2, Object r0) {
+    return new W3R1(anonInfo(tag, 1, 3), w0, w1, w2, r0);
   }
 
   /** No fields. */
@@ -1150,6 +1217,291 @@ public abstract class Con {
         case 1 -> w1;
         default -> throw new IndexOutOfBoundsException("W2R3 carries no word field " + i);
       };
+    }
+  }
+
+  /**
+   * Three word fields plus one reference field (W25 wide-flat shape:
+   * 3D-plus-child nodes). One heap object, zero {@code long[]}/{@code
+   * Object[]} (previously {@link Shape#N} with 2 array allocations).
+   * Like the other multi-word siblings the static-pointer fingerprint
+   * registers when present ({@link #noteConstructed}). No inline tag:
+   * at 40B the 4-byte copy would push the row to 48B, so the tag reads
+   * through {@link #info} like the other no-slack siblings.
+   */
+  public static sealed class W3R1 extends Con permits CompactOwned.W3R1 {
+    public final long w0;
+    public final long w1;
+    public final long w2;
+    public final Object r0;
+
+    public W3R1(Info info, long w0, long w1, long w2, Object r0) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+      this.r0 = r0;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 1;
+    }
+
+    @Override
+    public int wordCount() {
+      return 3;
+    }
+
+    @Override
+    public Object ref(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("W3R1 carries no reference field " + i);
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        case 2 -> w2;
+        default -> throw new IndexOutOfBoundsException("W3R1 carries no word field " + i);
+      };
+    }
+  }
+
+  /**
+   * Five reference fields (W25 wide-flat shape: wide AST nodes). No
+   * inline tag: at 32B the copy would push the row to 40B.
+   */
+  public static sealed class R5 extends Con permits CompactOwned.R5 {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+    public final Object r4;
+
+    public R5(Info info, Object r0, Object r1, Object r2, Object r3, Object r4) {
+      super(info);
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+      this.r4 = r4;
+    }
+
+    @Override
+    public int refCount() {
+      return 5;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        case 4 -> r4;
+        default -> throw new IndexOutOfBoundsException("R5 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R5 carries no word field " + i);
+    }
+  }
+
+  /**
+   * Six reference fields (W25 wide-flat shape). The 4-byte alignment
+   * slack absorbs the inline tag with zero heap growth ({@code R6}
+   * stays 40B under {@code -XX:+UseCompactObjectHeaders}).
+   */
+  public static sealed class R6 extends Con permits CompactOwned.R6 {
+    /** W25 inline tag: fits the 4B alignment slack, R6 stays 40B. */
+    public final int tag;
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+    public final Object r4;
+    public final Object r5;
+
+    public R6(Info info, Object r0, Object r1, Object r2, Object r3, Object r4,
+        Object r5) {
+      super(info);
+      this.tag = info != null ? info.tag : 0;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+      this.r4 = r4;
+      this.r5 = r5;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
+    }
+
+    @Override
+    public int refCount() {
+      return 6;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        case 4 -> r4;
+        case 5 -> r5;
+        default -> throw new IndexOutOfBoundsException("R6 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R6 carries no word field " + i);
+    }
+  }
+
+  /**
+   * Seven reference fields (W25 wide-flat shape). No inline tag: at
+   * 40B the copy would push the row to 48B.
+   */
+  public static sealed class R7 extends Con permits CompactOwned.R7 {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+    public final Object r4;
+    public final Object r5;
+    public final Object r6;
+
+    public R7(Info info, Object r0, Object r1, Object r2, Object r3, Object r4,
+        Object r5, Object r6) {
+      super(info);
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+      this.r4 = r4;
+      this.r5 = r5;
+      this.r6 = r6;
+    }
+
+    @Override
+    public int refCount() {
+      return 7;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        case 4 -> r4;
+        case 5 -> r5;
+        case 6 -> r6;
+        default -> throw new IndexOutOfBoundsException("R7 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R7 carries no word field " + i);
+    }
+  }
+
+  /**
+   * Eight reference fields (W25 wide-flat shape: CSG octrees). The
+   * 4-byte alignment slack absorbs the inline tag with zero heap
+   * growth ({@code R8} stays 48B under {@code
+   * -XX:+UseCompactObjectHeaders}).
+   */
+  public static sealed class R8 extends Con permits CompactOwned.R8 {
+    /** W25 inline tag: fits the 4B alignment slack, R8 stays 48B. */
+    public final int tag;
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+    public final Object r4;
+    public final Object r5;
+    public final Object r6;
+    public final Object r7;
+
+    public R8(Info info, Object r0, Object r1, Object r2, Object r3, Object r4,
+        Object r5, Object r6, Object r7) {
+      super(info);
+      this.tag = info != null ? info.tag : 0;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+      this.r4 = r4;
+      this.r5 = r5;
+      this.r6 = r6;
+      this.r7 = r7;
+    }
+
+    @Override
+    public int tag() {
+      return tag;
+    }
+
+    @Override
+    public int refCount() {
+      return 8;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        case 4 -> r4;
+        case 5 -> r5;
+        case 6 -> r6;
+        case 7 -> r7;
+        default -> throw new IndexOutOfBoundsException("R8 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R8 carries no word field " + i);
     }
   }
 
