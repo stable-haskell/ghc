@@ -823,6 +823,63 @@ JVM_DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4"
 JVM_COMPACT_HEADERS_FLAG = "-XX:+UseCompactObjectHeaders"
 JVM_COMPACT_HEADERS_OPT_OUT = "-XX:-UseCompactObjectHeaders"
 
+#: W27 opt-in GC profiles (--gc). ``default`` keeps the campaign baseline
+#: byte-identical (no collector flag; the JVM picks its default). ``g1``
+#: and ``parallel`` pin the classic collectors. ``zgc`` selects the
+#: generational ZGC that is the sole ZGC mode on JDK 25 (exactly one flag,
+#: ``-XX:+UseZGC``: the old ``-XX:+ZGenerational`` opt-in was removed, so
+#: it is never emitted). The flags ride inside the validated extra-flags
+#: list, so the existing explicit-override machinery (heap, CPU, headers,
+#: huge-methods) applies unchanged, and provenance records them verbatim.
+GC_CHOICES = ("default", "g1", "zgc", "parallel")
+GC_FLAGS: dict[str, tuple[str, ...]] = {
+    "default": (),
+    "g1": ("-XX:+UseG1GC",),
+    "zgc": ("-XX:+UseZGC",),
+    "parallel": ("-XX:+UseParallelGC",),
+}
+#: Collector selectors that conflict with --gc (any polarity): an explicit
+#: collector in --jvm-extra-flags plus a non-default --gc refuses fail-fast
+#: instead of relying on JVM last-wins ordering.
+GC_CONFLICT_MARKERS = (
+    "UseG1GC",
+    "UseParallelGC",
+    "UseZGC",
+    "UseSerialGC",
+    "UseShenandoahGC",
+    "UseEpsilonGC",
+)
+
+
+def gc_flags(gc: str) -> list[str]:
+    """Collector flags for a ``--gc`` choice (pure; ``default`` is empty)."""
+    try:
+        return list(GC_FLAGS[gc])
+    except KeyError:
+        raise ValueError(
+            f"--gc refuses unknown collector {gc!r} (want one of {', '.join(GC_CHOICES)})"
+        ) from None
+
+
+def with_gc_flags(gc: str, extra_flags: list[str]) -> list[str]:
+    """Prepend ``--gc`` collector flags to validated extra flags.
+
+    Fail-fast when the extras already name a collector: two collector
+    selections would leave the fork to JVM last-wins ordering. ``default``
+    returns the extras unchanged, so existing baselines stay
+    apples-to-apples.
+    """
+    selected = gc_flags(gc)
+    if not selected:
+        return list(extra_flags)
+    for flag in extra_flags:
+        if any(marker in flag for marker in GC_CONFLICT_MARKERS):
+            raise ValueError(
+                f"--gc {gc} conflicts with explicit collector flag {flag!r}; "
+                "pick one source"
+            )
+    return selected + list(extra_flags)
+
 
 def jvm_compact_headers_disabled() -> bool:
     """Whether the compact-headers default is explicitly opted out.
@@ -1482,6 +1539,13 @@ def build_parser() -> argparse.ArgumentParser:
         f"DontCompileHugeMethods override defaults; env fallback "
         f"{JVM_EXTRA_FLAGS_ENV} when not passed)",
     )
+    parser.add_argument("--gc", default="default", choices=list(GC_CHOICES),
+                        help="opt-in GC profile for every JVM fork (default: "
+                        "no collector flag, JVM default collector, baselines "
+                        "unchanged; g1: -XX:+UseG1GC, zgc: -XX:+UseZGC "
+                        "(generational ZGC is the sole ZGC mode on JDK 25), "
+                        "parallel: -XX:+UseParallelGC; refuses when "
+                        "--jvm-extra-flags already names a collector)")
     parser.add_argument("--no-aot-cache", action="store_true", default=False,
                         help="disable the default shared Leyden -XX:AOTCache "
                         "(RTS+boot-archive content-hashed cache mapped on "
@@ -2442,6 +2506,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = MODE_ALIASES[args.mode]
     try:
         jvm_extra_flags = parse_jvm_extra_flags(args.jvm_extra_flags)
+        jvm_extra_flags = with_gc_flags(args.gc, jvm_extra_flags)
     except ValueError as exc:
         print(f"run_native_vs_jvm_bench: {exc}", file=sys.stderr)
         return 2
