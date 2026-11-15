@@ -32,9 +32,9 @@ package ghcjvm.rts;
  * carrier never occurs on a correct path; callers compare against {@code
  * BOUNCE} with reference equality.
  *
- * <p>Admitted lane shapes (Wave 23 v1): at most 4 scalar lanes ({@code long}
- * word lanes incl. 64-bit opaques, {@code double} float lanes) and at most 2
- * reference lanes, restricted to the eight shapes below. Anything else keeps
+ * <p>Admitted lane shapes (Wave 23): at most 4 scalar lanes ({@code long}
+ * word lanes incl. 64-bit opaques, {@code double} float lanes) and at most 4
+ * reference lanes, restricted to the fifteen shapes below. Anything else keeps
  * the eager {@code Fiber.w[]}/{@code r[]} path (fail-closed admission in
  * {@code PureWorkerLowering}).
  */
@@ -148,6 +148,95 @@ public class UnboxedRet {
     }
   }
 
+  /** One reference plus one word lane {@code (# a, Int# #)}. */
+  public static final class RetRW extends UnboxedRet {
+    public final Object r0;
+    public final long w0;
+
+    public RetRW(Object r0, long w0) {
+      this.r0 = r0;
+      this.w0 = w0;
+    }
+  }
+
+  /** Three reference lanes {@code (# a, b, c #)}. */
+  public static final class RetRRR extends UnboxedRet {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+
+    public RetRRR(Object r0, Object r1, Object r2) {
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+    }
+  }
+
+  /** One double plus one word lane (float pair, double first). */
+  public static final class RetDW extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+
+    public RetDW(double d0, long w0) {
+      this.d0 = d0;
+      this.w0 = w0;
+    }
+  }
+
+  /** One reference plus two word lanes {@code (# a, Word#, Word# #)}. */
+  public static final class RetRWW extends UnboxedRet {
+    public final Object r0;
+    public final long w0;
+    public final long w1;
+
+    public RetRWW(Object r0, long w0, long w1) {
+      this.r0 = r0;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** One word plus two reference lanes {@code (# Word#, a, b #)}. */
+  public static final class RetWRR extends UnboxedRet {
+    public final long w0;
+    public final Object r0;
+    public final Object r1;
+
+    public RetWRR(long w0, Object r0, Object r1) {
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+  }
+
+  /** Two references plus one word lane {@code (# a, b, Word# #)}. */
+  public static final class RetRRW extends UnboxedRet {
+    public final Object r0;
+    public final Object r1;
+    public final long w0;
+
+    public RetRRW(Object r0, Object r1, long w0) {
+      this.r0 = r0;
+      this.r1 = r1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Four reference lanes {@code (# a, b, c, d #)}. */
+  public static final class RetRRRR extends UnboxedRet {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+
+    public RetRRRR(Object r0, Object r1, Object r2, Object r3) {
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+    }
+  }
+
   /**
    * Build the carrier for a completed eager call from the register banks:
    * word lanes from {@code f.w[0..n)}, reference lanes via {@link
@@ -188,8 +277,78 @@ public class UnboxedRet {
     if (words == 0 && refs == 2) {
       return new RetRR(f.takeR(0), f.takeR(1));
     }
+    if (words == 0 && refs == 3) {
+      return new RetRRR(f.takeR(0), f.takeR(1), f.takeR(2));
+    }
+    if (words == 0 && refs == 4) {
+      return new RetRRRR(f.takeR(0), f.takeR(1), f.takeR(2), f.takeR(3));
+    }
     throw new LinkageError(
         "REFUSED: UnboxedRet has no carrier for " + words + " words, " + refs + " refs, "
             + doubles + " doubles");
+  }
+
+  /**
+   * W23: order-exact carrier construction from the register banks for the
+   * full 15-shape table. The triple form above cannot distinguish order
+   * variants sharing one triple ({@code WR} vs {@code RW}, {@code WD} vs
+   * {@code DW}, {@code WWR} vs {@code RWW}, {@code WRR} vs {@code RRW});
+   * this entry switches on the exact carrier class so the {@code
+   * ImportBootstrap} cold path stays exact for every admitted shape.
+   * Reference lanes transfer via {@link Fiber#takeR} (no stale roots).
+   */
+  public static UnboxedRet fromCarrier(Class<?> carrier, Fiber f) {
+    if (carrier == RetWW.class) {
+      return new RetWW(f.w[0], f.w[1]);
+    }
+    if (carrier == RetWWW.class) {
+      return new RetWWW(f.w[0], f.w[1], f.w[2]);
+    }
+    if (carrier == RetWWWW.class) {
+      return new RetWWWW(f.w[0], f.w[1], f.w[2], f.w[3]);
+    }
+    if (carrier == RetWD.class) {
+      return new RetWD(f.w[0], Double.longBitsToDouble(f.w[1]));
+    }
+    if (carrier == RetDW.class) {
+      return new RetDW(Double.longBitsToDouble(f.w[0]), f.w[1]);
+    }
+    if (carrier == RetDD.class) {
+      return new RetDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]));
+    }
+    if (carrier == RetWR.class) {
+      return new RetWR(f.w[0], f.takeR(0));
+    }
+    if (carrier == RetRW.class) {
+      Object r0 = f.takeR(0);
+      return new RetRW(r0, f.w[0]);
+    }
+    if (carrier == RetW2R1.class) {
+      return new RetW2R1(f.w[0], f.w[1], f.takeR(0));
+    }
+    if (carrier == RetRWW.class) {
+      Object r0 = f.takeR(0);
+      return new RetRWW(r0, f.w[0], f.w[1]);
+    }
+    if (carrier == RetRR.class) {
+      return new RetRR(f.takeR(0), f.takeR(1));
+    }
+    if (carrier == RetRRR.class) {
+      return new RetRRR(f.takeR(0), f.takeR(1), f.takeR(2));
+    }
+    if (carrier == RetRRRR.class) {
+      return new RetRRRR(f.takeR(0), f.takeR(1), f.takeR(2), f.takeR(3));
+    }
+    if (carrier == RetWRR.class) {
+      Object r0 = f.takeR(0);
+      Object r1 = f.takeR(1);
+      return new RetWRR(f.w[0], r0, r1);
+    }
+    if (carrier == RetRRW.class) {
+      Object r0 = f.takeR(0);
+      Object r1 = f.takeR(1);
+      return new RetRRW(r0, r1, f.w[0]);
+    }
+    throw new LinkageError("REFUSED: UnboxedRet has no carrier for " + carrier);
   }
 }

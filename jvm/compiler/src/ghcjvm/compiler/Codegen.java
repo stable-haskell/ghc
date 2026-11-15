@@ -907,12 +907,34 @@ final class Codegen {
    */
   private Set<String> pureCalled = Set.of();
   /**
+   * W23: exported top-level binder keys. Exported functions are callable
+   * cross-module (via {@code ImportBootstrap}), so on {@link
+   * ImportDirectLowering#isImportBootstrapDoc} documents they count as
+   * called for the {@code $unboxed} emission gate even with no same-module
+   * caller. Hand-built documents (null version) keep the legacy
+   * called-only gate (INV-TEST-001/003).
+   */
+  private Set<String> exportedTop = Set.of();
+  /**
    * W16-5a: substitution-blocked closure keys (identity keys). A worker,
    * plan, frame, or collection sidecar owns these bodies, so no {@code
    * $pureRec} worker is emitted for or into them (mirrors the {@code
    * $direct} gate's order-independent first-pass check).
    */
   private Set<String> pureBlocked = Set.of();
+
+  /**
+   * W23: whether a multi-result worker is emitted for this binder: called
+   * in-module, or exported on a {@link
+   * ImportDirectLowering#isImportBootstrapDoc} document (cross-module
+   * {@code ImportBootstrap} callers link its {@code $unboxed} sibling).
+   */
+  private boolean unboxedEmitted(String key) {
+    if (pureCalled.contains(key)) {
+      return true;
+    }
+    return exportedTop.contains(key) && ImportDirectLowering.isImportBootstrapDoc(doc);
+  }
 
   /**
    * W15-2: per-site optimistic-evaluation outcomes for this emission
@@ -1110,6 +1132,13 @@ final class Codegen {
     boolean pureUnboxedNeedsAbort;
     /** Set once the {@code $unboxed} method is emitted. */
     boolean pureUnboxedEmitted;
+    /**
+     * W23: true when this {@code $unboxed} sibling is {@code $direct}-backed
+     * (a thin wrapper over {@code b<label>$direct}, not a pure worker).
+     * The cold bounce stores through the shared {@code unboxedBounce}
+     * helper so the hot path stays inlining-small.
+     */
+    boolean directUnboxedBody;
     /**
      * W23: declared non-void result lanes for a recursive multi member
      * (null unless emitted; the {@code $pureRec} method returns the
@@ -2433,7 +2462,11 @@ final class Codegen {
     // topFns, PureWorkerLowering, SccSupermethodLowering, and the blocks
     // pre-pass therefore all see the exact JSTG that will be emitted.
     // Let-level rewriting during emission is redundant after this point.
+    // W23: the rewrite builds a new Doc, so copy the Reader intake across
+    // (otherwise docVersion goes null and no $unboxed worker ever fires).
+    Doc preRewrite = this.doc;
     this.doc = RegionEscapeLowering.rewriteDoc(this.doc, this::substituted);
+    ImportDirectLowering.propagateDoc(preRewrite, this.doc);
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -2485,17 +2518,23 @@ final class Codegen {
     // plan, frame, or collection sidecar owns these bodies; the check runs
     // in this first pass so emission and call-site selection later see the
     // same gate (mirrors directCapable's order-independence).
+    // W23: exported top-level keys feed the $unboxed external-caller gate.
     Set<String> blockedKeys = new HashSet<>();
+    Set<String> exportedKeys = new HashSet<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           if (b.rhs() instanceof Closure && substituted(b.binder().id())) {
             blockedKeys.add(b.binder().id().key());
           }
+          if (b.binder() != null && b.binder().exported()) {
+            exportedKeys.add(b.binder().id().key());
+          }
         }
       }
     }
     pureBlocked = Set.copyOf(blockedKeys);
+    exportedTop = Set.copyOf(exportedKeys);
     // W14-3: purity fixpoint over the collected FUNCTION closures. Runs
     // after the entry-label pass (all callees visible) and before emission
     // (verdicts gate the shadow/$pure call sites and worker emission). The
@@ -2508,7 +2547,7 @@ final class Codegen {
     pureVerdicts = PureWorkerLowering.analyze(topFns, allRhs, key -> {
       Constructor kc = doc.constructors().get(key);
       return kc == null ? null : kc.fieldReps();
-    }, pureBlocked::contains);
+    }, pureBlocked::contains, exportedKeys);
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
     // Wave 22C (ISO-02a): leaf-tail callee set for budget-free tail links.
     // Order-independent: topFns is complete after the entry-label pass,
@@ -2565,8 +2604,10 @@ final class Codegen {
             // dedicated $unboxed sibling; a recursive multi verdict reuses
             // the $pureRec name with a carrier return (the single-lane
             // $pureRec branch above is disabled for multi closures so the
-            // two flavors never share a method name).
-            if (pv.unboxed() && pureCalled.contains(b.binder().id().key())) {
+            // two flavors never share a method name). Exported functions
+            // count as called on ImportBootstrap documents (cross-module
+            // $unboxed linkage).
+            if (pv.unboxed() && unboxedEmitted(b.binder().id().key())) {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureUnboxedParams = pureParamsOf(cl);
               spec.pureUnboxedLanes = List.copyOf(pv.multi());
@@ -2576,6 +2617,28 @@ final class Codegen {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.pureRecParams = pureParamsOf(cl);
               spec.pureRecMultiLanes = List.copyOf(pv.multi());
+            }
+            // W23: $direct-backed $unboxed sibling for general
+            // multi-result $direct entries (e.g. $wprobe calling BigNat
+            // ops): a thin wrapper over b<label>$direct that builds the
+            // carrier from the banks on RETURN and bounces (null +
+            // f.unboxedStatus) otherwise. Skipped when a pure $unboxed
+            // or carrier $pureRec worker already owns the sibling name,
+            // and under the $unboxed kill switch (A/B measurement twins).
+            if (!pv.unboxed() && !(pv.pureRec() && pv.multi() != null)
+                && unboxedEmitted(b.binder().id().key())
+                && !noUnboxedSpeculation()) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              if (spec.pureUnboxedParams == null && spec.directCapable) {
+                List<Rep> lanes = PureWorkerLowering.multiResult(cl);
+                if (lanes != null && PureWorkerLowering.carrierClassFor(lanes) != null
+                    && directUnboxedFormalsOk(cl)) {
+                  spec.pureUnboxedParams = pureParamsOf(cl);
+                  spec.pureUnboxedLanes = List.copyOf(lanes);
+                  spec.pureUnboxedNeedsAbort = false;
+                  spec.directUnboxedBody = true;
+                }
+              }
             }
           }
         }
@@ -2832,6 +2895,28 @@ final class Codegen {
             unboxedMt(b.pureUnboxedParams, b.pureUnboxedLanes, b.pureUnboxedNeedsAbort),
             ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL, b.pureUnboxedBody);
       }
+    }
+    // W23: shared cold path for $direct-backed $unboxed siblings: record
+    // the non-RETURN status where callers spill (zero stale GC roots: the
+    // carrier return is null) and return null. Outlined so every hot
+    // wrapper stays small enough to inline.
+    boolean needBounce = false;
+    for (int i = 0; i < blocks.size(); i++) {
+      if (blocks.get(i).directUnboxedBody) {
+        needBounce = true;
+        break;
+      }
+    }
+    if (needBounce) {
+      clb.withMethodBody("unboxedBounce",
+          MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.UnboxedRet"), CD_FIBER, CD_int),
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, cb -> {
+            cb.aload(1);
+            cb.iload(2);
+            cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
+            cb.aconst_null();
+            cb.areturn();
+          });
     }
     // W12-4: cross-module scalar entry overrides. The block list ran to a
     // fixpoint above, so the per-shape label sets below are exact.
@@ -3784,8 +3869,11 @@ final class Codegen {
           // W23: never swallow an emitted multi-result worker's $direct
           // entry either (the entry is the eager fallback target; the
           // $unboxed sibling is independent of it). Multi-recursion is
-          // already excluded by the pureRec() gate above.
-          if (pv.unboxed() && pureCalled.contains(b.binder().id().key())) {
+          // already excluded by the pureRec() gate above. A $direct-backed
+          // wrapper keeps its $direct entry for the same reason.
+          BlockSpec bs = blocks.get(entryLabel.get(b.binder().id().key()));
+          if ((pv.unboxed() && unboxedEmitted(b.binder().id().key()))
+              || (bs != null && bs.directUnboxedBody)) {
             continue;
           }
           out.put(b.binder().id().key(), cl);
@@ -10905,8 +10993,12 @@ final class Codegen {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
-      if (pv.unboxed() && target.pureUnboxedParams != null && target.pureUnboxedLanes != null
-          && callShapeMatches(callResults, pv.multi())
+      // W23: the sibling worker owns the gate (a pure $unboxed leaf or a
+      // $direct-backed wrapper): $direct-backed members carry no pure
+      // verdict, so the target fields decide, matched against the declared
+      // carrier lanes rather than the verdict's multi lanes.
+      if (target.pureUnboxedParams != null && target.pureUnboxedLanes != null
+          && callShapeMatches(callResults, target.pureUnboxedLanes)
           && rawLanesMatch(vals, target.pureUnboxedParams)) {
         unboxedLeafCall(lab, vals, k, m);
         return;
@@ -12672,9 +12764,38 @@ final class Codegen {
   private static List<Rep> pureParamsOf(Closure cl) {
     List<Rep> params = new ArrayList<>();
     for (Binder a : cl.args()) {
+      if (PureWorkerLowering.isVoidBinder(a)) {
+        continue;
+      }
       params.add(a.reps().get(0));
     }
     return List.copyOf(params);
+  }
+
+  /**
+   * W23: whether a {@code $direct}-capable multi-result closure may take a
+   * {@code $direct}-backed {@code $unboxed} sibling: at most 8 non-void
+   * formals, each a {@code long}/{@code Object} lane (the {@code
+   * ImportBootstrap} lane gate, so the sibling stays cross-module-linkable).
+   */
+  private static boolean directUnboxedFormalsOk(Closure cl) {
+    int n = 0;
+    for (Binder a : cl.args()) {
+      if (PureWorkerLowering.isVoidBinder(a)) {
+        continue;
+      }
+      if (a.reps() == null || a.reps().size() != 1 || a.reps().get(0).isVoid()) {
+        return false;
+      }
+      if (!PureWorkerLowering.importFormalOk(a.reps().get(0))) {
+        return false;
+      }
+      n++;
+      if (n > 8) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -12718,6 +12839,9 @@ final class Codegen {
         m.callerKey = fn.key();
         int s = 2;
         for (Binder a : cl.args()) {
+          if (isVoidFormal(a)) {
+            continue;
+          }
           Local p = new Local(s, a.reps().get(0).isRef());
           // W19-1: native lane widths (FLOAT takes one slot; refs one; all
           // other lanes two) so FP formals land on correctly spaced slots.
@@ -12752,6 +12876,9 @@ final class Codegen {
         List<Rep> formalReps = new ArrayList<>();
         List<Local> formals = new ArrayList<>();
         for (Binder a : cl.args()) {
+          if (isVoidFormal(a)) {
+            continue;
+          }
           Local p = new Local(s, a.reps().get(0).isRef());
           // W19-1: native lane widths, as in the $pure formal loop above.
           s += FloatLaneLowering.slotSize(a.reps().get(0));
@@ -12778,7 +12905,7 @@ final class Codegen {
     // dedicated sibling; guarded leaves thread a trailing int[1] cell like
     // $pure). Recursive multi members reuse the $pureRec name with a
     // carrier return (attached below).
-    if (v.unboxed() && pureCalled.contains(fn.key())) {
+    if (v.unboxed() && unboxedEmitted(fn.key())) {
       spec.pureUnboxedParams = pureParamsOf(cl);
       spec.pureUnboxedLanes = List.copyOf(v.multi());
       spec.pureUnboxedNeedsAbort = v.pureGuarded();
@@ -12788,6 +12915,9 @@ final class Codegen {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         int s = 2;
         for (Binder a : cl.args()) {
+          if (isVoidFormal(a)) {
+            continue;
+          }
           Local p = new Local(s, a.reps().get(0).isRef());
           s += FloatLaneLowering.slotSize(a.reps().get(0));
           m.locals.put(a.id().key(), p);
@@ -12814,6 +12944,9 @@ final class Codegen {
         List<Rep> formalReps = new ArrayList<>();
         List<Local> formals = new ArrayList<>();
         for (Binder a : cl.args()) {
+          if (isVoidFormal(a)) {
+            continue;
+          }
           Local p = new Local(s, a.reps().get(0).isRef());
           s += FloatLaneLowering.slotSize(a.reps().get(0));
           m.locals.put(a.id().key(), p);
@@ -12834,6 +12967,135 @@ final class Codegen {
             lanes);
       });
     }
+    // W23: $direct-backed $unboxed sibling body (signature pre-populated
+    // above for callers ordered before the callee). Attached here in the
+    // second pass; the wrapper invokes b<label>$direct and builds the
+    // carrier from the banks on RETURN.
+    if (spec.pureUnboxedBody == null && spec.directUnboxedBody
+        && spec.pureUnboxedParams != null && spec.pureUnboxedLanes != null
+        && !v.unboxed() && !(v.pureRec() && v.multi() != null)
+        && !noUnboxedSpeculation()) {
+      Integer lab = entryLabel.get(fn.key());
+      List<Rep> dParams = spec.pureUnboxedParams;
+      List<Rep> dLanes = spec.pureUnboxedLanes;
+      if (lab != null) {
+        final int labF = lab;
+        spec.pureUnboxedBody = cb -> guarded(
+            () -> emitDirectUnboxedWrapper(cb, labF, cl, dParams, dLanes));
+      }
+    }
+  }
+
+  /**
+   * W23: emit the body of a {@code $direct}-backed {@code $unboxed} sibling:
+   * invoke {@code b<label>$direct} with words-then-refs JVM argument order,
+   * bounce (null plus {@code f.unboxedStatus}) on any non-{@code RETURN}
+   * status, else build the pure-{@code <init>} carrier from the register
+   * banks. Reference lanes transfer via {@code takeR} (no stale roots);
+   * double lanes convert from raw word bits. The cold bounce stores through
+   * the shared {@code unboxedBounce} helper so the hot path stays small
+   * enough for C2 to inline both this wrapper and the {@code $direct} body
+   * and scalar-replace the carrier.
+   */
+  private void emitDirectUnboxedWrapper(CodeBuilder cb, int lab, Closure cl,
+      List<Rep> params, List<Rep> lanes) throws Failure {
+    BlockSpec target = blocks.get(lab);
+    int nw = target.directWords;
+    int nr = target.directRefs;
+    Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+    int s = 2;
+    List<Local> wordFormals = new ArrayList<>();
+    List<Local> refFormals = new ArrayList<>();
+    List<Binder> formals = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        continue;
+      }
+      formals.add(a);
+    }
+    if (formals.size() != params.size()) {
+      throw new Failure("direct-backed $unboxed: formal/lane mismatch");
+    }
+    ClassDesc carrierForCheck = PureWorkerLowering.carrierClassFor(lanes);
+    if (carrierForCheck == null) {
+      throw new Failure("direct-backed $unboxed: no carrier for lanes");
+    }
+    for (int i = 0; i < formals.size(); i++) {
+      Rep r = params.get(i);
+      Local p = new Local(s, r.isRef());
+      s += FloatLaneLowering.slotSize(r);
+      m.locals.put(formals.get(i).id().key(), p);
+      m.repEnv.put(formals.get(i).id().key(), r);
+      if (r.isRef()) {
+        refFormals.add(p);
+      } else {
+        wordFormals.add(p);
+      }
+    }
+    if (wordFormals.size() + refFormals.size() != params.size()
+        || wordFormals.size() != nw || refFormals.size() != nr) {
+      throw new Failure("direct-backed $unboxed: lane/shape mismatch");
+    }
+    m.next = s;
+    Local st = m.alloc(false);
+    cb.aload(0);
+    cb.aload(1);
+    for (Local w : wordFormals) {
+      cb.lload(w.slot());
+    }
+    for (Local r : refFormals) {
+      cb.aload(r.slot());
+    }
+    cb.invokevirtual(thisClass, "b" + lab + "$direct", directMt(nw, nr));
+    cb.istore(st.slot());
+    cb.iload(st.slot());
+    cb.ldc(Abi.RETURN);
+    Label ok = cb.newLabel();
+    cb.if_icmpeq(ok);
+    cb.aload(0);
+    cb.aload(1);
+    cb.iload(st.slot());
+    cb.invokevirtual(thisClass, "unboxedBounce",
+        MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.UnboxedRet"), CD_FIBER, CD_int));
+    // The shared helper returns the base carrier type (always null here);
+    // narrow to the declared sibling carrier so the method verifies.
+    cb.checkcast(carrierForCheck);
+    cb.areturn();
+    cb.labelBinding(ok);
+    ClassDesc carrier = PureWorkerLowering.carrierClassFor(lanes);
+    if (carrier == null) {
+      throw new Failure("direct-backed $unboxed: no carrier for lanes");
+    }
+    cb.new_(carrier);
+    cb.dup();
+    List<ClassDesc> ctor = new ArrayList<>();
+    int wi = 0;
+    int ri = 0;
+    for (Rep lane : lanes) {
+      if (lane.isRef()) {
+        cb.aload(1);
+        cb.ldc(ri++);
+        cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+        ctor.add(CD_Object);
+      } else if (lane.kind() == Rep.Kind.DOUBLE) {
+        cb.aload(1);
+        cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+        cb.ldc(wi++);
+        cb.laload();
+        cb.invokestatic(ClassDesc.of("java.lang.Double"), "longBitsToDouble",
+            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_double, CD_long));
+        ctor.add(java.lang.constant.ConstantDescs.CD_double);
+      } else {
+        cb.aload(1);
+        cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+        cb.ldc(wi++);
+        cb.laload();
+        ctor.add(CD_long);
+      }
+    }
+    cb.invokespecial(carrier, "<init>",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void, ctor.toArray(new ClassDesc[0])));
+    cb.areturn();
   }
 
   /** W14-3: constructor metadata and table allocation for {@code $pure} emission. */
@@ -12902,8 +13164,11 @@ final class Codegen {
           return null;
         }
         BlockSpec ts = blocks.get(lab);
-        if (tv.unboxed() && ts.pureUnboxedParams != null && ts.pureUnboxedLanes != null
-            && pureCalled.contains(key)) {
+        // W23: the sibling fields own the gate (a pure leaf or a
+        // $direct-backed wrapper, which carries no pure verdict).
+        // Exported functions count as called on ImportBootstrap documents.
+        if (ts.pureUnboxedParams != null && ts.pureUnboxedLanes != null
+            && unboxedEmitted(key)) {
           return new PureWorkerLowering.UnboxedTarget(
               lab, ts.pureUnboxedParams, ts.pureUnboxedLanes, false,
               tv.pureGuarded() && ts.pureUnboxedNeedsAbort);
@@ -13155,6 +13420,21 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
+    boolean directBacked = target.directUnboxedBody;
+    if (directBacked) {
+      // W23: $direct-backed siblings may suspend with stack effects, so the
+      // caller frame is pushed BEFORE the speculative invoke (exactly the
+      // directCall layout: words, refs, return Info). On a null bounce the
+      // explicit stack already holds the caller frame below any callee
+      // frames, so the recovered status simply propagates.
+      emitPushFrame(saved, returnLabel, m);
+    }
+    // W23: clear any stale bounce status: a null return with a zero status
+    // is a retryable pure bounce (re-run eager); a nonzero status was
+    // stored by the callee and propagates without re-execution.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
     cb.aload(0);
     cb.aload(1);
     loadPureArgs(vals, target.pureUnboxedParams, m);
@@ -13175,19 +13455,56 @@ final class Codegen {
     cb.dup();
     cb.ifnonnull(present);
     cb.pop();
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
-    cb.goto_(eager);
+    if (!directBacked) {
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.goto_(eager);
+    } else {
+      // W23: uniform slow path for a $direct-backed bounce. Recover the
+      // $direct status the wrapper stored; the frames are already stacked,
+      // so it propagates (park() already zeroed the grant depth on BLOCK,
+      // every other status releases the grant first).
+      Local st = new Local(m.next, false);
+      m.next += 1;
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "unboxedStatus", CD_int);
+      cb.istore(st.slot());
+      cb.iload(st.slot());
+      cb.ldc(Abi.BLOCK);
+      Label notBlock = cb.newLabel();
+      cb.if_icmpne(notBlock);
+      cb.iload(st.slot());
+      cb.ireturn();
+      cb.labelBinding(notBlock);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.iload(st.slot());
+      cb.ireturn();
+    }
     cb.labelBinding(present);
+    if (!directBacked) {
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
+      if (abortCell != null) {
+        cb.aload(abortCell.slot());
+        cb.ldc(0);
+        cb.iaload();
+        cb.ifne(eager);
+      }
+      deliver(laneVals, k, m);
+      cb.labelBinding(eager);
+      call(vals, infoLoad(targetLabel), k, m);
+      return;
+    }
+    // W23: $direct-backed hot path. Pop the pushed caller frame, release
+    // the grant, and deliver the scalar-replaced carrier inline.
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
-    if (abortCell != null) {
-      cb.aload(abortCell.slot());
-      cb.ldc(0);
-      cb.iaload();
-      cb.ifne(eager);
-    }
     deliver(laneVals, k, m);
     cb.labelBinding(eager);
     call(vals, infoLoad(targetLabel), k, m);
@@ -13328,6 +13645,17 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
+    // W23: the callee's sibling flavor is unknown statically (a pure leaf
+    // or a $direct-backed wrapper), and a $direct-backed bounce may carry
+    // stack effects, so the caller frame is pushed BEFORE the speculative
+    // indy (the directCall layout). A null bounce then propagates the
+    // stored status with the frames already stacked; only a zero status
+    // (a retryable pure bounce, or a fallback that never ran) re-runs
+    // eager.
+    emitPushFrame(saved, returnLabel, m);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
     cb.aload(1);
     loadPureArgs(vals, formals, m);
     cb.invokedynamic(importSite);
@@ -13335,10 +13663,34 @@ final class Codegen {
     cb.dup();
     cb.ifnonnull(present);
     cb.pop();
+    Local st = new Local(m.next, false);
+    m.next += 1;
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "unboxedStatus", CD_int);
+    cb.istore(st.slot());
+    cb.iload(st.slot());
+    cb.ldc(0);
+    Label retry = cb.newLabel();
+    cb.if_icmpeq(retry);
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label notBlock = cb.newLabel();
+    cb.if_icmpne(notBlock);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(notBlock);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(retry);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(present);
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     List<Val> laneVals = extractCarrier(cb, m, lanes, k);
@@ -21885,7 +22237,9 @@ final class Codegen {
   private static int[] laneCounts(List<Binder> binders) {
     List<Rep> reps = new ArrayList<>();
     for (Binder b : binders) {
-      reps.addAll(b.reps());
+      if (b.reps() != null) {
+        reps.addAll(b.reps());
+      }
     }
     return laneCountsOfReps(reps);
   }
@@ -21912,7 +22266,13 @@ final class Codegen {
    * payload lane.
    */
   static boolean isVoidFormal(Binder b) {
-    return b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid());
+    if (b == null || b.reps() == null || b.reps().isEmpty()) {
+      return true;
+    }
+    if (b.reps().size() != 1) {
+      return false;
+    }
+    return b.reps().get(0).isVoid();
   }
 
   private static int[] laneCountsOfIdents(List<Ident> ids, Method m) throws Failure {

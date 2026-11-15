@@ -267,6 +267,79 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
             body, List.of("lifted")));
   }
 
+  /** {@code m_rw x r = case w_rw x r of (# o, i #) -> i +# 1}. */
+  private static Map<String, Object> mRwBind() {
+    Object tail = casePrim(
+        opPrim("+#",
+            List.of(varArg(lid("i", 1)), litArg(numLit("int", "1"))), List.of("int")),
+        localBinder("t", 0, List.of("int")),
+        List.of(altDefault(app(lid("t", 0), List.of()))));
+    Object body = caseMulti(app(gid(U, MA, "w_rw"),
+        List.of(varArg(lid("x", 0)), varArg(lid("r", 1)))),
+        List.of("lifted", "int"), 2, t2(),
+        List.of(localBinder("o", 0, List.of("lifted")),
+            localBinder("i", 1, List.of("int"))),
+        tail);
+    return bindEntry(topBinder(U, MA, "m_rw", List.of("int")),
+        closureRhs(
+            List.of(localBinder("x", 0, List.of("int")),
+                localBinder("r", 1, List.of("lifted"))),
+            body, List.of("int")));
+  }
+
+  /** {@code m_rrr1 r = case w_rrr1 r of (# a, b, c #) -> b}. */
+  private static Map<String, Object> mRrrBind() {
+    Object body = caseMulti(app(gid(U, MA, "w_rrr1"),
+        List.of(varArg(lid("r", 0)))),
+        List.of("lifted", "lifted", "lifted"), 3, t3(),
+        List.of(localBinder("a", 0, List.of("lifted")),
+            localBinder("b", 1, List.of("lifted")),
+            localBinder("c", 2, List.of("lifted"))),
+        app(lid("b", 1), List.of()));
+    return bindEntry(topBinder(U, MA, "m_rrr1", List.of("lifted")),
+        closureRhs(
+            List.of(localBinder("r", 0, List.of("lifted"))),
+            body, List.of("lifted")));
+  }
+
+  /** {@code m_v x y = case w_v void# x y of (# a, b #) -> a +# b}. */
+  private static Map<String, Object> mVBind() {
+    Object tail = casePrim(
+        opPrim("+#",
+            List.of(varArg(lid("a", 0)), varArg(lid("b", 1))), List.of("int")),
+        localBinder("t", 0, List.of("int")),
+        List.of(altDefault(app(lid("t", 0), List.of()))));
+    Object body = caseMulti(app(gid(U, MA, "w_v"),
+        List.of(varArg(voidId()), varArg(lid("x", 0)), varArg(lid("y", 1)))),
+        List.of("int", "int"), 2, t2(),
+        List.of(localBinder("a", 0, List.of("int")), localBinder("b", 1, List.of("int"))),
+        tail);
+    return bindEntry(topBinder(U, MA, "m_v", List.of("int")),
+        closureRhs(
+            List.of(localBinder("x", 0, List.of("int")),
+                localBinder("y", 1, List.of("int"))),
+            body, List.of("int")));
+  }
+
+  /** {@code m_dbb x r = case w_midb x r of (# a, b #) -> a +# b}. */
+  private static Map<String, Object> mDbbBind() {
+    Object tail = casePrim(
+        opPrim("+#",
+            List.of(varArg(lid("a", 0)), varArg(lid("b", 1))), List.of("int")),
+        localBinder("t", 0, List.of("int")),
+        List.of(altDefault(app(lid("t", 0), List.of()))));
+    Object body = caseMulti(app(gid(U, MA, "w_midb"),
+        List.of(varArg(lid("x", 0)), varArg(lid("r", 1)))),
+        List.of("int", "int"), 2, t2(),
+        List.of(localBinder("a", 0, List.of("int")), localBinder("b", 1, List.of("int"))),
+        tail);
+    return bindEntry(topBinder(U, MA, "m_dbb", List.of("int")),
+        closureRhs(
+            List.of(localBinder("x", 0, List.of("int")),
+                localBinder("r", 1, List.of("lifted"))),
+            body, List.of("int")));
+  }
+
   /** {@code m_nest x y = case w_nest x y of (# s, f #) -> s *# 1000 +# f}. */
   private static Map<String, Object> mNestBind() {
     Object tail = casePrim(
@@ -478,6 +551,85 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
             body, List.of("int", "lifted")));
   }
 
+  /** {@code w_rw x r = (# r, x #)}: order-variant ref/word carrier. */
+  private static Map<String, Object> wRwBind() {
+    Object body = conExpr(t2(), List.of(varArg(lid("r", 1)), varArg(lid("x", 0))));
+    return bindEntry(topBinder(U, MA, "w_rw", List.of("lifted", "int")),
+        closureRhs(
+            List.of(localBinder("x", 0, List.of("int")),
+                localBinder("r", 1, List.of("lifted"))),
+            body, List.of("lifted", "int")));
+  }
+
+  /** {@code w_rrr1 r = (# r, r, r #)}: three reference lanes. */
+  private static Map<String, Object> wRrrBind() {
+    Object body = conExpr(t3(),
+        List.of(varArg(lid("r", 0)), varArg(lid("r", 0)), varArg(lid("r", 0))));
+    return bindEntry(topBinder(U, MA, "w_rrr1", List.of("lifted", "lifted", "lifted")),
+        closureRhs(
+            List.of(localBinder("r", 0, List.of("lifted"))),
+            body, List.of("lifted", "lifted", "lifted")));
+  }
+
+  /**
+   * {@code w_v s x y = case x +# y of t -> (# t, x #)} with a zero-width
+   * {@code s} formal: the worker descriptor elides it while scope stays
+   * intact.
+   */
+  private static Map<String, Object> wVBind() {
+    Object body = casePrim(
+        opPrim("+#",
+            List.of(varArg(lid("x", 1)), varArg(lid("y", 2))), List.of("int")),
+        localBinder("t", 0, List.of("int")),
+        List.of(altDefault(conExpr(t2(),
+            List.of(varArg(lid("t", 0)), varArg(lid("x", 1)))))));
+    return bindEntry(topBinder(U, MA, "w_v", List.of("int", "int")),
+        closureRhs(
+            List.of(localBinder("s", 0, List.of()),
+                localBinder("x", 1, List.of("int")),
+                localBinder("y", 2, List.of("int"))),
+            body, List.of("int", "int")));
+  }
+
+  /** Global {@code void#} token (fixture shape: no ord, ghc-internal). */
+  private static Map<String, Object> voidId() {
+    return m("entity", "binding", "module", "GHC.Internal.Prim", "name", "void#", "ns", "v",
+        "unit", "ghc-internal");
+  }
+
+  private static Map<String, Object> externalVoid() {
+    return m("arity", 0, "details", "other", "id", voidId(), "lf", "absent", "reps",
+        List.of());
+  }
+
+  private static Map<String, Object> unitHash0() {
+    return conId("ghc-internal", "GHC.Internal.Types", "(##)");
+  }
+
+  /** Void sequencing case: {@code case scrut of (# #) -> rhs}. */
+  private static Map<String, Object> caseVoid(Object scrut, Object rhs) {
+    return m("alt_type", m("arity", 0, "t", "multi"), "alts",
+        List.of(m("binders", List.of(),
+            "con", m("c", "data", "con", unitHash0()), "rhs", rhs)),
+        "binder", localBinder("ds", 0, List.of()), "e", "case", "scrut", scrut);
+  }
+
+  /**
+   * {@code w_midb x r = case touch# r void# of (# #) -> (# x, x #)}: shaped
+   * but impure (untracked primop scrutinee), so the pure worker refuses it
+   * while the {@code $direct}-backed sibling fires.
+   */
+  private static Map<String, Object> wMidbBind() {
+    Object seq = caseVoid(
+        opPrim("touch#", List.of(varArg(lid("r", 1)), varArg(voidId())), List.of()),
+        conExpr(t2(), List.of(varArg(lid("x", 0)), varArg(lid("x", 0)))));
+    return bindEntry(topBinder(U, MA, "w_midb", List.of("int", "int")),
+        closureRhs(
+            List.of(localBinder("x", 0, List.of("int")),
+                localBinder("r", 1, List.of("lifted"))),
+            seq, List.of("int", "int")));
+  }
+
   /**
    * {@code w_nest x y = case w_qr x y of (# a, b #) -> case w_qr a b of
    * (# c, d #) -> (# c +# d, c -# d #)}: two sequential {@code $unboxed}
@@ -511,22 +663,27 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
   }
 
   private static List<Object> w23aCtors() {
-    return List.of(tupleCtor(U, MA, T2, 2, "UBT2"), tupleCtor(U, MA, T3, 3, "UBT3"));
+    return List.of(tupleCtor(U, MA, T2, 2, "UBT2"), tupleCtor(U, MA, T3, 3, "UBT3"),
+        tupleCtor("ghc-internal", "GHC.Internal.Types", "(##)", 0, "Unit#"));
   }
 
   private static List<Object> w23aTycons() {
-    return List.of(tyconDecl(U, MA, "UBT2", T2), tyconDecl(U, MA, "UBT3", T3));
+    return List.of(tyconDecl(U, MA, "UBT2", T2), tyconDecl(U, MA, "UBT3", T3),
+        tyconDecl("ghc-internal", "GHC.Internal.Types", "Unit#", "(##)"));
   }
 
   private static byte[] moduleABytes() {
     return docBytes(U, MA,
         List.of(
-            bindItem(List.of(wQrBind(), wDdBind(), wW3Bind(), wWdBind(), wWrBind()), false),
+            bindItem(
+                List.of(wQrBind(), wDdBind(), wW3Bind(), wWdBind(), wWrBind(), wRwBind(),
+                    wRrrBind(), wVBind(), wMidbBind()),
+                false),
             bindItem(List.of(wNestBind()), false),
             bindItem(List.of(wLoopBind()), true),
-            bindItem(List.of(mQrBind(), mDdBind(), mW3Bind(), mWdBind(), mWrBind(),
-                mNestBind(), mLoopBind()), false)),
-        List.of(), List.of(), w23aCtors(), w23aTycons());
+            bindItem(List.of(mQrBind(), mDdBind(), mW3Bind(), mWdBind(), mWrBind(), mRwBind(),
+                mRrrBind(), mVBind(), mDbbBind(), mNestBind(), mLoopBind()), false)),
+        List.of(externalVoid()), List.of(), w23aCtors(), w23aTycons());
   }
 
   /** {@code m_cross x y = case W23A.w_qr x y of (# q, r #) -> q *# 1000 +# r}. */
@@ -593,6 +750,126 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
       }
     }
     return n;
+  }
+
+  private static int countUnboxedByReturn(byte[] classBytes, String carrier) throws Exception {
+    int n = 0;
+    var parsed = java.lang.classfile.ClassFile.of().parse(classBytes);
+    for (var method : parsed.methods()) {
+      if (method.methodName().stringValue().contains("$unboxed")
+          && method.methodType().stringValue().contains(carrier)) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private static boolean hasMethod(byte[] classBytes, String name) throws Exception {
+    var parsed = java.lang.classfile.ClassFile.of().parse(classBytes);
+    for (var method : parsed.methods()) {
+      if (method.methodName().stringValue().equals(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void checkLong(String label, Map<String, byte[]> worker,
+      Map<String, byte[]> eager, String module, String entry, List<String> argReps,
+      List<String> resReps, long[] words, Object[] refs, long expected) throws Exception {
+    Fiber w = linkRun(worker, module, entry, argReps.size(), argReps, resReps, words, refs,
+        Abi.DEFAULT_FUEL);
+    Fiber e = linkRun(eager, module, entry, argReps.size(), argReps, resReps, words, refs,
+        Abi.DEFAULT_FUEL);
+    check(label + "-worker", w.w[0] == expected, "got " + w.w[0] + ", want " + expected);
+    check(label + "-ab", w.w[0] == e.w[0], "worker=" + w.w[0] + " eager=" + e.w[0]);
+  }
+
+  /**
+   * All fifteen carrier shapes resolve through the single admission table,
+   * order included (WR vs RW, WD vs DW, WWR vs RWW, WRR vs RRW).
+   */
+  private static void checkCarrierShapes() {
+    record Shape(String name, List<ghcjvm.compiler.Jstg.Rep> lanes) {}
+    var intR = ghcjvm.compiler.Jstg.Rep.INT;
+    var wordR = ghcjvm.compiler.Jstg.Rep.WORD;
+    var doubleR = ghcjvm.compiler.Jstg.Rep.DOUBLE;
+    var refR = ghcjvm.compiler.Jstg.Rep.LIFTED;
+    List<Shape> shapes = List.of(
+        new Shape("RetWW", List.of(wordR, wordR)),
+        new Shape("RetWWW", List.of(wordR, wordR, wordR)),
+        new Shape("RetWWWW", List.of(wordR, wordR, wordR, wordR)),
+        new Shape("RetWD", List.of(wordR, doubleR)),
+        new Shape("RetDW", List.of(doubleR, wordR)),
+        new Shape("RetDD", List.of(doubleR, doubleR)),
+        new Shape("RetWR", List.of(wordR, refR)),
+        new Shape("RetRW", List.of(refR, wordR)),
+        new Shape("RetW2R1", List.of(wordR, wordR, refR)),
+        new Shape("RetRWW", List.of(refR, wordR, wordR)),
+        new Shape("RetWRR", List.of(wordR, refR, refR)),
+        new Shape("RetRRW", List.of(refR, refR, wordR)),
+        new Shape("RetRR", List.of(refR, refR)),
+        new Shape("RetRRR", List.of(refR, refR, refR)),
+        new Shape("RetRRRR", List.of(refR, refR, refR, refR)));
+    check("w23-shapes-count", PureWorkerLowering.CARRIER_SHAPES.size() == 15,
+        "shapes=" + PureWorkerLowering.CARRIER_SHAPES.size());
+    for (Shape s : shapes) {
+      var got = PureWorkerLowering.carrierShapeFor(s.lanes());
+      check("w23-shape-" + s.name(), got != null && got.name().equals(s.name()),
+          "got=" + (got == null ? "null" : got.name()));
+    }
+  }
+
+  /** Zero-width formals (null, empty, all-VOID) are elided lane carriers. */
+  private static void checkVoidFormals() {
+    var id = new ghcjvm.compiler.Jstg.Ident("k", "binding", "u", null, "v", "s", null, 0);
+    check("w23-void-null", PureWorkerLowering.isVoidBinder(
+        new ghcjvm.compiler.Jstg.Binder(id, null, false)), "null reps");
+    check("w23-void-empty", PureWorkerLowering.isVoidBinder(
+        new ghcjvm.compiler.Jstg.Binder(id, List.of(), false)), "empty reps");
+    check("w23-void-void", PureWorkerLowering.isVoidBinder(new ghcjvm.compiler.Jstg.Binder(id,
+        List.of(ghcjvm.compiler.Jstg.Rep.VOID), false)), "void rep");
+    check("w23-void-word", !PureWorkerLowering.isVoidBinder(new ghcjvm.compiler.Jstg.Binder(id,
+        List.of(ghcjvm.compiler.Jstg.Rep.INT), false)), "int rep");
+  }
+
+  /**
+   * Order-exact carrier construction from the register banks, covering the
+   * new shapes (order variants must not alias each other).
+   */
+  private static void checkFromCarrier() throws Exception {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, true);
+    Object r0 = new Object();
+    Object r1 = new Object();
+    f.w[0] = 11L;
+    f.w[1] = 22L;
+    f.r[0] = r0;
+    f.r[1] = r1;
+    var rw = (ghcjvm.rts.UnboxedRet.RetRW) ghcjvm.rts.UnboxedRet.fromCarrier(
+        ghcjvm.rts.UnboxedRet.RetRW.class, f);
+    check("w23-carrier-rw", rw.r0 == r0 && rw.w0 == f.w[0],
+        "r0=" + rw.r0 + " w0=" + rw.w0);
+    f.r[0] = r0;
+    f.r[1] = r1;
+    f.r[2] = r0;
+    var rrr = (ghcjvm.rts.UnboxedRet.RetRRR) ghcjvm.rts.UnboxedRet.fromCarrier(
+        ghcjvm.rts.UnboxedRet.RetRRR.class, f);
+    check("w23-carrier-rrr", rrr.r0 == r0 && rrr.r1 == r1 && rrr.r2 == r0, "lanes");
+    f.w[0] = Double.doubleToLongBits(1.5);
+    f.w[1] = 33L;
+    var dw = (ghcjvm.rts.UnboxedRet.RetDW) ghcjvm.rts.UnboxedRet.fromCarrier(
+        ghcjvm.rts.UnboxedRet.RetDW.class, f);
+    check("w23-carrier-dw", dw.d0 == 1.5 && dw.w0 == 33L, "d0=" + dw.d0 + " w0=" + dw.w0);
+    // Wave 28A guardrail: carriers are pure-<init> data (no static state,
+    // all instance fields final) so C2/Graal scalar-replace them.
+    for (Class<?> c : ghcjvm.rts.UnboxedRet.class.getDeclaredClasses()) {
+      for (var fld : c.getDeclaredFields()) {
+        check("w23-carrier-pure-" + c.getSimpleName() + "." + fld.getName(),
+            !java.lang.reflect.Modifier.isStatic(fld.getModifiers())
+                && java.lang.reflect.Modifier.isFinal(fld.getModifiers()),
+            "field not pure-<init>");
+      }
+    }
   }
 
   private static Fiber linkRun(Map<String, byte[]> files, String module, String entry, int arity,
@@ -714,6 +991,40 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
         new long[] {42L}, new Object[] {token}, Abi.DEFAULT_FUEL);
     check("w23-wr-worker", fw.r[0] == token, String.valueOf(fw.r[0]));
     check("w23-wr-ab", fw.r[0] == fe.r[0], "worker=" + fw.r[0] + " eager=" + fe.r[0]);
+
+    // Order-variant carrier: w_rw returns (# r, x #), so m_rw sees i == x.
+    checkLong("w23-rw", worker, eager, MA, "m_rw",
+        List.of("int", "lifted"), List.of("int"), new long[] {5L}, new Object[] {token},
+        6L);
+    // Three ref lanes round-trip identically.
+    Fiber frw = linkRun(worker, MA, "m_rrr1", 1, List.of("lifted"), List.of("lifted"),
+        new long[] {}, new Object[] {token}, Abi.DEFAULT_FUEL);
+    Fiber fre = linkRun(eager, MA, "m_rrr1", 1, List.of("lifted"), List.of("lifted"),
+        new long[] {}, new Object[] {token}, Abi.DEFAULT_FUEL);
+    check("w23-rrr-worker", frw.r[0] == token, String.valueOf(frw.r[0]));
+    check("w23-rrr-ab", frw.r[0] == fre.r[0], "worker=" + frw.r[0] + " eager=" + fre.r[0]);
+    // Zero-width formal: w_v's State# formal is elided from the descriptor.
+    checkLong("w23-void", worker, eager, MA, "m_v",
+        List.of("int", "int"), List.of("int"), new long[] {5L, 7L}, 17L);
+    // $direct-backed sibling: w_midb threads touch# (impure), so only the
+    // wrapper fires; the push-first caller must agree exactly with eager.
+    Fiber fdbw = linkRun(worker, MA, "m_dbb", 2, List.of("int", "lifted"), List.of("int"),
+        new long[] {50L}, new Object[] {token}, Abi.DEFAULT_FUEL);
+    Fiber fdbe = linkRun(eager, MA, "m_dbb", 2, List.of("int", "lifted"), List.of("int"),
+        new long[] {50L}, new Object[] {token}, Abi.DEFAULT_FUEL);
+    check("w23-directbacked-worker", fdbw.w[0] == 100L, "got " + fdbw.w[0]);
+    check("w23-directbacked-ab", fdbw.w[0] == fdbe.w[0],
+        "worker=" + fdbw.w[0] + " eager=" + fdbe.w[0]);
+    // New carriers actually emitted (order-variant + triple-ref siblings).
+    check("w23-carrier-rw", countUnboxedByReturn(classA, "RetRW") >= 1, "no RetRW sibling");
+    check("w23-carrier-rrr", countUnboxedByReturn(classA, "RetRRR") >= 1,
+        "no RetRRR sibling");
+    check("w23-directbacked-present", hasMethod(classA, "unboxedBounce"),
+        "no direct-backed cold helper");
+    // Admission table: all fifteen shapes resolve, order included.
+    checkCarrierShapes();
+    checkVoidFormals();
+    checkFromCarrier();
 
     // Small-fuel mid-recursion run: yields/bounces must still complete exact.
     Fiber ff = linkRun(worker, MA, "m_loop", 1, List.of("int"), List.of("int"),

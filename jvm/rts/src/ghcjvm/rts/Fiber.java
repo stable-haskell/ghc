@@ -124,6 +124,15 @@ public final class Fiber implements Stack {
   public boolean hasUnboxedAddrReturn;
 
   /**
+   * W23: slow-path status for {@code $unboxed} sibling workers. A worker
+   * returning {@code null} (bounce) records the non-{@code RETURN} status
+   * here so the caller can outline its cold path into a helper and keep
+   * the hot {@code ret != null} path under the inlining budget. Zero on
+   * the fast path; never a GC root.
+   */
+  public int unboxedStatus;
+
+  /**
    * Initial explicit-stack bank size, in slots per lane. Short-lived
    * fibers start here instead of at the full segment quantum and grow on
    * demand through {@link #reserve}; the spill quantum stays {@link
