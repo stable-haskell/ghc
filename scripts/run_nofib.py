@@ -2575,6 +2575,7 @@ def run_benchmark(
     *,
     speed: str,
     forks: int,
+    warmup_forks: int = 0,
     ghc: str,
     java: str,
     jdk: Path | None,
@@ -2758,6 +2759,80 @@ def run_benchmark(
     # execution order differs.
     native_failed = bool(native_runs)
     jvm_failed = False
+    # W26B untimed warmup forks: when ``warmup_forks > 0``, execute that
+    # many extra launches per side BEFORE the timed forks and discard
+    # their output (macOS AMFI first-exec Mach-O scan noise lands on a
+    # warmup fork instead of timed fork 0). Warmup launches never touch
+    # ``native_runs``/``jvm_runs`` (verdict pairs and medians still cover
+    # exactly ``forks`` timed forks per side), never touch the fork-0
+    # stdout capture, and never fail the benchmark: errors are recorded
+    # diagnostically in ``record["warmup_errors"]``. The argv, sandbox,
+    # and cwd construction mirrors the timed loop below verbatim.
+    # Default 0 keeps every existing gate byte-identical (INV-TEST-001).
+    record["warmup_forks"] = warmup_forks
+    warmup_errors: list[str] = []
+    if warmup_forks > 0 and stdin_blocker is None:
+        warmup_native_dirs: list = []
+        warmup_jvm_dirs: list = []
+        if farm or staged_stdin is not None:
+            for warm_seed in range(warmup_forks):
+                warmup_native_dirs.append(
+                    seed_run_dir(plan, runs_dir / f"run-warmup-native-{warm_seed}"))
+                warmup_jvm_dirs.append(
+                    seed_run_dir(plan, runs_dir / f"run-warmup-jvm-{warm_seed}"))
+        else:
+            warmup_native_dirs = [None] * warmup_forks
+            warmup_jvm_dirs = [None] * warmup_forks
+        for wfork in range(warmup_forks):
+            if native_readable_list is not None and not native_failed:
+                try:
+                    warm_argv = [str(out_bin),
+                                 *rts_args_for_native(run_argv, rts_args)]
+                    warm_cwd = warmup_native_dirs[wfork]
+                    launch_program(
+                        warm_argv, readable=native_readable_list,
+                        stdin_path=staged_stdin,
+                        run_cwd=warm_cwd, timeout=run_timeout,
+                        cpu_seconds=int(run_timeout), jdk=None, home=home,
+                        sandbox_extra=(
+                            (f'(allow file-write* (subpath "{warm_cwd}"))',)
+                            if warm_cwd is not None else ()),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    warmup_errors.append(f"native-warmup-{wfork}:{exc}")
+            if jvm_readable_list is not None and not jvm_failed:
+                try:
+                    warm_cached = aot_program_argv(
+                        aot_helper, java=java,
+                        shared_jar=aot_shared, program_jar=out_jar,
+                        aot_path=aot_path,
+                        jvm_flags=_cached_jvm_flags,
+                        profile_flags=jvm_profile_defines("native"),
+                        program_args=run_argv, tmpdir="{work}",
+                    )
+                    if warm_cached is not None:
+                        warm_argv = warm_cached
+                    else:
+                        warm_argv = [
+                            *jvm_argv(
+                                java, out_jar, jvm_heap,
+                                jvm_extra_flags=jvm_extra_flags,
+                            ),
+                            *run_argv,
+                        ]
+                    warm_cwd = warmup_jvm_dirs[wfork]
+                    launch_program(
+                        warm_argv, readable=jvm_readable_list,
+                        stdin_path=staged_stdin,
+                        run_cwd=warm_cwd, timeout=run_timeout,
+                        cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                        sandbox_extra=(
+                            (f'(allow file-write* (subpath "{warm_cwd}"))',)
+                            if warm_cwd is not None else ()),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    warmup_errors.append(f"jvm-warmup-{wfork}:{exc}")
+    record["warmup_errors"] = warmup_errors
     for fork in range(forks):
         for side in fork_runtime_order(("native", "jvm"), fork):
             if side == "native":
@@ -3273,6 +3348,7 @@ def write_report(
     lines.append("")
     lines.append(f"_Campaign: {campaign.get('started_utc', 'unknown')} UTC; "
                  f"speed={campaign.get('speed')}, forks={campaign.get('forks')}, "
+                 f"warmup_forks={campaign.get('warmup_forks', 0)}, "
                  f"run-timeout={campaign.get('run_timeout')}s, "
                  f"compile-timeout={campaign.get('compile_timeout')}s._")
     lines.append("")
@@ -3403,8 +3479,11 @@ def write_report(
     lines.append("## Reproduce")
     lines.append("")
     lines.append("```")
-    lines.append("nix develop -c python3 scripts/run_nofib.py "
-                 f"--speed {campaign.get('speed')} --forks {campaign.get('forks')}")
+    repro_cmd = ("nix develop -c python3 scripts/run_nofib.py "
+                   f"--speed {campaign.get('speed')} --forks {campaign.get('forks')}")
+    if campaign.get("warmup_forks"):
+        repro_cmd += f" --warmup-forks {campaign.get('warmup_forks')}"
+    lines.append(repro_cmd)
     lines.append("```")
     lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3413,6 +3492,10 @@ def write_report(
 
 def run_campaign(args: argparse.Namespace) -> int:
     """Execute the campaign; write JSON results and the Markdown baseline."""
+    if args.warmup_forks < 0:
+        print(f"run_nofib: --warmup-forks must be >= 0, got {args.warmup_forks}",
+              file=sys.stderr)
+        return 2
     install_signal_handlers()
     try:
         nofib_root = discover_nofib_root(args.nofib_root)
@@ -3491,7 +3574,8 @@ def run_campaign(args: argparse.Namespace) -> int:
         for bench in benchmarks:
             try:
                 record = run_benchmark(
-                    bench, speed=args.speed, forks=args.forks, ghc=ghc,
+                    bench, speed=args.speed, forks=args.forks,
+                    warmup_forks=args.warmup_forks, ghc=ghc,
                     java=java, jdk=jdk, driver=holder, work_root=work_root,
                     home=home, run_timeout=args.run_timeout,
                     compile_timeout=args.compile_timeout,
@@ -3557,6 +3641,7 @@ def run_campaign(args: argparse.Namespace) -> int:
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "speed": args.speed,
         "forks": args.forks,
+        "warmup_forks": args.warmup_forks,
         "run_timeout": args.run_timeout,
         "compile_timeout": args.compile_timeout,
         "categories": list(categories),
@@ -3622,6 +3707,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="sandboxed runs per side (median reported; "
                         "default 3 so the cold fork-0 page-cache outlier "
                         "cannot skew the native baseline)")
+    # W26B: untimed warmup forks executed on both sides before the timed
+    # forks (discarding macOS AMFI first-exec Mach-O scan noise on fork 0).
+    # Default 0 keeps every existing gate and baseline identical.
+    parser.add_argument("--warmup-forks", type=int, default=0,
+                        help="untimed warmup launches per side before the "
+                        "timed --forks runs (default 0: no warmup)")
     parser.add_argument("--run-timeout", type=float, default=120.0,
                         help="wall/CPU seconds per sandboxed program run")
     parser.add_argument("--compile-timeout", type=float, default=600.0,

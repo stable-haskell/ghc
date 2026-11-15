@@ -2383,6 +2383,247 @@ public final class BigNatOps {
     return new long[][]{Arrays.copyOf(q, qn), Arrays.copyOf(r, rn)};
   }
 
+  // ---------------- W26B allocation-free 1-2 limb scalar division
+  //
+  // 1-limb and 2-limb divisions previously allocated a {@code long[][]}
+  // quotient/remainder pair (plus {@code limbsOf} copies and per-limb
+  // {@code readInt64} wrapper traffic) on every step of {@code rsa},
+  // {@code integer}, {@code digits-of-e1/2}, and {@code bernouilli}
+  // {@code Rational} {@code :%} reduction. The kernels below divide 1-2
+  // limb magnitudes in pure {@code long} registers: 1x1 via
+  // {@code divideUnsigned}/{@code remainderUnsigned}, 2x1 via
+  // {@link #quot128} chains, and 2x2 via a normalized trial quotient
+  // with an at-most-2 product-compare fixup. Zero {@code long[][]}, zero
+  // scratch {@code long[]}: the only arrays ever allocated are the
+  // exact-size trimmed result magnitudes, which {@link #pack} wraps
+  // zero-copy into the result {@code BigNat#} (and {@code IS}-fittable
+  // {@code Integer} quotients/remainders allocate nothing at all via
+  // {@link #boxIS}).
+
+  /** W26B: shared empty magnitude (a zero quotient/remainder needs no array). */
+  private static final long[] EMPTY_MAG = new long[0];
+
+  /**
+   * W26B: 2-limb by 2-limb unsigned quotient {@code (u1:u0) / (v1:v0)} in
+   * pure {@code long} registers. Requires {@code (u1:u0) >= (v1:v0)} and
+   * {@code v1 != 0}; the quotient always fits one limb (the dividend is
+   * below 2^128 while the divisor is at least 2^64). The trial quotient
+   * comes from one normalized {@link #quot128} estimate; each fixup step
+   * re-tests the full 192-bit product against {@code (0:u1:u0)}, so at
+   * most two decrements land on the exact quotient (Knuth Algorithm D,
+   * normalized divisor). Zero allocation.
+   */
+  private static long div22(long u1, long u0, long v1, long v0) {
+    int s = Long.numberOfLeadingZeros(v1);
+    long vn1 = (v1 << s) | (s == 0 ? 0L : (v0 >>> (64 - s)));
+    long un2 = s == 0 ? 0L : (u1 >>> (64 - s));
+    long un1 = (u1 << s) | (s == 0 ? 0L : (u0 >>> (64 - s)));
+    // un2 < vn1 always (s == 0 gives un2 == 0 < v1 == vn1 with v1 != 0;
+    // s >= 1 gives un2 < 2^s <= 2^63 <= vn1), so the quot128 precondition
+    // holds and the estimate needs no 2^64 clamp.
+    long qhat = quot128(un2, un1, vn1);
+    while (true) {
+      long p0 = qhat * v0;
+      long p0h = Math.unsignedMultiplyHigh(qhat, v0);
+      long p1l = qhat * v1;
+      long p1h = Math.unsignedMultiplyHigh(qhat, v1);
+      long pmid = p0h + p1l;
+      long carry = Long.compareUnsigned(pmid, p0h) < 0 ? 1L : 0L;
+      long phi = p1h + carry;
+      int c = Long.compareUnsigned(phi, 0L);
+      if (c == 0) {
+        c = Long.compareUnsigned(pmid, u1);
+      }
+      if (c == 0) {
+        c = Long.compareUnsigned(p0, u0);
+      }
+      if (c <= 0) {
+        return qhat;
+      }
+      qhat--;
+    }
+  }
+
+  /**
+   * W26B: trimmed quotient magnitude of {@code (a1:a0) / (b1:b0)}, or
+   * {@code null} when outside the 1-2 limb shapes or on a zero divisor
+   * (the caller falls back to {@link #quotRemMag}, which declines exactly
+   * like the legacy legs). {@code an}/{@code bn} are effective (trimmed)
+   * limb counts. The result array is exact-size (empty means zero) and
+   * becomes the result backing; no other array is allocated.
+   */
+  private static long[] quotMagSmall(long a1, long a0, int an, long b1, long b0, int bn) {
+    if (bn <= 0 || bn > 2 || an > 2) {
+      return null;
+    }
+    if (an < bn) {
+      return EMPTY_MAG;
+    }
+    if (bn == 1) {
+      if (b0 == 0L) {
+        return null;
+      }
+      if (an == 1) {
+        if (Long.compareUnsigned(a0, b0) < 0) {
+          return EMPTY_MAG;
+        }
+        long q = Long.divideUnsigned(a0, b0);
+        return q == 0L ? EMPTY_MAG : new long[]{q};
+      }
+      // an == 2: a full 128-by-64 step when the top limb is below the
+      // divisor, else peel one exact single-word quotient limb first
+      // (q1 >= 1, so the two-limb answer is already trimmed).
+      if (Long.compareUnsigned(a1, b0) < 0) {
+        long q = quot128(a1, a0, b0);
+        return q == 0L ? EMPTY_MAG : new long[]{q};
+      }
+      long q1 = Long.divideUnsigned(a1, b0);
+      long r1 = a1 - q1 * b0;
+      long q0 = quot128(r1, a0, b0);
+      return new long[]{q0, q1};
+    }
+    // bn == 2, an == 2: the quotient fits one limb.
+    if (Long.compareUnsigned(a1, b1) < 0
+        || (a1 == b1 && Long.compareUnsigned(a0, b0) < 0)) {
+      return EMPTY_MAG;
+    }
+    long q = div22(a1, a0, b1, b0);
+    return q == 0L ? EMPTY_MAG : new long[]{q};
+  }
+
+  /**
+   * W26B: trimmed remainder magnitude of {@code (a1:a0) % (b1:b0)}, or
+   * {@code null} on the same fallback shapes as {@link #quotMagSmall}.
+   * The result array is exact-size (empty means zero) and becomes the
+   * result backing; no other array is allocated.
+   */
+  private static long[] remMagSmall(long a1, long a0, int an, long b1, long b0, int bn) {
+    if (bn <= 0 || bn > 2 || an > 2) {
+      return null;
+    }
+    if (an < bn) {
+      return dupMagSmall(a1, a0, an);
+    }
+    if (bn == 1) {
+      if (b0 == 0L) {
+        return null;
+      }
+      if (an == 1) {
+        if (Long.compareUnsigned(a0, b0) < 0) {
+          return new long[]{a0};
+        }
+        long r = Long.remainderUnsigned(a0, b0);
+        return r == 0L ? EMPTY_MAG : new long[]{r};
+      }
+      long q;
+      if (Long.compareUnsigned(a1, b0) < 0) {
+        q = quot128(a1, a0, b0);
+      } else {
+        long q1 = Long.divideUnsigned(a1, b0);
+        q = quot128(a1 - q1 * b0, a0, b0);
+      }
+      long r = a0 - q * b0;
+      return r == 0L ? EMPTY_MAG : new long[]{r};
+    }
+    // bn == 2, an == 2.
+    if (Long.compareUnsigned(a1, b1) < 0
+        || (a1 == b1 && Long.compareUnsigned(a0, b0) < 0)) {
+      return dupMagSmall(a1, a0, an);
+    }
+    long q = div22(a1, a0, b1, b0);
+    // r = u - q*v, exact (div22 is exact, so q*v <= u), in pure longs.
+    long p0 = q * b0;
+    long p0h = Math.unsignedMultiplyHigh(q, b0);
+    long p1l = q * b1;
+    long p1h = Math.unsignedMultiplyHigh(q, b1);
+    long pmid = p0h + p1l;
+    long carry = Long.compareUnsigned(pmid, p0h) < 0 ? 1L : 0L;
+    if (p1h + carry != 0L) {
+      return null; // Unreachable: exact q keeps q*v below 2^128.
+    }
+    long r0 = a0 - p0;
+    long bor = Long.compareUnsigned(a0, p0) < 0 ? 1L : 0L;
+    long r1 = a1 - pmid - bor;
+    if (r1 != 0L) {
+      return new long[]{r0, r1};
+    }
+    return r0 == 0L ? EMPTY_MAG : new long[]{r0};
+  }
+
+  /** W26B: exact-size copy of a trimmed ≤2-limb magnitude (u < v leg). */
+  private static long[] dupMagSmall(long a1, long a0, int an) {
+    if (an >= 2) {
+      return new long[]{a0, a1};
+    }
+    if (an == 1) {
+      return new long[]{a0};
+    }
+    return EMPTY_MAG;
+  }
+
+  /**
+   * W26B: exact small division of caller-owned limb arrays (the
+   * {@code Rational} {@code :%} reduction and {@code integerLcm} legs).
+   * Returns the exact-size quotient backing when both sides fit 2
+   * effective limbs <em>and</em> the division is exact, else {@code null}
+   * (the caller keeps {@link #quotRemMag}, which re-verifies exactness
+   * the same way). Reads only; allocates only exact-size result
+   * backings.
+   */
+  private static long[] divExactSmall(long[] u, int un, long[] v, int vn) {
+    int ue = effectiveLength(u, un);
+    int ve = effectiveLength(v, vn);
+    if (ue > 2 || ve > 2 || ve == 0) {
+      return null;
+    }
+    long a1 = ue > 1 ? u[1] : 0L;
+    long a0 = ue > 0 ? u[0] : 0L;
+    long b1 = ve > 1 ? v[1] : 0L;
+    long[] qm = quotMagSmall(a1, a0, ue, b1, v[0], ve);
+    long[] rm = remMagSmall(a1, a0, ue, b1, v[0], ve);
+    if (qm == null || rm == null || rm.length != 0) {
+      return null;
+    }
+    return qm;
+  }
+
+  /** W26B: small magnitude plus one (the flooring quotient adjustment). */
+  private static long[] addOneSmall(long[] qm) {
+    if (qm.length == 0) {
+      return new long[]{1L};
+    }
+    if (qm.length == 1) {
+      long s = qm[0] + 1L;
+      return s == 0L ? new long[]{0L, 1L} : new long[]{s};
+    }
+    long s0 = qm[0] + 1L;
+    if (s0 != 0L) {
+      return new long[]{s0, qm[1]};
+    }
+    long s1 = qm[1] + 1L;
+    return s1 == 0L ? new long[]{s0, s1, 1L} : new long[]{s0, s1};
+  }
+
+  /**
+   * W26B: small {@code |b| - r} for the flooring remainder adjustment
+   * ({@code 0 < r < |b|}, both ≤ 2 limbs) in pure longs. Allocates only
+   * the exact-size result backing.
+   */
+  private static long[] subMagSmall(long b1, long b0, int bn, long[] rm) {
+    long r0 = rm.length > 0 ? rm[0] : 0L;
+    long r1 = rm.length > 1 ? rm[1] : 0L;
+    long d0 = b0 - r0;
+    if (bn == 1) {
+      return d0 == 0L ? EMPTY_MAG : new long[]{d0};
+    }
+    long bor = Long.compareUnsigned(b0, r0) < 0 ? 1L : 0L;
+    long d1 = b1 - r1 - bor;
+    if (d1 != 0L) {
+      return new long[]{d0, d1};
+    }
+    return d0 == 0L ? EMPTY_MAG : new long[]{d0};
+  }
+
   /**
    * {@code bigNatRemWord#}: unsigned remainder; {@code false} on a zero
    * divisor so STG runs {@code raiseDivZero}.
@@ -2477,6 +2718,17 @@ public final class BigNatOps {
       f.r[0] = ZERO;
       return true;
     }
+    // W26B: 1-2 limb scalar quotient in pure registers (no long[][]).
+    int ae = effLen(av, nLimbs(av));
+    int be = effLen(bv, nLimbs(bv));
+    if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
+      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      if (qm != null) {
+        f.r[0] = pack(qm, qm.length);
+        return true;
+      }
+    }
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
@@ -2526,6 +2778,17 @@ public final class BigNatOps {
       }
       f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
+    }
+    // W26B: 1-2 limb scalar remainder in pure registers (no long[][]).
+    int ae = effLen(av, nLimbs(av));
+    int be = effLen(bv, nLimbs(bv));
+    if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
+      long[] rm = remMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      if (rm != null) {
+        f.r[0] = rm.length == 0 ? ZERO : pack(rm, rm.length);
+        return true;
+      }
     }
     int an = nLimbs(av);
     if (an <= 4 && bn <= 4) {
@@ -2583,6 +2846,20 @@ public final class BigNatOps {
       f.r[0] = pack(q, q.length);
       f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
+    }
+    // W26B: 1-2 limb scalar quotient+remainder in pure registers.
+    int ae = effLen(av, nLimbs(av));
+    int be = effLen(bv, nLimbs(bv));
+    if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
+      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      long[] rm = remMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
+      if (qm != null && rm != null) {
+        f.r[0] = pack(qm, qm.length);
+        f.r[1] = rm.length == 0 ? ZERO : pack(rm, rm.length);
+        return true;
+      }
     }
     int an = nLimbs(av);
     if (an <= 4 && bn <= 4) {
@@ -5013,6 +5290,181 @@ public final class BigNatOps {
   }
 
   /**
+   * W26B: effective magnitude limb count of a validated {@code Integer}
+   * {@link Con} (0 for a zero magnitude, which the callers exclude before
+   * reaching here), or {@code -1} when the magnitude exceeds 2 effective
+   * limbs (the caller keeps the {@code long[][]} Knuth leg). No
+   * allocation.
+   */
+  private static int scalarAn(Con c) {
+    if (c instanceof Con.W1) {
+      return 1;
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      int eff = effLen(ba, ba.length() >>> 3);
+      return eff > 2 ? -1 : eff;
+    }
+    return -1;
+  }
+
+  /**
+   * W26B: unsigned magnitude limb {@code i} of a validated {@code Integer}
+   * {@link Con} (0 past the backing). Reads straight from the
+   * {@code ByteArray} backing for {@code IP}/{@code IN} and folds the
+   * sign for {@code IS}; no {@code magLimbsCons} copy, no allocation.
+   */
+  private static long scalarLimb(Con c, int i) {
+    if (c instanceof Con.W1 w) {
+      if (i != 0) {
+        return 0L;
+      }
+      long x = w.w0;
+      return x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      return i < (ba.length() >>> 3) ? ba.readInt64(i << 3) : 0L;
+    }
+    return 0L;
+  }
+
+  /**
+   * W26B: allocation-free 1-2 limb truncating divide for the zero-box
+   * {@code Integer} legs. Answers the same {@code [quot, rem]} pair as
+   * {@link #truncKnuthCon} (same signs, same canonical packing, same
+   * commit/charge discipline), or {@code null} when either magnitude
+   * exceeds 2 effective limbs, so the caller keeps {@link #quotRemMag}.
+   * Magnitudes divide in pure registers via {@link #quotMagSmall} /
+   * {@link #remMagSmall}; {@code IS}-fittable results pack via
+   * {@link #boxIS} with no array at all, wider results via one exact-size
+   * result backing each.
+   */
+  private static Con[] truncKnuthScalarCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (aSign == 0 || bSign == 0) {
+      return null;
+    }
+    int an = scalarAn(a);
+    int bn = scalarAn(b);
+    if (an < 0 || bn < 0) {
+      return null;
+    }
+    long[] qm = quotMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an,
+        scalarLimb(b, 1), scalarLimb(b, 0), bn);
+    long[] rm = remMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an,
+        scalarLimb(b, 1), scalarLimb(b, 0), bn);
+    if (qm == null || rm == null) {
+      return null;
+    }
+    int qs = qm.length == 0 ? 0 : (aSign == bSign ? 1 : -1);
+    int rs = rm.length == 0 ? 0 : aSign;
+    Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qm, infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, rm, infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
+   * W26B: allocation-free 1-2 limb flooring divide for the zero-box
+   * {@code Integer} legs. Same contract as {@link #floorKnuthCon}:
+   * differing signs with a non-zero remainder push the quotient one
+   * further from zero and wrap the remainder around {@code |b|}, all in
+   * pure registers ({@link #addOneSmall} / {@link #subMagSmall}).
+   */
+  private static Con[] floorKnuthScalarCon(Fiber f, Con a, Con b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int aSign = intSignOfValid(a);
+    int bSign = intSignOfValid(b);
+    if (aSign == 0 || bSign == 0) {
+      return null;
+    }
+    int an = scalarAn(a);
+    int bn = scalarAn(b);
+    if (an < 0 || bn < 0) {
+      return null;
+    }
+    long b1 = scalarLimb(b, 1);
+    long b0 = scalarLimb(b, 0);
+    long[] qm = quotMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an, b1, b0, bn);
+    long[] rm = remMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an, b1, b0, bn);
+    if (qm == null || rm == null) {
+      return null;
+    }
+    int qs;
+    int rs;
+    if (rm.length == 0 || aSign == bSign) {
+      qs = qm.length == 0 ? 0 : (aSign == bSign ? 1 : -1);
+      rs = rm.length == 0 ? 0 : aSign;
+    } else {
+      qm = addOneSmall(qm);
+      rm = subMagSmall(b1, b0, bn, rm);
+      qs = -1;
+      rs = bSign;
+    }
+    Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qm, infoIS, infoIP, infoIN) : null;
+    Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, rm, infoIS, infoIP, infoIN) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
+   * W26B: allocation-free 1-2 limb unsigned divide for the
+   * {@code Natural} legs. Same contract as {@link #natKnuth} (zero
+   * magnitudes and oversized shapes return {@code null} to the same
+   * fallback legs), packed via {@link #packUnsignedLimbs}.
+   */
+  private static Con[] natKnuthScalarCon(Fiber f, Con a, Con b, int need,
+      Info infoNS, Info infoNB) {
+    long a0;
+    long a1;
+    int an;
+    if (a instanceof Con.W1 w) {
+      if (w.w0 == 0L) {
+        return null;
+      }
+      a0 = w.w0;
+      a1 = 0L;
+      an = 1;
+    } else if (a instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      an = effLen(ba, ba.length() >>> 3);
+      if (an == 0 || an > 2) {
+        return null;
+      }
+      a0 = ba.readInt64(0);
+      a1 = an > 1 ? ba.readInt64(8) : 0L;
+    } else {
+      return null;
+    }
+    long b0;
+    long b1;
+    int bn;
+    if (b instanceof Con.W1 w) {
+      if (w.w0 == 0L) {
+        return null;
+      }
+      b0 = w.w0;
+      b1 = 0L;
+      bn = 1;
+    } else if (b instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      bn = effLen(ba, ba.length() >>> 3);
+      if (bn == 0 || bn > 2) {
+        return null;
+      }
+      b0 = ba.readInt64(0);
+      b1 = bn > 1 ? ba.readInt64(8) : 0L;
+    } else {
+      return null;
+    }
+    long[] qm = quotMagSmall(a1, a0, an, b1, b0, bn);
+    long[] rm = remMagSmall(a1, a0, an, b1, b0, bn);
+    if (qm == null || rm == null) {
+      return null;
+    }
+    Con q = (need & NEED_Q) != 0 ? packUnsignedLimbs(f, qm, infoNS, infoNB) : null;
+    Con r = (need & NEED_R) != 0 ? packUnsignedLimbs(f, rm, infoNS, infoNB) : null;
+    return new Con[]{q, r};
+  }
+
+  /**
    * W10-3: truncating Knuth leg for {@code quot}/{@code rem}/
    * {@code quotRem}: exact {@code (qMag, rMag)} of {@code |a| / |b|} with
    * the truncation sign rules ({@code q} takes the operands' sign agreement,
@@ -5334,6 +5786,11 @@ public final class BigNatOps {
     if (bSign == 0 || aSign == 0) {
       return null;
     }
+    // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
+    Con[] scalar = truncKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    if (scalar != null) {
+      return scalar;
+    }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
     if (ma.length > QUOTREM_LIMB_CAP || mb.length > QUOTREM_LIMB_CAP) {
@@ -5353,6 +5810,11 @@ public final class BigNatOps {
     int bSign = intSignOfValid(b);
     if (bSign == 0 || aSign == 0) {
       return null;
+    }
+    // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
+    Con[] scalar = floorKnuthScalarCon(f, a, b, need, infoIS, infoIP, infoIN);
+    if (scalar != null) {
+      return scalar;
     }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
@@ -6021,6 +6483,13 @@ public final class BigNatOps {
       long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
+        // W26B: 1-2 limb exact quotients divide in pure registers.
+        long[] small = divExactSmall(ma, ma.length, g, g.length);
+        if (small != null) {
+          f.r[0] = packSignedLimbs(f, 1,
+              mulLimbs(small, small.length, mb, mb.length), infoIS, infoIP, infoIN);
+          return true;
+        }
         long[][] qr = quotRemMag(ma, ma.length, g, g.length);
         // qr[0] = |a|/gcd, exact. W12-3: the multiply is unbounded
         // pure-limb, so no schoolbook cap gates it.
@@ -6803,8 +7272,11 @@ public final class BigNatOps {
             toBigInteger(pack(mn, ne)).gcd(toBigInteger(pack(md, de)))));
       }
       int ge = effectiveLength(gg, gg.length);
-      qn = quotRemMag(mn, ne, gg, ge)[0];
-      qd = quotRemMag(md, de, gg, ge)[0];
+      // W26B: 1-2 limb exact quotients divide in pure registers.
+      long[] smallN = divExactSmall(mn, ne, gg, ge);
+      qn = smallN == null ? quotRemMag(mn, ne, gg, ge)[0] : smallN;
+      long[] smallD = divExactSmall(md, de, gg, ge);
+      qd = smallD == null ? quotRemMag(md, de, gg, ge)[0] : smallD;
     } else {
       BigInteger bign = toBigInteger(pack(mn, ne));
       BigInteger bigd = toBigInteger(pack(md, de));
@@ -6986,6 +7458,12 @@ public final class BigNatOps {
       f.r[0] = s[0];
       return true;
     }
+    // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
+    Con[] sc = natKnuthScalarCon(f, ca, cb, NEED_Q, infoNS, infoNB);
+    if (sc != null) {
+      f.r[0] = sc[0];
+      return true;
+    }
     Con[] k = natKnuth(f, va, vb, NEED_Q, infoNS, infoNB);
     if (k != null) {
       f.r[0] = k[0];
@@ -7026,6 +7504,12 @@ public final class BigNatOps {
     Con[] s = natDivShort(f, va, vb, NEED_R, infoNS, infoNB);
     if (s != null) {
       f.r[0] = s[1];
+      return true;
+    }
+    // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
+    Con[] sc = natKnuthScalarCon(f, ca, cb, NEED_R, infoNS, infoNB);
+    if (sc != null) {
+      f.r[0] = sc[1];
       return true;
     }
     Con[] k = natKnuth(f, va, vb, NEED_R, infoNS, infoNB);
@@ -7073,6 +7557,13 @@ public final class BigNatOps {
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
+      return true;
+    }
+    // W26B: 1-2 limb magnitudes divide in pure registers (no long[][]).
+    Con[] sc = natKnuthScalarCon(f, ca, cb, NEED_Q | NEED_R, infoNS, infoNB);
+    if (sc != null) {
+      f.r[0] = sc[0];
+      f.r[1] = sc[1];
       return true;
     }
     Con[] k = natKnuth(f, va, vb, NEED_Q | NEED_R, infoNS, infoNB);
@@ -7182,6 +7673,13 @@ public final class BigNatOps {
       long[] g = gcdLimbsPure(ma, ma.length, mb, mb.length);
       if (g != null && g.length != 0
           && ma.length <= QUOTREM_LIMB_CAP && g.length <= QUOTREM_LIMB_CAP) {
+        // W26B: 1-2 limb exact quotients divide in pure registers.
+        long[] small = divExactSmall(ma, ma.length, g, g.length);
+        if (small != null) {
+          f.r[0] = packUnsignedLimbs(f,
+              mulLimbs(small, small.length, mb, mb.length), infoNS, infoNB);
+          return true;
+        }
         long[][] qr = quotRemMag(ma, ma.length, g, g.length);
         // W12-3: the multiply is unbounded pure-limb, so no cap gates it.
         if (qr[1].length == 0) {

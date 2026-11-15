@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Json;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Wave 26B cold-arm outlining: cure the {@code +28%} Graal compile cliff on
+ * giant generated methods.
+ *
+ * <p>Root cause: {@code alg}/{@code prim} mega-cases (many arms or heavy arm
+ * bodies, as in {@code puzzle}, {@code simple}, {@code rewrite},
+ * {@code parstof}, {@code anna}) lower every arm inline into a single
+ * {@code b<N>} / {@code b<N>$direct} method of {@code 2,500-8,000} bytecode
+ * bytes, forcing JVMCI/libgraal to spend {@code +1.5s to +3.9s} per fork
+ * compiling huge IR graphs on short CLI runs.
+ *
+ * <p>This pass runs once per compilation (from the {@link Codegen}
+ * constructor, right after the source-location rewrite and before entry
+ * labels, purity, and emission, so every downstream pass sees the lifted
+ * document). When an {@code alg}/{@code prim} case has many arms
+ * ({@value #MIN_ARMS} or more) or exceeds a clean inline weight budget
+ * ({@value #CASE_WEIGHT_BUDGET} AST nodes), each heavy arm (at or above
+ * {@value #ARM_OUTLINE_MIN_WEIGHT} nodes) is lifted into a fresh
+ * module-local function {@code <fun>$arm<case>_<arm>} taking the case
+ * binder plus the pattern binders plus any enclosing value locals as
+ * parameters, and the arm is replaced by a saturated call. The hot switch
+ * dispatch keeps only the tag switch, field reads, and calls, so the
+ * entry method stays compact (below C2 {@code HugeMethodLimit} and the
+ * {@code <800B} dispatch budget the Wave 26B check pins), while each arm
+ * compiles to its own ordinary {@code b<N>} / {@code b<N>$direct} methods.
+ *
+ * <p>Soundness: a lifted arm is an ordinary function call, so the existing
+ * call/return machinery (explicit frames, {@code Abi} status returns,
+ * {@code INV-STACK-001..005}, suspension and async-unwind paths) applies
+ * unchanged; {@link ghcjvm.rts.Loader} accepts the emitted methods because
+ * they are ordinary entry blocks. Lifting is fail-closed: an arm is kept
+ * inline unless every free reference is a pattern binder, the case binder,
+ * an enclosing plain value local, or a module-global/imported key; arms
+ * referencing join points ({@code noEscape} local closures, which are
+ * block labels rather than values), exceeding the register budget, or
+ * tripping trial admission stay inline. Small arms stay inline so the
+ * hot dispatch keeps direct-threaded shape.
+ *
+ * <p>Kill switch: {@code -Dghcjvm.codegen.outlineColdArms=false} disables
+ * the rewrite (default {@code true}).
+ */
+public final class ColdArmOutlining {
+  private ColdArmOutlining() {}
+
+  /** Minimum alternatives for a case to qualify by arm count. */
+  public static final int MIN_ARMS = 8;
+
+  /** Case AST weight that qualifies regardless of arm count. */
+  public static final int CASE_WEIGHT_BUDGET = 400;
+
+  /** Arms at or above this weight are outlined from a qualifying case. */
+  public static final int ARM_OUTLINE_MIN_WEIGHT = 24;
+
+  /** Outcome of the rewrite: the (possibly unchanged) document plus added binds. */
+  public record Result(Doc doc, List<Bind> added) {}
+
+  /**
+   * Rewrite {@code doc}, lifting heavy arms of mega-cases into fresh
+   * top-level functions. Returns the input document unchanged when the
+   * kill switch is off or nothing qualifies. Added binds are trial-admitted
+   * and any refused lift is dropped (the arm stays inline), iterating to a
+   * fixpoint; a persistent failure returns the original document.
+   */
+  public static Result rewrite(Doc doc, Admission admission, Predicate<Ident> substituted) {
+    if (!Codegen.outlineColdArms()) {
+      return new Result(doc, List.of());
+    }
+    Set<String> excluded = new LinkedHashSet<>();
+    for (int round = 0; round < 4; round++) {
+      Result attempt = rewriteOnce(doc, admission, substituted, excluded);
+      if (attempt.added().isEmpty()) {
+        return attempt;
+      }
+      Admission probe = admission.withOverlay(Map.of(doc.module(), attempt.doc()));
+      List<String> refused = new ArrayList<>();
+      for (Bind b : attempt.added()) {
+        Admission.Verdict v;
+        try {
+          v = probe.admitBind(attempt.doc(), b);
+        } catch (RuntimeException e) {
+          v = null;
+        }
+        if (v == null || v.refusal() != null) {
+          refused.add(b.binder().id().name());
+        }
+      }
+      if (refused.isEmpty()) {
+        return attempt;
+      }
+      excluded.addAll(refused);
+    }
+    return new Result(doc, List.of());
+  }
+
+  /**
+   * Admit the added binds and merge their verdicts into the base map (the
+   * {@link Codegen} constructor pattern for synthetic bindings). Call only
+   * with a {@link Result} whose binds trial-admitted cleanly.
+   */
+  public static Map<String, Admission.Verdict> extendVerdicts(
+      Admission adm, Doc fixed, List<Bind> added, Map<String, Admission.Verdict> base) {
+    Map<String, Admission.Verdict> out = new HashMap<>(base);
+    for (Bind b : added) {
+      out.put(b.binder().id().key(), adm.admitBind(fixed, b));
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ one round
+
+  private static final class Ctx {
+    final Doc doc;
+    final Admission admission;
+    final Predicate<Ident> substituted;
+    final Set<String> topKeys = new LinkedHashSet<>();
+    final Set<String> ctorKeys = new LinkedHashSet<>();
+    final Set<String> excluded;
+    final List<Bind> added = new ArrayList<>();
+    final Set<String> addedKeys = new LinkedHashSet<>();
+    String funName = "";
+    String funCcs = "none";
+    int caseSeq;
+
+    Ctx(Doc doc, Admission admission, Predicate<Ident> substituted, Set<String> excluded) {
+      this.doc = doc;
+      this.admission = admission;
+      this.substituted = substituted;
+      this.excluded = excluded;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            topKeys.add(b.binder().id().key());
+          }
+        } else if (item instanceof Jstg.StringItem s) {
+          topKeys.add(s.binder().id().key());
+        }
+      }
+      for (Map.Entry<String, Jstg.Constructor> e : doc.constructors().entrySet()) {
+        ctorKeys.add(e.getKey());
+        if (e.getValue() != null && e.getValue().id() != null) {
+          ctorKeys.add(e.getValue().id().key());
+        }
+      }
+    }
+
+    boolean global(Ident id) {
+      if (id == null) {
+        return false;
+      }
+      if (topKeys.contains(id.key()) || addedKeys.contains(id.key())
+          || ctorKeys.contains(id.key())) {
+        return true;
+      }
+      try {
+        return admission.top(id) != null;
+      } catch (RuntimeException e) {
+        return false;
+      }
+    }
+  }
+
+  private static Result rewriteOnce(
+      Doc doc, Admission admission, Predicate<Ident> substituted, Set<String> excluded) {
+    Ctx ctx = new Ctx(doc, admission, substituted, excluded);
+    List<Item> items = new ArrayList<>(doc.bindings().size() + 1);
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>(g.binds().size());
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl && !substituted.test(b.binder().id())) {
+            ctx.funName = b.binder().id().name();
+            ctx.funCcs = cl.ccs();
+            ctx.caseSeq = 0;
+            Map<String, Binder> env = new LinkedHashMap<>();
+            for (Binder a : cl.args()) {
+              env.put(a.id().key(), a);
+            }
+            Expr nb = rewriteExpr(cl.body(), env, Set.of(), ctx);
+            if (nb != cl.body()) {
+              binds.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                  cl.free(), cl.args(), nb, cl.typeReps(), cl.deadEnd())));
+            } else {
+              binds.add(b);
+            }
+          } else {
+            binds.add(b);
+          }
+        }
+        items.add(binds.equals(g.binds()) ? item
+            : new BindGroup(g.rec(), List.copyOf(binds)));
+      } else {
+        items.add(item);
+      }
+    }
+    if (ctx.added.isEmpty()) {
+      return new Result(doc, List.of());
+    }
+    items.add(new BindGroup(false, List.copyOf(ctx.added)));
+    return new Result(new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface()),
+        List.copyOf(ctx.added));
+  }
+
+  // ------------------------------------------------------------ traversal
+
+  private static Expr rewriteExpr(Expr e, Map<String, Binder> env, Set<String> joins, Ctx ctx) {
+    switch (e) {
+      case LitE ignored -> {
+        return e;
+      }
+      case App ignored -> {
+        return e;
+      }
+      case ConE ignored -> {
+        return e;
+      }
+      case OpE ignored -> {
+        return e;
+      }
+      case TickE t -> {
+        Expr nb = rewriteExpr(t.body(), env, joins, ctx);
+        return nb == t.body() ? e : new TickE(t.tick(), nb);
+      }
+      case LetE l -> {
+        Map<String, Binder> inner = new LinkedHashMap<>(env);
+        Set<String> innerJoins = joins;
+        for (Bind b : l.binds()) {
+          inner.put(b.binder().id().key(), b.binder());
+          if (l.noEscape() && b.rhs() instanceof Closure) {
+            if (innerJoins == joins) {
+              innerJoins = new LinkedHashSet<>(joins);
+            }
+            innerJoins.add(b.binder().id().key());
+          }
+        }
+        List<Bind> nbinds = new ArrayList<>(l.binds().size());
+        boolean dirty = false;
+        for (Bind b : l.binds()) {
+          Rhs rhs = b.rhs();
+          if (rhs instanceof Closure cl) {
+            Map<String, Binder> cenv = new LinkedHashMap<>(inner);
+            for (Binder a : cl.args()) {
+              cenv.put(a.id().key(), a);
+            }
+            Expr nb = rewriteExpr(cl.body(), cenv, innerJoins, ctx);
+            if (nb != cl.body()) {
+              rhs = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
+                  nb, cl.typeReps(), cl.deadEnd());
+              dirty = true;
+            }
+          }
+          nbinds.add(dirty && rhs != b.rhs() ? new Bind(b.binder(), rhs) : b);
+        }
+        Expr nb = rewriteExpr(l.body(), inner, innerJoins, ctx);
+        if (nb != l.body()) {
+          dirty = true;
+        }
+        if (!dirty) {
+          return e;
+        }
+        return new LetE(l.noEscape(), l.rec(), List.copyOf(nbinds), nb);
+      }
+      case CaseE c -> {
+        Expr ns = rewriteExpr(c.scrut(), env, joins, ctx);
+        Map<String, Binder> armBase = new LinkedHashMap<>(env);
+        armBase.put(c.binder().id().key(), c.binder());
+        List<Alt> nalts = new ArrayList<>(c.alts().size());
+        boolean dirty = ns != c.scrut();
+        for (Alt a : c.alts()) {
+          Map<String, Binder> aenv = new LinkedHashMap<>(armBase);
+          for (Binder b : a.binders()) {
+            aenv.put(b.id().key(), b);
+          }
+          Expr nr = rewriteExpr(a.rhs(), aenv, joins, ctx);
+          if (nr != a.rhs()) {
+            dirty = true;
+          }
+          nalts.add(nr == a.rhs() ? a
+              : new Alt(a.c(), a.con(), a.lit(), a.binders(), nr));
+        }
+        CaseE nc = dirty || ns != c.scrut()
+            ? new CaseE(ns, c.binder(), c.altType(), List.copyOf(nalts)) : c;
+        return maybeLift(nc, env, joins, ctx);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ lifting
+
+  private static Expr maybeLift(CaseE c, Map<String, Binder> enclosing, Set<String> joins, Ctx ctx) {
+    String t = c.altType().t();
+    if (!t.equals("alg") && !t.equals("prim")) {
+      return c;
+    }
+    int n = c.alts().size();
+    if (n < MIN_ARMS && weight(c) <= CASE_WEIGHT_BUDGET) {
+      return c;
+    }
+    int seq = ctx.caseSeq++;
+    List<Alt> out = new ArrayList<>(n);
+    boolean lifted = false;
+    for (int i = 0; i < n; i++) {
+      Alt a = c.alts().get(i);
+      if (weight(a.rhs()) < ARM_OUTLINE_MIN_WEIGHT
+          || ctx.excluded.contains(liftName(ctx.funName, seq, i))) {
+        out.add(a);
+        continue;
+      }
+      Bind lift = tryLift(ctx, seq, i, c.binder(), a, enclosing, joins);
+      if (lift == null) {
+        out.add(a);
+        continue;
+      }
+      ctx.added.add(lift);
+      ctx.addedKeys.add(lift.binder().id().key());
+      out.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
+          new App(lift.binder().id(), callArgs(lift))));
+      lifted = true;
+    }
+    if (!lifted) {
+      return c;
+    }
+    return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(out));
+  }
+
+  private static String liftName(String fun, int seq, int arm) {
+    return fun + "$arm" + seq + "_" + arm;
+  }
+
+  private static List<Arg> callArgs(Bind lift) {
+    List<Arg> args = new ArrayList<>();
+    for (Binder p : ((Closure) lift.rhs()).args()) {
+      args.add(new VarArg(p.id()));
+    }
+    return List.copyOf(args);
+  }
+
+  /**
+   * Build the lifted function for one heavy arm, or {@code null} to keep
+   * the arm inline. Parameters are the case binder, the pattern binders,
+   * then any enclosing value locals the arm references (sorted by key).
+   */
+  private static Bind tryLift(Ctx ctx, int seq, int arm, Binder caseBinder, Alt a,
+      Map<String, Binder> enclosing, Set<String> joins) {
+    Set<String> armKeys = new LinkedHashSet<>();
+    armKeys.add(caseBinder.id().key());
+    for (Binder b : a.binders()) {
+      armKeys.add(b.id().key());
+    }
+    Map<String, Ident> refs = new LinkedHashMap<>();
+    freeIdents(a.rhs(), Set.of(), refs);
+    List<Binder> params = new ArrayList<>();
+    params.add(new Binder(caseBinder.id(), caseBinder.reps(), false));
+    for (Binder b : a.binders()) {
+      params.add(new Binder(b.id(), b.reps(), false));
+    }
+    List<String> extra = new ArrayList<>();
+    for (Map.Entry<String, Ident> ref : refs.entrySet()) {
+      String key = ref.getKey();
+      if (armKeys.contains(key)) {
+        continue;
+      }
+      if (joins.contains(key)) {
+        return null;
+      }
+      Binder outer = enclosing.get(key);
+      if (outer == null) {
+        if (!ctx.global(ref.getValue())) {
+          return null;
+        }
+        continue;
+      }
+      extra.add(key);
+    }
+    extra.sort(String::compareTo);
+    for (String key : extra) {
+      Binder outer = enclosing.get(key);
+      params.add(new Binder(outer.id(), outer.reps(), false));
+    }
+    // Register budget: the lifted entry must fit the register banks.
+    int words = 0;
+    int refsCount = 0;
+    for (Binder p : params) {
+      for (Rep r : p.reps()) {
+        if (r.isRef()) {
+          refsCount++;
+        } else {
+          words++;
+        }
+      }
+    }
+    if (words > Abi.REGISTER_CAPACITY || refsCount > Abi.REGISTER_CAPACITY) {
+      return null;
+    }
+    String name = liftName(ctx.funName, seq, arm);
+    if (ctx.excluded.contains(name) || ctx.addedKeys.contains(name)
+        || ctx.topKeys.contains(name)) {
+      return null;
+    }
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", ctx.doc.module());
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", ctx.doc.unit());
+    Ident id = new Ident(Json.render(m), "binding", ctx.doc.unit(), ctx.doc.module(),
+        "v", name, null, 0);
+    ctx.topKeys.add(id.key());
+    return new Bind(new Binder(id, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", ctx.funCcs, List.of(), List.copyOf(params),
+            a.rhs(), null, false));
+  }
+
+  // ------------------------------------------------------------ analysis
+
+  /** Saturated AST node count for weight budgets. */
+  static int weight(Expr e) {
+    return weightExpr(e, 0);
+  }
+
+  private static int weightExpr(Expr e, int acc) {
+    if (acc > CASE_WEIGHT_BUDGET * 4) {
+      return acc;
+    }
+    switch (e) {
+      case LitE ignored -> {
+        return acc + 1;
+      }
+      case App a -> {
+        return acc + 1 + a.args().size();
+      }
+      case ConE c -> {
+        return acc + 1 + c.args().size();
+      }
+      case OpE o -> {
+        return acc + 1 + o.args().size();
+      }
+      case TickE t -> {
+        return weightExpr(t.body(), acc + 1);
+      }
+      case LetE l -> {
+        int n = acc + 1;
+        for (Bind b : l.binds()) {
+          n = weightRhs(b.rhs(), n);
+        }
+        return weightExpr(l.body(), n);
+      }
+      case CaseE c -> {
+        int n = weightExpr(c.scrut(), acc + 1);
+        for (Alt a : c.alts()) {
+          n = weightExpr(a.rhs(), n + 1);
+        }
+        return n;
+      }
+    }
+  }
+
+  private static int weightRhs(Rhs rhs, int acc) {
+    if (rhs instanceof Closure cl) {
+      return weightExpr(cl.body(), acc + 1);
+    }
+    if (rhs instanceof ConRhs con) {
+      return acc + 1 + con.args().size();
+    }
+    return acc + 1;
+  }
+
+  /**
+   * Free identifier references of {@code e} (keys bound within {@code e}
+   * itself excluded; constructors, labels, and literals contribute
+   * nothing). Bound occurrences inside nested lets/cases/closures are
+   * tracked lexically, mirroring the scopes the emitter resolves.
+   */
+  static void freeIdents(Expr e, Set<String> bound, Map<String, Ident> refs) {
+    switch (e) {
+      case LitE ignored -> {
+      }
+      case App a -> {
+        refId(a.fun(), bound, refs);
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg va) {
+            refId(va.id(), bound, refs);
+          }
+        }
+      }
+      case ConE c -> {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg va) {
+            refId(va.id(), bound, refs);
+          }
+        }
+      }
+      case OpE o -> {
+        for (Arg arg : o.args()) {
+          if (arg instanceof VarArg va) {
+            refId(va.id(), bound, refs);
+          }
+        }
+      }
+      case TickE t -> freeIdents(t.body(), bound, refs);
+      case CaseE c -> {
+        freeIdents(c.scrut(), bound, refs);
+        Set<String> inner = new LinkedHashSet<>(bound);
+        inner.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> ab = new LinkedHashSet<>(inner);
+          for (Binder b : a.binders()) {
+            ab.add(b.id().key());
+          }
+          freeIdents(a.rhs(), ab, refs);
+        }
+      }
+      case LetE l -> {
+        if (l.rec()) {
+          Set<String> inner = new LinkedHashSet<>(bound);
+          for (Bind b : l.binds()) {
+            inner.add(b.binder().id().key());
+          }
+          for (Bind b : l.binds()) {
+            freeRhs(b.rhs(), inner, refs);
+          }
+          freeIdents(l.body(), inner, refs);
+        } else {
+          Set<String> inner = new LinkedHashSet<>(bound);
+          for (Bind b : l.binds()) {
+            freeRhs(b.rhs(), inner, refs);
+            inner.add(b.binder().id().key());
+          }
+          freeIdents(l.body(), inner, refs);
+        }
+      }
+    }
+  }
+
+  private static void freeRhs(Rhs rhs, Set<String> bound, Map<String, Ident> refs) {
+    if (rhs instanceof Closure cl) {
+      Set<String> inner = new LinkedHashSet<>(bound);
+      for (Binder a : cl.args()) {
+        inner.add(a.id().key());
+      }
+      freeIdents(cl.body(), inner, refs);
+    } else if (rhs instanceof ConRhs con) {
+      for (Arg arg : con.args()) {
+        if (arg instanceof VarArg va) {
+          refId(va.id(), bound, refs);
+        }
+      }
+    }
+  }
+
+  private static void refId(Ident id, Set<String> bound, Map<String, Ident> refs) {
+    if (id != null && !bound.contains(id.key())) {
+      refs.putIfAbsent(id.key(), id);
+    }
+  }
+}
