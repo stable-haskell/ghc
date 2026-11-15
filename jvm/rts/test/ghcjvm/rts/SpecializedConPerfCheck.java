@@ -229,26 +229,40 @@ public final class SpecializedConPerfCheck {
   }
 
   /**
-   * Beyond-flat legs stay {@link Con.ConN}: five reference fields, three
-   * word fields plus one reference, and two word fields plus four
-   * references all miss the flat tier and keep exact payloads.
+   * Beyond-flat legs stay {@link Con.ConN}: nine reference fields, three
+   * word fields plus two references, and two word fields plus four
+   * references all miss the flat tier and keep exact payloads, while W25
+   * shapes {@code R5} and {@code W3R1} now land on their flat subclasses.
    */
   private static void connBoundaries() {
     Object a = new Object();
     Object b = new Object();
     Object c = new Object();
     Object d = new Object();
+    // W25: (0,5) and (3,1) are flat R5 and W3R1 now (were ConN); beyond-flat
+    // boundaries (0,9) and (3,2) verify ConN fallback.
     Con r5 = Con.of(40, new Object[] {a, b, c, d, a}, new long[0]);
-    check("conn-r5",
-        r5 instanceof Con.ConN && r5.tag() == 40 && r5.refCount() == 5 && r5.wordCount() == 0
+    check("flat-r5",
+        r5 instanceof Con.R5 && r5.tag() == 40 && r5.refCount() == 5 && r5.wordCount() == 0
             && r5.ref(0) == a && r5.ref(3) == d && r5.ref(4) == a,
-        "R5 missed the ConN fallback: " + r5.getClass());
+        "R5 missed the flat tier: " + r5.getClass());
+    Con r9 = Con.of(43, new Object[] {a, b, c, d, a, b, c, d, a}, new long[0]);
+    check("conn-r9",
+        r9 instanceof Con.ConN && r9.tag() == 43 && r9.refCount() == 9 && r9.wordCount() == 0
+            && r9.ref(0) == a && r9.ref(3) == d && r9.ref(8) == a,
+        "R9 missed the ConN fallback: " + r9.getClass());
     Con w3r1 = Con.of(41, new Object[] {b}, new long[] {1L, 2L, 3L});
-    check("conn-w3r1",
-        w3r1 instanceof Con.ConN && w3r1.tag() == 41 && w3r1.refCount() == 1
+    check("flat-w3r1",
+        w3r1 instanceof Con.W3R1 && w3r1.tag() == 41 && w3r1.refCount() == 1
             && w3r1.wordCount() == 3 && w3r1.ref(0) == b
             && w3r1.word(0) == 1L && w3r1.word(2) == 3L,
-        "W3R1 missed the ConN fallback: " + w3r1.getClass());
+        "W3R1 missed the flat tier: " + w3r1.getClass());
+    Con w3r2 = Con.of(44, new Object[] {a, b}, new long[] {1L, 2L, 3L});
+    check("conn-w3r2",
+        w3r2 instanceof Con.ConN && w3r2.tag() == 44 && w3r2.refCount() == 2
+            && w3r2.wordCount() == 3 && w3r2.ref(0) == a && w3r2.ref(1) == b
+            && w3r2.word(0) == 1L && w3r2.word(2) == 3L,
+        "W3R2 missed the ConN fallback: " + w3r2.getClass());
     Con w2r4 = Con.of(42, new Object[] {a, b, c, d}, new long[] {7L, 8L});
     check("conn-w2r4",
         w2r4 instanceof Con.ConN && w2r4.tag() == 42 && w2r4.refCount() == 4

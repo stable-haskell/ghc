@@ -303,7 +303,22 @@ public sealed class Thunk implements Blocker
     }
     this.info = info;
     this.caf = caf;
-    this.slot0 = canonicalEnv(words, refs);
+    // W27: inlined canonicalEnv (no invokestatic inside <init>) so C2 escape
+    // analysis and Graal PEA see only final-field stores. The array clones
+    // below operate on the caller-owned parameter arrays (never on `this`)
+    // and the array-clone intrinsic carries no global side effect, so the
+    // fresh thunk still does not escape; setEnv* keeps sharing the helper.
+    int nw = words == null ? 0 : words.length;
+    int nr = refs == null ? 0 : refs.length;
+    if (nw == 0 && nr == 0) {
+      this.slot0 = null;
+    } else if (nw == 0 && nr == 1) {
+      this.slot0 = refs[0];
+    } else {
+      long[] w = nw == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
+      Object[] r = nr == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
+      this.slot0 = new Env(w, r);
+    }
     this.stateOrPayload = UNEVAL_SENTINEL;
   }
 
