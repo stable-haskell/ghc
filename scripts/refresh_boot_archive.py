@@ -107,9 +107,17 @@ def refresh(repo_root: Path) -> dict[str, object]:
         tmp_evidence = tmp / "producer-evidence.txt"
         tmp_manifest = tmp / "boot-archive-manifest.json"
 
+        import shlex
+
+        compiler_opts = [
+            tok
+            for tok in shlex.split(os.environ.get("GHC_JVM_COMPILER_JAVA_OPTS", ""))
+            if tok.startswith(("-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-X"))
+        ]
         cmd = [
             str(java_bin),
             "-Xmx1g",
+            *compiler_opts,
             "-cp",
             cp,
             "ghcjvm.compiler.Main",

@@ -395,13 +395,45 @@ def default_cache_dir() -> Path:
     return Path.home() / ".cache" / "ghc-jvm" / "aot"
 
 
-def shared_cache_key(java: str, shared_jar: Path, *, compact: bool) -> str:
-    """Content-hash key binding JDK identity + shared-JAR bytes + headers.
+def _layout_flags(extra_jvm_flags: list[str] | None = None) -> list[str]:
+    """Sorted unique collector / oop-encoding flags that alter CDS/AOT layout.
+
+    HotSpot archives ``UseCompressedOops`` / ``UseCompressedClassPointers`` /
+    collector-specific barrier shapes (e.g. ``-XX:+UseZGC`` disables
+    compressed oops) into the ``.aot`` cache and refuses to map when the
+    runtime collector/pointer mode differs.
+    """
+    selected: set[str] = set()
+    for flag in extra_jvm_flags or []:
+        if not isinstance(flag, str):
+            continue
+        if (
+            (flag.startswith(("-XX:+Use", "-XX:-Use")) and flag.endswith("GC"))
+            or flag.startswith("-Dghcjvm.")
+            or flag in (
+                "-XX:+UseCompressedOops",
+                "-XX:-UseCompressedOops",
+                "-XX:+UseCompressedClassPointers",
+                "-XX:-UseCompressedClassPointers",
+            )
+        ):
+            selected.add(flag)
+    return sorted(selected)
+
+
+def shared_cache_key(
+    java: str,
+    shared_jar: Path,
+    *,
+    compact: bool,
+    extra_jvm_flags: list[str] | None = None,
+) -> str:
+    """Content-hash key binding JDK identity + shared-JAR bytes + headers/GC.
 
     The JDK fingerprint is the full ``java -fullversion`` text (a JDK swap
     resolves to a different, absent key and falls back gracefully); the
-    ``compact`` bit mirrors the ``-XX:+UseCompactObjectHeaders`` polarity
-    used at record/create time.
+    ``compact`` bit mirrors ``-XX:+UseCompactObjectHeaders`` and ``layout``
+    binds any collector/compressed-oops override (such as ``-XX:+UseZGC``).
     """
     import hashlib
 
@@ -409,9 +441,16 @@ def shared_cache_key(java: str, shared_jar: Path, *, compact: bool) -> str:
     if not fingerprint:
         raise ValueError(f"cannot fingerprint JDK for AOT key: {java!r}")
     jar_hash = sha256_file(shared_jar)
-    payload = "\0".join(
-        [SHARED_KEY_DOMAIN, fingerprint, jar_hash, "compact=1" if compact else "compact=0"]
-    )
+    parts = [
+        SHARED_KEY_DOMAIN,
+        fingerprint,
+        jar_hash,
+        "compact=1" if compact else "compact=0",
+    ]
+    layout = _layout_flags(extra_jvm_flags)
+    if layout:
+        parts.append("layout=" + ",".join(layout))
+    payload = "\0".join(parts)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -600,7 +639,7 @@ def ensure_shared_cache(
     """
     extra = list(extra_jvm_flags or [])
     compact = _compact_headers_enabled(extra)
-    key = shared_cache_key(java, shared_jar, compact=compact)
+    key = shared_cache_key(java, shared_jar, compact=compact, extra_jvm_flags=extra)
     aot_path = shared_aot_path(cache_dir, key)
     if _check_aot_usable(aot_path):
         return aot_path
@@ -719,7 +758,7 @@ def resolve_shared_cache(
         return None
     try:
         compact = _compact_headers_enabled(extra)
-        key = shared_cache_key(java, shared_jar, compact=compact)
+        key = shared_cache_key(java, shared_jar, compact=compact, extra_jvm_flags=extra)
     except (ValueError, OSError):
         return None
     candidate = shared_aot_path(cache_dir, key)
@@ -758,6 +797,8 @@ def cached_program_argv(
         # Cache diagnostics to stderr: a graceful-fallback refusal must
         # never pollute the program's byte-exact stdout (verified).
         AOT_LOG_STDERR,
+        "-Xlog:cds=warning:stderr",
+        "-Xlog:aot+*=warning:stderr",
         "-cp", f"{shared_jar}{os.pathsep}{program_jar}",
         f"-Dghcjvm.app.jar={program_jar}",
         main,

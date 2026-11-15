@@ -191,6 +191,12 @@ class SharedCacheKeyTests(unittest.TestCase):
         self.assertEqual(len(k1), 64)
         k3 = leyden.shared_cache_key(java, jar, compact=False)
         self.assertNotEqual(k1, k3)
+        k_zgc = leyden.shared_cache_key(
+            java, jar, compact=True, extra_jvm_flags=["-XX:+UseZGC"]
+        )
+        self.assertNotEqual(
+            k1, k_zgc, "collector/oop-layout change (-XX:+UseZGC) must miss the G1 cache"
+        )
 
     def test_key_follows_jdk_and_jar(self) -> None:
         jar = self.base / "s.jar"

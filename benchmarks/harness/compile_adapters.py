@@ -865,11 +865,21 @@ class FullBackendDriver:
             tmpdir.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
+        import shlex
+
+        compiler_opts: list[str] = []
+        for tok in shlex.split(os.environ.get("GHC_JVM_COMPILER_JAVA_OPTS", "")):
+            if not tok.startswith(("-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-X")):
+                raise CompileRefused(
+                    f"GHC_JVM_COMPILER_JAVA_OPTS refuses unsafe flag: {tok!r}"
+                )
+            compiler_opts.append(tok)
         try:
             self._proc = subprocess.Popen(
                 [
                     self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
                     f"-Djava.io.tmpdir={tmpdir}",
+                    *compiler_opts,
                     "-cp", classpath,
                     "ghcjvm.compiler.UpstreamTestsuiteBatchDriver",
                 ],

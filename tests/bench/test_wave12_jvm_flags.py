@@ -84,6 +84,17 @@ class ParseExtraFlagsTests(unittest.TestCase):
         )
 
 
+    def test_ghcjvm_tuning_flags_accepted(self) -> None:
+        flags = [
+            "-Dghcjvm.codegen.tmc=true",
+            "-Dghcjvm.rts.topCache=true",
+            "-Dghcjvm.tracejit=true",
+            "-Dghcjvm.loader.condySpecialize=false",
+        ]
+        self.assertEqual(runner.validate_jvm_extra_flags(flags), flags)
+        self.assertEqual(nofib.validate_jvm_extra_flags(flags), flags)
+
+
 class ValidateExtraFlagsTests(unittest.TestCase):
     def test_refusals(self) -> None:
         for bad in (
@@ -93,6 +104,9 @@ class ValidateExtraFlagsTests(unittest.TestCase):
             "-javaagent:/tmp/agent.jar",
             "-Xbootclasspath/p:/tmp/evil.jar",
             "-Dfoo=bar",
+            "-Dghcjvm.allowUserFfi=true",
+            "-Dghcjvm.profile=native",
+            "-Dghcjvm.app.jar=/tmp/evil.jar",
             "-XX:OnOutOfMemoryError=/bin/true",
             "-XX:+UseParallelGC -XX:+UseZGC",
             "-XX:NewRatio=1\0",

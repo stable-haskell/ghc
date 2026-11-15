@@ -933,10 +933,23 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
             raise ValueError(
                 f"--jvm-extra-flags refuses jar/classpath injection: {flag!r}"
             )
-        if not (flag.startswith("-X") or flag.startswith("-Djdk.graal.")):
+        if not (
+            flag.startswith("-X")
+            or flag.startswith("-Djdk.graal.")
+            or flag.startswith(
+                (
+                    "-Dghcjvm.codegen.",
+                    "-Dghcjvm.rts.",
+                    "-Dghcjvm.tracejit",
+                    "-Dghcjvm.loader.",
+                    "-Dghcjvm.aot=",
+                    "-Dghcjvm.fastRuntime=",
+                )
+            )
+        ):
             raise ValueError(
-                f"--jvm-extra-flags refuses unsafe flag (want -X* or "
-                f"-Djdk.graal.*): {flag!r}"
+                f"--jvm-extra-flags refuses unsafe flag (want -X*, "
+                f"-Djdk.graal.*, or safe -Dghcjvm.* tuning flag): {flag!r}"
             )
         clean.append(flag)
     return clean
