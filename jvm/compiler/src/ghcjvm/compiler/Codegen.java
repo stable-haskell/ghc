@@ -163,6 +163,20 @@ final class Codegen {
     return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_TAILS_PROPERTY, "true"));
   }
 
+  /**
+   * Wave 26B mega-switch method splitting kill switch (test-only
+   * measurement knob; production default {@code true}). Read at compile
+   * time so the same fixture compiles with and without cold-arm outlining
+   * and the check can report the before/after {@code code_length} delta.
+   * Generated code never names this property (same discipline as
+   * {@link #noPureRecSpeculation}).
+   */
+  static final String OUTLINE_COLD_ARMS_PROPERTY = "ghcjvm.codegen.outlineColdArms";
+
+  static boolean outlineColdArms() {
+    return Boolean.parseBoolean(System.getProperty(OUTLINE_COLD_ARMS_PROPERTY, "true"));
+  }
+
   /** Whether this method's cold tails delegate to {@link HotMethodOutliner}. */
   private static boolean useOutliner(Method m) {
     return m.directLane && outlineColdTails();
@@ -919,13 +933,24 @@ final class Codegen {
       adm = admission.withOverlay(Map.of(fixed.module(), fixed));
       vs = extendVerdictsForSrcLoc(adm, fixed, rewrite.rewritten(), verdicts);
     }
-    this.admission = adm;
-    this.doc = fixed;
-    this.verdicts = vs;
     this.workerSub = workerSub;
     this.planSel = planSel;
     this.collectionSel = collectionSel;
     this.frameSel = frameSel;
+    // Wave 26B: outline cold/heavy switch arms of mega-cases into fresh
+    // module-local functions (compact dispatch, one method per arm). Runs
+    // before entry labels/purity/emission so every pass sees the lifted
+    // document; the overlay and verdicts extend to cover the added binds.
+    ColdArmOutlining.Result outlined =
+        ColdArmOutlining.rewrite(fixed, adm, this::substituted);
+    Doc fixed2 = outlined.doc();
+    if (fixed2 != fixed && !outlined.added().isEmpty()) {
+      adm = adm.withOverlay(Map.of(fixed2.module(), fixed2));
+      vs = ColdArmOutlining.extendVerdicts(adm, fixed2, outlined.added(), vs);
+    }
+    this.admission = adm;
+    this.doc = fixed2;
+    this.verdicts = vs;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
     // D-085: retain the normalized file-literal key set from the fixed
