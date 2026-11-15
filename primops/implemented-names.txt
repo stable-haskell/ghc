@@ -506,6 +506,7 @@ intToInt16#
 intToInt32#
 intToInt64#
 intToInt8#
+integerToStringBytes#
 isByteArrayPinned#
 isByteArrayWeaklyPinned#
 isCurrentThreadBound#

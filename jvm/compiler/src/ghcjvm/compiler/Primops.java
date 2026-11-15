@@ -977,6 +977,14 @@ public final class Primops {
     // is required before canonical materialization in the RTS. Lives
     // under the current hand block per D13.
     registerByteArrayContentsFamily();
+    // SHOWBYTES integerToStringBytes# (W21-5 fold-show fusion box):
+    // any lifted value -> ByteArray# over the ordinary lane ABI
+    // (reference) -> reference; the emitter on ShowBytesFamily calls
+    // ghcjvm.rts.BigNatOps.integerToStringBytesBoxed. The helper never
+    // forces its argument and never returns null (empty means invalid),
+    // so the ordinary emitter path applies. Lives under the current hand
+    // block per D13.
+    registerShowBytesFamily();
     // KEEPALIVE keepAlive# (Goal 0024 alloca-path barrier): kept ref +
     // State# + action over (reference, void, reference) -> reference; the
     // handler on KeepAliveFamily is Codegen-owned (the ordinary emitter
@@ -2036,6 +2044,22 @@ public final class Primops {
     SPECS.put("byteArrayContents#", new Spec(1, 1,
         List.of(Rep.UNLIFTED), List.of(Rep.ADDR),
         need(e, "byteArrayContents#")));
+  }
+
+  /**
+   * SHOWBYTES {@code integerToStringBytes#} (W21-5 fold-show fusion box):
+   * any lifted value (the call site passes an {@code Integer}) to one
+   * {@code ByteArray#} holding the exact ASCII show bytes, or an empty
+   * array for invalid inputs. The kept lane is levity-polymorphic; the
+   * representative here is LIFTED. Pure straight-line lowering with no
+   * park and no control effect: the RTS helper never forces its argument,
+   * so the ordinary emitter path applies (no Codegen-owned dispatch).
+   */
+  private static void registerShowBytesFamily() {
+    Map<String, Emitter> e = new ShowBytesFamily().emitters();
+    SPECS.put("integerToStringBytes#", new Spec(1, 1,
+        List.of(Rep.LIFTED), List.of(Rep.UNLIFTED),
+        need(e, "integerToStringBytes#")));
   }
 
   /**

@@ -152,6 +152,24 @@ public final class ByteArrayOps {
     return indexWord8(asBA(ba), i);
   }
 
+  /**
+   * W21-5: counted-loop-hoisted byte read over a preheader-hoisted {@link
+   * ByteArray.CountedLoopView}. Fast lane: the folded {@code
+   * countedLoopSingleCap} guard plus view bounds prove the {@code words[]}
+   * shift/mask lane exact with zero volatile reads. Any doubt (a hoisted
+   * view from another array, a pinned view, an out-of-range index) falls
+   * through to the exact legacy {@link #indexWord8(ByteArray, long)} body,
+   * preserving bounds diagnostics bit-for-bit.
+   */
+  public static long indexWord8Hoisted(Object ba, ByteArray.CountedLoopView v, long i) {
+    ByteArray a = asBA(ba);
+    if (v != null && ByteArray.countedLoopSingleCap(v) && i >= 0 && i < (long) v.length) {
+      int ii = (int) i;
+      return (v.words[ii >>> 3] >>> ((ii & 7) << 3)) & 0xFFL;
+    }
+    return indexWord8(a, i);
+  }
+
   public static long indexWord8(ByteArray ba, long i) {
     return asBA(ba).readInt8(checkSize(i)) & 0xffL;
   }
@@ -166,6 +184,27 @@ public final class ByteArrayOps {
 
   public static void writeWord8(Object ba, long i, long v) {
     writeWord8(asBA(ba), i, v);
+  }
+
+  /**
+   * W21-5: counted-loop-hoisted byte write over a preheader-hoisted {@link
+   * ByteArray.CountedLoopView}. Fast lane mirrors {@link
+   * #indexWord8Hoisted(Object, ByteArray.CountedLoopView, long)} (plus a
+   * frozen check, since frozen stores refuse); any doubt falls through to
+   * the exact legacy {@link #writeWord8(ByteArray, long, long)} body.
+   */
+  public static void writeWord8Hoisted(
+      Object ba, ByteArray.CountedLoopView v, long i, long val) {
+    ByteArray a = asBA(ba);
+    if (v != null && !a.isFrozen() && ByteArray.countedLoopSingleCap(v)
+        && i >= 0 && i < (long) v.length) {
+      int ii = (int) i;
+      int sh = (ii & 7) << 3;
+      long mask = 0xFFL << sh;
+      v.words[ii >>> 3] = (v.words[ii >>> 3] & ~mask) | ((val & 0xFFL) << sh);
+      return;
+    }
+    writeWord8(a, i, val);
   }
 
   public static void writeWord8(ByteArray ba, long i, long v) {

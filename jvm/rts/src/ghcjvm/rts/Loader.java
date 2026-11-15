@@ -96,6 +96,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/AsyncReq",
       "ghcjvm/rts/AsyncResume",
       "ghcjvm/rts/ByteArray",
+      "ghcjvm/rts/ByteArray$CountedLoopView",
       "ghcjvm/rts/ByteArrayOps",
       "ghcjvm/rts/MutVar",
       "ghcjvm/rts/MVar",

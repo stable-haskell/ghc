@@ -5,11 +5,21 @@ import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_long;
 
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.lang.classfile.CodeBuilder;
@@ -22,6 +32,7 @@ import java.lang.invoke.VarHandle;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * JVM-native fast path for {@code ghc-internal:GHC.Internal.Bignum.BigNat}
@@ -1324,6 +1335,9 @@ final class BigNatIntrinsic {
    * semantics (identical to the per-op fast paths above).
    */
   static boolean isSpeculativeLoopAccum(String fnName) {
+    if (fnName == null) {
+      return false;
+    }
     return switch (fnName) {
       case "integerAdd", "integerSub", "integerMul",
           "integerXor", "integerAnd", "integerOr",
@@ -1337,16 +1351,367 @@ final class BigNatIntrinsic {
    *
    * <p>{@code length (show n)} folds to
    * {@code BigNatOps.integerShowLength(n)} and strict {@code foldl' f z}
-   * char-folds over {@code show (n :: Integer)} fold directly over
-   * {@code BigNatOps.integerToStringBytes(n)} via
-   * {@code BigNatOps.foldShowBytes}, scanning the ASCII {@code byte[]}
-   * without materializing {@code Con.R2} {@code (:)} cells. The slow path
+   * char-folds over {@code show (n :: Integer)} scan the
+   * {@code integerToStringBytes#} primop box (W21-5 {@link FoldShowLowering}
+   * consumer-loop rewrite; the {@code BigNatOps.foldShowBytes} entry serves
+   * the same scan to direct Java callers), without materializing
+   * {@code Con.R2} {@code (:)} cells. The slow path
    * (invalid/non-canonical/oversized inputs) falls back to the ordinary
    * {@code [Char]} spine exactly as {@code integerToString} does.
    */
   static boolean isShowFusionOp(String fnName) {
     return "integerToStringBytes".equals(fnName)
         || "integerShowLength".equals(fnName)
-        || "foldShowBytes".equals(fnName);
+        || "foldShowBytes".equals(fnName)
+        || "$fShowInteger_integerToString'".equals(fnName)
+        || "$w$cshowsPrec2".equals(fnName);
+  }
+
+  // ---------------- W21-5: whole-function fast-path preludes ----------------
+  //
+  // Each tryEmit* matches a whole top-level function body, emits a fast
+  // path that RETURNs on success, binds a slow label, and returns true so
+  // the caller falls through to the legacy body (the emitSlowCall
+  // protocol). Every path returns false without emitting anything on any
+  // mismatch (fail-closed). The fast path only ever reads already-bound
+  // formals (no effect duplication, no forcing): anything else falls
+  // through to the legacy body.
+
+  private static final Set<String> POW_MODULES =
+      Set.of("GHC.Internal.Num", "GHC.Num");
+  private static final Set<String> LENGTH_MODULES =
+      Set.of("GHC.Internal.List", "GHC.List", "GHC.Internal.Data.Foldable", "Data.Foldable");
+
+  static final MethodTypeDesc MT_POW2 =
+      MethodTypeDesc.of(Codegen.CD_CON, Codegen.CD_FIBER, CD_long,
+          Codegen.CD_INFO, Codegen.CD_INFO);
+  static final MethodTypeDesc MT_SHOWLEN =
+      MethodTypeDesc.of(CD_long, CD_Object);
+
+  /**
+   * W21-5: whether the whole body is {@code length (show n)} with a
+   * recognized show producer (the W6-1 exact JSTG worker names, gated
+   * through {@link Codegen#isShowFusionOp}).
+   */
+  static boolean isShowLengthShape(Closure cl) {
+    return showLengthArg(cl) != null;
+  }
+
+  /**
+   * W21-5: whether the whole body is {@code (2 :: Integer) ^ k} with a
+   * statically literal {@code 2} base.
+   */
+  static boolean isPow2Shape(Closure cl) {
+    return pow2Exp(cl) != null;
+  }
+
+  /** The {@code show} argument of a fused {@code length (show n)} body. */
+  private record ShowArg(VarArg n) {}
+
+  /** The exponent argument of a {@code 2 ^ k} body. */
+  private record PowExp(Arg exp, Long lit) {}
+
+  private static ShowArg showLengthArg(Closure cl) {
+    Map<String, Rhs> env = new LinkedHashMap<>();
+    Expr cur = cl.body();
+    for (int depth = 0; depth < 8; depth++) {
+      cur = stripTick(cur);
+      if (cur instanceof LetE l) {
+        if (l.rec()) {
+          return null;
+        }
+        for (Bind b : l.binds()) {
+          env.put(b.binder().id().key(), b.rhs());
+        }
+        cur = l.body();
+        continue;
+      }
+      if (cur instanceof App app && app.args().size() == 1
+          && "length".equals(app.fun().name()) && app.fun().module() != null
+          && LENGTH_MODULES.contains(app.fun().module())
+          && app.args().get(0) instanceof VarArg list) {
+        VarArg n = showProducerArg(env, list.id().key());
+        if (n == null) {
+          return null;
+        }
+        Binder nb = formalBinder(cl, n.id().key());
+        // The prelude reads the already-bound formal: it must be a lifted
+        // reference local (an Integer), never void, never a word lane.
+        if (nb == null || nb.reps() == null || nb.reps().size() != 1
+            || nb.reps().get(0).kind() != Rep.Kind.LIFTED) {
+          return null;
+        }
+        return new ShowArg(n);
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * The show producer behind a list variable: an {@code integerToString} /
+   * {@code cshowsPrec2} worker application (W6-1 exact names, gated through
+   * {@link Codegen#isShowFusionOp} so the hook has a production caller)
+   * with a provably nil tail, returning the rendered {@code Integer}.
+   *
+   * <p>W21-5: package-visible for {@code FoldShowLowering}, which reuses
+   * this exact gate for the {@code foldl'}-over-{@code show} consumer loop.
+   */
+  static VarArg showProducerArg(Map<String, Rhs> env, String key) {
+    Expr e = rhsExpr(env.get(key));
+    if (e == null) {
+      return null;
+    }
+    if (!(e instanceof App show)) {
+      return null;
+    }
+    if (!Codegen.isShowFusionOp(show.fun().name())) {
+      return null;
+    }
+    return switch (show.fun().name()) {
+      case "$fShowInteger_integerToString'" -> {
+        if (show.args().size() != 2 || !(show.args().get(0) instanceof VarArg n)
+            || !isNilTail(env, show.args().get(1))) {
+          yield null;
+        }
+        yield n;
+      }
+      case "$w$cshowsPrec2" -> {
+        if (show.args().size() != 3 || !isZeroLit(show.args().get(0))
+            || !(show.args().get(1) instanceof VarArg n)
+            || !isNilTail(env, show.args().get(2))) {
+          yield null;
+        }
+        yield n;
+      }
+      default -> null;
+    };
+  }
+
+  /** Provably empty {@code [Char]} tail: a nil constructor or nil static. */
+  private static boolean isNilTail(Map<String, Rhs> env, Arg tail) {
+    if (!(tail instanceof VarArg v)) {
+      return false;
+    }
+    Rhs r = env.get(v.id().key());
+    if (r instanceof ConRhs c) {
+      return "[]".equals(c.con().name()) && c.args().isEmpty();
+    }
+    // A shared nil static (module-qualified, never a local).
+    return r == null && v.id().module() != null && "[]".equals(v.id().name());
+  }
+
+  private static boolean isZeroLit(Arg a) {
+    return a instanceof LitArg l && "number".equals(l.lit().kind())
+        && "0".equals(l.lit().value());
+  }
+
+  private static PowExp pow2Exp(Closure cl) {
+    Map<String, Rhs> env = new LinkedHashMap<>();
+    Map<String, Binder> binders = new LinkedHashMap<>();
+    for (Binder b : cl.args()) {
+      binders.put(b.id().key(), b);
+    }
+    Expr cur = cl.body();
+    for (int depth = 0; depth < 8; depth++) {
+      cur = stripTick(cur);
+      if (cur instanceof LetE l) {
+        if (l.rec()) {
+          return null;
+        }
+        for (Bind b : l.binds()) {
+          env.put(b.binder().id().key(), b.rhs());
+          binders.put(b.binder().id().key(), b.binder());
+        }
+        cur = l.body();
+        continue;
+      }
+      if (cur instanceof App app && app.args().size() == 2
+          && "^".equals(app.fun().name()) && app.fun().module() != null
+          && POW_MODULES.contains(app.fun().module())
+          && isLiteralTwo(env, app.args().get(0))) {
+        Arg exp = app.args().get(1);
+        if (exp instanceof LitArg lit && "number".equals(lit.lit().kind())) {
+          try {
+            return new PowExp(exp, Long.parseLong(lit.lit().value()));
+          } catch (NumberFormatException e) {
+            return null;
+          }
+        }
+        if (exp instanceof VarArg v) {
+          Binder b = binders.get(v.id().key());
+          // Only already-bound formals: reading a local is pure, while
+          // evaluating anything else could duplicate effects. Let-bound
+          // temporaries are not allocated yet at prelude point, so only
+          // formals qualify.
+          if (b != null && cl.args().contains(b) && isUnboxedIntRep(b)) {
+            return new PowExp(exp, null);
+          }
+        }
+        return null;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /** Whether an argument is a statically literal {@code 2} base. */
+  private static boolean isLiteralTwo(Map<String, Rhs> env, Arg base) {
+    if (!(base instanceof VarArg v)) {
+      return false;
+    }
+    Expr e = rhsExpr(env.get(v.id().key()));
+    if (e == null) {
+      return false;
+    }
+    if (!(e instanceof App from)) {
+      return false;
+    }
+    if (!("integerFromInt".equals(from.fun().name())
+            || "integerFromInt#".equals(from.fun().name()))
+        || !"GHC.Internal.Bignum.Integer".equals(from.fun().module())
+        || from.args().size() != 1 || !(from.args().get(0) instanceof LitArg lit)
+        || !"number".equals(lit.lit().kind()) || !"2".equals(lit.lit().value())) {
+      return false;
+    }
+    return true;
+  }
+
+  private static Binder formalBinder(Closure cl, String key) {
+    for (Binder b : cl.args()) {
+      if (b.id().key().equals(key)) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  private static boolean isUnboxedIntRep(Binder b) {
+    if (b.reps() == null || b.reps().size() != 1) {
+      return false;
+    }
+    Rep r = b.reps().get(0);
+    return !r.isRef() && !r.isVoid()
+        && (r.kind() == Rep.Kind.INT || r.kind() == Rep.Kind.WORD);
+  }
+
+  private static boolean isSingleLiftedResult(Closure cl) {
+    return cl.typeReps() != null && cl.typeReps().size() == 1
+        && cl.typeReps().get(0).kind() == Rep.Kind.LIFTED;
+  }
+
+  private static boolean isSingleUnboxedIntResult(Closure cl) {
+    return cl.typeReps() != null && cl.typeReps().size() == 1
+        && cl.typeReps().get(0).kind() == Rep.Kind.INT;
+  }
+
+  private static Expr stripTick(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** The tick-stripped body of a closure right-hand side, else null. */
+  private static Expr rhsExpr(Rhs r) {
+    if (r instanceof Closure c) {
+      return stripTick(c.body());
+    }
+    return null;
+  }
+
+  /**
+   * W21-5: {@code (2 :: Integer) ^ k} prelude. The exponent is an
+   * already-bound unboxed formal (or literal), so the fast path reads one
+   * local and calls the single-allocation {@code BigNatOps.pow2}: {@code
+   * IS(1L << k)} for {@code 0 <= k < 62}, one {@code IP} limb above. A
+   * negative exponent (or any shape doubt) binds slow and runs the legacy
+   * generic squaring loop.
+   */
+  static boolean tryEmitPow2(Codegen cg, Doc doc, Ident fn, Closure cl, Codegen.Method m)
+      throws Codegen.Failure {
+    PowExp p = pow2Exp(cl);
+    if (p == null || !isSingleLiftedResult(cl)) {
+      return false;
+    }
+    if (!doc.constructors().containsKey(keyOf(Extr.IS))
+        || !doc.constructors().containsKey(keyOf(Extr.IP))) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    if (p.lit() != null) {
+      cb.ldc(p.lit());
+    } else {
+      VarArg v = (VarArg) p.exp();
+      Codegen.Local e = m.local(v.id());
+      if (e.ref()) {
+        return false;
+      }
+      cb.lload(e.slot());
+    }
+    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    int isCi = consIdx(cg, Extr.IS);
+    int ipCi = consIdx(cg, Extr.IP);
+    cb.aload(1);
+    // NOTE: stack order below mirrors emitSlowCall (fiber first); the long
+    // exponent was already pushed, so swap via a temp.
+    Codegen.Local kTmp = m.alloc(false);
+    cb.lstore(kTmp.slot());
+    cb.aload(1);
+    cb.lload(kTmp.slot());
+    emitInfoLoad(cb, thisClass, isCi);
+    emitInfoLoad(cb, thisClass, ipCi);
+    cb.invokestatic(CD_BIGNATOPS, "pow2", MT_POW2);
+    Codegen.Local tR = m.alloc(true);
+    Label slow = cb.newLabel();
+    cb.dup();
+    cb.ifnull(slow);
+    cb.astore(tR.slot());
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aload(tR.slot());
+    cb.aastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+    cb.labelBinding(slow);
+    return true;
+  }
+
+  /**
+   * W21-5: {@code length (show n)} prelude. The rendered {@code Integer} is
+   * an already-bound formal, so the fast path calls {@code
+   * BigNatOps.integerShowLength} with zero {@code Con.R2} spine cells. An
+   * invalid input ({@code -1}) binds slow and runs the legacy spine.
+   */
+  static boolean tryEmitShowLength(Codegen cg, Doc doc, Ident fn, Closure cl, Codegen.Method m)
+      throws Codegen.Failure {
+    ShowArg s = showLengthArg(cl);
+    if (s == null || !isSingleUnboxedIntResult(cl)) {
+      return false;
+    }
+    Codegen.Local nLocal = m.local(s.n().id());
+    if (!nLocal.ref()) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    cb.aload(nLocal.slot());
+    cb.invokestatic(CD_BIGNATOPS, "integerShowLength", MT_SHOWLEN);
+    Codegen.Local tR = m.alloc(false);
+    cb.lstore(tR.slot());
+    cb.lload(tR.slot());
+    cb.ldc(-1L);
+    cb.lcmp();
+    Label slow = cb.newLabel();
+    cb.ifeq(slow);
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.lload(tR.slot());
+    cb.lastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+    cb.labelBinding(slow);
+    return true;
   }
 }

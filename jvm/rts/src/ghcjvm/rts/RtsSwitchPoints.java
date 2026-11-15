@@ -3,23 +3,27 @@ package ghcjvm.rts;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.SwitchPoint;
 import java.lang.ref.WeakReference;
 
 /**
  * Whole-world speculative fast-path guards (Wave 13-0).
  *
- * <p>Six monotonic one-way guards. Each pairs a {@link SwitchPoint} with a
- * {@code () -> boolean} {@link MethodHandle} built by {@link
- * SwitchPoint#guardWithTest} ({@code true} fast target, {@code false} slow
- * fallback) and a {@code private static volatile boolean} flag. Hot callers
- * gate on {@code mh*().invokeExact()}: while valid, C2 / GraalVM 25 folds the
- * guard to zero instructions. The first operation that would falsify a guard
- * flips its flag inside a synchronized one-way helper and then calls {@link
- * SwitchPoint#invalidateAll}, which brings every JVM thread to a global
- * safepoint, so no thread can observe the fast path after the mutation it
- * guards against. Both {@code MethodHandle} callers ({@code invokeExact()})
- * and plain RTS callers ({@code is*()}) share the same unified state.
+ * <p>Six monotonic one-way guards (plus one folded conjunction). Each pairs
+ * a {@link SwitchPoint} with a {@code private static final MutableCallSite}
+ * plus its {@code private static final MethodHandle} dynamic invoker
+ * (initialized to {@code MethodHandles.constant(boolean.class, true)}) and a
+ * {@code private static volatile boolean} flag. Hot callers gate on {@code
+ * INVOKER_*.invokeExact()}: while valid, C2 / GraalVM 25 folds the guard to
+ * zero instructions (0 ARM64 {@code ldar}s). The first operation that would
+ * falsify a guard flips its flag inside a synchronized one-way helper, swaps
+ * the call-site target to constant-false, and calls {@link
+ * MutableCallSite#syncAll} plus {@link SwitchPoint#invalidateAll}, which
+ * brings every JVM thread to a global safepoint, so no thread can observe
+ * the fast path after the mutation it guards against. Both {@code
+ * MethodHandle} callers ({@code invokeExact()}) and plain RTS callers
+ * ({@code is*()}) share the same unified state.
  *
  * <p>Guards (see {@code TODO.md} line 34, plus Wave 19 Track 4 line 95):
  *
@@ -73,8 +77,9 @@ import java.lang.ref.WeakReference;
  * outside the lock means repeated {@code pin()} / {@code shrink()} / {@code
  * throwTo#} calls after the first pay no {@code invalidateAll} safepoint
  * cost. The guards never flip back except under {@link #resetForTests},
- * which reinstalls fresh {@code SwitchPoint}s plus {@code guardWithTest}
- * handles under lock for isolated unit tests (matching
+ * which reinstalls fresh {@code SwitchPoint}s plus constant-true call-site
+ * targets (published via {@code MutableCallSite.syncAll}) under lock for
+ * isolated unit tests (matching
  * {@code profiles/initial-profile.json} {@code registry_reset_in_tests}:
  * a registry reset between links in tests).
  *
@@ -121,27 +126,69 @@ public final class RtsSwitchPoints {
   private static SwitchPoint spNoAsyncThrow = new SwitchPoint();
   private static SwitchPoint spSingleFiberUnbounded = new SwitchPoint();
 
-  private static volatile MethodHandle mhSingleCapability = guardTrue(spSingleCapability);
-  private static volatile MethodHandle mhNoPinOrShrink = guardTrue(spNoPinOrShrink);
-  private static volatile MethodHandle mhNoCompactRegions = guardTrue(spNoCompactRegions);
-  private static volatile MethodHandle mhNoPrompts = guardTrue(spNoPrompts);
-  private static volatile MethodHandle mhNoAsyncThrow = guardTrue(spNoAsyncThrow);
-  private static volatile MethodHandle mhSingleFiberUnbounded = guardTrue(spSingleFiberUnbounded);
+  /**
+   * W21-5: true {@code static final MutableCallSite} guards. Each pairs a
+   * {@code static final} call site with its {@code static final} dynamic
+   * invoker, initialized to {@code MethodHandles.constant(boolean.class,
+   * true)}. Hot production callers gate on {@code INVOKER_*.invokeExact()}:
+   * while the target is the constant-true handle, HotSpot C2 and GraalVM
+   * fold the guard to zero instructions (0 ARM64 {@code ldar} volatile
+   * reads). The first falsifying operation swaps the target to
+   * constant-false and calls {@link MutableCallSite#syncAll} <em>before</em>
+   * the guarded mutation becomes visible, so no thread observes the fast
+   * path afterwards. The {@code private static volatile boolean} flags above
+   * remain as the interpreted/deopt fallback and as the single source of
+   * invalidation idempotence ({@code if (!flag) return;} outside the lock).
+   */
+  private static final MutableCallSite MCS_SINGLE_CAPABILITY =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  private static final MutableCallSite MCS_NO_PIN_OR_SHRINK =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  private static final MutableCallSite MCS_NO_COMPACT_REGIONS =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  private static final MutableCallSite MCS_NO_PROMPTS =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  private static final MutableCallSite MCS_NO_ASYNC_THROW =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  private static final MutableCallSite MCS_SINGLE_FIBER_UNBOUNDED =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+  /**
+   * W21-5: conjunction of {@code SP_SINGLE_CAPABILITY} and {@code
+   * SP_NO_PIN_OR_SHRINK} as one folded guard, so {@code ByteArray} scalar
+   * fast paths and {@code Addr} lanes pay a single constant-folded check.
+   * Invalidated by both {@link #invalidateSingleCapability} and {@link
+   * #invalidateNoPinOrShrink}; reset by {@link #resetForTests}.
+   */
+  private static final MutableCallSite MCS_SINGLE_CAP_NO_PIN_OR_SHRINK =
+      new MutableCallSite(MethodHandles.constant(boolean.class, true));
+
+  private static final MethodHandle INVOKER_SINGLE_CAPABILITY =
+      MCS_SINGLE_CAPABILITY.dynamicInvoker();
+  private static final MethodHandle INVOKER_NO_PIN_OR_SHRINK =
+      MCS_NO_PIN_OR_SHRINK.dynamicInvoker();
+  private static final MethodHandle INVOKER_NO_COMPACT_REGIONS =
+      MCS_NO_COMPACT_REGIONS.dynamicInvoker();
+  private static final MethodHandle INVOKER_NO_PROMPTS =
+      MCS_NO_PROMPTS.dynamicInvoker();
+  private static final MethodHandle INVOKER_NO_ASYNC_THROW =
+      MCS_NO_ASYNC_THROW.dynamicInvoker();
+  private static final MethodHandle INVOKER_SINGLE_FIBER_UNBOUNDED =
+      MCS_SINGLE_FIBER_UNBOUNDED.dynamicInvoker();
+  private static final MethodHandle INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK =
+      MCS_SINGLE_CAP_NO_PIN_OR_SHRINK.dynamicInvoker();
 
   /**
-   * A {@code () -> boolean} predicate folding to constant {@code true} while
-   * {@code sp} is valid and to constant {@code false} after {@link
-   * SwitchPoint#invalidateAll}.
+   * True while only 1 RTS capability is active and no foreign callback has
+   * entered. W21-5: production reads go through the {@code static final}
+   * {@code INVOKER_SINGLE_CAPABILITY.invokeExact()} (C2/Graal-folded to 0
+   * instructions while valid); the volatile flag is the fallback only.
    */
-  private static MethodHandle guardTrue(SwitchPoint sp) {
-    return sp.guardWithTest(
-        MethodHandles.constant(boolean.class, true),
-        MethodHandles.constant(boolean.class, false));
-  }
-
-  /** True while only 1 RTS capability is active and no foreign callback has entered. */
   public static boolean isSingleCapability() {
-    return singleCapabilityActive;
+    try {
+      return (boolean) INVOKER_SINGLE_CAPABILITY.invokeExact();
+    } catch (Throwable t) {
+      return singleCapabilityActive;
+    }
   }
 
   /**
@@ -194,37 +241,74 @@ public final class RtsSwitchPoints {
         && isNoPinOrShrink();
   }
 
-  /** True while no {@code ByteArray} has ever been pinned-from-unpinned or shrunk. */
+  /**
+   * True while no {@code ByteArray} has ever been pinned-from-unpinned or
+   * shrunk. W21-5: production reads go through the {@code static final}
+   * {@code INVOKER_NO_PIN_OR_SHRINK.invokeExact()} (C2/Graal-folded while
+   * valid); the volatile flag is the fallback only.
+   */
   public static boolean isNoPinOrShrink() {
-    return noPinOrShrink;
+    try {
+      return (boolean) INVOKER_NO_PIN_OR_SHRINK.invokeExact();
+    } catch (Throwable t) {
+      return noPinOrShrink;
+    }
   }
 
   /**
    * W20-1: combined single-capability zero-fence gate. True while only one RTS
    * capability is active and no array was ever pinned-from-unpinned or
-   * shrunk. C2 folds the paired {@code SwitchPoint} guards
-   * ({@link #mhSingleCapability} + {@link #mhNoPinOrShrink}) to a constant
-   * {@code true} while both specs hold, so JIT-compiled scalar loops observe
-   * zero fence traffic; the volatile boolean read here is the interpreted /
-   * deopt path only.
+   * shrunk. W21-5: delegates to {@link #fastSingleCapNoPinOrShrink()}, so
+   * C2/Graal fold the single {@code MCS_SINGLE_CAP_NO_PIN_OR_SHRINK} invoker
+   * to a constant {@code true} while both specs hold and JIT-compiled scalar
+   * loops observe zero fence traffic; the volatile conjunction inside the
+   * fallback is the interpreted / deopt path only.
    */
   public static boolean isSingleCapabilityAndNoPinOrShrink() {
-    return singleCapabilityActive && noPinOrShrink;
+    return fastSingleCapNoPinOrShrink();
+  }
+
+  /**
+   * W21-5: single folded production check for {@code SP_SINGLE_CAPABILITY
+   * && SP_NO_PIN_OR_SHRINK} used by {@code ByteArray} / {@code Addr} hot
+   * paths. Goes through the {@code static final} {@code
+   * INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK.invokeExact()}, which C2/Graal fold
+   * to a constant while both speculations hold; the volatile conjunction is
+   * the fallback only.
+   */
+  public static boolean fastSingleCapNoPinOrShrink() {
+    try {
+      return (boolean) INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK.invokeExact();
+    } catch (Throwable t) {
+      return singleCapabilityActive && noPinOrShrink;
+    }
   }
 
   /** True while no {@code Compact#} region has ever been allocated. */
   public static boolean isNoCompactRegions() {
-    return noCompactRegions;
+    try {
+      return (boolean) INVOKER_NO_COMPACT_REGIONS.invokeExact();
+    } catch (Throwable t) {
+      return noCompactRegions;
+    }
   }
 
   /** True while no prompt / capture frame has ever been pushed. */
   public static boolean isNoPrompts() {
-    return noPrompts;
+    try {
+      return (boolean) INVOKER_NO_PROMPTS.invokeExact();
+    } catch (Throwable t) {
+      return noPrompts;
+    }
   }
 
   /** True while no {@code throwTo#} / {@code AsyncReq} has ever been queued. */
   public static boolean isNoAsyncThrow() {
-    return noAsyncThrow;
+    try {
+      return (boolean) INVOKER_NO_ASYNC_THROW.invokeExact();
+    } catch (Throwable t) {
+      return noAsyncThrow;
+    }
   }
 
   /**
@@ -236,37 +320,49 @@ public final class RtsSwitchPoints {
    * composing guard flipped first through its own entry.
    */
   public static boolean isSingleFiberUnbounded() {
-    return singleFiberUnbounded && singleCapabilityActive && noAsyncThrow;
+    try {
+      return (boolean) INVOKER_SINGLE_FIBER_UNBOUNDED.invokeExact();
+    } catch (Throwable t) {
+      return singleFiberUnbounded && singleCapabilityActive && noAsyncThrow;
+    }
   }
 
   /** Hot-loop predicate for the single-capability fast path. */
   public static MethodHandle mhSingleCapability() {
-    return mhSingleCapability;
+    return INVOKER_SINGLE_CAPABILITY;
   }
 
   /** Hot-loop predicate for the no-pin-or-shrink fast path. */
   public static MethodHandle mhNoPinOrShrink() {
-    return mhNoPinOrShrink;
+    return INVOKER_NO_PIN_OR_SHRINK;
   }
 
   /** Hot-loop predicate for the no-compact-regions fast path. */
   public static MethodHandle mhNoCompactRegions() {
-    return mhNoCompactRegions;
+    return INVOKER_NO_COMPACT_REGIONS;
   }
 
   /** Hot-loop predicate for the no-prompts fast path. */
   public static MethodHandle mhNoPrompts() {
-    return mhNoPrompts;
+    return INVOKER_NO_PROMPTS;
   }
 
   /** Hot-loop predicate for the no-async-throw fast path. */
   public static MethodHandle mhNoAsyncThrow() {
-    return mhNoAsyncThrow;
+    return INVOKER_NO_ASYNC_THROW;
   }
 
   /** Hot-loop predicate for the single-fiber unbounded fast path. */
   public static MethodHandle mhSingleFiberUnbounded() {
-    return mhSingleFiberUnbounded;
+    return INVOKER_SINGLE_FIBER_UNBOUNDED;
+  }
+
+  /**
+   * W21-5: hot-loop predicate for the combined single-capability +
+   * no-pin-or-shrink fast path used by {@code ByteArray} / {@code Addr}.
+   */
+  public static MethodHandle mhSingleCapNoPinOrShrink() {
+    return INVOKER_SINGLE_CAP_NO_PIN_OR_SHRINK;
   }
 
   /**
@@ -282,8 +378,13 @@ public final class RtsSwitchPoints {
       }
       fiberSpawnTotal++;
       if (fiberSpawnTotal >= 2) {
-        singleFiberUnbounded = false;
-        SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleFiberUnbounded});
+        // W21-5: retire through the locked leg so the folded
+        // MCS_SINGLE_FIBER_UNBOUNDED target flips to constant-false with a
+        // syncAll fence, exactly like invalidateSingleFiberUnbounded. A bare
+        // flag write plus SwitchPoint.invalidateAll would leave the
+        // INVOKER_SINGLE_FIBER_UNBOUNDED target reading true after the
+        // second spawn.
+        invalidateSingleFiberUnboundedLocked();
       }
     }
   }
@@ -331,6 +432,21 @@ public final class RtsSwitchPoints {
     }
   }
 
+  /**
+   * W21-5: swap a call-site target to constant-false and publish it JVM-wide
+   * <em>before</em> the guarded mutation becomes visible. {@link
+   * MutableCallSite#syncAll} is the cross-thread publication fence that a
+   * bare {@code SwitchPoint.invalidateAll} safepoint does not give to
+   * straight-line compiled guards on its own.
+   */
+  private static void flipToFalse(MutableCallSite... sites) {
+    MethodHandle f = MethodHandles.constant(boolean.class, false);
+    for (MutableCallSite site : sites) {
+      site.setTarget(f);
+    }
+    MutableCallSite.syncAll(sites);
+  }
+
   /** One-way: end single-capability speculation at a global safepoint. Idempotent. */
   public static void invalidateSingleCapability() {
     if (!singleCapabilityActive) {
@@ -347,6 +463,8 @@ public final class RtsSwitchPoints {
       // upcall / bound-thread entry; the loser of any registration race
       // fails the thread-identity check and takes the epoch path.
       singleCarrierThread = null;
+      // W21-5: retire the folded MCS guards before the mutation lands.
+      flipToFalse(MCS_SINGLE_CAPABILITY, MCS_SINGLE_CAP_NO_PIN_OR_SHRINK);
       SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleCapability});
       // A second capability ends single-fiber unbounded speculation too.
       invalidateSingleFiberUnboundedLocked();
@@ -363,6 +481,8 @@ public final class RtsSwitchPoints {
         return;
       }
       noPinOrShrink = false;
+      // W21-5: retire the folded MCS guards before the mutation lands.
+      flipToFalse(MCS_NO_PIN_OR_SHRINK, MCS_SINGLE_CAP_NO_PIN_OR_SHRINK);
       SwitchPoint.invalidateAll(new SwitchPoint[] {spNoPinOrShrink});
     }
   }
@@ -377,6 +497,8 @@ public final class RtsSwitchPoints {
         return;
       }
       noCompactRegions = false;
+      // W21-5: retire the folded MCS guard before the mutation lands.
+      flipToFalse(MCS_NO_COMPACT_REGIONS);
       SwitchPoint.invalidateAll(new SwitchPoint[] {spNoCompactRegions});
     }
   }
@@ -391,6 +513,8 @@ public final class RtsSwitchPoints {
         return;
       }
       noPrompts = false;
+      // W21-5: retire the folded MCS guard before the mutation lands.
+      flipToFalse(MCS_NO_PROMPTS);
       SwitchPoint.invalidateAll(new SwitchPoint[] {spNoPrompts});
     }
   }
@@ -405,6 +529,8 @@ public final class RtsSwitchPoints {
         return;
       }
       noAsyncThrow = false;
+      // W21-5: retire the folded MCS guard before the mutation lands.
+      flipToFalse(MCS_NO_ASYNC_THROW);
       SwitchPoint.invalidateAll(new SwitchPoint[] {spNoAsyncThrow});
       // Any throwTo ends single-fiber unbounded speculation too.
       invalidateSingleFiberUnboundedLocked();
@@ -432,11 +558,13 @@ public final class RtsSwitchPoints {
       return;
     }
     singleFiberUnbounded = false;
+    // W21-5: retire the folded MCS guard before the mutation lands.
+    flipToFalse(MCS_SINGLE_FIBER_UNBOUNDED);
     SwitchPoint.invalidateAll(new SwitchPoint[] {spSingleFiberUnbounded});
   }
 
   /**
-   * Reinstall fresh {@code SwitchPoint}s plus {@code guardWithTest} handles
+   * Reinstall fresh {@code SwitchPoint}s plus constant-true call-site targets
    * and restore all flags, for isolated unit tests. Test-only: never used by
    * production code, which only observes monotonic invalidation. Public so
    * compiler-tree checks (which drive RTS behavior through the loader) can
@@ -461,12 +589,26 @@ public final class RtsSwitchPoints {
       spNoPrompts = new SwitchPoint();
       spNoAsyncThrow = new SwitchPoint();
       spSingleFiberUnbounded = new SwitchPoint();
-      mhSingleCapability = guardTrue(spSingleCapability);
-      mhNoPinOrShrink = guardTrue(spNoPinOrShrink);
-      mhNoCompactRegions = guardTrue(spNoCompactRegions);
-      mhNoPrompts = guardTrue(spNoPrompts);
-      mhNoAsyncThrow = guardTrue(spNoAsyncThrow);
-      mhSingleFiberUnbounded = guardTrue(spSingleFiberUnbounded);
+      // W21-5: reinstall constant-true targets and publish JVM-wide so the
+      // folded guards observe the reset era.
+      MethodHandle t = MethodHandles.constant(boolean.class, true);
+      MCS_SINGLE_CAPABILITY.setTarget(t);
+      MCS_NO_PIN_OR_SHRINK.setTarget(t);
+      MCS_NO_COMPACT_REGIONS.setTarget(t);
+      MCS_NO_PROMPTS.setTarget(t);
+      MCS_NO_ASYNC_THROW.setTarget(t);
+      MCS_SINGLE_FIBER_UNBOUNDED.setTarget(t);
+      MCS_SINGLE_CAP_NO_PIN_OR_SHRINK.setTarget(t);
+      MutableCallSite.syncAll(
+          new MutableCallSite[] {
+            MCS_SINGLE_CAPABILITY,
+            MCS_NO_PIN_OR_SHRINK,
+            MCS_NO_COMPACT_REGIONS,
+            MCS_NO_PROMPTS,
+            MCS_NO_ASYNC_THROW,
+            MCS_SINGLE_FIBER_UNBOUNDED,
+            MCS_SINGLE_CAP_NO_PIN_OR_SHRINK
+          });
     }
   }
 }
