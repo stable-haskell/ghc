@@ -1101,7 +1101,10 @@ public final class Wave3RtsPerfCheck {
 
   /**
    * The child JVM always carries {@code -XX:-DontCompileHugeMethods} unless
-   * the user already picked a polarity.
+   * the user already picked a polarity. Since Perf Wave 11-6 the same
+   * defaults also carry {@code -XX:+UseCompactObjectHeaders} on its own
+   * dimension (see {@code Wave11CompactHeadersCheck}); the equalities below
+   * pin both flags, in emission order.
    */
   private static void hugeMethodsFlag() {
     check("w3-huge.value",
@@ -1109,18 +1112,20 @@ public final class Wave3RtsPerfCheck {
         "flag=" + Reexec.HUGE_METHODS_FLAG);
     check("w3-huge.wired",
         Reexec.withJitDefaults(java.util.List.of()).equals(
-            java.util.List.of("-XX:-DontCompileHugeMethods")),
+            java.util.List.of("-XX:-DontCompileHugeMethods", "-XX:+UseCompactObjectHeaders")),
         "wired=" + Reexec.withJitDefaults(java.util.List.of()));
     java.util.List<String> userPlus =
         Reexec.withJitDefaults(java.util.List.of("-XX:+DontCompileHugeMethods"));
     check("w3-huge.user-wins",
-        userPlus.equals(java.util.List.of("-XX:+DontCompileHugeMethods")),
+        userPlus.equals(
+            java.util.List.of("-XX:+DontCompileHugeMethods", "-XX:+UseCompactObjectHeaders")),
         "user=" + userPlus);
     java.util.List<String> userMinus =
         Reexec.withJitDefaults(
             java.util.List.of("-Xmx2g", "-XX:-DontCompileHugeMethods"));
     check("w3-huge.user-minus-kept",
-        userMinus.equals(java.util.List.of("-Xmx2g", "-XX:-DontCompileHugeMethods")),
+        userMinus.equals(java.util.List.of(
+            "-Xmx2g", "-XX:-DontCompileHugeMethods", "-XX:+UseCompactObjectHeaders")),
         "user=" + userMinus);
     check("w3-huge.allow-minus",
         Reexec.allowlistedResourceFlag("-XX:-DontCompileHugeMethods"),
