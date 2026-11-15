@@ -1255,7 +1255,17 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
         ok_entries, key=lambda e: float(e["ratio_jvm_native"])
     ) if ok_entries else None
     geomean_ratio = safe_geomean(ratios)
-    return {
+    nofib_env = nofib_data.get("environment")
+    nofib_host: str | None = None
+    if isinstance(nofib_env, dict):
+        candidate = nofib_env.get("host")
+        if isinstance(candidate, str) and candidate.strip():
+            nofib_host = candidate
+    if nofib_host is None:
+        candidate = nofib_data.get("host")
+        if isinstance(candidate, str) and candidate.strip():
+            nofib_host = candidate
+    summary: dict = {
         "benchmarks": {
             str(e.get("benchmark")): {
                 "category": str(e.get("category", "unknown")),
@@ -1296,12 +1306,31 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
             else None
         ),
     }
+    if nofib_host is not None:
+        summary["host"] = nofib_host
+    return summary
+
+
+def _extract_nofib_host(nofib_data: dict) -> str | None:
+    """Host provenance from a NoFib payload (tolerant)."""
+    if not isinstance(nofib_data, dict):
+        return None
+    env = nofib_data.get("environment")
+    if isinstance(env, dict):
+        candidate = env.get("host")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    candidate = nofib_data.get("host")
+    if isinstance(candidate, str) and candidate.strip():
+        return candidate
+    return None
 
 
 def attach_nofib(
     snapshot: dict,
     nofib_data: dict,
     expected_jvm_variant: str | None = "temurin",
+    allow_cross_host: bool = False,
 ) -> dict:
     """Attach a ``nofib_summary`` built only from byte-identical passes.
 
@@ -1314,6 +1343,20 @@ def attach_nofib(
     """
     if not isinstance(nofib_data, dict):
         raise ValueError("perf_dashboard: nofib JSON must be an object")
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (
+            nofib_host is not None
+            and isinstance(snap_host, str)
+            and snap_host
+            and nofib_host != snap_host
+        ):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
     variant = _nofib_variant(nofib_data)
     if expected_jvm_variant is None or (
         isinstance(expected_jvm_variant, str)
@@ -1333,7 +1376,11 @@ def attach_nofib(
     return snapshot
 
 
-def attach_graal_nofib(snapshot: dict, nofib_data: dict) -> dict:
+def attach_graal_nofib(
+    snapshot: dict,
+    nofib_data: dict,
+    allow_cross_host: bool = False,
+) -> dict:
     """Attach a ``graal_nofib_summary`` built only from byte-identical passes.
 
     Same structure as ``nofib_summary`` but written to the GraalVM slot.
@@ -1342,6 +1389,20 @@ def attach_graal_nofib(snapshot: dict, nofib_data: dict) -> dict:
     """
     if not isinstance(nofib_data, dict):
         raise ValueError("perf_dashboard: nofib JSON must be an object")
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (
+            nofib_host is not None
+            and isinstance(snap_host, str)
+            and snap_host
+            and nofib_host != snap_host
+        ):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
     variant = _nofib_variant(nofib_data)
     if variant is not None and variant not in _GRAAL_NOFIB_VARIANTS:
         raise ValueError(
@@ -2012,6 +2073,283 @@ def upsert_snapshot(history: dict, snapshot: dict) -> dict:
     return history
 
 
+# --------------------------------------------------------------------------
+# Longitudinal wave gates (target movement + host consistency)
+# --------------------------------------------------------------------------
+
+_DEFAULT_CLAIM_MIN_DROP_PCT = 15.0
+_CANONICAL_WAVE_HOST = "aarch64-darwin-3"
+# Tolerance for drop comparisons: ratio/JVM-ms drops are computed in
+# floating point, so an exact-boundary claim (e.g. 20.0% vs 20.0%) must
+# not refuse on representation dust. A genuine miss (19.9% vs 20%)
+# still fails closed.
+_DROP_EPS_PCT = 1e-9
+
+
+def _is_longitudinal_wave_id(snapshot_id: str | None) -> bool:
+    """True iff *snapshot_id* names a longitudinal ``post-wave`` snapshot."""
+    return isinstance(snapshot_id, str) and "post-wave" in snapshot_id.lower()
+
+
+def _canonical_wave_host(history: dict, exclude_id: str | None = None) -> str | None:
+    """Canonical host for the longitudinal ``post-wave`` series.
+
+    When any prior ``post-wave`` snapshot ran on ``aarch64-darwin-3``,
+    that host is canonical; otherwise the latest prior ``post-wave``
+    snapshot's host (when non-null) is canonical.
+    """
+    snapshots = history.get("snapshots", [])
+    if not isinstance(snapshots, list):
+        return None
+    latest_host: str | None = None
+    for snap in reversed(snapshots):
+        if not isinstance(snap, dict):
+            continue
+        if exclude_id is not None and snap.get("id") == exclude_id:
+            continue
+        if not _is_longitudinal_wave_id(snap.get("id")):
+            continue
+        host = snap.get("host")
+        if isinstance(host, str) and host:
+            latest_host = host
+        if host == _CANONICAL_WAVE_HOST:
+            return _CANONICAL_WAVE_HOST
+    return latest_host
+
+
+def _parse_claim_spec(spec: object) -> tuple[str, float]:
+    """Parse ``CELL[:MIN_DROP_PCT]`` into ``(cell, min_drop_pct)``."""
+    if not isinstance(spec, str):
+        raise ValueError(
+            f"perf_dashboard: malformed --claim-target {spec!r} "
+            "(expected <cell>[:<min_drop_pct>])"
+        )
+    text = spec.strip()
+    if not text:
+        raise ValueError(
+            "perf_dashboard: malformed --claim-target '' "
+            "(expected <cell>[:<min_drop_pct>])"
+        )
+    cell = text
+    min_drop = _DEFAULT_CLAIM_MIN_DROP_PCT
+    if ":" in text:
+        head, _, tail = text.rpartition(":")
+        try:
+            parsed = float(tail)
+        except (TypeError, ValueError):
+            parsed = None
+        if parsed is not None:
+            cell = head.strip()
+            min_drop = parsed
+    if not cell:
+        raise ValueError(
+            f"perf_dashboard: malformed --claim-target {spec!r} "
+            "(expected <cell>[:<min_drop_pct>])"
+        )
+    if not math.isfinite(min_drop) or min_drop <= 0 or min_drop >= 100:
+        raise ValueError(
+            f"perf_dashboard: invalid --claim-target {spec!r}: "
+            f"min_drop_pct must satisfy 0 < pct < 100 (got {min_drop!r})"
+        )
+    return cell, float(min_drop)
+
+
+def _resolve_claim_cell(
+    cells: dict, cell_key: str
+) -> tuple[str, dict | None]:
+    """Resolve a claimed cell, expanding a bare ``<bench>`` shorthand."""
+    if not isinstance(cells, dict):
+        return cell_key, None
+    entry = cells.get(cell_key)
+    if isinstance(entry, dict):
+        return cell_key, entry
+    if ":" not in cell_key:
+        fallback = f"{cell_key}:default"
+        entry = cells.get(fallback)
+        if isinstance(entry, dict):
+            return fallback, entry
+    return cell_key, None
+
+
+def _positive_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(value) and value > 0:
+        return float(value)
+    return None
+
+
+def _claim_cell_drop(
+    curr_cell: dict, prev_cell: dict
+) -> tuple[str, float, float, float]:
+    """Best percentage drop for one claimed cell.
+
+    Uses ``(warm_ratio, jvm_warm_ms)`` — or ``(cold_ratio, jvm_cold_ms)``
+    when warm is absent in the current cell. Takes the best drop among
+    the ratio drop and the direct ``jvm_*_ms`` drop. Returns
+    ``(mode, prev_ratio, curr_ratio, best_drop)``.
+    """
+    warm_ratio = _positive_number(curr_cell.get("warm_ratio"))
+    if warm_ratio is not None:
+        mode = "warm"
+        ratio_key, jvm_key = "warm_ratio", "jvm_warm_ms"
+    else:
+        mode = "cold"
+        ratio_key, jvm_key = "cold_ratio", "jvm_cold_ms"
+    drops: list[float] = []
+    prev_ratio = _positive_number(prev_cell.get(ratio_key))
+    curr_ratio = _positive_number(curr_cell.get(ratio_key))
+    if prev_ratio is not None and curr_ratio is not None:
+        drops.append((1.0 - curr_ratio / prev_ratio) * 100.0)
+    prev_jvm = _positive_number(prev_cell.get(jvm_key))
+    curr_jvm = _positive_number(curr_cell.get(jvm_key))
+    if prev_jvm is not None and curr_jvm is not None:
+        drops.append((1.0 - curr_jvm / prev_jvm) * 100.0)
+    if not drops:
+        raise ValueError(
+            "perf_dashboard: --claim-target has no positive paired "
+            f"measurement for mode={mode} "
+            f"(ratio {prev_cell.get(ratio_key)!r} -> "
+            f"{curr_cell.get(ratio_key)!r}, jvm_ms "
+            f"{prev_cell.get(jvm_key)!r} -> {curr_cell.get(jvm_key)!r}); "
+            "run JFR/firing-count diagnosis or route non-moving "
+            "experiments to --ingest-ab --ab-verdict opt-in|reject"
+        )
+    best = max(drops)
+    if prev_ratio is None or curr_ratio is None:
+        prev_ratio = prev_jvm if prev_jvm is not None else 0.0
+        curr_ratio = curr_jvm if curr_jvm is not None else 0.0
+    return mode, float(prev_ratio), float(curr_ratio), float(best)
+
+
+def verify_wave_claims(
+    snapshot: dict,
+    ref_snapshot: dict,
+    claim_targets: list[str] | None = None,
+    min_geomean_drop_pct: float | None = None,
+) -> dict:
+    """Fail closed unless claimed target cells (or the geomean) moved.
+
+    Raises ``ValueError`` without mutating either snapshot on any
+    failure; on success records ``verified_claims`` and the
+    ``baseline_snapshot`` id in ``snapshot["method"]``.
+    """
+    claims = list(claim_targets or [])
+    if min_geomean_drop_pct is not None:
+        if (
+            not isinstance(min_geomean_drop_pct, (int, float))
+            or isinstance(min_geomean_drop_pct, bool)
+            or not math.isfinite(min_geomean_drop_pct)
+            or min_geomean_drop_pct <= 0
+            or min_geomean_drop_pct >= 100
+        ):
+            raise ValueError(
+                "perf_dashboard: invalid --min-geomean-drop-pct "
+                f"{min_geomean_drop_pct!r}: must satisfy 0 < pct < 100"
+            )
+    snapshot_cells = snapshot.get("cells") or {}
+    ref_cells = ref_snapshot.get("cells") or {}
+    if not isinstance(snapshot_cells, dict) or not isinstance(ref_cells, dict):
+        raise ValueError(
+            "perf_dashboard: snapshot cells must be objects for claim "
+            "verification"
+        )
+    verified: list[dict] = []
+    for spec in claims:
+        cell_key, min_drop = _parse_claim_spec(spec)
+        resolved, curr_cell = _resolve_claim_cell(snapshot_cells, cell_key)
+        _, prev_cell = _resolve_claim_cell(ref_cells, cell_key)
+        if not isinstance(curr_cell, dict):
+            raise ValueError(
+                f"perf_dashboard: --claim-target cell {cell_key!r} missing "
+                f"from snapshot {snapshot.get('id')!r}"
+            )
+        if not isinstance(prev_cell, dict):
+            raise ValueError(
+                f"perf_dashboard: --claim-target cell {cell_key!r} missing "
+                f"from reference snapshot {ref_snapshot.get('id')!r}"
+            )
+        mode, prev_val, curr_val, best = _claim_cell_drop(curr_cell, prev_cell)
+        if best < min_drop - _DROP_EPS_PCT:
+            raise ValueError(
+                f"perf_dashboard: --claim-target {resolved!r} did not move: "
+                f"{prev_val} -> {curr_val} "
+                f"(drop={best:.1f}% < required {min_drop:.1f}%) "
+                "in --baseline-snapshot "
+                f"{ref_snapshot.get('id')!r}; run JFR/firing-count "
+                "diagnosis or route non-moving experiments to "
+                "--ingest-ab --ab-verdict opt-in|reject"
+            )
+        verified.append(
+            {
+                "cell": resolved,
+                "spec": spec,
+                "mode": mode,
+                "min_drop_pct": float(min_drop),
+                "drop_pct": float(best),
+            }
+        )
+    if min_geomean_drop_pct is not None:
+        snapshot_warm = sum(
+            1
+            for entry in snapshot_cells.values()
+            if isinstance(entry, dict)
+            and _positive_number(entry.get("warm_ratio")) is not None
+        )
+        use_warm = snapshot_warm > 0
+        ratio_key = "warm_ratio" if use_warm else "cold_ratio"
+        curr_ratios: list[float] = []
+        prev_ratios: list[float] = []
+        for cell_id, curr_entry in snapshot_cells.items():
+            if not isinstance(curr_entry, dict):
+                continue
+            prev_entry = ref_cells.get(cell_id)
+            if not isinstance(prev_entry, dict):
+                continue
+            curr_ratio = _positive_number(curr_entry.get(ratio_key))
+            prev_ratio = _positive_number(prev_entry.get(ratio_key))
+            if curr_ratio is not None and prev_ratio is not None:
+                curr_ratios.append(curr_ratio)
+                prev_ratios.append(prev_ratio)
+        curr_gm = safe_geomean(curr_ratios)
+        prev_gm = safe_geomean(prev_ratios)
+        if curr_gm is None or prev_gm is None:
+            raise ValueError(
+                "perf_dashboard: --min-geomean-drop-pct has no paired "
+                f"{ratio_key} cells between snapshot "
+                f"{snapshot.get('id')!r} and reference "
+                f"{ref_snapshot.get('id')!r}; run JFR/firing-count "
+                "diagnosis or route non-moving experiments to "
+                "--ingest-ab --ab-verdict opt-in|reject"
+            )
+        gm_drop = (1.0 - curr_gm / prev_gm) * 100.0
+        if gm_drop < float(min_geomean_drop_pct) - _DROP_EPS_PCT:
+            raise ValueError(
+                "perf_dashboard: paired geomean did not move: "
+                f"{prev_gm} -> {curr_gm} "
+                f"(drop={gm_drop:.2f}% < required "
+                f"{float(min_geomean_drop_pct):.2f}%) in --baseline-snapshot "
+                f"{ref_snapshot.get('id')!r}; run JFR/firing-count "
+                "diagnosis or route non-moving experiments to "
+                "--ingest-ab --ab-verdict opt-in|reject"
+            )
+        verified.append(
+            {
+                "cell": "*geomean*",
+                "mode": ratio_key,
+                "min_drop_pct": float(min_geomean_drop_pct),
+                "drop_pct": float(gm_drop),
+            }
+        )
+    method = snapshot.get("method")
+    if not isinstance(method, dict):
+        method = {}
+        snapshot["method"] = method
+    method["verified_claims"] = verified
+    method["baseline_snapshot"] = ref_snapshot.get("id")
+    return snapshot
+
+
 def utc_now_iso() -> str:
     return (
         datetime.datetime.now(datetime.timezone.utc)
@@ -2491,6 +2829,14 @@ def render_markdown(history: dict) -> str:
         "- `nofib_summary` is strictly Temurin (`jvm_variant == "
         "\"temurin\"`); GraalVM NoFib JSONs use "
         "`--ingest-graal-nofib-json` (`graal_nofib_summary`).",
+        "- Longitudinal `post-wave*` snapshots require `--claim-target "
+        "<cell>[:<min_drop_pct>]` (default `>= 15%` drop on the wave's "
+        "named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless "
+        "`--allow-plumbing-stage` is explicitly authorized); non-moving "
+        "experiments belong in `--ingest-ab` (`opt-in` / `reject`).",
+        "- Longitudinal wave and NoFib ingests enforce host consistency "
+        "against the canonical wave host (`aarch64-darwin-3`) unless "
+        "`--allow-cross-host` is explicitly passed.",
         "- Chart scale is `log10` (`docs/reports/perf-history.json`, "
         f"`schema_version={SCHEMA_VERSION}`).",
         "",
@@ -4193,6 +4539,32 @@ def build_parser() -> argparse.ArgumentParser:
                         "partial --tier 1,2,3 summary (default rejects: "
                         "longitudinal snapshots require --tier all so "
                         "Tier-4 cells stay paired)")
+    parser.add_argument("--claim-target", action="append", default=[],
+                        metavar="CELL[:MIN_DROP_PCT]",
+                        help="named sentinel cell that must improve vs the reference "
+                        "snapshot, as <cell>[:<min_drop_pct>] where the default "
+                        "min_drop_pct is 15.0 (e.g. nqueens:default:15 or "
+                        "nqueens:20 or bytearray-compare-copy:eq)")
+    parser.add_argument("--min-geomean-drop-pct", type=float, default=None,
+                        help="minimum paired warm — or cold if warm is empty — "
+                        "geomean ratio drop %% vs the reference snapshot "
+                        "(e.g. 3.0)")
+    parser.add_argument("--baseline-snapshot", default=None,
+                        help="optional reference snapshot id to evaluate "
+                        "--claim-target / --min-geomean-drop-pct against; "
+                        "defaults to the latest prior snapshot in "
+                        "history[\"snapshots\"] with id != --id, preferring the "
+                        "latest prior snapshot on the same host if available, "
+                        "else the latest prior snapshot")
+    parser.add_argument("--allow-plumbing-stage", action="store_true", default=False,
+                        help="explicit supervisor override for non-moving "
+                        "plumbing/staging snapshots; records "
+                        "\"plumbing_stage\": True in snapshot[\"method\"]")
+    parser.add_argument("--allow-cross-host", action="store_true", default=False,
+                        help="explicit override allowing cross-host longitudinal "
+                        "wave or NoFib ingestion; default refuses mixing e.g. "
+                        "aarch64-darwin-4 into the aarch64-darwin-3 "
+                        "longitudinal wave series")
     parser.add_argument("--nofib-into", default=None)
     parser.add_argument("--id", default=None)
     parser.add_argument("--commit", default=None)
@@ -4303,6 +4675,20 @@ def main(argv: list[str] | None = None) -> int:
                     bench_env[env_key] = existing[env_key]
             if existing.get("noisy_host") is True:
                 bench_noisy = True
+        if _is_longitudinal_wave_id(args.id) and not args.allow_cross_host:
+            expected_host = (existing or {}).get("host") or _canonical_wave_host(
+                history, exclude_id=args.id
+            )
+            bench_host = bench_env.get("host")
+            if expected_host and bench_host and bench_host != expected_host:
+                print(
+                    "perf_dashboard: refusing cross-host longitudinal wave "
+                    f"ingest: bench host {bench_host!r} != expected wave "
+                    f"host {expected_host!r} (pass --allow-cross-host or "
+                    "use --ingest-ab)",
+                    file=sys.stderr,
+                )
+                return 2
         snapshot = make_snapshot(
             snapshot_id=args.id,
             timestamp=args.timestamp or utc_now_iso(),
@@ -4316,10 +4702,91 @@ def main(argv: list[str] | None = None) -> int:
             max_loadavg_1m=bench_env.get("max_loadavg_1m"),
             noisy_host=bench_noisy if bench_env else None,
         )
+        if args.allow_plumbing_stage:
+            method = snapshot.get("method")
+            if not isinstance(method, dict):
+                method = {}
+                snapshot["method"] = method
+            method["plumbing_stage"] = True
         if existing is not None and "nofib_summary" in existing:
             snapshot["nofib_summary"] = existing["nofib_summary"]
         if existing is not None and "graal_nofib_summary" in existing:
             snapshot["graal_nofib_summary"] = existing["graal_nofib_summary"]
+        is_new_wave_snapshot = (
+            existing is None
+            and bool(history.get("snapshots"))
+            and _is_longitudinal_wave_id(args.id)
+        )
+        if (
+            is_new_wave_snapshot
+            and not args.claim_target
+            and args.min_geomean_drop_pct is None
+            and not args.allow_plumbing_stage
+        ):
+            print(
+                "perf_dashboard: refusing longitudinal wave snapshot "
+                f"{args.id!r} without --claim-target CELL[:MIN_DROP_PCT], "
+                "--min-geomean-drop-pct PCT, or --allow-plumbing-stage "
+                "(route non-moving experiments to --ingest-ab "
+                "--ab-verdict opt-in|reject)",
+                file=sys.stderr,
+            )
+            return 2
+        if args.claim_target or args.min_geomean_drop_pct is not None:
+            if args.baseline_snapshot is not None:
+                ref_snapshot = next(
+                    (
+                        s
+                        for s in history.get("snapshots", [])
+                        if s.get("id") == args.baseline_snapshot
+                    ),
+                    None,
+                )
+                if ref_snapshot is None:
+                    print(
+                        "perf_dashboard: --baseline-snapshot "
+                        f"{args.baseline_snapshot!r} not found in history",
+                        file=sys.stderr,
+                    )
+                    return 2
+            else:
+                prior = [
+                    s
+                    for s in history.get("snapshots", [])
+                    if s.get("id") != args.id
+                ]
+                if not prior:
+                    print(
+                        "perf_dashboard: no prior snapshot in history to "
+                        "evaluate --claim-target / --min-geomean-drop-pct "
+                        "against (pass --baseline-snapshot)",
+                        file=sys.stderr,
+                    )
+                    return 2
+                snap_host = snapshot.get("host")
+                if isinstance(snap_host, str) and snap_host:
+                    same_host = [
+                        s for s in prior if s.get("host") == snap_host
+                    ]
+                    ref_snapshot = same_host[-1] if same_host else prior[-1]
+                else:
+                    ref_snapshot = prior[-1]
+            try:
+                verify_wave_claims(
+                    snapshot,
+                    ref_snapshot,
+                    claim_targets=args.claim_target,
+                    min_geomean_drop_pct=args.min_geomean_drop_pct,
+                )
+            except ValueError as exc:
+                print(f"{exc}", file=sys.stderr)
+                return 2
+            if args.allow_plumbing_stage:
+                method = snapshot.get("method")
+                if not isinstance(method, dict):
+                    method = {}
+                    snapshot["method"] = method
+                method["plumbing_stage"] = True
         upsert_snapshot(history, snapshot)
         did_ingest = True
 
@@ -4344,7 +4811,31 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         try:
-            attach_nofib(snapshot, load_nofib_json(args.ingest_nofib_json))
+            nofib_data = load_nofib_json(args.ingest_nofib_json)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        if (
+            _is_longitudinal_wave_id(target_id)
+            and not args.allow_cross_host
+            and not snapshot.get("host")
+        ):
+            nofib_host = _extract_nofib_host(nofib_data)
+            expected_host = _canonical_wave_host(history, exclude_id=target_id)
+            if expected_host and nofib_host and nofib_host != expected_host:
+                print(
+                    "perf_dashboard: refusing cross-host longitudinal NoFib "
+                    f"ingest: nofib host {nofib_host!r} != expected wave "
+                    f"host {expected_host!r} (pass --allow-cross-host to "
+                    "override)",
+                    file=sys.stderr,
+                )
+                return 2
+        try:
+            attach_nofib(
+                snapshot, nofib_data,
+                allow_cross_host=args.allow_cross_host,
+            )
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
             return 2
@@ -4375,8 +4866,30 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         try:
+            graal_nofib_data = load_nofib_json(args.ingest_graal_nofib_json)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        if (
+            _is_longitudinal_wave_id(target_id)
+            and not args.allow_cross_host
+            and not snapshot.get("host")
+        ):
+            nofib_host = _extract_nofib_host(graal_nofib_data)
+            expected_host = _canonical_wave_host(history, exclude_id=target_id)
+            if expected_host and nofib_host and nofib_host != expected_host:
+                print(
+                    "perf_dashboard: refusing cross-host longitudinal NoFib "
+                    f"ingest: nofib host {nofib_host!r} != expected wave "
+                    f"host {expected_host!r} (pass --allow-cross-host to "
+                    "override)",
+                    file=sys.stderr,
+                )
+                return 2
+        try:
             attach_graal_nofib(
-                snapshot, load_nofib_json(args.ingest_graal_nofib_json))
+                snapshot, graal_nofib_data,
+                allow_cross_host=args.allow_cross_host)
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
             return 2

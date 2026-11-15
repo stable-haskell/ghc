@@ -3691,5 +3691,478 @@ class NofibHueRotationTests(unittest.TestCase):
         self.assertIn("dark vertical bars = category geomeans", html)
 
 
+class WaveClaimGateTests(unittest.TestCase):
+    """Longitudinal `post-wave*` target-movement / geomean-drop gates."""
+
+    DARWIN3 = "aarch64-darwin-3"
+    DARWIN4 = "aarch64-darwin-4"
+
+    def _warm_map(self, fib_ratio, fib_native=1.0, fib_jvm=None,
+                  extra=None):
+        warm = {
+            "fib:default": {
+                "native_ms": fib_native,
+                "jvm_ms": (
+                    fib_jvm if fib_jvm is not None
+                    else fib_native * fib_ratio
+                ),
+                "ratio": fib_ratio,
+            },
+        }
+        if extra:
+            warm.update(extra)
+        return warm
+
+    def _history_with_prior(self, tmp_path, prior_id="2026-11-10-post-wave2",
+                            fib_ratio=20.0, host=None, extra=None):
+        history_path = tmp_path / "perf-history.json"
+        history = {"schema_version": 1, "scale": "log10", "snapshots": []}
+        snap = dash.make_snapshot(
+            snapshot_id=prior_id,
+            timestamp="2026-11-10T00:00:00Z", commit="aaa",
+            label="prior",
+            warm=self._warm_map(fib_ratio, extra=extra),
+            cold={}, tier_map={},
+            host=host if host is not None else self.DARWIN3,
+        )
+        dash.upsert_snapshot(history, snap)
+        dash.save_history(history_path, history)
+        return history_path
+
+    def _bench_cell(self, benchmark, variant, ratio, native_ms=1.0,
+                    jvm_ms=None, mode="warm-jit"):
+        return {
+            "benchmark": benchmark, "variant": variant, "mode": mode,
+            "runtime": "temurin", "blocks": 2, "native_blocks": 2,
+            "jvm_blocks": 2, "native_mean_ns": native_ms * 1e6,
+            "jvm_mean_ns": (
+                jvm_ms if jvm_ms is not None else native_ms * ratio
+            ) * 1e6,
+            "ratio": ratio, "classification": "regression",
+        }
+
+    def _write_bench(self, tmp_path, name, cells, host=None, tier="all"):
+        target = tmp_path / name
+        payload: dict = {"cells": cells}
+        if tier != "bare-list":
+            payload["tier"] = tier
+        if host is not None:
+            payload["environment"] = {
+                "host": host, "ncpu": 8, "max_loadavg_1m": 1.0}
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        return target
+
+    def _ingest(self, history_path, bench_path, snap_id, extra=None):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench_path),
+                "--id", snap_id,
+            ] + list(extra or []))
+        return rc, err.getvalue()
+
+    def test_new_post_wave_refused_without_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path)
+            before = Path(history_path).read_bytes()
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3")
+            self.assertEqual(rc, 2)
+            self.assertIn("--claim-target", err)
+            self.assertIn("--min-geomean-drop-pct", err)
+            self.assertIn("--allow-plumbing-stage", err)
+            self.assertEqual(Path(history_path).read_bytes(), before)
+            history = dash.load_history(history_path)
+            self.assertNotIn(
+                "2026-11-15-post-wave29-darwin3",
+                [s["id"] for s in history["snapshots"]])
+
+    def test_claim_target_default_15_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29-darwin3")
+            self.assertEqual(
+                snap["method"]["baseline_snapshot"], "2026-11-10-post-wave2")
+            claimed = {
+                c["cell"] for c in snap["method"]["verified_claims"]}
+            self.assertIn("fib:default", claimed)
+
+    def test_claim_target_default_15_fail_leaves_history_untouched(
+            self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            before = Path(history_path).read_bytes()
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 18.0),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 2)
+            self.assertIn("fib:default", err)
+            self.assertIn("required 15.0%", err)
+            self.assertEqual(Path(history_path).read_bytes(), before)
+
+    def test_claim_target_explicit_25_and_shorthand(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 14.0),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29a-darwin3",
+                ["--claim-target", "fib:default:25"])
+            self.assertEqual(rc, 0)
+            bench2 = self._write_bench(tmp_path, "s2.json", [
+                self._bench_cell("fib", "default", 16.0),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench2, "2026-11-15-post-wave29b-darwin3",
+                ["--claim-target", "fib:20",
+                 "--baseline-snapshot", "2026-11-10-post-wave2"])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29b-darwin3")
+            claimed = {
+                c["cell"] for c in snap["method"]["verified_claims"]}
+            self.assertIn("fib:default", claimed)
+
+    def test_claim_target_jvm_ms_drop_counts(self) -> None:
+        # Ratio is flat (native shifted with JVM) but direct JVM ms
+        # dropped 50%, satisfying the default 15% via the jvm_ms leg.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 20.0, native_ms=0.5,
+                                 jvm_ms=10.0),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 0)
+
+    def test_claim_target_missing_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 10.0),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "nosuch:default"])
+            self.assertEqual(rc, 2)
+            self.assertIn("nosuch:default", err)
+
+    def test_claim_target_cold_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            history = {
+                "schema_version": 1, "scale": "log10", "snapshots": []}
+            prior = dash.make_snapshot(
+                snapshot_id="2026-11-10-post-wave2",
+                timestamp="2026-11-10T00:00:00Z", commit="aaa",
+                label="prior", warm={},
+                cold={"fib:default": {
+                    "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0}},
+                tier_map={}, host=self.DARWIN3)
+            dash.upsert_snapshot(history, prior)
+            dash.save_history(history_path, history)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0, mode="cold-e2e"),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 0)
+
+    def test_min_geomean_drop_pass_and_fail(self) -> None:
+        extra = {"collatz:default": {
+            "native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0}}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, fib_ratio=40.0, extra=extra)
+            # Paired geomean 20.0 -> ~19.4: ~3% drop, passes 3.0.
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 38.8),
+                self._bench_cell("collatz", "default", 9.7),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29a-darwin3",
+                ["--min-geomean-drop-pct", "3.0"])
+            self.assertEqual(rc, 0)
+            # ~1% drop fails 3.0 and leaves the ledger untouched.
+            before_fail = Path(history_path).read_bytes()
+            bench2 = self._write_bench(tmp_path, "s2.json", [
+                self._bench_cell("fib", "default", 39.6),
+                self._bench_cell("collatz", "default", 9.9),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench2, "2026-11-15-post-wave29b-darwin3",
+                ["--min-geomean-drop-pct", "3.0"])
+            self.assertEqual(rc, 2)
+            self.assertIn("required 3.00%", err)
+            history = dash.load_history(history_path)
+            self.assertNotIn(
+                "2026-11-15-post-wave29b-darwin3",
+                [s["id"] for s in history["snapshots"]])
+            self.assertEqual(
+                Path(history_path).read_bytes(), before_fail)
+
+    def test_allow_plumbing_stage_records_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 20.5),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--allow-plumbing-stage"])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29-darwin3")
+            self.assertTrue(snap["method"].get("plumbing_stage"))
+
+    def test_baseline_defaults_to_same_host(self) -> None:
+        # darwin-4 prior is newer, but the darwin-3 ingest must verify
+        # against the latest darwin-3 prior, not the newer darwin-4 one.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            history = {
+                "schema_version": 1, "scale": "log10", "snapshots": []}
+            for snap_id, ratio, host in (
+                ("2026-11-10-post-wave2", 20.0, self.DARWIN3),
+                ("2026-11-12-post-wave3", 10.0, self.DARWIN4),
+            ):
+                snap = dash.make_snapshot(
+                    snapshot_id=snap_id,
+                    timestamp="2026-11-10T00:00:00Z", commit="aaa",
+                    label="p",
+                    warm=self._warm_map(ratio), cold={}, tier_map={},
+                    host=host)
+                dash.upsert_snapshot(history, snap)
+            dash.save_history(history_path, history)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0),
+            ], host=self.DARWIN3)
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29-darwin3")
+            self.assertEqual(
+                snap["method"]["baseline_snapshot"],
+                "2026-11-10-post-wave2")
+
+    def test_missing_baseline_snapshot_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(tmp_path, fib_ratio=20.0)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 10.0),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default",
+                 "--baseline-snapshot", "no-such-snapshot"])
+            self.assertEqual(rc, 2)
+            self.assertIn("no-such-snapshot", err)
+
+
+class WaveHostConsistencyTests(unittest.TestCase):
+    """Cross-host longitudinal ingests refuse without override."""
+
+    DARWIN3 = "aarch64-darwin-3"
+    DARWIN4 = "aarch64-darwin-4"
+
+    def _bench_cell(self, benchmark="fib", variant="default", ratio=16.0):
+        return {
+            "benchmark": benchmark, "variant": variant, "mode": "warm-jit",
+            "runtime": "temurin", "blocks": 2, "native_blocks": 2,
+            "jvm_blocks": 2, "native_mean_ns": 1e6,
+            "jvm_mean_ns": ratio * 1e6, "ratio": ratio,
+            "classification": "regression",
+        }
+
+    def _history_with_wave(self, tmp_path, host=DARWIN3):
+        history_path = tmp_path / "perf-history.json"
+        history = {"schema_version": 1, "scale": "log10", "snapshots": []}
+        snap = dash.make_snapshot(
+            snapshot_id="2026-11-10-post-wave28-darwin3",
+            timestamp="2026-11-10T00:00:00Z", commit="aaa",
+            label="w28",
+            warm={"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0}},
+            cold={}, tier_map={}, host=host)
+        dash.upsert_snapshot(history, snap)
+        dash.save_history(history_path, history)
+        return history_path
+
+    def _write_bench(self, tmp_path, host):
+        target = tmp_path / "summary.json"
+        target.write_text(json.dumps({
+            "tier": "all",
+            "environment": {
+                "host": host, "ncpu": 8, "max_loadavg_1m": 1.0},
+            "cells": [self._bench_cell()],
+        }), encoding="utf-8")
+        return target
+
+    def _nofib_payload(self, host, variant=None):
+        payload: dict = {
+            "environment": {"host": host},
+            "results": [
+                {"benchmark": "good-a", "category": "imaginary",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 10.0},
+                {"benchmark": "good-b", "category": "real",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 40.0},
+            ],
+        }
+        if variant is not None:
+            payload["jvm_variant"] = variant
+        return payload
+
+    def test_bench_cross_host_refused_then_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_wave(tmp_path)
+            bench = self._write_bench(tmp_path, self.DARWIN4)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-bench-json", str(bench),
+                    "--id", "2026-11-15-post-wave29-darwin4",
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("cross-host", err.getvalue())
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-bench-json", str(bench),
+                    "--id", "2026-11-15-post-wave29-darwin4",
+                    "--allow-cross-host", "--allow-plumbing-stage",
+                ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29-darwin4")
+            self.assertEqual(snap.get("host"), self.DARWIN4)
+            self.assertTrue(snap["method"].get("plumbing_stage"))
+
+    def test_nofib_cross_host_refused_then_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_wave(tmp_path)
+            nofib_path = tmp_path / "nofib.json"
+            nofib_path.write_text(
+                json.dumps(self._nofib_payload(self.DARWIN4)),
+                encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-nofib-json", str(nofib_path),
+                    "--id", "2026-11-10-post-wave28-darwin3",
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("cross-host", err.getvalue().lower())
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-nofib-json", str(nofib_path),
+                    "--id", "2026-11-10-post-wave28-darwin3",
+                    "--allow-cross-host",
+                ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-10-post-wave28-darwin3")
+            self.assertEqual(snap["nofib_summary"]["host"], self.DARWIN4)
+
+    def test_graal_nofib_cross_host_refused_then_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_wave(tmp_path)
+            nofib_path = tmp_path / "nofib-graal.json"
+            nofib_path.write_text(
+                json.dumps(self._nofib_payload(self.DARWIN4, "graal")),
+                encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-graal-nofib-json", str(nofib_path),
+                    "--id", "2026-11-10-post-wave28-darwin3",
+                ])
+            self.assertEqual(rc, 2)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-graal-nofib-json", str(nofib_path),
+                    "--id", "2026-11-10-post-wave28-darwin3",
+                    "--allow-cross-host",
+                ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-10-post-wave28-darwin3")
+            self.assertEqual(
+                snap["graal_nofib_summary"]["host"], self.DARWIN4)
+
+    def test_wave_helpers(self) -> None:
+        self.assertTrue(dash._is_longitudinal_wave_id(
+            "2026-11-15-post-wave29-darwin3"))
+        self.assertTrue(dash._is_longitudinal_wave_id("POST-WAVE2"))
+        for fixture in (
+                "s", "noisy", "plain", "mixed", "partial-tier-probe", None):
+            self.assertFalse(dash._is_longitudinal_wave_id(fixture))
+        history = {"snapshots": [
+            {"id": "2026-11-10-post-wave28-darwin3",
+             "host": self.DARWIN3},
+        ]}
+        self.assertEqual(
+            dash._canonical_wave_host(history), self.DARWIN3)
+
+
 if __name__ == "__main__":
     unittest.main()
