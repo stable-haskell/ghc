@@ -19234,6 +19234,7 @@ final class Codegen {
       load(words.get(1), cb);
       cb.aload(conTmp.slot());
       cb.invokestatic(CD_MALLOCOPS, "registerStaticPtr", MT_REGISTER_STATIC_PTR);
+      cb.aload(conTmp.slot());
     }
     chargeOrAccumulate(fields, m);
   }
