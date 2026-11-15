@@ -52,8 +52,15 @@ GHC STG (post-unarise)
 ```
 
 Crucially, **`MSTG` is one unified, closed algebraic IR (`MstgModule`) — not two divergent `MSTG-Core` vs `MSTG-Opt` schemas** — equipped with composable **`Mstg2Mstg` (`opt :: MstgOptEnv -> MstgModule -> MstgModule`)** endomorphisms, directly mirroring GHC's `Core2Core`, `Stg2Stg`, and `Cmm2Cmm` (and LLVM's `opt :: .bc -> .bc`):
-- **Any pass count (`0`, `1`, or `N`) is valid input to codegen:** `GHC.StgToMstg` emits the unoptimized subset of `MstgModule` (directly consumable by backends at `-O0`), and each `MstgToDo` pass (`lambda-lift`, `worker-tier`, `stream-fuse`, `virtual-con`, `tmc`, `single-entry`, `selector-shorten`, `charge-coalesce`, `simd-tile`, `cse`) transforms `MstgModule -> MstgModule` under pre/post `-dmstg-lint` (`GHC.Mstg.Verify`).
-- **In-memory plugin hooks & external pipe transformers:** Both GHC plugins (`installMstgToDos :: [CommandLineOption] -> [MstgToDo] -> IO [MstgToDo]`) and standalone Unix-pipe filters (`ghc --emit-mstg - M.hs | my-mstg-opt | ghc -x mstg -c -`) can run arbitrary `MSTG -> MSTG` transformations without touching backend emitters.
+- **Any pass count (`0`, `1`, or `N`) is valid input to codegen:** `GHC.StgToMstg` emits the unoptimized subset of `MstgModule` (directly consumable by backends at `-O0`), and each `MstgToDo` pass (`lambda-lift`, `peephole-licm`, `virtual-con`, `stream-fuse`, `array-loop-rewrite`, `tmc`, `single-entry`, `selector-shorten`, `worker-tier`, `simd-tile`, `charge-coalesce`, `cse`) transforms `MstgModule -> MstgModule` under pre/post `-dmstg-lint` (`GHC.Mstg.Verify`).
+- **Why `MSTG -> MSTG` catches rewrites that `Core -> Core` and `Codegen` both miss:**
+  - In **`Core`**, high-level combinators (`foldl'`, `(++)`, `^`, `show`) are either still wrapped in coercions/types/boxed tuples or get shredded by late `Worker/Wrapper` + `CorePrep` *after* `RULE` firing has finished.
+  - In **target bytecode emitters (`Codegen`)**, recognizing patterns inside a 20k-LOC stack-machine emitter prevents **pass-to-pass enabling cascades** and duplicates every rewrite across JVM, CLR, and LLVM.
+  - In **`MSTG -> MSTG`**, coercions and nested unboxed tuples are already gone (`unarise` has flattened lanes to `Rep`), so algebraic rewrites compose cleanly in sequence:
+    1. `mstgLambdaLift` lifts captured `(ba, len)` free vars on `checksumBA` / `fillBytes` → `mstgArrayLoopRewrite` now sees a closed counted `State#` byte loop and rewrites it into a hoisted `ManagedSlice` + SWAR/`BulkFill` `SimdCountedLoop`!
+    2. `mstgVirtualCon` eliminates a local `Maybe`/`(,)` wrapper across a join → exposing a bare tail `Con (:)` constructor that `mstgTmc` immediately rewrites into a `TmcLoop`!
+    3. `mstgStreamFuse` fuses `$wfoldl'` over `take`/`iterate`/`integerToString` into a `PureRecCall` register loop → `mstgPeephole` + `mstgLICM` rewrites `integerPow 2 k → BigNatPow2 k` and hoists loop-invariant `modulus = 2^4096 - 159` → `mstgChargeCoalesce` sees `0` heap bytes inside the loop and drops allocation checks completely!
+- **In-memory plugin hooks & external pipe transformers:** Both GHC plugins (`installMstgToDos :: [CommandLineOption] -> [MstgToDo] -> IO [MstgToDo]`) and standalone Unix-pipe filters (`ghc --emit-mstg - M.hs | my-mstg-opt | ghc -x mstg -c -`) can catch and rewrite sub-optimal `MSTG` idioms into canonical optimal `MSTG` forms without touching backend emitters.
 
 Specifically, **`MSTG` legitimately admits five classes of mid-level managed-IR constructs** that pure/normalized STG (`NSTG`) has no way to express:
 
