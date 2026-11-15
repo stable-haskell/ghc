@@ -378,8 +378,10 @@ class RenderTests(unittest.TestCase):
         self.assertIn("d860ad7db", html)
         self.assertIn("000ccf3c7", html)
         self.assertIn("collatz:default", html)
-        for tick in ("1x", "2x", "5x", "10x"):
+        for tick in ("0x", "1.00x", "2.00x", "5.00x", "10.0x"):
             self.assertIn(tick, html)
+        self.assertIn("0x floor", html)
+        self.assertIn("trendline", html)
         self.assertIn("log10", html)
 
     def test_svg_dumbbell_monotonic_pixel_positions(self) -> None:
@@ -1696,15 +1698,21 @@ class MergedNofibTests(unittest.TestCase):
         # One sub-lane wave color per snapshot + short labels in tooltips.
         self.assertIn("baseline", svg)
         self.assertIn("wave-3", svg)
-        self.assertIn("#0f766e", svg)
+        # No dark-teal last-wave override: every wave (including the last)
+        # renders a light, airy hue-rotated dot color.
+        self.assertNotIn("#0f766e", svg)
         self.assertIn("geomean", svg)
-        # Latest wave renders full-crisp r="4"; earlier waves r="3".
+        # Latest wave renders r="4"; earlier waves r="3.5".
         self.assertIn('r="4"', svg)
-        self.assertIn('r="3"', svg)
-        # Semi-transparent earlier waves + row-per-category labels.
+        self.assertIn('r="3.5"', svg)
+        # Dimmer earlier waves + row-per-category labels.
         self.assertIn('opacity="0.55"', svg)
+        self.assertIn('opacity="0.70"', svg)
         for cat in ("imaginary", "spectral", "shootout", "real"):
             self.assertIn(cat, svg)
+        # Dark high-contrast geomean bars with white halo under-strokes.
+        self.assertIn('class="geomean-tick"', svg)
+        self.assertIn('stroke="#ffffff"', svg)
 
     def test_unified_markdown_single_section_with_table(self) -> None:
         md = dash.render_markdown(self._history())
@@ -3162,6 +3170,525 @@ class ReuseNativeCampaignTests(unittest.TestCase):
             t123 = bench_runner.select_cells(manifest, tier="1,2,3", only=[])
             self.assertEqual(len(t123), 35)
             self.assertTrue(all(c["tier"] in (1, 2, 3) for c in t123))
+
+
+class ReuseGeomeanRegressionTests(unittest.TestCase):
+    """--reuse-native-from keeps GM(native) exact (Wave 25 post-mortem).
+
+    Bimodal native forks [520ms, 40ms, 40ms] have AM = 200ms but GM =
+    ~94.05ms; with JVM = 900ms the true ratio is ~9.57x, while the buggy
+    AM substitution gave 900/200 = 4.50x.
+    """
+
+    NATIVE_WALLS = [520_000_000.0, 40_000_000.0, 40_000_000.0]
+    JVM_WALL = 900_000_000.0
+
+    def _fake_warm(self):
+        seen: dict = {}
+
+        def fake_warm(cell, **kwargs):
+            seed_base = kwargs["seed_base"]
+            if seed_base not in seen:
+                seen[seed_base] = len(seen)
+            fork_idx = seen[seed_base]
+            if kwargs["runtime"] == "native":
+                wall = self.NATIVE_WALLS[fork_idx % len(self.NATIVE_WALLS)]
+            else:
+                wall = self.JVM_WALL
+            records = [{"wall_ns": wall, "result": 7, "seed": seed_base}]
+            diagnostics = {
+                "metrics_ok": True, "metrics_reason": "",
+                "exit_kind": "exit", "user_cpu_ns": 10,
+                "system_cpu_ns": 5, "peak_rss_bytes": 1024,
+            }
+            return records, diagnostics
+
+        return fake_warm
+
+    def _program_for(self, out_dir: str):
+        def ensure(cell, **kwargs):
+            runtime = kwargs["runtime"]
+            program = Path(out_dir) / f"program-{runtime}"
+            program.write_bytes(b"prog")
+            builder = ("native-ghc" if runtime == "native"
+                       else "jvm-full-backend")
+            return program, builder, "ok", None
+        return ensure
+
+    def _run(self, out: Path, argv_extra: list[str], warm) -> tuple:
+        argv = [
+            "--out", str(out), "--tier", "1", "--only", "fib",
+            "--mode", "warm", "--forks", "3", "--jvm", "temurin",
+            "--seed", "0",
+        ] + argv_extra
+        ensure_mock = mock.Mock(side_effect=self._program_for(str(out)))
+        warm_mock = mock.Mock(side_effect=warm)
+        patches = [
+            mock.patch.object(
+                bench_runner, "ensure_supervisor_binary",
+                return_value=None),
+            mock.patch.object(
+                bench_runner, "ensure_runtime_program", ensure_mock),
+            mock.patch.object(
+                bench_runner, "run_warm_cell", warm_mock),
+        ]
+        for patch in patches:
+            patch.start()
+        try:
+            rc = bench_runner.main(argv)
+        finally:
+            for patch in patches:
+                patch.stop()
+        summary = json.loads((out / "summary.json").read_text())
+        return rc, summary
+
+    def test_reuse_native_bimodal_forks_preserves_geomean_ratio(self) -> None:
+        expected = math.exp(
+            (math.log(self.JVM_WALL / self.NATIVE_WALLS[0])
+             + math.log(self.JVM_WALL / self.NATIVE_WALLS[1])
+             + math.log(self.JVM_WALL / self.NATIVE_WALLS[2])) / 3
+        )
+        # Sanity: AM substitution would give 900/200 = 4.5x instead.
+        arith_mean = sum(self.NATIVE_WALLS) / len(self.NATIVE_WALLS)
+        self.assertAlmostEqual(arith_mean, 200_000_000.0)
+        self.assertAlmostEqual(expected, 9.566, places=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out1 = tmp_path / "campaign-out-1"
+            rc, summary1 = self._run(out1, [], self._fake_warm())
+            self.assertEqual(rc, 0)
+            (cell1,) = [c for c in summary1["cells"]
+                        if c["runtime"] == "temurin"]
+            self.assertAlmostEqual(cell1["ratio"], expected, places=5)
+            self.assertGreater(cell1["ratio"], 9.0)
+            # Per-fork denominators are now persisted.
+            self.assertEqual(cell1["native_fork_ns"], self.NATIVE_WALLS)
+            self.assertAlmostEqual(
+                cell1["native_geomean_ns"],
+                math.exp(sum(math.log(v) for v in self.NATIVE_WALLS)
+                         / len(self.NATIVE_WALLS)),
+                places=0)
+            self.assertAlmostEqual(
+                cell1["native_mean_ns"], arith_mean)
+            # Replaying via --reuse-native-from keeps the ~9.57x ratio
+            # (never the 4.50x AM-substitution artifact).
+            out2 = tmp_path / "campaign-out-2"
+            rc, summary2 = self._run(
+                out2, ["--reuse-native-from", str(out1 / "summary.json")],
+                self._fake_warm())
+            self.assertEqual(rc, 0)
+            (cell2,) = [c for c in summary2["cells"]
+                        if c["runtime"] == "temurin"]
+            self.assertAlmostEqual(cell2["ratio"], expected, places=5)
+            self.assertAlmostEqual(
+                cell2["native_mean_ns"], cell1["native_mean_ns"])
+            # Legacy summary without native_fork_ns / native_geomean_ns
+            # reconstructs GM(native) = GM(jvm) / ratio, not the AM.
+            legacy_path = tmp_path / "legacy-summary.json"
+            legacy_path.write_text(json.dumps({
+                "environment": {"seed": 0},
+                "cells": [{
+                    "benchmark": "fib", "variant": "default",
+                    "mode": "warm-jit", "runtime": "temurin",
+                    "opt_level": "O1",
+                    "native_mean_ns": arith_mean, "native_blocks": 3,
+                    "jvm_mean_ns": self.JVM_WALL, "jvm_blocks": 3,
+                    "blocks": 3, "ratio": expected,
+                    "classification": "improvement",
+                }],
+            }), encoding="utf-8")
+            out3 = tmp_path / "campaign-out-3"
+            rc, summary3 = self._run(
+                out3, ["--reuse-native-from", str(legacy_path)],
+                self._fake_warm())
+            self.assertEqual(rc, 0)
+            (cell3,) = [c for c in summary3["cells"]
+                        if c["runtime"] == "temurin"]
+            self.assertAlmostEqual(cell3["ratio"], expected, places=5)
+            self.assertGreater(cell3["ratio"], 9.0)
+
+
+class ReuseDegenerateRegressionTests(unittest.TestCase):
+    """--reuse-native-from keeps sub-tick cells unresolved (Wave 25).
+
+    A reference cell like bignum-arith-show:sentinel-t22671
+    (native_blocks=3, ratio=None, classification="unresolved") is
+    accepted by --reuse-native-from and replays as degenerate (never a
+    fabricated 229x ratio).
+    """
+
+    def _program_for(self, out_dir: str):
+        def ensure(cell, **kwargs):
+            runtime = kwargs["runtime"]
+            program = Path(out_dir) / f"program-{runtime}"
+            program.write_bytes(b"prog")
+            builder = ("native-ghc" if runtime == "native"
+                       else "jvm-full-backend")
+            return program, builder, "ok", None
+        return ensure
+
+    def _fake_warm(self, native_wall: float = 100_000_000.0,
+                   jvm_wall: float = 200_000_000.0):
+        def fake_warm(cell, **kwargs):
+            wall = native_wall if kwargs["runtime"] == "native" else jvm_wall
+            records = [
+                {"wall_ns": wall, "result": 7, "seed": seed}
+                for seed in (1, 2, 3)
+            ]
+            diagnostics = {
+                "metrics_ok": True, "metrics_reason": "",
+                "exit_kind": "exit", "user_cpu_ns": 10,
+                "system_cpu_ns": 5, "peak_rss_bytes": 1024,
+            }
+            return records, diagnostics
+        return fake_warm
+
+    def _reference_summary(self) -> dict:
+        def normal(benchmark: str, variant: str) -> dict:
+            return {
+                "benchmark": benchmark, "variant": variant,
+                "mode": "warm-jit", "runtime": "temurin",
+                "opt_level": "O1",
+                "native_mean_ns": 100_000_000.0, "native_blocks": 3,
+                "jvm_mean_ns": 200_000_000.0, "jvm_blocks": 3,
+                "blocks": 3, "ratio": 2.0,
+                "classification": "regression",
+                "input_manifest_sha256": None,
+            }
+
+        return {
+            "environment": {"seed": 0},
+            "cells": [
+                normal("bignum-arith-show", "arith"),
+                normal("bignum-arith-show", "show"),
+                {
+                    "benchmark": "bignum-arith-show",
+                    "variant": "sentinel-t22671",
+                    "mode": "warm-jit", "runtime": "temurin",
+                    "opt_level": "O1",
+                    "native_mean_ns": 44.444, "native_blocks": 3,
+                    "jvm_mean_ns": 10_180_533.333, "jvm_blocks": 3,
+                    "blocks": 3, "ratio": None,
+                    "classification": "unresolved",
+                    "note": ("degenerate fork statistics: paired_ratios: "
+                             "nonpositive fork statistic"),
+                    "input_manifest_sha256": None,
+                },
+            ],
+        }
+
+    def test_reuse_native_keeps_subtick_unresolved_cell_unresolved(
+            self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            reuse_path = tmp_path / "reference-summary.json"
+            reuse_path.write_text(
+                json.dumps(self._reference_summary()), encoding="utf-8")
+            native_by_key, _ = bench_runner.load_reuse_native(reuse_path)
+            sentinel_key = ("bignum-arith-show", "sentinel-t22671",
+                            "warm-jit", "O1")
+            self.assertIn(sentinel_key, native_by_key)
+            self.assertTrue(
+                native_by_key[sentinel_key].get("unpaired_degenerate"))
+            out = tmp_path / "campaign-out"
+            argv = [
+                "--out", str(out), "--tier", "2",
+                "--only", "bignum-arith-show",
+                "--mode", "warm", "--forks", "3", "--jvm", "temurin",
+                "--seed", "0",
+                "--reuse-native-from", str(reuse_path),
+            ]
+            ensure_mock = mock.Mock(
+                side_effect=self._program_for(str(out)))
+            warm_mock = mock.Mock(side_effect=self._fake_warm())
+            patches = [
+                mock.patch.object(
+                    bench_runner, "ensure_supervisor_binary",
+                    return_value=None),
+                mock.patch.object(
+                    bench_runner, "ensure_runtime_program", ensure_mock),
+                mock.patch.object(
+                    bench_runner, "run_warm_cell", warm_mock),
+            ]
+            for patch in patches:
+                patch.start()
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    rc = bench_runner.main(argv)
+            finally:
+                for patch in patches:
+                    patch.stop()
+            self.assertEqual(rc, 0, msg=err.getvalue())
+            summary = json.loads((out / "summary.json").read_text())
+            by_cell = {c["cell_key"]: c for c in summary["cells"]
+                       if c["runtime"] == "temurin"}
+            sentinel = by_cell[
+                "bignum-arith-show:sentinel-t22671:temurin:warm-jit:O1"]
+            self.assertIsNone(sentinel["ratio"])
+            self.assertEqual(sentinel["classification"], "unresolved")
+            for key in ("bignum-arith-show:arith:temurin:warm-jit:O1",
+                        "bignum-arith-show:show:temurin:warm-jit:O1"):
+                self.assertAlmostEqual(by_cell[key]["ratio"], 2.0)
+
+    def test_reuse_native_replays_healthy_native_even_if_reference_jvm_failed(
+            self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reuse_path = Path(tmp) / "jvm-failed-ref.json"
+            reuse_path.write_text(json.dumps({
+                "environment": {"seed": 0},
+                "cells": [{
+                    "benchmark": "fib", "variant": "default",
+                    "mode": "warm-jit", "opt_level": "O1",
+                    "native_blocks": 3, "jvm_blocks": 0,
+                    "native_mean_ns": 100_000_000.0,
+                    "native_fork_ns": [100_000_000.0, 100_000_000.0, 100_000_000.0],
+                    "native_geomean_ns": 100_000_000.0,
+                    "ratio": None, "classification": "unresolved",
+                    "input_manifest_sha256": None,
+                }],
+            }), encoding="utf-8")
+            native_by_key, _ = bench_runner.load_reuse_native(reuse_path)
+            rec = native_by_key[("fib", "default", "warm-jit", "O1")]
+            self.assertFalse(rec.get("unpaired_degenerate", False))
+            self.assertEqual(rec["native_fork_ns"], [100_000_000.0] * 3)
+
+
+
+class NofibVariantGuardTests(unittest.TestCase):
+    """nofib_summary stays Temurin; GraalVM uses graal_nofib_summary."""
+
+    def _results(self, variant: str | None) -> dict:
+        payload: dict = {
+            "results": [
+                {"benchmark": "good-a", "category": "imaginary",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 10.0},
+                {"benchmark": "good-b", "category": "real",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 40.0},
+            ],
+        }
+        if variant is not None:
+            payload["jvm_variant"] = variant
+        return payload
+
+    def _snapshot(self, snap_id: str = "2026-11-15-test") -> dict:
+        return dash.make_snapshot(
+            snapshot_id=snap_id,
+            timestamp="2026-11-15T00:00:00Z", commit="abc",
+            label="test",
+            warm={"a:v": {"native_ms": 1.0, "jvm_ms": 2.0, "ratio": 2.0}},
+            cold={}, tier_map={},
+        )
+
+    def test_attach_nofib_rejects_graal_variant(self) -> None:
+        snap = self._snapshot()
+        with self.assertRaises(ValueError):
+            dash.attach_nofib(snap, self._results("graal"))
+        self.assertNotIn("nofib_summary", snap)
+
+    def test_attach_nofib_accepts_temurin_and_absent_variants(self) -> None:
+        for variant in (None, "temurin", "hotspot", "", "Temurin"):
+            snap = self._snapshot()
+            dash.attach_nofib(snap, self._results(variant))
+            self.assertAlmostEqual(
+                snap["nofib_summary"]["geomean_ratio"], 20.0)
+
+    def test_attach_graal_nofib_rejects_temurin(self) -> None:
+        snap = self._snapshot()
+        with self.assertRaises(ValueError):
+            dash.attach_graal_nofib(snap, self._results("temurin"))
+        self.assertNotIn("graal_nofib_summary", snap)
+        dash.attach_graal_nofib(snap, self._results("graal"))
+        self.assertAlmostEqual(
+            snap["graal_nofib_summary"]["geomean_ratio"], 20.0)
+        self.assertNotIn("nofib_summary", snap)
+
+    def test_ingest_nofib_rejects_graal_variant_and_graal_flag_uses_graal_slot(
+            self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            graal_path = tmp_path / "nofib-graal.json"
+            graal_path.write_text(
+                json.dumps(self._results("graal")), encoding="utf-8")
+            snap = self._snapshot()
+            snap["nofib_summary"] = {"geomean_ratio": 6.105,
+                                     "benchmarks": {"x": {}}}
+            history = {"schema_version": 1, "scale": "log10",
+                       "snapshots": [snap]}
+            dash.save_history(history_path, history)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-nofib-json", str(graal_path),
+                    "--id", snap["id"],
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("graal", err.getvalue().lower())
+            history = dash.load_history(history_path)
+            (kept,) = history["snapshots"]
+            # Temurin slot untouched by the rejected Graal payload.
+            self.assertAlmostEqual(
+                kept["nofib_summary"]["geomean_ratio"], 6.105)
+            self.assertNotIn("graal_nofib_summary", kept)
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-graal-nofib-json", str(graal_path),
+                "--id", snap["id"],
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (kept,) = history["snapshots"]
+            self.assertAlmostEqual(
+                kept["graal_nofib_summary"]["geomean_ratio"], 20.0)
+            # Graal ingest never overwrites the Temurin slot.
+            self.assertAlmostEqual(
+                kept["nofib_summary"]["geomean_ratio"], 6.105)
+
+
+class PartialTierGuardTests(unittest.TestCase):
+    """Longitudinal --ingest-bench-json refuses partial tiers."""
+
+    def _bench(self, tier: object) -> dict:
+        cells = [{
+            "benchmark": "fib", "variant": "default", "mode": "warm-jit",
+            "runtime": "temurin", "opt_level": "O1", "blocks": 2,
+            "native_blocks": 2, "jvm_blocks": 2,
+            "native_mean_ns": 723000.0, "jvm_mean_ns": 17629000.0,
+            "ratio": 25.34, "classification": "regression",
+        }]
+        if isinstance(tier, list):
+            return cells
+        return {"tier": tier, "cells": cells,
+                "environment": {"host": "h", "ncpu": 8,
+                               "max_loadavg_1m": 1.0}}
+
+    def _ingest(self, tmp_path: Path, tier: object,
+                extra: list[str] | None = None) -> int:
+        bench_path = tmp_path / "summary.json"
+        bench_path.write_text(json.dumps(self._bench(tier)),
+                              encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = dash.main([
+                "--history", str(tmp_path / "perf-history.json"),
+                "--ingest-bench-json", str(bench_path),
+                "--id", "partial-tier-probe",
+            ] + (extra or []))
+        self._last_err = err.getvalue()
+        return rc
+
+    def test_ingest_bench_refuses_partial_tier_without_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self.assertEqual(self._ingest(tmp_path, "1,2,3"), 2)
+            self.assertIn("partial", self._last_err)
+            # Explicit override ingests the partial tier.
+            self.assertEqual(
+                self._ingest(tmp_path, "1,2,3",
+                             ["--allow-partial-tier"]), 0)
+
+    def test_ingest_bench_accepts_all_tier_and_bare_lists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self.assertEqual(self._ingest(tmp_path, "all"), 0)
+            self.assertEqual(self._ingest(tmp_path, ["bare"]), 0)
+
+
+class TrendZeroFloorTests(unittest.TestCase):
+    """svg_trend anchors at 0x with OLS trendlines."""
+
+    def _snaps(self) -> list[dict]:
+        def snap(snap_id: str, commit: str, warm: float,
+                 cold: float) -> dict:
+            return {
+                "id": snap_id, "commit": commit,
+                "timestamp": "2026-11-09T00:00:00Z",
+                "suite_summary": {
+                    "geomean_warm_ratio": warm,
+                    "log10_geomean_warm_ratio": math.log10(warm),
+                    "geomean_cold_ratio": cold,
+                    "log10_geomean_cold_ratio": math.log10(cold),
+                },
+                "cells": {},
+            }
+
+        return [
+            snap("2026-11-09-pre-wave1", "d860ad7db", 67.9, 40.0),
+            snap("2026-11-10-post-wave2", "000ccf3c7", 20.0, 15.0),
+            snap("2026-11-11-post-wave3", "1111111", 9.8, 12.0),
+        ]
+
+    def test_trend_log_pos_is_c1_smooth_at_parity(self) -> None:
+        self.assertAlmostEqual(dash._trend_log_pos(1.0), 0.0)
+        self.assertAlmostEqual(
+            dash._trend_log_pos(0.0), -1.0 / math.log(10))
+        self.assertAlmostEqual(dash._trend_log_pos(10.0), 1.0)
+        # Continuous first derivative at 1.0x parity.
+        eps = 1e-6
+        above = (dash._trend_log_pos(1.0 + eps)
+                 - dash._trend_log_pos(1.0)) / eps
+        below = (dash._trend_log_pos(1.0)
+                 - dash._trend_log_pos(1.0 - eps)) / eps
+        self.assertAlmostEqual(above, below, places=4)
+        self.assertAlmostEqual(above, 1.0 / math.log(10), places=4)
+
+    def test_svg_trend_zero_floor_parity_and_trendlines(self) -> None:
+        snaps = self._snaps()
+        svg = dash.svg_trend(snaps)
+        self.assertIn('viewBox="0 0 880 460"', svg)
+        self.assertIn(">0x<", svg)
+        self.assertIn("1.00x", svg)
+        self.assertIn('stroke-dasharray="3,3"', svg)
+        self.assertEqual(svg.count('class="trendline"'), 2)
+        self.assertIn("warm-jit geomean trendline:", svg)
+        self.assertIn("cold-e2e geomean trendline:", svg)
+        self.assertIn("%/wave", svg)
+
+    def test_mermaid_trend_starts_at_zero(self) -> None:
+        block = dash.mermaid_trend_chart(self._snaps())
+        y_lines = [line for line in block.splitlines()
+                   if 'y-axis "log10(JVM/Native)"' in line]
+        self.assertEqual(len(y_lines), 1)
+        lo = float(y_lines[0].split('"')[2].split("-->")[0].strip())
+        self.assertLessEqual(lo, 0.0)
+
+
+class NofibHueRotationTests(unittest.TestCase):
+    """Hue-rotated NoFib colors: light dots, dark bars, never dark last."""
+
+    def test_wave_colors_light_distinct_and_last_not_dark(self) -> None:
+        import colorsys
+
+        def lightness(hex_color: str) -> float:
+            red, green, blue = (
+                int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+            return colorsys.rgb_to_hls(red, green, blue)[1]
+
+        total = 18
+        dots = [dash.wave_nofib_color(i, total) for i in range(total)]
+        self.assertEqual(len(set(dots)), total)
+        self.assertNotIn("#0f766e", dots)
+        for color in dots:
+            self.assertGreaterEqual(lightness(color), 0.60)
+        bars = [dash.wave_nofib_tick_color(i, total) for i in range(total)]
+        for color in bars:
+            self.assertLessEqual(lightness(color), 0.35)
+        # Bars share their wave's dot hue.
+        for i in range(total):
+            dot_hue = dash.wave_nofib_hue(i, total)
+            bar_hue = dash.wave_nofib_hue(i, total)
+            self.assertAlmostEqual(dot_hue, bar_hue)
+            self.assertNotEqual(dots[i], bars[i])
+
+    def test_nofib_legend_previews_dots_and_bars(self) -> None:
+        html = dash.nofib_legend_html(["baseline", "wave-3"])
+        self.assertIn("border:1.5px solid", html)
+        self.assertIn("light dots = per-benchmark ratios", html)
+        self.assertIn("dark vertical bars = category geomeans", html)
 
 
 if __name__ == "__main__":

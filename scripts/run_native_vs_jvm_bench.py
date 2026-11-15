@@ -178,6 +178,58 @@ def load_resume(path: Path) -> set[str]:
     return done
 
 
+def _reuse_entry_is_degenerate(entry: dict) -> bool:
+    """True when a recorded cell has degenerate sub-tick native forks.
+
+    A recorded ``native_fork_ns`` list containing a non-positive fork, or
+    a present-but-missing ``native_geomean_ns`` alongside a recorded fork
+    list, means the native timer could not resolve that cell (e.g. a
+    sub-tick ``0 ns`` fork); such cells must stay ``unresolved`` and must
+    never be replayed as positive ``[native_mean_ns, ...]`` forks.
+    """
+    fork_ns = entry.get("native_fork_ns")
+    if isinstance(fork_ns, list) and fork_ns:
+        for value in fork_ns:
+            if isinstance(value, bool):
+                return True
+            if not isinstance(value, (int, float)):
+                return True
+            if not math.isfinite(value) or value <= 0:
+                return True
+        geomean_ns = entry.get("native_geomean_ns")
+        if not (
+            isinstance(geomean_ns, (int, float))
+            and not isinstance(geomean_ns, bool)
+            and math.isfinite(geomean_ns)
+            and geomean_ns > 0
+        ):
+            return True
+    return False
+
+
+def _reuse_positive_finite(value: object) -> float | None:
+    """Positive finite float value, else None (bools excluded)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
+
+
+def _reuse_recorded_fork_values(entry: dict) -> list[float] | None:
+    """Recorded per-fork native values, or None when unusable/legacy."""
+    fork_ns = entry.get("native_fork_ns")
+    if not isinstance(fork_ns, list) or len(fork_ns) < 2:
+        return None
+    values: list[float] = []
+    for value in fork_ns:
+        positive = _reuse_positive_finite(value)
+        if positive is None:
+            return None
+        values.append(positive)
+    return values
+
+
 def load_reuse_native(
     path: Path,
 ) -> tuple[dict[tuple[str, str, str, str], dict], dict]:
@@ -185,13 +237,19 @@ def load_reuse_native(
 
     Returns ``(native_by_key, file_meta)`` where keys are
     ``(benchmark, variant, mode, opt_level)`` and values carry
-    ``native_mean_ns`` / ``native_blocks`` (plus ``input_manifest_sha256``
-    when recorded). ``file_meta`` carries ``seed`` (the campaign
-    ``--seed`` recorded in ``environment``, or None for older files) and
-    ``path``. Accepts a ``summary.json`` object (``{"cells": [...]}``) or
-    a bare cell list. Raises ValueError on missing/unreadable files or
-    invalid shapes; cells without a usable native denominator are
-    skipped (per-cell verification in :py:func:`main` fails closed).
+    per-fork ``native_fork_ns`` / ``native_geomean_ns`` when recorded so
+    replay keeps ``GM(native)`` exact (never substituting the arithmetic
+    mean into geometric-mean ratios). Legacy summaries without per-fork
+    data fall back to ``native_geomean_ns``, a ``ratio`` + JVM-mean
+    reconstruction, and finally ``native_mean_ns``. Sub-tick
+    ``unresolved`` cells are recorded with ``unpaired_degenerate`` so
+    they replay as degenerate (never as a fabricated positive ratio).
+    ``file_meta`` carries ``seed`` (the campaign ``--seed`` recorded in
+    ``environment``, or None for older files) and ``path``. Accepts a
+    ``summary.json`` object (``{"cells": [...]}``) or a bare cell list.
+    Raises ValueError on missing/unreadable files or invalid shapes;
+    cells without a usable native denominator are skipped (per-cell
+    verification in :py:func:`main` fails closed).
     """
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -261,6 +319,52 @@ def load_reuse_native(
                 "input_manifest_sha256": entry.get("input_manifest_sha256"),
             })
             continue
+        fork_values = _reuse_recorded_fork_values(entry)
+        geomean_ns = _reuse_positive_finite(entry.get("native_geomean_ns"))
+        if fork_values is not None and isinstance(mean_ns, (int, float)) and not isinstance(mean_ns, bool) and math.isfinite(mean_ns) and mean_ns > 0 and blocks >= 2:
+            # Healthy positive per-fork native samples: replay them even if
+            # the reference JVM arm failed/mismatched (ratio is None).
+            if geomean_ns is None:
+                geomean_ns = float(math.exp(sum(
+                    math.log(v) for v in fork_values
+                ) / len(fork_values)))
+            native_by_key[key] = {
+                "native_mean_ns": float(mean_ns),
+                "native_blocks": int(blocks),
+                "native_fork_ns": list(fork_values),
+                "native_geomean_ns": float(geomean_ns),
+                "input_manifest_sha256": entry.get(
+                    "input_manifest_sha256"),
+            }
+            continue
+        if blocks >= 2 and (
+            _reuse_entry_is_degenerate(entry)
+            or (
+                fork_values is None
+                and (jvm_blocks is None or jvm_blocks >= 2)
+                and _reuse_positive_finite(mean_ns) is not None
+                and (
+                    entry.get("classification") == "unresolved"
+                    or entry.get("ratio") is None
+                )
+            )
+        ):
+            # Degenerate / unresolved sub-tick native cells (e.g.
+            # bignum-arith-show:sentinel-t22671 warm, whose 0 ns fork
+            # admits no ratio): never synthesize positive
+            # [native_mean_ns, ...] forks. Record the degenerate fact so
+            # --tier all --reuse-native-from runs accept the cell while
+            # main replays a 0.0 fork that keeps it unresolved.
+            mean_value = _reuse_positive_finite(mean_ns)
+            native_by_key[key] = {
+                "native_mean_ns": (
+                    float(mean_value) if mean_value is not None else 0.0
+                ),
+                "native_blocks": int(blocks),
+                "unpaired_degenerate": True,
+                "input_manifest_sha256": entry.get("input_manifest_sha256"),
+            }
+            continue
         if (
             not isinstance(mean_ns, (int, float))
             or isinstance(mean_ns, bool)
@@ -269,9 +373,42 @@ def load_reuse_native(
             or blocks < 2
         ):
             continue
+        if geomean_ns is not None:
+            native_by_key[key] = {
+                "native_mean_ns": float(mean_ns),
+                "native_blocks": int(blocks),
+                "native_fork_ns": None,
+                "native_geomean_ns": float(geomean_ns),
+                "input_manifest_sha256": entry.get(
+                    "input_manifest_sha256"),
+            }
+            continue
+        ratio_value = _reuse_positive_finite(entry.get("ratio"))
+        jvm_reference = _reuse_positive_finite(
+            entry.get("jvm_geomean_ns"))
+        if jvm_reference is None:
+            jvm_reference = _reuse_positive_finite(
+                entry.get("jvm_mean_ns"))
+        if ratio_value is not None and jvm_reference is not None:
+            # Legacy summary without per-fork data: reconstruct the
+            # geometric-mean denominator GM(native) = GM(jvm) / ratio so
+            # replay keeps GM(native) exact (GM is preserved; the stored
+            # arithmetic native_mean_ns stays documented as-is).
+            reconstructed = float(jvm_reference) / float(ratio_value)
+            native_by_key[key] = {
+                "native_mean_ns": float(mean_ns),
+                "native_blocks": int(blocks),
+                "native_fork_ns": None,
+                "native_geomean_ns": float(reconstructed),
+                "input_manifest_sha256": entry.get(
+                    "input_manifest_sha256"),
+            }
+            continue
         native_by_key[key] = {
             "native_mean_ns": float(mean_ns),
-            "native_blocks": blocks,
+            "native_blocks": int(blocks),
+            "native_fork_ns": None,
+            "native_geomean_ns": None,
             "input_manifest_sha256": entry.get("input_manifest_sha256"),
         }
     seed = None
@@ -1409,6 +1546,37 @@ def summarize_cells(
                 "jvm_mean_ns": (
                     sum(jvm_vals) / len(jvm_vals) if jvm_vals else None
                 ),
+                # Per-fork native wall times in fork order plus geometric
+                # means. --reuse-native-from replays native_fork_ns (or
+                # native_geomean_ns) so the shared denominator keeps
+                # GM(native) exact instead of substituting the arithmetic
+                # mean native_mean_ns into geometric-mean ratios
+                # (AM-vs-GM distortion, Wave 25 post-mortem).
+                "native_fork_ns": (
+                    [float(native_by_fork[f])
+                     for f in sorted(native_by_fork)]
+                    if native_vals else None
+                ),
+                "native_geomean_ns": (
+                    float(math.exp(sum(
+                        math.log(v) for v in native_vals
+                    ) / len(native_vals)))
+                    if native_vals and all(
+                        isinstance(v, (int, float))
+                        and not isinstance(v, bool) and v > 0
+                        for v in native_vals
+                    ) else None
+                ),
+                "jvm_geomean_ns": (
+                    float(math.exp(sum(
+                        math.log(v) for v in jvm_vals
+                    ) / len(jvm_vals)))
+                    if jvm_vals and all(
+                        isinstance(v, (int, float))
+                        and not isinstance(v, bool) and v > 0
+                        for v in jvm_vals
+                    ) else None
+                ),
             }
             if len(complete) < 2:
                 missing = (
@@ -1516,13 +1684,17 @@ def build_parser() -> argparse.ArgumentParser:
                         help="reuse recorded native denominators from a "
                         "previous summary.json so A/B arms share the EXACT "
                         "same native denominator: per selected cell the "
-                        "recorded native_mean_ns/native_blocks are verified "
+                        "recorded per-fork native_fork_ns/native_geomean_ns "
+                        "(never the arithmetic mean native_mean_ns, "
+                        "avoiding AM-vs-GM distortion of geometric-mean "
+                        "ratios) and native_blocks are verified "
                         "(benchmark+variant+mode+opt match, seed match when "
                         "recorded, input-manifest match when recorded) and "
                         "substituted at summarize time, while the native "
                         "oracle binary is still compiled fresh and every "
                         "fork's JVM measurement stays oracle-gated against "
-                        "its live stdout/exit")
+                        "its live stdout/exit; unresolved sub-tick native "
+                        "cells stay unresolved (never fabricated ratios)")
     parser.add_argument("--native-ghc", default=None)
     parser.add_argument("--stage1", default=None)
     parser.add_argument("--stage2-jar", type=Path, default=None)
@@ -2925,17 +3097,92 @@ def main(argv: list[str] | None = None) -> int:
                         sum(live_vals) / len(live_vals)
                         if live_vals else None
                     )
-                    samples_by_cell[ck]["native"] = [
-                        {
-                            "fork": fork,
-                            "value": recorded["native_mean_ns"],
-                            "censored": False,
-                            "eligible": True,
-                            "loadavg_1m": None,
-                            "native_reused": True,
-                        }
-                        for fork in range(recorded["native_blocks"])
-                    ]
+                    if recorded.get("unpaired_degenerate"):
+                        # Degenerate sub-tick cell (e.g. sentinel-t22671
+                        # warm): replay a 0.0 fork alongside positive
+                        # forks so summarize_cells still reports
+                        # classification="unresolved", ratio=None instead
+                        # of fabricating a positive ratio.
+                        reuse_count = int(
+                            recorded.get("native_blocks") or 0)
+                        if reuse_count < 2:
+                            reuse_count = 2
+                        reuse_mean = _reuse_positive_finite(
+                            recorded.get("native_mean_ns"))
+                        if reuse_mean is not None and reuse_count > 1:
+                            rest_value = (
+                                reuse_mean * reuse_count
+                                / (reuse_count - 1)
+                            )
+                        else:
+                            rest_value = 0.0
+                        samples_by_cell[ck]["native"] = [
+                            {
+                                "fork": fork,
+                                "value": (
+                                    0.0 if fork == 0 else rest_value
+                                ),
+                                "censored": False,
+                                "eligible": True,
+                                "loadavg_1m": None,
+                                "native_reused": True,
+                            }
+                            for fork in range(reuse_count)
+                        ]
+                    else:
+                        fork_values = recorded.get("native_fork_ns")
+                        if (
+                            not isinstance(fork_values, list)
+                            or len(fork_values) < 2
+                            or any(
+                                _reuse_positive_finite(v) is None
+                                for v in fork_values
+                            )
+                        ):
+                            fork_values = None
+                        geomean_value = _reuse_positive_finite(
+                            recorded.get("native_geomean_ns"))
+                        if fork_values is not None:
+                            if len(fork_values) != args.forks:
+                                # Fork-count mismatch: replay the
+                                # geometric mean so GM(native) stays
+                                # exact for the requested fork count.
+                                if geomean_value is None:
+                                    geomean_value = float(math.exp(sum(
+                                        math.log(float(v))
+                                        for v in fork_values
+                                    ) / len(fork_values)))
+                                replay_values = [
+                                    geomean_value
+                                    for _ in range(args.forks)
+                                ]
+                            else:
+                                replay_values = [
+                                    float(fork_values[fork % len(
+                                        fork_values)])
+                                    for fork in range(args.forks)
+                                ]
+                        else:
+                            scalar = (
+                                geomean_value
+                                if geomean_value is not None
+                                else float(
+                                    recorded["native_mean_ns"])
+                            )
+                            replay_values = [
+                                scalar for _ in range(args.forks)
+                            ]
+                        samples_by_cell[ck]["native"] = [
+                            {
+                                "fork": fork,
+                                "value": replay_values[fork],
+                                "censored": False,
+                                "eligible": True,
+                                "loadavg_1m": None,
+                                "native_reused": True,
+                            }
+                            for fork in range(len(replay_values))
+                        ]
             if args.calibrate:
                 missing_key = f"{cell['id']}:{cell['variant']}"
                 if missing_key not in calibrated:

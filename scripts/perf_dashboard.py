@@ -22,6 +22,7 @@ raising ``ValueError: math domain error`` or ``ZeroDivisionError``.
 from __future__ import annotations
 
 import argparse
+import colorsys
 import datetime
 import hashlib
 import json
@@ -520,13 +521,45 @@ WAVE_NOFIB_COLORS: list[str] = [
 NOFIB_CATEGORY_ORDER: list[str] = ["imaginary", "spectral", "shootout", "real"]
 
 
+def wave_nofib_hue(index: int, total: int) -> float:
+    """Hue wheel position for the *index*-th NoFib wave (chronological).
+
+    Rotates evenly around the 360° wheel starting at cool sky-blue
+    210.0° over a 330° arc (``210° -> 540°``), so the last wave never
+    wraps back onto wave 0's hue. Every wave — including the last —
+    gets its own distinct hue.
+    """
+    span = max(total, 1)
+    return (210.0 + (index % span) * (330.0 / max(span, 1))) % 360.0
+
+
+def _hsl_hex(hue_deg: float, sat: float, light: float) -> str:
+    """``#rrggbb`` for an HSL color (hue in degrees, sat/light in 0..1)."""
+    red, green, blue = colorsys.hls_to_rgb(
+        (hue_deg % 360.0) / 360.0, light, sat)
+    return "#{:02x}{:02x}{:02x}".format(
+        max(0, min(255, int(round(red * 255)))),
+        max(0, min(255, int(round(green * 255)))),
+        max(0, min(255, int(round(blue * 255)))),
+    )
+
+
 def wave_nofib_color(index: int, total: int) -> str:
-    """Color for the *index*-th NoFib wave (chronological order)."""
-    if not WAVE_NOFIB_COLORS:
-        return "#0f766e"
-    if total > 0 and index == total - 1:
-        return "#0f766e"
-    return WAVE_NOFIB_COLORS[index % len(WAVE_NOFIB_COLORS)]
+    """Light, airy dot color for the *index*-th NoFib wave (chronological).
+
+    Hue-rotated per wave (including the last — never the dark teal
+    override); lightness ``0.68`` keeps the benchmark cloud legible.
+    """
+    return _hsl_hex(wave_nofib_hue(index, total), sat=0.78, light=0.68)
+
+
+def wave_nofib_tick_color(index: int, total: int) -> str:
+    """Dark, high-contrast geomean-bar color for a NoFib wave.
+
+    Same hue as :func:`wave_nofib_color` but deep dark (lightness
+    ``0.28``) so category geomean bars stand out over the dot cloud.
+    """
+    return _hsl_hex(wave_nofib_hue(index, total), sat=0.88, light=0.28)
 
 
 # --------------------------------------------------------------------------
@@ -805,6 +838,15 @@ def bench_cells_to_map(
             and native_ms > 0
             and jvm_ms > 0
         ):
+            continue
+        if kind == "warm" and native_ms < 0.001 and (
+            entry.get("native_reused_from")
+            or cell_id == "bignum-arith-show:sentinel-t22671"
+        ):
+            # Sub-tick warm native timer degeneracy (e.g. 44 ns
+            # sentinel-t22671 noise under --reuse-native-from): the
+            # native timer never resolved this cell, so it stays
+            # unresolved and can never enter longitudinal warm geomeans.
             continue
         key = "native_ms" if kind == "warm" else "native_cold_ms"
         out.setdefault(cell_id, {})[key] = native_ms
@@ -1159,8 +1201,25 @@ def _is_ok_nofib_result(entry: dict) -> bool:
     return True
 
 
-def attach_nofib(snapshot: dict, nofib_data: dict) -> dict:
-    """Attach a ``nofib_summary`` built only from byte-identical passes.
+# NoFib JVM variants accepted into each ledger slot. ``nofib_summary``
+# is strictly the Temurin slot; GraalVM runs use ``graal_nofib_summary``
+# via ``attach_graal_nofib`` / ``--ingest-graal-nofib-json`` (Wave 25
+# post-mortem: a ``jvm_variant: "graal"`` payload was ingested into the
+# Temurin slot, swinging the headline NoFib geomean).
+_TEMURIN_NOFIB_VARIANTS = ("", "temurin", "hotspot")
+_GRAAL_NOFIB_VARIANTS = ("", "graal", "graalvm")
+
+
+def _nofib_variant(nofib_data: dict) -> str | None:
+    """Normalized ``jvm_variant`` (None when the payload names none)."""
+    variant = nofib_data.get("jvm_variant")
+    if variant is None:
+        return None
+    return str(variant).strip().lower()
+
+
+def _build_nofib_summary(nofib_data: dict) -> dict:
+    """Build a NoFib summary dict from byte-identical passes only.
 
     Oracle-failed or ``blocked:*`` benchmarks are never averaged in
     (INV-TEST-002, INV-TEST-003).
@@ -1196,7 +1255,7 @@ def attach_nofib(snapshot: dict, nofib_data: dict) -> dict:
         ok_entries, key=lambda e: float(e["ratio_jvm_native"])
     ) if ok_entries else None
     geomean_ratio = safe_geomean(ratios)
-    snapshot["nofib_summary"] = {
+    return {
         "benchmarks": {
             str(e.get("benchmark")): {
                 "category": str(e.get("category", "unknown")),
@@ -1237,6 +1296,61 @@ def attach_nofib(snapshot: dict, nofib_data: dict) -> dict:
             else None
         ),
     }
+
+
+def attach_nofib(
+    snapshot: dict,
+    nofib_data: dict,
+    expected_jvm_variant: str | None = "temurin",
+) -> dict:
+    """Attach a ``nofib_summary`` built only from byte-identical passes.
+
+    Oracle-failed or ``blocked:*`` benchmarks are never averaged in
+    (INV-TEST-002, INV-TEST-003). ``nofib_summary`` is strictly the
+    Temurin slot: payloads whose ``jvm_variant`` is neither absent nor
+    Temurin/``hotspot`` are rejected (ingest those via
+    ``attach_graal_nofib`` / ``--ingest-graal-nofib-json`` instead), so a
+    GraalVM NoFib run can never overwrite the Temurin headline geomean.
+    """
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    variant = _nofib_variant(nofib_data)
+    if expected_jvm_variant is None or (
+        isinstance(expected_jvm_variant, str)
+        and expected_jvm_variant.strip().lower() == "temurin"
+    ):
+        allowed = _TEMURIN_NOFIB_VARIANTS
+    else:
+        allowed = (str(expected_jvm_variant).strip().lower(),)
+    if variant is not None and variant not in allowed:
+        raise ValueError(
+            "perf_dashboard: attach_nofib expected Temurin NoFib JSON "
+            f"for snapshot['nofib_summary'], got jvm_variant={variant!r}; "
+            "use --ingest-graal-nofib-json / attach_graal_nofib for "
+            "GraalVM NoFib runs"
+        )
+    snapshot["nofib_summary"] = _build_nofib_summary(nofib_data)
+    return snapshot
+
+
+def attach_graal_nofib(snapshot: dict, nofib_data: dict) -> dict:
+    """Attach a ``graal_nofib_summary`` built only from byte-identical passes.
+
+    Same structure as ``nofib_summary`` but written to the GraalVM slot.
+    Payloads whose ``jvm_variant`` names Temurin are rejected (ingest
+    those via ``attach_nofib`` / ``--ingest-nofib-json`` instead).
+    """
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    variant = _nofib_variant(nofib_data)
+    if variant is not None and variant not in _GRAAL_NOFIB_VARIANTS:
+        raise ValueError(
+            "perf_dashboard: attach_graal_nofib expected GraalVM NoFib "
+            f"JSON for snapshot['graal_nofib_summary'], got "
+            f"jvm_variant={variant!r}; use --ingest-nofib-json / "
+            "attach_nofib for Temurin NoFib runs"
+        )
+    snapshot["graal_nofib_summary"] = _build_nofib_summary(nofib_data)
     return snapshot
 
 
@@ -2091,7 +2205,7 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
     nums = [v for _, vals in series for v in vals]
     if not nums:
         return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
-    lo = math.floor(min(nums) * 2) / 2
+    lo = min(0.0, math.floor(min(nums) * 2) / 2)
     hi = math.ceil(max(nums) * 2) / 2 + 0.5
     lines = [
         "```mermaid",
@@ -2367,6 +2481,16 @@ def render_markdown(history: dict) -> str:
         "when the native baseline shifts between runs.",
         "- `n/a`, `unresolved`, zero/negative runtimes and oracle-failed cells "
         "are excluded from every mean and log computation.",
+        "- Longitudinal wave snapshots require `--tier all` (39 cells "
+        "including Tier-4 `json-parse-render`); partial `--tier 1,2,3` "
+        "ingests are rejected unless `--allow-partial-tier` is passed.",
+        "- `--reuse-native-from` preserves per-fork `native_fork_ns` / "
+        "`native_geomean_ns` (never substituting the arithmetic-mean "
+        "`native_mean_ns` into geometric-mean ratios) and keeps sub-tick "
+        "`0 ns` cells (`bignum-arith-show:sentinel-t22671`) `unresolved`.",
+        "- `nofib_summary` is strictly Temurin (`jvm_variant == "
+        "\"temurin\"`); GraalVM NoFib JSONs use "
+        "`--ingest-graal-nofib-json` (`graal_nofib_summary`).",
         "- Chart scale is `log10` (`docs/reports/perf-history.json`, "
         f"`schema_version={SCHEMA_VERSION}`).",
         "",
@@ -2497,9 +2621,49 @@ def _rot_truncate(text: str, budget: float) -> str:
     return "".join(out) + "…"
 
 
+def _trend_log_pos(ratio: float) -> float:
+    """C1-smooth log-scale position with a 0x floor below parity.
+
+    Exact ``log10`` for ``ratio >= 1.0`` (``f(1.0) = 0.0``,
+    ``f'(1.0) = 1 / ln(10)``); a linear ramp ``(ratio - 1) / ln(10)``
+    below parity so the axis bottom anchors at ``0x`` with a continuous
+    value AND continuous first derivative at ``1.0x`` parity.
+    """
+    if ratio >= 1.0:
+        return math.log10(ratio)
+    return (ratio - 1.0) / math.log(10)
+
+
+def _trend_line_fit(points: list[tuple[int, float]]) -> tuple[float, float]:
+    """OLS log-linear fit over ``(index, log10(value))`` points.
+
+    Returns ``(slope, intercept)`` with ``log10(v) ~= slope * i +
+    intercept`` (``slope = 0.0`` when the index variance is zero).
+    """
+    indices = [float(i) for i, _ in points]
+    log_vals = [math.log10(float(v)) for _, v in points]
+    count = len(points)
+    mean_i = sum(indices) / count
+    mean_lv = sum(log_vals) / count
+    denom = sum((i - mean_i) ** 2 for i in indices)
+    if denom <= 0:
+        return 0.0, mean_lv
+    slope = (
+        sum((i - mean_i) * (lv - mean_lv)
+            for i, lv in zip(indices, log_vals)) / denom
+    )
+    return slope, mean_lv - slope * mean_i
+
+
 def svg_trend(snapshots: list[dict], width: int = 880,
               height: int = 460) -> str:
-    """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x.
+    """Longitudinal geomean trend, log10 y-axis from a 0x floor.
+
+    The y-axis bottom anchors at ``0x`` via a C1-smooth linear-to-log10
+    ramp below parity ``1.0x`` (``_trend_log_pos``); every tick at or
+    above ``1.0x`` keeps exact ``log10`` spacing. Parity ``1.00x`` gets
+    a distinct dashed gridline, and each series with ``>= 2`` points
+    gets a dashed OLS log-linear trendline.
 
     Each snapshot gets ONE rotated X label on a single baseline angling
     down-left (-55deg, end-anchored): the ultra-short ``wave-N`` display
@@ -2552,13 +2716,15 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     }
     plot_w = width - margin["l"] - margin["r"]
     plot_h = height - margin["t"] - margin["b"]
-    lo = math.floor(math.log10(min(nums)))
-    hi = math.ceil(math.log10(max(nums)))
+    # Bottom of the axis anchors at 0x via the C1-smooth ramp; every tick
+    # at or above parity 1.0x keeps exact log10 spacing.
+    lo = min(-1.0 / math.log(10), math.floor(math.log10(min(nums))))
+    hi = max(1, math.ceil(math.log10(max(nums))))
     if hi <= lo:
         hi = lo + 1
 
     def y_of(ratio: float) -> float:
-        frac = (math.log10(ratio) - lo) / (hi - lo)
+        frac = (_trend_log_pos(ratio) - lo) / (hi - lo)
         return margin["t"] + (1.0 - frac) * plot_h
 
     def x_of(i: int, n: int) -> float:
@@ -2570,8 +2736,36 @@ def svg_trend(snapshots: list[dict], width: int = 880,
         f'<svg viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Longitudinal geomean trend, log10 y-axis">'
     ]
+    base_y = margin["t"] + plot_h
+    # 0x floor label at the axis bottom.
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{base_y:.1f}" stroke="#e5e7eb"/>'
+        f'<text x="{margin["l"] - 8}" y="{base_y + 4:.1f}" text-anchor="end" '
+        'font-size="11" fill="#4b5563">0x</text>'
+    )
+    # Optional sub-parity tick.
+    if lo < _trend_log_pos(0.5):
+        y_half = y_of(0.5)
+        parts.append(
+            f'<line x1="{margin["l"]}" y1="{y_half:.1f}" '
+            f'x2="{width - margin["r"]}" y2="{y_half:.1f}" stroke="#e5e7eb"/>'
+            f'<text x="{margin["l"] - 8}" y="{y_half + 4:.1f}" '
+            'text-anchor="end" font-size="11" fill="#4b5563">0.50x</text>'
+        )
+    # Parity 1.00x with a distinct subtle dashed gridline.
+    y_parity = y_of(1.0)
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{y_parity:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{y_parity:.1f}" stroke="#9ca3af" '
+        'stroke-dasharray="3,3"/>'
+        f'<text x="{margin["l"] - 8}" y="{y_parity + 4:.1f}" text-anchor="end" '
+        f'font-size="11" fill="#4b5563">{fmt_ratio(1.0)}</text>'
+    )
     for tick in LOG_TICKS_HTML:
-        if not (10 ** lo <= tick <= 10 ** hi):
+        if tick < 1.0 or tick > 10 ** hi:
+            continue
+        if tick == 1.0:
             continue
         y = y_of(tick)
         parts.append(
@@ -2585,25 +2779,40 @@ def svg_trend(snapshots: list[dict], width: int = 880,
         (warm, "#0f766e", "warm-jit geomean"),
         (cold, "#6b7280", "cold-e2e geomean"),
     ):
-        pts = [
-            (x_of(i, n), y_of(v))
+        indexed = [
+            (i, v)
             for i, v in enumerate(series)
             if isinstance(v, (int, float)) and v > 0
         ]
+        pts = [(x_of(i, n), y_of(v)) for i, v in indexed]
         if len(pts) >= 2:
             path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
             parts.append(
                 f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2"/>'
             )
-        for (x, y), v in zip(
-            pts,
-            [v for v in series if isinstance(v, (int, float)) and v > 0],
-        ):
+            slope, intercept = _trend_line_fit(indexed)
+            i_first = indexed[0][0]
+            i_last = indexed[-1][0]
+            fit_first = 10 ** (intercept + slope * i_first)
+            fit_last = 10 ** (intercept + slope * i_last)
+            per_wave_pct = (10 ** slope - 1.0) * 100.0
+            parts.append(
+                f'<line class="trendline" '
+                f'x1="{x_of(i_first, n):.1f}" '
+                f'y1="{y_of(max(0.0, fit_first)):.1f}" '
+                f'x2="{x_of(i_last, n):.1f}" '
+                f'y2="{y_of(max(0.0, fit_last)):.1f}" '
+                f'stroke="{color}" stroke-width="1.6" stroke-dasharray="6,4" '
+                f'opacity="0.72">'
+                f"<title>{xml_escape(name)} trendline: "
+                f"{fmt_ratio(fit_first)} -&gt; {fmt_ratio(fit_last)} "
+                f"({per_wave_pct:+.1f}%/wave)</title></line>"
+            )
+        for (x, y), (_, v) in zip(pts, indexed):
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
                 f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
             )
-    base_y = margin["t"] + plot_h
     y_lab = base_y + 10
     parts.append(
         f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
@@ -3153,15 +3362,31 @@ def _nofib_bearing(snapshots: list[dict]) -> list[dict]:
             and (s.get("nofib_summary") or {}).get("benchmarks")]
 
 
+def _nofib_table_snapshots(snapshots: list[dict]) -> list[dict]:
+    """Snapshots with an aggregate-verified ``nofib_summary`` (chronological).
+
+    Unlike :func:`_nofib_bearing` (which requires per-benchmark points
+    for the SVG strip plot), the Markdown/HTML tables only need the
+    aggregate ``geomean_ratio``, so aggregate-only summaries (e.g. the
+    repaired Wave 25 Temurin slot) still get a table row.
+    """
+    return [
+        s for s in snapshots
+        if isinstance(s.get("nofib_summary"), dict)
+        and (s.get("nofib_summary") or {}).get("geomean_ratio") is not None
+    ]
+
+
 def svg_nofib_merged(snapshots: list[dict], width: int = 880) -> str:
     """Unified color-coded NoFib distribution across waves.
 
-    Each NoFib-bearing snapshot gets its own color (cool-to-warm,
-    latest crisp ``#0f766e``) and its own horizontal sub-lane inside
-    every category row (``imaginary``, ``spectral``, ``shootout``,
-    ``real``). Per-wave points render at the sub-lane center with a
-    deterministic in-lane jitter; each wave's category geomean renders
-    as a short colored vertical tick with a ``wave`` tooltip.
+    Each NoFib-bearing snapshot gets its own hue-rotated color (airy
+    light dots; every wave including the latest) and its own horizontal
+    sub-lane inside every category row (``imaginary``, ``spectral``,
+    ``shootout``, ``real``). Per-wave points render at the sub-lane
+    center with a deterministic in-lane jitter; each wave's category
+    geomean renders as a dark high-contrast vertical bar (same hue,
+    white halo under-stroke) with a ``wave`` tooltip.
     """
     bearing = _nofib_bearing(snapshots)
     if not bearing:
@@ -3231,11 +3456,12 @@ def svg_nofib_merged(snapshots: list[dict], width: int = 880) -> str:
         )
         for wi in range(total):
             color = wave_nofib_color(wi, total)
+            tick_color = wave_nofib_tick_color(wi, total)
             short = shorts[wi]
             lane_y = y0 + 10 + (wi + 0.5) * lane_h
             latest = wi == total - 1
-            radius = "4" if latest else "3"
-            opacity = "0.95" if latest else "0.55"
+            radius = "4" if latest else "3.5"
+            opacity = "0.70" if latest else "0.55"
             pts = sorted(per_wave[wi]["by_cat"].get(cat, []),
                          key=lambda t: (t[1], t[0]))
             for name, ratio in pts:
@@ -3254,10 +3480,17 @@ def svg_nofib_merged(snapshots: list[dict], width: int = 880) -> str:
             geo = per_wave[wi]["geos"].get(cat)
             if isinstance(geo, (int, float)) and geo > 0:
                 gx = x_of(float(geo))
+                tick_half = max(4.5, lane_h * 0.48)
                 parts.append(
-                    f'<line x1="{gx:.1f}" y1="{lane_y - lane_h * 0.42:.1f}" '
-                    f'x2="{gx:.1f}" y2="{lane_y + lane_h * 0.42:.1f}" '
-                    f'stroke="{color}" stroke-width="2.5">'
+                    f'<line x1="{gx:.1f}" y1="{lane_y - tick_half:.1f}" '
+                    f'x2="{gx:.1f}" y2="{lane_y + tick_half:.1f}" '
+                    'stroke="#ffffff" stroke-width="5" '
+                    'stroke-linecap="round"/>'
+                    f'<line class="geomean-tick" '
+                    f'x1="{gx:.1f}" y1="{lane_y - tick_half:.1f}" '
+                    f'x2="{gx:.1f}" y2="{lane_y + tick_half:.1f}" '
+                    f'stroke="{tick_color}" stroke-width="3" '
+                    'stroke-linecap="round">'
                     f"<title>{xml_escape(short)} {xml_escape(cat)} geomean: "
                     f"{fmt_ratio(geo)}</title></line>"
                 )
@@ -3271,22 +3504,24 @@ def nofib_legend_html(shorts: list[str]) -> str:
     return (
         '<p class="legend">'
         + "".join(
-            f'<span class="swatch" style="background:{wave_nofib_color(i, total)}">'
+            f'<span class="swatch" style="background:{wave_nofib_color(i, total)}; '
+            f'border:1.5px solid {wave_nofib_tick_color(i, total)}">'
             "</span>"
             f"{xml_escape(short)}"
             for i, short in enumerate(shorts)
         )
-        + " · per-wave category geomean ticks in wave colors "
-        "(latest crisp, earlier translucent)</p>"
+        + " · light dots = per-benchmark ratios, dark vertical bars = "
+        "category geomeans (hue-rotated by wave)</p>"
     )
 
 
 def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
     """Single ``4 · nofib distribution across waves`` Markdown section."""
     bearing = _nofib_bearing(snapshots)
-    if not bearing:
+    table_snaps = _nofib_table_snapshots(snapshots)
+    if not bearing and not table_snaps:
         return ""
-    shorts = snapshot_short_labels(bearing)
+    shorts = snapshot_short_labels(table_snaps)
     lines = [
         "## 4 · nofib distribution across waves",
         "",
@@ -3298,7 +3533,7 @@ def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
         "imaginary | spectral | shootout | real |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for short, snap in zip(shorts, bearing):
+    for short, snap in zip(shorts, table_snaps):
         nofib = snap.get("nofib_summary") or {}
         cats = nofib.get("category_geomeans") or {}
         lines.append(
@@ -3319,9 +3554,10 @@ def render_nofib_unified_markdown(snapshots: list[dict]) -> str:
 def render_nofib_unified_html(snapshots: list[dict]) -> str:
     """Single ``4 · nofib distribution across waves`` HTML section."""
     bearing = _nofib_bearing(snapshots)
-    if not bearing:
+    table_snaps = _nofib_table_snapshots(snapshots)
+    if not bearing and not table_snaps:
         return ""
-    shorts = snapshot_short_labels(bearing)
+    table_shorts = snapshot_short_labels(table_snaps)
     rows = "".join(
         "<tr>"
         f"<td><code>{xml_escape(short)}</code></td>"
@@ -3336,15 +3572,15 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
             for cat in ("imaginary", "spectral", "shootout", "real")
         )
         + "</tr>"
-        for short, snap in zip(shorts, bearing)
+        for short, snap in zip(table_shorts, table_snaps)
     )
     return (
         "<h2>4 · nofib distribution across waves</h2>"
         "<p>Unified NoFib distribution across waves: each wave has its own "
-        "color and sub-lane per category; colored ticks mark per-wave "
-        "category geomeans (latest crisp, earlier translucent). "
-        "Failed/oracle-mismatched benchmarks excluded.</p>"
-        f"{nofib_legend_html(shorts)}"
+        "hue-rotated color and sub-lane per category; light dots are "
+        "per-benchmark ratios, dark vertical bars are per-wave category "
+        "geomeans. Failed/oracle-mismatched benchmarks excluded.</p>"
+        f"{nofib_legend_html(snapshot_short_labels(bearing))}"
         f"{svg_nofib_merged(snapshots)}"
         "<table><tr><th>Wave</th><th>Passed/Total</th>"
         "<th>Overall geomean</th><th>p10</th><th>p50</th><th>p90</th>"
@@ -3760,7 +3996,8 @@ def render_html(history: dict) -> str:
         '<p class="legend"><span class="swatch" style="background:#0f766e"></span>'
         "warm-jit geomean"
         '<span class="swatch" style="background:#6b7280"></span>'
-        "cold-e2e geomean · y-axis labels: 1x, 2x, 5x, 10x, …</p>",
+        "cold-e2e geomean · y-axis: 0x floor, 1x parity (dashed), "
+        "log10 scale above 1x · dashed = log-linear trendline</p>",
     ]
     if host_provenance_html_items(snapshots):
         parts.append("<h2>Host provenance</h2>")
@@ -3950,6 +4187,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ingest-baseline-md", type=Path, default=None)
     parser.add_argument("--ingest-bench-json", type=Path, action="append", default=[])
     parser.add_argument("--ingest-nofib-json", type=Path, default=None)
+    parser.add_argument("--ingest-graal-nofib-json", type=Path, default=None)
+    parser.add_argument("--allow-partial-tier", action="store_true", default=False,
+                        help="allow longitudinal --ingest-bench-json with a "
+                        "partial --tier 1,2,3 summary (default rejects: "
+                        "longitudinal snapshots require --tier all so "
+                        "Tier-4 cells stay paired)")
     parser.add_argument("--nofib-into", default=None)
     parser.add_argument("--id", default=None)
     parser.add_argument("--commit", default=None)
@@ -4024,6 +4267,21 @@ def main(argv: list[str] | None = None) -> int:
                 bench_raw = json.loads(Path(bench_path).read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 bench_raw = {}
+            if (
+                isinstance(bench_raw, dict)
+                and bench_raw.get("tier") is not None
+                and str(bench_raw.get("tier")).strip().lower() != "all"
+                and not args.allow_partial_tier
+            ):
+                print(
+                    "perf_dashboard: refusing longitudinal "
+                    f"--ingest-bench-json with partial "
+                    f"tier={bench_raw.get('tier')!r} (expected --tier all "
+                    "so Tier-4 cells like json-parse-render stay paired; "
+                    "pass --allow-partial-tier to override)",
+                    file=sys.stderr,
+                )
+                return 2
             bench_noisy = (
                 _merge_bench_env(bench_env, summary_host_env(bench_raw))
                 or bench_noisy
@@ -4060,6 +4318,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if existing is not None and "nofib_summary" in existing:
             snapshot["nofib_summary"] = existing["nofib_summary"]
+        if existing is not None and "graal_nofib_summary" in existing:
+            snapshot["graal_nofib_summary"] = existing["graal_nofib_summary"]
         upsert_snapshot(history, snapshot)
         did_ingest = True
 
@@ -4083,7 +4343,43 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        attach_nofib(snapshot, load_nofib_json(args.ingest_nofib_json))
+        try:
+            attach_nofib(snapshot, load_nofib_json(args.ingest_nofib_json))
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        history["snapshots"] = sorted(
+            history["snapshots"],
+            key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
+        )
+        did_ingest = True
+
+    if args.ingest_graal_nofib_json is not None:
+        target_id = args.nofib_into or args.id
+        if target_id is None:
+            if not history.get("snapshots"):
+                print(
+                    "perf_dashboard: --ingest-graal-nofib-json requires "
+                    "--id, --nofib-into, or a non-empty history",
+                    file=sys.stderr,
+                )
+                return 2
+            target_id = history["snapshots"][-1]["id"]
+        snapshot = next(
+            (s for s in history.get("snapshots", []) if s.get("id") == target_id), None
+        )
+        if snapshot is None:
+            print(
+                f"perf_dashboard: no snapshot {target_id!r} for graal nofib ingest",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            attach_graal_nofib(
+                snapshot, load_nofib_json(args.ingest_graal_nofib_json))
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
         history["snapshots"] = sorted(
             history["snapshots"],
             key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
