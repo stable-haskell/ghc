@@ -196,11 +196,11 @@ public final class KillThreadHaskellBridge {
     partial = ((Pap) partial).applyRef(live);
     partial = ((Pap) partial).applyWord(value);
     if (!(partial instanceof Pap pap) || pap.arityLeft != 1
-        || pap.refs.length != 3 || pap.words.length != 1
-        || pap.refs[0] != target || pap.refs[1] != exception || pap.refs[2] != live
-        || pap.words[0] != value || pap.argReps.length != 4
-        || pap.argReps[0] != Abi.REP_REF || pap.argReps[1] != Abi.REP_REF
-        || pap.argReps[2] != Abi.REP_REF || pap.argReps[3] != Abi.REP_INT) {
+        || pap.arrayRefsOrNull().length != 3 || pap.arrayWordsOrNull().length != 1
+        || pap.arrayRefsOrNull()[0] != target || pap.arrayRefsOrNull()[1] != exception || pap.arrayRefsOrNull()[2] != live
+        || pap.arrayWordsOrNull()[0] != value || pap.argReps().length != 4
+        || pap.argReps()[0] != Abi.REP_REF || pap.argReps()[1] != Abi.REP_REF
+        || pap.argReps()[2] != Abi.REP_REF || pap.argReps()[3] != Abi.REP_INT) {
       throw new AssertionError("fork sender PAP lost REF3/WORD1 with one logical VOID left");
     }
     return pap;

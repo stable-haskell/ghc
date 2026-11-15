@@ -3,7 +3,6 @@ package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
@@ -20,56 +19,74 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * group escapes the constructing carrier. See the ADR 0013 amendment
  * proposal for the recursive-group row.
  *
- * <p>{@link #fun} is the {@link Info} of the function being applied; {@link
- * #words} and {@link #refs} hold already-captured arguments in lane order with
- * representations in {@link #argReps}. {@link #arityLeft} is how many further
- * arguments are required before the function can enter.
+ * <p>{@link #fun} is the {@link Info} of the function being applied;
+ * {@link #wordCount} and {@link #refCount} lanes hold already-captured
+ * arguments with representations in {@link #argReps()}. {@link #arityLeft} is
+ * how many further arguments are required before the function can enter.
+ * Flat shapes ({@link C0}, {@link R1}, {@link R2}, {@link W1}, {@link W2},
+ * {@link W1R1}, {@link W1R2}, {@link W2R1}, {@link W2R2}) keep captures in
+ * {@code final} fields; {@link N} is the only array-backed shape.
  *
  * <p>Generic apply: when more arguments arrive, either build a larger PAP or,
  * when saturated, install captured arguments onto a {@link Fiber} and enter
  * {@link #fun}. Oversaturation leaves surplus args for a later APPLY frame
  * (installed by the caller / codegen).
  */
-public final class Pap implements Closure {
-  /** Descriptor; kind {@link Abi#PAP}. */
-  public final Info info;
-  /** The function entry ({@link Info} of kind {@link Abi#FUNCTION}). */
+public abstract sealed class Pap
+    implements Closure
+    permits Pap.C0, Pap.R1, Pap.R2, Pap.W1, Pap.W2,
+        Pap.W1R1, Pap.W1R2, Pap.W2R1, Pap.W2R2, Pap.N {
+  /**
+   * The function entry ({@link Info} of kind {@link Abi#FUNCTION}).
+   *
+   * <p>Iso-05 sealed-flat split: the base holds ONLY the common header fields
+   * ({@link #fun} plus {@link #arityLeft} plus the {@code shapeTag} dispatch
+   * byte is 24B under {@code -XX:+UseCompactObjectHeaders}). Every payload
+   * lane lives on exactly one subclass, so {@link C0}/{@link R1} are 24B,
+   * {@link R2}/{@link W1} are 32B and {@link W1R1} is 40B (down from the 64B
+   * monolithic baseline), with {@code final}-field freeze publication
+   * preserved per ADR 0013 §3.
+   *
+   * <p>Wave 28: this sealed base is the single {@link Closure} fast-apply
+   * receiver. The six {@code apply1*}/{@code apply2*} entrypoints are
+   * {@code public final} on this base (never overridden) and dispatch on
+   * {@code tableswitch (this.shapeTag)}, so every typed site stays
+   * monomorphic within C2 {@code TypeProfileWidth = 2}.
+   */
   public final Info fun;
-  /**
-   * Captured word-lane arguments (array-backed shape only; {@link #EMPTY_WORDS}
-   * when {@link #isFlatEnv}). Never null; recursive {@code unsafeSharingEnv}
-   * groups share these array references while filling elements post-construction.
-   */
-  public final long[] words;
-  /**
-   * Captured reference-lane arguments (array-backed shape only; {@link #EMPTY_REFS}
-   * when {@link #isFlatEnv}). Never null; see {@link #words}.
-   */
-  public final Object[] refs;
-  /** Representation of each captured argument, in order. */
-  public final byte[] argReps;
   /** Arguments still required before {@link #fun} can enter. */
   public final int arityLeft;
 
   /**
-   * W11-5 flat inline captures for {@code nw <= 2 && nr <= 2}: when {@link #nwFlat}
-   * (and {@link #nrFlat}) are {@code >= 0} the captures live in {@link #w0}/{@link #w1}/
-   * {@link #r0}/{@link #r1} with zero lane arrays ({@link #words} is {@link #EMPTY_WORDS},
-   * {@link #refs} is {@link #EMPTY_REFS}); {@code -1} selects the array-backed shape.
-   * The class stays a single monolithic {@code final} class (Loader allowlist is
-   * class-granular) and {@link #unsafeSharingEnv} groups stay 100% array-backed.
+   * Sealed-subclass identity as a {@code final byte} so hot paths (e.g.
+   * {@code Apply}) can dispatch on it with a {@code tableswitch} instead of
+   * megamorphic virtual {@code wordAt}/{@code refAt}/{@code
+   * argReps}/{@code copyWordsInto} dispatch (HotSpot C2 {@code
+   * TypeProfileWidth=2} cliff). Tags are dense ({@code 0..9}) so {@code
+   * javac} emits a single jump table.
    */
-  private final long w0;
-  private final long w1;
-  private final Object r0;
-  private final Object r1;
-  /** Flat word-lane count, or {@code -1} when array-backed. */
-  private final byte nwFlat;
-  /** Flat reference-lane count, or {@code -1} when array-backed. */
-  private final byte nrFlat;
+  public static final byte TAG_C0 = 0;
+  public static final byte TAG_W1 = 1;
+  public static final byte TAG_W2 = 2;
+  public static final byte TAG_R1 = 3;
+  public static final byte TAG_R2 = 4;
+  public static final byte TAG_W1R1 = 5;
+  public static final byte TAG_W1R2 = 6;
+  public static final byte TAG_W2R1 = 7;
+  public static final byte TAG_W2R2 = 8;
+  public static final byte TAG_N = 9;
 
-  public Pap(Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
-    this(info, fun, words, refs, argReps, arityLeft, true);
+  /** Sealed-subclass identity tag; see the {@code TAG_*} constants. */
+  public final byte shapeTag;
+
+  protected Pap(Info fun, int arityLeft, byte shapeTag) {
+    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
+      throw new IllegalArgumentException(
+          "PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
+    }
+    this.fun = fun;
+    this.arityLeft = arityLeft;
+    this.shapeTag = shapeTag;
   }
 
   /**
@@ -80,11 +97,37 @@ public final class Pap implements Closure {
    * bastore} and then {@link #seal()} before publishing the PAP beyond the
    * constructing carrier. Generated code is the only intended caller
    * (Loader allowlist is class-granular — IF-10b); hand-written RTS code
-   * should prefer the cloning constructor.
+   * should prefer the cloning {@link #ofN} factory. The result is always an
+   * array-backed {@link N} (flat shapes have no post-construction fill path).
    */
   public static Pap unsafeSharingEnv(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
-    return new Pap(info, fun, words, refs, argReps, arityLeft, false);
+    return new N(info, fun, words, refs, argReps, arityLeft, false);
+  }
+
+  /**
+   * Cloning factory for arbitrary (possibly exotic or wide) captures: the
+   * exact successor of the retired public {@code Pap(...)} constructor, with
+   * identical validation and defensive-copy semantics. Small lane-only shapes
+   * stay flat via the {@code of*} factories; everything else lands in an
+   * array-backed {@link N} that preserves exotic reps verbatim.
+   */
+  public static Pap ofN(
+      Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    return new N(info, fun, words, refs, argReps, arityLeft);
+  }
+
+  /**
+   * Wave 26A kill-switch for the sealed flat {@code Pap} split: flat shapes
+   * are enabled by default; {@code -Dghcjvm.rts.flatPap=false} makes every
+   * {@code of*} factory (and {@link #ofFunction}) return the general
+   * array-backed {@link N} instead (same values, same safe publication,
+   * more allocation) for clean A/B diagnostics. Read dynamically on every
+   * factory call so harnesses can toggle in one JVM. The specialized wide
+   * {@code Con} subclasses stay off by default regardless of this switch.
+   */
+  public static boolean isFlatPapEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.flatPap", "true"));
   }
 
   /**
@@ -96,106 +139,691 @@ public final class Pap implements Closure {
     VarHandle.releaseFence();
   }
 
-  private Pap(
-      Info info,
-      Info fun,
-      long[] words,
-      Object[] refs,
-      byte[] argReps,
-      int arityLeft,
-      boolean cloneArrays) {
-    if (info == null || info.kind != Abi.PAP) {
-      throw new IllegalArgumentException("PAP requires a PAP Info");
-    }
-    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
-      throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
-    }
-    if (argReps == null || words == null || refs == null) {
-      throw new IllegalArgumentException("PAP requires non-null env arrays");
-    }
-    if (argReps.length != words.length + refs.length) {
-      throw new IllegalArgumentException("argReps length must equal words+refs");
-    }
-    this.info = info;
-    this.fun = fun;
-    this.words = cloneArrays ? words.clone() : words;
-    this.refs = cloneArrays ? refs.clone() : refs;
-    this.argReps = cloneArrays ? argReps.clone() : argReps;
-    this.arityLeft = arityLeft;
-    // Array-backed shape: flat fields are inert and the shape tags read -1.
-    // The public cloning constructor intentionally stays array-backed (even for
-    // tiny lanes): existing checks read pap.words/pap.refs directly (identity,
-    // length and element assertions) and exotic reps must survive verbatim.
-    this.w0 = 0L;
-    this.w1 = 0L;
-    this.r0 = null;
-    this.r1 = null;
-    this.nwFlat = -1;
-    this.nrFlat = -1;
-  }
+  /** PAP descriptor ({@code kind == Abi#PAP}): derived for flat shapes, stored for {@link N}. */
+  public abstract Info info();
 
   /**
-   * W11-5 flat construction: captures live in fields, lane arrays stay the shared
-   * empty singletons. Callers must pass an immutable {@code argReps} (the shared
-   * {@link #canonicalReps} instances); it is stored by reference, never cloned.
+   * Representation of each captured argument, in capture order: the canonical
+   * shared instance for flat shapes, the verbatim (possibly exotic) array for
+   * {@link N}.
    */
-  private Pap(
-      Info info,
-      Info fun,
-      long w0,
-      long w1,
-      Object r0,
-      Object r1,
-      byte nwFlat,
-      byte nrFlat,
-      byte[] argReps,
-      int arityLeft) {
-    if (info == null || info.kind != Abi.PAP) {
-      throw new IllegalArgumentException("PAP requires a PAP Info");
-    }
-    if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 1) {
-      throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with arityLeft >= 1 (ADR 0018 R-7)");
-    }
-    if (argReps == null) {
-      throw new IllegalArgumentException("PAP requires non-null env arrays");
-    }
-    if (nwFlat < 0 || nwFlat > 2 || nrFlat < 0 || nrFlat > 2) {
-      throw new IllegalArgumentException("flat shape out of range 0..2");
-    }
-    if (argReps.length != nwFlat + nrFlat) {
-      throw new IllegalArgumentException("argReps length must equal words+refs");
-    }
-    this.info = info;
-    this.fun = fun;
-    this.words = EMPTY_WORDS;
-    this.refs = EMPTY_REFS;
-    this.w0 = w0;
-    this.w1 = w1;
-    this.r0 = r0;
-    this.r1 = r1;
-    this.nwFlat = nwFlat;
-    this.nrFlat = nrFlat;
-    this.argReps = argReps;
-    this.arityLeft = arityLeft;
-  }
+  public abstract byte[] argReps();
 
-  /** Whether this PAP stores its captures in flat fields (no lane arrays). */
+  /** Number of captured word-lane arguments. */
+  public abstract int wordCount();
+
+  /** Captured word-lane argument at {@code index}. */
+  public abstract long wordAt(int index);
+
+  /** Number of captured reference-lane arguments. */
+  public abstract int refCount();
+
+  /** Captured reference-lane argument at {@code index}. */
+  public abstract Object refAt(int index);
+
+  /** Bulk copy of the captured word lane into {@code dst}. */
+  public abstract void copyWordsInto(long[] dst, int dstPos);
+
+  /** Bulk copy of the captured reference lane into {@code dst}. */
+  public abstract void copyRefsInto(Object[] dst, int dstPos);
+
+  /** Whether this PAP stores its captures in flat fields (every shape except {@link N}). */
   boolean isFlatEnv() {
-    return nwFlat >= 0;
+    return shapeTag != TAG_N;
   }
 
   /**
-   * Backing word array for zero-copy lane sharing, or {@code null} when flat
-   * (no array exists). Same-package undersaturated paths use this to preserve
-   * the W9-4 zero-growth sharing identity for array-backed sources.
+   * Backing word array for zero-copy lane sharing, or the shared {@link
+   * #EMPTY_WORDS} singleton when flat (no lane array exists — exactly like
+   * the old public {@code words} field). Undersaturated paths use this to
+   * preserve the W9-4 zero-growth sharing identity for array-backed sources.
    */
-  long[] arrayWordsOrNull() {
-    return nwFlat >= 0 ? null : words;
+  public long[] arrayWordsOrNull() {
+    return EMPTY_WORDS;
   }
 
-  /** Backing reference array for zero-copy lane sharing, or {@code null} when flat. */
-  Object[] arrayRefsOrNull() {
-    return nrFlat >= 0 ? null : refs;
+  /**
+   * Backing reference array for zero-copy lane sharing, or the shared {@link
+   * #EMPTY_REFS} singleton when flat (no lane array exists).
+   */
+  public Object[] arrayRefsOrNull() {
+    return EMPTY_REFS;
+  }
+
+  /**
+   * Derived descriptor for flat shapes: {@code fun.name + "/pap"}. The
+   * descriptor table interns by name, so this returns the identical instance
+   * the old stored field carried whenever construction used the matching name
+   * (every in-repo construction site, and the only name Codegen emits).
+   */
+  static Info derivedInfo(Info fun) {
+    return descriptor(fun.name + "/pap");
+  }
+
+  /** No captured arguments. 16B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class C0 extends Pap {
+    public C0(Info fun, int arityLeft) {
+      super(fun, arityLeft, TAG_C0);
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return canonicalReps(0, 0);
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      throw new IndexOutOfBoundsException("C0 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      throw new IndexOutOfBoundsException("C0 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {}
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {}
+  }
+
+  /** One captured reference. 24B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class R1 extends Pap {
+    public final Object r0;
+
+    public R1(Info fun, Object r0, int arityLeft) {
+      super(fun, arityLeft, TAG_R1);
+      this.r0 = r0;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return canonicalReps(1, 1);
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      throw new IndexOutOfBoundsException("R1 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 1;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      if (index == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("R1 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {}
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+    }
+  }
+
+  /** Two captured references. 24B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class R2 extends Pap {
+    public final Object r0;
+    public final Object r1;
+
+    public R2(Info fun, Object r0, Object r1, int arityLeft) {
+      super(fun, arityLeft, TAG_R2);
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return canonicalReps(0b11, 2);
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      throw new IndexOutOfBoundsException("R2 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      return switch (index) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("R2 carries no reference field " + index);
+      };
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {}
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+      dst[dstPos + 1] = r1;
+    }
+  }
+
+  /** One captured word. 24B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class W1 extends Pap {
+    public final long w0;
+
+    public W1(Info fun, long w0, int arityLeft) {
+      super(fun, arityLeft, TAG_W1);
+      this.w0 = w0;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return canonicalReps(0, 1);
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      if (index == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      throw new IndexOutOfBoundsException("W1 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {}
+  }
+
+  /** Two captured words. 32B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class W2 extends Pap {
+    public final long w0;
+    public final long w1;
+
+    public W2(Info fun, long w0, long w1, int arityLeft) {
+      super(fun, arityLeft, TAG_W2);
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return canonicalReps(0, 2);
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      return switch (index) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2 carries no word field " + index);
+      };
+    }
+
+    @Override
+    public int refCount() {
+      return 0;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      throw new IndexOutOfBoundsException("W2 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+      dst[dstPos + 1] = w1;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {}
+  }
+
+  /** One captured word plus one reference. 32B under {@code -XX:+UseCompactObjectHeaders}. */
+  public static final class W1R1 extends Pap {
+    public final long w0;
+    public final Object r0;
+    final byte[] reps;
+
+    public W1R1(Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
+      super(fun, arityLeft, TAG_W1R1);
+      if (argReps == null || argReps.length != 2) {
+        throw new IllegalArgumentException("argReps length must equal words+refs");
+      }
+      this.w0 = w0;
+      this.r0 = r0;
+      this.reps = argReps;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return reps;
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      if (index == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1R1 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 1;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      if (index == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("W1R1 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+    }
+  }
+
+  /** One captured word plus two references. */
+  public static final class W1R2 extends Pap {
+    public final long w0;
+    public final Object r0;
+    public final Object r1;
+    final byte[] reps;
+
+    public W1R2(Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
+      super(fun, arityLeft, TAG_W1R2);
+      if (argReps == null || argReps.length != 3) {
+        throw new IllegalArgumentException("argReps length must equal words+refs");
+      }
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.reps = argReps;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return reps;
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      if (index == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1R2 carries no word field " + index);
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      return switch (index) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("W1R2 carries no reference field " + index);
+      };
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+      dst[dstPos + 1] = r1;
+    }
+  }
+
+  /** Two captured words plus one reference. */
+  public static final class W2R1 extends Pap {
+    public final long w0;
+    public final long w1;
+    public final Object r0;
+    final byte[] reps;
+
+    public W2R1(Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
+      super(fun, arityLeft, TAG_W2R1);
+      if (argReps == null || argReps.length != 3) {
+        throw new IllegalArgumentException("argReps length must equal words+refs");
+      }
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      this.reps = argReps;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return reps;
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      return switch (index) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2R1 carries no word field " + index);
+      };
+    }
+
+    @Override
+    public int refCount() {
+      return 1;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      if (index == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("W2R1 carries no reference field " + index);
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+      dst[dstPos + 1] = w1;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+    }
+  }
+
+  /** Two captured words plus two references. */
+  public static final class W2R2 extends Pap {
+    public final long w0;
+    public final long w1;
+    public final Object r0;
+    public final Object r1;
+    final byte[] reps;
+
+    public W2R2(
+        Info fun, long w0, long w1, Object r0, Object r1, byte[] argReps, int arityLeft) {
+      super(fun, arityLeft, TAG_W2R2);
+      if (argReps == null || argReps.length != 4) {
+        throw new IllegalArgumentException("argReps length must equal words+refs");
+      }
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.reps = argReps;
+    }
+
+    @Override
+    public Info info() {
+      return derivedInfo(fun);
+    }
+
+    @Override
+    public byte[] argReps() {
+      return reps;
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      return switch (index) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2R2 carries no word field " + index);
+      };
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      return switch (index) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("W2R2 carries no reference field " + index);
+      };
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      dst[dstPos] = w0;
+      dst[dstPos + 1] = w1;
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      dst[dstPos] = r0;
+      dst[dstPos + 1] = r1;
+    }
+  }
+
+  /**
+   * Array-backed shape for wide, exotic, or shared captures: the only
+   * subclass carrying lane arrays (plus the stored descriptor and verbatim
+   * reps). Recursive {@code unsafeSharingEnv} groups and every undersaturated
+   * extension land here, preserving the W9-4 zero-growth sharing identity.
+   */
+  public static final class N extends Pap {
+    private final Info papInfo;
+    /** Backing word lane; shared by reference for {@code unsafeSharingEnv} groups. */
+    public final long[] words;
+    /** Backing reference lane; shared by reference for {@code unsafeSharingEnv} groups. */
+    public final Object[] refs;
+    private final byte[] reps;
+
+    /**
+     * Cloning construction (the exact successor of the retired public {@code
+     * Pap(...)} constructor): identical validation, defensive copies.
+     */
+    public N(
+        Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+      this(info, fun, words, refs, argReps, arityLeft, true);
+    }
+
+    N(
+        Info info,
+        Info fun,
+        long[] words,
+        Object[] refs,
+        byte[] argReps,
+        int arityLeft,
+        boolean cloneArrays) {
+      super(fun, arityLeft, TAG_N);
+      if (info == null || info.kind != Abi.PAP) {
+        throw new IllegalArgumentException("PAP requires a PAP Info");
+      }
+      if (argReps == null || words == null || refs == null) {
+        throw new IllegalArgumentException("PAP requires non-null env arrays");
+      }
+      if (argReps.length != words.length + refs.length) {
+        throw new IllegalArgumentException("argReps length must equal words+refs");
+      }
+      this.papInfo = info;
+      this.words = cloneArrays ? words.clone() : words;
+      this.refs = cloneArrays ? refs.clone() : refs;
+      this.reps = cloneArrays ? argReps.clone() : argReps;
+    }
+
+    @Override
+    public Info info() {
+      return papInfo;
+    }
+
+    @Override
+    public byte[] argReps() {
+      return reps;
+    }
+
+    @Override
+    public int wordCount() {
+      return words.length;
+    }
+
+    @Override
+    public long wordAt(int index) {
+      return words[index];
+    }
+
+    @Override
+    public int refCount() {
+      return refs.length;
+    }
+
+    @Override
+    public Object refAt(int index) {
+      return refs[index];
+    }
+
+    @Override
+    public void copyWordsInto(long[] dst, int dstPos) {
+      if (words.length > 0) {
+        System.arraycopy(words, 0, dst, dstPos, words.length);
+      }
+    }
+
+    @Override
+    public void copyRefsInto(Object[] dst, int dstPos) {
+      if (refs.length > 0) {
+        System.arraycopy(refs, 0, dst, dstPos, refs.length);
+      }
+    }
+
+    @Override
+    public long[] arrayWordsOrNull() {
+      return words;
+    }
+
+    @Override
+    public Object[] arrayRefsOrNull() {
+      return refs;
+    }
   }
 
   static final long[] EMPTY_WORDS = new long[0];
@@ -408,83 +1036,61 @@ public final class Pap implements Closure {
    * W7-3 package-private adopting construction for callers that just
    * allocated fresh {@code words}/{@code refs}/{@code argReps} arrays which
    * never escape (e.g. {@code Apply.combineDrained} and the {@code
-   * applyRR/RW/WR/WW} undersaturation paths). Same validation as the public
-   * constructors but stores the arrays by reference instead of cloning them
+   * applyRR/RW/WR/WW} undersaturation paths). Same validation as the {@link
+   * #ofN} factory but stores the arrays by reference instead of cloning them
    * a second time. Callers must not retain or mutate the arrays afterwards;
-   * post-construction PAP payloads are never mutated. The public
-   * constructors keep their defensive clones for external callers.
+   * post-construction PAP payloads are never mutated. The {@link #ofN}
+   * factory keeps defensive clones for external callers.
+   *
+   * <p>Flat-preserving extension: lane-only captures that fit a flat shape
+   * ({@code R1 + R1 -> ofR2}, {@code W1 + W1 -> ofW2}, {@code W1 + R1 ->
+   * ofW1R1}, etc.) land in the flat subclass instead of re-boxing into an
+   * array-backed {@link N}; wider and exotic captures still land in {@link
+   * N} with identical validation, so every undersaturated multi-step
+   * partial application keeps exact lanes, reps, {@code info()}, and {@code
+   * arityLeft} while shedding the lane arrays. Respects the {@link
+   * #isFlatPapEnabled} kill-switch: disabled means every extension lands
+   * in {@link N}, exactly like the factories.
    */
   static Pap adopt(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
-    return new Pap(info, fun, words, refs, argReps, arityLeft, false);
-  }
-
-  /**
-   * W11-0 seam: read the captured lanes through methods instead of the
-   * {@link #words}/{@link #refs} fields. W11-5 flat PAPs ({@code nw <= 2 &&
-   * {@code nr <= 2}) serve these from fields with no array traffic; larger
-   * and {@code unsafeSharingEnv} PAPs stay array-backed. The fields stay
-   * public because recursive {@code unsafeSharingEnv} groups still share them.
-   */
-  public int wordCount() {
-    return nwFlat >= 0 ? nwFlat : words.length;
-  }
-
-  /** W11-0 seam: captured word-lane argument at {@code index}. */
-  public long wordAt(int index) {
-    if (nwFlat >= 0) {
-      Objects.checkIndex(index, nwFlat);
-      return index == 0 ? w0 : w1;
-    }
-    return words[index];
-  }
-
-  /** W11-0 seam: number of captured reference-lane arguments. */
-  public int refCount() {
-    return nrFlat >= 0 ? nrFlat : refs.length;
-  }
-
-  /** W11-0 seam: captured reference-lane argument at {@code index}. */
-  public Object refAt(int index) {
-    if (nrFlat >= 0) {
-      Objects.checkIndex(index, nrFlat);
-      return index == 0 ? r0 : r1;
-    }
-    return refs[index];
-  }
-
-  /** W11-0 seam: bulk copy of the captured word lane into {@code dst}. */
-  public void copyWordsInto(long[] dst, int dstPos) {
-    if (nwFlat >= 0) {
-      // Flat: unrolled field stores, zero array loops and zero arraycopy.
-      if (nwFlat >= 1) {
-        dst[dstPos] = w0;
+    if (isFlatPapEnabled()
+        && words != null
+        && refs != null
+        && argReps != null
+        && argReps.length == words.length + refs.length
+        && repsMaskOrNegative(argReps) >= 0) {
+      int nw = words.length;
+      int nr = refs.length;
+      if (nw == 0 && nr == 0) {
+        return of0(info, fun, arityLeft);
       }
-      if (nwFlat == 2) {
-        dst[dstPos + 1] = w1;
+      if (nw == 1 && nr == 0) {
+        return ofW1(info, fun, words[0], argReps, arityLeft);
       }
-      return;
-    }
-    if (words.length > 0) {
-      System.arraycopy(words, 0, dst, dstPos, words.length);
-    }
-  }
-
-  /** W11-0 seam: bulk copy of the captured reference lane into {@code dst}. */
-  public void copyRefsInto(Object[] dst, int dstPos) {
-    if (nrFlat >= 0) {
-      // Flat: unrolled field stores, zero array loops and zero arraycopy.
-      if (nrFlat >= 1) {
-        dst[dstPos] = r0;
+      if (nw == 2 && nr == 0) {
+        return ofW2(info, fun, words[0], words[1], argReps, arityLeft);
       }
-      if (nrFlat == 2) {
-        dst[dstPos + 1] = r1;
+      if (nw == 0 && nr == 1) {
+        return ofR1(info, fun, refs[0], argReps, arityLeft);
       }
-      return;
+      if (nw == 0 && nr == 2) {
+        return ofR2(info, fun, refs[0], refs[1], argReps, arityLeft);
+      }
+      if (nw == 1 && nr == 1) {
+        return ofW1R1(info, fun, words[0], refs[0], argReps, arityLeft);
+      }
+      if (nw == 1 && nr == 2) {
+        return ofW1R2(info, fun, words[0], refs[0], refs[1], argReps, arityLeft);
+      }
+      if (nw == 2 && nr == 1) {
+        return ofW2R1(info, fun, words[0], words[1], refs[0], argReps, arityLeft);
+      }
+      if (nw == 2 && nr == 2) {
+        return ofW2R2(info, fun, words[0], words[1], refs[0], refs[1], argReps, arityLeft);
+      }
     }
-    if (refs.length > 0) {
-      System.arraycopy(refs, 0, dst, dstPos, refs.length);
-    }
+    return new N(info, fun, words, refs, argReps, arityLeft, false);
   }
 
   private static void checkSmallCapture(
@@ -522,77 +1128,100 @@ public final class Pap implements Closure {
   }
 
   /**
-   * W11-5 flat small-capture factory core: zero {@code long[]} and zero
+   * Iso-05 sealed-subclass factory core: zero {@code long[]} and zero
    * {@code Object[]} allocation. The caller's {@code argReps} is validated
-   * for length but not stored: the reps are normalized to the shared
-   * {@link #canonicalReps} instance (always available since {@code len <= 4}),
-   * which is byte-identical whenever the caller already passed lane-only
-   * reps ({@link Abi#REP_REF}/{@link Abi#REP_INT}); exotic word reps normalize
-   * to {@link Abi#REP_INT}, exactly like {@link #concatReps}.
+   * for length; pure shapes normalize to the shared {@link #canonicalReps}
+   * instance (byte-identical whenever the caller already passed lane-only
+   * reps; exotic word reps normalize to {@link Abi#REP_INT}, exactly like
+   * {@link #concatReps}), while mixed shapes keep the canonical instance for
+   * their exact lane mask (inherited from the W11-5 flat core).
    */
-  private static Pap flatOf(
-      Info info, Info fun, long w0, long w1, Object r0, Object r1,
-      byte nw, byte nr, byte[] argReps, int arityLeft) {
-    checkSmallCapture(info, fun, argReps, arityLeft, nw + nr);
-    return new Pap(info, fun, w0, w1, r0, r1, nw, nr,
-        canonicalReps(laneMask(argReps), nw + nr), arityLeft);
+  private static byte[] flatReps(byte[] argReps, int len) {
+    return canonicalReps(laneMask(argReps), len);
   }
 
   /**
    * W11-0 seam: a PAP with no captured arguments ({@code arityLeft} formals
-   * left). W11-5 flat storage with zero lane allocation. Flat is unobservable
-   * here: the (0, 0) shape keeps the shared {@link #EMPTY_WORDS}/{@link
-   * #EMPTY_REFS} singletons either way, and {@link #canonicalReps}(0, 0) is
-   * the {@link #EMPTY_REPS} instance.
+   * left). Sealed {@link C0} storage with zero lane allocation.
    */
   public static Pap of0(Info info, Info fun, int arityLeft) {
     checkSmallCapture(info, fun, EMPTY_REPS, arityLeft, 0);
-    return new Pap(info, fun, 0L, 0L, null, null, (byte) 0, (byte) 0,
-        canonicalReps(0, 0), arityLeft);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, EMPTY_WORDS, EMPTY_REFS, EMPTY_REPS, arityLeft);
+    }
+    return new C0(fun, arityLeft);
   }
 
   /**
-   * W11-0 seam: one captured word. W11-5 flat storage with zero lane
+   * W11-0 seam: one captured word. Sealed {@link W1} storage with zero lane
    * allocation; {@code argReps} is validated, then normalized to the shared
-   * canonical instance (see {@link #flatOf}).
+   * canonical instance.
    */
   public static Pap ofW1(Info info, Info fun, long w0, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, w0, 0L, null, null, (byte) 1, (byte) 0, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 1);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0}, EMPTY_REFS, argReps, arityLeft);
+    }
+    return new W1(fun, w0, arityLeft);
   }
 
   /** W11-0 seam: two captured words; see {@link #ofW1}. */
   public static Pap ofW2(
       Info info, Info fun, long w0, long w1, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, w0, w1, null, null, (byte) 2, (byte) 0, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0, w1}, EMPTY_REFS, argReps, arityLeft);
+    }
+    return new W2(fun, w0, w1, arityLeft);
   }
 
   /** W11-0 seam: one captured reference; see {@link #ofW1}. */
   public static Pap ofR1(Info info, Info fun, Object r0, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, 0L, 0L, r0, null, (byte) 0, (byte) 1, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 1);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, EMPTY_WORDS, new Object[] {r0}, argReps, arityLeft);
+    }
+    return new R1(fun, r0, arityLeft);
   }
 
   /** W11-0 seam: two captured references; see {@link #ofW1}. */
   public static Pap ofR2(
       Info info, Info fun, Object r0, Object r1, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, 0L, 0L, r0, r1, (byte) 0, (byte) 2, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, EMPTY_WORDS, new Object[] {r0, r1}, argReps, arityLeft);
+    }
+    return new R2(fun, r0, r1, arityLeft);
   }
 
   /** W11-0 seam: one captured word plus one reference; see {@link #ofW1}. */
   public static Pap ofW1R1(
       Info info, Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, w0, 0L, r0, null, (byte) 1, (byte) 1, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 2);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0}, new Object[] {r0}, argReps, arityLeft);
+    }
+    return new W1R1(fun, w0, r0, flatReps(argReps, 2), arityLeft);
   }
 
   /** W11-0 seam: one captured word plus two references; see {@link #ofW1}. */
   public static Pap ofW1R2(
       Info info, Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, w0, 0L, r0, r1, (byte) 1, (byte) 2, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 3);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0}, new Object[] {r0, r1}, argReps, arityLeft);
+    }
+    return new W1R2(fun, w0, r0, r1, flatReps(argReps, 3), arityLeft);
   }
 
   /** W11-0 seam: two captured words plus one reference; see {@link #ofW1}. */
   public static Pap ofW2R1(
       Info info, Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
-    return flatOf(info, fun, w0, w1, r0, null, (byte) 2, (byte) 1, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 3);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0, w1}, new Object[] {r0}, argReps, arityLeft);
+    }
+    return new W2R1(fun, w0, w1, r0, flatReps(argReps, 3), arityLeft);
   }
 
   /** W11-0 seam: two captured words plus two references; see {@link #ofW1}. */
@@ -605,7 +1234,11 @@ public final class Pap implements Closure {
       Object r1,
       byte[] argReps,
       int arityLeft) {
-    return flatOf(info, fun, w0, w1, r0, r1, (byte) 2, (byte) 2, argReps, arityLeft);
+    checkSmallCapture(info, fun, argReps, arityLeft, 4);
+    if (!isFlatPapEnabled()) {
+      return ofN(info, fun, new long[] {w0, w1}, new Object[] {r0, r1}, argReps, arityLeft);
+    }
+    return new W2R2(fun, w0, w1, r0, r1, flatReps(argReps, 4), arityLeft);
   }
 
   /**
@@ -621,6 +1254,12 @@ public final class Pap implements Closure {
       throw new IllegalArgumentException(
           "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
     }
+    // Wave 26A: with the flat split disabled, function values use the
+    // general array-backed shape (same values, no cache — the diagnostic
+    // path measures allocation, so it must not share).
+    if (!isFlatPapEnabled()) {
+      return ofN(derivedInfo(fun), fun, EMPTY_WORDS, EMPTY_REFS, EMPTY_REPS, fun.formalArity);
+    }
     // W10-2: volatile hit read (acquire-or-stronger) with safe publication
     // via the volatile release below. Benign creation race: equal immutable
     // PAPs, last write wins.
@@ -628,21 +1267,10 @@ public final class Pap implements Closure {
     if (cached != null) {
       return cached;
     }
-    // W11-5: the (0, 0) flat shape. Observably identical to the old shared-empty
-    // arrays (words/refs/argReps all read empty, same EMPTY singletons), but the
-    // value now also exercises the flat accessor and saturating-enter paths.
-    Pap created =
-        new Pap(
-            descriptor(fun.name + "/pap"),
-            fun,
-            0L,
-            0L,
-            null,
-            null,
-            (byte) 0,
-            (byte) 0,
-            canonicalReps(0, 0),
-            fun.formalArity);
+    // Iso-05: the (0, 0) sealed C0 shape. Observably identical to the old
+    // shared-empty arrays (wordCount/refCount read 0, argReps is the same
+    // EMPTY_REPS singleton, info() is the same interned descriptor).
+    Pap created = new C0(fun, fun.formalArity);
     fun.cachedFunctionPap = created;
     return created;
   }
@@ -661,38 +1289,42 @@ public final class Pap implements Closure {
    * Preserves the W9-4 zero-growth sharing identity for array-backed sources.
    */
   private Object[] snapshotRefs() {
-    if (nrFlat >= 0) {
-      if (nrFlat == 0) {
-        return EMPTY_REFS;
-      }
-      Object[] out = new Object[nrFlat];
-      copyRefsInto(out, 0);
-      return out;
+    int n = refCount();
+    if (n == 0) {
+      return EMPTY_REFS;
     }
-    return refs.length == 0 ? EMPTY_REFS : refs;
+    Object[] backing = arrayRefsOrNull();
+    if (backing != null && backing.length == n) {
+      return backing;
+    }
+    Object[] out = new Object[n];
+    copyRefsInto(out, 0);
+    return out;
   }
 
   /** Snapshot of the word lane; sharing discipline mirrors {@link #snapshotRefs}. */
   private long[] snapshotWords() {
-    if (nwFlat >= 0) {
-      if (nwFlat == 0) {
-        return EMPTY_WORDS;
-      }
-      long[] out = new long[nwFlat];
-      copyWordsInto(out, 0);
-      return out;
+    int n = wordCount();
+    if (n == 0) {
+      return EMPTY_WORDS;
     }
-    return words.length == 0 ? EMPTY_WORDS : words;
+    long[] backing = arrayWordsOrNull();
+    if (backing != null && backing.length == n) {
+      return backing;
+    }
+    long[] out = new long[n];
+    copyWordsInto(out, 0);
+    return out;
   }
 
   /**
    * Capture one more word argument. When {@link #arityLeft} becomes 0, returns
    * a {@link Saturated} package; otherwise returns a new PAP.
    *
-   * <p>W11-5: reads go through the flat/array accessors so flat sources
-   * extend correctly. Results stay array-backed: existing checks assert
-   * {@code pap.words} length, elements, and lane-sharing identity on
-   * undersaturated extensions.
+   * <p>Reads go through the subclass accessors so flat sources extend
+   * correctly. Undersaturated results go through {@link #adopt}: lane-only
+   * captures that fit a flat shape stay flat, wider or exotic captures land
+   * in array-backed ({@link N}).
    */
   public Object applyWord(long w) {
     if (arityLeft <= 0) {
@@ -711,8 +1343,8 @@ public final class Pap implements Closure {
     }
     // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
     // allocation for total <= 8); exotic external prefixes copy verbatim.
-    byte[] nr = concatReps(argReps, 0, 1);
-    return new Pap(info, fun, grown, keepRefs, nr, left, false);
+    byte[] nr = concatReps(argReps(), 0, 1);
+    return adopt(info(), fun, grown, keepRefs, nr, left);
   }
 
   /**
@@ -735,8 +1367,8 @@ public final class Pap implements Closure {
       return new Saturated(fun, keepWords, grown);
     }
     // W10-2: see applyWord for the canonical-layout sharing.
-    byte[] nreps = concatReps(argReps, 1, 1);
-    return new Pap(info, fun, keepWords, grown, nreps, left, false);
+    byte[] nreps = concatReps(argReps(), 1, 1);
+    return adopt(info(), fun, keepWords, grown, nreps, left);
   }
 
   /**
@@ -757,8 +1389,8 @@ public final class Pap implements Closure {
     if (left == 0) {
       return new Saturated(fun, keepWords, keepRefs);
     }
-    byte[] sharedReps = argReps.length == 0 ? EMPTY_REPS : argReps;
-    return new Pap(info, fun, keepWords, keepRefs, sharedReps, left, false);
+    byte[] sharedReps = argReps().length == 0 ? EMPTY_REPS : argReps();
+    return adopt(info(), fun, keepWords, keepRefs, sharedReps, left);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
@@ -889,72 +1521,68 @@ public final class Pap implements Closure {
   // ------------------------------------------------- W28 typed fast-apply
 
   /**
-   * W28 shape tag for the single flat polymorphic dispatcher (ISO-05): flat
-   * captures ({@code nw <= 2 && nr <= 2}) map to {@code nw * 3 + nr}
-   * ({@code 0..8}); array-backed captures map to {@code 9}. Callers switch
-   * on this value with one flat {@code tableswitch} instead of fanning out
-   * across virtual subclasses ({@link Pap} stays a single final class, so
-   * every {@link Closure} site is monomorphic to C2 within
-   * {@code TypeProfileWidth = 2}).
+   * Wave 28 {@link Closure#shapeTag}: the sealed {@code shapeTag} field as an
+   * {@code int} for the single flat polymorphic dispatcher. Flat shapes use
+   * the {@code TAG_*} constants ({@code C0=0, W1=1, W2=2, R1=3, R2=4,
+   * W1R1=5, W1R2=6, W2R1=7, W2R2=8}); array-backed captures map to {@code 9}.
+   * Callers switch on {@code this.shapeTag} with one flat {@code tableswitch}
+   * instead of fanning out across virtual subclasses, so every {@link Closure}
+   * site stays monomorphic within C2 {@code TypeProfileWidth = 2} (the base
+   * {@code apply1*}/{@code apply2*} methods below are {@code final} and never
+   * overridden).
    */
   @Override
   public int shapeTag() {
-    int nw = wordCount();
-    int nr = refCount();
-    if (nw <= 2 && nr <= 2) {
-      return nw * 3 + nr;
-    }
-    return 9;
+    return this.shapeTag;
   }
 
   /**
    * W28 single flat polymorphic capture installer (ISO-05): one
-   * {@code tableswitch} on {@link #shapeTag} selects the unrolled install
+   * {@code tableswitch} on {@code this.shapeTag} selects the unrolled install
    * for flat captures or the bulk array install otherwise. Every arm
    * installs exactly the captured lanes at {@code f.w[0..]}/{@code f.r[0..]}
    * and nothing else; new-argument stores, lane clearing, {@code f.next}
    * and fuel are the caller's saturating contract (mirroring {@link
-   * #enterWithWord} and friends exactly). Reads go through {@link
-   * #wordAt}/{@link #refAt}, so small array-backed sources landing on a
-   * flat tag install identical values.
+   * #enterWithWord} and friends exactly). Flat arms read their final fields
+   * directly (no virtual dispatch); the array-backed arm bulk-copies.
    */
   private void installCaptures(Fiber f) {
-    switch (shapeTag()) {
-      case 0:
+    switch (this.shapeTag) {
+      case TAG_C0:
         break;
-      case 1:
-        f.r[0] = refAt(0);
+      case TAG_R1:
+        f.r[0] = ((R1) this).r0;
         break;
-      case 2:
-        f.r[0] = refAt(0);
-        f.r[1] = refAt(1);
+      case TAG_R2:
+        f.r[0] = ((R2) this).r0;
+        f.r[1] = ((R2) this).r1;
         break;
-      case 3:
-        f.w[0] = wordAt(0);
+      case TAG_W1:
+        f.w[0] = ((W1) this).w0;
         break;
-      case 4:
-        f.w[0] = wordAt(0);
-        f.r[0] = refAt(0);
+      case TAG_W1R1:
+        f.w[0] = ((W1R1) this).w0;
+        f.r[0] = ((W1R1) this).r0;
         break;
-      case 5:
-        f.w[0] = wordAt(0);
-        f.r[0] = refAt(0);
-        f.r[1] = refAt(1);
+      case TAG_W1R2:
+        f.w[0] = ((W1R2) this).w0;
+        f.r[0] = ((W1R2) this).r0;
+        f.r[1] = ((W1R2) this).r1;
         break;
-      case 6:
-        f.w[0] = wordAt(0);
-        f.w[1] = wordAt(1);
+      case TAG_W2:
+        f.w[0] = ((W2) this).w0;
+        f.w[1] = ((W2) this).w1;
         break;
-      case 7:
-        f.w[0] = wordAt(0);
-        f.w[1] = wordAt(1);
-        f.r[0] = refAt(0);
+      case TAG_W2R1:
+        f.w[0] = ((W2R1) this).w0;
+        f.w[1] = ((W2R1) this).w1;
+        f.r[0] = ((W2R1) this).r0;
         break;
-      case 8:
-        f.w[0] = wordAt(0);
-        f.w[1] = wordAt(1);
-        f.r[0] = refAt(0);
-        f.r[1] = refAt(1);
+      case TAG_W2R2:
+        f.w[0] = ((W2R2) this).w0;
+        f.w[1] = ((W2R2) this).w1;
+        f.r[0] = ((W2R2) this).r0;
+        f.r[1] = ((W2R2) this).r1;
         break;
       default:
         copyWordsInto(f.w, 0);
@@ -970,7 +1598,7 @@ public final class Pap implements Closure {
    * larger {@link Pap} in {@code f.r[0]} with {@link Abi#RETURN}.
    */
   @Override
-  public int apply1W(Fiber f, long w) {
+  public final int apply1W(Fiber f, long w) {
     if (arityLeft == 1) {
       int direct = Apply.tryDirectWord(f, this, w);
       if (direct != Integer.MIN_VALUE) {
@@ -1013,7 +1641,7 @@ public final class Pap implements Closure {
    * Abi#RETURN}.
    */
   @Override
-  public int apply1R(Fiber f, Object r) {
+  public final int apply1R(Fiber f, Object r) {
     if (arityLeft == 1) {
       int direct = Apply.tryDirectRef(f, this, r);
       if (direct != Integer.MIN_VALUE) {
@@ -1053,7 +1681,7 @@ public final class Pap implements Closure {
    * {@link Pap} with {@link Abi#RETURN}.
    */
   @Override
-  public int apply2WW(Fiber f, long w0, long w1) {
+  public final int apply2WW(Fiber f, long w0, long w1) {
     if (arityLeft == 2) {
       int direct = Apply.tryDirectWW(f, this, w0, w1);
       if (direct != Integer.MIN_VALUE) {
@@ -1098,7 +1726,7 @@ public final class Pap implements Closure {
    * Apply#applyRR} exactly.
    */
   @Override
-  public int apply2RR(Fiber f, Object r0, Object r1) {
+  public final int apply2RR(Fiber f, Object r0, Object r1) {
     if (arityLeft == 2) {
       int direct = Apply.tryDirectRR(f, this, r0, r1);
       if (direct != Integer.MIN_VALUE) {
@@ -1141,7 +1769,7 @@ public final class Pap implements Closure {
    * Apply#applyWR} exactly.
    */
   @Override
-  public int apply2WR(Fiber f, long w0, Object r1) {
+  public final int apply2WR(Fiber f, long w0, Object r1) {
     if (arityLeft == 2) {
       int direct = Apply.tryDirectWR(f, this, w0, r1);
       if (direct != Integer.MIN_VALUE) {
@@ -1185,7 +1813,7 @@ public final class Pap implements Closure {
    * Apply#applyRW} exactly.
    */
   @Override
-  public int apply2RW(Fiber f, Object r0, long w1) {
+  public final int apply2RW(Fiber f, Object r0, long w1) {
     if (arityLeft == 2) {
       int direct = Apply.tryDirectRW(f, this, r0, w1);
       if (direct != Integer.MIN_VALUE) {

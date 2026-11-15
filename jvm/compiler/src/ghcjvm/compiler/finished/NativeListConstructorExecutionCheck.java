@@ -195,7 +195,7 @@ public final class NativeListConstructorExecutionCheck {
     check("local scratch registers are cleared before the tail result", fiber.r[1] == null
         && fiber.r[0] instanceof Pap);
     check("tail callee is left partially applied with the source dictionary",
-        ((Pap) fiber.r[0]).arityLeft == 1 && ((Pap) fiber.r[0]).refs.length == 1);
+        ((Pap) fiber.r[0]).arityLeft == 1 && ((Pap) fiber.r[0]).refCount() == 1);
     check("explicit tail frame remains the REF apply frame", fiber.topInfo() == ApplyFrame.ref());
     fiber.popR(); // Apply frame.
     Object value = fiber.popR(); // The exact final list that the source tail applies.

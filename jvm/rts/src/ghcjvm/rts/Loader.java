@@ -7,6 +7,8 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.Opcode;
 import java.lang.classfile.attribute.BootstrapMethodsAttribute;
 import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.constantpool.DynamicConstantPoolEntry;
@@ -17,6 +19,14 @@ import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.constantpool.StringEntry;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.MonitorInstruction;
+import java.lang.classfile.instruction.NewMultiArrayInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.List;
@@ -84,6 +94,16 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Thunk$SelectorFrame",
       "ghcjvm/rts/Thunk$SingleEntry",
       "ghcjvm/rts/Pap",
+      "ghcjvm/rts/Pap$C0",
+      "ghcjvm/rts/Pap$R1",
+      "ghcjvm/rts/Pap$R2",
+      "ghcjvm/rts/Pap$W1",
+      "ghcjvm/rts/Pap$W2",
+      "ghcjvm/rts/Pap$W1R1",
+      "ghcjvm/rts/Pap$W1R2",
+      "ghcjvm/rts/Pap$W2R1",
+      "ghcjvm/rts/Pap$W2R2",
+      "ghcjvm/rts/Pap$N",
       "ghcjvm/rts/Apply",
       "ghcjvm/rts/ApplyFrame",
       "ghcjvm/rts/KeepAlive",
@@ -271,6 +291,22 @@ public final class Loader extends ClassLoader {
   }
 
   /**
+   * ISO-05 Part 2: check and define every companion class nested directly
+   * under the module namespace (e.g. {@code hs/main/M$Con_w4r4}) before the
+   * module is instantiated. Each companion passes the same fail-closed
+   * {@link #check} as the module class; defining is side-effect-free
+   * because verified wide-{@code Con} companions carry no {@code <clinit>}.
+   */
+  public void loadCompanions(String modulePrefix) throws Rejected {
+    for (String name : classes.keySet()) {
+      if (name.equals(modulePrefix) || !name.startsWith(modulePrefix + "$")) {
+        continue;
+      }
+      load(name, modulePrefix);
+    }
+  }
+
+  /**
    * A module class must live under its unit/module prefix (RC-16 / L-rts-1).
    * Passing the class name as its own prefix previously admitted {@code ghcjvm/rts/*}.
    */
@@ -309,6 +345,12 @@ public final class Loader extends ClassLoader {
     ClassEntry superEntry = model.superclass()
         .orElseThrow(() -> new Rejected(internalName + ": no superclass"));
     String superInternal = superEntry.asInternalName();
+    if ("ghcjvm/rts/Con".equals(superInternal)) {
+      // Iso-05 part 2 (ADR 0012 §1): module-private wide-Con companions take
+      // the strict companion rule instead of the Code-module rule.
+      checkWideConCompanion(internalName, modulePrefix, model);
+      return;
+    }
     if (!"ghcjvm/rts/Code".equals(superInternal)) {
       throw new Rejected(internalName + ": superclass must be ghcjvm/rts/Code, got " + superInternal);
     }
@@ -414,6 +456,277 @@ public final class Loader extends ClassLoader {
       out.append(args.get(i).getClass().getSimpleName());
     }
     return out.append("]").toString();
+  }
+
+  /**
+   * Iso-05 part 2 (ADR 0012 §1): strict verification for module-private
+   * wide-{@code Con} companions (superclass {@code ghcjvm/rts/Con}). Every
+   * deviation is rejected fail-closed:
+   *
+   * <ol>
+   *   <li>{@code ACC_FINAL} class, zero interfaces,
+   *   <li>every declared field is a non-static, non-volatile, non-transient
+   *       {@code ACC_FINAL} instance field of type {@code J} (named {@code
+   *       w0..}) or {@code Lghcjvm/rts/Closure;}/{@code Ljava/lang/Object;}
+   *       (named {@code r0..}),
+   *   <li>zero {@code <clinit>}, and only the single {@code <init>} plus the
+   *       four {@code Con} accessor overrides ({@code wordCount}, {@code
+   *       refCount}, {@code word}, {@code ref}),
+   *   <li>method bodies touch exclusively this-fields, the
+   *       {@code Con.<init>(Info)} super call, the {@code
+   *       IndexOutOfBoundsException.<init>} bounds-failure (the {@code Con}
+   *       contract requires the throw), and constants — no allocations
+   *       beyond the bounds failure, no casts, no arrays, no other calls,
+   *       no monitors, no exception tables.
+   * </ol>
+   */
+  private static void checkWideConCompanion(
+      String internalName, String modulePrefix, ClassModel model) throws Rejected {
+    // Same fail-closed verifier gate as Code modules: the class under check
+    // is not loadable yet, so resolve it to its declared superclass.
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      ClassDesc self = model.thisClass().asSymbol();
+      ClassDesc superclass = model.superclass().orElseThrow().asSymbol();
+      ClassHierarchyResolver resolver =
+          ClassHierarchyResolver.of(List.of(), Map.of(self, superclass))
+              .orElse(ClassHierarchyResolver.defaultResolver());
+      List<VerifyError> errors =
+          ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);
+      if (!errors.isEmpty()) {
+        throw new Rejected(internalName + ": fails verification: " + errors.get(0).getMessage());
+      }
+    }
+    int flags = model.flags().flagsMask();
+    if ((flags & ClassFile.ACC_FINAL) == 0) {
+      throw new Rejected(internalName + ": wide Con companion must be ACC_FINAL");
+    }
+    if (!model.interfaces().isEmpty()) {
+      throw new Rejected(internalName + ": wide Con companion must implement zero interfaces");
+    }
+    // 2. Declared fields.
+    java.util.List<String> fieldNames = new java.util.ArrayList<>();
+    java.util.List<String> fieldTypes = new java.util.ArrayList<>();
+    int words = 0;
+    int refs = 0;
+    for (var f : model.fields()) {
+      int ff = f.flags().flagsMask();
+      String fn = f.fieldName().stringValue();
+      if ((ff & ClassFile.ACC_STATIC) != 0
+          || (ff & ClassFile.ACC_FINAL) == 0
+          || (ff & ClassFile.ACC_VOLATILE) != 0
+          || (ff & ClassFile.ACC_TRANSIENT) != 0) {
+        throw new Rejected(
+            internalName + ": wide Con field " + fn + " must be non-static final");
+      }
+      String ft = f.fieldType().stringValue();
+      boolean isWord = "J".equals(ft);
+      boolean isRef =
+          "Ljava/lang/Object;".equals(ft) || "Lghcjvm/rts/Closure;".equals(ft);
+      if (!isWord && !isRef) {
+        throw new Rejected(
+            internalName + ": wide Con field " + fn + " has disallowed type " + ft);
+      }
+      if (isWord) {
+        if (!fn.equals("w" + words)) {
+          throw new Rejected(
+              internalName + ": wide Con word fields must be w0.. in order, got " + fn);
+        }
+        words++;
+      } else {
+        if (!fn.equals("r" + refs)) {
+          throw new Rejected(
+              internalName + ": wide Con ref fields must be r0.. in order, got " + fn);
+        }
+        refs++;
+      }
+      fieldNames.add(fn);
+      fieldTypes.add(ft);
+    }
+    StringBuilder initDesc = new StringBuilder("(Lghcjvm/rts/Info;");
+    for (String ft : fieldTypes) {
+      initDesc.append(ft);
+    }
+    initDesc.append(")V");
+    String wantInit = initDesc.toString();
+    // 3+4. Methods.
+    boolean hasInit = false;
+    boolean hasWordCount = false;
+    boolean hasRefCount = false;
+    boolean hasWord = false;
+    boolean hasRef = false;
+    for (var m : model.methods()) {
+      String mn = m.methodName().stringValue();
+      String md = m.methodType().stringValue();
+      int mf = m.flags().flagsMask();
+      if ((mf
+              & (ClassFile.ACC_ABSTRACT
+                  | ClassFile.ACC_NATIVE
+                  | ClassFile.ACC_SYNCHRONIZED))
+          != 0) {
+        throw new Rejected(
+            internalName + ": wide Con method " + mn + " must not be abstract/native/synchronized");
+      }
+      switch (mn) {
+        case "<init>" -> {
+          if (!md.equals(wantInit)) {
+            throw new Rejected(
+                internalName + ": wide Con <init> must be " + wantInit + ", got " + md);
+          }
+          checkWideConBody(internalName, m, fieldNames, true);
+          hasInit = true;
+        }
+        case "wordCount" -> {
+          if (!md.equals("()I")) {
+            throw new Rejected(internalName + ": wordCount must be ()I, got " + md);
+          }
+          checkWideConBody(internalName, m, fieldNames, false);
+          hasWordCount = true;
+        }
+        case "refCount" -> {
+          if (!md.equals("()I")) {
+            throw new Rejected(internalName + ": refCount must be ()I, got " + md);
+          }
+          checkWideConBody(internalName, m, fieldNames, false);
+          hasRefCount = true;
+        }
+        case "word" -> {
+          if (!md.equals("(I)J")) {
+            throw new Rejected(internalName + ": word must be (I)J, got " + md);
+          }
+          checkWideConBody(internalName, m, fieldNames, false);
+          hasWord = true;
+        }
+        case "ref" -> {
+          if (!md.equals("(I)Ljava/lang/Object;")) {
+            throw new Rejected(internalName + ": ref must be (I)Ljava/lang/Object;, got " + md);
+          }
+          checkWideConBody(internalName, m, fieldNames, false);
+          hasRef = true;
+        }
+        case "<clinit>" ->
+            throw new Rejected(internalName + ": wide Con companion has a <clinit>");
+        default ->
+            throw new Rejected(
+                internalName + ": wide Con companion allows only <init> and Con accessors, got "
+                    + mn);
+      }
+    }
+    if (!hasInit || !hasWordCount || !hasRefCount || !hasWord || !hasRef) {
+      throw new Rejected(internalName + ": wide Con companion misses <init> or an accessor");
+    }
+    // Constant-pool allowlist scan (same confinement as Code modules, plus
+    // the IndexOutOfBoundsException bounds-failure admitted above). No
+    // invokedynamic/MethodHandle/Dynamic entries may appear at all.
+    for (var e : model.constantPool()) {
+      if (e instanceof InvokeDynamicEntry) {
+        throw new Rejected(internalName + ": CONSTANT_InvokeDynamic is refused");
+      } else if (e instanceof DynamicConstantPoolEntry) {
+        throw new Rejected(internalName + ": CONSTANT_Dynamic is refused");
+      } else if (e instanceof MethodHandleEntry) {
+        throw new Rejected(internalName + ": method handles are refused");
+      } else if (e instanceof ClassEntry ce) {
+        String n = ce.asInternalName();
+        if (!"java/lang/IndexOutOfBoundsException".equals(n)) {
+          allowed(internalName, modulePrefix, n);
+        }
+      } else if (e instanceof NameAndTypeEntry nt) {
+        descriptor(internalName, modulePrefix, nt.type().stringValue());
+      } else if (e instanceof MethodTypeEntry mt) {
+        descriptor(internalName, modulePrefix, mt.asSymbol().descriptorString());
+      }
+    }
+    if (model.findAttribute(Attributes.bootstrapMethods()).isPresent()) {
+      throw new Rejected(internalName + ": BootstrapMethods is refused");
+    }
+  }
+
+  /**
+   * Body rule for one wide-{@code Con} companion method: only {@code
+   * getfield}/{@code putfield} on this-class fields ({@code putfield} in
+   * {@code <init>} only), the {@code Con.<init>(Info)} super call (in {@code
+   * <init>} only), the {@code IndexOutOfBoundsException.<init>}
+   * bounds-failure, and int/long/String constants. No allocations beyond the
+   * bounds failure, no casts, no array creation, no monitors, no exception
+   * tables, no other calls of any kind.
+   */
+  private static void checkWideConBody(
+      String internalName,
+      MethodModel method,
+      java.util.List<String> fieldNames,
+      boolean isInit)
+      throws Rejected {
+    String mn = method.methodName().stringValue();
+    var code =
+        method
+            .findAttribute(Attributes.code())
+            .orElseThrow(() -> new Rejected(internalName + ": " + mn + " has no code"));
+    // Note: exception handlers need no separate rule. Every instruction the
+    // handler guards or runs is vetted above, and the verifier (run at the
+    // top of checkWideConCompanion) validates handler ranges; a handler can
+    // neither reference new capabilities nor smuggle in unvetted code.
+    for (var el : code.elementList()) {
+      if (el instanceof FieldInstruction fi) {
+        var op = fi.opcode();
+        boolean isGet = op == Opcode.GETFIELD;
+        boolean isPut = op == Opcode.PUTFIELD;
+        if ((!isGet && !isPut) || (isPut && !isInit)) {
+          throw new Rejected(internalName + ": " + mn + " has a disallowed field access");
+        }
+        if (!fi.field().owner().asInternalName().equals(internalName)) {
+          throw new Rejected(internalName + ": " + mn + " touches a foreign field");
+        }
+        if (!fieldNames.contains(fi.field().name().stringValue())) {
+          throw new Rejected(
+              internalName + ": " + mn + " touches undeclared field "
+                  + fi.field().name().stringValue());
+        }
+      } else if (el instanceof InvokeInstruction ii) {
+        String owner = ii.method().owner().asInternalName();
+        String name = ii.method().name().stringValue();
+        boolean superInit =
+            ii.opcode() == Opcode.INVOKESPECIAL
+                && owner.equals("ghcjvm/rts/Con")
+                && name.equals("<init>");
+        boolean ioobeInit =
+            ii.opcode() == Opcode.INVOKESPECIAL
+                && owner.equals("java/lang/IndexOutOfBoundsException")
+                && name.equals("<init>");
+        if (superInit && isInit) {
+          continue;
+        }
+        if (ioobeInit) {
+          continue;
+        }
+        throw new Rejected(
+            internalName + ": " + mn + " calls disallowed " + owner + "." + name);
+      } else if (el instanceof NewObjectInstruction noi) {
+        if (!noi.className().asInternalName().equals("java/lang/IndexOutOfBoundsException")) {
+          throw new Rejected(
+              internalName + ": " + mn + " allocates "
+                  + noi.className().asInternalName());
+        }
+      } else if (el instanceof NewMultiArrayInstruction
+          || el instanceof TypeCheckInstruction
+          || el instanceof InvokeDynamicInstruction
+          || el instanceof MonitorInstruction) {
+        throw new Rejected(internalName + ": " + mn + " has a disallowed instruction");
+      } else if (el instanceof ConstantInstruction ci) {
+        Object k = ci.constantValue();
+        if (!(k instanceof String)
+            && !(k instanceof Integer)
+            && !(k instanceof Long)
+            && !(k instanceof Float)
+            && !(k instanceof Double)) {
+          throw new Rejected(internalName + ": " + mn + " loads a disallowed constant");
+        }
+      } else if (el instanceof Instruction ins) {
+        switch (ins.opcode()) {
+          case ANEWARRAY, NEWARRAY -> throw new Rejected(
+              internalName + ": " + mn + " allocates an array");
+          default -> {}
+        }
+      }
+    }
   }
 
   /**

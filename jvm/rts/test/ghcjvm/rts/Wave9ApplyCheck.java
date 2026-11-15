@@ -176,11 +176,12 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyRef(f, pap, "x");
       boolean singleOk = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 3
-          && p.refs.length == 1
-          && "x".equals(p.refs[0])
-          && p.words.length == 0
+          && p.refCount() == 1
+          && "x".equals(p.refAt(0))
+          && p.wordCount() == 0
           && f.stackDepthRefs() == 2
           && f.stackDepthWords() == 0;
       check("w9-default-drain-single", singleOk,
@@ -189,12 +190,13 @@ public final class Wave9ApplyCheck {
       if (singleOk) {
         int st2 = f.topInfo().code.run(0, f);
         boolean combinedOk = st2 == Abi.RETURN
-            && f.r[0] instanceof Pap p2
+            && f.r[0] instanceof Pap.R2 p2
+            && p2.isFlatEnv()
             && p2.arityLeft == 2
-            && p2.refs.length == 2
-            && "x".equals(p2.refs[0])
-            && "y".equals(p2.refs[1])
-            && p2.words.length == 0
+            && p2.refCount() == 2
+            && "x".equals(p2.refAt(0))
+            && "y".equals(p2.refAt(1))
+            && p2.wordCount() == 0
             && p2.fun == fun
             && f.stackDepthRefs() == 0
             && f.stackDepthWords() == 0;
@@ -210,10 +212,11 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 0xBEEFL);
       int st = Apply.applyWord(f, pap, 0x5A5AL);
       boolean singleOk = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1 p
+          && p.isFlatEnv()
           && p.arityLeft == 3
-          && p.words.length == 1
-          && p.words[0] == 0x5A5AL
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0x5A5AL
           && f.stackDepthWords() == 1
           && f.stackDepthRefs() == 1;
       check("w9-default-drain-single-w", singleOk,
@@ -221,11 +224,12 @@ public final class Wave9ApplyCheck {
       if (singleOk) {
         int st2 = f.topInfo().code.run(0, f);
         boolean combinedOk = st2 == Abi.RETURN
-            && f.r[0] instanceof Pap p2
+            && f.r[0] instanceof Pap.W2 p2
+            && p2.isFlatEnv()
             && p2.arityLeft == 2
-            && p2.words.length == 2
-            && p2.words[0] == 0x5A5AL
-            && p2.words[1] == 0xBEEFL
+            && p2.wordCount() == 2
+            && p2.wordAt(0) == 0x5A5AL
+            && p2.wordAt(1) == 0xBEEFL
             && f.stackDepthRefs() == 0
             && f.stackDepthWords() == 0;
         check("w9-default-drain-combined-w", combinedOk,
@@ -263,10 +267,11 @@ public final class Wave9ApplyCheck {
     }
     int st3 = f.topInfo().code.run(0, f);
     boolean finalOk = st3 == Abi.RETURN
-        && f.r[0] instanceof Pap p
+        && f.r[0] instanceof Pap.R1 p
+        && p.isFlatEnv()
         && p.arityLeft == 3
-        && p.refs.length == 1
-        && "a0".equals(p.refs[0])
+        && p.refCount() == 1
+        && "a0".equals(p.refAt(0))
         && p.fun == fun
         && f.stackDepthRefs() == 0
         && f.stackDepthWords() == 0;
@@ -428,17 +433,17 @@ public final class Wave9ApplyCheck {
         && b != null
         && a.fun == b.fun
         && a.arityLeft == b.arityLeft
-        && Arrays.equals(a.words, b.words)
-        && Arrays.equals(a.refs, b.refs)
-        && Arrays.equals(a.argReps, b.argReps);
+        && Arrays.equals(a.arrayWordsOrNull(), b.arrayWordsOrNull())
+        && Arrays.equals(a.arrayRefsOrNull(), b.arrayRefsOrNull())
+        && Arrays.equals(a.argReps(), b.argReps());
   }
 
   private static String papDesc(Object r0) {
     if (!(r0 instanceof Pap p)) {
       return String.valueOf(r0);
     }
-    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(p.words)
-        + " refs=" + Arrays.toString(p.refs) + " reps=" + Arrays.toString(p.argReps) + ")";
+    return "Pap(left=" + p.arityLeft + " words=" + Arrays.toString(p.arrayWordsOrNull())
+        + " refs=" + Arrays.toString(p.arrayRefsOrNull()) + " reps=" + Arrays.toString(p.argReps()) + ")";
   }
 
   private static boolean isApplyFrame(Info top) {
@@ -460,15 +465,16 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.R2 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 2
-          && "x".equals(p.refs[0])
-          && "y".equals(p.refs[1])
-          && p.words.length == 0
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_REF
+          && p.refCount() == 2
+          && "x".equals(p.refAt(0))
+          && "y".equals(p.refAt(1))
+          && p.wordCount() == 0
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_REF
           && p.fun == fun
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
@@ -482,15 +488,16 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 0xBEEFL);
       int st = Apply.applyWord(f, pap, 0x5A5AL);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W2 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.words.length == 2
-          && p.words[0] == 0x5A5AL
-          && p.words[1] == 0xBEEFL
-          && p.refs.length == 0
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_INT
-          && p.argReps[1] == Abi.REP_INT
+          && p.wordCount() == 2
+          && p.wordAt(0) == 0x5A5AL
+          && p.wordAt(1) == 0xBEEFL
+          && p.refCount() == 0
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_INT
+          && p.argReps()[1] == Abi.REP_INT
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k1-ww", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -505,9 +512,9 @@ public final class Wave9ApplyCheck {
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
           && p.arityLeft == 2
-          && p.words.length == 0
-          && p.refs.length == 0
-          && p.argReps.length == 0
+          && p.arrayWordsOrNull().length == 0
+          && p.arrayRefsOrNull().length == 0
+          && p.argReps().length == 0
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k1-vv", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -520,15 +527,16 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 0xC0FFEEL);
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 1
-          && "x".equals(p.refs[0])
-          && p.words.length == 1
-          && p.words[0] == 0xC0FFEEL
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_INT
+          && p.refCount() == 1
+          && "x".equals(p.refAt(0))
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0xC0FFEEL
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_INT
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k1-rw", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -541,15 +549,16 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyWord(f, pap, 0x5A5AL);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.words.length == 1
-          && p.words[0] == 0x5A5AL
-          && p.refs.length == 1
-          && "y".equals(p.refs[0])
-          && p.argReps.length == 2
-          && p.argReps[0] == Abi.REP_INT
-          && p.argReps[1] == Abi.REP_REF
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0x5A5AL
+          && p.refCount() == 1
+          && "y".equals(p.refAt(0))
+          && p.argReps().length == 2
+          && p.argReps()[0] == Abi.REP_INT
+          && p.argReps()[1] == Abi.REP_REF
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k1-wr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -562,13 +571,14 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyVoid(f, pap);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 1
-          && "y".equals(p.refs[0])
-          && p.words.length == 0
-          && p.argReps.length == 1
-          && p.argReps[0] == Abi.REP_REF
+          && p.refCount() == 1
+          && "y".equals(p.refAt(0))
+          && p.wordCount() == 0
+          && p.argReps().length == 1
+          && p.argReps()[0] == Abi.REP_REF
           && f.stackDepthRefs() == 0;
       check("w9-k1-vr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
@@ -580,12 +590,13 @@ public final class Wave9ApplyCheck {
       pushVoidFrame(f);
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 1
-          && "x".equals(p.refs[0])
-          && p.argReps.length == 1
-          && p.argReps[0] == Abi.REP_REF
+          && p.refCount() == 1
+          && "x".equals(p.refAt(0))
+          && p.argReps().length == 1
+          && p.argReps()[0] == Abi.REP_REF
           && f.stackDepthRefs() == 0;
       check("w9-k1-rv", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
@@ -599,14 +610,15 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1R2 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.words.length == 1
-          && p.words[0] == 0x1111L
-          && p.refs.length == 2
-          && "x".equals(p.refs[0])
-          && "y".equals(p.refs[1])
-          && p.argReps.length == 3
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0x1111L
+          && p.refCount() == 2
+          && "x".equals(p.refAt(0))
+          && "y".equals(p.refAt(1))
+          && p.argReps().length == 3
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k1-cap", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -628,12 +640,12 @@ public final class Wave9ApplyCheck {
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
           && p.arityLeft == 2
-          && p.refs.length == 3
-          && "x".equals(p.refs[0])
-          && "y".equals(p.refs[1])
-          && "z".equals(p.refs[2])
-          && p.words.length == 0
-          && p.argReps.length == 3
+          && p.arrayRefsOrNull().length == 3
+          && "x".equals(p.arrayRefsOrNull()[0])
+          && "y".equals(p.arrayRefsOrNull()[1])
+          && "z".equals(p.arrayRefsOrNull()[2])
+          && p.arrayWordsOrNull().length == 0
+          && p.argReps().length == 3
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-rrr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -649,12 +661,12 @@ public final class Wave9ApplyCheck {
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
           && p.arityLeft == 2
-          && p.words.length == 3
-          && p.words[0] == 1L
-          && p.words[1] == 2L
-          && p.words[2] == 3L
-          && p.refs.length == 0
-          && p.argReps.length == 3
+          && p.arrayWordsOrNull().length == 3
+          && p.arrayWordsOrNull()[0] == 1L
+          && p.arrayWordsOrNull()[1] == 2L
+          && p.arrayWordsOrNull()[2] == 3L
+          && p.arrayRefsOrNull().length == 0
+          && p.argReps().length == 3
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-www", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -668,17 +680,18 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 0xC0FFEEL);
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1R2 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 2
-          && "x".equals(p.refs[0])
-          && "z".equals(p.refs[1])
-          && p.words.length == 1
-          && p.words[0] == 0xC0FFEEL
-          && p.argReps.length == 3
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_INT
-          && p.argReps[2] == Abi.REP_REF
+          && p.refCount() == 2
+          && "x".equals(p.refAt(0))
+          && "z".equals(p.refAt(1))
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0xC0FFEEL
+          && p.argReps().length == 3
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_INT
+          && p.argReps()[2] == Abi.REP_REF
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-rwr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -692,17 +705,18 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 2L);
       int st = Apply.applyWord(f, pap, 1L);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W2R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.words.length == 2
-          && p.words[0] == 1L
-          && p.words[1] == 2L
-          && p.refs.length == 1
-          && "z".equals(p.refs[0])
-          && p.argReps.length == 3
-          && p.argReps[0] == Abi.REP_INT
-          && p.argReps[1] == Abi.REP_INT
-          && p.argReps[2] == Abi.REP_REF
+          && p.wordCount() == 2
+          && p.wordAt(0) == 1L
+          && p.wordAt(1) == 2L
+          && p.refCount() == 1
+          && "z".equals(p.refAt(0))
+          && p.argReps().length == 3
+          && p.argReps()[0] == Abi.REP_INT
+          && p.argReps()[1] == Abi.REP_INT
+          && p.argReps()[2] == Abi.REP_REF
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-wwr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -716,13 +730,14 @@ public final class Wave9ApplyCheck {
       pushVoidFrame(f);
       int st = Apply.applyVoid(f, pap);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 1
-          && "z".equals(p.refs[0])
-          && p.words.length == 0
-          && p.argReps.length == 1
-          && p.argReps[0] == Abi.REP_REF
+          && p.refCount() == 1
+          && "z".equals(p.refAt(0))
+          && p.wordCount() == 0
+          && p.argReps().length == 1
+          && p.argReps()[0] == Abi.REP_REF
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-vvr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -736,13 +751,14 @@ public final class Wave9ApplyCheck {
       pushVoidFrame(f);
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W1R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 1
-          && "x".equals(p.refs[0])
-          && p.words.length == 1
-          && p.words[0] == 9L
-          && p.argReps.length == 2
+          && p.refCount() == 1
+          && "x".equals(p.refAt(0))
+          && p.wordCount() == 1
+          && p.wordAt(0) == 9L
+          && p.argReps().length == 2
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k2-rvw", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -765,13 +781,13 @@ public final class Wave9ApplyCheck {
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
           && p.arityLeft == 2
-          && p.refs.length == 4
-          && "x".equals(p.refs[0])
-          && "y".equals(p.refs[1])
-          && "z".equals(p.refs[2])
-          && "w".equals(p.refs[3])
-          && p.words.length == 0
-          && p.argReps.length == 4
+          && p.arrayRefsOrNull().length == 4
+          && "x".equals(p.arrayRefsOrNull()[0])
+          && "y".equals(p.arrayRefsOrNull()[1])
+          && "z".equals(p.arrayRefsOrNull()[2])
+          && "w".equals(p.arrayRefsOrNull()[3])
+          && p.arrayWordsOrNull().length == 0
+          && p.argReps().length == 4
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k3-rrrr", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -786,19 +802,20 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 7L);
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
+          && f.r[0] instanceof Pap.W2R2 p
+          && p.isFlatEnv()
           && p.arityLeft == 2
-          && p.refs.length == 2
-          && "x".equals(p.refs[0])
-          && "z".equals(p.refs[1])
-          && p.words.length == 2
-          && p.words[0] == 7L
-          && p.words[1] == 8L
-          && p.argReps.length == 4
-          && p.argReps[0] == Abi.REP_REF
-          && p.argReps[1] == Abi.REP_INT
-          && p.argReps[2] == Abi.REP_REF
-          && p.argReps[3] == Abi.REP_INT
+          && p.refCount() == 2
+          && "x".equals(p.refAt(0))
+          && "z".equals(p.refAt(1))
+          && p.wordCount() == 2
+          && p.wordAt(0) == 7L
+          && p.wordAt(1) == 8L
+          && p.argReps().length == 4
+          && p.argReps()[0] == Abi.REP_REF
+          && p.argReps()[1] == Abi.REP_INT
+          && p.argReps()[2] == Abi.REP_REF
+          && p.argReps()[3] == Abi.REP_INT
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k3-mix", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -815,12 +832,12 @@ public final class Wave9ApplyCheck {
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
           && p.arityLeft == 2
-          && p.words.length == 4
-          && p.words[0] == 1L
-          && p.words[1] == 2L
-          && p.words[2] == 3L
-          && p.words[3] == 4L
-          && p.refs.length == 0
+          && p.arrayWordsOrNull().length == 4
+          && p.arrayWordsOrNull()[0] == 1L
+          && p.arrayWordsOrNull()[1] == 2L
+          && p.arrayWordsOrNull()[2] == 3L
+          && p.arrayWordsOrNull()[3] == 4L
+          && p.arrayRefsOrNull().length == 0
           && f.stackDepthRefs() == 0
           && f.stackDepthWords() == 0;
       check("w9-k3-wwww", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
@@ -830,10 +847,12 @@ public final class Wave9ApplyCheck {
   // ------------------------------------------------ zero-growth sharing
 
   /**
-   * Zero-growth lanes share the source array instead of cloning it: a
-   * pure-ref extension keeps {@code pap.words}, a pure-word extension keeps
-   * {@code pap.refs}, and an all-void fold keeps every lane. The pre-existing
-   * {@link Pap#applyWord}/{@link Pap#applyRef} sharing is pinned too, as is
+   * Zero-growth lanes share the source array instead of cloning it — for
+   * results that stay array-backed (Iso-05 flat-preserving {@code adopt}:
+   * lane-only captures fitting a flat shape land in the flat subclass, so a
+   * pure-ref extension keeps {@code pap.arrayWordsOrNull()} only when the
+   * result still needs a lane array). The pre-existing {@link
+   * Pap#applyWord}/{@link Pap#applyRef} lane discipline is pinned too, as is
    * the unchanged defensive clone of the public {@link Pap} constructor.
    */
   private static void laneSharing() {
@@ -845,9 +864,12 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
-          && p.words == pap.words
-          && p.refs.length == 2;
+          && f.r[0] instanceof Pap.R2 p
+          && p.isFlatEnv()
+          && p.refCount() == 2
+          && "x".equals(p.refAt(0))
+          && "y".equals(p.refAt(1))
+          && p.wordCount() == 0;
       check("w9-share-k1r", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // k = 1 pure-word: refs lane shared by identity.
@@ -858,9 +880,12 @@ public final class Wave9ApplyCheck {
       pushWordFrame(f, 2L);
       int st = Apply.applyWord(f, pap, 1L);
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
-          && p.refs == pap.refs
-          && p.words.length == 2;
+          && f.r[0] instanceof Pap.W2 p
+          && p.isFlatEnv()
+          && p.refCount() == 0
+          && p.wordCount() == 2
+          && p.wordAt(0) == 1L
+          && p.wordAt(1) == 2L;
       check("w9-share-k1w", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // k = 2 pure-ref: words lane shared by identity.
@@ -873,8 +898,8 @@ public final class Wave9ApplyCheck {
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
-          && p.words == pap.words
-          && p.refs.length == 3;
+          && p.arrayWordsOrNull() == pap.arrayWordsOrNull()
+          && p.arrayRefsOrNull().length == 3;
       check("w9-share-k2r", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // k = 2 pure-word: refs lane shared by identity.
@@ -887,8 +912,8 @@ public final class Wave9ApplyCheck {
       int st = Apply.applyWord(f, pap, 1L);
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
-          && p.refs == pap.refs
-          && p.words.length == 3;
+          && p.arrayRefsOrNull() == pap.arrayRefsOrNull()
+          && p.arrayWordsOrNull().length == 3;
       check("w9-share-k2w", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // k = 3 pure-ref (general loop): words lane shared by identity.
@@ -902,8 +927,8 @@ public final class Wave9ApplyCheck {
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
-          && p.words == pap.words
-          && p.refs.length == 4;
+          && p.arrayWordsOrNull() == pap.arrayWordsOrNull()
+          && p.arrayRefsOrNull().length == 4;
       check("w9-share-k3r", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // k = 3 pure-word (general loop): refs lane shared by identity.
@@ -917,8 +942,8 @@ public final class Wave9ApplyCheck {
       int st = Apply.applyWord(f, pap, 1L);
       boolean ok = st == Abi.RETURN
           && f.r[0] instanceof Pap p
-          && p.refs == pap.refs
-          && p.words.length == 4;
+          && p.arrayRefsOrNull() == pap.arrayRefsOrNull()
+          && p.arrayWordsOrNull().length == 4;
       check("w9-share-k3w", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // All-void k = 2: every lane shared by identity.
@@ -930,9 +955,9 @@ public final class Wave9ApplyCheck {
       pushVoidFrame(f);
       Pap combined = Apply.combineDrained(f, pap, Apply.HEAD_VOID, 0L, null, 2);
       boolean ok = combined.arityLeft == 1
-          && combined.words == pap.words
-          && combined.refs == pap.refs
-          && combined.argReps == pap.argReps
+          && combined.arrayWordsOrNull() == pap.arrayWordsOrNull()
+          && combined.arrayRefsOrNull() == pap.arrayRefsOrNull()
+          && combined.argReps() == pap.argReps()
           && f.stackDepthRefs() == 0;
       check("w9-share-k2v", ok, papDesc(combined));
     }
@@ -946,11 +971,13 @@ public final class Wave9ApplyCheck {
       pushRefFrame(f, "y");
       int st = Apply.applyRef(f, pap, "x");
       boolean ok = st == Abi.RETURN
-          && f.r[0] instanceof Pap p
-          && p.words == pap.words
-          && p.words.length == 1
-          && p.words[0] == 0x1111L
-          && p.refs.length == 3;
+          && f.r[0] instanceof Pap.N p
+          && p.wordCount() == 1
+          && p.wordAt(0) == 0x1111L
+          && p.refCount() == 3
+          && "x".equals(p.refAt(0))
+          && "y".equals(p.refAt(1))
+          && "z".equals(p.refAt(2));
       check("w9-share-cap", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
     }
     // Pap.applyWord shares the refs lane; Pap.applyRef shares the words lane.
@@ -959,14 +986,16 @@ public final class Wave9ApplyCheck {
       Pap pap = Pap.ofFunction(fun);
       Object rw = pap.applyWord(7L);
       Object rr = pap.applyRef("a");
-      boolean ok = rw instanceof Pap pw
-          && pw.words.length == 1
-          && pw.words[0] == 7L
-          && pw.refs == pap.refs
-          && rr instanceof Pap pr
-          && pr.refs.length == 1
-          && "a".equals(pr.refs[0])
-          && pr.words == pap.words;
+      boolean ok = rw instanceof Pap.W1 pw
+          && pw.isFlatEnv()
+          && pw.wordCount() == 1
+          && pw.wordAt(0) == 7L
+          && pw.refCount() == 0
+          && rr instanceof Pap.R1 pr
+          && pr.isFlatEnv()
+          && pr.refCount() == 1
+          && "a".equals(pr.refAt(0))
+          && pr.wordCount() == 0;
       check("w9-share-pap", ok, "rw=" + papDesc(rw) + " rr=" + papDesc(rr));
     }
     // Public Pap constructor still defensively clones caller arrays.
@@ -975,16 +1004,16 @@ public final class Wave9ApplyCheck {
       long[] w = new long[] {1L};
       Object[] r = new Object[] {"a"};
       byte[] reps = new byte[] {Abi.REP_INT, Abi.REP_REF};
-      Pap pap = new Pap(Pap.descriptor("w9/clone"), fun, w, r, reps, 2);
+      Pap pap = Pap.ofN(Pap.descriptor("w9/clone"), fun, w, r, reps, 2);
       w[0] = 99L;
       r[0] = "mutated";
       reps[0] = Abi.REP_REF;
-      boolean ok = pap.words.length == 1
-          && pap.words[0] == 1L
-          && pap.refs.length == 1
-          && "a".equals(pap.refs[0])
-          && pap.argReps.length == 2
-          && pap.argReps[0] == Abi.REP_INT;
+      boolean ok = pap.arrayWordsOrNull().length == 1
+          && pap.arrayWordsOrNull()[0] == 1L
+          && pap.arrayRefsOrNull().length == 1
+          && "a".equals(pap.arrayRefsOrNull()[0])
+          && pap.argReps().length == 2
+          && pap.argReps()[0] == Abi.REP_INT;
       check("w9-share-clone", ok, papDesc(pap));
     }
   }
@@ -1221,10 +1250,11 @@ public final class Wave9ApplyCheck {
       long fuelBefore = fast.fuel;
       int stFast = Apply.applyWord(fast, evaluatedChain("w9-w2", pap), 7L);
       boolean ok = stFast == Abi.RETURN
-          && fast.r[0] instanceof Pap p
+          && fast.r[0] instanceof Pap.W1 p
+          && p.isFlatEnv()
           && p.arityLeft == 3
-          && p.words.length == 1
-          && p.words[0] == 7L
+          && p.wordCount() == 1
+          && p.wordAt(0) == 7L
           && fast.stackDepthRefs() == 0
           && fast.fuel == fuelBefore - 2;
       check("w9-ind-w2hop", ok,
@@ -1286,9 +1316,10 @@ public final class Wave9ApplyCheck {
       long fuelBefore = fast.fuel;
       int stFast = Apply.applyRef(fast, t1, "a0");
       boolean ok = stFast == Abi.RETURN
-          && fast.r[0] instanceof Pap p
+          && fast.r[0] instanceof Pap.R1 p
+          && p.isFlatEnv()
           && p.arityLeft == 3
-          && "a0".equals(p.refs[0])
+          && "a0".equals(p.refAt(0))
           && fast.fuel == fuelBefore - 3;
       check("w9-ind-r3hop", ok,
           "status=" + stFast + " r0=" + papDesc(fast.r[0]) + " fuel=" + fast.fuel);

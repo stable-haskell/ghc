@@ -1,0 +1,1029 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * ISO-06 Tail Modulo Cons (TMC) destination-passing analysis (ADR 0013 §1).
+ *
+ * <p>Recognizes self-recursive {@code $direct} closures whose every
+ * recursive self-call sits in evaluated tail-modulo-cons position:
+ * {@code case self(args') of t -> Con(tag2ref, [headVal, t])} where
+ * {@code headVal} is already bound before the call. Only this evaluated
+ * shape is sound to loop: a lazy {@code let ys = self(...) in (:) y ys}
+ * (the shape real GHC emits for {@code map}/{@code filter}, verified
+ * against {@code .build/boot-archive/docs/GHC.Internal.List.jstg.json})
+ * must keep its thunk, or termination on infinite streams
+ * ({@code take 5 (map (+1) [1..])}) would change. The analyzed plan feeds
+ * the {@code Codegen} loop emitter, which threads thread-local
+ * {@code tmcHead}/{@code tmcPrev} {@code Con.TmcR2} links through ordinary
+ * block transfers (zero explicit-stack frames per element) and seals the
+ * spine with a single {@code VarHandle.storeStoreFence()} before return.
+ *
+ * <p>Wave 26A covers two evaluated families. The LIST family is the
+ * strict-spine {@code (++)}/{@code append} shape (outer {@code alg} case
+ * over a list formal, one 2-ref cons arm) plus strict {@code map} (head
+ * bound by a {@code let} or a nested case before the call) and strict
+ * {@code filter} (a guard case with a skip arm that tail-calls and a cons
+ * arm that links). The COUNTER family is the strict {@code replicate}
+ * shape (a prim/alg outer case over a counter-derived scrutinee with one
+ * spine arm; base cases may sit at the outer level or nested inside the
+ * spine as EXIT leaves). Guard trees of self-call-free cases and
+ * non-recursive lets may surround the evaluated call in either family;
+ * every leaf is either a LINK leaf (evaluated call wrapped in the same
+ * 2-ref cons), a SKIP leaf (bare self tail call, which takes the loop
+ * backedge without linking), or an EXIT leaf (a recursion-free value
+ * replayed verbatim to the seal). Next-state arguments are variables;
+ * arm-scoped link parameters may be single references or single words
+ * (word slots carry unboxed counters).
+ *
+ * <p>The rewrite is gated by {@code -Dghcjvm.codegen.tmc=false} (read
+ * dynamically on every hook so harnesses can A/B both modes in one JVM)
+ * and defaults to {@code true} (enabled at every backend opt level; the
+ * driver default is {@code -O1}). When the gate is off, or when analysis
+ * refuses, the legacy recursive lowering runs untouched. A {@code public
+ * final} field is never mutated after publication: fresh cells link
+ * through the package-owned non-final TMC tail slot and publish once via
+ * {@link ghcjvm.rts.Con#tmcSeal}.
+ */
+public final class TmcLowering {
+  private TmcLowering() {}
+
+  /**
+   * Master switch, on by default: {@code -Dghcjvm.codegen.tmc=false}
+   * disables TMC loop lowering for claimed closures (clean A/B
+   * diagnostics, including manual {@code -O0} runs). Read dynamically on
+   * every hook so tests can toggle both modes in one JVM.
+   */
+  public static boolean isEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.tmc", "true"));
+  }
+
+  /** Loop family: LIST scrutinizes a list formal; COUNTER iterates a counter. */
+  public enum Kind {
+    LIST,
+    COUNTER
+  }
+
+  /**
+   * Classified spine template: the spine arm with every leaf resolved to a
+   * LINK leaf (evaluated self-call wrapped in the same 2-ref cons, lowered
+   * to the link-block jump), a SKIP leaf (bare self tail call, lowered to
+   * the loop-backedge jump without linking), or an EXIT leaf (a
+   * recursion-free value replayed verbatim to the seal block). Interior
+   * nodes are replayed verbatim: {@link SLet} binds are non-recursive and
+   * self-call-free, and {@link SCase} scrutinees are self-call-free, so
+   * replay preserves evaluation order and laziness exactly (lets stay
+   * lazy, guard cases still force their scrutinee on the same path).
+   */
+  public sealed interface Spine permits Spine.SLet, Spine.SCase, Spine.SLink, Spine.SSkip,
+      Spine.SExit {
+    /** Non-recursive let prefix; binds are self-call-free and replayed lazily. */
+    record SLet(List<Bind> binds, Spine body) implements Spine {}
+    /** Guard case with a self-call-free scrutinee; alternatives replayed. */
+    record SCase(Expr scrut, Binder binder, AltType altType, List<SAlt> alts) implements Spine {}
+    /** Evaluated-call cons leaf: the emitter jumps to the link block. */
+    record SLink() implements Spine {}
+    /** Bare tail-call leaf: the emitter jumps to the loop block.
+     * {@code carriedNext} is the next state for the carried (non-void)
+     * formals, in carried order. */
+    record SSkip(List<Arg> carriedNext) implements Spine {}
+    /** Recursion-free exit leaf (e.g. a counter base case nested inside the
+     * spine): replayed verbatim, the value flows to the seal block through
+     * the ordinary arm continuation. Never a bare closure. */
+    record SExit(Expr value) implements Spine {}
+  }
+
+  /** One classified guard-case alternative (not itself a spine node). */
+  public record SAlt(String c, Ident con, Lit lit, List<Binder> binders, Spine body) {}
+
+  /**
+   * A vetted tail-modulo-cons loop plan. All JSTG fragments are borrowed
+   * from the analyzed closure (no synthesis except the loop plumbing the
+   * emitter owns): {@code headBinds} are the spine-path let bindings in
+   * order, {@code nextArgs} select the next loop state for LINK leaves,
+   * {@code outerAlts} are the outer alternatives with the single spine
+   * arm at {@code spineIndex} (replayed with {@code spine} substituted),
+   * and the remaining arms are the untouched recursion-free base cases.
+   */
+  public record Plan(
+      /* Key of the recursive closure (self-call target). */
+      String selfKey,
+      /* Formals of the recursive closure, in order. */
+      List<Binder> formals,
+      /* Index into {@link #formals} of the scrutinized list formal (-1 for COUNTER). */
+      int listFormalIndex,
+      /* Loop family (LIST or COUNTER). */
+      Kind kind,
+      /* Identity of the 0-word 2-ref constructor (e.g. {@code (:)}). */
+      Ident consId,
+      /* Key of the 0-word 2-ref constructor (e.g. {@code (:)}). */
+      String consKey,
+      /* Binders of the spine arm (cons-alt binders for LIST). */
+      List<Binder> consBinders,
+      /* Case binder of the outer case. */
+      Binder outerBinder,
+      /* Alternative type of the outer case. */
+      AltType outerAltType,
+      /* Original outer alternatives, in source order (spine arm included). */
+      List<Alt> outerAlts,
+      /* Index into {@link #outerAlts} of the single spine arm. */
+      int spineIndex,
+      /* Non-recursive outer alternatives (base cases), in source order. */
+      List<Alt> baseAlts,
+      /* Spine-path let bindings, outermost first. */
+      List<Bind> headBinds,
+      /* Key of the already-bound head variable stored into {@code r0}. */
+      String headVarKey,
+      /* Key of the tail binder receiving the evaluated recursive result. */
+      String tailVarKey,
+      /* Formal-aligned next-state arguments shared by every LINK leaf. */
+      List<Arg> nextArgs,
+      /* Arm-scoped variables the link block must carry (ordered, unique). */
+      List<Ident> slotVars,
+      /* Classified spine template of the spine arm. */
+      Spine spine,
+      /* Every binder bound inside {@link #spine} (lets, guard binders). */
+      List<Binder> treeBinders,
+      /* Scrutinee replayed at the loop head (tick-stripped). */
+      Expr outerScrut) {}
+
+  /** Analysis outcome: claimed plan or fail-closed refusal reason. */
+  public record Decision(boolean claimed, String reason, Plan plan) {}
+
+  private static final Object STATS_LOCK = new Object();
+  private static long analyses;
+  private static long claims;
+
+  private static long emissions;
+
+  /** Record one loop emission (observed by tests via {@link #drainStats}). */
+  public static void noteEmission() {
+    synchronized (STATS_LOCK) {
+      emissions++;
+    }
+  }
+
+  /** Atomically take and reset the counters: analyses, claims, emissions. */
+  public static long[] drainStatsFull() {
+    synchronized (STATS_LOCK) {
+      long[] out = new long[] {analyses, claims, emissions};
+      analyses = 0;
+      claims = 0;
+      emissions = 0;
+      return out;
+    }
+  }
+
+  /** Atomically take and reset the analysis counters. */
+  public static long[] drainStats() {
+    synchronized (STATS_LOCK) {
+      long[] out = new long[] {analyses, claims};
+      analyses = 0;
+      claims = 0;
+      return out;
+    }
+  }
+
+  private static void noteAnalysis(boolean claimed) {
+    synchronized (STATS_LOCK) {
+      analyses++;
+      if (claimed) {
+        claims++;
+      }
+    }
+  }
+
+  /** Vetted plan, or empty when the closure is not a TMC candidate. */
+  public static Optional<Plan> analyze(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    Decision d = decide(self, cl, constructors);
+    return d.claimed() ? Optional.of(d.plan()) : Optional.empty();
+  }
+
+  /** Analysis with a machine-readable refusal reason for tests. */
+  public static Decision decide(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    Decision d = decideInner(self, cl, constructors);
+    noteAnalysis(d.claimed());
+    return d;
+  }
+
+  private static Decision refuse(String reason) {
+    return new Decision(false, reason, null);
+  }
+
+  /** True when the named formal carries no runtime lane. */
+  private static boolean isVoidRep(Map<String, Integer> formalIndex, List<Binder> formals, String key) {
+    Integer i = formalIndex.get(key);
+    if (i == null) {
+      return false;
+    }
+    List<Rep> reps = formals.get(i).reps();
+    return reps.isEmpty() || (reps.size() == 1 && reps.get(0).isVoid());
+  }
+
+  /** A variable use: a zero-argument application. */
+  static boolean isVarUse(Expr e) {
+    return e instanceof App a && a.args().isEmpty();
+  }
+
+  static String varKey(Expr e) {
+    return ((App) e).fun().key();
+  }
+
+  static Expr unwrapTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** Collect keys of every recursive self-call in a subtree. */
+  static int countSelfCalls(Expr e, String selfKey) {
+    Counter c = new Counter();
+    walk(e, c, selfKey);
+    return c.selfCalls;
+  }
+
+  private static final class Counter {
+    int selfCalls;
+  }
+
+  private static void walk(Expr e, Counter c, String selfKey) {
+    if (e instanceof App a) {
+      if (!a.args().isEmpty() && a.fun().key().equals(selfKey)) {
+        c.selfCalls++;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          touchVar(v.id());
+        }
+      }
+    } else if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          touchVar(v.id());
+        }
+      }
+    } else if (e instanceof OpE op) {
+      for (Arg arg : op.args()) {
+        if (arg instanceof VarArg v) {
+          touchVar(v.id());
+        }
+      }
+    } else if (e instanceof CaseE ce) {
+      walk(ce.scrut(), c, selfKey);
+      for (Alt a : ce.alts()) {
+        walk(a.rhs(), c, selfKey);
+      }
+    } else if (e instanceof LetE le) {
+      for (Bind b : le.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          walk(cl.body(), c, selfKey);
+        }
+      }
+      walk(le.body(), c, selfKey);
+    } else if (e instanceof TickE t) {
+      walk(t.body(), c, selfKey);
+    }
+  }
+
+  private static void touchVar(Ident id) {
+    // No-op: variable references need no counting, only the App walk above.
+  }
+
+  /** Keys of variables referenced anywhere in a subtree. */
+  static Set<String> freeVarKeys(Expr e) {
+    Set<String> out = new HashSet<>();
+    collectVars(e, out);
+    return out;
+  }
+
+  private static void collectVars(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      if (a.args().isEmpty()) {
+        out.add(a.fun().key());
+      } else {
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v) {
+            out.add(v.id().key());
+          }
+        }
+      }
+    } else if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE op) {
+      for (Arg arg : op.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof CaseE ce) {
+      collectVars(ce.scrut(), out);
+      for (Alt a : ce.alts()) {
+        collectVars(a.rhs(), out);
+      }
+    } else if (e instanceof LetE le) {
+      for (Bind b : le.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectVars(cl.body(), out);
+        }
+      }
+      collectVars(le.body(), out);
+    } else if (e instanceof TickE t) {
+      collectVars(t.body(), out);
+    }
+  }
+
+  private static Decision decideInner(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    String selfKey = self.key();
+    List<Binder> formals = cl.args();
+    if (formals.isEmpty()) {
+      return refuse("not-tmc: no formals");
+    }
+    Map<String, Integer> formalIndex = new LinkedHashMap<>();
+    for (int i = 0; i < formals.size(); i++) {
+      formalIndex.put(formals.get(i).id().key(), i);
+    }
+    Expr body = unwrapTicks(cl.body());
+    if (!(body instanceof CaseE outer)) {
+      return refuse("not-tmc: body is not a case");
+    }
+    if (!outer.altType().t().equals("alg")) {
+      return refuse("not-tmc: outer case is not algebraic");
+    }
+    // LIST family: an algebraic case over a single-reference formal with a
+    // 0-word 2-ref cons alternative. Anything else falls through to the
+    // unified spine-arm match below (the COUNTER family).
+    boolean isList = false;
+    int listIdx = -1;
+    Alt consAlt = null;
+    if ("alg".equals(outer.altType().t())) {
+      Expr scrutinee = unwrapTicks(outer.scrut());
+      if (isVarUse(scrutinee)) {
+        Integer li = formalIndex.get(varKey(scrutinee));
+        if (li != null) {
+          Binder listFormal = formals.get(li);
+          if (listFormal.reps().size() == 1 && listFormal.reps().get(0).isRef()) {
+            for (Alt alt : outer.alts()) {
+              if (alt.c().equals("data") && consAlt == null && isTwoRefCons(alt, constructors)) {
+                consAlt = alt;
+              }
+            }
+            if (consAlt != null) {
+              isList = true;
+              listIdx = li;
+              if (consAlt.binders().size() != 2) {
+                return refuse("not-tmc: cons alternative does not bind two fields");
+              }
+            }
+          }
+        }
+      }
+    }
+    // The single spine arm: the only outer alternative whose subtree
+    // contains a self-call. Every other arm is a base case and is
+    // recursion-free by construction, or the loop could not seal with one
+    // evaluated tail.
+    int spineIndex = -1;
+    for (int i = 0; i < outer.alts().size(); i++) {
+      if (countSelfCalls(outer.alts().get(i).rhs(), selfKey) != 0) {
+        if (spineIndex != -1) {
+          return refuse("not-tmc: more than one spine arm");
+        }
+        spineIndex = i;
+      }
+    }
+    if (spineIndex == -1) {
+      return refuse("not-tmc: no spine arm");
+    }
+    List<Alt> baseAlts = new ArrayList<>();
+    for (int i = 0; i < outer.alts().size(); i++) {
+      if (i != spineIndex) {
+        baseAlts.add(outer.alts().get(i));
+      }
+    }
+    // The sealability check (an outer base arm, or an EXIT leaf nested in
+    // the spine) runs after classification: exits are counted while the
+    // template is built.
+    Alt spineArm = outer.alts().get(spineIndex);
+    if (isList && spineArm != consAlt) {
+      // The recursive LIST arm must be the cons arm: only it builds the
+      // spine the loop links.
+      return refuse("not-tmc: spine arm is not the cons alternative");
+    }
+    List<Binder> spineBinders =
+        spineArm.binders() == null ? List.of() : spineArm.binders();
+    // Unique scope: every binder the spine path can observe (formals,
+    // spine-arm binders, the outer case binder) starts the path scope.
+    // Shadowing on the spine path is refused so link/slot resolution stays
+    // unambiguous; interior binders join the scope as the classifier
+    // descends (see classifySpine).
+    Set<String> taken = new HashSet<>(formalIndex.keySet());
+    for (Binder b : spineBinders) {
+      if (!taken.add(b.id().key())) {
+        return refuse("not-tmc: spine binder shadows an in-scope variable");
+      }
+    }
+    if (outer.binder() != null && !taken.add(outer.binder().id().key())) {
+      return refuse("not-tmc: outer binder shadows an in-scope variable");
+    }
+    SpineCtx ctx = new SpineCtx(selfKey, formalIndex, formals);
+    if (isList) {
+      ctx.consKey = consAlt.con().key();
+      ctx.consId = consAlt.con();
+    }
+    Set<String> bound = new HashSet<>(taken);
+    Spine spine = classifySpine(spineArm.rhs(), ctx, bound, constructors);
+    if (spine == null) {
+      return refuse(
+          ctx.refusal != null ? ctx.refusal : "not-tmc: spine arm is not tail-modulo-cons");
+    }
+    if (ctx.links < 1) {
+      return refuse("not-tmc: spine arm has no cons leaf");
+    }
+    // Every self-call in the spine arm is accounted for by exactly one
+    // leaf: the LINK scrutinees plus the SKIP tail calls. EXIT leaves are
+    // recursion-free by construction. Anything else (a lazy thunk tail, a
+    // second call, a nested closure capturing the group) keeps the legacy
+    // lowering.
+    if (countSelfCalls(spineArm.rhs(), selfKey) != ctx.links + ctx.skips) {
+      return refuse("not-tmc: spine arm is not single-recursion");
+    }
+    // The loop must be able to seal: an outer base arm, or an EXIT leaf
+    // nested in the spine (a counter base case inside the template).
+    if (baseAlts.isEmpty() && ctx.exits == 0) {
+      return refuse("not-tmc: no base alternative");
+    }
+    // EXIT leaves sit inside the template but their values must not
+    // capture a LINK tail (bound only at its own cons leaf): fail closed.
+    if (!exitsAvoidTails(spine, ctx.linkTailKeys)) {
+      return refuse("not-tmc: exit value captures the tail");
+    }
+    // Carried formals keep exactly one lane each (zero-width formals are
+    // not carried at all; anything wider is refused).
+    for (Binder b : formals) {
+      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+        continue;
+      }
+      if (b.reps().size() != 1) {
+        return refuse("not-tmc: formal has more than one representation");
+      }
+    }
+    // Spine-path binders: lets (pre-order) plus every binder bound inside
+    // the template. Keys must be globally unique across formals,
+    // spine-arm binders, the outer binder and the template, or shadowing
+    // could conflate link/slot lanes.
+    List<Bind> headBinds = new ArrayList<>();
+    List<Binder> treeBinders = new ArrayList<>();
+    collectSpineBinders(spine, headBinds, treeBinders);
+    Set<String> uniq = new HashSet<>(taken);
+    for (Binder b : treeBinders) {
+      if (!uniq.add(b.id().key())) {
+        return refuse("not-tmc: spine binding shadows an in-scope variable");
+      }
+    }
+    // LINK-leaf shape checks and cross-leaf uniformity live in
+    // classifyLink (see below); head/next-state come from the first leaf.
+    String headKey = ctx.headVarKey;
+    // Occurs checks: no LINK next-state argument may capture a link tail,
+    // and head bindings must not reference one either.
+    for (String tailKey : ctx.linkTailKeys) {
+      for (Bind b : headBinds) {
+        if (b.rhs() instanceof Closure bh) {
+          if (freeVarKeys(bh.body()).contains(tailKey)) {
+            return refuse("not-tmc: head binding captures the tail");
+          }
+        }
+      }
+      for (Arg a : ctx.nextArgs) {
+        if (a instanceof VarArg v && v.id().key().equals(tailKey)) {
+          return refuse("not-tmc: recursive argument captures the tail");
+        }
+      }
+    }
+    // Base arms must not observe spine-path binders (they are out of scope
+    // in the loop seal): fail closed on ill-scoped input. A base arm that
+    // binds its own same-named variable shadows a spine key and is refused
+    // too. The outer binder stays visible: the replayed case rebinds it in
+    // every arm.
+    Set<String> armScoped = new HashSet<>();
+    for (Binder b : spineBinders) {
+      armScoped.add(b.id().key());
+    }
+    for (Bind b : headBinds) {
+      armScoped.add(b.binder().id().key());
+    }
+    for (Binder b : treeBinders) {
+      armScoped.add(b.id().key());
+    }
+    armScoped.addAll(ctx.linkTailKeys);
+    for (Alt base : baseAlts) {
+      Set<String> refs = freeVarKeys(base.rhs());
+      if (base.binders() != null) {
+        for (Binder b : base.binders()) {
+          refs.add(b.id().key());
+        }
+      }
+      refs.retainAll(armScoped);
+      if (!refs.isEmpty()) {
+        return refuse("not-tmc: base alternative observes arm binders");
+      }
+    }
+    // Backedge slots: arm-scoped variables the LINK next-state needs
+    // carried (formals ride the loop state). Slots may be single lifted
+    // references or single words (unboxed counters ride the word lane);
+    // anything else keeps the legacy lowering.
+    Map<String, Binder> armBinders = new LinkedHashMap<>();
+    for (Binder b : spineBinders) {
+      armBinders.put(b.id().key(), b);
+    }
+    for (Bind b : headBinds) {
+      armBinders.put(b.binder().id().key(), b.binder());
+    }
+    for (Binder b : treeBinders) {
+      armBinders.putIfAbsent(b.id().key(), b);
+    }
+    if (outer.binder() != null) {
+      armBinders.putIfAbsent(outer.binder().id().key(), outer.binder());
+    }
+    List<Ident> slotVars = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (Arg a : ctx.nextArgs) {
+      if (a instanceof VarArg v
+          && !formalIndex.containsKey(v.id().key())
+          && seen.add(v.id().key())) {
+        Binder sb = armBinders.get(v.id().key());
+        if (sb == null || sb.reps().size() != 1 || sb.reps().get(0).isVoid()) {
+          return refuse("not-tmc: backedge slot has no single lane");
+        }
+        slotVars.add(v.id());
+      }
+    }
+    Kind kind = isList ? Kind.LIST : Kind.COUNTER;
+    return new Decision(true, "tmc",
+        new Plan(selfKey, List.copyOf(formals), listIdx, kind, ctx.consId, ctx.consKey,
+            List.copyOf(spineBinders), outer.binder(), outer.altType(),
+            List.copyOf(outer.alts()), spineIndex, List.copyOf(baseAlts),
+            List.copyOf(headBinds), headKey, ctx.tailVarKey,
+            List.copyOf(ctx.nextArgs), List.copyOf(slotVars), spine,
+            List.copyOf(treeBinders), unwrapTicks(outer.scrut())));
+  }
+
+  private static boolean isTwoRefCons(Alt alt, Map<String, Constructor> constructors) {
+    if (alt.con() == null) {
+      return false;
+    }
+    return isTwoRefCon(constructors.get(alt.con().key()));
+  }
+
+  /** True for a manifest constructor with zero word and two reference fields. */
+  private static boolean isTwoRefCon(Constructor kc) {
+    if (kc == null || kc.fieldReps() == null) {
+      return false;
+    }
+    int words = 0;
+    int refs = 0;
+    for (Rep r : kc.fieldReps()) {
+      if (r.isVoid()) {
+        continue;
+      }
+      if (r.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    return words == 0 && refs == 2;
+  }
+
+  /** Mutable classification state for one spine arm. */
+  private static final class SpineCtx {
+    final String selfKey;
+    final Map<String, Integer> formalIndex;
+    final List<Binder> formals;
+    /** Wrap constructor (preset for LIST, discovered from the first LINK leaf for COUNTER). */
+    String consKey;
+    Ident consId;
+    int links;
+    int skips;
+    int exits;
+    String headVarKey;
+    /** First LINK leaf's tail binder (diagnostic; each leaf binds its own). */
+    String tailVarKey;
+    List<Arg> nextArgs;
+    final Set<String> linkTailKeys = new HashSet<>();
+    String refusal;
+
+    SpineCtx(String selfKey, Map<String, Integer> formalIndex, List<Binder> formals) {
+      this.selfKey = selfKey;
+      this.formalIndex = formalIndex;
+      this.formals = formals;
+    }
+  }
+
+  /** Self-calls in one let binding RHS (closures only; constructor RHS has no calls). */
+  private static int countBindSelfCalls(Bind b, String selfKey) {
+    if (b.rhs() instanceof Closure cl) {
+      return countSelfCalls(cl.body(), selfKey);
+    }
+    return 0;
+  }
+
+  /**
+   * Classify one spine-arm subtree. {@code bound} holds every variable in
+   * scope on this path (formals, spine-arm binders, outer binder, plus
+   * lets and guard binders bound above this node). Returns the template,
+   * or null with {@code ctx.refusal} set.
+   */
+  private static Spine classifySpine(
+      Expr e, SpineCtx ctx, Set<String> bound, Map<String, Constructor> constructors) {
+    Expr u = unwrapTicks(e);
+    if (u instanceof LetE let) {
+      if (let.rec()) {
+        ctx.refusal = "not-tmc: recursive head binding";
+        return null;
+      }
+      if (let.binds() == null) {
+        ctx.refusal = "not-tmc: spine let has no bindings";
+        return null;
+      }
+      for (Bind b : let.binds()) {
+        if (countBindSelfCalls(b, ctx.selfKey) != 0) {
+          ctx.refusal =
+              "not-tmc: cons arm binds a recursive call (lazy tail keeps the legacy lowering)";
+          return null;
+        }
+        if (!bound.add(b.binder().id().key())) {
+          ctx.refusal = "not-tmc: spine binding shadows an in-scope variable";
+          return null;
+        }
+      }
+      Spine body = classifySpine(let.body(), ctx, bound, constructors);
+      if (body == null) {
+        return null;
+      }
+      return new Spine.SLet(let.binds(), body);
+    }
+    if (u instanceof CaseE c) {
+      Expr s = unwrapTicks(c.scrut());
+      if (s instanceof App app && !app.args().isEmpty() && app.fun().key().equals(ctx.selfKey)) {
+        return classifyLink(c, ctx, bound, constructors);
+      }
+      if (countSelfCalls(s, ctx.selfKey) != 0) {
+        ctx.refusal = "not-tmc: guard scrutinee recurses";
+        return null;
+      }
+      if (c.alts() == null || c.alts().isEmpty()) {
+        ctx.refusal = "not-tmc: guard case has no alternatives";
+        return null;
+      }
+      List<SAlt> saltes = new ArrayList<>();
+      for (Alt a : c.alts()) {
+        Set<String> inner = new HashSet<>(bound);
+        List<Binder> binders = a.binders() == null ? List.of() : a.binders();
+        for (Binder b : binders) {
+          if (!inner.add(b.id().key())) {
+            ctx.refusal = "not-tmc: guard binder shadows an in-scope variable";
+            return null;
+          }
+        }
+        if (c.binder() != null && !inner.add(c.binder().id().key())) {
+          ctx.refusal = "not-tmc: guard case binder shadows an in-scope variable";
+          return null;
+        }
+        Spine bs = classifySpine(a.rhs(), ctx, inner, constructors);
+        if (bs == null) {
+          return null;
+        }
+        saltes.add(new SAlt(a.c(), a.con(), a.lit(), binders, bs));
+      }
+      return new Spine.SCase(c.scrut(), c.binder(), c.altType(), saltes);
+    }
+    if (u instanceof App app && app.fun().key().equals(ctx.selfKey)) {
+      return classifySkip(app, ctx, bound);
+    }
+    // EXIT leaf: a recursion-free value (a nested base case, e.g. the
+    // replicate counter hitting zero). Replayed verbatim; the loop and the
+    // source evaluate it in exactly the same state, so semantics match.
+    // A bare closure can never appear here (Closure is Rhs, not Expr).
+    if (countSelfCalls(u, ctx.selfKey) == 0) {
+      ctx.exits++;
+      return new Spine.SExit(u);
+    }
+    ctx.refusal = "not-tmc: spine arm has an unsupported node";
+    return null;
+  }
+
+  /**
+   * Classify one evaluated self-call case: {@code case self(args') of t ->
+   * Con(tag2ref, [headVal, t])}. Validates the LINK shape and enforces
+   * cross-leaf uniformity (same wrap constructor, head and next-state).
+   */
+  private static Spine classifyLink(
+      CaseE c, SpineCtx ctx, Set<String> bound, Map<String, Constructor> constructors) {
+    Expr s = unwrapTicks(c.scrut());
+    if (!(s instanceof App app) || app.args().isEmpty() || !app.fun().key().equals(ctx.selfKey)) {
+      ctx.refusal = "not-tmc: no evaluated self-call in case position";
+      return null;
+    }
+    if ("prim".equals(c.altType().t())) {
+      ctx.refusal = "not-tmc: recursive case is primitive";
+      return null;
+    }
+    List<Arg> nextArgs = app.args();
+    if (nextArgs.size() != ctx.formals.size()) {
+      ctx.refusal = "not-tmc: recursive call arity differs from the closure arity";
+      return null;
+    }
+    for (int i = 0; i < nextArgs.size(); i++) {
+      Binder f = ctx.formals.get(i);
+      if (f.reps().isEmpty() || (f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+        continue;
+      }
+      Arg a = nextArgs.get(i);
+      if (!(a instanceof VarArg v)) {
+        // Computed next-state (unboxed counters, literal updates) must be
+        // let-bound first so the loop carries a variable per lane.
+        ctx.refusal = "not-tmc: recursive argument is not a variable";
+        return null;
+      }
+      if (!bound.contains(v.id().key())) {
+        ctx.refusal = "not-tmc: recursive argument is not bound before the call";
+        return null;
+      }
+    }
+    if (c.alts().size() != 1) {
+      ctx.refusal = "not-tmc: recursive case has more than one alternative";
+      return null;
+    }
+    Alt recAlt = c.alts().get(0);
+    if (!recAlt.c().equals("default")) {
+      // A data alternative would deconstruct the result: not cons-shaped.
+      ctx.refusal = "not-tmc: recursive case deconstructs its result";
+      return null;
+    }
+    Expr tail = unwrapTicks(recAlt.rhs());
+    if (!(tail instanceof ConE ce)
+        || ce.args().size() != 2
+        || !(ce.args().get(0) instanceof VarArg h)
+        || !(ce.args().get(1) instanceof VarArg t)) {
+      ctx.refusal = "not-tmc: recursive result is not wrapped in a two-variable cons";
+      return null;
+    }
+    String headKey = h.id().key();
+    String tailKey = t.id().key();
+    if (headKey.equals(tailKey)) {
+      ctx.refusal = "not-tmc: head and tail are the same variable";
+      return null;
+    }
+    // The wrap constructor: preset for LIST, discovered (and
+    // manifest-checked) for COUNTER.
+    if (ctx.consKey == null) {
+      if (!isTwoRefCon(constructors.get(ce.con().key()))) {
+        ctx.refusal = "not-tmc: cons wrap is not a 0-word 2-ref constructor";
+        return null;
+      }
+      ctx.consKey = ce.con().key();
+      ctx.consId = ce.con();
+    } else if (!ctx.consKey.equals(ce.con().key())) {
+      ctx.refusal = "not-tmc: cons wrap uses a different constructor";
+      return null;
+    }
+    // The tail must be the case-bound result variable: either the link
+    // case binder (empty alt binders) or the single alt binder.
+    Set<String> tailCandidates = new HashSet<>();
+    if (c.binder() != null) {
+      tailCandidates.add(c.binder().id().key());
+    }
+    if (recAlt.binders() != null) {
+      for (Binder b : recAlt.binders()) {
+        tailCandidates.add(b.id().key());
+      }
+    }
+    if (!tailCandidates.contains(tailKey)) {
+      ctx.refusal = "not-tmc: cons tail is not the evaluated result";
+      return null;
+    }
+    if (tailCandidates.contains(headKey)) {
+      ctx.refusal = "not-tmc: cons head is the evaluated result";
+      return null;
+    }
+    if (!bound.contains(headKey)) {
+      ctx.refusal = "not-tmc: cons head is not bound before the call";
+      return null;
+    }
+    if (ctx.links == 0) {
+      ctx.headVarKey = headKey;
+      ctx.tailVarKey = tailKey;
+      ctx.nextArgs = nextArgs;
+    } else if (!ctx.headVarKey.equals(headKey)
+        || !sameNextArgs(ctx.nextArgs, nextArgs, ctx.formals)) {
+      ctx.refusal = "not-tmc: cons leaves disagree on head or next state";
+      return null;
+    }
+    ctx.links++;
+    ctx.linkTailKeys.add(tailKey);
+    return new Spine.SLink();
+  }
+
+  /**
+   * Classify one bare self tail call (a SKIP leaf): the loop backedge
+   * without linking. Next-state variables must be bound on this path;
+   * void formals ride no lane and accept any argument.
+   */
+  private static Spine classifySkip(App app, SpineCtx ctx, Set<String> bound) {
+    if (app.args().isEmpty()) {
+      ctx.refusal = "not-tmc: spine arm references the closure without calling it";
+      return null;
+    }
+    if (app.args().size() != ctx.formals.size()) {
+      ctx.refusal = "not-tmc: skip call arity differs from the closure arity";
+      return null;
+    }
+    List<Arg> carriedNext = new ArrayList<>();
+    for (int i = 0; i < app.args().size(); i++) {
+      Binder f = ctx.formals.get(i);
+      if (f.reps().isEmpty() || (f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+        continue;
+      }
+      Arg a = app.args().get(i);
+      if (!(a instanceof VarArg v)) {
+        ctx.refusal = "not-tmc: skip argument is not a variable";
+        return null;
+      }
+      if (!bound.contains(v.id().key())) {
+        ctx.refusal = "not-tmc: skip argument is not bound on this path";
+        return null;
+      }
+      carriedNext.add(a);
+    }
+    ctx.skips++;
+    return new Spine.SSkip(carriedNext);
+  }
+
+  /** Formal-aligned next-state equality, ignoring void positions. */
+  private static boolean sameNextArgs(List<Arg> a, List<Arg> b, List<Binder> formals) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+      Binder f = formals.get(i);
+      if (f.reps().isEmpty() || (f.reps().size() == 1 && f.reps().get(0).isVoid())) {
+        continue;
+      }
+      if (!(a.get(i) instanceof VarArg va) || !(b.get(i) instanceof VarArg vb)) {
+        return false;
+      }
+      if (!va.id().key().equals(vb.id().key())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Pre-order spine-path binders: lets in order plus template-bound binders. */
+  private static void collectSpineBinders(Spine s, List<Bind> headBinds, List<Binder> treeBinders) {
+    if (s instanceof Spine.SLet l) {
+      headBinds.addAll(l.binds());
+      for (Bind b : l.binds()) {
+        treeBinders.add(b.binder());
+      }
+      collectSpineBinders(l.body(), headBinds, treeBinders);
+    } else if (s instanceof Spine.SCase c) {
+      if (c.binder() != null) {
+        treeBinders.add(c.binder());
+      }
+      for (SAlt a : c.alts()) {
+        treeBinders.addAll(a.binders());
+        collectSpineBinders(a.body(), headBinds, treeBinders);
+      }
+    } else if (s instanceof Spine.SExit x) {
+      collectExprBinders(x.value(), treeBinders);
+    }
+  }
+
+  /** Every binder bound inside an arbitrary expression (exits replay verbatim). */
+  private static void collectExprBinders(Expr e, List<Binder> out) {
+    Expr u = unwrapTicks(e);
+    if (u instanceof LetE let) {
+      if (let.binds() != null) {
+        for (Bind b : let.binds()) {
+          out.add(b.binder());
+          if (b.rhs() instanceof Closure cl) {
+            collectExprBinders(cl.body(), out);
+          }
+        }
+      }
+      collectExprBinders(let.body(), out);
+    } else if (u instanceof CaseE c) {
+      if (c.binder() != null) {
+        out.add(c.binder());
+      }
+      collectExprBinders(c.scrut(), out);
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          if (a.binders() != null) {
+            out.addAll(a.binders());
+          }
+          collectExprBinders(a.rhs(), out);
+        }
+      }
+    }
+  }
+
+  /** True when no EXIT value in the template references a LINK tail. */
+  private static boolean exitsAvoidTails(Spine s, Set<String> linkTailKeys) {
+    if (linkTailKeys.isEmpty()) {
+      return true;
+    }
+    if (s instanceof Spine.SExit x) {
+      Set<String> refs = new HashSet<>();
+      collectExitKeys(x.value(), refs);
+      refs.retainAll(linkTailKeys);
+      return refs.isEmpty();
+    }
+    if (s instanceof Spine.SLet l) {
+      return exitsAvoidTails(l.body(), linkTailKeys);
+    }
+    if (s instanceof Spine.SCase c) {
+      for (SAlt a : c.alts()) {
+        if (!exitsAvoidTails(a.body(), linkTailKeys)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Every variable an exit value can observe: var args plus all applied fun keys. */
+  private static void collectExitKeys(Expr e, Set<String> out) {
+    Expr u = unwrapTicks(e);
+    if (u instanceof App app) {
+      out.add(app.fun().key());
+      for (Arg a : app.args()) {
+        if (a instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (u instanceof ConE ce) {
+      for (Arg a : ce.args()) {
+        if (a instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (u instanceof OpE op) {
+      for (Arg a : op.args()) {
+        if (a instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (u instanceof LetE let) {
+      if (let.binds() != null) {
+        for (Bind b : let.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            collectExitKeys(cl.body(), out);
+          }
+        }
+      }
+      collectExitKeys(let.body(), out);
+    } else if (u instanceof CaseE c) {
+      collectExitKeys(c.scrut(), out);
+      if (c.alts() != null) {
+        for (Alt a : c.alts()) {
+          collectExitKeys(a.rhs(), out);
+        }
+      }
+    }
+  }
+}

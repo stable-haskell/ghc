@@ -336,7 +336,7 @@ public final class NativeLazyListTakeExecutionCheck {
     check("owner returns via generic REF apply", ownerStatus == Abi.RETURN);
     check("owner applies length to its source dictionary and leaves one argument pending",
         ownerFiber.r[0] instanceof Pap pap && pap.arityLeft == 1
-            && pap.refs.length == 1 && pap.refs[0] == dictionary);
+            && pap.refCount() == 1 && pap.refAt(0) == dictionary);
     check("owner does not allocate the private I# before forcing the thunk",
         ownerFiber.allocCounter.get() == beforeOwner);
     check("owner leaves exactly the source ApplyFrame above its private thunk",

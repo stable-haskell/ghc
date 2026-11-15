@@ -216,13 +216,26 @@ public final class RtsSwitchPoints {
     return singleCarrierThread;
   }
 
-  /** Claim the Tier-0 lane (capability 0 start under single speculation). */
-  static void registerSingleCarrier(Thread t) {
+  /**
+   * Claim the Tier-0 lane (capability 0 start under single speculation).
+   * Public so compiler-tree checks (which drive RTS behavior through the
+   * loader) can stage the exact single-carrier preconditions for the Wave
+   * 26A dispatch-observed {@code Thunk} claim fast path; the registration
+   * itself is a plain volatile write, and every widening path still funnels
+   * through {@link #invalidateSingleCapability} before a second carrier
+   * starts. Pair with {@link #clearSingleCarrier} (or {@link
+   * #resetForTests}) in a finally block.
+   */
+  public static void registerSingleCarrier(Thread t) {
     singleCarrierThread = t;
   }
 
-  /** Release the Tier-0 lane when the carrier still holds it (idempotent). */
-  static void clearSingleCarrier(Thread t) {
+  /**
+   * Release the Tier-0 lane when the carrier still holds it (idempotent).
+   * Public for the same compiler-tree test seam as {@link
+   * #registerSingleCarrier}.
+   */
+  public static void clearSingleCarrier(Thread t) {
     if (singleCarrierThread == t) {
       singleCarrierThread = null;
     }
@@ -233,7 +246,10 @@ public final class RtsSwitchPoints {
    * while both the single-capability and the no-pin-or-shrink speculations
    * hold. The loser of any registration race fails the thread-identity
    * check and takes the epoch path, so the gate fails safe toward the
-   * epoch everywhere except the one registered carrier.
+   * epoch everywhere except the one registered carrier. Wave 26A reuses
+   * this gate for the dispatch-observed {@code Thunk} claim fast path (same
+   * safepoint discipline: widening only takes effect at a global safepoint
+   * via {@link #invalidateSingleCapability}, never mid-claim).
    */
   static boolean isSingleCarrierFast() {
     return Thread.currentThread() == singleCarrierThread
