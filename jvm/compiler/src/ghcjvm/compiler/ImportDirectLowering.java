@@ -121,6 +121,15 @@ public final class ImportDirectLowering {
 
     static final DirectMethodHandleDesc BSM = java.lang.constant.MethodHandleDesc.ofMethod(
         DirectMethodHandleDesc.Kind.STATIC, OWNER, "bootstrap", TYPE);
+
+    /**
+     * W23: the multi-result sibling bootstrap. Same descriptor as {@link
+     * #BSM} (the four import coordinates); only the method name differs,
+     * so the Loader's bootstrap allowlist distinguishes them while the
+     * static-argument check stays shared.
+     */
+    static final DirectMethodHandleDesc BSM_UNBOXED = java.lang.constant.MethodHandleDesc.ofMethod(
+        DirectMethodHandleDesc.Kind.STATIC, OWNER, "bootstrapUnboxed", TYPE);
   }
 
   // ------------------------------------------------------------ doc registry
@@ -301,6 +310,63 @@ public final class ImportDirectLowering {
     }
     return DynamicCallSiteDesc.of(BsmHolder.BSM, "runDirect", invokeType, callee.unit(),
         callee.module(), callee.name(), arity);
+  }
+
+  /**
+   * W23: whether a site return type is a pure-{@code <init>} multi-result
+   * carrier ({@code ghcjvm/rts/UnboxedRet$<Ret..>}). Only carrier returns
+   * link through {@code bootstrapUnboxed}; the base class never appears on
+   * a site (workers return the specific carrier so the null bounce stays
+   * verifier-clean).
+   */
+  static boolean isUnboxedCarrierDesc(ClassDesc desc) {
+    if (desc == null || !desc.isClassOrInterface()) {
+      return false;
+    }
+    return desc.descriptorString().startsWith("Lghcjvm/rts/UnboxedRet$");
+  }
+
+  /**
+   * W23: the dynamic call-site descriptor for an exact-typed, saturated
+   * cross-module case-of-call to a multi-result callee, or {@code null}
+   * when the caller document is not live for {@code ImportBootstrap}
+   * (legacy cross-module path, same rule as {@link #importSite}). The site
+   * type is {@code (Fiber, formals..) -> UnboxedRet$<Carrier>} and the four
+   * import coordinates ride the same BSM static arguments; link-time
+   * resolves a bound {@code $unboxed} worker handle or falls back to the
+   * eager trampoline.
+   */
+  public static DynamicCallSiteDesc importSiteUnboxed(
+      Doc callerDoc, Ident callee, int arity, MethodTypeDesc invokeType) {
+    if (!isImportBootstrapDoc(callerDoc)) {
+      return null;
+    }
+    if (callee == null || callee.isLocal() || invokeType == null) {
+      return null;
+    }
+    if (callee.unit() == null || callee.unit().isEmpty()
+        || callee.module() == null || callee.module().isEmpty()
+        || callee.name() == null || callee.name().isEmpty()) {
+      return null;
+    }
+    if (arity < 0) {
+      return null;
+    }
+    if (!isUnboxedCarrierDesc(invokeType.returnType())) {
+      return null;
+    }
+    List<ClassDesc> params = invokeType.parameterList();
+    if (params.isEmpty() || !params.get(0).equals(ClassDesc.of("ghcjvm.rts.Fiber"))) {
+      return null;
+    }
+    for (int i = 1; i < params.size(); i++) {
+      ClassDesc p = params.get(i);
+      if (!p.equals(ClassDesc.of("long")) && !p.equals(ClassDesc.of("java.lang.Object"))) {
+        return null;
+      }
+    }
+    return DynamicCallSiteDesc.of(BsmHolder.BSM_UNBOXED, Codegen.UNBOXED_SITE_NAME, invokeType,
+        callee.unit(), callee.module(), callee.name(), arity);
   }
 
   // ------------------------------------------------------------- WHNF proof

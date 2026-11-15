@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_boolean;
+import static java.lang.constant.ConstantDescs.CD_double;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_long;
@@ -273,8 +274,18 @@ final class PureWorkerLowering {
    * $pureRec}, which carries its own cell).
    */
   record Verdict(boolean pureStack, boolean leaf, boolean pureSig, boolean wordResult,
-      boolean pureRec, boolean pureGuarded) {
-    static final Verdict NONE = new Verdict(false, false, false, false, false, false);
+      boolean pureRec, boolean pureGuarded, List<Rep> multi) {
+    static final Verdict NONE = new Verdict(false, false, false, false, false, false, null);
+
+    /**
+     * W23: true for an acyclic multi-result leaf (dedicated {@code $unboxed}
+     * sibling). A multi verdict never sets {@code pureSig} (that describes
+     * the single-lane raw convention); recursive multi members reuse {@code
+     * pureRec} (a {@code $pureRec} worker with a carrier return).
+     */
+    boolean unboxed() {
+      return multi != null && !pureRec;
+    }
   }
 
   /**
@@ -757,12 +768,273 @@ final class PureWorkerLowering {
       }
     }
     Map<String, Boolean> rec = pureRecScc(fns, callers, pure, leaf, sig, bodyLane, blocked, conFields);
+    // W23: multi-result admission (layered greatest fixpoints; see the
+    // method bodies for the layering argument). Single-result verdicts
+    // above are untouched; multi closures never set pureSig (their
+    // singleResult is null by construction), so no existing gate can fire
+    // on them.
+    Map<String, List<Rep>> multiDecl = new LinkedHashMap<>();
+    Map<String, Boolean> multi = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      List<Rep> decl = multiResult(e.getValue());
+      multiDecl.put(e.getKey(), decl);
+      // The kill switch names the worker: under it no multi-result
+      // sibling is admitted, so the eager twin carries no $unboxed
+      // methods and every caller keeps the register path.
+      multi.put(e.getKey(),
+          decl != null && !blocked.test(e.getKey()) && !Codegen.noUnboxedSpeculation());
+    }
+    Set<String> called = calledKeys(callers, fns);
+    boolean mchanged = true;
+    while (mchanged) {
+      mchanged = false;
+      for (Map.Entry<String, Closure> e : fns.entrySet()) {
+        String k = e.getKey();
+        if (!Boolean.TRUE.equals(multi.get(k))) {
+          continue;
+        }
+        if (!multiCandidateOk(fns, pure, leaf, rec, called, conFields, multi, e.getValue(), true)) {
+          multi.put(k, false);
+          mchanged = true;
+        }
+      }
+    }
+    // W23: call cycles restrict the leaf/rec split. Candidates on a cycle
+    // (self-loop or multi-node SCC) can only be recursive members; the
+    // leaf fixpoint below runs over the acyclic subgraph with an
+    // acyclic-only callee map, so self-calls and unemitted mutual pairs
+    // refuse without any order dependence.
+    Map<String, Set<String>> msucc = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), fns, edges);
+      msucc.put(e.getKey(), edges);
+    }
+    Set<String> multiNodes = new HashSet<>();
+    for (Map.Entry<String, Boolean> e : multi.entrySet()) {
+      if (Boolean.TRUE.equals(e.getValue())) {
+        multiNodes.add(e.getKey());
+      }
+    }
+    Map<String, Integer> mcomp = strongComponents(multiNodes, msucc);
+    Map<Integer, Integer> mcompSize = new HashMap<>();
+    for (int c : mcomp.values()) {
+      mcompSize.put(c, mcompSize.getOrDefault(c, 0) + 1);
+    }
+    Map<String, Boolean> cyclic = new LinkedHashMap<>();
+    for (String k : multiNodes) {
+      boolean selfLoop = msucc.getOrDefault(k, Set.of()).contains(k);
+      cyclic.put(k, selfLoop || mcompSize.getOrDefault(mcomp.get(k), 0) > 1);
+    }
+    // W23: acyclic leaf fixpoint (allowRec=false refuses $pureRec-single
+    // nests and every recursive call shape, so leaves compose only
+    // $pure leaves, carry primops, and fellow admitted leaves).
+    Map<String, Boolean> leafMulti = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      leafMulti.put(k, Boolean.TRUE.equals(multi.get(k)) && !Boolean.TRUE.equals(cyclic.get(k)));
+    }
+    Map<String, Boolean> multiGuarded = new LinkedHashMap<>();
+    boolean lchanged = true;
+    while (lchanged) {
+      lchanged = false;
+      for (Map.Entry<String, Closure> e : fns.entrySet()) {
+        String k = e.getKey();
+        if (!Boolean.TRUE.equals(leafMulti.get(k))) {
+          continue;
+        }
+        Scan scan = new Scan(fns, pure, conFields);
+        scan.multiNow = leafMulti;
+        scan.calledKeys = called;
+        scan.leafNow = leaf;
+        scan.recNow = rec;
+        boolean ok = scan.unboxedPure(e.getValue().body(), scan.scopeFor(e.getValue()),
+            new HashSet<>(), false)
+            && shapeAgrees(scan, e.getValue(), multiDecl.get(k));
+        if (!ok) {
+          leafMulti.put(k, false);
+          lchanged = true;
+        } else {
+          multiGuarded.put(k, scan.sawGuarded);
+        }
+      }
+    }
+    // W23: recursive multi members (the $pureRec-with-carrier flavor).
+    Map<String, Boolean> multiRec =
+        pureRecMultiScc(fns, callers, multi, cyclic, leafMulti, msucc, mcomp, called, blocked,
+            conFields, pure, leaf, rec, multiGuarded);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       // W20-4: a guarded leaf needs the abort cell exactly when it is
       // emitted as a $pure worker (a $pureRec member carries its own cell).
       boolean g = Boolean.TRUE.equals(leaf.get(k)) && Boolean.TRUE.equals(guarded.get(k));
-      out.put(k, new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), rec.get(k), g));
+      List<Rep> lanes = null;
+      boolean r = Boolean.TRUE.equals(rec.get(k));
+      if (Boolean.TRUE.equals(leafMulti.get(k))) {
+        lanes = multiDecl.get(k);
+        g = Boolean.TRUE.equals(multiGuarded.get(k));
+        r = false;
+      } else if (Boolean.TRUE.equals(multiRec.get(k))) {
+        lanes = multiDecl.get(k);
+        r = true;
+      }
+      out.put(k,
+          new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), r, g, lanes));
+    }
+    return out;
+  }
+
+  /**
+   * W23: one purity + lane-agreement probe for a multi candidate against
+   * the current admission map (shared by the fixpoints above). Runs the
+   * body with {@code allowRec} linkage and requires the structural lanes
+   * to land on the declared carrier shape.
+   */
+  private static boolean multiCandidateOk(
+      Map<String, Closure> fns,
+      Map<String, Boolean> pure,
+      Map<String, Boolean> leaf,
+      Map<String, Boolean> rec,
+      Set<String> called,
+      Function<String, List<Rep>> conFields,
+      Map<String, Boolean> multiNow,
+      Closure cl,
+      boolean allowRec) {
+    Scan scan = new Scan(fns, pure, conFields);
+    scan.multiNow = multiNow;
+    scan.calledKeys = called;
+    scan.leafNow = leaf;
+    scan.recNow = rec;
+    if (!scan.unboxedPure(cl.body(), scan.scopeFor(cl), new HashSet<>(), allowRec)) {
+      return false;
+    }
+    List<Rep> lanes = scan.unboxedLanes(cl.body(), scan.scopeFor(cl));
+    List<Rep> decl = multiResult(cl);
+    if (lanes == null || decl == null) {
+      return false;
+    }
+    CarrierShape have = carrierShapeFor(lanes);
+    CarrierShape want = carrierShapeFor(decl);
+    return have != null && have.equals(want);
+  }
+
+  /** W23: lane agreement of a structural probe against the declared lanes. */
+  private static boolean shapeAgrees(Scan scan, Closure cl, List<Rep> decl) {
+    List<Rep> lanes = scan.unboxedLanes(cl.body(), scan.scopeFor(cl));
+    if (lanes == null || decl == null) {
+      return false;
+    }
+    CarrierShape have = carrierShapeFor(lanes);
+    CarrierShape want = carrierShapeFor(decl);
+    return have != null && have.equals(want);
+  }
+
+  /**
+   * W23: admit depth-bounded {@code $pureRec} workers with a carrier
+   * return for recursive multi-result SCCs. Mirrors {@link #pureRecScc}:
+   * a member is a purity-admitted multi candidate on a call cycle whose
+   * declared lanes are word/double-only (no reference lanes ride
+   * speculative Java locals, the {@code $pureRec} single rule), every
+   * nested call re-validates against the current admission (fellow member,
+   * pure {@code $pure} leaf, emitted acyclic multi leaf, or {@code
+   * $pureRec} single), and the SCC has a caller outside itself (otherwise
+   * it keeps the eager path and no worker is emitted).
+   */
+  private static Map<String, Boolean> pureRecMultiScc(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Map<String, Boolean> multi,
+      Map<String, Boolean> cyclic,
+      Map<String, Boolean> leafMulti,
+      Map<String, Set<String>> succ,
+      Map<String, Integer> comp,
+      Set<String> called,
+      Predicate<String> blocked,
+      Function<String, List<Rep>> conFields,
+      Map<String, Boolean> pure,
+      Map<String, Boolean> leaf,
+      Map<String, Boolean> rec,
+      Map<String, Boolean> multiGuarded) {
+    Map<String, Boolean> out = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      out.put(k, false);
+    }
+    Map<String, Boolean> admit = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      boolean cand = Boolean.TRUE.equals(multi.get(k)) && Boolean.TRUE.equals(cyclic.get(k))
+          && !blocked.test(k);
+      if (cand) {
+        List<Rep> decl = multiResult(fns.get(k));
+        if (decl == null) {
+          cand = false;
+        } else {
+          for (Rep r : decl) {
+            if (r.isRef()) {
+              cand = false;
+              break;
+            }
+          }
+        }
+      }
+      admit.put(k, cand);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String k : fns.keySet()) {
+        if (!Boolean.TRUE.equals(admit.get(k))) {
+          continue;
+        }
+        Map<String, Boolean> now = new LinkedHashMap<>(leafMulti);
+        for (Map.Entry<String, Boolean> e : admit.entrySet()) {
+          if (Boolean.TRUE.equals(e.getValue())) {
+            now.put(e.getKey(), true);
+          }
+        }
+        Scan scan = new Scan(fns, pure, conFields);
+        scan.multiNow = now;
+        scan.calledKeys = called;
+        scan.leafNow = leaf;
+        scan.recNow = rec;
+        Closure cl = fns.get(k);
+        boolean ok = scan.unboxedPure(cl.body(), scan.scopeFor(cl), new HashSet<>(), true)
+            && shapeAgrees(scan, cl, multiResult(cl));
+        if (!ok) {
+          admit.put(k, false);
+          changed = true;
+        } else {
+          multiGuarded.put(k, scan.sawGuarded);
+        }
+      }
+    }
+    if (!admit.containsValue(true)) {
+      return out;
+    }
+    // External-caller gate at SCC granularity (mirrors pureRecScc): an SCC
+    // is emitted when any member has a caller outside itself.
+    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : callers.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), fns, edges);
+      callerSucc.put(e.getKey(), edges);
+    }
+    Map<Integer, Boolean> compExternal = new HashMap<>();
+    for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
+      for (String t : e.getValue()) {
+        if (!Boolean.TRUE.equals(admit.get(t))) {
+          continue;
+        }
+        Integer tc = comp.get(t);
+        Integer cc = comp.get(e.getKey());
+        if (tc == null || cc == null || !tc.equals(cc)) {
+          compExternal.put(tc, true);
+        }
+      }
+    }
+    for (String k : fns.keySet()) {
+      if (Boolean.TRUE.equals(admit.get(k))
+          && Boolean.TRUE.equals(compExternal.get(comp.get(k)))) {
+        out.put(k, true);
+      }
     }
     return out;
   }
@@ -992,8 +1264,8 @@ final class PureWorkerLowering {
     return rs.size() == 1 ? rs.get(0) : null;
   }
 
-  /** Whether the closure's signature fits the raw {@code $pure} convention. */
-  private static boolean pureSig(Closure cl) {
+  /** Whether the closure's formals fit the raw worker convention (shared by single and multi). */
+  private static boolean pureFormals(Closure cl) {
     if (cl.args().size() > 6) {
       return false;
     }
@@ -1006,12 +1278,178 @@ final class PureWorkerLowering {
         return false;
       }
     }
+    return true;
+  }
+
+  /** Whether the closure's signature fits the raw {@code $pure} convention. */
+  private static boolean pureSig(Closure cl) {
+    if (!pureFormals(cl)) {
+      return false;
+    }
     Rep r = singleResult(cl);
     if (r == null) {
       return false;
     }
     Rep.Kind k = r.kind();
     return isWordKind(k) || isOpaqueWordKind(k) || isRefKind(k) || isFloatKind(k);
+  }
+
+  /**
+   * W23: one lane of a multi-result carrier. {@code WORD} covers every
+   * 64-bit word lane ({@code INT}, {@code WORD}, {@code INT64}, {@code
+   * WORD64}; all ride a JVM {@code long}), {@code DOUBLE} the native float
+   * lane, {@code REF} the lifted reference lane.
+   */
+  enum UnboxedLane {
+    WORD, DOUBLE, REF
+  }
+
+  /**
+   * W23: an admitted multi-result carrier shape: simple carrier name plus
+   * lane list in order. The eight shapes mirror {@code ghcjvm.rts.UnboxedRet}
+   * exactly (doubles only in trailing positions; at most 4 scalar and 2 ref
+   * lanes).
+   */
+  record CarrierShape(String name, List<UnboxedLane> lanes) {}
+
+  /** W23: every multi-result carrier shape, in a fixed emission order. */
+  static final List<CarrierShape> CARRIER_SHAPES = List.of(
+      new CarrierShape("RetWW", List.of(UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWWW",
+          List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWWWW", List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.WORD,
+          UnboxedLane.WORD)),
+      new CarrierShape("RetWD", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDD", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWR", List.of(UnboxedLane.WORD, UnboxedLane.REF)),
+      new CarrierShape("RetW2R1",
+          List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.REF)),
+      new CarrierShape("RetRR", List.of(UnboxedLane.REF, UnboxedLane.REF)));
+
+  /**
+   * W23: the carrier lane of one result rep, or null when the kind cannot
+   * ride a carrier. Only 64-bit word lanes, the native {@code DOUBLE} lane,
+   * and lifted reference lanes are admitted ({@code FLOAT}, narrow, boxed,
+   * address, and vector lanes keep the eager path, fail-closed).
+   */
+  static UnboxedLane carrierLane(Rep r) {
+    if (r == null || r.isVoid()) {
+      return null;
+    }
+    return switch (r.kind()) {
+      case INT, WORD, INT64, WORD64 -> UnboxedLane.WORD;
+      case DOUBLE -> UnboxedLane.DOUBLE;
+      case LIFTED, UNLIFTED -> UnboxedLane.REF;
+      default -> null;
+    };
+  }
+
+  /**
+   * W23: the carrier shape of a non-void lane list (order-sensitive), or
+   * null. Both declared result reps and structural body lanes canonicalize
+   * through this one function, so the admission comparison is exact.
+   */
+  static CarrierShape carrierShapeFor(List<Rep> reps) {
+    if (reps == null || reps.size() < 2 || reps.size() > 4) {
+      return null;
+    }
+    List<UnboxedLane> lanes = new ArrayList<>();
+    for (Rep r : reps) {
+      UnboxedLane lane = carrierLane(r);
+      if (lane == null) {
+        return null;
+      }
+      lanes.add(lane);
+    }
+    for (CarrierShape shape : CARRIER_SHAPES) {
+      if (shape.lanes().equals(lanes)) {
+        return shape;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * W23: the runtime carrier class for a lane list, or null when no
+   * admitted shape matches. Callers on both the emission side (worker
+   * descriptors, constructor calls, field reads) and the call-site side
+   * canonicalize through this one function.
+   */
+  static ClassDesc carrierClassFor(List<Rep> lanes) {
+    CarrierShape shape = carrierShapeFor(lanes);
+    if (shape == null) {
+      return null;
+    }
+    return ClassDesc.of("ghcjvm.rts.UnboxedRet$" + shape.name());
+  }
+
+  /**
+   * W23: the declared non-void result lanes of a multi-result closure, or
+   * null when the closure is not multi-result. Zero-width {@code State#}
+   * lanes ({@code VOID}) are filtered: after unarisation a {@code (# s, a,
+   * b #)} tuple carries only the non-void payload lanes.
+   */
+  static List<Rep> multiResult(Closure cl) {
+    if (cl.typeReps() == null) {
+      return null;
+    }
+    List<Rep> rs = new ArrayList<>();
+    for (Rep r : cl.typeReps()) {
+      if (!r.isVoid()) {
+        rs.add(r);
+      }
+    }
+    if (rs.size() < 2 || rs.size() > 4 || carrierShapeFor(rs) == null) {
+      return null;
+    }
+    return List.copyOf(rs);
+  }
+
+  /**
+   * W23: whether the closure's signature fits the multi-result worker
+   * convention: raw worker formals plus a declared carrier shape. The body
+   * and recursion gates are checked by the multi fixpoint in {@link
+   * #analyze}.
+   */
+  static boolean unboxedSig(Closure cl) {
+    return pureFormals(cl) && multiResult(cl) != null;
+  }
+
+  /**
+   * W23: whether one formal rep can cross a module boundary on an {@code
+   * $unboxed} import site. The invokedynamic descriptor carries {@code
+   * long} / {@code Object} lanes only (the {@code ImportBootstrap} lane
+   * gate), so float-lane formals keep the eager path even when the local
+   * worker exists.
+   */
+  static boolean importFormalOk(Rep r) {
+    if (r == null || r.isVoid()) {
+      return false;
+    }
+    return switch (r.kind()) {
+      case INT, WORD, INT64, WORD64, LIFTED, UNLIFTED -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * W23: true when a {@code ConE} builds a wired-in unboxed tuple ({@code
+   * (#,#)}, {@code (#,,#)}, ...). Only the constructor name decides: GHC
+   * wires tuples in at every arity with no runtime constructor object, so
+   * the name is the whole contract (mirrors {@code
+   * Admission.isWiredInUnboxedTupleName}).
+   */
+  static boolean isTupleConE(ConE c) {
+    String name = c.con().name();
+    if (name == null || name.length() < 4 || !name.startsWith("(#") || !name.endsWith("#)")) {
+      return false;
+    }
+    for (int i = 2; i < name.length() - 2; i++) {
+      if (name.charAt(i) != ',') {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1164,6 +1602,32 @@ final class PureWorkerLowering {
     boolean calls;
     /** W20-4: whether an admitted guarded-division primop was seen. */
     boolean sawGuarded;
+    /**
+     * W23: current multi-admission for the in-progress fixpoint (null
+     * outside the multi pass). Read only by the new multi checkers ({@code
+     * unboxedPure}, {@code unboxedLanes}, {@code multiAppOk}); the existing
+     * single-result paths never consult it, so their verdicts are
+     * byte-identical with or without Wave 23.
+     */
+    Map<String, Boolean> multiNow;
+    /**
+     * W23: same-module call targets that count as called (drives the nested
+     * single-call gate for multi bodies). Set by {@link #analyze} before the
+     * multi fixpoint; null outside it.
+     */
+    Set<String> calledKeys;
+    /**
+     * W23: the single fixpoint's {@code leaf} bits (whether a callee owns
+     * an emitted {@code $pure} worker together with {@code pureSig} and
+     * {@code calledKeys}). Set before the multi fixpoint; null outside it.
+     */
+    Map<String, Boolean> leafNow;
+    /**
+     * W23: the single fixpoint's {@code $pureRec} members (whether a callee
+     * owns an emitted {@code $pureRec} worker). Set before the multi
+     * fixpoint; null outside it.
+     */
+    Map<String, Boolean> recNow;
 
     Scan(Map<String, Closure> fns, Map<String, Boolean> pureNow,
         Function<String, List<Rep>> conFields) {
@@ -1682,6 +2146,547 @@ final class PureWorkerLowering {
       return laneOf(a.rhs(), inner);
     }
 
+    /**
+     * W23: whether a saturated same-module call targets a currently
+     * multi-admitted callee with matching atom lanes. Only consulted by the
+     * multi checkers; single-result paths keep refusing multi callees
+     * (their value lane is undefined), so existing verdicts are unchanged.
+     */
+    boolean multiAppOk(App app, Map<String, Rep> scope) {
+      if (multiNow == null || app.args() == null) {
+        return false;
+      }
+      String key = app.fun().key();
+      if (!Boolean.TRUE.equals(multiNow.get(key))) {
+        return false;
+      }
+      Closure tc = fns.get(key);
+      if (tc == null) {
+        return false;
+      }
+      List<Binder> formals = tc.args();
+      int need = 0;
+      for (Binder b : formals) {
+        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+          return false;
+        }
+        need++;
+      }
+      if (app.args().size() != need) {
+        return false;
+      }
+      for (int i = 0; i < need; i++) {
+        Rep want = formals.get(i).reps().get(0);
+        Rep got = argRep(app.args().get(i), scope);
+        if (got == null || !got.equals(want)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * W23: the callee's declared carrier lanes for a {@link #multiAppOk}
+     * call, or null. The tail-passthrough and multi-scrutinee positions
+     * bind exactly these lanes.
+     */
+    List<Rep> multiAppLanes(App app) {
+      Closure tc = fns.get(app.fun().key());
+      if (tc == null) {
+        return null;
+      }
+      return multiResult(tc);
+    }
+
+    /**
+     * W23: whether a bare single-lane call may nest inside a multi body:
+     * the callee is an admitted pure leaf (plain {@code $pure} worker;
+     * recursive members additionally admit {@code $pureRec} singles, which
+     * need the worker's own depth/abort linkage) and some caller references
+     * it (so the worker is actually emitted). Guards the Emitter's {@code
+     * callLeafValue} / {@code callValue} paths: admission and emission
+     * agree by construction.
+     */
+    boolean nestedSingleOk(App app, Map<String, Rep> scope, boolean allowRec) {
+      String key = app.fun().key();
+      Closure tc = fns.get(key);
+      if (tc == null || app.args() == null) {
+        return false;
+      }
+      List<Binder> formals = tc.args();
+      int need = 0;
+      for (Binder b : formals) {
+        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+          return false;
+        }
+        need++;
+      }
+      if (app.args().size() != need) {
+        return false;
+      }
+      for (int i = 0; i < need; i++) {
+        Rep want = formals.get(i).reps().get(0);
+        Rep got = argRep(app.args().get(i), scope);
+        if (got == null || !got.equals(want)) {
+          return false;
+        }
+      }
+      if (!Boolean.TRUE.equals(pureNow.get(key))) {
+        return false;
+      }
+      if (calledKeys == null || !calledKeys.contains(key)) {
+        return false;
+      }
+      if (singleResult(tc) == null) {
+        // A $pureRec single member: admitted only for recursive workers
+        // (allowRec), and only when the member owns an emitted worker (the
+        // single fixpoint's rec bit, which already encodes the word-only,
+        // cycle, and external-caller gates). The emitter lowers it through
+        // the worker's own depth/abort linkage.
+        return allowRec && recNow != null && Boolean.TRUE.equals(recNow.get(key));
+      }
+      // A $pure leaf: the emitter lowers it through ctx.recTarget, which
+      // requires exactly the Codegen pre-population gate (leaf && pureSig
+      // && called, unblocked). The fixpoint's leaf bit is authoritative.
+      if (leafNow != null && !Boolean.TRUE.equals(leafNow.get(key))) {
+        return false;
+      }
+      return pureSig(tc);
+    }
+
+    /**
+     * W23: structural lanes of a multi-result body: the carrier payload the
+     * body constructs, in order, or null. {@code ConE} tuple construction
+     * pins atom lanes; {@code CaseE} requires every alternative to agree
+     * (binding the case binder and alt binders by declared rep exactly like
+     * {@link #laneOf}); a multi-case over an admitted carry primop or a
+     * multi-admitted call binds the scrutinee lanes and takes the body
+     * lanes; a tail call passes the callee's declared lanes through. Only
+     * consulted by the multi fixpoint.
+     */
+    List<Rep> unboxedLanes(Expr e, Map<String, Rep> scope) {
+      if (e instanceof TickE t) {
+        return unboxedLanes(t.body(), scope);
+      }
+      if (e instanceof ConE c && isTupleConE(c)) {
+        if (c.args() == null) {
+          return null;
+        }
+        List<Rep> lanes = new ArrayList<>();
+        for (Arg a : c.args()) {
+          Rep lane = argRep(a, scope);
+          if (lane == null || lane.isVoid() || carrierLane(lane) == null) {
+            return null;
+          }
+          lanes.add(lane);
+        }
+        return lanes;
+      }
+      if (e instanceof LetE l) {
+        if (l.rec()) {
+          return null;
+        }
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        for (var b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            return null;
+          }
+          List<Rep> fields = conFields.apply(cr.con().key());
+          if (fields == null || cr.args() == null || cr.args().size() != fields.size()) {
+            return null;
+          }
+          if (b.binder().reps() == null || b.binder().reps().size() != 1
+              || b.binder().reps().get(0).isVoid()
+              || !b.binder().reps().get(0).isRef()) {
+            return null;
+          }
+          inner.put(b.binder().id().key(), b.binder().reps().get(0));
+        }
+        return unboxedLanes(l.body(), inner);
+      }
+      if (e instanceof App app && multiAppOk(app, scope)) {
+        return multiAppLanes(app);
+      }
+      if (e instanceof CaseE c) {
+        Alt ma = multiAlt(c);
+        if (ma != null && c.scrut() instanceof OpE op) {
+          MultiDef md = multiScrut(op, ma, scope);
+          if (md == null) {
+            return null;
+          }
+          Rep b0 = multiRep(md.out0());
+          Rep b1 = multiRep(md.out1());
+          if (b0 == null || b1 == null) {
+            return null;
+          }
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          inner.put(ma.binders().get(0).id().key(), b0);
+          inner.put(ma.binders().get(1).id().key(), b1);
+          return unboxedLanes(ma.rhs(), inner);
+        }
+        if (c.scrut() instanceof App sapp && multiAppOk(sapp, scope)) {
+          List<Rep> callee = multiAppLanes(sapp);
+          if (callee == null || c.alts() == null || c.alts().size() != 1) {
+            return null;
+          }
+          Alt a = c.alts().get(0);
+          if (!"data".equals(a.c()) || a.binders() == null
+              || a.binders().size() != callee.size()) {
+            return null;
+          }
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          for (int i = 0; i < callee.size(); i++) {
+            List<Rep> breps = a.binders().get(i).reps();
+            if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+                || !breps.get(0).equals(callee.get(i))) {
+              return null;
+            }
+            inner.put(a.binders().get(i).id().key(), breps.get(0));
+          }
+          return unboxedLanes(a.rhs(), inner);
+        }
+        List<Rep> lane = null;
+        for (Alt a : c.alts()) {
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          if (c.binder() != null && c.binder().reps() != null
+              && c.binder().reps().size() == 1
+              && !c.binder().reps().get(0).isVoid()) {
+            inner.put(c.binder().id().key(), c.binder().reps().get(0));
+          }
+          if (a.binders() != null) {
+            for (Binder b : a.binders()) {
+              if (b.reps() != null && b.reps().size() == 1
+                  && !b.reps().get(0).isVoid()) {
+                inner.put(b.id().key(), b.reps().get(0));
+              }
+            }
+          }
+          List<Rep> arm = unboxedLanes(a.rhs(), inner);
+          if (arm == null) {
+            return null;
+          }
+          if (lane == null) {
+            lane = arm;
+          } else if (!lane.equals(arm)) {
+            return null;
+          }
+        }
+        return lane;
+      }
+      return null;
+    }
+
+    /**
+     * W23: purity of a multi-result body. Tuple arguments are atoms (pure by
+     * position); case scrutinees are either single-lane pure expressions
+     * (the existing {@link #expr} gate, which also accumulates the guarded
+     * flag and the call bit exactly like the single pass) or admitted
+     * multi scrutinees (carry primops, multi-admitted calls); alternative
+     * bodies recurse; tail calls target multi-admitted callees. Nested
+     * single-lane calls are admitted exactly when the emitter can lower
+     * them ({@link #nestedSingleOk}; leaf workers admit {@code $pure}
+     * leaves, recursive workers additionally admit {@code $pureRec}
+     * singles).
+     *
+     * @param allowRec true inside a recursive multi worker (the emitter
+     *     owns depth/abort linkage there); false for leaves
+     */
+    boolean unboxedPure(Expr e, Map<String, Rep> scope, Set<String> eval, boolean allowRec) {
+      if (e instanceof TickE t) {
+        return unboxedPure(t.body(), scope, eval, allowRec);
+      }
+      if (e instanceof ConE c && isTupleConE(c)) {
+        if (c.args() == null) {
+          return false;
+        }
+        for (Arg a : c.args()) {
+          if (argRep(a, scope) == null) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (e instanceof LetE l) {
+        if (l.rec()) {
+          return false;
+        }
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        Set<String> innerEval = new HashSet<>(eval);
+        for (var b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            return false;
+          }
+          if (!conApp(cr.con().key(), cr.args(), inner)) {
+            return false;
+          }
+          if (b.binder().reps() == null || b.binder().reps().size() != 1
+              || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
+            return false;
+          }
+          inner.put(b.binder().id().key(), b.binder().reps().get(0));
+          innerEval.add(b.binder().id().key());
+        }
+        return unboxedPure(l.body(), inner, innerEval, allowRec);
+      }
+      if (e instanceof App app) {
+        if (!multiAppOk(app, scope)) {
+          return false;
+        }
+        calls = true;
+        return true;
+      }
+      if (e instanceof CaseE c) {
+        if (c.alts() == null || c.alts().isEmpty()) {
+          return false;
+        }
+        if (multiAlt(c) != null && c.scrut() instanceof OpE op && multiScrut(op, c.alts().get(0),
+            scope) != null) {
+          return multiCaseUnboxedOk(c, scope, eval, allowRec);
+        }
+        if (c.scrut() instanceof App sapp && multiAppOk(sapp, scope)) {
+          return multiAppCaseOk(c, sapp, scope, eval, allowRec);
+        }
+        if (!scrutPure(c.scrut(), scope, eval, allowRec)) {
+          return false;
+        }
+        for (Alt a : c.alts()) {
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          Set<String> innerEval = new HashSet<>(eval);
+          if (c.binder() != null && c.binder().reps() != null
+              && c.binder().reps().size() == 1
+              && !c.binder().reps().get(0).isVoid()) {
+            inner.put(c.binder().id().key(), c.binder().reps().get(0));
+            innerEval.add(c.binder().id().key());
+          }
+          if (!altBindersOk(a, inner, innerEval)) {
+            return false;
+          }
+          if (!unboxedPure(a.rhs(), inner, innerEval, allowRec)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
+    /**
+     * W23: bind one alternative's declared binders into the scope/eval
+     * sets (mirrors the {@link #laneOf} threading: data binders by
+     * constructor fields when known, otherwise by declared rep).
+     */
+    private boolean altBindersOk(Alt a, Map<String, Rep> scope, Set<String> eval) {
+      if (a.binders() == null) {
+        return true;
+      }
+      boolean boundByCon = false;
+      if ("data".equals(a.c()) && a.con() != null) {
+        List<Rep> fields = conFields.apply(a.con().key());
+        if (fields != null && fields.size() == a.binders().size()) {
+          boundByCon = true;
+          for (int i = 0; i < fields.size(); i++) {
+            Rep f = fields.get(i);
+            List<Rep> breps = a.binders().get(i).reps();
+            if (f == null || f.isVoid() || breps == null || breps.size() != 1
+                || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
+              return false;
+            }
+            scope.put(a.binders().get(i).id().key(), breps.get(0));
+            eval.add(a.binders().get(i).id().key());
+          }
+        }
+      }
+      if (!boundByCon) {
+        for (Binder b : a.binders()) {
+          if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+            return false;
+          }
+          scope.put(b.id().key(), b.reps().get(0));
+          eval.add(b.id().key());
+        }
+      }
+      return true;
+    }
+
+    /**
+     * W23: purity of a multi-case over an admitted carry primop: both
+     * results are evaluated words, so both binders join scope and eval and
+     * only the body must be pure (mirrors {@link #multiCaseOk}, generalized
+     * to a multi-result body).
+     */
+    private boolean multiCaseUnboxedOk(CaseE c, Map<String, Rep> scope, Set<String> eval,
+        boolean allowRec) {
+      Alt a = multiAlt(c);
+      OpE op = (OpE) c.scrut();
+      MultiDef md = multiScrut(op, a, scope);
+      if (md == null) {
+        return false;
+      }
+      Rep b0 = multiRep(md.out0());
+      Rep b1 = multiRep(md.out1());
+      if (b0 == null || b1 == null) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      inner.put(a.binders().get(0).id().key(), b0);
+      innerEval.add(a.binders().get(0).id().key());
+      inner.put(a.binders().get(1).id().key(), b1);
+      innerEval.add(a.binders().get(1).id().key());
+      return unboxedPure(a.rhs(), inner, innerEval, allowRec);
+    }
+
+    /**
+     * W23: purity of a case over a multi-admitted call: the call itself is
+     * pure when its lane arguments are atoms in scope (checked by {@link
+     * #multiAppOk}), both its declared lanes are evaluated, and only the
+     * body must be pure. Requires exactly one {@code data} alternative
+     * whose binders match the callee lanes in order.
+     */
+    private boolean multiAppCaseOk(CaseE c, App sapp, Map<String, Rep> scope, Set<String> eval,
+        boolean allowRec) {
+      List<Rep> callee = multiAppLanes(sapp);
+      if (callee == null || c.alts() == null || c.alts().size() != 1) {
+        return false;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.binders() == null || a.binders().size() != callee.size()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      for (int i = 0; i < callee.size(); i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+            || !breps.get(0).equals(callee.get(i))) {
+          return false;
+        }
+        inner.put(a.binders().get(i).id().key(), breps.get(0));
+        innerEval.add(a.binders().get(i).id().key());
+      }
+      calls = true;
+      return unboxedPure(a.rhs(), inner, innerEval, allowRec);
+    }
+
+    /**
+     * W23: purity of a single-lane scrutinee inside a multi body. Mirrors
+     * {@link #expr} exactly, except bare calls go through {@link
+     * #nestedSingleOk} instead of {@code appRef}: the emitter can only
+     * lower calls it owns a raw worker for, so admission must not accept
+     * anything else. Multi-admitted calls are refused here (they are only
+     * valid at the multi-scrutinee and tail positions handled above).
+     */
+    boolean scrutPure(Expr e, Map<String, Rep> scope, Set<String> eval, boolean allowRec) {
+      if (e instanceof LitE l) {
+        return litWord(l.lit()) != null;
+      }
+      if (e instanceof TickE t) {
+        return scrutPure(t.body(), scope, eval, allowRec);
+      }
+      if (e instanceof ConE c) {
+        return conApp(c.con().key(), c.args(), scope);
+      }
+      if (e instanceof OpE op) {
+        return primOp(op, scope);
+      }
+      if (e instanceof App app && app.args().isEmpty()) {
+        String k = app.fun().key();
+        if (!scope.containsKey(k)) {
+          return false;
+        }
+        Rep r = scope.get(k);
+        return r == null || !r.isRef() || eval.contains(k);
+      }
+      if (e instanceof App app) {
+        if (!nestedSingleOk(app, scope, allowRec)) {
+          return false;
+        }
+        calls = true;
+        return true;
+      }
+      if (e instanceof LetE l) {
+        return scrutLet(l, scope, eval, allowRec);
+      }
+      if (e instanceof CaseE c) {
+        return scrutKase(c, scope, eval, allowRec);
+      }
+      return false;
+    }
+
+    /** W23: {@link #let} with the body checked by {@link #scrutPure}. */
+    private boolean scrutLet(LetE l, Map<String, Rep> scope, Set<String> eval, boolean allowRec) {
+      if (l.rec()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      for (var b : l.binds()) {
+        if (!(b.rhs() instanceof ConRhs cr)) {
+          return false;
+        }
+        if (!conApp(cr.con().key(), cr.args(), inner)) {
+          return false;
+        }
+        if (b.binder().reps() == null || b.binder().reps().size() != 1
+            || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        inner.put(b.binder().id().key(), b.binder().reps().get(0));
+        innerEval.add(b.binder().id().key());
+      }
+      return scrutPure(l.body(), inner, innerEval, allowRec);
+    }
+
+    /**
+     * W23: {@link #kase} with every position checked by {@link #scrutPure}.
+     * The shape gates (declared lane agreement, ref-ness, evaluated
+     * binders) are identical: only the expression gate differs.
+     */
+    private boolean scrutKase(CaseE c, Map<String, Rep> scope, Set<String> eval, boolean allowRec) {
+      if (c.alts() == null || c.alts().isEmpty()) {
+        return false;
+      }
+      if (multiAlt(c) != null) {
+        return false;
+      }
+      if (!scrutPure(c.scrut(), scope, eval, allowRec)) {
+        return false;
+      }
+      Rep scrutRep = c.altType() == null ? null : c.altType().rep();
+      if (scrutRep == null || scrutRep.isVoid()) {
+        return false;
+      }
+      Rep scrutLane = laneOf(c.scrut(), scope);
+      if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
+        return false;
+      }
+      if ((isFloatKind(scrutLane.kind()) || isFloatKind(scrutRep.kind()))
+          && !scrutLane.equals(scrutRep)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        Set<String> innerEval = new HashSet<>(eval);
+        if (c.binder() != null && c.binder().reps() != null
+            && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          Rep bl = c.binder().reps().get(0);
+          if (bl.isRef() != scrutRep.isRef()) {
+            return false;
+          }
+          inner.put(c.binder().id().key(), scrutLane != null ? scrutLane : bl);
+          innerEval.add(c.binder().id().key());
+        }
+        if (!altBindersOk(a, inner, innerEval)) {
+          return false;
+        }
+        if (!scrutPure(a.rhs(), inner, innerEval, allowRec)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
       String key = app.fun().key();
       if (scope.containsKey(key)) {
@@ -1902,6 +2907,17 @@ final class PureWorkerLowering {
       boolean needsAbort) {}
 
   /**
+   * W23: linkage of one multi-result worker: its own block label, formal
+   * reps, declared carrier lanes, and flavor. A leaf target runs as {@code
+   * $unboxed} (no depth/abort linkage; a guarded leaf takes a trailing
+   * {@code int[1]} cell like {@code $pure}); a recursive target runs as
+   * {@code $pureRec} with a carrier return (depth countdown plus the shared
+   * abort cell, like single {@code $pureRec}).
+   */
+  record UnboxedTarget(int label, List<Rep> params, List<Rep> lanes, boolean recursive,
+      boolean needsAbort) {}
+
+  /**
    * W16-5a: linkage of one {@code $pureRec} worker: its own identity key,
    * formals (mutable locals for self-tail loop-back), the depth countdown
    * and shared abort-cell locals, one scratch int local for the quantum
@@ -1934,6 +2950,16 @@ final class PureWorkerLowering {
      * the emitter fails loudly on null instead of emitting an unsound call).
      */
     default RecTarget recTarget(String key) {
+      return null;
+    }
+
+    /**
+     * W23: resolve a same-module multi-result call target inside any worker:
+     * the callee's block label, formal reps, declared carrier lanes, and
+     * flavor. Null when the target owns no multi worker (admission
+     * guarantees resolution, so the emitter fails loudly on null).
+     */
+    default UnboxedTarget unboxedTarget(String key) {
       return null;
     }
   }
@@ -2030,8 +3056,78 @@ final class PureWorkerLowering {
     emitter.emitAbort();
   }
 
+  /**
+   * W23: emit the body of a {@code b<N>$unboxed} worker: the formals are
+   * already bound in the method locals; the multi-result body lowers to
+   * one carrier construction per control-flow arm (every arm ends in {@code
+   * areturn}, so no join block is needed). The method signature is {@code
+   * (Fiber, formals..[, int[1]]) -> UnboxedRet}: no depth or abort linkage
+   * (only acyclic leaves are emitted here), and no {@code f.w}/{@code f.r}
+   * traffic. A guarded leaf threads a trailing {@code int[1]} cell exactly
+   * like {@code $pure}; any bailout (guarded division, nested null
+   * bounce) jumps to the shared epilogue, which sets the cell when
+   * present and returns null (the bounce), so the root callsite runs the
+   * normal explicit-stack path.
+   */
+  static void emitUnboxed(Codegen.Method m, Closure cl, Ctx ctx, List<Rep> lanes,
+      Codegen.Local guardFlag)
+      throws Codegen.Failure {
+    Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
+    Emitter emitter = new Emitter(m, ctx, env);
+    registerFormals(emitter, cl, m);
+    emitter.multiOut = List.copyOf(lanes);
+    emitter.bounceLab = m.cb.newLabel();
+    if (guardFlag != null) {
+      emitter.guardFlag = guardFlag;
+      emitter.guardAbort = emitter.bounceLab;
+    }
+    emitter.multiTail(cl.body(), lanes);
+    if (emitter.bounceUsed) {
+      m.cb.labelBinding(emitter.bounceLab);
+      if (guardFlag != null) {
+        emitter.loadLocal(guardFlag);
+        m.cb.ldc(0);
+        m.cb.ldc(1);
+        m.cb.iastore();
+      }
+      m.cb.aconst_null();
+      m.cb.areturn();
+    }
+  }
+
+  /**
+   * W23: emit the body of a recursive multi-result worker (a {@code
+   * $pureRec} method with a carrier return). The signature is {@code
+   * (Fiber, formals.., int depth, int[] abort) -> UnboxedRet}. Self-tail
+   * calls loop back to the method header in constant Java stack; mutual
+   * tails and multi-scrutinee nests invoke the sibling with {@code depth -
+   * 1}; every abort path jumps to the shared block, which sets the flag
+   * and returns null (the bounce), so the root callsite runs the
+   * explicit-stack fallback exactly like single {@code $pureRec}.
+   */
+  static void emitPureRecMulti(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info,
+      List<Rep> lanes)
+      throws Codegen.Failure {
+    Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
+    Emitter emitter = new Emitter(m, ctx, env);
+    registerFormals(emitter, cl, m);
+    emitter.rec = info;
+    emitter.multiOut = List.copyOf(lanes);
+    emitter.loopHead = m.cb.newLabel();
+    emitter.abortLab = m.cb.newLabel();
+    emitter.bounceLab = emitter.abortLab;
+    emitter.guardFlag = info.flag();
+    emitter.guardAbort = emitter.abortLab;
+    m.cb.labelBinding(emitter.loopHead);
+    emitter.multiTail(cl.body(), lanes);
+    m.cb.labelBinding(emitter.abortLab);
+    emitter.emitAbort();
+  }
+
   /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  /** W23: pure-{@code <init>} multi-result carriers (see {@code UnboxedRet}). */
+  static final ClassDesc CD_UNBOXED_RET = ClassDesc.of("ghcjvm.rts.UnboxedRet");
   private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
   /** W20-4: {@code Math.unsignedMultiplyHigh} for {@code timesWord2#}. */
   private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
@@ -2078,6 +3174,29 @@ final class PureWorkerLowering {
      * restore this bit so a check inside one arm never satisfies another.
      */
     boolean depthProven;
+    /**
+     * W23: declared multi lanes when emitting a carrier-returning worker
+     * ({@code $unboxed} or carrier {@code $pureRec}); null for single-lane
+     * workers. Switches the abort dummies to null (the bounce) and selects
+     * the multi-tail lowering.
+     */
+    List<Rep> multiOut;
+    /**
+     * W23: bounce target for null-bounce returns: the guard epilogue for
+     * guarded leaves, the shared abort block for recursive workers (always
+     * identical to {@code abortLab} there). Every nested null bounce
+     * unwinds here at once, so no flag check is needed on the way out.
+     */
+    Label bounceLab;
+    /**
+     * W23: whether any jump to {@code bounceLab} was emitted. An
+     * unguarded leaf with no nested calls emits none, and binding the
+     * label with its epilogue after the body's final return would leave
+     * unreachable code that the class builder rewrites (athrow plus a
+     * {@code Throwable} handler the loader refuses). The epilogue is
+     * therefore emitted only when used.
+     */
+    boolean bounceUsed;
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -2217,7 +3336,12 @@ final class PureWorkerLowering {
       }
       if (e instanceof App app) {
         if (rec == null) {
-          throw new Codegen.Failure("pure worker: unsupported expression");
+          // W23: a bare single-lane call inside a multi-result leaf (a
+          // scrutinee helper): the admission gate (nestedSingleOk) allows
+          // exactly the $pure leaves the Codegen linkage can resolve, so
+          // anything else fails loudly here instead of miscompiling.
+          callLeafValue(app);
+          return;
         }
         callValue(app);
         return;
@@ -2304,6 +3428,13 @@ final class PureWorkerLowering {
 
     /** W16-5a: return a dummy value on an abort unwind (flag already set). */
     void returnDummy() {
+      if (multiOut != null) {
+        // W23: a carrier worker's dummy is null (the root callsite runs
+        // the eager path on reference equality with the sentinel).
+        m.cb.aconst_null();
+        m.cb.areturn();
+        return;
+      }
       if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
         m.cb.ldc(0.0);
         m.cb.dreturn();
@@ -2932,6 +4063,7 @@ final class PureWorkerLowering {
       loadLocal(divisor);
       m.cb.lconst_0();
       m.cb.lcmp();
+      bounceUsed = true;
       m.cb.ifeq(guardAbort);
       loadArg(op.args().get(0));
       loadLocal(divisor);
@@ -2952,6 +4084,13 @@ final class PureWorkerLowering {
       m.cb.ldc(0);
       m.cb.ldc(1);
       m.cb.iastore();
+      if (multiOut != null) {
+        // W23: a guarded carrier worker returns null (same contract as
+        // the recursive abort path above).
+        m.cb.aconst_null();
+        m.cb.areturn();
+        return;
+      }
       if (guardWordResult) {
         m.cb.lconst_0();
         m.cb.lreturn();
@@ -3228,6 +4367,719 @@ final class PureWorkerLowering {
           storeLocal(r1);
         }
         default -> throw new Codegen.Failure("pure worker: bad multi primop " + name);
+      }
+    }
+
+    // ------------------------------------------------- W23 multi emission
+
+    /**
+     * W23: invoke a same-module multi worker and leave its carrier (or the
+     * null bounce) on the stack. Recursive targets take {@code depth - 1}
+     * plus the shared abort cell (a fresh depth budget and {@code int[2]}
+     * cell for leaf callers, exactly the root-callsite protocol); guarded
+     * leaves take the shared cell inside recursive workers and a fresh
+     * {@code int[1]} cell inside leaves. Returns a fresh abort cell the
+     * caller must check, or null when no fresh cell was allocated.
+     */
+    Codegen.Local invokeUnboxed(App app, UnboxedTarget t) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != t.params().size()) {
+        throw new Codegen.Failure("pure worker: multi call arity mismatch");
+      }
+      if (rec != null) {
+        fuelQuantum();
+      }
+      // The depth guard must run with an empty operand stack: every abort
+      // edge merges at the shared bounce block, so a guard fired above
+      // pushed call arguments would poison the merge (verifier stack
+      // mismatch). Check first, push the invoke arguments after.
+      if (t.recursive() && rec != null) {
+        depthCheck();
+      }
+      m.cb.aload(0);
+      m.cb.aload(1);
+      for (Arg a : app.args()) {
+        loadArg(a);
+      }
+      Codegen.Local freshAbort = null;
+      if (t.recursive()) {
+        if (rec != null) {
+          m.cb.iload(rec.depth().slot());
+          m.cb.ldc(1);
+          m.cb.isub();
+          loadLocal(rec.flag());
+        } else {
+          // A leaf calling a recursive member: fabricate the root
+          // protocol. Sound: the leaf is acyclic, so every leaf-to-member
+          // edge strictly descends the SCC reachability order (a member
+          // that could reach back would put the leaf on a cycle) and Java
+          // nesting stays bounded.
+          m.cb.ldc(MAX_PURE_DEPTH);
+          m.cb.ldc(2);
+          m.cb.newarray(java.lang.classfile.TypeKind.INT);
+          m.cb.dup();
+          freshAbort = m.alloc(true);
+          storeLocal(freshAbort);
+        }
+      } else if (t.needsAbort()) {
+        if (rec != null) {
+          loadLocal(rec.flag());
+        } else {
+          m.cb.ldc(1);
+          m.cb.newarray(java.lang.classfile.TypeKind.INT);
+        }
+      }
+      String name = "b" + t.label() + (t.recursive() ? "$pureRec" : "$unboxed");
+      java.lang.constant.MethodTypeDesc mt = t.recursive()
+          ? Codegen.pureRecCarrierMt(t.params(), t.lanes())
+          : Codegen.unboxedMt(t.params(), t.lanes(), t.needsAbort());
+      m.cb.invokevirtual(ctx.thisClass(), name, mt);
+      return freshAbort;
+    }
+
+    /**
+     * W23: after a multi invoke: a null carrier unwinds to the bounce
+     * target at once (every abort funnels through null, so no flag check
+     * is needed on the way out); a bounded sibling abort also sets the
+     * shared flag, which propagates here for recursive callers; a fresh
+     * leaf-allocated cell is checked directly.
+     */
+    void postInvokeUnboxed(UnboxedTarget t, Codegen.Local freshAbort) {
+      bounceCheck();
+      if (t.recursive() && rec != null) {
+        flagPropagate();
+      }
+      if (freshAbort != null) {
+        loadLocal(freshAbort);
+        m.cb.ldc(0);
+        m.cb.iaload();
+        bounceUsed = true;
+        m.cb.ifne(bounceLab);
+      }
+      if (t.needsAbort() && !t.recursive() && rec != null) {
+        flagPropagate();
+      }
+    }
+
+    /**
+     * W23: after an invoke leaving a carrier (or the null bounce) on the
+     * stack: fall through with the carrier, or discard it and jump to the
+     * bounce target.
+     */
+    void bounceCheck() {
+      Label ok = m.cb.newLabel();
+      m.cb.dup();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      bounceUsed = true;
+      m.cb.goto_(bounceLab);
+      m.cb.labelBinding(ok);
+    }
+
+    /**
+     * W23: a bare single-lane call nested in a multi-result leaf (a
+     * scrutinee helper). Only {@code $pure} leaves resolve here (a leaf
+     * owns no depth/abort linkage for anything else); the admission gate
+     * ({@code nestedSingleOk} with {@code allowRec=false}) allows exactly
+     * these, so anything else fails loudly. A guarded callee takes a fresh
+     * {@code int[1]} cell whose flag unwinds to the worker's own bounce
+     * target (its dummy value is unread: the null check below subsumes the
+     * abort either way, but a zero divisor must still set the outer cell
+     * when the worker itself is guarded).
+     */
+    void callLeafValue(App app) throws Codegen.Failure {
+      RecTarget t = ctx.recTarget(app.fun().key());
+      if (t == null || t.recursive()) {
+        throw new Codegen.Failure("pure worker: callee has no $pure leaf worker: " + app.fun());
+      }
+      m.cb.aload(0);
+      m.cb.aload(1);
+      for (Arg a : app.args()) {
+        loadArg(a);
+      }
+      Codegen.Local cell = null;
+      if (t.needsAbort()) {
+        m.cb.ldc(1);
+        m.cb.newarray(java.lang.classfile.TypeKind.INT);
+        m.cb.dup();
+        cell = m.alloc(true);
+        storeLocal(cell);
+      }
+      m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
+          Codegen.pureMt(t.params(), t.resultRep(), t.needsAbort()));
+      if (cell != null) {
+        loadLocal(cell);
+        m.cb.ldc(0);
+        m.cb.iaload();
+        bounceUsed = true;
+        m.cb.ifne(bounceLab);
+      }
+    }
+
+    /**
+     * W23: lower a multi-result body in tail position: every arm constructs
+     * its carrier and returns it, so no join block is needed (each arm is
+     * unreachable past its {@code areturn}; the end label is still bound
+     * for label-table well-formedness, mirroring the single-lane joins).
+     */
+    void multiTail(Expr e, List<Rep> lanes) throws Codegen.Failure {
+      if (e instanceof TickE t) {
+        multiTail(t.body(), lanes);
+        return;
+      }
+      if (e instanceof LetE l) {
+        multiLet(l, lanes);
+        return;
+      }
+      if (e instanceof ConE c) {
+        multiTuple(c, lanes);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        multiKase(c, lanes);
+        return;
+      }
+      if (e instanceof App app) {
+        multiCallTail(app, lanes);
+        return;
+      }
+      throw new Codegen.Failure("pure worker: unsupported multi tail expression");
+    }
+
+    /**
+     * W23: a non-recursive constructor binding in a multi body (mirrors
+     * {@link #let}, generalized to a multi tail).
+     */
+    void multiLet(LetE l, List<Rep> lanes) throws Codegen.Failure {
+      if (l.rec()) {
+        throw new Codegen.Failure("pure worker: recursive let");
+      }
+      List<String> keys = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      for (var b : l.binds()) {
+        if (!(b.rhs() instanceof ConRhs cr)) {
+          throw new Codegen.Failure("pure worker: non-constructor let");
+        }
+        con(cr.con().key(), cr.args());
+        if (b.binder().reps() == null || b.binder().reps().size() != 1
+            || b.binder().reps().get(0).isVoid()) {
+          throw new Codegen.Failure("pure worker: bad let binder");
+        }
+        Codegen.Local t = tmp(b.binder().reps().get(0));
+        storeLocal(t);
+        keys.add(b.binder().id().key());
+        prevs.add(env.put(b.binder().id().key(), t));
+      }
+      try {
+        multiTail(l.body(), lanes);
+      } finally {
+        for (int i = 0; i < keys.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(keys.get(i));
+          } else {
+            env.put(keys.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W23: tail call to a same-module multi worker: the callee's carrier
+     * (or its null bounce, propagated) is this worker's return. A self
+     * call shuffles the atom actuals into the formals in parallel and
+     * loops back to the method header in constant Java stack (no depth is
+     * consumed, exactly like the single-lane loop-back; fuel still ticks).
+     */
+    void multiCallTail(App app, List<Rep> lanes) throws Codegen.Failure {
+      if (app.args().isEmpty() && env.get(app.fun().key()) != null) {
+        throw new Codegen.Failure("pure worker: tuple local in tail position");
+      }
+      UnboxedTarget t = ctx.unboxedTarget(app.fun().key());
+      if (t == null) {
+        throw new Codegen.Failure("pure worker: callee has no $unboxed worker: " + app.fun());
+      }
+      if (rec != null && app.fun().key().equals(rec.selfKey())) {
+        if (!t.recursive()) {
+          throw new Codegen.Failure("pure worker: self tail needs $pureRec linkage");
+        }
+        if (app.args().size() != rec.formals().size()) {
+          throw new Codegen.Failure("pure worker: self-tail arity mismatch");
+        }
+        // Parallel-assignment order: snapshot every source first, then
+        // write back (no invariant elision: always correct, and self-tail
+        // multi loops are cold next to the register fast path).
+        List<Codegen.Local> tmps = new ArrayList<>();
+        for (int i = 0; i < app.args().size(); i++) {
+          Codegen.Local tmp = tmp(rec.formalReps().get(i));
+          loadArg(app.args().get(i));
+          storeLocal(tmp);
+          tmps.add(tmp);
+        }
+        fuelQuantum();
+        for (int i = 0; i < tmps.size(); i++) {
+          loadLocal(tmps.get(i));
+          storeLocal(rec.formals().get(i));
+        }
+        m.cb.goto_(loopHead);
+        return;
+      }
+      Codegen.Local freshAbort = invokeUnboxed(app, t);
+      postInvokeUnboxed(t, freshAbort);
+      m.cb.areturn();
+    }
+
+    /**
+     * W23: case dispatch in a multi tail. Multi scrutinees (admitted carry
+     * primops, multi-admitted calls) bind their lanes and lower the body;
+     * anything else is a single-lane scrutinee lowered through {@code
+     * value} (nested calls resolve through {@code callLeafValue} /
+     * {@code callValue} exactly like the single-lane paths) and dispatched
+     * by lane kind.
+     */
+    void multiKase(CaseE c, List<Rep> lanes) throws Codegen.Failure {
+      if (c.scrut() instanceof OpE mop
+          && "primop".equals(mop.op().k())
+          && MULTI_OPS.containsKey(mop.op().name())) {
+        multiCaseMulti(c, mop, lanes);
+        return;
+      }
+      if (c.scrut() instanceof App sapp) {
+        UnboxedTarget t = ctx.unboxedTarget(sapp.fun().key());
+        if (t != null) {
+          multiCaseApp(c, sapp, t, lanes);
+          return;
+        }
+      }
+      Rep scrutRep = c.altType() == null ? null : c.altType().rep();
+      if (scrutRep == null || scrutRep.isVoid()) {
+        throw new Codegen.Failure("pure worker: bad case scrutinee type");
+      }
+      if (!scrutRep.isRef()) {
+        multiWordCase(c, lanes);
+        return;
+      }
+      multiDataCase(c, lanes);
+    }
+
+    /**
+     * W23: a multi case over an admitted two-result carry primop (mirrors
+     * {@link #multiCase}, generalized to a multi tail).
+     */
+    void multiCaseMulti(CaseE c, OpE op, List<Rep> lanes) throws Codegen.Failure {
+      MultiDef md = MULTI_OPS.get(op.op().name());
+      if (md == null) {
+        throw new Codegen.Failure("pure worker: bad multi primop " + op.op().name());
+      }
+      if (c.altType() == null || !"multi".equals(c.altType().t())
+          || c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("pure worker: bad multi case shape");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.binders() == null || a.binders().size() != 2) {
+        throw new Codegen.Failure("pure worker: bad multi alternative");
+      }
+      if (op.args() == null || op.args().size() != 2
+          || op.resultReps() == null || op.resultReps().size() != 2) {
+        throw new Codegen.Failure("pure worker: bad multi scrutinee arity");
+      }
+      Codegen.Local x = m.alloc(false);
+      Codegen.Local y = m.alloc(false);
+      loadArg(op.args().get(0));
+      storeLocal(x);
+      loadArg(op.args().get(1));
+      storeLocal(y);
+      Codegen.Local r0 = m.alloc(false);
+      Codegen.Local r1 = m.alloc(false);
+      emitMultiBody(op.op().name(), x, y, r0, r1);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      try {
+        for (int i = 0; i < 2; i++) {
+          List<Rep> breps = a.binders().get(i).reps();
+          Rep.Kind want = i == 0 ? md.out0() : md.out1();
+          if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+              || breps.get(0).isRef() || breps.get(0).kind() != want) {
+            throw new Codegen.Failure("pure worker: bad multi field binder");
+          }
+          Codegen.Local l = m.alloc(false);
+          if (i == 0) {
+            loadLocal(r0);
+          } else {
+            loadLocal(r1);
+          }
+          storeLocal(l);
+          added.add(a.binders().get(i).id().key());
+          prevs.add(env.put(a.binders().get(i).id().key(), l));
+        }
+        multiTail(a.rhs(), lanes);
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W23: a case over a multi-admitted call: invoke the callee worker,
+     * propagate its null bounce at once, bind the carrier lanes to the
+     * alternative binders positionally, and lower the body. The carrier
+     * rides one temp local, so nested multi calls compose without any
+     * Capability scratch (zero nested-call clobber by construction).
+     */
+    void multiCaseApp(CaseE c, App sapp, UnboxedTarget t, List<Rep> lanes)
+        throws Codegen.Failure {
+      if (c.altType() == null || !"multi".equals(c.altType().t())
+          || c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("pure worker: bad multi call case shape");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.binders() == null
+          || a.binders().size() != t.lanes().size()) {
+        throw new Codegen.Failure("pure worker: bad multi call alternative");
+      }
+      for (int i = 0; i < t.lanes().size(); i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+            || !breps.get(0).equals(t.lanes().get(i))) {
+          throw new Codegen.Failure("pure worker: bad multi call field binder");
+        }
+      }
+      Codegen.Local freshAbort = invokeUnboxed(sapp, t);
+      postInvokeUnboxed(t, freshAbort);
+      ClassDesc carrier = carrierClassFor(t.lanes());
+      if (carrier == null) {
+        throw new Codegen.Failure("pure worker: no carrier for callee lanes");
+      }
+      Codegen.Local car = m.alloc(true);
+      storeLocal(car);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      try {
+        int wi = 0;
+        int di = 0;
+        int ri = 0;
+        for (int i = 0; i < t.lanes().size(); i++) {
+          Rep lane = t.lanes().get(i);
+          loadLocal(car);
+          UnboxedLane ul = carrierLane(lane);
+          if (ul == UnboxedLane.WORD) {
+            m.cb.getfield(carrier, "w" + wi++, CD_long);
+          } else if (ul == UnboxedLane.DOUBLE) {
+            m.cb.getfield(carrier, "d" + di++, CD_double);
+          } else if (ul == UnboxedLane.REF) {
+            m.cb.getfield(carrier, "r" + ri++, CD_Object);
+          } else {
+            throw new Codegen.Failure("pure worker: bad multi call lane");
+          }
+          Codegen.Local l = tmp(lane);
+          storeLocal(l);
+          added.add(a.binders().get(i).id().key());
+          prevs.add(env.put(a.binders().get(i).id().key(), l));
+        }
+        multiTail(a.rhs(), lanes);
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W23: build one carrier from lane temps and return it (the tail of
+     * every multi arm). The {@code new} + pure-{@code <init>} sequence is
+     * exactly what C2 Escape Analysis and Graal PEA scalar-replace into
+     * registers across inlined workers.
+     */
+    void multiTuple(ConE c, List<Rep> lanes) throws Codegen.Failure {
+      if (!isTupleConE(c)) {
+        throw new Codegen.Failure("pure worker: not an unboxed tuple");
+      }
+      if (c.args() == null || c.args().size() != lanes.size()) {
+        throw new Codegen.Failure("pure worker: tuple arity mismatch");
+      }
+      List<Codegen.Local> temps = new ArrayList<>();
+      for (int i = 0; i < lanes.size(); i++) {
+        Codegen.Local t = tmp(lanes.get(i));
+        loadArg(c.args().get(i));
+        storeLocal(t);
+        temps.add(t);
+      }
+      constructCarrier(lanes, temps);
+    }
+
+    /** W23: {@code new Carrier(lanes..)} plus {@code areturn}. */
+    void constructCarrier(List<Rep> lanes, List<Codegen.Local> temps) throws Codegen.Failure {
+      ClassDesc carrier = carrierClassFor(lanes);
+      if (carrier == null || temps.size() != lanes.size()) {
+        throw new Codegen.Failure("pure worker: no carrier for lanes");
+      }
+      m.cb.new_(carrier);
+      m.cb.dup();
+      List<ClassDesc> params = new ArrayList<>();
+      for (int i = 0; i < lanes.size(); i++) {
+        Rep lane = lanes.get(i);
+        loadLocal(temps.get(i));
+        UnboxedLane ul = carrierLane(lane);
+        if (ul == UnboxedLane.WORD) {
+          params.add(CD_long);
+        } else if (ul == UnboxedLane.DOUBLE) {
+          params.add(CD_double);
+        } else if (ul == UnboxedLane.REF) {
+          params.add(CD_Object);
+        } else {
+          throw new Codegen.Failure("pure worker: bad carrier lane");
+        }
+      }
+      m.cb.invokespecial(carrier, "<init>",
+          java.lang.constant.MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+      m.cb.areturn();
+    }
+
+    /**
+     * W23: primitive dispatch in a multi tail (mirrors {@link #wordCase}:
+     * the scrutinee evaluates once, literal arms compare by value, and
+     * every arm binds the case binder and lowers the multi tail, ending
+     * in its own carrier {@code areturn}).
+     */
+    void multiWordCase(CaseE c, List<Rep> lanes) throws Codegen.Failure {
+      Rep scrutLane = c.altType() != null ? c.altType().rep() : Rep.INT;
+      boolean fp = isFloatKind(scrutLane.kind());
+      value(c.scrut());
+      Codegen.Local t = tmp(fp ? scrutLane : Rep.INT);
+      storeLocal(t);
+      Label end = m.cb.newLabel();
+      Label dflt = null;
+      List<Label> arms = new ArrayList<>();
+      List<Alt> lits = new ArrayList<>();
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          dflt = m.cb.newLabel();
+        } else if ("lit".equals(a.c())) {
+          lits.add(a);
+          arms.add(m.cb.newLabel());
+        } else {
+          throw new Codegen.Failure("pure worker: bad prim alternative");
+        }
+      }
+      if (dflt == null) {
+        throw new Codegen.Failure("pure worker: prim case needs a default");
+      }
+      for (int i = 0; i < lits.size(); i++) {
+        loadLocal(t);
+        Lit lit = lits.get(i).lit();
+        if ("double".equals(lit.kind())) {
+          m.cb.ldc(Double.longBitsToDouble(litWord(lit)));
+          m.cb.dcmpl();
+        } else if ("float".equals(lit.kind())) {
+          m.cb.ldc(Float.intBitsToFloat((int) litWord(lit)));
+          m.cb.fcmpl();
+        } else {
+          m.cb.ldc(litWord(lit));
+          m.cb.lcmp();
+        }
+        m.cb.ifeq(arms.get(i));
+      }
+      m.cb.goto_(dflt);
+      boolean afterScrut = depthProven;
+      boolean joinProven = true;
+      for (int i = 0; i < lits.size(); i++) {
+        m.cb.labelBinding(arms.get(i));
+        depthProven = afterScrut;
+        multiArm(c, lits.get(i), t, lanes);
+        joinProven &= depthProven;
+      }
+      m.cb.labelBinding(dflt);
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          depthProven = afterScrut;
+          multiArm(c, a, t, lanes);
+          joinProven &= depthProven;
+          break;
+        }
+      }
+      depthProven = afterScrut && joinProven;
+      // Tail arms return, so the join is unreachable on that path; bind it
+      // anyway to keep the label table well-formed.
+      m.cb.labelBinding(end);
+    }
+
+    /**
+     * W23: one primitive arm in a multi tail: bind the case binder when
+     * declared (failing closed on an FP lane surprise, like {@link
+     * #altBody}) and lower the multi tail.
+     */
+    void multiArm(CaseE c, Alt a, Codegen.Local scrut, List<Rep> lanes) throws Codegen.Failure {
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        Rep sl = this.lanes.get(scrut);
+        Rep bl = c.binder().reps().get(0);
+        if (sl != null && (isFloatKind(sl.kind()) || isFloatKind(bl.kind())) && !bl.equals(sl)) {
+          throw new Codegen.Failure("pure worker: case binder lane mismatch");
+        }
+        Codegen.Local t = tmp(c.binder().reps().get(0));
+        loadLocal(scrut);
+        storeLocal(t);
+        scoped(c.binder().id().key(), t, () -> multiTail(a.rhs(), lanes));
+        return;
+      }
+      multiTail(a.rhs(), lanes);
+    }
+
+    /**
+     * W23: constructor dispatch in a multi tail (mirrors {@link #dataCase}:
+     * one tag check per data alternative, field binders scoped per arm,
+     * every arm lowering the multi tail to its own carrier return).
+     */
+    void multiDataCase(CaseE c, List<Rep> lanes) throws Codegen.Failure {
+      value(c.scrut());
+      Codegen.Local t = tmp(Rep.LIFTED);
+      storeLocal(t);
+      Label end = m.cb.newLabel();
+      List<Alt> datas = new ArrayList<>();
+      Alt dflt = null;
+      for (Alt a : c.alts()) {
+        if ("data".equals(a.c())) {
+          datas.add(a);
+        } else if ("default".equals(a.c())) {
+          dflt = a;
+        } else {
+          throw new Codegen.Failure("pure worker: bad data alternative");
+        }
+      }
+      if (datas.isEmpty()) {
+        throw new Codegen.Failure("pure worker: data case needs an alternative");
+      }
+      if (datas.size() >= 2 && dflt == null) {
+        throw new Codegen.Failure("pure worker: multi-constructor case needs a default");
+      }
+      if (datas.size() == 1 && dflt == null) {
+        multiDataArm(c, t, datas.get(0), lanes);
+        m.cb.labelBinding(end);
+        return;
+      }
+      List<Label> arms = new ArrayList<>();
+      for (int i = 0; i < datas.size(); i++) {
+        arms.add(m.cb.newLabel());
+      }
+      Label dfltLabel = m.cb.newLabel();
+      for (int i = 0; i < datas.size(); i++) {
+        Alt a = datas.get(i);
+        loadLocal(t);
+        m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
+        m.cb.getfield(Codegen.CD_INFO, "tag", CD_int);
+        m.cb.ldc(ctx.conTag(a.con().key()));
+        Label next = i + 1 < datas.size() ? m.cb.newLabel() : dfltLabel;
+        m.cb.if_icmpne(next);
+        m.cb.goto_(arms.get(i));
+        m.cb.labelBinding(next);
+      }
+      boolean afterScrutData = depthProven;
+      boolean joinProvenData = true;
+      for (int i = 0; i < datas.size(); i++) {
+        m.cb.labelBinding(arms.get(i));
+        depthProven = afterScrutData;
+        multiDataArm(c, t, datas.get(i), lanes);
+        joinProvenData &= depthProven;
+      }
+      m.cb.labelBinding(dfltLabel);
+      if (dflt != null) {
+        depthProven = afterScrutData;
+        multiArm(c, dflt, t, lanes);
+        joinProvenData &= depthProven;
+      }
+      depthProven = afterScrutData && joinProvenData;
+      // Tail arms return; bind the join to keep the label table well-formed.
+      m.cb.labelBinding(end);
+    }
+
+    /**
+     * W23: one data arm in a multi tail: read the constructor fields into
+     * scoped binder locals (mirrors {@link #dataArm}, including the
+     * raw-bits FP boundary) and lower the multi tail.
+     */
+    void multiDataArm(CaseE c, Codegen.Local scrut, Alt a, List<Rep> lanes)
+        throws Codegen.Failure {
+      List<Rep> fields = ctx.conFields(a.con().key());
+      if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
+        throw new Codegen.Failure("pure worker: bad data alternative");
+      }
+      int nw = 0;
+      int nr = 0;
+      for (Rep f : fields) {
+        if (f.isRef()) {
+          nr++;
+        } else {
+          nw++;
+        }
+      }
+      Con.Shape shape = Con.shape(nw, nr);
+      ClassDesc cls = Codegen.shapeClass(shape);
+      int wi = 0;
+      int ri = 0;
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      for (int i = 0; i < fields.size(); i++) {
+        boolean ref = fields.get(i).isRef();
+        int index = ref ? ri++ : wi++;
+        m.cb.aload(scrut.slot());
+        m.cb.checkcast(cls);
+        m.cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+            || breps.get(0).isRef() != ref) {
+          throw new Codegen.Failure("pure worker: bad field binder");
+        }
+        if (!ref && isFloatKind(fields.get(i).kind())) {
+          if (!breps.get(0).equals(fields.get(i))) {
+            throw new Codegen.Failure("pure worker: FP field lane mismatch");
+          }
+          Codegen.Local bits = tmp(Rep.INT);
+          storeLocal(bits);
+          loadLocal(bits);
+          if (fields.get(i).kind() == Rep.Kind.DOUBLE) {
+            FloatLaneLowering.emitLongBitsToDouble(m.cb);
+          } else {
+            FloatLaneLowering.emitFloatToLongBits(m.cb);
+          }
+          Codegen.Local l = tmp(fields.get(i));
+          storeLocal(l);
+          added.add(a.binders().get(i).id().key());
+          prevs.add(env.put(a.binders().get(i).id().key(), l));
+          continue;
+        }
+        if (!ref && (isFloatKind(breps.get(0).kind()))) {
+          throw new Codegen.Failure("pure worker: FP binder on word field");
+        }
+        Codegen.Local l = tmp(breps.get(0));
+        storeLocal(l);
+        added.add(a.binders().get(i).id().key());
+        prevs.add(env.put(a.binders().get(i).id().key(), l));
+      }
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        Codegen.Local t = tmp(c.binder().reps().get(0));
+        loadLocal(scrut);
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+      }
+      try {
+        multiTail(a.rhs(), lanes);
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
       }
     }
 

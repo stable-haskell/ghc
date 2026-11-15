@@ -67,9 +67,17 @@ public final class LinkerCondyBootstrap {
 
   private LinkerCondyBootstrap() {}
 
-  /** Whether the compiler may emit {@code LinkerCondyBootstrap} condy entries. */
+  /**
+   * Whether the compiler may emit {@code LinkerCondyBootstrap} condy entries.
+   *
+   * <p>Promoted default-on (Wave 23 reconciliation; ISO-04a PROMOTE): enabled
+   * unless the user explicitly passes {@code -Dghcjvm.codegen.linkerCondy=false}.
+   * Raw in-process unit-test callers that never set the property therefore
+   * compile the production condy path. {@link CafBootstrap} stays opt-in
+   * ({@code default=false}, ISO-04b OPT-IN, INV-RTS-003).
+   */
   public static boolean isEnabled() {
-    return Boolean.getBoolean("ghcjvm.codegen.linkerCondy");
+    return !"false".equals(System.getProperty("ghcjvm.codegen.linkerCondy"));
   }
 
   /**

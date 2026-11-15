@@ -193,6 +193,13 @@ public final class Info {
   /** Lazily bound or linker-attached scalar {@code b<label>$direct} handle (W12-0/W12-4). */
   private volatile java.lang.invoke.MethodHandle directEntry;
   private volatile boolean directEntryResolved;
+  /**
+   * W23: cached bound {@code $unboxed} worker handle plus the exact call-site
+   * type it was resolved for (single-slot: one descriptor exposes at most
+   * one carrier shape). Guarded by the {@code unboxedEntry} monitor.
+   */
+  private java.lang.invoke.MethodHandle unboxedEntry;
+  private java.lang.invoke.MethodType unboxedEntryType;
 
   /**
    * Constructor heap identity: the canonical info-table image addresses
@@ -683,6 +690,8 @@ public final class Info {
         && heapInfoSupplier == null
         && directEntry == null
         && !directEntryResolved
+        && unboxedEntry == null
+        && unboxedEntryType == null
         && boxedStaticCache == null;
   }
 
@@ -743,6 +752,43 @@ public final class Info {
       this.directEntryResolved = true;
       return bound;
     }
+  }
+
+  /**
+   * W23: bound {@code $unboxed} worker handle for one exact call-site type,
+   * or {@code null} when this block has no public {@code $unboxed} entry of
+   * that type. Mirrors {@link #directEntry}: lazy resolution on {@link
+   * #code} through {@code publicLookup} (the worker is {@code public},
+   * like {@code $direct}). The single-slot cache keys on the requested
+   * type: a descriptor exposes at most one {@code $unboxed} shape (the
+   * carrier return is fixed), so re-resolution only happens when a second
+   * shape is probed (link-time fallback probing for cross-module callers).
+   */
+  public synchronized java.lang.invoke.MethodHandle unboxedEntry(
+      java.lang.invoke.MethodType type) {
+    if (type == null || kind != Abi.FUNCTION || code == null) {
+      return null;
+    }
+    if (type.equals(unboxedEntryType)) {
+      return unboxedEntry;
+    }
+    java.lang.invoke.MethodType checked = type;
+    Class<?> rt = checked.returnType();
+    if (rt == null || !UnboxedRet.class.isAssignableFrom(rt) || rt == UnboxedRet.class) {
+      return null;
+    }
+    java.lang.invoke.MethodHandle bound = null;
+    try {
+      bound =
+          java.lang.invoke.MethodHandles.publicLookup()
+              .findVirtual(code.getClass(), "b" + label + "$unboxed", checked)
+              .bindTo(code);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+      bound = null;
+    }
+    this.unboxedEntryType = checked;
+    this.unboxedEntry = bound;
+    return bound;
   }
 
   /** W12-0/W12-4 cross-module scalar entry trampolines delegating to {@link Code#runDirect0}.. */
