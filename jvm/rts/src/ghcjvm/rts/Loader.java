@@ -358,7 +358,7 @@ public final class Loader extends ClassLoader {
    * condy/indy. On-disk {@code .class} bytes stay 100% immutable (no
    * load-time rewrite, {@code -XX:AOTCache}-clean). The compiler may emit,
    * behind flags, (a) direct {@code invokestatic} to another module's static
-   * worker ({@code b&lt;N&gt;$direct/$pure/$pureRec/$unboxed/$jvmDirect})
+   * worker ({@code b&lt;N&gt;$direct/$sdirect/$pure/$pureRec/$unboxed/$jvmDirect})
    * when the target is statically bound, (b) {@code CONSTANT_Dynamic} via
    * {@link LinkerCondyBootstrap} for settled immutables only, and (c) {@code
    * invokedynamic} via {@link CafBootstrap} for mutable CAFs. This check
@@ -454,7 +454,7 @@ public final class Loader extends ClassLoader {
           String refDesc = mre.type().stringValue();
           if (!isDirectWorkerRef(owner, refName, refDesc)) {
             throw new Rejected(internalName + ": method reference to direct-worker owner "
-                + owner + " must be a b<N>$direct/$pure/$pureRec/$unboxed/$jvmDirect worker, got "
+                + owner + " must be a b<N>$direct/$sdirect/$pure/$pureRec/$unboxed/$jvmDirect worker, got "
                 + owner + "." + refName + refDesc);
           }
         }
@@ -629,7 +629,7 @@ public final class Loader extends ClassLoader {
    * Wave 22B: owners of direct cross-module static worker calls, discovered
    * in O(CP) directly from the constant pool (no bytecode decode). A worker
    * call is {@code invokestatic} to an {@code hs/...} class with a
-   * {@code b&lt;N&gt;$direct/$pure/$pureRec/$unboxed/$jvmDirect} method whose
+   * {@code b&lt;N&gt;$direct/$sdirect/$pure/$pureRec/$unboxed/$jvmDirect} method whose
    * descriptor leads with {@code Fiber}. Collected before the ClassEntry
    * allowlist so exactly those owners are exempt from the same-module rule.
    * Returns {@code null} when no candidate exists so callers keep the
@@ -713,7 +713,7 @@ public final class Loader extends ClassLoader {
           String desc = invoke.type().stringValue();
           if (invoke.opcode() != Opcode.INVOKESTATIC || !isDirectWorkerRef(owner, name, desc)) {
             throw new Rejected(internalName + ": cross-module invokestatic must target a "
-                + "b<N>$direct/$pure/$pureRec/$unboxed/$jvmDirect worker with a Fiber-led descriptor, got "
+                + "b<N>$direct/$sdirect/$pure/$pureRec/$unboxed/$jvmDirect worker with a Fiber-led descriptor, got "
                 + owner + "." + name + desc);
           }
           continue;
@@ -773,7 +773,15 @@ public final class Loader extends ClassLoader {
     }
   }
 
-  /** Wave 22B: zero-allocation, zero-regex worker-name check ({@code b<N>$worker}). */
+  /**
+   * Wave 22B: zero-allocation, zero-regex worker-name check ({@code b<N>$worker}).
+   *
+   * <p>Admits the in-class static forwarder {@code b<N>$sdirect} alongside
+   * {@code direct|pure|pureRec|unboxed|jvmDirect}: the forwarder lives
+   * directly inside {@code <Mod>.class} (no companion class) and its body
+   * tail-delegates via {@code invokevirtual thisClass.b<N>$direct}, which
+   * stays same-module and allowlisted.
+   */
   private static boolean isDirectWorkerName(String name) {
     if (name == null) {
       return false;
@@ -814,6 +822,13 @@ public final class Loader extends ClassLoader {
         return true;
       }
       if (name.regionMatches(i, "unboxed", 0, 7)) {
+        return true;
+      }
+      // Wave 22B: the in-class static forwarder. Same shape as $direct
+      // (Fiber-led descriptor verified in isDirectWorkerRef); its body is
+      // same-module (condy load, checkcast this, invokevirtual $direct),
+      // so it needs no special smuggling rule beyond the worker itself.
+      if (name.regionMatches(i, "sdirect", 0, 7)) {
         return true;
       }
     }

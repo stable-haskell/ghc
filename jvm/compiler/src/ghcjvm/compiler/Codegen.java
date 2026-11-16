@@ -750,20 +750,24 @@ final class Codegen {
 
   /**
    * Wave 22B: direct statically-bound cross-module worker call. Emits
-   * {@code invokestatic TargetClass.b&lt;N&gt;$direct/$pure/$pureRec} when the
+   * {@code invokestatic TargetClass.b&lt;N&gt;$sdirect} when the
    * target module's class and worker are known at compile time (separate
    * modular compilation is preserved: the caller still compiles against its
    * own manifest, and {@link ghcjvm.rts.Loader} allowlists only
    * {@code b&lt;N&gt;$worker} shapes with a Fiber-led descriptor). Import
    * coordinates ride the manifest; the class/method pair is the link-time
-   * static target.
+   * static target. The static target is always the callee module's own
+   * class: the {@code $sdirect} forwarder lives directly inside
+   * {@code <Mod>.class} (no companion class), loads the module singleton
+   * via {@code LinkerCondyBootstrap}, and tail-delegates to the instance
+   * {@code b&lt;N&gt;$direct} worker.
    */
   static void directStaticImport(
       CodeBuilder cb, ClassDesc targetClass, String worker, MethodTypeDesc type) {
     if (targetClass == null || worker == null || type == null) {
       throw new IllegalArgumentException("directStaticImport requires target class, worker, type");
     }
-    if (!worker.matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+    if (!worker.matches("b\\d+\\$(direct|sdirect|pure|pureRec|unboxed|jvmDirect)")) {
       throw new IllegalArgumentException("directStaticImport worker must be b<N>$worker, got " + worker);
     }
     cb.invokestatic(targetClass, worker, type);
@@ -787,7 +791,7 @@ final class Codegen {
     if (f.unit() == null || f.module() == null) {
       return null;
     }
-    if (f.name().matches("b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect)")) {
+    if (f.name().matches("b\\d+\\$(direct|sdirect|pure|pureRec|unboxed|jvmDirect)")) {
       return f.name();
     }
     return null;
@@ -799,22 +803,22 @@ final class Codegen {
    * {@code .build/boot-archive/boot-links-stored.jar} when present) before
    * compiling: every indexed {@code .link.json} {@code workers} section maps
    * {@code unit + module + symbol} to the owning class and its public
-   * workers. A cross-module call whose callee resolves here with an exactly
-   * matching lane descriptor emits a direct {@code invokestatic
-   * TargetClass.b<N>$direct} (zero {@code this.infos[]} loads,
-   * {@code -XX:AOTCache}-clean; {@link ghcjvm.rts.Loader} allowlists the
-   * shape); anything unresolved keeps the {@code ImportBootstrap}
+   * static {@code $sdirect} forwarder. A cross-module call whose callee
+   * resolves here with an exactly matching lane descriptor emits a direct
+   * {@code invokestatic TargetClass.b<N>$sdirect} (zero {@code this.infos[]}
+   * loads, {@code -XX:AOTCache}-clean; {@link ghcjvm.rts.Loader} allowlists
+   * the shape); anything unresolved keeps the {@code ImportBootstrap}
    * {@code ConstantCallSite} path.
    */
   static final class CrossJarWorkers {
     /**
-     * One indexed static worker target: owning class plus its public static
-     * twin. Only entries with {@code directStatic} (a companion twin emitted
-     * at the callee's compile) are valid {@code invokestatic} targets; an
-     * instance worker name must never be called statically.
+     * One indexed static worker target: the callee module's own class plus
+     * its public static {@code $sdirect} forwarder name and descriptor. The
+     * forwarder lives directly inside {@code <Mod>.class} (no companion
+     * class), so the owning class pairs 1-to-1 with its {@code .link.json};
+     * an instance worker name must never be called statically.
      */
-    record Entry(String cls, int arity, String direct, String directDesc,
-        String staticClass, boolean directStatic) {}
+    record Entry(String cls, int arity, String direct, String directDesc) {}
 
     private record CacheKey(String canonicalPath, long lastModified, long size) {}
 
@@ -960,20 +964,14 @@ final class Codegen {
         if (!(direct instanceof String ds) || !(directDesc instanceof String dd)) {
           continue;
         }
-        if (!ds.matches("b\\d+\\$direct") || !cs.startsWith("hs/")) {
-          continue;
-        }
-        // Only a companion twin is a valid invokestatic target: manifests
-        // without the static section (older emitters, condy-off compiles)
-        // keep the ImportBootstrap fallback.
-        Object staticClass = w.get("staticClass");
-        Object directStatic = w.get("directStatic");
-        if (!(staticClass instanceof String sc) || !sc.startsWith("hs/")
-            || !(directStatic instanceof Boolean db) || !db) {
+        // Only the in-class static forwarder is a valid invokestatic
+        // target: manifests without the $sdirect section (older emitters,
+        // condy-off compiles) keep the ImportBootstrap fallback.
+        if (!ds.matches("b\\d+\\$sdirect") || !cs.startsWith("hs/")) {
           continue;
         }
         out.putIfAbsent(us + "\0" + ms + "\0" + sym,
-            new Entry(cs, an.intValue(), ds, dd, sc, true));
+            new Entry(cs, an.intValue(), ds, dd));
       }
     }
   }
@@ -1177,15 +1175,13 @@ final class Codegen {
   final LinkedHashMap<String, byte[]> wideConBytes = new LinkedHashMap<>();
 
   /**
-   * Wave 22B: static-link companion bytes built by the last {@link #compile},
-   * if any (one {@code <Module>$StaticLink} class holding the public static
-   * {@code b<N>$direct} twins). Emitted only with linker condy on, so
-   * condy-off compiles keep today's shape byte-identical.
+   * Wave 22B: true once {@link #compile} emitted the in-class static
+   * {@code b<N>$sdirect} forwarders. Emitted only with linker condy on, so
+   * condy-off compiles keep today's shape byte-identical. Every module
+   * emits exactly one {@code .class} file, paired 1-to-1 with its
+   * {@code .link.json}.
    */
-  final LinkedHashMap<String, byte[]> staticLinkBytes = new LinkedHashMap<>();
-
-  /** True once {@link #compile} emitted the static-link companion. */
-  boolean staticLinkEmitted = false;
+  boolean sdirectEmitted = false;
 
   /**
    * Companion class bytes ({@code <internalName>.class} entries) emitted by
@@ -1195,9 +1191,6 @@ final class Codegen {
   Map<String, byte[]> extraClasses() {
     LinkedHashMap<String, byte[]> out = new LinkedHashMap<>();
     for (Map.Entry<String, byte[]> e : wideConBytes.entrySet()) {
-      out.put(e.getKey() + ".class", e.getValue());
-    }
-    for (Map.Entry<String, byte[]> e : staticLinkBytes.entrySet()) {
       out.put(e.getKey() + ".class", e.getValue());
     }
     return out;
@@ -2933,18 +2926,18 @@ final class Codegen {
         }
       }
       // W17-3: one synthetic scc$<id> method per admitted plan.
+      // Wave 22B: every $direct entry adds one in-class $sdirect static
+      // forwarder (condy-gated, so condy-off counts stay exact).
+      int sdirectCount = LinkerCondyBootstrap.isEnabled() ? directCount : 0;
       ClassLimits.requireMethodCount(ownerPretty,
-          blocks.size() + 3 + directCount + runDirectCount + addr2Count + runDirectAddrCount
-              + pureCount + unboxedCount + sccPlans.size()); // b* + <init> + run + info
+          blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
+              + runDirectAddrCount + pureCount + unboxedCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       // Iso-05 part 2: build one companion class per wide shape met above.
       for (Map.Entry<String, int[]> need : wideConCompanions.entrySet()) {
         int[] wr = need.getValue();
         wideConBytes.put(need.getKey(), WideConSubclass.emit(need.getKey(), wr[0], wr[1]));
       }
-      // Wave 22B: build the static-link companion (public static $direct
-      // twins for cross-JAR invokestatic); a no-op without condy or workers.
-      buildStaticLinkCompanion();
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
       assertBuiltSizes(bytes);
@@ -3041,6 +3034,25 @@ final class Codegen {
         b.bodyEmitted = true;
         owner = b.owner;
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      }
+    }
+    // Wave 22B: in-class static $sdirect forwarders (one per emitted
+    // $direct worker, condy-gated like every other condy emission). Each
+    // forwarder loads the module singleton through LinkerCondyBootstrap and
+    // tail-delegates to the instance worker, keeping the exact $direct
+    // shape for same-module callers, runDirect overrides, and the
+    // ImportBootstrap handle path. Static, so cross-JAR callers link with
+    // a direct invokestatic to the module's own class: every module still
+    // emits exactly one .class file.
+    sdirectEmitted = false;
+    if (LinkerCondyBootstrap.isEnabled()) {
+      for (int i = 0; i < blocks.size(); i++) {
+        BlockSpec b = blocks.get(i);
+        if (b.directBody != null) {
+          owner = b.owner;
+          emitSdirectForwarder(clb, b);
+          sdirectEmitted = true;
+        }
       }
     }
     // Wave 19 Track 4: outlined cold slow-path helpers (shared per shape
@@ -13149,32 +13161,37 @@ final class Codegen {
     // Otherwise keep the ImportBootstrap ConstantCallSite for separate-JAR
     // $direct imports whose exact label index b<N> is not in this doc.
     String directWorker = directStaticWorkerName(f);
-    // Only $direct workers share this path's (Fiber, lanes...)->int shape;
-    // $pure/$pureRec/$unboxed/$jvmDirect have their own conventions and keep
-    // the bootstrap/register path.
-    if (directWorker != null && !directWorker.endsWith("$direct")) {
+    // Only $direct/$sdirect workers share this path's (Fiber, lanes...)->int
+    // shape; $pure/$pureRec/$unboxed/$jvmDirect have their own conventions
+    // and keep the bootstrap/register path. The static target is always the
+    // in-class $sdirect forwarder on the callee module's own class: an
+    // instance $direct worker must never be called statically.
+    if (directWorker != null && directWorker.endsWith("$direct")) {
+      directWorker =
+          directWorker.substring(0, directWorker.length() - "$direct".length()) + "$sdirect";
+    } else if (directWorker != null && !directWorker.endsWith("$sdirect")) {
       directWorker = null;
     }
     // Wave 22B: real cross-JAR static linking. A plain Haskell symbol (the
     // 0-occurrence case for directStaticWorkerName) resolves through the
     // --cp worker index: the callee module's own manifest filed its
-    // b<N>$direct label plus its public static companion twin at its compile
-    // time, so this compile can name it. The target is always the companion
-    // twin (static, condy-singleton delegate): an instance worker must never
-    // be called statically, so entries without a twin keep the
-    // ImportBootstrap ConstantCallSite below. The lane descriptor must match
-    // exactly; anything else (unknown module, arity/lane drift, non-public
-    // owner) falls back cleanly to ImportBootstrap below.
+    // b<N>$sdirect forwarder at its compile time, so this compile can name
+    // it. The target is always the in-class static forwarder
+    // (condy-singleton delegate) on the callee module's own class: an
+    // instance worker must never be called statically, so entries without
+    // an $sdirect keep the ImportBootstrap ConstantCallSite below. The lane
+    // descriptor must match exactly; anything else (unknown module,
+    // arity/lane drift, non-public owner) falls back cleanly to
+    // ImportBootstrap below.
     ClassDesc directWorkerClass = null;
     if (directWorker == null && !f.isLocal() && f.unit() != null && f.module() != null
         && f.name() != null) {
       CrossJarWorkers.Entry xe = CrossJarWorkers.resolve(f.unit(), f.module(), f.name());
       if (xe != null && xe.direct() != null && xe.directDesc() != null
           && xe.directDesc().equals(invokeMt.descriptorString())
-          && xe.staticClass() != null && xe.staticClass().startsWith("hs/")
-          && xe.directStatic()) {
+          && xe.cls() != null && xe.cls().startsWith("hs/")) {
         directWorker = xe.direct();
-        directWorkerClass = ClassDesc.ofInternalName(xe.staticClass());
+        directWorkerClass = ClassDesc.ofInternalName(xe.cls());
       }
     }
     // W17-1/int: Reader-registered callers (2.0-draft .. 2.3-draft) link
@@ -23123,9 +23140,9 @@ final class Codegen {
     // Wave 22B: optional static-worker descriptors for compile-time
     // cross-module static linking. The Linker ignores this section
     // (backwards compatible): each exported top-level function that emitted
-    // static workers maps its symbol to the owning class plus worker
-    // names/descriptors, so a later compile indexing this manifest via
-    // --cp can emit a direct invokestatic TargetClass.b<N>$direct/$unboxed
+    // an in-class static worker maps its symbol to the owning class plus
+    // worker names/descriptors, so a later compile indexing this manifest
+    // via --cp can emit a direct invokestatic TargetClass.b<N>$sdirect
     // when arity and the lane descriptor match exactly, falling back to
     // ImportBootstrap otherwise. Private $pure/$pureRec workers are
     // recorded for tooling but never called cross-module.
@@ -23154,18 +23171,20 @@ final class Codegen {
       w.put("class", className);
       w.put("arity", wcl.args().size());
       boolean any = false;
-      if (spec.directBody != null) {
-        w.put("direct", "b" + lab + "$direct");
+      if (spec.directBody != null && sdirectEmitted) {
+        // Wave 22B: the in-class static forwarder (public static,
+        // condy-singleton delegate) is the only valid invokestatic target;
+        // it lives in the module's own class, so "class" names this module
+        // (no companion class, 1-to-1 .class/.link.json pairing). The
+        // instance worker keeps serving same-module callers, runDirect
+        // overrides, and the ImportBootstrap handle path. Without condy
+        // (no forwarder emitted) the section stays absent and cross-module
+        // callers keep the ImportBootstrap path.
+        w.put("direct", "b" + lab + "$sdirect");
         w.put("directDesc", directMt(spec.directWords, spec.directRefs).descriptorString());
         any = true;
-        // Wave 22B: the companion twin (public static, condy-singleton
-        // delegate) is the only valid invokestatic target; the instance
-        // worker keeps serving same-module callers, runDirect overrides,
-        // and the ImportBootstrap handle path.
-        if (staticLinkEmitted) {
-          w.put("staticClass", staticLinkCompanion());
-          w.put("directStatic", true);
-        }
+      } else if (spec.directBody != null) {
+        any = true;
       }
       if (spec.pureBody != null) {
         w.put("pure", "b" + lab + "$pure");
@@ -23287,79 +23306,35 @@ final class Codegen {
   }
   /**
    * Wave 22B: the link-published symbol for a module's {@code Code} singleton
-   * instance. The key must be computable identically at compile time (twin
-   * emission below) and at link time ({@link ghcjvm.rts.Linker#defineModule},
-   * which publishes the instance): the internal class name is unique per
-   * module, and the {@code #$code} suffix cannot collide with the JSON-render
-   * constructor keys in the same table.
+   * instance. The key must be computable identically at compile time (the
+   * in-class {@code $sdirect} forwarder emission) and at link time
+   * ({@link ghcjvm.rts.Linker#defineModule}, which publishes the instance):
+   * the internal class name is unique per module, and the {@code #$code}
+   * suffix cannot collide with the JSON-render constructor keys in the same
+   * table.
    */
   static String codeSingletonSymbol(String className) {
     return className + "#$code";
   }
 
   /**
-   * Wave 22B: internal name of the per-module static-link companion holding
-   * the public static {@code b<N>$direct} twins. Follows the {@code
-   * <module>$*} prefix convention so {@link ghcjvm.rts.Loader#loadCompanions}
-   * defines it with its module; it carries no state and no
-   * {@code <clinit>}.
+   * Wave 22B: one in-class delegating forwarder per emitted instance
+   * {@code b<N>$direct} worker, emitted directly on {@code thisClass}
+   * ({@code <Mod>.class} itself): a public static {@code b<N>$sdirect}
+   * with the exact {@code $direct} descriptor. Each forwarder loads the
+   * module singleton through a {@code LinkerCondyBootstrap} constant
+   * (zero {@code this} traffic, so the forwarder is a valid {@code
+   * invokestatic} target for cross-JAR callers) and tail-delegates to the
+   * instance worker, which keeps its exact shape for same-module callers,
+   * {@code runDirect} overrides, and the {@code ImportBootstrap} handle
+   * path. Called only with linker condy on (see {@link #buildClass}); with
+   * condy off every module keeps today's shape byte-identical, and every
+   * module always emits exactly one {@code .class} file paired 1-to-1 with
+   * its {@code .link.json}.
    */
-  String staticLinkCompanion() {
-    return className + "$StaticLink";
-  }
-
-  /**
-   * Wave 22B: build the static-link companion ({@link #staticLinkCompanion})
-   * with one public static {@code b<N>$direct} twin per emitted instance
-   * worker. Each twin loads the module singleton through a
-   * {@code LinkerCondyBootstrap} constant (zero {@code this} traffic, so the
-   * twin is a valid {@code invokestatic} target for cross-JAR callers) and
-   * tail-delegates to the instance worker, which keeps its exact shape for
-   * same-module callers, {@code runDirect} overrides, and the
-   * {@code ImportBootstrap} handle path. Emitted only with linker condy on;
-   * with condy off every module keeps today's shape byte-identical.
-   */
-  void buildStaticLinkCompanion() throws Failure {
-    staticLinkEmitted = false;
-    if (!LinkerCondyBootstrap.isEnabled()) {
-      return;
-    }
-    List<BlockSpec> twinned = new ArrayList<>();
-    for (BlockSpec b : blocks) {
-      if (b.directBody != null) {
-        twinned.add(b);
-      }
-    }
-    if (twinned.isEmpty()) {
-      return;
-    }
-    ClassDesc companion = ClassDesc.ofInternalName(staticLinkCompanion());
-    ClassDesc codeBase = ClassDesc.of("ghcjvm.rts.Code");
-    byte[] bytes;
-    try {
-      bytes = ClassFile.of().build(companion, clb -> {
-        clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
-        // Loader.load defines <module>$* companions as modules: they must
-        // extend Code like every generated module. The companion is never
-        // instantiated (twins are static; the singleton comes from the real
-        // module), so run/info stay inherited-abstract.
-        clb.withSuperclass(codeBase);
-        for (BlockSpec b : twinned) {
-          emitStaticDirectTwin(clb, companion, b);
-        }
-      });
-    } catch (IllegalArgumentException | IllegalStateException e) {
-      throw new Failure(className + ": static-link companion emission failed: " + e.getMessage());
-    }
-    ClassLimits.requireMethodCount(staticLinkCompanion(), twinned.size());
-    staticLinkBytes.put(staticLinkCompanion(), bytes);
-    staticLinkEmitted = true;
-  }
-
-  /** One delegating twin; see {@link #buildStaticLinkCompanion}. */
-  private void emitStaticDirectTwin(ClassBuilder clb, ClassDesc companion, BlockSpec b) {
+  private void emitSdirectForwarder(ClassBuilder clb, BlockSpec b) {
     MethodTypeDesc mt = directMt(b.directWords, b.directRefs);
-    clb.withMethodBody("b" + b.label + "$direct", mt,
+    clb.withMethodBody("b" + b.label + "$sdirect", mt,
         ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL,
         cb -> {
           cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(

@@ -120,9 +120,9 @@ public final class Wave22BCrossModuleAndCondyCheck {
       check("w22b: gc import bootstrap ran", false, String.valueOf(t));
     }
     try {
-      staticLinkEndToEnd();
+      staticDirectEndToEnd();
     } catch (Throwable t) {
-      check("w22b: static link ran", false, String.valueOf(t));
+      check("w22b: static direct ran", false, String.valueOf(t));
     }
     try {
       linkerCondyBehavior();
@@ -927,7 +927,8 @@ public final class Wave22BCrossModuleAndCondyCheck {
 
   // --------------------------------- cross-JAR static linking (W22B Fix 2)
 
-  private static List<String> staticTwinTargets(byte[] bytes) throws Exception {
+  /** Cross-JAR {@code invokestatic} targets to in-class {@code b<N>$sdirect} forwarders. */
+  private static List<String> staticDirectTargets(byte[] bytes) throws Exception {
     List<String> out = new ArrayList<>();
     for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
       if (m.code().isEmpty()) {
@@ -937,7 +938,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
         if (el instanceof InvokeInstruction inv
             && inv.opcode() == Opcode.INVOKESTATIC
             && inv.method().owner().asInternalName().startsWith("hs/")
-            && inv.method().name().stringValue().matches("b\\d+\\$direct")) {
+            && inv.method().name().stringValue().matches("b\\d+\\$sdirect")) {
           out.add(inv.method().owner().asInternalName() + "."
               + inv.method().name().stringValue());
         }
@@ -961,56 +962,79 @@ public final class Wave22BCrossModuleAndCondyCheck {
 
   /**
    * W22B Gates 1+2, end to end on {@link Reader}-read documents: the callee
-   * emits a public static {@code b<N>$direct} twin in its {@code
-   * $StaticLink} companion and advertises it in {@code workers}; the caller,
-   * compiled against the stored links, emits {@code invokestatic} to the
-   * twin instead of an {@code ImportBootstrap} site; linking publishes the
-   * module singleton so the twin's condy resolves; execution matches the
-   * dynamic build exactly.
+   * emits a public static {@code b<N>$sdirect} forwarder directly inside
+   * its own {@code <Mod>.class} (single-class emission: zero {@code
+   * $StaticLink} classes, 1-to-1 {@code .class}/{@code .link.json} pairing)
+   * and advertises it in {@code workers}; the caller, compiled against the
+   * stored links, emits {@code invokestatic} to the forwarder instead of an
+   * {@code ImportBootstrap} site; linking publishes the module singleton so
+   * the forwarder's condy resolves; execution matches the dynamic build
+   * exactly; and a prune-shaped file set ({@code <Mod>.class} per reachable
+   * module, no companions) preserves the cross-JAR {@code invokestatic}
+   * execution end to end.
    */
-  private static void staticLinkEndToEnd() throws Exception {
-    Path work = Files.createTempDirectory("w22b-staticlink-");
+  private static void staticDirectEndToEnd() throws Exception {
+    Path work = Files.createTempDirectory("w22b-staticdirect-");
     Path calleePath = work.resolve("W22Gc.jstg.json");
     Path callerPath = work.resolve("W22Gd.jstg.json");
     Files.write(calleePath, gcCalleeBytes());
     Files.write(callerPath, gcCallerBytes());
     Map<String, byte[]> calleeFiles = Main.compile(List.of(calleePath));
-    String twinKey = "hs/u/W22Gc$StaticLink.class";
-    check("w22b: static twin companion emitted", calleeFiles.containsKey(twinKey),
+    // Single-class emission: the callee module is exactly one .class file
+    // paired 1-to-1 with its .link.json; no $StaticLink companion exists.
+    check("w22b: single class emission",
+        calleeFiles.containsKey("hs/u/W22Gc.class")
+            && calleeFiles.containsKey("hs/u/W22Gc.link.json"),
         String.valueOf(calleeFiles.keySet()));
-    byte[] twinBytes = calleeFiles.get(twinKey);
-    boolean twinPublicStatic = false;
-    for (MethodModel m : ClassFile.of().parse(twinBytes).methods()) {
-      if (m.methodName().stringValue().contains("$direct")) {
-        twinPublicStatic = m.flags().has(AccessFlag.PUBLIC)
-            && m.flags().has(AccessFlag.STATIC);
+    boolean anyStaticLink = false;
+    for (String key : calleeFiles.keySet()) {
+      if (key.contains("$StaticLink")) {
+        anyStaticLink = true;
       }
     }
-    check("w22b: twin is public static", twinPublicStatic, "no public static $direct");
-    // Production loads companions under their module's prefix
-    // (Loader.loadCompanions), so verify with the module prefix.
-    new Loader(classesOnly(calleeFiles)).verify("hs/u/W22Gc$StaticLink", "hs/u/W22Gc");
-    check("w22b: twin passes loader", true, "");
+    check("w22b: zero StaticLink classes", !anyStaticLink,
+        String.valueOf(calleeFiles.keySet()));
+    byte[] calleeBytes = calleeFiles.get("hs/u/W22Gc.class");
+    String sdirect = null;
+    for (MethodModel m : ClassFile.of().parse(calleeBytes).methods()) {
+      if (m.methodName().stringValue().matches("b\\d+\\$sdirect")
+          && m.flags().has(AccessFlag.PUBLIC)
+          && m.flags().has(AccessFlag.STATIC)) {
+        sdirect = m.methodName().stringValue();
+      }
+    }
+    check("w22b: in-class sdirect forwarder", sdirect != null,
+        "no public static $sdirect");
+    // Production loads modules under their own prefix (no companions), so
+    // verify with the module prefix.
+    new Loader(classesOnly(calleeFiles)).verify("hs/u/W22Gc", "hs/u/W22Gc");
+    check("w22b: sdirect module passes loader", true, "");
     Object parsed = ghcjvm.rts.Json.parse(calleeFiles.get("hs/u/W22Gc.link.json"));
     Object calleeWorker = ((Map<?, ?>) ((Map<?, ?>) parsed).get("workers")).get("callee");
-    check("w22b: manifest advertises static twin",
+    check("w22b: manifest advertises in-class sdirect",
         calleeWorker instanceof Map<?, ?> w
-            && Boolean.TRUE.equals(w.get("directStatic"))
-            && "hs/u/W22Gc$StaticLink".equals(w.get("staticClass")),
+            && "hs/u/W22Gc".equals(w.get("class"))
+            && sdirect != null && sdirect.equals(w.get("direct"))
+            && w.get("directDesc") instanceof String
+            && !((Map<?, ?>) w).containsKey("staticClass"),
         String.valueOf(calleeWorker));
     Path linksDir = Files.createTempDirectory("w22b-staticlinks-");
     Files.write(linksDir.resolve("W22Gc.link.json"), calleeFiles.get("hs/u/W22Gc.link.json"));
     // The --cp equivalent: callers compiled against the stored links resolve
-    // the callee twin; Main.compile without it keeps ImportBootstrap.
+    // the in-class forwarder; Main.compile without it keeps ImportBootstrap.
     Map<String, byte[]> staticFiles =
         Main.compile(List.of(calleePath, callerPath), List.of(linksDir));
     byte[] callerBytes = staticFiles.get("hs/u/W22Gd.class");
-    List<String> statics = staticTwinTargets(callerBytes);
-    check("w22b: caller links twin statically",
-        statics.size() == 1 && statics.get(0).startsWith("hs/u/W22Gc$StaticLink.b"),
+    List<String> statics = staticDirectTargets(callerBytes);
+    check("w22b: caller links sdirect statically",
+        statics.size() == 1 && statics.get(0).startsWith("hs/u/W22Gc.b")
+            && statics.get(0).endsWith("$sdirect"),
         String.valueOf(statics));
+    // The caller keeps its own $sdirect condy (LinkerCondyBootstrap) but
+    // must carry no ImportBootstrap site: the cross-module call is static.
     check("w22b: static caller needs no ImportBootstrap",
-        indyBootstrapOwners(callerBytes).isEmpty(),
+        indyBootstrapOwners(callerBytes).stream()
+            .noneMatch(s -> s.startsWith("ghcjvm/rts/ImportBootstrap")),
         String.valueOf(indyBootstrapOwners(callerBytes)));
     new Loader(classesOnly(staticFiles)).verify("hs/u/W22Gd", "hs/u/W22Gd");
     check("w22b: static caller passes loader", true, "");
@@ -1019,14 +1043,33 @@ public final class Wave22BCrossModuleAndCondyCheck {
     check("w22b: dynamic caller keeps ImportBootstrap",
         indyBootstrapOwners(dynamicCaller).contains("ghcjvm/rts/ImportBootstrap#bootstrap"),
         String.valueOf(indyBootstrapOwners(dynamicCaller)));
-    check("w22b: dynamic caller has no static twin",
-        staticTwinTargets(dynamicCaller).isEmpty(),
-        String.valueOf(staticTwinTargets(dynamicCaller)));
+    check("w22b: dynamic caller has no static direct",
+        staticDirectTargets(dynamicCaller).isEmpty(),
+        String.valueOf(staticDirectTargets(dynamicCaller)));
     long staticOut = runGoEntry(staticFiles, 41L);
     long dynamicOut = runGoEntry(dynamicFiles, 41L);
     check("w22b: static link runs", staticOut == 42L, "w0=" + staticOut);
     check("w22b: static/dynamic parity", staticOut == dynamicOut,
         "static=" + staticOut + " dynamic=" + dynamicOut);
+    // Prune shape: only <Mod>.class per reachable module is kept (no
+    // companions exist to drop); the pruned set keeps the cross-JAR
+    // invokestatic executing end to end.
+    Map<String, byte[]> pruned = new LinkedHashMap<>();
+    boolean prunedCompanion = false;
+    for (Map.Entry<String, byte[]> e : staticFiles.entrySet()) {
+      if (e.getKey().contains("$StaticLink")) {
+        prunedCompanion = true;
+        continue;
+      }
+      pruned.put(e.getKey(), e.getValue());
+    }
+    check("w22b: pruned set has no companions", !prunedCompanion,
+        String.valueOf(staticFiles.keySet()));
+    check("w22b: prune keeps both module classes",
+        pruned.containsKey("hs/u/W22Gc.class") && pruned.containsKey("hs/u/W22Gd.class"),
+        String.valueOf(pruned.keySet()));
+    long prunedOut = runGoEntry(pruned, 41L);
+    check("w22b: pruned static link runs", prunedOut == staticOut, "w0=" + prunedOut);
   }
 
   private static long countInfosLoads(byte[] bytes) throws Exception {
@@ -1456,16 +1499,15 @@ public final class Wave22BCrossModuleAndCondyCheck {
         Codegen.CrossJarWorkers.resolve("u", "W22B", "map") == null, "resolved");
     Map<String, Codegen.CrossJarWorkers.Entry> idx = new LinkedHashMap<>();
     idx.put("u\0W22B\0map",
-        new Codegen.CrossJarWorkers.Entry("hs/u/W22B", 1, "b3$direct",
-            "(Lghcjvm/rts/Fiber;J)I", "hs/u/W22B$StaticLink", true));
+        new Codegen.CrossJarWorkers.Entry("hs/u/W22B", 1, "b3$sdirect",
+            "(Lghcjvm/rts/Fiber;J)I"));
     Codegen.CrossJarWorkers.setActive(idx);
     try {
       Codegen.CrossJarWorkers.Entry e =
           Codegen.CrossJarWorkers.resolve("u", "W22B", "map");
       check("w22b: worker index resolves direct",
-          e != null && e.cls().equals("hs/u/W22B") && e.direct().equals("b3$direct")
-              && e.directDesc().equals("(Lghcjvm/rts/Fiber;J)I") && e.arity() == 1
-              && e.staticClass().equals("hs/u/W22B$StaticLink") && e.directStatic(),
+          e != null && e.cls().equals("hs/u/W22B") && e.direct().equals("b3$sdirect")
+              && e.directDesc().equals("(Lghcjvm/rts/Fiber;J)I") && e.arity() == 1,
           String.valueOf(e));
       check("w22b: worker index unknown misses",
           Codegen.CrossJarWorkers.resolve("u", "W22B", "nope") == null, "resolved");
