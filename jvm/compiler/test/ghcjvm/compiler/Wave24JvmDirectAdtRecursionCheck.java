@@ -2445,10 +2445,10 @@ public final class Wave24JvmDirectAdtRecursionCheck {
       Closure wgoCl = new Closure("reentrant", "none", List.of(n),
           List.of(localBinder(acc, INT), localBinder(i, INT)),
           eLoop(wgo, j, acc, i, n, c, acc1, i1), List.of(Rep.INT), false);
-      Expr body = new LetE(false, true,
-          List.of(new Bind(localBinder(j, INT), jCl),
-              new Bind(localBinder(wgo, INT), wgoCl)),
-          new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1")))));
+      // W24e: real join shape ($j in let-no-escape, $wgo in let rec).
+      Expr body = new LetE(true, false, List.of(new Bind(localBinder(j, INT), jCl)),
+          new LetE(false, true, List.of(new Bind(localBinder(wgo, INT), wgoCl)),
+              new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1"))))));
       binds.add(new Bind(topBinder(eId(top), INT),
           new Closure("reentrant", "none", List.of(),
               List.of(localBinder(n, INT)), body, List.of(Rep.INT), false)));
@@ -2512,10 +2512,9 @@ public final class Wave24JvmDirectAdtRecursionCheck {
       Closure wgoCl = new Closure("reentrant", "none", List.of(n),
           List.of(localBinder(acc, INT), localBinder(i, INT)),
           eLoop(wgo, j, acc, i, n, c, acc1, i1), List.of(Rep.INT), false);
-      Expr body = new LetE(false, true,
-          List.of(new Bind(localBinder(j, INT), jCl),
-              new Bind(localBinder(wgo, INT), wgoCl)),
-          new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1")))));
+      Expr body = new LetE(true, false, List.of(new Bind(localBinder(j, INT), jCl)),
+          new LetE(false, true, List.of(new Bind(localBinder(wgo, INT), wgoCl)),
+              new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1"))))));
       Bind top = new Bind(topBinder(eId("eJoin"), INT),
           new Closure("reentrant", "none", List.of(),
               List.of(localBinder(n, INT)), body, List.of(Rep.INT), false));
