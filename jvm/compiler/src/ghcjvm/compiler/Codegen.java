@@ -2677,6 +2677,18 @@ final class Codegen {
     String callerKey = null;
 
     /**
+     * W24e: key of the top-level binding whose body this method emits.
+     * Unlike {@link #callerKey} (the immediately enclosing function, which
+     * is a bare local key inside lifted loops/joins and collides
+     * module-wide), this stays the top owner through every child block
+     * (join bodies, local-function blocks, continuations), so scoped
+     * lambda-lifted alias lookups resolve to the exact lexical top-level
+     * function. Set to the top key at each root body and propagated
+     * verbatim parent-to-child; null means unknown (bridge refuses).
+     */
+    String topOwner = null;
+
+    /**
      * Wave 22C (ISO-02b): false while emitting an inlined
      * immediate-return continuation, so a nested direct call inside the
      * inlined region keeps the legacy {@code bReturn} path (zero nested
@@ -5137,6 +5149,7 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.smallFrame = isSmallFrameTarget(cl);
+        m.topOwner = fn.key();
         m.allowInlineCase = true;
         List<Local> params = new ArrayList<>();
         int wi = 0;
@@ -5174,6 +5187,7 @@ final class Codegen {
       spec.directBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.smallFrame = isSmallFrameTarget(cl);
+        m.topOwner = fn.key();
         m.allowInlineCase = true;
         // Wave 19 Track 4: this is a hot $direct body: backedges may skip
         // the fuel decrement while SP_SINGLE_FIBER_UNBOUNDED holds.
@@ -5218,6 +5232,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
       m.smallFrame = isSmallFrameTarget(cl);
+      m.topOwner = fn.key();
       m.allowInlineCase = true;
       List<Local> params = new ArrayList<>();
       int wi = 0;
@@ -5263,6 +5278,7 @@ final class Codegen {
     m.loopHead = m.cb.newLabel();
     m.loopFunction = fn;
     m.callerKey = fn.key();
+    m.topOwner = fn.key();
     m.loopParams = params;
     m.loopLabel = spec.label;
     m.loopArity = cl.args().size();
@@ -5467,6 +5483,7 @@ final class Codegen {
       Ident baseId, List<Binder> carried, Map<String, Join> joins, Map<String, LocalFn> fns,
       LocalFunctions known) throws Failure {
     Method lm = new Method(cb, joins, fns, known);
+    lm.topOwner = fn.key();
     Counter c = new Counter();
     Local tH = lm.alloc(true);
     lm.locals.put(tHId.key(), tH);
@@ -5600,6 +5617,7 @@ final class Codegen {
       List<Binder> linkArgs, Map<String, Join> joins, Map<String, LocalFn> fns,
       LocalFunctions known) throws Failure {
     Method cm = new Method(cb, joins, fns, known);
+    cm.topOwner = fn.key();
     Counter c = new Counter();
     List<Local> argLocals = new ArrayList<>();
     for (Binder b : linkArgs) {
@@ -5652,6 +5670,7 @@ final class Codegen {
     Map<String, Join> noJoins = new HashMap<>();
     Map<String, LocalFn> noFns = new HashMap<>();
     Method sm = new Method(cb, noJoins, noFns, null);
+    sm.topOwner = fn.key();
     Counter c = new Counter();
     Local base = sm.alloc(true);
     sm.locals.put(baseId.key(), base);
@@ -6440,6 +6459,7 @@ final class Codegen {
     spec.body = scb -> guarded(() -> {
       Method rm = new Method(scb, joins, fns, known);
       rm.callerKey = m.callerKey;
+      rm.topOwner = m.topOwner;
       rm.zeroWidth.addAll(outerZero);
       scb.aload(1);
       scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
@@ -6671,6 +6691,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method mm = new Method(cb, joinsForBody, fnsForBody, known);
       mm.callerKey = m.callerKey;
+      mm.topOwner = m.topOwner;
       mm.allowInlineCase = false;
       mm.smallFrame = false;
       mm.multiJoinLabel = spec.label;
@@ -6992,6 +7013,7 @@ final class Codegen {
           SccSupermethodLowering.supermethodMt(words, refs),
           ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, cb -> guarded(() -> {
             Method mm = new Method(cb, Map.of(), Map.of(), LocalFunctions.NONE);
+            mm.topOwner = owner.key();
             // Admitted members bind no local known functions (checked at
             // admission), so no per-member LocalFunctions scope is needed:
             // joins use the per-arm scope maps below, top-level references
@@ -9507,6 +9529,7 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
         jm.callerKey = m.callerKey;
+        jm.topOwner = m.topOwner;
         jm.allowInlineCase = allowInline;
         Counter c = new Counter();
         // W3-2: formal parameter slots in jump order (non-void formals only,
@@ -9660,6 +9683,7 @@ final class Codegen {
         fm.loopHead = cb.newLabel();
         fm.loopFunction = b.binder().id();
         fm.callerKey = b.binder().id().key();
+        fm.topOwner = m.topOwner;
         fm.loopParams = params;
         fm.loopExtra = extra;
         fm.loopLabel = spec.label;
@@ -10045,6 +10069,7 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
         tm.callerKey = m.callerKey;
+        tm.topOwner = m.topOwner;
         Counter c = new Counter();
         for (Ident v : freeList) {
           Local outer = envLocals.get(v.key());
@@ -10933,6 +10958,7 @@ final class Codegen {
         fm.loopHead = cb.newLabel();
         fm.loopFunction = p.bind().binder().id();
         fm.callerKey = p.bind().binder().id().key();
+        fm.topOwner = m.topOwner;
         fm.loopParams = params;
         fm.loopExtra = captured;
         fm.loopLabel = spec.label;
@@ -11113,11 +11139,13 @@ final class Codegen {
 
   private boolean tryJvmDirectLocalCall(Ident f, List<Arg> args,
       Cont k, Method m, Body fallback) throws Failure {
-    // W24e: scoped lookup via the calling method's top owner; falls back
-    // to the bare key for globals. m.callerKey is the top-level owner for
-    // eager bodies (propagated to child methods); worker bodies use
-    // jvmDirectEmitOwner via the ctx path below.
-    String owner = m.callerKey != null ? m.callerKey : jvmDirectEmitOwner;
+    // W24e: scoped lookup via the calling method's top owner (an explicit
+    // per-method field, since callerKey names the immediately enclosing
+    // function which is a colliding bare local key inside lifted loops).
+    // Falls back to the worker-emission owner and then the bare key for
+    // globals. Worker bodies resolve via jvmDirectEmitOwner on the ctx path.
+    String owner = m.topOwner != null ? m.topOwner
+        : jvmDirectEmitOwner != null ? jvmDirectEmitOwner : m.callerKey;
     String liftedKey = resolveJvmDirectAlias(owner, f.key());
     LiftedTarget lt = jvmDirectLiftedTargets.get(liftedKey);
     JvmDirectWorkerLowering.Lifted lifted = jvmDirectLifted.get(liftedKey);
@@ -14203,6 +14231,7 @@ final class Codegen {
       spec.pureBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.callerKey = fn.key();
+        m.topOwner = fn.key();
         int s = 2;
         for (Binder a : cl.args()) {
           if (isVoidFormal(a)) {
@@ -14238,6 +14267,7 @@ final class Codegen {
       spec.pureRecBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
         m.callerKey = fn.key();
+        m.topOwner = fn.key();
         int s = 2;
         List<Rep> formalReps = new ArrayList<>();
         List<Local> formals = new ArrayList<>();
@@ -14279,6 +14309,7 @@ final class Codegen {
       boolean needsAbort = spec.pureUnboxedNeedsAbort;
       spec.pureUnboxedBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.topOwner = fn.key();
         int s = 2;
         for (Binder a : cl.args()) {
           if (isVoidFormal(a)) {
@@ -14306,6 +14337,7 @@ final class Codegen {
       List<Rep> lanes = spec.pureRecMultiLanes;
       spec.pureRecBody = cb -> guarded(() -> {
         Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+        m.topOwner = fn.key();
         int s = 2;
         List<Rep> formalReps = new ArrayList<>();
         List<Local> formals = new ArrayList<>();
@@ -16872,6 +16904,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       rm.callerKey = m.callerKey;
+      rm.topOwner = m.topOwner;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself
@@ -17874,6 +17907,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       rm.callerKey = m.callerKey;
+      rm.topOwner = m.topOwner;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself
@@ -18582,6 +18616,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method jm = new Method(cb, joins, fns, known);
       jm.callerKey = m.callerKey;
+      jm.topOwner = m.topOwner;
       Counter c = new Counter();
       List<Val> vals = new ArrayList<>();
       for (Rep r : valueReps) {
@@ -18650,6 +18685,7 @@ final class Codegen {
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       rm.callerKey = m.callerKey;
+      rm.topOwner = m.topOwner;
       rm.smallFrame = returnSmallFrame;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
@@ -19979,6 +20015,7 @@ final class Codegen {
     cap.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       rm.callerKey = m.callerKey;
+      rm.topOwner = m.topOwner;
       Local snap = rm.alloc(true);
       Local exc = rm.alloc(true);
       Label start = cb.newLabel();
