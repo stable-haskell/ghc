@@ -86,6 +86,10 @@ import java.util.Map;
  *   fiber runs exactly, and the {@code -Dghcjvm.codegen.jvmDirect=false}
  *   kill switch matches exact outputs with no {@code $jvmDirect}
  *   methods.</li>
+ *   <li>Yield trap: a 100,000-step loop on a scheduled fiber (permanent
+ *   {@code yieldToScheduler}) commits with zero aborts while the
+ *   single-fiber unbounded guard holds, and still completes in
+ *   {@code < 1s} with bounded re-entry once the guard falls.</li>
  * </ul>
  */
 public final class Wave24JvmDirectAdtRecursionCheck {
@@ -108,6 +112,7 @@ public final class Wave24JvmDirectAdtRecursionCheck {
     thunkStreak();
     cooldownDrain();
     killSwitch();
+    yieldTrap();
     w24b();
     w24e();
     return FAILURES.size();
@@ -2457,6 +2462,67 @@ public final class Wave24JvmDirectAdtRecursionCheck {
               List.of(localBinder(n, INT)), body, List.of(Rep.INT), false)));
     }
     return binds;
+  }
+
+  /**
+   * W24x: {@code yieldToScheduler} permanent-true trap. Every scheduled
+   * program fiber carries {@code yieldToScheduler == true} from birth (it
+   * only tells {@code Dispatcher.run} to return {@code Abi.YIELD} instead
+   * of looping), so the old {@code quantumSlowPath} treated every real
+   * program as preempted: it aborted at 4,096 steps, never refilled, and
+   * re-speculated 4,096 wasted steps per eager step. A scheduled fiber
+   * under the single-fiber unbounded guard must run a 100,000-step loop
+   * inside speculation with zero aborts; with the guard fallen (genuine
+   * multi-fiber scheduling) the same loop must still complete promptly
+   * through the eager fallback instead of re-speculating.
+   */
+  private static void yieldTrap() {
+    RtsSwitchPoints.resetForTests();
+    try {
+      Compiled c = compiled();
+      Object list = buildList(1, 100000);
+      // Guard holds: a scheduled fiber (permanent yieldToScheduler) runs
+      // the whole loop inside one speculation.
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+      f.yieldToScheduler = true;
+      check("w24x: single-fiber unbounded guard holds for the trap test",
+          RtsSwitchPoints.isSingleFiberUnbounded(), "guard dead?!");
+      Run got = runEntryOn(f, c, "runLenA", 1, List.of("lifted"), List.of("int"),
+          new long[0], new Object[] {list});
+      check("w24x: scheduled 100k loop exact", got.wordResult == 100000,
+          String.valueOf(got.wordResult));
+      check("w24x: scheduled 100k loop commits (>= 1)", f.jvmDirectCommits >= 1,
+          "commits=" + f.jvmDirectCommits);
+      check("w24x: scheduled 100k loop never aborts", f.jvmDirectAborts == 0,
+          "aborts=" + f.jvmDirectAborts);
+      check("w24x: scheduled 100k loop pushes no frames (< 100)",
+          f.framesPushed < 100, "frames=" + f.framesPushed);
+      // Guard fallen: genuine multi-fiber scheduling honors the
+      // round-robin quantum through the eager fallback (no N x 4096
+      // re-speculation livelock).
+      RtsSwitchPoints.invalidateSingleFiberUnbounded();
+      Fiber g = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+      g.yieldToScheduler = true;
+      long start = System.nanoTime();
+      Run got2 = runEntryOn(g, c, "runLenA", 1, List.of("lifted"), List.of("int"),
+          new long[0], new Object[] {list});
+      long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+      check("w24x: multi-fiber 100k loop exact", got2.wordResult == 100000,
+          String.valueOf(got2.wordResult));
+      // Every entry aborts at the 4,096-step round-robin quantum by design
+      // and the abort arms the 64-call cooldown, so re-entries scale with
+      // bridge calls / 64 (observed 533), not with N x 4096: a cooldown
+      // failure (every bridge call re-speculating, as pre-fix) would show
+      // tens of thousands of entries here.
+      check("w24x: multi-fiber 100k loop re-enters boundedly (<= 1000)",
+          g.jvmDirectEnters <= 1000, "enters=" + g.jvmDirectEnters);
+      check("w24x: multi-fiber 100k loop completes in < 1s", elapsedMs < 1000,
+          elapsedMs + "ms");
+    } catch (Throwable t) {
+      check("w24x: yield trap runs", false, String.valueOf(t));
+    } finally {
+      RtsSwitchPoints.resetForTests();
+    }
   }
 
   private static void w24eAliasCollision() {

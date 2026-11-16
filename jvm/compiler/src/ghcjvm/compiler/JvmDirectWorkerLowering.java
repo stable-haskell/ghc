@@ -86,20 +86,25 @@ import java.util.function.Predicate;
  *   {@code sizeofArray#}) alongside pure scalar arithmetic/comparison.
  *   Writes, freezes, copies, and CAS stay refused (state-threaded).</li>
  *   <li>Recursive calls pass {@code depth - 1}; self-tail calls loop in
- *   constant Java stack with periodic {@code JVM_DIRECT_QUANTUM}
- *   fuel/async polls that consume no depth.</li>
+ *   constant Java stack with a local {@code JVM_DIRECT_QUANTUM} countdown
+ *   plus one async poll per backedge (zero Fiber heap traffic while the
+ *   single-fiber unbounded guard holds; the legacy per-fiber fuel RMW
+ *   takes over once it falls) that consume no depth.</li>
  *   <li>Bailout discipline: before recursing or on a loop quantum the
- *   worker checks {@code depth <= 0 || f.pollFlags != 0} plus the {@code
- *   $pureRec}-style fuel countdown (with per-fiber {@code checking} /
- *   {@code deliveringAsync} / {@code allocLimitEnabled} / {@code
- *   yieldToScheduler} polls and a total-step cap); a {@code null} WHNF
- *   peek bails out at once. The abort block sets {@code
- *   f.jvmDirectAbort} and the {@code ABORT_COOLDOWN} (failed speculation
- *   only: depth/total-step exhaustion, shape deopts); transient scheduler
- *   preemption takes the yield block with zero cooldown. The entry bridge
- *   clears the flag and runs the normal {@code $direct}/continuation
- *   machine with identical Haskell semantics and strictly O(1) bounded
- *   extra work (never exponential retry on deep binary trees).</li>
+ *   worker checks {@code depth <= 0 || f.pollFlags != 0} plus the quantum
+ *   countdown (with per-fiber {@code checking} / {@code deliveringAsync}
+ *   / {@code allocLimitEnabled} gates and a total-step cap); a bare
+ *   {@code yieldToScheduler} never preempts (it is the permanent state
+ *   of every scheduled program fiber) — only genuine multi-fiber
+ *   round-robin expiry aborts. A {@code null} WHNF peek bails out at
+ *   once. The abort block sets {@code f.jvmDirectAbort} and the {@code
+ *   ABORT_COOLDOWN} (failed speculation only: depth/total-step
+ *   exhaustion, multi-fiber quantum expiry, shape deopts); transient
+ *   scheduler preemption takes the yield block with zero cooldown. The
+ *   entry bridge clears the flag and runs the normal {@code
+ *   $direct}/continuation machine with identical Haskell semantics and
+ *   strictly O(1) bounded extra work (never exponential retry on deep
+ *   binary trees).</li>
  * </ul>
  *
  * <p>Overlap with {@code $pureRec} is resolved by precedence: a {@code
@@ -832,7 +837,11 @@ final class JvmDirectWorkerLowering {
         return false;
       }
       if (Boolean.TRUE.equals(rec.get(t))) {
-        // Admitted non-self target commits iff its body commits.
+        // Admitted non-self target commits iff its body commits. A
+        // present-but-unadmitted callee does NOT commit: its call site
+        // deoptimizes (the emitter aborts before the call), so counting
+        // its body would admit loops that speculate N steps and then
+        // abort at the exit anyway.
         return hasCommitExit(t, all, lifted, alias, rec, pureVerdicts, pureCalled,
             new HashSet<>(visited));
       }
@@ -2892,13 +2901,13 @@ final class JvmDirectWorkerLowering {
    * loop header: tail calls within the SCC either loop back (self) or
    * invoke the sibling worker with {@code depth - 1} (mutual); non-tail
    * calls pass {@code depth - 1} and propagate the abort flag. Failed
-   * speculation (depth exhaustion, total-step exhaustion, shape deopts)
-   * jumps to the shared abort block at the end, which sets {@code
+   * speculation (depth exhaustion, total-step exhaustion, multi-fiber
+   * quantum expiry, shape deopts) jumps to the shared abort block at
+   * the end, which sets {@code
    * f.jvmDirectAbort} plus the cooldown; transient scheduler preemption
-   * (polls, drained fuel, checking/async/limit gates) jumps to the
-   * yield block, which sets the flag with zero cooldown. Both return a
-   * dummy value, so the entry bridge can run the explicit-stack
-   * fallback.
+   * (polls, checking/async/limit gates) jumps to the yield block, which
+   * sets the flag with zero cooldown. Both return a dummy value, so the
+   * entry bridge can run the explicit-stack fallback.
    */
   static void emitJvmDirect(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
       throws Codegen.Failure {
@@ -2914,6 +2923,9 @@ final class JvmDirectWorkerLowering {
     emitter.steps = m.alloc(false);
     m.cb.lconst_0();
     emitter.storeLocal(emitter.steps);
+    emitter.qFuel = m.alloc(false);
+    m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
+    emitter.storeLocal(emitter.qFuel);
     // W24c: the header is fallthrough-live from the entry gates.
     emitter.live = true;
     m.cb.labelBinding(emitter.loopHead);
@@ -3004,6 +3016,8 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(CD_void, CD_BA, CD_long, CD_BA, CD_long, CD_long);
   private static final MethodTypeDesc MT_BAJBAJJ_J =
       MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_BA, CD_long, CD_long);
+  private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
+  private static final MethodTypeDesc MT_INFO_Z = MethodTypeDesc.of(CD_boolean);
   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
   private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
   private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
@@ -3055,8 +3069,9 @@ final class JvmDirectWorkerLowering {
      * W24: transient-scheduler yield block (sets the abort flag with
      * zero cooldown, then returns a dummy value). All {@link #checkPoll}
      * sites and the fuel-quantum transient-refusal branch target this
-     * label; only depth exhaustion, total-step exhaustion, and genuine
-     * shape deopts target {@link #abortLab}.
+     * label; only depth exhaustion, total-step exhaustion, genuine
+     * multi-fiber quantum expiry, and genuine shape deopts target {@link
+     * #abortLab}.
      */
     Label yieldAbortLab;
     /**
@@ -3074,7 +3089,8 @@ final class JvmDirectWorkerLowering {
     boolean yieldRefd;
     /**
      * W24: true once a live site targets the shared {@link #abortLab}
-     * (depth exhaustion, total-step exhaustion, shape deopts). The abort
+     * (depth exhaustion, total-step exhaustion, multi-fiber quantum
+     * expiry, shape deopts). The abort
      * block is emitted at method end exactly then, so it always carries
      * a live incoming edge.
      */
@@ -3087,6 +3103,15 @@ final class JvmDirectWorkerLowering {
     boolean abortRefd;
     /** W24: fuel/step accumulator for the quantum path. */
     Codegen.Local steps;
+    /**
+     * W24x: local quantum countdown for the single-fiber fast lane. Counts
+     * down from {@link JvmDirectSupport#JVM_DIRECT_QUANTUM} to zero on
+     * backedges while the unbounded guard holds (zero Fiber heap traffic);
+     * reset to the full quantum by the shared slow tail after every
+     * successful refill. Stale once the heap lane takes over (the guard
+     * never flips back except under test reset).
+     */
+    Codegen.Local qFuel;
     /** W24: loop-invariant ref formals of the worker (elide shuffle). */
     Set<String> invariants = Set.of();
     /**
@@ -3463,9 +3488,9 @@ final class JvmDirectWorkerLowering {
      * W24: transient yield block: set {@code f.jvmDirectAbort} with zero
      * cooldown and return a dummy value, so the entry bridge runs the
      * explicit-stack fallback with identical Haskell semantics. Used for
-     * cooperative preemption ({@code pollFlags != 0}), drained fuel
-     * quanta, checking/frame-counting mode, delivering async exceptions,
-     * and armed allocation limits: normal scheduling, not failed
+     * cooperative preemption ({@code pollFlags != 0}),
+     * checking/frame-counting mode, delivering async exceptions, and
+     * armed allocation limits: normal scheduling, not failed
      * speculation, so the next bridge call re-enters at once.
      */
     void emitAbortYield() {
@@ -3480,7 +3505,8 @@ final class JvmDirectWorkerLowering {
      * anti-retry cooldown, and return a dummy value, so the entry bridge
      * runs the explicit-stack fallback with identical Haskell semantics.
      * Reserved strictly for failed speculation: depth exhaustion,
-     * total-step exhaustion, and genuine shape deopts.
+     * total-step exhaustion, genuine multi-fiber quantum expiry, and
+     * genuine shape deopts.
      */
     void emitAbort() {
       m.cb.aload(1);
@@ -3571,9 +3597,9 @@ final class JvmDirectWorkerLowering {
             Codegen.pureMt(t.pureParams(), t.resultRep(), false));
         return;
       }
+      // W24x: fuelQuantum already polls once per backedge on every lane.
       fuelQuantum();
       depthCheck();
-      checkPoll();
       m.cb.aload(0);
       m.cb.aload(1);
       loadCallArgs(t, app);
@@ -3642,8 +3668,8 @@ final class JvmDirectWorkerLowering {
           storeLocal(tmp);
           tmps.add(tmp);
         }
+        // W24x: fuelQuantum already polls once per backedge on every lane.
         fuelQuantum();
-        checkPoll();
         for (int i = 0; i < tmps.size(); i++) {
           if (invariant.get(i)) {
             continue;
@@ -3655,9 +3681,9 @@ final class JvmDirectWorkerLowering {
         terminal();
         return;
       }
+      // W24x: fuelQuantum already polls once per backedge on every lane.
       fuelQuantum();
       depthCheck();
-      checkPoll();
       m.cb.aload(0);
       m.cb.aload(1);
       loadCallArgs(t, app);
@@ -3670,18 +3696,65 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
-     * W24: consume one unit of fiber fuel for a recursive step, poll the
-     * prompt-async quantum gates, and bound total speculation. Mirrors the
-     * {@code $pureRec} quantum (per-fiber fields only; generated code may
-     * not reference the global switchpoint class), plus the per-call
-     * {@code pollFlags} check the W24 discipline requires before every
-     * recursion: a pending {@code throwTo}/yield is delivered at the next
-     * dispatcher safe point once speculation ends (INV-RTS-002). A
-     * transient slow-path refusal ({@code -1}: checking/async/limit/
-     * yield gates) takes the yield block with zero cooldown; only total
-     * step exhaustion ({@code -2}) arms the anti-retry cooldown.
+     * W24: bound one speculation window and total speculation while polling
+     * the prompt-async quantum gates. While the single-fiber unbounded
+     * guard holds (the only state real single-capability, single-fiber
+     * programs ever observe), the per-backedge cost is one static {@code
+     * Info} guard plus local countdowns with zero Fiber heap traffic;
+     * once the guard falls, the legacy per-fiber fuel RMW takes over
+     * (multi-fiber / timer / async programs keep exact round-robin
+     * quanta). Generated code routes the guard through {@code Info}
+     * (Loader-allowlisted); it never names the switchpoint class. A
+     * pending {@code throwTo}/yield is delivered at the next dispatcher
+     * safe point once speculation ends (INV-RTS-002). A transient
+     * slow-path refusal ({@code -1}: checking/async/limit gates) takes
+     * the yield block with zero cooldown; total-step exhaustion and
+     * genuine multi-fiber round-robin expiry ({@code -2}) arm the
+     * anti-retry cooldown.
      */
     void fuelQuantum() {
+      // W24x: fast lane while the single-fiber unbounded guard holds: the
+      // per-backedge cost is one static guard plus a local countdown and
+      // one async poll, with zero Fiber heap traffic. Every falsifying
+      // transition (second spawn, timer attach, throwTo, shutdown)
+      // invalidates the guard
+      // BEFORE delivery, so the next backedge takes the heap lane and
+      // observes the new state promptly (INV-RTS-002). The local quantum
+      // bounds one speculation window at JVM_DIRECT_QUANTUM backedges;
+      // the shared slow tail accumulates total steps and bounds divergence
+      // at JVM_DIRECT_MAX_STEPS. pollFlags is checked exactly once per
+      // backedge on every lane (callers no longer poll separately).
+      // W24c: every join below is targeted from live-or-dead branches of
+      // this point, so all take the branch point's liveness.
+      boolean branchLive = live;
+      Label cont = m.cb.newLabel();
+      Label slowCall = m.cb.newLabel();
+      m.cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_INFO_Z);
+      Label heapLane = m.cb.newLabel();
+      m.cb.ifeq(heapLane);
+      m.cb.lload(qFuel.slot());
+      m.cb.lconst_1();
+      m.cb.lsub();
+      m.cb.dup2();
+      m.cb.lstore(qFuel.slot());
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      Label fastBoundary = m.cb.newLabel();
+      m.cb.ifle(fastBoundary);
+      // Mid-quantum: the window countdown is the only state that moves
+      // (total steps accumulate solely in the slow tail, exactly one
+      // quantum per window, as before).
+      checkPoll();
+      m.cb.goto_(cont);
+      terminal();
+      bind("fuel-fast-boundary", fastBoundary, branchLive);
+      // The boundary backedge already spent its quantum: observe polls
+      // before the slow tail (the heap lane below already polled on its
+      // way here), so every lane polls exactly once per backedge.
+      checkPoll();
+      m.cb.goto_(slowCall);
+      terminal();
+      bind("fuel-heap", heapLane, branchLive);
       m.cb.aload(1);
       m.cb.dup();
       m.cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -3693,17 +3766,15 @@ final class JvmDirectWorkerLowering {
       m.cb.getfield(CD_FIBER, "fuel", CD_long);
       m.cb.lconst_0();
       m.cb.lcmp();
-      // W24c: both joins are targeted from the live-or-dead branches
-      // above, so they take the branch point's liveness.
-      boolean branchLive = live;
-      Label cont = m.cb.newLabel();
       m.cb.ifgt(cont);
+      bind("fuel-slow", slowCall, branchLive);
       // W24b: cold replenish path outlined into one static probe (fuel
       // refill, quantum accumulation, total-step bound, and the
-      // checking/async/limit/yield gates). The sentinels are never valid
+      // checking/async/limit gates). The sentinels are never valid
       // accumulated step counts: {@code -1} is a transient gate refusal
-      // (yield block, zero cooldown); {@code -2} is total-step exhaustion
-      // (abort block, cooldown armed). The stack is empty on both paths.
+      // (yield block, zero cooldown); {@code -2} is total-step
+      // exhaustion or genuine multi-fiber round-robin expiry (abort
+      // block, cooldown armed). The stack is empty on both paths.
       m.cb.aload(1);
       m.cb.lload(steps.slot());
       m.cb.invokestatic(CD_JVM_DIRECT, "quantumSlowPath", MT_FIBER_J_J);
@@ -3730,6 +3801,9 @@ final class JvmDirectWorkerLowering {
       terminal();
       bind("fuel-ok", ok, branchLive);
       m.cb.lstore(steps.slot());
+      // A successful refill opens a fresh local quantum window.
+      m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
+      m.cb.lstore(qFuel.slot());
       bind("fuel-cont", cont, branchLive);
     }
 
@@ -4693,7 +4767,18 @@ final class JvmDirectWorkerLowering {
           throw new Codegen.Failure("jvmDirect: bad data alternative");
         }
       }
-      value(c.scrut());
+      // W24x: a bare loop-local scrutinee ({@code case xs of} over a
+      // reference formal or field) loads directly so the single peek below
+      // settles it. Routing through value() would peek twice: value() emits
+      // its own unwrapWhnf+ifnonnull on the same reference, then the peek
+      // below would repeat both back-to-back on every backedge. Every other
+      // scrutinee shape still evaluates through value() exactly once.
+      if (c.scrut() instanceof App app && app.args().isEmpty()
+          && env.get(app.fun().key()) instanceof Codegen.Local l && l.ref()) {
+        loadLocal(l);
+      } else {
+        value(c.scrut());
+      }
       m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
       peekOrAbort();
       // W24c: capture dispatch liveness after the scrutinee (the analysis

@@ -735,9 +735,13 @@ public final class Scheduler implements Waker {
 
   /** Attach a timer service; {@link #step()} polls {@link TimerService#fireDue()}. */
   public void attachTimers(TimerService ts) {
-    // Wave 19 Track 4: an armed timer service can interrupt an unbounded
-    // loop, so attaching it ends the speculation before any deadline arms.
-    RtsSwitchPoints.invalidateSingleFiberUnbounded();
+    // W24x: attaching an idle timer service no longer ends single-fiber
+    // unbounded speculation: every production --io program attaches one at
+    // startup, and an empty deadline queue cannot interrupt a loop
+    // (fireDue is a no-op until a deadline arms). The invalidation point
+    // is the first arm: TimerService.arm invalidates before the fiber
+    // parks on the deadline, so a genuinely armed timeout still forces
+    // the next backedge onto the heap lane and the round-robin fallback.
     this.timers = ts;
   }
 

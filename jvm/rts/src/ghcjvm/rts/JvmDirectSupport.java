@@ -183,26 +183,44 @@ public final class JvmDirectSupport {
 
   /**
    * W24b: cold fuel-replenish path for {@code $jvmDirect} workers,
-   * outlined so the hot loop keeps only the decrement and the {@code
-   * fuel > 0} branch. Refills {@code f.fuel} to {@link
+   * outlined so the hot loop keeps only the countdown and the quantum
+   * boundary branch. Refills {@code f.fuel} to {@link
    * #JVM_DIRECT_QUANTUM}, accumulates one quantum into the worker's step
    * counter, and bounds total speculation at {@link
    * #JVM_DIRECT_MAX_STEPS}. Returns the updated step count, {@code -1}
    * (never a valid count) on a transient scheduler/mode refusal, or
    * {@code -2} (never a valid count) on total-step exhaustion.
    * Transient refusals (checking or frame-counting mode, a delivering
-   * async exception, an armed allocation limit, or a pending scheduler
-   * yield) are normal scheduling, not failed speculation: the abort
-   * flag is set with zero cooldown via {@link #abortYield} so the next
-   * bridge call re-enters at once. Only total-step exhaustion arms the
-   * anti-retry cooldown via {@link #abort}. The entry bridge runs the
-   * explicit-stack fallback exactly on every negative path.
+   * async exception, or an armed allocation limit) are normal
+   * scheduling, not failed speculation: the abort flag is set with zero
+   * cooldown via {@link #abortYield} so the next bridge call re-enters
+   * at once. A pending {@code yieldToScheduler} alone is NOT a
+   * transient refusal: every scheduled program fiber carries {@code
+   * yieldToScheduler == true} permanently at birth (it only tells
+   * {@code Dispatcher.run} to return {@code Abi.YIELD} instead of
+   * looping), so treating it as preemption aborted every real program
+   * at 4,096 steps and never refilled. Only a genuine multi-fiber /
+   * timer-attached / async-active round-robin expiry ({@code
+   * yieldToScheduler} while {@link RtsSwitchPoints#isSingleFiberUnbounded}
+   * has fallen) honors the 4,096-step quantum: it aborts with the
+   * anti-retry cooldown via {@link #abort} so a long loop runs the
+   * explicit-stack fallback instead of re-speculating 4,096 wasted
+   * steps per eager step. Total-step exhaustion likewise arms the
+   * cooldown. The entry bridge runs the explicit-stack fallback exactly
+   * on every negative path.
    */
   public static long quantumSlowPath(Fiber f, long steps) {
-    if (f.checking || f.deliveringAsync || AllocationCounterOps.isLimitEnabled(f)
-        || f.yieldToScheduler) {
+    if (f.checking || f.deliveringAsync || AllocationCounterOps.isLimitEnabled(f)) {
       abortYield(f);
       return -1;
+    }
+    if (f.yieldToScheduler && !RtsSwitchPoints.isSingleFiberUnbounded()) {
+      // Genuine multi-fiber / timer-attached / async-active scheduler:
+      // honor the 4,096-step round-robin quantum and arm the cooldown so
+      // long loops (> 4,096 steps) don't re-speculate and waste 4,096
+      // steps on every single eager step.
+      abort(f);
+      return -2;
     }
     f.fuel = JVM_DIRECT_QUANTUM;
     long next = steps + JVM_DIRECT_QUANTUM;
@@ -261,11 +279,16 @@ public final class JvmDirectSupport {
    * W24: record a transient scheduler bailout on {@code f}: sets the
    * abort flag the entry bridge observes with zero cooldown. The
    * bridge clears the flag and runs the normal explicit-stack path.
-   * Used for cooperative preemption ({@code pollFlags != 0}, {@code
-   * yieldToScheduler}), drained fuel quanta, checking/frame-counting
-   * mode, delivering async exceptions, and armed allocation limits.
-   * None of these is failed speculation, so no anti-retry cooldown is
-   * armed: the very next bridge call may speculate again.
+   * Used for cooperative preemption ({@code pollFlags != 0}),
+   * checking/frame-counting mode, delivering async exceptions, and
+   * armed allocation limits. None of these is failed speculation, so no
+   * anti-retry cooldown is armed: the very next bridge call may
+   * speculate again. Drained fuel quanta and a bare {@code
+   * yieldToScheduler} no longer take this path: the former refills while
+   * the single-fiber unbounded guard holds, and the latter alone (the
+   * permanent state of every scheduled program fiber) never preempts;
+   * only genuine multi-fiber round-robin expiry arms the cooldown via
+   * {@link #abort}.
    */
   public static void abortYield(Fiber f) {
     f.jvmDirectAbort = true;
