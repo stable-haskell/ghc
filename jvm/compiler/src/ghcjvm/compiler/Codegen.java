@@ -1154,12 +1154,36 @@ final class Codegen {
    */
   private Map<String, String> jvmDirectLiftedAlias = Map.of();
   /**
+   * W24e: top owner under emission (the top-level binding whose body is
+   * being emitted, or the lifted worker's owner while its jd*$jvmDirect
+   * body emits). Scoped alias lookups resolve through this owner so
+   * same-ord locals from different top functions never collide. Set
+   * before each top-level/worker emission; nested closures inherit it.
+   */
+  private String jvmDirectEmitOwner;
+  /**
+   * W24e: resolve a binding-site local through the scoped alias.
+   * Falls back to the bare key for globals (top-level keys never collide
+   * with scoped locals) and when no owner is set.
+   */
+  private String resolveJvmDirectAlias(String owner, String key) {
+    if (owner != null) {
+      String scoped = owner + "::" + key;
+      String hit = jvmDirectLiftedAlias.get(scoped);
+      if (hit != null) {
+        return hit;
+      }
+    }
+    return jvmDirectLiftedAlias.getOrDefault(key, key);
+  }
+  /**
    * W24b: one lifted worker method awaiting emission: its method name,
    * descriptor lanes, and body. Collected during entry emission (which
    * owns the locals setup) and emitted with the top-level workers.
+   * W24e: carries its top owner so emission sets the scoped owner.
    */
   private record PendingLifted(String method, List<Rep> params, Rep result,
-      java.util.function.Consumer<CodeBuilder> body) {}
+      String ownerKey, java.util.function.Consumer<CodeBuilder> body) {}
   private final List<PendingLifted> pendingLifted = new ArrayList<>();
   /**
    * W24b: resolved call target of one lifted worker: the synthetic
@@ -2448,10 +2472,13 @@ final class Codegen {
    */
   private static final int JVM_DIRECT_WORKER_MAX_SLOTS = 512;
 
-  /** W24d: worker-faithful small-frame gate (see {@link #jvmDirectWorkerSlotBound}). */
+  /** W24e: worker-faithful small-frame gate (see {@link #jvmDirectWorkerSlotBound}).
+   * Widened from 16 to 48 so workers with 7..20 transitive free slots
+   * (bytearray-compare-copy pipelines) are not rejected at the call-site
+   * bridge; still far below JVM_DIRECT_WORKER_MAX_SLOTS = 512. */
   private static boolean isJvmDirectWorkerSmall(Closure cl) {
     int base = 2 + 2 * cl.args().size() + 2 * cl.free().size();
-    return base <= 16 && jvmDirectWorkerSlotBound(cl.body(), JVM_DIRECT_WORKER_MAX_SLOTS - base) >= 0;
+    return base <= 48 && jvmDirectWorkerSlotBound(cl.body(), JVM_DIRECT_WORKER_MAX_SLOTS - base) >= 0;
   }
 
   /** Per-method state. */
@@ -3002,7 +3029,7 @@ final class Codegen {
         }
         targets.put(l.key(), new LiftedTarget("jd" + (n++) + "$jvmDirect",
             List.copyOf(formals), l.declaredResult(), l.freeKeys(), l.freeReps()));
-        alias.put(l.localKey(), l.key());
+        alias.put(l.ownerKey() + "::" + l.localKey(), l.key());
         if (System.getProperty("jvmDirect.debug") != null) {
           System.err.println("W24DBG worker jd" + (n - 1) + "$jvmDirect key=" + l.key()
               + " local=" + l.localKey() + " owner=" + l.ownerKey()
@@ -3011,8 +3038,10 @@ final class Codegen {
       }
       // W24c: refused lifted locals stay resolvable (no target) so their
       // call sites deoptimize instead of failing as unknown callees.
+      // W24e: scoped by top owner (intra-owner duplicates were already
+      // refused in lowering, so putIfAbsent is per-owner unique).
       for (JvmDirectWorkerLowering.Lifted l : jvmDirectLiftedAll.values()) {
-        alias.putIfAbsent(l.localKey(), l.key());
+        alias.putIfAbsent(l.ownerKey() + "::" + l.localKey(), l.key());
       }
       jvmDirectLiftedTargets = targets;
       jvmDirectLiftedAlias = alias;
@@ -11084,7 +11113,12 @@ final class Codegen {
 
   private boolean tryJvmDirectLocalCall(Ident f, List<Arg> args,
       Cont k, Method m, Body fallback) throws Failure {
-    String liftedKey = jvmDirectLiftedAlias.getOrDefault(f.key(), f.key());
+    // W24e: scoped lookup via the calling method's top owner; falls back
+    // to the bare key for globals. m.callerKey is the top-level owner for
+    // eager bodies (propagated to child methods); worker bodies use
+    // jvmDirectEmitOwner via the ctx path below.
+    String owner = m.callerKey != null ? m.callerKey : jvmDirectEmitOwner;
+    String liftedKey = resolveJvmDirectAlias(owner, f.key());
     LiftedTarget lt = jvmDirectLiftedTargets.get(liftedKey);
     JvmDirectWorkerLowering.Lifted lifted = jvmDirectLifted.get(liftedKey);
     long attempt = -1;
@@ -14334,8 +14368,14 @@ final class Codegen {
           bindKeys.add((a.reps() == null || a.reps().isEmpty()
               || a.reps().get(0).isVoid()) ? null : a.id().key());
         }
-        emitJvmDirectMethod(cb, cl, fn.key(), formalRepsOf(cl), bindKeys,
-            JvmDirectWorkerLowering.resultRep(cl), wordResult, 0);
+        String prevOwner = jvmDirectEmitOwner;
+        jvmDirectEmitOwner = fn.key();
+        try {
+          emitJvmDirectMethod(cb, cl, fn.key(), formalRepsOf(cl), bindKeys,
+              JvmDirectWorkerLowering.resultRep(cl), wordResult, 0);
+        } finally {
+          jvmDirectEmitOwner = prevOwner;
+        }
       });
     }
     // W24b: attach the lifted worker bodies owned by this entry. Each
@@ -14360,10 +14400,19 @@ final class Codegen {
       }
       Rep result = target.resultRep();
       boolean wordResult = result == null || !result.isRef();
+      String liftOwner = l.ownerKey();
       pendingLifted.add(new PendingLifted(target.method(),
-          combined.stream().filter(r -> !r.isVoid()).toList(), result,
-          cb -> guarded(() -> emitJvmDirectMethod(cb, l.closure(), l.key(), combined, bindKeys,
-              result, wordResult, l.freeKeys().size()))));
+          combined.stream().filter(r -> !r.isVoid()).toList(), result, liftOwner,
+          cb -> guarded(() -> {
+            String prevOwner = jvmDirectEmitOwner;
+            jvmDirectEmitOwner = liftOwner;
+            try {
+              emitJvmDirectMethod(cb, l.closure(), l.key(), combined, bindKeys,
+                  result, wordResult, l.freeKeys().size());
+            } finally {
+              jvmDirectEmitOwner = prevOwner;
+            }
+          })));
     }
   }
 
@@ -14650,7 +14699,7 @@ final class Codegen {
 
       @Override
       public String resolveKey(String key) {
-        return jvmDirectLiftedAlias.getOrDefault(key, key);
+        return resolveJvmDirectAlias(jvmDirectEmitOwner, key);
       }
 
       @Override
@@ -14658,7 +14707,8 @@ final class Codegen {
         // W24b: lifted workers resolve first (synthetic keys never
         // collide with entry labels). Callers pass binding-site local
         // names through resolveKey; resolve again here for safety.
-        key = jvmDirectLiftedAlias.getOrDefault(key, key);
+        // W24e: scoped by the emitting worker's top owner.
+        key = resolveJvmDirectAlias(jvmDirectEmitOwner, key);
         LiftedTarget lt = jvmDirectLiftedTargets.get(key);
         if (lt != null) {
           return new JvmDirectWorkerLowering.JRecTarget(lt.method(), lt.formalReps(),
@@ -14689,7 +14739,7 @@ final class Codegen {
 
       @Override
       public boolean isKnownFunction(String key) {
-        String resolved = jvmDirectLiftedAlias.getOrDefault(key, key);
+        String resolved = resolveJvmDirectAlias(jvmDirectEmitOwner, key);
         if (jvmDirectLiftedTargets.containsKey(resolved)) {
           return true;
         }

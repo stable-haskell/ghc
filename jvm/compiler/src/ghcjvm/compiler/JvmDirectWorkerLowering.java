@@ -259,6 +259,22 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W24e: scope a binding-site local key by its top-level owner. Local
+   * binder ordinals reset per top-level function, so bare {@code $j#0}
+   * collides module-wide; scoping keeps each top function's locals
+   * distinct (fail-closed: no cross-function free/alias contamination).
+   */
+  static String scopedLocalKey(String topOwnerKey, String localKey) {
+    return topOwnerKey + "::" + localKey;
+  }
+
+  /** W24e: top owner of a node: lifted workers use their owner, else self. */
+  private static String ownerOf(String nodeKey, Map<String, Lifted> lifted) {
+    Lifted l = lifted.get(nodeKey);
+    return l != null ? l.ownerKey() : nodeKey;
+  }
+
+  /**
    * W24b: one lambda-lifted local closure: a {@code let}-bound function
    * whose read-only free variables become extra method parameters. The
    * synthetic key is unique per binding ({@code owner + "#lift" + index});
@@ -332,42 +348,40 @@ final class JvmDirectWorkerLowering {
     // W24b pass 1: collect lambda-liftable local closures (shapes and
     // binding-site scopes) across every top-level body, including nested
     // lets inside already-collected closures.
-    Map<String, Lifted> lifted =
-        closeTransitiveFrees(pruneFellowFrees(collectLifted(fns)));
+    // W24e: scoped alias/purity discipline. Local ordinals reset per
+    // top-level function, so every alias is keyed by
+    // scopedLocalKey(topOwner, localKey). A preliminary purity pass over
+    // the direct (unclosed) frees decides transitive closure membership:
+    // pure joins participate, impure joins are skipped (no pollution).
+    Map<String, Lifted> rawLifted = pruneFellowFrees(collectLifted(fns));
+    Map<String, Closure> rawAll = new LinkedHashMap<>(fns);
+    for (Lifted l : rawLifted.values()) {
+      rawAll.put(l.key(), l.closure());
+    }
+    Map<String, String> rawAlias = new LinkedHashMap<>();
+    for (Lifted l : rawLifted.values()) {
+      rawAlias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
+    }
+    Map<String, Boolean> prelimPure = computePurity(rawAll, rawLifted, rawAlias,
+        conFields, isTupleCon, staticRefs);
+    Map<String, Lifted> lifted = closeTransitiveFrees(rawLifted, prelimPure);
     Map<String, Closure> all = new LinkedHashMap<>(fns);
     for (Lifted l : lifted.values()) {
       all.put(l.key(), l.closure());
     }
-    // W24b: local-name resolution for lambda-lifted workers: every call
-    // through a lifted local's binding-site name means its worker node.
+    // W24e: local-name resolution for lambda-lifted workers: every call
+    // through a lifted local's binding-site name means its worker node,
+    // scoped by the caller's top-level owner.
     Map<String, String> alias = new LinkedHashMap<>();
     for (Lifted l : lifted.values()) {
-      alias.put(l.localKey(), l.key());
+      alias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
     }
-    Map<String, Boolean> pure = new LinkedHashMap<>();
-    for (String k : all.keySet()) {
-      pure.put(k, true);
-    }
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (Map.Entry<String, Closure> e : all.entrySet()) {
-        Scan scan = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
-        Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
-        scan.traceNode = e.getKey();
-        boolean ok =
-            scan.expr(e.getValue().body(), nodeScope(scan, lifted, e.getKey(), e.getValue()),
-                new HashSet<>());
-        Scan.traceArmed = false;
-        if (pure.get(e.getKey()) && !ok) {
-          pure.put(e.getKey(), false);
-          changed = true;
-        }
-      }
-    }
+    Map<String, Boolean> pure =
+        computePurity(all, lifted, alias, conFields, isTupleCon, staticRefs);
     Map<String, Rep> bodyLane = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : all.entrySet()) {
       Scan probe = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
+      probe.topOwner = ownerOf(e.getKey(), lifted);
       bodyLane.put(e.getKey(),
           probe.laneOf(e.getValue().body(), nodeScope(probe, lifted, e.getKey(), e.getValue())));
     }
@@ -384,6 +398,39 @@ final class JvmDirectWorkerLowering {
       }
     }
     return new Analysis(out, admittedLifted, lifted);
+  }
+
+  /** W24e: purity fixpoint over one node set with a scoped alias. */
+  private static Map<String, Boolean> computePurity(
+      Map<String, Closure> all,
+      Map<String, Lifted> lifted,
+      Map<String, String> alias,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> isTupleCon,
+      Map<String, Rep> staticRefs) {
+    Map<String, Boolean> pure = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      pure.put(k, true);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Map.Entry<String, Closure> e : all.entrySet()) {
+        Scan scan = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
+        scan.topOwner = ownerOf(e.getKey(), lifted);
+        Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
+        scan.traceNode = e.getKey();
+        boolean ok =
+            scan.expr(e.getValue().body(), nodeScope(scan, lifted, e.getKey(), e.getValue()),
+                new HashSet<>());
+        Scan.traceArmed = false;
+        if (pure.get(e.getKey()) && !ok) {
+          pure.put(e.getKey(), false);
+          changed = true;
+        }
+      }
+    }
+    return pure;
   }
 
   /**
@@ -436,7 +483,7 @@ final class JvmDirectWorkerLowering {
     Map<String, Set<String>> succ = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : all.entrySet()) {
       Set<String> edges = new HashSet<>();
-      collectCalls(e.getValue().body(), all, alias, edges);
+      collectCalls(e.getValue().body(), all, alias, ownerOf(e.getKey(), lifted), edges);
       succ.put(e.getKey(), edges);
     }
     Set<String> nodes = new HashSet<>();
@@ -536,7 +583,7 @@ final class JvmDirectWorkerLowering {
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
-      collectCalls(e.getValue().body(), all, alias, edges);
+      collectCalls(e.getValue().body(), all, alias, e.getKey(), edges);
       callerSucc.put(e.getKey(), edges);
     }
     Map<Integer, Boolean> compExternal = new HashMap<>();
@@ -588,14 +635,15 @@ final class JvmDirectWorkerLowering {
     // admitted when its own targets resolve (deopt sites included).
     // Lifted self-recursive loops called from any compiled body are
     // admitted: eager call sites bridge through the worker method.
+    // W24e: pure non-recursive jumped-to joins participate (loop exits);
+    // no blanket isDeadJoin veto (impure joins are already excluded via
+    // the purity/signature nodes gate).
     changed = true;
     while (changed) {
       changed = false;
       // Seed: lifted self-rec loops with any caller (node or top-level).
-      // Dead-end control joins never seed: their call sites deoptimize.
       for (Lifted l : lifted.values()) {
-        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())
-            || isDeadJoin(l)) {
+        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())) {
           continue;
         }
         // A self-edge through the local-name alias counts as recursion too:
@@ -607,8 +655,7 @@ final class JvmDirectWorkerLowering {
         }
       }
       for (String m : all.keySet()) {
-        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)
-            || isDeadJoin(lifted.get(m))) {
+        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)) {
           continue;
         }
         if (lifted.containsKey(m) && !(lifted.get(m).selfRec() && hasCaller(m, succ, callerSucc))) {
@@ -650,7 +697,12 @@ final class JvmDirectWorkerLowering {
     }
     // W24c: drop workers whose scrutinee spine would deoptimize (dead
     // dispatch labels poison the class file; the eager path runs them).
-    validateScrutineeDeopt(all, alias, rec, pureVerdicts, pureCalled);
+    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
+    // W24e: every recursive worker must have a commit exit (a syntactic
+    // path that returns a value or tail-calls an admitted helper/join that
+    // commits). Loops whose every exit deoptimizes can never commit and
+    // would only burn iterations before aborting (O(N^2) re-entry risk).
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -659,6 +711,160 @@ final class JvmDirectWorkerLowering {
       }
     }
     return rec;
+  }
+
+  /**
+   * W24e: drop every recursive admitted worker with no commit exit, then
+   * orphan helpers left without an admitted caller, to a fixpoint. A
+   * worker is recursive when it self-loops or sits in a multi-node SCC.
+   */
+  private static void enforceCommitExits(Map<String, Closure> all,
+      Map<String, Lifted> lifted, Map<String, Set<String>> succ, Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
+      Map<String, String> alias) {
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String k : all.keySet()) {
+        if (!Boolean.TRUE.equals(rec.get(k))) {
+          continue;
+        }
+        boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
+        Lifted lk = lifted.get(k);
+        boolean recursive = selfLoop || (lk != null && lk.selfRec());
+        if (!recursive) {
+          // Multi-node SCC recursion: any admitted callee edge back.
+          for (String t : succ.getOrDefault(k, Set.of())) {
+            if (!t.equals(k) && Boolean.TRUE.equals(rec.get(t))
+                && succ.getOrDefault(t, Set.of()).contains(k)) {
+              recursive = true;
+              break;
+            }
+          }
+          if (!recursive) {
+            continue;
+          }
+        }
+        if (!hasCommitExit(k, all, lifted, alias, rec, pureVerdicts, pureCalled,
+            new HashSet<>())) {
+          rec.put(k, false);
+          changed = true;
+          if (System.getProperty("jvmDirect.debug") != null) {
+            System.err.println("W24E no-commit refuse=" + k);
+          }
+        }
+      }
+      if (changed) {
+        // Orphan helpers: admitted non-recursive nodes with no admitted caller.
+        boolean orphanChanged = true;
+        while (orphanChanged) {
+          orphanChanged = false;
+          for (String k : all.keySet()) {
+            if (!Boolean.TRUE.equals(rec.get(k))) {
+              continue;
+            }
+            boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
+            Lifted lk = lifted.get(k);
+            if (selfLoop || (lk != null && lk.selfRec())) {
+              continue;
+            }
+            boolean fromAdmitted = false;
+            for (String n : all.keySet()) {
+              if (Boolean.TRUE.equals(rec.get(n))
+                  && succ.getOrDefault(n, Set.of()).contains(k)) {
+                fromAdmitted = true;
+                break;
+              }
+            }
+            // Top-level cyclic roots with no admitted caller stay only if
+            // they were seeded as roots; helpers without callers drop.
+            // Lifted helpers always need an admitted caller; top-level
+            // members keep their rooted admission (checked via selfLoop
+            // above for the single-node case, multi-node roots are rare
+            // here and stay conservative: keep when no caller info).
+            if (!fromAdmitted && lifted.containsKey(k)) {
+              rec.put(k, false);
+              orphanChanged = true;
+            }
+          }
+          changed = changed || orphanChanged;
+        }
+      }
+    }
+  }
+
+  /**
+   * W24e: whether {@code key}'s body has a syntactic commit path: reaches
+   * a value return ({@code ConE}/{@code LitE}/{@code OpE}/nullary
+   * scope value) or tail-calls an admitted non-self helper/join that
+   * itself commits, rather than every exit hitting an unadmitted
+   * (deopt) target. Self-calls loop, they do not commit. Total
+   * {@code $pure} leaves commit. {@code visited} guards mutual recursion.
+   */
+  private static boolean hasCommitExit(String key, Map<String, Closure> all,
+      Map<String, Lifted> lifted, Map<String, String> alias, Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled, Set<String> visited) {
+    if (!visited.add(key)) {
+      return false;
+    }
+    Closure cl = all.get(key);
+    if (cl == null) {
+      return false;
+    }
+    return exprCommits(cl.body(), key, all, lifted, alias, rec, pureVerdicts, pureCalled,
+        visited);
+  }
+
+  private static boolean exprCommits(Expr e, String self, Map<String, Closure> all,
+      Map<String, Lifted> lifted, Map<String, String> alias, Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled, Set<String> visited) {
+    if (e instanceof LitE || e instanceof ConE || e instanceof OpE) {
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return exprCommits(t.body(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
+          visited);
+    }
+    if (e instanceof LetE l) {
+      return exprCommits(l.body(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
+          visited);
+    }
+    if (e instanceof CaseE c) {
+      for (Alt a : c.alts()) {
+        if (exprCommits(a.rhs(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
+            new HashSet<>(visited))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof App app) {
+      String owner = ownerOf(self, lifted);
+      String t =
+          alias.getOrDefault(scopedLocalKey(owner, app.fun().key()), app.fun().key());
+      if (t.equals(self)) {
+        return false;
+      }
+      if (Boolean.TRUE.equals(rec.get(t))) {
+        // Admitted non-self target commits iff its body commits.
+        return hasCommitExit(t, all, lifted, alias, rec, pureVerdicts, pureCalled,
+            new HashSet<>(visited));
+      }
+      PureWorkerLowering.Verdict tv =
+          pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
+      if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t)) {
+        return true;
+      }
+      // A bare local load (empty-arg app of a name no worker owns) is a
+      // value return in tail position (see Emitter.tail): it commits.
+      if (app.args().isEmpty() && !all.containsKey(t)) {
+        return true;
+      }
+      return false;
+    }
+    return false;
   }
 
   /**
@@ -684,15 +890,14 @@ final class JvmDirectWorkerLowering {
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
-      collectCalls(e.getValue().body(), all, alias, edges);
+      collectCalls(e.getValue().body(), all, alias, e.getKey(), edges);
       callerSucc.put(e.getKey(), edges);
     }
     boolean changed = true;
     while (changed) {
       changed = false;
       for (Lifted l : lifted.values()) {
-        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())
-            || isDeadJoin(l)) {
+        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())) {
           continue;
         }
         // A self-edge through the local-name alias counts as recursion too:
@@ -704,8 +909,7 @@ final class JvmDirectWorkerLowering {
         }
       }
       for (String m : all.keySet()) {
-        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)
-            || isDeadJoin(lifted.get(m))) {
+        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)) {
           continue;
         }
         // W24d: no cyclic veto here either (see the rooted path above):
@@ -728,7 +932,8 @@ final class JvmDirectWorkerLowering {
     }
     // W24c: same dead-dispatch guard as the rooted path (lifted loops
     // with scrutinee deopts refuse identically).
-    validateScrutineeDeopt(all, alias, rec, pureVerdicts, pureCalled);
+    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -916,29 +1121,33 @@ final class JvmDirectWorkerLowering {
   /**
    * W24b: call edges of one node body. A call through a lambda-lifted
    * local's binding-site name resolves to its worker node via {@code alias}
-   * (local key to synthetic worker key). Lifted closure bodies are separate
+   * (scoped local key to synthetic worker key). Lifted closure bodies are separate
    * nodes walked on their own, so {@code let} contributes only its own
    * body here (walking into the closure RHS would attribute the loop's
    * calls to its owner and corrupt the SCCs).
+   * W24e: {@code owner} is the node's top-level owner; resolution uses
+   * scopedLocalKey(owner, funKey) so cross-function same-ord locals never
+   * collide.
    */
   private static void collectCalls(Expr e, Map<String, Closure> all,
-      Map<String, String> alias, Set<String> out) {
+      Map<String, String> alias, String owner, Set<String> out) {
     if (e instanceof App app) {
-      String target = alias.getOrDefault(app.fun().key(), app.fun().key());
+      String target =
+          alias.getOrDefault(scopedLocalKey(owner, app.fun().key()), app.fun().key());
       if (all.containsKey(target)) {
         out.add(target);
       }
     } else if (e instanceof LetE l) {
-      collectCalls(l.body(), all, alias, out);
+      collectCalls(l.body(), all, alias, owner, out);
     } else if (e instanceof CaseE c) {
-      collectCalls(c.scrut(), all, alias, out);
+      collectCalls(c.scrut(), all, alias, owner, out);
       for (Alt a : c.alts()) {
-        collectCalls(a.rhs(), all, alias, out);
+        collectCalls(a.rhs(), all, alias, owner, out);
       }
     } else if (e instanceof ConE) {
       return;
     } else if (e instanceof TickE t) {
-      collectCalls(t.body(), all, alias, out);
+      collectCalls(t.body(), all, alias, owner, out);
     }
   }
 
@@ -955,18 +1164,19 @@ final class JvmDirectWorkerLowering {
    * stays live, so a deopt there is a sound cold-path bailout.
    */
   private static void collectScrutineeCalls(Expr e, Map<String, Closure> all,
-      Map<String, String> alias, Set<String> out) {
+      Map<String, String> alias, String owner, Set<String> out) {
     if (e instanceof App app) {
-      String target = alias.getOrDefault(app.fun().key(), app.fun().key());
+      String target =
+          alias.getOrDefault(scopedLocalKey(owner, app.fun().key()), app.fun().key());
       if (all.containsKey(target)) {
         out.add(target);
       }
     } else if (e instanceof LetE l) {
-      collectScrutineeCalls(l.body(), all, alias, out);
+      collectScrutineeCalls(l.body(), all, alias, owner, out);
     } else if (e instanceof CaseE c) {
-      collectScrutineeCalls(c.scrut(), all, alias, out);
+      collectScrutineeCalls(c.scrut(), all, alias, owner, out);
     } else if (e instanceof TickE t) {
-      collectScrutineeCalls(t.body(), all, alias, out);
+      collectScrutineeCalls(t.body(), all, alias, owner, out);
     }
   }
 
@@ -981,7 +1191,7 @@ final class JvmDirectWorkerLowering {
    * arm-position deopts of the survivors stay sound.
    */
   private static void validateScrutineeDeopt(Map<String, Closure> all,
-      Map<String, String> alias, Map<String, Boolean> rec,
+      Map<String, String> alias, Map<String, Lifted> lifted, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled) {
     boolean changed = true;
     while (changed) {
@@ -992,7 +1202,7 @@ final class JvmDirectWorkerLowering {
           continue;
         }
         Set<String> edges = new HashSet<>();
-        collectScrutineeCalls(e.getValue().body(), all, alias, edges);
+        collectScrutineeCalls(e.getValue().body(), all, alias, ownerOf(m, lifted), edges);
         for (String t : edges) {
           if (Boolean.TRUE.equals(rec.get(t))) {
             continue;
@@ -1030,10 +1240,32 @@ final class JvmDirectWorkerLowering {
     for (Map.Entry<String, Closure> e : fns.entrySet()) {
       gather(e.getValue().body(), scopeForTop(e.getValue()), e.getKey(), cands, n);
     }
+    // W24e: intra-top-level duplication is ambiguous: two distinct Cands
+    // with the exact same (ownerKey, localKey) (e.g. disjoint sibling
+    // lets reusing ord 0) would share one scoped alias entry. Refuse both
+    // fail-closed (zero misbinding).
+    Map<String, List<Cand>> byScoped = new LinkedHashMap<>();
+    for (Cand c : cands.values()) {
+      byScoped.computeIfAbsent(scopedLocalKey(c.ownerKey(), c.localKey()),
+          k -> new ArrayList<>()).add(c);
+    }
+    Set<String> ambiguous = new HashSet<>();
+    for (Map.Entry<String, List<Cand>> e : byScoped.entrySet()) {
+      if (e.getValue().size() > 1) {
+        ambiguous.add(e.getKey());
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24E ambiguous scoped local " + e.getKey()
+              + " cands=" + e.getValue().size());
+        }
+      }
+    }
     Set<String> keys = new HashSet<>(fns.keySet());
     keys.addAll(cands.keySet());
     Map<String, Lifted> out = new LinkedHashMap<>();
     for (Cand c : cands.values()) {
+      if (ambiguous.contains(scopedLocalKey(c.ownerKey(), c.localKey()))) {
+        continue;
+      }
       Lifted l = resolveLifted(c, keys);
       if (l != null) {
         out.put(l.key(), l);
@@ -1078,18 +1310,20 @@ final class JvmDirectWorkerLowering {
    * value: keeping it would force a worker parameter the emitter has no
    * closure object to pass. Thunks and data stay captured (they resolve
    * through the binding-site scope and ride as parameters).
+   * W24e: scoped by top owner, so same-ord locals from different
+   * top-level functions never alias.
    */
   private static Map<String, Lifted> pruneFellowFrees(Map<String, Lifted> lifted) {
-    Set<String> fellowLocals = new HashSet<>();
+    Set<String> fellowScoped = new HashSet<>();
     for (Lifted l : lifted.values()) {
-      fellowLocals.add(l.localKey());
+      fellowScoped.add(scopedLocalKey(l.ownerKey(), l.localKey()));
     }
     Map<String, Lifted> out = new LinkedHashMap<>();
     for (Lifted l : lifted.values()) {
       List<String> keys = new ArrayList<>();
       List<Rep> reps = new ArrayList<>();
       for (int i = 0; i < l.freeKeys().size(); i++) {
-        if (fellowLocals.contains(l.freeKeys().get(i))) {
+        if (fellowScoped.contains(scopedLocalKey(l.ownerKey(), l.freeKeys().get(i)))) {
           continue;
         }
         keys.add(l.freeKeys().get(i));
@@ -1102,32 +1336,22 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
-   * W24d: whether a lifted worker is a dead-end control join for
-   * inheritance and helper admission: a non-self-recursive
-   * {@code jumped-to} join. Such joins outline cold dispatch (error arms,
-   * loop exits) rather than hot loops; inlining their free set into
-   * callers only poisons entry bridges, while the emitter already
-   * deoptimizes calls to unadmitted fellows before loading any argument
-   * (so the eager machine runs the join exactly). Self-recursive joins
-   * are real loops and keep both inheritance and admission.
-   */
-  private static boolean isDeadJoin(Lifted l) {
-    return l != null && !l.selfRec() && "jumped-to".equals(l.closure().update());
-  }
-
-  /**
-   * W24b: transitive data-free closure. A worker calling a fellow worker
+   * W24e: transitive data-free closure. A worker calling a fellow worker
    * must carry the callee's data frees (the call site passes them
    * through): fellow function keys stay static calls, but every data
    * free of every (transitively) called fellow joins the caller's
-   * parameters. Dead-end control joins contribute nothing (their call
-   * sites deoptimize instead). Workers exceeding the free cap drop out
-   * fail-closed.
+   * parameters. Pure joins participate (loop exits like {@code $j} must
+   * close into their callers); callees that fail the preliminary purity
+   * pass contribute nothing (their call sites deoptimize instead, so
+   * impure error/IO joins never pollute caller free sets). Workers
+   * exceeding the free cap drop out fail-closed. All aliasing is scoped
+   * by top owner (see {@link #scopedLocalKey}).
    */
-  private static Map<String, Lifted> closeTransitiveFrees(Map<String, Lifted> lifted) {
+  private static Map<String, Lifted> closeTransitiveFrees(Map<String, Lifted> lifted,
+      Map<String, Boolean> prelimPure) {
     Map<String, String> alias = new LinkedHashMap<>();
     for (Lifted l : lifted.values()) {
-      alias.put(l.localKey(), l.key());
+      alias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
     }
     // W24d: fellow callees per worker plus, for each caller->callee
     // edge, the names bound on every path to the call (intersection
@@ -1143,7 +1367,8 @@ final class JvmDirectWorkerLowering {
     for (Lifted l : lifted.values()) {
       Set<String> cs = new LinkedHashSet<>();
       Map<String, Set<String>> bounds = new LinkedHashMap<>();
-      collectFellowCalls(l.closure().body(), alias, lifted.keySet(), Set.of(), cs, bounds);
+      collectFellowCalls(l.closure().body(), alias, l.ownerKey(), lifted.keySet(), Set.of(), cs,
+          bounds);
       callees.put(l.key(), cs);
       edgeBound.put(l.key(), bounds);
       Set<String> fk = new LinkedHashSet<>();
@@ -1168,7 +1393,9 @@ final class JvmDirectWorkerLowering {
       for (Lifted l : lifted.values()) {
         LinkedHashMap<String, Rep> m = tf.get(l.key());
         for (String c : callees.getOrDefault(l.key(), Set.of())) {
-          if (isDeadJoin(lifted.get(c))) {
+          // W24e: impure callees contribute nothing (deopt edge); pure
+          // joins and helpers close transitively.
+          if (!Boolean.TRUE.equals(prelimPure.get(c))) {
             continue;
           }
           LinkedHashMap<String, Rep> cm = tf.get(c);
@@ -1179,7 +1406,8 @@ final class JvmDirectWorkerLowering {
             if (e.getKey().equals(l.localKey()) || e.getKey().equals(l.key())) {
               continue;
             }
-            if (alias.containsKey(e.getKey())) {
+            // W24e: scoped fellow-function check (same top owner only).
+            if (alias.containsKey(scopedLocalKey(l.ownerKey(), e.getKey()))) {
               continue;
             }
             // W24d: bound at every use site, so the internal call loads
@@ -1231,10 +1459,11 @@ final class JvmDirectWorkerLowering {
    * enclosing bound names, so the walk descends with the accumulated set.
    */
   private static void collectFellowCalls(Expr e, Map<String, String> alias,
-      Set<String> liftedKeys, Set<String> bound, Set<String> out,
+      String owner, Set<String> liftedKeys, Set<String> bound, Set<String> out,
       Map<String, Set<String>> edgeBound) {
     if (e instanceof App app) {
-      String key = alias.getOrDefault(app.fun().key(), app.fun().key());
+      String key =
+          alias.getOrDefault(scopedLocalKey(owner, app.fun().key()), app.fun().key());
       if (liftedKeys.contains(key)) {
         out.add(key);
         if (edgeBound.containsKey(key)) {
@@ -1252,14 +1481,14 @@ final class JvmDirectWorkerLowering {
       }
       for (var b : l.binds()) {
         if (b.rhs() instanceof Closure c) {
-          collectFellowCalls(c.body(), alias, liftedKeys, inner, out, edgeBound);
+          collectFellowCalls(c.body(), alias, owner, liftedKeys, inner, out, edgeBound);
         }
       }
-      collectFellowCalls(l.body(), alias, liftedKeys, inner, out, edgeBound);
+      collectFellowCalls(l.body(), alias, owner, liftedKeys, inner, out, edgeBound);
       return;
     }
     if (e instanceof CaseE c) {
-      collectFellowCalls(c.scrut(), alias, liftedKeys, bound, out, edgeBound);
+      collectFellowCalls(c.scrut(), alias, owner, liftedKeys, bound, out, edgeBound);
       Set<String> arm = new LinkedHashSet<>(bound);
       if (c.binder() != null && c.binder().id() != null) {
         arm.add(c.binder().id().key());
@@ -1271,12 +1500,12 @@ final class JvmDirectWorkerLowering {
             alt.add(b.id().key());
           }
         }
-        collectFellowCalls(a.rhs(), alias, liftedKeys, alt, out, edgeBound);
+        collectFellowCalls(a.rhs(), alias, owner, liftedKeys, alt, out, edgeBound);
       }
       return;
     }
     if (e instanceof TickE t) {
-      collectFellowCalls(t.body(), alias, liftedKeys, bound, out, edgeBound);
+      collectFellowCalls(t.body(), alias, owner, liftedKeys, bound, out, edgeBound);
     }
   }
 
@@ -1622,6 +1851,9 @@ final class JvmDirectWorkerLowering {
      */
     final Map<String, Rep> staticRefs;
 
+    /** W24e: top owner of the node under scan (for scoped alias lookup). */
+    String topOwner;
+
     Scan(Map<String, Closure> all, Map<String, Lifted> lifted, Map<String, String> alias,
         Map<String, Boolean> pureNow, Function<String, List<Rep>> conFields,
         Predicate<String> isTupleCon, Map<String, Rep> staticRefs) {
@@ -1667,8 +1899,12 @@ final class JvmDirectWorkerLowering {
     /**
      * W24b: resolve a callee name to its worker node: calls through a
      * lambda-lifted local's binding-site name mean the synthetic worker.
+     * W24e: scoped by the scanned node's top owner.
      */
     String resolve(String key) {
+      if (topOwner != null) {
+        return alias.getOrDefault(scopedLocalKey(topOwner, key), key);
+      }
       return alias.getOrDefault(key, key);
     }
 
@@ -1857,7 +2093,8 @@ final class JvmDirectWorkerLowering {
             }
             inner.put(b.binder().id().key(), b.binder().reps().get(0));
           } else if (b.rhs() instanceof Closure
-              && alias.containsKey(b.binder().id().key())) {
+              && topOwner != null
+              && alias.containsKey(scopedLocalKey(topOwner, b.binder().id().key()))) {
             continue;
           } else {
             return null;
@@ -2258,7 +2495,8 @@ final class JvmDirectWorkerLowering {
           scope.put(b.binder().id().key(), b.binder().reps().get(0));
           eval.add(b.binder().id().key());
         } else if (b.rhs() instanceof Closure
-            && alias.containsKey(b.binder().id().key())) {
+            && topOwner != null
+            && alias.containsKey(scopedLocalKey(topOwner, b.binder().id().key()))) {
           // W24b: a lambda-lifted loop/helper. Its body is checked as its
           // own node; calls resolve through the worker, so the name takes
           // no scope slot here.

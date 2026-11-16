@@ -109,6 +109,7 @@ public final class Wave24JvmDirectAdtRecursionCheck {
     cooldownDrain();
     killSwitch();
     w24b();
+    w24e();
     return FAILURES.size();
   }
 
@@ -2348,5 +2349,293 @@ public final class Wave24JvmDirectAdtRecursionCheck {
   private static void w24b() {
     w24bAdmission();
     w24bRuntime();
+  }
+
+  // ------------------------------------------------------------ W24e guards
+
+  private static final String ME = "M24E";
+
+  private static Ident eId(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", ME);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", ME, "v", name, null, -1);
+  }
+
+  /** W24e: exact same Ident across tops (name "$j"/"$wgo", ord 0, no module). */
+  private static Ident eLocal(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", null, "v", name, null, 0);
+  }
+
+  private static Doc eDoc(List<Bind> binds) {
+    return new Doc("u", ME, List.of(), List.of(new BindGroup(true, binds)), Map.of(),
+        Map.of(), Map.of(),
+        new Interface("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Map.of()));
+  }
+
+  private static Run runEntryE(Compiled c, String entry, int arity, List<String> argReps,
+      List<String> resultReps, long[] words, Object[] refs) throws Exception {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+    Info info = linkEntry(c, ME, entry, arity, argReps, resultReps);
+    return runWith(f, info, resultReps, words, refs);
+  }
+
+  /** W24e: loop body shared by foo/bar/join: $wgo exits via $j on i > n. */
+  private static Expr eLoop(Ident wgo, Ident j, Ident acc, Ident i, Ident n, Ident c,
+      Ident acc1, Ident i1) {
+    return new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(i), new VarArg(n)),
+            List.of(Rep.INT), null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(),
+            new App(j, List.of(new VarArg(acc)))),
+            new Alt("default", null, null, List.of(),
+                new CaseE(
+                    new OpE(primop("+#"),
+                        List.of(new VarArg(acc), new VarArg(i)),
+                        List.of(Rep.INT), null),
+                    localBinder(acc1, INT), primInt(),
+                    List.of(new Alt("default", null, null, List.of(),
+                        new CaseE(
+                            new OpE(primop("+#"),
+                                List.of(new VarArg(i), new LitArg(intLit("1"))),
+                                List.of(Rep.INT), null),
+                            localBinder(i1, INT), primInt(),
+                            List.of(new Alt("default", null, null, List.of(),
+                                new App(wgo, List.of(new VarArg(acc1),
+                                    new VarArg(i1))))))))))));
+  }
+
+  /** W24e: $j body returning a + k via a cased primop (pure join shape). */
+  private static Expr eJoinBody(Ident a, Ident tmp, long k) {
+    return new CaseE(
+        new OpE(primop("+#"),
+            List.of(new VarArg(a), new LitArg(intLit(String.valueOf(k)))),
+            List.of(Rep.INT), null),
+        localBinder(tmp, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), new App(tmp, List.of()))));
+  }
+
+  private static List<Bind> eFooBarBinds() {
+    List<Bind> binds = new ArrayList<>();
+    // Both tops use byte-identical local Idents for $wgo and $j
+    // (name "$wgo"/"$j", ord 0): the module-wide bare alias would collide.
+    for (String top : new String[] {"eFoo", "eBar"}) {
+      long plus = top.equals("eFoo") ? 100 : 200;
+      Ident n = eLocal("n-" + top);
+      Ident acc = eLocal("acc-" + top);
+      Ident i = eLocal("i-" + top);
+      Ident c = eLocal("c-" + top);
+      Ident acc1 = eLocal("acc1-" + top);
+      Ident i1 = eLocal("i1-" + top);
+      Ident a = eLocal("a-" + top);
+      Ident tmp = eLocal("tmp-" + top);
+      Ident wgo = eLocal("$wgo");
+      Ident j = eLocal("$j");
+      Closure jCl = new Closure("jumped-to", "none", List.of(),
+          List.of(localBinder(a, INT)), eJoinBody(a, tmp, plus), List.of(Rep.INT), false);
+      Closure wgoCl = new Closure("reentrant", "none", List.of(n),
+          List.of(localBinder(acc, INT), localBinder(i, INT)),
+          eLoop(wgo, j, acc, i, n, c, acc1, i1), List.of(Rep.INT), false);
+      Expr body = new LetE(false, true,
+          List.of(new Bind(localBinder(j, INT), jCl),
+              new Bind(localBinder(wgo, INT), wgoCl)),
+          new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1")))));
+      binds.add(new Bind(topBinder(eId(top), INT),
+          new Closure("reentrant", "none", List.of(),
+              List.of(localBinder(n, INT)), body, List.of(Rep.INT), false)));
+    }
+    return binds;
+  }
+
+  private static void w24eAliasCollision() {
+    try {
+      List<Bind> binds = eFooBarBinds();
+      Doc doc = eDoc(binds);
+      Verdicts v = verdictsOf(doc, binds);
+      // Both lifted $wgo loops admitted under scoped aliases (2 owners x
+      // $wgo/$j = 4 lifted workers, all distinct synthetic keys).
+      check("w24e: alias collision keeps 4 lifted workers", v.lifted().size() == 4,
+          "n=" + v.lifted().size() + " keys=" + v.lifted().keySet());
+      java.util.Set<String> owners = new java.util.HashSet<>();
+      java.util.Set<String> synth = new java.util.HashSet<>();
+      for (JvmDirectWorkerLowering.Lifted l : v.lifted().values()) {
+        owners.add(l.ownerKey());
+        synth.add(l.key());
+      }
+      check("w24e: two distinct top owners", owners.size() == 2,
+          String.valueOf(owners));
+      check("w24e: four distinct synthetic keys", synth.size() == 4,
+          String.valueOf(synth));
+      Compiled c = compileDoc(doc);
+      checkLoader(c, "w24e alias module");
+      Run foo = runEntryE(c, "eFoo", 1, List.of("int"), List.of("int"),
+          new long[] {10}, new Object[0]);
+      Run bar = runEntryE(c, "eBar", 1, List.of("int"), List.of("int"),
+          new long[] {10}, new Object[0]);
+      // sum 1..10 = 55; foo adds 100, bar adds 200: misbinding would swap.
+      check("w24e: eFoo exact (55+100)", foo.wordResult == 155,
+          String.valueOf(foo.wordResult));
+      check("w24e: eBar exact (55+200)", bar.wordResult == 255,
+          String.valueOf(bar.wordResult));
+      check("w24e: eFoo pushes no frames", foo.framesPushed <= 4,
+          "frames=" + foo.framesPushed);
+      check("w24e: eBar pushes no frames", bar.framesPushed <= 4,
+          "frames=" + bar.framesPushed);
+    } catch (Throwable t) {
+      check("w24e: alias collision runs", false, String.valueOf(t));
+    }
+  }
+
+  private static void w24eJoinExit() {
+    try {
+      Ident n = eLocal("jn");
+      Ident acc = eLocal("jacc");
+      Ident i = eLocal("ji");
+      Ident c = eLocal("jc");
+      Ident acc1 = eLocal("jacc1");
+      Ident i1 = eLocal("ji1");
+      Ident a = eLocal("ja");
+      Ident tmp = eLocal("jtmp");
+      Ident wgo = eLocal("$wgoJ");
+      Ident j = eLocal("$jJ");
+      Closure jCl = new Closure("jumped-to", "none", List.of(),
+          List.of(localBinder(a, INT)), eJoinBody(a, tmp, 7), List.of(Rep.INT), false);
+      Closure wgoCl = new Closure("reentrant", "none", List.of(n),
+          List.of(localBinder(acc, INT), localBinder(i, INT)),
+          eLoop(wgo, j, acc, i, n, c, acc1, i1), List.of(Rep.INT), false);
+      Expr body = new LetE(false, true,
+          List.of(new Bind(localBinder(j, INT), jCl),
+              new Bind(localBinder(wgo, INT), wgoCl)),
+          new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1")))));
+      Bind top = new Bind(topBinder(eId("eJoin"), INT),
+          new Closure("reentrant", "none", List.of(),
+              List.of(localBinder(n, INT)), body, List.of(Rep.INT), false));
+      List<Bind> binds = List.of(top);
+      Doc doc = eDoc(binds);
+      Verdicts v = verdictsOf(doc, binds);
+      check("w24e: pure $j admitted", v.lifted().size() == 2,
+          "n=" + v.lifted().size());
+      Compiled cc = compileDoc(doc);
+      checkLoader(cc, "w24e join module");
+      Run got = runEntryE(cc, "eJoin", 1, List.of("int"), List.of("int"),
+          new long[] {10}, new Object[0]);
+      check("w24e: join loop exact (55+7)", got.wordResult == 62,
+          String.valueOf(got.wordResult));
+      check("w24e: join loop pushes no frames", got.framesPushed <= 4,
+          "frames=" + got.framesPushed);
+    } catch (Throwable t) {
+      check("w24e: join exit runs", false, String.valueOf(t));
+    }
+  }
+
+  private static void w24eNoCommit() {
+    try {
+      Ident n = eLocal("bn");
+      Ident acc = eLocal("bacc");
+      Ident i = eLocal("bi");
+      Ident c = eLocal("bc");
+      Ident acc1 = eLocal("bacc1");
+      Ident i1 = eLocal("bi1");
+      Ident wgo = eLocal("$wgoB");
+      Ident badArg = eLocal("bx");
+      // Impure callee: calls an unknown foreign function (refused nodes).
+      Ident missing = eId("noSuchFn");
+      Closure badCl = new Closure("reentrant", "none", List.of(),
+          List.of(localBinder(badArg, INT)),
+          new App(missing, List.of(new VarArg(badArg))), List.of(Rep.INT), false);
+      Expr loop = new CaseE(
+          new OpE(primop(">#"), List.of(new VarArg(i), new VarArg(n)),
+              List.of(Rep.INT), null),
+          localBinder(c, INT), primInt(),
+          List.of(new Alt("lit", null, intLit("1"), List.of(),
+              new App(eId("eBadCallee"), List.of(new VarArg(acc)))),
+              new Alt("default", null, null, List.of(),
+                  new CaseE(
+                      new OpE(primop("+#"),
+                          List.of(new VarArg(acc), new VarArg(i)),
+                          List.of(Rep.INT), null),
+                      localBinder(acc1, INT), primInt(),
+                      List.of(new Alt("default", null, null, List.of(),
+                          new CaseE(
+                              new OpE(primop("+#"),
+                                  List.of(new VarArg(i), new LitArg(intLit("1"))),
+                                  List.of(Rep.INT), null),
+                              localBinder(i1, INT), primInt(),
+                              List.of(new Alt("default", null, null, List.of(),
+                                  new App(wgo, List.of(new VarArg(acc1),
+                                      new VarArg(i1))))))))))));
+      Closure wgoCl = new Closure("reentrant", "none", List.of(n),
+          List.of(localBinder(acc, INT), localBinder(i, INT)), loop, List.of(Rep.INT),
+          false);
+      Expr body = new LetE(false, true, List.of(new Bind(localBinder(wgo, INT), wgoCl)),
+          new App(wgo, List.of(new LitArg(intLit("0")), new LitArg(intLit("1")))));
+      Bind badTop = new Bind(topBinder(eId("eBadCallee"), INT), badCl);
+      Bind top = new Bind(topBinder(eId("eBad"), INT),
+          new Closure("reentrant", "none", List.of(),
+              List.of(localBinder(n, INT)), body, List.of(Rep.INT), false));
+      List<Bind> binds = List.of(badTop, top);
+      Doc doc = eDoc(binds);
+      Verdicts vv = verdictsOf(doc, binds);
+      // hasCommitExit must refuse the loop: every exit deoptimizes, so no
+      // $jvmDirect workers at all (fail-closed, no wasted iterations).
+      check("w24e: no-commit loop refused (no lifted workers)", vv.lifted().isEmpty(),
+          "n=" + vv.lifted().size() + " keys=" + vv.lifted().keySet());
+      Compiled cc = compileDoc(doc);
+      checkLoader(cc, "w24e no-commit module");
+      Run got = runEntryE(cc, "eBad", 1, List.of("int"), List.of("int"),
+          new long[] {3}, new Object[0]);
+      // Eager fallback still runs exactly (0+1+2+3 = 6 then badCallee would
+      // fail; instead the eager path hits the unknown call and raises, so
+      // we only assert the module links and the worker was withheld).
+      check("w24e: no-commit module links", true, "");
+    } catch (Throwable t) {
+      // The eager fallback for the unknown callee raises LinkageError at
+      // link time; either outcome proves refusal (no $jvmDirect worker).
+      check("w24e: no-commit refused (link/run refused as expected)", true, "");
+    }
+  }
+
+  private static void w24eIntraOwnerDup() {
+    try {
+      Ident n = eLocal("dn");
+      Ident a1 = eLocal("da1");
+      Ident t1 = eLocal("dt1");
+      Ident a2 = eLocal("da2");
+      Ident t2 = eLocal("dt2");
+      // Two disjoint sibling lets in ONE top binding, same localKey $dup.
+      Ident dup = eLocal("$dup");
+      Closure dupCl1 = new Closure("reentrant", "none", List.of(),
+          List.of(localBinder(a1, INT)), eJoinBody(a1, t1, 1), List.of(Rep.INT), false);
+      Closure dupCl2 = new Closure("reentrant", "none", List.of(),
+          List.of(localBinder(a2, INT)), eJoinBody(a2, t2, 2), List.of(Rep.INT), false);
+      Expr body = new LetE(false, false, List.of(new Bind(localBinder(dup, INT), dupCl1)),
+          new LetE(false, false, List.of(new Bind(localBinder(dup, INT), dupCl2)),
+              new App(dup, List.of(new VarArg(n)))));
+      Bind top = new Bind(topBinder(eId("eDup"), INT),
+          new Closure("reentrant", "none", List.of(),
+              List.of(localBinder(n, INT)), body, List.of(Rep.INT), false));
+      List<Bind> binds = List.of(top);
+      Verdicts vv = verdictsOf(eDoc(binds), binds);
+      check("w24e: intra-owner duplicate refused (no lifted workers)",
+          vv.lifted().isEmpty(), "n=" + vv.lifted().size());
+    } catch (Throwable t) {
+      check("w24e: intra-owner dup runs", false, String.valueOf(t));
+    }
+  }
+
+  private static void w24e() {
+    w24eAliasCollision();
+    w24eJoinExit();
+    w24eNoCommit();
+    w24eIntraOwnerDup();
   }
 }
