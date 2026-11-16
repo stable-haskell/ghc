@@ -702,7 +702,7 @@ final class JvmDirectWorkerLowering {
     // path that returns a value or tail-calls an admitted helper/join that
     // commits). Loops whose every exit deoptimizes can never commit and
     // would only burn iterations before aborting (O(N^2) re-entry risk).
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias);
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -721,7 +721,7 @@ final class JvmDirectWorkerLowering {
   private static void enforceCommitExits(Map<String, Closure> all,
       Map<String, Lifted> lifted, Map<String, Set<String>> succ, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
-      Map<String, String> alias) {
+      Map<String, String> alias, Map<String, Boolean> cyclic) {
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -729,21 +729,10 @@ final class JvmDirectWorkerLowering {
         if (!Boolean.TRUE.equals(rec.get(k))) {
           continue;
         }
-        boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
-        Lifted lk = lifted.get(k);
-        boolean recursive = selfLoop || (lk != null && lk.selfRec());
-        if (!recursive) {
-          // Multi-node SCC recursion: any admitted callee edge back.
-          for (String t : succ.getOrDefault(k, Set.of())) {
-            if (!t.equals(k) && Boolean.TRUE.equals(rec.get(t))
-                && succ.getOrDefault(t, Set.of()).contains(k)) {
-              recursive = true;
-              break;
-            }
-          }
-          if (!recursive) {
-            continue;
-          }
+        // W24e: Tarjan cyclicity (self-loop or any multi-node SCC —
+        // pairwise edge checks miss 3+ cycles, so use the SCC map).
+        if (!Boolean.TRUE.equals(cyclic.get(k))) {
+          continue;
         }
         if (!hasCommitExit(k, all, lifted, alias, rec, pureVerdicts, pureCalled,
             new HashSet<>())) {
@@ -763,9 +752,7 @@ final class JvmDirectWorkerLowering {
             if (!Boolean.TRUE.equals(rec.get(k))) {
               continue;
             }
-            boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
-            Lifted lk = lifted.get(k);
-            if (selfLoop || (lk != null && lk.selfRec())) {
+            if (Boolean.TRUE.equals(cyclic.get(k))) {
               continue;
             }
             boolean fromAdmitted = false;
@@ -776,12 +763,9 @@ final class JvmDirectWorkerLowering {
                 break;
               }
             }
-            // Top-level cyclic roots with no admitted caller stay only if
-            // they were seeded as roots; helpers without callers drop.
-            // Lifted helpers always need an admitted caller; top-level
-            // members keep their rooted admission (checked via selfLoop
-            // above for the single-node case, multi-node roots are rare
-            // here and stay conservative: keep when no caller info).
+            // Helpers without callers drop. Lifted helpers always need an
+            // admitted caller; cyclic members (roots or SCC loops) keep
+            // their admission per the check above.
             if (!fromAdmitted && lifted.containsKey(k)) {
               rec.put(k, false);
               orphanChanged = true;
@@ -933,7 +917,7 @@ final class JvmDirectWorkerLowering {
     // W24c: same dead-dispatch guard as the rooted path (lifted loops
     // with scrutinee deopts refuse identically).
     validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias);
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
