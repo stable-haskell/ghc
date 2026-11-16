@@ -50,9 +50,13 @@ public final class BenchLauncher {
 
     String dest = System.getProperty(METRICS_PROPERTY);
     if (dest != null && !dest.isBlank()) {
+      // Collected at process exit, after JarMain.run completes: zero
+      // runtime overhead during the benchmark. Reflection only, so this
+      // launcher keeps no compile-time dependency on RTS internals.
       writeSidecar(Path.of(dest).toAbsolutePath(), entryNanos, uptimeMillis,
           before, after, gcBefore, gcAfter, exitNanos, status,
-          imageId(entryNanos), System.getProperty("ghcjvm.reexec.xrs"));
+          imageId(entryNanos), System.getProperty("ghcjvm.reexec.xrs"),
+          readSwitchPointsJson(), readSpeculationCounts());
     }
     Main.flushLibcStdioForProcessExit();
     System.out.flush();
@@ -139,10 +143,98 @@ public final class BenchLauncher {
     return out;
   }
 
+  /**
+   * Best-effort {@code RtsSwitchPoints} state as a JSON object literal,
+   * or {@code null} when the class or its predicates are unavailable.
+   *
+   * <p>Reflection only ({@code Class.forName}) so this launcher keeps
+   * zero compile-time references to RTS internals; invoked once at
+   * process exit, never on the benchmark hot path.
+   */
+  private static String readSwitchPointsJson() {
+    try {
+      Class<?> cls = Class.forName("ghcjvm.rts.RtsSwitchPoints");
+      String[] methods = {
+        "isSingleCapability", "isNoPinOrShrink", "isNoCompactRegions",
+        "isNoPrompts", "isNoAsyncThrow", "isSingleFiberUnbounded",
+      };
+      String[] keys = {
+        "single_capability", "no_pin_or_shrink", "no_compact_regions",
+        "no_prompts", "no_async_throw", "single_fiber_unbounded",
+      };
+      StringBuilder sb = new StringBuilder(128);
+      sb.append('{');
+      for (int i = 0; i < methods.length; i++) {
+        Object value = cls.getMethod(methods[i]).invoke(null);
+        if (i > 0) sb.append(',');
+        sb.append('"').append(keys[i]).append("\":")
+            .append(Boolean.TRUE.equals(value) ? "true" : "false");
+      }
+      sb.append('}');
+      return sb.toString();
+    } catch (Throwable _) {
+      return null;
+    }
+  }
+
+  /**
+   * Best-effort {@code [attempts, successes, aborts]} speculation totals,
+   * or {@code null} when {@code SpeculationProfiler} is unavailable.
+   *
+   * <p>Sums {@code attempts=X successes=Y aborts=Z} across every
+   * {@code SpeculationProfiler.snapshot()} entry, plus an optional
+   * {@code JvmDirectSupport.enters()/commits()/aborts()} probe when that
+   * class ever exposes those static methods. Reflection only; invoked
+   * once at process exit.
+   */
+  private static long[] readSpeculationCounts() {
+    long attempts = 0L;
+    long successes = 0L;
+    long aborts = 0L;
+    try {
+      Class<?> cls = Class.forName("ghcjvm.rts.SpeculationProfiler");
+      @SuppressWarnings("unchecked")
+      java.util.Map<String, String> snapshot =
+          (java.util.Map<String, String>) cls.getMethod("snapshot").invoke(null);
+      if (snapshot == null) return null;
+      for (String record : snapshot.values()) {
+        if (record == null) continue;
+        for (String part : record.split("\\s+")) {
+          int eq = part.indexOf('=');
+          if (eq < 0) continue;
+          String key = part.substring(0, eq);
+          long value;
+          try {
+            value = Long.parseLong(part.substring(eq + 1));
+          } catch (NumberFormatException bad) {
+            continue;
+          }
+          if (value < 0) continue;
+          if (key.equals("attempts")) attempts += value;
+          else if (key.equals("successes")) successes += value;
+          else if (key.equals("aborts")) aborts += value;
+        }
+      }
+    } catch (Throwable _) {
+      return null;
+    }
+    // Optional future probe: JvmDirectSupport.enters()/commits()/aborts().
+    try {
+      Class<?> direct = Class.forName("ghcjvm.rts.JvmDirectSupport");
+      attempts += ((Number) direct.getMethod("enters").invoke(null)).longValue();
+      successes += ((Number) direct.getMethod("commits").invoke(null)).longValue();
+      aborts += ((Number) direct.getMethod("aborts").invoke(null)).longValue();
+    } catch (Throwable _) {
+      // Absent on this RTS build: SpeculationProfiler totals stand alone.
+    }
+    return new long[] {attempts, successes, aborts};
+  }
+
   private static void writeSidecar(Path dest, long entryNanos, Long uptimeMillis,
       AllocSnapshot before, AllocSnapshot after, List<GcSnapshot> gcBefore,
       List<GcSnapshot> gcAfter, long exitNanos, int status,
-      String imageId, String reexecXrs) {
+      String imageId, String reexecXrs,
+      String switchPointsJson, long[] speculation) {
     StringBuilder sb = new StringBuilder(1024);
     sb.append('{');
     jsonField(sb, "clock_domain", "\"java-nanotime\"", true);
@@ -165,7 +257,7 @@ public final class BenchLauncher {
     jsonField(sb, "total_alloc_delta_bytes",
         (before.totalBytes == null || after.totalBytes == null)
             ? "null" : Long.toString(after.totalBytes - before.totalBytes), false);
-    sb.append("\"gc\":[");
+    sb.append(",\"gc\":[");
     for (int i = 0; i < gcAfter.size(); i++) {
       GcSnapshot a = gcAfter.get(i);
       GcSnapshot b = findGc(gcBefore, a.name);
@@ -179,7 +271,15 @@ public final class BenchLauncher {
         .append(",\"delta_count\":").append(dCount)
         .append(",\"delta_time_ms\":").append(dTime).append('}');
     }
-    sb.append("],");
+    sb.append("]");
+    jsonField(sb, "switch_points",
+        switchPointsJson == null ? "null" : switchPointsJson, false);
+    jsonField(sb, "spec_attempts",
+        speculation == null ? "null" : Long.toString(speculation[0]), false);
+    jsonField(sb, "spec_successes",
+        speculation == null ? "null" : Long.toString(speculation[1]), false);
+    jsonField(sb, "spec_aborts",
+        speculation == null ? "null" : Long.toString(speculation[2]), false);
     jsonField(sb, "exit_status", Integer.toString(status), false);
     sb.append("}\n");
     try {

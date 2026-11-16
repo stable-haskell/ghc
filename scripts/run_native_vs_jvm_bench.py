@@ -1204,11 +1204,37 @@ def effective_jvm_flags(
     return argv[1:argv.index("-jar")]
 
 
+def bench_metrics_property(path: Path | str | None) -> list[str]:
+    """Fail-closed ``-Dghcjvm.bench.metrics=...`` flag for one fork.
+
+    Returns ``[]`` when no sidecar path is requested. The value is an
+    absolute path with no whitespace/NUL/newline characters (rejected
+    with ValueError otherwise); plain benchmark jars ignore the unknown
+    property, while ``BenchLauncher`` appends one JSON record per run.
+    """
+    if path is None:
+        return []
+    text = str(Path(path).absolute())
+    if (
+        not text
+        or "\0" in text
+        or "\n" in text
+        or "\r" in text
+        or any(c.isspace() for c in text)
+    ):
+        raise ValueError(
+            "run_native_vs_jvm_bench: refusing bench metrics path "
+            f"with whitespace/control characters: {path!r}"
+        )
+    return [f"-Dghcjvm.bench.metrics={text}"]
+
+
 def jvm_runtime_argv(
     java: str, program: Path, profile: str,
     *, tmpdir: Path | str | None = None,
     jvm_extra_flags: list[str] | None = None,
     aot: tuple | None = None,
+    bench_metrics_path: Path | str | None = None,
 ) -> list[str]:
     """Launch argv for a JVM program JAR under the campaign profile.
 
@@ -1245,6 +1271,9 @@ def jvm_runtime_argv(
     ]
     if tmpdir is not None:
         argv.append(f"-Djava.io.tmpdir={Path(tmpdir).resolve()}")
+    # BenchLauncher sidecar destination (ignored by plain program jars);
+    # a JVM flag, never a program arg.
+    argv += bench_metrics_property(bench_metrics_path)
     argv += [
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
@@ -1391,6 +1420,7 @@ def run_warm_cell(
     profile: str = "native",
     jvm_extra_flags: list[str] | None = None,
     aot: tuple | None = None,
+    bench_metrics_path: Path | str | None = None,
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -1406,6 +1436,7 @@ def run_warm_cell(
         argv = jvm_runtime_argv(
             java, program, profile, tmpdir=jvm_tmp,
             jvm_extra_flags=jvm_extra_flags, aot=aot,
+            bench_metrics_path=bench_metrics_path,
         )
     argv += [
         f"--seed={seed_base}",
@@ -1517,6 +1548,187 @@ def _fork_load_values(samples: list) -> list[float]:
     return loads
 
 
+def _sidecar_count(value: object) -> int | float | None:
+    """Non-negative finite sidecar counter, else None (bools excluded)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    if (
+        isinstance(value, float)
+        and math.isfinite(value)
+        and value >= 0
+    ):
+        return value
+    return None
+
+
+def _sidecar_number(value: object) -> float | None:
+    """Finite sidecar gauge value as float, else None (bools excluded)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def parse_bench_metrics_sidecar(path: Path | str) -> dict:
+    """Parse one ``BenchLauncher`` sidecar JSONL file.
+
+    Returns the last valid JSON object record (sidecar files hold one
+    record per run), or ``{}`` when the file is absent, unreadable, or
+    holds no valid record. Never raises: a missing sidecar means the
+    fork did not run through ``BenchLauncher``, not a failure.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    record: dict = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(obj, dict):
+            record = obj
+    return record
+
+
+def _sidecar_alloc_bytes(metrics: dict) -> float | None:
+    """Carrier allocation delta from sidecar spellings (new, then old)."""
+    value = _sidecar_number(metrics.get("carrier_alloc_delta_bytes"))
+    if value is None:
+        value = _sidecar_number(metrics.get("alloc_bytes"))
+    return value
+
+
+def _sidecar_single_fiber(metrics: dict) -> bool | None:
+    """``single_fiber_unbounded`` from sidecar spellings, else None."""
+    switch = metrics.get("switch_points")
+    if isinstance(switch, dict):
+        flag = switch.get("single_fiber_unbounded")
+        if isinstance(flag, bool):
+            return flag
+    flag = metrics.get("sp_single_fiber_unbounded")
+    return flag if isinstance(flag, bool) else None
+
+
+def detect_sidecar_anomalies(
+    metrics: dict,
+    *,
+    expect_single_fiber: bool = False,
+    baseline_alloc_bytes: int | None = None,
+) -> list[str]:
+    """Flag silent-regression anomalies in sidecar telemetry.
+
+    Checks ``SPECULATION_ABORT_STORM`` (``spec_attempts >= 10_000`` with
+    ``spec_aborts / spec_attempts > 0.50``), ``SWITCHPOINT_SINGLE_FIBER_
+    INVALIDATED`` (``expect_single_fiber`` but the unbounded-fiber
+    switch point reads ``False``), and ``ALLOCATION_SPIKE`` (carrier
+    allocation above ``baseline_alloc_bytes * 1.25`` with a ``>= 65536``
+    byte baseline). Returns the anomaly tokens (possibly empty); never
+    raises on missing or malformed telemetry.
+    """
+    anomalies: list[str] = []
+    if not isinstance(metrics, dict):
+        return anomalies
+    attempts = _sidecar_count(metrics.get("spec_attempts"))
+    aborts = _sidecar_count(metrics.get("spec_aborts"))
+    if (
+        attempts is not None
+        and aborts is not None
+        and attempts >= 10_000
+        and attempts > 0
+        and aborts / attempts > 0.50
+    ):
+        anomalies.append(
+            "SPECULATION_ABORT_STORM: "
+            f"{aborts:g}/{attempts:g} "
+            f"({aborts / attempts * 100.0:.1f}%) aborts"
+        )
+    if expect_single_fiber and _sidecar_single_fiber(metrics) is False:
+        anomalies.append(
+            "SWITCHPOINT_SINGLE_FIBER_INVALIDATED: "
+            "single_fiber_unbounded is False"
+        )
+    alloc = _sidecar_alloc_bytes(metrics)
+    baseline = _sidecar_number(baseline_alloc_bytes)
+    if (
+        alloc is not None
+        and baseline is not None
+        and baseline >= 65536
+        and alloc > baseline * 1.25
+    ):
+        anomalies.append(
+            f"ALLOCATION_SPIKE: {alloc:g} > 1.25 * baseline {baseline:g}"
+        )
+    return anomalies
+
+
+def aggregate_sidecar_metrics(records: list[dict]) -> dict:
+    """Aggregate per-fork sidecar records onto one summary cell.
+
+    ``alloc_bytes`` is the median carrier delta across reporting forks;
+    speculation counters sum; ``sp_single_fiber_unbounded`` is the
+    conjunction of reporting forks (``None`` when none reported);
+    ``anomalies`` unions per-fork ``detect_sidecar_anomalies`` findings.
+    Missing telemetry yields ``None`` fields and no anomalies (never a
+    fabricated zero).
+    """
+    allocs: list[float] = []
+    attempts_total = 0
+    aborts_total = 0
+    saw_spec = False
+    fiber_flags: list[bool] = []
+    anomalies: list[str] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        alloc = _sidecar_alloc_bytes(record)
+        if alloc is not None:
+            allocs.append(alloc)
+        attempts = _sidecar_count(record.get("spec_attempts"))
+        aborts = _sidecar_count(record.get("spec_aborts"))
+        if attempts is not None or aborts is not None:
+            saw_spec = True
+            attempts_total += attempts or 0
+            aborts_total += aborts or 0
+        flag = _sidecar_single_fiber(record)
+        if flag is not None:
+            fiber_flags.append(flag)
+        for anomaly in detect_sidecar_anomalies(record):
+            if anomaly not in anomalies:
+                anomalies.append(anomaly)
+    allocs_sorted = sorted(allocs)
+    if allocs_sorted:
+        mid = len(allocs_sorted) // 2
+        if len(allocs_sorted) % 2:
+            alloc_median: float | None = allocs_sorted[mid]
+        else:
+            alloc_median = (
+                allocs_sorted[mid - 1] + allocs_sorted[mid]) / 2.0
+    else:
+        alloc_median = None
+    fiber_flag = all(fiber_flags) if fiber_flags else None
+    aggregate = {
+        "alloc_bytes": alloc_median,
+        "spec_attempts": attempts_total if saw_spec else None,
+        "spec_aborts": aborts_total if saw_spec else None,
+        "sp_single_fiber_unbounded": fiber_flag,
+    }
+    # Cross-fork slow-burn storms: re-check the summed totals (a fork
+    # under the per-fork evidence mass can still storm in aggregate).
+    for anomaly in detect_sidecar_anomalies(aggregate):
+        if anomaly not in anomalies:
+            anomalies.append(anomaly)
+    aggregate["anomalies"] = anomalies
+    return aggregate
+
+
 def summarize_cells(
     samples_by_cell: dict[str, dict[str, list]],
     cell_meta: dict[str, dict],
@@ -1524,6 +1736,7 @@ def summarize_cells(
     threshold: float,
     jfr_threshold: float,
     runtimes: tuple[str, ...] | list[str] | None = None,
+    sidecar_by_cell: dict[tuple[str, str], dict] | None = None,
 ) -> list[dict]:
     """Paired-block ratios, bootstrap CIs, and materiality labels (Section 7).
 
@@ -1675,6 +1888,18 @@ def summarize_cells(
                             ratio, ci_lo, ci_hi, threshold=jfr_threshold
                         ),
                     )
+            if sidecar_by_cell is not None:
+                sidecar = sidecar_by_cell.get((key, jvm_runtime))
+                if isinstance(sidecar, dict):
+                    cell.update(
+                        alloc_bytes=sidecar.get("alloc_bytes"),
+                        spec_attempts=sidecar.get("spec_attempts"),
+                        spec_aborts=sidecar.get("spec_aborts"),
+                        sp_single_fiber_unbounded=sidecar.get(
+                            "sp_single_fiber_unbounded"),
+                        anomalies=list(
+                            sidecar.get("anomalies") or []),
+                    )
             cells.append(cell)
     return cells
 
@@ -1738,6 +1963,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-manifest", type=Path, default=None)
     parser.add_argument("--jfr", action="store_true")
     parser.add_argument("--jfr-threshold", type=float, default=DEFAULT_JFR_THRESHOLD)
+    parser.add_argument("--collect-sidecar-metrics", action="store_true",
+                        default=False,
+                        help="pass -Dghcjvm.bench.metrics=<per-fork-tmp> on "
+                        "every JVM fork and aggregate any emitted "
+                        "BenchLauncher sidecar (alloc_bytes, "
+                        "spec_attempts/aborts, "
+                        "sp_single_fiber_unbounded, anomalies) onto the "
+                        "summary cell")
     parser.add_argument("--perf", action="store_true")
     parser.add_argument("--json", type=Path, default=None)
     parser.add_argument("--compare", type=Path, default=None)
@@ -2774,6 +3007,9 @@ def main(argv: list[str] | None = None) -> int:
     programs: dict[str, Path] = {}
     calibrated: dict[str, dict] = {}
     campaign_loads: list[float] = []
+    # Per-fork BenchLauncher sidecar records keyed (cell_key, runtime):
+    # (benchmark:variant:mode:opt, jvm_runtime) -> [record, ...].
+    sidecar_records: dict[tuple[str, str], list[dict]] = {}
     ncpu = os.cpu_count()
     reuse_live_means: dict[str, float | None] = {}
 
@@ -2917,6 +3153,17 @@ def main(argv: list[str] | None = None) -> int:
                             (seed_base + 104729 * fork) % 2147483646
                         )
                         fork_label = f"{prep['label']}-fork{fork}"
+                        sidecar_path = None
+                        if (
+                            args.collect_sidecar_metrics
+                            and runtime != "native"
+                        ):
+                            sidecar_dir = out / "sidecar"
+                            sidecar_dir.mkdir(
+                                parents=True, exist_ok=True)
+                            sidecar_path = (
+                                sidecar_dir / f"{fork_label}.jsonl"
+                            )
                         records, diagnostics = run_warm_cell(
                             cell, runtime=runtime,
                             program=prep["program"],
@@ -2929,11 +3176,16 @@ def main(argv: list[str] | None = None) -> int:
                             profile=args.profile,
                             jvm_extra_flags=jvm_extra_flags,
                             aot=suite_aot,
+                            bench_metrics_path=sidecar_path,
                         )
                         load = host_loadavg_1m()
                         if load is not None:
                             campaign_loads.append(load)
                         collected[runtime] = (records, diagnostics, load)
+                        if sidecar_path is not None:
+                            sidecar_records.setdefault(
+                                (ck, runtime), []).append(
+                                parse_bench_metrics_sidecar(sidecar_path))
                     # Oracles run after every runtime in the fork has
                     # executed (native first), so odd forks — where a JVM
                     # runtime executes before native — pair byte-exactly.
@@ -3044,16 +3296,28 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         if runtime == "native":
                             base_argv = [str(prep["program"])]
+                            cold_sidecar_path = None
                         else:
                             fork_tmp = ensure_private_jvm_tmpdir(
                                 out,
                                 f"jvm-tmp-{cell['id']}-{cell['variant']}-cold",
                             )
+                            cold_sidecar_path = None
+                            if args.collect_sidecar_metrics:
+                                cold_sidecar_dir = out / "sidecar"
+                                cold_sidecar_dir.mkdir(
+                                    parents=True, exist_ok=True)
+                                cold_sidecar_path = (
+                                    cold_sidecar_dir
+                                    / f"{cell['id']}-{cell['variant']}-"
+                                    f"{runtime}-{mode}-fork{fork}.jsonl"
+                                )
                             base_argv = jvm_runtime_argv(
                                 args.java, prep["program"], args.profile,
                                 tmpdir=fork_tmp,
                                 jvm_extra_flags=jvm_extra_flags,
                                 aot=suite_aot,
+                                bench_metrics_path=cold_sidecar_path,
                             )
                         sample_rec = run_cold_fork(
                             cell, runtime=runtime, base_argv=base_argv,
@@ -3065,6 +3329,11 @@ def main(argv: list[str] | None = None) -> int:
                         if load is not None:
                             campaign_loads.append(load)
                         collected_cold[runtime] = (sample_rec, load)
+                        if cold_sidecar_path is not None:
+                            sidecar_records.setdefault(
+                                (ck, runtime), []).append(
+                                parse_bench_metrics_sidecar(
+                                    cold_sidecar_path))
                     # Oracles run after every runtime in the fork has
                     # executed (native first), so odd forks — where a JVM
                     # runtime executes before native — pair byte-exactly.
@@ -3283,6 +3552,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.reuse_native_from is not None
         else None
     )
+    sidecar_by_cell: dict[tuple[str, str], dict] = {}
+    if args.collect_sidecar_metrics:
+        for sidecar_key, records in sidecar_records.items():
+            if records:
+                sidecar_by_cell[sidecar_key] = aggregate_sidecar_metrics(
+                    records)
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
@@ -3310,7 +3585,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "cells": summarize_cells(flat, cell_meta, threshold=0.05,
                                  jfr_threshold=args.jfr_threshold,
-                                 runtimes=active_jvm),
+                                 runtimes=active_jvm,
+                                 sidecar_by_cell=sidecar_by_cell),
     }
     if reuse_native is not None:
         for cell_summary in summary["cells"]:

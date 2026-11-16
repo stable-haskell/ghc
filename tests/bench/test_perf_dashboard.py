@@ -4164,5 +4164,533 @@ class WaveHostConsistencyTests(unittest.TestCase):
             dash._canonical_wave_host(history), self.DARWIN3)
 
 
+def _warm_cell(ratio: float, jvm_ms: float | None,
+               native_ms: float = 1.0) -> dict:
+    """Snapshot cell with a warm ratio (``jvm_ms=None`` omits the gauge)."""
+    cell: dict = {
+        "native_warm_ms": native_ms,
+        "warm_ratio": ratio,
+        "log10_warm_ratio": math.log10(ratio),
+        "native_cold_ms": None,
+        "jvm_cold_ms": None,
+        "cold_ratio": None,
+    }
+    cell["jvm_warm_ms"] = jvm_ms
+    return cell
+
+
+def _snap_with_cells(cells: dict, snap_id: str = "s-new") -> dict:
+    return {"id": snap_id, "method": {}, "cells": cells}
+
+
+class CollateralWarmGeomeanTests(unittest.TestCase):
+    """Paired warm-geomean collateral cap (default ``+2%``)."""
+
+    def test_rejects_warm_geomean_regression(self) -> None:
+        ref = _snap_with_cells({
+            "a:default": _warm_cell(20.0, 20.0),
+            "b:default": _warm_cell(20.0, 20.0),
+        }, "s-ref")
+        new = _snap_with_cells({
+            "a:default": _warm_cell(20.6, 20.6),
+            "b:default": _warm_cell(20.6, 20.6),
+        }, "s-new")
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(
+                new, ref, max_warm_geomean_regression_pct=2.0)
+        message = str(ctx.exception)
+        self.assertIn("warm geomean collateral regression", message)
+        self.assertIn("+3.00% > max +2.00%", message)
+
+    def test_accepts_improvement_and_small_drift(self) -> None:
+        ref = _snap_with_cells({
+            "a:default": _warm_cell(20.0, 20.0),
+            "b:default": _warm_cell(20.0, 20.0),
+        }, "s-ref")
+        # +1.5% drift stays under the +2% cap.
+        new = _snap_with_cells({
+            "a:default": _warm_cell(20.3, 20.3),
+            "b:default": _warm_cell(20.3, 20.3),
+        }, "s-new")
+        dash.verify_wave_claims(
+            new, ref, max_warm_geomean_regression_pct=2.0)
+        # Improvements never trip the cap.
+        better = _snap_with_cells({
+            "a:default": _warm_cell(16.0, 16.0),
+            "b:default": _warm_cell(16.0, 16.0),
+        }, "s-new")
+        dash.verify_wave_claims(
+            better, ref, max_warm_geomean_regression_pct=2.0)
+
+    def test_unpaired_cells_do_not_trip(self) -> None:
+        # No common paired warm cells: nothing to compare, no failure.
+        ref = _snap_with_cells(
+            {"a:default": _warm_cell(20.0, 20.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"b:default": _warm_cell(40.0, 40.0)}, "s-new")
+        dash.verify_wave_claims(
+            new, ref, max_warm_geomean_regression_pct=2.0)
+
+    def test_invalid_caps_rejected(self) -> None:
+        ref = _snap_with_cells(
+            {"a:default": _warm_cell(20.0, 20.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"a:default": _warm_cell(20.0, 20.0)}, "s-new")
+        for bad in (-1.0, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError, msg=f"cap={bad!r}"):
+                dash.verify_wave_claims(
+                    new, ref, max_warm_geomean_regression_pct=bad)
+
+
+class CollateralColdGeomeanTests(unittest.TestCase):
+    """Paired cold-geomean collateral cap (default ``+5%``)."""
+
+    def _cold_cell(self, ratio: float, jvm_ms: float) -> dict:
+        return {"native_cold_ms": 1.0, "jvm_cold_ms": jvm_ms,
+                "cold_ratio": ratio, "warm_ratio": None,
+                "native_warm_ms": None, "jvm_warm_ms": None}
+
+    def test_rejects_cold_geomean_regression(self) -> None:
+        ref = _snap_with_cells(
+            {"tak:default": self._cold_cell(10.0, 100.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"tak:default": self._cold_cell(10.8, 108.0)}, "s-new")
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(
+                new, ref, max_cold_geomean_regression_pct=5.0)
+        message = str(ctx.exception)
+        self.assertIn("cold geomean collateral regression", message)
+        self.assertIn("+8.00% > max +5.00%", message)
+
+    def test_accepts_small_cold_drift(self) -> None:
+        ref = _snap_with_cells(
+            {"tak:default": self._cold_cell(10.0, 100.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"tak:default": self._cold_cell(10.3, 103.0)}, "s-new")
+        dash.verify_wave_claims(
+            new, ref, max_cold_geomean_regression_pct=5.0)
+
+    def test_no_paired_cold_cells_skips(self) -> None:
+        ref = _snap_with_cells(
+            {"tak:default": self._cold_cell(10.0, 100.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"other:default": self._cold_cell(99.0, 990.0)}, "s-new")
+        dash.verify_wave_claims(
+            new, ref, max_cold_geomean_regression_pct=5.0)
+
+
+class CollateralCellCapTests(unittest.TestCase):
+    """Per-cell warm collateral cap (default ``+25%``, ``>= 5ms``)."""
+
+    def _cells(self, ratio: float, jvm_ms: float | None) -> dict:
+        return {"id": "s", "method": {}, "cells": {
+            "tak:default": _warm_cell(ratio, jvm_ms, native_ms=1.0),
+        }}
+
+    def test_rejects_cell_regression(self) -> None:
+        ref = self._cells(20.0, 10.0)
+        new = self._cells(28.0, 14.0)  # +40% ratio, +40% jvm_ms
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(
+                new, ref, max_cell_regression_pct=25.0)
+        message = str(ctx.exception)
+        self.assertIn("per-cell warm collateral regression", message)
+        self.assertIn("tak:default", message)
+        self.assertIn("--allow-cell-regression", message)
+
+    def test_native_denominator_noise_does_not_trip(self) -> None:
+        # Ratio up 40% but direct JVM ms flat: the native side moved,
+        # not the JVM under test. Both legs must exceed the cap.
+        ref = self._cells(20.0, 10.0)
+        new = self._cells(28.0, 10.0)
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0)
+
+    def test_sub_5ms_baseline_skipped(self) -> None:
+        ref = self._cells(20.0, 4.0)
+        new = self._cells(28.0, 5.6)
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0)
+
+    def test_absent_baseline_jvm_ms_skipped(self) -> None:
+        ref = self._cells(20.0, None)
+        new = self._cells(28.0, 14.0)
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0)
+
+    def test_allow_cell_regression_exact_and_bare(self) -> None:
+        ref = self._cells(20.0, 10.0)
+        new = self._cells(28.0, 14.0)
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0,
+            allowed_cell_regressions=["tak:default"])
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0,
+            allowed_cell_regressions=["tak"])
+        # An unrelated exemption does not cover the regressed cell.
+        with self.assertRaises(ValueError):
+            dash.verify_wave_claims(
+                new, ref, max_cell_regression_pct=25.0,
+                allowed_cell_regressions=["fib:default"])
+
+    def test_boundary_is_exclusive(self) -> None:
+        # Exactly +25.00% is not a violation (strict ``>`` + eps).
+        ref = self._cells(20.0, 10.0)
+        new = self._cells(25.0, 12.5)
+        dash.verify_wave_claims(
+            new, ref, max_cell_regression_pct=25.0)
+
+
+class SidecarGuardTests(unittest.TestCase):
+    """Abort-storm / allocation-spike propagation in ``verify_wave_claims``."""
+
+    def _cells(self, extra: dict, ref_extra: dict | None = None) -> tuple:
+        ref_cell = {"native_warm_ms": 1.0, "jvm_warm_ms": 10.0,
+                    "warm_ratio": 10.0}
+        ref_cell.update(ref_extra or {})
+        new_cell = {"native_warm_ms": 1.0, "jvm_warm_ms": 10.0,
+                    "warm_ratio": 10.0}
+        new_cell.update(extra)
+        ref = {"id": "s-ref", "method": {},
+               "cells": {"tak:default": ref_cell}}
+        new = {"id": "s-new", "method": {},
+               "cells": {"tak:default": new_cell}}
+        return new, ref
+
+    def test_speculation_abort_storm_rejects(self) -> None:
+        # Wave-24 shape: ~20M enters, ~2 commits.
+        new, ref = self._cells({"spec_attempts": 19980000,
+                                "spec_successes": 2,
+                                "spec_aborts": 19979998})
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(new, ref)
+        self.assertIn("SPECULATION_ABORT_STORM", str(ctx.exception))
+        self.assertIn("tak:default", str(ctx.exception))
+
+    def test_storm_boundary_and_mass(self) -> None:
+        # Exactly 50% aborts is not a storm (strict ``>``).
+        new, ref = self._cells({"spec_attempts": 20000,
+                                "spec_aborts": 10000})
+        dash.verify_wave_claims(new, ref)
+        # Under 10k attempts never trips, however abort-heavy.
+        new, ref = self._cells({"spec_attempts": 9999,
+                                "spec_aborts": 9999})
+        dash.verify_wave_claims(new, ref)
+        # Just over both bars trips.
+        new, ref = self._cells({"spec_attempts": 10001,
+                                "spec_aborts": 5001})
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(new, ref)
+        self.assertIn("SPECULATION_ABORT_STORM", str(ctx.exception))
+
+    def test_storm_exempted_by_allow_list(self) -> None:
+        new, ref = self._cells({"spec_attempts": 20000,
+                                "spec_aborts": 15000})
+        dash.verify_wave_claims(
+            new, ref, allowed_cell_regressions=["tak"])
+
+    def test_allocation_spike_rejects(self) -> None:
+        new, ref = self._cells({"alloc_bytes": 130000},
+                               {"alloc_bytes": 100000})
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(new, ref)
+        message = str(ctx.exception)
+        self.assertIn("ALLOCATION_SPIKE", message)
+        self.assertIn("tak:default", message)
+
+    def test_allocation_spike_boundaries(self) -> None:
+        # Small baselines (< 64KiB) never trip.
+        new, ref = self._cells({"alloc_bytes": 120000},
+                               {"alloc_bytes": 60000})
+        dash.verify_wave_claims(new, ref)
+        # Exactly +25.00% is not a violation (strict ``>`` + eps).
+        new, ref = self._cells({"alloc_bytes": 125000},
+                               {"alloc_bytes": 100000})
+        dash.verify_wave_claims(new, ref)
+        # Spikes exempt cleanly, and missing telemetry never trips.
+        new, ref = self._cells({"alloc_bytes": 200000},
+                               {"alloc_bytes": 100000})
+        dash.verify_wave_claims(
+            new, ref, allowed_cell_regressions=["tak:default"])
+        plain_new, plain_ref = self._cells({}, {})
+        dash.verify_wave_claims(plain_new, plain_ref)
+
+    def test_bench_cells_to_map_preserves_sidecar(self) -> None:
+        entry = {
+            "benchmark": "tak", "variant": "default",
+            "mode": "warm-jit", "runtime": "temurin",
+            "blocks": 2, "native_mean_ns": 1e6,
+            "jvm_mean_ns": 10e6, "ratio": 10.0,
+            "classification": "regression",
+            "carrier_alloc_delta_bytes": 1384800,
+            "spec_attempts": 20000, "spec_successes": 5000,
+            "spec_aborts": 15000,
+            "sp_single_fiber_unbounded": True,
+        }
+        merged = dash.bench_cells_to_map([entry])
+        cell = merged["tak:default"]
+        self.assertEqual(cell["alloc_bytes"], 1384800)
+        self.assertEqual(cell["spec_attempts"], 20000)
+        self.assertEqual(cell["spec_aborts"], 15000)
+        self.assertIs(cell["sp_single_fiber_unbounded"], True)
+        # ``alloc_bytes`` spelling is accepted as a fallback.
+        fallback = dict(entry)
+        del fallback["carrier_alloc_delta_bytes"]
+        fallback["alloc_bytes"] = 42
+        merged = dash.bench_cells_to_map([fallback])
+        self.assertEqual(merged["tak:default"]["alloc_bytes"], 42)
+
+
+class SidecarAnomalyHelperTests(unittest.TestCase):
+    """``detect_sidecar_anomalies`` / discovery helpers in the runner."""
+
+    def test_storm_and_boundaries(self) -> None:
+        storms = bench_runner.detect_sidecar_anomalies(
+            {"spec_attempts": 20000, "spec_aborts": 15000})
+        self.assertTrue(
+            any("SPECULATION_ABORT_STORM" in a for a in storms))
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(
+                {"spec_attempts": 20000, "spec_aborts": 10000}), [])
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(
+                {"spec_attempts": 9999, "spec_aborts": 9999}), [])
+        self.assertEqual(bench_runner.detect_sidecar_anomalies({}), [])
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies("nope"), [])
+
+    def test_switchpoint_invalidation(self) -> None:
+        metrics = {"switch_points": {"single_fiber_unbounded": False}}
+        flagged = bench_runner.detect_sidecar_anomalies(
+            metrics, expect_single_fiber=True)
+        self.assertTrue(
+            any("SWITCHPOINT_SINGLE_FIBER_INVALIDATED" in a
+                for a in flagged))
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(
+                {"switch_points": {"single_fiber_unbounded": True}},
+                expect_single_fiber=True), [])
+        # No expectation, no finding.
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(metrics), [])
+
+    def test_allocation_spike(self) -> None:
+        flagged = bench_runner.detect_sidecar_anomalies(
+            {"carrier_alloc_delta_bytes": 130000},
+            baseline_alloc_bytes=100000)
+        self.assertTrue(
+            any("ALLOCATION_SPIKE" in a for a in flagged))
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(
+                {"carrier_alloc_delta_bytes": 125000},
+                baseline_alloc_bytes=100000), [])
+        self.assertEqual(
+            bench_runner.detect_sidecar_anomalies(
+                {"carrier_alloc_delta_bytes": 200000},
+                baseline_alloc_bytes=60000), [])
+        # ``alloc_bytes`` spelling works too.
+        flagged = bench_runner.detect_sidecar_anomalies(
+            {"alloc_bytes": 130000}, baseline_alloc_bytes=100000)
+        self.assertTrue(
+            any("ALLOCATION_SPIKE" in a for a in flagged))
+
+    def test_parse_sidecar_last_record_wins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.jsonl"
+            path.write_text(
+                '{"carrier_alloc_delta_bytes": 10}\n'
+                'not json\n'
+                '{"carrier_alloc_delta_bytes": 20, '
+                '"spec_attempts": 5}\n',
+                encoding="utf-8")
+            record = bench_runner.parse_bench_metrics_sidecar(path)
+            self.assertEqual(
+                record.get("carrier_alloc_delta_bytes"), 20)
+            self.assertEqual(record.get("spec_attempts"), 5)
+            self.assertEqual(
+                bench_runner.parse_bench_metrics_sidecar(
+                    Path(tmp) / "absent.jsonl"), {})
+
+    def test_aggregate_sidecar_metrics(self) -> None:
+        agg = bench_runner.aggregate_sidecar_metrics([
+            {"carrier_alloc_delta_bytes": 100,
+             "spec_attempts": 12000, "spec_aborts": 9000,
+             "switch_points": {"single_fiber_unbounded": True}},
+            {"carrier_alloc_delta_bytes": 300,
+             "spec_attempts": 12000, "spec_aborts": 9000,
+             "switch_points": {"single_fiber_unbounded": True}},
+        ])
+        self.assertEqual(agg["alloc_bytes"], 200.0)
+        self.assertEqual(agg["spec_attempts"], 24000)
+        self.assertEqual(agg["spec_aborts"], 18000)
+        self.assertIs(agg["sp_single_fiber_unbounded"], True)
+        # 75% aborts at 24k attempts: the campaign total storms.
+        self.assertTrue(
+            any("SPECULATION_ABORT_STORM" in a
+                for a in agg["anomalies"]))
+        # One invalidated fork poisons the conjunction.
+        agg = bench_runner.aggregate_sidecar_metrics([
+            {"switch_points": {"single_fiber_unbounded": True}},
+            {"switch_points": {"single_fiber_unbounded": False}},
+        ])
+        self.assertIs(agg["sp_single_fiber_unbounded"], False)
+        self.assertIsNone(agg["alloc_bytes"])
+        # Empty input aggregates to Nones, never zeroes.
+        agg = bench_runner.aggregate_sidecar_metrics([{}, {}])
+        self.assertIsNone(agg["alloc_bytes"])
+        self.assertIsNone(agg["spec_attempts"])
+        self.assertIsNone(agg["spec_aborts"])
+        self.assertIsNone(agg["sp_single_fiber_unbounded"])
+        self.assertEqual(agg["anomalies"], [])
+
+
+class CollateralCliTests(unittest.TestCase):
+    """End-to-end collateral gates on ``--ingest-bench-json``."""
+
+    DARWIN3 = "aarch64-darwin-3"
+
+    def _history_with_prior(self, tmp_path, prior_id,
+                            warm, cold=None, host=None):
+        history_path = tmp_path / "perf-history.json"
+        history = {"schema_version": 1, "scale": "log10",
+                   "snapshots": []}
+        snap = dash.make_snapshot(
+            snapshot_id=prior_id,
+            timestamp="2026-11-10T00:00:00Z", commit="aaa",
+            label="prior", warm=warm, cold=cold or {}, tier_map={},
+            host=host if host is not None else self.DARWIN3)
+        dash.upsert_snapshot(history, snap)
+        dash.save_history(history_path, history)
+        return history_path
+
+    def _bench_cell(self, benchmark, variant, ratio, native_ms=1.0,
+                    jvm_ms=None, mode="warm-jit"):
+        return {
+            "benchmark": benchmark, "variant": variant, "mode": mode,
+            "runtime": "temurin", "blocks": 2, "native_blocks": 2,
+            "jvm_blocks": 2, "native_mean_ns": native_ms * 1e6,
+            "jvm_mean_ns": (
+                jvm_ms if jvm_ms is not None else native_ms * ratio
+            ) * 1e6,
+            "ratio": ratio, "classification": "regression",
+        }
+
+    def _write_bench(self, tmp_path, name, cells, host=None):
+        target = tmp_path / name
+        payload: dict = {"cells": cells, "tier": "all"}
+        if host is not None:
+            payload["environment"] = {
+                "host": host, "ncpu": 8, "max_loadavg_1m": 1.0}
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        return target
+
+    def _ingest(self, history_path, bench_path, snap_id, extra=None):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench_path),
+                "--id", snap_id,
+            ] + list(extra or []))
+        return rc, err.getvalue()
+
+    def _warm_map(self, entries):
+        return {cell: {"native_ms": native, "jvm_ms": jvm, "ratio": r}
+                for cell, (native, jvm, r) in entries.items()}
+
+    def test_longitudinal_defaults_reject_cell_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, "2026-11-10-post-wave2",
+                self._warm_map({
+                    "fib:default": (1.0, 20.0, 20.0),
+                    "tak:default": (1.0, 10.0, 10.0),
+                }))
+            before = history_path.read_bytes()
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0, jvm_ms=16.0),
+                self._bench_cell("tak", "default", 14.0, jvm_ms=14.0),
+            ], host=self.DARWIN3)
+            # fib improves 20% (claim passes); tak regresses +40% on
+            # both legs; warm/cold geomean caps are parked at 100%.
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default",
+                 "--max-warm-geomean-regression-pct", "100",
+                 "--max-cold-geomean-regression-pct", "100"])
+            self.assertEqual(rc, 2)
+            self.assertIn("per-cell warm collateral regression", err)
+            self.assertIn("tak:default", err)
+            self.assertIn("--allow-cell-regression", err)
+            self.assertEqual(history_path.read_bytes(), before)
+            # Bare-benchmark exemption records and lets the ingest pass.
+            rc, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default",
+                 "--max-warm-geomean-regression-pct", "100",
+                 "--max-cold-geomean-regression-pct", "100",
+                 "--allow-cell-regression", "tak"])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"]
+                if s["id"] == "2026-11-15-post-wave29-darwin3")
+            self.assertEqual(
+                snap["method"].get("allowed_cell_regressions"), ["tak"])
+
+    def test_longitudinal_defaults_reject_cold_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, "2026-11-10-post-wave2",
+                self._warm_map({"fib:default": (1.0, 20.0, 20.0)}),
+                cold={"tak:default": {
+                    "native_ms": 1.0, "jvm_ms": 100.0, "ratio": 10.0}})
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 16.0, jvm_ms=16.0),
+                self._bench_cell("tak", "default", 10.8, native_ms=10.0,
+                                 jvm_ms=108.0, mode="cold-e2e"),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default"])
+            self.assertEqual(rc, 2)
+            self.assertIn("cold geomean collateral regression", err)
+
+    def test_explicit_flag_on_non_longitudinal_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, "s1",
+                self._warm_map({"fib:default": (1.0, 20.0, 20.0)}),
+                host=None)
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 28.0, jvm_ms=28.0),
+            ])
+            # No flags on a non-longitudinal id: unchanged behavior.
+            rc, _ = self._ingest(history_path, bench, "s2")
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            history["snapshots"] = [
+                s for s in history["snapshots"] if s["id"] != "s2"]
+            dash.save_history(history_path, history)
+            # An explicit per-cell cap fails closed on the same ingest.
+            rc, err = self._ingest(
+                history_path, bench, "s2",
+                ["--max-cell-regression-pct", "25.0"])
+            self.assertEqual(rc, 2)
+            self.assertIn("per-cell warm collateral regression", err)
+
+    def test_old_synthetic_ids_unchanged_without_flags(self) -> None:
+        # Direct unit-test style snapshots with no caps: even a +50%
+        # regression passes, preserving the pre-trap contract.
+        ref = _snap_with_cells(
+            {"fib:default": _warm_cell(20.0, 20.0)}, "s-ref")
+        new = _snap_with_cells(
+            {"fib:default": _warm_cell(30.0, 30.0)}, "s-new")
+        dash.verify_wave_claims(new, ref)
+
+
 if __name__ == "__main__":
     unittest.main()

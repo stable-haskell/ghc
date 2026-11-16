@@ -791,6 +791,41 @@ def _merge_cell_noise(src: dict, dst: dict) -> None:
         )
 
 
+def _nonnegative_count(value: object) -> int | float | None:
+    """Non-negative finite counter value as a number, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value >= 0:
+        return value
+    return None
+
+
+def _merge_sidecar_cell(src: dict, dst: dict, *, overwrite: bool) -> None:
+    """Carry BenchLauncher sidecar telemetry into a merged cell entry.
+
+    Preserves ``alloc_bytes`` (``carrier_alloc_delta_bytes`` preferred,
+    ``alloc_bytes`` fallback), ``spec_attempts`` / ``spec_successes`` /
+    ``spec_aborts`` counters, and the ``sp_single_fiber_unbounded``
+    boolean. Warm entries win over cold ones (``overwrite=True`` for
+    warm), so the merged value is deterministic regardless of input
+    order; cold only fills keys warm never set.
+    """
+    alloc = _finite_cell_number(src.get("carrier_alloc_delta_bytes"))
+    if alloc is None:
+        alloc = _finite_cell_number(src.get("alloc_bytes"))
+    if alloc is not None and (overwrite or "alloc_bytes" not in dst):
+        dst["alloc_bytes"] = alloc
+    for key in ("spec_attempts", "spec_successes", "spec_aborts"):
+        count = _nonnegative_count(src.get(key))
+        if count is not None and (overwrite or key not in dst):
+            dst[key] = count
+    flag = src.get("sp_single_fiber_unbounded")
+    if isinstance(flag, bool) and (overwrite or "sp_single_fiber_unbounded" not in dst):
+        dst["sp_single_fiber_unbounded"] = flag
+
+
 def bench_cells_to_map(
     cells: list[dict], runtime: str = "temurin"
 ) -> dict[str, dict[str, float]]:
@@ -873,6 +908,7 @@ def bench_cells_to_map(
                     if legacy_key not in out[cell_id]:
                         out[cell_id][legacy_key] = bound
         _merge_cell_noise(entry, out[cell_id])
+        _merge_sidecar_cell(entry, out[cell_id], overwrite=(kind == "warm"))
     return out
 
 
@@ -984,6 +1020,11 @@ def build_cells(
             "cold_ci_hi": None,
             "max_loadavg_1m": None,
             "noisy_host": False,
+            "alloc_bytes": None,
+            "spec_attempts": None,
+            "spec_successes": None,
+            "spec_aborts": None,
+            "sp_single_fiber_unbounded": None,
         }
         w = warm.get(cell_id)
         if w is not None:
@@ -1003,6 +1044,12 @@ def build_cells(
             entry["cold_ratio"] = cold_ratio
             _carry_mode_ci(c, entry, kind="cold")
             _merge_cell_noise(c, entry)
+        # Sidecar telemetry is cell-level: warm wins, cold only fills gaps.
+        for sidecar_key in _SIDECAR_CELL_KEYS:
+            if w is not None and sidecar_key in w:
+                entry[sidecar_key] = w[sidecar_key]
+            elif c is not None and sidecar_key in c:
+                entry[sidecar_key] = c[sidecar_key]
         cells[cell_id] = entry
     return cells
 
@@ -2222,18 +2269,111 @@ def _claim_cell_drop(
     return mode, float(prev_ratio), float(curr_ratio), float(best)
 
 
+def _validate_max_regression_pct(value: object, flag: str) -> float | None:
+    """Validated collateral-regression cap (``None`` stays ``None``)."""
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(
+            f"perf_dashboard: invalid {flag} {value!r}: "
+            "must be a finite percentage >= 0"
+        )
+    return float(value)
+
+
+def _normalize_allowed_cells(
+    allowed: list[str] | None,
+) -> tuple[set[str], set[str]]:
+    """Split ``--allow-cell-regression`` entries into exact + bare sets.
+
+    Entries naming a full cell (``tak:default``) match exactly; bare
+    benchmark entries (``tak``) additionally match that benchmark's
+    ``:default`` cell (mirroring ``_resolve_claim_cell`` shorthand).
+    """
+    exact: set[str] = set()
+    bare: set[str] = set()
+    for item in allowed or []:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()
+        if not text:
+            continue
+        exact.add(text)
+        if ":" not in text:
+            bare.add(text)
+    return exact, bare
+
+
+def _cell_is_allowed(
+    cell_id: str, exact: set[str], bare: set[str]
+) -> bool:
+    """True when *cell_id* is exempted from collateral regression caps."""
+    if cell_id in exact:
+        return True
+    if ":" in cell_id and cell_id.split(":")[0] in bare:
+        return True
+    return False
+
+
+def _paired_geomeans(
+    snapshot_cells: dict, ref_cells: dict, ratio_key: str
+) -> tuple[list[float], list[float]]:
+    """Paired ratio lists for cells present in both snapshots."""
+    curr_ratios: list[float] = []
+    prev_ratios: list[float] = []
+    for cell_id, curr_entry in snapshot_cells.items():
+        if not isinstance(curr_entry, dict):
+            continue
+        prev_entry = ref_cells.get(cell_id)
+        if not isinstance(prev_entry, dict):
+            continue
+        curr_ratio = _positive_number(curr_entry.get(ratio_key))
+        prev_ratio = _positive_number(prev_entry.get(ratio_key))
+        if curr_ratio is not None and prev_ratio is not None:
+            curr_ratios.append(curr_ratio)
+            prev_ratios.append(prev_ratio)
+    return curr_ratios, prev_ratios
+
+
 def verify_wave_claims(
     snapshot: dict,
     ref_snapshot: dict,
     claim_targets: list[str] | None = None,
     min_geomean_drop_pct: float | None = None,
+    max_warm_geomean_regression_pct: float | None = None,
+    max_cold_geomean_regression_pct: float | None = None,
+    max_cell_regression_pct: float | None = None,
+    allowed_cell_regressions: list[str] | None = None,
 ) -> dict:
     """Fail closed unless claimed target cells (or the geomean) moved.
 
     Raises ``ValueError`` without mutating either snapshot on any
     failure; on success records ``verified_claims`` and the
     ``baseline_snapshot`` id in ``snapshot["method"]``.
+
+    Collateral regression caps additionally fail closed on silent
+    backsliding elsewhere: the paired warm/cold geomean may not rise
+    more than its cap, and no non-exempted warm cell with a
+    ``>= 5.0`` ms baseline may regress more than the per-cell cap
+    (both ratio and direct ``jvm_warm_ms`` must exceed it, so pure
+    native-denominator noise never false-trips). Sidecar
+    ``SPECULATION_ABORT_STORM`` / ``ALLOCATION_SPIKE`` guards are
+    always active (outside ``allowed_cell_regressions``) whenever
+    telemetry is present.
     """
+    max_warm_cap = _validate_max_regression_pct(
+        max_warm_geomean_regression_pct, "--max-warm-geomean-regression-pct")
+    max_cold_cap = _validate_max_regression_pct(
+        max_cold_geomean_regression_pct, "--max-cold-geomean-regression-pct")
+    max_cell_cap = _validate_max_regression_pct(
+        max_cell_regression_pct, "--max-cell-regression-pct")
+    allowed_exact, allowed_bare = _normalize_allowed_cells(
+        allowed_cell_regressions)
     claims = list(claim_targets or [])
     if min_geomean_drop_pct is not None:
         if (
@@ -2341,6 +2481,136 @@ def verify_wave_claims(
                 "drop_pct": float(gm_drop),
             }
         )
+    # Sidecar abort-storm + allocation-spike propagation. Always active
+    # whenever telemetry is present (outside allowed_cell_regressions).
+    for cell_id, curr_entry in snapshot_cells.items():
+        if not isinstance(curr_entry, dict):
+            continue
+        if _cell_is_allowed(cell_id, allowed_exact, allowed_bare):
+            continue
+        attempts = _nonnegative_count(curr_entry.get("spec_attempts"))
+        aborts = _nonnegative_count(curr_entry.get("spec_aborts"))
+        if (
+            attempts is not None
+            and aborts is not None
+            and attempts >= 10_000
+            and attempts > 0
+            and aborts / attempts > 0.50
+        ):
+            pct = aborts / attempts * 100.0
+            raise ValueError(
+                "perf_dashboard: SPECULATION_ABORT_STORM on "
+                f"{cell_id}: {aborts:g}/{attempts:g} ({pct:.1f}%) aborts "
+                "in --baseline-snapshot "
+                f"{ref_snapshot.get('id')!r}; inspect Ennals-Peyton "
+                "Jones speculation fuel/guards before ingesting"
+            )
+        prev_entry = ref_cells.get(cell_id)
+        if isinstance(prev_entry, dict):
+            prev_alloc = _finite_cell_number(prev_entry.get("alloc_bytes"))
+            curr_alloc = _finite_cell_number(curr_entry.get("alloc_bytes"))
+            if (
+                prev_alloc is not None
+                and curr_alloc is not None
+                and prev_alloc >= 65536
+                and (curr_alloc / prev_alloc - 1.0) * 100.0 > 25.0 + 1e-9
+            ):
+                inc = (curr_alloc / prev_alloc - 1.0) * 100.0
+                raise ValueError(
+                    "perf_dashboard: ALLOCATION_SPIKE on "
+                    f"{cell_id}: {prev_alloc:g} -> {curr_alloc:g} bytes "
+                    f"(+{inc:.2f}% > max +25.00%) in --baseline-snapshot "
+                    f"{ref_snapshot.get('id')!r}; inspect carrier "
+                    "allocation buffering before ingesting"
+                )
+    # Warm geomean collateral cap.
+    if max_warm_cap is not None:
+        curr_ratios, prev_ratios = _paired_geomeans(
+            snapshot_cells, ref_cells, "warm_ratio")
+        curr_gm = safe_geomean(curr_ratios)
+        prev_gm = safe_geomean(prev_ratios)
+        if curr_gm is not None and prev_gm is not None:
+            pct_increase = (curr_gm / prev_gm - 1.0) * 100.0
+            if pct_increase > max_warm_cap + 1e-9:
+                raise ValueError(
+                    "perf_dashboard: warm geomean collateral regression: "
+                    f"{prev_gm:.4f} -> {curr_gm:.4f} "
+                    f"(+{pct_increase:.2f}% > max +{max_warm_cap:.2f}%) "
+                    "in --baseline-snapshot "
+                    f"{ref_snapshot.get('id')!r}; exempt named cells with "
+                    "--allow-cell-regression or fix the regression"
+                )
+    # Cold geomean collateral cap (only when >= 1 paired cold cell).
+    if max_cold_cap is not None:
+        curr_cold, prev_cold = _paired_geomeans(
+            snapshot_cells, ref_cells, "cold_ratio")
+        if curr_cold and prev_cold:
+            curr_cold_gm = safe_geomean(curr_cold)
+            prev_cold_gm = safe_geomean(prev_cold)
+            if curr_cold_gm is not None and prev_cold_gm is not None:
+                pct_increase = (
+                    curr_cold_gm / prev_cold_gm - 1.0) * 100.0
+                if pct_increase > max_cold_cap + 1e-9:
+                    raise ValueError(
+                        "perf_dashboard: cold geomean collateral "
+                        "regression: "
+                        f"{prev_cold_gm:.4f} -> {curr_cold_gm:.4f} "
+                        f"(+{pct_increase:.2f}% > max "
+                        f"+{max_cold_cap:.2f}%) in --baseline-snapshot "
+                        f"{ref_snapshot.get('id')!r}; exempt named cells "
+                        "with --allow-cell-regression or fix the regression"
+                    )
+    # Per-cell warm collateral cap (baseline jvm_warm_ms >= 5.0 ms;
+    # both ratio and direct jvm_ms must exceed the cap when jvm_ms is
+    # available, so native-denominator noise never false-trips).
+    if max_cell_cap is not None:
+        regressed: list[str] = []
+        for cell_id, curr_cell in snapshot_cells.items():
+            if not isinstance(curr_cell, dict):
+                continue
+            if _cell_is_allowed(cell_id, allowed_exact, allowed_bare):
+                continue
+            prev_cell = ref_cells.get(cell_id)
+            if not isinstance(prev_cell, dict):
+                continue
+            curr_ratio = _positive_number(curr_cell.get("warm_ratio"))
+            prev_ratio = _positive_number(prev_cell.get("warm_ratio"))
+            if prev_ratio is None or curr_ratio is None:
+                continue
+            prev_ms = prev_cell.get("jvm_warm_ms")
+            if (
+                isinstance(prev_ms, bool)
+                or not isinstance(prev_ms, (int, float))
+                or not math.isfinite(prev_ms)
+                or prev_ms < 5.0
+            ):
+                continue
+            ratio_inc = (curr_ratio / prev_ratio - 1.0) * 100.0
+            if ratio_inc <= max_cell_cap + 1e-9:
+                continue
+            curr_ms = _positive_number(curr_cell.get("jvm_warm_ms"))
+            if curr_ms is not None:
+                ms_inc = (curr_ms / prev_ms - 1.0) * 100.0
+                if ms_inc <= max_cell_cap + 1e-9:
+                    continue
+                regressed.append(
+                    f"{cell_id} (ratio +{ratio_inc:.2f}%, "
+                    f"jvm_ms +{ms_inc:.2f}% > max +{max_cell_cap:.2f}%)"
+                )
+            else:
+                regressed.append(
+                    f"{cell_id} (ratio +{ratio_inc:.2f}% > max "
+                    f"+{max_cell_cap:.2f}%)"
+                )
+        if regressed:
+            raise ValueError(
+                "perf_dashboard: per-cell warm collateral regression: "
+                + "; ".join(regressed)
+                + " in --baseline-snapshot "
+                f"{ref_snapshot.get('id')!r}; exempt named cells with "
+                "--allow-cell-regression (e.g. --allow-cell-regression "
+                f"{regressed[0].split(' ')[0]}) or fix the regression"
+            )
     method = snapshot.get("method")
     if not isinstance(method, dict):
         method = {}
@@ -2834,6 +3104,23 @@ def render_markdown(history: dict) -> str:
         "named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless "
         "`--allow-plumbing-stage` is explicitly authorized); non-moving "
         "experiments belong in `--ingest-ab` (`opt-in` / `reject`).",
+        "- Collateral regression caps ride along on every longitudinal "
+        "`post-wave*` ingest (`--allow-plumbing-stage` opts out): paired "
+        "warm geomean `+2%`, paired cold geomean `+5%`, per-cell warm "
+        "`+25%` (baseline `jvm_warm_ms >= 5.0` ms, ratio *and* direct "
+        "`jvm_ms` must both exceed the cap; `--allow-cell-regression "
+        "<cell>` exempts named cells, recorded in "
+        "`snapshot[\"method\"][\"allowed_cell_regressions\"]`).",
+        "- Sidecar `SPECULATION_ABORT_STORM` (`spec_attempts >= 10000` "
+        "with `> 50%` aborts) and `ALLOCATION_SPIKE` (`>= 65536` bytes "
+        "baseline rising `> 25%`) guards run on every ingest carrying "
+        "`BenchLauncher` sidecar telemetry; `RtsSwitchPoints` state is "
+        "recorded per fork (`switch_points`, `sp_single_fiber_unbounded`).",
+        "- Guest fast-path floors are scanned from `.class` bytecode by "
+        "`scripts/audit_jar_fastpaths.py` (`$direct` / `$pure` / "
+        "`$pureRec` / `$unboxed` / `$jvmDirect` / `$sdirect` methods plus "
+        "`ImportBootstrap` / `ApplyBootstrap` / `LinkerCondyBootstrap` "
+        "constant-pool references).",
         "- Longitudinal wave and NoFib ingests enforce host consistency "
         "against the canonical wave host (`aarch64-darwin-3`) unless "
         "`--allow-cross-host` is explicitly passed.",
@@ -4434,6 +4721,11 @@ _OPT_CELL_KEYS = (
     "cold_ci_lo", "cold_ci_hi", "max_loadavg_1m", "noisy_host",
 )
 
+_SIDECAR_CELL_KEYS = (
+    "alloc_bytes", "spec_attempts", "spec_successes", "spec_aborts",
+    "sp_single_fiber_unbounded",
+)
+
 
 def _carry_optional_cell_keys(
     src: dict, dst: dict
@@ -4449,6 +4741,9 @@ def _carry_optional_cell_keys(
     for opt_key in _OPT_CELL_KEYS:
         if opt_key in src:
             dst[opt_key] = src[opt_key]
+    for sidecar_key in _SIDECAR_CELL_KEYS:
+        if sidecar_key in src:
+            dst[sidecar_key] = src[sidecar_key]
     return dst
 
 
@@ -4502,6 +4797,11 @@ def _snapshot_warm_cold(snapshot: dict) -> tuple[dict, dict]:
                     cold_entry["ci_lo"] = entry["ci_lo"]
                 if "ci_hi" in entry:
                     cold_entry["ci_hi"] = entry["ci_hi"]
+            # Sidecar telemetry is mode-agnostic: keep it on re-ingest so
+            # allocation/speculation guards survive snapshot round-trips.
+            for sidecar_key in _SIDECAR_CELL_KEYS:
+                if sidecar_key in entry:
+                    cold_entry[sidecar_key] = entry[sidecar_key]
             cold[cell_id] = cold_entry
     return warm, cold
 
@@ -4549,6 +4849,26 @@ def build_parser() -> argparse.ArgumentParser:
                         help="minimum paired warm — or cold if warm is empty — "
                         "geomean ratio drop %% vs the reference snapshot "
                         "(e.g. 3.0)")
+    parser.add_argument("--max-warm-geomean-regression-pct", type=float,
+                        default=None,
+                        help="max allowed paired warm geomean ratio "
+                        "increase %% vs the reference snapshot; defaults "
+                        "to 2.0 on longitudinal post-wave* snapshots")
+    parser.add_argument("--max-cold-geomean-regression-pct", type=float,
+                        default=None,
+                        help="max allowed paired cold geomean ratio "
+                        "increase %% vs the reference snapshot; defaults "
+                        "to 5.0 on longitudinal post-wave* snapshots")
+    parser.add_argument("--max-cell-regression-pct", type=float,
+                        default=None,
+                        help="max allowed individual paired warm cell "
+                        "regression %% for cells with baseline "
+                        "jvm_warm_ms >= 5.0; defaults to 25.0 on "
+                        "longitudinal post-wave* snapshots")
+    parser.add_argument("--allow-cell-regression", action="append",
+                        default=[], metavar="CELL",
+                        help="exempt a named cell such as tak:default "
+                        "from --max-cell-regression-pct")
     parser.add_argument("--baseline-snapshot", default=None,
                         help="optional reference snapshot id to evaluate "
                         "--claim-target / --min-geomean-drop-pct against; "
@@ -4708,6 +5028,13 @@ def main(argv: list[str] | None = None) -> int:
                 method = {}
                 snapshot["method"] = method
             method["plumbing_stage"] = True
+        if args.allow_cell_regression:
+            method = snapshot.get("method")
+            if not isinstance(method, dict):
+                method = {}
+                snapshot["method"] = method
+            method["allowed_cell_regressions"] = list(
+                args.allow_cell_regression)
         if existing is not None and "nofib_summary" in existing:
             snapshot["nofib_summary"] = existing["nofib_summary"]
         if existing is not None and "graal_nofib_summary" in existing:
@@ -4717,11 +5044,41 @@ def main(argv: list[str] | None = None) -> int:
             and bool(history.get("snapshots"))
             and _is_longitudinal_wave_id(args.id)
         )
+        explicit_collateral = (
+            args.max_warm_geomean_regression_pct is not None
+            or args.max_cold_geomean_regression_pct is not None
+            or args.max_cell_regression_pct is not None
+        )
+        longitudinal_guarded = (
+            _is_longitudinal_wave_id(args.id)
+            and not args.allow_plumbing_stage
+        )
+        if longitudinal_guarded or explicit_collateral:
+            warm_cap = (
+                args.max_warm_geomean_regression_pct
+                if args.max_warm_geomean_regression_pct is not None
+                else (2.0 if longitudinal_guarded else None)
+            )
+            cold_cap = (
+                args.max_cold_geomean_regression_pct
+                if args.max_cold_geomean_regression_pct is not None
+                else (5.0 if longitudinal_guarded else None)
+            )
+            cell_cap = (
+                args.max_cell_regression_pct
+                if args.max_cell_regression_pct is not None
+                else (25.0 if longitudinal_guarded else None)
+            )
+        else:
+            warm_cap = None
+            cold_cap = None
+            cell_cap = None
         if (
             is_new_wave_snapshot
             and not args.claim_target
             and args.min_geomean_drop_pct is None
             and not args.allow_plumbing_stage
+            and not explicit_collateral
         ):
             print(
                 "perf_dashboard: refusing longitudinal wave snapshot "
@@ -4732,7 +5089,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        if args.claim_target or args.min_geomean_drop_pct is not None:
+        if (
+            args.claim_target
+            or args.min_geomean_drop_pct is not None
+            or warm_cap is not None
+            or cold_cap is not None
+            or cell_cap is not None
+        ):
             if args.baseline_snapshot is not None:
                 ref_snapshot = next(
                     (
@@ -4777,6 +5140,10 @@ def main(argv: list[str] | None = None) -> int:
                     ref_snapshot,
                     claim_targets=args.claim_target,
                     min_geomean_drop_pct=args.min_geomean_drop_pct,
+                    max_warm_geomean_regression_pct=warm_cap,
+                    max_cold_geomean_regression_pct=cold_cap,
+                    max_cell_regression_pct=cell_cap,
+                    allowed_cell_regressions=args.allow_cell_regression,
                 )
             except ValueError as exc:
                 print(f"{exc}", file=sys.stderr)
