@@ -428,9 +428,9 @@ public final class ImportBootstrap {
     // Registered after the caller links (or never): a MutableCallSite whose
     // per-shape fallback relinks on every call until a compatible $unboxed
     // entry appears (then it freezes), running the eager trampoline plus
-    // bank read in the meantime.
+    // exact-carrier build in the meantime (order-variant shapes stay exact).
     MutableCallSite site = new MutableCallSite(type);
-    MethodHandle fallback = fallbackUnboxedHandle(site, in[0], in[1], res, type,
+    MethodHandle fallback = fallbackUnboxedHandle(site, in[0], in[1], type.returnType(), type,
         unit, module, symbol, arity);
     if (fallback == null) {
       throw new LinkageError("REFUSED: ImportBootstrap has no $unboxed shape for " + unit + "."
@@ -474,10 +474,17 @@ public final class ImportBootstrap {
       case "ghcjvm.rts.UnboxedRet$RetWWW" -> new int[] {3, 0, 0};
       case "ghcjvm.rts.UnboxedRet$RetWWWW" -> new int[] {4, 0, 0};
       case "ghcjvm.rts.UnboxedRet$RetWD" -> new int[] {2, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetDW" -> new int[] {2, 0, 1};
       case "ghcjvm.rts.UnboxedRet$RetDD" -> new int[] {2, 0, 2};
       case "ghcjvm.rts.UnboxedRet$RetWR" -> new int[] {1, 1, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRW" -> new int[] {1, 1, 0};
       case "ghcjvm.rts.UnboxedRet$RetW2R1" -> new int[] {2, 1, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRWW" -> new int[] {2, 1, 0};
+      case "ghcjvm.rts.UnboxedRet$RetWRR" -> new int[] {1, 2, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRRW" -> new int[] {1, 2, 0};
       case "ghcjvm.rts.UnboxedRet$RetRR" -> new int[] {0, 2, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRRR" -> new int[] {0, 3, 0};
+      case "ghcjvm.rts.UnboxedRet$RetRRRR" -> new int[] {0, 4, 0};
       default -> null;
     };
   }
@@ -490,7 +497,7 @@ public final class ImportBootstrap {
    * The remaining live type is exactly the call-site type.
    */
   private static MethodHandle fallbackUnboxedHandle(MutableCallSite site, int words, int refs,
-      int[] res, MethodType type, String unit, String module, String symbol, int arity) {
+      Class<?> carrier, MethodType type, String unit, String module, String symbol, int arity) {
     String name = switch (words * 10 + refs) {
       case 0 -> "fallbackUnboxed00";
       case 10 -> "fallbackUnboxed10";
@@ -503,20 +510,22 @@ public final class ImportBootstrap {
       case 12 -> "fallbackUnboxed12";
       default -> null;
     };
-    if (name == null) {
+    if (name == null || carrier == null) {
       return null;
     }
     try {
       List<Class<?>> params = new ArrayList<>(
           List.of(MutableCallSite.class, String.class, String.class, String.class, int.class,
-              int.class, int.class, int.class));
+              Class.class));
       params.addAll(type.parameterList());
       MethodType mt = MethodType.methodType(UnboxedRet.class, params);
-      // Bound like bindFallback (leading references via bindTo, the four
-      // trailing ints via insertArguments, which bindTo cannot fix).
+      // Bound like bindFallback (leading references via bindTo, the
+      // trailing arity plus exact carrier class via insertArguments, which
+      // bindTo cannot fix). The exact carrier keeps order-variant shapes
+      // (WR vs RW, WD vs DW, WWR vs RWW, WRR vs RRW) exact.
       MethodHandle h = MethodHandles.lookup().findStatic(ImportBootstrap.class, name, mt);
       h = h.bindTo(site).bindTo(unit).bindTo(module).bindTo(symbol);
-      return MethodHandles.insertArguments(h, 0, arity, res[0], res[1], res[2]).asType(type);
+      return MethodHandles.insertArguments(h, 0, arity, carrier).asType(type);
     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
       return null;
     }
@@ -609,7 +618,7 @@ public final class ImportBootstrap {
   }
 
   private static UnboxedRet fallbackUnboxed00(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f) throws Throwable {
+      String symbol, int arity, Class<?> carrier, Fiber f) throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 0);
     if (direct != null) {
@@ -617,13 +626,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirect0(f);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed10(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0) throws Throwable {
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0) throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 0);
     if (direct != null) {
@@ -631,13 +643,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW1(f, w0);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed20(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1)
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1)
       throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 0);
@@ -646,13 +661,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW2(f, w0, w1);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed30(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1, long w2)
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1, long w2)
       throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 3, 0);
@@ -661,13 +679,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW3(f, w0, w1, w2);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed01(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, Object r0) throws Throwable {
+      String symbol, int arity, Class<?> carrier, Fiber f, Object r0) throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 1);
     if (direct != null) {
@@ -675,13 +696,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectR1(f, r0);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed02(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, Object r0, Object r1)
+      String symbol, int arity, Class<?> carrier, Fiber f, Object r0, Object r1)
       throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 2);
@@ -690,13 +714,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectR2(f, r0, r1);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed11(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, Object r0)
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0, Object r0)
       throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 1);
@@ -705,13 +732,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW1R1(f, w0, r0);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed21(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, long w1, Object r0)
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1, Object r0)
       throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 1);
@@ -720,13 +750,16 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW2R1(f, w0, w1, r0);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 
   private static UnboxedRet fallbackUnboxed12(MutableCallSite site, String unit, String module,
-      String symbol, int arity, int resW, int resR, int resD, Fiber f, long w0, Object r0,
+      String symbol, int arity, Class<?> carrier, Fiber f, long w0, Object r0,
       Object r1) throws Throwable {
     Info target = lookup(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 2);
@@ -735,8 +768,11 @@ public final class ImportBootstrap {
     }
     int st = target.invokeDirectW1R2(f, w0, r0, r1);
     if (st != Abi.RETURN) {
+      // W23: record the bounce status for the caller's uniform slow path
+      // (push-first callers propagate it; zero stale GC roots).
+      f.unboxedStatus = st;
       return null;
     }
-    return UnboxedRet.fromBanks(f, resW, resR, resD);
+    return UnboxedRet.fromCarrier(carrier, f);
   }
 }

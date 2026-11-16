@@ -147,6 +147,10 @@ public final class ImportDirectLowering {
    * {@code DocRef} per lookup collected the key on the first minor GC while
    * the document was still live, wiping {@code docVersion} / {@code
    * optFacts} to null. Drained via {@link #DOC_QUEUE} on every access.
+   *
+   * <p>W23: the same intake is carried across the {@code Doc -> Doc}
+   * region-escape rewrite via {@link #propagateDoc} (plus the WHNF cache),
+   * so {@code docVersion} stays non-null and {@code $unboxed} workers fire.
    */
   private static final class WeakDocKey extends WeakReference<Doc> {
     final int hash;
@@ -241,6 +245,10 @@ public final class ImportDirectLowering {
    * SrcLoc normalization, cold-arm outlining): the rewritten document links
    * through the same {@code ImportBootstrap} / WHNF intake as its input.
    * Hand-built documents with no intake stay intake-free (null).
+   *
+   * <p>W23: also carries the computed WHNF binder set, so a rewritten
+   * successor keeps the same elision behavior without recompute (and
+   * {@code docVersion} stays non-null so {@code $unboxed} workers fire).
    */
   public static void propagateDoc(Doc from, Doc to) {
     if (from == null || to == null || from == to) {
@@ -251,6 +259,7 @@ public final class ImportDirectLowering {
     if (meta != null) {
       METAS.put(new WeakDocKey(to), meta);
     }
+    propagateWhnf(from, to);
   }
 
   private static DocMeta metaFor(Doc doc) {
@@ -564,6 +573,17 @@ public final class ImportDirectLowering {
       case null -> false;
       default -> false;
     };
+  }
+
+  /** Carry the computed WHNF binder set across a {@code Doc -> Doc} rewrite. */
+  private static void propagateWhnf(Doc oldDoc, Doc newDoc) {
+    if (oldDoc == null || newDoc == null || oldDoc == newDoc) {
+      return;
+    }
+    Set<String> hit = WHNF_CACHE.get(new LookupKey(oldDoc));
+    if (hit != null) {
+      WHNF_CACHE.putIfAbsent(new WeakDocKey(newDoc), hit);
+    }
   }
 
   /** Lazily computed per-document WHNF binder set (identity-keyed cache). */

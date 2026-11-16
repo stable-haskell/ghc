@@ -704,6 +704,21 @@ final class PureWorkerLowering {
       Map<String, Closure> callers,
       Function<String, List<Rep>> conFields,
       Predicate<String> blocked) {
+    return analyze(fns, callers, conFields, blocked, Set.of());
+  }
+
+  /**
+   * W23: full admission with the exported-binder set. Exported top-level
+   * functions are callable cross-module (via {@code ImportBootstrap}), so
+   * they count as externally called for the recursive-multi external-caller
+   * gate even when no same-module caller references them.
+   */
+  static Map<String, Verdict> analyze(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> blocked,
+      Set<String> exported) {
     Map<String, Boolean> pure = new LinkedHashMap<>();
     Map<String, Boolean> leaf = new LinkedHashMap<>();
     Map<String, Boolean> sig = new LinkedHashMap<>();
@@ -861,7 +876,7 @@ final class PureWorkerLowering {
     // W23: recursive multi members (the $pureRec-with-carrier flavor).
     Map<String, Boolean> multiRec =
         pureRecMultiScc(fns, callers, multi, cyclic, leafMulti, msucc, mcomp, called, blocked,
-            conFields, pure, leaf, rec, multiGuarded);
+            conFields, pure, leaf, rec, multiGuarded, exported);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       // W20-4: a guarded leaf needs the abort cell exactly when it is
@@ -953,7 +968,8 @@ final class PureWorkerLowering {
       Map<String, Boolean> pure,
       Map<String, Boolean> leaf,
       Map<String, Boolean> rec,
-      Map<String, Boolean> multiGuarded) {
+      Map<String, Boolean> multiGuarded,
+      Set<String> exported) {
     Map<String, Boolean> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       out.put(k, false);
@@ -1027,6 +1043,16 @@ final class PureWorkerLowering {
         Integer cc = comp.get(e.getKey());
         if (tc == null || cc == null || !tc.equals(cc)) {
           compExternal.put(tc, true);
+        }
+      }
+    }
+    // W23: exported members are callable cross-module (ImportBootstrap),
+    // so their SCC counts as externally called even with no same-module
+    // caller outside it.
+    if (exported != null) {
+      for (String k : fns.keySet()) {
+        if (Boolean.TRUE.equals(admit.get(k)) && exported.contains(k)) {
+          compExternal.put(comp.get(k), true);
         }
       }
     }
@@ -1264,17 +1290,57 @@ final class PureWorkerLowering {
     return rs.size() == 1 ? rs.get(0) : null;
   }
 
-  /** Whether the closure's formals fit the raw worker convention (shared by single and multi). */
-  private static boolean pureFormals(Closure cl) {
-    if (cl.args().size() > 6) {
-      return false;
+  /**
+   * W23: true for a zero-width formal: {@code null}, empty, or all-{@code
+   * VOID} reps (e.g. a {@code State#} token after unarisation). Such
+   * parameters carry no JVM lane: they are elided from worker descriptors
+   * while staying bound in scope.
+   */
+  static boolean isVoidBinder(Binder b) {
+    if (b == null || b.reps() == null || b.reps().isEmpty()) {
+      return true;
+    }
+    for (Rep r : b.reps()) {
+      if (!r.isVoid()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** W23: non-void formal reps of a closure, in order (voids elided). */
+  static List<Rep> nonVoidFormals(Closure cl) {
+    List<Rep> out = new ArrayList<>();
+    if (cl.args() == null) {
+      return List.copyOf(out);
     }
     for (Binder a : cl.args()) {
+      if (isVoidBinder(a)) {
+        continue;
+      }
+      if (a.reps() != null && a.reps().size() == 1) {
+        out.add(a.reps().get(0));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** Whether the closure's formals fit the raw worker convention (shared by single and multi). */
+  private static boolean pureFormals(Closure cl) {
+    int nonVoid = 0;
+    for (Binder a : cl.args()) {
+      if (isVoidBinder(a)) {
+        continue;
+      }
       if (a.reps() == null || a.reps().size() != 1 || a.reps().get(0).isVoid()) {
         return false;
       }
       Rep.Kind k = a.reps().get(0).kind();
       if (!isWordKind(k) && !isOpaqueWordKind(k) && !isRefKind(k) && !isFloatKind(k)) {
+        return false;
+      }
+      nonVoid++;
+      if (nonVoid > 8) {
         return false;
       }
     }
@@ -1320,11 +1386,22 @@ final class PureWorkerLowering {
       new CarrierShape("RetWWWW", List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.WORD,
           UnboxedLane.WORD)),
       new CarrierShape("RetWD", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDW", List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD)),
       new CarrierShape("RetDD", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
       new CarrierShape("RetWR", List.of(UnboxedLane.WORD, UnboxedLane.REF)),
+      new CarrierShape("RetRW", List.of(UnboxedLane.REF, UnboxedLane.WORD)),
       new CarrierShape("RetW2R1",
           List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.REF)),
-      new CarrierShape("RetRR", List.of(UnboxedLane.REF, UnboxedLane.REF)));
+      new CarrierShape("RetRWW",
+          List.of(UnboxedLane.REF, UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWRR",
+          List.of(UnboxedLane.WORD, UnboxedLane.REF, UnboxedLane.REF)),
+      new CarrierShape("RetRRW",
+          List.of(UnboxedLane.REF, UnboxedLane.REF, UnboxedLane.WORD)),
+      new CarrierShape("RetRR", List.of(UnboxedLane.REF, UnboxedLane.REF)),
+      new CarrierShape("RetRRR", List.of(UnboxedLane.REF, UnboxedLane.REF, UnboxedLane.REF)),
+      new CarrierShape("RetRRRR", List.of(UnboxedLane.REF, UnboxedLane.REF, UnboxedLane.REF,
+          UnboxedLane.REF)));
 
   /**
    * W23: the carrier lane of one result rep, or null when the kind cannot
@@ -1450,6 +1527,29 @@ final class PureWorkerLowering {
       }
     }
     return true;
+  }
+
+  /**
+   * W23: true when tuple field {@code i} is zero-width (a {@code State#}
+   * token after unarisation). Consults the parallel {@code arg_reps} when
+   * the frontend filed them (null, empty, or all-{@code VOID} means void);
+   * without filed reps the answer is conservatively false so admission
+   * stays fail-closed.
+   */
+  static boolean isVoidTupleArg(ConE c, int i) {
+    if (c.argReps() != null && i < c.argReps().size()) {
+      List<Rep> r = c.argReps().get(i);
+      if (r == null || r.isEmpty()) {
+        return true;
+      }
+      for (Rep rep : r) {
+        if (!rep.isVoid()) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2161,21 +2261,21 @@ final class PureWorkerLowering {
         return false;
       }
       Closure tc = fns.get(key);
-      if (tc == null) {
+      if (tc == null || tc.args() == null) {
         return false;
       }
       List<Binder> formals = tc.args();
-      int need = 0;
-      for (Binder b : formals) {
-        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
-          return false;
-        }
-        need++;
-      }
-      if (app.args().size() != need) {
+      if (app.args().size() != formals.size()) {
         return false;
       }
-      for (int i = 0; i < need; i++) {
+      for (int i = 0; i < formals.size(); i++) {
+        if (isVoidBinder(formals.get(i))) {
+          continue;
+        }
+        if (formals.get(i).reps() == null || formals.get(i).reps().size() != 1
+            || formals.get(i).reps().get(0).isVoid()) {
+          return false;
+        }
         Rep want = formals.get(i).reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
         if (got == null || !got.equals(want)) {
@@ -2210,21 +2310,21 @@ final class PureWorkerLowering {
     boolean nestedSingleOk(App app, Map<String, Rep> scope, boolean allowRec) {
       String key = app.fun().key();
       Closure tc = fns.get(key);
-      if (tc == null || app.args() == null) {
+      if (tc == null || app.args() == null || tc.args() == null) {
         return false;
       }
       List<Binder> formals = tc.args();
-      int need = 0;
-      for (Binder b : formals) {
-        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
-          return false;
-        }
-        need++;
-      }
-      if (app.args().size() != need) {
+      if (app.args().size() != formals.size()) {
         return false;
       }
-      for (int i = 0; i < need; i++) {
+      for (int i = 0; i < formals.size(); i++) {
+        if (isVoidBinder(formals.get(i))) {
+          continue;
+        }
+        if (formals.get(i).reps() == null || formals.get(i).reps().size() != 1
+            || formals.get(i).reps().get(0).isVoid()) {
+          return false;
+        }
         Rep want = formals.get(i).reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
         if (got == null || !got.equals(want)) {
@@ -2273,8 +2373,11 @@ final class PureWorkerLowering {
           return null;
         }
         List<Rep> lanes = new ArrayList<>();
-        for (Arg a : c.args()) {
-          Rep lane = argRep(a, scope);
+        for (int i = 0; i < c.args().size(); i++) {
+          if (isVoidTupleArg(c, i)) {
+            continue;
+          }
+          Rep lane = argRep(c.args().get(i), scope);
           if (lane == null || lane.isVoid() || carrierLane(lane) == null) {
             return null;
           }
@@ -2330,18 +2433,27 @@ final class PureWorkerLowering {
             return null;
           }
           Alt a = c.alts().get(0);
-          if (!"data".equals(a.c()) || a.binders() == null
-              || a.binders().size() != callee.size()) {
+          if (!"data".equals(a.c()) || a.binders() == null) {
+            return null;
+          }
+          List<Binder> payload = new ArrayList<>();
+          for (Binder b : a.binders()) {
+            if (isVoidBinder(b)) {
+              continue;
+            }
+            payload.add(b);
+          }
+          if (payload.size() != callee.size()) {
             return null;
           }
           Map<String, Rep> inner = new LinkedHashMap<>(scope);
           for (int i = 0; i < callee.size(); i++) {
-            List<Rep> breps = a.binders().get(i).reps();
+            List<Rep> breps = payload.get(i).reps();
             if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
                 || !breps.get(0).equals(callee.get(i))) {
               return null;
             }
-            inner.put(a.binders().get(i).id().key(), breps.get(0));
+            inner.put(payload.get(i).id().key(), breps.get(0));
           }
           return unboxedLanes(a.rhs(), inner);
         }
@@ -2399,8 +2511,11 @@ final class PureWorkerLowering {
         if (c.args() == null) {
           return false;
         }
-        for (Arg a : c.args()) {
-          if (argRep(a, scope) == null) {
+        for (int i = 0; i < c.args().size(); i++) {
+          if (isVoidTupleArg(c, i)) {
+            continue;
+          }
+          if (argRep(c.args().get(i), scope) == null) {
             return false;
           }
         }
@@ -2550,19 +2665,29 @@ final class PureWorkerLowering {
         return false;
       }
       Alt a = c.alts().get(0);
-      if (!"data".equals(a.c()) || a.binders() == null || a.binders().size() != callee.size()) {
+      if (!"data".equals(a.c()) || a.binders() == null) {
+        return false;
+      }
+      List<Binder> payload = new ArrayList<>();
+      for (Binder b : a.binders()) {
+        if (isVoidBinder(b)) {
+          continue;
+        }
+        payload.add(b);
+      }
+      if (payload.size() != callee.size()) {
         return false;
       }
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
       Set<String> innerEval = new HashSet<>(eval);
       for (int i = 0; i < callee.size(); i++) {
-        List<Rep> breps = a.binders().get(i).reps();
+        List<Rep> breps = payload.get(i).reps();
         if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
             || !breps.get(0).equals(callee.get(i))) {
           return false;
         }
-        inner.put(a.binders().get(i).id().key(), breps.get(0));
-        innerEval.add(a.binders().get(i).id().key());
+        inner.put(payload.get(i).id().key(), breps.get(0));
+        innerEval.add(payload.get(i).id().key());
       }
       calls = true;
       return unboxedPure(a.rhs(), inner, innerEval, allowRec);
@@ -2693,22 +2818,22 @@ final class PureWorkerLowering {
         return app.args().isEmpty();
       }
       Closure tc = fns.get(key);
-      if (tc == null) {
+      if (tc == null || tc.args() == null || app.args() == null) {
         return false;
       }
       calls = true;
       List<Binder> formals = tc.args();
-      int need = 0;
-      for (Binder b : formals) {
-        if (b.reps() == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
-          return false;
-        }
-        need++;
-      }
-      if (app.args().size() != need) {
+      if (app.args().size() != formals.size()) {
         return false;
       }
-      for (int i = 0; i < need; i++) {
+      for (int i = 0; i < formals.size(); i++) {
+        if (isVoidBinder(formals.get(i))) {
+          continue;
+        }
+        if (formals.get(i).reps() == null || formals.get(i).reps().size() != 1
+            || formals.get(i).reps().get(0).isVoid()) {
+          return false;
+        }
         Rep want = formals.get(i).reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
         if (got == null || !got.equals(want)) {
@@ -3014,9 +3139,18 @@ final class PureWorkerLowering {
    * W19-1: record the native lane of every formal so {@code loadLocal} /
    * {@code storeLocal} emit {@code dload}/{@code fload} for FP formals.
    * Formals were bound into {@code m.locals} by the caller before this runs.
+   * W23: zero-width formals carry no lane; their keys land in {@code
+   * voidKeys} so call paths can elide void actuals positionally while the
+   * worker descriptor stays payload-only.
    */
   private static void registerFormals(Emitter emitter, Closure cl, Codegen.Method m) {
     for (Binder a : cl.args()) {
+      if (isVoidBinder(a)) {
+        if (a.id() != null) {
+          emitter.voidKeys.add(a.id().key());
+        }
+        continue;
+      }
       if (a.reps() == null || a.reps().size() != 1 || a.reps().get(0).isVoid()) {
         continue;
       }
@@ -3197,6 +3331,12 @@ final class PureWorkerLowering {
      * therefore emitted only when used.
      */
     boolean bounceUsed;
+    /**
+     * W23: keys of the enclosing worker's zero-width formals. Call actuals
+     * naming these (plus void rubbish literals) carry no JVM lane and are
+     * elided from worker invokes while the descriptor stays payload-only.
+     */
+    final Set<String> voidKeys = new HashSet<>();
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -3235,6 +3375,47 @@ final class PureWorkerLowering {
       } else {
         m.cb.lstore(l.slot());
       }
+    }
+
+    /**
+     * W23: true when a call actual carries no JVM lane (a {@code State#}
+     * token after unarisation): a variable naming one of the enclosing
+     * worker's zero-width formals, or a void rubbish literal. Admission
+     * skips exactly the callee's void formal positions, so eliding these
+     * here keeps admission and emission in lockstep.
+     */
+    boolean isVoidActual(Arg a) {
+      if (a instanceof VarArg va) {
+        return va.id() != null && voidKeys.contains(va.id().key());
+      }
+      if (a instanceof LitArg la && la.lit() != null && "rubbish".equals(la.lit().kind())) {
+        List<Rep> rs = la.lit().rubbishReps();
+        if (rs == null || rs.isEmpty()) {
+          return true;
+        }
+        for (Rep r : rs) {
+          if (r != null && !r.isVoid()) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
+    /** W23: call actuals with zero-width positions elided (see {@link #isVoidActual}). */
+    List<Arg> payloadArgs(App app) {
+      List<Arg> out = new ArrayList<>();
+      if (app.args() == null) {
+        return out;
+      }
+      for (Arg a : app.args()) {
+        if (isVoidActual(a)) {
+          continue;
+        }
+        out.add(a);
+      }
+      return out;
     }
 
     void loadArg(Arg a) throws Codegen.Failure {
@@ -3472,12 +3653,16 @@ final class PureWorkerLowering {
       if (t == null) {
         throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
       }
+      List<Arg> payload = payloadArgs(app);
+      if (payload.size() != t.params().size()) {
+        throw new Codegen.Failure("pure worker: call arity mismatch");
+      }
       fuelQuantum();
       if (t.recursive()) {
         depthCheck();
         m.cb.aload(0);
         m.cb.aload(1);
-        for (Arg a : app.args()) {
+        for (Arg a : payload) {
           loadArg(a);
         }
         m.cb.iload(rec.depth().slot());
@@ -3491,7 +3676,7 @@ final class PureWorkerLowering {
       }
       m.cb.aload(0);
       m.cb.aload(1);
-      for (Arg a : app.args()) {
+      for (Arg a : payload) {
         loadArg(a);
       }
       if (t.needsAbort()) {
@@ -3531,10 +3716,14 @@ final class PureWorkerLowering {
       if (t == null) {
         throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
       }
+      List<Arg> payload = payloadArgs(app);
+      if (payload.size() != t.params().size()) {
+        throw new Codegen.Failure("pure worker: tail call arity mismatch");
+      }
       if (!t.recursive()) {
         m.cb.aload(0);
         m.cb.aload(1);
-        for (Arg a : app.args()) {
+        for (Arg a : payload) {
           loadArg(a);
         }
         if (t.needsAbort()) {
@@ -3553,7 +3742,7 @@ final class PureWorkerLowering {
         return;
       }
       if (app.fun().key().equals(rec.selfKey())) {
-        if (app.args().size() != rec.formals().size()) {
+        if (payload.size() != rec.formals().size()) {
           throw new Codegen.Failure("pure worker: self-tail arity mismatch");
         }
         // W21-5: snapshot non-invariant sources first (parallel-assignment
@@ -3561,8 +3750,8 @@ final class PureWorkerLowering {
         // no write-back.
         List<Codegen.Local> tmps = new ArrayList<>();
         List<Boolean> invariant = new ArrayList<>();
-        for (int i = 0; i < app.args().size(); i++) {
-          if (pureRecInvariantElideEnabled() && isSelfLocal(app.args().get(i), rec.formals().get(i))) {
+        for (int i = 0; i < payload.size(); i++) {
+          if (pureRecInvariantElideEnabled() && isSelfLocal(payload.get(i), rec.formals().get(i))) {
             tmps.add(null);
             invariant.add(true);
             continue;
@@ -3572,7 +3761,7 @@ final class PureWorkerLowering {
           // actual needs a 2-slot local plus a lanes entry so the
           // write-back below emits dstore/fstore, not a word store.
           Codegen.Local tmp = tmp(rec.formalReps().get(i));
-          loadArg(app.args().get(i));
+          loadArg(payload.get(i));
           storeLocal(tmp);
           tmps.add(tmp);
         }
@@ -3591,7 +3780,7 @@ final class PureWorkerLowering {
       depthCheck();
       m.cb.aload(0);
       m.cb.aload(1);
-      for (Arg a : app.args()) {
+      for (Arg a : payload) {
         loadArg(a);
       }
       m.cb.iload(rec.depth().slot());
@@ -4382,7 +4571,8 @@ final class PureWorkerLowering {
      * caller must check, or null when no fresh cell was allocated.
      */
     Codegen.Local invokeUnboxed(App app, UnboxedTarget t) throws Codegen.Failure {
-      if (app.args() == null || app.args().size() != t.params().size()) {
+      List<Arg> payload = payloadArgs(app);
+      if (payload.size() != t.params().size()) {
         throw new Codegen.Failure("pure worker: multi call arity mismatch");
       }
       if (rec != null) {
@@ -4395,9 +4585,15 @@ final class PureWorkerLowering {
       if (t.recursive() && rec != null) {
         depthCheck();
       }
+      // W23: clear any stale bounce status (the Codegen $unboxed caller
+      // protocol): a null return with zero status is a retryable pure
+      // bounce; a nonzero status stored by the callee propagates outward.
+      m.cb.aload(1);
+      m.cb.ldc(0);
+      m.cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
       m.cb.aload(0);
       m.cb.aload(1);
-      for (Arg a : app.args()) {
+      for (Arg a : payload) {
         loadArg(a);
       }
       Codegen.Local freshAbort = null;
@@ -4491,9 +4687,13 @@ final class PureWorkerLowering {
       if (t == null || t.recursive()) {
         throw new Codegen.Failure("pure worker: callee has no $pure leaf worker: " + app.fun());
       }
+      List<Arg> payload = payloadArgs(app);
+      if (payload.size() != t.params().size()) {
+        throw new Codegen.Failure("pure worker: leaf call arity mismatch");
+      }
       m.cb.aload(0);
       m.cb.aload(1);
-      for (Arg a : app.args()) {
+      for (Arg a : payload) {
         loadArg(a);
       }
       Codegen.Local cell = null;
@@ -4601,16 +4801,17 @@ final class PureWorkerLowering {
         if (!t.recursive()) {
           throw new Codegen.Failure("pure worker: self tail needs $pureRec linkage");
         }
-        if (app.args().size() != rec.formals().size()) {
+        List<Arg> payload = payloadArgs(app);
+        if (payload.size() != rec.formals().size()) {
           throw new Codegen.Failure("pure worker: self-tail arity mismatch");
         }
         // Parallel-assignment order: snapshot every source first, then
         // write back (no invariant elision: always correct, and self-tail
         // multi loops are cold next to the register fast path).
         List<Codegen.Local> tmps = new ArrayList<>();
-        for (int i = 0; i < app.args().size(); i++) {
+        for (int i = 0; i < payload.size(); i++) {
           Codegen.Local tmp = tmp(rec.formalReps().get(i));
-          loadArg(app.args().get(i));
+          loadArg(payload.get(i));
           storeLocal(tmp);
           tmps.add(tmp);
         }
@@ -4736,12 +4937,21 @@ final class PureWorkerLowering {
         throw new Codegen.Failure("pure worker: bad multi call case shape");
       }
       Alt a = c.alts().get(0);
-      if (!"data".equals(a.c()) || a.binders() == null
-          || a.binders().size() != t.lanes().size()) {
+      if (!"data".equals(a.c()) || a.binders() == null) {
+        throw new Codegen.Failure("pure worker: bad multi call alternative");
+      }
+      List<Binder> payloadBinders = new ArrayList<>();
+      for (Binder b : a.binders()) {
+        if (isVoidBinder(b)) {
+          continue;
+        }
+        payloadBinders.add(b);
+      }
+      if (payloadBinders.size() != t.lanes().size()) {
         throw new Codegen.Failure("pure worker: bad multi call alternative");
       }
       for (int i = 0; i < t.lanes().size(); i++) {
-        List<Rep> breps = a.binders().get(i).reps();
+        List<Rep> breps = payloadBinders.get(i).reps();
         if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
             || !breps.get(0).equals(t.lanes().get(i))) {
           throw new Codegen.Failure("pure worker: bad multi call field binder");
@@ -4776,8 +4986,8 @@ final class PureWorkerLowering {
           }
           Codegen.Local l = tmp(lane);
           storeLocal(l);
-          added.add(a.binders().get(i).id().key());
-          prevs.add(env.put(a.binders().get(i).id().key(), l));
+          added.add(payloadBinders.get(i).id().key());
+          prevs.add(env.put(payloadBinders.get(i).id().key(), l));
         }
         multiTail(a.rhs(), lanes);
       } finally {
@@ -4801,13 +5011,23 @@ final class PureWorkerLowering {
       if (!isTupleConE(c)) {
         throw new Codegen.Failure("pure worker: not an unboxed tuple");
       }
-      if (c.args() == null || c.args().size() != lanes.size()) {
+      if (c.args() == null) {
+        throw new Codegen.Failure("pure worker: tuple arity mismatch");
+      }
+      List<Arg> payload = new ArrayList<>();
+      for (int i = 0; i < c.args().size(); i++) {
+        if (isVoidTupleArg(c, i)) {
+          continue;
+        }
+        payload.add(c.args().get(i));
+      }
+      if (payload.size() != lanes.size()) {
         throw new Codegen.Failure("pure worker: tuple arity mismatch");
       }
       List<Codegen.Local> temps = new ArrayList<>();
       for (int i = 0; i < lanes.size(); i++) {
         Codegen.Local t = tmp(lanes.get(i));
-        loadArg(c.args().get(i));
+        loadArg(payload.get(i));
         storeLocal(t);
         temps.add(t);
       }
