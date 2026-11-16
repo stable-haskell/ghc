@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * W24: runtime gates for {@code $jvmDirect} depth-bounded structured
+ * recursion over strict/WHNF ADTs, {@link ByteArray}, and {@link HsArray}.
+ *
+ * <p>A {@code $jvmDirect} worker ({@code b<N>$jvmDirect(Fiber f, <typed
+ * long/double/Object args...>, int depth)}) runs recursive tree/list
+ * traversals directly on the Java stack with typed field extraction and no
+ * {@link Fiber#pushInfo} traffic, while preserving 100% of
+ * INV-STACK-001..005, INV-RTS-001..004, and INV-HEAP-001..005:
+ *
+ * <ul>
+ *   <li>Bounded Java nesting: every recursive call passes {@code depth - 1}
+ *   and bails out at {@code depth <= 0}; self-tail calls loop in constant
+ *   Java stack with periodic {@code PURE_QUANTUM} fuel/async polls that
+ *   consume no depth. {@link StackOverflowError} never implements Haskell
+ *   stack overflow (INV-STACK-004/005).</li>
+ *   <li>Zero observable side effects before commit: only allocation/pure
+ *   traversal runs inside speculation, and entry is gated off while
+ *   allocation limits are armed ({@link AllocationCounterOps#isLimitEnabled}),
+ *   so an abort that re-enters the normal {@code $direct}/continuation
+ *   machine re-executes from the function entry arguments with identical
+ *   Haskell semantics. Charges inside the worker run through {@link
+ *   AllocationCharge#chargeAfterSuccess} (which honors
+ *   {@code SP_SINGLE_FIBER_UNBOUNDED}), so committed paths account exactly;
+ *   aborted paths are re-charged identically by the eager re-execution.</li>
+ *   <li>Thunk discipline (INV-RTS-002/004): every scrutinized {@code CaseE}
+ *   target and every projected reference field is peeked with {@link
+ *   Thunk#unwrapWhnf}; a {@code null} peek (unevaluated {@link Thunk})
+ *   bails out at once, and the RTS {@code UpdateFrame} machine forces the
+ *   thunk on the eager re-execution.</li>
+ *   <li>O(1) abort / linear deep completion: the abort block sets {@link
+ *   Fiber#jvmDirectAbort} and {@link Fiber#jvmDirectCooldown}; every entry
+ *   bridge checks {@link #shouldEnter} (decrement-and-skip) before paying
+ *   for a worker call, so a tree deeper than {@code MAX_JVM_DIRECT_DEPTH}
+ *   costs one bounded speculation plus one linear eager traversal, never
+ *   exponential retry. Transient scheduler preemption uses a separate
+ *   yield block ({@link #abortYield}, zero cooldown), so a timer tick
+ *   never decays into a self-resetting cooldown lockout.</li>
+ * </ul>
+ *
+ * <p>Kill switches (read dynamically so harnesses can A/B both modes in one
+ * JVM where noted):
+ * <ul>
+ *   <li>{@code -Dghcjvm.codegen.jvmDirect=false} disables all speculation
+ *   (compiler stops emitting workers; the runtime gates additionally
+ *   refuse entry). Default {@code true}.</li>
+ *   <li>{@code -Dghcjvm.codegen.jvmDirectMaxDepth=64} bounds one
+ *   speculation's Java-frame nesting. Read fresh on every worker entry so
+ *   tests can shrink it without recompiling.</li>
+ * </ul>
+ */
+public final class JvmDirectSupport {
+  private JvmDirectSupport() {}
+
+  /** W24: global toggle property; speculation is enabled by default. */
+  public static final String JVM_DIRECT_PROPERTY = "ghcjvm.codegen.jvmDirect";
+
+  /** W24: per-speculation Java-frame bound property (default 64). */
+  public static final String JVM_DIRECT_MAX_DEPTH_PROPERTY = "ghcjvm.codegen.jvmDirectMaxDepth";
+
+  /**
+   * W24: default bound on one {@code $jvmDirect} speculation's Java-frame
+   * nesting. Non-tail and mutual-tail calls pass {@code depth - 1} and bail
+   * at zero, so the worker's own frames stay bounded while the
+   * explicit-stack fallback handles deeper recursion exactly.
+   */
+  public static final int MAX_JVM_DIRECT_DEPTH = 64;
+
+  /**
+   * W24: steps between fuel/async/capability polls on a self-tail loop
+   * inside a {@code $jvmDirect} worker. Mirrors {@code $pureRec}'s quantum
+   * so a divergent loop still polls async delivery promptly while the
+   * unbounded single-fiber fast path holds the per-backedge cost at zero
+   * (the compiler emits the countdown only where the fast path has
+   * fallen; see the worker prologue notes).
+   */
+  public static final int JVM_DIRECT_QUANTUM = 4096;
+
+  /**
+   * W24: total replenished steps per root speculation. A divergent
+   * worker still diverges, but only after bounded speculation; the abort
+   * runs the eager path which diverges exactly.
+   */
+  public static final int JVM_DIRECT_MAX_STEPS = 1 << 26;
+
+  /**
+   * W24: minimum {@code f.fuel} for entering a {@code $jvmDirect} worker
+   * at a bridge. A nearly-drained fiber is due a dispatcher turn, so the
+   * bridge takes the eager path instead of speculating.
+   */
+  public static final int JVM_DIRECT_MIN_FUEL = 64;
+
+  /**
+   * W24: entry bridges skip speculation while positive (decrementing on
+   * each skip); the abort block installs this value. Bounds the retry
+   * storm on trees deeper than the max depth to one bounded speculation
+   * per cooldown window plus the linear eager traversal.
+   */
+  public static final int ABORT_COOLDOWN = 64;
+
+  /**
+   * W24: consecutive thunk-peek aborts tolerated before arming the
+   * anti-retry cooldown. A 1-step lazy free-var force (tail-sum's
+   * {@code nn}/{@code s}, nqueens' {@code cols} spine) settles after one
+   * eager pass, so the next speculation commits and resets the streak;
+   * only 8 straight thunk bailouts with no intervening commit or
+   * quantum refill (a genuinely lazy infinite stream) arm the cooldown,
+   * preserving O(1) amortized cost.
+   */
+  public static final int THUNK_STREAK_LIMIT = 8;
+
+  /** Whether {@code $jvmDirect} speculation is enabled (default true). */
+  public static boolean enabled() {
+    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
+  }
+
+  /**
+   * Current per-speculation depth bound. Parses {@code
+   * -Dghcjvm.codegen.jvmDirectMaxDepth} on every call (clamped to at
+   * least 1) so tests can shrink the bound without recompiling; falls
+   * back to {@link #MAX_JVM_DIRECT_DEPTH} when unset or malformed.
+   */
+  public static int maxDepth() {
+    try {
+      int d = Integer.parseInt(System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY, "64"));
+      return Math.max(1, d);
+    } catch (NumberFormatException e) {
+      return MAX_JVM_DIRECT_DEPTH;
+    }
+  }
+
+  /**
+   * W24: whether fiber {@code f} may enter a {@code $jvmDirect} worker.
+   * Refuses when the global toggle is off, the anti-retry cooldown is
+   * armed, the fiber is in Wave14 checking/frame-counting mode, an
+   * allocation limit is armed, async/yield work is pending ({@code
+   * pollFlags != 0}), or a stack-clone capture is live. Every refusal
+   * takes the normal explicit-stack path, so semantics stay exact.
+   */
+  public static boolean shouldEnter(Fiber f) {
+    if (f == null || !enabled()) {
+      return false;
+    }
+    if (f.jvmDirectCooldown > 0) {
+      f.jvmDirectCooldown--;
+      return false;
+    }
+    if (f.checking) {
+      return false;
+    }
+    if (AllocationCounterOps.isLimitEnabled(f)) {
+      return false;
+    }
+    if (f.pollFlags != 0) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * W24: pre-recursion gate. Returns true when the worker must bail out:
+   * {@code depth <= 0}, pending async/yield work, or fiber-fuel expiry
+   * outside the single-fiber unbounded fast path (which consumes one fuel
+   * unit per check). While the fast path holds, fuel is untouched, so
+   * single-fiber batch runs keep the per-call cost at zero instructions
+   * past the depth compare.
+   */
+  public static boolean mustBail(Fiber f, int depth) {
+    if (depth <= 0) {
+      return true;
+    }
+    if (f.pollFlags != 0) {
+      return true;
+    }
+    if (!RtsSwitchPoints.isSingleFiberUnboundedFast() && --f.fuel <= 0) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * W24b: cold fuel-replenish path for {@code $jvmDirect} workers,
+   * outlined so the hot loop keeps only the decrement and the {@code
+   * fuel > 0} branch. Refills {@code f.fuel} to {@link
+   * #JVM_DIRECT_QUANTUM}, accumulates one quantum into the worker's step
+   * counter, and bounds total speculation at {@link
+   * #JVM_DIRECT_MAX_STEPS}. Returns the updated step count, {@code -1}
+   * (never a valid count) on a transient scheduler/mode refusal, or
+   * {@code -2} (never a valid count) on total-step exhaustion.
+   * Transient refusals (checking or frame-counting mode, a delivering
+   * async exception, an armed allocation limit, or a pending scheduler
+   * yield) are normal scheduling, not failed speculation: the abort
+   * flag is set with zero cooldown via {@link #abortYield} so the next
+   * bridge call re-enters at once. Only total-step exhaustion arms the
+   * anti-retry cooldown via {@link #abort}. The entry bridge runs the
+   * explicit-stack fallback exactly on every negative path.
+   */
+  public static long quantumSlowPath(Fiber f, long steps) {
+    if (f.checking || f.deliveringAsync || AllocationCounterOps.isLimitEnabled(f)
+        || f.yieldToScheduler) {
+      abortYield(f);
+      return -1;
+    }
+    f.fuel = JVM_DIRECT_QUANTUM;
+    long next = steps + JVM_DIRECT_QUANTUM;
+    if (next > JVM_DIRECT_MAX_STEPS) {
+      abort(f);
+      return -2;
+    }
+    f.jvmDirectThunkStreak = 0;
+    return next;
+  }
+
+  /**
+   * W24: single-acquire WHNF peek over any value. A {@link Con} (or any
+   * non-thunk) rides through; an evaluated {@link Thunk} resolves to its
+   * payload; an unevaluated thunk yields {@code null} and the caller bails
+   * out (the eager re-execution forces it through the RTS update
+   * machine; INV-RTS-002/004).
+   */
+  public static Object peekWhnf(Object c) {
+    return Thunk.unwrapWhnf(c);
+  }
+
+  /**
+   * W24: true when {@code c} is already WHNF (a {@link Con} or any
+   * non-thunk value, or an evaluated thunk). False exactly when {@code c}
+   * is an unevaluated {@link Thunk} that speculation must not touch.
+   */
+  public static boolean isWhnf(Object c) {
+    if (!(c instanceof Thunk)) {
+      return true;
+    }
+    return ((Thunk) c).unwrapWhnfOrNull() != null;
+  }
+
+  /**
+   * W24: record a worker bailout on {@code f}: sets the abort flag the
+   * entry bridge observes and arms the anti-retry cooldown. The bridge
+   * clears the flag and runs the normal explicit-stack path. Reserved
+   * strictly for failed speculation: depth exhaustion, total-step
+   * exhaustion, and the 8-strike thunk-peek arming inside {@link
+   * #abortThunkPeek} (deep trees stay O(1): one bounded speculation
+   * plus one linear eager traversal, never exponential retry).
+   * Transient scheduler conditions (pending async/yield work, drained
+   * fuel, checking mode, armed allocation limits) are normal
+   * scheduling, not failed speculation: they use {@link #abortYield},
+   * which sets the flag with zero cooldown so the next bridge call
+   * re-enters speculation at once instead of decaying into a
+   * self-resetting cooldown lockout.
+   */
+  public static void abort(Fiber f) {
+    f.jvmDirectAbort = true;
+    f.jvmDirectCooldown = ABORT_COOLDOWN;
+  }
+
+  /**
+   * W24: record a transient scheduler bailout on {@code f}: sets the
+   * abort flag the entry bridge observes with zero cooldown. The
+   * bridge clears the flag and runs the normal explicit-stack path.
+   * Used for cooperative preemption ({@code pollFlags != 0}, {@code
+   * yieldToScheduler}), drained fuel quanta, checking/frame-counting
+   * mode, delivering async exceptions, and armed allocation limits.
+   * None of these is failed speculation, so no anti-retry cooldown is
+   * armed: the very next bridge call may speculate again.
+   */
+  public static void abortYield(Fiber f) {
+    f.jvmDirectAbort = true;
+  }
+
+  /**
+   * W24: record a thunk-peek bailout on {@code f}: sets the abort flag
+   * the entry bridge observes but leaves the anti-retry cooldown alone
+   * until {@link #THUNK_STREAK_LIMIT} consecutive thunk-peek aborts
+   * occur with no intervening {@code $jvmDirect} commit or quantum
+   * refill. A 1-step lazy free-var force therefore re-enters on the
+   * very next call (the eager pass settles the thunk, the next
+   * speculation commits and resets the streak), while a genuinely
+   * lazy infinite stream still arms the cooldown after 8 straight
+   * bailouts, preserving O(1) amortized cost.
+   */
+  public static void abortThunkPeek(Fiber f) {
+    f.jvmDirectAbort = true;
+    if (++f.jvmDirectThunkStreak >= THUNK_STREAK_LIMIT) {
+      f.jvmDirectCooldown = ABORT_COOLDOWN;
+      f.jvmDirectThunkStreak = 0;
+    }
+  }
+
+  /**
+   * W24: charge a committed constructor allocation. Thin wrapper over
+   * {@link AllocationCharge#chargeAfterSuccess}, which honors
+   * {@code SP_SINGLE_FIBER_UNBOUNDED} (zero-fence plain accumulation
+   * while the guard holds, exact atomic accounting otherwise).
+   */
+  public static void chargeAlloc(Fiber f, long bytes) {
+    AllocationCharge.chargeAfterSuccess(f, bytes);
+  }
+}

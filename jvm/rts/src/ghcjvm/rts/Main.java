@@ -284,7 +284,7 @@ public final class Main {
     }
     if (stats) {
       MallocOps.flushCStdioIfNeeded();
-      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed + " jvmDirect=" + f.jvmDirectEnters + "/" + f.jvmDirectCommits + "/" + f.jvmDirectAborts);
     }
     if (status != Abi.DONE) {
       return hsExit(classify(f, status, jarBase(jar)));
@@ -729,7 +729,7 @@ public final class Main {
         // In-process mapping must never see (or pretend) this outcome.
         if (stats) {
           MallocOps.flushCStdioIfNeeded();
-          System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+          System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed + " jvmDirect=" + f.jvmDirectEnters + "/" + f.jvmDirectCommits + "/" + f.jvmDirectAborts);
         }
         printCleanupDiags(o);
         signalTerminalRequest = o.exitRequest;
@@ -1025,7 +1025,7 @@ public final class Main {
   static int mapIoOutcome(String jar, Fiber f, IoOutcome o, boolean stats) {
     if (stats) {
       MallocOps.flushCStdioIfNeeded();
-      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed + " jvmDirect=" + f.jvmDirectEnters + "/" + f.jvmDirectCommits + "/" + f.jvmDirectAborts);
     }
     int exit;
     if (!o.owned) {

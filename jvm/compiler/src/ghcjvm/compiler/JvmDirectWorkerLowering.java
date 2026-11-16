@@ -1,0 +1,4673 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_boolean;
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_void;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Con;
+import ghcjvm.rts.JvmDirectSupport;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/**
+ * W24: depth-bounded {@code $jvmDirect} structured-recursion workers over
+ * strict/WHNF ADTs, {@code ByteArray}, and {@code HsArray}.
+ *
+ * <p>{@code $pureRec} (W16-5a) bans lifted references, constructor
+ * allocation, and lifted-scrutinee {@code case} from speculation, pinning
+ * every recursive tree/list/AST traversal (rb-tree {@code lookup}/{@code
+ * ins}, nqueens {@code safe}, binary-trees {@code make}/{@code check'},
+ * boyer, veritas, clausify, sorting) onto 50-150 instructions of {@code
+ * Fiber} frame push/pop plus {@code Info} continuation dispatch per
+ * recursion node. {@code $jvmDirect} lifts exactly those three bans while
+ * preserving 100% of INV-STACK-001..005, INV-RTS-001..004, and
+ * INV-HEALTH-001..005 (see {@link JvmDirectSupport} for the runtime side):
+ *
+ * <ul>
+ *   <li>Eligible SCCs: self/mutually-recursive intra-module functions
+ *   taking scalar ({@code long}) and/or lifted reference ({@code Object})
+ *   args and returning a single scalar or lifted WHNF reference ({@code
+ *   Con}, {@code ByteArray}, {@code HsArray}). W24 admits only {@code
+ *   INT}/{@code WORD}/{@code LIFTED}/{@code UNLIFTED} lanes (the tree/list
+ *   shapes above); 64-bit, sub-word-op, and FP lanes stay on the eager
+ *   path (fail-closed follow-up).</li>
+ *   <li>Algebraic {@code case} over lifted scrutinees: the worker peeks
+ *   with {@code Thunk.unwrapWhnf} (single acquire) and fast-paths {@code
+ *   instanceof Con} + {@code con.tag()} (W19-3 inline tag) with typed
+ *   field extraction ({@code w0/r0..} shape fields, falling back cleanly
+ *   to {@code con.word(i)}/{@code con.ref(i)} only where shapes demand).
+ *   An unevaluated {@code Thunk} on the scrutinized path bails out.</li>
+ *   <li>Constructor allocation ({@code ConE}, non-recursive {@code LetE}
+ *   {@code ConRhs} bindings): flat {@code Con.*} shapes plus accumulation
+ *   into {@code f.jvmDirectCharge}, flushed through {@code
+ *   AllocationCharge.chargeAfterSuccess} exactly once by the entry bridge
+ *   on commit (aborts discard the accumulator, so the eager re-execution
+ *   charges exactly once; honors {@code SP_SINGLE_FIBER_UNBOUNDED} via the
+ *   shared charge path).</li>
+ *   <li>Read-only {@code ByteArray} ({@code indexInt8Array#},
+ *   {@code indexWord8Array#}, {@code indexIntArray#} and word/16/32/64
+ *   siblings, {@code sizeofByteArray#}) and immutable {@code HsArray}
+ *   ({@code indexArray#} via the frozen plain {@code payload[i]} path,
+ *   {@code sizeofArray#}) alongside pure scalar arithmetic/comparison.
+ *   Writes, freezes, copies, and CAS stay refused (state-threaded).</li>
+ *   <li>Recursive calls pass {@code depth - 1}; self-tail calls loop in
+ *   constant Java stack with periodic {@code JVM_DIRECT_QUANTUM}
+ *   fuel/async polls that consume no depth.</li>
+ *   <li>Bailout discipline: before recursing or on a loop quantum the
+ *   worker checks {@code depth <= 0 || f.pollFlags != 0} plus the {@code
+ *   $pureRec}-style fuel countdown (with per-fiber {@code checking} /
+ *   {@code deliveringAsync} / {@code allocLimitEnabled} / {@code
+ *   yieldToScheduler} polls and a total-step cap); a {@code null} WHNF
+ *   peek bails out at once. The abort block sets {@code
+ *   f.jvmDirectAbort} and the {@code ABORT_COOLDOWN} (failed speculation
+ *   only: depth/total-step exhaustion, shape deopts); transient scheduler
+ *   preemption takes the yield block with zero cooldown. The entry bridge
+ *   clears the flag and runs the normal {@code $direct}/continuation
+ *   machine with identical Haskell semantics and strictly O(1) bounded
+ *   extra work (never exponential retry on deep binary trees).</li>
+ * </ul>
+ *
+ * <p>Overlap with {@code $pureRec} is resolved by precedence: a {@code
+ * $pureRec}-admitted SCC keeps its proven worker (byte-identical); {@code
+ * $jvmDirect} covers everything {@code $pureRec} rejects on lanes (any SCC
+ * whose body or signature threads a lifted reference).
+ */
+final class JvmDirectWorkerLowering {
+  private JvmDirectWorkerLowering() {}
+
+  /** W24: global toggle property (enabled by default; read compiler-side). */
+  static final String JVM_DIRECT_PROPERTY = "ghcjvm.codegen.jvmDirect";
+
+  /** W24: per-speculation Java-frame bound property (default 64). */
+  static final String JVM_DIRECT_MAX_DEPTH_PROPERTY = "ghcjvm.codegen.jvmDirectMaxDepth";
+
+  /** Whether {@code $jvmDirect} speculation is enabled (default true). */
+  static boolean enabled() {
+    return JvmDirectSupport.enabled();
+  }
+
+  /** Current per-speculation depth bound (clamped to at least 1). */
+  static int maxDepth() {
+    return JvmDirectSupport.maxDepth();
+  }
+
+  /** Verdict for one same-module top-level {@code FUNCTION} closure. */
+  record Verdict(boolean jvmDirect) {
+    static final Verdict NONE = new Verdict(false);
+  }
+
+  private static boolean isWordKind(Rep.Kind k) {
+    return switch (k) {
+      case INT, WORD, INT8, INT16, INT32, INT64, WORD8, WORD16, WORD32, WORD64 -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isRefKind(Rep.Kind k) {
+    return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
+  }
+
+  /**
+   * W24b: whether a rep is an admitted {@code $jvmDirect} value lane: a
+   * long-carried word lane (all of which ride the JVM {@code long},
+   * sub-word values in canonical masked form) or a reference lane.
+   * Floating-point, address, vector, and boxed lanes stay refused.
+   */
+  private static boolean isAdmittedLane(Rep r) {
+    if (r == null || r.isVoid()) {
+      return false;
+    }
+    Rep.Kind k = r.kind();
+    return isWordKind(k) || isRefKind(k);
+  }
+
+  /** W24b: whether a rep is the zero-width state token (void or empty). */
+  private static boolean isVoidRep(Rep r) {
+    return r == null || r.isVoid();
+  }
+
+  /**
+   * W24b: whether a binder is a zero-width formal (empty reps, as the
+   * frontend emits for {@code State#} parameters, or an explicit void
+   * rep). Void formals take no JVM slot and no method parameter.
+   */
+  private static boolean isVoidFormal(Binder b) {
+    return b.reps() == null || b.reps().isEmpty()
+        || (b.reps().size() == 1 && b.reps().get(0).isVoid());
+  }
+
+  /**
+   * W24b: whether an argument is the global state token {@code void#}
+   * ({@code GHC.Internal.Prim.void#}), which never carries a value and
+   * is skipped at call sites and primop applications alike.
+   */
+  private static boolean isStateToken(Arg a) {
+    if (a instanceof VarArg va) {
+      var id = va.id();
+      return "void#".equals(id.name()) && "GHC.Internal.Prim".equals(id.module());
+    }
+    return false;
+  }
+
+  /**
+   * W24b: whether a constructor name is an unboxed-tuple sequencing form
+   * whose nullary application is the erased state identity: {@code (##)}
+   * (the empty tuple) or argument-free {@code MkSolo#}.
+   */
+  static boolean isStateCon(String conName) {
+    return "(##)".equals(conName) || "MkSolo#".equals(conName);
+  }
+
+  /**
+   * W24b: value lane of a numeric literal, or null when the literal
+   * cannot ride a worker lane (chars, strings, floats, labels). Total:
+   * analysis stays fail-closed instead of throwing out of the whole
+   * module compile.
+   */
+  static Rep litLane(Lit l) {
+    if (l == null || !"number".equals(l.kind())) {
+      return null;
+    }
+    String t = l.type();
+    if (t == null) {
+      return null;
+    }
+    return switch (t) {
+      case "int" -> Rep.INT;
+      case "word" -> Rep.WORD;
+      case "int8" -> Rep.INT8;
+      case "int16" -> Rep.INT16;
+      case "int32" -> Rep.INT32;
+      case "int64" -> Rep.INT64;
+      case "word8" -> Rep.WORD8;
+      case "word16" -> Rep.WORD16;
+      case "word32" -> Rep.WORD32;
+      case "word64" -> Rep.WORD64;
+      default -> null;
+    };
+  }
+
+  /**
+   * W24: whether a constructor shape is built inline by the {@code
+   * $jvmDirect} emitter (every flat shape; {@code N} stays on the eager
+   * path, mirroring the {@code $pure} {@code fixedShape} rule).
+   */
+  static boolean fixedShape(int words, int refs) {
+    if (words == 0 && refs == 0) {
+      return true;
+    }
+    if (words == 1 && refs == 0) {
+      return true;
+    }
+    if (words == 2 && refs == 0) {
+      return true;
+    }
+    if (words == 0 && refs >= 1 && refs <= 4) {
+      return true;
+    }
+    if (words == 1 && refs >= 1 && refs <= 4) {
+      return true;
+    }
+    if (words == 2 && refs >= 1 && refs <= 3) {
+      return true;
+    }
+    if ((words == 3 || words == 4) && refs == 0) {
+      return true;
+    }
+    // W25 wide-flat: 3-word + 1-ref constructors build inline through
+    // the generic shapeClass path (Con.W3R1 exists; W3R2 does not yet —
+    // added only if rb-tree JSTG proves 3 words + 2 refs).
+    if (words == 3 && refs == 1) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * W24b: one lambda-lifted local closure: a {@code let}-bound function
+   * whose read-only free variables become extra method parameters. The
+   * synthetic key is unique per binding ({@code owner + "#lift" + index});
+   * the method itself takes the non-void free reps followed by the
+   * non-void formal reps, so recursion and helper calls lower to plain
+   * depth-bounded invokes with identical Haskell semantics.
+   */
+  record Lifted(String key, String ownerKey, String localKey, List<String> freeKeys,
+      List<Rep> freeReps, Closure closure, boolean selfRec) {
+    /** Effective method params: non-void free reps then non-void formals. */
+    List<Rep> params() {
+      List<Rep> ps = new ArrayList<>(freeReps);
+      for (Binder a : closure.args()) {
+        if (!isVoidFormal(a)) {
+          ps.add(a.reps().get(0));
+        }
+      }
+      return List.copyOf(ps);
+    }
+
+    /** Declared result: the single non-void result rep, or void. */
+    Rep declaredResult() {
+      return JvmDirectWorkerLowering.resultRep(closure);
+    }
+  }
+
+  /**
+   * W24c: full admission outcome: top-level verdicts, the admitted
+   * lambda-lifted workers (emitted as {@code jd<N>$jvmDirect} methods),
+   * and every collected lifted worker including refused ones. The
+   * emitter resolves calls through admitted workers directly and
+   * deoptimizes calls to refused lifted locals (their binding-site names
+   * stay known functions); without the full map a refused callee would
+   * fail loudly instead of bailing out to the eager path.
+   */
+  record Analysis(Map<String, Verdict> verdicts, Map<String, Lifted> lifted,
+      Map<String, Lifted> allLifted) {}
+
+  /**
+   * W24c: control exception ending emission of the current region. A
+   * deoptimizing call (or any terminal tail transfer) leaves the rest of
+   * the enclosing arm unreachable; continuing to emit there would plant
+   * unreachable bytecode, which java.lang.classfile replaces with
+   * nop/athrow plus Throwable StackMapTable frames that the Loader
+   * allowlist rightly refuses (even a few bytes suffice). Throwing skips
+   * the dead remainder: caught at arm boundaries (the loop continues
+   * with the live siblings) and at method level (the live prefix plus
+   * the deopt jump stay, then the abort block). Deliberately NOT a
+   * {@link Codegen.Failure} so mishandled control never becomes a
+   * silent F4 refusal: it either lands on a join or escapes loudly.
+   */
+  static final class DeadCode extends RuntimeException {
+    @java.io.Serial
+    private static final long serialVersionUID = 1L;
+
+    DeadCode() {
+      super(null, null, false, false);
+    }
+  }
+
+  static Analysis analyze(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> isTupleCon,
+      Predicate<String> blocked,
+      Predicate<String> excluded,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled,
+      Map<String, Rep> staticRefs) {
+    // W24b pass 1: collect lambda-liftable local closures (shapes and
+    // binding-site scopes) across every top-level body, including nested
+    // lets inside already-collected closures.
+    Map<String, Lifted> lifted =
+        closeTransitiveFrees(pruneFellowFrees(collectLifted(fns)));
+    Map<String, Closure> all = new LinkedHashMap<>(fns);
+    for (Lifted l : lifted.values()) {
+      all.put(l.key(), l.closure());
+    }
+    // W24b: local-name resolution for lambda-lifted workers: every call
+    // through a lifted local's binding-site name means its worker node.
+    Map<String, String> alias = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      alias.put(l.localKey(), l.key());
+    }
+    Map<String, Boolean> pure = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      pure.put(k, true);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Map.Entry<String, Closure> e : all.entrySet()) {
+        Scan scan = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
+        Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
+        scan.traceNode = e.getKey();
+        boolean ok =
+            scan.expr(e.getValue().body(), nodeScope(scan, lifted, e.getKey(), e.getValue()),
+                new HashSet<>());
+        Scan.traceArmed = false;
+        if (pure.get(e.getKey()) && !ok) {
+          pure.put(e.getKey(), false);
+          changed = true;
+        }
+      }
+    }
+    Map<String, Rep> bodyLane = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : all.entrySet()) {
+      Scan probe = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
+      bodyLane.put(e.getKey(),
+          probe.laneOf(e.getValue().body(), nodeScope(probe, lifted, e.getKey(), e.getValue())));
+    }
+    Map<String, Boolean> rec = admitAll(fns, lifted, alias, all, callers, pure, bodyLane,
+        blocked, excluded, conFields, pureVerdicts, pureCalled);
+    Map<String, Verdict> out = new LinkedHashMap<>();
+    for (String k : fns.keySet()) {
+      out.put(k, new Verdict(rec.getOrDefault(k, false)));
+    }
+    Map<String, Lifted> admittedLifted = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      if (Boolean.TRUE.equals(rec.get(l.key()))) {
+        admittedLifted.put(l.key(), l);
+      }
+    }
+    return new Analysis(out, admittedLifted, lifted);
+  }
+
+  /**
+   * W24b: nodes admitted to {@code $jvmDirect} emission: the W24 cyclic
+   * roots (self/mutually recursive same-module SCCs with an external
+   * caller, byte-identical to the W24 rule) plus two helper classes that
+   * the Wave 22-Gate sentinels require:
+   *
+   * <ul>
+   *   <li>Non-recursive same-module helpers (rb-tree-map {@code $wbalance}
+   *   called from {@code ins}, nqueens/tail-sum/bytearray join points
+   *   {@code $j} called from their loops, error-case builders) called
+   *   from an admitted worker. Every helper call passes {@code depth - 1}
+   *   and propagates the abort flag, so co-recursion through helpers
+   *   stays bounded exactly like mutual recursion.</li>
+   *   <li>Self-recursive lambda-lifted loops called from any compiled
+   *   body (bytearray fill/checksum drivers, tail-sum {@code $wgo}):
+   *   eager call sites speculate through the same entry bridge the
+   *   workers use, so refused owners still reach the fast loop.</li>
+   * </ul>
+   *
+   * <p>Every admitted node's call targets must resolve to a fellow
+   * admitted member or an emitted total {@code $pure} leaf
+   * (guarded-division abort-cell leaves excluded, as in W24). A call to
+   * any other known same-module function keeps the caller admitted but
+   * deoptimizes at that site (abort before the call, so the eager
+   * re-execution runs it exactly); calls to unknown/foreign targets
+   * refuse the caller exactly like W24.
+   */
+  private static Map<String, Boolean> admitAll(
+      Map<String, Closure> fns,
+      Map<String, Lifted> lifted,
+      Map<String, String> alias,
+      Map<String, Closure> all,
+      Map<String, Closure> callers,
+      Map<String, Boolean> pure,
+      Map<String, Rep> bodyLane,
+      Predicate<String> blocked,
+      Predicate<String> excluded,
+      Function<String, List<Rep>> conFields,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled) {
+    Map<String, Boolean> rec = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      rec.put(k, false);
+    }
+    if (!enabled()) {
+      return rec;
+    }
+    Map<String, Set<String>> succ = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : all.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), all, alias, edges);
+      succ.put(e.getKey(), edges);
+    }
+    Set<String> nodes = new HashSet<>();
+    for (String k : all.keySet()) {
+      if (!Boolean.TRUE.equals(pure.get(k)) || !jvmDirectSig(all.get(k))) {
+        continue;
+      }
+      String blockKey = lifted.containsKey(k) ? lifted.get(k).ownerKey() : k;
+      if (blocked.test(blockKey) || (!lifted.containsKey(k) && excluded.test(k))) {
+        if (Scan.traceTarget != null && k.contains(Scan.traceTarget)) {
+          System.err.println("W24WHY node " + k + " blocked=" + blocked.test(blockKey)
+              + " excluded=" + (!lifted.containsKey(k) && excluded.test(k)));
+        }
+        continue;
+      }
+      Rep declared = resultRep(all.get(k));
+      Rep lane = bodyLane.get(k);
+      if (lane == null || declared == null || lane.isRef() != declared.isRef()
+          || !lane.equals(declared)) {
+        continue;
+      }
+      nodes.add(k);
+    }
+    if (System.getProperty("jvmDirect.debug") != null) {
+      for (String k : all.keySet()) {
+        Closure c = all.get(k);
+        System.err.println("W24DBG node=" + k + " pure=" + pure.get(k)
+            + " sig=" + jvmDirectSig(c) + " lane=" + bodyLane.get(k)
+            + " declared=" + resultRep(c)
+            + " inNodes=" + nodes.contains(k));
+      }
+    }
+    Map<String, Integer> comp = strongComponents(nodes, succ);
+    Map<Integer, Integer> compSize = new HashMap<>();
+    for (int c : comp.values()) {
+      compSize.put(c, compSize.getOrDefault(c, 0) + 1);
+    }
+    Map<String, Boolean> cyclic = new LinkedHashMap<>();
+    for (String k : nodes) {
+      boolean selfLoop = succ.getOrDefault(k, Set.of()).contains(k);
+      cyclic.put(k, selfLoop || compSize.getOrDefault(comp.get(k), 0) > 1);
+    }
+    // W24 roots: cyclic top-level members (lifted loops use the helper
+    // and self-rec rules below instead).
+    Map<String, Boolean> admit = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      admit.put(k, !lifted.containsKey(k) && nodes.contains(k)
+          && Boolean.TRUE.equals(cyclic.get(k)));
+    }
+    // Target closure over the greatest fixpoint: a candidate stays
+    // admitted exactly when every call target is a fellow admitted
+    // member or an emitted total $pure leaf. Targets that are known
+    // same-module functions but neither (impure, unfit signature,
+    // blocked) do NOT refuse the caller: the emitter deoptimizes at
+    // that site (abort before the call). Unknown/foreign targets refuse,
+    // exactly like W24.
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (String m : all.keySet()) {
+        if (!Boolean.TRUE.equals(admit.get(m))) {
+          continue;
+        }
+        for (String t : succ.getOrDefault(m, Set.of())) {
+          if (!all.containsKey(t)) {
+            admit.put(m, false);
+            changed = true;
+            break;
+          }
+          if (Boolean.TRUE.equals(admit.get(t))) {
+            continue;
+          }
+          if (!nodes.contains(t)) {
+            // Known but unfit: deopt site (emitter aborts before calling).
+            continue;
+          }
+          PureWorkerLowering.Verdict tv =
+              pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
+          if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t)) {
+            continue;
+          }
+          // Fellow candidate, not yet admitted: wait for the fixpoint
+          // (the helper rule below may still admit it when called from
+          // admitted code). The emitter deoptimizes at the site while
+          // the callee stays unadmitted, so keeping the caller is sound.
+          continue;
+        }
+      }
+    }
+    if (!admit.containsValue(true)) {
+      // No roots: helpers and self-rec loops below still need a seed, so
+      // there is nothing to admit. (Lifted self-rec loops are seeded
+      // below independently of roots.)
+      return seedLiftedSelfRec(fns, lifted, alias, all, callers, succ, admit, rec,
+          pureVerdicts, pureCalled, comp, cyclic, nodes);
+    }
+    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : callers.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), all, alias, edges);
+      callerSucc.put(e.getKey(), edges);
+    }
+    Map<Integer, Boolean> compExternal = new HashMap<>();
+    for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
+      for (String t : e.getValue()) {
+        if (!Boolean.TRUE.equals(admit.get(t))) {
+          continue;
+        }
+        Integer tc = comp.get(t);
+        Integer cc = comp.get(e.getKey());
+        if (tc == null || cc == null || !tc.equals(cc)) {
+          compExternal.put(tc, true);
+        }
+      }
+    }
+    // W24d: lifted callers count as external too. A top-level cycle driven
+    // only from a lambda-lifted body (rb-tree `ins` from a SpecConstr fold
+    // lambda) is live code, not a purely internal cycle: its own entry
+    // prologue speculates on every call, so no call-site bridge is needed.
+    for (Map.Entry<String, Set<String>> e : succ.entrySet()) {
+      if (callerSucc.containsKey(e.getKey())) {
+        continue;
+      }
+      for (String t : e.getValue()) {
+        if (!Boolean.TRUE.equals(admit.get(t))) {
+          continue;
+        }
+        Integer tc = comp.get(t);
+        Integer cc = comp.get(e.getKey());
+        if (tc == null || cc == null || !tc.equals(cc)) {
+          compExternal.put(tc, true);
+        }
+      }
+    }
+    for (String k : all.keySet()) {
+      if (lifted.containsKey(k)) {
+        continue;
+      }
+      if (Boolean.TRUE.equals(admit.get(k))
+          && Boolean.TRUE.equals(compExternal.get(comp.get(k)))) {
+        rec.put(k, true);
+      } else if (Boolean.TRUE.equals(admit.get(k))) {
+        // Cyclic but purely internal: keep unadmitted (W24 rule), unless
+        // called from admitted code (helper rule, closed below).
+        admit.put(k, false);
+      }
+    }
+    // Helper closure: any candidate called from an admitted node is
+    // admitted when its own targets resolve (deopt sites included).
+    // Lifted self-recursive loops called from any compiled body are
+    // admitted: eager call sites bridge through the worker method.
+    changed = true;
+    while (changed) {
+      changed = false;
+      // Seed: lifted self-rec loops with any caller (node or top-level).
+      // Dead-end control joins never seed: their call sites deoptimize.
+      for (Lifted l : lifted.values()) {
+        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())
+            || isDeadJoin(l)) {
+          continue;
+        }
+        // A self-edge through the local-name alias counts as recursion too:
+        // real JSTG free lists may or may not name the recursive binder.
+        if ((l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key()))
+            && hasCaller(l.key(), succ, callerSucc)) {
+          rec.put(l.key(), true);
+          changed = true;
+        }
+      }
+      for (String m : all.keySet()) {
+        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)
+            || isDeadJoin(lifted.get(m))) {
+          continue;
+        }
+        if (lifted.containsKey(m) && !(lifted.get(m).selfRec() && hasCaller(m, succ, callerSucc))) {
+          // Acyclic lifted: needs an admitted caller.
+          boolean fromAdmitted = false;
+          for (String n : all.keySet()) {
+            if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
+              fromAdmitted = true;
+              break;
+            }
+          }
+          if (!fromAdmitted) {
+            continue;
+          }
+        } else if (!lifted.containsKey(m)) {
+          // Top-level: members need an admitted caller; the
+          // external-caller gate above already admitted live cyclic
+          // members. W24d: a cyclic member called from admitted code is
+          // live too (the caller bridges through the worker method), so
+          // the admitted-caller check below covers cyclic members as
+          // well. Truly internal cycles still refuse: admission only
+          // grows from already-admitted callers.
+          boolean fromAdmitted = false;
+          for (String n : all.keySet()) {
+            if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
+              fromAdmitted = true;
+              break;
+            }
+          }
+          if (!fromAdmitted) {
+            continue;
+          }
+        }
+        if (targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit)) {
+          rec.put(m, true);
+          changed = true;
+        }
+      }
+    }
+    // W24c: drop workers whose scrutinee spine would deoptimize (dead
+    // dispatch labels poison the class file; the eager path runs them).
+    validateScrutineeDeopt(all, alias, rec, pureVerdicts, pureCalled);
+    if (System.getProperty("jvmDirect.debug") != null) {
+      for (Map.Entry<String, Boolean> e : rec.entrySet()) {
+        if (Boolean.TRUE.equals(e.getValue())) {
+          System.err.println("W24REC admitted=" + e.getKey());
+        }
+      }
+    }
+    return rec;
+  }
+
+  /**
+   * W24b: seed pass when no cyclic root exists (every candidate is a DAG
+   * or isolated loop): admit lifted self-recursive loops called from any
+   * compiled body, then close under the helper rule. Returns the final
+   * map directly.
+   */
+  private static Map<String, Boolean> seedLiftedSelfRec(
+      Map<String, Closure> fns,
+      Map<String, Lifted> lifted,
+      Map<String, String> alias,
+      Map<String, Closure> all,
+      Map<String, Closure> callers,
+      Map<String, Set<String>> succ,
+      Map<String, Boolean> admit,
+      Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled,
+      Map<String, Integer> comp,
+      Map<String, Boolean> cyclic,
+      Set<String> nodes) {
+    Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
+    for (Map.Entry<String, Closure> e : callers.entrySet()) {
+      Set<String> edges = new HashSet<>();
+      collectCalls(e.getValue().body(), all, alias, edges);
+      callerSucc.put(e.getKey(), edges);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Lifted l : lifted.values()) {
+        if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())
+            || isDeadJoin(l)) {
+          continue;
+        }
+        // A self-edge through the local-name alias counts as recursion too:
+        // real JSTG free lists may or may not name the recursive binder.
+        if ((l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key()))
+            && hasCaller(l.key(), succ, callerSucc)) {
+          rec.put(l.key(), true);
+          changed = true;
+        }
+      }
+      for (String m : all.keySet()) {
+        if (Boolean.TRUE.equals(rec.get(m)) || !nodes.contains(m)
+            || isDeadJoin(lifted.get(m))) {
+          continue;
+        }
+        // W24d: no cyclic veto here either (see the rooted path above):
+        // admission grows only from already-admitted callers.
+        boolean fromAdmitted = false;
+        for (String n : all.keySet()) {
+          if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
+            fromAdmitted = true;
+            break;
+          }
+        }
+        if (!fromAdmitted) {
+          continue;
+        }
+        if (targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit)) {
+          rec.put(m, true);
+          changed = true;
+        }
+      }
+    }
+    // W24c: same dead-dispatch guard as the rooted path (lifted loops
+    // with scrutinee deopts refuse identically).
+    validateScrutineeDeopt(all, alias, rec, pureVerdicts, pureCalled);
+    if (System.getProperty("jvmDirect.debug") != null) {
+      for (Map.Entry<String, Boolean> e : rec.entrySet()) {
+        if (Boolean.TRUE.equals(e.getValue())) {
+          System.err.println("W24REC admitted=" + e.getKey());
+        }
+      }
+    }
+    return rec;
+  }
+
+  /** W24b: whether any compiled body calls {@code key}. */
+  private static boolean hasCaller(String key, Map<String, Set<String>> succ,
+      Map<String, Set<String>> callerSucc) {
+    for (Set<String> edges : succ.values()) {
+      if (edges.contains(key)) {
+        return true;
+      }
+    }
+    for (Set<String> edges : callerSucc.values()) {
+      if (edges.contains(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W24b: whether every call target of {@code m} resolves under the
+   * admission discipline: admitted members and total {@code $pure} leaves
+   * link directly; known-but-unadmitted same-module functions become
+   * deopt sites (emitter aborts before calling). Unknown targets fail.
+   */
+  private static boolean targetsResolve(String m, Map<String, Set<String>> succ,
+      Map<String, Boolean> rec, Map<String, Closure> all, Set<String> nodes,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
+      Map<String, Boolean> admit) {
+    for (String t : succ.getOrDefault(m, Set.of())) {
+      if (!all.containsKey(t)) {
+        return false;
+      }
+      if (Boolean.TRUE.equals(rec.get(t))) {
+        continue;
+      }
+      if (!nodes.contains(t)) {
+        continue;
+      }
+      PureWorkerLowering.Verdict tv =
+          pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
+      if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t)) {
+        continue;
+      }
+      if (Boolean.TRUE.equals(admit.get(t))) {
+        continue;
+      }
+    }
+    return true;
+  }
+
+  /** Iterative Tarjan SCC over {@code nodes} (mirrors $pureRec; iterative). */
+  private static Map<String, Integer> strongComponents(
+      Set<String> nodes, Map<String, Set<String>> succ) {
+    Map<String, Integer> index = new HashMap<>();
+    Map<String, Integer> low = new HashMap<>();
+    Map<String, Integer> comp = new HashMap<>();
+    Deque<String> stack = new ArrayDeque<>();
+    Set<String> onStack = new HashSet<>();
+    int[] next = {0};
+    int[] ncomp = {0};
+    record Frame(String v, java.util.Iterator<String> it) {}
+    for (String root : nodes) {
+      if (index.containsKey(root)) {
+        continue;
+      }
+      index.put(root, next[0]);
+      low.put(root, next[0]);
+      next[0]++;
+      stack.push(root);
+      onStack.add(root);
+      Deque<Frame> work = new ArrayDeque<>();
+      work.push(new Frame(root, succ.getOrDefault(root, Set.of()).iterator()));
+      while (!work.isEmpty()) {
+        Frame f = work.peek();
+        if (f.it().hasNext()) {
+          String w = f.it().next();
+          if (!nodes.contains(w)) {
+            continue;
+          }
+          if (!index.containsKey(w)) {
+            index.put(w, next[0]);
+            low.put(w, next[0]);
+            next[0]++;
+            stack.push(w);
+            onStack.add(w);
+            work.push(new Frame(w, succ.getOrDefault(w, Set.of()).iterator()));
+          } else if (onStack.contains(w)) {
+            low.put(f.v(), Math.min(low.get(f.v()), index.get(w)));
+          }
+        } else {
+          work.pop();
+          if (!work.isEmpty()) {
+            String parent = work.peek().v();
+            low.put(parent, Math.min(low.get(parent), low.get(f.v())));
+          }
+          if (low.get(f.v()).equals(index.get(f.v()))) {
+            int c = ncomp[0]++;
+            String w;
+            do {
+              w = stack.pop();
+              onStack.remove(w);
+              comp.put(w, c);
+            } while (!w.equals(f.v()));
+          }
+        }
+      }
+    }
+    return comp;
+  }
+
+  /**
+   * W24b: declared result rep of a closure: the single non-void result
+   * rep, or void when every result is zero-width (a state-threaded loop
+   * returning only the erased token). Null unless the results are exactly
+   * one value lane or all void.
+   */
+  static Rep resultRep(Closure cl) {
+    if (cl.typeReps() == null) {
+      return null;
+    }
+    List<Rep> rs = new ArrayList<>();
+    for (Rep r : cl.typeReps()) {
+      if (r != null && !r.isVoid()) {
+        rs.add(r);
+      }
+    }
+    return rs.size() == 1 ? rs.get(0) : (rs.isEmpty() ? Rep.VOID : null);
+  }
+
+  /**
+   * W24b: whether the closure's signature fits the raw {@code $jvmDirect}
+   * convention: at most 6 formals of admitted value lanes
+   * (long-carried word lanes including 64-bit and sub-word, plus lifted
+   * and unlifted references; zero-width state formals are erased and take
+   * no slot), and exactly one non-void admitted result — or an all-void
+   * (state-threaded) result. Address, vector, boxed, and FP lanes stay on
+   * the eager path (fail-closed).
+   */
+  static boolean jvmDirectSig(Closure cl) {
+    if (cl.args().size() > 6) {
+      return false;
+    }
+    int values = 0;
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        continue;
+      }
+      if (a.reps() == null || a.reps().size() != 1 || !isAdmittedLane(a.reps().get(0))) {
+        return false;
+      }
+      values++;
+    }
+    if (values > 6) {
+      return false;
+    }
+    Rep r = resultRep(cl);
+    return r != null && (r.isVoid() || isAdmittedLane(r));
+  }
+
+  /**
+   * Whether an expression is constructor-rooted (evaluates to a value, so
+   * casing on it forces nothing). Only consulted for reference results.
+   */
+  private static boolean rootConE(Expr e) {
+    if (e instanceof ConE) {
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return rootConE(t.body());
+    }
+    if (e instanceof LetE l) {
+      return !l.rec() && rootConE(l.body());
+    }
+    return false;
+  }
+
+  /**
+   * W24b: call edges of one node body. A call through a lambda-lifted
+   * local's binding-site name resolves to its worker node via {@code alias}
+   * (local key to synthetic worker key). Lifted closure bodies are separate
+   * nodes walked on their own, so {@code let} contributes only its own
+   * body here (walking into the closure RHS would attribute the loop's
+   * calls to its owner and corrupt the SCCs).
+   */
+  private static void collectCalls(Expr e, Map<String, Closure> all,
+      Map<String, String> alias, Set<String> out) {
+    if (e instanceof App app) {
+      String target = alias.getOrDefault(app.fun().key(), app.fun().key());
+      if (all.containsKey(target)) {
+        out.add(target);
+      }
+    } else if (e instanceof LetE l) {
+      collectCalls(l.body(), all, alias, out);
+    } else if (e instanceof CaseE c) {
+      collectCalls(c.scrut(), all, alias, out);
+      for (Alt a : c.alts()) {
+        collectCalls(a.rhs(), all, alias, out);
+      }
+    } else if (e instanceof ConE) {
+      return;
+    } else if (e instanceof TickE t) {
+      collectCalls(t.body(), all, alias, out);
+    }
+  }
+
+  /**
+   * W24c: call edges on case-scrutinee spines only. A scrutinee that
+   * evaluates through a call (including through a nested scrutinee or a
+   * strict let body; let right-hand sides contribute no calls, exactly as
+   * in {@link #collectCalls}) forces the emitter to place a deopt {@code
+   * goto abortLab} before the dispatch. Every label bound after that
+   * transfer (arm labels, the default label, the join) is unreachable,
+   * and java.lang.classfile replaces such dead blocks with nop/athrow
+   * plus Throwable StackMapTable frames, which the Loader allowlist
+   * rightly refuses. Calls in arm bodies are unaffected: their dispatch
+   * stays live, so a deopt there is a sound cold-path bailout.
+   */
+  private static void collectScrutineeCalls(Expr e, Map<String, Closure> all,
+      Map<String, String> alias, Set<String> out) {
+    if (e instanceof App app) {
+      String target = alias.getOrDefault(app.fun().key(), app.fun().key());
+      if (all.containsKey(target)) {
+        out.add(target);
+      }
+    } else if (e instanceof LetE l) {
+      collectScrutineeCalls(l.body(), all, alias, out);
+    } else if (e instanceof CaseE c) {
+      collectScrutineeCalls(c.scrut(), all, alias, out);
+    } else if (e instanceof TickE t) {
+      collectScrutineeCalls(t.body(), all, alias, out);
+    }
+  }
+
+  /**
+   * W24c: refuse workers whose emission would bind labels in dead code. A
+   * scrutinee-spine call may only target a fellow admitted worker or a
+   * total {@code $pure} leaf (both link with a live call, exactly like
+   * the {@link #targetsResolve} discipline); anything else deoptimizes
+   * before the dispatch and poisons the class file (see {@link
+   * #collectScrutineeCalls}). Runs to a fixpoint: refusing a worker can
+   * orphan a scrutinee edge of its own callers, never a live arm edge, so
+   * arm-position deopts of the survivors stay sound.
+   */
+  private static void validateScrutineeDeopt(Map<String, Closure> all,
+      Map<String, String> alias, Map<String, Boolean> rec,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled) {
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Map.Entry<String, Closure> e : all.entrySet()) {
+        String m = e.getKey();
+        if (!Boolean.TRUE.equals(rec.get(m))) {
+          continue;
+        }
+        Set<String> edges = new HashSet<>();
+        collectScrutineeCalls(e.getValue().body(), all, alias, edges);
+        for (String t : edges) {
+          if (Boolean.TRUE.equals(rec.get(t))) {
+            continue;
+          }
+          PureWorkerLowering.Verdict tv =
+              pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
+          if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t)) {
+            continue;
+          }
+          rec.put(m, false);
+          changed = true;
+          if (System.getProperty("jvmDirect.debug") != null) {
+            System.err.println("W24C scrutinee-deopt refuse=" + m + " via=" + t);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  /** W24b: one lambda-lift candidate: shape plus binding-site scope. */
+  private record Cand(String key, String ownerKey, String localKey, Closure closure,
+      Map<String, Rep> scope, boolean noEscape) {}
+
+  /**
+   * W24b pass 1: collect lambda-liftable local closures across every
+   * top-level body. Gathering records binding-site scopes first (so
+   * forward sibling references resolve); resolution then drops
+   * unliftable candidates. Nested lets inside collected closures are
+   * gathered with the closure's own scope.
+   */
+  private static Map<String, Lifted> collectLifted(Map<String, Closure> fns) {
+    Map<String, Cand> cands = new LinkedHashMap<>();
+    int[] n = {0};
+    for (Map.Entry<String, Closure> e : fns.entrySet()) {
+      gather(e.getValue().body(), scopeForTop(e.getValue()), e.getKey(), cands, n);
+    }
+    Set<String> keys = new HashSet<>(fns.keySet());
+    keys.addAll(cands.keySet());
+    Map<String, Lifted> out = new LinkedHashMap<>();
+    for (Cand c : cands.values()) {
+      Lifted l = resolveLifted(c, keys);
+      if (l != null) {
+        out.put(l.key(), l);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W24b: analysis scope for one node body: the formal lanes plus, for a
+   * lambda-lifted loop/helper, its read-only captured free variables
+   * (which call sites pass explicitly, so they are in scope throughout
+   * the body exactly like formals).
+   */
+  private static Map<String, Rep> nodeScope(Scan scan, Map<String, Lifted> lifted, String key,
+      Closure cl) {
+    Map<String, Rep> scope = scan.scopeFor(cl);
+    Lifted l = lifted.get(key);
+    if (l != null) {
+      for (int i = 0; i < l.freeKeys().size(); i++) {
+        scope.put(l.freeKeys().get(i), l.freeReps().get(i));
+      }
+    }
+    return scope;
+  }
+
+  private static Map<String, Rep> scopeForTop(Closure cl) {
+    Map<String, Rep> scope = new LinkedHashMap<>();
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        scope.put(a.id().key(), Rep.VOID);
+      } else if (a.reps() != null && a.reps().size() == 1 && isAdmittedLane(a.reps().get(0))) {
+        scope.put(a.id().key(), a.reps().get(0));
+      }
+    }
+    return scope;
+  }
+
+  /**
+   * W24b: drop fellow-worker frees from every lifted worker. A free naming
+   * a fellow lifted worker is a static worker call, never a captured
+   * value: keeping it would force a worker parameter the emitter has no
+   * closure object to pass. Thunks and data stay captured (they resolve
+   * through the binding-site scope and ride as parameters).
+   */
+  private static Map<String, Lifted> pruneFellowFrees(Map<String, Lifted> lifted) {
+    Set<String> fellowLocals = new HashSet<>();
+    for (Lifted l : lifted.values()) {
+      fellowLocals.add(l.localKey());
+    }
+    Map<String, Lifted> out = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      List<String> keys = new ArrayList<>();
+      List<Rep> reps = new ArrayList<>();
+      for (int i = 0; i < l.freeKeys().size(); i++) {
+        if (fellowLocals.contains(l.freeKeys().get(i))) {
+          continue;
+        }
+        keys.add(l.freeKeys().get(i));
+        reps.add(l.freeReps().get(i));
+      }
+      out.put(l.key(), new Lifted(l.key(), l.ownerKey(), l.localKey(),
+          List.copyOf(keys), List.copyOf(reps), l.closure(), l.selfRec()));
+    }
+    return out;
+  }
+
+  /**
+   * W24d: whether a lifted worker is a dead-end control join for
+   * inheritance and helper admission: a non-self-recursive
+   * {@code jumped-to} join. Such joins outline cold dispatch (error arms,
+   * loop exits) rather than hot loops; inlining their free set into
+   * callers only poisons entry bridges, while the emitter already
+   * deoptimizes calls to unadmitted fellows before loading any argument
+   * (so the eager machine runs the join exactly). Self-recursive joins
+   * are real loops and keep both inheritance and admission.
+   */
+  private static boolean isDeadJoin(Lifted l) {
+    return l != null && !l.selfRec() && "jumped-to".equals(l.closure().update());
+  }
+
+  /**
+   * W24b: transitive data-free closure. A worker calling a fellow worker
+   * must carry the callee's data frees (the call site passes them
+   * through): fellow function keys stay static calls, but every data
+   * free of every (transitively) called fellow joins the caller's
+   * parameters. Dead-end control joins contribute nothing (their call
+   * sites deoptimize instead). Workers exceeding the free cap drop out
+   * fail-closed.
+   */
+  private static Map<String, Lifted> closeTransitiveFrees(Map<String, Lifted> lifted) {
+    Map<String, String> alias = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      alias.put(l.localKey(), l.key());
+    }
+    // W24d: fellow callees per worker plus, for each caller->callee
+    // edge, the names bound on every path to the call (intersection
+    // over the caller's call sites). A callee data free bound at every
+    // use site loads from the worker's own frame, so it must not join
+    // the entry parameters (entry bridges could never supply it).
+    // Likewise a callee free that is already a non-void formal of the
+    // caller rides that formal's local: duplicating it as a free would
+    // demand a same-named variable at every entry bridge.
+    Map<String, Set<String>> callees = new LinkedHashMap<>();
+    Map<String, Map<String, Set<String>>> edgeBound = new LinkedHashMap<>();
+    Map<String, Set<String>> formalKeys = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      Set<String> cs = new LinkedHashSet<>();
+      Map<String, Set<String>> bounds = new LinkedHashMap<>();
+      collectFellowCalls(l.closure().body(), alias, lifted.keySet(), Set.of(), cs, bounds);
+      callees.put(l.key(), cs);
+      edgeBound.put(l.key(), bounds);
+      Set<String> fk = new LinkedHashSet<>();
+      for (var a : l.closure().args()) {
+        if (a.reps() != null && a.reps().size() == 1 && !a.reps().get(0).isVoid()) {
+          fk.add(a.id().key());
+        }
+      }
+      formalKeys.put(l.key(), fk);
+    }
+    Map<String, LinkedHashMap<String, Rep>> tf = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      LinkedHashMap<String, Rep> m = new LinkedHashMap<>();
+      for (int i = 0; i < l.freeKeys().size(); i++) {
+        m.put(l.freeKeys().get(i), l.freeReps().get(i));
+      }
+      tf.put(l.key(), m);
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Lifted l : lifted.values()) {
+        LinkedHashMap<String, Rep> m = tf.get(l.key());
+        for (String c : callees.getOrDefault(l.key(), Set.of())) {
+          if (isDeadJoin(lifted.get(c))) {
+            continue;
+          }
+          LinkedHashMap<String, Rep> cm = tf.get(c);
+          if (cm == null) {
+            continue;
+          }
+          for (Map.Entry<String, Rep> e : cm.entrySet()) {
+            if (e.getKey().equals(l.localKey()) || e.getKey().equals(l.key())) {
+              continue;
+            }
+            if (alias.containsKey(e.getKey())) {
+              continue;
+            }
+            // W24d: bound at every use site, so the internal call loads
+            // it from the worker's own frame: not an entry parameter.
+            // Likewise a caller formal: the internal call loads the
+            // formal's local, so no duplicate free is needed.
+            Set<String> atSites = edgeBound.getOrDefault(l.key(), Map.of())
+                .getOrDefault(c, Set.of());
+            if (atSites.contains(e.getKey())) {
+              continue;
+            }
+            if (formalKeys.getOrDefault(l.key(), Set.of()).contains(e.getKey())) {
+              continue;
+            }
+            if (!m.containsKey(e.getKey())) {
+              m.put(e.getKey(), e.getValue());
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+    Map<String, Lifted> out = new LinkedHashMap<>();
+    for (Lifted l : lifted.values()) {
+      LinkedHashMap<String, Rep> m = tf.get(l.key());
+      // W24d: cap the merged pass-through set fail-closed. The merge
+      // invariant is load-bearing: every caller's set covers every
+      // fellow callee's set, so worker-to-worker calls always find
+      // their arguments (the emitter throws loudly otherwise, refusing
+      // the owner). Truncating instead would break fellow calls, and
+      // the bytearray $j/$wgo dispatch tangle measures transitively-
+      // closed sets up to 19 names; 24 leading params stay far below
+      // the JVM 255-slot method limit.
+      if (m.size() > 24) {
+        continue;
+      }
+      out.put(l.key(), new Lifted(l.key(), l.ownerKey(), l.localKey(),
+          List.copyOf(new ArrayList<>(m.keySet())),
+          List.copyOf(new ArrayList<>(m.values())), l.closure(), l.selfRec()));
+    }
+    return out;
+  }
+
+  /**
+   * W24d: fellow-worker calls plus, per callee, the names bound on every
+   * path to the call (intersection over the call sites, starting from
+   * {@code bound}). Let/case binders extend the bound set through the
+   * body, scrutinee, and alternative RHSs; nested closures capture the
+   * enclosing bound names, so the walk descends with the accumulated set.
+   */
+  private static void collectFellowCalls(Expr e, Map<String, String> alias,
+      Set<String> liftedKeys, Set<String> bound, Set<String> out,
+      Map<String, Set<String>> edgeBound) {
+    if (e instanceof App app) {
+      String key = alias.getOrDefault(app.fun().key(), app.fun().key());
+      if (liftedKeys.contains(key)) {
+        out.add(key);
+        if (edgeBound.containsKey(key)) {
+          edgeBound.get(key).retainAll(bound);
+        } else {
+          edgeBound.put(key, new LinkedHashSet<>(bound));
+        }
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new LinkedHashSet<>(bound);
+      for (var b : l.binds()) {
+        inner.add(b.binder().id().key());
+      }
+      for (var b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          collectFellowCalls(c.body(), alias, liftedKeys, inner, out, edgeBound);
+        }
+      }
+      collectFellowCalls(l.body(), alias, liftedKeys, inner, out, edgeBound);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectFellowCalls(c.scrut(), alias, liftedKeys, bound, out, edgeBound);
+      Set<String> arm = new LinkedHashSet<>(bound);
+      if (c.binder() != null && c.binder().id() != null) {
+        arm.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        Set<String> alt = new LinkedHashSet<>(arm);
+        if (a.binders() != null) {
+          for (var b : a.binders()) {
+            alt.add(b.id().key());
+          }
+        }
+        collectFellowCalls(a.rhs(), alias, liftedKeys, alt, out, edgeBound);
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectFellowCalls(t.body(), alias, liftedKeys, bound, out, edgeBound);
+    }
+  }
+
+  private static void gather(Expr e, Map<String, Rep> scope, String owner,
+      Map<String, Cand> cands, int[] n) {
+    if (e instanceof LetE l) {
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      List<Cand> fresh = new ArrayList<>();
+      // First pass: every bound name is visible to nested closures. Thunks
+      // (zero-arg closures) and local functions contribute their declared
+      // rep exactly like constructor bindings; closure bodies resolve fellow
+      // references through the node/alias maps, so over-approximating the
+      // static scope here stays fail-closed (unresolvable names still
+      // refuse in resolveLifted, and call sites refuse unmaterialized
+      // locals).
+      for (var b : l.binds()) {
+        if (!isVoidFormal(b.binder()) && b.binder().reps() != null
+            && b.binder().reps().size() == 1 && isAdmittedLane(b.binder().reps().get(0))) {
+          inner.put(b.binder().id().key(), b.binder().reps().get(0));
+        }
+      }
+      for (var b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Cand cand = new Cand(owner + "#lift" + (n[0]++), owner,
+              b.binder().id().key(), c, new LinkedHashMap<>(inner), l.noEscape());
+          cands.put(cand.key(), cand);
+          fresh.add(cand);
+        }
+      }
+      for (Cand c : fresh) {
+        Map<String, Rep> cscope = new LinkedHashMap<>(inner);
+        for (Binder a : c.closure().args()) {
+          if (isVoidFormal(a)) {
+            cscope.put(a.id().key(), Rep.VOID);
+          } else if (a.reps() != null && a.reps().size() == 1
+              && isAdmittedLane(a.reps().get(0))) {
+            cscope.put(a.id().key(), a.reps().get(0));
+          }
+        }
+        gather(c.closure().body(), cscope, owner, cands, n);
+      }
+      gather(l.body(), inner, owner, cands, n);
+    } else if (e instanceof CaseE c) {
+      gather(c.scrut(), scope, owner, cands, n);
+      for (Alt a : c.alts()) {
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        // The case binder names the WHNF scrutinee on every arm path
+        // (prim-case values flow through it); a nested loop capturing
+        // it receives it as a read-only free variable.
+        if (c.binder() != null && !isVoidFormal(c.binder())
+            && c.binder().reps() != null && c.binder().reps().size() == 1
+            && isAdmittedLane(c.binder().reps().get(0))) {
+          inner.put(c.binder().id().key(), c.binder().reps().get(0));
+        }
+        if (a.binders() != null) {
+          for (Binder b : a.binders()) {
+            if (!isVoidFormal(b) && b.reps() != null && b.reps().size() == 1
+                && isAdmittedLane(b.reps().get(0))) {
+              inner.put(b.id().key(), b.reps().get(0));
+            }
+          }
+        }
+        gather(a.rhs(), inner, owner, cands, n);
+      }
+    } else if (e instanceof TickE t) {
+      gather(t.body(), scope, owner, cands, n);
+    }
+  }
+
+  /**
+   * W24b: resolve one candidate: drop thunks (zero-arg closures carry
+   * update/memoization semantics no worker may duplicate), demand
+   * admitted value lanes on formals (at most 6) and on every
+   * read-only captured free variable (at most 6; the state token erases),
+   * and skip fellow-node references (calls, not captures). Unbound free
+   * variables refuse the candidate (fail-closed).
+   */
+  private static void liftDbg(Cand c, String msg) {
+    if (System.getProperty("jvmDirect.debug") != null) {
+      System.err.println("W24LIFT owner=" + c.ownerKey() + " local=" + c.localKey()
+          + " cand=" + c.key() + " " + msg);
+    }
+  }
+
+  private static Lifted resolveLifted(Cand c, Set<String> keys) {
+    Closure cl = c.closure();
+    if (cl.args().isEmpty() && !("jumped-to".equals(cl.update()) && c.noEscape())) {
+      liftDbg(c, "refuse zero-arg (thunk)");
+      return null;
+    }
+    int values = 0;
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        continue;
+      }
+      if (a.reps() == null || a.reps().size() != 1 || !isAdmittedLane(a.reps().get(0))) {
+        liftDbg(c, "refuse formal " + a.id().key() + " reps=" + a.reps());
+        return null;
+      }
+      values++;
+    }
+    if (values > 6) {
+      liftDbg(c, "refuse >6 value formals");
+      return null;
+    }
+    Rep r = resultRep(cl);
+    if (r == null || (!r.isVoid() && !isAdmittedLane(r))) {
+      liftDbg(c, "refuse result " + r + " typeReps=" + cl.typeReps());
+      return null;
+    }
+    List<String> freeKeys = new ArrayList<>();
+    List<Rep> freeReps = new ArrayList<>();
+    boolean selfRec = false;
+    if (cl.free() == null || cl.free().isEmpty()) {
+      liftDbg(c, "note empty free list");
+    }
+    for (Ident f : cl.free()) {
+      if (f.key().equals(c.localKey()) || f.key().equals(c.key())) {
+        selfRec = true;
+        continue;
+      }
+      if (keys.contains(f.key())) {
+        continue;
+      }
+      Rep rep = c.scope().get(f.key());
+      if (rep == null) {
+        liftDbg(c, "refuse unbound free " + f.key());
+        return null;
+      }
+      if (rep.isVoid()) {
+        continue;
+      }
+      if (!isAdmittedLane(rep)) {
+        liftDbg(c, "refuse free " + f.key() + " rep=" + rep);
+        return null;
+      }
+      freeKeys.add(f.key());
+      freeReps.add(rep);
+    }
+    // W24d: join-shaped candidates (void-only formals: pure control
+    // blocks, no data arity) may close over more context; their workers
+    // are outlined blocks like the eager join machine emits. The cap
+    // stays tight for value-carrying functions.
+    boolean joinShaped = values == 0;
+    if (freeKeys.size() > (joinShaped ? 16 : 6)) {
+      liftDbg(c, "refuse >" + (joinShaped ? 16 : 6) + " frees");
+      return null;
+    }
+    liftDbg(c, "LIFTED selfRec=" + selfRec + " frees=" + freeKeys);
+    return new Lifted(c.key(), c.ownerKey(), c.localKey(), List.copyOf(freeKeys),
+        List.copyOf(freeReps), cl, selfRec);
+  }
+
+  /** W24: shape category of an admitted scalar primop (mirrors $pure). */
+  private enum SOp {
+    BINARY, CMP, SHIFT, CONV, NEGNOT, DIV, BITOP
+  }
+
+  /** W24: admission shape of one admitted scalar primop. */
+  private record SDef(SOp cat, Rep.Kind in0, Rep.Kind in1, Rep.Kind out) {}
+
+  private static SDef def(SOp cat, Rep.Kind in0, Rep.Kind in1, Rep.Kind out) {
+    return new SDef(cat, in0, in1, out);
+  }
+
+  /**
+   * W24: every total scalar primop admitted in {@code $jvmDirect} workers
+   * (INT/WORD lanes only; names and lane shapes mirror {@code Primops}
+   * exactly). Guarded division ({@code DIV}) checks the divisor nonzero
+   * and bails out to the shared abort block; every other entry is total.
+   * 64-bit, narrow, FMA, FP, and multi-result primops stay refused
+   * (fail-closed follow-up).
+   */
+  static final Map<String, SDef> SCALAR_OPS = Map.ofEntries(
+      Map.entry("+#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("-#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("*#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("==#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("/=#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("<#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("<=#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry(">#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry(">=#", def(SOp.CMP, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftL#", def(SOp.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftRA#", def(SOp.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("uncheckedIShiftRL#", def(SOp.SHIFT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("andI#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("orI#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("xorI#", def(SOp.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("notI#", def(SOp.NEGNOT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("and#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("or#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("xor#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("not#", def(SOp.NEGNOT, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("uncheckedShiftL#", def(SOp.SHIFT, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("uncheckedShiftRL#", def(SOp.SHIFT, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("quotInt#", def(SOp.DIV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("remInt#", def(SOp.DIV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("quotWord#", def(SOp.DIV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("remWord#", def(SOp.DIV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("int2Word#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("word2Int#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("chr#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ord#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("popCnt#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("popCnt8#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("popCnt16#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("popCnt32#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("clz#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("clz8#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("clz16#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("clz32#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ctz#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ctz8#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ctz16#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("ctz32#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("byteSwap#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("byteSwap16#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("byteSwap32#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("bitReverse#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("bitReverse8#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("bitReverse16#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("bitReverse32#", new SDef(SOp.BITOP, Rep.Kind.WORD, Rep.Kind.INT, Rep.Kind.WORD)),
+      // W24b: negation (nqueens $ssafe diagonal guard).
+      Map.entry("negateInt#", def(SOp.NEGNOT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      // W24b: 64-bit lanes (tail-sum:int64). All ride the JVM long, so
+      // arithmetic is bitwise-identical to the 32-bit entries above.
+      Map.entry("plusInt64#", def(SOp.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("and64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("xor64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("gtInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("int64ToInt#", def(SOp.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("intToInt64#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("int64ToWord64#", def(SOp.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.WORD64)),
+      Map.entry("word64ToInt64#", def(SOp.CONV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT64)),
+      // W24b: sub-word canonicalization (bytearray-compare-copy checksum).
+      // Producers mask to width; conversions re-establish the canonical
+      // masked form exactly like the eager narrowValue paths.
+      Map.entry("word8ToWord#", def(SOp.CONV, Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD)),
+      Map.entry("wordToWord8#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD8)));
+
+  /** W24: unsigned guarded-division primops (emitted via divideUnsigned). */
+  static final Set<String> DIV_UNSIGNED = Set.of("quotWord#", "remWord#");
+
+  /** W24: read-only array primop arities: name to (argCount, resultKind). */
+  static final Map<String, Rep> ARRAY_READ_RESULT = Map.ofEntries(
+      Map.entry("sizeofByteArray#", Rep.INT),
+      Map.entry("sizeofArray#", Rep.INT),
+      Map.entry("sizeofSmallArray#", Rep.INT),
+      Map.entry("indexIntArray#", Rep.INT),
+      Map.entry("indexWordArray#", Rep.WORD),
+      Map.entry("indexInt8Array#", Rep.INT8),
+      Map.entry("indexWord8Array#", Rep.WORD8),
+      Map.entry("indexInt16Array#", Rep.INT16),
+      Map.entry("indexWord16Array#", Rep.WORD16),
+      Map.entry("indexInt32Array#", Rep.INT32),
+      Map.entry("indexWord32Array#", Rep.WORD32),
+      Map.entry("indexInt64Array#", Rep.INT64),
+      Map.entry("indexWord64Array#", Rep.WORD64),
+      Map.entry("indexArray#", Rep.LIFTED),
+      Map.entry("indexSmallArray#", Rep.LIFTED));
+
+  /**
+   * W24b: admission shape of one state-threaded primop. Argument lanes
+   * mirror {@code Primops} exactly, with {@code VOID} for the erased
+   * state token; results list the non-state components in order (empty
+   * for a pure sequencing effect). Only non-suspending
+   * {@code ByteArray#}/{@code MutableByteArray#} scalar read/write,
+   * length, freeze, compare, and copy primops are admitted: allocation
+   * slow paths, freezes, and copies never park, and every out-of-range
+   * index raises through the same bounds path the emitter pre-checks
+   * (abort-then-eager-raise, so observable behavior is identical).
+   */
+  private record StateDef(List<Rep> args, List<Rep> results) {}
+
+  private static StateDef sdef(List<Rep> args, List<Rep> results) {
+    return new StateDef(List.copyOf(args), List.copyOf(results));
+  }
+
+  static final Map<String, StateDef> STATE_OPS = Map.ofEntries(
+      Map.entry("newByteArray#",
+          sdef(List.of(Rep.INT, Rep.VOID), List.of(Rep.UNLIFTED))),
+      Map.entry("unsafeFreezeByteArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.UNLIFTED))),
+      Map.entry("writeWord8Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD8, Rep.VOID), List.of())),
+      Map.entry("writeInt8Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.VOID), List.of())),
+      Map.entry("compareByteArrays#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT),
+              List.of(Rep.INT))),
+      Map.entry("copyByteArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of())),
+      Map.entry("copyMutableByteArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of())),
+      Map.entry("sizeofMutableByteArray#",
+          sdef(List.of(Rep.UNLIFTED), List.of(Rep.INT))));
+
+  /**
+   * W24b: whether an op name is a state-threaded primop (sequenced via a
+   * {@code multi} case; the token itself is erased).
+   */
+  static boolean isStateOp(String name) {
+    return STATE_OPS.containsKey(name);
+  }
+
+  /**
+   * W24: the declared lane of a case alternative type. Real frontend JSTG
+   * carries {@code rep: null} for {@code alg} cases (see {@code Reader}:
+   * only {@code prim} rows carry a rep), so an {@code alg} row means a
+   * lifted scrutinee by construction (algebraic alternatives scrutinize
+   * pointers); {@code poly}/{@code multi} rows stay refused.
+   */
+  static Rep altRep(CaseE c) {
+    if (c.altType() == null) {
+      return null;
+    }
+    if (c.altType().rep() != null) {
+      return c.altType().rep();
+    }
+    if ("alg".equals(c.altType().t())) {
+      return Rep.LIFTED;
+    }
+    return null;
+  }
+
+  /** One body scan: purity under the W24/W24b rules. */
+  private static final class Scan {
+    final Map<String, Closure> all;
+    final Map<String, Lifted> lifted;
+    final Map<String, String> alias;
+    final Map<String, Boolean> pureNow;
+    final Function<String, List<Rep>> conFields;
+    final Predicate<String> isTupleCon;
+    /**
+     * W24d: lanes of same-module top-level data values usable as call
+     * arguments (static constructors and nullary closures with a lifted
+     * result lane, precomputed by the caller from the module document).
+     * Kept separate from {@link #all} so static references never become
+     * call targets.
+     */
+    final Map<String, Rep> staticRefs;
+
+    Scan(Map<String, Closure> all, Map<String, Lifted> lifted, Map<String, String> alias,
+        Map<String, Boolean> pureNow, Function<String, List<Rep>> conFields,
+        Predicate<String> isTupleCon, Map<String, Rep> staticRefs) {
+      this.all = all;
+      this.lifted = lifted;
+      this.alias = alias;
+      this.pureNow = pureNow;
+      this.conFields = conFields;
+      this.isTupleCon = isTupleCon;
+      this.staticRefs = staticRefs;
+    }
+
+    int traceDepth = 0;
+    static String traceTarget = System.getProperty("jvmDirect.trace");
+    static boolean traceArmed = false;
+    String traceNode = "?";
+
+    void trace(Expr e, Map<String, Rep> scope) {
+      if (!traceArmed) {
+        return;
+      }
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < traceDepth; i++) {
+        sb.append("  ");
+      }
+      if (traceDepth == 0) {
+        sb.append("[").append(traceNode).append("] ");
+      }
+      sb.append(e == null ? "null" : e.getClass().getSimpleName());
+      if (e instanceof OpE op && op.op() != null) {
+        sb.append(" ").append(op.op().name());
+      } else if (e instanceof App app && app.fun() != null) {
+        sb.append(" ").append(app.fun().key()).append("/").append(app.args().size());
+      } else if (e instanceof LetE l) {
+        sb.append(l.rec() ? " rec" : "").append(" n=").append(l.binds().size());
+      } else if (e instanceof CaseE c) {
+        sb.append(" scrut=")
+            .append(c.scrut() == null ? "null" : c.scrut().getClass().getSimpleName());
+      }
+      System.err.println("W24TRACE " + sb);
+    }
+
+    /**
+     * W24b: resolve a callee name to its worker node: calls through a
+     * lambda-lifted local's binding-site name mean the synthetic worker.
+     */
+    String resolve(String key) {
+      return alias.getOrDefault(key, key);
+    }
+
+    Map<String, Rep> scopeFor(Closure cl) {
+      Map<String, Rep> scope = new LinkedHashMap<>();
+      for (Binder a : cl.args()) {
+        if (isVoidFormal(a)) {
+          scope.put(a.id().key(), Rep.VOID);
+        } else if (a.reps() != null && a.reps().size() == 1 && isAdmittedLane(a.reps().get(0))) {
+          scope.put(a.id().key(), a.reps().get(0));
+        }
+      }
+      return scope;
+    }
+
+    Long litWord(Lit l) {
+      if (!"number".equals(l.kind())) {
+        return null;
+      }
+      try {
+        if ("int".equals(l.type())) {
+          return Long.parseLong(l.value());
+        }
+        if ("word".equals(l.type())) {
+          return Long.parseUnsignedLong(l.value());
+        }
+      } catch (NumberFormatException e) {
+        return null;
+      }
+      return null;
+    }
+
+    Rep argRep(Arg a, Map<String, Rep> scope) {
+      if (a instanceof VarArg va) {
+        Rep s = scope.get(va.id().key());
+        if (s != null) {
+          return s;
+        }
+        // W24d: a nullary data constructor reference (e.g. `[]` as a
+        // constructor field) rides the reference lane: the emitter
+        // materializes it from the linker's canonical slot
+        // (sharedNullaryIndex), exactly like the eager allocate path, so
+        // no thunk or cell is ever read. Constructor references surface
+        // as binding keys, so probe the constructor identity too.
+        List<Rep> fields = conFields.apply(va.id().key());
+        String conKey = conKeyOrNull(va.id());
+        if (fields == null && conKey != null) {
+          fields = conFields.apply(conKey);
+        }
+        if (fields != null && fields.isEmpty() && !isTupleCon.test(va.id().key())
+            && (conKey == null || !isTupleCon.test(conKey))) {
+          return Rep.LIFTED;
+        }
+        return topDataLane(resolve(va.id().key()));
+      }
+      if (a instanceof LitArg la) {
+        return litLane(la.lit());
+      }
+      return null;
+    }
+
+    /**
+     * W24d: lane of a same-module top-level nullary data closure passed as
+     * a value (a floated literal or CAF such as {@code lvl13 = I# 1#}): its
+     * declared result lane when that lane is a reference (the slot holds
+     * the object identity either way; the callee peeks and deoptimizes
+     * when the cell is not yet WHNF, exactly like a thunk parameter), and
+     * null otherwise. Functions (non-empty formals), lifted locals (no
+     * closure object exists), unknown keys, and unboxed lanes refuse
+     * fail-closed: the emitter can only load object references from the
+     * module statics slot.
+     */
+    Rep topDataLane(String key) {
+      if (lifted.containsKey(key)) {
+        return null;
+      }
+      return staticRefs.get(key);
+    }
+
+    boolean evalOf(Expr e, Map<String, Rep> scope, Set<String> eval) {
+      if (e instanceof LitE || e instanceof OpE || e instanceof ConE) {
+        return true;
+      }
+      if (e instanceof TickE t) {
+        return evalOf(t.body(), scope, eval);
+      }
+      if (e instanceof LetE l) {
+        return !l.rec() && evalOf(l.body(), scope, eval);
+      }
+      if (e instanceof App app && app.args().isEmpty()) {
+        String k = app.fun().key();
+        if (!scope.containsKey(k)) {
+          return false;
+        }
+        Rep r = scope.get(k);
+        return r == null || !r.isRef() || eval.contains(k);
+      }
+      if (e instanceof App app && all.containsKey(app.fun().key())) {
+        Rep r = resultRep(all.get(app.fun().key()));
+        if (r == null) {
+          return false;
+        }
+        if (!r.isRef()) {
+          return true;
+        }
+        Closure tc = all.get(app.fun().key());
+        return Boolean.TRUE.equals(pureNow.get(app.fun().key())) && rootConE(tc.body());
+      }
+      return false;
+    }
+
+    /**
+     * W24b: whether an argument carries the erased state token: a void
+     * scope rep or the global {@code void#} (which is never bound).
+     */
+    boolean argIsVoid(Arg a, Map<String, Rep> scope) {
+      if (isStateToken(a)) {
+        return true;
+      }
+      if (a instanceof VarArg va
+          && ("(##)".equals(va.id().name()) || "MkSolo#".equals(va.id().name()))) {
+        // W24d: the wired unboxed unit as a value reference (GHC passes
+        // `(##)` for erased void formals, e.g. a join's state edge). The
+        // emitter loads no value for void positions, so nothing is
+        // materialized and semantics are unchanged.
+        return true;
+      }
+      if (a instanceof VarArg va) {
+        Rep r = scope.get(va.id().key());
+        return r != null && r.isVoid();
+      }
+      return false;
+    }
+
+    /**
+     * W24b: whether a constructor application is the erased state
+     * identity ({@code (##)} or argument-free {@code MkSolo#}): the
+     * state value GHC threads implicitly. Carries no JVM value.
+     */
+    boolean isStateIdentity(ConE c, Map<String, Rep> scope) {
+      String n = c.con().name();
+      if (!"(##)".equals(n) && !"MkSolo#".equals(n)) {
+        return false;
+      }
+      for (Arg a : c.args()) {
+        if (!argIsVoid(a, scope)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    Rep laneOf(Expr e, Map<String, Rep> scope) {
+      if (e instanceof LitE le) {
+        return litLane(le.lit());
+      }
+      if (e instanceof OpE op) {
+        if (op.resultReps() == null || op.resultReps().size() != 1) {
+          return null;
+        }
+        return op.resultReps().get(0);
+      }
+      if (e instanceof ConE c) {
+        if (isStateIdentity(c, scope)) {
+          return Rep.VOID;
+        }
+        return Rep.LIFTED;
+      }
+      if (e instanceof TickE t) {
+        return laneOf(t.body(), scope);
+      }
+      if (e instanceof LetE l) {
+        // W24: thread let-bound lanes into the body (GHC floats strict
+        // constructor and primop bindings out of case arms; without this
+        // the value lane of `let t = Node ... in case t of ...` is lost
+        // and the SCC is wrongly refused).
+        // W24b: a let-bound closure that resolved to a lifted worker
+        // contributes no lane (its calls resolve through the worker);
+        // any other closure RHS refuses the lane.
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        for (var b : l.binds()) {
+          if (b.rhs() instanceof ConRhs) {
+            if (b.binder().reps() == null || b.binder().reps().size() != 1
+                || b.binder().reps().get(0).isVoid()) {
+              return null;
+            }
+            inner.put(b.binder().id().key(), b.binder().reps().get(0));
+          } else if (b.rhs() instanceof Closure
+              && alias.containsKey(b.binder().id().key())) {
+            continue;
+          } else {
+            return null;
+          }
+        }
+        return laneOf(l.body(), inner);
+      }
+      if (e instanceof App app && app.args().isEmpty() && scope.containsKey(app.fun().key())) {
+        return scope.get(app.fun().key());
+      }
+      if (e instanceof App app && all.containsKey(resolve(app.fun().key()))) {
+        return resultRep(all.get(resolve(app.fun().key())));
+      }
+      if (e instanceof CaseE c) {
+        if (c.altType() != null && "multi".equals(c.altType().t())) {
+          return multiLane(c, scope);
+        }
+        Rep scrutLane = laneOf(c.scrut(), scope);
+        Rep lane = null;
+        for (Alt a : c.alts()) {
+          Map<String, Rep> inner = new LinkedHashMap<>(scope);
+          // W24: the case binder names the peeked WHNF scrutinee (the
+          // emitter guarantees WHNF), so arms returning it keep a lane.
+          if (c.binder() != null && c.binder().reps() != null
+              && c.binder().reps().size() == 1
+              && !c.binder().reps().get(0).isVoid() && scrutLane != null) {
+            inner.put(c.binder().id().key(), c.binder().reps().get(0));
+          }
+          bindAlt(inner, c, a);
+          Rep r = laneOf(a.rhs(), inner);
+          if (r == null) {
+            return null;
+          }
+          if (lane == null) {
+            lane = r;
+          } else if (!lane.equals(r)) {
+            return null;
+          }
+        }
+        return lane;
+      }
+      return null;
+    }
+
+    private void bindAlt(Map<String, Rep> inner, CaseE c, Alt a) {
+      if ("data".equals(a.c()) && a.con() != null && c.scrut() instanceof ConE sc
+          && a.con().key().equals(sc.con().key())) {
+        for (int i = 0; i < a.binders().size() && i < sc.args().size(); i++) {
+          Arg carg = sc.args().get(i);
+          Rep cargRep = argRep(carg, inner);
+          if (cargRep != null) {
+            inner.put(a.binders().get(i).id().key(), cargRep);
+          }
+        }
+        return;
+      }
+      if (a.binders() != null) {
+        List<Rep> fields = null;
+        if ("data".equals(a.c()) && a.con() != null) {
+          fields = conFields.apply(a.con().key());
+        }
+        for (int i = 0; i < a.binders().size(); i++) {
+          Rep f = (fields != null && i < fields.size()) ? fields.get(i) : null;
+          List<Rep> breps = a.binders().get(i).reps();
+          if (breps == null || breps.size() != 1 || breps.get(0).isVoid()) {
+            continue;
+          }
+          if (f != null && !f.isVoid() && breps.get(0).isRef() == f.isRef()) {
+            inner.put(a.binders().get(i).id().key(), breps.get(0));
+          } else if (f == null) {
+            inner.put(a.binders().get(i).id().key(), breps.get(0));
+          }
+        }
+      }
+    }
+
+    boolean expr(Expr e, Map<String, Rep> scope, Set<String> eval) {
+      if (!traceArmed) {
+        return exprInner(e, scope, eval);
+      }
+      trace(e, scope);
+      traceDepth++;
+      try {
+        return exprInner(e, scope, eval);
+      } finally {
+        traceDepth--;
+      }
+    }
+
+    boolean exprInner(Expr e, Map<String, Rep> scope, Set<String> eval) {
+      if (e instanceof LitE l) {
+        return litWord(l.lit()) != null;
+      }
+      if (e instanceof TickE t) {
+        return expr(t.body(), scope, eval);
+      }
+      if (e instanceof ConE c) {
+        if (isStateIdentity(c, scope)) {
+          return true;
+        }
+        return conApp(c.con().key(), c.args(), scope);
+      }
+      if (e instanceof OpE op) {
+        return primOp(op, scope);
+      }
+      if (e instanceof App app) {
+        return appRef(app, scope, eval);
+      }
+      if (e instanceof LetE l) {
+        return let(l, scope, eval);
+      }
+      if (e instanceof CaseE c) {
+        return kase(c, scope, eval);
+      }
+      return false;
+    }
+
+    boolean conApp(String key, List<Arg> args, Map<String, Rep> scope) {
+      List<Rep> fields = conFields.apply(key);
+      if (fields == null) {
+        // W24b: transparent wired unboxed tuple (Solo#/(##)/(#,#)):
+        // no runtime object exists, so the single non-void component
+        // rides its own lane; anything else stays refused.
+        if (!isTupleCon.test(key)) {
+          return false;
+        }
+        boolean seen = false;
+        for (Arg a : args) {
+          Rep ar = argRep(a, scope);
+          if (ar == null) {
+            return false;
+          }
+          if (ar.isVoid()) {
+            continue;
+          }
+          if (!isAdmittedLane(ar) || seen) {
+            return false;
+          }
+          seen = true;
+        }
+        return seen;
+      }
+      if (args.size() != fields.size()) {
+        return false;
+      }
+      int words = 0;
+      int refs = 0;
+      for (int i = 0; i < fields.size(); i++) {
+        Rep f = fields.get(i);
+        if (f == null || f.isVoid()) {
+          return false;
+        }
+        // W24b lanes: constructor fields must be admitted value lanes
+        // (long-carried words including 64-bit/sub-word, or references).
+        if (!isAdmittedLane(f)) {
+          return false;
+        }
+        Rep a = argRep(args.get(i), scope);
+        if (a == null || a.isRef() != f.isRef()) {
+          return false;
+        }
+        if (f.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
+      }
+      return fixedShape(words, refs);
+    }
+
+    private Rep.Kind argKind(Arg a, Map<String, Rep> scope) {
+      Rep r = argRep(a, scope);
+      return r == null || r.isVoid() ? null : r.kind();
+    }
+
+    boolean primOp(OpE op, Map<String, Rep> scope) {
+      if (!"primop".equals(op.op().k())) {
+        return false;
+      }
+      String name = op.op().name();
+      if (ARRAY_READ_RESULT.containsKey(name)) {
+        return arrayOp(op, scope, name);
+      }
+      if (STATE_OPS.containsKey(name)) {
+        return stateOp(op, scope, name);
+      }
+      if ("tagToEnum#".equals(name) || "dataToTagSmall#".equals(name)) {
+        return tagOp(op, scope, name);
+      }
+      SDef def = SCALAR_OPS.get(name);
+      if (def == null) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != def.out()) {
+        return false;
+      }
+      if (op.args() == null) {
+        return false;
+      }
+      return switch (def.cat()) {
+        case BINARY, CMP, DIV -> op.args().size() == 2
+            && argKind(op.args().get(0), scope) == def.in0()
+            && argKind(op.args().get(1), scope) == def.in1();
+        case SHIFT -> op.args().size() == 2
+            && argKind(op.args().get(0), scope) == def.in0()
+            && argKind(op.args().get(1), scope) == Rep.Kind.INT;
+        case CONV, NEGNOT, BITOP -> op.args().size() == 1
+            && argKind(op.args().get(0), scope) == def.in0();
+      };
+    }
+
+    /**
+     * W24: admit a read-only array primop: the array argument must be a
+     * reference lane (peeked at runtime), the index (when present) an
+     * {@code INT} lane, and the declared result exactly the tabled kind.
+     * Writes, freezes, copies, and CAS have state operands or multiple
+     * results and never reach this table (fail-closed).
+     */
+    boolean arrayOp(OpE op, Map<String, Rep> scope, String name) {
+      Rep want = ARRAY_READ_RESULT.get(name);
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || !res.equals(want)) {
+        return false;
+      }
+      if (op.args() == null) {
+        return false;
+      }
+      boolean sized = name.startsWith("sizeof");
+      if (sized) {
+        if (op.args().size() != 1) {
+          return false;
+        }
+      } else {
+        if (op.args().size() != 2) {
+          return false;
+        }
+        if (argKind(op.args().get(1), scope) != Rep.Kind.INT) {
+          return false;
+        }
+      }
+      Rep arr = argRep(op.args().get(0), scope);
+      return arr != null && arr.isRef();
+    }
+
+    /**
+     * W24b: admit a state-threaded primop: every non-state argument must
+     * match its tabled lane exactly (reference lanes are peeked at
+     * runtime; state positions accept the erased token only), and the
+     * declared results must equal the tabled non-state components.
+     * Sequencing happens through a {@code multi} case, never by value.
+     */
+    boolean stateOp(OpE op, Map<String, Rep> scope, String name) {
+      StateDef def = STATE_OPS.get(name);
+      if (def == null || op.args() == null) {
+        return false;
+      }
+      if (op.resultReps() == null || !op.resultReps().equals(def.results())) {
+        return false;
+      }
+      if (op.args().size() != def.args().size()) {
+        return false;
+      }
+      for (int i = 0; i < def.args().size(); i++) {
+        Rep want = def.args().get(i);
+        if (want.isVoid()) {
+          if (!argIsVoid(op.args().get(i), scope)) {
+            return false;
+          }
+          continue;
+        }
+        Rep got = argRep(op.args().get(i), scope);
+        if (got == null || !got.equals(want)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * W24b: admit enumeration tag primops. {@code tagToEnum#} lowers one
+     * {@code INT} tag to the lifted enum constructor named by the op's
+     * result tycon (the emitter tableswitches over the densified tags and
+     * aborts out of range, so the eager machine raises exactly).
+     * {@code dataToTagSmall#} reads one reference scrutinee's inline tag
+     * (the emitter peeks and aborts on unevaluated thunks).
+     */
+    boolean tagOp(OpE op, Map<String, Rep> scope, String name) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if ("tagToEnum#".equals(name)) {
+        if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.LIFTED))) {
+          return false;
+        }
+        if (op.resultTycon() == null) {
+          return false;
+        }
+        return argKind(op.args().get(0), scope) == Rep.Kind.INT;
+      }
+      if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.INT))) {
+        return false;
+      }
+      Rep got = argRep(op.args().get(0), scope);
+      return got != null && got.isRef();
+    }
+
+    boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
+      String key = resolve(app.fun().key());
+      if (scope.containsKey(key)) {
+        if (traceArmed) {
+          System.err.println("W24WHY app " + key + " scope-hit empty=" + app.args().isEmpty());
+        }
+        return app.args().isEmpty();
+      }
+      Closure tc = all.get(key);
+      if (tc == null) {
+        if (traceArmed) {
+          System.err.println("W24WHY app " + key + " unknown-callee");
+        }
+        return false;
+      }
+      List<Binder> formals = tc.args();
+      if (app.args().size() != formals.size()) {
+        if (traceArmed) {
+          System.err.println("W24WHY app " + key + " arity got=" + app.args().size()
+              + " want=" + formals.size());
+        }
+        return false;
+      }
+      for (int i = 0; i < formals.size(); i++) {
+        Binder f = formals.get(i);
+        if (isVoidFormal(f)) {
+          if (!argIsVoid(app.args().get(i), scope)) {
+            if (traceArmed) {
+              System.err.println("W24WHY app " + key + " arg" + i + " non-void-for-void");
+            }
+            return false;
+          }
+          continue;
+        }
+        if (f.reps() == null || f.reps().size() != 1 || !isAdmittedLane(f.reps().get(0))) {
+          if (traceArmed) {
+            System.err.println("W24WHY app " + key + " formal" + i + " bad-reps=" + f.reps());
+          }
+          return false;
+        }
+        Rep want = f.reps().get(0);
+        Rep got = argRep(app.args().get(i), scope);
+        if (got == null || !got.equals(want)) {
+          if (traceArmed) {
+            System.err.println("W24WHY app " + key + " arg" + i + " got=" + got + " want=" + want);
+          }
+          return false;
+        }
+      }
+      boolean ok = Boolean.TRUE.equals(pureNow.get(key));
+      if (!ok && lifted.containsKey(key)) {
+        // W24d: a fellow lifted worker that stays unadmitted (a join
+        // holding a lazy thunk, an over-wide join, ...) is a deopt edge,
+        // not poison. Argument lanes above are already proved, and the
+        // emitter bounces calls without a worker target to the eager
+        // machine (deoptCall via isKnownFunction), so the caller still
+        // runs direct and only that edge re-executes eagerly. This keeps
+        // shape-clean loops (bytearray fill/checksum $wgo1) admitted
+        // while their thunk-holding dispatch joins stay eager.
+        if (traceArmed) {
+          System.err.println("W24WHY app " + key + " fellow-deopt-edge");
+        }
+        return true;
+      }
+      if (traceArmed && !ok) {
+        System.err.println("W24WHY app " + key + " callee-impure");
+      }
+      return ok;
+    }
+
+    boolean let(LetE l, Map<String, Rep> scope, Set<String> eval) {
+      for (var b : l.binds()) {
+        // W24: JSTG let bindings are constructors or closures ({@code Rhs
+        // = Closure | ConRhs}); strict primop results float as
+        // single-use case scrutinees instead, which the worker covers.
+        if (b.rhs() instanceof ConRhs cr) {
+          if (!conApp(cr.con().key(), cr.args(), scope)) {
+            return false;
+          }
+          if (b.binder().reps() == null || b.binder().reps().size() != 1
+              || b.binder().reps().get(0).isVoid()
+              || !b.binder().reps().get(0).isRef()) {
+            return false;
+          }
+          scope.put(b.binder().id().key(), b.binder().reps().get(0));
+          eval.add(b.binder().id().key());
+        } else if (b.rhs() instanceof Closure
+            && alias.containsKey(b.binder().id().key())) {
+          // W24b: a lambda-lifted loop/helper. Its body is checked as its
+          // own node; calls resolve through the worker, so the name takes
+          // no scope slot here.
+          continue;
+        } else {
+          return false;
+        }
+      }
+      return expr(l.body(), scope, eval);
+    }
+
+    /**
+     * W24b: value lane of a {@code multi} case (state sequencing): the
+     * single data arm's RHS lane. The scrutinee is a stateful primop, so
+     * no scrutinee lane is consulted.
+     */
+    Rep multiLane(CaseE c, Map<String, Rep> scope) {
+      Alt data = multiArm(c);
+      if (data == null) {
+        return null;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      bindMulti(inner, c, data);
+      return laneOf(data.rhs(), inner);
+    }
+
+    /**
+     * W24b: the single sequencing arm of a {@code multi} case: exactly one
+     * {@code data} alternative over {@code (##)} (pure effect) or {@code
+     * MkSolo#} (state plus non-void results), with no default.
+     */
+    Alt multiArm(CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      String n = a.con().name();
+      return ("(##)".equals(n) || "MkSolo#".equals(n)) ? a : null;
+    }
+
+    /** W24b: bind a multi-case arm's result components into scope. */
+    void bindMulti(Map<String, Rep> inner, CaseE c, Alt a) {
+      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+        return;
+      }
+      StateDef def = STATE_OPS.get(op.op().name());
+      if (def == null) {
+        return;
+      }
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid() && !def.results().isEmpty()) {
+        inner.put(c.binder().id().key(), def.results().get(0));
+      }
+      if (a.binders() != null) {
+        for (int i = 0; i < a.binders().size() && i < def.results().size(); i++) {
+          List<Rep> breps = a.binders().get(i).reps();
+          if (breps != null && breps.size() == 1 && breps.get(0).equals(def.results().get(i))) {
+            inner.put(a.binders().get(i).id().key(), breps.get(0));
+          }
+        }
+      }
+    }
+
+    /**
+     * W24b: admit a {@code multi} case sequencing one stateful primop.
+     * The scrutinee must be an admitted state op; the single arm binds
+     * exactly the non-state results (in order, lanes matching) and the
+     * arm body carries the case value. The state token itself is erased
+     * (no binding, no value).
+     */
+    boolean multiCase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
+      Alt a = multiArm(c);
+      if (a == null) {
+        return false;
+      }
+      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+        return false;
+      }
+      StateDef def = STATE_OPS.get(op.op().name());
+      if (def == null || !stateOp(op, scope, op.op().name())) {
+        return false;
+      }
+      if (a.binders() == null || a.binders().size() != def.results().size()) {
+        return false;
+      }
+      for (int i = 0; i < def.results().size(); i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || !breps.get(0).equals(def.results().get(i))) {
+          return false;
+        }
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      bindMulti(inner, c, a);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    boolean kase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
+      if (c.alts() == null || c.alts().isEmpty()) {
+        return false;
+      }
+      if (c.altType() != null && "multi".equals(c.altType().t())) {
+        return multiCase(c, scope, eval);
+      }
+      if (!expr(c.scrut(), scope, eval)) {
+        return false;
+      }
+      Rep scrutRep = altRep(c);
+      if (scrutRep == null || scrutRep.isVoid()) {
+        return false;
+      }
+      Rep scrutLane = laneOf(c.scrut(), scope);
+      if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
+        return false;
+      }
+      if (scrutLane.isVoid()) {
+        // W24b: the erased state token is never scrutinized by a value
+        // case (state sequencing uses multi cases); a void call here
+        // would leave the dummy as the scrutinee value.
+        return false;
+      }
+      // W24: unlike $pureRec, a lifted scrutinee need NOT be provably
+      // evaluated here: the emitter peeks with Thunk.unwrapWhnf and bails
+      // out on an unevaluated thunk (the eager re-execution forces it
+      // through the UpdateFrame machine; INV-RTS-002/004).
+      boolean hasDefault = false;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          hasDefault = true;
+        } else if ("data".equals(a.c())) {
+          // Counted implicitly by the per-alternative checks below.
+        } else if ("lit".equals(a.c())) {
+          if (scrutRep.isRef()) {
+            return false;
+          }
+          if (a.lit() == null || litWord(a.lit()) == null) {
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
+      if (!scrutRep.isRef() && !hasDefault) {
+        return false;
+      }
+      if (scrutRep.isRef()) {
+        for (Alt a : c.alts()) {
+          if ("default".equals(a.c())) {
+            continue;
+          }
+          if (!"data".equals(a.c())) {
+            return false;
+          }
+          List<Rep> fields = conFields.apply(a.con().key());
+          if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
+            return false;
+          }
+          for (int i = 0; i < fields.size(); i++) {
+            Rep f = fields.get(i);
+            List<Rep> breps = a.binders().get(i).reps();
+            if (f == null || f.isVoid() || breps == null || breps.size() != 1
+                || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
+              return false;
+            }
+            if (!isAdmittedLane(f) || !breps.get(0).equals(f)) {
+              return false;
+            }
+          }
+        }
+        // W24: unlike $pureRec, a missing default over several data
+        // alternatives is admitted: the emitter routes the statically
+        // unreachable fallthrough to the shared abort block, so the eager
+        // machine (which owns the tag's meaning) runs instead. No
+        // exhaustiveness proof is assumed.
+      }
+      // W24: the emitter peeks every reference scrutinee with
+      // Thunk.unwrapWhnf and bails out on an unevaluated thunk, so the
+      // case binder is WHNF on every path that reaches an arm; bind it
+      // (and mark it evaluated) unconditionally.
+      Rep lane = null;
+      for (Alt a : c.alts()) {
+        Map<String, Rep> inner = new LinkedHashMap<>(scope);
+        Set<String> innerEval = new HashSet<>(eval);
+        if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+            && !c.binder().reps().get(0).isVoid()) {
+          inner.put(c.binder().id().key(), c.binder().reps().get(0));
+          innerEval.add(c.binder().id().key());
+        }
+        bindAlt(inner, c, a);
+        if (!expr(a.rhs(), inner, innerEval)) {
+          return false;
+        }
+        Rep r = laneOf(a.rhs(), inner);
+        if (r == null) {
+          return false;
+        }
+        if (lane == null) {
+          lane = r;
+        } else if (!lane.equals(r)) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  // ------------------------------------------------------- $jvmDirect emission
+
+  /**
+   * W24b: how a {@code $jvmDirect} worker reaches one same-module callee.
+   *
+   * @param method the callee worker method name ({@code b<N>$jvmDirect}
+   *     for top-level members, the assigned synthetic name for lifted
+   *     loops/helpers)
+   * @param formalReps the callee's full formal reps in order, with {@code
+   *     VOID} entries for erased state formals (call sites pass the token
+   *     positionally but load nothing for it)
+   * @param resultRep the callee's declared result lane (void for
+   *     state-threaded loops, delivered as a dummy long)
+   * @param recursive true for a {@code $jvmDirect} worker ({@code depth -
+   *     1}), false for a total {@code $pure} leaf (plain {@code $pure}
+   *     invoke, no depth or abort channel)
+   * @param freeKeys lambda-lifted free variables to load before the formal
+   *     arguments (empty for top-level members)
+   */
+  record JRecTarget(String method, List<Rep> formalReps, Rep resultRep, boolean recursive,
+      List<String> freeKeys, List<Rep> freeReps, List<Rep> pureParams) {
+    /**
+     * Descriptor params for a {@code $jvmDirect} invoke (voids erased):
+     * lambda-lifted free variables first, then the formal arguments —
+     * exactly the worker method's positional convention.
+     */
+    List<Rep> callParams() {
+      List<Rep> out = new ArrayList<>();
+      for (Rep r : freeReps) {
+        if (!r.isVoid()) {
+          out.add(r);
+        }
+      }
+      for (Rep r : formalReps) {
+        if (!r.isVoid()) {
+          out.add(r);
+        }
+      }
+      return List.copyOf(out);
+    }
+  }
+
+  /**
+   * W24: linkage of one {@code $jvmDirect} worker: its own identity key,
+   * formals (mutable locals for self-tail loop-back; null for erased
+   * state formals), the depth countdown local, and whether the result is
+   * a word. {@code formalReps} parallels {@code formals} with {@code
+   * VOID} entries for erased positions.
+   */
+  record RecInfo(String selfKey, List<Rep> formalReps, List<Codegen.Local> formals,
+      Codegen.Local depth, boolean wordResult, Rep resultRep, int freeCount) {}
+
+  /**
+   * Codegen-provided construction context: constructor metadata plus index
+   * allocation in the module's {@code cons} table, plus {@code $jvmDirect}
+   * call-target resolution.
+   */
+  interface Ctx {
+    ClassDesc thisClass();
+
+    int consIndex(String key);
+
+    int conTag(String key) throws Codegen.Failure;
+
+    List<Rep> conFields(String key) throws Codegen.Failure;
+
+    /**
+     * W24b: whether {@code key} names a wired unboxed tuple constructor
+     * ({@code Solo#}, {@code (##)}, {@code (#,#)}, ...). Tuple
+     * applications carry no runtime object: the single non-void
+     * component rides its own lane, all-void tuples erase to the dummy.
+     */
+    default boolean isTupleCon(String key) {
+      return false;
+    }
+
+    /**
+     * W24: resolve a same-module call target inside a {@code $jvmDirect}
+     * worker: the fellow member's worker method, formal lanes, and result
+     * lane. Null when the target has no worker (the analysis guarantees
+     * every admitted worker's admitted targets resolve; known-but-
+     * unadmitted targets deoptimize at the call site instead).
+     */
+    default JRecTarget recTarget(String key) {
+      return null;
+    }
+
+    /**
+     * W24b: whether {@code key} names a known same-module function
+     * (top-level or lifted), even when it has no worker. Call sites to
+     * known-but-unadmitted targets abort before the call so the eager
+     * re-execution runs them exactly; unknown targets fail loudly.
+     */
+    default boolean isKnownFunction(String key) {
+      return false;
+    }
+
+    /**
+     * W24b: resolve a binding-site call name to its worker node key:
+     * calls through a lambda-lifted local's name mean the synthetic
+     * worker. The default is the identity (no lifted locals).
+     */
+    default String resolveKey(String key) {
+      return key;
+    }
+
+    /**
+     * W24b: static slot of a shared nullary constructor (Goal 0024
+     * static reuse: the linker canonical slot, no allocation and no
+     * charge), or null when the constructor allocates fresh. Mirrors the
+     * eager {@code allocate} fast path exactly.
+     */
+    default Integer sharedNullaryIndex(String key) {
+      return null;
+    }
+
+    /**
+     * W24d: module statics slot of a same-module top-level data closure
+     * referenced as a value argument (a floated literal or CAF). The
+     * slot holds the object reference; the callee peeks and deoptimizes
+     * when the cell is not yet WHNF. Null when the key is not such a
+     * closure (fail-closed): the default admits nothing, so emission
+     * stays on locals and literals exactly as before.
+     */
+    default Integer staticClosureIndex(String key) {
+      return null;
+    }
+
+    /**
+     * W24b: ordered constructor keys for a {@code tagToEnum#} result
+     * tycon (entry {@code t} is the constructor with JSTG tag {@code t+1}),
+     * or null when the tycon cannot be resolved (fail-closed).
+     */
+    default List<String> tagToEnumKeys(String tyconKey) {
+      return null;
+    }
+  }
+
+  /**
+   * W24b: method type of a {@code $jvmDirect} worker entry: {@code
+   * (Fiber, formals in order, int depth) -> long} for word results
+   * (including the void dummy), {@code -> Object} for reference results.
+   * Lanes ride {@link FloatLaneLowering#laneDesc} exactly like the
+   * {@code $pure} family; erased state formals take no parameter. No
+   * abort cell travels with the call: bailouts set {@code
+   * f.jvmDirectAbort} directly (plus the anti-retry cooldown), which the
+   * entry bridge observes.
+   */
+  static MethodTypeDesc jvmDirectMt(List<Rep> params, Rep result) {
+    List<ClassDesc> ps = new ArrayList<>();
+    ps.add(Codegen.CD_FIBER);
+    for (Rep r : params) {
+      ps.add(FloatLaneLowering.laneDesc(r));
+    }
+    ps.add(CD_int);
+    return MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps.toArray(new ClassDesc[0]));
+  }
+
+  /**
+   * W24b: non-void formal reps of a closure in order (the worker method
+   * parameters; erased state formals take no slot).
+   */
+  static List<Rep> methodParams(Closure cl) {
+    List<Rep> ps = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      if (!isVoidFormal(a)) {
+        ps.add(a.reps().get(0));
+      }
+    }
+    return List.copyOf(ps);
+  }
+
+  /** W24: whether binary-call guard amortization is enabled (default true). */
+  static final String JVM_DIRECT_AMORTIZE_PROPERTY = "ghcjvm.jvmDirectAmortize";
+
+  static boolean amortizeEnabled() {
+    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_AMORTIZE_PROPERTY, "true"));
+  }
+
+  /** W24: whether self-tail loop-invariant shuffle elision is enabled. */
+  static final String JVM_DIRECT_INVARIANT_ELIDE_PROPERTY = "ghcjvm.jvmDirectInvariantElide";
+
+  static boolean invariantElideEnabled() {
+    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_INVARIANT_ELIDE_PROPERTY, "true"));
+  }
+
+  /**
+   * W24: emit the body of a {@code b<N>$jvmDirect} worker. The method
+   * signature is {@code (Fiber, formals.., int depth) -> long/Object}.
+   * The entry bridges own the {@code shouldEnter} gate, so the worker
+   * emits no probe at offset 0. The body runs in tail position from a
+   * loop header: tail calls within the SCC either loop back (self) or
+   * invoke the sibling worker with {@code depth - 1} (mutual); non-tail
+   * calls pass {@code depth - 1} and propagate the abort flag. Failed
+   * speculation (depth exhaustion, total-step exhaustion, shape deopts)
+   * jumps to the shared abort block at the end, which sets {@code
+   * f.jvmDirectAbort} plus the cooldown; transient scheduler preemption
+   * (polls, drained fuel, checking/async/limit gates) jumps to the
+   * yield block, which sets the flag with zero cooldown. Both return a
+   * dummy value, so the entry bridge can run the explicit-stack
+   * fallback.
+   */
+  static void emitJvmDirect(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
+      throws Codegen.Failure {
+    Map<String, Codegen.Local> env = new LinkedHashMap<>(m.locals);
+    Emitter emitter = new Emitter(m, ctx, env);
+    emitter.rec = info;
+    emitter.invariants = PureWorkerLowering.loopInvariantRefParams(cl, info.selfKey());
+    emitter.loopHead = m.cb.newLabel();
+    emitter.abortLab = m.cb.newLabel();
+    emitter.thunkAbortLab = m.cb.newLabel();
+    emitter.yieldAbortLab = m.cb.newLabel();
+    emitter.entryGates();
+    emitter.steps = m.alloc(false);
+    m.cb.lconst_0();
+    emitter.storeLocal(emitter.steps);
+    // W24c: the header is fallthrough-live from the entry gates.
+    emitter.live = true;
+    m.cb.labelBinding(emitter.loopHead);
+    try {
+      emitter.tail(cl.body());
+    } catch (DeadCode d) {
+      // W24c: the body ended terminally on every path (a whole-body
+      // deopt, or returns/loop-backs throughout): the live prefix plus
+      // any deopt jump already emitted stay; fall through to the abort
+      // block with no dead bytecode between.
+    }
+    // W24c: every bound label carries an incoming edge, and every wholly
+    // unreferenced label stays unbound. The classfile backend replaces a
+    // dead bound-label region with nop/athrow filler plus Throwable
+    // StackMapTable frames (which the Loader allowlist refuses), so the
+    // tail position — never fallthrough-live — hosts a block exactly
+    // when referenced. Deferred labels (dead-only references) alias the
+    // abort offset when the abort block carries a live edge, else the
+    // first live block head; the abort block is emitted at the end
+    // exactly when referenced. Case-join labels bound dead are
+    // provably unreferenced (arm-end transfers emit only on live
+    // fallthrough, and tail joins never transfer), so {@link #bindJoin}
+    // drops them instead of deferring.
+    if (!emitter.thunkAbortEdgeLive && emitter.thunkRefd) {
+      emitter.deferred.add(emitter.thunkAbortLab);
+    }
+    if (!emitter.yieldAbortEdgeLive && emitter.yieldRefd) {
+      emitter.deferred.add(emitter.yieldAbortLab);
+    }
+    boolean abortHere = emitter.abortEdgeLive || emitter.abortRefd;
+    if (emitter.thunkAbortEdgeLive) {
+      emitter.live = true;
+      m.cb.labelBinding(emitter.thunkAbortLab);
+      if (!abortHere) {
+        for (Label d : emitter.deferred) {
+          m.cb.labelBinding(d);
+        }
+        emitter.deferred.clear();
+      }
+      emitter.emitAbortThunkPeek();
+    }
+    if (emitter.yieldAbortEdgeLive) {
+      emitter.live = true;
+      m.cb.labelBinding(emitter.yieldAbortLab);
+      if (!abortHere && !emitter.deferred.isEmpty()) {
+        for (Label d : emitter.deferred) {
+          m.cb.labelBinding(d);
+        }
+        emitter.deferred.clear();
+      }
+      emitter.emitAbortYield();
+    }
+    if (abortHere || !emitter.deferred.isEmpty()) {
+      emitter.live = true;
+      m.cb.labelBinding(emitter.abortLab);
+      for (Label d : emitter.deferred) {
+        m.cb.labelBinding(d);
+      }
+      emitter.emitAbort();
+    }
+  }
+
+  private static String conKeyOrNull(Ident id) {
+    if (id == null || id.unit() == null || id.module() == null || id.name() == null) {
+      return null;
+    }
+    return Admission.conKeyOfWorker(id);
+  }
+
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc CD_JVM_DIRECT = ClassDesc.of("ghcjvm.rts.JvmDirectSupport");
+  private static final MethodTypeDesc MT_FIBER_BOOLEAN =
+      MethodTypeDesc.of(CD_boolean, CD_FIBER);
+  private static final MethodTypeDesc MT_FIBER_V =
+      MethodTypeDesc.of(CD_void, CD_FIBER);
+  private static final MethodTypeDesc MT_FIBER_J_J =
+      MethodTypeDesc.of(CD_long, CD_FIBER, CD_long);
+  private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
+  private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
+  private static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
+  private static final MethodTypeDesc MT_J_J = MethodTypeDesc.of(CD_long, CD_long);
+  private static final MethodTypeDesc MT_J_BA = MethodTypeDesc.of(CD_BA, CD_long);
+  private static final MethodTypeDesc MT_BA_BA = MethodTypeDesc.of(CD_BA, CD_BA);
+  private static final MethodTypeDesc MT_BAJJ_V =
+      MethodTypeDesc.of(CD_void, CD_BA, CD_long, CD_long);
+  private static final MethodTypeDesc MT_BAJBAJJ_V =
+      MethodTypeDesc.of(CD_void, CD_BA, CD_long, CD_BA, CD_long, CD_long);
+  private static final MethodTypeDesc MT_BAJBAJJ_J =
+      MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_BA, CD_long, CD_long);
+  private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
+  private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
+  private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
+  private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
+  private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
+  private static final MethodTypeDesc MT_THUNK_UNWRAP =
+      MethodTypeDesc.of(CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_CON_TAG = MethodTypeDesc.of(CD_int);
+  private static final MethodTypeDesc MT_BA_J = MethodTypeDesc.of(CD_long, CD_BA);
+  private static final MethodTypeDesc MT_BAJ_J = MethodTypeDesc.of(CD_long, CD_BA, CD_long);
+  private static final MethodTypeDesc MT_HS_READ = MethodTypeDesc.of(CD_Object, CD_int);
+  private static final MethodTypeDesc MT_HS_LENGTH = MethodTypeDesc.of(CD_int);
+
+  /** Value evaluator: leaves exactly one word/ref value on the stack. */
+  private static final class Emitter {
+    final Codegen.Method m;
+    final Ctx ctx;
+    final Map<String, Codegen.Local> env;
+    /** W24: non-null while emitting a {@code $jvmDirect} worker body. */
+    RecInfo rec;
+    /** W24: loop header for self-tail backedges. */
+    Label loopHead;
+    /** W24: shared abort block (sets the flag, returns a dummy value). */
+    Label abortLab;
+    /**
+     * W24: thunk-peek abort block (sets the flag via
+     * {@code abortThunkPeek} with no cooldown until the 8-strike
+     * limit, then returns a dummy value). All {@link #peekOrAbort}
+     * sites target this label; every other deopt targets
+     * {@link #abortLab}.
+     */
+    Label thunkAbortLab;
+    /**
+     * W24: true once a live {@link #peekOrAbort} site targets {@link
+     * #thunkAbortLab}. When false the label is deferred to the abort
+     * offset (never bound live), so peek-free workers emit no dead
+     * block with a bound label.
+     */
+    boolean thunkAbortEdgeLive;
+    /**
+     * W24: true once any {@link #peekOrAbort} site (live or dead)
+     * targets {@link #thunkAbortLab}. A wholly unreferenced label is
+     * never bound: the classfile backend fills dead bound-label regions
+     * with nop/athrow plus Throwable StackMapTable frames, which the
+     * Loader allowlist refuses.
+     */
+    boolean thunkRefd;
+    /**
+     * W24: transient-scheduler yield block (sets the abort flag with
+     * zero cooldown, then returns a dummy value). All {@link #checkPoll}
+     * sites and the fuel-quantum transient-refusal branch target this
+     * label; only depth exhaustion, total-step exhaustion, and genuine
+     * shape deopts target {@link #abortLab}.
+     */
+    Label yieldAbortLab;
+    /**
+     * W24: true once a live yield site targets {@link #yieldAbortLab}.
+     * When false the label is deferred to the abort offset (never bound
+     * live), so yield-free workers emit no dead block with a bound
+     * label.
+     */
+    boolean yieldAbortEdgeLive;
+    /**
+     * W24: true once any yield site (live or dead) targets {@link
+     * #yieldAbortLab}. A wholly unreferenced label is never bound (see
+     * {@link #thunkRefd}).
+     */
+    boolean yieldRefd;
+    /**
+     * W24: true once a live site targets the shared {@link #abortLab}
+     * (depth exhaustion, total-step exhaustion, shape deopts). The abort
+     * block is emitted at method end exactly then, so it always carries
+     * a live incoming edge.
+     */
+    boolean abortEdgeLive;
+    /**
+     * W24: true once any site (live or dead) targets the shared {@link
+     * #abortLab}. A wholly unreferenced abort label is never bound (see
+     * {@link #thunkRefd}).
+     */
+    boolean abortRefd;
+    /** W24: fuel/step accumulator for the quantum path. */
+    Codegen.Local steps;
+    /** W24: loop-invariant ref formals of the worker (elide shuffle). */
+    Set<String> invariants = Set.of();
+    /**
+     * W24: whether {@code depth > 0} is proven on the current
+     * straight-line spine (same discipline as {@code $pureRec}: the depth
+     * local is loop-invariant within one activation and every abort
+     * unwinds at once).
+     */
+    boolean depthProven;
+    /**
+     * W24c: whether the current program point is reachable from the
+     * method entry. A deopt {@code goto abortLab}, a return, or a {@code
+     * goto loopHead} ends the live spine; the next binding of an
+     * edge-live label restores it (see {@link #bind} and {@link
+     * #dispatchLive}). Labels bound while {@code live} is false carry no
+     * live incoming edge, so they are deferred to the abort offset
+     * instead: java.lang.classfile replaces dead blocks that carry bound
+     * labels with nop/athrow plus Throwable StackMapTable frames, which
+     * the Loader allowlist rightly refuses.
+     */
+    boolean live = true;
+    /**
+     * W24c: liveness captured at the enclosing case dispatch. Arm and
+     * default labels are targeted from that dispatch, so they are live
+     * exactly when the dispatch was. Saved and restored across nested
+     * cases (see {@link #kase}).
+     */
+    boolean dispatchLive = true;
+    /**
+     * W24c: labels bound only from dead code (or never targeted). Aliased
+     * to the abort offset at method end: their dead branches stay dead,
+     * live code is untouched, and no dead block carries a bound label.
+     */
+    final List<Label> deferred = new ArrayList<>();
+
+    /**
+     * W24c: bind a label that is edge-live exactly when {@code edgeLive}
+     * holds (targeted from live code, or fallthrough-live). Otherwise
+     * defer it to the abort offset (see {@link #deferred}). Every created
+     * label is therefore bound exactly once, and no dead block carries a
+     * bound label. The current point takes the label's liveness: a live
+     * label restores the spine, a deferred one keeps it dead.
+     */
+    void bind(String site, Label l, boolean edgeLive) {
+      if (System.getProperty("jvmDirect.debug") != null && rec != null
+          && rec.selfKey().contains("\"Main\"")) {
+        System.err.println("W24CBIND rec=" + rec.selfKey() + " site=" + site + " live=" + live
+            + " edgeLive=" + edgeLive + " ndeferred=" + deferred.size());
+      }
+      if (edgeLive) {
+        m.cb.labelBinding(l);
+      } else {
+        deferred.add(l);
+      }
+      live = edgeLive;
+    }
+
+    /**
+     * W24c: bind a case-join label ({@code done}/{@code end}). Arm-end
+     * transfers to a join emit only on live fallthrough (and tail joins
+     * never transfer at all), so a dead join is provably unreferenced:
+     * drop it instead of deferring, keeping the method end free of dead
+     * bound labels (see the {@code emitJvmDirect} tail note).
+     */
+    void bindJoin(String site, Label l, boolean edgeLive) {
+      if (edgeLive) {
+        m.cb.labelBinding(l);
+      }
+      live = edgeLive;
+    }
+
+    /** W24c: mark the current point dead after an unconditional transfer. */
+    void terminal() {
+      live = false;
+    }
+
+    /**
+     * W24: record a transfer to the shared abort block. Must be called
+     * while {@link #live} still reflects the transfer's own liveness
+     * (before any {@link #terminal} that follows it).
+     */
+    void refAbort() {
+      abortRefd = true;
+      abortEdgeLive |= live;
+    }
+
+    /**
+     * W24: record a transfer to the thunk-peek abort block (see {@link
+     * #refAbort} for the calling convention).
+     */
+    void refThunk() {
+      thunkRefd = true;
+      thunkAbortEdgeLive |= live;
+    }
+
+    /**
+     * W24: record a transfer to the transient yield block (see {@link
+     * #refAbort} for the calling convention).
+     */
+    void refYield() {
+      yieldRefd = true;
+      yieldAbortEdgeLive |= live;
+    }
+
+    Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
+      this.m = m;
+      this.ctx = ctx;
+      this.env = env;
+    }
+
+    void loadLocal(Codegen.Local l) {
+      if (l.ref()) {
+        m.cb.aload(l.slot());
+      } else {
+        m.cb.lload(l.slot());
+      }
+    }
+
+    void storeLocal(Codegen.Local l) {
+      if (l.ref()) {
+        m.cb.astore(l.slot());
+      } else {
+        m.cb.lstore(l.slot());
+      }
+    }
+
+    /** Allocate a temp of an explicit lane (Method.alloc sizes slots). */
+    Codegen.Local tmp(Rep rep) {
+      return m.alloc(rep.isRef());
+    }
+
+    void loadArg(Arg a) throws Codegen.Failure {
+      if (a instanceof VarArg va) {
+        Codegen.Local l = env.get(va.id().key());
+        if (l == null) {
+          // W24d: a nullary data constructor reference (e.g. `[]` as a
+          // constructor field) reuses the linker's canonical slot
+          // (sharedNullaryIndex, mirroring the eager allocate fast path);
+          // a same-module top-level data closure (floated literal or CAF)
+          // rides the module statics slot instead. Either way the reference
+          // lane carries object identity, never a thunk cell. Constructor
+          // references surface as binding keys, so probe both identities.
+          Integer idx = ctx.sharedNullaryIndex(ctx.resolveKey(va.id().key()));
+          String conKey = conKeyOrNull(va.id());
+          if (idx == null && conKey != null) {
+            idx = ctx.sharedNullaryIndex(conKey);
+          }
+          if (idx == null) {
+            idx = ctx.staticClosureIndex(ctx.resolveKey(va.id().key()));
+          }
+          if (idx == null) {
+            throw new Codegen.Failure("jvmDirect: local " + va.id() + " is not in scope");
+          }
+          m.cb.aload(0);
+          m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
+          m.cb.ldc(idx);
+          m.cb.aaload();
+          return;
+        }
+        loadLocal(l);
+      } else if (a instanceof LitArg la) {
+        m.cb.ldc(litWord(la.lit()));
+      } else {
+        throw new Codegen.Failure("jvmDirect: bad argument");
+      }
+    }
+
+    static long litWord(Lit l) throws Codegen.Failure {
+      if (!"number".equals(l.kind())) {
+        throw new Codegen.Failure("jvmDirect: literal kind " + l.kind());
+      }
+      try {
+        if ("int".equals(l.type()) || "int8".equals(l.type()) || "int16".equals(l.type())
+            || "int32".equals(l.type()) || "int64".equals(l.type())) {
+          return Long.parseLong(l.value());
+        }
+        if ("word".equals(l.type()) || "word8".equals(l.type()) || "word16".equals(l.type())
+            || "word32".equals(l.type()) || "word64".equals(l.type())) {
+          return Long.parseUnsignedLong(l.value());
+        }
+      } catch (NumberFormatException e) {
+        throw new Codegen.Failure("jvmDirect: bad literal " + l.value());
+      }
+      throw new Codegen.Failure("jvmDirect: literal type " + l.type());
+    }
+
+    /**
+     * W24b: entry gates. The entry bridges ({@code $direct} prologue,
+     * call-site bridges, self-tail backedges) already own the {@link
+     * JvmDirectSupport#shouldEnter} gate, so the worker emits no probe
+     * at offset 0: a worker-entry refusal used to jump to the
+     * cooldown-arming abort block, which re-armed the cooldown on every
+     * call while a bridge skipped the gate and locked speculation out
+     * for the life of the process. Nested worker-to-worker calls run
+     * mid-speculation under the root call's gate, so no gate is needed
+     * there either.
+     */
+    void entryGates() {
+    }
+
+    /** W24b: whether an argument is the erased state token in emission. */
+    boolean argIsVoidE(Arg a) {
+      if (isStateToken(a)) {
+        return true;
+      }
+      if (a instanceof VarArg va) {
+        if (env.get(va.id().key()) != null) {
+          return false;
+        }
+        // W24d: a statics-slot data closure — or a canonical nullary
+        // constructor — is a real reference, not the erased state dummy.
+        // Erased state formals take no local; anything else missing here
+        // fails loudly in loadArg instead.
+        String key = ctx.resolveKey(va.id().key());
+        String conKey = conKeyOrNull(va.id());
+        return ctx.staticClosureIndex(key) == null
+            && ctx.sharedNullaryIndex(key) == null
+            && (conKey == null || ctx.sharedNullaryIndex(conKey) == null);
+      }
+      return false;
+    }
+
+    /** Evaluate {@code e} to one stack value of the lane the gate proved. */
+    void value(Expr e) throws Codegen.Failure {
+      if (e instanceof LitE l) {
+        m.cb.ldc(litWord(l.lit()));
+        return;
+      }
+      if (e instanceof TickE t) {
+        value(t.body());
+        return;
+      }
+      if (e instanceof App app && app.args().isEmpty()) {
+        Codegen.Local l = env.get(app.fun().key());
+        if (l != null) {
+          loadLocal(l);
+          if (l.ref()) {
+            m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+            peekOrAbort();
+          }
+          return;
+        }
+        callValue(app);
+        return;
+      }
+      if (e instanceof ConE c) {
+        if (ctx.isTupleCon(c.con().key())) {
+          // Wired unboxed tuple: no object exists; deliver the single
+          // non-void component (or the dummy for all-void tuples).
+          con(c.con().key(), c.args());
+          return;
+        }
+        if (isStateCon(c.con().name())) {
+          for (Arg a : c.args()) {
+            if (!argIsVoidE(a)) {
+              throw new Codegen.Failure("jvmDirect: state con carries a value");
+            }
+          }
+          // The erased state identity: a dummy long for stack uniformity.
+          m.cb.lconst_0();
+          return;
+        }
+        con(c.con().key(), c.args());
+        return;
+      }
+      if (e instanceof OpE op) {
+        primOp(op);
+        return;
+      }
+      if (e instanceof App app) {
+        callValue(app);
+        return;
+      }
+      if (e instanceof LetE l) {
+        let(l, false);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        kase(c, false);
+        return;
+      }
+      throw new Codegen.Failure("jvmDirect: unsupported expression");
+    }
+
+    /**
+     * W24: evaluate {@code e} in tail position: the value produced
+     * becomes the method result. Tail calls to the worker itself loop
+     * back to the method header in constant Java stack; every other
+     * shape evaluates and returns.
+     */
+    void tail(Expr e) throws Codegen.Failure {
+      if (e instanceof App app && app.args().isEmpty()) {
+        Codegen.Local l = env.get(app.fun().key());
+        if (l != null) {
+          loadLocal(l);
+          returnResult();
+          return;
+        }
+        callTail(app);
+        return;
+      }
+      if (e instanceof App app) {
+        callTail(app);
+        return;
+      }
+      if (e instanceof TickE t) {
+        tail(t.body());
+        return;
+      }
+      if (e instanceof LetE l) {
+        let(l, true);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        kase(c, true);
+        return;
+      }
+      value(e);
+      returnResult();
+      // W24c: tail position never falls through (every path above ends
+      // in a return, a loop-back jump, a deopt jump, or a propagated
+      // DeadCode). Reaching here would emit dead bytecode after a
+      // terminal transfer, which the classfile backend fills with
+      // nop/athrow plus Throwable frames; end the region instead. The
+      // arm-boundary and method-level catches land this on a join.
+      throw new DeadCode();
+    }
+
+    /**
+     * W24: return the stack top as the {@code $jvmDirect} method result,
+     * enforcing that any non-aborted reference result is settled WHNF.
+     */
+    void returnResult() {
+      if (rec.wordResult()) {
+        m.cb.lreturn();
+      } else {
+        m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+        peekOrAbort();
+        m.cb.areturn();
+      }
+      terminal();
+    }
+
+    void returnRaw() {
+      if (rec.wordResult()) {
+        m.cb.lreturn();
+      } else {
+        m.cb.areturn();
+      }
+      terminal();
+    }
+
+    boolean isSelfLocal(Arg a, Codegen.Local formal) {
+      if (!(a instanceof VarArg va)) {
+        return false;
+      }
+      Codegen.Local bound = env.get(va.id().key());
+      return bound != null && bound.slot() == formal.slot() && bound.ref() == formal.ref();
+    }
+
+    /** W24: return a dummy value on an abort unwind (flag already set). */
+    void returnDummy() {
+      if (rec.wordResult()) {
+        m.cb.lconst_0();
+        m.cb.lreturn();
+      } else {
+        m.cb.aconst_null();
+        m.cb.areturn();
+      }
+      terminal();
+    }
+
+    /**
+     * W24: transient yield block: set {@code f.jvmDirectAbort} with zero
+     * cooldown and return a dummy value, so the entry bridge runs the
+     * explicit-stack fallback with identical Haskell semantics. Used for
+     * cooperative preemption ({@code pollFlags != 0}), drained fuel
+     * quanta, checking/frame-counting mode, delivering async exceptions,
+     * and armed allocation limits: normal scheduling, not failed
+     * speculation, so the next bridge call re-enters at once.
+     */
+    void emitAbortYield() {
+      m.cb.aload(1);
+      m.cb.ldc(1);
+      m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
+      returnDummy();
+    }
+
+    /**
+     * W24: shared abort block: set {@code f.jvmDirectAbort}, arm the
+     * anti-retry cooldown, and return a dummy value, so the entry bridge
+     * runs the explicit-stack fallback with identical Haskell semantics.
+     * Reserved strictly for failed speculation: depth exhaustion,
+     * total-step exhaustion, and genuine shape deopts.
+     */
+    void emitAbort() {
+      m.cb.aload(1);
+      m.cb.ldc(1);
+      m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
+      m.cb.aload(1);
+      m.cb.ldc(JvmDirectSupport.ABORT_COOLDOWN);
+      m.cb.putfield(CD_FIBER, "jvmDirectCooldown", CD_int);
+      returnDummy();
+    }
+
+    /**
+     * W24: thunk-peek abort block: set {@code f.jvmDirectAbort} via
+     * {@code abortThunkPeek} (no cooldown until 8 straight thunk
+     * bailouts with no commit or refill) and return a dummy value,
+     * so the entry bridge runs the explicit-stack fallback which
+     * forces the thunk exactly once.
+     */
+    void emitAbortThunkPeek() {
+      m.cb.aload(1);
+      m.cb.invokestatic(CD_JVM_DIRECT, "abortThunkPeek", MT_FIBER_V);
+      returnDummy();
+    }
+
+    /**
+     * W24b: load a call's arguments: lambda-lifted free variables first
+     * (loop-invariant locals already in scope), then the formal arguments
+     * in order, skipping erased state positions (which take no JVM
+     * value). Arity was proved by the analysis; a mismatch here fails
+     * loudly instead of emitting a misaligned call.
+     */
+    void loadCallArgs(JRecTarget t, App app) throws Codegen.Failure {
+      for (String fk : t.freeKeys()) {
+        Codegen.Local l = env.get(fk);
+        if (l == null) {
+          throw new Codegen.Failure("jvmDirect: free var " + fk + " is not in scope");
+        }
+        loadLocal(l);
+      }
+      List<Arg> args = app.args();
+      List<Rep> formals = t.formalReps();
+      if (args.size() != formals.size()) {
+        throw new Codegen.Failure("jvmDirect: arity mismatch calling " + app.fun());
+      }
+      for (int i = 0; i < formals.size(); i++) {
+        if (formals.get(i).isVoid()) {
+          continue;
+        }
+        loadArg(args.get(i));
+      }
+    }
+
+    /**
+     * W24b: call a known-but-unadmitted same-module function. The worker
+     * cannot execute it (no worker method exists), so abort before the
+     * call with an empty stack: the entry bridge clears the flag and runs
+     * the normal explicit-stack path, which executes the callee exactly.
+     * Cold error/update paths deoptimize this way without refusing the
+     * hot caller.
+     */
+    void deoptCall(App app) {
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      throw new DeadCode();
+    }
+
+    /**
+     * W24b: non-tail call to a same-module worker ({@code $jvmDirect}
+     * with {@code depth - 1}, or plain {@code $pure} for total leaves).
+     * Known-but-unadmitted targets deoptimize before the call.
+     */
+    void callValue(App app) throws Codegen.Failure {
+      String callee = ctx.resolveKey(app.fun().key());
+      JRecTarget t = ctx.recTarget(callee);
+      if (t == null) {
+        if (ctx.isKnownFunction(callee)) {
+          deoptCall(app);
+          return;
+        }
+        throw new Codegen.Failure("jvmDirect: callee has no worker: " + app.fun());
+      }
+      if (!t.recursive()) {
+        m.cb.aload(0);
+        m.cb.aload(1);
+        loadCallArgs(t, app);
+        m.cb.invokevirtual(ctx.thisClass(), t.method(),
+            Codegen.pureMt(t.pureParams(), t.resultRep(), false));
+        return;
+      }
+      fuelQuantum();
+      depthCheck();
+      checkPoll();
+      m.cb.aload(0);
+      m.cb.aload(1);
+      loadCallArgs(t, app);
+      m.cb.iload(rec.depth().slot());
+      m.cb.ldc(1);
+      m.cb.isub();
+      m.cb.invokevirtual(ctx.thisClass(), t.method(),
+          jvmDirectMt(t.callParams(), t.resultRep()));
+      flagPropagate(t.resultRep());
+    }
+
+    /**
+     * W24: tail call to a same-module worker. A self-tail call copies the
+     * actuals into the formals in parallel and jumps back to the loop
+     * header (constant Java stack, no depth consumed); a mutual-tail call
+     * invokes the sibling with {@code depth - 1} and returns its value;
+     * a leaf call evaluates and returns. A sibling abort propagates
+     * through the already-set flag.
+     */
+    void callTail(App app) throws Codegen.Failure {
+      String callee = ctx.resolveKey(app.fun().key());
+      JRecTarget t = ctx.recTarget(callee);
+      if (t == null) {
+        if (ctx.isKnownFunction(callee)) {
+          deoptCall(app);
+          return;
+        }
+        throw new Codegen.Failure("jvmDirect: callee has no worker: " + app.fun());
+      }
+      if (!t.recursive()) {
+        m.cb.aload(0);
+        m.cb.aload(1);
+        loadCallArgs(t, app);
+        m.cb.invokevirtual(ctx.thisClass(), t.method(),
+            Codegen.pureMt(t.pureParams(), t.resultRep(), false));
+        returnResult();
+        return;
+      }
+      if (callee.equals(rec.selfKey())) {
+        // W24b: self-tail loop-back (through the local-name alias for
+        // lifted loops). Lifted loops prepend their free
+        // variables as loop-invariant leading formals, so the actuals
+        // align at offset freeCount (void positions carry no local and
+        // need no move; free-var formals elide through isSelfLocal).
+        int base = rec.freeCount();
+        if (app.args().size() + base != rec.formalReps().size()) {
+          throw new Codegen.Failure("jvmDirect: self-tail arity mismatch");
+        }
+        List<Codegen.Local> tmps = new ArrayList<>();
+        List<Boolean> invariant = new ArrayList<>();
+        for (int i = 0; i < rec.formalReps().size(); i++) {
+          if (i < base || rec.formalReps().get(i).isVoid() || rec.formals().get(i) == null) {
+            tmps.add(null);
+            invariant.add(true);
+            continue;
+          }
+          if (invariantElideEnabled()
+              && isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
+            tmps.add(null);
+            invariant.add(true);
+            continue;
+          }
+          invariant.add(false);
+          Codegen.Local tmp = tmp(rec.formalReps().get(i));
+          loadArg(app.args().get(i - base));
+          storeLocal(tmp);
+          tmps.add(tmp);
+        }
+        fuelQuantum();
+        checkPoll();
+        for (int i = 0; i < tmps.size(); i++) {
+          if (invariant.get(i)) {
+            continue;
+          }
+          loadLocal(tmps.get(i));
+          storeLocal(rec.formals().get(i));
+        }
+        m.cb.goto_(loopHead);
+        terminal();
+        return;
+      }
+      fuelQuantum();
+      depthCheck();
+      checkPoll();
+      m.cb.aload(0);
+      m.cb.aload(1);
+      loadCallArgs(t, app);
+      m.cb.iload(rec.depth().slot());
+      m.cb.ldc(1);
+      m.cb.isub();
+      m.cb.invokevirtual(ctx.thisClass(), t.method(),
+          jvmDirectMt(t.callParams(), t.resultRep()));
+      returnRaw();
+    }
+
+    /**
+     * W24: consume one unit of fiber fuel for a recursive step, poll the
+     * prompt-async quantum gates, and bound total speculation. Mirrors the
+     * {@code $pureRec} quantum (per-fiber fields only; generated code may
+     * not reference the global switchpoint class), plus the per-call
+     * {@code pollFlags} check the W24 discipline requires before every
+     * recursion: a pending {@code throwTo}/yield is delivered at the next
+     * dispatcher safe point once speculation ends (INV-RTS-002). A
+     * transient slow-path refusal ({@code -1}: checking/async/limit/
+     * yield gates) takes the yield block with zero cooldown; only total
+     * step exhaustion ({@code -2}) arms the anti-retry cooldown.
+     */
+    void fuelQuantum() {
+      m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
+      m.cb.lconst_1();
+      m.cb.lsub();
+      m.cb.putfield(CD_FIBER, "fuel", CD_long);
+      checkPoll();
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      // W24c: both joins are targeted from the live-or-dead branches
+      // above, so they take the branch point's liveness.
+      boolean branchLive = live;
+      Label cont = m.cb.newLabel();
+      m.cb.ifgt(cont);
+      // W24b: cold replenish path outlined into one static probe (fuel
+      // refill, quantum accumulation, total-step bound, and the
+      // checking/async/limit/yield gates). The sentinels are never valid
+      // accumulated step counts: {@code -1} is a transient gate refusal
+      // (yield block, zero cooldown); {@code -2} is total-step exhaustion
+      // (abort block, cooldown armed). The stack is empty on both paths.
+      m.cb.aload(1);
+      m.cb.lload(steps.slot());
+      m.cb.invokestatic(CD_JVM_DIRECT, "quantumSlowPath", MT_FIBER_J_J);
+      m.cb.dup2();
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      Label ok = m.cb.newLabel();
+      m.cb.ifge(ok);
+      m.cb.dup2();
+      m.cb.ldc(-1L);
+      m.cb.lcmp();
+      Label slowYield = m.cb.newLabel();
+      m.cb.ifeq(slowYield);
+      m.cb.pop2();
+      abortRefd = true;
+      abortEdgeLive |= branchLive;
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("fuel-yield", slowYield, branchLive);
+      yieldRefd = true;
+      yieldAbortEdgeLive |= branchLive;
+      m.cb.pop2();
+      m.cb.goto_(yieldAbortLab);
+      terminal();
+      bind("fuel-ok", ok, branchLive);
+      m.cb.lstore(steps.slot());
+      bind("fuel-cont", cont, branchLive);
+    }
+
+    /** W24: bail out to the shared abort block when a fiber flag is set. */
+    void abortIfSet(String field) {
+      refAbort();
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, field, CD_boolean);
+      m.cb.ifne(abortLab);
+    }
+
+    /**
+     * W24: bail out when the async/yield poll word is non-zero. A pending
+     * {@code throwTo}/yield is normal scheduling, not failed speculation,
+     * so the yield block (zero cooldown) takes it: the next bridge call
+     * re-enters at once.
+     */
+    void checkPoll() {
+      refYield();
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, "pollFlags", CD_int);
+      m.cb.ifne(yieldAbortLab);
+    }
+
+    /**
+     * W24: bail out when the depth countdown is exhausted (same
+     * straight-line amortization discipline as {@code $pureRec}: the
+     * first check on a spine proves {@code depth > 0} for every
+     * dominated later call).
+     */
+    void depthCheck() {
+      if (depthProven && amortizeEnabled()) {
+        return;
+      }
+      refAbort();
+      m.cb.iload(rec.depth().slot());
+      m.cb.ifle(abortLab);
+      if (amortizeEnabled()) {
+        depthProven = true;
+      }
+    }
+
+    /**
+     * W24: after a non-tail recursive call, unwind at once if it bailed
+     * out. The pending call result is popped first (word results take
+     * two slots), so the abort unwind returns a lone dummy value and
+     * every {@code abortLab} predecessor arrives with an empty stack.
+     */
+    void flagPropagate(Rep callResult) {
+      // W24c: `ok` is targeted from the branch above, so it takes the
+      // branch point's liveness even though returnDummy ends the spine.
+      boolean branchLive = live;
+      Label ok = m.cb.newLabel();
+      m.cb.aload(1);
+      m.cb.getfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
+      m.cb.ifeq(ok);
+      if (callResult.isRef()) {
+        m.cb.pop();
+      } else {
+        m.cb.pop2();
+      }
+      returnDummy();
+      bind("flag-ok", ok, branchLive);
+    }
+
+    void con(String key, List<Arg> args) throws Codegen.Failure {
+      if (ctx.isTupleCon(key)) {
+        // W24b: transparent wired unboxed tuple: no object exists, so
+        // deliver the single non-void component directly (all-void
+        // tuples erase to the dummy, mirroring the eager conApp rule).
+        Arg single = null;
+        for (Arg a : args) {
+          if (argIsVoidE(a)) {
+            continue;
+          }
+          if (single != null) {
+            throw new Codegen.Failure("jvmDirect: multi-value tuple");
+          }
+          single = a;
+        }
+        if (single == null) {
+          m.cb.lconst_0();
+          return;
+        }
+        loadArg(single);
+        return;
+      }
+      Integer shared = ctx.sharedNullaryIndex(key);
+      if (shared != null) {
+        // W24b: Goal 0024 static reuse: an admitted boxed nullary reuses
+        // the linker's canonical constructor slot (no allocation, no
+        // charge), exactly like the eager allocate fast path.
+        if (!args.isEmpty()) {
+          throw new Codegen.Failure("jvmDirect: shared con takes no args");
+        }
+        m.cb.aload(0);
+        m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
+        m.cb.ldc(shared);
+        m.cb.aaload();
+        return;
+      }
+      List<Rep> fields = ctx.conFields(key);
+      if (fields == null || args.size() != fields.size()) {
+        throw new Codegen.Failure("jvmDirect: bad constructor application");
+      }
+      List<Codegen.Local> words = new ArrayList<>();
+      List<Codegen.Local> refs = new ArrayList<>();
+      for (int i = 0; i < args.size(); i++) {
+        if (fields.get(i).isRef()) {
+          Codegen.Local t = tmp(fields.get(i));
+          loadArg(args.get(i));
+          storeLocal(t);
+          refs.add(t);
+        } else {
+          Codegen.Local t = tmp(Rep.INT);
+          loadArg(args.get(i));
+          storeLocal(t);
+          words.add(t);
+        }
+      }
+      int ci = ctx.consIndex(key);
+      int nw = words.size();
+      int nr = refs.size();
+      Con.Shape shape = Con.shape(nw, nr);
+      ClassDesc cls = Codegen.shapeClass(shape);
+      m.cb.new_(cls);
+      m.cb.dup();
+      m.cb.aload(0);
+      m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
+      m.cb.ldc(ci);
+      m.cb.aaload();
+      List<ClassDesc> params = new ArrayList<>();
+      params.add(Codegen.CD_INFO);
+      for (Codegen.Local w : words) {
+        loadLocal(w);
+        params.add(CD_long);
+      }
+      for (Codegen.Local r : refs) {
+        loadLocal(r);
+        params.add(CD_Object);
+      }
+      m.cb.invokespecial(cls, "<init>",
+          MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+      charge(fields);
+    }
+
+    /**
+     * W24: accumulate the constructor charge into {@code
+     * f.jvmDirectCharge} ("charge only on commit"): the entry bridge
+     * flushes the accumulator through {@code
+     * AllocationCharge.chargeAfterSuccess} exactly once when the root
+     * speculation commits, and discards it on abort (the eager
+     * re-execution charges exactly). Aborts therefore never double-count,
+     * and committed paths account exactly like the eager path.
+     */
+    void charge(List<Rep> fields) throws Codegen.Failure {
+      long bytes = Codegen.constructorChargeBytes(fields);
+      m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+      m.cb.ldc(bytes);
+      m.cb.ladd();
+      m.cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    }
+
+    void primOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      if (ARRAY_READ_RESULT.containsKey(name)) {
+        arrayOp(op);
+        return;
+      }
+      if (STATE_OPS.containsKey(name)) {
+        stateOp(op);
+        return;
+      }
+      if ("tagToEnum#".equals(name)) {
+        tagToEnum(op);
+        return;
+      }
+      if ("dataToTagSmall#".equals(name)) {
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+        peekOrAbort();
+        peekCon();
+        m.cb.invokevirtual(Codegen.CD_CON, "tag", MT_CON_TAG);
+        // W24b: Con.tag() answers int; the INT lane rides the JVM long.
+        m.cb.i2l();
+        return;
+      }
+      SDef def = SCALAR_OPS.get(name);
+      if (def == null) {
+        throw new Codegen.Failure("jvmDirect: bad primop " + name);
+      }
+      switch (def.cat()) {
+        case BINARY -> {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          switch (name) {
+            // W24b: 64-bit lanes ride the JVM long, so their arithmetic
+            // is bitwise-identical to the 32-bit entries.
+            case "+#", "plusInt64#" -> m.cb.ladd();
+            case "-#" -> m.cb.lsub();
+            case "*#" -> m.cb.lmul();
+            case "andI#", "and#", "and64#" -> m.cb.land();
+            case "orI#", "or#" -> m.cb.lor();
+            case "xorI#", "xor#", "xor64#" -> m.cb.lxor();
+            default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          }
+        }
+        case SHIFT -> {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          m.cb.l2i();
+          switch (name) {
+            case "uncheckedIShiftL#", "uncheckedShiftL#" -> m.cb.lshl();
+            case "uncheckedIShiftRA#" -> m.cb.lshr();
+            case "uncheckedIShiftRL#", "uncheckedShiftRL#" -> m.cb.lushr();
+            default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          }
+        }
+        case CONV -> {
+          // Conversions between word lanes are bitwise identities, except
+          // into sub-word lanes which re-establish the canonical mask
+          // exactly like the eager narrowValue paths.
+          loadArg(op.args().get(0));
+          if (name.equals("wordToWord8#")) {
+            m.cb.ldc(0xffL);
+            m.cb.land();
+          }
+        }
+        case NEGNOT -> {
+          loadArg(op.args().get(0));
+          if (name.equals("notI#") || name.equals("not#")) {
+            m.cb.ldc(-1L);
+            m.cb.lxor();
+          } else if (name.equals("negateInt#")) {
+            m.cb.lneg();
+          } else {
+            throw new Codegen.Failure("jvmDirect: bad primop " + name);
+          }
+        }
+        case DIV ->
+          divOp(op);
+        case CMP -> {
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          m.cb.lcmp();
+          cmpBranch(name);
+        }
+        case BITOP ->
+          bitOp(op, def);
+      }
+    }
+
+    /**
+     * W24: guarded division. The divisor is materialized once, compared
+     * against zero, and a zero divisor bails out to the shared abort
+     * block (the entry bridge then runs the normal explicit-stack path,
+     * so the standard RTS division-by-zero path executes with exact
+     * Haskell frames). Signed lanes use raw {@code ldiv}/{@code lrem}
+     * exactly like the eager emitters.
+     */
+    void divOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      boolean unsigned = DIV_UNSIGNED.contains(name);
+      if (!unsigned && !name.equals("quotInt#") && !name.equals("remInt#")) {
+        throw new Codegen.Failure("jvmDirect: bad division primop " + name);
+      }
+      Codegen.Local divisor = m.alloc(false);
+      loadArg(op.args().get(1));
+      storeLocal(divisor);
+      loadLocal(divisor);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      refAbort();
+      m.cb.ifeq(abortLab);
+      loadArg(op.args().get(0));
+      loadLocal(divisor);
+      switch (name) {
+        case "quotInt#" -> m.cb.ldiv();
+        case "remInt#" -> m.cb.lrem();
+        case "quotWord#" ->
+          m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+        case "remWord#" ->
+          m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
+        default -> throw new Codegen.Failure("jvmDirect: bad division primop " + name);
+      }
+    }
+
+    /**
+     * W24: read-only array primops. The array argument is peeked with
+     * {@code Thunk.unwrapWhnf} (an unevaluated array bails out); the
+     * payload then reads through the exact RTS entry points the eager
+     * emitters use ({@code ByteArrayOps.index*} bit-for-bit, {@code
+     * HsArray.read} on the frozen plain-load path), so committed results
+     * are identical and bounds behavior matches the eager path exactly.
+     */
+    void arrayOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      if (name.startsWith("sizeof")) {
+        loadArrayArg(op.args().get(0));
+        switch (name) {
+          case "sizeofByteArray#" -> {
+            m.cb.checkcast(CD_BA);
+            m.cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
+          }
+          case "sizeofArray#", "sizeofSmallArray#" -> {
+            m.cb.checkcast(CD_HS_ARRAY);
+            m.cb.invokevirtual(CD_HS_ARRAY, "length", MT_HS_LENGTH);
+            m.cb.i2l();
+          }
+          default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+        }
+        return;
+      }
+      if (name.equals("indexArray#") || name.equals("indexSmallArray#")) {
+        loadArrayArg(op.args().get(0));
+        m.cb.checkcast(CD_HS_ARRAY);
+        loadArg(op.args().get(1));
+        m.cb.invokestatic(CD_MATH, "toIntExact", EmitterSupport.MT_TO_INT_EXACT);
+        m.cb.invokevirtual(CD_HS_ARRAY, "read", MT_HS_READ);
+        return;
+      }
+      loadArrayArg(op.args().get(0));
+      m.cb.checkcast(CD_BA);
+      loadArg(op.args().get(1));
+      String target = switch (name) {
+        case "indexIntArray#" -> "indexInt";
+        case "indexWordArray#" -> "indexWord";
+        case "indexInt8Array#" -> "indexInt8";
+        case "indexWord8Array#" -> "indexWord8";
+        case "indexInt16Array#" -> "indexInt16";
+        case "indexWord16Array#" -> "indexWord16";
+        case "indexInt32Array#" -> "indexInt32";
+        case "indexWord32Array#" -> "indexWord32";
+        case "indexInt64Array#" -> "indexInt64";
+        case "indexWord64Array#" -> "indexWord64";
+        default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+      };
+      m.cb.invokestatic(CD_BA_OPS, target, MT_BAJ_J);
+    }
+
+    /**
+     * W24: evaluate an array-typed argument to the stack and normalize it
+     * through the WHNF peek: a {@code null} peek (unevaluated thunk)
+     * bails out to the eager machine, which forces the array first.
+     */
+    void loadArrayArg(Arg a) throws Codegen.Failure {
+      loadArg(a);
+      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+      peekOrAbort();
+    }
+
+    /**
+     * W24: resolve a WHNF peek on the stack top. A {@code null} peek (an
+     * unevaluated thunk) pops the peek and bails out; otherwise the
+     * payload stays. Every {@code abortLab} predecessor therefore
+     * arrives with an empty stack, keeping the shared abort block
+     * well-formed on all paths.
+     */
+    void peekOrAbort() {
+      // W24c: `hasValue` is targeted from the branch above.
+      boolean branchLive = live;
+      refThunk();
+      m.cb.dup();
+      Label hasValue = m.cb.newLabel();
+      m.cb.ifnonnull(hasValue);
+      m.cb.pop();
+      m.cb.goto_(thunkAbortLab);
+      terminal();
+      bind("peek-value", hasValue, branchLive);
+    }
+
+    /**
+     * W24b: resolve a WHNF peek known non-null into a {@code Con}: the
+     * stack top holds the peeked value; anything that is not already a
+     * {@code Con} bails out (a well-typed scrutinee of algebraic type
+     * evaluates to a constructor; anything else fails identically on the
+     * eager path). Leaves the checked {@code Con} on the stack.
+     */
+    void peekCon() {
+      // W24c: `isCon` is targeted from the branch above.
+      boolean branchLive = live;
+      m.cb.dup();
+      m.cb.instanceOf(Codegen.CD_CON);
+      Label isCon = m.cb.newLabel();
+      m.cb.ifne(isCon);
+      m.cb.pop();
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("peek-con", isCon, branchLive);
+      m.cb.checkcast(Codegen.CD_CON);
+    }
+
+    /**
+     * W24b: state-threaded primop emission. Reference array operands are
+     * peeked (unevaluated arrays abort to the forcing machine); every
+     * out-of-range index or length is pre-checked into the shared abort
+     * (so the eager re-execution raises through the exact RTS bounds
+     * path), and allocation charges accumulate for commit exactly like
+     * constructor allocation. Leaves the declared non-state results on
+     * the stack in order (nothing for pure effects).
+     */
+    void stateOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      StateDef def = STATE_OPS.get(name);
+      if (def == null) {
+        throw new Codegen.Failure("jvmDirect: bad state primop " + name);
+      }
+      switch (name) {
+        case "newByteArray#" -> {
+          Codegen.Local n = tmp(Rep.INT);
+          loadArg(op.args().get(0));
+          storeLocal(n);
+          loadLocal(n);
+          m.cb.invokestatic(CD_BA_OPS, "newByteArray", MT_J_BA);
+          loadLocal(n);
+          m.cb.invokestatic(CD_CHARGE, "newByteArrayBytes", MT_J_J);
+          Codegen.Local bytes = tmp(Rep.INT);
+          storeLocal(bytes);
+          chargeDynamic(bytes);
+        }
+        case "unsafeFreezeByteArray#" -> {
+          loadArrayArg(op.args().get(0));
+          m.cb.checkcast(CD_BA);
+          m.cb.invokestatic(CD_BA_OPS, "freeze", MT_BA_BA);
+        }
+        case "sizeofMutableByteArray#" -> {
+          loadArrayArg(op.args().get(0));
+          m.cb.checkcast(CD_BA);
+          m.cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
+        }
+        case "writeWord8Array#", "writeInt8Array#" -> {
+          Codegen.Local arr = tmp(Rep.UNLIFTED);
+          loadArrayArg(op.args().get(0));
+          m.cb.checkcast(CD_BA);
+          storeLocal(arr);
+          Codegen.Local idx = tmp(Rep.INT);
+          loadArg(op.args().get(1));
+          storeLocal(idx);
+          boundsCheck(arr, idx, 1);
+          loadLocal(arr);
+          loadLocal(idx);
+          loadArg(op.args().get(2));
+          m.cb.invokestatic(CD_BA_OPS,
+              name.equals("writeWord8Array#") ? "writeWord8" : "writeInt8", MT_BAJJ_V);
+        }
+        case "compareByteArrays#" -> {
+          Codegen.Local a = checkedBA(op.args().get(0));
+          Codegen.Local ao = intTmp(op.args().get(1));
+          Codegen.Local b = checkedBA(op.args().get(2));
+          Codegen.Local bo = intTmp(op.args().get(3));
+          Codegen.Local n = intTmp(op.args().get(4));
+          boundsCheck(a, ao, n);
+          boundsCheck(b, bo, n);
+          loadLocal(a);
+          loadLocal(ao);
+          loadLocal(b);
+          loadLocal(bo);
+          loadLocal(n);
+          m.cb.invokestatic(CD_BA_OPS, "compare", MT_BAJBAJJ_J);
+        }
+        case "copyByteArray#", "copyMutableByteArray#" -> {
+          Codegen.Local src = checkedBA(op.args().get(0));
+          Codegen.Local so = intTmp(op.args().get(1));
+          Codegen.Local dst = checkedBA(op.args().get(2));
+          Codegen.Local doff = intTmp(op.args().get(3));
+          Codegen.Local n = intTmp(op.args().get(4));
+          boundsCheck(src, so, n);
+          boundsCheck(dst, doff, n);
+          loadLocal(src);
+          loadLocal(so);
+          loadLocal(dst);
+          loadLocal(doff);
+          loadLocal(n);
+          m.cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
+        }
+        default -> throw new Codegen.Failure("jvmDirect: bad state primop " + name);
+      }
+    }
+
+    /** W24b: evaluate an int argument into a fresh temp. */
+    Codegen.Local intTmp(Arg a) throws Codegen.Failure {
+      Codegen.Local t = tmp(Rep.INT);
+      loadArg(a);
+      storeLocal(t);
+      return t;
+    }
+
+    /** W24b: peek and checkcast an array argument into a fresh temp. */
+    Codegen.Local checkedBA(Arg a) throws Codegen.Failure {
+      Codegen.Local t = tmp(Rep.UNLIFTED);
+      loadArrayArg(a);
+      m.cb.checkcast(CD_BA);
+      storeLocal(t);
+      return t;
+    }
+
+    /**
+     * W24b: pre-check {@code 0 <= off} and {@code off + n <= sizeof(arr)}
+     * (all long arithmetic), aborting to the eager machine on violation.
+     * The eager re-execution then raises through the exact RTS bounds
+     * path ({@code checkSize} plus the payload range check). The checks
+     * are branch-predictable and vanish when HotSpot proves them.
+     */
+    void boundsCheck(Codegen.Local arr, Codegen.Local off, long n) {
+      refAbort();
+      loadLocal(off);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(abortLab);
+      rangeCheck(arr, off, () -> m.cb.ldc(n));
+    }
+
+    /** W24b: pre-check a dynamic {@code [off, off+n)} range against sizeof. */
+    void boundsCheck(Codegen.Local arr, Codegen.Local off, Codegen.Local n) {
+      refAbort();
+      loadLocal(off);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(abortLab);
+      loadLocal(n);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(abortLab);
+      rangeCheck(arr, off, () -> loadLocal(n));
+    }
+
+    private void rangeCheck(Codegen.Local arr, Codegen.Local off, Runnable pushN) {
+      refAbort();
+      loadLocal(arr);
+      m.cb.invokestatic(CD_BA_OPS, "sizeof", MT_BA_J);
+      loadLocal(off);
+      m.cb.lsub();
+      pushN.run();
+      m.cb.lcmp();
+      m.cb.iflt(abortLab);
+    }
+
+    /** W24b: accumulate a dynamic byte count for commit charging. */
+    void chargeDynamic(Codegen.Local bytes) {
+      m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+      loadLocal(bytes);
+      m.cb.ladd();
+      m.cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    }
+
+    /**
+     * W24b: {@code tagToEnum#} over the op's result tycon: bounds-check
+     * the tag into the shared abort (the eager re-execution raises the
+     * exact out-of-range error), then tableswitch over the densified tags
+     * loading the canonical constructor value per arm exactly like a
+     * constructor occurrence (shared nullary reuse included).
+     */
+    void tagToEnum(OpE op) throws Codegen.Failure {
+      List<String> cons = ctx.tagToEnumKeys(
+          op.resultTycon() == null ? null : op.resultTycon().key());
+      if (cons == null || cons.isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: tagToEnum# cannot resolve its tycon");
+      }
+      Codegen.Local tag = tmp(Rep.INT);
+      loadArg(op.args().get(0));
+      storeLocal(tag);
+      Label oor = m.cb.newLabel();
+      Label done = m.cb.newLabel();
+      loadLocal(tag);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(oor);
+      loadLocal(tag);
+      m.cb.ldc((long) cons.size());
+      m.cb.lcmp();
+      m.cb.ifge(oor);
+      loadLocal(tag);
+      m.cb.l2i();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (int t = 0; t < cons.size(); t++) {
+        Label l = m.cb.newLabel();
+        targets.add(l);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(t, l));
+      }
+      // W24c: arms and `oor` are switch targets (live exactly when the
+      // dispatch is); `done` is joined from the arm tails.
+      boolean outerDispatch = dispatchLive;
+      dispatchLive = live;
+      m.cb.tableswitch(0, cons.size() - 1, oor, cases);
+      boolean doneLive = false;
+      for (int t = 0; t < cons.size(); t++) {
+        bind("tag-arm", targets.get(t), dispatchLive);
+        con(cons.get(t), List.of());
+        // W24c: `con` cannot deoptimize, so the arm tail is live exactly
+        // when the dispatch was; record before the transfer ends it.
+        doneLive |= live;
+        if (live) {
+          m.cb.goto_(done);
+          terminal();
+        }
+      }
+      bind("tag-oor", oor, dispatchLive);
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      bindJoin("tag-done", done, doneLive);
+      dispatchLive = outerDispatch;
+    }
+
+    /**
+     * W24b: sequence one stateful primop through its {@code multi} case.
+     * The primop executes inline (statement or single value); result
+     * components bind to fresh temps (plus the case binder for
+     * single-result ops) and the arm runs straight-line with no dispatch.
+     * The emitter guarantees the single-arm shape; anything else fails
+     * loudly instead of mis-sequencing state.
+     */
+    void multi(CaseE c, boolean tail) throws Codegen.Failure {
+      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+        throw new Codegen.Failure("jvmDirect: multi case needs a primop scrutinee");
+      }
+      StateDef def = STATE_OPS.get(op.op().name());
+      if (def == null) {
+        throw new Codegen.Failure("jvmDirect: multi case over " + op.op().name());
+      }
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: multi case needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !isStateCon(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad multi alternative");
+      }
+      if (a.binders() == null || a.binders().size() != def.results().size()) {
+        throw new Codegen.Failure("jvmDirect: bad multi binders");
+      }
+      stateOp(op);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      List<Codegen.Local> resultTmps = new ArrayList<>();
+      for (int i = 0; i < def.results().size(); i++) {
+        Codegen.Local t = tmp(def.results().get(i));
+        storeLocal(t);
+        resultTmps.add(t);
+        added.add(a.binders().get(i).id().key());
+        prevs.add(env.put(a.binders().get(i).id().key(), t));
+      }
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid() && !def.results().isEmpty()) {
+        Codegen.Local t = tmp(def.results().get(0));
+        loadLocal(resultTmps.get(0));
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+      }
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /** W24: bit-manipulation primops, mirroring WordFamily bit-for-bit. */
+    void bitOp(OpE op, SDef def) throws Codegen.Failure {
+      String name = op.op().name();
+      int bits = switch (name) {
+        case "popCnt#", "clz#", "ctz#", "byteSwap#", "bitReverse#" -> 64;
+        case "popCnt8#", "clz8#", "ctz8#", "byteSwap16#", "bitReverse8#" -> 8;
+        case "popCnt16#", "clz16#", "ctz16#", "bitReverse16#" -> 16;
+        case "popCnt32#", "clz32#", "ctz32#", "byteSwap32#", "bitReverse32#" -> 32;
+        default -> throw new Codegen.Failure("jvmDirect: bad primop " + name);
+      };
+      loadArg(op.args().get(0));
+      if (name.startsWith("popCnt")) {
+        narrow(bits);
+        m.cb.invokestatic(CD_JLONG, "bitCount", MT_J_LONG_INT);
+        m.cb.i2l();
+      } else if (name.startsWith("clz") || name.startsWith("ctz")) {
+        boolean leading = name.startsWith("clz");
+        if (bits == 64) {
+          m.cb.invokestatic(CD_JLONG,
+              leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_LONG_INT);
+          m.cb.i2l();
+        } else {
+          narrow(bits);
+          if (!leading) {
+            m.cb.ldc(1L << bits);
+            m.cb.lor();
+          }
+          m.cb.invokestatic(CD_JLONG,
+              leading ? "numberOfLeadingZeros" : "numberOfTrailingZeros", MT_J_LONG_INT);
+          if (leading) {
+            m.cb.bipush(64 - bits);
+            m.cb.isub();
+          }
+          m.cb.i2l();
+        }
+      } else if (name.startsWith("byteSwap")) {
+        m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
+        if (bits < 64) {
+          m.cb.bipush(64 - bits);
+          m.cb.lushr();
+        }
+      } else if (name.startsWith("bitReverse")) {
+        m.cb.invokestatic(CD_JLONG, "reverse", MT_J_LONG_LONG);
+        if (bits < 64) {
+          m.cb.bipush(64 - bits);
+          m.cb.lushr();
+        }
+      } else {
+        throw new Codegen.Failure("jvmDirect: bad primop " + name);
+      }
+    }
+
+    /** W24: re-establish the canonical form of a narrow word-lane value. */
+    void narrow(int bits) {
+      if (bits == 64) {
+        return;
+      }
+      m.cb.ldc((1L << bits) - 1);
+      m.cb.land();
+    }
+
+    void cmpBranch(String name) throws Codegen.Failure {
+      // W24c: both joins are targeted from the live-or-dead branch
+      // above, so they take the branch point's liveness.
+      boolean branchLive = live;
+      Label isTrue = m.cb.newLabel();
+      Label end = m.cb.newLabel();
+      switch (name) {
+        case "==#" -> m.cb.ifeq(isTrue);
+        case "=#", "/=#" -> m.cb.ifne(isTrue);
+        case "<#" -> m.cb.iflt(isTrue);
+        case "<=#" -> m.cb.ifle(isTrue);
+        // W24b: the caller emits lcmp for every signed comparison, so the
+        // 64-bit signed lane branches identically to the 32-bit one.
+        case ">#", "gtInt64#" -> m.cb.ifgt(isTrue);
+        case ">=#" -> m.cb.ifge(isTrue);
+        default -> throw new Codegen.Failure("jvmDirect: bad comparison " + name);
+      }
+      m.cb.ldc(0L);
+      m.cb.goto_(end);
+      terminal();
+      bind("cmp-true", isTrue, branchLive);
+      m.cb.ldc(1L);
+      bind("cmp-end", end, branchLive);
+    }
+
+    /** Bind {@code key}, run the body, and restore any shadowed binding. */
+    void scoped(String key, Codegen.Local l, Body body) throws Codegen.Failure {
+      Codegen.Local prev = env.put(key, l);
+      try {
+        body.run();
+      } finally {
+        if (prev == null) {
+          env.remove(key);
+        } else {
+          env.put(key, prev);
+        }
+      }
+    }
+
+    interface Body {
+      void run() throws Codegen.Failure;
+    }
+
+    void let(LetE l, boolean tail) throws Codegen.Failure {
+      List<String> keys = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      for (var b : l.binds()) {
+        if (b.rhs() instanceof ConRhs cr) {
+          con(cr.con().key(), cr.args());
+        } else if (b.rhs() instanceof Closure) {
+          // W24b: a lambda-lifted loop/helper. Its worker method is
+          // emitted separately; calls resolve through the target map, so
+          // the binding takes no local here (rec groups of workers are
+          // the norm, not an error).
+          if (env.containsKey(b.binder().id().key())) {
+            throw new Codegen.Failure(
+                "jvmDirect: lifted worker shadows a local: " + b.binder().id());
+          }
+          keys.add(b.binder().id().key());
+          prevs.add(null);
+          continue;
+        } else {
+          throw new Codegen.Failure("jvmDirect: non-value let");
+        }
+        if (b.binder().reps() == null || b.binder().reps().size() != 1
+            || b.binder().reps().get(0).isVoid()) {
+          throw new Codegen.Failure("jvmDirect: bad let binder");
+        }
+        Codegen.Local t = tmp(b.binder().reps().get(0));
+        storeLocal(t);
+        keys.add(b.binder().id().key());
+        prevs.add(env.put(b.binder().id().key(), t));
+      }
+      try {
+        if (tail) {
+          tail(l.body());
+        } else {
+          value(l.body());
+        }
+      } finally {
+        for (int i = 0; i < keys.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(keys.get(i));
+          } else {
+            env.put(keys.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    void kase(CaseE c, boolean tail) throws Codegen.Failure {
+      if (c.altType() != null && "multi".equals(c.altType().t())) {
+        multi(c, tail);
+        return;
+      }
+      Rep scrutRep = altRep(c);
+      if (scrutRep == null || scrutRep.isVoid()) {
+        throw new Codegen.Failure("jvmDirect: bad case scrutinee type");
+      }
+      if (!scrutRep.isRef()) {
+        wordCase(c, tail);
+        return;
+      }
+      refCase(c, tail);
+    }
+
+    void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
+      value(c.scrut());
+      Codegen.Local t = tmp(Rep.INT);
+      storeLocal(t);
+      Label end = m.cb.newLabel();
+      Label dflt = null;
+      List<Label> arms = new ArrayList<>();
+      List<Alt> lits = new ArrayList<>();
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          dflt = m.cb.newLabel();
+        } else if ("lit".equals(a.c())) {
+          lits.add(a);
+          arms.add(m.cb.newLabel());
+        } else {
+          throw new Codegen.Failure("jvmDirect: bad prim alternative");
+        }
+      }
+      if (dflt == null) {
+        throw new Codegen.Failure("jvmDirect: prim case needs a default");
+      }
+      for (int i = 0; i < lits.size(); i++) {
+        loadLocal(t);
+        m.cb.ldc(litWord(lits.get(i).lit()));
+        m.cb.lcmp();
+        m.cb.ifeq(arms.get(i));
+      }
+      // W24c: arms and the default are dispatch targets (live exactly
+      // when the dispatch was); `end` joins the arm tails. An arm that
+      // deoptimized contributes no live edge, so when every arm
+      // deoptimizes `end` defers to the abort offset instead of poisoning
+      // the class file (dead bound labels become nop/athrow plus
+      // Throwable frames the Loader refuses). Capture the dispatch
+      // liveness before the transfer to the default ends the spine.
+      boolean outerDispatch = dispatchLive;
+      dispatchLive = live;
+      m.cb.goto_(dflt);
+      terminal();
+      boolean afterScrut = depthProven;
+      boolean joinProven = true;
+      boolean joinLive = false;
+      for (int i = 0; i < lits.size(); i++) {
+        bind("word-arm", arms.get(i), dispatchLive);
+        depthProven = afterScrut;
+        try {
+          altBody(c, lits.get(i), t, tail);
+        } catch (DeadCode d) {
+          // W24c: this arm ends terminally on every path (it deopts or
+          // returns): skip its dead remainder and continue with the
+          // live siblings. The arm contributes no join edge.
+          continue;
+        }
+        joinProven &= depthProven;
+        joinLive |= live;
+        if (!tail && live) {
+          m.cb.goto_(end);
+          terminal();
+        }
+      }
+      bind("word-dflt", dflt, dispatchLive);
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          depthProven = afterScrut;
+          try {
+            altBody(c, a, t, tail);
+          } catch (DeadCode d) {
+            depthProven = false;
+          }
+          joinProven &= depthProven;
+          break;
+        }
+      }
+      depthProven = afterScrut && joinProven;
+      joinLive |= live;
+      // W24c: in tail position every arm is terminal, so joinLive is
+      // false and `end` (never targeted there) is dropped, never bound;
+      // in non-tail it binds exactly when a live edge reaches it.
+      bindJoin("word-end", end, joinLive);
+      dispatchLive = outerDispatch;
+    }
+
+    void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        Codegen.Local t = tmp(c.binder().reps().get(0));
+        loadLocal(scrut);
+        storeLocal(t);
+        if (tail) {
+          scoped(c.binder().id().key(), t, () -> tail(a.rhs()));
+        } else {
+          scoped(c.binder().id().key(), t, () -> value(a.rhs()));
+        }
+        return;
+      }
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W24: case over a lifted scrutinee. The scrutinee is peeked with
+     * {@code Thunk.unwrapWhnf} (single acquire): an unevaluated thunk
+     * bails out to the eager machine (which forces it through the update
+     * frame), and anything that is not already a {@code Con} bails out
+     * too (a well-typed scrutinee of algebraic type evaluates to a
+     * constructor; anything else fails identically on the eager path).
+     * Dispatch reads the inline {@code con.tag()} (W19-3) and extracts
+     * typed shape fields.
+     */
+    void refCase(CaseE c, boolean tail) throws Codegen.Failure {
+      List<Alt> datas = new ArrayList<>();
+      Alt dflt = null;
+      for (Alt a : c.alts()) {
+        if ("data".equals(a.c())) {
+          datas.add(a);
+        } else if ("default".equals(a.c())) {
+          dflt = a;
+        } else {
+          throw new Codegen.Failure("jvmDirect: bad data alternative");
+        }
+      }
+      value(c.scrut());
+      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+      peekOrAbort();
+      // W24c: capture dispatch liveness after the scrutinee (the analysis
+      // refuses scrutinee deopts, so the dispatch below is live exactly
+      // when the scrutinee point was).
+      boolean outerDispatch = dispatchLive;
+      dispatchLive = live;
+      if (!datas.isEmpty()) {
+        m.cb.dup();
+        m.cb.instanceOf(Codegen.CD_CON);
+        Label isCon = m.cb.newLabel();
+        // W24c: `isCon` is targeted from the branch above.
+        boolean conLive = live;
+        m.cb.ifne(isCon);
+        m.cb.pop();
+        refAbort();
+        m.cb.goto_(abortLab);
+        terminal();
+        bind("ref-isCon", isCon, conLive);
+        m.cb.checkcast(Codegen.CD_CON);
+      }
+      Codegen.Local t = tmp(Rep.LIFTED);
+      storeLocal(t);
+      Label end = m.cb.newLabel();
+      if (datas.isEmpty()) {
+        // W24: default-only over a reference binds the already-evaluated
+        // and peeked scrutinee value in `t` — it must never re-evaluate
+        // the scrutinee expression here. Re-running it would recompute
+        // the whole callee subtree at every level (exponential retry);
+        // the peeked WHNF value is already the exact Haskell value (an
+        // evaluated thunk's payload is indistinguishable from the value).
+        if (dflt == null) {
+          throw new Codegen.Failure("jvmDirect: data case needs an alternative");
+        }
+        try {
+          altBody(c, dflt, t, tail);
+        } catch (DeadCode d) {
+          depthProven = false;
+        }
+        // W24c: the join is live exactly when the body fell through.
+        boolean joinLive = live;
+        if (!tail && live) {
+          m.cb.goto_(end);
+          terminal();
+        }
+        bindJoin("ref-end0", end, joinLive);
+        dispatchLive = outerDispatch;
+        return;
+      }
+      if (datas.size() == 1 && dflt == null) {
+        try {
+          dataArm(c, t, datas.get(0), tail);
+        } catch (DeadCode d) {
+          depthProven = false;
+        }
+        // W24c: the join is live exactly when the arm fell through (a
+        // deoptimized arm contributes no live edge; in tail position the
+        // arm is always terminal so `end`, never targeted, is dropped).
+        bindJoin("ref-end1", end, live);
+        dispatchLive = outerDispatch;
+        return;
+      }
+      List<Label> arms = new ArrayList<>();
+      for (int i = 0; i < datas.size(); i++) {
+        arms.add(m.cb.newLabel());
+      }
+      Label dfltLabel = m.cb.newLabel();
+      for (int i = 0; i < datas.size(); i++) {
+        Alt a = datas.get(i);
+        loadLocal(t);
+        m.cb.invokevirtual(Codegen.CD_CON, "tag", MT_CON_TAG);
+        m.cb.ldc(ctx.conTag(a.con().key()));
+        if (i + 1 < datas.size()) {
+          // W24: non-last alternatives fall through to the next probe.
+          // The last alternative branches straight to the default label
+          // (bound exactly once below); aliasing it through a shared
+          // `next` label would bind it twice.
+          Label next = m.cb.newLabel();
+          m.cb.if_icmpne(next);
+          m.cb.goto_(arms.get(i));
+          terminal();
+          // W24c: `next` is targeted from the probe above.
+          bind("ref-next", next, dispatchLive);
+        } else {
+          m.cb.if_icmpne(dfltLabel);
+          m.cb.goto_(arms.get(i));
+          terminal();
+        }
+      }
+      boolean afterScrutData = depthProven;
+      boolean joinProvenData = true;
+      // W24c: `end` joins the arm tails; an arm that deoptimized
+      // contributes no live edge (see the wordCase note).
+      boolean joinLiveData = false;
+      for (int i = 0; i < datas.size(); i++) {
+        bind("ref-arm", arms.get(i), dispatchLive);
+        depthProven = afterScrutData;
+        try {
+          dataArm(c, t, datas.get(i), tail);
+        } catch (DeadCode d) {
+          // W24c: terminal arm (deopts or returns on every path):
+          // skip its dead remainder, keep the live siblings joining.
+          continue;
+        }
+        joinProvenData &= depthProven;
+        joinLiveData |= live;
+        if (!tail && live) {
+          m.cb.goto_(end);
+          terminal();
+        }
+      }
+      bind("ref-dflt", dfltLabel, dispatchLive);
+      if (dflt != null) {
+        depthProven = afterScrutData;
+        try {
+          altBody(c, dflt, t, tail);
+        } catch (DeadCode d) {
+          depthProven = false;
+        }
+        joinProvenData &= depthProven;
+      } else {
+        // W24: statically unreachable for well-typed exhaustive cases
+        // (GHC inserts a default/error branch whenever a match is
+        // incomplete); bailing out preserves the eager machine's exact
+        // tag semantics without assuming exhaustiveness.
+        refAbort();
+        m.cb.goto_(abortLab);
+        terminal();
+      }
+      depthProven = afterScrutData && joinProvenData;
+      joinLiveData |= live;
+      bindJoin("ref-end", end, joinLiveData);
+      dispatchLive = outerDispatch;
+    }
+
+    void dataArm(CaseE c, Codegen.Local scrut, Alt a, boolean tail) throws Codegen.Failure {
+      List<Rep> fields = ctx.conFields(a.con().key());
+      if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
+        throw new Codegen.Failure("jvmDirect: bad data alternative");
+      }
+      int nw = 0;
+      int nr = 0;
+      for (Rep f : fields) {
+        if (f.isRef()) {
+          nr++;
+        } else {
+          nw++;
+        }
+      }
+      Con.Shape shape = Con.shape(nw, nr);
+      ClassDesc cls = Codegen.shapeClass(shape);
+      int wi = 0;
+      int ri = 0;
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      for (int i = 0; i < fields.size(); i++) {
+        boolean ref = fields.get(i).isRef();
+        int index = ref ? ri++ : wi++;
+        m.cb.aload(scrut.slot());
+        m.cb.checkcast(cls);
+        m.cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+            || breps.get(0).isRef() != ref) {
+          throw new Codegen.Failure("jvmDirect: bad field binder");
+        }
+        Codegen.Local l = tmp(breps.get(0));
+        storeLocal(l);
+        added.add(a.binders().get(i).id().key());
+        prevs.add(env.put(a.binders().get(i).id().key(), l));
+      }
+      // W24: the case binder names the peeked WHNF constructor (not the
+      // raw scrutinee, which may have been an evaluated-thunk wrapper).
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid()) {
+        Codegen.Local t = tmp(c.binder().reps().get(0));
+        loadLocal(scrut);
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+      }
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+  }
+}

@@ -238,6 +238,19 @@ public final class AllocationCounterOps {
   }
 
   /**
+   * W24: whether allocation-limit delivery is armed for {@code f}. A {@code
+   * $jvmDirect} worker must not speculate while a limit is armed: pure
+   * {@code Con} allocations would otherwise charge (or trip) outside the
+   * explicit-stack machine that owns limit delivery (INV-RTS-002). The
+   * entry bridge reads this gate; inside the worker, charges still run
+   * through {@link AllocationCharge#chargeAfterSuccess} so accounting
+   * stays exact on paths that do commit.
+   */
+  public static boolean isLimitEnabled(Fiber f) {
+    return f != null && f.allocLimitEnabled;
+  }
+
+  /**
    * Charge {@code bytes} against the running fiber's counter (callsite
    * primitive for integrator wiring): subtracts with two's-complement wrap,
    * mirroring native {@code accountAllocation} ({@code

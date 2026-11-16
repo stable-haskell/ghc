@@ -116,6 +116,9 @@ final class Codegen {
   static final MethodTypeDesc MT_CONTINUE_FRAME = MethodTypeDesc.of(CD_INFO);
   static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
+  static final ClassDesc CD_JVM_DIRECT = ClassDesc.of("ghcjvm.rts.JvmDirectSupport");
+  static final MethodTypeDesc MT_FIBER_BOOLEAN =
+      MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_FIBER);
   static final ClassDesc CD_HEAP_CLOSURE_OPS = ClassDesc.of("ghcjvm.rts.HeapClosureOps");
   static final MethodTypeDesc MT_CONSTRUCTOR_SIZE_WORDS = MethodTypeDesc.of(CD_int, CD_INFO);
   static final MethodTypeDesc MT_CHARGE_AFTER_SUCCESS = MethodTypeDesc.of(CD_void, CD_FIBER, CD_long);
@@ -1119,6 +1122,52 @@ final class Codegen {
    * $direct} gate's order-independent first-pass check).
    */
   private Set<String> pureBlocked = Set.of();
+  /**
+   * W24: {@code $jvmDirect} verdicts by identity key. Empty until the
+   * entry-label pass completes; consulted by the call-site chooser, the
+   * {@code $direct} prologue bridge, and {@code $jvmDirect} emission.
+   * A {@code $pureRec}-admitted closure never carries a {@code
+   * $jvmDirect} verdict (word-only SCCs stay on their proven worker).
+   */
+  private Map<String, JvmDirectWorkerLowering.Verdict> jvmDirectVerdicts = Map.of();
+  /**
+   * W24b: admitted lambda-lifted workers by synthetic key, plus their
+   * resolved call targets (method name, full formal reps with void
+   * entries, result, free keys) for worker-internal and eager call
+   * sites. Empty until the entry-label pass completes.
+   */
+  private Map<String, JvmDirectWorkerLowering.Lifted> jvmDirectLifted = Map.of();
+  /**
+   * W24c: every collected lifted worker by synthetic key, including
+   * refused ones (no method, no target). Call resolution falls back to
+   * this map so a call to a refused lifted local deoptimizes instead of
+   * failing loudly as an unknown callee.
+   */
+  private Map<String, JvmDirectWorkerLowering.Lifted> jvmDirectLiftedAll = Map.of();
+  private Map<String, LiftedTarget> jvmDirectLiftedTargets = Map.of();
+  /**
+   * W24b: lambda-lifted local name to synthetic worker key. Eager call
+   * sites and worker bodies name the loop through its binding-site
+   * local; every lookup resolves through this map first. Covers every
+   * collected lifted local (admitted or refused); only admitted keys
+   * have a call target.
+   */
+  private Map<String, String> jvmDirectLiftedAlias = Map.of();
+  /**
+   * W24b: one lifted worker method awaiting emission: its method name,
+   * descriptor lanes, and body. Collected during entry emission (which
+   * owns the locals setup) and emitted with the top-level workers.
+   */
+  private record PendingLifted(String method, List<Rep> params, Rep result,
+      java.util.function.Consumer<CodeBuilder> body) {}
+  private final List<PendingLifted> pendingLifted = new ArrayList<>();
+  /**
+   * W24b: resolved call target of one lifted worker: the synthetic
+   * method name, full formal reps (VOID entries for erased state
+   * formals), result rep, and lambda-lifted free keys to load first.
+   */
+  private record LiftedTarget(String method, List<Rep> formalReps, Rep resultRep,
+      List<String> freeKeys, List<Rep> freeReps) {}
 
   /**
    * W23: whether a multi-result worker is emitted for this binder: called
@@ -1352,6 +1401,32 @@ final class Codegen {
      * #pureRecParams}.
      */
     List<Rep> pureRecMultiLanes;
+    /**
+     * W24: body of {@code b<label>$jvmDirect}, the depth-bounded
+     * structured-recursion worker for an admitted SCC over scalar plus
+     * lifted-reference lanes; null unless emitted. The worker takes
+     * typed JVM arguments ({@code long}/{@code Object} per lane) plus
+     * {@code int depth}, performs no {@code f.w}/{@code f.r} traffic,
+     * touches no explicit stack, allocates flat {@code Con} shapes with
+     * charge-on-commit, and bails out through {@code f.jvmDirectAbort}
+     * (depth/poll/fuel/thunk gates) so an entry bridge can run the
+     * normal explicit-stack path.
+     */
+    java.util.function.Consumer<CodeBuilder> jvmDirectBody;
+    /** Formal reps in order for the {@code $jvmDirect} signature. */
+    List<Rep> jvmDirectParams;
+    /**
+     * W24b: full formal reps in order, with {@code VOID} entries for
+     * erased state formals (call-site lockstep; the descriptor skips
+     * them via {@code jvmDirectParams}).
+     */
+    List<Rep> jvmDirectFormalReps;
+    /** True when the {@code $jvmDirect} result is a word ({@code long}). */
+    boolean jvmDirectWordResult;
+    /** W24: declared result rep of the {@code $jvmDirect} worker. */
+    Rep jvmDirectResult;
+    /** Set once the {@code $jvmDirect} method is emitted. */
+    boolean jvmDirectEmitted;
     /**
      * W13-4 2-lane {@code (Object owner, long offset)} {@code Addr#} entry:
      * true when this entry's formals are exactly 1-2 {@code Addr#} formals
@@ -2281,6 +2356,104 @@ final class Codegen {
     return budget;
   }
 
+  /**
+   * W24d: worker-method frame fit for a {@code $jvmDirect} bridge. Unlike
+   * the eager {@link #exprSlotUpperBound} (which inlines no-escape join
+   * bodies into the caller's frame), a worker runs in its own method and
+   * every nested lifted worker becomes a separate method taking no local
+   * here (the emitter's {@code let()} binds nothing for closures). Only
+   * constructor binds, case dispatch, and call/primop sequences charge
+   * the worker's own frame; fellow worker calls charge one call sequence
+   * each. Conservative in the same units as the eager bound; unknown
+   * shapes fail closed exactly like the eager version.
+   */
+  private static int jvmDirectWorkerSlotBound(Expr e, int budget) {
+    if (budget < 0) {
+      return -1;
+    }
+    if (e instanceof LitE) {
+      budget -= 2;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof App a) {
+      budget -= 2 * a.args().size() + 4;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof ConE c) {
+      budget -= 2 * c.args().size() + 2;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof OpE op) {
+      int results = op.resultReps() == null ? 0 : op.resultReps().size();
+      int args = op.args() == null ? 0 : op.args().size();
+      budget -= 2 * args + 2 * Math.max(1, results) + 4;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof TickE t) {
+      return jvmDirectWorkerSlotBound(t.body(), budget);
+    }
+    if (e instanceof LetE l) {
+      budget -= 4 * l.binds().size();
+      if (budget < 0) {
+        return -1;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs con) {
+          budget -= 2 * con.args().size() + 2;
+          if (budget < 0) {
+            return -1;
+          }
+        } else if (!(b.rhs() instanceof Closure)) {
+          throw new IllegalArgumentException("unknown let rhs " + b.rhs());
+        }
+        // A nested lifted worker costs no local and is never descended
+        // into: it runs as its own method.
+      }
+      return jvmDirectWorkerSlotBound(l.body(), budget);
+    }
+    if (e instanceof CaseE c) {
+      budget = jvmDirectWorkerSlotBound(c.scrut(), budget);
+      if (budget < 0) {
+        return -1;
+      }
+      budget -= 2 * Math.max(1, c.binder().reps().size()) + 4;
+      if (budget < 0) {
+        return -1;
+      }
+      for (Alt a : c.alts()) {
+        budget -= 2 * a.binders().size();
+        if (budget < 0) {
+          return -1;
+        }
+        budget = jvmDirectWorkerSlotBound(a.rhs(), budget);
+        if (budget < 0) {
+          return -1;
+        }
+      }
+      return budget;
+    }
+    throw new IllegalArgumentException("unknown Expr " + e);
+  }
+
+  /**
+   * W24d: worker-method frame budget in {@link #jvmDirectWorkerSlotBound}
+   * units. Every per-node charge upper-bounds the emitter's real JVM
+   * slots (calls/primops/constructions evaluate on the transient stack
+   * but are charged as locals; one abstract unit covers at least one
+   * slot), so the replica total upper-bounds real method locals.
+   * 512 slots × 64 worker-nesting depth × 8 B = 256 KiB fits a
+   * {@code -Xss256k} Java stack exactly (measured: the largest sentinel
+   * worker uses 132 real slots at 464 replica units). Fail-closed like
+   * every other budget: over-budget workers run eagerly.
+   */
+  private static final int JVM_DIRECT_WORKER_MAX_SLOTS = 512;
+
+  /** W24d: worker-faithful small-frame gate (see {@link #jvmDirectWorkerSlotBound}). */
+  private static boolean isJvmDirectWorkerSmall(Closure cl) {
+    int base = 2 + 2 * cl.args().size() + 2 * cl.free().size();
+    return base <= 16 && jvmDirectWorkerSlotBound(cl.body(), JVM_DIRECT_WORKER_MAX_SLOTS - base) >= 0;
+  }
+
   /** Per-method state. */
   final class Method {
     final CodeBuilder cb;
@@ -2333,6 +2506,15 @@ final class Codegen {
     Label loopHead;
     Ident loopFunction;
     List<Local> loopParams;
+    /**
+     * W24: speculate-entry label at the top of a {@code b<N>$direct}
+     * method whose {@code $jvmDirect} worker was emitted (the
+     * {@link #emitJvmDirectPrologue} prologue head). Set once at
+     * entry; the self-tail backedge re-enters speculation through
+     * it once free-var thunks have settled, instead of looping
+     * forever past the prologue. Null in methods without a worker.
+     */
+    Label jvmDirectSpeculate;
     /**
      * W20-5 binder keys aligned with {@link #loopParams} (null for void or
      * unbound slots). Set for local-function block methods so the
@@ -2758,6 +2940,83 @@ final class Codegen {
       return kc == null ? null : kc.fieldReps();
     }, pureBlocked::contains, exportedKeys);
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
+    // W24d: same-module top-level data values usable as $jvmDirect call
+    // arguments: static constructors and nullary closures with a single
+    // lifted result lane (e.g. a floated boxed literal). The emitter
+    // loads them from the module statics slot; refused bindings stay out
+    // so the linker never sees an unemitted reference.
+    Map<String, Rep> staticRefVals = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          List<Rep> breps = b.binder().reps();
+          if (breps == null || breps.size() != 1 || breps.get(0) != Rep.LIFTED) {
+            continue;
+          }
+          boolean data =
+              b.rhs() instanceof ConRhs
+                  || (b.rhs() instanceof Closure cl && cl.args().isEmpty());
+          if (!data) {
+            continue;
+          }
+          Verdict vv = verdicts.get(b.binder().id().key());
+          if (vv == null || vv.refusal() != null) {
+            continue;
+          }
+          staticRefVals.put(b.binder().id().key(), Rep.LIFTED);
+        }
+      }
+    }
+    // W24: depth-bounded structured-recursion fixpoint over the same
+    // closures (runs on the rewritten JSTG, so verdicts match emission).
+    // $pureRec members are excluded so word-only SCCs stay byte-identical
+    // on their proven worker; $jvmDirect covers the reference-lane
+    // remainder. A disabled global toggle admits nothing (A/B kill
+    // switch; the runtime gates additionally refuse entry).
+    JvmDirectWorkerLowering.Analysis jvmDirectAnalysis =
+        JvmDirectWorkerLowering.analyze(topFns, allRhs, key -> {
+          Constructor kc = doc.constructors().get(key);
+          return kc == null ? null : kc.fieldReps();
+        }, key -> {
+          Constructor kc = doc.constructors().get(key);
+          return kc != null && "tuple".equals(kc.unboxed());
+        }, pureBlocked::contains,
+            k -> pureVerdicts.getOrDefault(k, PureWorkerLowering.Verdict.NONE).pureRec(),
+            pureVerdicts, pureCalled, staticRefVals);
+    jvmDirectVerdicts = jvmDirectAnalysis.verdicts();
+    jvmDirectLifted = jvmDirectAnalysis.lifted();
+    jvmDirectLiftedAll = jvmDirectAnalysis.allLifted();
+    pendingLifted.clear();
+    {
+      // W24b: name every admitted lifted worker deterministically
+      // (binding order) so entry emission attaches the identical body the
+      // call-site chooser resolves. The alias lets every lookup resolve
+      // the binding-site local name to the synthetic worker key.
+      Map<String, LiftedTarget> targets = new LinkedHashMap<>();
+      Map<String, String> alias = new LinkedHashMap<>();
+      int n = 0;
+      for (JvmDirectWorkerLowering.Lifted l : jvmDirectLifted.values()) {
+        List<Rep> formals = new ArrayList<>();
+        for (Binder a : l.closure().args()) {
+          formals.add(a.reps() == null || a.reps().isEmpty() ? Rep.VOID : a.reps().get(0));
+        }
+        targets.put(l.key(), new LiftedTarget("jd" + (n++) + "$jvmDirect",
+            List.copyOf(formals), l.declaredResult(), l.freeKeys(), l.freeReps()));
+        alias.put(l.localKey(), l.key());
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24DBG worker jd" + (n - 1) + "$jvmDirect key=" + l.key()
+              + " local=" + l.localKey() + " owner=" + l.ownerKey()
+              + " frees=" + l.freeKeys() + " formals=" + formals);
+        }
+      }
+      // W24c: refused lifted locals stay resolvable (no target) so their
+      // call sites deoptimize instead of failing as unknown callees.
+      for (JvmDirectWorkerLowering.Lifted l : jvmDirectLiftedAll.values()) {
+        alias.putIfAbsent(l.localKey(), l.key());
+      }
+      jvmDirectLiftedTargets = targets;
+      jvmDirectLiftedAlias = alias;
+    }
     // Wave 22C (ISO-02a): leaf-tail callee set for budget-free tail links.
     // Order-independent: topFns is complete after the entry-label pass,
     // and substituted/$pureRec bodies are excluded (their emitted
@@ -2849,6 +3108,19 @@ final class Codegen {
                 }
               }
             }
+            // W24: pre-populate the $jvmDirect signature on every emitted
+            // member (same order-independence argument). The verdict
+            // already carries the cycle, lane, substitution,
+            // external-caller, and $pureRec-precedence gates.
+            JvmDirectWorkerLowering.Verdict jv = jvmDirectVerdicts
+                .getOrDefault(b.binder().id().key(), JvmDirectWorkerLowering.Verdict.NONE);
+            if (jv.jvmDirect()) {
+              BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
+              spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
+              spec.jvmDirectFormalReps = formalRepsOf(cl);
+              spec.jvmDirectWordResult = jvmDirectWordResultOf(cl);
+              spec.jvmDirectResult = JvmDirectWorkerLowering.resultRep(cl);
+            }
           }
         }
       }
@@ -2913,6 +3185,14 @@ final class Codegen {
           unboxedCount++;
         }
       }
+      // W24: every admitted SCC member emits one extra $jvmDirect method.
+      // W24b: plus one method per admitted lifted worker.
+      int jvmDirectCount = pendingLifted.size();
+      for (BlockSpec b : blocks) {
+        if (b.jvmDirectBody != null) {
+          jvmDirectCount++;
+        }
+      }
       // W12-4: one runDirect* override per scalar shape with a directCapable
       // entry (at most RUN_DIRECT_SHAPES.length; computed from the same
       // entry pass, so the pre-check stays exact).
@@ -2942,7 +3222,7 @@ final class Codegen {
       int sdirectCount = staticDirectEnabled() ? directCount : 0;
       ClassLimits.requireMethodCount(ownerPretty,
           blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
-              + runDirectAddrCount + pureCount + unboxedCount + sccPlans.size()); // b* + <init> + run + info
+              + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
       // Iso-05 part 2: build one companion class per wide shape met above.
       for (Map.Entry<String, int[]> need : wideConCompanions.entrySet()) {
@@ -3148,6 +3428,34 @@ final class Codegen {
             cb.aconst_null();
             cb.areturn();
           });
+    }
+    // W24: $jvmDirect structured-recursion workers. Recursive bodies
+    // create no blocks either (the emitter lowers values plus
+    // depth-bounded calls only), so one pass suffices here as well.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.jvmDirectBody != null && !b.jvmDirectEmitted) {
+        b.jvmDirectEmitted = true;
+        owner = b.owner;
+        clb.withMethodBody("b" + b.label + "$jvmDirect",
+            JvmDirectWorkerLowering.jvmDirectMt(b.jvmDirectParams, b.jvmDirectResult),
+            ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.jvmDirectBody);
+      }
+    }
+    // W24b: lambda-lifted loop/helper workers. Bodies were attached
+    // during entry emission (which owns the locals setup); emission here
+    // matches the top-level workers one pass suffices.
+    if (System.getProperty("jvmDirect.debug") != null) {
+      System.err.println("W24DBG class=" + className
+          + " pendingLifted=" + pendingLifted.size()
+          + " targets=" + jvmDirectLiftedTargets.size()
+          + " lifted=" + jvmDirectLifted.size()
+          + " alias=" + jvmDirectLiftedAlias);
+    }
+    for (PendingLifted p : pendingLifted) {
+      clb.withMethodBody(p.method(),
+          JvmDirectWorkerLowering.jvmDirectMt(p.params(), p.result()),
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, p.body());
     }
     // W12-4: cross-module scalar entry overrides. The block list ran to a
     // fixpoint above, so the per-shape label sets below are exact.
@@ -4107,6 +4415,14 @@ final class Codegen {
               || (bs != null && bs.directUnboxedBody)) {
             continue;
           }
+          // W24: never swallow a $jvmDirect function into scc$<id>. The
+          // worker body and the $direct prologue bridge stay intact; the
+          // supermethod owns only the allocating/stateful remainder.
+          JvmDirectWorkerLowering.Verdict jv = jvmDirectVerdicts.getOrDefault(b.binder().id().key(),
+              JvmDirectWorkerLowering.Verdict.NONE);
+          if (jv.jvmDirect()) {
+            continue;
+          }
           out.put(b.binder().id().key(), cl);
         }
       }
@@ -4865,6 +5181,7 @@ final class Codegen {
           }
         }
         m.next = s;
+        emitJvmDirectPrologue(spec, m, params);
         emitFunctionTail(fn, cl, sub, spec, m, params);
       });
       return;
@@ -10697,6 +11014,12 @@ final class Codegen {
     for (Ident v : fn.lifted()) {
       vals.add(new Val(m.local(v), null));
     }
+    // W24b: speculate through an admitted lifted worker first (entry
+    // bridge for local loops/helpers refused owners cannot reach
+    // otherwise); on any miss the normal local path below runs exactly.
+    if (tryJvmDirectLocalCall(f, args, k, m, () -> eagerLocalCall(f, fn, args, k, m))) {
+      return;
+    }
     if (k instanceof Tail) {
       writeArgs(vals, m);
       setNext(infoLoad(fn.label()), m);
@@ -10709,6 +11032,339 @@ final class Codegen {
       return;
     }
     call(vals, infoLoad(fn.label()), k, m);
+  }
+
+  /**
+   * W24b: the eager fallback a lifted-worker bridge falls through to on
+   * any miss: the exact normal local path (tail or non-tail) the call
+   * site would have taken without speculation, so every bridge branch
+   * target has code behind it.
+   */
+  private void eagerLocalCall(Ident f, LocalFn fn, List<Arg> args, Cont k, Method m)
+      throws Failure {
+    List<Val> vals = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      if (!isVoidFormal(fn.args().get(i))) {
+        vals.add(argVal(args.get(i), m));
+      }
+    }
+    for (Ident v : fn.lifted()) {
+      vals.add(new Val(m.local(v), null));
+    }
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(infoLoad(fn.label()), m);
+      if (fn.rec()) {
+        continueOrYield(m);
+      } else {
+        m.cb.ldc(Abi.CONTINUE);
+        m.cb.ireturn();
+      }
+      return;
+    }
+    call(vals, infoLoad(fn.label()), k, m);
+  }
+
+  /**
+   * W24b: eager entry bridge to an admitted lifted worker at a known-local
+   * call site (tail or non-tail). Loads the free variables plus the
+   * value formals, invokes the worker, and delivers inline; on abort the
+   * flag is cleared and control falls through to the normal local path
+   * (emitted inline after the bridge) with identical Haskell semantics.
+   * Returns false (emitting nothing) when speculation is disabled,
+   * unavailable (missing locals, lane mismatch, budget overflow, void
+   * result in non-tail position), or refused by the kill switch.
+   * W24c: the free variables resolve straight from the calling method's
+   * locals (no LocalFn needed), so the bridge also fires when the callee
+   * is an admitted worker whose binder is not registered in this block
+   * method's function scope (the generic-apply fallback path).
+   */
+  private static final java.util.concurrent.atomic.AtomicLong DIRECT_ATTEMPT =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  private boolean tryJvmDirectLocalCall(Ident f, List<Arg> args,
+      Cont k, Method m, Body fallback) throws Failure {
+    String liftedKey = jvmDirectLiftedAlias.getOrDefault(f.key(), f.key());
+    LiftedTarget lt = jvmDirectLiftedTargets.get(liftedKey);
+    JvmDirectWorkerLowering.Lifted lifted = jvmDirectLifted.get(liftedKey);
+    long attempt = -1;
+    if (System.getProperty("jvmDirect.debug") != null) {
+      attempt = DIRECT_ATTEMPT.incrementAndGet();
+      System.err.println("W24CBRIDGE #" + attempt + " call=" + f.key() + " liftedKey=" + liftedKey
+          + " hasTarget=" + (lt != null) + " hasLifted=" + (lifted != null)
+          + " tail=" + (k instanceof Tail));
+    }
+    if (lt == null || lifted == null || noJvmDirectSpeculation()) {
+      if (System.getProperty("jvmDirect.debug") != null) {
+        System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " early-refuse ltNull=" + (lt == null)
+            + " liftedNull=" + (lifted == null) + " noSpec=" + noJvmDirectSpeculation());
+      }
+      return false;
+    }
+    boolean voidResult = lt.resultRep() == null || lt.resultRep().isVoid();
+    if (voidResult && !(k instanceof Tail)) {
+      return false;
+    }
+    // Value formals in order (voids erased); arity proved by analysis.
+    List<Binder> formals = lifted.closure().args();
+    if (args.size() != formals.size()) {
+      if (System.getProperty("jvmDirect.debug") != null) {
+        System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " arity got=" + args.size()
+            + " want=" + formals.size());
+      }
+      return false;
+    }
+    List<Val> vals = new ArrayList<>();
+    for (String fk : lt.freeKeys()) {
+      Local got = m.locals.get(fk);
+      if (got == null) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " free-missing " + fk
+              + " have=" + m.locals.keySet());
+        }
+        return false;
+      }
+      vals.add(new Val(got, null));
+    }
+    for (int i = 0; i < formals.size(); i++) {
+      Binder b = formals.get(i);
+      if (b.reps() == null || b.reps().isEmpty() || b.reps().get(0).isVoid()) {
+        continue;
+      }
+      vals.add(argVal(args.get(i), m));
+    }
+    List<Rep> params = lt.formalReps().stream().filter(r -> !r.isVoid()).toList();
+    List<Rep> callParams = new ArrayList<>(lt.freeKeys().size() + params.size());
+    for (String fk : lt.freeKeys()) {
+      int at = lt.freeKeys().indexOf(fk);
+      callParams.add(lifted.freeReps().get(at));
+    }
+    callParams.addAll(params);
+    if (!rawLanesMatch(vals, callParams)) {
+      if (System.getProperty("jvmDirect.debug") != null) {
+        System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " lane-mismatch vals=" + vals
+            + " params=" + callParams);
+      }
+      return false;
+    }
+    if (k instanceof Tail) {
+      if (!directCallBudgetOkWorker(lifted.closure(), vals, k, m)) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " tail-budget smallFrame="
+              + m.smallFrame + " next=" + m.next + " vals=" + vals.size()
+              + " calleeSmall=" + isJvmDirectWorkerSmall(lifted.closure()));
+        }
+        return false;
+      }
+    } else {
+      List<Rep> results = valueReps(k);
+      if (results.size() != 1 || results.get(0) == null || results.get(0).isVoid()) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " bad-results " + results);
+        }
+        return false;
+      }
+      if (results.get(0).isRef() != (lt.resultRep() != null && lt.resultRep().isRef())) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " result-lane");
+        }
+        return false;
+      }
+      if (!shadowDoubleFit(k, m) || !directCallBudgetOkWorker(lifted.closure(), vals, k, m)) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          List<Rep> dbgResults = valueReps(k);
+          System.err.println("W24CWHY #" + attempt + " call=" + f.key() + " shadow-or-budget next="
+              + m.next + " vals=" + vals.size() + " saved=" + List.copyOf(freeCont(k, m)).size()
+              + " results=" + dbgResults + " calleeSmall=" + isJvmDirectWorkerSmall(lifted.closure()));
+        }
+        return false;
+      }
+    }
+    CodeBuilder cb = m.cb;
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
+    // checking/limit/poll gates before paying for a worker call. While
+    // the cooldown is positive the bridge skips straight to eager in one
+    // branch without calling the worker or touching
+    // tryEnterDirect/leaveDirect, so the cooldown drains to zero instead
+    // of re-arming on every call through a worker-entry refusal.
+    cb.aload(1);
+    cb.invokestatic(CD_JVM_DIRECT, "shouldEnter", MT_FIBER_BOOLEAN);
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc((long) ghcjvm.rts.JvmDirectSupport.JVM_DIRECT_MIN_FUEL);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifge(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectEnters");
+    cb.aload(0);
+    cb.aload(1);
+    for (Val vld : vals) {
+      load(vld, cb);
+    }
+    cb.ldc(JvmDirectWorkerLowering.maxDepth());
+    cb.invokevirtual(thisClass, lt.method(),
+        JvmDirectWorkerLowering.jvmDirectMt(callParams, lt.resultRep()));
+    if (voidResult) {
+      // State loop in tail position: discard the dummy and return the
+      // unit state through the normal result banks.
+      cb.pop2();
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      Label success = cb.newLabel();
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+      cb.ifeq(success);
+      cb.aload(1);
+      cb.ldc(0);
+      cb.putfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+      cb.aload(1);
+      cb.lconst_0();
+      cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+      countJvmDirect(cb, "jvmDirectAborts");
+      cb.goto_(eager);
+      cb.labelBinding(success);
+      cb.aload(1);
+      cb.dup();
+      cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+      cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+      cb.aload(1);
+      cb.lconst_0();
+      cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+      // W24: a commit ends the thunk-peek streak.
+      cb.aload(1);
+      cb.ldc(0);
+      cb.putfield(CD_FIBER, "jvmDirectThunkStreak", CD_int);
+      countJvmDirect(cb, "jvmDirectCommits");
+      writeResults(List.of(), m);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      cb.labelBinding(eager);
+      fallback.run();
+      return true;
+    }
+    Local out = m.alloc(lt.resultRep() != null && lt.resultRep().isRef());
+    store(out, cb);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Label success = cb.newLabel();
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.ifeq(success);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectAborts");
+    cb.goto_(eager);
+    cb.labelBinding(success);
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    // W24: a commit ends the thunk-peek streak.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectThunkStreak", CD_int);
+    countJvmDirect(cb, "jvmDirectCommits");
+    if (k instanceof Tail) {
+      writeResults(List.of(new Val(out, null)), m);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      List<Ident> saved = List.copyOf(freeCont(k, m));
+      List<Rep> results = valueReps(k);
+      int returnLabel = returnBlock(k, saved, results, m);
+      deliver(List.of(new Val(out, null)), k, m);
+      // The return block is registered; fallthrough continues below.
+      cb.labelBinding(eager);
+      fallback.run();
+      if (System.getProperty("jvmDirect.debug") != null) {
+        System.err.println("W24CEMIT #" + attempt + " call=" + f.key() + " method=" + lt.method()
+            + " tail=" + (k instanceof Tail));
+      }
+      return true;
+    }
+    cb.labelBinding(eager);
+    fallback.run();
+    if (System.getProperty("jvmDirect.debug") != null) {
+      System.err.println("W24CEMIT #" + attempt + " call=" + f.key() + " method=" + lt.method()
+          + " tail=" + (k instanceof Tail));
+    }
+    return true;
+  }
+
+  /**
+   * W24c: the ordinary join-point transfer for a local call (extracted so
+   * the $jvmDirect entry bridge can use it as its abort fallback with
+   * identical block-machine semantics).
+   */
+  private void joinCall(Ident f, List<Arg> args, Cont k, Method m, Join j) throws Failure {
+    List<Val> vals = new ArrayList<>();
+    List<Rep> reps = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      if (isVoidFormal(j.args().get(i))) {
+        continue;
+      }
+      vals.add(argVal(args.get(i), m));
+      reps.add(j.args().get(i).reps().get(0));
+    }
+    if (j.state() >= 0 && j.label() == m.multiJoinLabel && m.multiJoinHead != null) {
+      // W12-4: in-machine transition. The new state plus arguments move
+      // into the shared slots and control gotos the dispatch head: no
+      // register spill, no dispatcher visit on the fast path.
+      multiJoinJump(j.state(), j.label(), vals, j.free(), m);
+      return;
+    }
+    if (j.state() >= 0) {
+      // W12-4: outside jump into a state machine. The state word rides
+      // first, then arguments, then free variables — the machine entry
+      // register image — followed by the ordinary cross-block
+      // transfer, so registers plus f.next are fully written before
+      // the bounce (INV-STACK-003 holds as in the outlined shape).
+      List<Val> svals = new ArrayList<>(vals.size() + 1);
+      svals.add(new Val(null, (long) j.state()));
+      svals.addAll(vals);
+      if (j.rec()) {
+        backedge(j.label(), svals, j.free(), m);
+      } else {
+        transfer(j.label(), svals, j.free(), m, Abi.CONTINUE);
+      }
+      return;
+    }
+    if (j.rec()) {
+      // W3-2: j was resolved by f.key(), so comparing f.key() with the
+      // enclosing join body's key is the intra-method test. Inside the
+      // join's own block method the recursive tail jump shuffles into
+      // the loop parameters and gotos the head; from anywhere else it
+      // keeps the cross-block backedge.
+      if (f.key().equals(m.loopJoinKey) && m.loopHead != null) {
+        selfTailCallJoin(j.label(), vals, j.free(), m);
+      } else {
+        backedge(j.label(), vals, j.free(), m);
+      }
+    } else {
+      transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
+    }
   }
 
   private void app(App app, Cont k, Method m) throws Failure {
@@ -10752,56 +11408,33 @@ final class Codegen {
         return;
       }
       Join j = m.joins.get(f.key());
+      if (System.getProperty("jvmDirect.debug") != null && f.key().contains("$wgo")) {
+        System.err.println("W24CJOIN mod=" + className + " call=" + f.key() + " isJoin=" + (j != null));
+      }
       if (j != null) {
-        List<Val> vals = new ArrayList<>();
-        List<Rep> reps = new ArrayList<>();
-        for (int i = 0; i < args.size(); i++) {
-          if (isVoidFormal(j.args().get(i))) {
-            continue;
-          }
-          vals.add(argVal(args.get(i), m));
-          reps.add(j.args().get(i).reps().get(0));
-        }
-        if (j.state() >= 0 && j.label() == m.multiJoinLabel && m.multiJoinHead != null) {
-          // W12-4: in-machine transition. The new state plus arguments move
-          // into the shared slots and control gotos the dispatch head: no
-          // register spill, no dispatcher visit on the fast path.
-          multiJoinJump(j.state(), j.label(), vals, j.free(), m);
+        // W24c: the callee may ALSO be an admitted lifted worker (a
+        // worker-shaped local the join machinery claimed first).
+        // Speculate through the worker when its frees and lanes line up;
+        // any abort falls back to the exact join transfer below.
+        if (tryJvmDirectLocalCall(f, args, k, m, () -> joinCall(f, args, k, m, j))) {
           return;
         }
-        if (j.state() >= 0) {
-          // W12-4: outside jump into a state machine. The state word rides
-          // first, then arguments, then free variables — the machine entry
-          // register image — followed by the ordinary cross-block
-          // transfer, so registers plus f.next are fully written before
-          // the bounce (INV-STACK-003 holds as in the outlined shape).
-          List<Val> svals = new ArrayList<>(vals.size() + 1);
-          svals.add(new Val(null, (long) j.state()));
-          svals.addAll(vals);
-          if (j.rec()) {
-            backedge(j.label(), svals, j.free(), m);
-          } else {
-            transfer(j.label(), svals, j.free(), m, Abi.CONTINUE);
-          }
-          return;
-        }
-        if (j.rec()) {
-          // W3-2: j was resolved by f.key(), so comparing f.key() with the
-          // enclosing join body's key is the intra-method test. Inside the
-          // join's own block method the recursive tail jump shuffles into
-          // the loop parameters and gotos the head; from anywhere else it
-          // keeps the cross-block backedge.
-          if (f.key().equals(m.loopJoinKey) && m.loopHead != null) {
-            selfTailCallJoin(j.label(), vals, j.free(), m);
-          } else {
-            backedge(j.label(), vals, j.free(), m);
-          }
-        } else {
-          transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
-        }
+        joinCall(f, args, k, m, j);
         return;
       }
       if (!args.isEmpty()) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W24CGENERIC mod=" + className + " call=" + f.key() + " tail=" + (k instanceof Tail)
+              + " inFns=" + (m.fns.get(f.key()) != null));
+        }
+        // W24c: the callee may be an admitted lifted worker whose binder
+        // is not registered in this block method's function scope (the
+        // worker lives in a sibling block). Speculate through it when
+        // the frees and lanes line up; otherwise keep genericApply.
+        if (tryJvmDirectLocalCall(f, args, k, m,
+            () -> genericApply(new Val(m.local(f), null), args, k, m))) {
+          return;
+        }
         if (k instanceof Tail
             && m.loopIsFunValue
             && m.loopFunction != null
@@ -11245,6 +11878,29 @@ final class Codegen {
           && callShapeMatches(callResults, pv.multi())
           && rawLanesMatch(vals, target.pureRecParams)) {
         unboxedRecCall(lab, vals, k, m);
+        return;
+      }
+    }
+    // W24: non-tail call to an emitted structured-recursion SCC member.
+    // The caller keeps its frame lazy (shadow slots) while the callee runs
+    // as a depth-bounded $jvmDirect invoke with zero register traffic; a
+    // bailout (depth/fuel/async/thunk/cooldown) falls back to the eager
+    // path below. $pureRec members take precedence above (word-only SCCs
+    // stay on their proven worker); $jvmDirect covers the
+    // reference-lane remainder (trees, lists, ASTs, arrays).
+    JvmDirectWorkerLowering.Verdict jv =
+        jvmDirectVerdicts.getOrDefault(f.key(), JvmDirectWorkerLowering.Verdict.NONE);
+    if (jv.jvmDirect() && own && entryLabel.containsKey(f.key())
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+      int lab = entryLabel.get(f.key());
+      BlockSpec target = blocks.get(lab);
+      List<Rep> callResults = valueReps(k);
+      if (target.jvmDirectParams != null && target.jvmDirectResult != null
+          && callResults.size() == 1
+          && !callResults.get(0).isVoid()
+          && callResults.get(0).isRef() == !target.jvmDirectWordResult
+          && rawLanesMatch(vals, target.jvmDirectParams)) {
+        jvmDirectCall(lab, vals, k, m);
         return;
       }
     }
@@ -12808,6 +13464,38 @@ final class Codegen {
     if (!isSmallFrameTarget(callee)) {
       return false;
     }
+    if (k instanceof Tail) {
+      // A tail bridge call reuses the current frame: no return frame and
+      // no saved continuation slots, so the preconditions above decide.
+      return true;
+    }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int base = 2 + 2 * saved.size() + 2 * results.size();
+    return base <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - base) >= 0;
+  }
+
+  /**
+   * W24d: entry budget for an admitted {@code $jvmDirect} worker bridge.
+   * The worker runs in its own method, so neither the caller's
+   * whole-method small-frame classification nor (beyond the shared
+   * callee-size heuristic) the callee body size affects safety: depth,
+   * fuel, and cooldown bound the speculation, and the method boundary
+   * bounds the frame. Only the live locals at the site plus bridge
+   * headroom must fit the method budget, and at most 8 values ride the
+   * call. Continuation checks match {@link #directCallBudgetOk} exactly.
+   */
+  private boolean directCallBudgetOkWorker(Closure callee, List<Val> vals, Cont k, Method m)
+      throws Failure {
+    if (m.next > DIRECT_CALL_MAX_LOCALS - 16 || vals.size() > 8) {
+      return false;
+    }
+    if (!isJvmDirectWorkerSmall(callee)) {
+      return false;
+    }
+    if (k instanceof Tail) {
+      return true;
+    }
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
     int base = 2 + 2 * saved.size() + 2 * results.size();
@@ -13432,6 +14120,17 @@ final class Codegen {
   }
 
   /**
+   * W24b: whether a {@code $jvmDirect}-eligible closure returns a word
+   * ({@code long}) rather than a reference. The verdict and {@code
+   * resultRep} already guarantee exactly one non-void result rep or an
+   * all-void (state-threaded) result; void results ride the dummy long.
+   */
+  private static boolean jvmDirectWordResultOf(Closure cl) {
+    Rep r = JvmDirectWorkerLowering.resultRep(cl);
+    return r != null && !r.isRef();
+  }
+
+  /**
    * W19-1: the single non-void result rep of a verdict-qualified closure
    * (pureSig guarantees exactly one). Feeds the lane-aware {@code $pure} /
    * {@code $pureRec} descriptors.
@@ -13617,6 +14316,55 @@ final class Codegen {
             () -> emitDirectUnboxedWrapper(cb, labF, cl, dParams, dLanes));
       }
     }
+    // W24: attach the $jvmDirect worker body for an emitted SCC member.
+    // The formals stay mutable for self-tail loop-back; the int depth
+    // follows them (slot 1 is still the fiber, so constructor charge
+    // accumulation keeps working). Word lanes take two slots, refs one.
+    JvmDirectWorkerLowering.Verdict jv =
+        jvmDirectVerdicts.getOrDefault(fn.key(), JvmDirectWorkerLowering.Verdict.NONE);
+    if (jv.jvmDirect()) {
+      spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
+      spec.jvmDirectFormalReps = formalRepsOf(cl);
+      spec.jvmDirectWordResult = jvmDirectWordResultOf(cl);
+      spec.jvmDirectResult = JvmDirectWorkerLowering.resultRep(cl);
+      boolean wordResult = spec.jvmDirectWordResult;
+      spec.jvmDirectBody = cb -> guarded(() -> {
+        List<String> bindKeys = new ArrayList<>();
+        for (Binder a : cl.args()) {
+          bindKeys.add((a.reps() == null || a.reps().isEmpty()
+              || a.reps().get(0).isVoid()) ? null : a.id().key());
+        }
+        emitJvmDirectMethod(cb, cl, fn.key(), formalRepsOf(cl), bindKeys,
+            JvmDirectWorkerLowering.resultRep(cl), wordResult, 0);
+      });
+    }
+    // W24b: attach the lifted worker bodies owned by this entry. Each
+    // takes its free variables (already locals in the enclosing scope at
+    // every call site) followed by its formals; erased state formals
+    // take no slot.
+    for (JvmDirectWorkerLowering.Lifted l : jvmDirectLifted.values()) {
+      if (!l.ownerKey().equals(fn.key())) {
+        continue;
+      }
+      LiftedTarget target = jvmDirectLiftedTargets.get(l.key());
+      if (target == null) {
+        continue;
+      }
+      List<Rep> params = target.formalReps().stream().filter(r -> !r.isVoid()).toList();
+      List<Rep> combined = new ArrayList<>(l.freeReps());
+      combined.addAll(target.formalReps());
+      List<String> bindKeys = new ArrayList<>(l.freeKeys());
+      for (Binder a : l.closure().args()) {
+        bindKeys.add((a.reps() == null || a.reps().isEmpty()
+            || a.reps().get(0).isVoid()) ? null : a.id().key());
+      }
+      Rep result = target.resultRep();
+      boolean wordResult = result == null || !result.isRef();
+      pendingLifted.add(new PendingLifted(target.method(),
+          combined.stream().filter(r -> !r.isVoid()).toList(), result,
+          cb -> guarded(() -> emitJvmDirectMethod(cb, l.closure(), l.key(), combined, bindKeys,
+              result, wordResult, l.freeKeys().size()))));
+    }
   }
 
   /**
@@ -13731,6 +14479,54 @@ final class Codegen {
     cb.areturn();
   }
 
+  /** W24b: full formal reps in order (VOID for erased state formals). */
+  private static List<Rep> formalRepsOf(Closure cl) {
+    List<Rep> out = new ArrayList<>();
+    for (Binder a : cl.args()) {
+      out.add(a.reps() == null || a.reps().isEmpty() ? Rep.VOID : a.reps().get(0));
+    }
+    return List.copyOf(out);
+  }
+
+  /**
+   * W24b: emit one {@code $jvmDirect}-convention worker method: bind every
+   * non-void positional (free variables then formals) to a mutable local
+   * ({@code bindKeys} parallels the positions with null for erased
+   * slots), then the single-slot int depth, then the worker body. Lanes
+   * ride native widths ({@link FloatLaneLowering#slotSize}).
+   */
+  private void emitJvmDirectMethod(CodeBuilder cb, Closure cl, String selfKey,
+      List<Rep> combinedReps, List<String> bindKeys, Rep resultRep,
+      boolean wordResult, int freeCount) throws Failure {
+    Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+    int s = 2;
+    List<Local> formals = new ArrayList<>();
+    for (int i = 0; i < combinedReps.size(); i++) {
+      Rep r = combinedReps.get(i);
+      if (r.isVoid()) {
+        formals.add(null);
+        continue;
+      }
+      Local p = new Local(s, r.isRef());
+      s += FloatLaneLowering.slotSize(r);
+      formals.add(p);
+      String key = bindKeys.get(i);
+      if (key != null) {
+        m.locals.put(key, p);
+        m.repEnv.put(key, r);
+      }
+    }
+    Local depth = new Local(s, false);
+    s += 1;
+    m.next = s;
+    JvmDirectWorkerLowering.emitJvmDirect(m, cl, jvmDirectCtx(),
+        new JvmDirectWorkerLowering.RecInfo(selfKey, List.copyOf(combinedReps),
+            // W24b: formals carry null for erased VOID (State#) slots, which
+            // List.copyOf rejects; use a null-tolerant unmodifiable copy.
+            Collections.unmodifiableList(new ArrayList<>(formals)), depth,
+            wordResult, resultRep, freeCount));
+  }
+
   /** W14-3: constructor metadata and table allocation for {@code $pure} emission. */
   private PureWorkerLowering.Ctx pureCtx() {
     return new PureWorkerLowering.Ctx() {
@@ -13811,6 +14607,185 @@ final class Codegen {
               lab, ts.pureRecParams, ts.pureRecMultiLanes, true, false);
         }
         return null;
+      }
+    };
+  }
+
+  /** W24: constructor metadata and table allocation for {@code $jvmDirect} emission. */
+  private JvmDirectWorkerLowering.Ctx jvmDirectCtx() {
+    return new JvmDirectWorkerLowering.Ctx() {
+      @Override
+      public ClassDesc thisClass() {
+        return Codegen.this.thisClass;
+      }
+
+      @Override
+      public int consIndex(String key) {
+        return cons.computeIfAbsent(key, x -> cons.size());
+      }
+
+      @Override
+      public int conTag(String key) throws Failure {
+        Constructor kc = doc.constructors().get(key);
+        if (kc == null) {
+          throw new Failure("jvmDirect: unknown constructor " + key);
+        }
+        return kc.tag();
+      }
+
+      @Override
+      public List<Rep> conFields(String key) throws Failure {
+        Constructor kc = doc.constructors().get(key);
+        if (kc == null || kc.fieldReps() == null) {
+          throw new Failure("jvmDirect: unknown constructor " + key);
+        }
+        return kc.fieldReps();
+      }
+
+      @Override
+      public boolean isTupleCon(String key) {
+        Constructor kc = doc.constructors().get(key);
+        return kc != null && "tuple".equals(kc.unboxed());
+      }
+
+      @Override
+      public String resolveKey(String key) {
+        return jvmDirectLiftedAlias.getOrDefault(key, key);
+      }
+
+      @Override
+      public JvmDirectWorkerLowering.JRecTarget recTarget(String key) {
+        // W24b: lifted workers resolve first (synthetic keys never
+        // collide with entry labels). Callers pass binding-site local
+        // names through resolveKey; resolve again here for safety.
+        key = jvmDirectLiftedAlias.getOrDefault(key, key);
+        LiftedTarget lt = jvmDirectLiftedTargets.get(key);
+        if (lt != null) {
+          return new JvmDirectWorkerLowering.JRecTarget(lt.method(), lt.formalReps(),
+              lt.resultRep(), true, lt.freeKeys(), lt.freeReps(), null);
+        }
+        JvmDirectWorkerLowering.Verdict jv =
+            jvmDirectVerdicts.getOrDefault(key, JvmDirectWorkerLowering.Verdict.NONE);
+        Integer lab = entryLabel.get(key);
+        if (lab == null) {
+          return null;
+        }
+        BlockSpec ts = blocks.get(lab);
+        if (jv.jvmDirect() && ts.jvmDirectFormalReps != null && ts.jvmDirectResult != null
+            && !pureBlocked.contains(key)) {
+          return new JvmDirectWorkerLowering.JRecTarget("b" + lab + "$jvmDirect",
+              ts.jvmDirectFormalReps, ts.jvmDirectResult, true, List.of(), List.of(),
+              ts.jvmDirectParams);
+        }
+        PureWorkerLowering.Verdict tv =
+            pureVerdicts.getOrDefault(key, PureWorkerLowering.Verdict.NONE);
+        if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && ts.pureParams != null
+            && ts.pureResult != null && !pureBlocked.contains(key) && pureCalled.contains(key)) {
+          return new JvmDirectWorkerLowering.JRecTarget("b" + lab + "$pure",
+              ts.pureParams, ts.pureResult, false, List.of(), List.of(), ts.pureParams);
+        }
+        return null;
+      }
+
+      @Override
+      public boolean isKnownFunction(String key) {
+        String resolved = jvmDirectLiftedAlias.getOrDefault(key, key);
+        if (jvmDirectLiftedTargets.containsKey(resolved)) {
+          return true;
+        }
+        // W24c: a refused lifted local is still a known same-module
+        // function (its worker was withheld, so the call site must
+        // deoptimize rather than fail).
+        if (jvmDirectLiftedAll.containsKey(resolved)) {
+          return true;
+        }
+        return entryLabel.containsKey(key);
+      }
+
+      @Override
+      public Integer sharedNullaryIndex(String key) {
+        Jstg.Constructor kc = doc.constructors().get(key);
+        if (kc == null || kc.fieldReps() == null || !kc.fieldReps().isEmpty()
+            || kc.repArity() != 0 || kc.unboxed() != null) {
+          return null;
+        }
+        // W24b: Goal 0024 static reuse, mirroring the eager allocate fast
+        // path (linker canonical slot, no allocation, no charge).
+        cons.computeIfAbsent(key, x -> cons.size());
+        return statics.computeIfAbsent(key, x -> {
+          staticKinds.put(key, "constructor");
+          return statics.size();
+        });
+      }
+
+      @Override
+      public Integer staticClosureIndex(String key) {
+        // W24d: mirror the eager static-value classification exactly
+        // (THUNK -> caf, ADDR -> addr, anything else data -> binding, as
+        // in staticVal for a same-module top-level use). Functions keep
+        // their own curried-value mechanism and refuse here; unknown or
+        // cross-module keys refuse fail-closed. The slot assignment is
+        // idempotent (computeIfAbsent): when eager emission already
+        // referenced the same closure, its authoritative kind stands.
+        final Jstg.Ident id;
+        try {
+          id = Reader.ident(Json.parse(key.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception | LinkageError e) {
+          return null;
+        }
+        if (id.module() == null || !id.module().equals(doc.module())
+            || !doc.unit().equals(id.unit())) {
+          return null;
+        }
+        Admission.Top top = admission.top(id);
+        if (top == null || top.kind() == Admission.TopKind.FUNCTION) {
+          return null;
+        }
+        final String kind;
+        if (top.kind() == Admission.TopKind.THUNK) {
+          kind = "caf";
+        } else if (top.kind() == Admission.TopKind.ADDR) {
+          kind = "addr";
+        } else {
+          kind = "binding";
+        }
+        return statics.computeIfAbsent(key, x -> {
+          staticKinds.put(key, kind);
+          return statics.size();
+        });
+      }
+
+      @Override
+      public List<String> tagToEnumKeys(String tyconKey) {
+        if (tyconKey == null) {
+          return null;
+        }
+        Jstg.TyConEntry entry = doc.tycons().get(tyconKey);
+        if (entry == null || entry.constructors().isEmpty()) {
+          return null;
+        }
+        Map<Integer, String> byTag = new HashMap<>();
+        for (int i = 0; i < entry.constructors().size(); i++) {
+          Ident con = entry.constructors().get(i);
+          int tag = entry.tags().get(i);
+          Jstg.Constructor kc = doc.constructors().get(con.key());
+          if (kc == null || kc.tag() != tag || kc.repArity() != 0
+              || kc.fieldReps() == null || !kc.fieldReps().isEmpty()) {
+            return null;
+          }
+          if (byTag.put(tag, con.key()) != null) {
+            return null;
+          }
+        }
+        List<String> ordered = new ArrayList<>(byTag.size());
+        for (int t = 0; t < byTag.size(); t++) {
+          String ck = byTag.get(t + 1);
+          if (ck == null) {
+            return null;
+          }
+          ordered.add(ck);
+        }
+        return List.copyOf(ordered);
       }
     };
   }
@@ -14579,6 +15554,246 @@ final class Codegen {
   }
 
   /**
+   * W24: whether the compiler-side {@code -Dghcjvm.codegen.jvmDirect}
+   * kill switch disables {@code $jvmDirect} speculation. Read by the
+   * compiler (generated code may not reference {@code java/lang/System},
+   * which the Loader allowlist rejects), so A/B measurement compiles the
+   * module twice; the runtime gates additionally refuse entry.
+   */
+  private static boolean noJvmDirectSpeculation() {
+    return !JvmDirectWorkerLowering.enabled();
+  }
+
+  /**
+   * W24: non-tail call to an emitted structured-recursion SCC member.
+   * The caller checks the prompt era, the direct grant, and the fuel
+   * minimum. While all hold the callee runs as a raw {@code $jvmDirect}
+   * invoke with zero register traffic:
+   *
+   * <pre>
+   * if (!Info.isNoPrompts()) goto eager;                   // prompt era: eager
+   * if (!shouldEnter(f)) goto eager;                    // cooldown/check/limit/poll
+   * if (!f.tryEnterDirect()) goto eager;                   // depth/fuel/inbox
+   * if (f.fuel &lt; 64) { f.leaveDirect(); goto eager; }   // due a yield
+   * f.jvmDirectCharge = 0;                                 // commit accounting
+   * raw = this.b&lt;target&gt;$jvmDirect(f, args..., MAX_DEPTH);
+   * f.leaveDirect();
+   * if (!f.jvmDirectAbort) {
+   *   chargeAfterSuccess(f, f.jvmDirectCharge); charge = 0; // commit once
+   *   &lt;bind raw to a local, deliver the continuation inline&gt;
+   * } else {
+   *   f.jvmDirectAbort = false; charge = 0;                 // clean fallback
+   *   eager: &lt;materialize the frame and registers, run the entry&gt;
+   * }
+   * </pre>
+   *
+   * <p>The worker's own Java nesting is bounded by the depth countdown
+   * (so {@code StackOverflowError} never implements Haskell overflow),
+   * the abort path sets the anti-retry cooldown (so deep trees cost one
+   * bounded speculation plus one linear eager traversal, never
+   * exponential retry), and any abort unwind runs the normal entry whose
+   * own reserves raise the exact Haskell overflow identically to a
+   * non-{@code $jvmDirect} build (INV-STACK-001..005, INV-RTS-001/002).
+   */
+  private void jvmDirectCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
+    if (noJvmDirectSpeculation()) {
+      call(vals, infoLoad(targetLabel), k, m);
+      return;
+    }
+    Label eager = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
+    // checking/limit/poll gates before paying for a worker call. While
+    // the cooldown is positive the bridge skips straight to eager in one
+    // branch without calling the worker or touching
+    // tryEnterDirect/leaveDirect, so the cooldown drains to zero instead
+    // of re-arming on every call through a worker-entry refusal.
+    cb.aload(1);
+    cb.invokestatic(CD_JVM_DIRECT, "shouldEnter", MT_FIBER_BOOLEAN);
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    cb.ifeq(eager);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.ldc((long) ghcjvm.rts.JvmDirectSupport.JVM_DIRECT_MIN_FUEL);
+    cb.lcmp();
+    Label fuelOk = cb.newLabel();
+    cb.ifge(fuelOk);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(eager);
+    cb.labelBinding(fuelOk);
+    // Charge-on-commit: reset the accumulator before speculating.
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectEnters");
+    cb.aload(0);
+    cb.aload(1);
+    for (Val vld : vals) {
+      load(vld, cb);
+    }
+    cb.ldc(JvmDirectWorkerLowering.maxDepth());
+    cb.invokevirtual(thisClass, "b" + targetLabel + "$jvmDirect",
+        JvmDirectWorkerLowering.jvmDirectMt(target.jvmDirectParams, target.jvmDirectResult));
+    Local out = m.alloc(!target.jvmDirectWordResult);
+    store(out, cb);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Label success = cb.newLabel();
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.ifeq(success);
+    // Abort: clear the flag, discard the accumulator (the eager
+    // re-execution charges exactly), and run the normal path.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectAborts");
+    cb.goto_(eager);
+    cb.labelBinding(success);
+    // Commit: flush the accumulator exactly once, then reset it.
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    // W24: a commit ends the thunk-peek streak.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectThunkStreak", CD_int);
+    countJvmDirect(cb, "jvmDirectCommits");
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(eager);
+    call(vals, infoLoad(targetLabel), k, m);
+  }
+
+  /**
+   * W24: increment a {@code long} {@code $jvmDirect} observability
+   * counter on the fiber (see {@code Fiber#jvmDirectEnters}). Cold
+   * bridge paths only; worker hot loops never count, so the steady
+   * state keeps zero counting traffic.
+   */
+  private static void countJvmDirect(CodeBuilder cb, String field) {
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, field, CD_long);
+    cb.lconst_1();
+    cb.ladd();
+    cb.putfield(CD_FIBER, field, CD_long);
+  }
+
+  /**
+   * W24: {@code $direct} prologue bridge for an admitted
+   * structured-recursion entry. At {@code depth == MAX_JVM_DIRECT_DEPTH}
+   * the body first tries its {@code $jvmDirect} worker with typed JVM
+   * arguments; on success the raw result commits to the result banks and
+   * returns {@code Abi.RETURN} with zero frame traffic, and on abort the
+   * flag is cleared and the normal body runs (the cooldown the worker
+   * armed keeps nested re-speculation O(1) bounded). This is the
+   * top-level entry bridge: opaque callers (PAP, imports, unknown
+   * entries) that bypass call-site speculation still run structured
+   * recursion directly on the Java stack.
+   */
+  private void emitJvmDirectPrologue(BlockSpec spec, Method m, List<Local> params) throws Failure {
+    if (noJvmDirectSpeculation() || spec.jvmDirectParams == null || spec.jvmDirectResult == null) {
+      m.jvmDirectSpeculate = null;
+      return;
+    }
+    CodeBuilder cb = m.cb;
+    Label speculateEntry = cb.newLabel();
+    cb.labelBinding(speculateEntry);
+    m.jvmDirectSpeculate = speculateEntry;
+    Label eager = cb.newLabel();
+    Label success = cb.newLabel();
+    cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(eager);
+    // W24: honor the anti-retry cooldown (decrement-and-skip) plus the
+    // checking/limit/poll gates before paying for a worker call. The
+    // worker's own entry gates re-check, so this stays a fast inline
+    // pre-filter (~10B: aload/invokestatic/ifeq).
+    cb.aload(1);
+    cb.invokestatic(CD_JVM_DIRECT, "shouldEnter", MT_FIBER_BOOLEAN);
+    cb.ifeq(eager);
+    // Charge-on-commit: reset the accumulator before speculating.
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectEnters");
+    cb.aload(0);
+    cb.aload(1);
+    for (Local p : params) {
+      if (p == null) {
+        continue;
+      }
+      if (p.ref()) {
+        cb.aload(p.slot());
+      } else {
+        cb.lload(p.slot());
+      }
+    }
+    cb.ldc(JvmDirectWorkerLowering.maxDepth());
+    cb.invokevirtual(thisClass, "b" + spec.label + "$jvmDirect",
+        JvmDirectWorkerLowering.jvmDirectMt(spec.jvmDirectParams, spec.jvmDirectResult));
+    // W24b: void (state-threaded) results discard the dummy long; the
+    // eager banks expect no value.
+    boolean voidResult =
+        spec.jvmDirectResult == null || spec.jvmDirectResult.isVoid();
+    Local out;
+    if (voidResult) {
+      cb.pop2();
+      out = null;
+    } else {
+      out = m.alloc(spec.jvmDirectResult.isRef());
+      store(out, cb);
+    }
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.ifeq(success);
+    // Abort: clear the flag, discard the accumulator, fall through.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectAbort", ghcjvm_boolean());
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    countJvmDirect(cb, "jvmDirectAborts");
+    cb.goto_(eager);
+    cb.labelBinding(success);
+    // Commit: flush the accumulator exactly once, then reset it.
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
+    cb.aload(1);
+    cb.lconst_0();
+    cb.putfield(CD_FIBER, "jvmDirectCharge", CD_long);
+    // W24: a commit ends the thunk-peek streak (the next thunk bailout
+    // starts counting from 1 again).
+    cb.aload(1);
+    cb.ldc(0);
+    cb.putfield(CD_FIBER, "jvmDirectThunkStreak", CD_int);
+    countJvmDirect(cb, "jvmDirectCommits");
+    writeResults(out == null ? List.of() : List.of(new Val(out, null)), m);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+    cb.labelBinding(eager);
+  }
+
+  /**
    * W14-3: non-tail call to a pure-stack leaf without a raw-signature fit
    * (several results, wide lanes). The caller reserves its frame (limit
    * check only) and while {@code SP_NO_PROMPTS} holds the callee runs
@@ -14895,6 +16110,13 @@ final class Codegen {
         store(mv.formal().off(), cb);
       }
     }
+    // W24: lane backedge re-enters speculation like the legacy backedge
+    // below (same entry-level stack discipline).
+    if (m.jvmDirectSpeculate != null) {
+      cb.aload(1);
+      cb.invokestatic(CD_JVM_DIRECT, "shouldEnter", MT_FIBER_BOOLEAN);
+      cb.ifne(m.jvmDirectSpeculate);
+    }
     cb.goto_(m.loopHead);
   }
 
@@ -14959,6 +16181,19 @@ final class Codegen {
       }
       load(new Val(t, null), cb);
       store(p, cb);
+    }
+    // W24: re-enter $jvmDirect speculation from the self-tail backedge
+    // once initial free-var thunks have settled. The loop head sits
+    // below the entry prologue, so without this the first iteration's
+    // thunk-peek abort would pin every later iteration to the eager
+    // path. At entry-level stack depth (zero unmaterialized frames) it
+    // is sound to jump to the speculate entry: shouldEnter gates the
+    // cooldown/checking/limit/poll state, and the prologue reloads the
+    // just-stored locals. Thunk-free workers keep the plain goto.
+    if (m.jvmDirectSpeculate != null) {
+      cb.aload(1);
+      cb.invokestatic(CD_JVM_DIRECT, "shouldEnter", MT_FIBER_BOOLEAN);
+      cb.ifne(m.jvmDirectSpeculate);
     }
     cb.goto_(m.loopHead);
   }
@@ -17905,7 +19140,9 @@ final class Codegen {
    * and rewritten positions no longer reference the originals.
    */
   static Doc rewriteSrcLocFileArgs(Doc doc) {
-    return rewriteSrcLoc(doc).doc();
+    Doc out = rewriteSrcLoc(doc).doc();
+    ImportDirectLowering.propagateDoc(doc, out);
+    return out;
   }
 
   private static SrcLocRewrite rewriteSrcLoc(Doc doc) {

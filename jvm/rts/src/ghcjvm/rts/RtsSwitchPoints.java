@@ -343,6 +343,20 @@ public final class RtsSwitchPoints {
     }
   }
 
+  /**
+   * W24: same predicate under the name the {@code $jvmDirect} fuel gate
+   * uses. Generated {@code $jvmDirect} bodies may not reference this class
+   * (the Loader allowlist rejects it, ADR 0012 sandboxing), so the compiler
+   * inlines the <em>negation</em> of this gate as a per-fiber {@code
+   * Fiber#fuel} countdown: while the unbounded fast path holds, fuel is
+   * never consumed; once it falls, every quantum boundary decrements fuel
+   * and bails out at zero (INV-STACK-004). Kept as a separate method so
+   * call sites read intent, not history.
+   */
+  public static boolean isSingleFiberUnboundedFast() {
+    return isSingleFiberUnbounded();
+  }
+
   /** Hot-loop predicate for the single-capability fast path. */
   public static MethodHandle mhSingleCapability() {
     return INVOKER_SINGLE_CAPABILITY;

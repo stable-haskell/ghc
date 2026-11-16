@@ -220,6 +220,9 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/BcoOps",
       "ghcjvm/rts/AllocationCounterOps",
       "ghcjvm/rts/AllocationCharge",
+      // W24b: $jvmDirect workers outlined gates call into the speculation
+      // probes (entry shouldEnter, fuel quantumSlowPath).
+      "ghcjvm/rts/JvmDirectSupport",
       "ghcjvm/rts/PrimFloatEncodeOps",
       "ghcjvm/rts/ApStackValOps",
       "ghcjvm/rts/HeapAddrOps",

@@ -454,6 +454,68 @@ public final class Fiber implements Stack {
   /** Frames pushed so far; a test observable. */
   public long framesPushed;
 
+  /**
+   * W24: set by a {@code $jvmDirect} worker when it bails out (depth
+   * exhaustion, unevaluated {@link Thunk} on the scrutinized path, pending
+   * async/yield work in {@link #pollFlags}, or fiber-fuel expiry). The
+   * entry bridge that invoked the worker observes the flag, clears it,
+   * and runs the normal explicit-stack path with identical Haskell
+   * semantics (pure {@code Con} allocations have no observable side
+   * effects unless allocation limits are armed, which gates entry;
+   * INV-STACK-001..005, INV-RTS-002).
+   */
+  public boolean jvmDirectAbort;
+  /**
+   * W24: anti-retry cooldown for {@code $jvmDirect} speculation. The
+   * abort block sets it to {@link ghcjvm.rts.JvmDirectSupport#ABORT_COOLDOWN}
+   * and every entry bridge decrements-and-skips while it is positive, so a
+   * tree deeper than {@code MAX_JVM_DIRECT_DEPTH} costs one bounded
+   * speculation plus one linear eager traversal (never exponential retry;
+   * INV-STACK-004/005). Auto-decaying: no restore is needed on any of the
+   * eager path's many return points.
+   */
+  public int jvmDirectCooldown;
+
+  /**
+   * W24: consecutive thunk-peek abort streak for {@code $jvmDirect}
+   * speculation. Incremented by {@link ghcjvm.rts.JvmDirectSupport#abortThunkPeek}
+   * on each unevaluated-{@code Thunk} bailout; reset to zero on every
+   * {@code $jvmDirect} commit and every {@code quantumSlowPath} refill.
+   * Arms {@code jvmDirectCooldown} only when 8 such aborts occur without
+   * an intervening commit or refill, so 1-step lazy free-var forces
+   * (tail-sum, nqueens) re-enter immediately while genuinely lazy
+   * infinite streams keep O(1) amortized cost.
+   */
+  public int jvmDirectThunkStreak;
+
+  /**
+   * W24: observability counters for {@code $jvmDirect} speculation
+   * (enter/commit/abort). Incremented only on cold bridge paths (the
+   * entry prologue, non-tail call bridge, and lifted local-call
+   * bridge); worker hot loops never count. Every bridge attempt ends
+   * in exactly one commit or abort, so {@code enters == commits +
+   * aborts} after a quiescent run. Used for warm-run attribution
+   * (tail-sum re-entry, nqueens sibling commits); never a
+   * correctness gate.
+   */
+  public long jvmDirectEnters;
+  /** W24: see {@link #jvmDirectEnters} (bridge observed no abort flag). */
+  public long jvmDirectCommits;
+  /** W24: see {@link #jvmDirectEnters} (bridge observed the abort flag). */
+  public long jvmDirectAborts;
+
+  /**
+   * W24: per-speculation allocation accumulator for {@code $jvmDirect}
+   * workers ("charge only on commit"). The worker adds {@code
+   * Codegen.constructorChargeBytes} per allocated {@code Con}; the entry
+   * bridge flushes the total through {@code
+   * AllocationCharge.chargeAfterSuccess} exactly once when the root
+   * speculation commits, and discards it on abort (the eager
+   * re-execution charges exactly, so aborts never double-count and
+   * committed paths account exactly like the eager path).
+   */
+  public long jvmDirectCharge;
+
   /** Scheduler identity (Goal 0009). Zero until a scheduler assigns one. */
   public int id;
   /** Capability index. */
