@@ -110,6 +110,13 @@ public final class Wave22BCrossModuleAndCondyCheck {
       check("w22b: loader positives ran", false, String.valueOf(t));
     }
     try {
+      // Gate-2 isolation: steady-state fast-path timing runs before heavy
+      // Codegen compiles fragment the heap (same threshold, fresh heap).
+      loaderColdStartFastPath();
+    } catch (Throwable t) {
+      check("w22b: loader cold-start ran", false, String.valueOf(t));
+    }
+    try {
       importDirectBinding();
     } catch (Throwable t) {
       check("w22b: import binding ran", false, String.valueOf(t));
@@ -155,14 +162,14 @@ public final class Wave22BCrossModuleAndCondyCheck {
       check("w22b: codegen emission ran", false, String.valueOf(t));
     }
     try {
+      defaultFlagsSdirectSingleton();
+    } catch (Throwable t) {
+      check("w22b: default sdirect singleton ran", false, String.valueOf(t));
+    }
+    try {
       linkAndRun();
     } catch (Throwable t) {
       check("w22b: link and run ran", false, String.valueOf(t));
-    }
-    try {
-      loaderColdStartFastPath();
-    } catch (Throwable t) {
-      check("w22b: loader cold-start ran", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -1032,6 +1039,21 @@ public final class Wave22BCrossModuleAndCondyCheck {
         String.valueOf(statics));
     // The caller keeps its own $sdirect condy (LinkerCondyBootstrap) but
     // must carry no ImportBootstrap site: the cross-module call is static.
+    // Gate-2: with default flags bulk cons[]/infos[]/statics[] stay
+    // array-backed, so each module carries at most the singleton (Object)
+    // condy for its own $sdirect forwarders (<= 2 entries, no Con/Info bulk).
+    List<String> calleeCondy = condyTypes(calleeBytes);
+    check("w22b: default callee bulk array-backed",
+        calleeCondy.size() <= 2
+            && !calleeCondy.contains("Lghcjvm/rts/Con;")
+            && !calleeCondy.contains("Lghcjvm/rts/Info;"),
+        String.valueOf(calleeCondy));
+    List<String> callerCondy = condyTypes(callerBytes);
+    check("w22b: default caller bulk array-backed",
+        callerCondy.size() <= 2
+            && !callerCondy.contains("Lghcjvm/rts/Con;")
+            && !callerCondy.contains("Lghcjvm/rts/Info;"),
+        String.valueOf(callerCondy));
     check("w22b: static caller needs no ImportBootstrap",
         indyBootstrapOwners(callerBytes).stream()
             .noneMatch(s -> s.startsWith("ghcjvm/rts/ImportBootstrap")),
@@ -1706,15 +1728,23 @@ public final class Wave22BCrossModuleAndCondyCheck {
   }
 
   private static void withFlags(boolean caf, boolean condy, Runnable body) {
+    withFlagsAndStaticDirect(caf, condy, true, body);
+  }
+
+  private static void withFlagsAndStaticDirect(
+      boolean caf, boolean condy, boolean sdirect, Runnable body) {
     String oldCaf = System.getProperty("ghcjvm.codegen.cafBootstrap");
     String oldCondy = System.getProperty("ghcjvm.codegen.linkerCondy");
+    String oldSdirect = System.getProperty("ghcjvm.codegen.staticDirect");
     System.setProperty("ghcjvm.codegen.cafBootstrap", Boolean.toString(caf));
     System.setProperty("ghcjvm.codegen.linkerCondy", Boolean.toString(condy));
+    System.setProperty("ghcjvm.codegen.staticDirect", Boolean.toString(sdirect));
     try {
       body.run();
     } finally {
       setOrClear("ghcjvm.codegen.cafBootstrap", oldCaf);
       setOrClear("ghcjvm.codegen.linkerCondy", oldCondy);
+      setOrClear("ghcjvm.codegen.staticDirect", oldSdirect);
     }
   }
 
@@ -1727,7 +1757,9 @@ public final class Wave22BCrossModuleAndCondyCheck {
   }
 
   private static void codegenEmission() throws Exception {
-    // Flags off: no CAF indy, no condy; the array path stays.
+    // Flags off (bulk condy opt-in off, sdirect default-on): no CAF indy;
+    // bulk cons[]/infos[]/statics[] stay array-backed, so at most the single
+    // module-singleton (Object) condy for b<N>$sdirect forwarders remains.
     withFlags(false, false, () -> {
       try {
         byte[] bytes = classBytes(compileDoc("W22bEmitOff"), "W22bEmitOff");
@@ -1735,8 +1767,12 @@ public final class Wave22BCrossModuleAndCondyCheck {
             indyBootstrapOwners(bytes).stream()
                 .noneMatch(s -> s.startsWith("ghcjvm/rts/CafBootstrap")),
             String.valueOf(indyBootstrapOwners(bytes)));
-        check("w22b: off has no condy", condyTypes(bytes).isEmpty(),
-            String.valueOf(condyTypes(bytes)));
+        List<String> offTypes = condyTypes(bytes);
+        check("w22b: off bulk array-backed",
+            offTypes.size() <= 2
+                && !offTypes.contains("Lghcjvm/rts/Con;")
+                && !offTypes.contains("Lghcjvm/rts/Info;"),
+            String.valueOf(offTypes));
         check("w22b: off zero clinit", !hasClinit(bytes), "has <clinit>");
         new Loader(classesOnly(compileDoc("W22bEmitOff")))
             .verify("hs/main/W22bEmitOff", "hs/main/W22bEmitOff");
@@ -1746,14 +1782,19 @@ public final class Wave22BCrossModuleAndCondyCheck {
       }
     });
     // CAF bootstrap on: the CAF load is an invokedynamic, still loader-clean.
+    // Bulk condy stays off, so only the sdirect singleton (Object) may remain.
     withFlags(true, false, () -> {
       try {
         byte[] bytes = classBytes(compileDoc("W22bEmitCaf"), "W22bEmitCaf");
         check("w22b: caf emits indy",
             indyBootstrapOwners(bytes).contains("ghcjvm/rts/CafBootstrap#bootstrap"),
             String.valueOf(indyBootstrapOwners(bytes)));
-        check("w22b: caf no condy", condyTypes(bytes).isEmpty(),
-            String.valueOf(condyTypes(bytes)));
+        List<String> cafTypes = condyTypes(bytes);
+        check("w22b: caf bulk array-backed",
+            cafTypes.size() <= 2
+                && !cafTypes.contains("Lghcjvm/rts/Con;")
+                && !cafTypes.contains("Lghcjvm/rts/Info;"),
+            String.valueOf(cafTypes));
         check("w22b: caf zero clinit", !hasClinit(bytes), "has <clinit>");
         new Loader(classesOnly(compileDoc("W22bEmitCaf")))
             .verify("hs/main/W22bEmitCaf", "hs/main/W22bEmitCaf");
@@ -1785,6 +1826,7 @@ public final class Wave22BCrossModuleAndCondyCheck {
       }
     });
     // Both on: CAF loads prefer the resealable indy; the rest is condy.
+    // Bulk condy is opt-in via -Dghcjvm.codegen.linkerCondy=true.
     withFlags(true, true, () -> {
       try {
         byte[] bytes = classBytes(compileDoc("W22bEmitBoth"), "W22bEmitBoth");
@@ -1801,6 +1843,49 @@ public final class Wave22BCrossModuleAndCondyCheck {
         throw new RuntimeException(e);
       }
     });
+  }
+
+  /**
+   * Gate-2 cold-start regression: with default flags ({@code linkerCondy} unset,
+   * {@code staticDirect} unset) the module still emits its single
+   * module-singleton condy for {@code b<N>$sdirect} forwarders and links
+   * cross-JAR {@code invokestatic}, while bulk {@code cons[]} / {@code infos[]} /
+   * {@code statics[]} loads stay array-backed ({@code <= 2}
+   * {@code DynamicConstantPoolEntry} entries per module).
+   */
+  private static void defaultFlagsSdirectSingleton() throws Exception {
+    String oldCaf = System.getProperty("ghcjvm.codegen.cafBootstrap");
+    String oldCondy = System.getProperty("ghcjvm.codegen.linkerCondy");
+    String oldSdirect = System.getProperty("ghcjvm.codegen.staticDirect");
+    System.clearProperty("ghcjvm.codegen.cafBootstrap");
+    System.clearProperty("ghcjvm.codegen.linkerCondy");
+    System.clearProperty("ghcjvm.codegen.staticDirect");
+    try {
+      check("w22b: bulk condy opt-in off by default", !LinkerCondyBootstrap.isEnabled(),
+          "linkerCondy default on");
+      check("w22b: sdirect default on", Codegen.staticDirectEnabled(), "staticDirect default off");
+      byte[] bytes = classBytes(compileDoc("W22bDefaultSdirect"), "W22bDefaultSdirect");
+      List<String> types = condyTypes(bytes);
+      check("w22b: default bulk array-backed",
+          types.size() <= 2
+              && !types.contains("Lghcjvm/rts/Con;")
+              && !types.contains("Lghcjvm/rts/Info;"),
+          String.valueOf(types));
+      boolean hasSdirect = false;
+      for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+        if (m.methodName().stringValue().matches("b\\d+\\$sdirect")) {
+          hasSdirect = true;
+        }
+      }
+      check("w22b: default sdirect forwarder emitted", hasSdirect, "no $sdirect");
+      new Loader(classesOnly(compileDoc("W22bDefaultSdirect")))
+          .verify("hs/main/W22bDefaultSdirect", "hs/main/W22bDefaultSdirect");
+      check("w22b: default passes loader", true, "");
+    } finally {
+      setOrClear("ghcjvm.codegen.cafBootstrap", oldCaf);
+      setOrClear("ghcjvm.codegen.linkerCondy", oldCondy);
+      setOrClear("ghcjvm.codegen.staticDirect", oldSdirect);
+    }
   }
 
   private static final class RunOutcome {

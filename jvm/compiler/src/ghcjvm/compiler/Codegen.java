@@ -966,7 +966,7 @@ final class Codegen {
         }
         // Only the in-class static forwarder is a valid invokestatic
         // target: manifests without the $sdirect section (older emitters,
-        // condy-off compiles) keep the ImportBootstrap fallback.
+        // staticDirect-off compiles) keep the ImportBootstrap fallback.
         if (!ds.matches("b\\d+\\$sdirect") || !cs.startsWith("hs/")) {
           continue;
         }
@@ -983,6 +983,17 @@ final class Codegen {
    */
   static boolean inlineBaseIntWrappersEnabled() {
     return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.inlineBaseIntWrappers", "true"));
+  }
+
+  /**
+   * Wave 22B Gate-2: the single module-singleton condy behind {@code b<N>$sdirect}
+   * forwarders stays default-on. Reads {@code -Dghcjvm.codegen.staticDirect}
+   * (default {@code true}); {@code false} drops the forwarders. Bulk
+   * {@code cons[]} / {@code infos[]} / {@code statics[]} condy stays behind
+   * {@link ghcjvm.rts.LinkerCondyBootstrap#isEnabled} (opt-in).
+   */
+  static boolean staticDirectEnabled() {
+    return !"false".equals(System.getProperty("ghcjvm.codegen.staticDirect", "true"));
   }
 
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
@@ -1176,8 +1187,8 @@ final class Codegen {
 
   /**
    * Wave 22B: true once {@link #compile} emitted the in-class static
-   * {@code b<N>$sdirect} forwarders. Emitted only with linker condy on, so
-   * condy-off compiles keep today's shape byte-identical. Every module
+   * {@code b<N>$sdirect} forwarders. Gated on {@link #staticDirectEnabled}
+   * (default-on), independent of bulk linker condy. Every module
    * emits exactly one {@code .class} file, paired 1-to-1 with its
    * {@code .link.json}.
    */
@@ -2926,9 +2937,9 @@ final class Codegen {
         }
       }
       // W17-3: one synthetic scc$<id> method per admitted plan.
-      // Wave 22B: every $direct entry adds one in-class $sdirect static
-      // forwarder (condy-gated, so condy-off counts stay exact).
-      int sdirectCount = LinkerCondyBootstrap.isEnabled() ? directCount : 0;
+      // Wave 22B Gate-2: every $direct entry adds one in-class $sdirect static
+      // forwarder (staticDirect-gated, default-on; bulk condy stays opt-in).
+      int sdirectCount = staticDirectEnabled() ? directCount : 0;
       ClassLimits.requireMethodCount(ownerPretty,
           blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
               + runDirectAddrCount + pureCount + unboxedCount + sccPlans.size()); // b* + <init> + run + info
@@ -3036,16 +3047,16 @@ final class Codegen {
         clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
       }
     }
-    // Wave 22B: in-class static $sdirect forwarders (one per emitted
-    // $direct worker, condy-gated like every other condy emission). Each
-    // forwarder loads the module singleton through LinkerCondyBootstrap and
+    // Wave 22B Gate-2: in-class static $sdirect forwarders (one per emitted
+    // $direct worker, staticDirect-gated default-on). Each forwarder loads the
+    // single module-singleton condy through LinkerCondyBootstrap and
     // tail-delegates to the instance worker, keeping the exact $direct
     // shape for same-module callers, runDirect overrides, and the
     // ImportBootstrap handle path. Static, so cross-JAR callers link with
     // a direct invokestatic to the module's own class: every module still
     // emits exactly one .class file.
     sdirectEmitted = false;
-    if (LinkerCondyBootstrap.isEnabled()) {
+    if (staticDirectEnabled()) {
       for (int i = 0; i < blocks.size(); i++) {
         BlockSpec b = blocks.get(i);
         if (b.directBody != null) {
@@ -23327,8 +23338,8 @@ final class Codegen {
    * invokestatic} target for cross-JAR callers) and tail-delegates to the
    * instance worker, which keeps its exact shape for same-module callers,
    * {@code runDirect} overrides, and the {@code ImportBootstrap} handle
-   * path. Called only with linker condy on (see {@link #buildClass}); with
-   * condy off every module keeps today's shape byte-identical, and every
+   * path. Called only with {@link #staticDirectEnabled} on (see {@link #buildClass});
+   * with staticDirect off no forwarder is emitted, and every
    * module always emits exactly one {@code .class} file paired 1-to-1 with
    * its {@code .link.json}.
    */

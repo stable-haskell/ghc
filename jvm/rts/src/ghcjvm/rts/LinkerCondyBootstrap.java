@@ -68,16 +68,17 @@ public final class LinkerCondyBootstrap {
   private LinkerCondyBootstrap() {}
 
   /**
-   * Whether the compiler may emit {@code LinkerCondyBootstrap} condy entries.
+   * Whether the compiler may emit bulk {@code LinkerCondyBootstrap} condy entries
+   * for {@code cons[]} / {@code infos[]} / {@code statics[]} settled immutables.
    *
-   * <p>Promoted default-on (Wave 23 reconciliation; ISO-04a PROMOTE): enabled
-   * unless the user explicitly passes {@code -Dghcjvm.codegen.linkerCondy=false}.
-   * Raw in-process unit-test callers that never set the property therefore
-   * compile the production condy path. {@link CafBootstrap} stays opt-in
-   * ({@code default=false}, ISO-04b OPT-IN, INV-RTS-003).
+   * <p>Opt-in ({@code default=false}, Gate-2 cold-start fix): enabled only with
+   * {@code -Dghcjvm.codegen.linkerCondy=true}. Matches {@link CafBootstrap}
+   * (opt-in via {@code -Dghcjvm.codegen.cafBootstrap=true}). The single
+   * module-singleton condy behind {@code b<N>$sdirect} stays on its own
+   * {@code ghcjvm.codegen.staticDirect} (default-on) flag in Codegen.
    */
   public static boolean isEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.codegen.linkerCondy"));
+    return Boolean.getBoolean("ghcjvm.codegen.linkerCondy");
   }
 
   /**
