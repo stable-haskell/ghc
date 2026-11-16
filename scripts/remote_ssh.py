@@ -33,6 +33,7 @@ KILL_GRACE_SECS = 10
 
 SSH_KEEPALIVE_OPTS: tuple[str, ...] = (
     "-o", "BatchMode=yes",
+    "-o", "IdentityAgent=none",
     "-o", "ConnectTimeout=10",
     "-o", "ServerAliveInterval=15",
     "-o", "ServerAliveCountMax=3",
