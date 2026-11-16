@@ -24,7 +24,7 @@ import java.util.Map;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [peephole-licm, lambda-lift]} (extensible for Waves 28C-28E);
+ * {@code [peephole-licm, stream-fold, peephole-licm, lambda-lift]};
  * otherwise a comma-separated pass list. Unknown names fail closed with
  * {@link IllegalArgumentException}. With {@link OptCtx#lintEnabled()},
  * {@link JstgVerify} runs before pass 0 and after every pass, attributing
@@ -98,7 +98,8 @@ public final class JstgOpt {
       return List.of();
     }
     if (spec.equals("default")) {
-      return List.of(new PeepholeLicmPass(), new LambdaLiftPass());
+      return List.of(new PeepholeLicmPass(), new StreamFoldFusionPass(),
+          new PeepholeLicmPass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
@@ -115,6 +116,7 @@ public final class JstgOpt {
   public static JstgPass forName(String name) {
     return switch (name) {
       case "peephole-licm" -> new PeepholeLicmPass();
+      case "stream-fold" -> new StreamFoldFusionPass();
       case "lambda-lift" -> new LambdaLiftPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };

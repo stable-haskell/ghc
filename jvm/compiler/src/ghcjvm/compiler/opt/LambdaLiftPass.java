@@ -35,7 +35,7 @@ import java.util.Set;
  * {@code $pureRec} admission for the floated worker.
  *
  * <p>A local {@code LetE}-bound re-entrant function ({@code update ==
- * "reentrant"}, non-empty args, {@code 1 <= free.size() <=
+ * "reentrant"}, non-empty args, {@code 0 <= free.size() <=
  * maxLambdaLiftFree}) is eligible when every reference to it — in its own
  * single-binding {@code rec} group and in the {@code LetE} body — occurs
  * strictly in {@code App.fun()} position with exact arity saturation, so
@@ -51,6 +51,12 @@ import java.util.Set;
  * and entry calls) gains the extra arguments; the closed loop floats to a
  * new single top-level binding (rec exactly when self-called) and the
  * emptied {@code LetE} collapses to its rewritten body.
+ *
+ * <p>Capture repair: the extra call arguments are planted at call sites
+ * that may sit under nested thunks/PAPs, so every inserted ident occurring
+ * free in a nested closure body is added to that closure's {@code free}
+ * (capture is transitive, hence every enclosing closure too; shadowing is
+ * respected).
  */
 public final class LambdaLiftPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -227,7 +233,7 @@ public final class LambdaLiftPass implements JstgPass {
     if (cl.args().isEmpty() || !"reentrant".equals(cl.update())) {
       return null;
     }
-    if (cl.free().size() < 1 || cl.free().size() > ctx.maxLambdaLiftFree()) {
+    if (cl.free().size() > ctx.maxLambdaLiftFree()) {
       return null;
     }
     String fKey = b.binder().id().key();
@@ -241,9 +247,8 @@ public final class LambdaLiftPass implements JstgPass {
         liftFree.add(f);
       }
     }
-    if (liftFree.isEmpty()) {
-      return null;
-    }
+    // Empty liftFree is allowed: a closed local loop floats with zero added
+    // parameters (pure worker shape, $pureRec-admissible).
     ctx.recordMatch(NAME, "reentrant-loop");
     int oldNargs = cl.args().size();
     if (!allCallsSaturated(cl.body(), fKey, oldNargs, l.rec())
@@ -284,6 +289,11 @@ public final class LambdaLiftPass implements JstgPass {
     if (newBody == null) {
       return null;
     }
+    List<Ident> paramIds = new ArrayList<>();
+    for (Binder p : params) {
+      paramIds.add(p.id());
+    }
+    newBody = closeInsertedCaptures(newBody, paramIds);
     List<Arg> entryExtra = new ArrayList<>();
     for (Ident f : liftFree) {
       entryExtra.add(new VarArg(f));
@@ -292,6 +302,7 @@ public final class LambdaLiftPass implements JstgPass {
     if (newLetBody == null) {
       return null;
     }
+    newLetBody = closeInsertedCaptures(newLetBody, liftFree);
     List<Binder> newArgs = new ArrayList<>(cl.args());
     newArgs.addAll(params);
     // A floated top-level binding resolves its own calls through module
@@ -416,9 +427,10 @@ public final class LambdaLiftPass implements JstgPass {
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure c) {
-          if (!checkFreeNoEscape(c, fKey, rhsScope)) {
-            return false;
-          }
+          // A nested closure may capture fKey (e.g. a join continuation
+          // that tail-calls the loop): every use is verified saturated
+          // below and the float renames the capture uniformly, so no
+          // veto is needed here.
           Set<String> inner = new HashSet<>(rhsScope);
           for (Binder a : c.args()) {
             inner.add(a.id().key());
@@ -448,15 +460,6 @@ public final class LambdaLiftPass implements JstgPass {
     for (Arg arg : args) {
       if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
           && v.id().key().equals(fKey)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private boolean checkFreeNoEscape(Closure c, String fKey, Set<String> scope) {
-    for (Ident f : c.free()) {
-      if (!scope.contains(f.key()) && f.key().equals(fKey)) {
         return false;
       }
     }
@@ -540,6 +543,108 @@ public final class LambdaLiftPass implements JstgPass {
     if (e instanceof TickE t) {
       Expr body = rewriteCalls(t.body(), fKey, nargs, extra, shadowed);
       return body == null ? null : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Extend nested {@code free} lists with freshly inserted captures (see
+   * the class note). Occurrence is transitive: an ident occurring anywhere
+   * in a closure's body subtree (modulo shadowing) must be listed by that
+   * closure and every closure enclosing it. Idents rebound inside the
+   * subtree keep their local meaning and are left alone.
+   */
+  private static Expr closeInsertedCaptures(Expr e, List<Ident> inserted) {
+    if (e == null || inserted == null || inserted.isEmpty()) {
+      return e;
+    }
+    Map<String, Ident> need = new LinkedHashMap<>();
+    for (Ident id : inserted) {
+      if (id != null) {
+        need.putIfAbsent(id.key(), id);
+      }
+    }
+    if (need.isEmpty()) {
+      return e;
+    }
+    return closeCaptures(e, need, new HashSet<>());
+  }
+
+  private static Expr closeCaptures(Expr e, Map<String, Ident> need, Set<String> bound) {
+    if (e instanceof CaseE c) {
+      Expr scrut = closeCaptures(c.scrut(), need, bound);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = closeCaptures(a.rhs(), need, alt);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder a : c.args()) {
+            inner.add(a.id().key());
+          }
+          Expr body = closeCaptures(c.body(), need, inner);
+          List<Ident> free = new ArrayList<>(c.free());
+          Set<String> has = new HashSet<>();
+          for (Ident f : free) {
+            has.add(f.key());
+          }
+          for (Map.Entry<String, Ident> ne : need.entrySet()) {
+            if (!inner.contains(ne.getKey()) && !has.contains(ne.getKey())
+                && PeepholeLicmPass.occursFree(body, ne.getKey(), new HashSet<>(inner))) {
+              free.add(ne.getValue());
+              has.add(ne.getKey());
+            }
+          }
+          if (body == c.body() && free.size() == c.free().size()) {
+            binds.add(b);
+          } else {
+            changed = true;
+            binds.add(new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(free),
+                c.args(), body, c.typeReps(), c.deadEnd())));
+          }
+        } else {
+          binds.add(b);
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      Expr be = closeCaptures(l.body(), need, bodyScope);
+      if (!changed && be == l.body()) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+    }
+    if (e instanceof TickE t) {
+      Expr body = closeCaptures(t.body(), need, bound);
+      return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
   }
