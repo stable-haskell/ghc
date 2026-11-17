@@ -30,6 +30,7 @@ from compile_adapters import (  # noqa: E402
 from compile_adapters import frontend_cotune_enabled as adapter_gate
 from run_nofib import FRONTEND_COTUNE_FLAGS as NOFIB_FLAGS  # noqa: E402
 from run_nofib import frontend_cotune_enabled as nofib_gate
+import run_native_vs_jvm_bench as bench_runner  # noqa: E402
 
 GATES = (nofib_gate, adapter_gate)
 
@@ -75,6 +76,39 @@ class FrontendCotuneGateTests(unittest.TestCase):
         for gate in GATES:
             self.assertTrue(gate(None, "-O0"))
             self.assertTrue(gate(None, "O1"))
+
+    def test_full_backend_bench_runner_passes_cotune_flags(self) -> None:
+        """_run_full_backend_frontend must pass FRONTEND_COTUNE_FLAGS at O1/O2."""
+        import subprocess
+        import tempfile
+        from unittest import mock
+
+        class _FakeDriver:
+            info = {"frontend": "/bin/echo"}
+
+        captured: list[list[str]] = []
+
+        def _fake_run(argv, **kwargs):
+            captured.append(list(argv))
+            jstg_idx = argv.index("--jstg-out") + 1
+            (Path(argv[jstg_idx]) / "Main.jstg.json").write_text("{}", encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tp = Path(tmp)
+            hs = tp / "Main.hs"
+            hs.write_text("module Main where\nmain = pure ()\n", encoding="utf-8")
+            with mock.patch("subprocess.run", side_effect=_fake_run):
+                os.environ.pop(FRONTEND_COTUNE_ENV, None)
+                bench_runner._run_full_backend_frontend(tp, [hs], "O1", tp / "b1", _FakeDriver())
+                bench_runner._run_full_backend_frontend(tp, [hs], "O0", tp / "b0", _FakeDriver())
+                os.environ[FRONTEND_COTUNE_ENV] = "0"
+                bench_runner._run_full_backend_frontend(tp, [hs], "O1", tp / "b1off", _FakeDriver())
+
+        for flag in ADAPTER_FLAGS:
+            self.assertIn(flag, captured[0], f"O1 missing {flag}: {captured[0]}")
+            self.assertNotIn(flag, captured[1], f"O0 leaked {flag}: {captured[1]}")
+            self.assertNotIn(flag, captured[2], f"env=0 leaked {flag}: {captured[2]}")
 
 
 if __name__ == "__main__":

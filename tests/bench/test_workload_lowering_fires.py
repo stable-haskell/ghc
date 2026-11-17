@@ -41,6 +41,7 @@ for _p in (str(SCRIPTS), str(HARNESS_DIR)):
 
 import audit_jar_fastpaths as audit  # noqa: E402
 from compile_adapters import FullBackendDriver  # noqa: E402
+import run_native_vs_jvm_bench as bench_runner  # noqa: E402
 
 FRONTEND_FLAGS = [
     "-O1",
@@ -141,21 +142,17 @@ def stage_frontend(workload: str, frontend: Path, tmp: Path) -> tuple[Path, list
     shutil.copy(src, work / "Main.hs")
     shutil.copy(HARNESS_SRC, work / "BenchmarkHarness.hs")
 
-    frontend_proc = subprocess.run(
-        [str(frontend), "--jstg-out", str(work), *FRONTEND_FLAGS,
-         str(work / "Main.hs"), str(work / "BenchmarkHarness.hs")],
-        capture_output=True, text=True, timeout=240.0,
+    class _DriverStub:
+        info = {"frontend": str(frontend)}
+
+    _jstg_dir, _ghc_dir, docs = bench_runner._run_full_backend_frontend(
+        work, [work / "Main.hs", work / "BenchmarkHarness.hs"],
+        "O1", work / "build", _DriverStub(),
     )
-    if frontend_proc.returncode != 0:
-        raise AssertionError(
-            f"frontend failed for {workload} "
-            f"(exit {frontend_proc.returncode}): "
-            f"{frontend_proc.stderr[-2000:]}"
-        )
-    docs = [work / "Main.jstg.json", work / "BenchmarkHarness.jstg.json"]
-    for doc in docs:
-        if not doc.is_file():
-            raise AssertionError(f"frontend emitted no {doc.name} for {workload}")
+    wanted = {d.name for d in docs}
+    for req in ("Main.jstg.json", "BenchmarkHarness.jstg.json"):
+        if req not in wanted:
+            raise AssertionError(f"frontend emitted no {req} for {workload}")
     return work, docs
 
 

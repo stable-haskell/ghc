@@ -48,6 +48,7 @@ from collectors import (  # noqa: E402
 from compile_adapters import (  # noqa: E402
     BUILD_ROOT as FULL_BACKEND_BUILD_ROOT,
     COMPILERS,
+    FRONTEND_COTUNE_FLAGS,
     SOURCE_REPO as FULL_BACKEND_SOURCE_REPO,
     CompileFailed,
     CompileRefused,
@@ -56,6 +57,7 @@ from compile_adapters import (  # noqa: E402
     boot_archive_provenance,
     build_command,
     build_composite_steps,
+    frontend_cotune_enabled,
     full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
@@ -586,9 +588,15 @@ def _run_full_backend_frontend(
     except (OSError, IndexError):
         pass
     level = opt if opt in ("O0", "O1", "O2") else "O1"
+    cotune_flags = (
+        list(FRONTEND_COTUNE_FLAGS)
+        if frontend_cotune_enabled(None, level)
+        else []
+    )
     argv = [
         str(frontend), "--jstg-out", str(jstg_dir), "-no-link",
         "-outputdir", str(ghc_dir), f"-i{staging}", f"-{level}",
+        *cotune_flags,
         *[str(p) for p in hs_files],
     ]
     try:
