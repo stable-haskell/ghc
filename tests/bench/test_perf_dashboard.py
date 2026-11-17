@@ -4691,6 +4691,77 @@ class CollateralCliTests(unittest.TestCase):
             {"fib:default": _warm_cell(30.0, 30.0)}, "s-new")
         dash.verify_wave_claims(new, ref)
 
+    def test_phantom_42pct_cold_breakthrough_from_native_skew_rejected(self) -> None:
+        # Exact Wave 25 post-mortem scenario: jvm_cold_ms worsened +0.28%
+        # (122.4 -> 122.74 ms) while native_cold_ms inflated +71%
+        # (10.0 -> 17.10 ms), manufacturing a -41.5% cold_ratio drop
+        # (12.24x -> 7.18x). Must fail closed unless --allow-native-rebaseline.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, "2026-11-10-post-wave2",
+                self._warm_map({"fib:default": (1.0, 20.0, 20.0)}),
+                cold={"tak:default": {"native_ms": 10.0, "jvm_ms": 122.4,
+                                      "ratio": 12.24}})
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 15.0, native_ms=1.0,
+                                 jvm_ms=15.0),
+                self._bench_cell("tak", "default", 7.18, native_ms=17.10,
+                                 jvm_ms=122.74, mode="cold-e2e"),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default:20"])
+            self.assertEqual(rc, 2)
+            self.assertIn("PHANTOM_BREAKTHROUGH_DENOMINATOR_SHIFT", err)
+
+            # Intentional native refresh override succeeds explicitly.
+            rc_ok, _ = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default:20",
+                 "--allow-native-rebaseline"])
+            self.assertEqual(rc_ok, 0)
+
+    def test_claim_target_rejects_ratio_drop_when_jvm_ms_flat(self) -> None:
+        # Claimed target's ratio dropped -42% only because native_ms
+        # inflated +72% while jvm_ms actually rose +0.25%.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_prior(
+                tmp_path, "2026-11-10-post-wave2",
+                self._warm_map({"fib:default": (1.0, 20.0, 20.0)}))
+            bench = self._write_bench(tmp_path, "s.json", [
+                self._bench_cell("fib", "default", 11.65, native_ms=1.72,
+                                 jvm_ms=20.05),
+            ], host=self.DARWIN3)
+            rc, err = self._ingest(
+                history_path, bench, "2026-11-15-post-wave29-darwin3",
+                ["--claim-target", "fib:default:20"])
+            self.assertEqual(rc, 2)
+            self.assertIn("did not move", err)
+
+    def test_survivor_bias_dropped_slow_cells_rejected(self) -> None:
+        # Losing a 90x cell from a >=30-cell baseline artificially lowers
+        # the geomean; verify_wave_claims must fail closed unless exempted.
+        ref_map = {f"c{i}:default": (1.0, 10.0, 10.0) for i in range(34)}
+        ref_map["slow90:default"] = (1.0, 90.0, 90.0)
+        new_map = {f"c{i}:default": (1.0, 9.5, 9.5) for i in range(34)}
+        ref = dash.make_snapshot(
+            snapshot_id="ref", timestamp="2026-11-16T00:00:00Z", commit="a",
+            label="ref", warm=self._warm_map(ref_map), cold={}, tier_map={})
+        new = dash.make_snapshot(
+            snapshot_id="new", timestamp="2026-11-16T01:00:00Z", commit="b",
+            label="new", warm=self._warm_map(new_map), cold={}, tier_map={})
+        with self.assertRaises(ValueError) as ctx:
+            dash.verify_wave_claims(
+                new, ref, max_warm_geomean_regression_pct=2.0)
+        self.assertIn("SURVIVOR_BIAS_CELL_LOSS", str(ctx.exception))
+        self.assertIn("slow90:default", str(ctx.exception))
+        # Explicit --allow-cell-regression exemption allows it.
+        dash.verify_wave_claims(
+            new, ref, max_warm_geomean_regression_pct=2.0,
+            allowed_cell_regressions=["slow90:default"])
+
 
 if __name__ == "__main__":
     unittest.main()

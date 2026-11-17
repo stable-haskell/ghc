@@ -2233,9 +2233,12 @@ def _claim_cell_drop(
     """Best percentage drop for one claimed cell.
 
     Uses ``(warm_ratio, jvm_warm_ms)`` — or ``(cold_ratio, jvm_cold_ms)``
-    when warm is absent in the current cell. Takes the best drop among
-    the ratio drop and the direct ``jvm_*_ms`` drop. Returns
-    ``(mode, prev_ratio, curr_ratio, best_drop)``.
+    when warm is absent in the current cell. When direct ``jvm_*_ms`` is
+    present in both snapshots it is authoritative (preventing an inflated
+    ``native_*_ms`` denominator from manufacturing a phantom ``--claim-target``
+    pass while ``jvm_*_ms`` stayed flat or worsened); falls back to the
+    ratio drop only when ``jvm_*_ms`` is absent. Returns
+    ``(mode, prev_ratio, curr_ratio, effective_drop)``.
     """
     warm_ratio = _positive_number(curr_cell.get("warm_ratio"))
     if warm_ratio is not None:
@@ -2244,16 +2247,17 @@ def _claim_cell_drop(
     else:
         mode = "cold"
         ratio_key, jvm_key = "cold_ratio", "jvm_cold_ms"
-    drops: list[float] = []
+    ratio_drop: float | None = None
+    jvm_drop: float | None = None
     prev_ratio = _positive_number(prev_cell.get(ratio_key))
     curr_ratio = _positive_number(curr_cell.get(ratio_key))
     if prev_ratio is not None and curr_ratio is not None:
-        drops.append((1.0 - curr_ratio / prev_ratio) * 100.0)
+        ratio_drop = (1.0 - curr_ratio / prev_ratio) * 100.0
     prev_jvm = _positive_number(prev_cell.get(jvm_key))
     curr_jvm = _positive_number(curr_cell.get(jvm_key))
     if prev_jvm is not None and curr_jvm is not None:
-        drops.append((1.0 - curr_jvm / prev_jvm) * 100.0)
-    if not drops:
+        jvm_drop = (1.0 - curr_jvm / prev_jvm) * 100.0
+    if jvm_drop is None and ratio_drop is None:
         raise ValueError(
             "perf_dashboard: --claim-target has no positive paired "
             f"measurement for mode={mode} "
@@ -2263,7 +2267,7 @@ def _claim_cell_drop(
             "run JFR/firing-count diagnosis or route non-moving "
             "experiments to --ingest-ab --ab-verdict opt-in|reject"
         )
-    best = max(drops)
+    best = jvm_drop if jvm_drop is not None else float(ratio_drop)
     if prev_ratio is None or curr_ratio is None:
         prev_ratio = prev_jvm if prev_jvm is not None else 0.0
         curr_ratio = curr_jvm if curr_jvm is not None else 0.0
@@ -2350,6 +2354,7 @@ def verify_wave_claims(
     max_cold_geomean_regression_pct: float | None = None,
     max_cell_regression_pct: float | None = None,
     allowed_cell_regressions: list[str] | None = None,
+    allow_native_rebaseline: bool = False,
 ) -> dict:
     """Fail closed unless claimed target cells (or the geomean) moved.
 
@@ -2524,6 +2529,98 @@ def verify_wave_claims(
                     f"{ref_snapshot.get('id')!r}; inspect carrier "
                     "allocation buffering before ingesting"
                 )
+    # Phantom-breakthrough & survivor-bias guards: prevent native-denominator
+    # inflation (e.g. Wave 25's -41.5% AM-vs-GM cold skew where jvm_cold_ms
+    # rose +0.28% while native_cold_ms inflated +71%) or dropped slow cells
+    # from manufacturing a fake geomean drop.
+    guard_modes: list[tuple[str, str, str, str, bool]] = [
+        ("warm", "warm_ratio", "jvm_warm_ms", "native_warm_ms",
+         max_warm_cap is not None or min_geomean_drop_pct is not None),
+        ("cold", "cold_ratio", "jvm_cold_ms", "native_cold_ms",
+         max_cold_cap is not None or min_geomean_drop_pct is not None),
+    ]
+    for mode_name, r_key, j_key, n_key, guard_active in guard_modes:
+        if not guard_active:
+            continue
+        curr_mode_count = sum(
+            1 for entry in snapshot_cells.values()
+            if isinstance(entry, dict)
+            and _positive_number(entry.get(r_key)) is not None
+        )
+        if curr_mode_count == 0:
+            continue
+        prev_valid_ids = [
+            cid for cid, pentry in sorted(ref_cells.items())
+            if isinstance(pentry, dict)
+            and _positive_number(pentry.get(r_key)) is not None
+        ]
+        if len(prev_valid_ids) >= 30:
+            dropped = [
+                cid for cid in prev_valid_ids
+                if not _cell_is_allowed(cid, allowed_exact, allowed_bare)
+                and _positive_number(
+                    (snapshot_cells.get(cid) or {}).get(r_key)
+                ) is None
+            ]
+            if dropped:
+                raise ValueError(
+                    "perf_dashboard: SURVIVOR_BIAS_CELL_LOSS on "
+                    f"{mode_name}: {len(dropped)} previously paired cell(s) "
+                    f"missing/unresolved ({', '.join(dropped[:5])}) vs "
+                    f"--baseline-snapshot {ref_snapshot.get('id')!r} "
+                    f"({len(prev_valid_ids)} -> {curr_mode_count} paired); "
+                    "losing slow cells artificially lowers the geomean "
+                    "(fix the cells or pass --allow-cell-regression)"
+                )
+        if not allow_native_rebaseline:
+            r_curr, r_prev = [], []
+            j_curr, j_prev = [], []
+            n_curr, n_prev = [], []
+            for cid, centry in snapshot_cells.items():
+                if not isinstance(centry, dict):
+                    continue
+                pentry = ref_cells.get(cid)
+                if not isinstance(pentry, dict):
+                    continue
+                cr = _positive_number(centry.get(r_key))
+                pr = _positive_number(pentry.get(r_key))
+                cj = _positive_number(centry.get(j_key))
+                pj = _positive_number(pentry.get(j_key))
+                cn = _positive_number(centry.get(n_key))
+                pn = _positive_number(pentry.get(n_key))
+                if None not in (cr, pr, cj, pj, cn, pn):
+                    r_curr.append(cr)
+                    r_prev.append(pr)
+                    j_curr.append(cj)
+                    j_prev.append(pj)
+                    n_curr.append(cn)
+                    n_prev.append(pn)
+            if r_curr:
+                cr_gm, pr_gm = safe_geomean(r_curr), safe_geomean(r_prev)
+                cj_gm, pj_gm = safe_geomean(j_curr), safe_geomean(j_prev)
+                cn_gm, pn_gm = safe_geomean(n_curr), safe_geomean(n_prev)
+                if None not in (cr_gm, pr_gm, cj_gm, pj_gm, cn_gm, pn_gm):
+                    ratio_drop_pct = (1.0 - cr_gm / pr_gm) * 100.0
+                    jvm_drop_pct = (1.0 - cj_gm / pj_gm) * 100.0
+                    native_shift_pct = (cn_gm / pn_gm - 1.0) * 100.0
+                    if ratio_drop_pct >= 5.0 and (
+                        native_shift_pct > 10.0 + 1e-9
+                        or ratio_drop_pct - jvm_drop_pct > 5.0 + 1e-9
+                    ):
+                        raise ValueError(
+                            "perf_dashboard: "
+                            f"PHANTOM_BREAKTHROUGH_DENOMINATOR_SHIFT on "
+                            f"{mode_name}: ratio geomean dropped "
+                            f"{ratio_drop_pct:+.2f}% ({pr_gm:.4f}x -> "
+                            f"{cr_gm:.4f}x) while direct {j_key} dropped "
+                            f"only {jvm_drop_pct:+.2f}% ({pj_gm:.2f} -> "
+                            f"{cj_gm:.2f} ms) because {n_key} shifted "
+                            f"{native_shift_pct:+.2f}% in "
+                            f"--baseline-snapshot {ref_snapshot.get('id')!r}; "
+                            "verify --reuse-native-from or pass "
+                            "--allow-native-rebaseline for an intentional "
+                            "native baseline refresh"
+                        )
     # Warm geomean collateral cap.
     if max_warm_cap is not None:
         curr_ratios, prev_ratios = _paired_geomeans(
@@ -4886,6 +4983,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "wave or NoFib ingestion; default refuses mixing e.g. "
                         "aarch64-darwin-4 into the aarch64-darwin-3 "
                         "longitudinal wave series")
+    parser.add_argument("--allow-native-rebaseline", action="store_true",
+                        default=False,
+                        help="explicit override allowing >10%% native_*_ms "
+                        "denominator shift across paired cells when "
+                        "intentionally refreshing the native reference")
     parser.add_argument("--nofib-into", default=None)
     parser.add_argument("--id", default=None)
     parser.add_argument("--commit", default=None)
@@ -5145,6 +5247,7 @@ def main(argv: list[str] | None = None) -> int:
                     max_cold_geomean_regression_pct=cold_cap,
                     max_cell_regression_pct=cell_cap,
                     allowed_cell_regressions=args.allow_cell_regression,
+                    allow_native_rebaseline=args.allow_native_rebaseline,
                 )
             except ValueError as exc:
                 print(f"{exc}", file=sys.stderr)
