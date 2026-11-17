@@ -157,6 +157,12 @@ public final class StreamFoldFusionPass implements JstgPass {
       return b;
     }
     Expr body = rewriteExpr(ctx, c.body(), ctors, exts, topKeys, doc);
+    // W28F-2: fuse inlined foldl'-over-show loops after the structural
+    // rewrites above (disjoint shapes; nested/pair return null here).
+    Expr showFused = fuseShowFold(ctx, c, body, topKeys);
+    if (showFused != body) {
+      body = showFused;
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -2815,5 +2821,985 @@ public final class StreamFoldFusionPass implements JstgPass {
         return id;
       }
     }
+  }
+
+  // ------------------------------------------------------- W28F-2 show-fold
+  //
+  // GHC {@code -O1} inlines {@code foldl' (\acc c -> acc + (ord c - ord '0')) 0
+  // (show n)} into a local strict recursive consumer (here {@code $sgo1}):
+  // two formal arguments {@code (acc:int, xs:lifted)}, a {@code []} base arm
+  // returning through the outer continuation, and a {@code (:) y ys} arm
+  // that cases {@code y} of {@code C# ch} and tail-calls itself with an
+  // int-computed accumulator. The list argument is
+  // {@code GHC.Internal.Show.$w$cshowsPrec2 0# n []} (or
+  // {@code $fShowInteger_integerToString' n []}), so {@code FoldShowLowering}
+  // never sees a {@code foldl'} node and the loop allocates one {@code (:)}
+  // cell and one {@code C#} box per digit on the eager path.
+  //
+  // This section recognizes that inlined shape and rewrites the call into a
+  // zero-spine unboxed loop over {@code integerToStringBytes# n} (the exact
+  // primop chain {@code FoldShowLowering} relies on):
+  //
+  // <pre>
+  //   case n of nB { default -&gt;
+  //     case integerToStringBytes# nB of bytes { default -&gt;
+  //     case sizeofByteArray# bytes of len { default -&gt;
+  //       case len ==# 0# of { 1# -&gt; &lt;original call&gt;; default -&gt;
+  //         letrec go acc i =
+  //           case i &lt;# len of { 1# -&gt;
+  //             case indexWord8Array# bytes i of w8 { default -&gt;
+  //               case chr# w8 of cw { default -&gt; &lt;step[accF,ch:=cw]&gt; } };
+  //             default -&gt; &lt;base[acc:=accF]&gt; }
+  //         in go acc0 0# } } }
+  // </pre>
+  //
+  // The step body is the consumer's {@code C#} arm with the character
+  // binder replaced by the unboxed digit and the self tail call replaced
+  // by the bumped recursive call; the base arm is the consumer's
+  // {@code []} arm with the accumulator replaced. Strictness parity holds
+  // by construction: {@code n} is forced exactly as the producer would
+  // force it before any byte is read. The {@code ==# 0#} slow leg keeps
+  // the original call (invalid/empty renders fall back exactly), so every
+  // refusal elsewhere in this section fails closed to the original loop.
+  // All synthesized closures carry exact free lists (JstgVerify rule 3).
+
+  /** Lexical scope threaded through the show-fold search. */
+  private static final class ShowScope {
+    final Map<String, Bind> lets = new HashMap<>();
+    final Map<String, Expr> caseScrut = new HashMap<>();
+    final Map<String, Rep> reps = new HashMap<>();
+    final Map<String, Ident> idents = new HashMap<>();
+    final Map<String, Integer> depth = new HashMap<>();
+    final Map<String, ShowConsumer> consumers = new HashMap<>();
+    final Set<String> taken;
+    final Set<String> topKeys;
+    int curDepth;
+
+    ShowScope(Set<String> taken, Set<String> topKeys) {
+      this.taken = taken;
+      this.topKeys = topKeys;
+    }
+  }
+
+  /** A recognized inlined show consumer loop. */
+  private record ShowConsumer(Bind bind, Closure cl, String accKey, String listKey,
+      String headKey, String tailKey, String chKey, Expr baseRhs, Expr stepRhs,
+      Set<String> freeKeys, Map<String, Integer> freeDepths) {}
+
+  /** An integer producer feeding a recognized consumer call. */
+  private record ShowProducer(Ident n) {}
+
+  private static Expr stripShowTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  private static Op showPrimop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static Lit showIntLit(long v) {
+    return new Lit("number", "int", Long.toString(v), null, null, null, null, null);
+  }
+
+  private static AltType primIntAlt() {
+    return new AltType("prim", 0, null, Rep.INT);
+  }
+
+  private static CaseE primDefaultCase(Expr scrut, Binder binder, Expr rhs) {
+    return new CaseE(scrut, binder,
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), rhs)));
+  }
+
+  private Ident showFresh(String base, ShowScope s) {
+    Ident id = freshLocalId(base, s.taken);
+    s.taken.add(id.key());
+    return id;
+  }
+
+  private static void showPut(Map<String, ?> map, String key, Object value,
+      List<Runnable> undo) {
+    @SuppressWarnings("unchecked")
+    Map<String, Object> m = (Map<String, Object>) map;
+    boolean had = m.containsKey(key);
+    Object old = m.get(key);
+    m.put(key, value);
+    undo.add(() -> {
+      if (had) {
+        m.put(key, old);
+      } else {
+        m.remove(key);
+      }
+    });
+  }
+
+  private void showPushBinder(ShowScope s, Binder b, List<Runnable> undo) {
+    showPut(s.reps, b.id().key(), singleRep(b), undo);
+    showPut(s.idents, b.id().key(), b.id(), undo);
+    showPut(s.depth, b.id().key(), s.curDepth, undo);
+  }
+
+  /** Recognize a {@code $sgo1}-shaped inlined show consumer. Null otherwise. */
+  private ShowConsumer matchShowConsumer(Bind b) {
+    boolean dbg = b.binder().id().name().contains("sgo");
+    if (!(b.rhs() instanceof Closure cl) || cl.args().size() != 2) {
+      if (dbg) System.err.println("DBG sgo: gate-args");
+      return null;
+    }
+    Rep accRep = singleRep(cl.args().get(0));
+    Rep listRep = singleRep(cl.args().get(1));
+    if (accRep == null || accRep.kind() != Rep.Kind.INT
+        || listRep == null || listRep.kind() != Rep.Kind.LIFTED) {
+      return null;
+    }
+    if (!"jumped-to".equals(cl.update()) && !"reentrant".equals(cl.update())) {
+      return null;
+    }
+    if (cl.typeReps() == null || cl.typeReps().size() != 1) {
+      return null;
+    }
+    String selfKey = b.binder().id().key();
+    String accKey = cl.args().get(0).id().key();
+    String listKey = cl.args().get(1).id().key();
+    Expr body = stripShowTicks(cl.body());
+    if (!(body instanceof CaseE lc) || !"alg".equals(lc.altType().t())) {
+      return null;
+    }
+    Expr scrut = stripShowTicks(lc.scrut());
+    if (!(scrut instanceof App sapp) || !sapp.args().isEmpty()
+        || !listKey.equals(sapp.fun().key())) {
+      return null;
+    }
+    if (lc.alts().size() != 2) {
+      return null;
+    }
+    Alt nilArm = null;
+    Alt consArm = null;
+    for (Alt a : lc.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && "[]".equals(a.con().name())
+          && "GHC.Internal.Types".equals(a.con().module()) && a.binders().isEmpty()) {
+        nilArm = a;
+      } else if ("data".equals(a.c()) && a.con() != null && ":".equals(a.con().name())
+          && "GHC.Internal.Types".equals(a.con().module()) && a.binders().size() == 2) {
+        consArm = a;
+      }
+    }
+    if (nilArm == null || consArm == null) {
+      return null;
+    }
+    Rep headRep = singleRep(consArm.binders().get(0));
+    Rep tailRep = singleRep(consArm.binders().get(1));
+    if (headRep == null || headRep.kind() != Rep.Kind.LIFTED
+        || tailRep == null || tailRep.kind() != Rep.Kind.LIFTED) {
+      return null;
+    }
+    String headKey = consArm.binders().get(0).id().key();
+    String tailKey = consArm.binders().get(1).id().key();
+    Expr consRhs = stripShowTicks(consArm.rhs());
+    if (!(consRhs instanceof CaseE hc) || hc.alts().size() != 1) {
+      return null;
+    }
+    Expr hscrut = stripShowTicks(hc.scrut());
+    if (!(hscrut instanceof App happ) || !happ.args().isEmpty()
+        || !headKey.equals(happ.fun().key())) {
+      return null;
+    }
+    Alt chArm = hc.alts().get(0);
+    if (!"data".equals(chArm.c()) || chArm.con() == null
+        || !"C#".equals(chArm.con().name())
+        || !"GHC.Internal.Types".equals(chArm.con().module())
+        || chArm.binders().size() != 1) {
+      return null;
+    }
+    String chKey = chArm.binders().get(0).id().key();
+    Expr stepRhs = chArm.rhs();
+    Expr baseRhs = nilArm.rhs();
+    // The step must tail-call the consumer exactly once; the base must
+    // never call it.
+    int selfCalls = countSelfCalls(stepRhs, selfKey);
+    if (selfCalls != 1 || countSelfCalls(baseRhs, selfKey) != 0) {
+      return null;
+    }
+    Set<String> freeKeys = new HashSet<>();
+    for (Ident f : cl.free()) {
+      if (!selfKey.equals(f.key())) {
+        freeKeys.add(f.key());
+      }
+    }
+    return new ShowConsumer(b, cl, accKey, listKey, headKey, tailKey, chKey,
+        baseRhs, stepRhs, Set.copyOf(freeKeys), Map.of());
+  }
+
+  private static int countSelfCalls(Expr e, String selfKey) {
+    if (e instanceof App app) {
+      return (app.fun() != null && selfKey.equals(app.fun().key())) ? 1 : 0;
+    }
+    if (e instanceof CaseE c) {
+      int n = countSelfCalls(c.scrut(), selfKey);
+      for (Alt a : c.alts()) {
+        n += countSelfCalls(a.rhs(), selfKey);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          n += countSelfCalls(cl.body(), selfKey);
+        }
+      }
+      return n + countSelfCalls(l.body(), selfKey);
+    }
+    if (e instanceof TickE t) {
+      return countSelfCalls(t.body(), selfKey);
+    }
+    return 0;
+  }
+
+  /** Resolve the list argument to a show producer application, if any. */
+  private ShowProducer resolveShowProducer(String listKey, ShowScope s) {
+    Expr src = s.caseScrut.get(listKey);
+    if (src == null) {
+      Bind b = s.lets.get(listKey);
+      if (b != null && b.rhs() instanceof Closure cl && cl.args().isEmpty()) {
+        src = stripShowTicks(cl.body());
+      }
+    } else {
+      src = stripShowTicks(src);
+    }
+    if (!(src instanceof App prod) || prod.fun() == null) {
+      return null;
+    }
+    String mod = prod.fun().module();
+    String name = prod.fun().name();
+    if ("GHC.Internal.Show".equals(mod) && "$w$cshowsPrec2".equals(name)
+        && prod.args().size() == 3
+        && prod.args().get(0) instanceof LitArg lz
+        && lz.lit() != null && "number".equals(lz.lit().kind())
+        && "int".equals(lz.lit().type()) && "0".equals(lz.lit().value())
+        && prod.args().get(1) instanceof VarArg n
+        && isShowNil(prod.args().get(2), s)) {
+      return new ShowProducer(n.id());
+    }
+    if ("GHC.Internal.Show".equals(mod) && "$fShowInteger_integerToString'".equals(name)
+        && prod.args().size() == 2
+        && prod.args().get(0) instanceof VarArg n2
+        && isShowNil(prod.args().get(1), s)) {
+      return new ShowProducer(n2.id());
+    }
+    return null;
+  }
+
+  private boolean isShowNil(Arg a, ShowScope s) {
+    if (!(a instanceof VarArg v)) {
+      return false;
+    }
+    if ("[]".equals(v.id().name()) && "GHC.Internal.Types".equals(v.id().module())) {
+      return true;
+    }
+    Bind b = s.lets.get(v.id().key());
+    return b != null && b.rhs() instanceof ConRhs cr
+        && "[]".equals(cr.con().name()) && cr.args().isEmpty();
+  }
+
+  /** Substitute atomic variables, stopping under shadowing binders. */
+  private Expr substShowVars(Expr e, Map<String, VarArg> sub, Set<String> keys) {
+    if (e instanceof App app) {
+      if (app.fun() != null && app.args().isEmpty() && sub.containsKey(app.fun().key())) {
+        VarArg to = sub.get(app.fun().key());
+        return new App(to.id(), List.of());
+      }
+      if (app.args().isEmpty()) {
+        return e;
+      }
+      List<Arg> nargs = new ArrayList<>(app.args().size());
+      boolean changed = false;
+      for (Arg a : app.args()) {
+        Arg na = substShowArg(a, sub, keys);
+        nargs.add(na);
+        changed |= na != a;
+      }
+      return changed ? new App(app.fun(), List.copyOf(nargs)) : e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = substShowVars(c.scrut(), sub, keys);
+      Set<String> inner = new HashSet<>(keys);
+      if (c.binder() != null) {
+        inner.remove(c.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> abound = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          abound.remove(bd.id().key());
+        }
+        Expr rhs = substShowVars(a.rhs(), sub, abound);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(keys);
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = substShowBind(b, sub, inner);
+        if (nb != b) {
+          changed = true;
+        }
+        binds.add(nb);
+        inner.remove(b.binder().id().key());
+        if (nb.rhs() instanceof Closure nc) {
+          for (Binder a : nc.args()) {
+            inner.remove(a.id().key());
+          }
+        }
+      }
+      Expr body = substShowVars(l.body(), sub, inner);
+      if (body != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = substShowVars(t.body(), sub, keys);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    if (e instanceof OpE o) {
+      List<Arg> nargs = new ArrayList<>(o.args().size());
+      boolean changed = false;
+      for (Arg a : o.args()) {
+        Arg na = substShowArg(a, sub, keys);
+        nargs.add(na);
+        changed |= na != a;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new OpE(o.op(), List.copyOf(nargs), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof ConE ce) {
+      List<Arg> nargs = new ArrayList<>(ce.args().size());
+      boolean changed = false;
+      for (Arg a : ce.args()) {
+        Arg na = substShowArg(a, sub, keys);
+        nargs.add(na);
+        changed |= na != a;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new ConE(ce.con(), List.copyOf(nargs), ce.argReps());
+    }
+    return e;
+  }
+
+  private Arg substShowArg(Arg a, Map<String, VarArg> sub, Set<String> keys) {
+    if (a instanceof VarArg v && keys.contains(v.id().key())
+        && sub.containsKey(v.id().key())) {
+      return sub.get(v.id().key());
+    }
+    return a;
+  }
+
+  private Bind substShowBind(Bind b, Map<String, VarArg> sub, Set<String> outer) {
+    if (b.rhs() instanceof Closure c) {
+      Set<String> inner = new HashSet<>(outer);
+      inner.remove(b.binder().id().key());
+      for (Binder a : c.args()) {
+        inner.remove(a.id().key());
+      }
+      Expr body = substShowVars(c.body(), sub, inner);
+      if (body == c.body()) {
+        return b;
+      }
+      return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+          c.args(), body, c.typeReps(), c.deadEnd()));
+    }
+    if (b.rhs() instanceof ConRhs cr) {
+      Set<String> inner = new HashSet<>(outer);
+      inner.remove(b.binder().id().key());
+      List<Arg> nargs = new ArrayList<>(cr.args().size());
+      boolean changed = false;
+      for (Arg a : cr.args()) {
+        Arg na = substShowArg(a, sub, inner);
+        nargs.add(na);
+        changed |= na != a;
+      }
+      if (!changed) {
+        return b;
+      }
+      return new Bind(b.binder(), new ConRhs(cr.ccs(), cr.con(), List.copyOf(nargs), cr.ticks()));
+    }
+    return b;
+  }
+
+  /** Free local-variable keys of an expression under the given binders. */
+  private static void freeShowArg(Arg a, Set<String> bound, Set<String> out) {
+    if (a instanceof VarArg v && v.id() != null && v.id().module() == null
+        && !bound.contains(v.id().key())) {
+      out.add(v.id().key());
+    }
+  }
+
+  private static void freeShowVars(Expr e, Set<String> bound, Set<String> out) {
+    if (e instanceof App app) {
+      if (app.fun() != null && app.fun().module() == null
+          && !bound.contains(app.fun().key())) {
+        out.add(app.fun().key());
+      }
+      for (Arg a : app.args()) {
+        freeShowArg(a, bound, out);
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg a : o.args()) {
+        freeShowArg(a, bound, out);
+      }
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg a : ce.args()) {
+        freeShowArg(a, bound, out);
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      freeShowVars(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      if (c.binder() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        Set<String> abound = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          abound.add(bd.id().key());
+        }
+        freeShowVars(a.rhs(), abound, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> cbound = new HashSet<>(inner);
+          cbound.add(b.binder().id().key());
+          for (Binder a : cl.args()) {
+            cbound.add(a.id().key());
+          }
+          freeShowVars(cl.body(), cbound, out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            freeShowArg(a, inner, out);
+          }
+        }
+        inner.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure nc) {
+          for (Binder a : nc.args()) {
+            inner.add(a.id().key());
+          }
+        }
+      }
+      freeShowVars(l.body(), inner, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      freeShowVars(t.body(), bound, out);
+    }
+  }
+
+  private static Set<String> freeShowKeys(Expr e) {
+    Set<String> out = new HashSet<>();
+    freeShowVars(e, new HashSet<>(), out);
+    return out;
+  }
+
+  /** Try to fuse one consumer call site. Null when the shape refuses. */
+  private Expr tryFuseShowCall(OptCtx ctx, App call, ShowScope s) {
+    ShowConsumer cd = s.consumers.get(call.fun().key());
+    if (cd == null || call.args() == null || call.args().size() != 2
+        || !s.lets.get(call.fun().key()).equals(cd.bind)) {
+      return null;
+    }
+    Arg accArg = call.args().get(0);
+    if (!(call.args().get(1) instanceof VarArg listArg)) {
+      return null;
+    }
+    boolean accOk = accArg instanceof LitArg la && la.lit() != null
+        && "number".equals(la.lit().kind()) && "int".equals(la.lit().type());
+    if (!accOk && accArg instanceof VarArg va) {
+      Rep r = s.reps.get(va.id().key());
+      accOk = r != null && r.kind() == Rep.Kind.INT;
+    }
+    if (!accOk) {
+      return null;
+    }
+    ShowProducer prod = resolveShowProducer(listArg.id().key(), s);
+    if (prod == null || !s.idents.containsKey(prod.n().key())) {
+      return null;
+    }
+    for (String fk : cd.freeKeys) {
+      Integer atDef = cd.freeDepths.get(fk);
+      if (!s.idents.containsKey(fk) || !atDef.equals(s.depth.get(fk))) {
+        return null;
+      }
+    }
+    return buildShowFused(ctx, cd, call, accArg, prod, s);
+  }
+
+  /** Build the fused byte-loop for a matched consumer call. Null on refusal. */
+  private Expr buildShowFused(OptCtx ctx, ShowConsumer cd, App call, Arg accArg,
+      ShowProducer prod, ShowScope s) {
+    String goKey = call.fun().key();
+    Ident nUse = s.idents.get(prod.n().key());
+    // Fresh loop skeleton.
+    Ident goId = showFresh("sff_go", s);
+    Binder goB = new Binder(goId, cd.cl().typeReps(), false);
+    Binder accF = new Binder(showFresh("sff_acc", s), List.of(Rep.INT), false);
+    Binder iF = new Binder(showFresh("sff_i", s), List.of(Rep.INT), false);
+    Binder bytesB = new Binder(showFresh("sff_b", s), List.of(Rep.UNLIFTED), false);
+    Binder lenB = new Binder(showFresh("sff_n", s), List.of(Rep.INT), false);
+    Binder nB = new Binder(showFresh("sff_v", s), List.of(Rep.LIFTED), false);
+    Binder w8B = new Binder(showFresh("sff_w8", s), List.of(Rep.INT), false);
+    Binder cwB = new Binder(showFresh("sff_c", s), List.of(Rep.WORD), false);
+    Binder i2B = new Binder(showFresh("sff_j", s), List.of(Rep.INT), false);
+    Binder tB = new Binder(showFresh("sff_t", s), List.of(Rep.INT), false);
+    Binder qB = new Binder(showFresh("sff_q", s), List.of(Rep.INT), false);
+    Map<String, VarArg> sub = Map.of(
+        cd.chKey(), new VarArg(cwB.id()),
+        cd.accKey(), new VarArg(accF.id()));
+    Set<String> liveKeys = Set.of(cd.chKey(), cd.accKey());
+    // Rewrite the step: substitute, replace the self call, drop seq cases.
+    Expr step1 = substShowVars(cd.stepRhs(), sub, new HashSet<>(liveKeys));
+    List<App> selfCalls = new ArrayList<>();
+    collectSelfCalls(step1, goKey, selfCalls);
+    if (selfCalls.size() != 1) {
+      return null;
+    }
+    App self = selfCalls.get(0);
+    if (self.args() == null || self.args().size() != 2
+        || !(self.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    Arg a0 = self.args().get(0);
+    if (!(a0 instanceof VarArg) && !(a0 instanceof LitArg)) {
+      return null;
+    }
+    Expr recCall = new App(goId, List.of(a0, new VarArg(i2B.id())));
+    Expr bump = new CaseE(
+        new OpE(showPrimop("+#"),
+            List.of(new VarArg(iF.id()), new LitArg(showIntLit(1))),
+            List.of(Rep.INT), null),
+        i2B, primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), recCall)));
+    Expr step2 = replaceShowNode(step1, self, bump);
+    if (step2 == null) {
+      return null;
+    }
+    Expr step3 = dropShowSeqs(step2, cd);
+    Set<String> stepFree = freeShowKeys(step3);
+    if (stepFree.contains(cd.headKey()) || stepFree.contains(cd.tailKey())
+        || stepFree.contains(cd.chKey()) || stepFree.contains(cd.accKey())
+        || stepFree.contains(goKey)) {
+      return null;
+    }
+    if (hasShowCall(step3, goKey)) {
+      return null;
+    }
+    // Rewrite the base arm.
+    Expr base1 = substShowVars(cd.baseRhs(), sub, new HashSet<>(liveKeys));
+    if (countSelfCalls(base1, goKey) != 0) {
+      return null;
+    }
+    Set<String> baseFree = freeShowKeys(base1);
+    if (baseFree.contains(cd.listKey()) || baseFree.contains(cd.headKey())
+        || baseFree.contains(cd.tailKey()) || baseFree.contains(cd.chKey())) {
+      return null;
+    }
+    // char step: w8 = indexWord8ArrayAsInt# bytes i; cw = chr# w8. The
+    // AsInt reader keeps the byte on the int lane this backend's chr#
+    // spec takes (INT argument, WORD result), matching the frontend
+    // chr# shape (int argument, word result and binder).
+    Expr idxStep = new CaseE(
+        new OpE(showPrimop("indexWord8ArrayAsInt#"),
+            List.of(new VarArg(bytesB.id()), new VarArg(iF.id())),
+            List.of(Rep.INT), null),
+        w8B, primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new CaseE(
+                new OpE(showPrimop("chr#"), List.of(new VarArg(w8B.id())),
+                    List.of(Rep.WORD), null),
+                cwB, new AltType("prim", 0, null, Rep.WORD),
+                List.of(new Alt("default", null, null, List.of(), step3))))));
+    Expr loopBody = new CaseE(
+        new OpE(showPrimop("<#"),
+            List.of(new VarArg(iF.id()), new VarArg(lenB.id())),
+            List.of(Rep.INT), null),
+        tB, primIntAlt(),
+        List.of(
+            new Alt("lit", null, showIntLit(1), List.of(), idxStep),
+            new Alt("default", null, null, List.of(), base1)));
+    List<Ident> goFree = new ArrayList<>();
+    // Recursive closures capture themselves (mirrors the consumer's free
+    // list, which names the consumer first); JstgVerify rule 3 and the
+    // loopFree accounting below both expect the self key here.
+    goFree.add(goId);
+    goFree.add(bytesB.id());
+    goFree.add(lenB.id());
+    for (String fk : cd.freeKeys()) {
+      goFree.add(s.idents.get(fk));
+    }
+    Closure goCl = new Closure(cd.cl().update(), cd.cl().ccs(), List.copyOf(goFree),
+        List.of(accF, iF), loopBody, cd.cl().typeReps(), cd.cl().deadEnd());
+    Set<String> loopFree = freeShowKeys(loopBody);
+    loopFree.remove(accF.id().key());
+    loopFree.remove(iF.id().key());
+    loopFree.remove(goId.key());
+    loopFree.remove(bytesB.id().key());
+    loopFree.remove(lenB.id().key());
+    if (!cd.freeKeys().containsAll(loopFree)) {
+      return null;
+    }
+    // Entry: force n, render bytes, empty means the slow leg. The render
+    // buffer is unlifted, so no heap thunk may bind it: a 0-arg updatable
+    // closure with an unlifted primop tail is refused by Admission's
+    // heap-thunk rule (and a 0-arg reentrant value binding is refused
+    // too). GHC STG case-binds unlifted values, so the fused entry cases
+    // on the primop directly. Strictness parity holds: the old let was
+    // unconditionally forced by the sizeofByteArray# scrutinee below,
+    // exactly where this case forces it.
+    Expr tail = new App(nUse, List.of());
+    Expr loopCall = new App(goId, List.of(accArg, new LitArg(showIntLit(0))));
+    Expr loopLet = new LetE(true, true, List.of(new Bind(goB, goCl)), loopCall);
+    Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), call);
+    Alt fastArm = new Alt("default", null, null, List.of(), loopLet);
+    Expr emptyTest = new CaseE(
+        new OpE(showPrimop("==#"),
+            List.of(new VarArg(lenB.id()), new LitArg(showIntLit(0))),
+            List.of(Rep.INT), null),
+        qB, primIntAlt(), List.of(slowArm, fastArm));
+    Alt lenArm = new Alt("default", null, null, List.of(), emptyTest);
+    Expr lenCase = new CaseE(
+        new OpE(showPrimop("sizeofByteArray#"), List.of(new VarArg(bytesB.id())),
+            List.of(Rep.INT), null),
+        lenB, primIntAlt(), List.of(lenArm));
+    Expr bytesCase = new CaseE(
+        new OpE(showPrimop("integerToStringBytes#"), List.of(new VarArg(nUse)),
+            List.of(Rep.UNLIFTED), null),
+        bytesB, new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), lenCase)));
+    Expr fused = new CaseE(tail, nB,
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), bytesCase)));
+    ctx.recordRewrite(NAME, "show-fold");
+    return fused;
+  }
+
+  private static void collectSelfCalls(Expr e, String selfKey, List<App> out) {
+    if (e instanceof App app) {
+      if (app.fun() != null && selfKey.equals(app.fun().key())) {
+        out.add(app);
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectSelfCalls(c.scrut(), selfKey, out);
+      for (Alt a : c.alts()) {
+        collectSelfCalls(a.rhs(), selfKey, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectSelfCalls(cl.body(), selfKey, out);
+        }
+      }
+      collectSelfCalls(l.body(), selfKey, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectSelfCalls(t.body(), selfKey, out);
+    }
+  }
+
+  private static boolean hasShowCall(Expr e, String key) {
+    List<App> out = new ArrayList<>();
+    collectSelfCalls(e, key, out);
+    return !out.isEmpty();
+  }
+
+  private static Expr replaceShowNode(Expr e, App target, Expr with) {
+    if (e == target) {
+      return with;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = replaceShowNode(c.scrut(), target, with);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = replaceShowNode(a.rhs(), target, with);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr body = replaceShowNode(cl.body(), target, with);
+          if (body != cl.body()) {
+            changed = true;
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+      }
+      Expr body = replaceShowNode(l.body(), target, with);
+      if (body != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = replaceShowNode(t.body(), target, with);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Drop no-op {@code case v of w { default -&gt; rhs }} re-forcing
+   * already-evaluated pattern binders (the {@code case ys of} seq), so the
+   * fused loop carries no list references. Only drops when the case binds
+   * nothing used elsewhere.
+   */
+  private Expr dropShowSeqs(Expr e, ShowConsumer cd) {
+    if (e instanceof CaseE c && c.alts().size() == 1) {
+      Alt a = c.alts().get(0);
+      Expr scrut = stripShowTicks(c.scrut());
+      if ("default".equals(a.c()) && a.binders().isEmpty() && c.binder() != null
+          && scrut instanceof App sv && sv.args().isEmpty()
+          && (sv.fun().key().equals(cd.headKey())
+              || sv.fun().key().equals(cd.tailKey()))) {
+        Expr rhs = dropShowSeqs(a.rhs(), cd);
+        Set<String> used = freeShowKeys(rhs);
+        if (!used.contains(c.binder().id().key())) {
+          return rhs;
+        }
+      }
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = dropShowSeqs(c.scrut(), cd);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = dropShowSeqs(a.rhs(), cd);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr body = dropShowSeqs(cl.body(), cd);
+          if (body != cl.body()) {
+            changed = true;
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+      }
+      Expr body = dropShowSeqs(l.body(), cd);
+      if (body != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = dropShowSeqs(t.body(), cd);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  private Expr fuseShowFold(OptCtx ctx, Closure top, Expr body, Set<String> topKeys) {
+    Set<String> taken = new HashSet<>(topKeys);
+    collectExprKeys(body, taken);
+    ShowScope s = new ShowScope(taken, topKeys);
+    // The top closure's formals dominate the whole body. The scope is
+    // discarded with the traversal, so no undo entries are needed.
+    List<Runnable> argUndo = new ArrayList<>();
+    for (Binder a : top.args()) {
+      showPushBinder(s, a, argUndo);
+    }
+    return fuseShowRec(ctx, body, s);
+  }
+
+  private Expr fuseShowRec(OptCtx ctx, Expr e, ShowScope s) {
+    if (e instanceof App app) {
+      if (app.fun() != null && s.consumers.containsKey(app.fun().key())) {
+        Expr fused = tryFuseShowCall(ctx, app, s);
+        if (fused != null) {
+          return fused;
+        }
+      }
+      return e;
+    }
+    if (e instanceof LetE l) {
+      List<Runnable> undo = new ArrayList<>();
+      s.curDepth++;
+      try {
+        if (l.rec()) {
+          for (Bind b : l.binds()) {
+            showPut(s.lets, b.binder().id().key(), b, undo);
+            showPushBinder(s, b.binder(), undo);
+          }
+        }
+        List<Bind> binds = new ArrayList<>();
+        boolean changed = false;
+        for (Bind b : l.binds()) {
+          if (!l.rec()) {
+            showPut(s.lets, b.binder().id().key(), b, undo);
+            showPushBinder(s, b.binder(), undo);
+          }
+          ShowConsumer cd = matchShowConsumer(b);
+          if (cd != null) {
+            ctx.recordMatch(NAME, "show-fold-candidate");
+            Map<String, Integer> fd = new HashMap<>();
+            for (String fk : cd.freeKeys()) {
+              fd.put(fk, s.depth.getOrDefault(fk, -1));
+            }
+            showPut(s.consumers, b.binder().id().key(),
+                new ShowConsumer(cd.bind(), cd.cl(), cd.accKey(), cd.listKey(),
+                    cd.headKey(), cd.tailKey(), cd.chKey(), cd.baseRhs(),
+                    cd.stepRhs(), cd.freeKeys(), Map.copyOf(fd)),
+                undo);
+          }
+          Bind nb = b;
+          if (b.rhs() instanceof Closure c) {
+            List<Runnable> argUndo = new ArrayList<>();
+            for (Binder a : c.args()) {
+              showPushBinder(s, a, argUndo);
+            }
+            try {
+              Expr nbody = fuseShowRec(ctx, c.body(), s);
+              if (nbody != c.body()) {
+                changed = true;
+                nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                    c.args(), nbody, c.typeReps(), c.deadEnd()));
+              }
+            } finally {
+              for (int i = argUndo.size() - 1; i >= 0; i--) {
+                argUndo.get(i).run();
+              }
+            }
+          }
+          binds.add(nb);
+        }
+        Expr nbody = fuseShowRec(ctx, l.body(), s);
+        if (nbody != l.body()) {
+          changed = true;
+        }
+        if (!changed) {
+          return e;
+        }
+        return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), nbody);
+      } finally {
+        for (int i = undo.size() - 1; i >= 0; i--) {
+          undo.get(i).run();
+        }
+        s.curDepth--;
+      }
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = fuseShowRec(ctx, c.scrut(), s);
+      List<Runnable> undo = new ArrayList<>();
+      s.curDepth++;
+      try {
+        if (c.binder() != null) {
+          showPushBinder(s, c.binder(), undo);
+          showPut(s.caseScrut, c.binder().id().key(), c.scrut(), undo);
+        }
+        List<Alt> alts = new ArrayList<>();
+        boolean changed = scrut != c.scrut();
+        for (Alt a : c.alts()) {
+          List<Runnable> altUndo = new ArrayList<>();
+          for (Binder bd : a.binders()) {
+            showPushBinder(s, bd, altUndo);
+          }
+          try {
+            Expr rhs = fuseShowRec(ctx, a.rhs(), s);
+            if (rhs != a.rhs()) {
+              changed = true;
+            }
+            alts.add(rhs == a.rhs() ? a
+                : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+          } finally {
+            for (int i = altUndo.size() - 1; i >= 0; i--) {
+              altUndo.get(i).run();
+            }
+          }
+        }
+        if (!changed) {
+          return scrut == c.scrut() ? e : new CaseE(scrut, c.binder(),
+              c.altType(), List.copyOf(alts));
+        }
+        return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+      } finally {
+        for (int i = undo.size() - 1; i >= 0; i--) {
+          undo.get(i).run();
+        }
+        s.curDepth--;
+      }
+    }
+    if (e instanceof TickE t) {
+      Expr body = fuseShowRec(ctx, t.body(), s);
+      return body == t.body() ? e : new TickE(t.tick(), body);
+    }
+    return e;
   }
 }

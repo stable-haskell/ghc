@@ -180,6 +180,47 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup integerMod failed at round " + i);
       }
       checksum += BigNatOps.integerShowLength(modR);
+      // W28F-2: $jvmDirect register-helper training over the same pair
+      // (past the C2 threshold alongside the eager legs above): direct
+      // add/sub/mul/mod/toInt must answer the exact eager value, and the
+      // zero-divisor legs must refuse (null) like the eager divZero path.
+      Con addD = BigNatOps.integerAddDirect(f, ma, mb);
+      Con subD = BigNatOps.integerSubDirect(f, ma, mb);
+      Con mulD = BigNatOps.integerMulDirect(f, ma, mb);
+      Con modD = BigNatOps.integerModDirect(f, ma, mb);
+      if (addD == null || subD == null || mulD == null || modD == null) {
+        throw new IllegalStateException("warmup integerDirect refused at round " + i);
+      }
+      if (!BigNatOps.integerAdd(f, ma, mb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], addD)) {
+        throw new IllegalStateException("warmup integerAddDirect mismatch at round " + i);
+      }
+      if (!BigNatOps.integerSub(f, ma, mb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], subD)) {
+        throw new IllegalStateException("warmup integerSubDirect mismatch at round " + i);
+      }
+      if (!BigNatOps.integerMul(f, ma, mb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], mulD)) {
+        throw new IllegalStateException("warmup integerMulDirect mismatch at round " + i);
+      }
+      if (!conEquals(modR, modD)) {
+        throw new IllegalStateException("warmup integerModDirect mismatch at round " + i);
+      }
+      if (!BigNatOps.integerToInt(f, ma)) {
+        throw new IllegalStateException("warmup integerToInt refused at round " + i);
+      }
+      long eagerToInt = f.w[0];
+      long directToInt = BigNatOps.integerToIntDirect(f, ma);
+      if (f.jvmDirectAbort || eagerToInt != directToInt) {
+        throw new IllegalStateException("warmup integerToIntDirect mismatch at round " + i);
+      }
+      f.jvmDirectAbort = false;
+      if (BigNatOps.integerModDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null
+          || BigNatOps.integerQuotDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null
+          || BigNatOps.integerRemDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null) {
+        throw new IllegalStateException("warmup integerDirect zero divisor answered at " + i);
+      }
+      checksum += addD.info.tag + subD.info.tag * 3 + mulD.info.tag * 7 + directToInt;
       Con n = ints[(i + 2) & 3];
       long len = BigNatOps.integerShowLength(n);
       if (len <= 0) {
@@ -241,6 +282,26 @@ public final class AotWarmupMain {
       throw new IllegalStateException("BigNatOps warmup checksum is zero");
     }
     return 1;
+  }
+
+  /**
+   * W28F-2: exact value equality of two evaluated {@code Integer}
+   * {@link Con}s (same constructor tag and same payload: {@code w0} for
+   * {@code IS}, unsigned magnitude for {@code IP}/{@code IN}).
+   */
+  private static boolean conEquals(Con x, Con y) {
+    if (x == null || y == null || x.info == null || y.info == null
+        || x.info.tag != y.info.tag) {
+      return false;
+    }
+    if (x instanceof Con.W1 wx && y instanceof Con.W1 wy) {
+      return wx.w0 == wy.w0;
+    }
+    if (x instanceof Con.R1 rx && y instanceof Con.R1 ry
+        && rx.r0 instanceof ByteArray bx && ry.r0 instanceof ByteArray by) {
+      return BigNatOps.toBigInteger(bx).equals(BigNatOps.toBigInteger(by));
+    }
+    return false;
   }
 
   public static void main(String[] argv) {

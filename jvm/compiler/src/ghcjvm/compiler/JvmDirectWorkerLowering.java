@@ -228,6 +228,49 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W28F-2: external Integer workers admitted as total edges inside
+   * {@code $jvmDirect} speculation ({@code bignum-arith-show:arith}:
+   * {@code Main.$wlimb} calls {@code integerMul}/{@code integerAdd}, the
+   * lifted arith-kernel {@code $wgo} loop calls
+   * {@code integerMul}/{@code integerAdd}/{@code integerMod} plus
+   * {@code integerToInt#} in scrutinee position, and the divisor-zero
+   * guard calls {@code divZeroError}).
+   *
+   * <p>The emitter routes these to the {@link ghcjvm.rts.BigNatOps}
+   * register helpers (null answer aborts to the eager path, which forces
+   * and raises exactly), so the analysis treats them as pure with the
+   * declared lanes: two lifted arguments to a lifted {@code Integer} for
+   * the binary workers, one lifted argument to an {@code Int#} word for
+   * {@code integerToInt#}. {@code divZeroError} (a zero-argument external
+   * thunk) is a deopt edge with a lifted lane: the caller stays admitted
+   * and the emitter aborts before the call, so the eager machine raises
+   * exactly. Every other unknown/foreign target still refuses the caller.
+   */
+  private static final String BIGNUM_INTEGER_MOD = "GHC.Internal.Bignum.Integer";
+  private static final String BIGNUM_REAL_MOD = "GHC.Internal.Real";
+
+  static boolean isBignumDirectCall(Ident fun) {
+    if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
+      return false;
+    }
+    return switch (fun.name()) {
+      case "integerAdd", "integerSub", "integerMul", "integerMod", "integerQuot", "integerRem" ->
+        true;
+      default -> false;
+    };
+  }
+
+  static boolean isBignumToIntCall(Ident fun) {
+    return fun != null && BIGNUM_INTEGER_MOD.equals(fun.module())
+        && "integerToInt#".equals(fun.name());
+  }
+
+  static boolean isDivZeroCall(Ident fun) {
+    return fun != null && BIGNUM_REAL_MOD.equals(fun.module())
+        && "divZeroError".equals(fun.name());
+  }
+
+  /**
    * W24: whether a constructor shape is built inline by the {@code
    * $jvmDirect} emitter (every flat shape; {@code N} stays on the eager
    * path, mirroring the {@code $pure} {@code fixedShape} rule).
@@ -2101,6 +2144,19 @@ final class JvmDirectWorkerLowering {
       if (e instanceof App app && all.containsKey(resolve(app.fun().key()))) {
         return resultRep(all.get(resolve(app.fun().key())));
       }
+      // W28F-2: declared lanes of the admitted external Integer workers
+      // (mirrors the register-helper contract in appRef above).
+      if (e instanceof App app2) {
+        if (isBignumDirectCall(app2.fun())) {
+          return Rep.LIFTED;
+        }
+        if (isBignumToIntCall(app2.fun())) {
+          return Rep.INT;
+        }
+        if (isDivZeroCall(app2.fun()) && app2.args().isEmpty()) {
+          return Rep.LIFTED;
+        }
+      }
       if (e instanceof CaseE c) {
         if (c.altType() != null && "multi".equals(c.altType().t())) {
           return multiLane(c, scope);
@@ -2401,7 +2457,48 @@ final class JvmDirectWorkerLowering {
       return got != null && got.isRef();
     }
 
+    /**
+     * W28F-2: argument lanes of an admitted external Integer worker: every
+     * argument is an atomic lifted {@code Integer} reference (exactly the
+     * shape the register helpers peek). Anything else refuses fail-closed.
+     */
+    boolean bignumDirectArgs(App app, Map<String, Rep> scope) {
+      int want = isBignumToIntCall(app.fun()) ? 1 : 2;
+      if (app.args() == null || app.args().size() != want) {
+        if (traceArmed) {
+          System.err.println("W24WHY bignum " + app.fun().name() + " arity got="
+              + (app.args() == null ? -1 : app.args().size()) + " want=" + want);
+        }
+        return false;
+      }
+      for (int i = 0; i < app.args().size(); i++) {
+        Arg a = app.args().get(i);
+        if (!(a instanceof VarArg)) {
+          if (traceArmed) {
+            System.err.println("W24WHY bignum " + app.fun().name() + " arg" + i + " non-var");
+          }
+          return false;
+        }
+        Rep r = argRep(a, scope);
+        if (r == null || r.kind() != Rep.Kind.LIFTED) {
+          if (traceArmed) {
+            System.err.println("W24WHY bignum " + app.fun().name() + " arg" + i + " lane=" + r);
+          }
+          return false;
+        }
+      }
+      return true;
+    }
+
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
+      // W28F-2: admitted external Integer workers (pure by the register
+      // helper contract) and the divZeroError deopt edge.
+      if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())) {
+        return bignumDirectArgs(app, scope);
+      }
+      if (isDivZeroCall(app.fun())) {
+        return app.args().isEmpty();
+      }
       String key = resolve(app.fun().key());
       if (scope.containsKey(key)) {
         if (traceArmed) {
@@ -3023,6 +3120,12 @@ final class JvmDirectWorkerLowering {
   private static final MethodTypeDesc MT_FIBER_J_J =
       MethodTypeDesc.of(CD_long, CD_FIBER, CD_long);
   private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  /** W28F-2: {@code $jvmDirect} Integer register helpers (see section contract). */
+  private static final ClassDesc CD_BIGNATOPS = ClassDesc.of("ghcjvm.rts.BigNatOps");
+  private static final MethodTypeDesc MT_BIGNUM_DIRECT =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_BIGNUM_TOINT =
+      MethodTypeDesc.of(CD_long, CD_FIBER, CD_Object);
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   private static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
@@ -3603,11 +3706,85 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W28F-2: call an admitted external Integer worker through its
+     * {@code BigNatOps} register helper. The helper answers a fresh
+     * canonical {@code Con} (or {@code null} on unevaluated/invalid input
+     * or a zero divisor); a null answer aborts to the shared block so the
+     * eager path forces and raises exactly. The helper accumulates its
+     * own commit charge, so the worker writes zero fiber registers here.
+     * In tail position the answered value is the worker result.
+     */
+    void bignumDirect(App app, boolean tail) throws Codegen.Failure {
+      String method = switch (app.fun().name()) {
+        case "integerAdd" -> "integerAddDirect";
+        case "integerSub" -> "integerSubDirect";
+        case "integerMul" -> "integerMulDirect";
+        case "integerMod" -> "integerModDirect";
+        case "integerQuot" -> "integerQuotDirect";
+        case "integerRem" -> "integerRemDirect";
+        default -> throw new Codegen.Failure("jvmDirect: bad bignum call " + app.fun());
+      };
+      if (app.args() == null || app.args().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: bignum arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      loadArg(app.args().get(1));
+      m.cb.invokestatic(CD_BIGNATOPS, method, MT_BIGNUM_DIRECT);
+      // W24c: the null check continues emission (binds the ok label for
+      // the fall-through), exactly like the fellow-worker flag check, so
+      // scrutinee-spine calls keep every dispatch label live.
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("bignum-direct", ok, branchLive);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
+     * W28F-2: call {@code integerToInt#} through its register helper. An
+     * invalid peek aborts inside the helper (flag set, {@code 0L}
+     * answered); the flag propagation below unwinds exactly like a
+     * post-call abort check, so the eager path forces exactly.
+     */
+    void bignumToInt(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: integerToInt# arity mismatch");
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      m.cb.invokestatic(CD_BIGNATOPS, "integerToIntDirect", MT_BIGNUM_TOINT);
+      flagPropagate(Rep.INT);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
      * W24b: non-tail call to a same-module worker ({@code $jvmDirect}
      * with {@code depth - 1}, or plain {@code $pure} for total leaves).
      * Known-but-unadmitted targets deoptimize before the call.
      */
     void callValue(App app) throws Codegen.Failure {
+      if (isBignumDirectCall(app.fun())) {
+        bignumDirect(app, false);
+        return;
+      }
+      if (isBignumToIntCall(app.fun())) {
+        bignumToInt(app, false);
+        return;
+      }
+      if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
+        deoptCall(app);
+        return;
+      }
       String callee = ctx.resolveKey(app.fun().key());
       JRecTarget t = ctx.recTarget(callee);
       if (t == null) {
@@ -3648,6 +3825,18 @@ final class JvmDirectWorkerLowering {
      * through the already-set flag.
      */
     void callTail(App app) throws Codegen.Failure {
+      if (isBignumDirectCall(app.fun())) {
+        bignumDirect(app, true);
+        return;
+      }
+      if (isBignumToIntCall(app.fun())) {
+        bignumToInt(app, true);
+        return;
+      }
+      if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
+        deoptCall(app);
+        return;
+      }
       String callee = ctx.resolveKey(app.fun().key());
       JRecTarget t = ctx.recTarget(callee);
       if (t == null) {

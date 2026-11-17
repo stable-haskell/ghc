@@ -63,8 +63,8 @@ public final class BigNatOps {
    * {@code integer-divmod} and {@code tail-sum:integer-tail} have zero
    * regression; only shapes with {@code max(nA, nB) >= 32} (mul/sqr, both
    * sides {@code >= 16}), {@code nDen >= 32 && nNum >= nDen} (quot/rem),
-   * {@code mn >= 32} (powMod), and {@code eff >= 32} (show) take the
-   * {@link BigInteger} leg. 100% pure JDK ({@link #toBigInteger} /
+   * and {@code mn >= 32} (powMod) take the {@link BigInteger} leg
+   * (show uses {@link #BIGINTEGER_SHOW_CROSSOVER}). 100% pure JDK ({@link #toBigInteger} /
    * {@link #fromBigInteger} below), zero {@code libgmp}/native FFI
    * (INV-FFI-001).
    */
@@ -72,7 +72,18 @@ public final class BigNatOps {
   private static final int BIGINTEGER_MUL_MIN_BOTH = 16;
   private static final int BIGINTEGER_QUOTREM_CROSSOVER = 32;
   private static final int BIGINTEGER_POWMOD_CROSSOVER = 32;
-  private static final int BIGINTEGER_SHOW_CROSSOVER = 32;
+  /**
+   * W28F-2: pure-64-bit-limb D&amp;C show crossover. JFR on
+   * {@code bignum-arith-show:show} showed {@code BigInteger.smallToString}
+   * (32-bit {@code MutableBigInteger.divideMagnitude}) losing to the
+   * 64-bit {@code long[]} {@code 10^(19*2^k)} D&amp;C renderer
+   * ({@code SHOW_LIMB_CAP}) below 256 limbs, so {@code < 256}-limb shapes
+   * (including the 64-limb {@code showKernel}) stay on the fast D&amp;C
+   * legs ({@link #decimalStringFromMag}, {@link #decimalBytesFromMag})
+   * while wider shapes (e.g. the {@code sentinel-t22671} 16,385 limbs)
+   * ride {@link BigInteger}.
+   */
+  private static final int BIGINTEGER_SHOW_CROSSOVER = 256;
 
   /**
    * W11-2: maximum effective 64-bit limbs rendered by the limb-direct
@@ -4775,6 +4786,12 @@ public final class BigNatOps {
    * field-width math on every allocation.
    */
   private static void chargeCon(Fiber f, Info info) {
+    // W28F-2: a null fiber is the $jvmDirect register-helper convention (no
+    // immediate charge; the helper accumulates into f.jvmDirectCharge
+    // itself, exactly once per fresh constructor, like the eager path).
+    if (f == null) {
+      return;
+    }
     if (info != null && info.hasSemanticFieldReps()) {
       AllocationCharge.chargeAfterSuccess(f, info.chargeBytes);
     }
@@ -4818,6 +4835,13 @@ public final class BigNatOps {
    * inclusive), else {@code IP}/{@code IN} over the canonical magnitude.
    */
   public static Con packInteger(Fiber f, BigInteger val, Info infoIS, Info infoIP, Info infoIN) {
+    // W28F-2: publish link-current Integer Infos for the $jvmDirect
+    // register helpers (one volatile read once warm; every fresh-Integer
+    // path funnels through here or packSignedLimbs, so the helpers'
+    // cache is primed by ordinary eager execution).
+    if (DIRECT_IS == null) {
+      cacheIntegerInfos(infoIS, infoIP, infoIN);
+    }
     if (val.bitLength() <= 63) {
       return boxIS(f, val.longValue(), infoIS);
     }
@@ -5274,6 +5298,10 @@ public final class BigNatOps {
    */
   private static Con packSignedLimbs(Fiber f, int sign, long[] mag,
       Info infoIS, Info infoIP, Info infoIN) {
+    // W28F-2: same $jvmDirect Info-cache priming as packInteger (see above).
+    if (DIRECT_IS == null) {
+      cacheIntegerInfos(infoIS, infoIP, infoIN);
+    }
     int eff = mag.length;
     while (eff > 0 && mag[eff - 1] == 0L) {
       eff--;
@@ -8596,13 +8624,14 @@ public final class BigNatOps {
 
   /**
    * W11-2: decimal rendering of a trimmed unsigned magnitude. Base case uses
-   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; 16..31-limb magnitudes
+   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; 16..255-limb magnitudes
    * split via precomputed {@code 10^(19*2^k)} powers and Knuth-D (no
    * {@code BigInteger}, no {@code Long.toString}).
-   * W28F: {@code >= 32}-limb magnitudes (e.g. the 64-limb 4096-bit
-   * {@code showKernel} and the 16,385-limb sentinel) ride the intrinsified
-   * {@link BigInteger#toString} leg above, which beats D&amp;C there while
-   * staying bit-identical (verified for 4096-bit and 1,048,576-bit).
+   * W28F-2: only {@code > 256}-limb magnitudes (e.g. the 16,385-limb
+   * sentinel) ride the intrinsified {@link BigInteger#toString} leg above,
+   * which beats D&amp;C there while staying bit-identical (verified for
+   * 16,385 limbs); the 64-limb 4096-bit {@code showKernel} stays on the
+   * faster D&amp;C leg.
    */
   static String decimalStringFromMag(long[] mag) {
     int eff = mag.length;
@@ -8622,8 +8651,8 @@ public final class BigNatOps {
 
   /**
    * W11-2: ASCII decimal bytes of a trimmed magnitude (no intermediate
-   * String). W28F: same {@code >= 32}-limb {@link BigInteger} crossover as
-   * {@link #decimalStringFromMag} (the 64-limb {@code showKernel} path).
+   * String). W28F-2: same {@code > 256}-limb {@link BigInteger} crossover
+   * as {@link #decimalStringFromMag}.
    */
   static byte[] decimalBytesFromMag(long[] mag) {
     int eff = mag.length;
@@ -8867,5 +8896,371 @@ public final class BigNatOps {
     }
     f.r[0] = tail;
     return true;
+  }
+
+  // ---------------- W28F-2 $jvmDirect Integer register helpers ----------------
+  //
+  // Direct (non-fiber-register) variants of the {@code integerAdd/Sub/Mul/
+  // Mod/Quot/Rem/ToInt} workers for {@code $jvmDirect} structured-recursion
+  // speculation over {@code bignum-arith-show:arith} ({@code Main.$wlimb}
+  // and the lifted arith-kernel {@code $wgo} loop, 32 rounds of
+  // {@code integerMul/Add/Mod} plus {@code integerToInt#} per iteration).
+  //
+  // <p>Contract (mirrors the eager workers exactly, verified by differential
+  // tests): each helper peeks (never forces) its operands with
+  // {@link #unwrapEvaluatedCon}; a {@code null} (unevaluated thunk),
+  // invalid (non-canonical/wrong-tag), or unresolvable-constructor
+  // (link-current {@code IS}/{@code IP}/{@code IN} unavailable) operand
+  // answers {@code null} so the worker aborts to the eager path, which
+  // forces/raises exactly. A zero divisor answers {@code null} (the eager
+  // path raises {@code divZeroError}). Results are fresh canonical
+  // {@code Con}s (the {@code isSmallVsWide} {@code rem == a} identity is
+  // returned uncharged, exactly like {@code fastModReturnA}); the helper
+  // writes zero fiber registers ({@code f.r}/{@code f.w} untouched) and
+  // accumulates exactly one constructor charge into
+  // {@code f.jvmDirectCharge} per fresh result (flushed once on commit by
+  // the entry bridge; discarded on abort so the eager re-execution charges
+  // exactly once). Binary helpers take no {@code Info} arguments: the
+  // {@code IS}/{@code IP}/{@code IN} descriptors resolve operand-first
+  // (always link-current) with a static fallback published by ordinary
+  // eager construction ({@link #cacheIntegerInfos}, primed from
+  // {@link #packInteger} and {@link #packSignedLimbs}; tags and charges
+  // are link-invariant, and any gap fails closed to the eager path).
+  //
+  // <p>The arithmetic cores are shared with the eager workers (called with
+  // a null fiber, which {@link #chargeCon} treats as "no immediate
+  // charge"); only the commit/charge seam and the {@code Info} supply
+  // differ, so overflow, sign, canonicality, and fallback behavior cannot
+  // diverge.
+
+  /** Link-current {@code IS}/{@code IP}/{@code IN} fallback for the helpers. */
+  private static volatile Info DIRECT_IS;
+  private static volatile Info DIRECT_IP;
+  private static volatile Info DIRECT_IN;
+
+  /**
+   * Publish Integer constructor Infos for the register helpers. Called
+   * from {@link #packInteger} and {@link #packSignedLimbs} on the eager
+   * path; idempotent and benign under races (same descriptors win).
+   */
+  public static void cacheIntegerInfos(Info is, Info ip, Info in) {
+    if (is != null && ip != null && in != null) {
+      DIRECT_IS = is;
+      DIRECT_IP = ip;
+      DIRECT_IN = in;
+    }
+  }
+
+  /** Resolve the tag-{@code t} constructor: operand-first, cache fallback. */
+  private static Info directInfo(Con ca, Con cb, int t) {
+    if (ca != null && ca.info != null && ca.info.tag == t) {
+      return ca.info;
+    }
+    if (cb != null && cb.info != null && cb.info.tag == t) {
+      return cb.info;
+    }
+    return t == 1 ? DIRECT_IS : t == 2 ? DIRECT_IP : DIRECT_IN;
+  }
+
+  /** All three constructor Infos, or null when any is unresolvable. */
+  private static Info[] directInfos(Con ca, Con cb) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    return (is == null || ip == null || in == null) ? null : new Info[]{is, ip, in};
+  }
+
+  /**
+   * Accumulate one constructor charge for a fresh helper result (no-op for
+   * the {@code rem == a} identity, exactly like the eager shortcut legs).
+   */
+  private static void chargeDirect(Fiber f, Con r, Con ca, Con cb) {
+    if (f == null || r == null || r == ca || r == cb) {
+      return;
+    }
+    Info info = r.info;
+    if (info != null && info.hasSemanticFieldReps()) {
+      f.jvmDirectCharge += info.chargeBytes;
+    }
+  }
+
+  /** Canonical {@code Integer} for {@code val} without fiber or charge. */
+  private static Con packIntegerDirect(BigInteger val, Info is, Info ip, Info in) {
+    if (val.bitLength() <= 63) {
+      return new Con.W1(is, val.longValue());
+    }
+    if (val.signum() > 0) {
+      return new Con.R1(ip, fromBigInteger(val));
+    }
+    return new Con.R1(in, fromBigInteger(val.negate()));
+  }
+
+  /** {@code integerAdd} register helper (see section contract). */
+  public static Con integerAddDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      try {
+        Con r = new Con.W1(ii[0], Math.addExact(smallWord(ca), smallWord(cb)));
+        chargeDirect(f, r, ca, cb);
+        return r;
+      } catch (ArithmeticException overflow) {
+        // Fall through to the limb leg.
+      }
+    }
+    Con r = doAddLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /** {@code integerSub} register helper (see section contract). */
+  public static Con integerSubDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      try {
+        Con r = new Con.W1(ii[0], Math.subtractExact(smallWord(ca), smallWord(cb)));
+        chargeDirect(f, r, ca, cb);
+        return r;
+      } catch (ArithmeticException overflow) {
+        // Fall through to the limb leg.
+      }
+    }
+    Con r = doSubLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /** {@code integerMul} register helper (see section contract). */
+  public static Con integerMulDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      try {
+        Con r = new Con.W1(ii[0], Math.multiplyExact(smallWord(ca), smallWord(cb)));
+        chargeDirect(f, r, ca, cb);
+        return r;
+      } catch (ArithmeticException overflow) {
+        // Fall through to the limb leg.
+      }
+    }
+    Con r = tryMulLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /** {@code integerQuot} (truncation) register helper; null on divisor zero. */
+  public static Con integerQuotDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      return null;
+    }
+    if (isSmallVsWide(ca, cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      Con r = new Con.W1(is0, 0L);
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return null;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Info is0 = directInfo(ca, cb, 1);
+        if (is0 == null) {
+          return null;
+        }
+        Con r = new Con.W1(is0, x / y);
+        chargeDirect(f, r, ca, cb);
+        return r;
+      }
+      // MIN_VALUE / -1 overflows long: BigInteger leg below.
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    Con[] s = truncShortCon(null, ca, cb, NEED_Q, ii[0], ii[1], ii[2]);
+    if (s != null) {
+      chargeDirect(f, s[0], ca, cb);
+      return s[0];
+    }
+    Con[] k = truncKnuthCon(null, ca, cb, NEED_Q, ii[0], ii[1], ii[2]);
+    if (k != null) {
+      chargeDirect(f, k[0], ca, cb);
+      return k[0];
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return null;
+    }
+    Con r = packIntegerDirect(av.divide(bv), ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /** {@code integerRem} (truncation) register helper; null on divisor zero. */
+  public static Con integerRemDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      return null;
+    }
+    // O(1) small-vs-wide: 0 <= a < m answers a itself, uncharged.
+    if (isSmallVsWide(ca, cb)) {
+      return ca;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return null;
+      }
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      Con r = new Con.W1(is0, x % y);
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    Con[] s = truncShortCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    if (s != null) {
+      chargeDirect(f, s[1], ca, cb);
+      return s[1];
+    }
+    Con[] k = truncKnuthCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    if (k != null) {
+      chargeDirect(f, k[1], ca, cb);
+      return k[1];
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return null;
+    }
+    Con r = packIntegerDirect(av.remainder(bv), ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /** {@code integerMod} (floor) register helper; null on divisor zero. */
+  public static Con integerModDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      return null;
+    }
+    // O(1) small-vs-wide: 0 <= a < m answers a itself, uncharged.
+    if (isSmallVsWide(ca, cb)) {
+      return ca;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return null;
+      }
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      Con r = new Con.W1(is0, Math.floorMod(x, y));
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
+    }
+    Con[] s = floorShortCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    if (s != null) {
+      chargeDirect(f, s[1], ca, cb);
+      return s[1];
+    }
+    Con[] k = floorKnuthCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    if (k != null) {
+      chargeDirect(f, k[1], ca, cb);
+      return k[1];
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return null;
+    }
+    Con r = packIntegerDirect(modFloor(av, bv), ii[0], ii[1], ii[2]);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /**
+   * {@code integerToInt#} register helper: exact low-64-bit semantics
+   * ({@code IS} payload, {@code IP} low limb, {@code IN} negated low limb,
+   * zero for zero). Never forces: a non-{@code Con} (or invalid-shape)
+   * peek aborts the speculation via {@link JvmDirectSupport#abortThunkPeek}
+   * and answers {@code 0L} (dead on the abort path), so the eager path
+   * forces/raises exactly.
+   */
+  public static long integerToIntDirect(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (ca == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    if (ca instanceof Con.W1 w && ca.info != null && ca.info.tag == 1) {
+      return w.w0;
+    }
+    // Zero-box low bits without BigInteger (mirrors integerToInt).
+    if (!isValidIntCon(ca)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    int s = intSignOfValid(ca);
+    if (s == 0) {
+      return 0L;
+    }
+    long lo = magLimbsCons(ca)[0];
+    return s > 0 ? lo : -lo;
   }
 }

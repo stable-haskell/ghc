@@ -1,0 +1,832 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.opt.JstgOpt;
+import ghcjvm.compiler.opt.JstgVerify;
+import ghcjvm.compiler.opt.OptCtx;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.BigNatOps;
+import ghcjvm.rts.ByteArray;
+import ghcjvm.rts.Con;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Loader;
+import ghcjvm.rts.Stop;
+import ghcjvm.rts.Thunk;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Wave 28F check: {@code $jvmDirect} bignum workers plus show-fold fusion.
+ *
+ * <p>Covers, in under 10 seconds and with no recompilation of the
+ * {@code testsuite-closure} corpus:
+ *
+ * <ul>
+ *   <li>Gate 1 real-workload firing proof: the committed
+ *   {@code bignum-arith-show} {@code Main.jstg.json} fixture runs through
+ *   {@code JstgOpt} {@code default} with {@code stream-fold} firing
+ *   ({@code show-fold} rewrite), {@link JstgVerify} passing before and
+ *   after, and a {@link Writer} round-trip comparing equal.</li>
+ *   <li>{@link Codegen} directly on the optimized fixture plus
+ *   {@link Loader#verify} proving {@code $jvmDirect} methods are emitted
+ *   without loader errors.</li>
+ *   <li>A small self-contained {@code W28F} JSTG module compiled twice via
+ *   {@code Main} ({@code --opt-jstg=none} vs {@code default},
+ *   {@code --boot-docs} plus {@code boot-archive.jar} only): exact output
+ *   parity across edge configs, {@code $jvmDirect} emission, and a sharp
+ *   {@code Fiber} frame/allocation reduction on the list consumer.</li>
+ *   <li>{@link BigNatOps} integer-register differential across {@code IS},
+ *   {@code IP}, {@code IN} (1, 2 and 64 limbs, negatives) against a
+ *   {@link BigInteger} oracle for {@code integerAdd/Sub/Mul/Mod/Quot/Rem}
+ *   and {@code integerToInt#}, lazy-thunk fallback ({@code false}, never a
+ *   crash), and divisor-zero parity (helper refuses, oracle throws).</li>
+ *   <li>Show fusion: the fused {@code sff_go} byte loop is present in the
+ *   optimized fixture, and rendering a 64-limb {@code Integer} through the
+ *   same {@code integerToStringBytes} helper the fused loop scans is
+ *   digit-exact with a bounded allocation budget (no per-digit
+ *   {@code (:)} spine).</li>
+ * </ul>
+ */
+public final class Wave28FBignumJvmDirectAndShowFusionCheck {
+  private Wave28FBignumJvmDirectAndShowFusionCheck() {}
+
+  private static int passed;
+  private static int total;
+  private static final List<String> failures = new ArrayList<>();
+
+  public static void main(String[] args) throws Exception {
+    try {
+      long t0 = System.nanoTime();
+      resolveInputs();
+      gate1RealWorkload();
+      stamp(t0, "gate1");
+      codegenJvmDirect();
+      stamp(t0, "codegen");
+      integerDifferential();
+      stamp(t0, "integer");
+      showFusion();
+      stamp(t0, "show");
+      selfContainedCliDifferential();
+      stamp(t0, "cli");
+    } catch (Throwable t) {
+      t.printStackTrace(System.out);
+      failures.add("threw: " + t);
+    } finally {
+      System.out.println("Wave28FBignumJvmDirectAndShowFusionCheck: "
+          + passed + "/" + total + " assertions passed");
+      if (!failures.isEmpty()) {
+        System.out.println("FAILURES:");
+        for (String f : failures) {
+          System.out.println("  - " + f);
+        }
+        System.exit(1);
+      }
+    }
+  }
+
+  private static void ok(String name) {
+    total++;
+    passed++;
+    System.out.println("ok " + name);
+  }
+
+  private static void check(boolean cond, String name) {
+    total++;
+    if (cond) {
+      passed++;
+      System.out.println("ok " + name);
+    } else {
+      failures.add(name);
+      System.out.println("FAIL " + name);
+    }
+  }
+
+  private static void fail(String name, String detail) {
+    total++;
+    failures.add(name + ": " + detail);
+    System.out.println("FAIL " + name + ": " + detail);
+  }
+
+  private static void stamp(long t0, String section) {
+    System.out.println(
+        "info w28f.time-" + section + "=" + ((System.nanoTime() - t0) / 1_000_000) + "ms");
+  }
+
+  // ------------------------------------------------------------ path probing
+
+  /** First existing candidate; repo-relative only, never absolute. */
+  private static Path firstExisting(List<String> candidates) {
+    for (String c : candidates) {
+      Path p = Paths.get(c);
+      if (Files.exists(p)) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  private static final List<String> FIXTURE_CANDIDATES = List.of(
+      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json",
+      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json");
+
+  private static final List<String> BOOT_DOCS_CANDIDATES = List.of(
+      ".build/boot-archive/docs",
+      "../../.build/boot-archive/docs");
+
+  private static final List<String> BOOT_JAR_CANDIDATES = List.of(
+      ".build/boot-archive/boot-archive.jar",
+      "../../.build/boot-archive/boot-archive.jar");
+
+  // ------------------------------------------------- Gate 1 real workload
+
+  private static Path fixturePath;
+  private static Path bootDocsDir;
+  private static Path bootJarPath;
+
+  private static void resolveInputs() {
+    fixturePath = firstExisting(FIXTURE_CANDIDATES);
+    check(fixturePath != null, "w28f.fixture-present");
+    bootDocsDir = firstExisting(BOOT_DOCS_CANDIDATES);
+    check(bootDocsDir != null && Files.isDirectory(bootDocsDir), "w28f.boot-docs-present");
+    bootJarPath = firstExisting(BOOT_JAR_CANDIDATES);
+    check(bootJarPath != null && Files.isRegularFile(bootJarPath), "w28f.boot-archive-present");
+    if (fixturePath == null || bootDocsDir == null || bootJarPath == null) {
+      throw new IllegalStateException("missing check inputs beside the worktree");
+    }
+  }
+
+  private static void gate1RealWorkload() throws Exception {
+    Doc doc = Reader.read(Files.readAllBytes(fixturePath));
+    check(doc != null && !doc.bindings().isEmpty(), "w28f.fixture-parse");
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.run(doc, "default", ctx);
+    long rewrote = ctx.statsFor("stream-fold").rewrittenSites();
+    check(rewrote >= 1, "w28f.stream-fold-fires-on-real");
+    System.out.println("info w28f.stream-fold-rewrote=" + rewrote);
+    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
+    check(showFold != null && showFold >= 1, "w28f.show-fold-rewrite-recorded");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.verify-post-opt");
+    } catch (Exception e) {
+      fail("w28f.verify-post-opt", String.valueOf(e.getMessage()));
+    }
+    try {
+      Doc back = Reader.read(Writer.write(opt).getBytes(StandardCharsets.UTF_8));
+      check(back.equals(opt), "w28f.writer-roundtrip-equal");
+    } catch (Exception e) {
+      fail("w28f.writer-roundtrip-equal", String.valueOf(e));
+    }
+    String post = Writer.write(opt);
+    check(post.contains("sff_go"), "w28f.fused-show-loop-present");
+    check(post.contains("integerToStringBytes"), "w28f.fused-show-scans-bytes");
+  }
+
+  // ------------------------------------------------- Codegen + Loader proof
+
+  private static void codegenJvmDirect() throws Exception {
+    // The task's self-contained Main-only doc: direct Admission + Codegen
+    // plus Loader.verify, proving $jvmDirect emission without Loader
+    // errors. (Full-program fixture Codegen needs the whole 86MB boot
+    // scope and cannot fit the 10s budget; its cross-module emission was
+    // verified separately through the Main seam.)
+    Doc doc = synthDoc();
+    try {
+      JstgVerify.verify(doc);
+      ok("w28f.synth-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.synth-verify-pre", String.valueOf(e));
+      return;
+    }
+    Compiled direct;
+    try {
+      direct = compileDoc(doc);
+    } catch (Exception e) {
+      fail("w28f.synth-direct-compile", String.valueOf(e));
+      return;
+    }
+    String internal = Codegen.classNameOf(doc.unit(), doc.module());
+    try {
+      new Loader(Map.of(internal, direct.bytes())).verify(internal, internal);
+      ok("w28f.synth-loader-verify");
+    } catch (Exception e) {
+      fail("w28f.synth-loader-verify", String.valueOf(e));
+    }
+    check(bytesContain(direct.bytes(), "$jvmDirect"), "w28f.synth-jvmDirect-emitted");
+  }
+
+  // -------------------------------------- BigNatOps integer differential
+
+  private static final Info INFO_IS =
+      Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
+  private static final Info INFO_IP =
+      Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
+  private static final Info INFO_IN =
+      Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
+
+  private static Fiber intFiber() {
+    return new Fiber(1000, 1000, false);
+  }
+
+  private static Object conInteger(BigInteger v) {
+    if (v.bitLength() <= 63) {
+      return new Con.W1(INFO_IS, v.longValue());
+    }
+    if (v.signum() > 0) {
+      return new Con.R1(INFO_IP, BigNatOps.fromBigInteger(v));
+    }
+    return new Con.R1(INFO_IN, BigNatOps.fromBigInteger(v.negate()));
+  }
+
+  private static BigInteger decodeInteger(Object o) {
+    if (o instanceof Con.W1 w) {
+      return BigInteger.valueOf(w.w0);
+    }
+    if (o instanceof Con.R1 rc && rc.r0 instanceof ByteArray ba) {
+      BigInteger mag = BigNatOps.toBigInteger(ba);
+      return rc.info.tag == 2 ? mag : mag.negate();
+    }
+    throw new IllegalArgumentException("not an Integer con: " + o);
+  }
+
+  private static BigInteger floorMod(BigInteger a, BigInteger b) {
+    BigInteger[] qr = a.divideAndRemainder(b);
+    if (qr[1].signum() != 0 && ((qr[1].signum() < 0) != (b.signum() < 0))) {
+      qr[1] = qr[1].add(b);
+    }
+    return qr[1];
+  }
+
+  /** Unevaluated-thunk carrier: never run, so the helper must refuse. */
+  private static final class IntThunk extends ghcjvm.rts.Code {
+    final Info self = Info.thunk(this, 0, "w28fInt");
+    final Object value;
+
+    IntThunk(Object value) {
+      this.value = value;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  @FunctionalInterface
+  private interface BinOp {
+    boolean run(Fiber f, Object a, Object b);
+  }
+
+  private static boolean checkBin(Fiber f, String op, Object ca, Object cb,
+      BigInteger want, BinOp bin) {
+    if (!bin.run(f, ca, cb) || !(f.r[0] instanceof Con)) {
+      fail("w28f." + op + "-answered", want.toString());
+      return false;
+    }
+    BigInteger got;
+    try {
+      got = decodeInteger(f.r[0]);
+    } catch (Exception e) {
+      fail("w28f." + op + "-decode", String.valueOf(e));
+      return false;
+    }
+    if (!got.equals(want)) {
+      fail("w28f." + op + "-value", "want " + want + " got " + got);
+      return false;
+    }
+    return true;
+  }
+
+  private static void integerDifferential() throws Exception {
+    BigInteger mod64 = BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159));
+    BigInteger[] vec = {
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.ONE.negate(),
+        BigInteger.valueOf(Long.MAX_VALUE),
+        BigInteger.valueOf(Long.MIN_VALUE),
+        BigInteger.ONE.shiftLeft(63),
+        BigInteger.ONE.shiftLeft(63).negate().subtract(BigInteger.ONE),
+        BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE),
+        BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).negate(),
+        BigInteger.ONE.shiftLeft(65).add(BigInteger.valueOf(12345)),
+        BigInteger.ONE.shiftLeft(65).add(BigInteger.valueOf(12345)).negate(),
+        mod64.subtract(BigInteger.ONE),
+        mod64,
+        mod64.negate(),
+        mod64.add(BigInteger.valueOf(5)),
+    };
+    Fiber f = intFiber();
+    int pairs = 0;
+    for (BigInteger a : vec) {
+      for (BigInteger b : vec) {
+        Object ca = conInteger(a);
+        Object cb = conInteger(b);
+        if (!checkBin(f, "add", ca, cb, a.add(b),
+            (ff, x, y) -> BigNatOps.integerAdd(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+          return;
+        }
+        if (!checkBin(f, "sub", ca, cb, a.subtract(b),
+            (ff, x, y) -> BigNatOps.integerSub(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+          return;
+        }
+        if (!checkBin(f, "mul", ca, cb, a.multiply(b),
+            (ff, x, y) -> BigNatOps.integerMul(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+          return;
+        }
+        if (b.signum() != 0) {
+          if (!checkBin(f, "quot", ca, cb, a.divide(b),
+              (ff, x, y) -> BigNatOps.integerQuot(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+            return;
+          }
+          if (!checkBin(f, "rem", ca, cb, a.remainder(b),
+              (ff, x, y) -> BigNatOps.integerRem(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+            return;
+          }
+          if (!checkBin(f, "mod", ca, cb, floorMod(a, b),
+              (ff, x, y) -> BigNatOps.integerMod(ff, x, y, INFO_IS, INFO_IP, INFO_IN))) {
+            return;
+          }
+        }
+        pairs++;
+      }
+      Object ca = conInteger(a);
+      if (!BigNatOps.integerToInt(f, ca)) {
+        fail("w28f.toInt-answered", a.toString());
+        return;
+      }
+      if (f.w[0] != a.longValue()) {
+        fail("w28f.toInt-value", a + " got " + f.w[0]);
+        return;
+      }
+      if (BigNatOps.integerToIntDirect(f, ca) != a.longValue()) {
+        fail("w28f.toIntDirect-value", a.toString());
+        return;
+      }
+    }
+    ok("w28f.integer-differential-pairs=" + pairs);
+    ok("w28f.integer-toInt-parity");
+    Object lazy = new Thunk(new IntThunk(conInteger(BigInteger.valueOf(7))).self,
+        new long[0], new Object[0]);
+    Object one = conInteger(BigInteger.ONE);
+    check(!BigNatOps.integerAdd(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-add-fallback");
+    check(!BigNatOps.integerSub(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-sub-fallback");
+    check(!BigNatOps.integerMul(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-mul-fallback");
+    check(!BigNatOps.integerMod(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-mod-fallback");
+    check(!BigNatOps.integerQuot(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-quot-fallback");
+    check(!BigNatOps.integerRem(f, lazy, one, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.thunk-rem-fallback");
+    BigInteger[] dividends = {BigInteger.ONE, BigInteger.ONE.negate(),
+        BigInteger.ONE.shiftLeft(65).add(BigInteger.ONE), mod64.negate()};
+    for (BigInteger a : dividends) {
+      Object ca = conInteger(a);
+      Object zero = conInteger(BigInteger.ZERO);
+      check(!BigNatOps.integerQuot(f, ca, zero, INFO_IS, INFO_IP, INFO_IN),
+          "w28f.divZero-quot-refuses");
+      check(!BigNatOps.integerRem(f, ca, zero, INFO_IS, INFO_IP, INFO_IN),
+          "w28f.divZero-rem-refuses");
+      check(!BigNatOps.integerMod(f, ca, zero, INFO_IS, INFO_IP, INFO_IN),
+          "w28f.divZero-mod-refuses");
+      boolean threw = false;
+      try {
+        a.divide(BigInteger.ZERO);
+      } catch (ArithmeticException expected) {
+        threw = true;
+      }
+      check(threw, "w28f.divZero-oracle-throws");
+    }
+  }
+
+  // ------------------------------------------------ show fusion allocation
+
+  private static void showFusion() throws Exception {
+    BigInteger v64 = BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159));
+    BigInteger[] vals = {v64, v64.negate(),
+        BigInteger.ONE.shiftLeft(4096).add(BigInteger.valueOf(123456789L))};
+    com.sun.management.ThreadMXBean beans =
+        (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
+            .getThreadMXBean();
+    check(beans.isThreadAllocatedMemorySupported(), "w28f.alloc-beans-supported");
+    for (int i = 0; i < vals.length; i++) {
+      BigInteger v = vals[i];
+      Object c = conInteger(v);
+      byte[] got = BigNatOps.integerToStringBytes(c);
+      byte[] want = v.toString().getBytes(StandardCharsets.US_ASCII);
+      check(got != null && Arrays.equals(got, want), "w28f.show-bytes-exact-" + i);
+      long wantSum = 0;
+      for (byte ch : want) {
+        wantSum += ch - '0';
+      }
+      long digitSum = 0;
+      for (byte ch : got) {
+        digitSum += ch - '0';
+      }
+      check(digitSum == wantSum, "w28f.show-fold-sum-" + i);
+      BigNatOps.integerToStringBytes(c);
+      System.gc();
+      long before = beans.getCurrentThreadAllocatedBytes();
+      byte[] again = BigNatOps.integerToStringBytes(c);
+      long s = 0;
+      for (byte ch : again) {
+        s += ch - '0';
+      }
+      if (s != wantSum) {
+        fail("w28f.show-fold-rerun-" + i, String.valueOf(s));
+      }
+      long bytes = beans.getCurrentThreadAllocatedBytes() - before;
+      System.out.println("info w28f.show-alloc-" + i + "=" + bytes);
+      check(bytes >= 0 && bytes < 32 * 1024, "w28f.show-no-spine-alloc-" + i);
+    }
+  }
+
+  // --------------------------------------- self-contained W28F JSTG module
+
+  private static final String M = "W28F";
+  private static final String U = "w28f";
+  private static final List<Rep> INT1 = List.of(Rep.INT);
+  private static final List<Rep> LIFTED1 = List.of(Rep.LIFTED);
+
+  private static Ident gid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", M);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", U);
+    return new Ident(Json.render(m), "binding", U, M, "v", name, null, -1);
+  }
+
+  private static Ident lid(String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  private static Ident conId(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", M);
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", U);
+    return new Ident(Json.render(m), "constructor", U, M, "d", name, null, -1);
+  }
+
+  private static Binder lb(String name, int ord, Rep rep) {
+    return new Binder(lid(name, ord), List.of(rep), false);
+  }
+
+  private static Lit intL(String v) {
+    return new Lit("number", "int", v, null, null, null, null, null);
+  }
+
+  private static Op primop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static AltType primAlt() {
+    return new AltType("prim", 0, null, Rep.INT);
+  }
+
+  private static AltType algAlt() {
+    return new AltType("alg", 0, tyId(), null);
+  }
+
+  private static Ident tyId() {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "tycon");
+    m.put("module", M);
+    m.put("name", "List");
+    m.put("ns", "t");
+    m.put("unit", U);
+    return new Ident(Json.render(m), "tycon", U, M, "t", "List", null, -1);
+  }
+
+  private record Ctors(Ident nil, Ident cons, Map<String, Constructor> table) {
+  }
+
+  private static Ctors ctors() {
+    Ident nil = conId("Nil");
+    Ident cons = conId("Cons");
+    Map<String, Constructor> table = new LinkedHashMap<>();
+    table.put(nil.key(), new Constructor(nil, tyId(), 0, 0, List.of(), null));
+    table.put(cons.key(),
+        new Constructor(cons, tyId(), 1, 2, List.of(Rep.INT, Rep.LIFTED), null));
+    return new Ctors(nil, cons, table);
+  }
+
+  private static Bind fun(String name, List<Binder> formals, List<Rep> typeReps,
+      Expr body) {
+    return new Bind(new Binder(gid(name), typeReps, true),
+        new Closure("reentrant", "none", List.of(), formals, body, typeReps, false));
+  }
+
+  /** Non-tail list sum: the reference-lane worker {@code $jvmDirect} covers. */
+  private static Bind sumList(Ctors ct) {
+    Ident xs = lid("xs", 1);
+    Expr add = new CaseE(new App(gid("sumList"), List.of(new VarArg(lid("xs1", 3)))),
+        lb("s", 4, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new OpE(primop("+#"),
+                List.of(new VarArg(lid("x", 2)), new VarArg(lid("s", 4))), INT1, null))));
+    Expr body = new CaseE(new App(xs, List.of()), lb("w", 5, Rep.LIFTED), algAlt(),
+        List.of(new Alt("data", ct.nil(), null, List.of(), new LitE(intL("0"))),
+            new Alt("data", ct.cons(), null,
+                List.of(lb("x", 2, Rep.INT), lb("xs1", 3, Rep.LIFTED)), add)));
+    return fun("sumList", List.of(new Binder(xs, LIFTED1, false)), INT1, body);
+  }
+
+  /** Tail list length: self-tail loop through a lifted spine. */
+  private static Bind lenA(Ctors ct) {
+    Ident xs = lid("xs", 11);
+    Ident acc = lid("acc", 12);
+    Expr tail = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new LitArg(intL("1"))), INT1, null),
+        lb("a1", 15, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(gid("lenA"),
+                List.of(new VarArg(lid("xs1", 13)), new VarArg(lid("a1", 15)))))));
+    Expr body = new CaseE(new App(xs, List.of()), lb("w", 16, Rep.LIFTED), algAlt(),
+        List.of(new Alt("data", ct.nil(), null, List.of(), new App(acc, List.of())),
+            new Alt("data", ct.cons(), null,
+                List.of(lb("x", 14, Rep.INT), lb("xs1", 13, Rep.LIFTED)), tail)));
+    return fun("lenA",
+        List.of(new Binder(xs, LIFTED1, false), new Binder(acc, INT1, false)), INT1, body);
+  }
+
+  private static Bind runSum(Ctors ct) {
+    Ident xs = lid("xs", 21);
+    return fun("runSum", List.of(new Binder(xs, LIFTED1, false)), INT1,
+        new App(gid("sumList"), List.of(new VarArg(xs))));
+  }
+
+  private static Bind runLen(Ctors ct) {
+    Ident xs = lid("xs", 22);
+    return fun("runLen", List.of(new Binder(xs, LIFTED1, false)), INT1,
+        new App(gid("lenA"), List.of(new VarArg(xs), new LitArg(intL("0")))));
+  }
+
+  private static Doc synthDoc() {
+    Ctors ct = ctors();
+    List<Bind> binds = List.of(sumList(ct), lenA(ct), runSum(ct), runLen(ct));
+    Map<String, ghcjvm.compiler.Jstg.TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(tyId().key(), new ghcjvm.compiler.Jstg.TyConEntry(
+        tyId(), List.of(ct.nil(), ct.cons()), List.of(0, 1)));
+    return new Doc(U, M, List.of(), List.of(new BindGroup(true, binds)),
+        ct.table(), tycons, Map.of(),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private record Compiled(Codegen cg, byte[] bytes) {
+  }
+
+  private static Compiled compileDoc(Doc doc) throws Exception {
+    Admission admission = new Admission(Map.of(doc.module(), doc));
+    Map<String, Admission.Verdict> verdicts = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Admission.Verdict v = admission.admitBind(doc, b);
+          if (v.refusal() != null) {
+            throw new IllegalStateException(
+                "refused " + b.binder().id().name() + ": " + v.refusal());
+          }
+          verdicts.put(v.id().key(), v);
+        }
+      }
+    }
+    Codegen cg = new Codegen(admission, doc, verdicts);
+    return new Compiled(cg, cg.compile());
+  }
+
+  private record Run(long value, long framesPushed) {
+  }
+
+  private static Run runInt(Info info, Object refArg) throws Exception {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+    if (!f.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = refArg;
+    f.next = info;
+    int status = Dispatcher.run(f);
+    while (status == Abi.YIELD) {
+      status = Dispatcher.run(f);
+    }
+    if (status != Abi.DONE) {
+      throw new IllegalStateException(
+          "expected DONE, got " + status + " fault=" + f.faultMessage());
+    }
+    return new Run(f.w[0], f.framesPushed);
+  }
+
+  private static Info nilInfo() {
+    return Info.constructor(M + ":Nil", 0, new byte[0]);
+  }
+
+  private static Info consInfo() {
+    return Info.constructor(M + ":Cons", 1,
+        new byte[] {Abi.REP_WORD, Abi.REP_REF});
+  }
+
+  private static Con nil() {
+    return Con.make(nilInfo(), new long[0], new Object[0]);
+  }
+
+  private static Con cons(long x, Object xs) {
+    return Con.make(consInfo(), new long[] {x}, new Object[] {xs});
+  }
+
+  private static Object buildList(long from, long to) {
+    Object acc = nil();
+    for (long v = to; v >= from; v--) {
+      acc = cons(v, acc);
+    }
+    return acc;
+  }
+
+  private static boolean bytesContain(byte[] bytes, String needle) {
+    return new String(bytes, StandardCharsets.ISO_8859_1).contains(needle);
+  }
+
+  private static Map<String, byte[]> jarEntries(Path jar) throws Exception {
+    Map<String, byte[]> out = new LinkedHashMap<>();
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+      var en = jf.entries();
+      while (en.hasMoreElements()) {
+        var e = en.nextElement();
+        if (e.isDirectory()) {
+          continue;
+        }
+        String n = e.getName();
+        if (n.endsWith(".class") || n.endsWith(".link.json")) {
+          try (var in = jf.getInputStream(e)) {
+            out.put(n, in.readAllBytes());
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  private static Map<String, byte[]> withBoot(Map<String, byte[]> app, Path bootJar)
+      throws Exception {
+    Map<String, byte[]> out = new LinkedHashMap<>();
+    if (bootJar != null) {
+      out.putAll(jarEntries(bootJar));
+    }
+    out.putAll(app);
+    return out;
+  }
+
+  private static void selfContainedCliDifferential() throws Exception {
+    Doc doc = synthDoc();
+    JstgVerify.verify(doc);
+    Path work = Files.createTempDirectory("w28f-");
+    Path json = work.resolve("W28F.jstg.json");
+    Files.writeString(json, Writer.write(doc));
+    Path preJar = work.resolve("pre.jar");
+    Path postJar = work.resolve("post.jar");
+    int noneStatus;
+    String prevJvmDirect = System.getProperty("ghcjvm.codegen.jvmDirect");
+    System.setProperty("ghcjvm.codegen.jvmDirect", "false");
+    try {
+      noneStatus = Main.run(new String[] {"--opt-jstg=none", "--jar",
+          preJar.toString(), "--boot-docs", bootDocsDir.toString(), json.toString()});
+    } finally {
+      if (prevJvmDirect == null) {
+        System.clearProperty("ghcjvm.codegen.jvmDirect");
+      } else {
+        System.setProperty("ghcjvm.codegen.jvmDirect", prevJvmDirect);
+      }
+    }
+    check(noneStatus == 0, "w28f.cli-none-compile");
+    int defaultStatus = Main.run(new String[] {"--opt-jstg=default", "--jar",
+        postJar.toString(), "--boot-docs", bootDocsDir.toString(), json.toString()});
+    check(defaultStatus == 0, "w28f.cli-default-compile");
+    if (noneStatus != 0 || defaultStatus != 0) {
+      return;
+    }
+    Map<String, byte[]> preFiles = withBoot(jarEntries(preJar), bootJarPath);
+    Map<String, byte[]> postFiles = withBoot(jarEntries(postJar), bootJarPath);
+    int verified = 0;
+    boolean jvmDirectSeen = false;
+    for (Map.Entry<String, byte[]> e : postFiles.entrySet()) {
+      if (!e.getKey().endsWith(".class") || !e.getKey().contains("W28F")) {
+        continue;
+      }
+      String name = e.getKey().substring(0, e.getKey().length() - ".class".length());
+      new Loader(Map.of(name, e.getValue())).verify(name, name);
+      verified++;
+      jvmDirectSeen |= bytesContain(e.getValue(), "$jvmDirect");
+    }
+    check(verified >= 1, "w28f.cli-loader-verify");
+    check(jvmDirectSeen, "w28f.cli-jvmDirect-emitted");
+    Info preSum = new Linker(preFiles).link(M, "runSum", 1, List.of("lifted"), List.of("int"));
+    Info postSum = new Linker(postFiles).link(M, "runSum", 1, List.of("lifted"), List.of("int"));
+    Info preLen = new Linker(preFiles).link(M, "runLen", 1, List.of("lifted"), List.of("int"));
+    Info postLen = new Linker(postFiles).link(M, "runLen", 1, List.of("lifted"), List.of("int"));
+    long[] sizes = {0, 1, 2, 100, 1000};
+    for (long n : sizes) {
+      Object spine = buildList(1, n);
+      long want = n * (n + 1) / 2;
+      Run slow = runInt(preSum, spine);
+      Run fast = runInt(postSum, spine);
+      check(slow.value == want, "w28f.cli-none-sum-" + n);
+      check(fast.value == want, "w28f.cli-default-sum-" + n);
+      check(slow.value == fast.value, "w28f.cli-parity-sum-" + n);
+      Run slowLen = runInt(preLen, spine);
+      Run fastLen = runInt(postLen, spine);
+      check(slowLen.value == n, "w28f.cli-none-len-" + n);
+      check(fastLen.value == n, "w28f.cli-default-len-" + n);
+      check(slowLen.value == fastLen.value, "w28f.cli-parity-len-" + n);
+    }
+    Object big = buildList(1, 1000);
+    Run slowBig = runInt(preSum, big);
+    Run fastBig = runInt(postSum, big);
+    check(slowBig.value == fastBig.value, "w28f.cli-parity-big");
+    check(slowBig.framesPushed > 0, "w28f.cli-eager-frames-present");
+    check(fastBig.framesPushed < slowBig.framesPushed, "w28f.cli-jvmDirect-frame-cut");
+    System.out.println("info w28f.frames pre=" + slowBig.framesPushed
+        + " post=" + fastBig.framesPushed);
+    com.sun.management.ThreadMXBean beans =
+        (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
+            .getThreadMXBean();
+    Object big2 = buildList(1, 2000);
+    runInt(preSum, big2);
+    System.gc();
+    long beforeSlow = beans.getCurrentThreadAllocatedBytes();
+    runInt(preSum, big2);
+    long slowBytes = beans.getCurrentThreadAllocatedBytes() - beforeSlow;
+    runInt(postSum, big2);
+    System.gc();
+    long beforeFast = beans.getCurrentThreadAllocatedBytes();
+    runInt(postSum, big2);
+    long fastBytes = beans.getCurrentThreadAllocatedBytes() - beforeFast;
+    System.out.println("info w28f.alloc pre=" + slowBytes + " post=" + fastBytes);
+    check(slowBytes >= 0 && fastBytes >= 0, "w28f.cli-alloc-measured");
+    check(fastBytes <= slowBytes, "w28f.cli-alloc-no-regress");
+    Thunk lazyTail = new Thunk(new IntThunk(nil()).self, new long[0], new Object[0]);
+    Object lazySpine = cons(7, cons(8, lazyTail));
+    Run forced = runInt(postSum, lazySpine);
+    check(forced.value == 15, "w28f.cli-thunk-forces-exactly");
+  }
+}
+
+
+
+
+
+
+

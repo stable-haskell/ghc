@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -185,7 +186,23 @@ public final class Jstg {
 
   public record BindGroup(boolean rec, List<Bind> binds) implements Item {}
 
-  public record StringItem(Binder binder, byte[] bytes) implements Item {}
+  public record StringItem(Binder binder, byte[] bytes) implements Item {
+    /**
+     * Value equality: the default record equality would compare the byte
+     * array by identity, so a {@link Reader} round-trip of the same
+     * document would never compare equal.
+     */
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof StringItem s
+          && Objects.equals(binder, s.binder()) && Arrays.equals(bytes, s.bytes());
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Objects.hashCode(binder) + Arrays.hashCode(bytes);
+    }
+  }
 
   public record Bind(Binder binder, Rhs rhs) {}
 
@@ -257,7 +274,38 @@ public final class Jstg {
       byte[] bytes,
       List<Rep> rubbishReps,
       String labelName,
-      String labelWhat) {}
+      String labelWhat) {
+    /**
+     * Value equality: the default record equality would compare the byte
+     * array by identity, so a {@link Reader} round-trip of the same
+     * document would never compare equal.
+     */
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof Lit l
+          && Objects.equals(kind, l.kind())
+          && Objects.equals(type, l.type())
+          && Objects.equals(value, l.value())
+          && Objects.equals(bits, l.bits())
+          && Arrays.equals(bytes, l.bytes())
+          && Objects.equals(rubbishReps, l.rubbishReps())
+          && Objects.equals(labelName, l.labelName())
+          && Objects.equals(labelWhat, l.labelWhat());
+    }
+
+    @Override
+    public int hashCode() {
+      int h = Objects.hashCode(kind);
+      h = 31 * h + Objects.hashCode(type);
+      h = 31 * h + Objects.hashCode(value);
+      h = 31 * h + Objects.hashCode(bits);
+      h = 31 * h + Arrays.hashCode(bytes);
+      h = 31 * h + Objects.hashCode(rubbishReps);
+      h = 31 * h + Objects.hashCode(labelName);
+      h = 31 * h + Objects.hashCode(labelWhat);
+      return h;
+    }
+  }
 
   /**
    * An operation: {@code k} is primop, primcall or foreign. For primop,
