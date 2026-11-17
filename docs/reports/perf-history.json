@@ -38844,7 +38844,8 @@
             "pct_change": 11.363536938886142
           }
         }
-      }
+      },
+      "reconsider_when": "Single-scalar static returns promoted via Wave 23 `$unboxed`; reconsider multi-slot / unboxed-sum returns in Wave 30 (`-O2` cross-JAR unfoldings) and Wave 33 (Valhalla `value class` carriers)."
     },
     {
       "id": "iso-02a-bounded-direct-tail",
@@ -39064,7 +39065,8 @@
             "pct_change": -2.696562522412149
           }
         }
-      }
+      },
+      "reconsider_when": "Promoted to default (Wave 22A); re-tune `tailBudget=24` only if `JstgOpt` `LambdaLiftPass` + `$jvmDirect` materially alters residual cross-function call depth."
     },
     {
       "id": "iso-02b-immediate-return-cont",
@@ -39284,7 +39286,8 @@
             "pct_change": 8.093900639120498
           }
         }
-      }
+      },
+      "reconsider_when": "Reconsider after Wave 28\u201329 `JstgOpt` passes shrink caller bytecode, scoped strictly to tiny leaf scrutinees that stay below HotSpot C2 inline budgets."
     },
     {
       "id": "iso-03a-single-entry-thunk",
@@ -39504,7 +39507,8 @@
             "pct_change": -0.3220580079940416
           }
         }
-      }
+      },
+      "reconsider_when": "Promoted to default (Wave 22A); revisit only if GHC demand / one-shot cardinality metadata changes."
     },
     {
       "id": "iso-03b-selector-thunk",
@@ -39724,7 +39728,8 @@
             "pct_change": 1.6404771590779355
           }
         }
-      }
+      },
+      "reconsider_when": "Promoted to default (Wave 22A); revisit only if runtime-private `Closure` / `Con` field layout changes (`INV-COMP-005`)."
     },
     {
       "id": "iso-04a-manifest-condy",
@@ -40843,7 +40848,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Promoted into Wave 22B manifest-paired statics; reconsider bulk cross-module `CONSTANT_Dynamic` only with hot-edge filtering (avoiding Wave 23's 503k constant-pool cold tax)."
     },
     {
       "id": "iso-04b-caf-bootstrap",
@@ -41960,7 +41966,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Reconsider only if multi-module CLI/server workloads show `CafEntry` lookup hotness after Wave 30 cross-module specialization."
     },
     {
       "id": "iso-05-sealed-flat-pap",
@@ -43075,7 +43082,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Promoted to default (Wave 26A); revisit flat-arity shapes only if >4-arg curried hot loops remain after Wave 30 specialization."
     },
     {
       "id": "iso-06-tmc",
@@ -44193,7 +44201,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Reconsider as an `opt :: MSTG -> MSTG` `TmcLoop` pass after `LambdaLiftPass` + `$jvmDirect` for strict-spine / non-fusable list builders (`++`, `mapAccumL`)."
     },
     {
       "id": "iso-07a-top-stack-cache",
@@ -45275,7 +45284,8 @@
         "exception-catch-unwind:cancel-O0",
         "exception-catch-unwind:sync"
       ],
-      "has_crashes": true
+      "has_crashes": true,
+      "reconsider_when": "Do not reconsider: structurally superseded as `JstgOpt` + `ShadowFrameLowering` + `$jvmDirect` keep live loop state in real JVM locals instead of `Fiber.rs`."
     },
     {
       "id": "iso-07b-coalesced-stack-nulling",
@@ -46397,7 +46407,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Do not reconsider: hot loops bypass `Fiber.rs` pushes via `$pureRec`/`$jvmDirect`, leaving `rsHighWater` tracking pure overhead on remaining frames."
     },
     {
       "id": "iso-07c-generational-zgc",
@@ -47515,7 +47526,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Reconsider as default for allocation-heavy Tier-4 / `nofib/real` / server profiles once Wave 28\u201329 fusion & scalar passes strip short-lived boxing churn."
     },
     {
       "id": "iso-08-eval-bootstrap-pic",
@@ -47662,7 +47674,8 @@
             "pct_change": 2.222919537453838
           }
         }
-      }
+      },
+      "reconsider_when": "Reconsider only with compile-time monomorphic force-site proof (Wave 30 cross-module demand/type analysis); polymorphic `MethodHandle` PICs blow C2/Graal inline budgets."
     },
     {
       "id": "iso-09-loader-condy-specialize",
@@ -51108,7 +51121,8 @@
         "has_crashes": false
       },
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Class-load rewriting superseded by static manifest pairing (Wave 22B); reconsider build/link-time cross-JAR specialization in Wave 30 so cold start and `-XX:AOTCache` stay intact."
     },
     {
       "id": "iso-10-trace-jit",
@@ -52227,7 +52241,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Do not reconsider on HotSpot/GraalVM: `JstgOpt` + `$pureRec`/`$jvmDirect` lower hot paths to C2/Graal method-JIT register loops, shrinking `Dispatcher` traffic every wave."
     },
     {
       "id": "w18-frontend-cotune-shootout",
@@ -52258,7 +52273,8 @@
             "pct_change": -1.0592681860708497
           }
         }
-      }
+      },
+      "reconsider_when": "Promoted to default across boot-archive, `SourceDriver`, and `FullBackendDriver` (Waves 25 & 28D); re-audit individual GHC flags during Wave 30 `-O2` sweep."
     },
     {
       "id": "w22b-pre-loader-fix",
@@ -55803,7 +55819,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Historical pre-fix checkpoint: `Loader.check` double decode fixed in `c070ac0b5` and merged into Wave 22B/24 baseline."
     },
     {
       "id": "w22b-w23-sdirect-gate2",
@@ -56052,7 +56069,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Promoted with Wave 24 (`$jvmDirect`) in `2d9f81366`; reconsider `LinkerCondyBootstrap` only for profiled hot cross-JAR edges in Wave 30."
     },
     {
       "id": "w23-unboxed-gate2",
@@ -56346,7 +56364,8 @@
       },
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
-      "has_crashes": false
+      "has_crashes": false,
+      "reconsider_when": "Promoted in `2d9f81366`, with local `LetRec` `$wgo` blocker lifted by Wave 28B `LambdaLiftPass`; reconsider multi-slot unboxed returns in Wave 30 / Wave 33."
     }
   ]
 }

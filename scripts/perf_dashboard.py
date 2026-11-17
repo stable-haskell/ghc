@@ -1479,6 +1479,133 @@ def load_nofib_json(path: str | Path) -> dict:
 # Markdown and a color-coded badge in HTML.
 AB_VERDICTS = ("promote", "opt-in", "reject")
 
+# Concrete architectural triggers for when an isolated A/B verdict should be
+# revisited as MSTG -> MSTG passes, cross-JAR specialization, and runtime-private
+# RTS representations evolve. An explicit non-empty ``entry["reconsider_when"]``
+# in ``perf-history.json`` (or ``--ab-reconsider-when``) overrides this map.
+AB_RECONSIDER_TRIGGERS: dict[str, str] = {
+    "iso-01-scalar-return-abi": (
+        "Single-scalar static returns promoted via Wave 23 `$unboxed`; "
+        "reconsider multi-slot / unboxed-sum returns in Wave 30 (`-O2` "
+        "cross-JAR unfoldings) and Wave 33 (Valhalla `value class` carriers)."
+    ),
+    "iso-02a-bounded-direct-tail": (
+        "Promoted to default (Wave 22A); re-tune `tailBudget=24` only if "
+        "`JstgOpt` `LambdaLiftPass` + `$jvmDirect` materially alters "
+        "residual cross-function call depth."
+    ),
+    "iso-02b-immediate-return-cont": (
+        "Reconsider after Wave 28–29 `JstgOpt` passes shrink caller bytecode, "
+        "scoped strictly to tiny leaf scrutinees that stay below HotSpot C2 "
+        "inline budgets."
+    ),
+    "iso-03a-single-entry-thunk": (
+        "Promoted to default (Wave 22A); revisit only if GHC demand / "
+        "one-shot cardinality metadata changes."
+    ),
+    "iso-03b-selector-thunk": (
+        "Promoted to default (Wave 22A); revisit only if runtime-private "
+        "`Closure` / `Con` field layout changes (`INV-COMP-005`)."
+    ),
+    "iso-04a-manifest-condy": (
+        "Promoted into Wave 22B manifest-paired statics; reconsider bulk "
+        "cross-module `CONSTANT_Dynamic` only with hot-edge filtering "
+        "(avoiding Wave 23's 503k constant-pool cold tax)."
+    ),
+    "iso-04b-caf-bootstrap": (
+        "Reconsider only if multi-module CLI/server workloads show `CafEntry` "
+        "lookup hotness after Wave 30 cross-module specialization."
+    ),
+    "iso-05-sealed-flat-pap": (
+        "Promoted to default (Wave 26A); revisit flat-arity shapes only if "
+        ">4-arg curried hot loops remain after Wave 30 specialization."
+    ),
+    "iso-06-tmc": (
+        "Reconsider as an `opt :: MSTG -> MSTG` `TmcLoop` pass after "
+        "`LambdaLiftPass` + `$jvmDirect` for strict-spine / non-fusable list "
+        "builders (`++`, `mapAccumL`)."
+    ),
+    "iso-07a-top-stack-cache": (
+        "Do not reconsider: structurally superseded as `JstgOpt` + "
+        "`ShadowFrameLowering` + `$jvmDirect` keep live loop state in real "
+        "JVM locals instead of `Fiber.rs`."
+    ),
+    "iso-07b-coalesced-stack-nulling": (
+        "Do not reconsider: hot loops bypass `Fiber.rs` pushes via "
+        "`$pureRec`/`$jvmDirect`, leaving `rsHighWater` tracking pure "
+        "overhead on remaining frames."
+    ),
+    "iso-07c-generational-zgc": (
+        "Reconsider as default for allocation-heavy Tier-4 / `nofib/real` / "
+        "server profiles once Wave 28–29 fusion & scalar passes strip "
+        "short-lived boxing churn."
+    ),
+    "iso-08-eval-bootstrap-pic": (
+        "Reconsider only with compile-time monomorphic force-site proof "
+        "(Wave 30 cross-module demand/type analysis); polymorphic `MethodHandle` "
+        "PICs blow C2/Graal inline budgets."
+    ),
+    "iso-09-loader-condy-specialize": (
+        "Class-load rewriting superseded by static manifest pairing (Wave 22B); "
+        "reconsider build/link-time cross-JAR specialization in Wave 30 so "
+        "cold start and `-XX:AOTCache` stay intact."
+    ),
+    "iso-10-trace-jit": (
+        "Do not reconsider on HotSpot/GraalVM: `JstgOpt` + `$pureRec`/"
+        "`$jvmDirect` lower hot paths to C2/Graal method-JIT register loops, "
+        "shrinking `Dispatcher` traffic every wave."
+    ),
+    "w18-frontend-cotune-shootout": (
+        "Promoted to default across boot-archive, `SourceDriver`, and "
+        "`FullBackendDriver` (Waves 25 & 28D); re-audit individual GHC flags "
+        "during Wave 30 `-O2` sweep."
+    ),
+    "w22b-pre-loader-fix": (
+        "Historical pre-fix checkpoint: `Loader.check` double decode fixed "
+        "in `c070ac0b5` and merged into Wave 22B/24 baseline."
+    ),
+    "w22b-w23-sdirect-gate2": (
+        "Promoted with Wave 24 (`$jvmDirect`) in `2d9f81366`; reconsider "
+        "`LinkerCondyBootstrap` only for profiled hot cross-JAR edges in "
+        "Wave 30."
+    ),
+    "w23-unboxed-gate2": (
+        "Promoted in `2d9f81366`, with local `LetRec` `$wgo` blocker lifted "
+        "by Wave 28B `LambdaLiftPass`; reconsider multi-slot unboxed returns "
+        "in Wave 30 / Wave 33."
+    ),
+}
+
+_DEFAULT_AB_RECONSIDER_BY_VERDICT: dict[str, str] = {
+    "promote": (
+        "Promoted to default; re-audit only if `MSTG` lowering or runtime "
+        "`Closure` layout changes."
+    ),
+    "opt-in": (
+        "Reconsider when `JstgOpt` / cross-module specialization changes "
+        "the baseline hot-loop mix."
+    ),
+    "reject": (
+        "Do not reconsider unless a future target or workload invalidates "
+        "the falsifying bottleneck."
+    ),
+}
+
+
+def ab_reconsider_when(entry: dict) -> str:
+    """Resolve the architectural reconsideration trigger for an A/B entry."""
+    explicit = entry.get("reconsider_when")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    exp_id = str(entry.get("id", ""))
+    if exp_id in AB_RECONSIDER_TRIGGERS:
+        return AB_RECONSIDER_TRIGGERS[exp_id]
+    verdict = str(entry.get("verdict", ""))
+    return _DEFAULT_AB_RECONSIDER_BY_VERDICT.get(
+        verdict,
+        "Re-evaluate when target lowering or RTS representation changes.",
+    )
+
 _AB_WARM_KEYS = ("temurin_warm", "graal_warm")
 _AB_NOFIB_KEYS = ("temurin_nofib", "graal_nofib")
 
@@ -2014,6 +2141,12 @@ def upsert_ab_experiment(history: dict, entry: dict) -> dict:
             f"unsupported verdict {entry.get('verdict')!r} "
             f"(expected one of {', '.join(AB_VERDICTS)})"
         )
+    reconsider = entry.get("reconsider_when")
+    if reconsider is not None and not isinstance(reconsider, str):
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {entry.get('id')!r} field "
+            f"'reconsider_when' must be a string"
+        )
     experiments = [
         e for e in history.get("ab_experiments", []) if e.get("id") != entry["id"]
     ]
@@ -2096,6 +2229,13 @@ def load_history(path: str | Path) -> dict:
                     f"perf_dashboard: {path}: ab_experiment "
                     f"{entry.get('id', '<unknown>')!r} has unsupported verdict "
                     f"{entry.get('verdict')!r}"
+                )
+            reconsider = entry.get("reconsider_when")
+            if reconsider is not None and not isinstance(reconsider, str):
+                raise ValueError(
+                    f"perf_dashboard: {path}: ab_experiment "
+                    f"{entry.get('id', '<unknown>')!r} field 'reconsider_when' "
+                    f"must be a string"
                 )
         data["ab_experiments"] = sorted(
             ab_experiments, key=lambda e: str(e.get("id", ""))
@@ -3238,8 +3378,11 @@ _HTML_CSS = """
 :root { color-scheme: light; }
 body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #1f2937; background: #ffffff; margin: 0; line-height: 1.5; }
-main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
-h1 { font-size: 1.6rem; margin: 0 0 4px; }
+main { padding: 24px 20px 64px; box-sizing: border-box; }
+main > :not(.ab-table-wrap) { max-width: 1120px; margin-left: auto;
+  margin-right: auto; box-sizing: border-box; }
+main > svg { display: block; width: 100%; height: auto; }
+h1 { font-size: 1.6rem; margin-top: 0; margin-bottom: 4px; }
 h2 { font-size: 1.2rem; margin-top: 36px; border-bottom: 1px solid #e5e7eb;
   padding-bottom: 6px; }
 p.sub { color: #4b5563; margin-top: 0; }
@@ -3247,6 +3390,16 @@ table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 th, td { border: 1px solid #e5e7eb; padding: 4px 8px; text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 th { background: #f3f4f6; }
+.ab-table-wrap { max-width: 1760px; width: 100%; margin: 16px auto;
+  overflow-x: auto; }
+table.ab-table { width: 100%; margin: 0 auto; }
+table.ab-table th, table.ab-table td { vertical-align: top; padding: 6px 10px; }
+table.ab-table th.col-left, table.ab-table td.col-left { text-align: left; }
+table.ab-table th.col-center, table.ab-table td.col-center { text-align: center; }
+table.ab-table td.ab-exp { text-align: left; min-width: 175px; }
+table.ab-table td.ab-metric { min-width: 120px; }
+table.ab-table td.ab-reconsider { text-align: left; min-width: 225px; width: 19%; }
+table.ab-table td.ab-notes { text-align: left; min-width: 280px; width: 27%; }
 .num { font-variant-numeric: tabular-nums; }
 svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
@@ -4432,11 +4585,13 @@ def render_ab_markdown(experiments: list[dict]) -> str:
         "",
         "| ID | Experiment | Commit | Temurin Warm (Base -> Exp, Δ%) | "
         "GraalVM Warm (Base -> Exp, Δ%) | Temurin NoFib (Base -> Exp, Δ%) | "
-        "GraalVM NoFib (Base -> Exp, Δ%) | Verdict | Key Cell Deltas / Notes |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "GraalVM NoFib (Base -> Exp, Δ%) | Verdict | Reconsider when | "
+        "Key Cell Deltas / Notes |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for entry in experiments:
         notes = str(entry.get("notes", "")).replace("\n", " ")
+        reconsider = ab_reconsider_when(entry).replace("\n", " ")
         key_deltas = _ab_key_deltas_markdown(entry)
         notes_cell = f"{key_deltas}; {notes}" if key_deltas and notes else (
             key_deltas or notes or "n/a"
@@ -4452,6 +4607,7 @@ def render_ab_markdown(experiments: list[dict]) -> str:
             f"{_ab_metric_cell_text(entry.get('temurin_nofib'))} | "
             f"{_ab_metric_cell_text(entry.get('graal_nofib'))} | "
             f"{_ab_verdict_markdown(str(entry.get('verdict', '')))} | "
+            f"{reconsider} | "
             f"{notes_cell} |"
         )
     lines.append("")
@@ -4659,6 +4815,7 @@ def render_ab_html(experiments: list[dict]) -> str:
     rows = []
     for entry in experiments:
         verdict = str(entry.get("verdict", ""))
+        reconsider_html = format_inline_html(ab_reconsider_when(entry))
         notes_html = format_inline_html(str(entry.get("notes", "")))
         key_deltas = _ab_key_deltas_html(entry)
         notes_cell = (
@@ -4671,15 +4828,16 @@ def render_ab_html(experiments: list[dict]) -> str:
             notes_cell = f"{crash_badge}<br>{notes_cell}"
         rows.append(
             "<tr>"
-            f"<td><code>{xml_escape(str(entry.get('id')))}</code></td>"
-            f"<td style='text-align:left'>{format_inline_html(str(entry.get('label', '')))}</td>"
-            f"<td><code>{xml_escape(str(entry.get('commit')))}</code></td>"
-            f"<td class='num'>{_ab_metric_cell_html(entry.get('temurin_warm'))}</td>"
-            f"<td class='num'>{_ab_metric_cell_html(entry.get('graal_warm'))}</td>"
-            f"<td class='num'>{_ab_metric_cell_html(entry.get('temurin_nofib'))}</td>"
-            f"<td class='num'>{_ab_metric_cell_html(entry.get('graal_nofib'))}</td>"
-            f"<td>{_ab_verdict_badge_html(verdict)}</td>"
-            f"<td style='text-align:left'>{notes_cell}</td>"
+            f"<td class='col-left' style='white-space:nowrap'><code>{xml_escape(str(entry.get('id')))}</code></td>"
+            f"<td class='ab-exp'>{format_inline_html(str(entry.get('label', '')))}</td>"
+            f"<td class='col-center'><code>{xml_escape(str(entry.get('commit')))}</code></td>"
+            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('temurin_warm'))}</td>"
+            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('graal_warm'))}</td>"
+            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('temurin_nofib'))}</td>"
+            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('graal_nofib'))}</td>"
+            f"<td class='col-center'>{_ab_verdict_badge_html(verdict)}</td>"
+            f"<td class='ab-reconsider'>{reconsider_html}</td>"
+            f"<td class='ab-notes'>{notes_cell}</td>"
             "</tr>"
         )
     return (
@@ -4700,14 +4858,17 @@ def render_ab_html(experiments: list[dict]) -> str:
         "slowdown ≤ +5%"
         '<span class="swatch" style="background:#b91c1c"></span>'
         "slowdown &gt; +5%</p>"
-        "<table><tr><th>ID</th><th>Experiment</th><th>Commit</th>"
+        '<div class="ab-table-wrap"><table class="ab-table">'
+        "<tr><th class='col-left'>ID</th><th class='col-left'>Experiment</th>"
+        "<th class='col-center'>Commit</th>"
         "<th>Temurin Warm (Base -&gt; Exp, Δ%)</th>"
         "<th>GraalVM Warm (Base -&gt; Exp, Δ%)</th>"
         "<th>Temurin NoFib (Base -&gt; Exp, Δ%)</th>"
         "<th>GraalVM NoFib (Base -&gt; Exp, Δ%)</th>"
-        "<th>Verdict</th>"
-        "<th style='text-align:left'>Key Cell Deltas / Notes</th></tr>"
-        f"{''.join(rows)}</table>"
+        "<th class='col-center'>Verdict</th>"
+        "<th class='col-left'>Reconsider when</th>"
+        "<th class='col-left'>Key Cell Deltas / Notes</th></tr>"
+        f"{''.join(rows)}</table></div>"
     )
 
 
@@ -5002,6 +5163,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ab-verdict", default=None,
                         choices=list(AB_VERDICTS))
     parser.add_argument("--ab-notes", default=None)
+    parser.add_argument("--ab-reconsider-when", default=None,
+                        help="concrete architectural trigger for when to "
+                        "reconsider this A/B experiment (overrides "
+                        "AB_RECONSIDER_TRIGGERS for --ingest-ab)")
     parser.add_argument("--ab-timestamp", default=None)
     parser.add_argument("--ab-base-temurin-warm", type=Path, default=None)
     parser.add_argument("--ab-exp-temurin-warm", type=Path, default=None)
@@ -5391,6 +5556,13 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 2
         for ab_id in args.ingest_ab:
+            existing_ab = next(
+                (
+                    e for e in history.get("ab_experiments", [])
+                    if e.get("id") == ab_id
+                ),
+                None,
+            )
             entry: dict = {
                 "id": ab_id,
                 "label": args.ab_label or ab_id,
@@ -5399,6 +5571,16 @@ def main(argv: list[str] | None = None) -> int:
                 "verdict": args.ab_verdict or "opt-in",
                 "notes": args.ab_notes or "",
             }
+            if args.ab_reconsider_when is not None:
+                entry["reconsider_when"] = args.ab_reconsider_when
+            elif (
+                isinstance(existing_ab, dict)
+                and isinstance(existing_ab.get("reconsider_when"), str)
+                and existing_ab["reconsider_when"].strip()
+            ):
+                entry["reconsider_when"] = existing_ab["reconsider_when"]
+            elif ab_id in AB_RECONSIDER_TRIGGERS:
+                entry["reconsider_when"] = AB_RECONSIDER_TRIGGERS[ab_id]
             if entry["verdict"] not in AB_VERDICTS:
                 print(
                     f"perf_dashboard: unsupported --ab-verdict "

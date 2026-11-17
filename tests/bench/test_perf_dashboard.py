@@ -2228,6 +2228,7 @@ class AbRenderTests(unittest.TestCase):
             "Temurin NoFib (Base -> Exp, Δ%)",
             "GraalVM NoFib (Base -> Exp, Δ%)",
             "Verdict",
+            "Reconsider when",
             "Key Cell Deltas / Notes",
         ):
             self.assertIn(column, md)
@@ -2320,6 +2321,86 @@ class AbRenderTests(unittest.TestCase):
                 "## Isolated & Feature-Toggle A/B Experiments", md_text)
             self.assertIn("**REJECT**", md_text)
             self.assertIn("Isolated &amp; Feature-Toggle A/B", html_text)
+            self.assertIn("Reconsider when", md_text)
+            self.assertIn("Reconsider when", html_text)
+
+    def test_reconsider_when_column_cli_override_and_centered_wide_table(
+        self,
+    ) -> None:
+        # 1. Every recorded experiment in docs/reports/perf-history.json has a
+        #    curated architectural reconsideration trigger.
+        real_history = dash.load_history(dash.DEFAULT_HISTORY)
+        ab_entries = real_history.get("ab_experiments", [])
+        self.assertGreaterEqual(len(ab_entries), 19)
+        for entry in ab_entries:
+            exp_id = entry["id"]
+            self.assertIn(
+                exp_id,
+                dash.AB_RECONSIDER_TRIGGERS,
+                f"missing curated AB_RECONSIDER_TRIGGERS entry for {exp_id}",
+            )
+            trigger = dash.ab_reconsider_when(entry)
+            self.assertTrue(trigger.strip())
+
+        # 2. HTML renders centered wide wrapper + table class + code formatting.
+        history = self._history()
+        history["ab_experiments"][0]["reconsider_when"] = (
+            "Reconsider after `JstgOpt` `TmcLoop` pass"
+        )
+        md = dash.render_markdown(history)
+        html = dash.render_html(history)
+        self.assertIn("Reconsider after `JstgOpt` `TmcLoop` pass", md)
+        self.assertIn(
+            "Reconsider after <code>JstgOpt</code> <code>TmcLoop</code> pass",
+            html,
+        )
+        self.assertIn('<div class="ab-table-wrap"><table class="ab-table">', html)
+        self.assertIn(".ab-table-wrap { max-width: 1760px;", html)
+        self.assertIn("margin: 16px auto;", html)
+        self.assertIn("table.ab-table { width: 100%; margin: 0 auto; }", html)
+
+        # 3. CLI --ab-reconsider-when round-trips and survives subsequent
+        #    re-ingest when --ab-reconsider-when is omitted; non-string fails.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            rc1 = dash.main([
+                "--history", str(history_path),
+                "--ingest-ab", "iso-88-custom",
+                "--ab-verdict", "opt-in",
+                "--ab-reconsider-when", "After `Wave 30` cross-JAR unfoldings",
+            ])
+            self.assertEqual(rc1, 0)
+            loaded = dash.load_history(history_path)
+            self.assertEqual(
+                loaded["ab_experiments"][0]["reconsider_when"],
+                "After `Wave 30` cross-JAR unfoldings",
+            )
+            rc2 = dash.main([
+                "--history", str(history_path),
+                "--ingest-ab", "iso-88-custom",
+                "--ab-verdict", "opt-in",
+                "--ab-notes", "updated note",
+            ])
+            self.assertEqual(rc2, 0)
+            loaded2 = dash.load_history(history_path)
+            self.assertEqual(
+                loaded2["ab_experiments"][0]["reconsider_when"],
+                "After `Wave 30` cross-JAR unfoldings",
+            )
+            with self.assertRaises(ValueError):
+                dash.upsert_ab_experiment(
+                    loaded2,
+                    {
+                        "id": "iso-bad",
+                        "timestamp": "2026-11-16T00:00:00Z",
+                        "commit": "abc",
+                        "label": "bad",
+                        "verdict": "opt-in",
+                        "notes": "",
+                        "reconsider_when": 123,  # type: ignore[dict-item]
+                    },
+                )
 
 
 class WaveMetadataTests(unittest.TestCase):
