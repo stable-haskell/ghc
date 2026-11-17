@@ -179,6 +179,11 @@ public final class CafRegistry {
   }
 
   /** Replace the map (test plant for isolation). */
+  public static void resetForTests() {
+    CELLS_VH.set(RUNTIME, new ConcurrentHashMap<String, Object>());
+  }
+
+  /** Replace the map (test plant for isolation). */
   void resetForTest() {
     CELLS_VH.set(this, new ConcurrentHashMap<String, Object>());
   }
