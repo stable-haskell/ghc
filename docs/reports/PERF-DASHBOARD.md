@@ -35,6 +35,7 @@ _All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, `10x` is `1.0`, `
 | `2026-11-15-post-wave21-5-darwin3` | 2026-11-15T11:23:44Z | `683b59065` | wave-21.5 (MutableCallSite RtsSwitchPoints, ByteArray.unpinnedAtBirth, W20 hooks, BigNat pow2; Temurin warm 11.02x [all-time best], cold 12.28x, NoFib 6.07x; Graal warm 11.80x [all-time best], cold 12.58x [all-time best], NoFib 8.08x) | 35 | 11.0x | 1.042 | 12.3x |
 | `2026-11-15-post-wave28-darwin3` | 2026-11-15T12:51:20Z | `b0496b4fb` | wave-28 (typed fast-apply Closure receiver, MAX_DEPTH=2 bimorphic PIC, flat Pap shapeTag dispatch; Temurin warm 11.05x, cold 12.21x, NoFib 6.14x; Graal warm 11.82x, cold 12.72x, NoFib 8.10x) | 35 | 11.0x | 1.043 | 12.2x |
 | `2026-11-15-post-wave26a-darwin4` | 2026-11-15T13:37:56Z | `a16101534` | wave-26a (LSE-safe Thunk claim, Con.TmcR2 TMC, flat-preserving Pap adopt, Double/nested stream fusion; darwin-4: Temurin warm 11.05x, cold 12.34x, NoFib 6.59x; Graal warm 11.75x, cold 12.72x, NoFib 8.55x) | 35 | 11.1x | 1.043 | 12.3x |
+| `2026-11-16-post-wave24-darwin3` | 2026-11-17T01:12:15Z | `88b156a7c` | Post-Wave 22B+23+24 ($sdirect + $unboxed + $jvmDirect + SP_SINGLE_FIBER_UNBOUNDED, darwin-3; Temurin warm 9.45x [-14.5%], cold 12.46x, NoFib 114/118 6.36x; Graal warm 9.97x [-15.2%], cold 12.74x, NoFib 114/118 8.36x) | 35 | 9.45x | 0.975 | 12.5x |
 ## Host provenance
 
 - `2026-11-12-post-wave5-darwin3`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=8.64, **[NOISY-HOST]**
@@ -61,6 +62,7 @@ _All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, `10x` is `1.0`, `
 - `2026-11-15-post-wave21-5-darwin3`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=3.27
 - `2026-11-15-post-wave28-darwin3`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=3.36
 - `2026-11-15-post-wave26a-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=3.41
+- `2026-11-16-post-wave24-darwin3`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=3.50
 
 
 ## Longitudinal trend (log10 geomean)
@@ -68,10 +70,10 @@ _All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, `10x` is `1.0`, `
 ```mermaid
 xychart-beta
     title "JVM/Native geomean ratio trend (log10; parity = 0.0)"
-    x-axis ["baseline", "wave-2", "wave-3", "wave-4", "wave-5", "wave-5b", "wave-6", "wave-7", "wave-8", "wave-9", "wave-10", "wave-11", "wave-12", "wave-13", "wave-14", "wave-15", "wave-16", "wave-17", "wave-18", "wave-19", "wave-20", "wave-21", "wave-25", "wave-26b", "wave-27", "wave-22a", "wave-21b", "wave-28", "wave-26a"]
+    x-axis ["baseline", "wave-2", "wave-3", "wave-4", "wave-5", "wave-5b", "wave-6", "wave-7", "wave-8", "wave-9", "wave-10", "wave-11", "wave-12", "wave-13", "wave-14", "wave-15", "wave-16", "wave-17", "wave-18", "wave-19", "wave-20", "wave-21", "wave-25", "wave-26b", "wave-27", "wave-22a", "wave-21b", "wave-28", "wave-26a", "wave-24"]
     y-axis "log10(JVM/Native)" 0.0 --> 2.5
-    line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175, 1.208, 1.194, 1.144, 1.093, 1.094, 1.105, 1.049, 1.051, 1.047, 1.047, 1.048, 1.045, 1.044, 1.042, 1.043, 1.043]
-    line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091]
+    line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175, 1.208, 1.194, 1.144, 1.093, 1.094, 1.105, 1.049, 1.051, 1.047, 1.047, 1.048, 1.045, 1.044, 1.042, 1.043, 1.043, 0.975]
+    line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096]
 ```
 _Lines in order: 1=warm-jit, 2=cold-e2e._
 
@@ -110,54 +112,55 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `wave-21b` | `683b59065` | 11.0x | 12.3x | 6.07x | Flat `Con.W1R3`/`W1R4`/`W3`/`W4` shapes + zero-reclone `ConN` + escape-aware `boxCharW1`/`boxIntW1` + depth-1 `allowInlineCase`, SHA-256 content-addressed macOS AMFI native-asset cache + prefix-filtered `Main.readJar`, single-waiter `MVar` handoff + epoch-cached `listThreads#` + prefix `StmTxn.reset` + direct `byte[]` `VarHandle` atomics, pooled upcall `Fiber` + un-vararged FFI adapters + frozen `HsArray` plain loads, loop-invariant `$pureRec` ref specialization + binary-call guard amortization + `ComprehensionSumLowering`. |
 | `wave-28` | `b0496b4fb` | 11.0x | 12.2x | 6.14x | Typed virtual `Closure`/`Pap` `applyW`/`applyR`/`applyWW`/`applyRR` fast-apply entrypoints invoking `$jvmDirect` in registers with C2 bimorphic receiver inline caching across higher-order boundaries. |
 | `wave-26a` | `a16101534` | 11.1x | 12.3x | 6.59x | L2/L5-safe `Thunk` fast path + flat `Pap` (`ISO-05` with `tableswitch (pap.shapeTag)`) + `Con.TmcR2` Tail-Modulo-Cons (`ISO-06`) + generalized `Double`/nested stream deforestation. |
+| `wave-24` | `88b156a7c` | 9.45x | 12.5x | 6.36x | Integrated Wave 22B (`$sdirect` + `CafBootstrap`) + Wave 23 (`$unboxed` pure-`<init>` `UnboxedRet` carriers) + Wave 24 (`$jvmDirect` `MAX_JVM_DIRECT_DEPTH=64` structured ADT/lambda-lifted recursion) + runtime `SP_SINGLE_FIBER_UNBOUNDED` activation (`Scheduler.attachTimers` + `quantumSlowPath`). |
 
-_Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a._
+_Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24._
 
 
 ## Executive summary
 
-Warm-jit JVM/Native geomean ratio: 67.9x → 11.1x (6.14x ratio improvement, log10 Δ -0.788). (`2026-11-09-pre-wave1` @ `d860ad7db` → `2026-11-15-post-wave26a-darwin4` @ `a16101534`). Ratio gain (×) = `pre_ratio / post_ratio`; JVM time speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell table; the two differ when the native baseline shifts).
+Warm-jit JVM/Native geomean ratio: 67.9x → 9.45x (7.18x ratio improvement, log10 Δ -0.856). (`2026-11-09-pre-wave1` @ `d860ad7db` → `2026-11-16-post-wave24-darwin3` @ `88b156a7c`). Ratio gain (×) = `pre_ratio / post_ratio`; JVM time speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell table; the two differ when the native baseline shifts).
 
 ## Log-scale cell chart (warm ratios; ○ pre, ● post)
 
 ```
 parity 1x at `|`; ticks: 1.00x 2.00x 5.00x 10.0x 20.0x 50.0x 100x 500x 1000x 2000x
                                   |1.00x2.00x5.00x10.0x20.0x50.0x100x500x1000x
-bignum-arith-show:arith            ||-------------------------------●------------○----------|     526x →    88.4x (ratio gain 5.95x, JVM time 4.34x)
-bignum-arith-show:show             ||-----------------------●-----------○-------------------|     145x →    29.5x (ratio gain 4.90x, JVM time 9.06x)
-bytearray-compare-copy:copy        ||-----------------------●--○----------------------------|    43.2x →    27.5x (ratio gain 1.57x, JVM time 2.22x)
-bytearray-compare-copy:first-diff  ||-----------------------●-○-----------------------------|    34.6x →    27.3x (ratio gain 1.27x, JVM time 3.46x)
-bytearray-compare-copy:eq          ||-----------------------●----------○--------------------|     123x →    27.3x (ratio gain 4.52x, JVM time 4.13x)
-bytearray-compare-copy:last-diff   ||-----------------------●--○----------------------------|    40.1x →    27.0x (ratio gain 1.49x, JVM time 2.66x)
-exception-catch-unwind:sync        ||----------------------●------○-------------------------|    60.9x →    24.5x (ratio gain 2.48x, JVM time 4.56x)
-higher-order-pap:opaque-pap        ||---------------------●---------○-----------------------|    79.3x →    22.1x (ratio gain 3.59x, JVM time 3.00x)
-addr-scan-copy:default             ||---------------------●----○----------------------------|    41.1x →    20.9x (ratio gain 1.97x, JVM time 1.91x)
-ffi-downcall-upcall:foreignptr-finalize ||---------------------●---------------------○-----------|     413x →    20.4x (ratio gain 20.24x, JVM time 12.04x)
-exception-catch-unwind:async       ||---------------------●--------------------○------------|     399x →    19.7x (ratio gain 20.28x, JVM time 18.51x)
-ffi-downcall-upcall:unsafe-downcall ||--------------------●---------------------○------------|     373x →    19.1x (ratio gain 19.53x, JVM time 20.90x)
-exception-catch-unwind:cancel-O0   ||--------------------●------------------------○---------|     604x →    19.1x (ratio gain 31.68x, JVM time 32.67x)
-bytestring-builder-binary:default  ||--------------------●--------○-------------------------|    61.4x →    17.7x (ratio gain 3.48x, JVM time 4.20x)
+bignum-arith-show:arith            ||-------------------------------●------------○----------|     526x →    88.3x (ratio gain 5.95x, JVM time 4.34x)
+bytearray-compare-copy:eq          ||-----------------------●----------○--------------------|     123x →    27.5x (ratio gain 4.48x, JVM time 4.09x)
+bytearray-compare-copy:copy        ||-----------------------●--○----------------------------|    43.2x →    27.4x (ratio gain 1.58x, JVM time 2.23x)
+bytearray-compare-copy:first-diff  ||-----------------------●-○-----------------------------|    34.6x →    27.3x (ratio gain 1.27x, JVM time 3.47x)
+bytearray-compare-copy:last-diff   ||-----------------------●--○----------------------------|    40.1x →    27.2x (ratio gain 1.48x, JVM time 2.64x)
+exception-catch-unwind:sync        ||----------------------●------○-------------------------|    60.9x →    24.6x (ratio gain 2.48x, JVM time 4.54x)
+bignum-arith-show:show             ||---------------------●-------------○-------------------|     145x →    22.2x (ratio gain 6.53x, JVM time 12.05x)
+higher-order-pap:opaque-pap        ||---------------------●---------○-----------------------|    79.3x →    21.6x (ratio gain 3.67x, JVM time 3.07x)
+addr-scan-copy:default             ||---------------------●----○----------------------------|    41.1x →    20.9x (ratio gain 1.96x, JVM time 1.90x)
+exception-catch-unwind:async       ||---------------------●--------------------○------------|     399x →    20.4x (ratio gain 19.54x, JVM time 17.83x)
+ffi-downcall-upcall:foreignptr-finalize ||---------------------●---------------------○-----------|     413x →    19.6x (ratio gain 21.07x, JVM time 12.52x)
+ffi-downcall-upcall:unsafe-downcall ||--------------------●---------------------○------------|     373x →    19.1x (ratio gain 19.55x, JVM time 20.92x)
+bytestring-builder-binary:default  ||--------------------●--------○-------------------------|    61.4x →    17.9x (ratio gain 3.44x, JVM time 4.15x)
+exception-catch-unwind:cancel-O0   ||--------------------●------------------------○---------|     604x →    17.2x (ratio gain 35.04x, JVM time 36.29x)
 word-bitops:wrapper                ||-------------------●--------○--------------------------|    53.9x →    15.9x (ratio gain 3.39x, JVM time 3.97x)
-word-bitops:direct                 ||-------------------●------○----------------------------|    39.3x →    15.3x (ratio gain 2.57x, JVM time 2.90x)
-tail-sum:integer-tail              ||-------------------●----○------------------------------|    33.4x →    14.9x (ratio gain 2.24x, JVM time 3.67x)
-thunk-sieve:default                ||------------------●-----------○------------------------|    70.5x →    14.0x (ratio gain 5.03x, JVM time 3.32x)
-integer-divmod:default             ||------------------●------------○-----------------------|    79.9x →    13.1x (ratio gain 6.10x, JVM time 6.58x)
-tail-sum:int64                     ||-----------------●------○------------------------------|    29.9x →    12.0x (ratio gain 2.49x, JVM time 2.89x)
-rb-tree-map:default                ||----------------●----○---------------------------------|    20.0x →    10.6x (ratio gain 1.89x, JVM time 3.09x)
-higher-order-pap:fusion            ||----------------●---------○----------------------------|    41.2x →    10.4x (ratio gain 3.94x, JVM time 2.25x)
-json-parse-render:default          ||----------------●---------○----------------------------|    41.2x →    9.99x (ratio gain 4.13x, JVM time 4.81x)
-carry-overflow:default             ||----------------●----------○---------------------------|    48.0x →    9.88x (ratio gain 4.86x, JVM time 9.59x)
-mvar-pingpong:default              ||---------------●---------------------------------------|      n/a →    8.66x (ratio gain n/a, JVM time n/a)
-thread-enumerate:default           ||--------------●---------------------------------○------|     862x →    8.47x (ratio gain 101.78x, JVM time 36.67x)
-nqueens:default                    ||--------------●-------○--------------------------------|    22.8x →    8.37x (ratio gain 2.72x, JVM time 3.95x)
-atomic-primops-cas:default         ||-------------●---------○-------------------------------|    29.4x →    6.47x (ratio gain 4.54x, JVM time 4.83x)
-stm-contended-bank:default         ||------------●----------------○-------------------------|    63.6x →    5.92x (ratio gain 10.74x, JVM time 7.21x)
-ffi-downcall-upcall:callback       ||------------●-----○------------------------------------|    13.0x →    5.64x (ratio gain 2.31x, JVM time 2.64x)
-thread-ring:default                ||----------●--------------------------------------------|      n/a →    4.90x (ratio gain n/a, JVM time n/a)
-tak:default                        ||--●--------------------------○-------------------------|    60.7x →    1.51x (ratio gain 40.23x, JVM time 21.54x)
-fib:default                        ||-●--------------------○--------------------------------|    25.3x →    1.32x (ratio gain 19.26x, JVM time 10.73x)
-ffi-downcall-upcall:safe-downcall  ||●------------------------------○-----------------------|    85.4x →    1.11x (ratio gain 77.13x, JVM time 27.13x)
-collatz:default                    |●---------------○---------------------------------------|    9.10x →    0.63x (ratio gain 14.35x, JVM time 7.93x)
+tail-sum:integer-tail              ||-------------------●----○------------------------------|    33.4x →    15.6x (ratio gain 2.14x, JVM time 3.50x)
+word-bitops:direct                 ||-------------------●------○----------------------------|    39.3x →    15.4x (ratio gain 2.56x, JVM time 2.88x)
+thunk-sieve:default                ||------------------●-----------○------------------------|    70.5x →    14.0x (ratio gain 5.03x, JVM time 3.31x)
+integer-divmod:default             ||-----------------●-------------○-----------------------|    79.9x →    12.5x (ratio gain 6.42x, JVM time 6.92x)
+rb-tree-map:default                ||----------------●----○---------------------------------|    20.0x →    10.5x (ratio gain 1.91x, JVM time 3.13x)
+carry-overflow:default             ||----------------●----------○---------------------------|    48.0x →    10.2x (ratio gain 4.70x, JVM time 9.28x)
+json-parse-render:default          ||----------------●---------○----------------------------|    41.2x →    9.79x (ratio gain 4.21x, JVM time 4.90x)
+mvar-pingpong:default              ||---------------●---------------------------------------|      n/a →    9.44x (ratio gain n/a, JVM time n/a)
+thread-enumerate:default           ||---------------●--------------------------------○------|     862x →    8.81x (ratio gain 97.85x, JVM time 35.34x)
+atomic-primops-cas:default         ||-------------●---------○-------------------------------|    29.4x →    6.59x (ratio gain 4.46x, JVM time 4.75x)
+stm-contended-bank:default         ||------------●----------------○-------------------------|    63.6x →    5.90x (ratio gain 10.79x, JVM time 7.25x)
+ffi-downcall-upcall:callback       ||------------●-----○------------------------------------|    13.0x →    5.63x (ratio gain 2.31x, JVM time 2.64x)
+thread-ring:default                ||----------●--------------------------------------------|      n/a →    4.80x (ratio gain n/a, JVM time n/a)
+higher-order-pap:fusion            ||---------●----------------○----------------------------|    41.2x →    3.76x (ratio gain 10.95x, JVM time 6.23x)
+nqueens:default                    ||------●---------------○--------------------------------|    22.8x →    2.54x (ratio gain 8.96x, JVM time 13.04x)
+tak:default                        ||--●--------------------------○-------------------------|    60.7x →    1.53x (ratio gain 39.55x, JVM time 21.18x)
+fib:default                        ||-●--------------------○--------------------------------|    25.3x →    1.31x (ratio gain 19.28x, JVM time 10.73x)
+ffi-downcall-upcall:safe-downcall  ||●------------------------------○-----------------------|    85.4x →    1.09x (ratio gain 78.02x, JVM time 27.44x)
+collatz:default                    |●---------------○---------------------------------------|    9.10x →    0.65x (ratio gain 14.00x, JVM time 7.73x)
+tail-sum:int64                     |●------------------------○------------------------------|    29.9x →    0.58x (ratio gain 51.46x, JVM time 59.73x)
 bignum-arith-show:sentinel-t22671  ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 compile-module-graph:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:backend         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
@@ -168,11 +171,11 @@ self-compile-hello:source_composite ||------------------------------------------
 
 ```mermaid
 xychart-beta
-    title "Per-cell log10(JVM/Native) warm: baseline vs wave-26a"
+    title "Per-cell log10(JVM/Native) warm: baseline vs wave-24"
     x-axis ["addr-scan-copy", "atomic-primops-cas", "bignum-arith-show:arith", "bignum-arith-show:show", "bytearray-compare-copy:copy", "bytearray-compare-copy:eq", "bytearray-compare-copy:first-diff", "bytearray-compare-copy:last-diff", "bytestring-builder-binary", "carry-overflow", "collatz", "exception-catch-unwind:async", "exception-catch-unwind:cancel-O0", "exception-catch-unwind:sync", "ffi-downcall-upcall:callback", "ffi-downcall-upcall:foreignptr-finalize", "ffi-downcall-upcall:safe-downcall", "ffi-downcall-upcall:unsafe-downcall", "fib", "higher-order-pap:fusion", "higher-order-pap:opaque-pap", "integer-divmod", "json-parse-render", "nqueens", "rb-tree-map", "stm-contended-bank", "tail-sum:int64", "tail-sum:integer-tail", "tak", "thread-enumerate", "thunk-sieve", "word-bitops:direct", "word-bitops:wrapper"]
     y-axis "log10 ratio" -1 --> 3
     bar [1.613, 1.468, 2.721, 2.161, 1.636, 2.091, 1.539, 1.604, 1.788, 1.681, 0.959, 2.600, 2.781, 1.784, 1.115, 2.616, 1.932, 2.572, 1.404, 1.615, 1.899, 1.903, 1.615, 1.357, 1.302, 1.804, 1.475, 1.523, 1.783, 2.935, 1.848, 1.595, 1.731]
-    bar [1.320, 0.811, 1.946, 1.470, 1.440, 1.435, 1.437, 1.431, 1.247, 0.995, -0.198, 1.293, 1.280, 1.389, 0.752, 1.310, 0.044, 1.281, 0.119, 1.019, 1.345, 1.117, 0.999, 0.923, 1.026, 0.773, 1.078, 1.172, 0.178, 0.928, 1.146, 1.184, 1.202]
+    bar [1.321, 0.819, 1.946, 1.346, 1.437, 1.439, 1.436, 1.434, 1.252, 1.009, -0.187, 1.309, 1.236, 1.391, 0.750, 1.292, 0.039, 1.281, 0.119, 0.576, 1.335, 1.095, 0.991, 0.405, 1.021, 0.771, -0.237, 1.193, 0.186, 0.945, 1.147, 1.187, 1.201]
 ```
 
 _Unpaired/unresolved cells excluded from the chart (6): `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `mvar-pingpong:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `thread-ring:default`._
@@ -181,45 +184,45 @@ _Unpaired/unresolved cells excluded from the chart (6): `bignum-arith-show:senti
 
 | Cell | Pre native ms | Pre JVM ms | Pre ratio | Post native ms | Post JVM ms | Post ratio | Ratio gain (×) | JVM time speedup (×) | log10 Δ |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `thread-enumerate:default` | 6.86 | 5,411.2 | 862x | 17.39 | 147.6 | 8.47x | 101.78x | 36.67x | -2.008 |
-| `ffi-downcall-upcall:safe-downcall` | 0.260 | 23.50 | 85.4x | 0.782 | 0.866 | 1.11x | 77.13x | 27.13x | -1.887 |
-| `tak:default` | 0.081 | 4.55 | 60.7x | 0.140 | 0.211 | 1.51x | 40.23x | 21.54x | -1.605 |
-| `exception-catch-unwind:cancel-O0` | 1.34 | 886.3 | 604x | 1.42 | 27.13 | 19.1x | 31.68x | 32.67x | -1.501 |
-| `exception-catch-unwind:async` | 0.805 | 273.1 | 399x | 0.750 | 14.75 | 19.7x | 20.28x | 18.51x | -1.307 |
-| `ffi-downcall-upcall:foreignptr-finalize` | 0.038 | 15.14 | 413x | 0.062 | 1.26 | 20.4x | 20.24x | 12.04x | -1.306 |
-| `ffi-downcall-upcall:unsafe-downcall` | 0.062 | 24.55 | 373x | 0.061 | 1.17 | 19.1x | 19.53x | 20.90x | -1.291 |
-| `fib:default` | 0.723 | 17.63 | 25.3x | 1.25 | 1.64 | 1.32x | 19.26x | 10.73x | -1.285 |
-| `collatz:default` | 3.12 | 27.52 | 9.10x | 5.47 | 3.47 | 0.63x | 14.35x | 7.93x | -1.157 |
-| `stm-contended-bank:default` | 0.339 | 24.21 | 63.6x | 0.567 | 3.36 | 5.92x | 10.74x | 7.21x | -1.031 |
-| `integer-divmod:default` | 1.73 | 135.8 | 79.9x | 1.58 | 20.64 | 13.1x | 6.10x | 6.58x | -0.786 |
-| `bignum-arith-show:arith` | 0.006 | 3.58 | 526x | 0.009 | 0.826 | 88.4x | 5.95x | 4.34x | -0.774 |
-| `thunk-sieve:default` | 0.973 | 72.14 | 70.5x | 1.55 | 21.75 | 14.0x | 5.03x | 3.32x | -0.702 |
-| `bignum-arith-show:show` | 0.036 | 5.87 | 145x | 0.022 | 0.648 | 29.5x | 4.90x | 9.06x | -0.691 |
-| `carry-overflow:default` | 21.75 | 973.7 | 48.0x | 10.28 | 101.6 | 9.88x | 4.86x | 9.59x | -0.686 |
-| `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.855 | 5.54 | 6.47x | 4.54x | 4.83x | -0.657 |
-| `bytearray-compare-copy:eq` | 22.50 | 2,465.9 | 123x | 21.90 | 597.1 | 27.3x | 4.52x | 4.13x | -0.656 |
-| `json-parse-render:default` | 337.2 | 15,490.2 | 41.2x | 322.8 | 3,223.7 | 9.99x | 4.13x | 4.81x | -0.616 |
-| `higher-order-pap:fusion` | 0.254 | 10.51 | 41.2x | 0.447 | 4.67 | 10.4x | 3.94x | 2.25x | -0.596 |
-| `higher-order-pap:opaque-pap` | 0.322 | 27.29 | 79.3x | 0.411 | 9.09 | 22.1x | 3.59x | 3.00x | -0.555 |
-| `bytestring-builder-binary:default` | 9.59 | 570.6 | 61.4x | 7.70 | 135.9 | 17.7x | 3.48x | 4.20x | -0.541 |
-| `word-bitops:wrapper` | 33.19 | 1,889.5 | 53.9x | 29.92 | 475.9 | 15.9x | 3.39x | 3.97x | -0.530 |
-| `nqueens:default` | 10.50 | 248.6 | 22.8x | 7.51 | 62.89 | 8.37x | 2.72x | 3.95x | -0.434 |
-| `word-bitops:direct` | 18.32 | 791.4 | 39.3x | 17.87 | 273.1 | 15.3x | 2.57x | 2.90x | -0.410 |
-| `tail-sum:int64` | 4.21 | 125.0 | 29.9x | 3.61 | 43.22 | 12.0x | 2.49x | 2.89x | -0.396 |
-| `exception-catch-unwind:sync` | 10.27 | 630.1 | 60.9x | 5.64 | 138.2 | 24.5x | 2.48x | 4.56x | -0.395 |
-| `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.72 | 9.70 | 5.64x | 2.31x | 2.64x | -0.363 |
-| `tail-sum:integer-tail` | 12.46 | 476.7 | 33.4x | 8.73 | 129.8 | 14.9x | 2.24x | 3.67x | -0.351 |
-| `addr-scan-copy:default` | 15.41 | 591.0 | 41.1x | 14.82 | 309.5 | 20.9x | 1.97x | 1.91x | -0.294 |
-| `rb-tree-map:default` | 5.74 | 109.4 | 20.0x | 3.33 | 35.36 | 10.6x | 1.89x | 3.09x | -0.275 |
-| `bytearray-compare-copy:copy` | 33.31 | 1,334.3 | 43.2x | 21.87 | 602.1 | 27.5x | 1.57x | 2.22x | -0.196 |
-| `bytearray-compare-copy:last-diff` | 37.74 | 1,574.4 | 40.1x | 21.91 | 591.5 | 27.0x | 1.49x | 2.66x | -0.172 |
-| `bytearray-compare-copy:first-diff` | 53.44 | 2,063.8 | 34.6x | 21.79 | 595.6 | 27.3x | 1.27x | 3.46x | -0.102 |
+| `thread-enumerate:default` | 6.86 | 5,411.2 | 862x | 17.39 | 153.1 | 8.81x | 97.85x | 35.34x | -1.991 |
+| `ffi-downcall-upcall:safe-downcall` | 0.260 | 23.50 | 85.4x | 0.782 | 0.856 | 1.09x | 78.02x | 27.44x | -1.892 |
+| `tail-sum:int64` | 4.21 | 125.0 | 29.9x | 3.61 | 2.09 | 0.58x | 51.46x | 59.73x | -1.711 |
+| `tak:default` | 0.081 | 4.55 | 60.7x | 0.140 | 0.215 | 1.53x | 39.55x | 21.18x | -1.597 |
+| `exception-catch-unwind:cancel-O0` | 1.34 | 886.3 | 604x | 1.42 | 24.43 | 17.2x | 35.04x | 36.29x | -1.545 |
+| `ffi-downcall-upcall:foreignptr-finalize` | 0.038 | 15.14 | 413x | 0.062 | 1.21 | 19.6x | 21.07x | 12.52x | -1.324 |
+| `ffi-downcall-upcall:unsafe-downcall` | 0.062 | 24.55 | 373x | 0.061 | 1.17 | 19.1x | 19.55x | 20.92x | -1.291 |
+| `exception-catch-unwind:async` | 0.805 | 273.1 | 399x | 0.750 | 15.31 | 20.4x | 19.54x | 17.83x | -1.291 |
+| `fib:default` | 0.723 | 17.63 | 25.3x | 1.25 | 1.64 | 1.31x | 19.28x | 10.73x | -1.285 |
+| `collatz:default` | 3.12 | 27.52 | 9.10x | 5.47 | 3.56 | 0.65x | 14.00x | 7.73x | -1.146 |
+| `higher-order-pap:fusion` | 0.254 | 10.51 | 41.2x | 0.447 | 1.69 | 3.76x | 10.95x | 6.23x | -1.039 |
+| `stm-contended-bank:default` | 0.339 | 24.21 | 63.6x | 0.567 | 3.34 | 5.90x | 10.79x | 7.25x | -1.033 |
+| `nqueens:default` | 10.50 | 248.6 | 22.8x | 7.51 | 19.06 | 2.54x | 8.96x | 13.04x | -0.952 |
+| `bignum-arith-show:show` | 0.036 | 5.87 | 145x | 0.022 | 0.487 | 22.2x | 6.53x | 12.05x | -0.815 |
+| `integer-divmod:default` | 1.73 | 135.8 | 79.9x | 1.58 | 19.62 | 12.5x | 6.42x | 6.92x | -0.807 |
+| `bignum-arith-show:arith` | 0.006 | 3.58 | 526x | 0.009 | 0.825 | 88.3x | 5.95x | 4.34x | -0.775 |
+| `thunk-sieve:default` | 0.973 | 72.14 | 70.5x | 1.55 | 21.77 | 14.0x | 5.03x | 3.31x | -0.701 |
+| `carry-overflow:default` | 21.75 | 973.7 | 48.0x | 10.28 | 105.0 | 10.2x | 4.70x | 9.28x | -0.672 |
+| `bytearray-compare-copy:eq` | 22.50 | 2,465.9 | 123x | 21.90 | 602.5 | 27.5x | 4.48x | 4.09x | -0.652 |
+| `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.855 | 5.63 | 6.59x | 4.46x | 4.75x | -0.650 |
+| `json-parse-render:default` | 337.2 | 15,490.2 | 41.2x | 322.8 | 3,160.6 | 9.79x | 4.21x | 4.90x | -0.624 |
+| `higher-order-pap:opaque-pap` | 0.322 | 27.29 | 79.3x | 0.411 | 8.89 | 21.6x | 3.67x | 3.07x | -0.565 |
+| `bytestring-builder-binary:default` | 9.59 | 570.6 | 61.4x | 7.70 | 137.5 | 17.9x | 3.44x | 4.15x | -0.536 |
+| `word-bitops:wrapper` | 33.19 | 1,889.5 | 53.9x | 29.92 | 475.6 | 15.9x | 3.39x | 3.97x | -0.530 |
+| `word-bitops:direct` | 18.32 | 791.4 | 39.3x | 17.87 | 274.7 | 15.4x | 2.56x | 2.88x | -0.408 |
+| `exception-catch-unwind:sync` | 10.27 | 630.1 | 60.9x | 5.64 | 138.6 | 24.6x | 2.48x | 4.54x | -0.394 |
+| `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.72 | 9.67 | 5.63x | 2.31x | 2.64x | -0.364 |
+| `tail-sum:integer-tail` | 12.46 | 476.7 | 33.4x | 8.73 | 136.2 | 15.6x | 2.14x | 3.50x | -0.330 |
+| `addr-scan-copy:default` | 15.41 | 591.0 | 41.1x | 14.82 | 310.3 | 20.9x | 1.96x | 1.90x | -0.293 |
+| `rb-tree-map:default` | 5.74 | 109.4 | 20.0x | 3.33 | 34.92 | 10.5x | 1.91x | 3.13x | -0.281 |
+| `bytearray-compare-copy:copy` | 33.31 | 1,334.3 | 43.2x | 21.87 | 598.3 | 27.4x | 1.58x | 2.23x | -0.199 |
+| `bytearray-compare-copy:last-diff` | 37.74 | 1,574.4 | 40.1x | 21.91 | 595.4 | 27.2x | 1.48x | 2.64x | -0.170 |
+| `bytearray-compare-copy:first-diff` | 53.44 | 2,063.8 | 34.6x | 21.79 | 594.8 | 27.3x | 1.27x | 3.47x | -0.103 |
 | `bignum-arith-show:sentinel-t22671` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `compile-module-graph:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| `mvar-pingpong:default` | n/a | n/a | n/a | 0.922 | 7.99 | 8.66x | n/a | n/a | n/a |
+| `mvar-pingpong:default` | n/a | n/a | n/a | 0.922 | 8.72 | 9.44x | n/a | n/a | n/a |
 | `self-compile-hello:backend` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:source_composite` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| `thread-ring:default` | n/a | n/a | n/a | 2.94 | 14.38 | 4.90x | n/a | n/a | n/a |
+| `thread-ring:default` | n/a | n/a | n/a | 2.94 | 14.08 | 4.80x | n/a | n/a | n/a |
 
 ## 4 · nofib distribution across waves
 
@@ -255,6 +258,7 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-21b` | 114/118 | 6.07x | 3.69x | 6.24x | 8.49x | 4.98x | 6.30x | 6.90x | 6.06x |
 | `wave-28` | 114/118 | 6.14x | 3.70x | 6.35x | 8.63x | 5.03x | 6.36x | 7.00x | 6.14x |
 | `wave-26a` | 114/118 | 6.59x | 4.24x | 6.77x | 9.05x | 5.41x | 6.82x | 7.50x | 6.58x |
+| `wave-24` | 114/118 | 6.36x | 3.94x | 6.58x | 9.03x | 5.08x | 6.58x | 7.16x | 6.47x |
 
 
 ## Isolated & Feature-Toggle A/B Experiments

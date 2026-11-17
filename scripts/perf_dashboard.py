@@ -336,11 +336,11 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "pre-benchmark trap fixes (`ISO-04..10`)."
     ),
     "wave-22b": (
-        "Big lever 1: load-time / link-time cross-module monomorphization — "
-        "post-`Loader.check` `java.lang.classfile` `condy` constant folding "
-        "of `cons[]`/`infos[]`/`statics[]` & cross-module static worker "
-        "devirtualization to `invokestatic`, preserving separate modular "
-        "`.jar` compilation."
+        "Big lever 1: `-XX:AOTCache`-clean compile-time `invokestatic "
+        "TargetModule.b<N>$sdirect` cross-module linking (`13,037` static "
+        "methods across `191/207` `boot-archive` classes), `LinkerCondyBootstrap` "
+        "for settled link-time descriptors, and `MutableCallSite` `CafBootstrap` "
+        "for retryable CAFs (`INV-RTS-003`)."
     ),
     "wave-22c": (
         "Forensic A/B harness hardening: fail closed on unilaterally "
@@ -350,16 +350,17 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "provenance stamping."
     ),
     "wave-23": (
-        "Dedicated static `$unboxed` sibling worker ABI (`<=4` scalar + `<=2` "
-        "ref lanes via `Capability` scratch registers) + multi-result unboxed-"
-        "tuple `(# a, b #)` admission into `$pure` and `$pureRec` without "
-        "polymorphic `Code.run` return bloat."
+        "Dedicated static `$unboxed` sibling worker ABI via 15 pure-`<init>` "
+        "scalar-replaced `UnboxedRet` carriers + multi-result unboxed-tuple "
+        "`(# a, b #)` admission into `$pure`, `$pureRec`, and `$jvmDirect` "
+        "without polymorphic `Code.run` return bloat or `Capability` scratch."
     ),
     "wave-24": (
-        "Generalized bounded-depth `$jvmDirect` (`MAX_JVM_DIRECT_DEPTH=64`) "
-        "structured recursion over strict/WHNF ADTs, `ByteArray`, and `HsArray` "
-        "with inline `Con.tag` switches and $O(1)$-bounded explicit `Fiber` "
-        "fallback."
+        "Integrated Wave 22B (`$sdirect` + `CafBootstrap`) + Wave 23 "
+        "(`$unboxed` pure-`<init>` `UnboxedRet` carriers) + Wave 24 "
+        "(`$jvmDirect` `MAX_JVM_DIRECT_DEPTH=64` structured ADT/lambda-lifted "
+        "recursion) + runtime `SP_SINGLE_FIBER_UNBOUNDED` activation "
+        "(`Scheduler.attachTimers` + `quantumSlowPath`)."
     ),
     "wave-21-5": (
         "True `static final MutableCallSite` guards in `RtsSwitchPoints` "
