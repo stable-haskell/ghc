@@ -80,6 +80,7 @@ public final class Wave29CLicmLoopCaseHoistCheck {
   public static void main(String[] args) throws Exception {
     testHeaderAndBranchLoopHoist();
     testZeroIterationLazinessPreserved();
+    testSpineUnpackLoopUnswitch();
     testNegativeGuards();
     System.out.println("Wave29CLicmLoopCaseHoistCheck PASSED (" + passed + " checks)");
   }
@@ -154,6 +155,164 @@ public final class Wave29CLicmLoopCaseHoistCheck {
     RunResult postZero = runEntry2(postC, post.module(), "benchLoop", 0L, 0L, 500);
     check("w29c-lazy0-pre", preZero.value() == 0L, "pre 0-iter returned " + preZero.value());
     check("w29c-lazy0-post", postZero.value() == 0L, "post 0-iter returned " + postZero.value());
+  }
+
+  private static void testSpineUnpackLoopUnswitch() throws Exception {
+    // Models thunk-sieve / higher-order-pap:
+    // outer case unpacks list spine (Nil / Cons y ys), second case unpacks y (Box ipv#),
+    // third case forces loop-invariant p (Box x#).
+    Doc pre = buildSpineLoopDoc(false);
+    JstgVerify.verify(pre);
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, "default", ctx);
+    JstgVerify.verify(post);
+    check("w29d-spine-unswitch-fired",
+        rewrites(ctx, "licm-branch-case") == 1 && rewrites(ctx, "case-con-fold") >= 1,
+        "expected depth-2 spine unswitch + fold, got branch="
+            + rewrites(ctx, "licm-branch-case") + " fold=" + rewrites(ctx, "case-con-fold"));
+    long liftedLoops = ctx.statsFor("lambda-lift").counters().getOrDefault("rewrote/reentrant-loop", 0L);
+    check("w29d-spine-hot-lambda-lifted", liftedLoops >= 1,
+        "expected unswitched go_hot to cascade into lambda-lift, got " + liftedLoops);
+
+    Compiled preC = compileDoc(pre);
+    Compiled postC = compileDoc(post);
+    checkLoader(preC, "spine-pre");
+    checkLoader(postC, "spine-post");
+    // 200-element list: sum_{k=1..200} (k + 11) = 200*201/2 + 2200 = 22300
+    RunResult preRes = runEntry2(preC, pre.module(), "spineSum", 200L, 11L, 1_000_000);
+    RunResult postRes = runEntry2(postC, post.module(), "spineSum", 200L, 11L, 1_000_000);
+    check("w29d-spine-pre-val", preRes.value() == 22300L, "got " + preRes.value());
+    check("w29d-spine-post-val", postRes.value() == 22300L, "got " + postRes.value());
+    check("w29d-spine-fuel-reduced", postRes.fuelUsed() < preRes.fuelUsed(),
+        "expected fewer fuel ticks on spine loop: pre=" + preRes.fuelUsed() + " post=" + postRes.fuelUsed());
+
+    // 0-element Nil list must NEVER force bomb pThunk (quotInt# 1# 0#)!
+    Doc lazyPre = buildSpineLoopDoc(true);
+    Doc lazyPost = JstgOpt.run(lazyPre, "default", new OptCtx(true, 4));
+    Compiled lazyPostC = compileDoc(lazyPost);
+    checkLoader(lazyPostC, "spine-lazy0-post");
+    RunResult lazyZero = runEntry2(lazyPostC, lazyPost.module(), "spineSum", 0L, 0L, 100_000);
+    check("w29d-spine-lazy0", lazyZero.value() == 0L, "expected 0 on Nil, got " + lazyZero.value());
+  }
+
+  private static Doc buildSpineLoopDoc(boolean pBomb) {
+    String mod = pBomb ? "W29DSpineLazy" : "W29DSpineHot";
+    Ident boxCon = conIdent(mod, "Box");
+    Ident boxTy = tyconIdent(mod, "BoxTy");
+    Ident nilCon = conIdent(mod, "Nil");
+    Ident consCon = conIdent(mod, "Cons");
+    Ident listTy = tyconIdent(mod, "ListTy");
+    Map<String, Constructor> cons = new LinkedHashMap<>();
+    cons.put(boxCon.key(), new Constructor(boxCon, boxTy, 1, 1, INT, null));
+    cons.put(nilCon.key(), new Constructor(nilCon, listTy, 1, 0, List.of(), null));
+    cons.put(consCon.key(), new Constructor(consCon, listTy, 2, 2, List.of(Rep.LIFTED, Rep.LIFTED), null));
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(boxTy.key(), new TyConEntry(boxTy, List.of(boxCon), List.of(1)));
+    tycons.put(listTy.key(), new TyConEntry(listTy, List.of(nilCon, consCon), List.of(1, 2)));
+    AltType boxAlt = new AltType("alg", 0, boxTy, null);
+    AltType listAlt = new AltType("alg", 0, listTy, null);
+
+    Ident lenRaw = lid("lenRaw", 1);
+    Ident pRaw = lid("pRaw", 2);
+    Ident p = lid("p", 3);
+    Ident pTmp = lid("pTmp", 4);
+    Ident mk = lid("mk", 5);
+    Ident k = lid("k", 6);
+    Ident kw = lid("kw", 7);
+    Ident k1 = lid("k1", 8);
+    Ident rest = lid("rest", 9);
+    Ident elem = lid("elem", 10);
+    Ident xs = lid("xs", 11);
+    Ident go = lid("go", 12);
+    Ident acc = lid("acc", 13);
+    Ident ds = lid("ds", 14);
+    Ident cbList = lid("cbList", 15);
+    Ident y = lid("y", 16);
+    Ident ys = lid("ys", 17);
+    Ident cbY = lid("cbY", 18);
+    Ident ipv = lid("ipv", 19);
+    Ident cbP = lid("cbP", 20);
+    Ident px = lid("px", 21);
+    Ident t1 = lid("t1", 22);
+    Ident acc1 = lid("acc1", 23);
+
+    Expr pOp = pBomb
+        ? new OpE(primop("quotInt#"), List.of(new LitArg(intLit("1")), new LitArg(intLit("0"))), INT, null)
+        : new OpE(primop("+#"), List.of(new VarArg(pRaw), new LitArg(intLit("0"))), INT, null);
+    Closure pThunk = new Closure("updatable", "none", pBomb ? List.of() : List.of(pRaw), List.of(),
+        new CaseE(pOp, new Binder(pTmp, INT, false), primAlt(),
+            List.of(new Alt("default", null, null, List.of(),
+                new ConE(boxCon, List.of(new VarArg(pTmp)), List.of(INT))))),
+        LIFTED, false);
+
+    // Strict list builder mk(k, rest): if k <=# 0 then rest else mk(k-1, Cons (Box k) rest)
+    Expr mkStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(k), new LitArg(intLit("1"))), INT, null),
+        new Binder(k1, INT, false), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new LetE(false, false,
+                List.of(new Bind(new Binder(elem, LIFTED, false),
+                    new ghcjvm.compiler.Jstg.ConRhs("none", boxCon, List.of(new VarArg(k)), List.of()))),
+                new LetE(false, false,
+                    List.of(new Bind(new Binder(xs, LIFTED, false),
+                        new ghcjvm.compiler.Jstg.ConRhs("none", consCon,
+                            List.of(new VarArg(elem), new VarArg(rest)), List.of()))),
+                    new App(mk, List.of(new VarArg(k1), new VarArg(xs))))))));
+    Expr mkBody = new CaseE(
+        new OpE(primop("<=#"), List.of(new VarArg(k), new LitArg(intLit("0"))), INT, null),
+        new Binder(kw, INT, false), primAlt(),
+        List.of(
+            new Alt("lit", null, intLit("1"), List.of(), new App(rest, List.of())),
+            new Alt("default", null, null, List.of(), mkStep)));
+    Closure mkCl = new Closure("reentrant", "none", List.of(mk),
+        List.of(new Binder(k, INT, false), new Binder(rest, LIFTED, false)),
+        mkBody, LIFTED, false);
+
+    // Consumer go(acc#, ds): case ds of Nil -> acc#; Cons y ys -> case y of Box ipv# -> case p of Box px# -> ...
+    Expr addStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(ipv), new VarArg(px)), INT, null),
+        new Binder(t1, INT, false), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new CaseE(new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(t1)), INT, null),
+                new Binder(acc1, INT, false), primAlt(),
+                List.of(new Alt("default", null, null, List.of(),
+                    new App(go, List.of(new VarArg(acc1), new VarArg(ys)))))))));
+    Expr forceP = new CaseE(new App(p, List.of()), new Binder(cbP, LIFTED, false), boxAlt,
+        List.of(new Alt("data", boxCon, null, List.of(new Binder(px, INT, false)), addStep)));
+    Expr forceY = new CaseE(new App(y, List.of()), new Binder(cbY, LIFTED, false), boxAlt,
+        List.of(new Alt("data", boxCon, null, List.of(new Binder(ipv, INT, false)), forceP)));
+    Expr goBody = new CaseE(new App(ds, List.of()), new Binder(cbList, LIFTED, false), listAlt,
+        List.of(
+            new Alt("data", nilCon, null, List.of(), new App(acc, List.of())),
+            new Alt("data", consCon, null,
+                List.of(new Binder(y, LIFTED, false), new Binder(ys, LIFTED, false)), forceY)));
+    Closure goCl = new Closure("reentrant", "none", List.of(go, p),
+        List.of(new Binder(acc, INT, false), new Binder(ds, LIFTED, false)),
+        goBody, INT, false);
+
+    Ident nilVal = lid("nilVal", 24);
+    Ident builtList = lid("builtList", 25);
+    Expr runGo = new LetE(false, true,
+        List.of(new Bind(new Binder(go, INT, false), goCl)),
+        new App(go, List.of(new LitArg(intLit("0")), new VarArg(builtList))));
+    Expr buildAndRun = new LetE(false, false,
+        List.of(new Bind(new Binder(nilVal, LIFTED, false),
+            new ghcjvm.compiler.Jstg.ConRhs("none", nilCon, List.of(), List.of()))),
+        new LetE(false, true,
+            List.of(new Bind(new Binder(mk, LIFTED, false), mkCl)),
+            new CaseE(new App(mk, List.of(new VarArg(lenRaw), new VarArg(nilVal))),
+                new Binder(builtList, LIFTED, false), listAlt,
+                List.of(new Alt("default", null, null, List.of(), runGo)))));
+    Expr fullBody = new LetE(false, false,
+        List.of(new Bind(new Binder(p, LIFTED, false), pThunk)), buildAndRun);
+
+    Bind top = new Bind(topBinder("w29c", mod, "spineSum", INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(lenRaw, INT, false), new Binder(pRaw, INT, false)),
+            fullBody, INT, false));
+    return new Doc("w29c", mod, List.of(),
+        List.of(new BindGroup(false, List.of(top))), cons, tycons, Map.of(),
+        new Interface("dddddddddddddddddddddddddddddddd", Map.of()));
   }
 
   private static void testNegativeGuards() throws Exception {

@@ -20,6 +20,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -63,6 +64,7 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private static final int MAX_HEADER_HOISTS = 4;
   private static final int MAX_UNSWITCH_DEPTH = 2;
+  private static final int MAX_UNSWITCH_SPINE_DEPTH = 3;
   private static final int MAX_UNSWITCH_NODES = 80;
 
   private int freshSeq;
@@ -373,11 +375,13 @@ public final class PeepholeLicmPass implements JstgPass {
 
   /**
    * Rule 4 ({@code licm-branch-case}): 1-iteration guarded loop unswitching.
-   * When {@code l} is a small single-binding recursive loop whose body is an
-   * inline guard {@code CaseE} ({@code OpE}/{@code LitE} scrutinee) and a
-   * recursive arm starts with a single-constructor {@code alg} {@code CaseE}
-   * over a loop-invariant variable {@code v}, specialize a fresh inner loop
-   * {@code g_hot} inside that arm where {@code v}'s fields are already bound.
+   * When {@code l} is a small single-binding recursive loop whose body begins
+   * with a {@code CaseE} guard/unpack spine (up to
+   * {@link #MAX_UNSWITCH_SPINE_DEPTH} deep, e.g. {@code case >=# i y} or
+   * {@code case xs of : y ys -> case y of I# ipv -> ...}) and a recursive arm
+   * forces a single-constructor {@code alg} {@code CaseE} over a loop-invariant
+   * variable {@code v}, specialize a fresh inner loop {@code g_hot} inside that
+   * arm where {@code v}'s fields are already bound in registers.
    */
   private LetE tryUnswitchBranchCase(
       OptCtx ctx, LetE l, Map<String, ConInfo> env, int unswitchDepth) {
@@ -389,8 +393,7 @@ public final class PeepholeLicmPass implements JstgPass {
     if (countNodes(cl.body(), MAX_UNSWITCH_NODES + 1) > MAX_UNSWITCH_NODES) {
       return null;
     }
-    if (!(cl.body() instanceof CaseE outerCase)
-        || !(outerCase.scrut() instanceof OpE || outerCase.scrut() instanceof LitE)) {
+    if (!(cl.body() instanceof CaseE)) {
       return null;
     }
     if (!allCallsSaturated(cl.body(), gKey, cl.args().size(), new HashSet<>())) {
@@ -398,52 +401,86 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     Set<String> baseBound = argKeySet(cl.args());
     baseBound.add(gKey);
-    baseBound.add(outerCase.binder().id().key());
+    Map<String, ConInfo> baseEnv = envWithoutArgs(env, cl.args());
+    baseEnv.remove(gKey);
 
-    List<Alt> newOuterAlts = new ArrayList<>(outerCase.alts().size());
-    boolean didUnswitch = false;
-    for (Alt outerAlt : outerCase.alts()) {
-      if (didUnswitch) {
-        newOuterAlts.add(outerAlt);
-        continue;
-      }
-      Set<String> armBound = new HashSet<>(baseBound);
-      for (Binder b : outerAlt.binders()) {
-        armBound.add(b.id().key());
-      }
-      Alt rewrittenAlt =
-          tryUnswitchOneArm(ctx, l.noEscape(), lb.binder(), cl, outerCase, outerAlt, armBound, env, unswitchDepth);
-      if (rewrittenAlt != null) {
-        didUnswitch = true;
-        newOuterAlts.add(rewrittenAlt);
-      } else {
-        newOuterAlts.add(outerAlt);
-      }
-    }
-    if (!didUnswitch) {
+    Expr newOuterBody = tryUnswitchCaseSpine(
+        ctx, l.noEscape(), lb.binder(), cl, cl.body(), 0, baseBound, baseEnv, unswitchDepth);
+    if (newOuterBody == null) {
       return null;
     }
-    CaseE newOuterBody = new CaseE(
-        outerCase.scrut(), outerCase.binder(), outerCase.altType(), List.copyOf(newOuterAlts));
     boolean stillSelfRec = occursFree(newOuterBody, gKey, argKeySet(cl.args()));
     Closure newOuterCl = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
         newOuterBody, cl.typeReps(), cl.deadEnd());
     return new LetE(l.noEscape(), stillSelfRec, List.of(new Bind(lb.binder(), newOuterCl)), l.body());
   }
 
-  private Alt tryUnswitchOneArm(
+  private Expr tryUnswitchCaseSpine(
       OptCtx ctx,
       boolean noEscape,
       Binder gBinder,
       Closure cl,
-      CaseE outerCase,
-      Alt outerAlt,
-      Set<String> armBound,
-      Map<String, ConInfo> env,
+      Expr cur,
+      int spineDepth,
+      Set<String> boundInsideLoop,
+      Map<String, ConInfo> envAtSite,
       int unswitchDepth) {
-    if (!(outerAlt.rhs() instanceof CaseE innerCase)
-        || !"alg".equals(innerCase.altType().t())
-        || innerCase.alts().size() != 1) {
+    if (!(cur instanceof CaseE c)) {
+      return null;
+    }
+    // At spineDepth >= 1 (strictly under at least one loop guard / spine unpack),
+    // check whether c itself is a loop-invariant single-constructor CaseE.
+    if (spineDepth >= 1) {
+      CaseE unswitchedHere = tryUnswitchInvariantCase(
+          ctx, noEscape, gBinder, cl, c, boundInsideLoop, envAtSite, unswitchDepth);
+      if (unswitchedHere != null) {
+        return unswitchedHere;
+      }
+    }
+    if (spineDepth >= MAX_UNSWITCH_SPINE_DEPTH) {
+      return null;
+    }
+    String cbKey = c.binder().id().key();
+    List<Alt> newAlts = new ArrayList<>(c.alts().size());
+    boolean didUnswitch = false;
+    for (Alt alt : c.alts()) {
+      if (didUnswitch) {
+        newAlts.add(alt);
+        continue;
+      }
+      Set<String> armBound = new HashSet<>(boundInsideLoop);
+      armBound.add(cbKey);
+      Map<String, ConInfo> armEnv = new HashMap<>(envAtSite);
+      armEnv.remove(cbKey);
+      for (Binder b : alt.binders()) {
+        armBound.add(b.id().key());
+        armEnv.remove(b.id().key());
+      }
+      Expr rewrittenRhs = tryUnswitchCaseSpine(
+          ctx, noEscape, gBinder, cl, alt.rhs(), spineDepth + 1, armBound, armEnv, unswitchDepth);
+      if (rewrittenRhs != null) {
+        didUnswitch = true;
+        newAlts.add(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rewrittenRhs));
+      } else {
+        newAlts.add(alt);
+      }
+    }
+    if (!didUnswitch) {
+      return null;
+    }
+    return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(newAlts));
+  }
+
+  private CaseE tryUnswitchInvariantCase(
+      OptCtx ctx,
+      boolean noEscape,
+      Binder gBinder,
+      Closure cl,
+      CaseE innerCase,
+      Set<String> boundInsideLoop,
+      Map<String, ConInfo> envAtSite,
+      int unswitchDepth) {
+    if (!"alg".equals(innerCase.altType().t()) || innerCase.alts().size() != 1) {
       return null;
     }
     Alt dataAlt = innerCase.alts().get(0);
@@ -454,16 +491,25 @@ public final class PeepholeLicmPass implements JstgPass {
       return null;
     }
     Ident v = scrutApp.fun();
-    if (armBound.contains(v.key())) {
+    if (boundInsideLoop.contains(v.key())) {
+      return null;
+    }
+    if (!noEscape && worstCaseLanes(cl, dataAlt.binders()) > Abi.REGISTER_CAPACITY) {
       return null;
     }
     String gKey = gBinder.id().key();
     Set<String> innerShadow = new HashSet<>();
     innerShadow.add(innerCase.binder().id().key());
+    Set<String> altBinderKeys = new HashSet<>();
+    List<Arg> fieldArgs = new ArrayList<>(dataAlt.binders().size());
     for (Binder b : dataAlt.binders()) {
       innerShadow.add(b.id().key());
+      altBinderKeys.add(b.id().key());
+      fieldArgs.add(new VarArg(b.id()));
     }
-    if (innerShadow.contains(gKey) || !occursFree(dataAlt.rhs(), gKey, innerShadow)) {
+    if (altBinderKeys.contains(v.key())
+        || innerShadow.contains(gKey)
+        || !occursFree(dataAlt.rhs(), gKey, innerShadow)) {
       return null;
     }
 
@@ -474,11 +520,20 @@ public final class PeepholeLicmPass implements JstgPass {
     if (clHotRaw == null) {
       return null;
     }
-    Map<String, ConInfo> envAfterOuter = envForAlt(env, outerCase, outerCase.scrut(), outerAlt);
-    Map<String, ConInfo> envAfterInner =
-        envForAlt(envAfterOuter, innerCase, innerCase.scrut(), dataAlt);
+    Map<String, ConInfo> hotEnv = new HashMap<>(envAtSite);
+    hotEnv.remove(innerCase.binder().id().key());
+    for (String k : altBinderKeys) {
+      hotEnv.remove(k);
+    }
+    hotEnv.put(v.key(), new ConInfo(dataAlt.con(), List.copyOf(fieldArgs)));
+
+    long foldsBefore = ctx.statsFor(NAME).counters().getOrDefault("rewrote/case-con-fold", 0L);
     Expr hotBody = rewriteExpr(
-        ctx, clHotRaw.body(), envWithoutArgs(envAfterInner, clHotRaw.args()), unswitchDepth + 1);
+        ctx, clHotRaw.body(), envWithoutArgs(hotEnv, clHotRaw.args()), unswitchDepth + 1);
+    long foldsAfter = ctx.statsFor(NAME).counters().getOrDefault("rewrote/case-con-fold", 0L);
+    if (foldsAfter <= foldsBefore) {
+      return null;
+    }
     Expr redirectedFirstIter =
         Substitution.apply(Map.of(gKey, new VarArg(gHotBinder.id())), dataAlt.rhs());
     if (redirectedFirstIter == null) {
@@ -490,9 +545,18 @@ public final class PeepholeLicmPass implements JstgPass {
         clHotRaw.args(), hotBody, clHotRaw.typeReps(), clHotRaw.deadEnd());
     LetE hotLet = new LetE(noEscape, hotSelfRec, List.of(new Bind(gHotBinder, clHot)), redirectedFirstIter);
     Alt newDataAlt = new Alt(dataAlt.c(), dataAlt.con(), dataAlt.lit(), dataAlt.binders(), hotLet);
-    CaseE newInnerCase = new CaseE(
-        innerCase.scrut(), innerCase.binder(), innerCase.altType(), List.of(newDataAlt));
-    return new Alt(outerAlt.c(), outerAlt.con(), outerAlt.lit(), outerAlt.binders(), newInnerCase);
+    return new CaseE(innerCase.scrut(), innerCase.binder(), innerCase.altType(), List.of(newDataAlt));
+  }
+
+  private static int worstCaseLanes(Closure cl, List<Binder> extraBinders) {
+    int n = cl.free().size();
+    for (Binder a : cl.args()) {
+      n += Math.max(1, a.reps().size());
+    }
+    for (Binder b : extraBinders) {
+      n += Math.max(1, b.reps().size());
+    }
+    return n;
   }
 
   private static boolean isLoopFunctionClosure(Closure cl) {
