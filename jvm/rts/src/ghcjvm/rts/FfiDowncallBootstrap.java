@@ -22,6 +22,12 @@ import java.util.Set;
  *       exactly, the site binds directly to that handle: the downcall
  *       inlines straight through the {@code ConstantCallSite} with no
  *       carrier lookup, no errno segment, and no {@code checkPostCall}.</li>
+ *   <li>When the plan is a verified leaf and the call-site type is an
+ *       integral/{@code void} scalar shape (W21-4 {@code int} lanes), the
+ *       site binds the same handle through an {@code
+ *       explicitCastArguments} adaptation with identical conversions, so
+ *       32-bit C leaves skip the scalar adapter's per-call carrier
+ *       work.</li>
  *   <li>Otherwise (unverified symbol, non-leaf, mismatched type) the site
  *       binds a bound adapter to {@link MallocOps#invokeForeignPlan} with
  *       {@code (plan, symbol, sig)} fixed and the call-site parameters
@@ -95,9 +101,13 @@ public final class FfiDowncallBootstrap {
 
   /**
    * Link one FFI downcall site. A verified leaf whose unboxed handle
-   * matches {@code type} exactly binds directly; everything else binds the
-   * boxed-plan adapter (identical errno/borrow semantics, resolved through
-   * the same cached plan the per-call path would use).
+   * matches {@code type} exactly binds directly; a verified leaf on an
+   * integral/{@code void} scalar shape also binds directly through an
+   * {@link MethodHandles#explicitCastArguments} adaptation of the same
+   * handle (identical conversions to the {@code invokeForeignPlan<N>L}
+   * scalar path, but with no per-call errno/carrier work); everything else
+   * binds the boxed-plan adapter (identical errno/borrow semantics,
+   * resolved through the same cached plan the per-call path would use).
    */
   private static CallSite planSite(String symbol, MethodType type, String sig, int arity) {
     if (symbol == null || symbol.isEmpty() || type == null || sig == null) {
@@ -112,14 +122,61 @@ public final class FfiDowncallBootstrap {
     }
     if (plan != null && MallocOps.planIsVerifiedLeaf(plan)) {
       MethodHandle direct = MallocOps.planLeafHandle(plan, arity);
-      if (direct != null && direct.type().equals(type)) {
-        return new ConstantCallSite(direct);
+      if (direct != null) {
+        if (direct.type().equals(type)) {
+          return new ConstantCallSite(direct);
+        }
+        // W29B: W21-4 emits 32-bit FFI sites as (int)int, so a verified
+        // 32-bit C leaf never matches the (long)long handle exactly and
+        // used to fall through to scalarAdapter (errno-segment lookup and
+        // checkPostCall on every call). Adapt the same verified handle
+        // directly: int/long params and void/int/long returns convert
+        // exactly like invokeForeignPlan<N>L plus scalarAdapter (int
+        // widens by sign-extension, long narrows by low-bit truncation,
+        // void drops; the in-handle narrow-return mask already
+        // zero-extends unsigned lanes), so the site keeps 100% of the
+        // direct-binding semantics with zero per-call carrier work.
+        MethodHandle adapted = adaptVerifiedLeaf(direct, type, arity);
+        if (adapted != null) {
+          return new ConstantCallSite(adapted);
+        }
       }
     }
     try {
       return new ConstantCallSite(adapterFor(plan, symbol, sig, type));
     } catch (ReflectiveOperationException | RuntimeException e) {
       throw new IllegalStateException("REFUSED: cannot link FFI downcall site " + symbol, e);
+    }
+  }
+
+  /**
+   * W29B: adapt a verified leaf's {@code (long x arity) -> long} handle to
+   * an integral/{@code void} scalar call-site type, or {@code null} when
+   * the site is not eligible. Eligibility mirrors {@link #scalarAdapter}:
+   * {@code parameterCount() == arity}, every parameter {@code int} or
+   * {@code long}, return {@code void}, {@code int}, or {@code long}. The
+   * conversion is {@link MethodHandles#explicitCastArguments} over the
+   * same canonical long lanes the scalar path uses, so signed/unsigned
+   * 8/16/32/64-bit boundary values agree bit-for-bit.
+   */
+  private static MethodHandle adaptVerifiedLeaf(
+      MethodHandle direct, MethodType type, int arity) {
+    if (direct == null || type == null || type.parameterCount() != arity) {
+      return null;
+    }
+    Class<?> ret = type.returnType();
+    if (ret != void.class && ret != int.class && ret != long.class) {
+      return null;
+    }
+    for (Class<?> p : type.parameterArray()) {
+      if (p != int.class && p != long.class) {
+        return null;
+      }
+    }
+    try {
+      return MethodHandles.explicitCastArguments(direct, type);
+    } catch (RuntimeException e) {
+      return null;
     }
   }
 

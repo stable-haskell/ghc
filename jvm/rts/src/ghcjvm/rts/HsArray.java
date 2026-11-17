@@ -63,6 +63,29 @@ public final class HsArray {
     this.frozen = frozen;
   }
 
+  /**
+   * W29B: wrap a freshly-cloned element array as a frozen {@code HsArray}
+   * with no fill and no per-element writes (one intrinsic {@code clone}
+   * arraycopy at the call site). Takes ownership of {@code freshElements}
+   * without copying: the caller must pass an unaliased array (e.g. a
+   * {@code clone} of a scheduler-owned snapshot) that no mutable name can
+   * reach afterwards, so the frozen flag matches {@code Array#}
+   * immutability exactly like {@link #unsafeFreeze} on an unaliased array.
+   */
+  static HsArray wrapFrozen(Object[] freshElements) {
+    if (freshElements == null) {
+      throw new NullPointerException("wrapFrozen elements");
+    }
+    Object[] backing =
+        freshElements.getClass() == Object[].class
+            ? freshElements
+            : Arrays.copyOf(freshElements, freshElements.length, Object[].class);
+    HsArray a = new HsArray(backing, backing.length, false);
+    VarHandle.releaseFence();
+    a.frozen = true;
+    return a;
+  }
+
   /** {@code newArray#} / {@code newSmallArray#}: allocate and fill with {@code init}. */
   public static HsArray newFilled(int n, Object init) {
     HsArray a = new HsArray(n);

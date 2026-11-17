@@ -7,18 +7,18 @@ import java.util.List;
  * {@code listThreads#} home: scheduler-census enumeration as canonical {@code
  * ThreadId#} holders in a fresh frozen {@code Array#}.
  *
- * <p>Snapshot semantics (explicit): each call copies the scheduler's M1
- * census atomically ({@link Scheduler#censusEligibleSnapshot}, under {@link
- * RtsLock#LOCK}), so the fiber list is a coherent spawn-ordered prefix of the
- * eligible set; every element then resolves through the H4 sole creation site
- * ({@link ThreadId#forFiber}), so holder {@code ==} coincides with fiber
- * {@code ==}. The result is a fresh {@link HsArray} per call built over the
- * {@code newArray#} path ({@link HsArray#newFilled} plus {@link HsArray#write});
- * later spawns never affect a returned array, and concurrent spawns may or
- * may not appear depending on lock interleaving (racy like pinned status
+ * <p>Snapshot semantics (explicit): the scheduler resolves the M1 census
+ * atomically once per membership epoch ({@link Scheduler#threadIdSnapshot},
+ * under {@link RtsLock#LOCK}), so the holder array is a coherent
+ * spawn-ordered prefix of the eligible set; every element resolves through
+ * the H4 sole creation site ({@link ThreadId#forFiber}), so holder {@code
+ * ==} coincides with fiber {@code ==}. Each call clones the cached array
+ * (one intrinsic arraycopy) into a fresh frozen {@link HsArray}; later
+ * spawns never affect a returned array, and concurrent spawns may or may
+ * not appear depending on lock interleaving (racy like pinned status
  * reads, never torn: every listed fiber has an assigned id and an owning
- * scheduler by registry publication). An empty census yields an empty (length
- * 0, frozen) array.
+ * scheduler by registry publication). An empty census yields an empty
+ * (length 0, frozen) array.
  *
  * <p>Finished fibers are listed while census-eligible: every registered fiber
  * starts eligible and all non-DONE fibers stay eligible, but a DONE fiber
@@ -53,21 +53,14 @@ public final class ThreadObserveOps {
     if (sched == null) {
       throw new NullPointerException("ThreadObserveOps.listThreads scheduler");
     }
-    // W21-3 epoch cache: censusEligibleSnapshot reuses the snapshot array
-    // while membership is unchanged (bumped on spawn/termination), so
-    // repeated listThreads# avoid ArrayList rebuilds. Holders resolve via
-    // the lazy Fiber.threadId field (1 volatile load on hit).
-    List<Fiber> fibers = sched.censusEligibleSnapshot();
-    HsArray out = HsArray.newFilled(fibers.size(), null);
-    for (int i = 0; i < fibers.size(); i++) {
-      Fiber fib = fibers.get(i);
-      ThreadId tid = fib.threadId;
-      if (tid == null || tid.fiber != fib) {
-        tid = ThreadId.forFiber(fib);
-      }
-      out.write(i, tid);
-    }
-    return out.unsafeFreeze();
+    // W29B epoch-cached holder snapshot: the scheduler resolves the
+    // census-eligible holders once per membership epoch (bumped on
+    // spawn/termination/publication); each call clones the cached
+    // ThreadId[] (1 intrinsic arraycopy) into a fresh frozen HsArray with
+    // no fill and no per-element bounds/frozen checks. The clone keeps the
+    // per-call freshness contract (later spawns never affect a returned
+    // array) and canonical H4 ThreadId.forFiber holder identity.
+    return HsArray.wrapFrozen(sched.threadIdSnapshot().clone());
   }
 
   /**

@@ -224,6 +224,24 @@ public final class Scheduler implements Waker {
   private List<Fiber> cachedCensusSnapshot = null;
   private long cachedCensusEpoch = -1L;
   /**
+   * W29B epoch-cached {@code ThreadId} holder snapshot ({@code
+   * listThreads#} fast path): built from the same {@link #censusEligible}
+   * membership as {@link #censusEligibleSnapshot} on first use per epoch,
+   * so repeated {@code listThreads#} calls clone one cached {@code
+   * ThreadId[]} instead of rebuilding an {@code ArrayList}, refilling an
+   * {@code HsArray}, and re-resolving every holder. Cleared on the exact
+   * same {@link #bumpThreadCensusLocked} epoch bump as {@link
+   * #cachedCensusSnapshot} (spawn, termination, census publication), so a
+   * terminated or collection-dropped fiber is NEVER retained in a stale
+   * holder array: zero semantic retention of collected DONE fibers beyond
+   * the live epoch (same INV-HEAP-002 administrative discipline: the
+   * snapshot taker reads the registry/{@code censusEligible}, never this
+   * cache). Holder identity is canonical ({@link ThreadId#forFiber}, the
+   * H4 sole creation site), so a cloned array observes the same holders
+   * as the per-call resolution. Guarded by {@link RtsLock#LOCK}.
+   */
+  private Object[] cachedTidSnapshot = null;
+  /**
    * Program that owns this scheduler's run (Goal 0024 weak family).
    * Attached once by {@code Main} after link; the snapshot taker reads
    * its statics. Volatile for safe publication before fibers run; a
@@ -587,6 +605,36 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * W29B: epoch-cached canonical holder snapshot for {@code listThreads#}.
+   * Resolves the same {@link #censusEligible} membership as {@link
+   * #censusEligibleSnapshot} through the H4 sole creation site ({@link
+   * ThreadId#forFiber}) once per epoch; the returned array is scheduler-
+   * owned and MUST be cloned by the caller before escaping (one intrinsic
+   * {@code clone} arraycopy), so every call still observes a fresh,
+   * independent frozen array. Takes {@link RtsLock#LOCK} (reentrant with
+   * {@link #censusEligibleSnapshot}).
+   */
+  Object[] threadIdSnapshot() {
+    synchronized (RtsLock.LOCK) {
+      if (cachedTidSnapshot != null && cachedCensusEpoch == threadCensusEpoch) {
+        return cachedTidSnapshot;
+      }
+      List<Fiber> fibers = censusEligibleSnapshot();
+      Object[] tids = new Object[fibers.size()];
+      for (int i = 0; i < fibers.size(); i++) {
+        Fiber fib = fibers.get(i);
+        ThreadId tid = fib.threadId;
+        if (tid == null || tid.fiber != fib) {
+          tid = ThreadId.forFiber(fib);
+        }
+        tids[i] = tid;
+      }
+      cachedTidSnapshot = tids;
+      return tids;
+    }
+  }
+
+  /**
    * W21-3: bump the thread-census epoch and drop the cached snapshot.
    * Caller holds {@link RtsLock#LOCK}. Spawn and termination sites call
    * this so a terminated fiber is never retained in a stale snapshot
@@ -595,6 +643,7 @@ public final class Scheduler implements Waker {
   private void bumpThreadCensusLocked() {
     threadCensusEpoch++;
     cachedCensusSnapshot = null;
+    cachedTidSnapshot = null;
   }
 
   /** W21-3 test seam: current thread-census epoch (caller holds the lock or not). */

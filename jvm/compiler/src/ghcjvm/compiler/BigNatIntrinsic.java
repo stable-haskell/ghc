@@ -442,6 +442,10 @@ final class BigNatIntrinsic {
         if ("GHC.Internal.Bignum.Integer".equals(module) && ISSpec.of(fn.name()) != null) {
           return emitIntegerWithISSpec(cg, doc, m, cl, spec, ISSpec.of(fn.name()));
         }
+        if ("GHC.Internal.Bignum.Integer".equals(module)
+            && "integerFromWord".equals(spec.method())) {
+          return emitFromWordSpec(cg, doc, m, cl, spec);
+        }
         return emitLifted(cg, doc, m, cl, spec);
       }
       return false;
@@ -894,7 +898,12 @@ final class BigNatIntrinsic {
   /**
    * W16-4: the Integer ops carrying an inline IS speculation prelude.
    * Every name here has an INT_OPS entry with LREF lanes; the prelude
-   * speculates evaluated IS cells with the exact IS Info.
+   * speculates evaluated IS cells with the exact IS Info. W29B adds the
+   * truncating/flooring single divisions ({@code QUOT}/{@code DIV}) and
+   * the two-result pairs ({@code QREM}/{@code DMOD}): the only IS-exact
+   * shapes are divisor nonzero and not {@code Long.MIN_VALUE / -1}
+   * (whose quotient {@code 2^63} packs as {@code IP}); everything else
+   * falls through to the shared cold path.
    */
   private enum ISSpec {
     ADD,
@@ -905,6 +914,10 @@ final class BigNatIntrinsic {
     OR,
     MOD,
     REM,
+    QUOT,
+    DIV,
+    QREM,
+    DMOD,
     NEG,
     ABS,
     EQ_I,
@@ -931,6 +944,10 @@ final class BigNatIntrinsic {
         case "integerOr" -> OR;
         case "integerMod" -> MOD;
         case "integerRem" -> REM;
+        case "integerQuot" -> QUOT;
+        case "integerDiv" -> DIV;
+        case "integerQuotRem#" -> QREM;
+        case "integerDivMod#" -> DMOD;
         case "integerNegate" -> NEG;
         case "integerAbs" -> ABS;
         case "integerEq#" -> EQ_I;
@@ -973,12 +990,57 @@ final class BigNatIntrinsic {
     switch (kind) {
       case ADD, SUB, MUL, XOR, AND, OR, MOD, REM, NEG, ABS ->
           emitArithSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
+      case QUOT, DIV ->
+          emitQuotDivSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
+      case QREM, DMOD ->
+          emitQuotRemPairSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
       case EQ_I, NE_I, LT_I, LE_I, GT_I, GE_I ->
           emitCmpISpec(cb, cg, thisClass, m, args, kind, isCi, slow);
       case EQ_B, NE_B, LT_B, LE_B, GT_B, GE_B ->
           emitCmpBoxedSpec(cb, cg, thisClass, m, args, kind, isCi, slow);
       case CMP_ORD -> emitCmpOrdSpec(cb, cg, thisClass, m, args, isCi, slow);
     }
+    cb.labelBinding(slow);
+    emitSlowCall(cg, m, args, spec);
+    return true;
+  }
+
+  /**
+   * W29B: inline {@code integerFromInt#}/{@code integerFromWord#} (IS
+   * construction). Every signed 64-bit payload fits {@code IS}, so the
+   * fast path is one {@code boxIS} call (shared-box hit plus exact
+   * charge, no allocLimitEnabled bypass) with no RTS worker call;
+   * negative words pack as {@code IP} and fall through to the shared
+   * cold path, exactly like {@code BigNatOps.integerFromWord}.
+   */
+  private static boolean emitFromWordSpec(Codegen cg, Doc doc, Codegen.Method m, Closure cl,
+      OpSpec spec) throws Codegen.Failure {
+    List<Binder> args = validatedArgs(m, cl, spec, doc);
+    if (args == null || args.size() != 1) {
+      return false;
+    }
+    if (!doc.constructors().containsKey(keyOf(Extr.IS))) {
+      return false;
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc thisClass = ClassDesc.ofInternalName(cg.className);
+    int isCi = consIdx(cg, Extr.IS);
+    Label slow = cb.newLabel();
+    int vSlot = m.local(args.get(0).id()).slot();
+    cb.lload(vSlot);
+    cb.lconst_0();
+    cb.lcmp();
+    cb.iflt(slow);
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aload(1);
+    cb.lload(vSlot);
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.invokestatic(CD_BIGNATOPS, "boxIS", MT_BOXIS);
+    cb.aastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
     cb.labelBinding(slow);
     emitSlowCall(cg, m, args, spec);
     return true;
@@ -1189,6 +1251,135 @@ final class BigNatIntrinsic {
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
     cb.iconst_0();
+    cb.aload(1);
+    cb.lload(tR.slot());
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.invokestatic(CD_BIGNATOPS, "boxIS", MT_BOXIS);
+    cb.aastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
+   * W29B: inline {@code IS} truncating/flooring division answering one
+   * lifted {@code Integer}. Divisor zero and {@code Long.MIN_VALUE / -1}
+   * (whose true quotient {@code 2^63} packs as {@code IP}) jump to {@code
+   * slow} so the cold path raises or packs canonically; every other
+   * IS/IS shape answers via one {@code boxIS} call with zero RTS method
+   * call and zero {@code BigInteger} work, exactly like the {@code
+   * BigNatOps.integerQuot}/{@code integerDiv} small legs.
+   */
+  private static void emitQuotDivSpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, ISSpec kind, int isCi, Label slow)
+      throws Codegen.Failure {
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tB = m.alloc(false);
+    Codegen.Local tR = m.alloc(false);
+    int aSlot = m.local(args.get(0).id()).slot();
+    int bSlot = m.local(args.get(1).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+    // Divisor zero raises on the slow STG path (divide-by-zero).
+    cb.lload(tB.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifeq(slow);
+    // Long.MIN_VALUE / -1 overflows 64 bits: deopt to the canonical IP leg.
+    Label noOverflow = cb.newLabel();
+    cb.lload(tA.slot());
+    cb.ldc(Long.MIN_VALUE);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.lload(tB.slot());
+    cb.ldc(-1L);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.goto_(slow);
+    cb.labelBinding(noOverflow);
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    if (kind == ISSpec.QUOT) {
+      cb.ldiv();
+    } else if (kind == ISSpec.DIV) {
+      cb.invokestatic(CD_MATH, "floorDiv", MT_FLOOR_MOD);
+    } else {
+      throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+    }
+    cb.lstore(tR.slot());
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aload(1);
+    cb.lload(tR.slot());
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.invokestatic(CD_BIGNATOPS, "boxIS", MT_BOXIS);
+    cb.aastore();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
+   * W29B: inline {@code IS} two-result division answering {@code (q, r)}
+   * in {@code f.r[0]}/{@code f.r[1]} via two {@code boxIS} calls (one
+   * exact charge each, matching the cold legs). Guards mirror {@link
+   * #emitQuotDivSpec}: divisor zero and {@code Long.MIN_VALUE / -1}
+   * fall through to the shared cold path.
+   */
+  private static void emitQuotRemPairSpec(CodeBuilder cb, Codegen cg, ClassDesc thisClass,
+      Codegen.Method m, List<Binder> args, ISSpec kind, int isCi, Label slow)
+      throws Codegen.Failure {
+    Codegen.Local tA = m.alloc(false);
+    Codegen.Local tB = m.alloc(false);
+    Codegen.Local tQ = m.alloc(false);
+    Codegen.Local tR = m.alloc(false);
+    int aSlot = m.local(args.get(0).id()).slot();
+    int bSlot = m.local(args.get(1).id()).slot();
+    emitISCheck(cb, thisClass, m, aSlot, isCi, tA.slot(), slow);
+    emitISCheck(cb, thisClass, m, bSlot, isCi, tB.slot(), slow);
+    cb.lload(tB.slot());
+    cb.lconst_0();
+    cb.lcmp();
+    cb.ifeq(slow);
+    Label noOverflow = cb.newLabel();
+    cb.lload(tA.slot());
+    cb.ldc(Long.MIN_VALUE);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.lload(tB.slot());
+    cb.ldc(-1L);
+    cb.lcmp();
+    cb.ifne(noOverflow);
+    cb.goto_(slow);
+    cb.labelBinding(noOverflow);
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    if (kind == ISSpec.QREM) {
+      cb.ldiv();
+    } else if (kind == ISSpec.DMOD) {
+      cb.invokestatic(CD_MATH, "floorDiv", MT_FLOOR_MOD);
+    } else {
+      throw new Codegen.Failure("IS speculation: unexpected kind " + kind);
+    }
+    cb.lstore(tQ.slot());
+    cb.lload(tA.slot());
+    cb.lload(tB.slot());
+    if (kind == ISSpec.QREM) {
+      cb.lrem();
+    } else {
+      cb.invokestatic(CD_MATH, "floorMod", MT_FLOOR_MOD);
+    }
+    cb.lstore(tR.slot());
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_0();
+    cb.aload(1);
+    cb.lload(tQ.slot());
+    emitInfoLoad(cb, thisClass, isCi);
+    cb.invokestatic(CD_BIGNATOPS, "boxIS", MT_BOXIS);
+    cb.aastore();
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+    cb.iconst_1();
     cb.aload(1);
     cb.lload(tR.slot());
     emitInfoLoad(cb, thisClass, isCi);
