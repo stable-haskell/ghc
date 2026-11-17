@@ -69,6 +69,7 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private int freshSeq;
   private Set<String> takenKeys;
+  private Map<String, ConInfo> topEnv;
 
   @Override
   public String name() {
@@ -89,12 +90,13 @@ public final class PeepholeLicmPass implements JstgPass {
         }
       }
     }
+    topEnv = top;
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b, top));
+          binds.add(rewriteTopBind(ctx, b));
         }
         items.add(new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
@@ -102,15 +104,16 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     takenKeys = null;
+    topEnv = null;
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
   private record ConInfo(Ident con, List<Arg> args) {}
 
-  private Bind rewriteTopBind(OptCtx ctx, Bind b, Map<String, ConInfo> top) {
+  private Bind rewriteTopBind(OptCtx ctx, Bind b) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), envWithoutArgs(top, c.args()), 0);
+      Expr body = rewriteExpr(ctx, c.body(), Map.of(), 0);
       if (body != c.body()) {
         Map<String, Ident> scope = new LinkedHashMap<>();
         for (Binder a : c.args()) {
@@ -165,19 +168,23 @@ public final class PeepholeLicmPass implements JstgPass {
       }
 
       Map<String, ConInfo> inner = new HashMap<>(env);
+      Set<String> letBoundKeys = new HashSet<>();
       for (Bind b : l.binds()) {
-        inner.remove(b.binder().id().key());
+        String bk = b.binder().id().key();
+        letBoundKeys.add(bk);
+        killShadowed(inner, bk);
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof ConRhs c) {
-          if (!l.rec() || !argsMentionBinder(c.args(), b.binder().id().key())) {
+          if (!argsMentionAny(c.args(), letBoundKeys)) {
             inner.put(b.binder().id().key(), new ConInfo(c.con(), c.args()));
           }
         }
       }
+      Map<String, ConInfo> rhsEnv = l.rec() ? inner : env;
       List<Bind> binds = new ArrayList<>();
       for (Bind b : l.binds()) {
-        binds.add(rewriteBind(ctx, b, inner, unswitchDepth));
+        binds.add(rewriteBind(ctx, b, rhsEnv, unswitchDepth));
       }
       Expr body = rewriteExpr(ctx, l.body(), inner, unswitchDepth);
       List<Bind> pruned = pruneDead(ctx, binds, body, l.rec());
@@ -215,6 +222,33 @@ public final class PeepholeLicmPass implements JstgPass {
     return false;
   }
 
+  private static boolean argsMentionAny(List<Arg> args, Set<String> keys) {
+    if (keys.isEmpty()) {
+      return false;
+    }
+    for (Arg a : args) {
+      if (a instanceof VarArg v && keys.contains(v.id().key())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Remove {@code key} both as a mapped scrutinee and from any {@link ConInfo}
+   * whose field arguments reference {@code key}, preventing capture when an
+   * inner binder shadows an outer constructor field.
+   */
+  private static void killShadowed(Map<String, ConInfo> env, String key) {
+    if (env.isEmpty()) {
+      return;
+    }
+    env.remove(key);
+    if (!env.isEmpty()) {
+      env.entrySet().removeIf(e -> argsMentionBinder(e.getValue().args(), key));
+    }
+  }
+
   /**
    * Build the known-constructor environment inside alternative {@code a} of
    * {@code c}: removes shadowed binders, binds {@code c.binder}, and — for a
@@ -226,10 +260,10 @@ public final class PeepholeLicmPass implements JstgPass {
       Map<String, ConInfo> env, CaseE c, Expr scrut, Alt a) {
     Map<String, ConInfo> inner = new HashMap<>(env);
     String cbKey = c.binder().id().key();
-    inner.remove(cbKey);
+    killShadowed(inner, cbKey);
     Set<String> altBinderKeys = new HashSet<>();
     for (Binder b : a.binders()) {
-      inner.remove(b.id().key());
+      killShadowed(inner, b.id().key());
       altBinderKeys.add(b.id().key());
     }
     if (!"alg".equals(c.altType().t())) {
@@ -253,7 +287,10 @@ public final class PeepholeLicmPass implements JstgPass {
       return inner;
     }
     ConInfo known = resolveCon(scrut, env);
-    if (known != null && !altBinderKeys.contains(cbKey)) {
+    if (known != null
+        && !altBinderKeys.contains(cbKey)
+        && !argsMentionBinder(known.args(), cbKey)
+        && !argsMentionAny(known.args(), altBinderKeys)) {
       inner.put(cbKey, known);
     }
     return inner;
@@ -276,7 +313,7 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     Map<String, ConInfo> inner = new HashMap<>(env);
     for (Binder a : args) {
-      inner.remove(a.id().key());
+      killShadowed(inner, a.id().key());
     }
     return inner;
   }
@@ -401,8 +438,8 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     Set<String> baseBound = argKeySet(cl.args());
     baseBound.add(gKey);
-    Map<String, ConInfo> baseEnv = envWithoutArgs(env, cl.args());
-    baseEnv.remove(gKey);
+    Map<String, ConInfo> baseEnv = new HashMap<>(envWithoutArgs(env, cl.args()));
+    killShadowed(baseEnv, gKey);
 
     Expr newOuterBody = tryUnswitchCaseSpine(
         ctx, l.noEscape(), lb.binder(), cl, cl.body(), 0, baseBound, baseEnv, unswitchDepth);
@@ -451,10 +488,10 @@ public final class PeepholeLicmPass implements JstgPass {
       Set<String> armBound = new HashSet<>(boundInsideLoop);
       armBound.add(cbKey);
       Map<String, ConInfo> armEnv = new HashMap<>(envAtSite);
-      armEnv.remove(cbKey);
+      killShadowed(armEnv, cbKey);
       for (Binder b : alt.binders()) {
         armBound.add(b.id().key());
-        armEnv.remove(b.id().key());
+        killShadowed(armEnv, b.id().key());
       }
       Expr rewrittenRhs = tryUnswitchCaseSpine(
           ctx, noEscape, gBinder, cl, alt.rhs(), spineDepth + 1, armBound, armEnv, unswitchDepth);
@@ -521,9 +558,9 @@ public final class PeepholeLicmPass implements JstgPass {
       return null;
     }
     Map<String, ConInfo> hotEnv = new HashMap<>(envAtSite);
-    hotEnv.remove(innerCase.binder().id().key());
+    killShadowed(hotEnv, innerCase.binder().id().key());
     for (String k : altBinderKeys) {
-      hotEnv.remove(k);
+      killShadowed(hotEnv, k);
     }
     hotEnv.put(v.key(), new ConInfo(dataAlt.con(), List.copyOf(fieldArgs)));
 
@@ -1037,7 +1074,11 @@ public final class PeepholeLicmPass implements JstgPass {
       return new ConInfo(c.con(), c.args());
     }
     if (scrut instanceof App a && a.args().isEmpty()) {
-      return env.get(a.fun().key());
+      ConInfo local = env.get(a.fun().key());
+      if (local != null) {
+        return local;
+      }
+      return topEnv != null ? topEnv.get(a.fun().key()) : null;
     }
     return null;
   }

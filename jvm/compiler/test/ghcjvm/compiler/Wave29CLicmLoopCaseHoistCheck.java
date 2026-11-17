@@ -82,6 +82,7 @@ public final class Wave29CLicmLoopCaseHoistCheck {
     testZeroIterationLazinessPreserved();
     testSpineUnpackLoopUnswitch();
     testNegativeGuards();
+    testShadowedFieldNotCaptured();
     System.out.println("Wave29CLicmLoopCaseHoistCheck PASSED (" + passed + " checks)");
   }
 
@@ -332,6 +333,83 @@ public final class Wave29CLicmLoopCaseHoistCheck {
     checkLoader(postC, "neg-post");
     RunResult res = runEntry2(postC, post.module(), "negLoop", 10L, 5L, 500);
     check("w29c-neg-exec", res.value() == 15L, "expected 10 + 5 = 15, got " + res.value());
+  }
+
+  /**
+   * Adversarial shadowing test:
+   * {@code case v of Box b -> case (999# +# 0#) of b -> case v of Box z -> z}
+   * where the middle {@code CaseE} re-binds the exact same local {@code Ident}
+   * {@code b} (same {@code (name, ord)}) as the outer field binder!
+   * {@code killShadowed} MUST evict {@code v -> Box(b)} so the inner {@code case v}
+   * does NOT capture {@code 999#} instead of the true outer field {@code arg0}.
+   */
+  private static void testShadowedFieldNotCaptured() throws Exception {
+    String mod = "W29CShadow";
+    Ident boxCon = conIdent(mod, "Box");
+    Ident boxTy = tyconIdent(mod, "BoxTy");
+    Map<String, Constructor> cons = Map.of(boxCon.key(),
+        new Constructor(boxCon, boxTy, 1, 1, INT, null));
+    Map<String, TyConEntry> tycons = Map.of(boxTy.key(),
+        new TyConEntry(boxTy, List.of(boxCon), List.of(1)));
+    AltType boxAlt = new AltType("alg", 0, boxTy, null);
+
+    Ident xRaw = lid("xRaw", 1);
+    Ident dummy = lid("dummy", 2);
+    Ident v = lid("v", 3);
+    Ident vTmp = lid("vTmp", 4);
+    Ident cb1 = lid("cb1", 5);
+    Ident bShadow = lid("bShadow", 6);
+    Ident cb2 = lid("cb2", 7);
+    Ident z = lid("z", 8);
+
+    Closure vThunk = new Closure("updatable", "none", List.of(xRaw), List.of(),
+        new CaseE(
+            new OpE(primop("+#"), List.of(new VarArg(xRaw), new LitArg(intLit("0"))), INT, null),
+            new Binder(vTmp, INT, false), primAlt(),
+            List.of(new Alt("default", null, null, List.of(),
+                new ConE(boxCon, List.of(new VarArg(vTmp)), List.of(INT))))),
+        LIFTED, false);
+
+    // Inner case v of Box z -> z + bShadow (where bShadow was shadowed to 999!)
+    Ident sumOut = lid("sumOut", 9);
+    Expr innerCaseV = new CaseE(new App(v, List.of()), new Binder(cb2, LIFTED, false), boxAlt,
+        List.of(new Alt("data", boxCon, null, List.of(new Binder(z, INT, false)),
+            new CaseE(new OpE(primop("+#"), List.of(new VarArg(z), new VarArg(bShadow)), INT, null),
+                new Binder(sumOut, INT, false), primAlt(),
+                List.of(new Alt("default", null, null, List.of(), new App(sumOut, List.of())))))));
+
+    // Middle case shadows bShadow := 999 + dummy
+    Expr middleShadow = new CaseE(
+        new OpE(primop("+#"), List.of(new LitArg(intLit("999")), new VarArg(dummy)), INT, null),
+        new Binder(bShadow, INT, false), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), innerCaseV)));
+
+    // Outer case binds bShadow := xRaw
+    Expr outerCaseV = new CaseE(new App(v, List.of()), new Binder(cb1, LIFTED, false), boxAlt,
+        List.of(new Alt("data", boxCon, null, List.of(new Binder(bShadow, INT, false)), middleShadow)));
+
+    Expr body = new LetE(false, false,
+        List.of(new Bind(new Binder(v, LIFTED, false), vThunk)), outerCaseV);
+    Bind top = new Bind(topBinder("w29c", mod, "shadowCheck", INT),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(xRaw, INT, false), new Binder(dummy, INT, false)),
+            body, INT, false));
+    Doc pre = new Doc("w29c", mod, List.of(),
+        List.of(new BindGroup(false, List.of(top))), cons, tycons, Map.of(),
+        new Interface("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Map.of()));
+
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc post = JstgOpt.run(pre, PeepholeLicmPass.NAME, ctx);
+    JstgVerify.verify(post);
+    check("w29c-shadow-did-not-fold",
+        rewrites(ctx, "case-con-fold") == 0,
+        "shadowed field binder must evict ConInfo instead of capturing inner binder");
+    Compiled postC = compileDoc(post);
+    checkLoader(postC, "shadow-post");
+    // True result is z (42) + shadowed bShadow (999 + 1 = 1000) = 1042 (NOT 1000 + 1000 = 2000!)
+    RunResult res = runEntry2(postC, post.module(), "shadowCheck", 42L, 1L, 10_000);
+    check("w29c-shadow-exec", res.value() == 1042L,
+        "expected 42 + 1000 = 1042 without variable capture, got " + res.value());
   }
 
   /**
