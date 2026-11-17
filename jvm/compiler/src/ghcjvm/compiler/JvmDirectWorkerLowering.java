@@ -2955,7 +2955,14 @@ final class JvmDirectWorkerLowering {
     if (!emitter.yieldAbortEdgeLive && emitter.yieldRefd) {
       emitter.deferred.add(emitter.yieldAbortLab);
     }
-    boolean abortHere = emitter.abortEdgeLive || emitter.abortRefd;
+    // W24d: the abort block is emitted exactly when a live edge reaches
+    // it. A merely referenced abort label (every reference from dead
+    // code) must never host emitted instructions: unreachable bytes are
+    // replaced with nop/athrow plus Throwable StackMapTable frames the
+    // Loader refuses. Such dead-only leftovers bind trailing with
+    // nothing after them (a zero-length dead region needs no patching
+    // and carries no frame), never as a dead block.
+    boolean abortHere = emitter.abortEdgeLive;
     if (emitter.thunkAbortEdgeLive) {
       emitter.live = true;
       m.cb.labelBinding(emitter.thunkAbortLab);
@@ -2978,13 +2985,25 @@ final class JvmDirectWorkerLowering {
       }
       emitter.emitAbortYield();
     }
-    if (abortHere || !emitter.deferred.isEmpty()) {
+    if (abortHere) {
       emitter.live = true;
       m.cb.labelBinding(emitter.abortLab);
       for (Label d : emitter.deferred) {
         m.cb.labelBinding(d);
       }
       emitter.emitAbort();
+    } else {
+      // W24d: no live abort edge, so every remaining reference is from
+      // dead code. Bind the leftovers trailing with no instructions
+      // after them (see the abortHere note); leaving a referenced label
+      // unbound fails the build even when the reference is dead.
+      if (emitter.abortRefd) {
+        m.cb.labelBinding(emitter.abortLab);
+      }
+      for (Label d : emitter.deferred) {
+        m.cb.labelBinding(d);
+      }
+      emitter.deferred.clear();
     }
   }
 
@@ -3174,13 +3193,22 @@ final class JvmDirectWorkerLowering {
      * transfers to a join emit only on live fallthrough (and tail joins
      * never transfer at all), so a dead join is provably unreferenced:
      * drop it instead of deferring, keeping the method end free of dead
-     * bound labels (see the {@code emitJvmDirect} tail note).
+     * bound labels (see the {@code emitJvmDirect} tail note). A dead join
+     * means the enclosing expression is unreachable on every path (every
+     * arm deoptimized or returned), so unwind with {@link DeadCode} at
+     * once: returning normally would let the caller keep emitting dead
+     * bytecode after the abort jump, which the classfile backend fills
+     * with nop/athrow plus Throwable StackMapTable frames the Loader
+     * refuses. Arm boundaries and the method level catch the unwind.
      */
     void bindJoin(String site, Label l, boolean edgeLive) {
       if (edgeLive) {
         m.cb.labelBinding(l);
       }
       live = edgeLive;
+      if (!edgeLive) {
+        throw new DeadCode();
+      }
     }
 
     /** W24c: mark the current point dead after an unconditional transfer. */
@@ -4393,25 +4421,28 @@ final class JvmDirectWorkerLowering {
       // dispatch is); `done` is joined from the arm tails.
       boolean outerDispatch = dispatchLive;
       dispatchLive = live;
-      m.cb.tableswitch(0, cons.size() - 1, oor, cases);
-      boolean doneLive = false;
-      for (int t = 0; t < cons.size(); t++) {
-        bind("tag-arm", targets.get(t), dispatchLive);
-        con(cons.get(t), List.of());
-        // W24c: `con` cannot deoptimize, so the arm tail is live exactly
-        // when the dispatch was; record before the transfer ends it.
-        doneLive |= live;
-        if (live) {
-          m.cb.goto_(done);
-          terminal();
+      try {
+        m.cb.tableswitch(0, cons.size() - 1, oor, cases);
+        boolean doneLive = false;
+        for (int t = 0; t < cons.size(); t++) {
+          bind("tag-arm", targets.get(t), dispatchLive);
+          con(cons.get(t), List.of());
+          // W24c: `con` cannot deoptimize, so the arm tail is live exactly
+          // when the dispatch was; record before the transfer ends it.
+          doneLive |= live;
+          if (live) {
+            m.cb.goto_(done);
+            terminal();
+          }
         }
+        bind("tag-oor", oor, dispatchLive);
+        refAbort();
+        m.cb.goto_(abortLab);
+        terminal();
+        bindJoin("tag-done", done, doneLive);
+      } finally {
+        dispatchLive = outerDispatch;
       }
-      bind("tag-oor", oor, dispatchLive);
-      refAbort();
-      m.cb.goto_(abortLab);
-      terminal();
-      bindJoin("tag-done", done, doneLive);
-      dispatchLive = outerDispatch;
     }
 
     /**
@@ -4673,56 +4704,60 @@ final class JvmDirectWorkerLowering {
       }
       // W24c: arms and the default are dispatch targets (live exactly
       // when the dispatch was); `end` joins the arm tails. An arm that
-      // deoptimized contributes no live edge, so when every arm
-      // deoptimizes `end` defers to the abort offset instead of poisoning
-      // the class file (dead bound labels become nop/athrow plus
-      // Throwable frames the Loader refuses). Capture the dispatch
-      // liveness before the transfer to the default ends the spine.
+      // deoptimized contributes no live edge; when every arm deoptimizes
+      // the dead join unwinds with DeadCode instead of letting the caller
+      // emit dead bytecode after the abort jump (unreachable bytes become
+      // nop/athrow plus Throwable frames the Loader refuses). Capture
+      // the dispatch liveness before the transfer to the default ends
+      // the spine.
       boolean outerDispatch = dispatchLive;
       dispatchLive = live;
-      m.cb.goto_(dflt);
-      terminal();
-      boolean afterScrut = depthProven;
-      boolean joinProven = true;
-      boolean joinLive = false;
-      for (int i = 0; i < lits.size(); i++) {
-        bind("word-arm", arms.get(i), dispatchLive);
-        depthProven = afterScrut;
-        try {
-          altBody(c, lits.get(i), t, tail);
-        } catch (DeadCode d) {
-          // W24c: this arm ends terminally on every path (it deopts or
-          // returns): skip its dead remainder and continue with the
-          // live siblings. The arm contributes no join edge.
-          continue;
-        }
-        joinProven &= depthProven;
-        joinLive |= live;
-        if (!tail && live) {
-          m.cb.goto_(end);
-          terminal();
-        }
-      }
-      bind("word-dflt", dflt, dispatchLive);
-      for (Alt a : c.alts()) {
-        if ("default".equals(a.c())) {
+      try {
+        m.cb.goto_(dflt);
+        terminal();
+        boolean afterScrut = depthProven;
+        boolean joinProven = true;
+        boolean joinLive = false;
+        for (int i = 0; i < lits.size(); i++) {
+          bind("word-arm", arms.get(i), dispatchLive);
           depthProven = afterScrut;
           try {
-            altBody(c, a, t, tail);
+            altBody(c, lits.get(i), t, tail);
           } catch (DeadCode d) {
-            depthProven = false;
+            // W24c: this arm ends terminally on every path (it deopts or
+            // returns): skip its dead remainder and continue with the
+            // live siblings. The arm contributes no join edge.
+            continue;
           }
           joinProven &= depthProven;
-          break;
+          joinLive |= live;
+          if (!tail && live) {
+            m.cb.goto_(end);
+            terminal();
+          }
         }
+        bind("word-dflt", dflt, dispatchLive);
+        for (Alt a : c.alts()) {
+          if ("default".equals(a.c())) {
+            depthProven = afterScrut;
+            try {
+              altBody(c, a, t, tail);
+            } catch (DeadCode d) {
+              depthProven = false;
+            }
+            joinProven &= depthProven;
+            break;
+          }
+        }
+        depthProven = afterScrut && joinProven;
+        joinLive |= live;
+        // W24c: in tail position every arm is terminal, so joinLive is
+        // false and `end` (never targeted there) is dropped, never bound;
+        // in non-tail it binds exactly when a live edge reaches it.
+        bindJoin("word-end", end, joinLive);
+      } finally {
+        dispatchLive = outerDispatch;
       }
-      depthProven = afterScrut && joinProven;
-      joinLive |= live;
-      // W24c: in tail position every arm is terminal, so joinLive is
-      // false and `end` (never targeted there) is dropped, never bound;
-      // in non-tail it binds exactly when a live edge reaches it.
-      bindJoin("word-end", end, joinLive);
-      dispatchLive = outerDispatch;
     }
 
     void altBody(CaseE c, Alt a, Codegen.Local scrut, boolean tail) throws Codegen.Failure {
@@ -4786,132 +4821,135 @@ final class JvmDirectWorkerLowering {
       // when the scrutinee point was).
       boolean outerDispatch = dispatchLive;
       dispatchLive = live;
-      if (!datas.isEmpty()) {
-        m.cb.dup();
-        m.cb.instanceOf(Codegen.CD_CON);
-        Label isCon = m.cb.newLabel();
-        // W24c: `isCon` is targeted from the branch above.
-        boolean conLive = live;
-        m.cb.ifne(isCon);
-        m.cb.pop();
-        refAbort();
-        m.cb.goto_(abortLab);
-        terminal();
-        bind("ref-isCon", isCon, conLive);
-        m.cb.checkcast(Codegen.CD_CON);
-      }
-      Codegen.Local t = tmp(Rep.LIFTED);
-      storeLocal(t);
-      Label end = m.cb.newLabel();
-      if (datas.isEmpty()) {
-        // W24: default-only over a reference binds the already-evaluated
-        // and peeked scrutinee value in `t` — it must never re-evaluate
-        // the scrutinee expression here. Re-running it would recompute
-        // the whole callee subtree at every level (exponential retry);
-        // the peeked WHNF value is already the exact Haskell value (an
-        // evaluated thunk's payload is indistinguishable from the value).
-        if (dflt == null) {
-          throw new Codegen.Failure("jvmDirect: data case needs an alternative");
-        }
-        try {
-          altBody(c, dflt, t, tail);
-        } catch (DeadCode d) {
-          depthProven = false;
-        }
-        // W24c: the join is live exactly when the body fell through.
-        boolean joinLive = live;
-        if (!tail && live) {
-          m.cb.goto_(end);
+      try {
+        if (!datas.isEmpty()) {
+          m.cb.dup();
+          m.cb.instanceOf(Codegen.CD_CON);
+          Label isCon = m.cb.newLabel();
+          // W24c: `isCon` is targeted from the branch above.
+          boolean conLive = live;
+          m.cb.ifne(isCon);
+          m.cb.pop();
+          refAbort();
+          m.cb.goto_(abortLab);
           terminal();
+          bind("ref-isCon", isCon, conLive);
+          m.cb.checkcast(Codegen.CD_CON);
         }
-        bindJoin("ref-end0", end, joinLive);
-        dispatchLive = outerDispatch;
-        return;
-      }
-      if (datas.size() == 1 && dflt == null) {
-        try {
-          dataArm(c, t, datas.get(0), tail);
-        } catch (DeadCode d) {
-          depthProven = false;
+        Codegen.Local t = tmp(Rep.LIFTED);
+        storeLocal(t);
+        Label end = m.cb.newLabel();
+        if (datas.isEmpty()) {
+          // W24: default-only over a reference binds the already-evaluated
+          // and peeked scrutinee value in `t` — it must never re-evaluate
+          // the scrutinee expression here. Re-running it would recompute
+          // the whole callee subtree at every level (exponential retry);
+          // the peeked WHNF value is already the exact Haskell value (an
+          // evaluated thunk's payload is indistinguishable from the value).
+          if (dflt == null) {
+            throw new Codegen.Failure("jvmDirect: data case needs an alternative");
+          }
+          try {
+            altBody(c, dflt, t, tail);
+          } catch (DeadCode d) {
+            depthProven = false;
+          }
+          // W24c: the join is live exactly when the body fell through; a
+          // dead join unwinds with DeadCode (see bindJoin) instead of
+          // letting the caller emit dead bytecode after the abort jump.
+          boolean joinLive = live;
+          if (!tail && live) {
+            m.cb.goto_(end);
+            terminal();
+          }
+          bindJoin("ref-end0", end, joinLive);
+          return;
         }
-        // W24c: the join is live exactly when the arm fell through (a
-        // deoptimized arm contributes no live edge; in tail position the
-        // arm is always terminal so `end`, never targeted, is dropped).
-        bindJoin("ref-end1", end, live);
-        dispatchLive = outerDispatch;
-        return;
-      }
-      List<Label> arms = new ArrayList<>();
-      for (int i = 0; i < datas.size(); i++) {
-        arms.add(m.cb.newLabel());
-      }
-      Label dfltLabel = m.cb.newLabel();
-      for (int i = 0; i < datas.size(); i++) {
-        Alt a = datas.get(i);
-        loadLocal(t);
-        m.cb.invokevirtual(Codegen.CD_CON, "tag", MT_CON_TAG);
-        m.cb.ldc(ctx.conTag(a.con().key()));
-        if (i + 1 < datas.size()) {
-          // W24: non-last alternatives fall through to the next probe.
-          // The last alternative branches straight to the default label
-          // (bound exactly once below); aliasing it through a shared
-          // `next` label would bind it twice.
-          Label next = m.cb.newLabel();
-          m.cb.if_icmpne(next);
-          m.cb.goto_(arms.get(i));
-          terminal();
-          // W24c: `next` is targeted from the probe above.
-          bind("ref-next", next, dispatchLive);
+        if (datas.size() == 1 && dflt == null) {
+          try {
+            dataArm(c, t, datas.get(0), tail);
+          } catch (DeadCode d) {
+            depthProven = false;
+          }
+          // W24c: the join is live exactly when the arm fell through (a
+          // deoptimized arm contributes no live edge; in tail position the
+          // arm is always terminal so `end`, never targeted, is dropped).
+          bindJoin("ref-end1", end, live);
+          return;
+        }
+        List<Label> arms = new ArrayList<>();
+        for (int i = 0; i < datas.size(); i++) {
+          arms.add(m.cb.newLabel());
+        }
+        Label dfltLabel = m.cb.newLabel();
+        for (int i = 0; i < datas.size(); i++) {
+          Alt a = datas.get(i);
+          loadLocal(t);
+          m.cb.invokevirtual(Codegen.CD_CON, "tag", MT_CON_TAG);
+          m.cb.ldc(ctx.conTag(a.con().key()));
+          if (i + 1 < datas.size()) {
+            // W24: non-last alternatives fall through to the next probe.
+            // The last alternative branches straight to the default label
+            // (bound exactly once below); aliasing it through a shared
+            // `next` label would bind it twice.
+            Label next = m.cb.newLabel();
+            m.cb.if_icmpne(next);
+            m.cb.goto_(arms.get(i));
+            terminal();
+            // W24c: `next` is targeted from the probe above.
+            bind("ref-next", next, dispatchLive);
+          } else {
+            m.cb.if_icmpne(dfltLabel);
+            m.cb.goto_(arms.get(i));
+            terminal();
+          }
+        }
+        boolean afterScrutData = depthProven;
+        boolean joinProvenData = true;
+        // W24c: `end` joins the arm tails; an arm that deoptimized
+        // contributes no live edge (a dead join unwinds, see bindJoin).
+        boolean joinLiveData = false;
+        for (int i = 0; i < datas.size(); i++) {
+          bind("ref-arm", arms.get(i), dispatchLive);
+          depthProven = afterScrutData;
+          try {
+            dataArm(c, t, datas.get(i), tail);
+          } catch (DeadCode d) {
+            // W24c: terminal arm (deopts or returns on every path):
+            // skip its dead remainder, keep the live siblings joining.
+            continue;
+          }
+          joinProvenData &= depthProven;
+          joinLiveData |= live;
+          if (!tail && live) {
+            m.cb.goto_(end);
+            terminal();
+          }
+        }
+        bind("ref-dflt", dfltLabel, dispatchLive);
+        if (dflt != null) {
+          depthProven = afterScrutData;
+          try {
+            altBody(c, dflt, t, tail);
+          } catch (DeadCode d) {
+            depthProven = false;
+          }
+          joinProvenData &= depthProven;
         } else {
-          m.cb.if_icmpne(dfltLabel);
-          m.cb.goto_(arms.get(i));
+          // W24: statically unreachable for well-typed exhaustive cases
+          // (GHC inserts a default/error branch whenever a match is
+          // incomplete); bailing out preserves the eager machine's exact
+          // tag semantics without assuming exhaustiveness.
+          refAbort();
+          m.cb.goto_(abortLab);
           terminal();
         }
-      }
-      boolean afterScrutData = depthProven;
-      boolean joinProvenData = true;
-      // W24c: `end` joins the arm tails; an arm that deoptimized
-      // contributes no live edge (see the wordCase note).
-      boolean joinLiveData = false;
-      for (int i = 0; i < datas.size(); i++) {
-        bind("ref-arm", arms.get(i), dispatchLive);
-        depthProven = afterScrutData;
-        try {
-          dataArm(c, t, datas.get(i), tail);
-        } catch (DeadCode d) {
-          // W24c: terminal arm (deopts or returns on every path):
-          // skip its dead remainder, keep the live siblings joining.
-          continue;
-        }
-        joinProvenData &= depthProven;
+        depthProven = afterScrutData && joinProvenData;
         joinLiveData |= live;
-        if (!tail && live) {
-          m.cb.goto_(end);
-          terminal();
-        }
+        bindJoin("ref-end", end, joinLiveData);
+      } finally {
+        dispatchLive = outerDispatch;
       }
-      bind("ref-dflt", dfltLabel, dispatchLive);
-      if (dflt != null) {
-        depthProven = afterScrutData;
-        try {
-          altBody(c, dflt, t, tail);
-        } catch (DeadCode d) {
-          depthProven = false;
-        }
-        joinProvenData &= depthProven;
-      } else {
-        // W24: statically unreachable for well-typed exhaustive cases
-        // (GHC inserts a default/error branch whenever a match is
-        // incomplete); bailing out preserves the eager machine's exact
-        // tag semantics without assuming exhaustiveness.
-        refAbort();
-        m.cb.goto_(abortLab);
-        terminal();
-      }
-      depthProven = afterScrutData && joinProvenData;
-      joinLiveData |= live;
-      bindJoin("ref-end", end, joinLiveData);
-      dispatchLive = outerDispatch;
     }
 
     void dataArm(CaseE c, Codegen.Local scrut, Alt a, boolean tail) throws Codegen.Failure {

@@ -115,6 +115,7 @@ public final class Wave24JvmDirectAdtRecursionCheck {
     yieldTrap();
     w24b();
     w24e();
+    w24dDeadCase();
     return FAILURES.size();
   }
 
@@ -2706,5 +2707,408 @@ public final class Wave24JvmDirectAdtRecursionCheck {
     w24eJoinExit();
     w24eNoCommit();
     w24eIntraOwnerDup();
+  }
+
+  // --------------------------------------- W24d dead-case unwind (Move fix):
+  // a non-tail CaseE whose every arm deoptimizes must unwind with DeadCode
+  // so the enclosing expression emits nothing dead; otherwise the backend
+  // fills the dead bytes with nop/athrow plus Throwable StackMapTable
+  // frames the Loader refuses (spectral/mate Move.class). Three admitted
+  // recursive functions cover the three emitter shapes: default-only
+  // refCase (fA), two-arm refCase (fB), and wordCase (fC). Every arm calls
+  // a known-but-unadmitted same-module helper (9 formals: pure, but over
+  // both the $jvmDirect and $pure arity caps, so calls stay admitted yet
+  // deoptimize at the site), followed by enclosing dispatch/primop/call
+  // work. Compilation must succeed, the Loader must accept the module
+  // with zero java/lang/Throwable in the class bytes, and evaluation must
+  // fall back through the entry bridge with the exact Haskell result.
+
+  private static final String MD = "M24D";
+
+  private static Ident dId(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", MD);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", MD, "v", name, null, -1);
+  }
+
+  private static Ident dLocal(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", "m4:" + name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", null, "v", "m4:" + name, null, 0);
+  }
+
+  private static Ident dCon(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", MD);
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "constructor", "u", MD, "d", name, null, -1);
+  }
+
+  private record DCtors(Ident tip, Ident node, Map<String, Constructor> table) {}
+
+  private static DCtors dCtors() {
+    Ident tip = dCon("Tip");
+    Ident node = dCon("Node");
+    Map<String, Constructor> table = new LinkedHashMap<>();
+    table.put(tip.key(), new Constructor(tip, null, 0, 0, List.of(), null));
+    table.put(node.key(),
+        new Constructor(node, null, 1, 3, List.of(Rep.INT, Rep.LIFTED, Rep.LIFTED), null));
+    return new DCtors(tip, node, table);
+  }
+
+  private record DIds(Ident hL9, Ident hI9, Ident fA, Ident fB, Ident fC,
+      Ident runA, Ident runB, Ident runC) {}
+
+  private static DIds dIds() {
+    return new DIds(dId("hL9"), dId("hI9"), dId("fA"), dId("fB"), dId("fC"),
+        dId("runA"), dId("runB"), dId("runC"));
+  }
+
+  /**
+   * The two deopt-edge helpers. Both are pure (they return one argument),
+   * but nine formals exceed the {@code $jvmDirect} six-formal cap and the
+   * {@code $pure} eight-formal cap, so neither gets a worker: same-module
+   * calls stay admitted and abort before the call, and the eager fallback
+   * runs them exactly.
+   */
+  private static List<Bind> dHelperBinds(DIds id) {
+    List<Bind> binds = new ArrayList<>();
+    {
+      List<Binder> formals = new ArrayList<>();
+      for (int i = 0; i < 8; i++) {
+        formals.add(localBinder(dLocal("hLa" + i), INT));
+      }
+      Ident t = dLocal("hLt");
+      formals.add(localBinder(t, LIFTED));
+      binds.add(fun(id.hL9(), formals, LIFTED, new App(t, List.of())));
+    }
+    {
+      List<Binder> formals = new ArrayList<>();
+      Ident first = null;
+      for (int i = 0; i < 9; i++) {
+        Ident a = dLocal("hIa" + i);
+        if (i == 0) {
+          first = a;
+        }
+        formals.add(localBinder(a, INT));
+      }
+      binds.add(fun(id.hI9(), formals, INT, new App(first, List.of())));
+    }
+    return binds;
+  }
+
+  /** fA: depth-capped tree sum with a default-only refCase dying in every arm. */
+  private static void dFunA(List<Bind> binds, DIds id, DCtors ct) {
+    Ident t = dLocal("fa t");
+    Ident n = dLocal("fa n");
+    Ident n1 = dLocal("fa n1");
+    Ident bi = dLocal("fa bi");
+    Ident bo = dLocal("fa bo");
+    Ident c = dLocal("fa c");
+    Ident x = dLocal("fa x");
+    Ident l = dLocal("fa l");
+    Ident r = dLocal("fa r");
+    Ident cl = dLocal("fa cl");
+    Ident cr = dLocal("fa cr");
+    Ident s = dLocal("fa s");
+    List<Arg> hargs = new ArrayList<>();
+    for (int i = 0; i < 8; i++) {
+      hargs.add(new VarArg(n));
+    }
+    hargs.add(new VarArg(t));
+    Expr inner = new CaseE(new App(t, List.of()), localBinder(bi, LIFTED), alg(),
+        List.of(new Alt("default", null, null, List.of(), new App(id.hL9(), hargs))));
+    Expr addBS = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(cl), new VarArg(cr)), INT, null),
+        localBinder(s, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(s)), INT, null))));
+    Expr inR = new CaseE(new App(id.fA(), List.of(new VarArg(r), new VarArg(n1))),
+        localBinder(cr, INT), primInt(), List.of(new Alt("default", null, null, List.of(), addBS)));
+    Expr inL = new CaseE(new App(id.fA(), List.of(new VarArg(l), new VarArg(n1))),
+        localBinder(cl, INT), primInt(), List.of(new Alt("default", null, null, List.of(), inR)));
+    Expr outer = new CaseE(inner, localBinder(bo, LIFTED), alg(),
+        List.of(new Alt("data", ct.tip(), null, List.of(), new LitE(intLit("0"))),
+            new Alt("data", ct.node(), null,
+                List.of(localBinder(x, INT), localBinder(l, LIFTED), localBinder(r, LIFTED)),
+                inL)));
+    Expr dec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(), List.of(new Alt("default", null, null, List.of(), outer)));
+    Expr body = new CaseE(new App(n, List.of()), localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("default", null, null, List.of(), dec)));
+    binds.add(fun(id.fA(), List.of(localBinder(t, LIFTED), localBinder(n, INT)), INT, body));
+  }
+
+  /** fB: same oracle as fA with a two-arm (exhaustive, default-free) refCase. */
+  private static void dFunB(List<Bind> binds, DIds id, DCtors ct) {
+    Ident t = dLocal("fb t");
+    Ident n = dLocal("fb n");
+    Ident n1 = dLocal("fb n1");
+    Ident bi = dLocal("fb bi");
+    Ident bo = dLocal("fb bo");
+    Ident c = dLocal("fb c");
+    Ident x = dLocal("fb x");
+    Ident l = dLocal("fb l");
+    Ident r = dLocal("fb r");
+    Ident xi = dLocal("fb xi");
+    Ident li = dLocal("fb li");
+    Ident ri = dLocal("fb ri");
+    Ident cl = dLocal("fb cl");
+    Ident cr = dLocal("fb cr");
+    Ident s = dLocal("fb s");
+    List<Arg> hargs = new ArrayList<>();
+    for (int i = 0; i < 8; i++) {
+      hargs.add(new VarArg(n));
+    }
+    hargs.add(new VarArg(t));
+    Expr inner = new CaseE(new App(t, List.of()), localBinder(bi, LIFTED), alg(),
+        List.of(new Alt("data", ct.tip(), null, List.of(), new App(id.hL9(), hargs)),
+            new Alt("data", ct.node(), null,
+                List.of(localBinder(xi, INT), localBinder(li, LIFTED), localBinder(ri, LIFTED)),
+                new App(id.hL9(), hargs))));
+    Expr addBS = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(cl), new VarArg(cr)), INT, null),
+        localBinder(s, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(s)), INT, null))));
+    Expr inR = new CaseE(new App(id.fB(), List.of(new VarArg(r), new VarArg(n1))),
+        localBinder(cr, INT), primInt(), List.of(new Alt("default", null, null, List.of(), addBS)));
+    Expr inL = new CaseE(new App(id.fB(), List.of(new VarArg(l), new VarArg(n1))),
+        localBinder(cl, INT), primInt(), List.of(new Alt("default", null, null, List.of(), inR)));
+    Expr outer = new CaseE(inner, localBinder(bo, LIFTED), alg(),
+        List.of(new Alt("data", ct.tip(), null, List.of(), new LitE(intLit("0"))),
+            new Alt("data", ct.node(), null,
+                List.of(localBinder(x, INT), localBinder(l, LIFTED), localBinder(r, LIFTED)),
+                inL)));
+    Expr dec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(), List.of(new Alt("default", null, null, List.of(), outer)));
+    Expr body = new CaseE(new App(n, List.of()), localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("default", null, null, List.of(), dec)));
+    binds.add(fun(id.fB(), List.of(localBinder(t, LIFTED), localBinder(n, INT)), INT, body));
+  }
+
+  /** fC: identity on n with a wordCase (one literal plus default) dying in every arm. */
+  private static void dFunC(List<Bind> binds, DIds id, DCtors ct) {
+    Ident t = dLocal("fc t");
+    Ident n = dLocal("fc n");
+    Ident n1 = dLocal("fc n1");
+    Ident c = dLocal("fc c");
+    Ident bw = dLocal("fc bw");
+    Ident bo = dLocal("fc bo");
+    Ident bc = dLocal("fc bc");
+    Ident sv = dLocal("fc sv");
+    Ident x = dLocal("fc x");
+    Ident l = dLocal("fc l");
+    Ident r = dLocal("fc r");
+    List<Arg> iargs = new ArrayList<>();
+    for (int i = 0; i < 9; i++) {
+      iargs.add(new VarArg(n));
+    }
+    Expr innerW = new CaseE(new App(n, List.of()), localBinder(bw, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(id.hI9(), iargs)),
+            new Alt("default", null, null, List.of(), new App(id.hI9(), iargs))));
+    Expr step = new CaseE(new App(id.fC(), List.of(new VarArg(t), new VarArg(n1))),
+        localBinder(sv, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new OpE(primop("+#"), List.of(new LitArg(intLit("1")), new VarArg(sv)), INT, null))));
+    Expr outerW = new CaseE(innerW, localBinder(bo, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("default", null, null, List.of(), new CaseE(
+                new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+                localBinder(n1, INT), primInt(),
+                List.of(new Alt("default", null, null, List.of(), step))))));
+    Expr commit = new CaseE(new App(t, List.of()), localBinder(bc, LIFTED), alg(),
+        List.of(new Alt("data", ct.tip(), null, List.of(), new LitE(intLit("0"))),
+            new Alt("data", ct.node(), null,
+                List.of(localBinder(x, INT), localBinder(l, LIFTED), localBinder(r, LIFTED)),
+                new LitE(intLit("0")))));
+    Expr body = new CaseE(new App(n, List.of()), localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), commit),
+            new Alt("default", null, null, List.of(), outerW)));
+    binds.add(fun(id.fC(), List.of(localBinder(t, LIFTED), localBinder(n, INT)), INT, body));
+  }
+
+  private static List<Bind> dModuleBinds(DIds id, DCtors ct) {
+    List<Bind> binds = new ArrayList<>(dHelperBinds(id));
+    dFunA(binds, id, ct);
+    dFunB(binds, id, ct);
+    dFunC(binds, id, ct);
+    Ident rat = dLocal("ra t");
+    Ident ran = dLocal("ra n");
+    binds.add(fun(id.runA(), List.of(localBinder(rat, LIFTED), localBinder(ran, INT)), INT,
+        new App(id.fA(), List.of(new VarArg(rat), new VarArg(ran)))));
+    Ident rbt = dLocal("rb t");
+    Ident rbn = dLocal("rb n");
+    binds.add(fun(id.runB(), List.of(localBinder(rbt, LIFTED), localBinder(rbn, INT)), INT,
+        new App(id.fB(), List.of(new VarArg(rbt), new VarArg(rbn)))));
+    Ident rct = dLocal("rc t");
+    Ident rcn = dLocal("rc n");
+    binds.add(fun(id.runC(), List.of(localBinder(rct, LIFTED), localBinder(rcn, INT)), INT,
+        new App(id.fC(), List.of(new VarArg(rct), new VarArg(rcn)))));
+    return binds;
+  }
+
+  private static Doc dDoc(List<Bind> binds, DCtors ct) {
+    return new Doc("u", MD, List.of(), List.of(new BindGroup(true, binds)), ct.table(),
+        Map.of(), Map.of(), new Interface("dddddddddddddddddddddddddddddddd", Map.of()));
+  }
+
+  private static Compiled COMPILED_D;
+
+  private static Compiled compiledD() throws Exception {
+    if (COMPILED_D == null) {
+      DIds ids = dIds();
+      DCtors ct = dCtors();
+      COMPILED_D = compileDoc(dDoc(dModuleBinds(ids, ct), ct));
+    }
+    return COMPILED_D;
+  }
+
+  /** Entry runner for the M24D module (linkEntry defaults to M24). */
+  private static Run runEntryD(Fiber f, Compiled c, String entry, int arity,
+      List<String> argReps, List<String> resultReps, long[] words, Object[] refs)
+      throws Exception {
+    Info info = linkEntry(c, MD, entry, arity, argReps, resultReps);
+    return runWith(f, info, resultReps, words, refs);
+  }
+
+  private static Info dTipInfo() {
+    return Info.constructor(MD + ":Tip", 0, new byte[0]);
+  }
+
+  private static Info dNodeInfo() {
+    return Info.constructor(MD + ":Node", 1,
+        new byte[] {Abi.REP_WORD, Abi.REP_REF, Abi.REP_REF});
+  }
+
+  private static Con dTip() {
+    return Con.make(dTipInfo(), new long[0], new Object[0]);
+  }
+
+  private static Con dNode(long x, Object l, Object r) {
+    return Con.make(dNodeInfo(), new long[] {x}, new Object[] {l, r});
+  }
+
+  /** Depth-capped tree-sum oracle mirroring fA/fB over runtime Cons. */
+  private static long dOracle(Object t, long n) {
+    if (n <= 0 || !(t instanceof Con c) || c.tag() == 0) {
+      return 0;
+    }
+    return c.word(0) + dOracle(c.ref(0), n - 1) + dOracle(c.ref(1), n - 1);
+  }
+
+  private static void w24dAdmission() {
+    try {
+      DIds id = dIds();
+      DCtors ct = dCtors();
+      List<Bind> binds = dModuleBinds(id, ct);
+      Verdicts v = verdictsOf(dDoc(binds, ct), binds);
+      for (String name : new String[] {"fA", "fB", "fC"}) {
+        String key = dId(name).key();
+        check("w24d: admit " + name + " to $jvmDirect",
+            v.direct().getOrDefault(key, JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+            "not admitted");
+      }
+      for (String name : new String[] {"hL9", "hI9"}) {
+        String key = dId(name).key();
+        check("w24d: helper " + name + " stays known-but-unadmitted (deopt edge)",
+            !v.direct().getOrDefault(key, JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+            "admitted?!");
+      }
+      for (String name : new String[] {"runA", "runB", "runC"}) {
+        String key = dId(name).key();
+        check("w24d: driver " + name + " stays eager",
+            !v.direct().getOrDefault(key, JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+            "admitted?!");
+      }
+      for (String name : new String[] {"fA", "fB", "fC"}) {
+        String key = dId(name).key();
+        boolean pr = v.pure().getOrDefault(key, PureWorkerLowering.Verdict.NONE).pureRec();
+        check("w24d: $pureRec refuses " + name, !pr, "admitted?!");
+      }
+    } catch (Throwable t) {
+      check("w24d: admission runs", false, String.valueOf(t));
+    }
+  }
+
+  private static void w24dEmission() {
+    try {
+      Compiled c = compiledD();
+      checkLoader(c, "w24d module");
+      // Zero java/lang/Throwable anywhere in the class bytes: the old
+      // dead-code filler (nop/athrow plus Throwable StackMapTable frames)
+      // leaves the UTF8 constant behind even when the Loader allowlist
+      // is not consulted.
+      boolean throwable = new String(c.bytes(), java.nio.charset.StandardCharsets.ISO_8859_1)
+          .contains("java/lang/Throwable");
+      check("w24d: no java/lang/Throwable in class bytes", !throwable, "present?!");
+      List<MethodModel> workers = jvmDirectMethods(c.bytes());
+      check("w24d: 3 recursive members get $jvmDirect workers", workers.size() == 3,
+          "n=" + workers.size());
+    } catch (Throwable t) {
+      check("w24d: emission runs", false, String.valueOf(t));
+      if (System.getProperty("w24d.debug") != null) {
+        t.printStackTrace(System.err);
+      }
+    }
+  }
+
+  private static void w24dRuntime() {
+    try {
+      Compiled c = compiledD();
+      Object tree = dNode(1, dNode(2, dTip(), dTip()), dNode(3, dTip(), dTip()));
+      {
+        Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+        Run got = runEntryD(f, c, "runA", 2, List.of("lifted", "int"), List.of("int"),
+            new long[] {5}, new Object[] {tree});
+        check("w24d: fA exact through the entry-bridge fallback",
+            got.wordResult == dOracle(tree, 5), got.wordResult + " != " + dOracle(tree, 5));
+        check("w24d: fA fell back (deopt abort recorded)", f.jvmDirectAborts >= 1,
+            "aborts=" + f.jvmDirectAborts);
+      }
+      {
+        Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+        Run got = runEntryD(f, c, "runB", 2, List.of("lifted", "int"), List.of("int"),
+            new long[] {5}, new Object[] {tree});
+        check("w24d: fB exact through the entry-bridge fallback",
+            got.wordResult == dOracle(tree, 5), got.wordResult + " != " + dOracle(tree, 5));
+        check("w24d: fB fell back (deopt abort recorded)", f.jvmDirectAborts >= 1,
+            "aborts=" + f.jvmDirectAborts);
+      }
+      {
+        Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+        Run got = runEntryD(f, c, "runC", 2, List.of("lifted", "int"), List.of("int"),
+            new long[] {7}, new Object[] {dTip()});
+        check("w24d: fC exact through the entry-bridge fallback", got.wordResult == 7,
+            String.valueOf(got.wordResult));
+        check("w24d: fC fell back (deopt abort recorded)", f.jvmDirectAborts >= 1,
+            "aborts=" + f.jvmDirectAborts);
+      }
+    } catch (Throwable t) {
+      check("w24d: runtime runs", false, String.valueOf(t));
+      if (System.getProperty("w24d.debug") != null) {
+        t.printStackTrace(System.err);
+      }
+    }
+  }
+
+  private static void w24dDeadCase() {
+    w24dAdmission();
+    w24dEmission();
+    w24dRuntime();
   }
 }
