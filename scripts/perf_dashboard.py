@@ -412,8 +412,9 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "lane lowering for `ByteArray#` & `Addr#` fill/checksum/copy/compare loops."
     ),
     "wave-28d": (
-        "`StreamFoldFusionPass` (`opt :: MSTG -> MSTG`) producer-to-consumer "
-        "`foldl'` deforestation over `take`/`iterate`/`replicate`/`enumFromTo`/`map`/`filter`."
+        "Wave 28A guardrails + Wave 28B `opt :: MSTG -> MSTG` (`JstgOpt` "
+        "`Doc -> Doc`, `LambdaLiftPass` `+600` boot workers, `PeepholeLicmPass`) "
+        "+ Wave 28D `StreamFoldFusionPass` + W25 full-backend co-tuning."
     ),
     "wave-28e": (
         "`CharBuilderSinkPass` (`opt :: MSTG -> MSTG`) chunked `[Char]`/`String` "
