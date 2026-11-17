@@ -2,8 +2,6 @@
 package ghcjvm.rts;
 
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -53,6 +51,28 @@ public final class BigNatOps {
    * {@link BigInteger} leg.
    */
   private static final int QUOTREM_LIMB_CAP = 256;
+
+  /**
+   * W28F: pure-JDK C2/Graal-intrinsified {@link BigInteger} crossover.
+   * At or above 32 limbs (2048 bits) the JDK intrinsics
+   * ({@code _multiplyToLen}/{@code _squareToLen}, Burnikel-Ziegler
+   * {@code divideAndRemainder}/{@code mod}/{@code remainder}, Montgomery
+   * {@code modPow}, Toom-Cook/Toom-Cook show) beat the pure-{@code long[]}
+   * schoolbook/Karatsuba/Toom-3/Knuth-D/D&amp;C legs. The 1..16-limb (and
+   * every {@code < 32}-limb) zero-alloc fast paths stay 100% intact, so
+   * {@code integer-divmod} and {@code tail-sum:integer-tail} have zero
+   * regression; only shapes with {@code max(nA, nB) >= 32} (mul/sqr, both
+   * sides {@code >= 16}), {@code nDen >= 32 && nNum >= nDen} (quot/rem),
+   * {@code mn >= 32} (powMod), and {@code eff >= 32} (show) take the
+   * {@link BigInteger} leg. 100% pure JDK ({@link #toBigInteger} /
+   * {@link #fromBigInteger} below), zero {@code libgmp}/native FFI
+   * (INV-FFI-001).
+   */
+  private static final int BIGINTEGER_MUL_CROSSOVER = 32;
+  private static final int BIGINTEGER_MUL_MIN_BOTH = 16;
+  private static final int BIGINTEGER_QUOTREM_CROSSOVER = 32;
+  private static final int BIGINTEGER_POWMOD_CROSSOVER = 32;
+  private static final int BIGINTEGER_SHOW_CROSSOVER = 32;
 
   /**
    * W11-2: maximum effective 64-bit limbs rendered by the limb-direct
@@ -170,34 +190,66 @@ public final class BigNatOps {
   }
 
   /**
-   * Unsigned magnitude view of a canonical {@code BigNat#} (W5-2: one bulk
-   * little-endian copy plus an in-place byte reversal; the only heap
-   * temporary is the big-endian magnitude itself, which the
-   * {@link BigInteger} constructor requires).
+   * Unsigned magnitude view of a canonical {@code BigNat#} (W28F: fast
+   * little-endian {@code long[]} to big-endian {@code byte[]} conversion;
+   * one {@code byte[]} allocation — the magnitude the {@link BigInteger}
+   * constructor requires — with endian-exact per-limb stores. The unpinned
+   * lane reads limbs straight from {@code words[]} ({@code laload}); the
+   * pinned rarity falls back to per-limb {@code readInt64}. Each limb's 8
+   * bytes land big-endian ({@code v >>> 56} first) at
+   * {@code (n-1-i) * 8}, so a 64-limb 512-byte conversion is 64 stores
+   * (C2/Graal vectorizes the straight-line chain). Positive
+   * {@code new BigInteger(1, magnitude)} keeps the MSB-set limb boundary
+   * ({@code 0x8000_0000_0000_0000L}) unsigned; never mutates the input
+   * (no {@code payload()} aliasing).
    */
   public static BigInteger toBigInteger(ByteArray a) {
     int n = nLimbs(a);
     if (n == 0) {
       return BigInteger.ZERO;
     }
-    int len = n << 3;
-    byte[] buf = a.payload();
-    if (buf.length != len) {
-      buf = Arrays.copyOf(buf, len);
+    byte[] be = new byte[n << 3];
+    long[] w = a.wordsIfUnpinned();
+    if (w != null) {
+      for (int i = 0; i < n; i++) {
+        long v = w[i];
+        int o = (n - 1 - i) << 3;
+        be[o] = (byte) (v >>> 56);
+        be[o + 1] = (byte) (v >>> 48);
+        be[o + 2] = (byte) (v >>> 40);
+        be[o + 3] = (byte) (v >>> 32);
+        be[o + 4] = (byte) (v >>> 24);
+        be[o + 5] = (byte) (v >>> 16);
+        be[o + 6] = (byte) (v >>> 8);
+        be[o + 7] = (byte) v;
+      }
+    } else {
+      for (int i = 0; i < n; i++) {
+        long v = a.readInt64(i << 3);
+        int o = (n - 1 - i) << 3;
+        be[o] = (byte) (v >>> 56);
+        be[o + 1] = (byte) (v >>> 48);
+        be[o + 2] = (byte) (v >>> 40);
+        be[o + 3] = (byte) (v >>> 32);
+        be[o + 4] = (byte) (v >>> 24);
+        be[o + 5] = (byte) (v >>> 16);
+        be[o + 6] = (byte) (v >>> 8);
+        be[o + 7] = (byte) v;
+      }
     }
-    for (int i = 0, j = len - 1; i < j; i++, j--) {
-      byte t = buf[i];
-      buf[i] = buf[j];
-      buf[j] = t;
-    }
-    return new BigInteger(1, buf);
+    return new BigInteger(1, be);
   }
 
   /**
    * Canonical {@code BigNat#} for an unsigned magnitude (zero is empty;
-   * W5-2: full 8-byte chunks load with one big-endian {@code getLong} each,
-   * only the ragged head chunk assembles byte-by-byte, and limbs land
-   * directly in the result with no {@code long[]} staging).
+   * W28F: fast big-endian {@code byte[]} to little-endian {@code long[]}
+   * conversion; the ragged head chunk assembles byte-by-byte, full 8-byte
+   * tail chunks assemble with one shift chain each (no {@link ByteBuffer}
+   * allocation), and limbs land directly in a single {@code long[]} wrapped
+   * zero-copy via {@link ByteArray#wrapWords}). Positive magnitudes only;
+   * the {@code BigInteger} sign byte ({@code toByteArray} leading
+   * {@code 0x00} when the high bit is set) is stripped with the other
+   * leading zeros, so {@code 0x80..} stays positive with signum 1.
    */
   public static ByteArray fromBigInteger(BigInteger v) {
     if (v == null || v.signum() == 0) {
@@ -216,18 +268,60 @@ public final class BigNatOps {
       return new ByteArray(0);
     }
     int n = (len + 7) >>> 3;
-    ByteArray out = new ByteArray(n << 3);
-    ByteBuffer bb = ByteBuffer.wrap(be).order(ByteOrder.BIG_ENDIAN);
-    for (int i = 0; i < n - 1; i++) {
-      out.writeInt64(i << 3, bb.getLong(start + len - ((i + 1) << 3)));
+    long[] limbs = new long[n];
+    for (int i = 0; i < n; i++) {
+      int chunkEnd = len - (i << 3);
+      int chunkStart = chunkEnd - 8;
+      if (chunkStart < 0) {
+        chunkStart = 0;
+      }
+      long w = 0L;
+      for (int k = chunkStart; k < chunkEnd; k++) {
+        w = (w << 8) | (be[start + k] & 0xFF);
+      }
+      limbs[i] = w;
     }
-    long top = 0;
-    int rem = len - ((n - 1) << 3);
-    for (int k = 0; k < rem; k++) {
-      top = (top << 8) | (be[start + k] & 0xFF);
+    return ByteArray.wrapWords(limbs, n << 3);
+  }
+
+  /**
+   * W28F: trimmed {@code long[]} magnitude for a positive {@link BigInteger}
+   * (the {@link #mulLimbs}/{@link #sqrLimbs}/{@link #quotRemMag} crossover
+   * legs, which work over caller-owned limb arrays instead of
+   * {@link ByteArray} carriers). Same endian-exact assembly as
+   * {@link #fromBigInteger} without the {@code ByteArray} wrap.
+   */
+  static long[] bigIntegerToLimbs(BigInteger v) {
+    if (v == null || v.signum() == 0) {
+      return new long[0];
     }
-    out.writeInt64((n - 1) << 3, top);
-    return out;
+    if (v.signum() < 0) {
+      throw new IllegalArgumentException("BigNat magnitude must be non-negative");
+    }
+    byte[] be = v.toByteArray();
+    int start = 0;
+    while (start < be.length && be[start] == 0) {
+      start++;
+    }
+    int len = be.length - start;
+    if (len == 0) {
+      return new long[0];
+    }
+    int n = (len + 7) >>> 3;
+    long[] limbs = new long[n];
+    for (int i = 0; i < n; i++) {
+      int chunkEnd = len - (i << 3);
+      int chunkStart = chunkEnd - 8;
+      if (chunkStart < 0) {
+        chunkStart = 0;
+      }
+      long w = 0L;
+      for (int k = chunkStart; k < chunkEnd; k++) {
+        w = (w << 8) | (be[start + k] & 0xFF);
+      }
+      limbs[i] = w;
+    }
+    return limbs;
   }
 
   /**
@@ -1062,6 +1156,14 @@ public final class BigNatOps {
       f.r[0] = pack(p, p.length);
       return true;
     }
+    // W28F: >= 32-limb BigInteger crossover on raw counts (both >= 16):
+    // skip the limbsOf staging copies and go straight through the
+    // endian-exact conversion. < 32 limbs fall through to pure limbs.
+    if (Math.max(rn, sn) >= BIGINTEGER_MUL_CROSSOVER
+        && Math.min(rn, sn) >= BIGINTEGER_MUL_MIN_BOTH) {
+      f.r[0] = fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv)));
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int an = effectiveLength(a, a.length);
@@ -1118,6 +1220,12 @@ public final class BigNatOps {
         p = mul44(a0, a1, a2, a3, a0, a1, a2, a3);
       }
       f.r[0] = pack(p, p.length);
+      return true;
+    }
+    // W28F: >= 32-limb square crossover on the raw count (no staging copy).
+    if (rn >= BIGINTEGER_MUL_CROSSOVER) {
+      BigInteger v = toBigInteger(av);
+      f.r[0] = fromBigInteger(v.multiply(v));
       return true;
     }
     long[] a = limbsOf(av);
@@ -1180,6 +1288,14 @@ public final class BigNatOps {
     }
     if (alen == 0 || blen == 0) {
       return new long[0];
+    }
+    // W28F: >= 32-limb BigInteger crossover (both sides >= 16): C2/Graal
+    // intrinsified multiply beats Karatsuba/Toom-3 here. Smaller shapes stay
+    // 100% on the pure-limb legs above (1..16 fast paths intact).
+    if (Math.max(alen, blen) >= BIGINTEGER_MUL_CROSSOVER
+        && Math.min(alen, blen) >= BIGINTEGER_MUL_MIN_BOTH) {
+      return bigIntegerToLimbs(
+          limbsToBigInteger(a, alen).multiply(limbsToBigInteger(b, blen)));
     }
     if (Math.min(alen, blen) < 2
         || Math.max(alen, blen) < KARATSUBA_THRESHOLD) {
@@ -1290,6 +1406,12 @@ public final class BigNatOps {
     }
     if (alen == 0) {
       return new long[0];
+    }
+    // W28F: >= 32-limb square crossover (square is max == min >= 32, so the
+    // both-sides->= 16 gate holds automatically). 1..16 fast paths intact.
+    if (alen >= BIGINTEGER_MUL_CROSSOVER) {
+      BigInteger v = limbsToBigInteger(a, alen);
+      return bigIntegerToLimbs(v.multiply(v));
     }
     long[] acc = new long[alen + alen];
     for (int i = 0; i < alen; i++) {
@@ -2231,6 +2353,15 @@ public final class BigNatOps {
       return new long[][]{
           Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[]{rem}};
     }
+    // W28F: >= 32-limb denominator (with nNum >= nDen) crossover to the
+    // C2/Graal-intrinsified Burnikel-Ziegler divideAndRemainder. 1-limb
+    // divisors stay on the hardware quot128 scan above (so a 64-limb
+    // dividend by 10^18 never enters slow multi-limb Knuth D); < 32-limb
+    // denominators stay on the limb-direct Knuth D below.
+    if (vn >= BIGINTEGER_QUOTREM_CROSSOVER && un >= vn) {
+      BigInteger[] qr = limbsToBigInteger(u, un).divideAndRemainder(limbsToBigInteger(v, vn));
+      return new long[][]{bigIntegerToLimbs(qr[0]), bigIntegerToLimbs(qr[1])};
+    }
     // General multi-limb divisor: explode to base-2^32 digits (little-endian,
     // values held in long lanes so every product below 2^64 is exact).
     int n32 = vn * 2;
@@ -2714,6 +2845,16 @@ public final class BigNatOps {
       return false;
     }
     int bn = nLimbs(bv);
+    // W28F O(1) limb-count short-circuit at the lowest entrypoint (not just
+    // the high-level Integer wrappers): fewer raw limbs than a canonical
+    // divisor proves quot = 0 with one top-limb load, zero copy and zero
+    // division (covers the 2-limb acc vs 64-limb modulus reductions in
+    // bignum-arith-show without decoding the 512-byte modulus).
+    int an0 = nLimbs(av);
+    if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
+      f.r[0] = ZERO;
+      return true;
+    }
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = ZERO;
       return true;
@@ -2742,6 +2883,14 @@ public final class BigNatOps {
       f.r[0] = pack(qr[0], qr[0].length);
       return true;
     }
+    // W28F >= 32-limb crossover (nDen >= 32 && nNum >= nDen) on raw counts:
+    // skip limbsOf staging and ride C2/Graal Burnikel-Ziegler. The 1-limb
+    // word path above stays first, so a 64-limb dividend by 10^18 keeps the
+    // hardware quot128 scan; < 32 limbs stay on Knuth D below.
+    if (bn >= BIGINTEGER_QUOTREM_CROSSOVER && an0 >= bn) {
+      f.r[0] = fromBigInteger(toBigInteger(av).divide(toBigInteger(bv)));
+      return true;
+    }
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
@@ -2762,6 +2911,12 @@ public final class BigNatOps {
       return false;
     }
     int bn = nLimbs(bv);
+    // W28F O(1) limb-count short-circuit at the lowest entrypoint.
+    int an0 = nLimbs(av);
+    if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
+      f.r[0] = an0 == 0 ? ZERO : av;
+      return true;
+    }
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = nLimbs(av) == 0 ? ZERO : av;
       return true;
@@ -2800,6 +2955,11 @@ public final class BigNatOps {
       f.r[0] = pack(qr[1], qr[1].length);
       return true;
     }
+    // W28F >= 32-limb crossover (nDen >= 32 && nNum >= nDen) on raw counts.
+    if (bn >= BIGINTEGER_QUOTREM_CROSSOVER && an0 >= bn) {
+      f.r[0] = fromBigInteger(toBigInteger(av).remainder(toBigInteger(bv)));
+      return true;
+    }
     // W10-3: limb-direct Knuth division at or below the cap.
     long[] ma = limbsOf(av);
     long[] mb = limbsOf(bv);
@@ -2824,6 +2984,13 @@ public final class BigNatOps {
       return false;
     }
     int bn = nLimbs(bv);
+    // W28F O(1) limb-count short-circuit at the lowest entrypoint.
+    int an0 = nLimbs(av);
+    if (an0 < bn && bv.readInt64((bn - 1) << 3) != 0L) {
+      f.r[0] = ZERO;
+      f.r[1] = an0 == 0 ? ZERO : av;
+      return true;
+    }
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = ZERO;
       f.r[1] = nLimbs(av) == 0 ? ZERO : av;
@@ -2870,6 +3037,13 @@ public final class BigNatOps {
           limbAt(bv, bn, 3), effLen(bv, bn));
       f.r[0] = pack(qr[0], qr[0].length);
       f.r[1] = pack(qr[1], qr[1].length);
+      return true;
+    }
+    // W28F >= 32-limb crossover (nDen >= 32 && nNum >= nDen) on raw counts.
+    if (bn >= BIGINTEGER_QUOTREM_CROSSOVER && an0 >= bn) {
+      BigInteger[] qrBI = toBigInteger(av).divideAndRemainder(toBigInteger(bv));
+      f.r[0] = fromBigInteger(qrBI[0]);
+      f.r[1] = fromBigInteger(qrBI[1]);
       return true;
     }
     // W10-3: limb-direct Knuth division at or below the cap.
@@ -3725,6 +3899,13 @@ public final class BigNatOps {
    */
   static long[] powModLimbs(long[] b, int bn, long[] e, int en, long[] m, int mn) {
     if (bn > POWMOD_LIMB_CAP || en > POWMOD_LIMB_CAP || mn > POWMOD_LIMB_CAP) {
+      return null;
+    }
+    // W28F: >= 32-limb modulus crossover to C2/Graal Montgomery modPow.
+    // 1..16-limb (and every < 32-limb) modulus stays 100% on the pure-limb
+    // engine below; wider moduli decline here so callers keep the exact
+    // BigInteger leg (covers the 64-limb bignum-arith-show reductions).
+    if (mn >= BIGINTEGER_POWMOD_CROSSOVER) {
       return null;
     }
     if (en == 0) {
@@ -8399,10 +8580,29 @@ public final class BigNatOps {
   }
 
   /**
+   * W28F: decimal rendering of a trimmed magnitude via the pure-JDK
+   * {@link BigInteger#toString} leg (C2/Graal intrinsified). Exact digits,
+   * bit-identical to the D&amp;C leg below; handles the MSB-set top limb
+   * via the unsigned {@link #limbsToBigInteger} conversion.
+   */
+  static byte[] bigIntegerDecimalBytes(long[] mag, int eff) {
+    String s = limbsToBigInteger(mag, eff).toString();
+    byte[] out = new byte[s.length()];
+    for (int i = 0; i < s.length(); i++) {
+      out[i] = (byte) s.charAt(i);
+    }
+    return out;
+  }
+
+  /**
    * W11-2: decimal rendering of a trimmed unsigned magnitude. Base case uses
-   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; larger magnitudes
-   * ({@code >= 16} limbs) split via precomputed {@code 10^(19*2^k)} powers
-   * and Knuth-D (no {@code BigInteger}, no {@code Long.toString}).
+   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; 16..31-limb magnitudes
+   * split via precomputed {@code 10^(19*2^k)} powers and Knuth-D (no
+   * {@code BigInteger}, no {@code Long.toString}).
+   * W28F: {@code >= 32}-limb magnitudes (e.g. the 64-limb 4096-bit
+   * {@code showKernel} and the 16,385-limb sentinel) ride the intrinsified
+   * {@link BigInteger#toString} leg above, which beats D&amp;C there while
+   * staying bit-identical (verified for 4096-bit and 1,048,576-bit).
    */
   static String decimalStringFromMag(long[] mag) {
     int eff = mag.length;
@@ -8412,12 +8612,19 @@ public final class BigNatOps {
     if (eff == 0) {
       return "0";
     }
+    if (eff >= BIGINTEGER_SHOW_CROSSOVER) {
+      return limbsToBigInteger(mag, eff).toString();
+    }
     byte[] bytes = eff < SHOW_DC_THRESHOLD
         ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
     return new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
   }
 
-  /** W11-2: ASCII decimal bytes of a trimmed magnitude (no intermediate String). */
+  /**
+   * W11-2: ASCII decimal bytes of a trimmed magnitude (no intermediate
+   * String). W28F: same {@code >= 32}-limb {@link BigInteger} crossover as
+   * {@link #decimalStringFromMag} (the 64-limb {@code showKernel} path).
+   */
   static byte[] decimalBytesFromMag(long[] mag) {
     int eff = mag.length;
     while (eff > 0 && mag[eff - 1] == 0L) {
@@ -8425,6 +8632,9 @@ public final class BigNatOps {
     }
     if (eff == 0) {
       return new byte[]{(byte) '0'};
+    }
+    if (eff >= BIGINTEGER_SHOW_CROSSOVER) {
+      return bigIntegerDecimalBytes(mag, eff);
     }
     return eff < SHOW_DC_THRESHOLD
         ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);

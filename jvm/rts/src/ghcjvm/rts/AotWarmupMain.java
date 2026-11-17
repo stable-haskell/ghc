@@ -80,6 +80,12 @@ public final class AotWarmupMain {
    * Operands rotate through a small pool so no call folds to a constant
    * while sizes stay bounded; every call must succeed or the training
    * run refuses loudly. Returns 1.
+   * Wave 28F: plus {@code >= 32}-limb (2048-bit) {@link BigInteger}
+   * crossover training (2-limb and 64-limb {@code mul}/{@code quotRem}/
+   * {@code quotRemWord}/{@code pow2}/{@code foldShowBytes} +
+   * {@code BigInteger} multiply/divide/toString) within the same
+   * {@code < 150ms} wall budget, so the Leyden {@code -XX:AOTCache} keeps
+   * the crossover hot for {@code bignum-arith-show}.
    */
   public static int trainBigNatOps(int rounds) {
     if (rounds <= 0) {
@@ -115,6 +121,26 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup mod pool holds zero");
       }
     }
+    // W28F: 64-limb (>= 32-limb crossover) training shapes: the
+    // bignum-arith-show modulus (2^4096 - 159, 64 limbs) and value
+    // (2^4096 + seed, 65 limbs), plus their BigInteger views for direct
+    // multiply/divide/toString training. One-time setup outside the loop.
+    ByteArray mod64 =
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159)));
+    ByteArray plus64 =
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).add(BigInteger.valueOf(123456789L)));
+    BigInteger mod64BI = BigNatOps.toBigInteger(mod64);
+    BigInteger plus64BI = BigNatOps.toBigInteger(plus64);
+    BigInteger[] smallBIs = new BigInteger[pool.length];
+    for (int k = 0; k < pool.length; k++) {
+      smallBIs[k] = BigNatOps.toBigInteger(pool[k]);
+    }
+    Con bigIP = new Con.R1(infoIP, mod64);
+    Con bigIP2 = new Con.R1(infoIP, plus64);
+    ByteArray twoLimbA = pool[2];
+    ByteArray twoLimbB = pool[3];
+    BigInteger twoLimbABI = smallBIs[2];
+    BigInteger twoLimbBBI = smallBIs[3];
     long checksum = 0;
     for (int i = 0; i < rounds; i++) {
       ByteArray a = pool[i & 7];
@@ -161,6 +187,55 @@ public final class AotWarmupMain {
       }
       checksum += len;
       checksum += BigNatOps.foldShowBytes(n, 0L, (acc, v) -> acc * 131 + v);
+      // W28F: lightweight direct BigInteger training on small shapes every
+      // trip (pushes multiply/divide/toString past the C2 threshold with
+      // sub-microsecond allocs), plus 64-limb crossover training every
+      // 16th trip (~750 trips at 12000 rounds) and a 64-limb-modulus
+      // powMod every 64th trip (~187 trips): mul/quotRem/quotRemWord/pow2/
+      // foldShowBytes over 2-limb and 64-limb BigNatOps shapes.
+      checksum += smallBIs[i & 7].multiply(smallBIs[(i + 3) & 7]).bitLength();
+      if ((i & 15) == 0) {
+        if (!BigNatOps.bigNatMul(f, mod64, plus64) || !(f.r[0] instanceof ByteArray bigMul)) {
+          throw new IllegalStateException("warmup 64-limb mul failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs(bigMul);
+        if (!BigNatOps.bigNatMul(f, twoLimbA, twoLimbB)
+            || !(f.r[0] instanceof ByteArray twoMul)) {
+          throw new IllegalStateException("warmup 2-limb mul failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs(twoMul);
+        if (!BigNatOps.bigNatQuotRem(f, bigMul, mod64)
+            || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
+          throw new IllegalStateException("warmup 64-limb quotRem failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + BigNatOps.nLimbs((ByteArray) f.r[1]);
+        if (!BigNatOps.bigNatQuotRemWord(f, mod64, 1000000000000000000L)
+            || !(f.r[0] instanceof ByteArray)) {
+          throw new IllegalStateException("warmup 64-limb quotRemWord failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + f.w[0];
+        Con p2 = BigNatOps.pow2(f, 4096L, infoIS, infoIP);
+        if (p2 == null) {
+          throw new IllegalStateException("warmup pow2 failed at round " + i);
+        }
+        checksum += BigNatOps.integerShowLength(p2);
+        checksum += BigNatOps.foldShowBytes(bigIP, 0L, (acc, v) -> acc * 131 + v);
+        checksum += BigNatOps.foldShowBytes(bigIP2, 0L, (acc, v) -> acc * 131 + v);
+        checksum += BigNatOps.integerShowLength(bigIP);
+        BigInteger bp = mod64BI.multiply(plus64BI);
+        checksum += bp.bitLength();
+        BigInteger[] bqr = bp.divideAndRemainder(mod64BI);
+        checksum += bqr[0].bitLength() + bqr[1].bitLength();
+        checksum += twoLimbABI.multiply(twoLimbBBI).bitLength();
+        checksum += mod64BI.toString().length();
+      }
+      if ((i & 63) == 0) {
+        if (!BigNatOps.bigNatPowMod(f, twoLimbA, pool[5], mod64)
+            || !(f.r[0] instanceof ByteArray bigPow)) {
+          throw new IllegalStateException("warmup 64-limb powMod failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs(bigPow);
+      }
     }
     if (checksum == 0) {
       throw new IllegalStateException("BigNatOps warmup checksum is zero");
