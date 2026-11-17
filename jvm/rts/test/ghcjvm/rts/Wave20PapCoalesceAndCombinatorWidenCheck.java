@@ -114,7 +114,9 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     // Flat shapes have no backing arrays, so pin the array-backed N path
     // with the flatPap kill-switch for this sharing leg only.
     String savedFlat = System.getProperty("ghcjvm.rts.flatPap");
+    boolean savedFlatEnabled = Pap.isFlatPapEnabled();
     System.setProperty("ghcjvm.rts.flatPap", "false");
+    Pap.setFlatPapEnabled(false);
     try {
       Info funW = funInfo("w20-rrw", new W20CombRRR(), 50, 1, 3, 5);
       Pap wbase =
@@ -135,6 +137,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
       } else {
         System.setProperty("ghcjvm.rts.flatPap", savedFlat);
       }
+      Pap.setFlatPapEnabled(savedFlatEnabled);
     }
   }
 
@@ -180,7 +183,9 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
     // Array-backed base: refs untouched, shared (N path pinned via the
     // flatPap kill-switch; flat shapes have no backing arrays to share).
     String savedFlatWw = System.getProperty("ghcjvm.rts.flatPap");
+    boolean savedFlatWwEnabled = Pap.isFlatPapEnabled();
     System.setProperty("ghcjvm.rts.flatPap", "false");
+    Pap.setFlatPapEnabled(false);
     try {
       Pap ab = (Pap) Pap.of0(Pap.descriptor(fun.name + "/pap"), fun, fun.formalArity)
           .applyRef(r);
@@ -196,6 +201,7 @@ public final class Wave20PapCoalesceAndCombinatorWidenCheck {
       } else {
         System.setProperty("ghcjvm.rts.flatPap", savedFlatWw);
       }
+      Pap.setFlatPapEnabled(savedFlatWwEnabled);
     }
   }
 

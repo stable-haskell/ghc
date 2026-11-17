@@ -634,6 +634,10 @@ public final class RootSnapshot {
           f.stmWatchTokens == null ? List.of() : List.copyOf(f.stmWatchTokens);
       // Label by reference only (volatile read; never payload-copied). The
       // threadId memo is never read here (non-root by construction).
+      // Scrub the transient raiseUser wrapper cache so a live fiber never
+      // retains an already-caught exception closure past a reachability / GC
+      // snapshot boundary (INV-HEAP-001/002).
+      f.clearCachedUserException();
       ByteArray lab = f.label;
       ParkClass park = classify(f, self, index, waits, watches);
       return new FiberRoots(

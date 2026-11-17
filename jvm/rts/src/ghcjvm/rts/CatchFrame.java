@@ -76,6 +76,29 @@ public final class CatchFrame extends Code {
     return true;
   }
 
+  /**
+   * Wave 29A fused push: the compiled {@code CatchFrame} (1W3R, recording
+   * {@code COMPILED} on the special stack) plus its {@code popCatch}
+   * return point (0W1R) under ONE atomic {@code reserve(1, 4)}. Either both
+   * frames land or neither does: a failed reservation mutates nothing (the
+   * stack depths and {@code raised} are exactly as the single failed
+   * reserve left them), so generated {@code catch#} sites halve their
+   * reserve checks with identical overflow, unwind, retry, and
+   * live-extent behavior.
+   */
+  public static boolean pushCompiledWithPop(
+      Fiber f, Info trampoline, Object handlerClosure, int savedMask, Info popCatch) {
+    if (!f.reserve(1, 4)) {
+      return false;
+    }
+    f.pushW(savedMask);
+    f.pushR(handlerClosure);
+    f.pushR(trampoline);
+    f.pushInfo(COMPILED);
+    f.pushInfo(popCatch);
+    return true;
+  }
+
   @Override
   public int run(int label, Fiber f) {
     return f.fault("RETURN into <catch>");

@@ -338,6 +338,10 @@ public final class Fiber implements Stack {
       mvarWaiterCache.edge = null;
       mvarWaiterLive = false;
     }
+    // Wave 29A: drop the cached USER wrapper so a DONE fiber retains no
+    // thrown payload past termination (INV-HEAP-002). The cell itself is
+    // fiber-private.
+    cachedUserException = null;
   }
 
   /**
@@ -686,6 +690,17 @@ public final class Fiber implements Stack {
 
   /** The exception being unwound, or null. Not a {@link Throwable}. */
   public HsException raised;
+
+  /**
+   * Wave 29A per-fiber {@code raise#}/{@code raiseIO#} reuse cell: the last
+   * {@code USER}-tagged wrapper this fiber raised. Re-raising the identical
+   * payload object reuses the wrapper instead of allocating a fresh {@code
+   * HsException} per frame (the {@code bracket_} rethrow path). Cleared in
+   * {@link #releaseDoneStorage} so no dead payload outlives the fiber
+   * (INV-HEAP-002). Fiber-private: only the owning carrier touches it while
+   * {@code RUNNING}, exactly like {@code raised}.
+   */
+  private HsException cachedUserException;
 
   /** True while an asynchronous delivery is unwinding (raiseAsync). */
   public boolean deliveringAsync;
@@ -1882,6 +1897,39 @@ public final class Fiber implements Stack {
     // Wave 19 Track 4: the delivering leg of the poll word changes here.
     refreshPollFlags();
     return unwindRangeFast();
+  }
+
+  /**
+   * Wave 29A fused {@code raise#}/{@code raiseIO#} entry: raises a {@code
+   * USER}-tagged wrapper around {@code payload}, reusing the fiber-private
+   * {@link #cachedUserException} when it already wraps the identical payload
+   * object ({@code ==}, not {@code equals}: the {@code bracket_} rethrow
+   * path re-raises the same closure, and a fresh wrapper per frame is pure
+   * waste). A new payload object allocates one fresh wrapper and becomes
+   * the cached one. The cell is scrubbed in {@link #releaseDoneStorage}, so
+   * reuse never crosses fiber termination (INV-HEAP-002).
+   */
+  public int raiseUser(Object payload) {
+    HsException c = cachedUserException;
+    if (c == null || c.payload() != payload) {
+      c = new HsException(HsException.USER, payload);
+      cachedUserException = c;
+    }
+    return raise(c);
+  }
+
+  /**
+   * Clear the fiber-private {@link #cachedUserException} reuse cell at GC /
+   * reachability snapshot boundaries so a live long-running fiber never
+   * retains a dead caught exception payload on the JVM heap (INV-HEAP-001/002).
+   */
+  public void clearCachedUserException() {
+    cachedUserException = null;
+  }
+
+  /** Package-private test hook for {@code Wave29AExceptionAndPapFastPathCheck}. */
+  HsException peekCachedUserExceptionForTest() {
+    return cachedUserException;
   }
 
   /**

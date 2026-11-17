@@ -52,6 +52,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_HS_EXCEPTION =
       MethodTypeDesc.of(CD_void, CD_String, CD_Object);
   private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
+  private static final MethodTypeDesc MT_RAISE_USER = MethodTypeDesc.of(CD_int, CD_Object);
   private static final ClassDesc CD_RTS_EXCEPTIONS = ClassDesc.of("ghcjvm.rts.RtsExceptions");
   private static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
   private static final MethodTypeDesc MT_PLACEHOLDER = MethodTypeDesc.of(CD_CON);
@@ -60,14 +61,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
+    // Wave 29A: raise#/raiseIO# go through the per-fiber reuse cell
+    // (Fiber.raiseUser): re-raising the identical payload object reuses the
+    // cached USER wrapper instead of allocating one HsException per frame.
     Primops.Emitter raiseEmit = (cb, a, r) -> {
       cb.aload(1);
-      cb.new_(CD_HS_EXCEPTION);
-      cb.dup();
-      cb.ldc("user");
       cb.aload(a[0]);
-      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "raise", MT_RAISE);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "raiseUser", MT_RAISE_USER);
       cb.ireturn();
     };
     out.put("raise#", raiseEmit);
@@ -177,37 +177,25 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
-    // Compiled 1W2REF: the handler closure and trampoline Info live under
-    // one compiled catch Info, installed by a single call with an atomic
-    // 1W3R reserve: CatchFrame.pushCompiled(f, trampoline, handler, f.mask).
+    // Wave 29A fused push: the compiled 1W2REF catch frame plus its popCatch
+    // return point (0W1R) under ONE atomic reserve(1, 4): either both frames
+    // land or neither does, halving reserve checks with identical overflow
+    // behavior.
     cb.aload(1);
     ctx.infoLoad(trampoline).accept(cb);
     cb.aload(handler.local().slot());
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiled",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int));
+    ctx.infoLoad(popCatch).accept(cb);
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop",
+        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int,
+            Codegen.CD_INFO));
     Label ok1 = cb.newLabel();
     cb.ifne(ok1);
     cb.aload(1);
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok1);
-
-    // pop-catch return point (0 saved slots; incoming lanes declared).
-    cb.aload(1);
-    cb.ldc(0);
-    cb.ldc(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserve", MethodTypeDesc.of(CD_boolean, CD_int, CD_int));
-    Label ok2 = cb.newLabel();
-    cb.ifne(ok2);
-    cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-    cb.ireturn();
-    cb.labelBinding(ok2);
-    cb.aload(1);
-    ctx.infoLoad(popCatch).accept(cb);
-    cb.invokevirtual(Codegen.CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, Codegen.CD_INFO));
 
     ctx.enterNullary(io.local().slot(), m);
   }
@@ -216,6 +204,14 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * {@code maskAsyncExceptions#}/{@code maskUninterruptible#}/{@code unmaskAsyncExceptions#}
    * {@code action s}: push {@link ghcjvm.rts.MaskFrame} with the previous mask, set
    * {@code Fiber.mask}, enter {@code action}. MaskFrame restores on return/unwind.
+   *
+   * <p>Wave 29A redundant-frame elision (mirrors GHC {@code
+   * PrimOps.cmm:stg_maskAsyncExceptionszh}): when {@code f.mask} already
+   * equals the requested mask, branch over the {@code MaskFrame.push} plus
+   * the mask store straight to the action. Every mask-changing operation
+   * inside the action (mask/catch frames) restores the entry mask on both
+   * normal return and unwind, so skipping the identity restore is exact and
+   * leaves no unique Haskell state in Java locals (INV-STACK-002).
    */
   private static void emitMask(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx, int newMask)
       throws Codegen.Failure {
@@ -223,11 +219,17 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null) {
       throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 192);
+    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 256);
 
     ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
+    // if (f.mask == newMask) skip the identity MaskFrame entirely.
+    Label skipMask = cb.newLabel();
+    cb.aload(1);
+    cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+    cb.ldc(newMask);
+    cb.if_icmpeq(skipMask);
     // MaskFrame.push(f, f.mask); then assign the new mask.
     cb.aload(1);
     cb.aload(1);
@@ -243,6 +245,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.ldc(newMask);
     cb.putfield(Codegen.CD_FIBER, "mask", CD_int);
+    cb.labelBinding(skipMask);
 
     ctx.enterNullary(action.local().slot(), m);
   }

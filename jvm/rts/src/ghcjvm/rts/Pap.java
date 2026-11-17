@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -122,12 +125,54 @@ public abstract sealed class Pap
    * are enabled by default; {@code -Dghcjvm.rts.flatPap=false} makes every
    * {@code of*} factory (and {@link #ofFunction}) return the general
    * array-backed {@link N} instead (same values, same safe publication,
-   * more allocation) for clean A/B diagnostics. Read dynamically on every
-   * factory call so harnesses can toggle in one JVM. The specialized wide
+   * more allocation) for clean A/B diagnostics. The specialized wide
    * {@code Con} subclasses stay off by default regardless of this switch.
+   *
+   * <p>Wave 29A: zero-cost speculation. The flag lives in a {@code static
+   * final MutableCallSite} constant-boolean target (initialized once from
+   * the system property at class init), so C2 / GraalVM fold every {@code
+   * of*} guard to a compile-time constant with zero {@code
+   * System.getProperty} lookups on the allocation path. Harnesses toggle
+   * via {@link #setFlatPapEnabled}, which re-targets the site and fences
+   * it JVM-wide with {@link MutableCallSite#syncAll}; mutating the raw
+   * system property afterwards has no effect until the next setter call
+   * (or a fresh JVM). The {@code volatile} field is the interpreted /
+   * deopt fallback only.
    */
+  private static volatile boolean flatPapEnabled =
+      Boolean.parseBoolean(System.getProperty("ghcjvm.rts.flatPap", "true"));
+
+  private static final MutableCallSite FLAT_PAP_SITE;
+
+  private static final MethodHandle FLAT_PAP_READER;
+
+  static {
+    MutableCallSite site =
+        new MutableCallSite(MethodHandles.constant(boolean.class, flatPapEnabled));
+    FLAT_PAP_SITE = site;
+    FLAT_PAP_READER = site.dynamicInvoker();
+  }
+
   public static boolean isFlatPapEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.flatPap", "true"));
+    try {
+      return (boolean) FLAT_PAP_READER.invokeExact();
+    } catch (Throwable t) {
+      return flatPapEnabled;
+    }
+  }
+
+  /**
+   * Wave 29A toggle for {@link #isFlatPapEnabled}: flips the volatile flag,
+   * re-targets the {@code FLAT_PAP_SITE} constant, and publishes it JVM-wide
+   * before returning. Pair with {@code System.setProperty} in harnesses that
+   * snapshot the property for diagnostics; the property alone no longer
+   * flips factory behavior. Restore the previous value in a {@code finally}
+   * block so one JVM can run both A/B legs.
+   */
+  public static void setFlatPapEnabled(boolean enabled) {
+    flatPapEnabled = enabled;
+    FLAT_PAP_SITE.setTarget(MethodHandles.constant(boolean.class, enabled));
+    MutableCallSite.syncAll(new MutableCallSite[] {FLAT_PAP_SITE});
   }
 
   /**

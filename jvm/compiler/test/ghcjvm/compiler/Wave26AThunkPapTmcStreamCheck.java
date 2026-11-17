@@ -297,8 +297,10 @@ public final class Wave26AThunkPapTmcStreamCheck {
     byte[] reps2 = Pap.canonicalReps(2, 2);
     // Flat Pap shapes are enabled by default.
     String saved = System.getProperty("ghcjvm.rts.flatPap");
+    boolean savedEnabled = Pap.isFlatPapEnabled();
     try {
       System.clearProperty("ghcjvm.rts.flatPap");
+      Pap.setFlatPapEnabled(true);
       check("w26a: flat pap default on", Pap.isFlatPapEnabled());
       Pap c0 = Pap.of0(papInfo, fun, 2);
       Pap r1 = Pap.ofR1(papInfo, fun, "r0", Pap.canonicalReps(0, 1), 1);
@@ -314,8 +316,11 @@ public final class Wave26AThunkPapTmcStreamCheck {
       check("w26a: w1 value", w1.wordAt(0) == 7L && w1.wordCount() == 1);
       check("w26a: w1r1 values", w1r1.wordAt(0) == 9L && "c".equals(w1r1.refAt(0)));
       // Kill-switch: every of* factory returns the array-backed N with
-      // equal values for clean A/B diagnostics.
+      // equal values for clean A/B diagnostics. Wave 29A: the setter is
+      // the toggle (zero-lookup fast path); the property write stays for
+      // diagnostics parity.
       System.setProperty("ghcjvm.rts.flatPap", "false");
+      Pap.setFlatPapEnabled(false);
       check("w26a: flat pap kill switch", !Pap.isFlatPapEnabled());
       Pap n0 = Pap.of0(papInfo, fun, 2);
       Pap n1 = Pap.ofR1(papInfo, fun, "r0", Pap.canonicalReps(0, 1), 1);
@@ -332,6 +337,7 @@ public final class Wave26AThunkPapTmcStreamCheck {
       } else {
         System.setProperty("ghcjvm.rts.flatPap", saved);
       }
+      Pap.setFlatPapEnabled(savedEnabled);
     }
     check("w26a: flat pap restored", Pap.isFlatPapEnabled());
     // Wide Con subclasses stay off by default: the guest-class surface is
