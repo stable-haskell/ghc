@@ -722,12 +722,30 @@ public final class Addr {
 
   /** Native {@code readInt64OffAddr#} at element {@code index}; preserves all 64 bits. */
   public long readInt64Off(long index) {
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      return seg.getLongOpen(t + (index << 3));
+    }
     NativeSegment seg = openNative("readInt64OffAddr#");
     return seg.getLongOpen(elementAddress(index, 8));
   }
 
   /** Native {@code writeInt64OffAddr#}; stores all 64 bits at element {@code index}. */
   public void writeInt64Off(long index, long value) {
+    Object o = owner;
+    long t = token;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (t | index) >= 0L && index <= (1L << 59) && t <= (1L << 61)) {
+      seg.setLongOpen(t + (index << 3), value);
+      return;
+    }
     NativeSegment seg = openNative("writeInt64OffAddr#");
     long at = elementAddress(index, 8);
     refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);

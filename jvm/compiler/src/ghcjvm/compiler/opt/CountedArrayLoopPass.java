@@ -1,0 +1,3364 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.Primops;
+import ghcjvm.rts.Json;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Wave 28C pass ({@code "counted-array-loop"}): general counted byte-loop
+ * 8-byte vectorization over {@code ByteArray#} and {@code Addr#}.
+ *
+ * <p>Matches any counted tail-recursive loop (a single-binding {@code rec}
+ * local closure or top-level closure) that steps a monotonic {@code Int#}
+ * index {@code i} by {@code +# 1} up to a loop-invariant bound {@code len}
+ * ({@code case >=# i len} or {@code case <# i len} with the standard
+ * exit-when-{@code i >= len} layout):
+ *
+ * <ul>
+ *   <li><b>Reduce</b>: the body loads one unsigned byte at index {@code i}
+ *       ({@code indexWord8Array#}, {@code readWord8Array#},
+ *       {@code readWord8OffAddr#} possibly over {@code plusAddr#}) and folds
+ *       it into an integer/word accumulator with an associative op
+ *       ({@code +#} / {@code plusWord#}).</li>
+ *   <li><b>Fill</b>: the body computes a pure scalar byte value from the
+ *       index (pure integer/word ALU and conversions over the index and
+ *       loop-invariant values only; {@code remInt#}-style divisors must be
+ *       non-zero literals) and stores it with {@code writeWord8Array#} /
+ *       {@code writeWord8OffAddr#} via a nested single-argument join.</li>
+ * </ul>
+ *
+ * <p>Rewrite: the loop head gains an in-loop dispatch. When the index is
+ * 8-aligned and at least 8 elements remain, control enters a fresh nested
+ * word loop over word index {@code k} that processes 8 bytes per iteration
+ * (one {@code indexWordArray#} / {@code readWordOffAddr#} load with a 6-op
+ * SWAR byte sum for reductions, or one coalesced {@code writeWordArray#} /
+ * {@code writeWordOffAddr#} store of 8 packed lanes for fills) and then
+ * tail-calls the original scalar loop for the exact
+ * {@code i = (wordCount << 3) .. len - 1} epilogue. Misaligned or short
+ * iterations run the untouched original body. Semantics (bounds checks,
+ * exit values, state threading, exception points for well-defined programs)
+ * are preserved: every accessed byte lies within the original index range,
+ * and the epilogue reuses the original loop verbatim.
+ *
+ * <p>Never matches benchmark-specific names, literals, or modules: matching
+ * is purely structural over primop names and loop shape, and every
+ * constructed primop is guarded by {@link Primops#supported}. Bails out
+ * (leaving the site untouched) on any unrecognized shape.
+ */
+public final class CountedArrayLoopPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "counted-array-loop";
+
+  /** Mask literals for the 8-byte SWAR sum (all fit in signed 64 bits). */
+  private static final String MASK_LO = "71777214294589695"; // 0x00FF00FF00FF00FF
+  private static final String MASK_MID = "281470681808895"; // 0x0000FFFF0000FFFF
+  private static final String MASK_SUM = "65535"; // 0xFFFF
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    Ctx c = new Ctx(ctx, doc);
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : g.binds()) {
+          binds.add(rewriteBind(c, b));
+        }
+        if (sameBinds(binds, g.binds())) {
+          items.add(item);
+        } else {
+          changed = true;
+          items.add(new BindGroup(g.rec(), List.copyOf(binds)));
+        }
+      } else {
+        items.add(item);
+      }
+    }
+    if (!changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  private static boolean sameBinds(List<Bind> a, List<Bind> b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+      if (a.get(i) != b.get(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------ pass state
+
+  /** Per-run state: doc scope keys, the fresh-name supply, and stats. */
+  private static final class Ctx {
+    final OptCtx ctx;
+    final Set<String> topKeys = new HashSet<>();
+    final Set<String> extKeys = new HashSet<>();
+    final Set<String> used = new HashSet<>();
+    Ident voidIdent;
+    int freshSeq;
+
+    Ctx(OptCtx ctx, Doc doc) {
+      this.ctx = ctx;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            topKeys.add(b.binder().id().key());
+            collectKeysBind(b, used);
+          }
+        } else if (item instanceof ghcjvm.compiler.Jstg.StringItem s) {
+          topKeys.add(s.binder().id().key());
+          used.add(s.binder().id().key());
+        }
+      }
+      if (doc.externals() != null) {
+        extKeys.addAll(doc.externals().keySet());
+        for (String k : doc.externals().keySet()) {
+          used.add(k);
+        }
+      }
+      collectDocKeys(doc, used);
+      voidIdent = findVoid(doc);
+    }
+
+    /** Mint a fresh local ident whose key collides with nothing in scope. */
+    Ident mint(String base) {
+      for (int i = 0; ; i++) {
+        String name = "calw" + base + (i == 0 ? "" : i);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("entity", "binding");
+        m.put("name", name);
+        m.put("ns", "v");
+        m.put("ord", 0);
+        String key = Json.render(m);
+        if (!used.contains(key)) {
+          used.add(key);
+          return new Ident(key, "binding", null, null, "v", name, null, 0);
+        }
+      }
+    }
+  }
+
+  private static void collectKeysBind(Bind b, Set<String> out) {
+    out.add(b.binder().id().key());
+    if (b.rhs() instanceof Closure c) {
+      for (Binder a : c.args()) {
+        out.add(a.id().key());
+      }
+      collectKeysExpr(c.body(), out);
+    }
+  }
+
+  private static void collectKeysExpr(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      out.add(a.fun().key());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof ConE c) {
+      out.add(c.con().key());
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof CaseE c) {
+      out.add(c.binder().id().key());
+      collectKeysExpr(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        collectKeysExpr(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        collectKeysBind(b, out);
+      }
+      collectKeysExpr(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectKeysExpr(t.body(), out);
+    }
+  }
+
+  private static void collectDocKeys(Doc doc, Set<String> out) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectKeysBind(b, out);
+        }
+      }
+    }
+  }
+
+  /** True for a zero-width binder (empty reps or a single void rep). */
+  private static boolean isVoidBinder(Binder b) {
+    if (b.reps().isEmpty()) {
+      return true;
+    }
+    return b.reps().size() == 1 && b.reps().get(0).isVoid();
+  }
+
+  /**
+   * A state/carry arg that resolves to a void loop parameter carries no
+   * runtime lane: re-emit it as the {@code void#} external (zero local slots,
+   * zero {@code free} capture) instead of a block local.
+   */
+  private static Arg voidOrState(Ctx c, Head h, Arg st) {
+    if (st instanceof VarArg v) {
+      for (Binder a : h.args()) {
+        if (a.id().key().equals(v.id().key()) && isVoidBinder(a)) {
+          return var(c.voidIdent);
+        }
+      }
+    }
+    return st;
+  }
+
+  /** The {@code void#} external ident, or a canonically-keyed fallback. */
+  private static Ident findVoid(Doc doc) {
+    if (doc.externals() != null) {
+      for (Map.Entry<String, ghcjvm.compiler.Jstg.External> e : doc.externals().entrySet()) {
+        if ("void#".equals(e.getValue().id().name())) {
+          return e.getValue().id();
+        }
+      }
+    }
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", "GHC.Internal.Prim");
+    m.put("name", "void#");
+    m.put("ns", "v");
+    m.put("unit", "ghc-internal");
+    return new Ident(Json.render(m), "binding", "ghc-internal", "GHC.Internal.Prim",
+        "v", "void#", null, -1);
+  }
+
+  // ------------------------------------------------------------ traversal
+
+  private static Bind rewriteBind(Ctx c, Bind b) {
+    if (!(b.rhs() instanceof Closure cl)) {
+      return b;
+    }
+    Expr body = rewriteExpr(c, cl.body());
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(),
+        new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body,
+            cl.typeReps(), cl.deadEnd()));
+  }
+
+  private static Expr rewriteExpr(Ctx c, Expr e) {
+    if (e instanceof CaseE ce) {
+      Expr scrut = rewriteExpr(c, ce.scrut());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != ce.scrut();
+      for (Alt a : ce.alts()) {
+        Expr rhs = rewriteExpr(c, a.rhs());
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = rewriteBind(c, b);
+        if (nb != b) {
+          changed = true;
+        }
+        binds.add(nb);
+      }
+      Expr body = rewriteExpr(c, l.body());
+      if (body != l.body()) {
+        changed = true;
+      }
+      LetE rebuilt =
+          changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      Expr matched = tryMatchLoop(c, rebuilt);
+      return matched != null ? matched : rebuilt;
+    }
+    if (e instanceof TickE t) {
+      Expr body = rewriteExpr(c, t.body());
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  // ------------------------------------------------------------ builders
+
+  private static final List<Rep> INT = List.of(Rep.INT);
+  private static final List<Rep> WORD = List.of(Rep.WORD);
+  private static final List<Rep> WORD8 = List.of(Rep.WORD8);
+  private static final List<Rep> EMPTY_REPS = List.of();
+
+  private static Op primop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static Lit intLit(String value) {
+    return new Lit("number", "int", value, null, null, null, null, null);
+  }
+
+  private static boolean isIntLit(Arg a, String value) {
+    return a instanceof LitArg l && "number".equals(l.lit().kind())
+        && "int".equals(l.lit().type()) && value.equals(l.lit().value());
+  }
+
+  private static long intLitValue(Arg a, long fallback) {
+    if (a instanceof LitArg l && "number".equals(l.lit().kind())
+        && l.lit().value() != null) {
+      try {
+        return Long.parseLong(l.lit().value());
+      } catch (NumberFormatException e) {
+        return fallback;
+      }
+    }
+    return fallback;
+  }
+
+  private static AltType primAlt(Rep rep) {
+    return new AltType("prim", 0, null, rep);
+  }
+
+  private static Alt defaultAlt(Expr rhs) {
+    return new Alt("default", null, null, List.of(), rhs);
+  }
+
+  private static Alt litAlt(String value, Expr rhs) {
+    return new Alt("lit", null, intLit(value), List.of(), rhs);
+  }
+
+  /** {@code case scrut of b -> rhs} with a single default alternative. */
+  private static Expr caseDefault(Expr scrut, Binder binder, AltType altType, Expr rhs) {
+    return new CaseE(scrut, binder, altType, List.of(defaultAlt(rhs)));
+  }
+
+  /** {@code case scrut of b -> rhs} with a primitive alt type. */
+  private static Expr primCase(Binder binder, Rep rep, Expr scrut, Expr rhs) {
+    return new CaseE(scrut, binder, primAlt(rep), List.of(defaultAlt(rhs)));
+  }
+
+  private static OpE op(String name, List<Arg> args, List<Rep> resultReps) {
+    return new OpE(primop(name), List.copyOf(args), List.copyOf(resultReps), null);
+  }
+
+  private static VarArg var(Ident id) {
+    return new VarArg(id);
+  }
+
+  private static boolean argKey(Arg a, String key) {
+    return a instanceof VarArg v && v.id().key().equals(key);
+  }
+
+  /**
+   * True when every constructed primop below is admitted in this profile.
+   * {@code word8ToWord#}/{@code wordToWord8#} are deliberately absent: they
+   * are only <em>matched</em> in scalar loop bodies (frontend -O1 emits them
+   * for byte loads/stores) and never constructed by this pass, whose SWAR
+   * packing and byte-sum lanes use {@code int2Word#}/{@code word2Int#}.
+   */
+  private static boolean lanesAvailable() {
+    for (String p : new String[] {"+#", "-#", "<#", ">=#", "andI#",
+        "uncheckedIShiftRA#", "uncheckedIShiftL#", "indexWordArray#",
+        "writeWordArray#", "readWordOffAddr#", "writeWordOffAddr#", "and#",
+        "or#", "uncheckedShiftL#", "uncheckedShiftRL#", "plusWord#",
+        "int2Word#", "word2Int#"}) {
+      if (!Primops.supported(p)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------ loop head
+
+  /** Parsed counted-loop head shared by the reduce and fill matchers. */
+  private record Head(
+      String loopKey,
+      int idxPos,
+      String idxKey,
+      Arg lenArg,
+      String lenKey,
+      String exitBinderKey,
+      Expr bodyArm,
+      Expr exitArm,
+      Alt bodyAlt,
+      Alt exitAlt,
+      Set<String> loopBinders,
+      List<CaseE> peeledUnboxes,
+      Set<String> peeledKeys,
+      List<Binder> args) {}
+
+  private static Expr tryMatchLoop(Ctx c, LetE l) {
+    if (!l.rec() || l.binds().size() != 1) {
+      return null;
+    }
+    Bind b = l.binds().get(0);
+    if (!(b.rhs() instanceof Closure loop)) {
+      return null;
+    }
+    if (hasTick(loop.body())) {
+      return null;
+    }
+    if (!lanesAvailable()) {
+      return null;
+    }
+    Head h = parseHead(c, b.binder(), loop);
+    if (h == null) {
+      return null;
+    }
+    c.ctx.recordMatch(NAME, "loop-head");
+    Expr out = tryReduce(c, l, b, loop, h);
+    if (out != null) {
+      c.ctx.recordRewrite(NAME, "reduce");
+      return out;
+    }
+    out = tryFill(c, l, b, loop, h);
+    if (out != null) {
+      c.ctx.recordRewrite(NAME, "fill");
+      return out;
+    }
+    return null;
+  }
+
+  private static boolean hasTick(Expr e) {
+    if (e instanceof TickE) {
+      return true;
+    }
+    if (e instanceof CaseE ce) {
+      if (hasTick(ce.scrut())) {
+        return true;
+      }
+      for (Alt a : ce.alts()) {
+        if (hasTick(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasTick(cl.body())) {
+          return true;
+        }
+      }
+      return hasTick(l.body());
+    }
+    return false;
+  }
+
+  /**
+   * Parse the counted-loop head: a prim-int exit test over an {@code Int#}
+   * loop argument with the standard exit-when-{@code i >= len} layout, and
+   * a body arm containing loop progress (a self-call for reductions, a
+   * nested-join call for fills).
+   */
+  private static Head parseHead(Ctx c, Binder loopBinder, Closure loop) {
+    String loopKey = loopBinder.id().key();
+    if (!(loop.body() instanceof CaseE exit)) {
+      return null;
+    }
+    if (!(exit.scrut() instanceof OpE test)) {
+      return null;
+    }
+    String op = test.op().name();
+    if (!op.equals(">=#") && !op.equals("<#")) {
+      return null;
+    }
+    if (test.args().size() != 2 || !test.resultReps().equals(INT)) {
+      return null;
+    }
+    if (!exit.altType().t().equals("prim")) {
+      return null;
+    }
+    if (!(test.args().get(0) instanceof VarArg idxV)) {
+      return null;
+    }
+    String idxKey = idxV.id().key();
+    int idxPos = -1;
+    List<Binder> args = loop.args();
+    for (int i = 0; i < args.size(); i++) {
+      if (args.get(i).id().key().equals(idxKey)) {
+        if (!args.get(i).reps().equals(INT)) {
+          return null;
+        }
+        idxPos = i;
+      }
+    }
+    if (idxPos < 0) {
+      return null;
+    }
+    Arg lenArg = test.args().get(1);
+    String lenKey = lenArg instanceof VarArg lv ? lv.id().key() : null;
+    if (exit.alts().size() != 2) {
+      return null;
+    }
+    Alt litArm = null;
+    Alt defaultArm = null;
+    for (Alt a : exit.alts()) {
+      if (a.c().equals("lit") && a.binders().isEmpty() && a.lit() != null
+          && "number".equals(a.lit().kind()) && "int".equals(a.lit().type())
+          && ("0".equals(a.lit().value()) || "1".equals(a.lit().value()))) {
+        if (litArm != null) {
+          return null;
+        }
+        litArm = a;
+      } else if (a.c().equals("default") && a.binders().isEmpty()) {
+        if (defaultArm != null) {
+          return null;
+        }
+        defaultArm = a;
+      } else {
+        return null;
+      }
+    }
+    if (litArm == null || defaultArm == null) {
+      return null;
+    }
+    boolean litHasSelf = containsApp(litArm.rhs(), loopKey);
+    boolean defaultHasSelf = containsApp(defaultArm.rhs(), loopKey);
+    Expr bodyArm;
+    Expr exitArm;
+    if (litHasSelf != defaultHasSelf) {
+      bodyArm = litHasSelf ? litArm.rhs() : defaultArm.rhs();
+      exitArm = litHasSelf ? defaultArm.rhs() : litArm.rhs();
+      if (containsApp(exitArm, loopKey)) {
+        return null;
+      }
+    } else if (!litHasSelf) {
+      // No direct self-call in either arm: a fill candidate discovers its
+      // nested store join below; anything else is not a counted loop.
+      String jInLit = findStoreJoin(litArm.rhs(), loopKey);
+      String jInDefault = findStoreJoin(defaultArm.rhs(), loopKey);
+      if (jInLit == null && jInDefault == null) {
+        return null;
+      }
+      if (jInLit != null && jInDefault != null) {
+        return null;
+      }
+      bodyArm = jInLit != null ? litArm.rhs() : defaultArm.rhs();
+      exitArm = jInLit != null ? defaultArm.rhs() : litArm.rhs();
+    } else {
+      return null;
+    }
+    // Standard layout only: the body runs exactly while idx < len.
+    boolean litIsBody = bodyArm == litArm.rhs();
+    String litVal = litArm.lit().value();
+    boolean standard;
+    if (op.equals(">=#")) {
+      standard = litIsBody ? litVal.equals("0") : litVal.equals("1");
+    } else {
+      standard = litIsBody ? litVal.equals("1") : litVal.equals("0");
+    }
+    if (!standard) {
+      return null;
+    }
+    Alt bodyAlt = litIsBody ? litArm : defaultArm;
+    Alt exitAlt = litIsBody ? defaultArm : litArm;
+    // Peel loop-invariant single-constructor unboxing cases at the top of the
+    // body arm (e.g. `case src of { Ptr addr -> case seed of { I# y -> ... } }`)
+    // so `addr` and `y` unbox once on entry to the fast/scalar body arm while
+    // remaining unforced when idx >= len.
+    Set<String> outerScope = new HashSet<>();
+    outerScope.addAll(c.topKeys);
+    outerScope.addAll(c.extKeys);
+    for (Ident f : loop.free()) {
+      outerScope.add(f.key());
+    }
+    Set<String> argSet = new HashSet<>();
+    argSet.add(loopKey);
+    argSet.add(exit.binder().id().key());
+    for (Binder a : args) {
+      argSet.add(a.id().key());
+    }
+    List<CaseE> peeledUnboxes = new ArrayList<>();
+    Set<String> peeledKeys = new HashSet<>();
+    while (bodyArm instanceof CaseE uc && "alg".equals(uc.altType().t())
+        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
+        && uc.scrut() instanceof App ua && ua.args().isEmpty()) {
+      String sk = ua.fun().key();
+      if (argSet.contains(sk)
+          || (!outerScope.contains(sk) && !peeledKeys.contains(sk))) {
+        break;
+      }
+      boolean conflict = argSet.contains(uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        if (argSet.contains(ub.id().key())) {
+          conflict = true;
+        }
+      }
+      if (conflict) {
+        break;
+      }
+      peeledUnboxes.add(uc);
+      peeledKeys.add(uc.binder().id().key());
+      for (Binder ub : uc.alts().get(0).binders()) {
+        peeledKeys.add(ub.id().key());
+      }
+      bodyArm = uc.alts().get(0).rhs();
+    }
+    Set<String> loopBinders = new HashSet<>();
+    loopBinders.add(loopKey);
+    for (Binder a : args) {
+      loopBinders.add(a.id().key());
+    }
+    loopBinders.add(exit.binder().id().key());
+    collectBoundKeys(exitArm, loopBinders);
+    collectBoundKeys(bodyArm, loopBinders);
+    if (lenKey != null && loopBinders.contains(lenKey)
+        && !lenKey.equals(idxKey)) {
+      // Bound shadowed or loop-carried: the dispatch could not see it.
+      boolean isArg = false;
+      for (Binder a : args) {
+        if (a.id().key().equals(lenKey)) {
+          isArg = true;
+        }
+      }
+      if (isArg || boundBelowHead(loop.body(), lenKey)) {
+        return null;
+      }
+    }
+    return new Head(loopKey, idxPos, idxKey, lenArg, lenKey,
+        exit.binder().id().key(), bodyArm, exitArm, bodyAlt, exitAlt,
+        loopBinders, List.copyOf(peeledUnboxes), Set.copyOf(peeledKeys), args);
+  }
+
+  /** True when {@code e} contains an application of {@code fun} anywhere. */
+  private static boolean containsApp(Expr e, String fun) {
+    if (e instanceof App a) {
+      return a.fun().key().equals(fun);
+    }
+    if (e instanceof CaseE c) {
+      if (containsApp(c.scrut(), fun)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsApp(a.rhs(), fun)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsApp(cl.body(), fun)) {
+          return true;
+        }
+      }
+      return containsApp(l.body(), fun);
+    }
+    if (e instanceof TickE t) {
+      return containsApp(t.body(), fun);
+    }
+    return false;
+  }
+
+  /**
+   * Find a nested non-recursive single-argument join whose body tail-calls
+   * the loop (the fill store join). Returns its key, or null.
+   */
+  private static String findStoreJoin(Expr e, String loopKey) {
+    String found = null;
+    List<LetE> groups = new ArrayList<>();
+    collectLets(e, groups);
+    for (LetE l : groups) {
+      if (l.rec()) {
+        continue;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && cl.args().size() == 1
+            && containsApp(cl.body(), loopKey)) {
+          if (found != null && !found.equals(b.binder().id().key())) {
+            return null;
+          }
+          found = b.binder().id().key();
+        }
+      }
+    }
+    return found;
+  }
+
+  private static void collectLets(Expr e, List<LetE> out) {
+    if (e instanceof CaseE c) {
+      collectLets(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectLets(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      out.add(l);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectLets(cl.body(), out);
+        }
+      }
+      collectLets(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectLets(t.body(), out);
+    }
+  }
+
+  /** Every key bound anywhere inside {@code e} (case/alt/let/closure args). */
+  private static void collectBoundKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      out.add(c.binder().id().key());
+      collectBoundKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        collectBoundKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            out.add(a.id().key());
+          }
+          collectBoundKeys(cl.body(), out);
+        }
+      }
+      collectBoundKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectBoundKeys(t.body(), out);
+    }
+  }
+
+  /** True when {@code key} is (re)bound below the loop head exit test. */
+  private static boolean boundBelowHead(Expr body, String key) {
+    if (!(body instanceof CaseE exit)) {
+      return true;
+    }
+    for (Alt a : exit.alts()) {
+      Set<String> bound = new HashSet<>();
+      collectBoundKeys(a.rhs(), bound);
+      if (bound.contains(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------ reduce
+
+  private static final Set<String> R_LOAD_OPS =
+      Set.of("indexWord8Array#", "readWord8Array#", "readWord8OffAddr#",
+          "indexWord8ArrayAsInt#", "readWord8ArrayAsInt#",
+          "readWord8OffAddrAsInt#");
+  private static final Set<String> R_ZEXT_OPS =
+      Set.of("word8ToWord#", "word2Int#", "int2Word#");
+  private static final Set<String> R_FOLD_OPS = Set.of("+#", "plusWord#");
+
+  /** A fully validated scalar byte-reduction loop ready to vectorize. */
+  private record RMatch(
+      boolean addr,
+      String bufKey,
+      Arg bufArg,
+      Arg stateArg,
+      boolean plusAddr,
+      String plusBaseKey,
+      Arg baseArg,
+      String loadBinderKey,
+      // Scalar multi-read shape to mirror (null for pure loads).
+      Ident tupleCon,
+      AltType multiAlt,
+      AltType loadPrimAlt,
+      List<Rep> loadCaseReps,
+      String foldOp,
+      String operandKey,
+      String foldBinderKey,
+      List<Rep> accReps,
+      String stepBinderKey,
+      int accPos,
+      Set<String> chainBinders) {}
+
+  private record Def(String op, List<Arg> args) {}
+
+  private static Expr tryReduce(Ctx c, LetE l, Bind b, Closure loop, Head h) {
+    RMatch m = matchReduceBody(h);
+    if (m == null) {
+      return null;
+    }
+    Set<String> chain = m.chainBinders();
+    if (chain.contains(m.plusBaseKey())) {
+      return null;
+    }
+    if (m.plusAddr()) {
+      // The buffer pointer is derived in-body as plusAddr#(base, idx), so
+      // only the base carries loop invariance: it must be neither a loop
+      // argument nor chain-bound, and resolvable from outside.
+      if (isLoopArg(h, m.plusBaseKey())
+          || h.loopBinders().contains(m.plusBaseKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, m.plusBaseKey())) {
+        return null;
+      }
+    } else {
+      if (m.bufKey().equals(h.idxKey())) {
+        return null;
+      }
+      if (isLoopArg(h, m.bufKey())) {
+        return null;
+      }
+      if (chain.contains(m.bufKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, m.bufKey())) {
+        return null;
+      }
+    }
+    if (h.lenKey() != null && !h.lenKey().equals(h.idxKey())) {
+      if (isLoopArg(h, h.lenKey()) || chain.contains(h.lenKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, h.lenKey())) {
+        return null;
+      }
+    }
+    return buildReduce(c, l, b, loop, h, m);
+  }
+
+  private static boolean isLoopArg(Head h, String key) {
+    if (key == null) {
+      return false;
+    }
+    for (Binder a : h.args()) {
+      if (a.id().key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean resolvable(Ctx c, Closure loop, Head h, String key) {
+    if (c.topKeys.contains(key) || c.extKeys.contains(key)
+        || h.peeledKeys().contains(key)) {
+      return true;
+    }
+    for (Ident f : loop.free()) {
+      if (f.key().equals(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Match a linear single-arm case chain ending in a tail self-call:
+   * exactly one byte load, zero-extension to the fold operand, one
+   * associative fold into a loop-carried accumulator, and one
+   * {@code +# idx 1} step.
+   */
+  private static RMatch matchReduceBody(Head h) {
+    if (h.exitBinderKey().equals(h.idxKey())) {
+      return null;
+    }
+    Set<String> shadow = new HashSet<>();
+    shadow.add(h.exitBinderKey());
+    Map<String, Def> defs = new HashMap<>();
+    Map<String, String> plusBases = new HashMap<>();
+    Map<String, Arg> plusBaseArgs = new HashMap<>();
+    String loadOp = null;
+    String bufKey = null;
+    Arg bufArg = null;
+    Arg stateArg = null;
+    boolean plusAddr = false;
+    String plusBaseKey = null;
+    Arg baseArg = null;
+    String loadBinderKey = null;
+    AltType loadPrimAlt = null;
+    List<Rep> loadCaseReps = null;
+    Ident tupleCon = null;
+    AltType multiAlt = null;
+    String foldOp = null;
+    String operandKey = null;
+    String foldBinderKey = null;
+    List<Rep> accReps = null;
+    String stepBinderKey = null;
+    Expr e = h.bodyArm();
+    while (true) {
+      if (e instanceof App tail) {
+        if (!tail.fun().key().equals(h.loopKey())) {
+          return null;
+        }
+        if (tail.args().size() != h.args().size()) {
+          return null;
+        }
+        if (loadOp == null || foldOp == null || stepBinderKey == null) {
+          return null;
+        }
+        if (!argKey(tail.args().get(h.idxPos()), stepBinderKey)) {
+          return null;
+        }
+        int accPos = -1;
+        for (int p = 0; p < tail.args().size(); p++) {
+          if (p != h.idxPos() && argKey(tail.args().get(p), foldBinderKey)) {
+            if (accPos >= 0) {
+              return null;
+            }
+            accPos = p;
+          }
+        }
+        if (accPos < 0) {
+          return null;
+        }
+        if (!h.args().get(accPos).reps().equals(accReps)) {
+          return null;
+        }
+        Set<String> chain = new HashSet<>();
+        collectBoundKeys(h.bodyArm(), chain);
+        for (int p = 0; p < tail.args().size(); p++) {
+          if (p == h.idxPos() || p == accPos) {
+            continue;
+          }
+          Arg a = tail.args().get(p);
+          if (a instanceof LitArg) {
+            continue;
+          }
+          if (a instanceof VarArg v) {
+            String k = v.id().key();
+            if (k.equals(h.idxKey())
+                || k.equals(h.args().get(accPos).id().key())
+                || chain.contains(k)) {
+              return null;
+            }
+            continue;
+          }
+          return null;
+        }
+        if (stepBinderKey.equals(foldBinderKey)) {
+          return null;
+        }
+        String resolved = resolveZext(defs, operandKey);
+        if (resolved == null || !resolved.equals(loadBinderKey)) {
+          return null;
+        }
+        boolean addr = loadOp.equals("readWord8OffAddr#")
+          || loadOp.equals("readWord8OffAddrAsInt#");
+        return new RMatch(addr, bufKey, bufArg, stateArg, plusAddr,
+            plusBaseKey, baseArg, loadBinderKey, tupleCon, multiAlt,
+            loadPrimAlt, loadCaseReps, foldOp, operandKey, foldBinderKey,
+            accReps, stepBinderKey, accPos, chain);
+      }
+      if (!(e instanceof CaseE ce)) {
+        return null;
+      }
+      if (ce.alts().size() != 1) {
+        return null;
+      }
+      Alt alt = ce.alts().get(0);
+      if (!(ce.scrut() instanceof OpE op)) {
+        return null;
+      }
+      String on = op.op().name();
+      String binderKey = ce.binder().id().key();
+      if (R_LOAD_OPS.contains(on)) {
+        if (loadOp != null) {
+          return null;
+        }
+        LoadParsed lp = parseLoad(op, ce, h, shadow, plusBases, plusBaseArgs);
+        if (lp == null) {
+          return null;
+        }
+        loadOp = on;
+        bufKey = lp.bufKey;
+        bufArg = lp.bufArg;
+        stateArg = lp.stateArg;
+        plusAddr = lp.plusAddr;
+        plusBaseKey = lp.plusBaseKey;
+        baseArg = lp.baseArg;
+        loadBinderKey = alt.binders().size() == 1
+            ? alt.binders().get(0).id().key()
+            : binderKey;
+        if (lp.multi) {
+          if (!alt.c().equals("data") || alt.binders().size() != 1
+              || alt.con() == null) {
+            return null;
+          }
+          tupleCon = alt.con();
+          multiAlt = ce.altType();
+          loadCaseReps = ce.binder().reps();
+        } else {
+          if (!alt.c().equals("default") || !alt.binders().isEmpty()) {
+            return null;
+          }
+          loadPrimAlt = ce.altType();
+          loadCaseReps = ce.binder().reps();
+        }
+      } else if (R_ZEXT_OPS.contains(on)) {
+        defs.put(binderKey, new Def(on, op.args()));
+      } else if (on.equals("+#") && stepBinderKey == null
+          && isStepShape(op, h, shadow)) {
+        // The index step claims +# before the fold branch below: a step
+        // has a literal 1 operand while a fold takes two variables.
+        if (!ce.binder().reps().equals(INT)) {
+          return null;
+        }
+        stepBinderKey = binderKey;
+      } else if (R_FOLD_OPS.contains(on)) {
+        if (foldOp != null) {
+          return null;
+        }
+        if (op.args().size() != 2) {
+          return null;
+        }
+        Arg a0 = op.args().get(0);
+        Arg a1 = op.args().get(1);
+        String operand;
+        if (a0 instanceof VarArg v0 && a1 instanceof VarArg v1 && loadBinderKey != null) {
+          // Either operand order folds: the load side zero-extends the
+          // loaded byte, so it is chain-bound by construction (the load
+          // itself or a zext step); the accumulator side must instead come
+          // from outside the chain (a loop-carried value). The accumulator
+          // is resolved positionally at the tail call.
+          boolean o1load = resolvesTo(defs, v1.id().key(), loadBinderKey);
+          boolean o0load = resolvesTo(defs, v0.id().key(), loadBinderKey);
+          if (o1load != o0load) {
+            String accKey = o1load ? v0.id().key() : v1.id().key();
+            if (shadow.contains(accKey)) {
+              return null;
+            }
+            operand = o1load ? v1.id().key() : v0.id().key();
+          } else {
+            return null;
+          }
+        } else {
+          return null;
+        }
+        List<Rep> reps = ce.binder().reps();
+        if (on.equals("+#") && !reps.equals(INT)) {
+          return null;
+        }
+        if (on.equals("plusWord#") && !reps.equals(WORD)) {
+          return null;
+        }
+        foldOp = on;
+        operandKey = operand;
+        foldBinderKey = binderKey;
+        accReps = reps;
+      } else if (on.equals("plusAddr#")) {
+        if (op.args().size() != 2 || !(op.args().get(0) instanceof VarArg vb)
+            || !(op.args().get(1) instanceof VarArg vi)) {
+          return null;
+        }
+        if (!vi.id().key().equals(h.idxKey()) || shadow.contains(h.idxKey())) {
+          return null;
+        }
+        if (shadow.contains(vb.id().key())) {
+          return null;
+        }
+        plusBases.put(binderKey, vb.id().key());
+        plusBaseArgs.put(binderKey, op.args().get(0));
+      } else {
+        return null;
+      }
+      shadow.add(binderKey);
+      for (Binder ab : alt.binders()) {
+        shadow.add(ab.id().key());
+      }
+      e = alt.rhs();
+    }
+  }
+
+  /** True for the {@code +# idx 1} / {@code +# 1 idx} index step shape. */
+  private static boolean isStepShape(OpE op, Head h, Set<String> shadow) {
+    if (op.args().size() != 2) {
+      return false;
+    }
+    Arg a0 = op.args().get(0);
+    Arg a1 = op.args().get(1);
+    boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
+        && !shadow.contains(h.idxKey()) && isIntLit(a1, "1");
+    boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
+        && !shadow.contains(h.idxKey()) && isIntLit(a0, "1");
+    return fwd || bwd;
+  }
+
+  private static boolean resolvesTo(Map<String, Def> defs, String key, String target) {
+    String r = resolveZext(defs, key);
+    return r != null && r.equals(target);
+  }
+
+  /**
+   * Follow a fill-narrowing definition chain to its source. Single-operand
+   * conversions ({@code int2Word#}, {@code wordToWord8#},
+   * {@code word8ToWord#}) continue through their variable operand; masking
+   * conjunctions ({@code andI#}, {@code and#}, recorded only with a 255
+   * literal) continue through their single variable operand. Anything else
+   * ends the chain: provenance is attributed only to an unambiguous
+   * join-parameter source, since the word loop rebuilds each lane from the
+   * value function and re-masks to 8 bits when packing.
+   */
+  private static String resolveNarrow(Map<String, Def> defs, String key) {
+    Set<String> seen = new HashSet<>();
+    String k = key;
+    while (defs.containsKey(k)) {
+      if (!seen.add(k)) {
+        return null;
+      }
+      Def d = defs.get(k);
+      if (!F_NARROW_OPS.contains(d.op())) {
+        return null;
+      }
+      String next = null;
+      for (Arg a : d.args()) {
+        if (a instanceof VarArg v) {
+          if (next != null) {
+            return null;
+          }
+          next = v.id().key();
+        } else if (!(a instanceof LitArg)) {
+          return null;
+        }
+      }
+      if (next == null) {
+        return null;
+      }
+      k = next;
+    }
+    return k;
+  }
+
+  private static boolean resolvesNarrowTo(Map<String, Def> defs, String key,
+      String target) {
+    String r = resolveNarrow(defs, key);
+    return r != null && r.equals(target);
+  }
+
+  /** Follow a zero-extension-only definition chain to its source. */
+  private static String resolveZext(Map<String, Def> defs, String key) {
+    Set<String> seen = new HashSet<>();
+    String k = key;
+    while (defs.containsKey(k)) {
+      if (!seen.add(k)) {
+        return null;
+      }
+      Def d = defs.get(k);
+      if (!R_ZEXT_OPS.contains(d.op())) {
+        return null;
+      }
+      if (d.args().size() != 1 || !(d.args().get(0) instanceof VarArg v)) {
+        return null;
+      }
+      k = v.id().key();
+    }
+    return k;
+  }
+
+  private record LoadParsed(String bufKey, Arg bufArg, Arg stateArg,
+      boolean plusAddr, String plusBaseKey, Arg baseArg, boolean multi) {}
+
+  // ------------------------------------------------------------ reduce build
+
+  private static Expr buildReduce(Ctx c, LetE l, Bind b, Closure loop,
+      Head h, RMatch m) {
+    Ident wId = c.mint("W");
+    Binder wBinder = new Binder(wId, List.of(Rep.LIFTED), false);
+    Binder kA = new Binder(c.mint("k"), INT, false);
+    Binder accA = new Binder(c.mint("acc"), m.accReps(), false);
+    Binder wcA = new Binder(c.mint("wc"), INT, false);
+    List<Binder> trailA = new ArrayList<>();
+    for (int p = 0; p < h.args().size(); p++) {
+      if (p != h.idxPos() && p != m.accPos() && !isVoidBinder(h.args().get(p))) {
+        trailA.add(new Binder(c.mint("t"), h.args().get(p).reps(), false));
+      }
+    }
+    VarArg idxV = var(h.args().get(h.idxPos()).id());
+    VarArg accV = var(h.args().get(m.accPos()).id());
+    // Word-loop body.
+    Expr wordBody = buildReduceWord(c, b.binder().id(), h, m, wId, kA, accA,
+        wcA, trailA);
+    if (wordBody == null) {
+      return null;
+    }
+    List<Binder> wArgs = new ArrayList<>();
+    wArgs.add(kA);
+    wArgs.add(accA);
+    wArgs.add(wcA);
+    wArgs.addAll(trailA);
+    Set<String> group = Set.of(wId.key());
+    List<Ident> wFree = computeFree(c, loop, h, group, wArgs, wordBody);
+    if (wFree == null) {
+      return null;
+    }
+    // A true let-no-escape join ("jumped-to"): LambdaLift leaves it in
+    // place and Admission admits its tail jumps with zero refusals.
+    Closure wCl = new Closure("jumped-to", loop.ccs(), wFree, List.copyOf(wArgs),
+        wordBody, loop.typeReps(), loop.deadEnd());
+    // Dispatch call: W(k0, acc, wc, trailing...). Trailing values are the
+    // original loop arguments (bound by the enclosing loop closure), not
+    // W's fresh parameters.
+    Binder k0B = new Binder(c.mint("k0"), INT, false);
+    Binder wcB = new Binder(c.mint("wc"), INT, false);
+    List<Arg> entryArgs = new ArrayList<>();
+    entryArgs.add(var(k0B.id()));
+    entryArgs.add(accV);
+    entryArgs.add(var(wcB.id()));
+    for (int p = 0; p < h.args().size(); p++) {
+      if (p != h.idxPos() && p != m.accPos() && !isVoidBinder(h.args().get(p))) {
+        entryArgs.add(var(h.args().get(p).id()));
+      }
+    }
+    Expr fast = new App(wId, List.copyOf(entryArgs));
+    fast = primCase(wcB, Rep.INT,
+        op("uncheckedIShiftRA#", List.of(h.lenArg(), new LitArg(intLit("3"))), INT),
+        fast);
+    fast = primCase(k0B, Rep.INT,
+        op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
+        fast);
+    Expr dispatch = buildDispatch(c, h, idxV, fast);
+    return wrapLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)), dispatch);
+  }
+
+  /**
+   * Shared dispatch: aligned with at least 8 remaining runs the fast word
+   * loop, everything else runs the untouched scalar body.
+   */
+  private static Expr buildDispatch(Ctx c, Head h, VarArg idxV, Expr fast) {
+    Binder alB = new Binder(c.mint("al"), INT, false);
+    Binder remB = new Binder(c.mint("rem"), INT, false);
+    Binder ltB = new Binder(c.mint("lt"), INT, false);
+    Expr scalar = h.bodyArm();
+    Expr checkRem = new CaseE(
+        op("<#", List.of(var(remB.id()), new LitArg(intLit("8"))), INT),
+        ltB, primAlt(Rep.INT),
+        List.of(defaultAlt(fast), litAlt("1", scalar)));
+    Expr sub = primCase(remB, Rep.INT,
+        op("-#", List.of(h.lenArg(), idxV), INT), checkRem);
+    return new CaseE(
+        op("andI#", List.of(idxV, new LitArg(intLit("7"))), INT),
+        alB, primAlt(Rep.INT),
+        List.of(defaultAlt(scalar), litAlt("0", sub)));
+  }
+
+  /** Word-loop body for reductions (arrays and addresses). */
+  private static Expr buildReduceWord(Ctx c, Ident loopId, Head h, RMatch m,
+      Ident wId, Binder kA, Binder accA, Binder wcA, List<Binder> trailA) {
+    Arg bufArg = m.plusAddr() ? m.baseArg() : m.bufArg();
+    // Step tail: W(k+1, acc', wc, trailing...).
+    Binder kB = new Binder(c.mint("k"), INT, false);
+    Binder accB = new Binder(c.mint("acc"), m.accReps(), false);
+    List<Arg> stepArgs = new ArrayList<>();
+    stepArgs.add(var(kB.id()));
+    stepArgs.add(var(accB.id()));
+    stepArgs.add(var(wcA.id()));
+    for (Binder t : trailA) {
+      stepArgs.add(var(t.id()));
+    }
+    Expr stepTail = new App(wId, List.copyOf(stepArgs));
+    Expr step = primCase(kB, Rep.INT,
+        op("+#", List.of(var(kA.id()), new LitArg(intLit("1"))), INT), stepTail);
+    // Fold of the 8-byte sum into the accumulator.
+    Binder sumB = new Binder(c.mint("sum"), WORD, false);
+    Expr fold;
+    if (m.foldOp().equals("+#")) {
+      Binder sB = new Binder(c.mint("s"), INT, false);
+      fold = primCase(sB, Rep.INT, op("word2Int#", List.of(var(sumB.id())), INT),
+          primCase(accB, m.accReps().get(0),
+              op("+#", List.of(var(accA.id()), var(sB.id())), INT), step));
+    } else {
+      fold = primCase(accB, m.accReps().get(0),
+          op("plusWord#", List.of(var(accA.id()), var(sumB.id())), WORD), step);
+    }
+    // Load one 64-bit word into wB, then SWAR-sum its bytes into sumB.
+    Binder wB = new Binder(c.mint("w"), WORD, false);
+    Expr core;
+    if (m.addr()) {
+      Binder rcB = new Binder(c.mint("rc"), WORD, false);
+      Binder rvB = new Binder(c.mint("rv"), WORD, false);
+      core = new CaseE(
+          op("readWordOffAddr#",
+              List.of(bufArg, var(kA.id()), voidOrState(c, h, m.stateArg())), WORD),
+          rcB, m.multiAlt(), List.of(new Alt("data", m.tupleCon(), null,
+              List.of(rvB),
+              primCase(wB, Rep.WORD, new App(rvB.id(), List.of()),
+                  buildSwar(c, wB, sumB, fold)))));
+    } else {
+      core = primCase(wB, Rep.WORD,
+          op("indexWordArray#", List.of(bufArg, var(kA.id())), WORD),
+          buildSwar(c, wB, sumB, fold));
+    }
+    // Loop head with scalar epilogue.
+    Binder baseB = new Binder(c.mint("base"), INT, false);
+    Binder geB = new Binder(c.mint("ge"), INT, false);
+    List<Arg> epiArgs = new ArrayList<>();
+    for (int p = 0; p < h.args().size(); p++) {
+      if (isVoidBinder(h.args().get(p))) {
+        epiArgs.add(var(c.voidIdent));
+      } else if (p == h.idxPos()) {
+        epiArgs.add(var(baseB.id()));
+      } else if (p == m.accPos()) {
+        epiArgs.add(var(accA.id()));
+      } else {
+        epiArgs.add(var(trailFor(trailA, h, m.accPos(), p).id()));
+      }
+    }
+    Expr epi = primCase(baseB, Rep.INT,
+        op("uncheckedIShiftL#",
+            List.of(var(wcA.id()), new LitArg(intLit("3"))), INT),
+        new App(loopId, List.copyOf(epiArgs)));
+    return new CaseE(op(">=#", List.of(var(kA.id()), var(wcA.id())), INT), geB,
+        primAlt(Rep.INT), List.of(defaultAlt(core), litAlt("1", epi)));
+  }
+
+  /**
+   * SWAR sum of the 8 bytes of {@code wB} into a fresh sum binder feeding
+   * {@code tail}: {@code t1 = (w & m1) + ((w >>> 8) & m1)};
+   * {@code t2 = (t1 & m2) + ((t1 >>> 16) & m2)};
+   * {@code sum = (t2 + (t2 >>> 32)) & 0xFFFF}. Exact: every lane holds at
+   * most 2040, so no cross-lane overflow occurs.
+   */
+  private static Expr buildSwar(Ctx c, Binder wB, Binder sumB, Expr tail) {
+    Binder m1B = new Binder(c.mint("m1"), WORD, false);
+    Binder m2B = new Binder(c.mint("m2"), WORD, false);
+    Binder m3B = new Binder(c.mint("m3"), WORD, false);
+    Binder tAB = new Binder(c.mint("tA"), WORD, false);
+    Binder s1B = new Binder(c.mint("s1"), WORD, false);
+    Binder tBB = new Binder(c.mint("tB"), WORD, false);
+    Binder t1B = new Binder(c.mint("t1"), WORD, false);
+    Binder tCB = new Binder(c.mint("tC"), WORD, false);
+    Binder s2B = new Binder(c.mint("s2"), WORD, false);
+    Binder tDB = new Binder(c.mint("tD"), WORD, false);
+    Binder t2B = new Binder(c.mint("t2"), WORD, false);
+    Binder s3B = new Binder(c.mint("s3"), WORD, false);
+    Binder t3B = new Binder(c.mint("t3"), WORD, false);
+    Expr e = tail;
+    e = primCase(sumB, Rep.WORD,
+        op("and#", List.of(var(t3B.id()), var(m3B.id())), WORD), e);
+    e = primCase(t3B, Rep.WORD,
+        op("plusWord#", List.of(var(t2B.id()), var(s3B.id())), WORD), e);
+    e = primCase(s3B, Rep.WORD,
+        op("uncheckedShiftRL#", List.of(var(t2B.id()), new LitArg(intLit("32"))),
+            WORD),
+        e);
+    e = primCase(t2B, Rep.WORD,
+        op("plusWord#", List.of(var(tCB.id()), var(tDB.id())), WORD), e);
+    e = primCase(tDB, Rep.WORD,
+        op("and#", List.of(var(s2B.id()), var(m2B.id())), WORD), e);
+    e = primCase(s2B, Rep.WORD,
+        op("uncheckedShiftRL#", List.of(var(t1B.id()), new LitArg(intLit("16"))),
+            WORD),
+        e);
+    e = primCase(tCB, Rep.WORD,
+        op("and#", List.of(var(t1B.id()), var(m2B.id())), WORD), e);
+    e = primCase(t1B, Rep.WORD,
+        op("plusWord#", List.of(var(tAB.id()), var(tBB.id())), WORD), e);
+    e = primCase(tBB, Rep.WORD,
+        op("and#", List.of(var(s1B.id()), var(m1B.id())), WORD), e);
+    e = primCase(s1B, Rep.WORD,
+        op("uncheckedShiftRL#", List.of(var(wB.id()), new LitArg(intLit("8"))),
+            WORD),
+        e);
+    e = primCase(tAB, Rep.WORD,
+        op("and#", List.of(var(wB.id()), var(m1B.id())), WORD), e);
+    e = primCase(m3B, Rep.WORD,
+        op("int2Word#", List.of(new LitArg(intLit(MASK_SUM))), WORD), e);
+    e = primCase(m2B, Rep.WORD,
+        op("int2Word#", List.of(new LitArg(intLit(MASK_MID))), WORD), e);
+    e = primCase(m1B, Rep.WORD,
+        op("int2Word#", List.of(new LitArg(intLit(MASK_LO))), WORD), e);
+    return e;
+  }
+
+  // ------------------------------------------------------------ fill
+
+  private static final Set<String> F_VALUE_OPS = Set.of(
+      "+#", "-#", "*#", "quotInt#", "remInt#", "divInt#", "modInt#",
+      "quotWord#", "remWord#", "divWord#", "modWord#",
+      "andI#", "orI#", "xorI#", "negateInt#",
+      "narrow8Int#", "narrow16Int#", "narrow32Int#",
+      "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+      "plusWord#", "minusWord#", "timesWord#", "and#", "or#", "xor#",
+      "uncheckedShiftL#", "uncheckedShiftRL#",
+      "int2Word#", "word2Int#", "word8ToWord#", "wordToWord8#",
+      "plusAddr#", "minusAddr#",
+      "<#", "<=#", "==#", "/=#", ">=#", ">#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#");
+  private static final Set<String> F_DIV_OPS = Set.of(
+      "quotInt#", "remInt#", "divInt#", "modInt#",
+      "quotWord#", "remWord#", "divWord#", "modWord#");
+  private static final Set<String> F_NARROW_OPS = Set.of(
+      "int2Word#", "wordToWord8#", "word8ToWord#", "andI#", "and#");
+
+  /** A validated scalar byte-fill loop ready to coalesce. */
+  private record FMatch(
+      boolean addr,
+      Arg bufArg,
+      String bufKey,
+      boolean plusAddr,
+      Arg baseArg,
+      String plusBaseKey,
+      String joinKey,
+      String valueParamKey,
+      List<Rep> valueReps,
+      Arg writeState,
+      Ident tupleCon,
+      AltType multiAlt,
+      Expr valueSeg,
+      Set<String> chainBinders) {}
+
+  private static Expr tryFill(Ctx c, LetE l, Bind b, Closure loop, Head h) {
+    FMatch m = matchFillBody(h);
+    if (m == null) {
+      return null;
+    }
+    Set<String> chain = m.chainBinders();
+    if (chain.contains(m.plusBaseKey())) {
+      return null;
+    }
+    if (m.plusAddr()) {
+      // The buffer pointer is derived in-body as plusAddr#(base, idx), so
+      // only the base carries loop invariance: it must be neither a loop
+      // argument nor chain-bound, and resolvable from outside.
+      if (isLoopArg(h, m.plusBaseKey())
+          || h.loopBinders().contains(m.plusBaseKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, m.plusBaseKey())) {
+        return null;
+      }
+    } else {
+      if (m.bufKey().equals(h.idxKey())) {
+        return null;
+      }
+      if (isLoopArg(h, m.bufKey())) {
+        return null;
+      }
+      if (chain.contains(m.bufKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, m.bufKey())) {
+        return null;
+      }
+    }
+    if (h.lenKey() != null && !h.lenKey().equals(h.idxKey())) {
+      if (isLoopArg(h, h.lenKey()) || chain.contains(h.lenKey())) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, h.lenKey())) {
+        return null;
+      }
+    }
+    return buildFill(c, l, b, loop, h, m);
+  }
+
+  /**
+   * Match a fill loop: the body arm computes a pure byte value (total
+   * integer/word ALU over the index and loop-invariant values, with only
+   * non-zero-literal divisors and nullary applications) and tail-calls a
+   * nested single-argument store join that narrows, writes, steps, and
+   * recurses.
+   */
+  private static FMatch matchFillBody(Head h) {
+    if (h.exitBinderKey().equals(h.idxKey())) {
+      return null;
+    }
+    String joinKey = findStoreJoin(h.bodyArm(), h.loopKey());
+    if (joinKey == null) {
+      return null;
+    }
+    Map<String, Integer> boundCounts = new HashMap<>();
+    countBoundKeys(h.bodyArm(), boundCounts);
+    if (boundCounts.getOrDefault(joinKey, 0) != 1
+        || boundCounts.getOrDefault(h.loopKey(), 0) != 0) {
+      return null;
+    }
+    Bind joinBind = findBind(h.bodyArm(), joinKey);
+    if (joinBind == null || !(joinBind.rhs() instanceof Closure joinCl)) {
+      return null;
+    }
+    if (joinCl.args().size() != 1) {
+      return null;
+    }
+    String valueParamKey = joinCl.args().get(0).id().key();
+    if (rebound(joinCl.body(), valueParamKey)) {
+      return null;
+    }
+    JStore js = matchJoinStore(h, joinCl, valueParamKey);
+    if (js == null) {
+      return null;
+    }
+    if (rebound(joinCl.body(), h.idxKey())) {
+      return null;
+    }
+    Tails t = transformTails(h.bodyArm(), joinKey, h.loopKey());
+    if (t == null || !t.hasTail()) {
+      return null;
+    }
+    if (containsKeyRef(t.expr(), joinKey) || containsKeyRef(t.expr(), h.loopKey())) {
+      return null;
+    }
+    // The join parameter type certifies the value lane; literal tails must
+    // be plain ints (word lanes have no literal syntax in scope).
+    List<Rep> valueReps = joinCl.args().get(0).reps();
+    if (!valueReps.equals(INT) && !valueReps.equals(WORD)) {
+      return null;
+    }
+    for (Arg v : t.tailVals()) {
+      if (v instanceof LitArg l) {
+        if (!valueReps.equals(INT) || !"number".equals(l.lit().kind())
+            || !"int".equals(l.lit().type())) {
+          return null;
+        }
+      }
+    }
+    Set<String> chain = new HashSet<>();
+    collectBoundKeys(h.bodyArm(), chain);
+    return new FMatch(js.addr(), js.bufArg(), js.bufKey(), js.plusAddr(),
+        js.baseArg(), js.plusBaseKey(), joinKey, valueParamKey, valueReps,
+        js.stateArg(), js.tupleCon(), js.multiAlt(), t.expr(), chain);
+  }
+
+  private record JStore(boolean addr, Arg bufArg, String bufKey, boolean plusAddr,
+      Arg baseArg, String plusBaseKey, Arg stateArg, Ident tupleCon, AltType multiAlt) {}
+
+  /** Match the nested store join: narrow, write, step, tail-call the loop. */
+  private static JStore matchJoinStore(Head h, Closure joinCl, String valueParamKey) {
+    Set<String> shadow = new HashSet<>();
+    Map<String, Def> defs = new HashMap<>();
+    Map<String, String> plusBases = new HashMap<>();
+    Map<String, Arg> plusBaseArgs = new HashMap<>();
+    String storeOp = null;
+    Arg bufArg = null;
+    String bufKey = null;
+    Arg baseArg = null;
+    String plusBaseKey = null;
+    Arg stateArg = null;
+    Ident tupleCon = null;
+    AltType multiAlt = null;
+    String stepBinderKey = null;
+    String storeValKey = null;
+    Expr e = joinCl.body();
+    while (true) {
+      if (e instanceof App tail) {
+        if (!tail.fun().key().equals(h.loopKey())) {
+          return null;
+        }
+        if (tail.args().size() != h.args().size()) {
+          return null;
+        }
+        if (storeOp == null || stepBinderKey == null || storeValKey == null) {
+          return null;
+        }
+        if (!argKey(tail.args().get(h.idxPos()), stepBinderKey)) {
+          return null;
+        }
+        Set<String> chain = new HashSet<>();
+        collectBoundKeys(h.bodyArm(), chain);
+        for (int p = 0; p < tail.args().size(); p++) {
+          if (p == h.idxPos()) {
+            continue;
+          }
+          Arg a = tail.args().get(p);
+          if (a instanceof LitArg) {
+            continue;
+          }
+          if (a instanceof VarArg v) {
+            String k = v.id().key();
+            if (k.equals(h.idxKey()) || chain.contains(k)) {
+              return null;
+            }
+            continue;
+          }
+          return null;
+        }
+        if (!resolvesNarrowTo(defs, storeValKey, valueParamKey)) {
+          return null;
+        }
+        if (shadow.contains(valueParamKey)) {
+          return null;
+        }
+        boolean addr = storeOp.equals("writeWord8OffAddr#")
+            || storeOp.equals("writeWord8OffAddrAsInt#");
+        return new JStore(addr, bufArg, bufKey,
+            plusBaseKey != null, baseArg, plusBaseKey, stateArg, tupleCon,
+            multiAlt);
+      }
+      if (!(e instanceof CaseE ce)) {
+        return null;
+      }
+      if (ce.alts().size() != 1) {
+        return null;
+      }
+      Alt alt = ce.alts().get(0);
+      if (!(ce.scrut() instanceof OpE op)) {
+        return null;
+      }
+      String on = op.op().name();
+      String binderKey = ce.binder().id().key();
+      if (on.equals("writeWord8Array#") || on.equals("writeWord8OffAddr#")
+          || on.equals("writeWord8ArrayAsInt#") || on.equals("writeWord8OffAddrAsInt#")) {
+        if (storeOp != null) {
+          return null;
+        }
+        if (op.args().size() != 4) {
+          return null;
+        }
+        // A direct buffer operand must not be rebound in the chain. A
+        // plusAddr# result pointer is chain-bound by construction (its case
+        // precedes the store) and is validated against plusBases below instead.
+        if (!(op.args().get(0) instanceof VarArg vb)
+            || (shadow.contains(vb.id().key())
+                && !plusBases.containsKey(vb.id().key()))) {
+          return null;
+        }
+        Arg idxA = op.args().get(1);
+        boolean directIdx = idxA instanceof VarArg vi
+            && vi.id().key().equals(h.idxKey()) && !shadow.contains(h.idxKey());
+        boolean plusIdx = false;
+        if (!directIdx) {
+          if (!(idxA instanceof LitArg) || !isIntLit(idxA, "0")) {
+            return null;
+          }
+          plusIdx = plusBases.containsKey(vb.id().key());
+          if (!plusIdx) {
+            return null;
+          }
+        }
+        if (!(op.args().get(2) instanceof VarArg vw)) {
+          return null;
+        }
+        Arg st = op.args().get(3);
+        if (!(st instanceof VarArg) && !(st instanceof LitArg)) {
+          return null;
+        }
+        if (!alt.c().equals("data") || !alt.binders().isEmpty()
+            || alt.con() == null) {
+          return null;
+        }
+        storeOp = on;
+        bufArg = op.args().get(0);
+        bufKey = vb.id().key();
+        if (plusIdx) {
+          plusBaseKey = plusBases.get(vb.id().key());
+          baseArg = plusBaseArgs.get(vb.id().key());
+        }
+        stateArg = st;
+        tupleCon = alt.con();
+        multiAlt = ce.altType();
+        storeValKey = vw.id().key();
+        // No shadow check here: the stored value legitimately comes from
+        // the chain (a narrowing step over the join parameter, or the join
+        // parameter itself). Provenance is enforced at the tail call by
+        // resolvesTo(storeValKey, valueParamKey) through narrow ops only.
+      } else if (F_NARROW_OPS.contains(on)) {
+        if (on.equals("andI#") || on.equals("and#")) {
+          boolean okLit = false;
+          for (Arg a : op.args()) {
+            if (a instanceof LitArg && intLitValue(a, -1) == 255) {
+              okLit = true;
+            }
+          }
+          if (!okLit) {
+            return null;
+          }
+        }
+        defs.put(binderKey, new Def(on, op.args()));
+      } else if (on.equals("+#") && stepBinderKey == null
+          && isStepShape(op, h, shadow)) {
+        if (!ce.binder().reps().equals(INT)) {
+          return null;
+        }
+        stepBinderKey = binderKey;
+      } else if (on.equals("plusAddr#")) {
+        if (op.args().size() != 2 || !(op.args().get(0) instanceof VarArg pb)
+            || !(op.args().get(1) instanceof VarArg pi)) {
+          return null;
+        }
+        if (!pi.id().key().equals(h.idxKey()) || shadow.contains(h.idxKey())) {
+          return null;
+        }
+        if (shadow.contains(pb.id().key())) {
+          return null;
+        }
+        plusBases.put(binderKey, pb.id().key());
+        plusBaseArgs.put(binderKey, op.args().get(0));
+      } else {
+        return null;
+      }
+      shadow.add(binderKey);
+      for (Binder ab : alt.binders()) {
+        shadow.add(ab.id().key());
+      }
+      e = alt.rhs();
+    }
+  }
+
+  /** True when {@code key} is bound more than once inside {@code e}. */
+  private static boolean rebound(Expr e, String key) {
+    Map<String, Integer> counts = new HashMap<>();
+    countBoundKeys(e, counts);
+    return counts.getOrDefault(key, 0) > 1;
+  }
+
+  private static void countBoundKeys(Expr e, Map<String, Integer> out) {
+    if (e instanceof CaseE c) {
+      out.merge(c.binder().id().key(), 1, Integer::sum);
+      countBoundKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.merge(b.id().key(), 1, Integer::sum);
+        }
+        countBoundKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.merge(b.binder().id().key(), 1, Integer::sum);
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            out.merge(a.id().key(), 1, Integer::sum);
+          }
+          countBoundKeys(cl.body(), out);
+        }
+      }
+      countBoundKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      countBoundKeys(t.body(), out);
+    }
+  }
+
+  private static Bind findBind(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      Bind found = findBind(c.scrut(), key);
+      if (found != null) {
+        return found;
+      }
+      for (Alt a : c.alts()) {
+        found = findBind(a.rhs(), key);
+        if (found != null) {
+          return found;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key)) {
+          return b;
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Bind found = findBind(cl.body(), key);
+          if (found != null) {
+            return found;
+          }
+        }
+      }
+      return findBind(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return findBind(t.body(), key);
+    }
+    return null;
+  }
+
+  /** True when a bare variable reference to {@code key} occurs in {@code e}. */
+  private static boolean containsKeyRef(Expr e, String key) {
+    Map<String, Integer> seen = new HashMap<>();
+    return containsKeyRefInto(e, key, seen);
+  }
+
+  private static boolean containsKeyRefInto(Expr e, String key,
+      Map<String, Integer> seen) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      return containsKeyRefInto(c.scrut(), key, seen)
+          || c.alts().stream().anyMatch(a -> containsKeyRefInto(a.rhs(), key, seen));
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl
+            && containsKeyRefInto(cl.body(), key, seen)) {
+          return true;
+        }
+      }
+      return containsKeyRefInto(l.body(), key, seen);
+    }
+    if (e instanceof TickE t) {
+      return containsKeyRefInto(t.body(), key, seen);
+    }
+    return false;
+  }
+
+  /** Value-segment rewrite with join tails replaced by value returns. */
+  private record Tails(Expr expr, boolean hasTail, List<Arg> tailVals) {}
+
+  /**
+   * Rewrite the fill value segment into a byte-returning expression: every
+   * path must end in a {@code J(v)} tail (replaced by a value return), and
+   * the segment may only use total integer/word ALU, comparisons, and
+   * conversions over the index and loop-invariant values, with nullary
+   * applications and non-zero-literal divisors. Bails (null) on anything
+   * else, on memory operations, on loop/join references outside the
+   * replaced tails, and on tails in scrutinee position.
+   */
+  private static Tails transformTails(Expr e, String joinKey, String loopKey) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(joinKey)) {
+        if (a.args().size() != 1) {
+          return null;
+        }
+        Arg v = a.args().get(0);
+        if (v instanceof VarArg vv) {
+          if (vv.id().key().equals(joinKey) || vv.id().key().equals(loopKey)) {
+            return null;
+          }
+          return new Tails(new App(vv.id(), List.of()), true, List.of(v));
+        }
+        if (v instanceof LitArg) {
+          return new Tails(new LitE(((LitArg) v).lit()), true, List.of(v));
+        }
+        return null;
+      }
+      if (a.fun().key().equals(loopKey)) {
+        return null;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && (v.id().key().equals(joinKey)
+            || v.id().key().equals(loopKey))) {
+          return null;
+        }
+      }
+      if (!a.args().isEmpty()) {
+        return null;
+      }
+      return new Tails(e, false, List.of());
+    }
+    if (e instanceof OpE o) {
+      String on = o.op().name();
+      if (!F_VALUE_OPS.contains(on)) {
+        return null;
+      }
+      if (o.resultReps().size() != 1) {
+        return null;
+      }
+      if (F_DIV_OPS.contains(on)) {
+        if (o.args().size() < 2) {
+          return null;
+        }
+        if (intLitValue(o.args().get(1), 0) == 0) {
+          return null;
+        }
+      }
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && (v.id().key().equals(joinKey)
+            || v.id().key().equals(loopKey))) {
+          return null;
+        }
+      }
+      return new Tails(e, false, List.of());
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && (v.id().key().equals(joinKey)
+            || v.id().key().equals(loopKey))) {
+          return null;
+        }
+      }
+      return new Tails(e, false, List.of());
+    }
+    if (e instanceof LitE) {
+      return new Tails(e, false, List.of());
+    }
+    if (e instanceof CaseE ce) {
+      Tails scrut = transformTails(ce.scrut(), joinKey, loopKey);
+      if (scrut == null || scrut.hasTail()) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>();
+      boolean allTail = true;
+      List<Arg> vals = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        Tails r = transformTails(a.rhs(), joinKey, loopKey);
+        if (r == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), r.expr()));
+        allTail &= r.hasTail();
+        vals.addAll(r.tailVals());
+      }
+      if (!allTail) {
+        return null;
+      }
+      return new Tails(
+          new CaseE(scrut.expr(), ce.binder(), ce.altType(), List.copyOf(alts)),
+          true, List.copyOf(vals));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> kept = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(joinKey)) {
+          continue;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          Tails rb = transformTails(cl.body(), joinKey, loopKey);
+          if (rb == null || rb.hasTail()) {
+            return null;
+          }
+          kept.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+              cl.free(), cl.args(), rb.expr(), cl.typeReps(), cl.deadEnd())));
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && (v.id().key().equals(joinKey)
+                || v.id().key().equals(loopKey))) {
+              return null;
+            }
+          }
+          kept.add(b);
+        } else {
+          return null;
+        }
+      }
+      Tails body = transformTails(l.body(), joinKey, loopKey);
+      if (body == null) {
+        return null;
+      }
+      Expr out = kept.size() == l.binds().size()
+          ? new LetE(l.noEscape(), l.rec(), List.copyOf(kept), body.expr())
+          : kept.isEmpty() ? body.expr()
+              : new LetE(l.noEscape(), l.rec(), List.copyOf(kept), body.expr());
+      return new Tails(out, body.hasTail(), body.tailVals());
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------ fill build
+
+  /**
+   * Shared wrapper: nest the new join(s) inside the loop's body arm with
+   * the alignment dispatch, leaving the exit arm untouched.
+   */
+  private static Expr wrapLoop(Ctx c, LetE l, Bind b, Closure loop, Head h,
+      List<Bind> nestBinds, Expr dispatch) {
+    // The nest is a true let-no-escape recursive join: every call to the
+    // word loop (dispatch entry + step-tail self-recursion) is already in
+    // tail position with return reps loop.typeReps(), so Admission admits
+    // the jumps with zero refusals and LambdaLift leaves the join in place
+    // (never passing the outer loop id as a value argument). The backend
+    // lowers the join directly to an in-method goto loop.
+    LetE nest = new LetE(true, true, List.copyOf(nestBinds), dispatch);
+    Expr wrapped = nest;
+    for (int i = h.peeledUnboxes().size() - 1; i >= 0; i--) {
+      CaseE uc = h.peeledUnboxes().get(i);
+      Alt a0 = uc.alts().get(0);
+      wrapped = new CaseE(uc.scrut(), uc.binder(), uc.altType(),
+          List.of(new Alt(a0.c(), a0.con(), a0.lit(), a0.binders(), wrapped)));
+    }
+    Alt newBodyAlt = new Alt(h.bodyAlt().c(), h.bodyAlt().con(),
+        h.bodyAlt().lit(), h.bodyAlt().binders(), wrapped);
+    List<Alt> alts = new ArrayList<>();
+    for (Alt a : ((CaseE) loop.body()).alts()) {
+      alts.add(a == h.bodyAlt() ? newBodyAlt : a);
+    }
+    CaseE exit = (CaseE) loop.body();
+    CaseE rebuilt =
+        new CaseE(exit.scrut(), exit.binder(), exit.altType(), List.copyOf(alts));
+    Closure rebuiltLoop = new Closure(loop.update(), loop.ccs(), loop.free(),
+        loop.args(), rebuilt, loop.typeReps(), loop.deadEnd());
+    List<Bind> binds = List.of(new Bind(b.binder(), rebuiltLoop));
+    return new LetE(l.noEscape(), l.rec(), binds, l.body());
+  }
+
+  private record AffineMod(CaseE outerUnbox, Binder unboxValB, long stride,
+      Arg offArg, long mod) {}
+
+  private static boolean isSinglePrimIntCase(Expr e, String opName, int arity) {
+    return e instanceof CaseE ce && "prim".equals(ce.altType().t())
+        && ce.binder().reps().equals(INT) && ce.alts().size() == 1
+        && "default".equals(ce.alts().get(0).c())
+        && ce.alts().get(0).binders().isEmpty()
+        && ce.scrut() instanceof OpE o && opName.equals(o.op().name())
+        && o.args().size() == arity;
+  }
+
+  private static boolean isVarWithKey(Arg a, String key) {
+    return a instanceof VarArg v && v.id().key().equals(key);
+  }
+
+  private static boolean argRefsKey(Arg a, String key) {
+    return a instanceof VarArg v && v.id().key().equals(key);
+  }
+
+  /**
+   * Recognize GHC's canonical {@code (stride * idx + off) `mod` M} fill value
+   * segment (with optional loop-invariant {@code case box of { I# y -> ... }}
+   * unboxing), enabling strength reduction to a single preheader division and
+   * branchless modular addition across the 8-byte word loop.
+   */
+  private static AffineMod matchAffineMod(Expr rawSeg, String idxKey, Rep valRep) {
+    if (valRep != Rep.INT) {
+      return null;
+    }
+    Expr cur = rawSeg;
+    CaseE outerUnbox = null;
+    Binder unboxValB = null;
+    if (cur instanceof CaseE uc && "alg".equals(uc.altType().t())
+        && uc.alts().size() == 1 && "data".equals(uc.alts().get(0).c())
+        && uc.alts().get(0).binders().size() == 1
+        && uc.alts().get(0).binders().get(0).reps().equals(INT)
+        && !containsKeyRefInto(uc.scrut(), idxKey, new HashMap<>())) {
+      outerUnbox = uc;
+      unboxValB = uc.alts().get(0).binders().get(0);
+      cur = uc.alts().get(0).rhs();
+    }
+    long stride = 1;
+    String scaledKey = idxKey;
+    if (isSinglePrimIntCase(cur, "*#", 2)) {
+      CaseE mc = (CaseE) cur;
+      OpE mo = (OpE) mc.scrut();
+      Arg a0 = mo.args().get(0);
+      Arg a1 = mo.args().get(1);
+      long k1 = intLitValue(a1, 0);
+      long k0 = intLitValue(a0, 0);
+      if (isVarWithKey(a0, idxKey) && k1 >= 1 && k1 <= (1L << 20)) {
+        stride = k1;
+        scaledKey = mc.binder().id().key();
+        cur = mc.alts().get(0).rhs();
+      } else if (isVarWithKey(a1, idxKey) && k0 >= 1 && k0 <= (1L << 20)) {
+        stride = k0;
+        scaledKey = mc.binder().id().key();
+        cur = mc.alts().get(0).rhs();
+      }
+    }
+    Arg offArg = null;
+    String xKey = null;
+    if (isSinglePrimIntCase(cur, "+#", 2)) {
+      CaseE ac = (CaseE) cur;
+      OpE ao = (OpE) ac.scrut();
+      Arg a0 = ao.args().get(0);
+      Arg a1 = ao.args().get(1);
+      if (isVarWithKey(a0, scaledKey) && !argRefsKey(a1, idxKey)
+          && (scaledKey.equals(idxKey) || !argRefsKey(a1, scaledKey))) {
+        offArg = a1;
+        xKey = ac.binder().id().key();
+        cur = ac.alts().get(0).rhs();
+      } else if (isVarWithKey(a1, scaledKey) && !argRefsKey(a0, idxKey)
+          && (scaledKey.equals(idxKey) || !argRefsKey(a0, scaledKey))) {
+        offArg = a0;
+        xKey = ac.binder().id().key();
+        cur = ac.alts().get(0).rhs();
+      }
+    }
+    if (offArg == null || xKey == null) {
+      return null;
+    }
+    if (!(cur instanceof CaseE rc) || !"prim".equals(rc.altType().t())
+        || !rc.binder().reps().equals(INT) || rc.alts().size() != 2
+        || !(rc.scrut() instanceof OpE ro) || !"remInt#".equals(ro.op().name())
+        || ro.args().size() != 2 || !isVarWithKey(ro.args().get(0), xKey)) {
+      return null;
+    }
+    long mod = intLitValue(ro.args().get(1), 0);
+    if (mod < 2 || mod > (1L << 20)) {
+      return null;
+    }
+    String rKey = rc.binder().id().key();
+    Alt litZero = null;
+    Alt defAlt = null;
+    for (Alt a : rc.alts()) {
+      if (!a.binders().isEmpty()) {
+        return null;
+      }
+      if ("default".equals(a.c())) {
+        defAlt = a;
+      } else if ("lit".equals(a.c()) && a.lit() != null
+          && "0".equals(a.lit().value())) {
+        litZero = a;
+      }
+    }
+    if (litZero == null || defAlt == null) {
+      return null;
+    }
+    boolean zeroOk = (litZero.rhs() instanceof LitE le
+        && "0".equals(le.lit().value()))
+        || (litZero.rhs() instanceof App za && za.args().isEmpty()
+            && za.fun().key().equals(rKey));
+    if (!zeroOk) {
+      return null;
+    }
+    // Match default: c0 = x <# 0; c1 = c0 & 1; c2 = 0 -# c1; c3 = c2 & mod;
+    // v = r +# c3 -> App(v, []).
+    Expr d = defAlt.rhs();
+    if (!isSinglePrimIntCase(d, "<#", 2)) {
+      return null;
+    }
+    CaseE s0 = (CaseE) d;
+    OpE o0 = (OpE) s0.scrut();
+    if (!isVarWithKey(o0.args().get(0), xKey) || !isIntLit(o0.args().get(1), "0")) {
+      return null;
+    }
+    String c0Key = s0.binder().id().key();
+    Expr d1 = s0.alts().get(0).rhs();
+    if (!isSinglePrimIntCase(d1, "andI#", 2)) {
+      return null;
+    }
+    CaseE s1 = (CaseE) d1;
+    OpE o1 = (OpE) s1.scrut();
+    if (!isVarWithKey(o1.args().get(0), c0Key) || !isIntLit(o1.args().get(1), "1")) {
+      return null;
+    }
+    String c1Key = s1.binder().id().key();
+    Expr d2 = s1.alts().get(0).rhs();
+    if (!isSinglePrimIntCase(d2, "-#", 2)) {
+      return null;
+    }
+    CaseE s2 = (CaseE) d2;
+    OpE o2 = (OpE) s2.scrut();
+    if (!isIntLit(o2.args().get(0), "0") || !isVarWithKey(o2.args().get(1), c1Key)) {
+      return null;
+    }
+    String c2Key = s2.binder().id().key();
+    Expr d3 = s2.alts().get(0).rhs();
+    if (!isSinglePrimIntCase(d3, "andI#", 2)) {
+      return null;
+    }
+    CaseE s3 = (CaseE) d3;
+    OpE o3 = (OpE) s3.scrut();
+    if (!isVarWithKey(o3.args().get(0), c2Key)
+        || intLitValue(o3.args().get(1), -1) != mod) {
+      return null;
+    }
+    String c3Key = s3.binder().id().key();
+    Expr d4 = s3.alts().get(0).rhs();
+    if (!isSinglePrimIntCase(d4, "+#", 2)) {
+      return null;
+    }
+    CaseE s4 = (CaseE) d4;
+    OpE o4 = (OpE) s4.scrut();
+    boolean sumOk = (isVarWithKey(o4.args().get(0), rKey)
+            && isVarWithKey(o4.args().get(1), c3Key))
+        || (isVarWithKey(o4.args().get(0), c3Key)
+            && isVarWithKey(o4.args().get(1), rKey));
+    if (!sumOk) {
+      return null;
+    }
+    String vKey = s4.binder().id().key();
+    Expr tail = s4.alts().get(0).rhs();
+    if (!(tail instanceof App ta) || !ta.args().isEmpty()
+        || !ta.fun().key().equals(vKey)) {
+      return null;
+    }
+    return new AffineMod(outerUnbox, unboxValB, stride, offArg, mod);
+  }
+
+  private static Expr buildFill(Ctx c, LetE l, Bind b, Closure loop, Head h,
+      FMatch m) {
+    if (m.valueReps().size() != 1) {
+      return null;
+    }
+    Rep valRep = m.valueReps().get(0);
+    AffineMod aff = matchAffineMod(m.valueSeg(), h.idxKey(), valRep);
+    Expr flatSeg = null;
+    boolean loopInvariantVal = false;
+    if (aff == null) {
+      flatSeg = ifConvertToSingleTail(c, m.valueSeg(), valRep);
+      if (flatSeg == null || countTailLeaves(flatSeg) != 1) {
+        return null;
+      }
+      loopInvariantVal = !containsKeyRefInto(flatSeg, h.idxKey(), new HashMap<>());
+    }
+    Ident wId = c.mint("W");
+    Binder wBinder = new Binder(wId, List.of(Rep.LIFTED), false);
+    Binder kA = new Binder(c.mint("k"), INT, false);
+    Binder wcA = new Binder(c.mint("wc"), INT, false);
+    Binder constWpA = loopInvariantVal ? new Binder(c.mint("cwp"), WORD, false) : null;
+    Binder modRA = aff != null ? new Binder(c.mint("mr"), INT, false) : null;
+    List<Binder> trailA = new ArrayList<>();
+    for (int p = 0; p < h.args().size(); p++) {
+      if (p != h.idxPos() && !isVoidBinder(h.args().get(p))) {
+        trailA.add(new Binder(c.mint("t"), h.args().get(p).reps(), false));
+      }
+    }
+    VarArg idxV = var(h.args().get(h.idxPos()).id());
+    Expr wordBody = buildFillWord(c, b.binder().id(), h, m, aff, flatSeg,
+        constWpA, modRA, wId, kA, wcA, trailA);
+    if (wordBody == null) {
+      return null;
+    }
+    Set<String> group = Set.of(wId.key());
+    List<Binder> wArgs = new ArrayList<>();
+    wArgs.add(kA);
+    wArgs.add(wcA);
+    if (constWpA != null) {
+      wArgs.add(constWpA);
+    }
+    if (modRA != null) {
+      wArgs.add(modRA);
+    }
+    wArgs.addAll(trailA);
+    List<Ident> wFree = computeFree(c, loop, h, group, wArgs, wordBody);
+    if (wFree == null) {
+      return null;
+    }
+    // A true let-no-escape join ("jumped-to"): LambdaLift leaves it in
+    // place and Admission admits its tail jumps with zero refusals.
+    Closure wCl = new Closure("jumped-to", loop.ccs(), wFree, List.copyOf(wArgs),
+        wordBody, loop.typeReps(), loop.deadEnd());
+    // Dispatch call: W(k0, wc, [constWp | modR,] trailing...).
+    Binder k0B = new Binder(c.mint("k0"), INT, false);
+    Binder wcB = new Binder(c.mint("wc"), INT, false);
+    Binder wpInitB = loopInvariantVal ? new Binder(c.mint("wpi"), WORD, false) : null;
+    Binder rInitB = aff != null ? new Binder(c.mint("mri"), INT, false) : null;
+    List<Arg> entryArgs = new ArrayList<>();
+    entryArgs.add(var(k0B.id()));
+    entryArgs.add(var(wcB.id()));
+    if (wpInitB != null) {
+      entryArgs.add(var(wpInitB.id()));
+    }
+    if (rInitB != null) {
+      entryArgs.add(var(rInitB.id()));
+    }
+    for (int p = 0; p < h.args().size(); p++) {
+      if (p != h.idxPos() && !isVoidBinder(h.args().get(p))) {
+        entryArgs.add(var(h.args().get(p).id()));
+      }
+    }
+    Expr fast = new App(wId, List.copyOf(entryArgs));
+    if (wpInitB != null) {
+      Binder v0B = new Binder(c.mint("v0"), m.valueReps(), false);
+      Expr bcast = broadcastByteToWord(c, v0B, valRep, wpInitB, fast);
+      fast = spliceTail(c, flatSeg, h.idxKey(), idxV.id(), v0B, valRep, bcast,
+          new HashMap<>());
+      if (fast == null) {
+        return null;
+      }
+    }
+    fast = primCase(wcB, Rep.INT,
+        op("uncheckedIShiftRA#", List.of(h.lenArg(), new LitArg(intLit("3"))), INT),
+        fast);
+    fast = primCase(k0B, Rep.INT,
+        op("uncheckedIShiftRA#", List.of(idxV, new LitArg(intLit("3"))), INT),
+        fast);
+    if (aff != null) {
+      fast = buildAffineModInit(c, h, aff, idxV, rInitB, fast);
+      if (fast == null) {
+        return null;
+      }
+    }
+    Expr dispatch = buildDispatch(c, h, idxV, fast);
+    if (dispatch == null) {
+      return null;
+    }
+    return wrapLoop(c, l, b, loop, h, List.of(new Bind(wBinder, wCl)), dispatch);
+  }
+
+  /**
+   * Preheader setup for {@link AffineMod}: unbox {@code seed} once if boxed,
+   * verify {@code |off| <= 2^60} (so {@code stride * idx + off} never wraps
+   * 64-bit {@code Int#} across {@code [0, len)}), and compute {@code rInit =
+   * (stride * idx + off) mod M} once with a single {@code remInt#}.
+   */
+  private static Expr buildAffineModInit(Ctx c, Head h, AffineMod aff,
+      VarArg idxV, Binder rInitB, Expr fastCont) {
+    Map<String, Ident> env = new HashMap<>();
+    Binder freshUnboxW = null;
+    Binder freshUnboxV = null;
+    Expr freshUnboxScrut = null;
+    if (aff.outerUnbox() != null) {
+      freshUnboxScrut = copyNonTail(c, aff.outerUnbox().scrut(), "", idxV.id(), env);
+      if (freshUnboxScrut == null) {
+        return null;
+      }
+      freshUnboxW = new Binder(c.mint("uw"), aff.outerUnbox().binder().reps(), false);
+      freshUnboxV = new Binder(c.mint("uv"), aff.unboxValB().reps(), false);
+      env.put(aff.outerUnbox().binder().id().key(), freshUnboxW.id());
+      env.put(aff.unboxValB().id().key(), freshUnboxV.id());
+    }
+    Arg offVal = remapArg(aff.offArg(), "", idxV.id(), env);
+    if (offVal == null) {
+      return null;
+    }
+    String modS = String.valueOf(aff.mod());
+    Binder x0B = new Binder(c.mint("mx0"), INT, false);
+    Binder rem0B = new Binder(c.mint("mrm"), INT, false);
+    Binder negB = new Binder(c.mint("mng"), INT, false);
+    Binder n1B = new Binder(c.mint("mn1"), INT, false);
+    Binder mskB = new Binder(c.mint("mmk"), INT, false);
+    Binder adjB = new Binder(c.mint("mad"), INT, false);
+    Expr init = primCase(rInitB, Rep.INT,
+        op("+#", List.of(var(rem0B.id()), var(adjB.id())), INT), fastCont);
+    init = primCase(adjB, Rep.INT,
+        op("andI#", List.of(var(mskB.id()), new LitArg(intLit(modS))), INT), init);
+    init = primCase(mskB, Rep.INT,
+        op("-#", List.of(new LitArg(intLit("0")), var(n1B.id())), INT), init);
+    init = primCase(n1B, Rep.INT,
+        op("andI#", List.of(var(negB.id()), new LitArg(intLit("1"))), INT), init);
+    init = primCase(negB, Rep.INT,
+        op("<#", List.of(var(rem0B.id()), new LitArg(intLit("0"))), INT), init);
+    init = primCase(rem0B, Rep.INT,
+        op("remInt#", List.of(var(x0B.id()), new LitArg(intLit(modS))), INT), init);
+    if (aff.stride() == 1) {
+      init = primCase(x0B, Rep.INT, op("+#", List.of(idxV, offVal), INT), init);
+    } else {
+      Binder scB = new Binder(c.mint("msc"), INT, false);
+      init = primCase(x0B, Rep.INT, op("+#", List.of(var(scB.id()), offVal), INT), init);
+      init = primCase(scB, Rep.INT,
+          op("*#", List.of(idxV, new LitArg(intLit(String.valueOf(aff.stride())))), INT),
+          init);
+    }
+    // Guard |offVal| <= 2^60 so stride*idx + offVal never wraps 64-bit Int#.
+    String maxSafe = String.valueOf(1L << 60);
+    String minSafe = String.valueOf(-(1L << 60));
+    Binder ltMinB = new Binder(c.mint("mlt"), INT, false);
+    Binder gtMaxB = new Binder(c.mint("mgt"), INT, false);
+    Binder badB = new Binder(c.mint("mbd"), INT, false);
+    Expr guarded = new CaseE(
+        op("orI#", List.of(var(ltMinB.id()), var(gtMaxB.id())), INT),
+        badB, primAlt(Rep.INT),
+        List.of(defaultAlt(h.bodyArm()), litAlt("0", init)));
+    guarded = primCase(gtMaxB, Rep.INT,
+        op(">#", List.of(offVal, new LitArg(intLit(maxSafe))), INT), guarded);
+    guarded = primCase(ltMinB, Rep.INT,
+        op("<#", List.of(offVal, new LitArg(intLit(minSafe))), INT), guarded);
+    if (aff.outerUnbox() != null) {
+      Alt origAlt = aff.outerUnbox().alts().get(0);
+      guarded = new CaseE(freshUnboxScrut, freshUnboxW, aff.outerUnbox().altType(),
+          List.of(new Alt("data", origAlt.con(), null, List.of(freshUnboxV), guarded)));
+    }
+    return guarded;
+  }
+
+  /** Step one modular lane: {@code dst = (base + step) >= mod ? base+step-mod : base+step}. */
+  private static Expr buildModStep(Ctx c, Ident baseId, long step, long mod,
+      Binder dstB, Expr cont) {
+    if (step == 0) {
+      return primCase(dstB, Rep.INT, new App(baseId, List.of()), cont);
+    }
+    String stepS = String.valueOf(step);
+    String modS = String.valueOf(mod);
+    Binder tB = new Binder(c.mint("mt"), INT, false);
+    Binder geB = new Binder(c.mint("mge"), INT, false);
+    Binder mkB = new Binder(c.mint("mmk"), INT, false);
+    Binder sbB = new Binder(c.mint("msb"), INT, false);
+    Expr e = primCase(dstB, Rep.INT,
+        op("-#", List.of(var(tB.id()), var(sbB.id())), INT), cont);
+    e = primCase(sbB, Rep.INT,
+        op("andI#", List.of(var(mkB.id()), new LitArg(intLit(modS))), INT), e);
+    e = primCase(mkB, Rep.INT,
+        op("-#", List.of(new LitArg(intLit("0")), var(geB.id())), INT), e);
+    e = primCase(geB, Rep.INT,
+        op(">=#", List.of(var(tB.id()), new LitArg(intLit(modS))), INT), e);
+    return primCase(tB, Rep.INT,
+        op("+#", List.of(var(baseId), new LitArg(intLit(stepS))), INT), e);
+  }
+
+  /** Broadcast one byte lane {@code v0B} across all 8 bytes of {@code wpOutB}. */
+  private static Expr broadcastByteToWord(Ctx c, Binder v0B, Rep valRep,
+      Binder wpOutB, Expr tail) {
+    Binder b0 = new Binder(c.mint("b0"), WORD, false);
+    Binder s1 = new Binder(c.mint("bs1"), WORD, false);
+    Binder b2 = new Binder(c.mint("b2"), WORD, false);
+    Binder s2 = new Binder(c.mint("bs2"), WORD, false);
+    Binder b4 = new Binder(c.mint("b4"), WORD, false);
+    Binder s4 = new Binder(c.mint("bs4"), WORD, false);
+    Binder mFF = new Binder(c.mint("mff"), WORD, false);
+    Expr e = primCase(wpOutB, Rep.WORD,
+        op("or#", List.of(var(b4.id()), var(s4.id())), WORD), tail);
+    e = primCase(s4, Rep.WORD,
+        op("uncheckedShiftL#", List.of(var(b4.id()), new LitArg(intLit("32"))), WORD), e);
+    e = primCase(b4, Rep.WORD,
+        op("or#", List.of(var(b2.id()), var(s2.id())), WORD), e);
+    e = primCase(s2, Rep.WORD,
+        op("uncheckedShiftL#", List.of(var(b2.id()), new LitArg(intLit("16"))), WORD), e);
+    e = primCase(b2, Rep.WORD,
+        op("or#", List.of(var(b0.id()), var(s1.id())), WORD), e);
+    e = primCase(s1, Rep.WORD,
+        op("uncheckedShiftL#", List.of(var(b0.id()), new LitArg(intLit("8"))), WORD), e);
+    if (valRep == Rep.INT) {
+      Binder w0 = new Binder(c.mint("w0"), WORD, false);
+      e = primCase(b0, Rep.WORD,
+          op("and#", List.of(var(w0.id()), var(mFF.id())), WORD), e);
+      e = primCase(w0, Rep.WORD,
+          op("int2Word#", List.of(var(v0B.id())), WORD), e);
+    } else {
+      e = primCase(b0, Rep.WORD,
+          op("and#", List.of(var(v0B.id()), var(mFF.id())), WORD), e);
+    }
+    return primCase(mFF, Rep.WORD,
+        op("int2Word#", List.of(new LitArg(intLit("255"))), WORD), e);
+  }
+
+  /** Word-loop body for fills: 8 lanes, one coalesced store, scalar epilogue. */
+  private static Expr buildFillWord(Ctx c, Ident loopId, Head h, FMatch m,
+      AffineMod aff, Expr flatSeg, Binder constWpA, Binder modRA, Ident wId,
+      Binder kA, Binder wcA, List<Binder> trailA) {
+    Arg bufArg = m.plusAddr() ? m.baseArg() : m.bufArg();
+    // Step tail: W(k+1, wc, [constWp | rNext,] trailing...).
+    Binder kB = new Binder(c.mint("k"), INT, false);
+    Binder rNextB = modRA != null ? new Binder(c.mint("mrn"), INT, false) : null;
+    List<Arg> stepArgs = new ArrayList<>();
+    stepArgs.add(var(kB.id()));
+    stepArgs.add(var(wcA.id()));
+    if (constWpA != null) {
+      stepArgs.add(var(constWpA.id()));
+    }
+    if (rNextB != null) {
+      stepArgs.add(var(rNextB.id()));
+    }
+    for (Binder t : trailA) {
+      stepArgs.add(var(t.id()));
+    }
+    Expr stepTail = new App(wId, List.copyOf(stepArgs));
+    Expr step = primCase(kB, Rep.INT,
+        op("+#", List.of(var(kA.id()), new LitArg(intLit("1"))), INT), stepTail);
+    // Store the packed word.
+    Binder wpB = constWpA != null ? constWpA : new Binder(c.mint("wp"), WORD, false);
+    Arg stateV = mapState(c, h, m, trailA);
+    if (stateV == null) {
+      return null;
+    }
+    // Word stores declare zero result lanes (the VOID State# lane is elided
+    // by the frontend convention); the case keeps the scalar (##) data alt.
+    String storeOp = m.addr() ? "writeWordOffAddr#" : "writeWordArray#";
+    Expr store = new CaseE(
+        op(storeOp, List.of(bufArg, var(kA.id()), var(wpB.id()), stateV), EMPTY_REPS),
+        new Binder(c.mint("s"), EMPTY_REPS, false), m.multiAlt(),
+        List.of(new Alt("data", m.tupleCon(), null, List.of(), step)));
+    Expr word;
+    if (constWpA != null) {
+      word = store;
+    } else if (aff != null && modRA != null && rNextB != null) {
+      // Parallel depth-1 offsets from modRA: every lane j=1..7 and rNext
+      // depends directly on modRA (critical path = 1 step instead of 8 serial
+      // steps), exploiting superscalar ILP across all 8 lanes.
+      List<Binder> vB = new ArrayList<>();
+      vB.add(modRA);
+      for (int j = 1; j < 8; j++) {
+        vB.add(new Binder(c.mint("v"), INT, false));
+      }
+      long step8 = (8L * aff.stride()) % aff.mod();
+      Expr afterPack = buildModStep(c, modRA.id(), step8, aff.mod(), rNextB, store);
+      Expr pack = buildPack(c, vB, INT, aff.mod() <= 256, wpB, afterPack);
+      if (pack == null) {
+        return null;
+      }
+      Expr lanes = pack;
+      for (int j = 7; j >= 1; j--) {
+        long stepJ = ((long) j * aff.stride()) % aff.mod();
+        lanes = buildModStep(c, modRA.id(), stepJ, aff.mod(), vB.get(j), lanes);
+      }
+      word = lanes;
+    } else {
+      // Straight-line 8-lane unroll: flatSeg has exactly 1 tail leaf and zero
+      // nested joins, so spliceTail emits a linear chain of primitive ALU
+      // cases that stays 100% inside W's single JVM goto loop.
+      Rep valRep = m.valueReps().get(0);
+      Binder laneB = new Binder(c.mint("lane"), INT, false);
+      List<Binder> vB = new ArrayList<>();
+      for (int j = 0; j < 8; j++) {
+        vB.add(new Binder(c.mint("v"), m.valueReps(), false));
+      }
+      Expr pack = buildPack(c, vB, m.valueReps(), false, wpB, store);
+      if (pack == null) {
+        return null;
+      }
+      Expr lanes = pack;
+      for (int j = 7; j >= 1; j--) {
+        Binder lB = new Binder(c.mint("l"), INT, false);
+        Expr inlined = spliceTail(c, flatSeg, h.idxKey(), lB.id(), vB.get(j),
+            valRep, lanes, new HashMap<>());
+        if (inlined == null) {
+          return null;
+        }
+        lanes = primCase(lB, Rep.INT,
+            op("+#", List.of(var(laneB.id()), new LitArg(intLit(String.valueOf(j)))),
+                INT),
+            inlined);
+      }
+      Expr inlined0 = spliceTail(c, flatSeg, h.idxKey(), laneB.id(), vB.get(0),
+          valRep, lanes, new HashMap<>());
+      if (inlined0 == null) {
+        return null;
+      }
+      word = primCase(laneB, Rep.INT,
+          op("uncheckedIShiftL#", List.of(var(kA.id()), new LitArg(intLit("3"))),
+              INT),
+          inlined0);
+    }
+    // Loop head with scalar epilogue.
+    Binder baseB = new Binder(c.mint("base"), INT, false);
+    Binder geB = new Binder(c.mint("ge"), INT, false);
+    List<Arg> epiArgs = new ArrayList<>();
+    for (int p = 0; p < h.args().size(); p++) {
+      if (isVoidBinder(h.args().get(p))) {
+        epiArgs.add(var(c.voidIdent));
+      } else if (p == h.idxPos()) {
+        epiArgs.add(var(baseB.id()));
+      } else {
+        epiArgs.add(var(trailFor(trailA, h, -1, p).id()));
+      }
+    }
+    Expr epi = primCase(baseB, Rep.INT,
+        op("uncheckedIShiftL#",
+            List.of(var(wcA.id()), new LitArg(intLit("3"))), INT),
+        new App(loopId, List.copyOf(epiArgs)));
+    return new CaseE(op(">=#", List.of(var(kA.id()), var(wcA.id())), INT), geB,
+        primAlt(Rep.INT), List.of(defaultAlt(word), litAlt("1", epi)));
+  }
+
+  /** Count zero-arg {@code App} / {@code LitE} tail leaves. */
+  private static int countTailLeaves(Expr e) {
+    if (e instanceof CaseE ce) {
+      int sum = 0;
+      for (Alt a : ce.alts()) {
+        sum += countTailLeaves(a.rhs());
+      }
+      return sum;
+    }
+    if (e instanceof LetE l) {
+      return countTailLeaves(l.body());
+    }
+    if (e instanceof TickE t) {
+      return countTailLeaves(t.body());
+    }
+    if ((e instanceof App a && a.args().isEmpty()) || e instanceof LitE) {
+      return 1;
+    }
+    return 99;
+  }
+
+  private static boolean hasUnsafeDivOp(Expr e) {
+    if (e instanceof OpE o) {
+      if (!F_DIV_OPS.contains(o.op().name())) {
+        return false;
+      }
+      if (o.args().size() < 2) {
+        return true;
+      }
+      long d = intLitValue(o.args().get(1), 0);
+      return d == 0 || d == -1;
+    }
+    if (e instanceof CaseE ce) {
+      if (hasUnsafeDivOp(ce.scrut())) {
+        return true;
+      }
+      for (Alt a : ce.alts()) {
+        if (hasUnsafeDivOp(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasUnsafeDivOp(cl.body())) {
+          return true;
+        }
+      }
+      return hasUnsafeDivOp(l.body());
+    }
+    if (e instanceof TickE t) {
+      return hasUnsafeDivOp(t.body());
+    }
+    return false;
+  }
+
+  /**
+   * If-convert any multi-arm primitive {@link CaseE} inside a validated fill
+   * value segment into straight-line branchless bit-mask selects so the
+   * resulting expression has a single tail leaf and zero nested {@code LetE}
+   * joins (keeping all 8 unrolled lanes inside one JVM {@code goto} loop).
+   */
+  private static Expr ifConvertToSingleTail(Ctx c, Expr e, Rep valRep) {
+    if ((e instanceof App a && a.args().isEmpty()) || e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof TickE t) {
+      Expr b = ifConvertToSingleTail(c, t.body(), valRep);
+      return b == null ? null : new TickE(t.tick(), b);
+    }
+    if (e instanceof CaseE ce) {
+      if (ce.alts().size() == 1) {
+        Alt a0 = ce.alts().get(0);
+        Expr rhs = ifConvertToSingleTail(c, a0.rhs(), valRep);
+        if (rhs == null) {
+          return null;
+        }
+        return new CaseE(ce.scrut(), ce.binder(), ce.altType(),
+            List.of(new Alt(a0.c(), a0.con(), a0.lit(), a0.binders(), rhs)));
+      }
+      if (!"prim".equals(ce.altType().t()) || ce.binder().reps().size() != 1) {
+        return null;
+      }
+      Rep sRep = ce.binder().reps().get(0);
+      if ((sRep != Rep.INT && sRep != Rep.WORD)
+          || (valRep != Rep.INT && valRep != Rep.WORD)) {
+        return null;
+      }
+      Alt defAlt = null;
+      List<Alt> litAlts = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        if (!a.binders().isEmpty() || hasUnsafeDivOp(a.rhs())) {
+          return null;
+        }
+        if ("default".equals(a.c())) {
+          if (defAlt != null) {
+            return null;
+          }
+          defAlt = a;
+        } else if ("lit".equals(a.c()) && a.lit() != null
+            && "number".equals(a.lit().kind())) {
+          litAlts.add(a);
+        } else {
+          return null;
+        }
+      }
+      if (defAlt == null || litAlts.isEmpty()) {
+        return null;
+      }
+      Expr defFlat = ifConvertToSingleTail(c, defAlt.rhs(), valRep);
+      if (defFlat == null) {
+        return null;
+      }
+      List<Expr> litFlats = new ArrayList<>();
+      for (Alt a : litAlts) {
+        Expr lf = ifConvertToSingleTail(c, a.rhs(), valRep);
+        if (lf == null) {
+          return null;
+        }
+        litFlats.add(lf);
+      }
+      List<Rep> vReps = List.of(valRep);
+      List<Binder> resBinders = new ArrayList<>();
+      resBinders.add(new Binder(c.mint("iv"), vReps, false));
+      for (int i = 0; i < litAlts.size(); i++) {
+        resBinders.add(new Binder(c.mint("iv"), vReps, false));
+      }
+      Expr chain = new App(resBinders.get(litAlts.size()).id(), List.of());
+      String eqOp = sRep == Rep.INT ? "==#" : "eqWord#";
+      for (int i = litAlts.size() - 1; i >= 0; i--) {
+        Binder prevB = resBinders.get(i);
+        Binder nextB = resBinders.get(i + 1);
+        Binder armB = new Binder(c.mint("ia"), vReps, false);
+        Binder eqB = new Binder(c.mint("ieq"), INT, false);
+        Binder maskI = new Binder(c.mint("imk"), INT, false);
+        Binder diffB = new Binder(c.mint("idf"), vReps, false);
+        Binder mskdB = new Binder(c.mint("ims"), vReps, false);
+        Expr sel;
+        if (valRep == Rep.INT) {
+          sel = primCase(nextB, Rep.INT,
+              op("xorI#", List.of(var(prevB.id()), var(mskdB.id())), INT), chain);
+          sel = primCase(mskdB, Rep.INT,
+              op("andI#", List.of(var(diffB.id()), var(maskI.id())), INT), sel);
+          sel = primCase(diffB, Rep.INT,
+              op("xorI#", List.of(var(armB.id()), var(prevB.id())), INT), sel);
+        } else {
+          Binder maskW = new Binder(c.mint("imw"), WORD, false);
+          sel = primCase(nextB, Rep.WORD,
+              op("xor#", List.of(var(prevB.id()), var(mskdB.id())), WORD), chain);
+          sel = primCase(mskdB, Rep.WORD,
+              op("and#", List.of(var(diffB.id()), var(maskW.id())), WORD), sel);
+          sel = primCase(diffB, Rep.WORD,
+              op("xor#", List.of(var(armB.id()), var(prevB.id())), WORD), sel);
+          sel = primCase(maskW, Rep.WORD,
+              op("int2Word#", List.of(var(maskI.id())), WORD), sel);
+        }
+        sel = primCase(maskI, Rep.INT,
+            op("-#", List.of(new LitArg(intLit("0")), var(eqB.id())), INT), sel);
+        sel = primCase(eqB, Rep.INT,
+            op(eqOp, List.of(var(ce.binder().id()), new LitArg(litAlts.get(i).lit())),
+                INT),
+            sel);
+        chain = spliceTail(c, litFlats.get(i), "", ce.binder().id(), armB, valRep,
+            sel, new HashMap<>());
+        if (chain == null) {
+          return null;
+        }
+      }
+      Expr full = spliceTail(c, defFlat, "", ce.binder().id(), resBinders.get(0),
+          valRep, chain, new HashMap<>());
+      if (full == null) {
+        return null;
+      }
+      return new CaseE(ce.scrut(), ce.binder(), ce.altType(),
+          List.of(defaultAlt(full)));
+    }
+    return null;
+  }
+
+  /**
+   * Rewrite a tail-position expression so every tail leaf jumps to the lane
+   * join: zero-arg {@code App(v,[])} becomes {@code App(cjId,[v,voids])} and
+   * {@code LitE(lit)} becomes {@code App(cjId,[lit,voids])}. Intermediate
+   * scrutinees and let bindings are copied (renamed) without jumping.
+   */
+  private static Expr jumpTail(Ctx c, Expr e, String idxKey, Ident laneIdx,
+      Ident cjId, Map<String, Ident> env) {
+    if (e instanceof CaseE ce) {
+      Expr scrut = copyNonTail(c, ce.scrut(), idxKey, laneIdx, env);
+      if (scrut == null) {
+        return null;
+      }
+      Binder freshBinder =
+          new Binder(c.mint("c"), ce.binder().reps(), false);
+      Map<String, Ident> inner = new HashMap<>(env);
+      inner.put(ce.binder().id().key(), freshBinder.id());
+      List<Alt> alts = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        Map<String, Ident> altEnv = new HashMap<>(inner);
+        List<Binder> freshAlt = new ArrayList<>();
+        for (Binder ab : a.binders()) {
+          Binder fb = new Binder(c.mint("a"), ab.reps(), false);
+          altEnv.put(ab.id().key(), fb.id());
+          freshAlt.add(fb);
+        }
+        Expr rhs = jumpTail(c, a.rhs(), idxKey, laneIdx, cjId, altEnv);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(freshAlt), rhs));
+      }
+      return new CaseE(scrut, freshBinder, ce.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> groupFresh = new HashMap<>();
+      for (Bind b : l.binds()) {
+        groupFresh.put(b.binder().id().key(), c.mint("b"));
+      }
+      Map<String, Ident> rhsEnv = new HashMap<>(env);
+      if (l.rec()) {
+        rhsEnv.putAll(groupFresh);
+      }
+      List<Bind> freshBinds = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        Binder fb = new Binder(groupFresh.get(b.binder().id().key()),
+            b.binder().reps(), false);
+        Rhs rhs = copyNonTailRhs(c, b.rhs(), idxKey, laneIdx, rhsEnv);
+        if (rhs == null) {
+          return null;
+        }
+        freshBinds.add(new Bind(fb, rhs));
+      }
+      Map<String, Ident> bodyEnv = new HashMap<>(env);
+      bodyEnv.putAll(groupFresh);
+      Expr body = jumpTail(c, l.body(), idxKey, laneIdx, cjId, bodyEnv);
+      if (body == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(freshBinds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = jumpTail(c, t.body(), idxKey, laneIdx, cjId, env);
+      if (body == null) {
+        return null;
+      }
+      return new TickE(t.tick(), body);
+    }
+    if (e instanceof App a && a.args().isEmpty()) {
+      Ident fun = remapIdent(a.fun(), idxKey, laneIdx, env);
+      return new App(cjId, List.of(new VarArg(fun)));
+    }
+    if (e instanceof LitE le) {
+      return new App(cjId, List.of(new LitArg(le.lit())));
+    }
+    return null;
+  }
+
+  /**
+   * Splice the lane continuation at every tail of a tail-position
+   * expression. Tails are the zero-arg {@code App(v,[])} / {@code LitE}
+   * leaves produced by {@link #transformTails}; intermediate scrutinees
+   * and let bindings are copied (renamed) without splicing.
+   */
+  private static Expr spliceTail(Ctx c, Expr e, String idxKey, Ident laneIdx,
+      Binder vB, Rep rep, Expr cont, Map<String, Ident> env) {
+    if (e instanceof CaseE ce) {
+      Expr scrut = copyNonTail(c, ce.scrut(), idxKey, laneIdx, env);
+      if (scrut == null) {
+        return null;
+      }
+      Binder freshBinder =
+          new Binder(c.mint("c"), ce.binder().reps(), false);
+      Map<String, Ident> inner = new HashMap<>(env);
+      inner.put(ce.binder().id().key(), freshBinder.id());
+      List<Alt> alts = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        Map<String, Ident> altEnv = new HashMap<>(inner);
+        List<Binder> freshAlt = new ArrayList<>();
+        for (Binder ab : a.binders()) {
+          Binder fb = new Binder(c.mint("a"), ab.reps(), false);
+          altEnv.put(ab.id().key(), fb.id());
+          freshAlt.add(fb);
+        }
+        Expr rhs = spliceTail(c, a.rhs(), idxKey, laneIdx, vB, rep, cont, altEnv);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(freshAlt), rhs));
+      }
+      return new CaseE(scrut, freshBinder, ce.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      // Binds are non-tail helpers; only the body is in tail position.
+      Map<String, Ident> groupFresh = new HashMap<>();
+      for (Bind b : l.binds()) {
+        groupFresh.put(b.binder().id().key(),
+            c.mint("b"));
+      }
+      Map<String, Ident> rhsEnv = new HashMap<>(env);
+      if (l.rec()) {
+        rhsEnv.putAll(groupFresh);
+      }
+      List<Bind> freshBinds = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        Binder fb = new Binder(groupFresh.get(b.binder().id().key()),
+            b.binder().reps(), false);
+        Rhs rhs = copyNonTailRhs(c, b.rhs(), idxKey, laneIdx, rhsEnv);
+        if (rhs == null) {
+          return null;
+        }
+        freshBinds.add(new Bind(fb, rhs));
+      }
+      Map<String, Ident> bodyEnv = new HashMap<>(env);
+      bodyEnv.putAll(groupFresh);
+      Expr body = spliceTail(c, l.body(), idxKey, laneIdx, vB, rep, cont, bodyEnv);
+      if (body == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(freshBinds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = spliceTail(c, t.body(), idxKey, laneIdx, vB, rep, cont, env);
+      if (body == null) {
+        return null;
+      }
+      return new TickE(t.tick(), body);
+    }
+    if (e instanceof App a && a.args().isEmpty()) {
+      Expr leaf = copyNonTail(c, e, idxKey, laneIdx, env);
+      if (leaf == null) {
+        return null;
+      }
+      return primCase(vB, rep, leaf, cont);
+    }
+    if (e instanceof LitE) {
+      return primCase(vB, rep, e, cont);
+    }
+    return null;
+  }
+
+  /** Copy a non-tail expression with fresh binders and index substitution. */
+  private static Expr copyNonTail(Ctx c, Expr e, String idxKey, Ident laneIdx,
+      Map<String, Ident> env) {
+    if (e instanceof App a) {
+      Ident fun = remapIdent(a.fun(), idxKey, laneIdx, env);
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : a.args()) {
+        Arg r = remapArg(arg, idxKey, laneIdx, env);
+        if (r == null) {
+          return null;
+        }
+        args.add(r);
+      }
+      return new App(fun, List.copyOf(args));
+    }
+    if (e instanceof ConE ce) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : ce.args()) {
+        Arg r = remapArg(arg, idxKey, laneIdx, env);
+        if (r == null) {
+          return null;
+        }
+        args.add(r);
+      }
+      return new ConE(ce.con(), List.copyOf(args), ce.argReps());
+    }
+    if (e instanceof OpE o) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : o.args()) {
+        Arg r = remapArg(arg, idxKey, laneIdx, env);
+        if (r == null) {
+          return null;
+        }
+        args.add(r);
+      }
+      return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE ce) {
+      Expr scrut = copyNonTail(c, ce.scrut(), idxKey, laneIdx, env);
+      if (scrut == null) {
+        return null;
+      }
+      Binder fb = new Binder(c.mint("c"), ce.binder().reps(), false);
+      Map<String, Ident> inner = new HashMap<>(env);
+      inner.put(ce.binder().id().key(), fb.id());
+      List<Alt> alts = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        Map<String, Ident> altEnv = new HashMap<>(inner);
+        List<Binder> freshAlt = new ArrayList<>();
+        for (Binder ab : a.binders()) {
+          Binder fab = new Binder(c.mint("a"), ab.reps(), false);
+          altEnv.put(ab.id().key(), fab.id());
+          freshAlt.add(fab);
+        }
+        Expr rhs = copyNonTail(c, a.rhs(), idxKey, laneIdx, altEnv);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(freshAlt), rhs));
+      }
+      return new CaseE(scrut, fb, ce.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> groupFresh = new HashMap<>();
+      for (Bind b : l.binds()) {
+        groupFresh.put(b.binder().id().key(), c.mint("b"));
+      }
+      Map<String, Ident> rhsEnv = new HashMap<>(env);
+      if (l.rec()) {
+        rhsEnv.putAll(groupFresh);
+      }
+      List<Bind> freshBinds = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        Binder fb = new Binder(groupFresh.get(b.binder().id().key()),
+            b.binder().reps(), false);
+        Rhs rhs = copyNonTailRhs(c, b.rhs(), idxKey, laneIdx, rhsEnv);
+        if (rhs == null) {
+          return null;
+        }
+        freshBinds.add(new Bind(fb, rhs));
+      }
+      Map<String, Ident> bodyEnv = new HashMap<>(env);
+      bodyEnv.putAll(groupFresh);
+      Expr body = copyNonTail(c, l.body(), idxKey, laneIdx, bodyEnv);
+      if (body == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(freshBinds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = copyNonTail(c, t.body(), idxKey, laneIdx, env);
+      if (body == null) {
+        return null;
+      }
+      return new TickE(t.tick(), body);
+    }
+    return null;
+  }
+
+  private static Rhs copyNonTailRhs(Ctx c, Rhs rhs, String idxKey, Ident laneIdx,
+      Map<String, Ident> env) {
+    if (rhs instanceof Closure cl) {
+      Map<String, Ident> inner = new HashMap<>(env);
+      List<Binder> freshArgs = new ArrayList<>();
+      for (Binder a : cl.args()) {
+        Binder fa = new Binder(c.mint("p"), a.reps(), false);
+        inner.put(a.id().key(), fa.id());
+        freshArgs.add(fa);
+      }
+      List<Ident> freshFree = new ArrayList<>();
+      for (Ident f : cl.free()) {
+        freshFree.add(remapIdent(f, idxKey, laneIdx, env));
+      }
+      Expr body = copyNonTail(c, cl.body(), idxKey, laneIdx, inner);
+      if (body == null) {
+        return null;
+      }
+      return new Closure(cl.update(), cl.ccs(), List.copyOf(freshFree),
+          List.copyOf(freshArgs), body, cl.typeReps(), cl.deadEnd());
+    }
+    if (rhs instanceof ConRhs cr) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : cr.args()) {
+        Arg r = remapArg(arg, idxKey, laneIdx, env);
+        if (r == null) {
+          return null;
+        }
+        args.add(r);
+      }
+      return new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks());
+    }
+    return null;
+  }
+
+  private static Ident remapIdent(Ident id, String idxKey, Ident laneIdx,
+      Map<String, Ident> env) {
+    Ident mapped = env.get(id.key());
+    if (mapped != null) {
+      return mapped;
+    }
+    if (id.key().equals(idxKey)) {
+      return laneIdx;
+    }
+    return id;
+  }
+
+  private static Arg remapArg(Arg arg, String idxKey, Ident laneIdx,
+      Map<String, Ident> env) {
+    if (arg instanceof VarArg v) {
+      return new VarArg(remapIdent(v.id(), idxKey, laneIdx, env));
+    }
+    if (arg instanceof LitArg) {
+      return arg;
+    }
+    return null;
+  }
+
+  /**
+   * Map the scalar join's write-state argument into the word loop: loop
+   * trailing parameters map to their word-loop counterparts, externals and
+   * other loop-invariant values are shared verbatim.
+   */
+  private static Arg mapState(Ctx c, Head h, FMatch m, List<Binder> trailA) {
+    Arg st = m.writeState();
+    if (st instanceof LitArg) {
+      return st;
+    }
+    if (!(st instanceof VarArg v)) {
+      return null;
+    }
+    String key = v.id().key();
+    for (int p = 0; p < h.args().size(); p++) {
+      if (h.args().get(p).id().key().equals(key)) {
+        if (isVoidBinder(h.args().get(p))) {
+          return var(c.voidIdent);
+        }
+        return var(trailFor(trailA, h, -1, p).id());
+      }
+    }
+    if (m.chainBinders().contains(key)) {
+      return null;
+    }
+    return st;
+  }
+
+  /**
+   * Pack 8 byte values into one little-endian word via a balanced binary OR
+   * tree (depth 3 instead of 7): {@code ((b0|(b1<<8)) | ((b2<<16)|(b3<<24))) |
+   * (((b4<<32)|(b5<<40)) | ((b6<<48)|(b7<<56)))}.
+   */
+  private static Expr buildPack(Ctx c, List<Binder> vB, List<Rep> valueReps,
+      boolean knownByteBounded, Binder wpB, Expr tail) {
+    Binder mFF = knownByteBounded ? null : new Binder(c.mint("mff"), WORD, false);
+    List<Binder> pB = new ArrayList<>();
+    List<Binder> sB = new ArrayList<>();
+    for (int j = 0; j < 8; j++) {
+      pB.add(new Binder(c.mint("p"), WORD, false));
+      if (j > 0) {
+        sB.add(new Binder(c.mint("s"), WORD, false));
+      }
+    }
+    Binder t01 = new Binder(c.mint("q"), WORD, false);
+    Binder t23 = new Binder(c.mint("q"), WORD, false);
+    Binder t45 = new Binder(c.mint("q"), WORD, false);
+    Binder t67 = new Binder(c.mint("q"), WORD, false);
+    Binder t03 = new Binder(c.mint("q"), WORD, false);
+    Binder t47 = new Binder(c.mint("q"), WORD, false);
+    Expr e = tail;
+    e = primCase(wpB, Rep.WORD,
+        op("or#", List.of(var(t03.id()), var(t47.id())), WORD), e);
+    e = primCase(t47, Rep.WORD,
+        op("or#", List.of(var(t45.id()), var(t67.id())), WORD), e);
+    e = primCase(t03, Rep.WORD,
+        op("or#", List.of(var(t01.id()), var(t23.id())), WORD), e);
+    e = primCase(t67, Rep.WORD,
+        op("or#", List.of(var(sB.get(5).id()), var(sB.get(6).id())), WORD), e);
+    e = primCase(t45, Rep.WORD,
+        op("or#", List.of(var(sB.get(3).id()), var(sB.get(4).id())), WORD), e);
+    e = primCase(t23, Rep.WORD,
+        op("or#", List.of(var(sB.get(1).id()), var(sB.get(2).id())), WORD), e);
+    e = primCase(t01, Rep.WORD,
+        op("or#", List.of(var(pB.get(0).id()), var(sB.get(0).id())), WORD), e);
+    for (int j = 7; j >= 1; j--) {
+      e = primCase(sB.get(j - 1), Rep.WORD,
+          op("uncheckedShiftL#",
+              List.of(var(pB.get(j).id()), new LitArg(intLit(String.valueOf(8 * j)))),
+                  WORD),
+          e);
+    }
+    for (int j = 7; j >= 0; j--) {
+      if (valueReps.equals(INT)) {
+        if (knownByteBounded) {
+          e = primCase(pB.get(j), Rep.WORD,
+              op("int2Word#", List.of(var(vB.get(j).id())), WORD), e);
+        } else {
+          Binder wB = new Binder(c.mint("w"), WORD, false);
+          e = primCase(pB.get(j), Rep.WORD,
+              op("and#", List.of(var(wB.id()), var(mFF.id())), WORD), e);
+          e = primCase(wB, Rep.WORD,
+              op("int2Word#", List.of(var(vB.get(j).id())), WORD), e);
+        }
+      } else {
+        if (knownByteBounded) {
+          e = primCase(pB.get(j), Rep.WORD, new App(vB.get(j).id(), List.of()), e);
+        } else {
+          e = primCase(pB.get(j), Rep.WORD,
+              op("and#", List.of(var(vB.get(j).id()), var(mFF.id())), WORD), e);
+        }
+      }
+    }
+    if (mFF != null) {
+      e = primCase(mFF, Rep.WORD,
+          op("int2Word#", List.of(new LitArg(intLit("255"))), WORD), e);
+    }
+    return e;
+  }
+
+  private static Binder trailFor(List<Binder> trailA, Head h, int accPos, int p) {
+    int ti = 0;
+    for (int q = 0; q < h.args().size(); q++) {
+      if (q != h.idxPos() && q != accPos && !isVoidBinder(h.args().get(q))) {
+        if (q == p) {
+          return trailA.get(ti);
+        }
+        ti++;
+      }
+    }
+    throw new IllegalStateException("no trailing binder for " + p);
+  }
+
+  // ------------------------------------------------------------ free lists
+
+  /** Collect {@code VarArg}/{@code App.fun} references in order of appearance. */
+  private static void collectRefs(Expr e, Map<String, Ident> out) {
+    if (e instanceof App a) {
+      out.putIfAbsent(a.fun().key(), a.fun());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          out.putIfAbsent(v.id().key(), v.id());
+        }
+      }
+    } else if (e instanceof ConE ce) {
+      out.putIfAbsent(ce.con().key(), ce.con());
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          out.putIfAbsent(v.id().key(), v.id());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          out.putIfAbsent(v.id().key(), v.id());
+        }
+      }
+    } else if (e instanceof CaseE ce) {
+      collectRefs(ce.scrut(), out);
+      for (Alt a : ce.alts()) {
+        collectRefs(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            out.putIfAbsent(f.key(), f);
+          }
+          collectRefs(cl.body(), out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v) {
+              out.putIfAbsent(v.id().key(), v.id());
+            }
+          }
+        }
+      }
+      collectRefs(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectRefs(t.body(), out);
+    }
+  }
+
+  /**
+   * Compute the exact {@code free} list for a synthesized closure: every
+   * referenced ident that is neither bound inside, nor a parameter, nor a
+   * top-level or external name. Returns null when a reference resolves to
+   * none of the caller's known scopes (fail closed).
+   */
+  private static List<Ident> computeFree(Ctx c, Closure loop, Head h,
+      Set<String> groupKeys, List<Binder> params, Expr body) {
+    Map<String, Ident> refs = new LinkedHashMap<>();
+    collectRefs(body, refs);
+    Set<String> inner = new HashSet<>();
+    for (Binder p : params) {
+      inner.add(p.id().key());
+    }
+    collectBoundKeys(body, inner);
+    Set<String> allowed = new HashSet<>();
+    for (Binder a : h.args()) {
+      allowed.add(a.id().key());
+    }
+    allowed.add(h.exitBinderKey());
+    allowed.add(h.loopKey());
+    allowed.addAll(h.peeledKeys());
+    for (Ident f : loop.free()) {
+      allowed.add(f.key());
+    }
+    allowed.addAll(groupKeys);
+    List<Ident> free = new ArrayList<>();
+    for (Map.Entry<String, Ident> e : refs.entrySet()) {
+      String k = e.getKey();
+      if (inner.contains(k)) {
+        continue;
+      }
+      if (c.topKeys.contains(k) || c.extKeys.contains(k)) {
+        continue;
+      }
+      if (!allowed.contains(k)) {
+        return null;
+      }
+      free.add(e.getValue());
+    }
+    return List.copyOf(free);
+  }
+
+  /**
+   * Validate one scalar byte load against the counted index, accepting the
+   * array-direct and {@code plusAddr#}-composed address shapes.
+   */
+  private static LoadParsed parseLoad(OpE op, CaseE ce, Head h,
+      Set<String> shadow, Map<String, String> plusBases,
+      Map<String, Arg> plusBaseArgs) {
+    String on = op.op().name();
+    // Int-lane loads read the same byte with an int result (no zero-extension
+    // step in the scalar loop); they share the plain shapes below.
+    String shape = on.endsWith("AsInt#")
+        ? on.substring(0, on.length() - "AsInt#".length()) + "#"
+        : on;
+    if (shape.equals("indexWord8Array#")) {
+      if (op.args().size() != 2 || !(op.args().get(0) instanceof VarArg vb)
+          || !(op.args().get(1) instanceof VarArg vi)) {
+        return null;
+      }
+      if (!vi.id().key().equals(h.idxKey()) || shadow.contains(h.idxKey())) {
+        return null;
+      }
+      if (shadow.contains(vb.id().key())) {
+        return null;
+      }
+      return new LoadParsed(vb.id().key(), op.args().get(0), null, false, null,
+          null, false);
+    }
+    if (shape.equals("readWord8Array#") || shape.equals("readWord8OffAddr#")) {
+      if (op.args().size() != 3 || !(op.args().get(0) instanceof VarArg vb)
+          || (!(op.args().get(2) instanceof VarArg)
+              && !(op.args().get(2) instanceof LitArg))) {
+        return null;
+      }
+      Arg off = op.args().get(1);
+      Arg state = op.args().get(2);
+      // A direct buffer operand must not be rebound in the chain. A
+      // plusAddr# result pointer is chain-bound by construction (its case
+      // precedes the load) and is validated against plusBases below instead.
+      if (shadow.contains(vb.id().key()) && !plusBases.containsKey(vb.id().key())) {
+        return null;
+      }
+      if (shape.equals("readWord8Array#")) {
+        if (!(off instanceof VarArg vo) || !vo.id().key().equals(h.idxKey())
+            || shadow.contains(h.idxKey())) {
+          return null;
+        }
+        return new LoadParsed(vb.id().key(), op.args().get(0), state, false,
+            null, null, true);
+      }
+      // Address shape: (plusAddr# base idx, 0) or (base, idx).
+      if (off instanceof LitArg && isIntLit(off, "0")) {
+        String base = plusBases.get(vb.id().key());
+        Arg baseArg = plusBaseArgs.get(vb.id().key());
+        if (base == null || baseArg == null) {
+          return null;
+        }
+        return new LoadParsed(vb.id().key(), op.args().get(0), state, true,
+            base, baseArg, true);
+      }
+      if (off instanceof VarArg vo && vo.id().key().equals(h.idxKey())
+          && !shadow.contains(h.idxKey())) {
+        return new LoadParsed(vb.id().key(), op.args().get(0), state, false,
+            null, null, true);
+      }
+      return null;
+    }
+    return null;
+  }
+
+}

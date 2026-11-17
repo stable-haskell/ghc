@@ -24,8 +24,8 @@ import java.util.Map;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [char-builder-sink, peephole-licm, stream-fold, peephole-licm,
- * lambda-lift]}; otherwise a comma-separated pass list. Unknown names fail
+ * {@code [char-builder-sink, peephole-licm, stream-fold, counted-array-loop,
+ * peephole-licm, lambda-lift]}; otherwise a comma-separated pass list. Unknown names fail
  * closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
@@ -99,7 +99,8 @@ public final class JstgOpt {
     }
     if (spec.equals("default")) {
       return List.of(new CharBuilderSinkPass(), new PeepholeLicmPass(),
-          new StreamFoldFusionPass(), new PeepholeLicmPass(), new LambdaLiftPass());
+          new StreamFoldFusionPass(), new CountedArrayLoopPass(),
+          new PeepholeLicmPass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
@@ -118,6 +119,7 @@ public final class JstgOpt {
       case "char-builder-sink" -> new CharBuilderSinkPass();
       case "peephole-licm" -> new PeepholeLicmPass();
       case "stream-fold" -> new StreamFoldFusionPass();
+      case "counted-array-loop" -> new CountedArrayLoopPass();
       case "lambda-lift" -> new LambdaLiftPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };
