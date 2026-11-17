@@ -1034,6 +1034,11 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("newRoot entry");
     }
     Fiber f = Fiber.newScheduledFiber(fuel, stackLimit, checking);
+    if (checking) {
+      // Wave 28A: --check-live-extent single-fiber runs take every fuel
+      // decrement and YIELD safe point at full sampling density.
+      RtsSwitchPoints.invalidateSingleFiberUnbounded();
+    }
     configuredStackLimit = stackLimit;
     if (osBound) {
       lastRootStackLimit = stackLimit;

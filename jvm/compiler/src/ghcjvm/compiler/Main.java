@@ -7,10 +7,14 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.StringItem;
+import ghcjvm.compiler.opt.JstgOpt;
+import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.rts.Json;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.MethodModel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -22,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -58,12 +63,262 @@ public final class Main {
   /** Program-entry resource: the recorded GHC root identity (Goal 0028 packaging). */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
 
+  /**
+   * Wave 28B: optimizer seam settings for {@code opt :: MSTG -> MSTG}
+   * ({@code JstgOpt.run}, a {@code Doc -> Doc} pipeline).
+   *
+   * <p>Resolved from the CLI first, then the {@code ghcjvm.opt.*} system
+   * properties: {@code --opt-jstg} forces the {@code "default"} pass spec,
+   * {@code --opt-jstg=<spec>} selects {@code none}, {@code default}, or a
+   * comma-separated pass list; the default is
+   * {@code System.getProperty("ghcjvm.opt.jstg", "default")}.
+   * {@code --emit-opt-jstg=<DIR>} (or {@code -Dghcjvm.opt.emitDir=<DIR>})
+   * writes the deterministic {@code Writer.write(optDoc)} bytes to
+   * {@code <DIR>/<module>.opt.jstg.json} per compiled module (outside the
+   * {@code --jar}, so packaging byte-identity is untouched).
+   * {@code --stats-json=<FILE>} (or {@code -Dghcjvm.opt.statsJson=<FILE>})
+   * writes the deterministic sorted-key Gate-1 receipt (per-module and
+   * aggregate {@code JstgOpt} pass match/rewrite counts plus per-module
+   * emitted fast-path worker counts). {@code -Dghcjvm.opt.lint=true}
+   * enables {@code OptCtx} pre/post {@code JstgVerify} linting across every
+   * pass in {@code Main} (default on, matching {@link OptCtx}'s default).
+   */
+  static final class OptSettings {
+    final String spec;
+    final Path emitDir;
+    final Path statsJson;
+    final boolean lint;
+
+    OptSettings(String spec, Path emitDir, Path statsJson, boolean lint) {
+      this.spec = spec;
+      this.emitDir = emitDir;
+      this.statsJson = statsJson;
+      this.lint = lint;
+    }
+
+    /** Property-only resolution (the static {@code compile} API seam). */
+    static OptSettings current() {
+      return new OptSettings(
+          System.getProperty("ghcjvm.opt.jstg", "default"),
+          propPath("ghcjvm.opt.emitDir"),
+          propPath("ghcjvm.opt.statsJson"),
+          Boolean.parseBoolean(System.getProperty("ghcjvm.opt.lint", "true")));
+    }
+
+    private static Path propPath(String key) {
+      String v = System.getProperty(key);
+      return v == null || v.isEmpty() ? null : Path.of(v);
+    }
+
+    OptCtx newCtx() {
+      return new OptCtx(lint, 4);
+    }
+  }
+
+  /**
+   * Wave 28B Gate-1 receipt: per-module {@code JstgOpt} pass statistics and
+   * emitted fast-path worker counts, plus their aggregates. Rendered with
+   * sorted keys so the bytes are deterministic for a fixed input set.
+   */
+  static final class StatsCollector {
+    private final Map<String, Map<String, OptCtx.PassStats>> passes = new TreeMap<>();
+    private final Map<String, Map<String, Long>> workers = new TreeMap<>();
+
+    synchronized void recordModule(String module, OptCtx ctx, Map<String, Long> workerCounts) {
+      Map<String, OptCtx.PassStats> perPass = new TreeMap<>();
+      for (String pass : ctx.passNames()) {
+        perPass.put(pass, ctx.statsFor(pass));
+      }
+      passes.put(module, perPass);
+      workers.put(module, new TreeMap<>(workerCounts));
+    }
+
+    /** Deterministic sorted-key JSON receipt. */
+    synchronized String renderJson() {
+      Map<String, long[]> aggMatched = new TreeMap<>();
+      Map<String, long[]> aggRewrote = new TreeMap<>();
+      Map<String, Map<String, Long>> aggCounters = new TreeMap<>();
+      Map<String, Long> aggWorkers = new TreeMap<>();
+      for (String w : WORKER_KEYS) {
+        aggWorkers.put(w, 0L);
+      }
+      for (Map.Entry<String, Map<String, OptCtx.PassStats>> me : passes.entrySet()) {
+        for (Map.Entry<String, OptCtx.PassStats> pe : me.getValue().entrySet()) {
+          aggMatched.computeIfAbsent(pe.getKey(), k -> new long[1])[0] += pe.getValue().matchedSites();
+          aggRewrote.computeIfAbsent(pe.getKey(), k -> new long[1])[0] += pe.getValue().rewrittenSites();
+          Map<String, Long> agg = aggCounters.computeIfAbsent(pe.getKey(), k -> new TreeMap<>());
+          for (Map.Entry<String, Long> ce : pe.getValue().counters().entrySet()) {
+            agg.merge(ce.getKey(), ce.getValue(), Long::sum);
+          }
+        }
+        Map<String, Long> w = workers.get(me.getKey());
+        if (w != null) {
+          for (Map.Entry<String, Long> e : w.entrySet()) {
+            aggWorkers.merge(e.getKey(), e.getValue(), Long::sum);
+          }
+        }
+      }
+      StringBuilder sb = new StringBuilder("{\"aggregate\":{");
+      renderPasses(sb, aggMatched, aggRewrote, aggCounters);
+      sb.append(",\"workers\":");
+      renderWorkers(sb, aggWorkers);
+      sb.append("},\"modules\":{");
+      boolean first = true;
+      for (String module : passes.keySet()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, module);
+        sb.append(":{\"passes\":{");
+        boolean f2 = true;
+        for (Map.Entry<String, OptCtx.PassStats> pe : passes.get(module).entrySet()) {
+          if (!f2) {
+            sb.append(',');
+          }
+          f2 = false;
+          appendJsonString(sb, pe.getKey());
+          sb.append(':');
+          renderPassStats(sb, pe.getValue());
+        }
+        sb.append("},\"workers\":");
+        renderWorkers(sb, workers.getOrDefault(module, emptyWorkers()));
+        sb.append('}');
+      }
+      sb.append("}}");
+      return sb.toString();
+    }
+
+    private static void renderPasses(StringBuilder sb, Map<String, long[]> matched,
+        Map<String, long[]> rewrote, Map<String, Map<String, Long>> counters) {
+      sb.append("\"passes\":{");
+      boolean first = true;
+      for (String pass : new TreeMap<>(counters).keySet()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, pass);
+        sb.append(':');
+        long m = matched.containsKey(pass) ? matched.get(pass)[0] : 0L;
+        long r = rewrote.containsKey(pass) ? rewrote.get(pass)[0] : 0L;
+        renderPassStats(sb, new OptCtx.PassStats(m, r, counters.get(pass)));
+      }
+      for (String pass : new TreeMap<>(matched).keySet()) {
+        if (counters.containsKey(pass)) {
+          continue;
+        }
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, pass);
+        long r = rewrote.containsKey(pass) ? rewrote.get(pass)[0] : 0L;
+        sb.append("{\"counters\":{},\"matched\":").append(matched.get(pass)[0]);
+        sb.append(",\"rewrote\":").append(r).append('}');
+      }
+      for (String pass : new TreeMap<>(rewrote).keySet()) {
+        if (counters.containsKey(pass) || matched.containsKey(pass)) {
+          continue;
+        }
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, pass);
+        sb.append("{\"counters\":{},\"matched\":0,\"rewrote\":").append(rewrote.get(pass)[0])
+            .append('}');
+      }
+      sb.append('}');
+    }
+
+    private static void renderPassStats(StringBuilder sb, OptCtx.PassStats s) {
+      sb.append("{\"counters\":{");
+      boolean first = true;
+      for (Map.Entry<String, Long> e : new TreeMap<>(s.counters()).entrySet()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, e.getKey());
+        sb.append(':').append(e.getValue());
+      }
+      sb.append("},\"matched\":").append(s.matchedSites());
+      sb.append(",\"rewrote\":").append(s.rewrittenSites()).append('}');
+    }
+
+    private static void renderWorkers(StringBuilder sb, Map<String, Long> w) {
+      sb.append('{');
+      boolean first = true;
+      for (String key : WORKER_KEYS) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        appendJsonString(sb, key);
+        sb.append(':').append(w.getOrDefault(key, 0L));
+      }
+      sb.append('}');
+    }
+  }
+
+  /** Fast-path worker families in the Gate-1 receipt (sorted). */
+  static final List<String> WORKER_KEYS = List.of("comprehensionSum", "direct", "foldShow",
+      "jvmDirect", "pure", "pureRec", "regionEscape", "sdirect", "speculativeIs", "unboxed");
+
+  private static Map<String, Long> emptyWorkers() {
+    Map<String, Long> out = new TreeMap<>();
+    for (String k : WORKER_KEYS) {
+      out.put(k, 0L);
+    }
+    return out;
+  }
+
+  private static final Pattern WORKER_METHOD_RE =
+      Pattern.compile("^b\\d+\\$(direct|pure|pureRec|unboxed|jvmDirect|sdirect)$");
+
+  /**
+   * Count emitted fast-path worker methods in one module's class bytes. The
+   * six {@code $direct}/etc. families name real methods; the four inline
+   * {@code Let}-rewrite lowerings ({@code foldShow}, {@code speculativeIs},
+   * {@code comprehensionSum}, {@code regionEscape}) report 0 here (they
+   * leave no named methods, only rewritten expressions).
+   */
+  static Map<String, Long> countEmittedWorkers(byte[] cls) {
+    Map<String, Long> out = emptyWorkers();
+    for (MethodModel m : ClassFile.of().parse(cls).methods()) {
+      var mt = WORKER_METHOD_RE.matcher(m.methodName().stringValue());
+      if (mt.matches()) {
+        out.merge(mt.group(1), 1L, Long::sum);
+      }
+    }
+    return out;
+  }
+
+  private static void appendJsonString(StringBuilder sb, String s) {
+    sb.append('"');
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == '"') {
+        sb.append("\\\"");
+      } else if (c == '\\') {
+        sb.append("\\\\");
+      } else if (c < 0x20) {
+        sb.append(String.format("\\u%04x", (int) c));
+      } else {
+        sb.append(c);
+      }
+    }
+    sb.append('"');
+  }
+
   static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
-      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--cp"))
+      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--cp")
+              || argv[i].equals("--emit-opt-jstg") || argv[i].equals("--stats-json"))
           && i + 1 < argv.length) {
-        i++; // An output filename, boot-docs directory, or --cp entry is not an option.
+        i++; // An output filename, boot-docs directory, --cp, or opt output path is not an option.
       } else if (argv[i].equals("--trace-phases")) {
         trace = new Trace(System.err);
         break;
@@ -84,6 +339,11 @@ public final class Main {
     List<Path> cpEntries = new ArrayList<>();
     boolean requireEntry = false;
     Path recordTargets = null;
+    // Wave 28B: CLI overrides over the ghcjvm.opt.* properties.
+    OptSettings base = OptSettings.current();
+    String optSpec = base.spec;
+    Path emitDir = base.emitDir;
+    Path statsJson = base.statsJson;
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--jar") && i + 1 < argv.length) {
         jar = Path.of(argv[++i]);
@@ -105,6 +365,36 @@ public final class Main {
           return usage("--record-targets needs a file");
         }
         recordTargets = Path.of(value);
+      } else if (argv[i].equals("--opt-jstg")) {
+        optSpec = "default";
+      } else if (argv[i].startsWith("--opt-jstg=")) {
+        String value = argv[i].substring("--opt-jstg=".length());
+        if (value.isEmpty()) {
+          return usage("--opt-jstg needs a spec");
+        }
+        optSpec = value;
+      } else if (argv[i].equals("--emit-opt-jstg")) {
+        if (i + 1 >= argv.length || argv[i + 1].isEmpty()) {
+          return usage("--emit-opt-jstg needs a directory");
+        }
+        emitDir = Path.of(argv[++i]);
+      } else if (argv[i].startsWith("--emit-opt-jstg=")) {
+        String value = argv[i].substring("--emit-opt-jstg=".length());
+        if (value.isEmpty()) {
+          return usage("--emit-opt-jstg needs a directory");
+        }
+        emitDir = Path.of(value);
+      } else if (argv[i].equals("--stats-json")) {
+        if (i + 1 >= argv.length || argv[i + 1].isEmpty()) {
+          return usage("--stats-json needs a file");
+        }
+        statsJson = Path.of(argv[++i]);
+      } else if (argv[i].startsWith("--stats-json=")) {
+        String value = argv[i].substring("--stats-json=".length());
+        if (value.isEmpty()) {
+          return usage("--stats-json needs a file");
+        }
+        statsJson = Path.of(value);
       } else if (argv[i].startsWith("--")) {
         return usage("unknown option " + argv[i]);
       } else {
@@ -120,9 +410,17 @@ public final class Main {
         return usage(collision);
       }
     }
+    if (statsJson != null) {
+      String collision = findRecordCollision(jar, docs, bootDirs, statsJson);
+      if (collision != null) {
+        return usage(collision);
+      }
+    }
+    OptSettings opt = new OptSettings(optSpec, emitDir, statsJson, base.lint);
+    StatsCollector stats = statsJson == null ? null : new StatsCollector();
     try {
       CompileOutcome result =
-          compileFull(docs, bootDirs, cpEntries, trace, requireEntry, recordTargets);
+          compileFull(docs, bootDirs, cpEntries, trace, requireEntry, recordTargets, opt, stats);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, result.entries);
@@ -135,10 +433,22 @@ public final class Main {
       if (recordTargets != null && result.entryModule != null) {
         writeTargetRecord(recordTargets, result.entryModule, result.targetRows, result.docBytes);
       }
+      // Wave 28B Gate-1: the stats receipt publishes alongside the JAR on
+      // full success only, and never as a JAR entry (Rule 1: the --jar
+      // entry set is untouched by the optimizer seam).
+      if (statsJson != null && stats != null) {
+        Path parent = statsJson.toAbsolutePath().getParent();
+        if (parent != null) {
+          Files.createDirectories(parent);
+        }
+        Files.writeString(statsJson, stats.renderJson(), StandardCharsets.UTF_8);
+      }
       return 0;
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
       System.err.println("ghc-jvm-compiler: " + e.getMessage());
       return 3;
+    } catch (IllegalArgumentException e) {
+      return usage(String.valueOf(e.getMessage()));
     } catch (IOException e) {
       System.err.println("ghc-jvm-compiler: " + e);
       return 4;
@@ -152,7 +462,8 @@ public final class Main {
   private static int usage(String message) {
     System.err.println("ghc-jvm-compiler: " + message);
     System.err.println(
-        "usage: ghcjvm.compiler.Main [--require-entry] [--cp CP] --jar OUT.jar DOC.jstg.json...");
+        "usage: ghcjvm.compiler.Main [--require-entry] [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
+            + " [--stats-json=FILE] [--cp CP] --jar OUT.jar DOC.jstg.json...");
     return 2;
   }
 
@@ -169,13 +480,15 @@ public final class Main {
    */
   static Map<String, byte[]> compile(List<Path> paths, List<Path> cpEntries)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, List.of(), cpEntries, null, false, null).entries;
+    return compileFull(paths, List.of(), cpEntries, null, false, null,
+        OptSettings.current(), null).entries;
   }
 
   private static Map<String, byte[]> compile(
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, trace, requireEntry, recordTargets).entries;
+    return compileFull(paths, trace, requireEntry, recordTargets,
+        OptSettings.current(), null).entries;
   }
 
   /** Full compilation result: JAR entries plus plan-target record inputs. */
@@ -196,24 +509,27 @@ public final class Main {
   }
 
   private static CompileOutcome compileFull(
-      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
+      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets,
+      OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, List.of(), List.of(), trace, requireEntry, recordTargets);
+    return compileFull(paths, List.of(), List.of(), trace, requireEntry, recordTargets, opt, stats);
   }
 
   private static CompileOutcome compileFull(
-      List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets)
+      List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets,
+      OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, bootDirs, List.of(), trace, requireEntry, recordTargets);
+    return compileFull(paths, bootDirs, List.of(), trace, requireEntry, recordTargets, opt, stats);
   }
 
   private static CompileOutcome compileFull(
       List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
-      boolean requireEntry, Path recordTargets)
+      boolean requireEntry, Path recordTargets, OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, bootDirs, cpEntries, trace, requireEntry, recordTargets);
+      return compileProgram(paths, bootDirs, cpEntries, trace, requireEntry, recordTargets,
+          opt, stats);
     } finally {
       end(compiling);
     }
@@ -221,8 +537,11 @@ public final class Main {
 
   private static CompileOutcome compileProgram(
       List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
-      boolean requireEntry, Path recordTargets)
+      boolean requireEntry, Path recordTargets, OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
+    if (opt == null) {
+      opt = OptSettings.current();
+    }
     // Wave 22B: resolve the cross-JAR static worker index before emitting
     // any module: explicit --cp entries first, then the default stored
     // boot links when present. Unresolved callees keep ImportBootstrap.
@@ -248,7 +567,23 @@ public final class Main {
                 .toList();
       }
       for (Path bp : bootFiles) {
-        Doc bd = Reader.read(Files.readAllBytes(bp));
+        Doc read = Reader.read(Files.readAllBytes(bp));
+        // Wave 28B: run the Doc -> Doc optimizer before the program owns
+        // the document. With spec "none"/"" JstgOpt returns the identical
+        // reference (Zero-Pass Byte-Identity); otherwise carryFacts files
+        // the rewritten Doc's own intake via ImportDirectLowering, and the
+        // program map below holds the strong reference through Admission
+        // and Codegen so the WeakDocKey DocMeta stays live.
+        Doc bd;
+        boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
+        try {
+          bd = JstgOpt.run(read, opt.spec, new OptCtx(bootLint, 4));
+        } catch (IllegalArgumentException e) {
+          throw e;
+        } catch (RuntimeException e) {
+          throw new Json.Refused(
+              bp.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
+        }
         // D-121: duplicate boot modules refuse; boot modules occupy the program.
         if (program.containsKey(bd.module())) {
           throw new Json.Refused(bp.getFileName() + ": module " + bd.module() + " given twice");
@@ -259,6 +594,7 @@ public final class Main {
     Map<String, Doc> userProgram = new LinkedHashMap<>();
     Map<String, Path> docPaths = new LinkedHashMap<>();
     Map<String, byte[]> docBytes = new LinkedHashMap<>();
+    Map<String, OptCtx> optCtxByModule = new LinkedHashMap<>();
     for (Path p : paths) {
       Doc d;
       byte[] bytes;
@@ -279,8 +615,23 @@ public final class Main {
       } catch (Json.Refused e) {
         throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
       } catch (StackOverflowError e) {
-        // The reader recurses on expression depth (review AC13, F5): name the input.
+        // The reader and the passes recurse on expression depth: name the input.
         throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
+      }
+      Phase optimizing = trace == null ? null : trace.begin("opt-jstg", input, 0);
+      try {
+        // Wave 28B: same Doc -> Doc seam as boot docs (see above). A
+        // lint or soundness refusal names the module and the offending
+        // pass; an unknown spec propagates for CLI usage (exit 2).
+        OptCtx ctx = opt.newCtx();
+        d = JstgOpt.run(d, opt.spec, ctx);
+        optCtxByModule.put(d.module(), ctx);
+      } catch (IllegalArgumentException e) {
+        throw e;
+      } catch (RuntimeException e) {
+        throw new Json.Refused(p.getFileName() + ": opt " + opt.spec + " refused: " + e.getMessage());
+      } finally {
+        end(optimizing);
       }
       // D-121: a user document collides with any existing boot/user module.
       if (userProgram.put(d.module(), d) != null || program.containsKey(d.module())) {
@@ -289,6 +640,16 @@ public final class Main {
       program.put(d.module(), d);
       docPaths.put(d.module(), p);
       docBytes.put(d.module(), bytes);
+      // Wave 28B: optional optimized-Doc sidecar, outside the --jar.
+      if (opt.emitDir != null) {
+        try {
+          Files.createDirectories(opt.emitDir);
+          Files.write(opt.emitDir.resolve(d.module() + ".opt.jstg.json"),
+              Writer.write(d).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+          throw new Json.Refused(p.getFileName() + ": cannot write --emit-opt-jstg (" + e + ")");
+        }
+      }
     }
     Admission admission;
     Phase admitting = trace == null ? null : trace.begin("admission", "program", 0);
@@ -304,7 +665,7 @@ public final class Main {
       try {
         Map<String, byte[]> emitted =
             compileModule(admission, d, trace, docPaths.get(d.module()), docBytes.get(d.module()),
-                recordTargets == null ? null : targetRows);
+                recordTargets == null ? null : targetRows, optCtxByModule.get(d.module()), stats);
         // Raw unit/module spellings can share a class path even when their
         // module names differ (u/A:B and u:A.B). Refuse before merging bytes.
         Phase merging = trace == null ? null : trace.begin("entry-merge", identity(d), 0);
@@ -660,6 +1021,19 @@ public final class Main {
       Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
       Map<String, List<Map<String, Object>>> targetRows)
       throws Codegen.Failure, Json.Refused {
+    return compileModule(admission, d, trace, docPath, docBytes, targetRows, null, null);
+  }
+
+  /**
+   * Wave 28B: admit and emit one module with its Gate-1 receipt inputs. When
+   * {@code stats} is non-null, the module's {@code JstgOpt} pass counters
+   * (from {@code optCtx}) plus its emitted fast-path worker counts are
+   * recorded; nothing is added to the returned entries (Rule 1).
+   */
+  static Map<String, byte[]> compileModule(
+      Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
+      Map<String, List<Map<String, Object>>> targetRows, OptCtx optCtx, StatsCollector stats)
+      throws Codegen.Failure, Json.Refused {
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
     List<Verdict> order = new ArrayList<>();
@@ -739,6 +1113,19 @@ public final class Main {
         order.set(order.indexOf(v), refused);
         System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
       }
+    }
+    // Wave 28B Gate-1: record the module's opt pass counters and emitted
+    // fast-path worker counts. Never a JAR entry (Rule 1).
+    if (stats != null) {
+      Map<String, Long> workerCounts;
+      try {
+        workerCounts = countEmittedWorkers(cls);
+      } catch (RuntimeException e) {
+        throw new Codegen.Failure(
+            "worker count failed for " + d.module() + ": " + e.getMessage());
+      }
+      stats.recordModule(d.module(), optCtx == null ? new OptCtx(false, 4) : optCtx,
+          workerCounts);
     }
     if (trace != null) {
       // Compiler-owned plan-target record (ADR 0026 seam): the final

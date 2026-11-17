@@ -74,6 +74,18 @@ public final class OptCtx {
   }
 
   /**
+   * Wave 28B Gate-1: every pass with any recorded match, rewrite, or
+   * counter, in first-seen order (callers sort for determinism).
+   */
+  public synchronized java.util.Set<String> passNames() {
+    java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+    out.addAll(matched.keySet());
+    out.addAll(rewritten.keySet());
+    out.addAll(counters.keySet());
+    return out;
+  }
+
+  /**
    * Deterministic stats JSON with sorted keys, ready for Gate 1
    * {@code --stats-json} / {@code META-INF/ghcjvm/lowering-stats.json}.
    */

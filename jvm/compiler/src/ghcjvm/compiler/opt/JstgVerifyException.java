@@ -6,6 +6,8 @@ package ghcjvm.compiler.opt;
  * carrying the exact binding/expression path of the violation.
  */
 public final class JstgVerifyException extends IllegalStateException {
+  private static final long serialVersionUID = 1L;
+
   /** The binding/expression path where verification failed. */
   private final String path;
 

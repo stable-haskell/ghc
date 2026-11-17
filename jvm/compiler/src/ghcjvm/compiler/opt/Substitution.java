@@ -181,15 +181,25 @@ final class Substitution {
   private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub, Set<String> shadowed) {
     if (rhs instanceof Closure c) {
       List<Ident> free = new ArrayList<>();
+      Set<String> seenFree = new HashSet<>();
       for (Ident f : c.free()) {
+        Ident keep;
         if (!shadowed.contains(f.key()) && sub.containsKey(f.key())) {
           Arg r = sub.get(f.key());
-          if (!(r instanceof VarArg v)) {
+          if (r instanceof LitArg) {
+            keep = null;
+          } else if (r instanceof VarArg v) {
+            // Top-level/external bindings resolve via module scope and are
+            // forbidden in closure.free() by Admission.funValueCapacity.
+            keep = v.id().isLocal() ? v.id() : null;
+          } else {
             return null;
           }
-          free.add(v.id());
         } else {
-          free.add(f);
+          keep = f;
+        }
+        if (keep != null && seenFree.add(keep.key())) {
+          free.add(keep);
         }
       }
       Set<String> inner = new HashSet<>(shadowed);

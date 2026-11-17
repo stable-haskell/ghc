@@ -893,7 +893,9 @@ class FullBackendDriver:
 
         compiler_opts: list[str] = []
         for tok in shlex.split(os.environ.get("GHC_JVM_COMPILER_JAVA_OPTS", "")):
-            if not tok.startswith(("-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-X")):
+            if not tok.startswith((
+                "-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-Dghcjvm.opt.", "-X",
+            )):
                 raise CompileRefused(
                     f"GHC_JVM_COMPILER_JAVA_OPTS refuses unsafe flag: {tok!r}"
                 )
@@ -968,16 +970,27 @@ class FullBackendDriver:
             raise CompileFailed("batch driver exited (EOF on stdout)")
         return line
 
-    def compile(self, test_id: str, jstg: list[Path], out_jar: Path) -> dict:
+    def compile(
+        self,
+        test_id: str,
+        jstg: list[Path],
+        out_jar: Path,
+        *,
+        stats_json: Path | None = None,
+    ) -> dict:
         import json
         import subprocess
 
         if self._proc is None or self._proc.stdin is None:
             raise CompileFailed("batch driver is not running")
-        request = json.dumps(
-            {"id": test_id, "jstg": [str(p) for p in jstg],
-             "out": str(out_jar)}
-        )
+        payload: dict[str, object] = {
+            "id": test_id,
+            "jstg": [str(p) for p in jstg],
+            "out": str(out_jar),
+        }
+        if stats_json is not None:
+            payload["stats_json"] = str(stats_json)
+        request = json.dumps(payload)
         lock = self._lock
         if lock is not None:
             lock.acquire()

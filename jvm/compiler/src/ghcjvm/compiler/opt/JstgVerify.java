@@ -115,29 +115,27 @@ public final class JstgVerify {
       if (doc.externals() != null) {
         ext.addAll(doc.externals().keySet());
       }
-      Map<String, String> scope = new HashMap<>();
-      for (String k : top) {
-        scope.put(k, "top-level");
-      }
-      for (String k : ext) {
-        scope.putIfAbsent(k, "external");
-      }
       i = 0;
       for (Item item : doc.bindings()) {
         path.addLast("bindings[" + i + "]");
         if (item instanceof BindGroup g) {
-          checkTopGroup(g, scope);
+          checkTopGroup(g);
         }
         path.removeLast();
         i++;
       }
     }
 
-    private void checkTopGroup(BindGroup g, Map<String, String> scope) {
+    private boolean isTopOrExt(String key) {
+      return top.contains(key) || ext.contains(key);
+    }
+
+    private void checkTopGroup(BindGroup g) {
+      Set<String> gKeys = groupKeys(g);
       int j = 0;
       for (Bind b : g.binds()) {
         path.addLast("bind[" + j + "]#" + pretty(b.binder()));
-        checkRhs(b.rhs(), scope, groupKeys(g), "top-level");
+        checkRhs(b.rhs(), Map.of(), gKeys, "top-level");
         path.removeLast();
         j++;
       }
@@ -151,14 +149,21 @@ public final class JstgVerify {
       return keys;
     }
 
-    /** Scope for a closure RHS body: outer + free + args. */
+    /** Local scope for a closure RHS body: outer locals + free + args (top/ext checked separately). */
     private void checkRhs(Rhs rhs, Map<String, String> outer, Set<String> group, String where) {
       if (rhs instanceof Closure c) {
         path.addLast("closure");
         Map<String, String> scope = new HashMap<>(outer);
+        Set<String> seenFree = new HashSet<>();
         for (Ident f : c.free()) {
           requireIdent(f, "free");
           String key = f.key();
+          if (!f.isLocal()) {
+            fail("non-local free variable " + key + " in " + where + " closure");
+          }
+          if (!seenFree.add(key)) {
+            fail("duplicate free variable " + key + " in " + where + " closure");
+          }
           if (!scope.containsKey(key) && (group == null || !group.contains(key))) {
             fail("free variable " + key + " of " + where + " closure is not bound");
           }
@@ -178,13 +183,16 @@ public final class JstgVerify {
         path.removeLast();
         path.removeLast();
       } else if (rhs instanceof ConRhs c) {
-        Map<String, String> scope = new HashMap<>(outer);
-        if (group != null) {
+        // Top-level group keys are already in top; only local LetRec ConRhs needs group keys.
+        if (group == null || group.isEmpty() || "top-level".equals(where)) {
+          checkConArgs(c.args(), outer);
+        } else {
+          Map<String, String> scope = new HashMap<>(outer);
           for (String k : group) {
             scope.putIfAbsent(k, "group");
           }
+          checkConArgs(c.args(), scope);
         }
-        checkConArgs(c.args(), scope);
       } else if (rhs == null) {
         fail("null rhs in " + where + " binding");
       } else {
@@ -221,7 +229,7 @@ public final class JstgVerify {
       }
     }
 
-    /**
+    /*
      * Walk {@code e}; {@code inner} accumulates keys declared inside the
      * closure under analysis. References that resolve to neither
      * {@code inner}, {@code free}, top-level, nor externals are outer
@@ -375,6 +383,7 @@ public final class JstgVerify {
           requireBinder(b.binder());
           with.putIfAbsent(b.binder().id().key(), "let");
         }
+        Set<String> gKeys = l.rec() ? groupKeysOf(l.binds()) : null;
         int j = 0;
         for (Bind b : l.binds()) {
           path.addLast("letbind[" + j + "]#" + pretty(b.binder()));
@@ -382,7 +391,7 @@ public final class JstgVerify {
           // group siblings are mutually visible (free entries and bodies
           // may name them; verified against the corpus).
           Map<String, String> rhsScope = l.rec() ? with : scope;
-          checkRhs(b.rhs(), rhsScope, l.rec() ? groupKeysOf(l.binds()) : null, "local");
+          checkRhs(b.rhs(), rhsScope, gKeys, "local");
           path.removeLast();
           j++;
         }
@@ -450,7 +459,7 @@ public final class JstgVerify {
     }
 
     private void needBound(String key, Map<String, String> scope, String what) {
-      if (!scope.containsKey(key)) {
+      if (!scope.containsKey(key) && !isTopOrExt(key)) {
         fail("unbound " + what);
       }
     }

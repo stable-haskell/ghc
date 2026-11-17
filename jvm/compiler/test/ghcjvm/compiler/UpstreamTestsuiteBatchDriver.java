@@ -2,6 +2,8 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.opt.JstgOpt;
+import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.rts.Json;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -212,6 +214,7 @@ public final class UpstreamTestsuiteBatchDriver {
     String id;
     List<String> jstg = new ArrayList<>();
     String out;
+    String statsJson;
     boolean quit;
     boolean compileOnly;
   }
@@ -252,6 +255,8 @@ public final class UpstreamTestsuiteBatchDriver {
           r.id = value;
         } else if (key.equals("out")) {
           r.out = value;
+        } else if (key.equals("stats_json")) {
+          r.statsJson = value;
         } else if (key.equals("cmd") && value.equals("quit")) {
           r.quit = true;
         }
@@ -375,12 +380,15 @@ public final class UpstreamTestsuiteBatchDriver {
       fatal("repo root not found (no ancestor carries tests/boot-closure-services + Makefile)");
       return;
     }
+    Path cwd = Path.of("").toAbsolutePath();
     Path prefix = installPrefix();
     Path bootJar =
         bootJarArg != null
             ? bootJarArg
             : firstPresent(
                 root.resolve(".build/boot-archive/boot-archive.jar"),
+                cwd.resolve(".build/boot-archive/boot-archive.jar"),
+                prefix == null ? null : prefix.resolve("boot-archive.jar"),
                 prefix == null ? null : prefix.resolve("share/ghc-jvm/boot-archive.jar"));
     if (bootJar == null) {
       fatal("boot-archive.jar not found under .build/boot-archive"
@@ -462,17 +470,19 @@ public final class UpstreamTestsuiteBatchDriver {
         firstPresent(
             root.resolve(".build/boot-archive/frontend/bin/ghc-jvm-frontend"),
             root.resolve(".build/frontend/bin/ghc-jvm-frontend"),
+            cwd.resolve(".build/boot-archive/frontend/bin/ghc-jvm-frontend"),
+            cwd.resolve(".build/frontend/bin/ghc-jvm-frontend"),
             prefix == null
                 ? null
                 : prefix.resolve("libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"));
-    Path rtsJar = root.resolve(".build/jvm/ghc-jvm-rts.jar");
-    if (!Files.isRegularFile(rtsJar)) {
-      rtsJar = null;
-    }
-    Path bcJar = root.resolve(".build/deps/bcprov-jdk18on-1.83.jar");
-    if (!Files.isRegularFile(bcJar)) {
-      bcJar = null;
-    }
+    Path rtsJar =
+        firstPresent(
+            root.resolve(".build/jvm/ghc-jvm-rts.jar"),
+            cwd.resolve(".build/jvm/ghc-jvm-rts.jar"));
+    Path bcJar =
+        firstPresent(
+            root.resolve(".build/deps/bcprov-jdk18on-1.83.jar"),
+            cwd.resolve(".build/deps/bcprov-jdk18on-1.83.jar"));
     Path prefixGuess = bootJar.getParent();
     for (int k = 0; k < 2 && prefixGuess != null && prefixGuess.getParent() != null; k++) {
       prefixGuess = prefixGuess.getParent();
@@ -501,6 +511,8 @@ public final class UpstreamTestsuiteBatchDriver {
     Map<Path, Doc> bootDocByPath = new LinkedHashMap<>();
     List<Path> allBoot = new ArrayList<>(baseDocs);
     allBoot.addAll(closureDocs);
+    Main.OptSettings bootOpt = Main.OptSettings.current();
+    boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
     for (Path p : allBoot) {
       byte[] bytes;
       try {
@@ -512,7 +524,8 @@ public final class UpstreamTestsuiteBatchDriver {
       Doc d;
       try {
         d = Reader.read(bytes);
-      } catch (Json.Refused e) {
+        d = JstgOpt.run(d, bootOpt.spec, new OptCtx(bootLint, 4));
+      } catch (Json.Refused | RuntimeException e) {
         fatal("boot doc refused " + p.getFileName() + ": " + e.getMessage());
         return;
       }
@@ -1548,6 +1561,9 @@ public final class UpstreamTestsuiteBatchDriver {
 
   static String handle(Request req, Map<String, Doc> frozen, Admission frozenAdmission,
       Map<String, byte[]> shared, PruneIndex prune) {
+    Main.OptSettings opt = Main.OptSettings.current();
+    Main.StatsCollector stats = req.statsJson == null ? null : new Main.StatsCollector();
+    Map<String, OptCtx> optCtxByModule = new LinkedHashMap<>();
     Map<String, byte[]> testBytes = new LinkedHashMap<>();
     Map<String, Doc> testDocs = new LinkedHashMap<>();
     Map<String, Path> testPaths = new LinkedHashMap<>();
@@ -1569,10 +1585,20 @@ public final class UpstreamTestsuiteBatchDriver {
             p.getFileName() + ": " + oneLine(String.valueOf(e.getMessage())), modules, List.of(),
             null);
       }
+      OptCtx ctx = opt.newCtx();
+      try {
+        d = JstgOpt.run(d, opt.spec, ctx);
+      } catch (RuntimeException e) {
+        return result(req.id, "admission-refused",
+            p.getFileName() + ": opt " + opt.spec + " refused: "
+                + oneLine(String.valueOf(e.getMessage())),
+            modules, List.of(), null);
+      }
       if (frozen.containsKey(d.module()) || testDocs.containsKey(d.module())) {
         return result(req.id, "admission-refused", "module " + d.module() + " given twice",
             modules, List.of(), null);
       }
+      optCtxByModule.put(d.module(), ctx);
       testBytes.put(d.module(), bytes);
       testDocs.put(d.module(), d);
       testPaths.put(d.module(), p);
@@ -1591,7 +1617,7 @@ public final class UpstreamTestsuiteBatchDriver {
         }
         Map<String, byte[]> one =
             Main.compileModule(admission, e.getValue(), null, docPath, testBytes.get(e.getKey()),
-                null);
+                null, optCtxByModule.get(e.getKey()), stats);
         for (Map.Entry<String, byte[]> en : one.entrySet()) {
           if (emitted.containsKey(en.getKey())) {
             return result(req.id, "admission-refused",
@@ -1617,6 +1643,18 @@ public final class UpstreamTestsuiteBatchDriver {
       // failure; it must never kill the batch JVM.
       return result(req.id, "codegen-failed", oneLine(e.toString()), modules,
           List.of(), null);
+    }
+    if (stats != null && req.statsJson != null) {
+      try {
+        Path sp = Path.of(req.statsJson);
+        if (sp.getParent() != null) {
+          Files.createDirectories(sp.getParent());
+        }
+        Files.writeString(sp, stats.renderJson(), StandardCharsets.UTF_8);
+      } catch (IOException e) {
+        return result(req.id, "io-error", "cannot write stats_json: " + oneLine(e.toString()),
+            modules, List.of(), null);
+      }
     }
     List<String> refused = new ArrayList<>();
     for (Map.Entry<String, byte[]> e : emitted.entrySet()) {

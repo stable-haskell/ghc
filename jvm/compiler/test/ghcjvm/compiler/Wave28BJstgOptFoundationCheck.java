@@ -94,13 +94,16 @@ public final class Wave28BJstgOptFoundationCheck {
 
   public static void main(String[] args) throws Exception {
     // -Dw28b.only=<stage> runs one stage (corpus, zero, neg, facts23,
-    // lift, peephole); default runs everything.
+    // lift, peephole, zeroJar, sweep207); default runs everything.
     String only = System.getProperty("w28b.only", "all");
     if (only.equals("all") || only.equals("corpus")) {
       corpusRoundTripAndVerify();
     }
     if (only.equals("all") || only.equals("zero")) {
       zeroPassIdentity();
+    }
+    if (only.equals("all") || only.equals("zeroJar")) {
+      checkZeroPassByteIdentity();
     }
     if (only.equals("all") || only.equals("neg")) {
       verifyNegativesAndAttribution();
@@ -113,6 +116,9 @@ public final class Wave28BJstgOptFoundationCheck {
     }
     if (only.equals("all") || only.equals("peephole")) {
       peepholeExec();
+    }
+    if (only.equals("all") || only.equals("sweep207")) {
+      defaultPipelineBootSweep();
     }
     System.out.println("w28b: ALL " + passed + " checks passed "
         + "(corpusValid=" + corpusValid + " corpusOpt=" + corpusOpt
@@ -970,5 +976,296 @@ public final class Wave28BJstgOptFoundationCheck {
     f.next = info;
     runToDone(f);
     return f.w[0];
+  }
+
+  // --------------------------------- Wave 28AB: zero-pass JAR byte-identity
+
+  /**
+   * Resolve the build root for real-module stages: {@code $BUILD_ROOT},
+   * then {@code -Dghcjvm.buildRoot}, then a repo-local {@code .build-local}
+   * or {@code .build} directory, then the legacy absolute path.
+   */
+  static Path resolveBuildRoot() {
+    String env = System.getenv("BUILD_ROOT");
+    if (env != null && !env.isEmpty() && Files.isDirectory(Paths.get(env))) {
+      return Paths.get(env);
+    }
+    String prop = System.getProperty("ghcjvm.buildRoot");
+    if (prop != null && !prop.isEmpty() && Files.isDirectory(Paths.get(prop))) {
+      return Paths.get(prop);
+    }
+    for (String cand : List.of(".build-local", ".build")) {
+      if (Files.isDirectory(Paths.get(cand))) {
+        return Paths.get(cand);
+      }
+    }
+    return Paths.get(BUILD);
+  }
+
+  /** The boot-archive docs directory under the resolved build root. */
+  static Path bootDocsDir() {
+    Path direct = resolveBuildRoot().resolve("boot-archive").resolve("docs");
+    if (Files.isDirectory(direct)) {
+      return direct;
+    }
+    // Legacy absolute layout (see BUILD).
+    Path legacy = Paths.get(BUILD).resolve("boot-archive").resolve("docs");
+    if (Files.isDirectory(legacy)) {
+      return legacy;
+    }
+    return direct;
+  }
+
+  private static List<Path> sortedBootDocs() throws Exception {
+    Path dir = bootDocsDir();
+    if (!Files.isDirectory(dir)) {
+      fail("zeroJar-boot-docs-missing", "no boot-archive docs at " + dir);
+    }
+    try (Stream<Path> s = Files.list(dir)) {
+      return s.filter(p -> p.getFileName().toString().endsWith(".jstg.json")).sorted().toList();
+    }
+  }
+
+  /** Run the real {@code Main} CLI in-process and return the JAR bytes. */
+  private static byte[] mainJar(List<String> extraFlags, List<Path> docs, Path work, String name)
+      throws Exception {
+    Path out = work.resolve(name);
+    List<String> argv = new ArrayList<>(extraFlags);
+    argv.add("--jar");
+    argv.add(out.toString());
+    for (Path d : docs) {
+      argv.add(d.toString());
+    }
+    int status = Main.run(argv.toArray(new String[0]));
+    check("zeroJar-main-exit-0-" + name, status == 0, "status=" + status);
+    return Files.readAllBytes(out);
+  }
+
+  /**
+   * Baseline jar with no {@code JstgOpt} at all: the same
+   * Reader/Admission/{@link Main#compileModule} path {@code Main.run}
+   * takes, minus the optimizer (including its F4 refusal tolerance, so
+   * cross-module references missing from a partial program refuse exactly
+   * like the CLI legs do).
+   */
+  private static byte[] directJar(List<Path> docs, Path work, String name) throws Exception {
+    Map<String, Doc> program = new LinkedHashMap<>();
+    for (Path p : docs) {
+      Doc d = Reader.read(Files.readAllBytes(p));
+      if (program.put(d.module(), d) != null) {
+        throw new IllegalStateException("duplicate module " + d.module());
+      }
+    }
+    Main.agree(program);
+    Admission admission = Admission.forFrozenProgram(program);
+    Map<String, byte[]> entries = new java.util.TreeMap<>();
+    for (Doc d : program.values()) {
+      entries.putAll(Main.compileModule(admission, d, null, null, null, null));
+    }
+    Path out = work.resolve(name);
+    Main.writeJar(out, entries);
+    return Files.readAllBytes(out);
+  }
+
+  private static void withProperty(String key, String value, RunnableWithException body)
+      throws Exception {
+    String prev = System.getProperty(key);
+    if (value == null) {
+      System.clearProperty(key);
+    } else {
+      System.setProperty(key, value);
+    }
+    try {
+      body.run();
+    } finally {
+      if (prev == null) {
+        System.clearProperty(key);
+      } else {
+        System.setProperty(key, prev);
+      }
+    }
+  }
+
+  private interface RunnableWithException {
+    void run() throws Exception;
+  }
+
+  /**
+   * Wave 28B Rule 1: {@code Main.run --opt-jstg=none} emits 100%
+   * byte-identical {@code .jar} bytes to compiling without {@code JstgOpt}
+   * across real {@code boot-archive} modules — three ways (CLI flag,
+   * property path, and the direct no-opt baseline) plus a multi-module
+   * program jar, with no optimizer sidecar entries in any jar.
+   */
+  private static void checkZeroPassByteIdentity() throws Exception {
+    List<Path> all = sortedBootDocs();
+    check("zeroJar-has-boot-modules", all.size() >= 100, "found " + all.size());
+    // Prefer the named modules from the task text when present.
+    List<String> preferred = List.of("GHC.Base", "GHC.List", "Data.Either",
+        "GHC.Maybe", "Prelude", "GHC.Internal.Base");
+    Map<String, Path> byModule = new LinkedHashMap<>();
+    for (Path p : all) {
+      try {
+        Doc d = Reader.read(Files.readAllBytes(p));
+        byModule.putIfAbsent(d.module(), p);
+      } catch (Json.Refused | IllegalStateException e) {
+        // Skip unreadable fixtures; the corpus stage covers them.
+      }
+    }
+    List<Path> picked = new ArrayList<>();
+    for (String name : preferred) {
+      if (byModule.containsKey(name) && picked.size() < 6) {
+        picked.add(byModule.get(name));
+      }
+    }
+    for (Path p : all) {
+      if (picked.size() >= 6) {
+        break;
+      }
+      if (!picked.contains(p)) {
+        picked.add(p);
+      }
+    }
+    check("zeroJar-picked-modules", picked.size() >= 3, "picked " + picked.size());
+    Path work = Files.createTempDirectory("w28b-zerojar-");
+    for (Path doc : picked) {
+      String tag = doc.getFileName().toString().replace(".jstg.json", "");
+      byte[] cliNone = mainJar(List.of("--opt-jstg=none"), List.of(doc), work, tag + "-none.jar");
+      final byte[][] propNone = new byte[1][];
+      withProperty("ghcjvm.opt.jstg", "none", () -> {
+        propNone[0] = mainJar(List.of(), List.of(doc), work, tag + "-propnone.jar");
+      });
+      byte[] direct = directJar(List.of(doc), work, tag + "-direct.jar");
+      check("zeroJar-cli-eq-prop-" + tag, java.util.Arrays.equals(cliNone, propNone[0]),
+          "lengths " + cliNone.length + " vs " + propNone[0].length);
+      check("zeroJar-cli-eq-direct-" + tag, java.util.Arrays.equals(cliNone, direct),
+          "lengths " + cliNone.length + " vs " + direct.length);
+      assertNoOptEntries(cliNone, tag);
+    }
+    // Multi-module program jar: CLI none vs property none.
+    byte[] multiCli = mainJar(List.of("--opt-jstg=none"), picked, work, "multi-none.jar");
+    final byte[][] multiProp = new byte[1][];
+    withProperty("ghcjvm.opt.jstg", "none", () -> {
+      multiProp[0] = mainJar(List.of(), picked, work, "multi-propnone.jar");
+    });
+    check("zeroJar-multi-cli-eq-prop", java.util.Arrays.equals(multiCli, multiProp[0]),
+        "lengths " + multiCli.length + " vs " + multiProp[0].length);
+    assertNoOptEntries(multiCli, "multi");
+    ok("zeroJar-byte-identity[" + picked.size() + "-singles+multi]");
+  }
+
+  private static void assertNoOptEntries(byte[] jarBytes, String tag) throws Exception {
+    try (var zin = new java.util.zip.ZipInputStream(
+        new java.io.ByteArrayInputStream(jarBytes))) {
+      java.util.zip.ZipEntry e;
+      while ((e = zin.getNextEntry()) != null) {
+        String n = e.getName();
+        check("zeroJar-no-opt-entry-" + tag + "-" + n,
+            !n.contains(".opt.jstg.json") && !n.contains("lowering-stats")
+                && !n.contains("stats-json"),
+            "unexpected optimizer sidecar in --jar: " + n);
+      }
+    }
+  }
+
+  // ----------------------- Wave 28AB: default-pipeline 207-module sweep
+
+  /**
+   * Wave 28B seam safety: compile all {@code boot-archive} modules through
+   * {@code Main.run} with {@code --opt-jstg=default} and
+   * {@code -Dghcjvm.opt.lint=true}, then {@link Loader#check} every emitted
+   * class and assert every rewritten doc kept its {@code DocMeta} intake
+   * live ({@code ImportDirectLowering.docVersion} non-null, so
+   * {@code ImportBootstrap} linking and 2.3-draft {@code OptFacts} survive
+   * the {@code Doc -> Doc} rewrite).
+   */
+  private static void defaultPipelineBootSweep() throws Exception {
+    List<Path> all = sortedBootDocs();
+    check("sweep207-has-boot-modules", all.size() == 207, "found " + all.size());
+    Path work = Files.createTempDirectory("w28b-sweep207-");
+    Path outJar = work.resolve("boot-default.jar");
+    List<String> argv = new ArrayList<>();
+    argv.add("--opt-jstg=default");
+    argv.add("--jar");
+    argv.add(outJar.toString());
+    for (Path p : all) {
+      argv.add(p.toString());
+    }
+    final int[] status = new int[1];
+    withProperty("ghcjvm.allowUserFfi", "true", () -> {
+      withProperty("ghcjvm.opt.lint", "true", () -> {
+        status[0] = Main.run(argv.toArray(new String[0]));
+      });
+    });
+    check("sweep207-main-exit-0", status[0] == 0, "status=" + status[0]);
+    // Loader.check every emitted class and verify zero unbound-free or
+    // unexpected binding refusals across all 207 link manifests.
+    int classes = 0;
+    int linkJsons = 0;
+    int refusedBindings = 0;
+    List<String> loaderFailures = new ArrayList<>();
+    List<String> unboundRefusals = new ArrayList<>();
+    try (var jf = new java.util.jar.JarFile(outJar.toFile())) {
+      var entries = jf.entries();
+      while (entries.hasMoreElements()) {
+        var e = entries.nextElement();
+        if (e.getName().endsWith(".link.json")) {
+          linkJsons++;
+          String manifest = new String(jf.getInputStream(e).readAllBytes(), StandardCharsets.UTF_8);
+          String[] segs = manifest.split("\"kind\":\"refused\"");
+          refusedBindings += segs.length - 1;
+          if (manifest.contains("is not bound")) {
+            unboundRefusals.add(e.getName());
+          }
+        }
+        if (!e.getName().endsWith(".class")) {
+          continue;
+        }
+        byte[] bytes = jf.getInputStream(e).readAllBytes();
+        String internal = ClassFile.of().parse(bytes).thisClass().asInternalName();
+        try {
+          Loader.check(internal, internal, bytes);
+          classes++;
+        } catch (Loader.Rejected rej) {
+          if (loaderFailures.size() < 10) {
+            loaderFailures.add(e.getName() + ": " + rej);
+          }
+        }
+      }
+    }
+    if (!loaderFailures.isEmpty()) {
+      fail("sweep207-loader-check", String.join(" || ", loaderFailures));
+    }
+    if (!unboundRefusals.isEmpty()) {
+      fail("sweep207-no-unbound-refusals", String.join(", ", unboundRefusals));
+    }
+    // Baseline boot-archive under allowUserFfi=true has exactly 14 known
+    // low-level refusals (documented in UpstreamTestsuiteBatchDriver);
+    // JstgOpt must never increase refused bindings.
+    check("sweep207-no-new-refusals", refusedBindings <= 14,
+        "refusedBindings=" + refusedBindings + " (expected <= 14)");
+    // One manifest per module; class count covers the 207 module classes
+    // (plus any opt-in wide-con companions, never fewer).
+    check("sweep207-manifests-207", linkJsons == 207, "linkJsons=" + linkJsons);
+    check("sweep207-loader-clean-" + classes, classes >= 207, "classes=" + classes);
+    // DocMeta liveness across the rewrite, per module.
+    int withVersion = 0;
+    List<String> metaFailures = new ArrayList<>();
+    for (Path p : all) {
+      Doc pre = Reader.read(Files.readAllBytes(p));
+      OptCtx ctx = new OptCtx(true, 4);
+      Doc post = JstgOpt.run(pre, "default", ctx);
+      String version = ImportDirectLowering.docVersion(post);
+      if (version != null) {
+        withVersion++;
+      } else if (metaFailures.size() < 10) {
+        metaFailures.add(p.getFileName() + ": docVersion null after default opt");
+      }
+    }
+    if (!metaFailures.isEmpty()) {
+      fail("sweep207-docmeta-live", String.join(" || ", metaFailures));
+    }
+    check("sweep207-docmeta-live-207", withVersion == 207, "live=" + withVersion);
+    ok("sweep207-default-lint-loader[" + classes + "]-docmeta[" + withVersion + "]");
   }
 }

@@ -4885,7 +4885,12 @@ final class JvmDirectWorkerLowering {
         for (int i = 0; i < datas.size(); i++) {
           Alt a = datas.get(i);
           loadLocal(t);
-          m.cb.invokevirtual(Codegen.CD_CON, "tag", MT_CON_TAG);
+          // Wave 28A: monomorphic Con.info + Info.tag two-load chase (mirrors
+          // PureWorkerLowering). Never a virtual Con.tag() call, so a CaseE
+          // over >= 3 Con subclasses (C0/R1/R2/...) cannot trigger HotSpot
+          // C2 TypeProfileWidth=2 megamorphism at this dispatch.
+          m.cb.getfield(Codegen.CD_CON, "info", Codegen.CD_INFO);
+          m.cb.getfield(CD_INFO, "tag", CD_int);
           m.cb.ldc(ctx.conTag(a.con().key()));
           if (i + 1 < datas.size()) {
             // W24: non-last alternatives fall through to the next probe.

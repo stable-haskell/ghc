@@ -1133,6 +1133,7 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
             or flag.startswith(
                 (
                     "-Dghcjvm.codegen.",
+                    "-Dghcjvm.opt.",
                     "-Dghcjvm.rts.",
                     "-Dghcjvm.tracejit",
                     "-Dghcjvm.loader.",

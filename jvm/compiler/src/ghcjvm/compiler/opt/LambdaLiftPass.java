@@ -67,6 +67,9 @@ public final class LambdaLiftPass implements JstgPass {
   /** Top-level groups floated while rewriting the current top-level group. */
   private List<BindGroup> floated;
 
+  /** Top-level binding/external binder table (read-only during traversal). */
+  private Map<String, Binder> topScope;
+
   /** Top-level binding/string/external keys plus already-floated keys. */
   private Set<String> takenTop;
 
@@ -100,6 +103,7 @@ public final class LambdaLiftPass implements JstgPass {
         scope.putIfAbsent(e.getKey(), new Binder(e.getValue().id(), reps, false));
       }
     }
+    topScope = scope;
     takenTop = new HashSet<>(scope.keySet());
     unit = doc.unit();
     module = doc.module();
@@ -109,7 +113,7 @@ public final class LambdaLiftPass implements JstgPass {
         floated = new ArrayList<>();
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          binds.add(liftBind(ctx, b, scope));
+          binds.add(liftBind(ctx, b));
         }
         items.addAll(floated);
         floated = null;
@@ -118,6 +122,7 @@ public final class LambdaLiftPass implements JstgPass {
         items.add(item);
       }
     }
+    topScope = null;
     takenTop = null;
     unit = null;
     module = null;
@@ -125,13 +130,15 @@ public final class LambdaLiftPass implements JstgPass {
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
-  private Bind liftBind(OptCtx ctx, Bind b, Map<String, Binder> scope) {
+  private Bind liftBind(OptCtx ctx, Bind b) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
-    Map<String, Binder> inner = new HashMap<>(scope);
+    Map<String, Binder> inner = new HashMap<>();
     for (Ident f : c.free()) {
-      inner.putIfAbsent(f.key(), null);
+      if (topScope == null || !topScope.containsKey(f.key())) {
+        inner.putIfAbsent(f.key(), null);
+      }
     }
     for (Binder a : c.args()) {
       inner.put(a.id().key(), a);
@@ -266,7 +273,9 @@ public final class LambdaLiftPass implements JstgPass {
     }
     taken.add(fKey);
     for (Ident f : liftFree) {
-      Binder outer = info.get(f.key());
+      Binder outer = info.containsKey(f.key())
+          ? info.get(f.key())
+          : (topScope == null ? null : topScope.get(f.key()));
       List<ghcjvm.compiler.Jstg.Rep> reps =
           outer == null || outer.reps() == null ? List.of(ghcjvm.compiler.Jstg.Rep.LIFTED)
               : outer.reps();
@@ -560,7 +569,7 @@ public final class LambdaLiftPass implements JstgPass {
     }
     Map<String, Ident> need = new LinkedHashMap<>();
     for (Ident id : inserted) {
-      if (id != null) {
+      if (id != null && id.isLocal()) {
         need.putIfAbsent(id.key(), id);
       }
     }
@@ -697,7 +706,8 @@ public final class LambdaLiftPass implements JstgPass {
       m.put("ns", "v");
       m.put("ord", ord);
       Ident id = new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
-      if (!taken.contains(id.key()) && !scope.containsKey(id.key())) {
+      if (!taken.contains(id.key()) && !scope.containsKey(id.key())
+          && (takenTop == null || !takenTop.contains(id.key()))) {
         freshSeq += i + 1;
         return id;
       }

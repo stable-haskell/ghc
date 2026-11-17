@@ -7,6 +7,8 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.StringItem;
+import ghcjvm.compiler.opt.JstgOpt;
+import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.compiler.prune.CanonicalJson;
 import ghcjvm.compiler.prune.PruneError;
 import ghcjvm.rts.Abi;
@@ -240,9 +242,14 @@ public final class SelfHostedBootstrapDriver {
       List<Path> allDocs = new ArrayList<>(bootDocs.size() + selfDocs.size());
       allDocs.addAll(bootDocs);
       allDocs.addAll(selfDocs);
+      Main.OptSettings bootOpt = Main.OptSettings.current();
+      boolean bootLint = "true".equalsIgnoreCase(System.getProperty("ghcjvm.opt.lint"));
+      java.util.Set<Path> selfSet = new java.util.HashSet<>(selfDocs);
       for (Path p : allDocs) {
         byte[] bytes = Files.readAllBytes(p);
         Doc d = Reader.read(bytes);
+        d = JstgOpt.run(d, bootOpt.spec,
+            selfSet.contains(p) ? bootOpt.newCtx() : new OptCtx(bootLint, 4));
         if (program.put(d.module(), d) != null) {
           throw new IllegalStateException("duplicate module in bootstrap program: " + d.module());
         }

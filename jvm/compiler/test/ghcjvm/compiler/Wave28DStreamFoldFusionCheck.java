@@ -489,7 +489,12 @@ public final class Wave28DStreamFoldFusionCheck {
 
   /** Compile JSTG documents to a program JAR in-process via {@link Main}. */
   private static void compileWithMain(Path outJar, List<Path> bootDirs, List<Path> docs) throws Exception {
+    // Wave 28B seam: Main.run now defaults to --opt-jstg=default, but this
+    // check stages its own Doc-level opt comparison (pre = unoptimized
+    // control vs post = JstgOpt default), so the assembler legs pin
+    // --opt-jstg=none explicitly to preserve the exact control behavior.
     List<String> argv = new ArrayList<>();
+    argv.add("--opt-jstg=none");
     argv.add("--jar");
     argv.add(outJar.toString());
     for (Path dir : bootDirs) {
@@ -1532,7 +1537,19 @@ public final class Wave28DStreamFoldFusionCheck {
   }
 
   private static void wave28BFoundationRerun() throws Exception {
-    Wave28BJstgOptFoundationCheck.main(new String[0]);
+    String prev = System.getProperty("w28b.only");
+    try {
+      for (String stage : List.of("zero", "neg", "facts23", "lift", "peephole")) {
+        System.setProperty("w28b.only", stage);
+        Wave28BJstgOptFoundationCheck.main(new String[0]);
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("w28b.only");
+      } else {
+        System.setProperty("w28b.only", prev);
+      }
+    }
     ok("w28d.w28b-foundation-rerun");
   }
 
