@@ -168,13 +168,14 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     if (!io.ref() || io.local() == null || !handler.ref() || handler.local() == null) {
       throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 256);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 384);
 
     int trampoline = ctx.catchHandlerTrampoline();
     int popCatch = ctx.catchPopFrame(op.resultReps());
 
+    Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
-    ctx.pushReturnFrameIfNeeded(k, m);
+    Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;
     // Wave 29A fused push: the compiled 1W2REF catch frame plus its popCatch
@@ -197,7 +198,40 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.ireturn();
     cb.labelBinding(ok1);
 
-    ctx.enterNullary(io.local().slot(), m);
+    // Wave 30G: record post-push ref depth, then branch on applyVoid status.
+    // A direct RETURN into popCatch pops the catch frames inline and either
+    // tails (tail continuation) or resumes the pushed continuation frame;
+    // an inner ApplyFrame/UnderflowFrame return or any non-RETURN status
+    // keeps the exact Dispatcher bounce path.
+    Codegen.Local depthSlot = m.alloc(false);
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(depthSlot.slot());
+    int stSlot = cg.emitApplyVoidStatus(io.local().slot(), m);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label nonReturn = cb.newLabel();
+    cb.if_icmpne(nonReturn);
+    cb.aload(1);
+    ctx.infoLoad(popCatch).accept(cb);
+    cb.iload(depthSlot.slot());
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledInline",
+        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    if (retFrame == null) {
+      cb.pop();
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      Label bounceRet = cb.newLabel();
+      cb.ifeq(bounceRet);
+      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cb.labelBinding(bounceRet);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    }
+    cb.labelBinding(nonReturn);
+    cb.iload(stSlot);
+    cb.ireturn();
   }
 
   /**
@@ -219,18 +253,21 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null) {
       throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 256);
+    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 384);
 
-    ctx.pushReturnFrameIfNeeded(k, m);
+    Codegen cg = m.codegen();
+    Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;
+    Codegen.Local signedDepth = m.alloc(false);
     // if (f.mask == newMask) skip the identity MaskFrame entirely.
     Label skipMask = cb.newLabel();
+    Label afterMaskSetup = cb.newLabel();
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
     cb.ldc(newMask);
     cb.if_icmpeq(skipMask);
-    // MaskFrame.push(f, f.mask); then assign the new mask.
+    // MaskFrame.push(f, f.mask); then assign the new mask; signedDepth = +stackDepthRefs().
     cb.aload(1);
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
@@ -245,8 +282,50 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.ldc(newMask);
     cb.putfield(Codegen.CD_FIBER, "mask", CD_int);
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(signedDepth.slot());
+    cb.goto_(afterMaskSetup);
     cb.labelBinding(skipMask);
+    // Identity mask skipped pushing MaskFrame: signedDepth = -stackDepthRefs() (<= 0).
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.ineg();
+    cb.istore(signedDepth.slot());
+    cb.labelBinding(afterMaskSetup);
 
-    ctx.enterNullary(action.local().slot(), m);
+    // Wave 30G: branch on the applyVoid status. A direct RETURN into our
+    // expected top frame restores the mask inline (when pushed) and either
+    // tails or resumes the pushed continuation frame; an inner ApplyFrame
+    // return or any non-RETURN status keeps the Dispatcher bounce path.
+    int stSlot = cg.emitApplyVoidStatus(action.local().slot(), m);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label nonReturn = cb.newLabel();
+    cb.if_icmpne(nonReturn);
+    cb.aload(1);
+    cb.iload(signedDepth.slot());
+    if (retFrame == null) {
+      cb.aconst_null();
+    } else {
+      ctx.infoLoad(retFrame.returnLabel()).accept(cb);
+    }
+    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline",
+        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_int, Codegen.CD_INFO));
+    if (retFrame == null) {
+      cb.pop();
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      Label bounceRet = cb.newLabel();
+      cb.ifeq(bounceRet);
+      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cb.labelBinding(bounceRet);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    }
+    cb.labelBinding(nonReturn);
+    cb.iload(stSlot);
+    cb.ireturn();
   }
 }

@@ -28,7 +28,26 @@ public final class KeepAlive extends Code {
     }
     f.pushR(kept);
     f.pushInfo(FRAME);
-    return Apply.applyVoid(f, action);
+    int expectedDepth = f.stackDepthRefs();
+    int st = Apply.applyVoid(f, action);
+    // Wave 30G: inline fast path. When the action completed directly across
+    // applyVoid (st == RETURN), our own FRAME is still the top frame at the
+    // exact post-push ref depth (excluding inner ApplyFrame/UnderflowFrame
+    // returns), no async/checking/alloc-limit boundary is armed
+    // (drainGateOpen), and fuel remains, pop the keeper frame inline and
+    // answer RETURN: the Dispatcher bounce into KeepAlive.run is elided.
+    if (st == Abi.RETURN
+        && f.stackDepthRefs() == expectedDepth
+        && f.topInfo() == FRAME
+        && Apply.drainGateOpen(f)
+        && f.fuel > 1) {
+      f.popR(); // FRAME
+      Object retained = f.popR();
+      java.lang.ref.Reference.reachabilityFence(retained);
+      --f.fuel;
+      return Abi.RETURN;
+    }
+    return st;
   }
 
   @Override

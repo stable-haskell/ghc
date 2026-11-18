@@ -120,6 +120,35 @@ public final class CatchFrame extends Code {
     return true;
   }
 
+  /**
+   * Wave 30G: inline fast-path pop when the guarded action of a compiled
+   * {@code catch#} returned {@link Abi#RETURN} directly across {@code
+   * applyVoid} INTO {@code expectedPopCatch} at {@code expectedDepthRefs}.
+   * If {@code io} returned {@link Abi#RETURN} to an inner frame pushed above
+   * {@code expectedPopCatch} (for example {@code ApplyFrame.voidFrame()} from
+   * an over-saturated call inside {@code io}, or an {@code UnderflowFrame}
+   * after segment spill), leaves the stack untouched and returns false so
+   * {@code Dispatcher.runInner} drives the inner frame first.
+   */
+  public static boolean popCompiledInline(
+      Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
+    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != expectedPopCatch) {
+      return false;
+    }
+    f.popR(); // pop-catch Info
+    f.popR(); // compiledCatch Info
+    f.popR(); // trampoline Info
+    f.popR(); // handler closure
+    f.popW(); // savedMask word
+    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+      f.fuel = 0L;
+      return false;
+    }
+    return isFastOrAllowUserFfi()
+        && !f.checking
+        && --f.fuel > 0;
+  }
+
   @Override
   public int run(int label, Fiber f) {
     return f.fault("RETURN into <catch>");

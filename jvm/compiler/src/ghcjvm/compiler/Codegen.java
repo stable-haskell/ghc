@@ -2813,6 +2813,11 @@ final class Codegen {
       this.known = known;
     }
 
+    /** Wave 30G: the enclosing code generator (for family inline fast paths). */
+    Codegen codegen() {
+      return Codegen.this;
+    }
+
     Local alloc(boolean ref) {
       Local l = new Local(next, ref);
       next += ref ? 1 : 2;
@@ -17468,6 +17473,146 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+  }
+
+  /**
+   * Wave 30G: the non-tail continuation frame pushed by {@link
+   * #pushReturnFrameForInline}, described by its return-block label and
+   * result lane shape for bounded direct or tiny-inline resume.
+   */
+  record PushedReturnFrame(int returnLabel, List<Rep> results) {}
+
+  /**
+   * Wave 30G: emits the exact same reserve + {@code pushW}/{@code pushR} +
+   * {@code pushInfo} bytecode as {@link #pushReturnFrameIfNeeded}, returning
+   * the pushed frame's return-block label and result shape so {@link
+   * #finishInlineReturnFrame} can resume it directly when the guarded action
+   * completes synchronously with {@link Abi#RETURN}. Returns null (pushing
+   * nothing) for a tail continuation.
+   */
+  PushedReturnFrame pushReturnFrameForInline(Cont k, Method m) throws Failure {
+    if (k instanceof Tail) {
+      return null;
+    }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    return new PushedReturnFrame(returnLabel, results);
+  }
+
+  /**
+   * Wave 30G: invokes {@code applyVoid} on the target slot and stores the
+   * integer status in a fresh JVM local, returning its slot. Unlike {@link
+   * #enterNullary} (which unconditionally tails the status), the caller
+   * branches on the status for the direct-completion inline fast path.
+   */
+  int emitApplyVoidStatus(int targetSlot, Method m) {
+    CodeBuilder cb = m.cb;
+    Local st = m.alloc(false);
+    cb.aload(1);
+    cb.aload(targetSlot);
+    indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+    cb.istore(st.slot());
+    return st.slot();
+  }
+
+  /**
+   * Wave 30G: resumes a non-tail continuation after the guarded action
+   * completed synchronously ({@link Abi#RETURN}) and its catch/mask frames
+   * were popped inline. Follows the exact ISO-02b two-tier discipline as
+   * {@link #emitDirectReturnEpilogue}: tiny ({@code <= 8}-node) single-alt
+   * tail continuations pop the frame via {@code Fiber.popFrame} and lower
+   * inline with {@code m.inlineReturnOk = false} (zero nested AST
+   * duplication), while larger or multi-step continuations invoke {@code
+   * this.b<returnLabel>(f)} inside a {@link ghcjvm.rts.Fiber#tryEnterDirect}
+   * / {@code leaveDirect} bracket (O(1) bytecode, bounded Java stack per
+   * INV-STACK-004/005, C2/Graal-inlined). Falls through when {@code
+   * tryEnterDirect} declines so the caller returns {@link Abi#RETURN} cleanly
+   * to {@code Dispatcher.runInner}.
+   */
+  void finishInlineReturnFrame(PushedReturnFrame frame, int stSlot, Cont k, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    if (ImmediateContAndTailLowering.immediateReturnCont()
+        && m.inlineReturnOk
+        && m.next <= 32
+        && k instanceof Scrut s
+        && s.outer() instanceof Tail
+        && ImmediateContAndTailLowering.immediateReturnEligible(
+            s.caseE(), true, frame.results())) {
+      cb.aload(1);
+      infoLoad(frame.returnLabel()).accept(cb);
+      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      Counter c = new Counter();
+      List<Val> rvals = new ArrayList<>();
+      for (Rep r : frame.results()) {
+        if (r.isVoid()) {
+          continue;
+        }
+        Local l = m.alloc(r.isRef());
+        loadParam(cb, l, c);
+        rvals.add(new Val(l, null));
+      }
+      boolean saved = m.inlineReturnOk;
+      m.inlineReturnOk = false;
+      try {
+        deliver(rvals, k, m);
+      } finally {
+        m.inlineReturnOk = saved;
+      }
+      return;
+    }
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
+    Label skipDirect = cb.newLabel();
+    cb.ifeq(skipDirect);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + frame.returnLabel(), MT_BLOCK);
+    cb.istore(stSlot);
+    cb.iload(stSlot);
+    cb.ldc(Abi.BLOCK);
+    Label notBlock = cb.newLabel();
+    cb.if_icmpne(notBlock);
+    cb.iload(stSlot);
+    cb.ireturn();
+    cb.labelBinding(notBlock);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(stSlot);
+    cb.ireturn();
+    cb.labelBinding(skipDirect);
   }
 
   /**

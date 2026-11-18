@@ -22,6 +22,9 @@ package ghcjvm.rts;
 public final class MaskFrame extends Code {
   private MaskFrame() {}
 
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
   private static final MaskFrame CODE = new MaskFrame();
   private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<mask>", 0, 0, 1, 0);
 
@@ -37,6 +40,52 @@ public final class MaskFrame extends Code {
     f.pushW(previousMask);
     f.pushInfo(FRAME);
     return true;
+  }
+
+  /**
+   * Wave 30G: unified inline fast-path completion when the masked/unmasked
+   * action returned {@link Abi#RETURN} directly across {@code applyVoid}.
+   *
+   * <ul>
+   *   <li>When {@code signedDepth > 0}, a {@code MaskFrame} was pushed at
+   *       exact ref-depth {@code signedDepth}; if the action returned to an
+   *       inner frame above {@code FRAME} (e.g. {@code ApplyFrame} or
+   *       {@code UnderflowFrame}), leaves {@code FRAME} on the stack for
+   *       {@code Dispatcher.runInner} and returns false. Otherwise pops
+   *       {@code FRAME} and restores {@code f.mask}.</li>
+   *   <li>When {@code signedDepth <= 0}, {@code f.mask == newMask} skipped
+   *       pushing a {@code MaskFrame}; if {@code expectedSkipTop != null}
+   *       (non-tail continuation frame pushed at {@code -signedDepth}),
+   *       verifies {@code expectedSkipTop} is still at the top of the stack
+   *       before granting inline continuation resume.</li>
+   * </ul>
+   *
+   * <p>Zeroes {@code f.fuel} whenever {@code pollFlags != 0} or
+   * {@code hasPendingAsync()} is armed so even a {@code Tail} unmask inside
+   * a {@code directCall} forces an immediate {@code Dispatcher} bounce and
+   * delivers pending async {@code throwTo} at the exact unmask boundary
+   * (INV-RTS-002).
+   */
+  public static boolean finishInline(Fiber f, int signedDepth, Info expectedSkipTop) {
+    if (signedDepth > 0) {
+      if (f.stackDepthRefs() != signedDepth || f.topInfo() != FRAME) {
+        return false;
+      }
+      f.popR();
+      f.mask = (int) f.popW();
+    } else if (expectedSkipTop != null) {
+      int expectedDepth = -signedDepth;
+      if (f.stackDepthRefs() != expectedDepth || f.topInfo() != expectedSkipTop) {
+        return false;
+      }
+    }
+    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+      f.fuel = 0L;
+      return false;
+    }
+    return FAST_RUNTIME
+        && !f.checking
+        && --f.fuel > 0;
   }
 
   @Override
