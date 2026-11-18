@@ -67,6 +67,7 @@ public final class Wave30DLocalFunDirectAndFlatPapCheck {
       recSingleAndMutual();
       wideShape();
       fallbackVoidThunk();
+      unboxedImportContinueAndInnerReturn();
     } catch (Exception e) {
       FAILURES.add("unexpected exception: " + e);
       e.printStackTrace(System.out);
@@ -703,6 +704,129 @@ public final class Wave30DLocalFunDirectAndFlatPapCheck {
           "repeat polluted entries=" + entries2.size());
     } catch (Throwable t) {
       check("w30d-fallback-thunk", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Regression for nofib {@code real/anna} ({@code ReadTable -> Parser2.$wpaZeroOrMore}):
+   * a cross-module multi-result call inside a local {@code FunPlan} (whose
+   * {@code smallFrame} was enabled in Wave 30D) must encode {@code Abi.CONTINUE}
+   * ({@code 0}) as {@code st + 1} in {@code Fiber.unboxedStatus} so it never
+   * collides with {@code 0} (pure {@code $unboxed} bounce), and must reject an
+   * {@code Abi.RETURN} intended for a callee-pushed inner frame instead of
+   * reading intermediate registers or mis-popping the inner frame.
+   */
+  private static void unboxedImportContinueAndInnerReturn() {
+    try {
+      String u = "w30d_anna_u";
+      String modP = "W30dParser";
+      String modR = "W30dRead";
+      // Hand-register two synthetic cross-module FUNCTION targets in W30dParser:
+      // 1) bounceCont(r0, r1, r2) [3 refs -> fallbackUnboxed03]: pushes an inner
+      //    frame that produces (# 11, 29 #) on resume and returns Abi.CONTINUE (0)
+      //    exactly ONCE; if the caller mistakes Abi.CONTINUE (0) for a pure
+      //    bounce and re-invokes bounceCont, callCount becomes 2 and corrupts!
+      // 2) innerRet(w0, r0): pushes an inner RETURN_POINT frame that transforms
+      //    f.w[0]=5 into (# 100, 7 #) and returns Abi.RETURN (2) intended for
+      //    that inner frame (with f.w[0]=5, f.w[1]=999 garbage).
+      final int[] contCalls = {0};
+      Code pCode = new Code() {
+        final Info finishCont = Info.block(this, 10, Abi.RETURN_POINT,
+            u + "." + modP + ".finishCont", 0, 0, 0, 0);
+        final Info bounceEntry = Info.block(this, 0, Abi.FUNCTION,
+            u + "." + modP + ".bounceCont", 0, 3, 0, 0);
+        final Info finishInner = Info.block(this, 11, Abi.RETURN_POINT,
+            u + "." + modP + ".finishInner", 1, 0, 0, 0);
+        final Info innerEntry = Info.block(this, 1, Abi.FUNCTION,
+            u + "." + modP + ".innerRet", 1, 1, 0, 0);
+        {
+          ghcjvm.rts.ImportBootstrap.register(u, modP, "bounceCont", bounceEntry);
+          ghcjvm.rts.ImportBootstrap.register(u, modP, "innerRet", innerEntry);
+        }
+
+        @Override
+        public int run(int label, Fiber f) {
+          switch (label) {
+            case 0 -> {
+              contCalls[0]++;
+              f.next = finishCont;
+              return Abi.CONTINUE; // 0!
+            }
+            case 10 -> {
+              f.w[0] = 11L + (contCalls[0] - 1) * 1000L;
+              f.w[1] = 29L;
+              return Abi.RETURN;
+            }
+            case 1 -> {
+              if (!f.reserve(0, 1)) {
+                return f.reserveFailed();
+              }
+              f.pushInfo(finishInner);
+              f.w[0] = 5L;
+              f.w[1] = 999L; // garbage if extracted prematurely!
+              return Abi.RETURN; // intended for finishInner, NOT caller!
+            }
+            case 11 -> {
+              f.popR(); // finishInner
+              long v = f.w[0];
+              f.w[0] = v * 20L; // 100
+              f.w[1] = 7L;
+              return Abi.RETURN;
+            }
+            default -> {
+              return f.fault("bad label " + label);
+            }
+          }
+        }
+
+        @Override
+        public Info info(int label) {
+          return label == 0 ? bounceEntry : innerEntry;
+        }
+      };
+      check("w30d-anna-pcode", pCode != null, "pCode init");
+
+      // Test ImportBootstrap.bootstrapUnboxed directly on both targets with a
+      // pushed caller return frame on Fiber, verifying f.unboxedStatus == st + 1
+      // and stack integrity.
+      Info callerRet = Info.block(new Probe("w30d-caller-ret"), 0, Abi.RETURN_POINT,
+          "w30d-caller-ret", 2, 0, 0, 0);
+      Class<?> retWW = Class.forName("ghcjvm.rts.UnboxedRet$RetWW");
+
+      java.lang.invoke.CallSite cs03 = ghcjvm.rts.ImportBootstrap.bootstrapUnboxed(
+          java.lang.invoke.MethodHandles.lookup(), "u03",
+          MethodType.methodType(retWW, Fiber.class, Object.class, Object.class, Object.class),
+          u, modP, "bounceCont", 3);
+      Scheduler sched = new Scheduler(1);
+      Fiber f1 = sched.newFiber(0);
+      f1.reserve(2, 4);
+      f1.pushInfo(callerRet);
+      f1.unboxedStatus = 0;
+      Object c1 = cs03.dynamicInvoker().invoke(f1, sentinel(), sentinel(), sentinel());
+      check("w30d-anna-cont-null", c1 == null, "expected null bounce, got " + c1);
+      check("w30d-anna-cont-encoded", f1.unboxedStatus == Abi.CONTINUE + 1,
+          "expected encoded 1 for Abi.CONTINUE, got " + f1.unboxedStatus);
+      check("w30d-anna-cont-calls", contCalls[0] == 1, "expected 1 call, got " + contCalls[0]);
+
+      java.lang.invoke.CallSite cs11 = ghcjvm.rts.ImportBootstrap.bootstrapUnboxed(
+          java.lang.invoke.MethodHandles.lookup(), "u11",
+          MethodType.methodType(retWW, Fiber.class, long.class, Object.class),
+          u, modP, "innerRet", 2);
+      Fiber f2 = sched.newFiber(0);
+      f2.reserve(2, 4);
+      f2.pushInfo(callerRet);
+      int depthBefore = f2.stackDepthRefs();
+      f2.unboxedStatus = 0;
+      Object c2 = cs11.dynamicInvoker().invoke(f2, 42L, sentinel());
+      check("w30d-anna-inner-null", c2 == null,
+          "inner-frame RETURN must bounce null, got " + c2);
+      check("w30d-anna-inner-encoded", f2.unboxedStatus == Abi.RETURN + 1,
+          "expected encoded " + (Abi.RETURN + 1) + ", got " + f2.unboxedStatus);
+      check("w30d-anna-inner-frame-intact", f2.stackDepthRefs() == depthBefore + 1,
+          "inner frame must remain on stack above callerRet, depth=" + f2.stackDepthRefs());
+      check("w30d-anna-modR", !modR.isEmpty(), "");
+    } catch (Throwable t) {
+      check("w30d-anna-regression", false, String.valueOf(t));
     }
   }
 }

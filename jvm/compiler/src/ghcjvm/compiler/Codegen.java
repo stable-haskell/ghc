@@ -3483,8 +3483,12 @@ final class Codegen {
       clb.withMethodBody("unboxedBounce",
           MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.UnboxedRet"), CD_FIBER, CD_int),
           ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, cb -> {
+            // W30D: encode real Abi statuses as (st + 1) so Abi.CONTINUE (0)
+            // never collides with 0 (retryable pure $unboxed bounce).
             cb.aload(1);
             cb.iload(2);
+            cb.iconst_1();
+            cb.iadd();
             cb.putfield(CD_FIBER, "unboxedStatus", CD_int);
             cb.aconst_null();
             cb.areturn();
@@ -14821,6 +14825,14 @@ final class Codegen {
       throw new Failure("direct-backed $unboxed: lane/shape mismatch");
     }
     m.next = s;
+    Local depth0 = m.alloc(false);
+    Local top0 = m.alloc(true);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(depth0.slot());
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "topInfo", MethodTypeDesc.of(CD_INFO));
+    cb.astore(top0.slot());
     Local st = m.alloc(false);
     cb.aload(0);
     cb.aload(1);
@@ -14832,10 +14844,20 @@ final class Codegen {
     }
     cb.invokevirtual(thisClass, "b" + lab + "$direct", directMt(nw, nr));
     cb.istore(st.slot());
+    Label bounce = cb.newLabel();
     cb.iload(st.slot());
     cb.ldc(Abi.RETURN);
+    cb.if_icmpne(bounce);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.iload(depth0.slot());
+    cb.if_icmpne(bounce);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "topInfo", MethodTypeDesc.of(CD_INFO));
+    cb.aload(top0.slot());
     Label ok = cb.newLabel();
-    cb.if_icmpeq(ok);
+    cb.if_acmpeq(ok);
+    cb.labelBinding(bounce);
     cb.aload(0);
     cb.aload(1);
     cb.iload(st.slot());
@@ -15480,6 +15502,8 @@ final class Codegen {
       m.next += 1;
       cb.aload(1);
       cb.getfield(CD_FIBER, "unboxedStatus", CD_int);
+      cb.iconst_1();
+      cb.isub();
       cb.istore(st.slot());
       cb.iload(st.slot());
       cb.ldc(Abi.BLOCK);
@@ -15685,6 +15709,10 @@ final class Codegen {
     Label retry = cb.newLabel();
     cb.if_icmpeq(retry);
     cb.iload(st.slot());
+    cb.iconst_1();
+    cb.isub();
+    cb.istore(st.slot());
+    cb.iload(st.slot());
     cb.ldc(Abi.BLOCK);
     Label notBlock = cb.newLabel();
     cb.if_icmpne(notBlock);
@@ -15697,6 +15725,9 @@ final class Codegen {
     cb.ireturn();
     cb.labelBinding(retry);
     cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(present);
@@ -15705,8 +15736,19 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Map<String, Local> savedLocals = new HashMap<>(m.locals);
+    Map<String, Rep> savedReps = new HashMap<>(m.repEnv);
+    Map<String, Join> savedJoins = new HashMap<>(m.joins);
+    Map<String, LocalFn> savedFns = new HashMap<>(m.fns);
+    Set<String> savedZeroWidth = new HashSet<>(m.zeroWidth);
+    Map<String, InlineJoin> savedInlineJoins = new HashMap<>(m.inlineJoins);
+    Set<Local> savedWhnf = new HashSet<>(m.knownWhnf);
     List<Val> laneVals = extractCarrier(cb, m, lanes, k);
     deliver(laneVals, k, m);
+    restoreSiblingScope(
+        m, savedLocals, savedReps, savedJoins, savedFns, savedZeroWidth, savedInlineJoins);
+    m.knownWhnf.clear();
+    m.knownWhnf.addAll(savedWhnf);
     cb.labelBinding(eager);
     call(vals, importLoad(f, callee), k, m);
   }

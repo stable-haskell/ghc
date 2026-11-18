@@ -505,6 +505,7 @@ public final class ImportBootstrap {
       case 30 -> "fallbackUnboxed30";
       case 1 -> "fallbackUnboxed01";
       case 2 -> "fallbackUnboxed02";
+      case 3 -> "fallbackUnboxed03";
       case 11 -> "fallbackUnboxed11";
       case 21 -> "fallbackUnboxed21";
       case 12 -> "fallbackUnboxed12";
@@ -617,6 +618,18 @@ public final class ImportBootstrap {
     return null;
   }
 
+  private static UnboxedRet finishUnboxedFallback(
+      Class<?> carrier, Fiber f, int depth0, Info top0, int st) {
+    if (st != Abi.RETURN || f.stackDepthRefs() != depth0 || f.topInfo() != top0) {
+      // W23/W30D: encode real Abi statuses as (st + 1) so Abi.CONTINUE (0)
+      // never collides with the 0 sentinel left by a pure $unboxed worker
+      // bounce (whose caller must pop its own pushed return frame and retry).
+      f.unboxedStatus = st + 1;
+      return null;
+    }
+    return UnboxedRet.fromCarrier(carrier, f);
+  }
+
   private static UnboxedRet fallbackUnboxed00(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f) throws Throwable {
     Info target = lookup(unit, module, symbol);
@@ -624,14 +637,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f);
     }
-    int st = target.invokeDirect0(f);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirect0(f));
   }
 
   private static UnboxedRet fallbackUnboxed10(MutableCallSite site, String unit, String module,
@@ -641,14 +649,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0);
     }
-    int st = target.invokeDirectW1(f, w0);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1(f, w0));
   }
 
   private static UnboxedRet fallbackUnboxed20(MutableCallSite site, String unit, String module,
@@ -659,14 +662,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1);
     }
-    int st = target.invokeDirectW2(f, w0, w1);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW2(f, w0, w1));
   }
 
   private static UnboxedRet fallbackUnboxed30(MutableCallSite site, String unit, String module,
@@ -677,14 +675,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1, w2);
     }
-    int st = target.invokeDirectW3(f, w0, w1, w2);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW3(f, w0, w1, w2));
   }
 
   private static UnboxedRet fallbackUnboxed01(MutableCallSite site, String unit, String module,
@@ -694,14 +687,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, r0);
     }
-    int st = target.invokeDirectR1(f, r0);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR1(f, r0));
   }
 
   private static UnboxedRet fallbackUnboxed02(MutableCallSite site, String unit, String module,
@@ -712,14 +700,22 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, r0, r1);
     }
-    int st = target.invokeDirectR2(f, r0, r1);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR2(f, r0, r1));
+  }
+
+  private static UnboxedRet fallbackUnboxed03(MutableCallSite site, String unit, String module,
+      String symbol, int arity, Class<?> carrier, Fiber f, Object r0, Object r1, Object r2)
+      throws Throwable {
+    Info target = lookup(unit, module, symbol);
+    MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 3);
+    if (direct != null) {
+      return (UnboxedRet) direct.invoke(f, r0, r1, r2);
     }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR3(f, r0, r1, r2));
   }
 
   private static UnboxedRet fallbackUnboxed11(MutableCallSite site, String unit, String module,
@@ -730,14 +726,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, r0);
     }
-    int st = target.invokeDirectW1R1(f, w0, r0);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1R1(f, w0, r0));
   }
 
   private static UnboxedRet fallbackUnboxed21(MutableCallSite site, String unit, String module,
@@ -748,14 +739,9 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1, r0);
     }
-    int st = target.invokeDirectW2R1(f, w0, w1, r0);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW2R1(f, w0, w1, r0));
   }
 
   private static UnboxedRet fallbackUnboxed12(MutableCallSite site, String unit, String module,
@@ -766,13 +752,8 @@ public final class ImportBootstrap {
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, r0, r1);
     }
-    int st = target.invokeDirectW1R2(f, w0, r0, r1);
-    if (st != Abi.RETURN) {
-      // W23: record the bounce status for the caller's uniform slow path
-      // (push-first callers propagate it; zero stale GC roots).
-      f.unboxedStatus = st;
-      return null;
-    }
-    return UnboxedRet.fromCarrier(carrier, f);
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1R2(f, w0, r0, r1));
   }
 }
