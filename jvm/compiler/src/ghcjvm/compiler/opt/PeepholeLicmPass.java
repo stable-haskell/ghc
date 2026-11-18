@@ -64,8 +64,8 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private static final int MAX_HEADER_HOISTS = 4;
   private static final int MAX_UNSWITCH_DEPTH = 2;
-  private static final int MAX_UNSWITCH_SPINE_DEPTH = 3;
-  private static final int MAX_UNSWITCH_NODES = 80;
+  private static final int MAX_UNSWITCH_SPINE_DEPTH = 4;
+  private static final int MAX_UNSWITCH_NODES = 160;
 
   private int freshSeq;
   private Set<String> takenKeys;
@@ -348,8 +348,22 @@ public final class PeepholeLicmPass implements JstgPass {
         break;
       }
       String gKey = lb.binder().id().key();
-      if (!(curLet.body() instanceof App entryApp)
-          || !entryApp.fun().key().equals(gKey)
+      App entryApp = null;
+      if (curLet.body() instanceof App directApp) {
+        entryApp = directApp;
+      } else if (!curLet.noEscape()
+          && curLet.body() instanceof CaseE bodyCase
+          && bodyCase.scrut() instanceof App scrutApp) {
+        // Non-tail immediately-entered recursive loop: `case g(initArgs) of ...`
+        // still evaluates `g(initArgs)` first when entering the `LetE`, so the
+        // header `case v of ...` inside `g` is unconditional. The `!noEscape`
+        // guard keeps join-point bodies conservative even though STG
+        // `let-no-escape` binders never appear as a `CaseE` scrutinee.
+        entryApp = scrutApp;
+      } else {
+        break;
+      }
+      if (!entryApp.fun().key().equals(gKey)
           || entryApp.args().size() != cl.args().size()) {
         break;
       }
@@ -462,6 +476,44 @@ public final class PeepholeLicmPass implements JstgPass {
       Set<String> boundInsideLoop,
       Map<String, ConInfo> envAtSite,
       int unswitchDepth) {
+    if (cur instanceof LetE spineLet) {
+      // Wave 30A: step through `LetE` bindings interleaved in the guard/unpack
+      // spine (e.g. `case xs of : y ys -> let thunk = ... in case seed ...`).
+      // Every locally bound key becomes loop-internal (an invariant scrutinee
+      // `v` bound here can never be loop-invariant), and its shadowing is
+      // evicted from the constructor environment.
+      if (spineDepth < 1 || spineDepth >= MAX_UNSWITCH_SPINE_DEPTH) {
+        return null;
+      }
+      if (spineLet.noEscape()) {
+        for (Bind b : spineLet.binds()) {
+          if (b.rhs() instanceof Closure bc) {
+            Set<String> bShadow = argKeySet(bc.args());
+            if (spineLet.rec()) {
+              for (Bind sb : spineLet.binds()) {
+                bShadow.add(sb.binder().id().key());
+              }
+            }
+            if (occursFree(bc.body(), gBinder.id().key(), bShadow)) {
+              return null;
+            }
+          }
+        }
+      }
+      Set<String> innerBound = new HashSet<>(boundInsideLoop);
+      Map<String, ConInfo> bodyEnv = new HashMap<>(envAtSite);
+      for (Bind b : spineLet.binds()) {
+        innerBound.add(b.binder().id().key());
+        killShadowed(bodyEnv, b.binder().id().key());
+      }
+      Expr rewrittenBody = tryUnswitchCaseSpine(
+          ctx, noEscape, gBinder, cl, spineLet.body(),
+          spineDepth + 1, innerBound, bodyEnv, unswitchDepth);
+      if (rewrittenBody == null) {
+        return null;
+      }
+      return new LetE(spineLet.noEscape(), spineLet.rec(), spineLet.binds(), rewrittenBody);
+    }
     if (!(cur instanceof CaseE c)) {
       return null;
     }

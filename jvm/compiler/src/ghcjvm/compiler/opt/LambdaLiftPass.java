@@ -19,6 +19,7 @@ import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -143,7 +144,7 @@ public final class LambdaLiftPass implements JstgPass {
     for (Binder a : c.args()) {
       inner.put(a.id().key(), a);
     }
-    Expr body = liftExpr(ctx, c.body(), inner);
+    Expr body = liftExpr(ctx, c.body(), inner, Set.of());
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -151,19 +152,24 @@ public final class LambdaLiftPass implements JstgPass {
     return b;
   }
 
-  private Expr liftExpr(OptCtx ctx, Expr e, Map<String, Binder> scope) {
+  private Expr liftExpr(
+      OptCtx ctx, Expr e, Map<String, Binder> scope, Set<String> localFns) {
     if (e instanceof CaseE c) {
-      Expr scrut = liftExpr(ctx, c.scrut(), scope);
+      Expr scrut = liftExpr(ctx, c.scrut(), scope, localFns);
       Map<String, Binder> inner = new HashMap<>(scope);
       inner.put(c.binder().id().key(), c.binder());
+      Set<String> innerFns = new HashSet<>(localFns);
+      innerFns.remove(c.binder().id().key());
       List<Alt> alts = new ArrayList<>();
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
         Map<String, Binder> alt = new HashMap<>(inner);
+        Set<String> altFns = new HashSet<>(innerFns);
         for (Binder b : a.binders()) {
           alt.put(b.id().key(), b);
+          altFns.remove(b.id().key());
         }
-        Expr rhs = liftExpr(ctx, a.rhs(), alt);
+        Expr rhs = liftExpr(ctx, a.rhs(), alt, altFns);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -177,20 +183,27 @@ public final class LambdaLiftPass implements JstgPass {
     if (e instanceof LetE l) {
       Map<String, Binder> rhsScope = new HashMap<>(scope);
       Map<String, Binder> bodyScope = new HashMap<>(scope);
+      Set<String> bodyFns = new HashSet<>(localFns);
       for (Bind b : l.binds()) {
         bodyScope.put(b.binder().id().key(), b.binder());
+        if (b.rhs() instanceof Closure bc && !bc.args().isEmpty()) {
+          bodyFns.add(b.binder().id().key());
+        } else {
+          bodyFns.remove(b.binder().id().key());
+        }
       }
+      Set<String> rhsFns = l.rec() ? bodyFns : localFns;
       if (l.rec()) {
         rhsScope.putAll(bodyScope);
       }
       List<Bind> binds = new ArrayList<>();
       for (Bind b : l.binds()) {
-        binds.add(liftRhs(ctx, b, rhsScope));
+        binds.add(liftRhs(ctx, b, rhsScope, rhsFns));
       }
-      Expr body = liftExpr(ctx, l.body(), bodyScope);
+      Expr body = liftExpr(ctx, l.body(), bodyScope, bodyFns);
       LetE rebuilt = new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
       if (l.binds().size() == 1 && !l.noEscape()) {
-        Expr entry = tryLift(ctx, rebuilt, bodyScope);
+        Expr entry = tryLift(ctx, rebuilt, bodyScope, localFns);
         if (entry != null) {
           return entry;
         }
@@ -201,24 +214,27 @@ public final class LambdaLiftPass implements JstgPass {
       return rebuilt;
     }
     if (e instanceof TickE t) {
-      Expr body = liftExpr(ctx, t.body(), scope);
+      Expr body = liftExpr(ctx, t.body(), scope, localFns);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
   }
 
-  private Bind liftRhs(OptCtx ctx, Bind b, Map<String, Binder> scope) {
+  private Bind liftRhs(
+      OptCtx ctx, Bind b, Map<String, Binder> scope, Set<String> localFns) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
     Map<String, Binder> inner = new HashMap<>(scope);
+    Set<String> innerFns = new HashSet<>(localFns);
     for (Ident f : c.free()) {
       inner.putIfAbsent(f.key(), null);
     }
     for (Binder a : c.args()) {
       inner.put(a.id().key(), a);
+      innerFns.remove(a.id().key());
     }
-    Expr body = liftExpr(ctx, c.body(), inner);
+    Expr body = liftExpr(ctx, c.body(), inner, innerFns);
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -231,8 +247,14 @@ public final class LambdaLiftPass implements JstgPass {
    * to a new single top-level binding and return the {@code LetE} body with
    * entry calls rewritten (the emptied {@code LetE} collapses). Returns
    * null when the site is ineligible.
+   *
+   * <p>Wave 30A: single-binding {@code rec} loops keep the
+   * {@code "reentrant-loop"} rule; small non-recursive {@code reentrant}
+   * locals used only in known saturated calls lift under
+   * {@code "reentrant-local-fn"} (free passed as extra args).
    */
-  private Expr tryLift(OptCtx ctx, LetE l, Map<String, Binder> scope) {
+  private Expr tryLift(
+      OptCtx ctx, LetE l, Map<String, Binder> scope, Set<String> localFns) {
     Bind b = l.binds().get(0);
     if (!(b.rhs() instanceof Closure cl)) {
       return null;
@@ -243,6 +265,8 @@ public final class LambdaLiftPass implements JstgPass {
     if (cl.free().size() > ctx.maxLambdaLiftFree()) {
       return null;
     }
+    boolean isRec = l.rec();
+    String rule = isRec ? "reentrant-loop" : "reentrant-local-fn";
     String fKey = b.binder().id().key();
     Set<String> groupKeys = Set.of(fKey);
     // Captured variables already bound inside the group itself (for a
@@ -251,15 +275,45 @@ public final class LambdaLiftPass implements JstgPass {
     List<Ident> liftFree = new ArrayList<>();
     for (Ident f : cl.free()) {
       if (!groupKeys.contains(f.key())) {
+        if (localFns.contains(f.key())) {
+          return null;
+        }
         liftFree.add(f);
       }
     }
-    // Empty liftFree is allowed: a closed local loop floats with zero added
-    // parameters (pure worker shape, $pureRec-admissible).
-    ctx.recordMatch(NAME, "reentrant-loop");
+    // Wave 30A non-recursive guard: lift only genuinely capturing locals
+    // (1 <= free <= max); closed nonrec functions gain nothing from a float.
+    if (!isRec && liftFree.isEmpty()) {
+      return null;
+    }
+    // Non-recursive RHS must not reference its own binder key (that would be
+    // an outer same-key binding, which the float rename must not capture).
+    if (!isRec) {
+      Set<String> argKeys = new HashSet<>();
+      for (Binder a : cl.args()) {
+        argKeys.add(a.id().key());
+      }
+      if (PeepholeLicmPass.occursFree(cl.body(), fKey, new HashSet<>(argKeys))) {
+        return null;
+      }
+      for (Ident f : cl.free()) {
+        if (f.key().equals(fKey)) {
+          return null;
+        }
+      }
+    }
+    // Empty liftFree is allowed for rec loops: a closed local loop floats
+    // with zero added parameters (pure worker shape, $pureRec-admissible).
+    ctx.recordMatch(NAME, rule);
     int oldNargs = cl.args().size();
     if (!allCallsSaturated(cl.body(), fKey, oldNargs, l.rec())
         || !allCallsSaturated(l.body(), fKey, oldNargs, false)) {
+      return null;
+    }
+    // Non-recursive locals must be used at least once in the LetE body (all
+    // uses saturated per the check above); otherwise the float would strand
+    // a dead top-level binding.
+    if (!isRec && !PeepholeLicmPass.occursFree(l.body(), fKey, new HashSet<>())) {
       return null;
     }
     // Binder info for every lifted variable, for exact reps.
@@ -314,6 +368,11 @@ public final class LambdaLiftPass implements JstgPass {
     newLetBody = closeInsertedCaptures(newLetBody, liftFree);
     List<Binder> newArgs = new ArrayList<>(cl.args());
     newArgs.addAll(params);
+    // Register budget: lifted formals ride the register banks (per-lane
+    // `Abi.REGISTER_CAPACITY`, mirroring Admission's local-function gate).
+    if (!fitsRegisterCapacity(newArgs)) {
+      return null;
+    }
     // A floated top-level binding resolves its own calls through module
     // scope, so free is exactly empty (top-level self reference needs no
     // capture entry).
@@ -337,13 +396,40 @@ public final class LambdaLiftPass implements JstgPass {
       return null;
     }
     takenTop.add(floatId.key());
-    ctx.recordRewrite(NAME, "reentrant-loop");
+    ctx.recordRewrite(NAME, rule);
     boolean selfRec = PeepholeLicmPass.occursFree(renamedBody, floatId.key(), new HashSet<>());
     Binder floatBinder = new Binder(floatId, b.binder().reps(), b.binder().exported());
     Closure floatedCl = new Closure(lifted.update(), lifted.ccs(), lifted.free(),
         lifted.args(), renamedBody, lifted.typeReps(), lifted.deadEnd());
     floated.add(new BindGroup(selfRec, List.of(new Bind(floatBinder, floatedCl))));
     return renamedEntry;
+  }
+
+  /**
+   * True when the lifted formal list fits the register banks (per-lane
+   * {@link Abi#REGISTER_CAPACITY}), mirroring {@code Admission} capacity
+   * gates. Void positions ride no lane.
+   */
+  private static boolean fitsRegisterCapacity(List<Binder> args) {
+    long refs = 0;
+    long words = 0;
+    for (Binder a : args) {
+      if (a.reps() == null) {
+        refs++;
+        continue;
+      }
+      for (ghcjvm.compiler.Jstg.Rep r : a.reps()) {
+        if (r.isVoid()) {
+          continue;
+        }
+        if (r.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
+      }
+    }
+    return refs <= Abi.REGISTER_CAPACITY && words <= Abi.REGISTER_CAPACITY;
   }
 
   /**
@@ -486,6 +572,11 @@ public final class LambdaLiftPass implements JstgPass {
       if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(fKey)) {
         if (a.args().size() != nargs) {
           return null;
+        }
+        for (Arg ex : extra) {
+          if (ex instanceof VarArg v && shadowed.contains(v.id().key())) {
+            return null;
+          }
         }
         List<Arg> args = new ArrayList<>(a.args());
         args.addAll(extra);
