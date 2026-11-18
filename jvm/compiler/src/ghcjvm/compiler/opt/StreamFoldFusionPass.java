@@ -3106,6 +3106,49 @@ public final class StreamFoldFusionPass implements JstgPass {
     return 0;
   }
 
+  private static boolean hasNonSelfCall(Expr e, String selfKey, String exitKey) {
+    if (e instanceof App app) {
+      if (app.args() == null || app.args().isEmpty() || app.fun() == null) {
+        return false;
+      }
+      String k = app.fun().key();
+      return !selfKey.equals(k) && !exitKey.equals(k);
+    }
+    if (e instanceof CaseE c) {
+      if (hasNonSelfCall(c.scrut(), selfKey, exitKey)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasNonSelfCall(a.rhs(), selfKey, exitKey)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasNonSelfCall(cl.body(), selfKey, exitKey)) {
+          return true;
+        }
+      }
+      return hasNonSelfCall(l.body(), selfKey, exitKey);
+    }
+    if (e instanceof TickE t) {
+      return hasNonSelfCall(t.body(), selfKey, exitKey);
+    }
+    return false;
+  }
+
+  private static boolean scrutinizesListTop(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e instanceof CaseE c
+        && c.altType() != null
+        && c.altType().tycon() != null
+        && "List".equals(c.altType().tycon().name());
+  }
+
   /** Resolve the list argument to a show producer application, if any. */
   private ShowProducer resolveShowProducer(String listKey, ShowScope s) {
     Expr src = s.caseScrut.get(listKey);
@@ -4241,6 +4284,10 @@ public final class StreamFoldFusionPass implements JstgPass {
         return null;
       }
       capBinders.add(b);
+    }
+    if (!capBinders.isEmpty() && scrutinizesListTop(cl.body())
+        && !hasNonSelfCall(cl.body(), loopKey, j.key())) {
+      return null;
     }
     if (!callSitesOk(lBody, loopKey, nargs)) {
       return null;

@@ -121,13 +121,13 @@ public final class AotWarmupMain {
     Con bigIP2pre = new Con.R1(infoIP, plus64pre);
     Con[] ints = {
       new Con.W1(infoIS, 123456789L),
-      new Con.R1(infoIP, pool[2]),
-      new Con.R1(infoIP, pool[0]),
-      bigIPpre,
       new Con.W1(infoIS, -987654321L),
-      new Con.R1(infoIP, pool[3]),
+      new Con.W1(infoIS, 42424242L),
+      new Con.R1(infoIP, pool[0]),
       new Con.R1(infoIP, pool[1]),
+      new Con.R1(infoIP, pool[3]),
       bigIP2pre,
+      bigIPpre,
     };
     // Fixed sub direction (a >= b provably: pool[1] is the largest entry)
     // and odd prime powMod moduli, so every call below must succeed.
@@ -222,6 +222,13 @@ public final class AotWarmupMain {
       }
       if (!conEquals(modR, modD)) {
         throw new IllegalStateException("warmup integerModDirect mismatch at round " + i);
+      }
+      if ((i & 1) == 0) {
+        if (!BigNatOps.integerXor(f, ma, mb, infoIS, infoIP, infoIN)
+            || !(f.r[0] instanceof Con xorR)) {
+          throw new IllegalStateException("warmup integerXor failed at round " + i);
+        }
+        checksum += xorR.info.tag;
       }
       if (!BigNatOps.integerToInt(f, ma)) {
         throw new IllegalStateException("warmup integerToInt refused at round " + i);
