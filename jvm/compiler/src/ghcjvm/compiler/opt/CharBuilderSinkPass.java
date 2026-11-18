@@ -32,6 +32,7 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -246,35 +247,11 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** Owning document identity: synthesized top-level workers need global idents. */
   private String docModule;
   private String docUnit;
+  /** Enclosing top-level bind (and its group) currently under traversal. */
+  private String curGroupKey;
+  private int curGroupIdx = -1;
 
   private record PendingSink(int groupIdx, Bind bind) {}
-
-  /** TEMPORARY diagnostics (removed before commit): pushTail failure points. */
-  private static boolean debug() {
-    return System.getProperty("w28e.debug") != null;
-  }
-
-  private static void dbg(String fKey, String where, Object r) {
-    if (!debug()) {
-      return;
-    }
-    String s;
-    if (r instanceof App a) {
-      StringBuilder sb = new StringBuilder("App(").append(a.fun().name()).append(")");
-      s = sb.toString();
-    } else if (r instanceof ConE c) {
-      s = "ConE(" + c.con().name() + "," + c.args().size() + ")";
-    } else if (r instanceof CaseE) {
-      s = "CaseE";
-    } else if (r instanceof LetE) {
-      s = "LetE";
-    } else if (r instanceof TickE) {
-      s = "TickE";
-    } else {
-      s = String.valueOf(r);
-    }
-    System.out.println("w28e-dbg pushTail-null fKey=" + fKey + " at=" + where + " r=" + s);
-  }
 
   @Override
   public String name() {
@@ -283,10 +260,33 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
+    Set<String> persistentSinks = new LinkedHashSet<>();
+    int seqSeed = 0;
+    long interBefore = ctx.statsFor(NAME).counters()
+        .getOrDefault("rewrote/intercalate-map-sink", 0L);
+    Doc cur = applyOnce(ctx, doc, persistentSinks, seqSeed);
+    seqSeed = freshSeq;
+    long interAfter = ctx.statsFor(NAME).counters()
+        .getOrDefault("rewrote/intercalate-map-sink", 0L);
+    if (interAfter > interBefore) {
+      for (int round = 0; round < 3; round++) {
+        long beforeAll = ctx.statsFor(NAME).rewrittenSites();
+        Doc next = applyOnce(ctx, cur, persistentSinks, seqSeed);
+        seqSeed = freshSeq;
+        cur = next;
+        if (ctx.statsFor(NAME).rewrittenSites() == beforeAll) {
+          break;
+        }
+      }
+    }
+    return cur;
+  }
+
+  private Doc applyOnce(OptCtx ctx, Doc doc, Set<String> persistentSinks, int seqSeed) {
     docModule = doc.module();
     docUnit = doc.unit();
     tycons = doc.tycons() == null ? Map.of() : doc.tycons();
-    freshSeq = 0;
+    freshSeq = seqSeed;
     taken = new LinkedHashSet<>();
     strings = new LinkedHashMap<>();
     ctors = doc.constructors() == null ? Map.of() : doc.constructors();
@@ -311,7 +311,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     topGroupIdx = new LinkedHashMap<>();
     rewrittenTop = new LinkedHashMap<>();
     sinks = new LinkedHashMap<>();
-    sinkKeys = new LinkedHashSet<>();
+    sinkKeys = new LinkedHashSet<>(persistentSinks);
     pendingSinks = new ArrayList<>();
     eqTakeWorker = null;
     pendingTopWorkers = new ArrayList<>();
@@ -384,6 +384,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (!pendingTopWorkers.isEmpty()) {
       items.add(new BindGroup(true, List.copyOf(pendingTopWorkers)));
     }
+    persistentSinks.addAll(sinkKeys);
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
@@ -443,6 +444,9 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   private Bind rewriteTopBind(OptCtx ctx, Bind b, Set<String> nilVars) {
+    curGroupKey = b.binder().id().key();
+    Integer gi = topGroupIdx.get(curGroupKey);
+    curGroupIdx = gi == null ? -1 : gi;
     if (b.rhs() instanceof Closure c) {
       Set<String> scopeNil = withoutBinders(nilVars, c.args());
       Expr body = rewriteExpr(ctx, c.body(), scopeNil);
@@ -490,7 +494,22 @@ public final class CharBuilderSinkPass implements JstgPass {
       CaseE out = !changed ? c
           : new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
       Expr pre = tryTakeEqPrefix(ctx, out);
-      return pre != null ? pre : out;
+      if (pre != null) {
+        return pre;
+      }
+      Expr assoc = tryCaseAssoc(ctx, out);
+      if (assoc != null) {
+        return assoc;
+      }
+      Expr sink = tryCaseSink(ctx, out);
+      if (sink != null) {
+        return sink;
+      }
+      Expr inter = tryIntercalateMapSink(ctx, out);
+      if (inter != null) {
+        return inter;
+      }
+      return out;
     }
     if (e instanceof LetE l) {
       Set<String> inner = new LinkedHashSet<>(nilVars);
@@ -639,6 +658,943 @@ public final class CharBuilderSinkPass implements JstgPass {
       return body;
     }
     return new LetE(l.noEscape(), false, List.copyOf(binds), body);
+  }
+
+  // --------------------------------------- rule: assoc (CaseE form, W28E)
+  //
+  // <p>{@code case (x ++ r) of w { _DEFAULT -> w ++ z }} with a single
+  // binderless default alternative, where {@code w} occurs only as the left
+  // argument of the body's append, rewrites to {@code let f = r ++ z in
+  // x ++ f} with the dead case binding dropped. Denotationally and
+  // operationally identical to the {@link #tryAssocOne let form} (and to
+  // lazy Haskell evaluation) on all inputs including {@code _|_}: forcing
+  // order ({@code x} spine, then {@code r}, then {@code z}) is unchanged,
+  // and the strict case only ever demanded {@code x ++ r} to WHNF, which
+  // the outer {@code ++} re-demands identically.
+  private Expr tryCaseAssoc(OptCtx ctx, CaseE c) {
+    if (!(c.scrut() instanceof App s) || !isAppendFun(s) || s.args().size() != 2) {
+      return null;
+    }
+    if (!(s.args().get(0) instanceof VarArg xa) || !(s.args().get(1) instanceof VarArg ya)) {
+      return null;
+    }
+    if (c.alts().size() != 1) {
+      return null;
+    }
+    Alt a = c.alts().get(0);
+    if (!"default".equals(a.c()) || !a.binders().isEmpty() || a.lit() != null
+        || a.con() != null) {
+      return null;
+    }
+    if (!(a.rhs() instanceof App b) || !isAppendFun(b) || b.args().size() != 2) {
+      return null;
+    }
+    if (!b.fun().key().equals(s.fun().key())) {
+      return null;
+    }
+    if (!(b.args().get(0) instanceof VarArg wa)
+        || !wa.id().key().equals(c.binder().id().key())) {
+      return null;
+    }
+    if (!(b.args().get(1) instanceof VarArg za)) {
+      return null;
+    }
+    String wk = c.binder().id().key();
+    if (za.id().key().equals(wk)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "append-assoc");
+    Ident f = freshLocal("cbs_append");
+    Closure fCl = new Closure("single-entry", "current",
+        captureFor(List.of(ya.id(), za.id())), List.of(),
+        new App(s.fun(), List.of(new VarArg(ya.id()), new VarArg(za.id()))),
+        List.of(Rep.LIFTED), false);
+    Expr inner = new App(s.fun(),
+        List.of(new VarArg(xa.id()), new VarArg(f)));
+    ctx.recordRewrite(NAME, "append-assoc");
+    return new LetE(false, false,
+        List.of(new Bind(new Binder(f, List.of(Rep.LIFTED), false), fCl)), inner);
+  }
+
+  // --------------------------------- rule: builder-sink (CaseE form, W28E)
+  //
+  // <p>{@code case (f args) of w { _DEFAULT -> w ++ tail }} with a single
+  // binderless default alternative, where {@code w} occurs only as the left
+  // argument of the body's append, rewrites to {@code f_sink(args...,
+  // tail)}. The case already forces {@code f args} to WHNF and {@code ++}
+  // immediately forces its left argument the same way, so pushing
+  // {@code tail} into the builder (exactly like {@link #trySinkOne}) is
+  // strictness-identical. Refuses fail-closed when {@code f} is not a
+  // sinkable builder.
+  private Expr tryCaseSink(OptCtx ctx, CaseE c) {
+    if (!(c.scrut() instanceof App call)) {
+      return null;
+    }
+    if (c.alts().size() != 1) {
+      return null;
+    }
+    Alt a = c.alts().get(0);
+    if (!"default".equals(a.c()) || !a.binders().isEmpty() || a.lit() != null
+        || a.con() != null) {
+      return null;
+    }
+    if (!(a.rhs() instanceof App b) || !isAppendFun(b) || b.args().size() != 2) {
+      return null;
+    }
+    if (!(b.args().get(0) instanceof VarArg wa)
+        || !wa.id().key().equals(c.binder().id().key())) {
+      return null;
+    }
+    if (!(b.args().get(1) instanceof VarArg ta)) {
+      return null;
+    }
+    if (ta.id().key().equals(c.binder().id().key())) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "builder-sink");
+    Ident sink = ensureSink(call, b.fun());
+    if (sink == null) {
+      return null;
+    }
+    List<Arg> nargs = new ArrayList<>(call.args());
+    nargs.add(new VarArg(ta.id()));
+    ctx.recordRewrite(NAME, "builder-sink");
+    return new App(sink, List.copyOf(nargs));
+  }
+
+  // ---------------------------------- rule: intercalate-map-sink (W28E P8)
+  //
+  // <p>Fuses {@code [c] ++ intercalate [sep] (map elemFn xs) ++ [c']} and the
+  // in-module one-argument list-mapper equivalent: a {@code Case} over a
+  // produced list whose nil arm returns a static tail, whose singleton arm
+  // appends the head element to that tail, and whose cons-cons arm appends
+  // the head to a separator-then-recurse combination built from a
+  // {@code commas}-shaped two-argument join. The rewrite cases directly on
+  // the input list and recurses through a fresh top-level
+  // {@code cbs_intercalate} worker, dropping the intermediate mapped list,
+  // the per-level separator thunks, and the quadratic append nesting. Every
+  // match step is fail-closed; denotation and forcing order are unchanged
+  // (see the per-step notes below).
+  private static final int PROD_MAP = 1;
+  private static final int PROD_LISTMAP = 2;
+
+  /** Classified list producer behind an intercalation site scrutinee. */
+  private record ProdInfo(int form, Ident xs, Ident elemFn, Ident prodFn) {}
+
+  /** Matched nil/singleton/cons-cons arms of an intercalation site. */
+  private record AltInfo(Ident endTail, Ident appendFun, String xKey, String ds1Key,
+      String ipvKey, String ipv1Key, Expr multiArm) {}
+
+  /** A flattened non-recursive let nest: binds by key plus final body. */
+  private record Nest(Map<String, Bind> byKey, Expr body) {}
+
+  /** A cons-chain spine: materializable heads plus the tail thunk key. */
+  private record ChainTail(List<Arg> heads, String tailKey) {}
+
+  /** A separator plus the case-cascade body behind its tail thunk. */
+  private record SepInfo(List<Arg> heads, Expr recBody) {}
+
+  private Nest flattenNest(Expr e) {
+    Map<String, Bind> byKey = new LinkedHashMap<>();
+    Expr cur = e;
+    int levels = 0;
+    while (cur instanceof LetE nl) {
+      if (nl.rec() || nl.noEscape()) {
+        return null;
+      }
+      if (++levels > 2 * MAX_STATIC_LINKS + 2) {
+        return null;
+      }
+      for (Bind b : nl.binds()) {
+        if (byKey.put(b.binder().id().key(), b) != null) {
+          return null;
+        }
+      }
+      cur = nl.body();
+    }
+    return new Nest(byKey, cur);
+  }
+
+  /** A one-argument element function: top-level closure or external. */
+  private boolean isElemFn(Ident f) {
+    Bind fb = topBinds.get(f.key());
+    if (fb != null && fb.rhs() instanceof Closure cl && cl.args().size() == 1
+        && cl.args().get(0).reps().equals(List.of(Rep.LIFTED))) {
+      return true;
+    }
+    External e = exts.get(f.key());
+    return e != null && e.arity() == 1;
+  }
+
+  /**
+   * Classify the scrutinee of a candidate intercalation site: either
+   * {@code map elemFn xs} (by name and home module, applied to two atomic
+   * arguments) or a one-argument in-module list producer applied to the
+   * element list. Returns {@code null} fail-closed on any other shape.
+   */
+  private ProdInfo matchListProd(Expr scrut) {
+    if (!(scrut instanceof App p)) {
+      return null;
+    }
+    if (p.args().size() == 2 && p.args().get(0) instanceof VarArg f
+        && p.args().get(1) instanceof VarArg xs && "map".equals(p.fun().name())
+        && ("GHC.Internal.Base".equals(p.fun().module())
+            || "GHC.Base".equals(p.fun().module()))) {
+      External me = exts.get(p.fun().key());
+      if (me != null && me.arity() != 2) {
+        return null;
+      }
+      if (!isElemFn(f.id())) {
+        return null;
+      }
+      return new ProdInfo(PROD_MAP, xs.id(), f.id(), null);
+    }
+    if (p.args().size() == 1 && p.args().get(0) instanceof VarArg xs1) {
+      if (exts.containsKey(p.fun().key()) || !topBinds.containsKey(p.fun().key())) {
+        return null;
+      }
+      Bind fb = currentTop(p.fun().key());
+      if (fb == null || !(fb.rhs() instanceof Closure cl) || cl.args().size() != 1
+          || !"reentrant".equals(cl.update()) || !cl.free().isEmpty()
+          || !cl.args().get(0).reps().equals(List.of(Rep.LIFTED))) {
+        return null;
+      }
+      return new ProdInfo(PROD_LISTMAP, xs1.id(), null, p.fun());
+    }
+    return null;
+  }
+
+  /**
+   * Match the two arms of an intercalation site: a nil arm returning the
+   * static tail, a singleton arm appending the head to that tail, and a
+   * cons-cons arm over the mapped tail. Verifies the case binders are
+   * unused and the head/tail variables occur exactly where the pattern
+   * consumes them, so dropping the scrutinee and binders is sound.
+   */
+  private AltInfo matchIntercalateAlts(CaseE c) {
+    if (consColon == null || consNilCon == null) {
+      return null;
+    }
+    if (c.alts().size() != 2) {
+      return null;
+    }
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : c.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (isNilCon(a.con())) {
+        if (nilAlt != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        nilAlt = a;
+      } else if (consColon != null && a.con().key().equals(consColon.key())) {
+        if (consAlt != null || a.binders().size() != 2) {
+          return null;
+        }
+        consAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return null;
+    }
+    Ident endTail;
+    if (nilAlt.rhs() instanceof App e && e.args().isEmpty()) {
+      endTail = e.fun();
+    } else if (nilAlt.rhs() instanceof App e2 && isAppendFun(e2) && e2.args().size() == 2
+        && e2.args().get(0) instanceof VarArg n0 && isNilRef(n0.id().key())
+        && e2.args().get(1) instanceof VarArg n1) {
+      endTail = n1.id();
+    } else {
+      return null;
+    }
+    String xKey = consAlt.binders().get(0).id().key();
+    String ds1Key = consAlt.binders().get(1).id().key();
+    if (!(consAlt.rhs() instanceof CaseE inner) || inner.alts().size() != 2) {
+      return null;
+    }
+    if (!(inner.scrut() instanceof App ds) || !ds.args().isEmpty()
+        || !ds.fun().key().equals(ds1Key)) {
+      return null;
+    }
+    Alt singAlt = null;
+    Alt multiAlt = null;
+    for (Alt a : inner.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (isNilCon(a.con())) {
+        if (singAlt != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        singAlt = a;
+      } else if (a.con().key().equals(consColon.key())) {
+        if (multiAlt != null || a.binders().size() != 2) {
+          return null;
+        }
+        multiAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (singAlt == null || multiAlt == null) {
+      return null;
+    }
+    if (!(singAlt.rhs() instanceof App se) || !isAppendFun(se) || se.args().size() != 2
+        || !(se.args().get(0) instanceof VarArg sx) || !sx.id().key().equals(xKey)
+        || !(se.args().get(1) instanceof VarArg st) || !st.id().key().equals(endTail.key())) {
+      return null;
+    }
+    if (countUses(c, c.binder().id().key()) != 0
+        || countUses(inner, inner.binder().id().key()) != 0) {
+      return null;
+    }
+    if (countUses(multiAlt.rhs(), xKey) != 1
+        || countUses(multiAlt.rhs(), ds1Key) != 0) {
+      return null;
+    }
+    return new AltInfo(endTail, se.fun(), xKey, ds1Key,
+        multiAlt.binders().get(0).id().key(), multiAlt.binders().get(1).id().key(),
+        multiAlt.rhs());
+  }
+
+  /**
+   * A resolved zero-argument thunk: the bind plus the closure body behind
+   * any nesting of lets. Follows only single-use 0-argument
+   * {@link Closure} binds (by key, depth-capped); anything else refuses.
+   */
+  private Closure resolveTailThunk(Map<String, Bind> byKey, Expr scope, String key) {
+    Bind b = byKey.get(key);
+    if (b == null || !(b.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+      return null;
+    }
+    if (countUses(scope, key) != 1) {
+      return null;
+    }
+    return cl;
+  }
+
+  /**
+   * Match a separator chain ending on a tail thunk: a
+   * {@link #buildChain}-style nest of {@code C#}-boxed character literals
+   * and {@code (:)} links (or a single {@code unpackAppendCString#}
+   * application over static bytes) whose tail names a zero-argument thunk.
+   * Returns the separator heads and the tail thunk key; the caller resolves
+   * the tail body. Fail-closed on any other shape.
+   */
+  private ChainTail matchChainTail(Nest n) {
+    if (consColon == null) {
+      return null;
+    }
+    List<Arg> heads = new ArrayList<>();
+    String cur;
+    Expr body = n.body();
+    if (body instanceof App a && a.args().isEmpty()) {
+      if (isNilRef(a.fun().key())) {
+        return null;
+      }
+      cur = a.fun().key();
+    } else if (body instanceof ConE c && c.con().key().equals(consColon.key())
+        && c.args().size() == 2 && resolveChainHead(n.byKey(), c.args().get(0)) != null
+        && c.args().get(1) instanceof VarArg nv && !isNilRef(nv.id().key())) {
+      heads.add(resolveChainHead(n.byKey(), c.args().get(0)));
+      cur = nv.id().key();
+    } else {
+      return null;
+    }
+    Set<String> seen = new LinkedHashSet<>();
+    seen.add(cur);
+    while (true) {
+      if (heads.size() >= MAX_STATIC_LINKS) {
+        return null;
+      }
+      Bind b = n.byKey().get(cur);
+      if (b == null) {
+        return null;
+      }
+      if (b.rhs() instanceof ConRhs cr && cr.con().key().equals(consColon.key())
+          && cr.args().size() == 2 && cr.args().get(1) instanceof VarArg nx
+          && !isNilRef(nx.id().key())) {
+        Arg head = resolveChainHead(n.byKey(), cr.args().get(0));
+        if (head == null) {
+          return null;
+        }
+        heads.add(head);
+        if (!seen.add(nx.id().key())) {
+          return null;
+        }
+        cur = nx.id().key();
+        continue;
+      }
+      if (b.rhs() instanceof Closure cl && cl.args().isEmpty()) {
+        return new ChainTail(List.copyOf(heads), cur);
+      }
+      return null;
+    }
+  }
+
+  /** Head-by-head separator equality (literals by value, vars by key). */
+  private static boolean headsEqual(List<Arg> a, List<Arg> b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+      Arg x = a.get(i);
+      Arg y = b.get(i);
+      if (x instanceof LitArg lx && y instanceof LitArg ly) {
+        if (!lx.lit().equals(ly.lit())) {
+          return false;
+        }
+      } else if (x instanceof VarArg vx && y instanceof VarArg vy) {
+        if (!vx.id().key().equals(vy.id().key())) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean sepsEqual(SepInfo a, SepInfo b) {
+    return headsEqual(a.heads(), b.heads());
+  }
+
+  /** A commas-shaped join call: callee plus its two element arguments. */
+  private record CommasCall(Ident fun, Ident arg0, Ident arg1) {}
+
+  /**
+   * Match {@code Case (App(ipv, [])) -> Case (App(ipv1, [])) ->
+   * App(commasFn, [.., ..])} (or a direct {@code App(commasFn, [ipv, ipv1])}):
+   * descend single-alternative cases recording the forced scrutinee
+   * variables, ending at a two-argument application whose arguments are
+   * bound by the descended cases (or the element variables themselves).
+   */
+  private CommasCall matchCommasCall(Expr e, String elem0Key, String elem1Key) {
+    Set<String> scruts = new LinkedHashSet<>();
+    String bound0 = elem0Key;
+    String bound1 = elem1Key;
+    Expr cur = e;
+    int depth = 0;
+    while (cur instanceof CaseE k) {
+      if (k.alts().size() != 1 || depth++ > 8) {
+        return null;
+      }
+      Alt a = k.alts().get(0);
+      if (!"default".equals(a.c()) || !a.binders().isEmpty()) {
+        return null;
+      }
+      if (!(k.scrut() instanceof App s) || !s.args().isEmpty() || !s.fun().isLocal()) {
+        return null;
+      }
+      String sk = s.fun().key();
+      if (sk.equals(bound0)) {
+        bound0 = k.binder().id().key();
+        scruts.add(elem0Key);
+      } else if (sk.equals(bound1)) {
+        bound1 = k.binder().id().key();
+        scruts.add(elem1Key);
+      } else {
+        return null;
+      }
+      cur = a.rhs();
+    }
+    if (!(cur instanceof App g) || g.args().size() != 2
+        || !(g.args().get(0) instanceof VarArg u) || !(g.args().get(1) instanceof VarArg v)) {
+      return null;
+    }
+    if (!scruts.isEmpty()
+        && (scruts.size() != 2 || !scruts.contains(elem0Key) || !scruts.contains(elem1Key))) {
+      return null;
+    }
+    if (!u.id().key().equals(bound0) || !v.id().key().equals(bound1)) {
+      return null;
+    }
+    return new CommasCall(g.fun(), u.id(), v.id());
+  }
+
+  /**
+   * Validate a {@code commas}-shaped two-argument join: a top-level
+   * reentrant {@code free=[]} closure casing on its second argument with a
+   * nil arm returning the first and a cons arm computing
+   * {@code sc ++ (sep ++ commasFn(p, ps))} for the same separator and the
+   * same append function, with the recursive call reaching the callee
+   * itself. The match is the associativity proof the worker relies on.
+   */
+  private boolean validateCommas(Ident commasKey, SepInfo sep, Ident appendFun) {
+    Bind fb = currentTop(commasKey.key());
+    if (fb == null || !(fb.rhs() instanceof Closure f) || f.args().size() != 2
+        || !"reentrant".equals(f.update()) || !f.free().isEmpty()
+        || !f.args().get(0).reps().equals(List.of(Rep.LIFTED))
+        || !f.args().get(1).reps().equals(List.of(Rep.LIFTED))) {
+      return false;
+    }
+    if (!(f.body() instanceof CaseE c) || c.alts().size() != 2) {
+      return false;
+    }
+    String scKey = f.args().get(0).id().key();
+    String sc1Key = f.args().get(1).id().key();
+    if (!(c.scrut() instanceof App s) || !s.args().isEmpty()
+        || !s.fun().key().equals(sc1Key)) {
+      return false;
+    }
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : c.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return false;
+      }
+      if (isNilCon(a.con())) {
+        if (nilAlt != null || !a.binders().isEmpty()) {
+          return false;
+        }
+        nilAlt = a;
+      } else if (a.con().key().equals(consColon.key())) {
+        if (consAlt != null || a.binders().size() != 2) {
+          return false;
+        }
+        consAlt = a;
+      } else {
+        return false;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return false;
+    }
+    if (!(nilAlt.rhs() instanceof App n) || !n.args().isEmpty()
+        || !n.fun().key().equals(scKey)) {
+      return false;
+    }
+    String pKey = consAlt.binders().get(0).id().key();
+    String psKey = consAlt.binders().get(1).id().key();
+    Nest nest = flattenNest(consAlt.rhs());
+    if (nest == null) {
+      return false;
+    }
+    if (!(nest.body() instanceof App o) || !isAppendFun(o) || o.args().size() != 2
+        || !o.fun().key().equals(appendFun.key())
+        || !(o.args().get(0) instanceof VarArg h) || !h.id().key().equals(scKey)
+        || !(o.args().get(1) instanceof VarArg t)) {
+      return false;
+    }
+    Closure rest = resolveTailThunk(nest.byKey(), consAlt.rhs(), t.id().key());
+    if (rest == null) {
+      return false;
+    }
+    // The rest body is either a direct chain head or a further let nest
+    // (flattenNest passes non-let bodies through with an empty bind map).
+    Nest inner = flattenNest(rest.body());
+    if (inner == null) {
+      return false;
+    }
+    Map<String, Bind> both = new LinkedHashMap<>(nest.byKey());
+    for (Map.Entry<String, Bind> e : inner.byKey().entrySet()) {
+      if (both.put(e.getKey(), e.getValue()) != null) {
+        return false;
+      }
+    }
+    ChainTail tail = matchChainTail(new Nest(both, inner.body()));
+    if (tail == null) {
+      return false;
+    }
+    return checkCommasTail(both, tail, sep, appendFun, commasKey, pKey, psKey);
+  }
+
+  /**
+   * Check the tail of a commas separator chain: the same separator heads,
+   * ending at a thunk whose case cascade reaches the join itself.
+   */
+  private boolean checkCommasTail(Map<String, Bind> byKey, ChainTail tail, SepInfo sep,
+      Ident appendFun, Ident commasKey, String pKey, String psKey) {
+    if (!sepsEqual(new SepInfo(tail.heads(), null), sep)) {
+      return false;
+    }
+    Bind tb = byKey.get(tail.tailKey());
+    if (tb == null || !(tb.rhs() instanceof Closure tc) || !tc.args().isEmpty()) {
+      return false;
+    }
+    CommasCall back = matchCommasCall(tc.body(), pKey, psKey);
+    return back != null && back.fun().key().equals(commasKey.key());
+  }
+
+  /** Matched 1-arg in-module list-mapper body (0-level or 1-level head unpack). */
+  private record ListMapSpec(AltType unpackAltType, Ident unpackCon, List<Binder> elemFormals,
+      Expr elemBody) {}
+
+  private static Binder liftedBinder(Ident id) {
+    return new Binder(id, List.of(Rep.LIFTED), false);
+  }
+
+  private ListMapSpec matchListMapper(Ident prodFn) {
+    Bind fb = currentTop(prodFn.key());
+    if (fb == null || !(fb.rhs() instanceof Closure cl) || cl.args().size() != 1
+        || !"reentrant".equals(cl.update()) || !cl.free().isEmpty()
+        || !cl.args().get(0).reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    String dsKey = cl.args().get(0).id().key();
+    if (!(cl.body() instanceof CaseE lc) || lc.alts().size() != 2) {
+      return null;
+    }
+    if (!(lc.scrut() instanceof App ls) || !ls.args().isEmpty()
+        || !ls.fun().key().equals(dsKey)) {
+      return null;
+    }
+    if (countUses(lc, lc.binder().id().key()) != 0) {
+      return null;
+    }
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : lc.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (isNilCon(a.con())) {
+        if (nilAlt != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        nilAlt = a;
+      } else if (a.con().key().equals(consColon.key())) {
+        if (consAlt != null || a.binders().size() != 2) {
+          return null;
+        }
+        consAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return null;
+    }
+    boolean validNil = (nilAlt.rhs() instanceof ConE nc && isNilCon(nc.con())
+        && nc.args().isEmpty())
+        || (nilAlt.rhs() instanceof App na && na.args().isEmpty()
+            && isNilRef(na.fun().key()));
+    if (!validNil) {
+      return null;
+    }
+    Binder yBinder = consAlt.binders().get(0);
+    Binder ysBinder = consAlt.binders().get(1);
+    if (!yBinder.reps().equals(List.of(Rep.LIFTED))
+        || !ysBinder.reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    String yKey = yBinder.id().key();
+    String ysKey = ysBinder.id().key();
+    AltType unpackAltType = null;
+    Ident unpackCon = null;
+    List<Binder> elemFormals;
+    Expr leaf = consAlt.rhs();
+    if (leaf instanceof CaseE uc && uc.alts().size() == 1
+        && uc.scrut() instanceof App us && us.args().isEmpty()
+        && us.fun().key().equals(yKey)) {
+      Alt ua = uc.alts().get(0);
+      if (!"data".equals(ua.c()) || ua.con() == null || ua.binders().isEmpty()) {
+        return null;
+      }
+      for (Binder b : ua.binders()) {
+        if (!b.reps().equals(List.of(Rep.LIFTED))
+            || b.id().key().equals(ysKey) || b.id().key().equals(dsKey)) {
+          return null;
+        }
+      }
+      if (countUses(ua.rhs(), uc.binder().id().key()) != 0
+          || countUses(ua.rhs(), yKey) != 0) {
+        return null;
+      }
+      unpackAltType = uc.altType();
+      unpackCon = ua.con();
+      elemFormals = List.copyOf(ua.binders());
+      leaf = ua.rhs();
+    } else {
+      elemFormals = List.of(yBinder);
+    }
+    if (countUses(leaf, dsKey) != 0 || countUses(leaf, ysKey) != 1) {
+      return null;
+    }
+    Nest nest = flattenNest(leaf);
+    if (nest == null || !(nest.body() instanceof ConE ce)
+        || !ce.con().key().equals(consColon.key()) || ce.args().size() != 2
+        || !(ce.args().get(0) instanceof VarArg elemVar)
+        || !(ce.args().get(1) instanceof VarArg recVar)) {
+      return null;
+    }
+    String recKey = recVar.id().key();
+    Bind recBind = nest.byKey().get(recKey);
+    if (recBind == null || !(recBind.rhs() instanceof Closure rc) || !isTransparentThunk(rc)
+        || !(rc.body() instanceof App recApp) || !recApp.fun().key().equals(prodFn.key())
+        || recApp.args().size() != 1
+        || !(recApp.args().get(0) instanceof VarArg rva)
+        || !rva.id().key().equals(ysKey)) {
+      return null;
+    }
+    if (countUses(leaf, recKey) != 1) {
+      return null;
+    }
+    List<Bind> elemBinds = new ArrayList<>();
+    for (Map.Entry<String, Bind> e : nest.byKey().entrySet()) {
+      if (!e.getKey().equals(recKey)) {
+        elemBinds.add(e.getValue());
+      }
+    }
+    Expr elemBody;
+    if (elemBinds.size() == 1
+        && elemBinds.get(0).binder().id().key().equals(elemVar.id().key())
+        && elemBinds.get(0).rhs() instanceof Closure ec && isTransparentThunk(ec)
+        && countUses(ec.body(), elemVar.id().key()) == 0) {
+      elemBody = ec.body();
+    } else {
+      elemBody = new App(elemVar.id(), List.of());
+      for (int i = elemBinds.size() - 1; i >= 0; i--) {
+        elemBody = new LetE(false, false, List.of(elemBinds.get(i)), elemBody);
+      }
+    }
+    Set<String> allowedLocals = new LinkedHashSet<>();
+    for (Binder b : elemFormals) {
+      allowedLocals.add(b.id().key());
+    }
+    for (Ident fid : freeIdents(elemBody)) {
+      if (fid.module() == null && !topBinds.containsKey(fid.key())
+          && !exts.containsKey(fid.key()) && !allowedLocals.contains(fid.key())) {
+        return null;
+      }
+    }
+    return new ListMapSpec(unpackAltType, unpackCon, elemFormals, elemBody);
+  }
+
+  private Expr tryIntercalateMapSink(OptCtx ctx, CaseE c) {
+    if (curGroupIdx < 0 || consColon == null || consNilCon == null || tyList == null) {
+      return null;
+    }
+    ProdInfo prod = matchListProd(c.scrut());
+    if (prod == null) {
+      return null;
+    }
+    AltInfo alts = matchIntercalateAlts(c);
+    if (alts == null) {
+      return null;
+    }
+    String endKey = alts.endTail().key();
+    if (endKey.equals(c.binder().id().key()) || endKey.equals(alts.xKey())
+        || endKey.equals(alts.ds1Key()) || endKey.equals(alts.ipvKey())
+        || endKey.equals(alts.ipv1Key())) {
+      return null;
+    }
+    Nest outer = flattenNest(alts.multiArm());
+    if (outer == null || !(outer.body() instanceof App outerPlus)
+        || !isAppendFun(outerPlus) || outerPlus.args().size() != 2
+        || !outerPlus.fun().key().equals(alts.appendFun().key())
+        || !(outerPlus.args().get(0) instanceof VarArg ox)
+        || !ox.id().key().equals(alts.xKey())
+        || !(outerPlus.args().get(1) instanceof VarArg orhs)) {
+      return null;
+    }
+    Closure rhsCl = resolveTailThunk(outer.byKey(), alts.multiArm(), orhs.id().key());
+    if (rhsCl == null) {
+      return null;
+    }
+    Closure sepRestCl;
+    if (rhsCl.body() instanceof App innerPlus && isAppendFun(innerPlus)
+        && innerPlus.args().size() == 2
+        && innerPlus.fun().key().equals(alts.appendFun().key())
+        && innerPlus.args().get(0) instanceof VarArg sr
+        && innerPlus.args().get(1) instanceof VarArg et
+        && et.id().key().equals(endKey)) {
+      sepRestCl = resolveTailThunk(outer.byKey(), alts.multiArm(), sr.id().key());
+    } else if (isNilRef(endKey)) {
+      sepRestCl = rhsCl;
+    } else {
+      return null;
+    }
+    if (sepRestCl == null) {
+      return null;
+    }
+    Nest sepNest = flattenNest(sepRestCl.body());
+    if (sepNest == null) {
+      return null;
+    }
+    Map<String, Bind> allBinds = new LinkedHashMap<>(outer.byKey());
+    for (Map.Entry<String, Bind> e : sepNest.byKey().entrySet()) {
+      if (allBinds.put(e.getKey(), e.getValue()) != null) {
+        return null;
+      }
+    }
+    ChainTail sepChain = matchChainTail(new Nest(allBinds, sepNest.body()));
+    if (sepChain == null) {
+      return null;
+    }
+    Closure tailCl = resolveTailThunk(allBinds, sepRestCl.body(), sepChain.tailKey());
+    if (tailCl == null) {
+      return null;
+    }
+    CommasCall cc = matchCommasCall(tailCl.body(), alts.ipvKey(), alts.ipv1Key());
+    if (cc == null) {
+      return null;
+    }
+    SepInfo sep = new SepInfo(sepChain.heads(), tailCl.body());
+    if (!validateCommas(cc.fun(), sep, alts.appendFun())) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "intercalate-map-sink");
+    ListMapSpec listMap = null;
+    if (prod.form() == PROD_LISTMAP) {
+      listMap = matchListMapper(prod.prodFn());
+      if (listMap == null) {
+        return null;
+      }
+    }
+    int elemArity = (listMap != null) ? listMap.elemFormals().size() : 1;
+    List<Ident> pIds = new ArrayList<>(elemArity);
+    List<Binder> workerArgs = new ArrayList<>(elemArity + 2);
+    for (int i = 0; i < elemArity; i++) {
+      Ident pi = freshLocal("cbs_ip");
+      pIds.add(pi);
+      workerArgs.add(liftedBinder(pi));
+    }
+    Ident ysP = freshLocal("cbs_iys");
+    Ident endTailP = freshLocal("cbs_itail");
+    workerArgs.add(liftedBinder(ysP));
+    workerArgs.add(liftedBinder(endTailP));
+
+    Ident nextId = freshLocal("cbs_inext");
+    Ident sepW = freshLocal("cbs_isep");
+    Bind sepBind = staticBindForTail(sepW, new StaticStr(null, sep.heads()), nextId);
+    if (sepBind == null) {
+      return null;
+    }
+
+    Ident elemFnId;
+    if (listMap != null) {
+      elemFnId = freshTop("cbs_elem");
+      Closure elemCl = new Closure("reentrant", "current", List.of(),
+          listMap.elemFormals(), listMap.elemBody(), List.of(Rep.LIFTED), false);
+      Bind elemBind = new Bind(liftedBinder(elemFnId), elemCl);
+      topBinds.put(elemFnId.key(), elemBind);
+      topGroupIdx.put(elemFnId.key(), curGroupIdx);
+      rewrittenTop.put(elemFnId.key(), elemBind);
+      pendingSinks.add(new PendingSink(curGroupIdx, elemBind));
+    } else {
+      elemFnId = prod.elemFn();
+    }
+
+    Ident workerId = freshTop("cbs_intercalate");
+    List<Arg> elemCallArgs = new ArrayList<>(elemArity);
+    List<Ident> elemRefs = new ArrayList<>(elemArity + 1);
+    for (Ident pi : pIds) {
+      elemCallArgs.add(new VarArg(pi));
+      elemRefs.add(pi);
+    }
+    elemRefs.add(elemFnId);
+    List<Ident> elemFree = captureFor(elemRefs);
+
+    Ident e1 = freshLocal("cbs_ie");
+    Bind eb1 = new Bind(liftedBinder(e1),
+        new Closure("single-entry", "current", elemFree, List.of(),
+            new App(elemFnId, List.copyOf(elemCallArgs)), List.of(Rep.LIFTED), false));
+    Expr singRhs = new LetE(false, false, List.of(eb1),
+        new App(alts.appendFun(), List.of(new VarArg(e1), new VarArg(endTailP))));
+
+    Ident y2 = freshLocal("cbs_iy");
+    Ident ys2 = freshLocal("cbs_iys");
+    Ident e2 = freshLocal("cbs_ie");
+    Bind eb2 = new Bind(liftedBinder(e2),
+        new Closure("single-entry", "current", elemFree, List.of(),
+            new App(elemFnId, List.copyOf(elemCallArgs)), List.of(Rep.LIFTED), false));
+
+    Expr multiRhs;
+    if (listMap != null && listMap.unpackCon() != null) {
+      List<Ident> qIds = new ArrayList<>(elemArity);
+      List<Binder> qBinders = new ArrayList<>(elemArity);
+      List<Arg> recArgs = new ArrayList<>(elemArity + 2);
+      List<Ident> recRefs = new ArrayList<>(elemArity + 2);
+      for (int i = 0; i < elemArity; i++) {
+        Ident qi = freshLocal("cbs_iq");
+        qIds.add(qi);
+        qBinders.add(liftedBinder(qi));
+        recArgs.add(new VarArg(qi));
+        recRefs.add(qi);
+      }
+      recArgs.add(new VarArg(ys2));
+      recArgs.add(new VarArg(endTailP));
+      recRefs.add(ys2);
+      recRefs.add(endTailP);
+      Bind nextBind = new Bind(liftedBinder(nextId),
+          new Closure("single-entry", "current", captureFor(recRefs), List.of(),
+              new App(workerId, List.copyOf(recArgs)), List.of(Rep.LIFTED), false));
+      Expr innerMulti = new LetE(false, false, List.of(nextBind),
+          new LetE(false, false, List.of(sepBind),
+              new LetE(false, false, List.of(eb2),
+                  new App(alts.appendFun(),
+                      List.of(new VarArg(e2), new VarArg(sepW))))));
+      Ident uw2 = freshLocal("cbs_uw");
+      multiRhs = new CaseE(new App(y2, List.of()), liftedBinder(uw2),
+          listMap.unpackAltType(),
+          List.of(new Alt("data", listMap.unpackCon(), null,
+              List.copyOf(qBinders), innerMulti)));
+    } else {
+      List<Arg> recArgs = List.of(new VarArg(y2), new VarArg(ys2), new VarArg(endTailP));
+      List<Ident> recRefs = List.of(y2, ys2, endTailP);
+      Bind nextBind = new Bind(liftedBinder(nextId),
+          new Closure("single-entry", "current", captureFor(recRefs), List.of(),
+              new App(workerId, recArgs), List.of(Rep.LIFTED), false));
+      multiRhs = new LetE(false, false, List.of(nextBind),
+          new LetE(false, false, List.of(sepBind),
+              new LetE(false, false, List.of(eb2),
+                  new App(alts.appendFun(),
+                      List.of(new VarArg(e2), new VarArg(sepW))))));
+    }
+
+    Ident iw = freshLocal("cbs_iw");
+    Expr workerBody = new CaseE(new App(ysP, List.of()), liftedBinder(iw),
+        algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), singRhs),
+            new Alt("data", consColon, null,
+                List.of(liftedBinder(y2), liftedBinder(ys2)), multiRhs)));
+    Closure workerCl = new Closure("reentrant", "current", List.of(),
+        List.copyOf(workerArgs), workerBody, List.of(Rep.LIFTED), false);
+    Bind workerBind = new Bind(liftedBinder(workerId), workerCl);
+    sinkKeys.add(workerId.key());
+    topBinds.put(workerId.key(), workerBind);
+    topGroupIdx.put(workerId.key(), curGroupIdx);
+    rewrittenTop.put(workerId.key(), workerBind);
+    pendingSinks.add(new PendingSink(curGroupIdx, workerBind));
+
+    Ident w0 = freshLocal("cbs_iw");
+    Ident y1 = freshLocal("cbs_iy");
+    Ident ys1 = freshLocal("cbs_iys");
+    Expr entryConsRhs;
+    if (listMap != null && listMap.unpackCon() != null) {
+      List<Binder> f1Binders = new ArrayList<>(elemArity);
+      List<Arg> entryArgs = new ArrayList<>(elemArity + 2);
+      for (int i = 0; i < elemArity; i++) {
+        Ident fi = freshLocal("cbs_if");
+        f1Binders.add(liftedBinder(fi));
+        entryArgs.add(new VarArg(fi));
+      }
+      entryArgs.add(new VarArg(ys1));
+      entryArgs.add(new VarArg(alts.endTail()));
+      Ident uw1 = freshLocal("cbs_uw");
+      entryConsRhs = new CaseE(new App(y1, List.of()), liftedBinder(uw1),
+          listMap.unpackAltType(),
+          List.of(new Alt("data", listMap.unpackCon(), null,
+              List.copyOf(f1Binders),
+              new App(workerId, List.copyOf(entryArgs)))));
+    } else {
+      entryConsRhs = new App(workerId,
+          List.of(new VarArg(y1), new VarArg(ys1), new VarArg(alts.endTail())));
+    }
+    ctx.recordRewrite(NAME, "intercalate-map-sink");
+    return new CaseE(new App(prod.xs(), List.of()), liftedBinder(w0),
+        algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(),
+                new App(alts.endTail(), List.of())),
+            new Alt("data", consColon, null,
+                List.of(liftedBinder(y1), liftedBinder(ys1)), entryConsRhs)));
   }
 
   // --------------------------------------------- rule: cons-append (W28E JFR)
@@ -1199,13 +2155,26 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (pathBinders.contains(tv.id().key()) || pathBinders.contains(call.fun().key())) {
       return null;
     }
-    Ident sink = ensureSink(call, ua.fun());
-    if (sink == null) {
+    Expr rep;
+    if (sinkKeys.contains(call.fun().key()) && !call.args().isEmpty()
+        && call.args().get(call.args().size() - 1) instanceof VarArg innerTail) {
+      // The bound value is already a tail composition: thread the use-site
+      // tail through the worker's own tail continuation instead of sinking.
+      rep = composeSinkTail(call, innerTail.id(), tv.id(), ua.fun());
+      if (rep == null) {
+        return null;
+      }
+    } else if (!sinkKeys.contains(call.fun().key())) {
+      Ident sink = ensureSink(call, ua.fun());
+      if (sink == null) {
+        return null;
+      }
+      List<Arg> nargs = new ArrayList<>(call.args());
+      nargs.add(new VarArg(tv.id()));
+      rep = new App(sink, List.copyOf(nargs));
+    } else {
       return null;
     }
-    List<Arg> nargs = new ArrayList<>(call.args());
-    nargs.add(new VarArg(tv.id()));
-    Expr rep = new App(sink, List.copyOf(nargs));
     Expr body = replaceAt(l.body(), use.path(), rep, tk);
     if (body == null) {
       return null;
@@ -1330,6 +2299,351 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   /**
+   * A closed static string behind a top-level 0-argument closure: either raw
+   * static {@code bytes} (an {@code unpackCString#} /
+   * {@code unpackCStringUtf8#} body, needing {@code C#} boxing when
+   * materialized) or already-typed cons-cell {@code heads} (a {@code (:)} /
+   * {@code ConRhs} chain whose heads are literals or top-level/external
+   * references, reusable verbatim).
+   */
+  private record StaticStr(byte[] bytes, List<Arg> heads) {
+    int size() {
+      return bytes != null ? bytes.length : heads.size();
+    }
+  }
+
+  /** Longest static chain accepted by {@link #extractClosedStaticChars}. */
+  private static final int MAX_STATIC_LINKS = 64;
+
+  /**
+   * Static bytes behind an argument: printable ASCII only (same alphabet as
+   * {@link #validBytes}), but chains up to {@link #MAX_STATIC_LINKS} bytes
+   * (the multi-character closed-string CAF case, which materializes through
+   * {@link #buildChain} with the same per-character cost model).
+   */
+  private static boolean validStaticBytes(byte[] bytes) {
+    if (bytes == null || bytes.length > MAX_STATIC_LINKS) {
+      return false;
+    }
+    for (byte b : bytes) {
+      int u = b & 0xFF;
+      if (u == 0x09 || u == 0x0A || u == 0x0D) {
+        continue;
+      }
+      if (u < 0x20 || u > 0x7E) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Closed static characters behind {@code id}: a top-level 0-argument
+   * closure with empty {@code free} whose body is an
+   * {@code unpackCString#} / {@code unpackCStringUtf8#} application on
+   * static bytes (at most {@link #MAX_STATIC_LINKS}), a bare-variable
+   * redirection to another such closure (depth-capped), a {@code (:)}
+   * {@link ConE} cell, or a non-recursive {@link LetE} of {@code (:)}
+   * {@link ConRhs} cells ending in a nil reference, where every head is a
+   * {@link LitArg} or a top-level/external {@link VarArg} (no local
+   * captures). Returns {@code null} fail-closed on any other shape.
+   */
+  private StaticStr extractClosedStaticChars(Ident id) {
+    return extractClosedStaticChars(id, 0);
+  }
+
+  private StaticStr extractClosedStaticChars(Ident id, int depth) {
+    if (id == null || depth > 8) {
+      return null;
+    }
+    Bind b = currentTop(id.key());
+    if (b == null || !(b.rhs() instanceof Closure zc) || !zc.args().isEmpty()
+        || !zc.free().isEmpty()) {
+      return null;
+    }
+    Expr body = zc.body();
+    if (body instanceof App u && u.args().size() == 1
+        && ("unpackCString#".equals(u.fun().name())
+            || "unpackCStringUtf8#".equals(u.fun().name()))) {
+      External eu = exts.get(u.fun().key());
+      if (eu == null || eu.arity() != 1) {
+        return null;
+      }
+      byte[] bytes = resolveBytes(u.args().get(0));
+      if (bytes != null && validStaticBytes(bytes)) {
+        return new StaticStr(bytes.clone(), null);
+      }
+      return null;
+    }
+    if (body instanceof App v && v.args().isEmpty()
+        && !v.fun().key().equals(id.key())) {
+      return extractClosedStaticChars(v.fun(), depth + 1);
+    }
+    if (body instanceof ConE c && consColon != null
+        && c.con().key().equals(consColon.key()) && c.args().size() == 2
+        && c.args().get(1) instanceof VarArg tl
+        && isNilRef(tl.id().key()) && checkStaticHead(c.args().get(0))) {
+      return new StaticStr(null, List.of(c.args().get(0)));
+    }
+    if (body instanceof LetE l && !l.rec()) {
+      List<Arg> heads = chainHeadsFromLet(l);
+      if (heads != null) {
+        return new StaticStr(null, heads);
+      }
+    }
+    return null;
+  }
+
+  /** A chain head reusable verbatim: literal, or top-level/external. */
+  private boolean checkStaticHead(Arg h) {
+    if (h instanceof LitArg) {
+      return true;
+    }
+    if (h instanceof VarArg v) {
+      return topBinds.containsKey(v.id().key()) || exts.containsKey(v.id().key());
+    }
+    return false;
+  }
+
+  /**
+   * A {@code (:)} link head reusable for materialization: either an argument
+   * satisfying {@link #checkStaticHead} (a literal or a top-level/external
+   * reference, reusable verbatim), or a {@code C#} char-box cell bound in the
+   * same let nest whose single argument is a {@code char} {@link LitArg}
+   * (a {@link #buildChain} {@code cbs_h} bind, whose literal is extracted so
+   * {@link #buildArgChain} can mint a fresh box). Returns {@code null}
+   * fail-closed on any other shape.
+   */
+  private Arg resolveChainHead(Map<String, Bind> byKey, Arg h) {
+    if (checkStaticHead(h)) {
+      return h;
+    }
+    if (h instanceof VarArg v && conChar != null) {
+      Bind hb = byKey.get(v.id().key());
+      if (hb != null && hb.rhs() instanceof ConRhs hr
+          && hr.con().key().equals(conChar.key()) && hr.args().size() == 1
+          && hr.args().get(0) instanceof LitArg lit
+          && "char".equals(lit.lit().kind())) {
+        return hr.args().get(0);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ordered heads of a non-recursive {@link LetE} nest of {@code (:)}
+   * {@link ConRhs} cells ending in a nil reference (at most
+   * {@link #MAX_STATIC_LINKS} links), or a singleton {@code (:)}
+   * {@link ConE} body over such cells. Nested single-bind {@link LetE}
+   * levels (the {@link #buildChain} {@code cbs_h}/{@code cbs_c} shape, whose
+   * body is {@code App(headCell, [])} rather than a {@code ConE}) are
+   * flattened first; every link head must satisfy {@link #resolveChainHead}
+   * (verbatim heads or {@code C#}-boxed character literals). Returns
+   * {@code null} fail-closed on any other shape (duplicate binders, local
+   * captures, cycles, over-long chains, recursive or escaping levels).
+   */
+  private List<Arg> chainHeadsFromLet(LetE l) {
+    if (consColon == null) {
+      return null;
+    }
+    Map<String, Bind> byKey = new LinkedHashMap<>();
+    Expr body = l;
+    int levels = 0;
+    while (body instanceof LetE nl) {
+      if (nl.rec() || nl.noEscape()) {
+        return null;
+      }
+      if (++levels > 2 * MAX_STATIC_LINKS + 1) {
+        return null;
+      }
+      for (Bind b : nl.binds()) {
+        if (byKey.put(b.binder().id().key(), b) != null) {
+          return null;
+        }
+      }
+      body = nl.body();
+    }
+    List<Arg> heads = new ArrayList<>();
+    String cur;
+    if (body instanceof App a && a.args().isEmpty()) {
+      if (isNilRef(a.fun().key())) {
+        return List.of();
+      }
+      cur = a.fun().key();
+    } else if (body instanceof ConE c && c.con().key().equals(consColon.key())
+        && c.args().size() == 2 && resolveChainHead(byKey, c.args().get(0)) != null
+        && c.args().get(1) instanceof VarArg nv) {
+      heads.add(resolveChainHead(byKey, c.args().get(0)));
+      if (isNilRef(nv.id().key())) {
+        return List.copyOf(heads);
+      }
+      cur = nv.id().key();
+    } else {
+      return null;
+    }
+    Set<String> seen = new LinkedHashSet<>();
+    seen.add(cur);
+    while (true) {
+      if (heads.size() >= MAX_STATIC_LINKS) {
+        return null;
+      }
+      Bind b = byKey.get(cur);
+      if (b == null || !(b.rhs() instanceof ConRhs cr)
+          || !cr.con().key().equals(consColon.key()) || cr.args().size() != 2
+          || !(cr.args().get(1) instanceof VarArg nx)) {
+        return null;
+      }
+      Arg head = resolveChainHead(byKey, cr.args().get(0));
+      if (head == null) {
+        return null;
+      }
+      heads.add(head);
+      String nk = nx.id().key();
+      if (isNilRef(nk)) {
+        return List.copyOf(heads);
+      }
+      if (!seen.add(nk)) {
+        return null;
+      }
+      cur = nk;
+    }
+  }
+
+  /**
+   * A cons chain over already-typed {@code heads} ending on {@code tail}
+   * (the {@link #buildChain} analogue for {@link StaticStr} head lists).
+   * Verbatim heads (literals of other kinds, top-level/external references)
+   * are reused as-is so no re-typing judgment is needed; {@code char}
+   * {@link LitArg} heads (extracted from {@code C#} box binds by
+   * {@link #resolveChainHead}) mint a fresh {@code C#} box each, since a
+   * {@code (:)} cell over {@code [Char]} takes a boxed {@code Char} head,
+   * never a raw literal.
+   */
+  private Expr buildArgChain(List<Arg> heads, VarArg tail) {
+    int n = heads.size();
+    if (n == 0) {
+      return new App(tail.id(), List.of());
+    }
+    if (consColon == null) {
+      return null;
+    }
+    List<Arg> eff = new ArrayList<>(n);
+    List<Bind> boxes = new ArrayList<>();
+    for (Arg h : heads) {
+      if (h instanceof LitArg la && "char".equals(la.lit().kind())) {
+        if (conChar == null) {
+          return null;
+        }
+        Ident hb = freshLocal("cbs_h");
+        boxes.add(new Bind(new Binder(hb, List.of(Rep.LIFTED), false),
+            new ConRhs("current", conChar, List.of(h), List.of())));
+        eff.add(new VarArg(hb));
+      } else {
+        eff.add(h);
+      }
+    }
+    Expr out;
+    if (n == 1) {
+      out = new ConE(consColon, List.of(eff.get(0), new VarArg(tail.id())),
+          List.of());
+    } else {
+      List<Ident> cells = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) {
+        cells.add(freshLocal("cbs_c"));
+      }
+      out = new App(cells.get(0), List.of());
+      for (int i = 0; i < n; i++) {
+        Arg next = (i == n - 1) ? new VarArg(tail.id()) : new VarArg(cells.get(i + 1));
+        Bind cell = new Bind(new Binder(cells.get(i), List.of(Rep.LIFTED), false),
+            new ConRhs("current", consColon, List.of(eff.get(i), next), List.of()));
+        out = new LetE(false, false, List.of(cell), out);
+      }
+    }
+    for (int i = boxes.size() - 1; i >= 0; i--) {
+      out = new LetE(false, false, List.of(boxes.get(i)), out);
+    }
+    return out;
+  }
+
+  /**
+   * Bind {@code w} to a closed static string ending on {@code tail}: a
+   * direct {@link ConRhs} cell for a single already-typed head, or a
+   * single-entry closure over the materialized chain otherwise (bytes via
+   * {@link #buildChain} with proper {@code C#} boxing, head lists via
+   * {@link #buildArgChain} verbatim).
+   */
+  private Bind staticBindForTail(Ident w, StaticStr st, Ident tail) {
+    if (st.heads() != null && st.heads().size() == 1 && consColon != null
+        && !(st.heads().get(0) instanceof LitArg la && "char".equals(la.lit().kind()))) {
+      return new Bind(new Binder(w, List.of(Rep.LIFTED), false),
+          new ConRhs("current", consColon,
+              List.of(st.heads().get(0), new VarArg(tail)), List.of()));
+    }
+    Expr chain = st.bytes() != null ? buildChain(st.bytes(), new VarArg(tail))
+        : buildArgChain(st.heads(), new VarArg(tail));
+    if (chain == null) {
+      return null;
+    }
+    List<Ident> free = new ArrayList<>();
+    free.add(tail);
+    if (st.heads() != null) {
+      for (Arg h : st.heads()) {
+        if (h instanceof VarArg v) {
+          free.add(v.id());
+        }
+      }
+    }
+    Closure wc = new Closure("single-entry", "current", captureFor(free), List.of(),
+        chain, List.of(Rep.LIFTED), false);
+    return new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
+  }
+
+  /**
+   * Compose an outer {@code tail} through a sink-worker call
+   * {@code s(a_1, ..., a_{k-1}, innerTail)}: nil threads directly, a closed
+   * static inner tail unrolls onto the outer tail with zero appends, and any
+   * other inner tail floats one single-entry {@code ++} thunk over the
+   * worker call. Returns {@code null} fail-closed when the tail already
+   * occurs in the call (no threading is sound there) or when no composition
+   * applies.
+   */
+  private Expr composeSinkTail(App a, Ident innerTail, Ident tail, Ident appendFun) {
+    if (a.fun().key().equals(tail.key())) {
+      return null;
+    }
+    for (Arg fa : a.args()) {
+      if (fa instanceof VarArg v && v.id().key().equals(tail.key())) {
+        return null;
+      }
+    }
+    List<Arg> prefix = new ArrayList<>(a.args().subList(0, a.args().size() - 1));
+    if (isNilRef(innerTail.key())) {
+      List<Arg> nargs = new ArrayList<>(prefix);
+      nargs.add(new VarArg(tail));
+      return new App(a.fun(), List.copyOf(nargs));
+    }
+    Ident w = freshLocal("cbs_w");
+    Bind wb;
+    StaticStr st = extractClosedStaticChars(innerTail);
+    if (st != null) {
+      wb = staticBindForTail(w, st, tail);
+      if (wb == null) {
+        return null;
+      }
+    } else {
+      Closure wc = new Closure("single-entry", "current",
+          captureFor(List.of(innerTail, tail)), List.of(),
+          new App(appendFun,
+              List.of(new VarArg(innerTail), new VarArg(tail))),
+          List.of(Rep.LIFTED), false);
+      wb = new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
+    }
+    List<Arg> nargs = new ArrayList<>(prefix);
+    nargs.add(new VarArg(w));
+    return new LetE(false, false, List.of(wb), new App(a.fun(), List.copyOf(nargs)));
+  }
+
+  /**
    * Push a trailing {@code ++ tail} into a builder return position, so the
    * synthesized worker computes {@code R ++ tail} with no outer spine copy.
    * Returns {@code null} fail-closed on any unhandled shape.
@@ -1342,19 +2656,18 @@ public final class CharBuilderSinkPass implements JstgPass {
         if (isNilRef(a.fun().key())) {
           return new App(tail, List.of());
         }
-        // (a) The variable names a 0-arg singleton cons string (e.g. an
-        // unpacked punctuation literal): {@code z ++ tail} with
-        // {@code z = ch : []} is exactly {@code ch : tail}, with no
-        // intermediate cell and no append.
-        if (consColon != null) {
-          Bind zb = currentTop(a.fun().key());
-          if (zb != null && zb.rhs() instanceof Closure zc && zc.args().isEmpty()
-              && zc.free().isEmpty() && zc.body() instanceof ConE zc2
-              && zc2.con().key().equals(consColon.key()) && zc2.args().size() == 2
-              && zc2.args().get(1) instanceof VarArg ztl
-              && isNilRef(ztl.id().key())) {
-            return new ConE(zc2.con(),
-                List.of(zc2.args().get(0), new VarArg(tail)), zc2.argReps());
+        // (a) The variable names a closed static string (a 1-char
+        // {@code z = ch : []} cell, a multi-character unpack CAF such as
+        // {@code "null"} / {@code "false"} / {@code "true"}, or a
+        // {@code (:)} chain over literals and top-level references): unroll
+        // it directly onto {@code tail} with no intermediate cell for the
+        // singleton case and no append in any case.
+        StaticStr st = extractClosedStaticChars(a.fun());
+        if (st != null) {
+          Expr chain = st.bytes() != null ? buildChain(st.bytes(), new VarArg(tail))
+              : buildArgChain(st.heads(), new VarArg(tail));
+          if (chain != null) {
+            return chain;
           }
         }
         return new App(appendFun,
@@ -1389,10 +2702,13 @@ public final class CharBuilderSinkPass implements JstgPass {
         // A static-string leaf unrolls directly onto the tail: the prefix
         // cells are allocated once, already threaded, with no outer copy.
         byte[] bytes = resolveBytes(a.args().get(0));
-        if (bytes == null || !validBytes(bytes)) {
-          return null;
+        if (bytes != null && validBytes(bytes)) {
+          Expr chain = buildChain(bytes, new VarArg(tail));
+          if (chain != null) {
+            return chain;
+          }
         }
-        return buildChain(bytes, new VarArg(tail));
+        return null;
       }
       if (isUnpackFun(a, 2) && a.args().size() == 2
           && a.args().get(1) instanceof VarArg rest) {
@@ -1400,7 +2716,7 @@ public final class CharBuilderSinkPass implements JstgPass {
         // laziness (rest is untouched until the prefix is consumed) while
         // the deep-sink step below folds it away when rest is a builder.
         byte[] bytes = resolveBytes(a.args().get(0));
-        if (bytes != null && validBytes(bytes)) {
+        if (bytes != null && validBytes(bytes) && consColon != null && conChar != null) {
           if (isNilRef(rest.id().key())
               || rest.id().key().equals(tail.key())) {
             return buildChain(bytes, new VarArg(tail));
@@ -1451,6 +2767,22 @@ public final class CharBuilderSinkPass implements JstgPass {
             nargs.add(new VarArg(tail));
             return new App(gs, List.copyOf(nargs));
           }
+        }
+      }
+      // Tail composition through an already-synthesized sink worker: a call
+      // {@code s(a_1, ..., a_{k-1}, innerTail)} whose last parameter is the
+      // worker's explicit tail continuation threads the outer tail through
+      // that continuation, so {@code s(..., innerTail) ++ tail} denotes
+      // {@code s(..., w)} with {@code w = innerTail ++ tail}. A nil inner
+      // tail threads directly; a closed static inner tail (such as
+      // {@code "]"} or {@code "}"}) unrolls onto the outer tail with zero
+      // appends; anything else floats one {@code ++} thunk that the
+      // deep-sink step folds away when the inner tail is itself a builder.
+      if (sinkKeys.contains(a.fun().key()) && !a.args().isEmpty()
+          && a.args().get(a.args().size() - 1) instanceof VarArg innerTail) {
+        Expr composed = composeSinkTail(a, innerTail.id(), tail, appendFun);
+        if (composed != null) {
+          return composed;
         }
       }
       // Cold-arm fallback: a fully applied foreign call, primop wrapper, or
@@ -1553,10 +2885,13 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   /**
    * (b) Recursive cons-tail: when a builder body is a non-recursive let
-   * whose body is a pure chain of {@code (:)} cells (a {@link ConE} head
-   * link, then {@link ConRhs} links through the binds) ending in a variable
-   * bound to a 0-arg {@code f(recArgs)} tail call, rewrite that tail bind
-   * to {@code f_sink(recArgs..., tail)}. Semantics:
+   * (possibly a nest of them, as {@link #buildChain} emits) whose body is a
+   * pure chain of {@code (:)} cells (a {@link ConE} head link, or an
+   * {@code App(headCell, [])} head link bound in the nest, then
+   * {@link ConRhs} links through the binds) ending in a variable bound to a
+   * 0-arg {@code f(recArgs)} tail call, rewrite that tail bind to
+   * {@code f_sink(recArgs..., tail)}. Auxiliary {@code C#} char-box binds
+   * stay untouched. Semantics:
    * {@code (h1 : ... : f(ys)) ++ tail === h1 : ... : f_sink(ys, tail)} —
    * lazy and bottom-preserving with zero {@code ++} spine copy.
    */
@@ -1565,28 +2900,46 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (l.noEscape() || l.rec() || consColon == null) {
       return null;
     }
+    // Flatten the buildChain nest: every level must be non-recursive and
+    // non-escaping; duplicate binders refuse the site.
     Map<String, Bind> byKey = new LinkedHashMap<>();
-    for (Bind b : l.binds()) {
-      if (byKey.put(b.binder().id().key(), b) != null) {
+    Expr finalBody = l;
+    int levels = 0;
+    while (finalBody instanceof LetE nl) {
+      if (nl.rec() || nl.noEscape()) {
         return null;
       }
+      if (++levels > 2 * MAX_STATIC_LINKS + 2) {
+        return null;
+      }
+      for (Bind b : nl.binds()) {
+        if (byKey.put(b.binder().id().key(), b) != null) {
+          return null;
+        }
+      }
+      finalBody = nl.body();
     }
     // The new tail parameter must not be captured by the let, and the
     // builder key must resolve to the builder itself, not a local shadow.
-    for (Bind b : l.binds()) {
-      String sk = b.binder().id().key();
+    for (String sk : byKey.keySet()) {
       if (sk.equals(tail.key()) || sk.equals(fKey)) {
         return null;
       }
     }
-    if (!(l.body() instanceof ConE head) || !head.con().key().equals(consColon.key())
-        || head.args().size() != 2 || !(head.args().get(1) instanceof VarArg ht)) {
+    String need;
+    List<String> links = new ArrayList<>();
+    Set<String> seen = new LinkedHashSet<>();
+    if (finalBody instanceof ConE head && head.con().key().equals(consColon.key())
+        && head.args().size() == 2 && head.args().get(1) instanceof VarArg ht) {
+      seen.add(head.args().get(0) instanceof VarArg hv ? hv.id().key() : "");
+      need = ht.id().key();
+    } else if (finalBody instanceof App bodyApp && bodyApp.args().isEmpty()
+        && !isNilRef(bodyApp.fun().key())) {
+      // A buildChain head cell: the body names the first (:) link.
+      need = bodyApp.fun().key();
+    } else {
       return null;
     }
-    Set<String> seen = new LinkedHashSet<>();
-    seen.add(head.args().get(0) instanceof VarArg hv ? hv.id().key() : "");
-    String need = ht.id().key();
-    List<String> links = new ArrayList<>();
     while (true) {
       if (!seen.add(need)) {
         return null;
@@ -1607,14 +2960,11 @@ public final class CharBuilderSinkPass implements JstgPass {
         // Every chain link is used exactly once (as the previous link's
         // tail); the recursive tail the same. Anything else means the
         // chain shares structure the rewrite would duplicate or corrupt.
+        // The whole nest is one expression, so count over it directly.
         List<String> chain = new ArrayList<>(links);
         chain.add(need);
         for (String k : chain) {
-          int uses = countUses(l.body(), k);
-          for (Bind s : l.binds()) {
-            uses += countUses(s.rhs(), k);
-          }
-          if (uses != 1) {
+          if (countUses((Expr) l, k) != 1) {
             return null;
           }
         }
@@ -1625,16 +2975,28 @@ public final class CharBuilderSinkPass implements JstgPass {
         Closure sunk = new Closure(cl.update(), cl.ccs(),
             captureFor(free), List.of(),
             new App(sink, List.copyOf(nargs)), cl.typeReps(), cl.deadEnd());
-        List<Bind> binds = new ArrayList<>();
-        for (Bind s : l.binds()) {
-          binds.add(s == b
-              ? new Bind(s.binder(), sunk)
-              : s);
-        }
-        return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), l.body());
+        return rebuildNestedTailSunk(l, need, new Bind(b.binder(), sunk));
       }
       return null;
     }
+  }
+
+  /**
+   * Rebuild a (possibly nested) non-recursive {@link LetE} with the bind
+   * named {@code tailKey} replaced by {@code sunk}, preserving every
+   * nesting level and all untouched binds (including auxiliary {@code C#}
+   * char-box cells) verbatim.
+   */
+  private Expr rebuildNestedTailSunk(Expr e, String tailKey, Bind sunk) {
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      for (Bind s : l.binds()) {
+        binds.add(s.binder().id().key().equals(tailKey) ? sunk : s);
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
+          rebuildNestedTailSunk(l.body(), tailKey, sunk));
+    }
+    return e;
   }
 
   /**
@@ -1647,7 +3009,33 @@ public final class CharBuilderSinkPass implements JstgPass {
    */
   private Expr deepSinkLets(LetE l, Ident tail, Ident appendFun) {
     List<Bind> binds = new ArrayList<>(l.binds());
-    Expr body = l.body();
+    for (Bind sb : binds) {
+      if (sb.binder().id().key().equals(tail.key())) {
+        return l;
+      }
+    }
+    Expr origBody = l.body();
+    Expr body = origBody;
+    boolean wrappedDirectAppend = false;
+    if (origBody instanceof App ua && isAppendFun(ua) && ua.args().size() == 2
+        && ua.fun().key().equals(appendFun.key())
+        && ua.args().get(0) instanceof VarArg uh
+        && ua.args().get(1) instanceof VarArg ut
+        && ut.id().key().equals(tail.key())) {
+      for (Bind sb : binds) {
+        if (sb.binder().id().key().equals(uh.id().key())) {
+          Ident wTmp = freshLocal("cbs_w");
+          Bind wBind = new Bind(liftedBinder(wTmp),
+              new Closure("updatable", "current",
+                  captureFor(List.of(uh.id(), tail)), List.of(), ua,
+                  List.of(Rep.LIFTED), false));
+          body = new LetE(false, false, List.of(wBind), new App(wTmp, List.of()));
+          wrappedDirectAppend = true;
+          break;
+        }
+      }
+    }
+    boolean anyFolded = false;
     // Phase A: cons-cell passthrough (see tryFoldConsCell). A
     // {@code w = s2 ++ tail} sitting over a single-use {@code (:)} cell
     // {@code s2} becomes a tail thunk over the cell tail plus a cell over
@@ -1661,6 +3049,7 @@ public final class CharBuilderSinkPass implements JstgPass {
         if (next != null) {
           body = next;
           changedA = true;
+          anyFolded = true;
           break;
         }
       }
@@ -1672,9 +3061,6 @@ public final class CharBuilderSinkPass implements JstgPass {
       for (int i = 0; i < binds.size(); i++) {
         Bind b = binds.get(i);
         if (!(b.rhs() instanceof Closure bc) || !bc.args().isEmpty()) {
-          continue;
-        }
-        if (!(bc.body() instanceof App call)) {
           continue;
         }
         String vk = b.binder().id().key();
@@ -1693,37 +3079,66 @@ public final class CharBuilderSinkPass implements JstgPass {
         if (uses != 1) {
           continue;
         }
-        TailThunk found = findTailThunk(body, vk, tail, appendFun);
+        TailThunk found = findTailThunk(body, vk, tail, appendFun, true);
         if (found == null) {
           continue;
         }
-        Ident gs = ensureSink(call, appendFun);
-        if (gs == null) {
+        Set<String> before = new LinkedHashSet<>(sinks.keySet());
+        int mark = pendingSinks.size();
+        Expr sunkBody = null;
+        if (bc.body() instanceof App call) {
+          if (sinkKeys.contains(call.fun().key()) && !call.args().isEmpty()
+              && call.args().get(call.args().size() - 1) instanceof VarArg innerTail) {
+            sunkBody = composeSinkTail(call, innerTail.id(), tail, appendFun);
+          } else {
+            Ident gs = ensureSink(call, appendFun);
+            if (gs != null) {
+              List<Arg> nargs = new ArrayList<>(call.args());
+              nargs.add(new VarArg(tail));
+              sunkBody = new App(gs, List.copyOf(nargs));
+            }
+          }
+        } else if (isTransparentThunk(bc)) {
+          sunkBody = pushTail(bc.body(), tail, appendFun, "", -1, null);
+        }
+        if (sunkBody == null) {
+          sinks.keySet().retainAll(before);
+          while (pendingSinks.size() > mark) {
+            pendingSinks.remove(pendingSinks.size() - 1);
+          }
           continue;
         }
-        List<Arg> nargs = new ArrayList<>(call.args());
-        nargs.add(new VarArg(tail));
-        List<Ident> free = new ArrayList<>(bc.free());
-        free.add(tail);
         Closure sunk = new Closure(bc.update(), bc.ccs(),
-            captureFor(free), List.of(),
-            new App(gs, List.copyOf(nargs)), bc.typeReps(), bc.deadEnd());
+            repairedFree(bc, sunkBody, null), List.of(),
+            sunkBody, bc.typeReps(), bc.deadEnd());
         binds.set(i, new Bind(b.binder(), sunk));
         Expr inlined = substVar(found.inner(), found.wKey(), b.binder().id());
         if (inlined == null) {
           binds.set(i, b);
+          sinks.keySet().retainAll(before);
+          while (pendingSinks.size() > mark) {
+            pendingSinks.remove(pendingSinks.size() - 1);
+          }
           continue;
         }
-        Expr rep = replaceAt(body, found.path(), inlined);
+        Expr rep = replaceAt(body, found.path(), inlined, found.wKey());
         if (rep == null) {
           binds.set(i, b);
+          sinks.keySet().retainAll(before);
+          while (pendingSinks.size() > mark) {
+            pendingSinks.remove(pendingSinks.size() - 1);
+          }
           continue;
         }
         // Drop the now-unused alias bind (its other binds stay put).
         body = rep;
         changed = true;
+        anyFolded = true;
         break;
       }
+    }
+    if (wrappedDirectAppend && !anyFolded) {
+      return l;
     }
     if (binds.isEmpty()) {
       return body;
@@ -1904,12 +3319,17 @@ public final class CharBuilderSinkPass implements JstgPass {
    * Returns null when {@code v} or {@code tail} is rebound on the path.
    */
   private TailThunk findTailThunk(Expr e, String vKey, Ident tail, Ident appendFun) {
-    return findTailThunk(e, vKey, tail, appendFun,
+    return findTailThunk(e, vKey, tail, appendFun, false);
+  }
+
+  private TailThunk findTailThunk(Expr e, String vKey, Ident tail, Ident appendFun,
+      boolean allowBindBody) {
+    return findTailThunk(e, vKey, tail, appendFun, allowBindBody,
         new ArrayList<>(), new LinkedHashSet<>());
   }
 
   private TailThunk findTailThunk(Expr e, String vKey, Ident tail, Ident appendFun,
-      List<Step> path, Set<String> binders) {
+      boolean allowBindBody, List<Step> path, Set<String> binders) {
     if (e instanceof LetE l) {
       if (!l.rec() && l.binds().size() == 1) {
         Bind w = l.binds().get(0);
@@ -1924,25 +3344,42 @@ public final class CharBuilderSinkPass implements JstgPass {
               Set.copyOf(binders));
         }
       }
+      if (allowBindBody && !l.rec()) {
+        for (int bi = 0; bi < l.binds().size(); bi++) {
+          Bind b = l.binds().get(bi);
+          if (b.rhs() instanceof Closure bc && isTransparentThunk(bc)) {
+            path.add(new Step(BIND_BODY, bi));
+            TailThunk inBind = findTailThunk(bc.body(), vKey, tail, appendFun,
+                allowBindBody, path, binders);
+            path.remove(path.size() - 1);
+            if (inBind != null) {
+              return inBind;
+            }
+          }
+        }
+      }
+      List<String> added = new ArrayList<>();
       for (Bind b : l.binds()) {
-        binders.add(b.binder().id().key());
+        if (binders.add(b.binder().id().key())) {
+          added.add(b.binder().id().key());
+        }
       }
       path.add(new Step(LET_BODY, -1));
-      TailThunk found = findTailThunk(l.body(), vKey, tail, appendFun, path, binders);
+      TailThunk found = findTailThunk(l.body(), vKey, tail, appendFun,
+          allowBindBody, path, binders);
       path.remove(path.size() - 1);
-      for (Bind b : l.binds()) {
-        binders.remove(b.binder().id().key());
-      }
+      binders.removeAll(added);
       return found;
     }
     if (e instanceof CaseE c) {
       path.add(new Step(SCRUT, -1));
-      TailThunk s = findTailThunk(c.scrut(), vKey, tail, appendFun, path, binders);
+      TailThunk s = findTailThunk(c.scrut(), vKey, tail, appendFun,
+          allowBindBody, path, binders);
       path.remove(path.size() - 1);
       if (s != null) {
         return s;
       }
-      binders.add(c.binder().id().key());
+      boolean addedCb = binders.add(c.binder().id().key());
       for (int i = 0; i < c.alts().size(); i++) {
         Alt a = c.alts().get(i);
         List<String> added = new ArrayList<>();
@@ -1952,19 +3389,26 @@ public final class CharBuilderSinkPass implements JstgPass {
           }
         }
         path.add(new Step(ALT, i));
-        TailThunk r = findTailThunk(a.rhs(), vKey, tail, appendFun, path, binders);
+        TailThunk r = findTailThunk(a.rhs(), vKey, tail, appendFun,
+            allowBindBody, path, binders);
         path.remove(path.size() - 1);
         binders.removeAll(added);
         if (r != null) {
+          if (addedCb) {
+            binders.remove(c.binder().id().key());
+          }
           return r;
         }
       }
-      binders.remove(c.binder().id().key());
+      if (addedCb) {
+        binders.remove(c.binder().id().key());
+      }
       return null;
     }
     if (e instanceof TickE t) {
       path.add(new Step(TICK_BODY, -1));
-      TailThunk s = findTailThunk(t.body(), vKey, tail, appendFun, path, binders);
+      TailThunk s = findTailThunk(t.body(), vKey, tail, appendFun,
+          allowBindBody, path, binders);
       path.remove(path.size() - 1);
       return s;
     }
@@ -2911,6 +4355,9 @@ public final class CharBuilderSinkPass implements JstgPass {
     int n = bytes.length;
     if (n == 0) {
       return new App(tv.id(), List.of());
+    }
+    if (consColon == null || conChar == null) {
+      return null;
     }
     List<Ident> heads = new ArrayList<>(n);
     List<Ident> cells = new ArrayList<>(n);

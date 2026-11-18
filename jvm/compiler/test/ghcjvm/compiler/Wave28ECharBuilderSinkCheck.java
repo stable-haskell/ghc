@@ -139,6 +139,12 @@ public final class Wave28ECharBuilderSinkCheck {
         + ctxMain.statsFor("char-builder-sink").counters());
     check(mainRewrote > 0, "w28e.main-fires");
     check(mainRewrote >= 4, "w28e.main-rewrote-ge4");
+    check(counterOf(ctxMain, "intercalate-map-sink") >= 2,
+        "w28e.main-intercalate-map-sink-ge2");
+    check(counterOf(ctxMain, "take-eq-prefix") >= 2,
+        "w28e.main-take-eq-prefix-ge2");
+    check(countRenderPlusCalls(outMain) <= 1,
+        "w28e.main-zero-structural-plus-in-renderer");
     OptCtx ctxJson = new OptCtx(true, 4);
     runDefaultGate(JSON_JSON, ctxJson, "json");
     long jsonRewrote = ctxJson.statsFor("char-builder-sink").rewrittenSites();
@@ -147,6 +153,49 @@ public final class Wave28ECharBuilderSinkCheck {
         + " rewrote=" + jsonRewrote + " counters="
         + ctxJson.statsFor("char-builder-sink").counters());
     check(jsonRewrote > 0, "w28e.json-fires");
+    check(counterOf(ctxJson, "elem-static") >= 1, "w28e.json-elem-static-ge1");
+  }
+
+  private static int countExprPlus(Expr e) {
+    if (e instanceof App a) {
+      return "++".equals(a.fun().name()) ? 1 : 0;
+    }
+    if (e instanceof CaseE c) {
+      int n = countExprPlus(c.scrut());
+      for (Alt alt : c.alts()) {
+        n += countExprPlus(alt.rhs());
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = countExprPlus(l.body());
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          n += countExprPlus(cl.body());
+        }
+      }
+      return n;
+    }
+    if (e instanceof Jstg.TickE t) {
+      return countExprPlus(t.body());
+    }
+    return 0;
+  }
+
+  private static int countRenderPlusCalls(Doc doc) {
+    int n = 0;
+    for (Item it : doc.bindings()) {
+      if (it instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          String nm = b.binder().id().name();
+          if ((nm.startsWith("cbs_") || nm.equals("renderJSON") || nm.equals("go1"))
+              && b.rhs() instanceof Closure cl) {
+            n += countExprPlus(cl.body());
+          }
+        }
+      }
+    }
+    return n;
   }
 
   /** Run the default pipeline with lint over a real doc; verify + round-trip. */
@@ -415,9 +464,103 @@ public final class Wave28ECharBuilderSinkCheck {
     items.add(new BindGroup(false, List.of(buildBind(cx), stageBind(cx))));
     items.add(new BindGroup(false, List.of(
         assocEntry(cx), nilLEntry(cx), nilREntry(cx), unpackEntry(cx),
-        headLazyEntry(cx), strictEntry(cx), sinkEntry(cx))));
+        headLazyEntry(cx), strictEntry(cx), sinkEntry(cx), jsonRenderEntry(pre, cx))));
     return new Doc(pre.unit(), pre.module(), pre.requires(), List.copyOf(items),
         pre.constructors(), pre.tycons(), pre.externals(), pre.iface());
+  }
+
+  private static Ident findTop(Doc doc, String name) {
+    for (Item it : doc.bindings()) {
+      if (it instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (name.equals(b.binder().id().name())) {
+            return b.binder().id();
+          }
+        }
+      }
+    }
+    throw new IllegalStateException("w28e harvest: no top binding " + name);
+  }
+
+  /**
+   * Build {@code JObj [("ab", JArr [JNull, JBool True, JBool False, JStr "ab"]),
+   * ("cd", JStr "ab")]} fresh per call and measure {@code length (renderJSON jObj) + m}
+   * (= {@code 39 + m}), exercising both {@code intercalate-map-sink} sites
+   * ({@code JArr} + {@code JObj}), {@code cbs_elem_sink}, and {@code cbs_sink_go1}.
+   */
+  private static Bind jsonRenderEntry(Doc pre, Ctx cx) {
+    Ident renderJson = findTop(pre, "renderJSON");
+    Ident jNullCon = findCon(pre, "JNull", 0).id();
+    Ident jBoolCon = findCon(pre, "JBool", 1).id();
+    Ident jStrCon = findCon(pre, "JStr", 1).id();
+    Ident jArrCon = findCon(pre, "JArr", 1).id();
+    Ident jObjCon = findCon(pre, "JObj", 1).id();
+    Ident trueCon = findCon(pre, "True", 0).id();
+    Ident falseCon = findCon(pre, "False", 0).id();
+    Ident pairCon = findCon(pre, "(,)", 2).id();
+    Ident m = lid("w28eJm");
+    Ident bTrue = lid("w28eJTrue");
+    Ident bFalse = lid("w28eJFalse");
+    Ident vNull = lid("w28eJNull");
+    Ident vTrue = lid("w28eJVTrue");
+    Ident vFalse = lid("w28eJVFalse");
+    Ident vStr = lid("w28eJVStr");
+    Ident arr3 = lid("w28eJArr3");
+    Ident arr2 = lid("w28eJArr2");
+    Ident arr1 = lid("w28eJArr1");
+    Ident arr0 = lid("w28eJArr0");
+    Ident vArr = lid("w28eJVArr");
+    Ident p1 = lid("w28eJP1");
+    Ident p2 = lid("w28eJP2");
+    Ident kv1 = lid("w28eJKv1");
+    Ident kv0 = lid("w28eJKv0");
+    Ident vObj = lid("w28eJVObj");
+    Ident out = lid("w28eJOut");
+    List<Bind> lets = List.of(
+        new Bind(new Binder(bTrue, LIFTED1, false),
+            new ConRhs("none", trueCon, List.of(), List.of())),
+        new Bind(new Binder(bFalse, LIFTED1, false),
+            new ConRhs("none", falseCon, List.of(), List.of())),
+        new Bind(new Binder(vNull, LIFTED1, false),
+            new ConRhs("none", jNullCon, List.of(), List.of())),
+        new Bind(new Binder(vTrue, LIFTED1, false),
+            new ConRhs("none", jBoolCon, List.of(new VarArg(bTrue)), List.of())),
+        new Bind(new Binder(vFalse, LIFTED1, false),
+            new ConRhs("none", jBoolCon, List.of(new VarArg(bFalse)), List.of())),
+        new Bind(new Binder(vStr, LIFTED1, false),
+            new ConRhs("none", jStrCon, List.of(new VarArg(cx.uab())), List.of())),
+        new Bind(new Binder(arr3, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(vStr), new VarArg(cx.nilExt())), List.of())),
+        new Bind(new Binder(arr2, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(vFalse), new VarArg(arr3)), List.of())),
+        new Bind(new Binder(arr1, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(vTrue), new VarArg(arr2)), List.of())),
+        new Bind(new Binder(arr0, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(vNull), new VarArg(arr1)), List.of())),
+        new Bind(new Binder(vArr, LIFTED1, false),
+            new ConRhs("none", jArrCon, List.of(new VarArg(arr0)), List.of())),
+        new Bind(new Binder(p1, LIFTED1, false),
+            new ConRhs("none", pairCon,
+                List.of(new VarArg(cx.uab()), new VarArg(vArr)), List.of())),
+        new Bind(new Binder(p2, LIFTED1, false),
+            new ConRhs("none", pairCon,
+                List.of(new VarArg(cx.ucd()), new VarArg(vStr)), List.of())),
+        new Bind(new Binder(kv1, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(p2), new VarArg(cx.nilExt())), List.of())),
+        new Bind(new Binder(kv0, LIFTED1, false),
+            new ConRhs("none", cx.colon(),
+                List.of(new VarArg(p1), new VarArg(kv1)), List.of())),
+        new Bind(new Binder(vObj, LIFTED1, false),
+            new ConRhs("none", jObjCon, List.of(new VarArg(kv0)), List.of())),
+        new Bind(new Binder(out, LIFTED1, false),
+            thunk(List.of(vObj), new App(renderJson, List.of(new VarArg(vObj))))));
+    return entry("w28eJsonRender", m,
+        nest(lets, new App(cx.len(), List.of(new VarArg(out), new VarArg(m)))));
   }
 
   private static Bind unpackThunk(Ctx cx, String name, String str) {
@@ -627,7 +770,8 @@ public final class Wave28ECharBuilderSinkCheck {
         new Case("w28eNilL", 0, 2), new Case("w28eNilR", 0, 2),
         new Case("w28eUnpack", 0, 2), new Case("w28eUnpack", 3, 5),
         new Case("w28eHeadLazy", 0, 0), new Case("w28eHeadLazy", 7, 7),
-        new Case("w28eSink", 0, 6), new Case("w28eSink", 5, 11));
+        new Case("w28eSink", 0, 6), new Case("w28eSink", 5, 11),
+        new Case("w28eJsonRender", 0, 39), new Case("w28eJsonRender", 5, 44));
     for (Case c : cases) {
       long preOut;
       long postOut;
@@ -670,8 +814,8 @@ public final class Wave28ECharBuilderSinkCheck {
     // no regression on the identity/nil/lazy legs, aggregate reduction.
     long totalPre = 0;
     long totalPost = 0;
-    String[] legs = {"w28eAssoc", "w28eSink", "w28eNilL", "w28eNilR", "w28eUnpack",
-        "w28eHeadLazy"};
+    String[] legs = {"w28eAssoc", "w28eSink", "w28eJsonRender", "w28eNilL", "w28eNilR",
+        "w28eUnpack", "w28eHeadLazy"};
     for (String leg : legs) {
       long a;
       long b;
@@ -686,7 +830,8 @@ public final class Wave28ECharBuilderSinkCheck {
       totalPost += b;
       System.out.println(
           "info w28e.alloc-" + leg + " pre=" + a + " post=" + b);
-      if (leg.equals("w28eAssoc") || leg.equals("w28eSink")) {
+      if (leg.equals("w28eAssoc") || leg.equals("w28eSink")
+          || leg.equals("w28eJsonRender")) {
         check(b < a, "w28e.alloc-reduced-" + leg);
       } else {
         check(b <= a, "w28e.alloc-no-regress-" + leg);
@@ -895,6 +1040,136 @@ public final class Wave28ECharBuilderSinkCheck {
     gate3ConsAppend(pre);
     gate3RecursiveTail(pre);
     gate3TopLevelTailAndShadowing(pre);
+    gate3IntercalateMismatchSep(pre);
+  }
+
+  // intercalate-map-sink negative: if the outer separator (",") differs from
+  // the recursive commas join separator (";"), validateCommas MUST refuse the
+  // rewrite fail-closed.
+  private static void gate3IntercalateMismatchSep(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident charCon = findCon(pre, "C#", 1).id();
+    Ident mapFn = findExt(pre, "map", 2).id();
+    Ident elemFn = topMain("w28eIdStr");
+    Ident endCaf = topMain("w28eEndBr");
+    Ident badCommas = topMain("w28eBadCommas");
+
+    Ident idArg = lid("w28eIdS");
+    Bind elemB = new Bind(new Binder(elemFn, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(idArg, LIFTED1, false)),
+            new App(idArg, List.of()), LIFTED1, false));
+
+    Ident cBr = topMain("w28eChBr");
+    Bind cBrB = new Bind(new Binder(cBr, LIFTED1, false),
+        new ConRhs("none", charCon,
+            List.of(new LitArg(new Lit("char", null, "93", null, null, null, null, null))),
+            List.of()));
+    Bind endB = new Bind(new Binder(endCaf, LIFTED1, true),
+        new Closure("updatable", "caf", List.of(), List.of(),
+            new ConE(cx.colon(), List.of(new VarArg(cBr), new VarArg(cx.nilExt())), List.of()),
+            LIFTED1, false));
+
+    Ident cComma = topMain("w28eChComma");
+    Bind cCommaB = new Bind(new Binder(cComma, LIFTED1, false),
+        new ConRhs("none", charCon,
+            List.of(new LitArg(new Lit("char", null, "44", null, null, null, null, null))),
+            List.of()));
+    Ident cSemi = topMain("w28eChSemi");
+    Bind cSemiB = new Bind(new Binder(cSemi, LIFTED1, false),
+        new ConRhs("none", charCon,
+            List.of(new LitArg(new Lit("char", null, "59", null, null, null, null, null))),
+            List.of()));
+
+    // badCommas(sc, sc1) uses ';' instead of ','
+    Ident sc = lid("w28eBsc");
+    Ident sc1 = lid("w28eBsc1");
+    Ident p = lid("w28eBp");
+    Ident ps = lid("w28eBps");
+    Ident satRec = lid("w28eBrec");
+    Ident satSep = lid("w28eBsep");
+    Bind satRecB = new Bind(new Binder(satRec, LIFTED1, false),
+        new Closure("single-entry", "current", List.of(p, ps), List.of(),
+            new App(badCommas, List.of(new VarArg(p), new VarArg(ps))), LIFTED1, false));
+    Bind satSepB = new Bind(new Binder(satSep, LIFTED1, false),
+        new Closure("single-entry", "current", List.of(p, ps), List.of(),
+            new LetE(false, false, List.of(satRecB),
+                new ConE(cx.colon(), List.of(new VarArg(cSemi), new VarArg(satRec)), List.of())),
+            LIFTED1, false));
+    Bind badCommasB = new Bind(new Binder(badCommas, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(sc, LIFTED1, false), new Binder(sc1, LIFTED1, false)),
+            new CaseE(new App(sc1, List.of()), new Binder(lid("w28eBcw"), LIFTED1, false),
+                cx.algList(),
+                List.of(
+                    new Alt("data", cx.nilCon(), null, List.of(), new App(sc, List.of())),
+                    new Alt("data", cx.colon(), null,
+                        List.of(new Binder(p, LIFTED1, false), new Binder(ps, LIFTED1, false)),
+                        new LetE(false, false, List.of(satSepB),
+                            new App(cx.plus(),
+                                List.of(new VarArg(sc), new VarArg(satSep))))))),
+            LIFTED1, false));
+
+    // Site uses ',' externally while calling badCommas (';')
+    Ident xs = lid("w28eImXs");
+    Ident x = lid("w28eImX");
+    Ident ds1 = lid("w28eImDs1");
+    Ident ipv = lid("w28eImIpv");
+    Ident ipv1 = lid("w28eImIpv1");
+    Ident mRec = lid("w28eImRec");
+    Ident mSep = lid("w28eImSep");
+    Ident mRhs = lid("w28eImRhs");
+    Bind mRecB = new Bind(new Binder(mRec, LIFTED1, false),
+        new Closure("single-entry", "current", List.of(ipv, ipv1), List.of(),
+            new App(badCommas, List.of(new VarArg(ipv), new VarArg(ipv1))), LIFTED1, false));
+    Bind mSepB = new Bind(new Binder(mSep, LIFTED1, false),
+        new Closure("single-entry", "current", List.of(ipv, ipv1), List.of(),
+            new LetE(false, false, List.of(mRecB),
+                new ConE(cx.colon(), List.of(new VarArg(cComma), new VarArg(mRec)), List.of())),
+            LIFTED1, false));
+    Bind mRhsB = new Bind(new Binder(mRhs, LIFTED1, false),
+        new Closure("single-entry", "current", List.of(mSep), List.of(),
+            new App(cx.plus(), List.of(new VarArg(mSep), new VarArg(endCaf))), LIFTED1, false));
+    Expr multiArm = new LetE(false, false, List.of(mSepB),
+        new LetE(false, false, List.of(mRhsB),
+            new App(cx.plus(), List.of(new VarArg(x), new VarArg(mRhs)))));
+    Expr site = new CaseE(
+        new App(mapFn, List.of(new VarArg(elemFn), new VarArg(xs))),
+        new Binder(lid("w28eImW1"), LIFTED1, false), cx.algList(),
+        List.of(
+            new Alt("data", cx.nilCon(), null, List.of(), new App(endCaf, List.of())),
+            new Alt("data", cx.colon(), null,
+                List.of(new Binder(x, LIFTED1, false), new Binder(ds1, LIFTED1, false)),
+                new CaseE(new App(ds1, List.of()),
+                    new Binder(lid("w28eImW2"), LIFTED1, false), cx.algList(),
+                    List.of(
+                        new Alt("data", cx.nilCon(), null, List.of(),
+                            new App(cx.plus(), List.of(new VarArg(x), new VarArg(endCaf)))),
+                        new Alt("data", cx.colon(), null,
+                            List.of(new Binder(ipv, LIFTED1, false),
+                                new Binder(ipv1, LIFTED1, false)),
+                            multiArm))))));
+    Bind testB = new Bind(new Binder(topMain("w28eBadInterTest"), LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(xs, LIFTED1, false)), site, LIFTED1, false));
+    Doc doc = minimalDoc(pre,
+        List.of(cBrB, endB, cCommaB, cSemiB, elemB, badCommasB),
+        List.of(testB));
+    OptCtx ctx = new OptCtx(true, 4);
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.inter-mismatch-verify");
+      Doc out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.inter-mismatch-post-verify");
+    } catch (Exception e) {
+      fail("w28e.inter-mismatch-opt", String.valueOf(e));
+      return;
+    }
+    check(counterOf(ctx, "intercalate-map-sink") == 0,
+        "w28e.inter-mismatch-refused");
   }
 
   // S1 negative: top-level "updatable" CAF hv used twice in append

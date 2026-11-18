@@ -539,6 +539,28 @@ final class PureWorkerLowering {
       Map.entry("word2Int#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
       Map.entry("chr#", def(PrimCat.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.WORD)),
       Map.entry("ord#", def(PrimCat.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      // W28E: Char#/Word# scalar lanes (mirrors Primops/CharFamily/WordFamily
+      // exactly). Equality is sign-insensitive; ordering on these WORD lanes
+      // takes the unsigned CMP path (MIN_VALUE-bias + lcmp, bit-for-bit
+      // equal to Long.compareUnsigned). Total modular arithmetic.
+      Map.entry("plusWord#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("minusWord#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("timesWord#",
+          def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("eqChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("neChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("ltChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("leChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("gtChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("geChar#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("eqWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("neWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("ltWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("leWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("gtWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("geWord#", def(PrimCat.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
       Map.entry("narrow8Int#", narrow(Rep.Kind.INT, 8)),
       Map.entry("narrow16Int#", narrow(Rep.Kind.INT, 16)),
       Map.entry("narrow32Int#", narrow(Rep.Kind.INT, 32)),
@@ -712,6 +734,9 @@ final class PureWorkerLowering {
       Map.entry("and#", (Consumer<CodeBuilder>) CodeBuilder::land),
       Map.entry("or#", (Consumer<CodeBuilder>) CodeBuilder::lor),
       Map.entry("xor#", (Consumer<CodeBuilder>) CodeBuilder::lxor),
+      Map.entry("plusWord#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
+      Map.entry("minusWord#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
+      Map.entry("timesWord#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
       Map.entry("plusInt64#", (Consumer<CodeBuilder>) CodeBuilder::ladd),
       Map.entry("subInt64#", (Consumer<CodeBuilder>) CodeBuilder::lsub),
       Map.entry("timesInt64#", (Consumer<CodeBuilder>) CodeBuilder::lmul),
@@ -5685,12 +5710,12 @@ final class PureWorkerLowering {
         case "==##", "/=##", "<##", "<=##", ">##", ">=##",
             "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#" ->
             FloatLaneLowering.emitFpCmpBranch(name, m.cb, isTrue);
-        case "==#", "eqInt64#", "eqWord64#" -> m.cb.ifeq(isTrue);
-        case "/=#", "neInt64#", "neWord64#" -> m.cb.ifne(isTrue);
-        case "<#", "ltInt64#", "ltWord64#" -> m.cb.iflt(isTrue);
-        case "<=#", "leInt64#", "leWord64#" -> m.cb.ifle(isTrue);
-        case ">#", "gtInt64#", "gtWord64#" -> m.cb.ifgt(isTrue);
-        case ">=#", "geInt64#", "geWord64#" -> m.cb.ifge(isTrue);
+        case "==#", "eqInt64#", "eqWord64#", "eqChar#", "eqWord#" -> m.cb.ifeq(isTrue);
+        case "/=#", "neInt64#", "neWord64#", "neChar#", "neWord#" -> m.cb.ifne(isTrue);
+        case "<#", "ltInt64#", "ltWord64#", "ltChar#", "ltWord#" -> m.cb.iflt(isTrue);
+        case "<=#", "leInt64#", "leWord64#", "leChar#", "leWord#" -> m.cb.ifle(isTrue);
+        case ">#", "gtInt64#", "gtWord64#", "gtChar#", "gtWord#" -> m.cb.ifgt(isTrue);
+        case ">=#", "geInt64#", "geWord64#", "geChar#", "geWord#" -> m.cb.ifge(isTrue);
         default -> throw new Codegen.Failure("pure worker: bad comparison " + name);
       }
       m.cb.ldc(0L);

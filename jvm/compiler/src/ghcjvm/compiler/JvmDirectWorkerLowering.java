@@ -2052,7 +2052,13 @@ final class JvmDirectWorkerLowering {
 
   /** W24: shape category of an admitted scalar primop (mirrors $pure). */
   private enum SOp {
-    BINARY, CMP, SHIFT, CONV, NEGNOT, DIV, BITOP
+    BINARY, CMP, SHIFT, CONV, NEGNOT, DIV, BITOP,
+    /**
+     * W28E: unsigned comparison (two same-lane word args, one {@code INT}
+     * 1/0 result). Emitted via {@code Long.compareUnsigned} instead of
+     * {@code lcmp}; branches identically afterwards.
+     */
+    UCMP
   }
 
   /** W24: admission shape of one admitted scalar primop. */
@@ -2128,6 +2134,40 @@ final class JvmDirectWorkerLowering {
       Map.entry("and64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
       Map.entry("xor64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
       Map.entry("gtInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      // W28E: Char#/Word# equality is sign-insensitive, so CMP (lcmp) is
+      // exact; ordering on Char#/Word#/Word64# is unsigned (GHC StgToCmm
+      // order), so UCMP (Long.compareUnsigned). Int64# ordering is signed.
+      Map.entry("eqChar#", def(SOp.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("neChar#", def(SOp.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("ltChar#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("leChar#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("gtChar#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("geChar#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("eqWord#", def(SOp.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("neWord#", def(SOp.CMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("ltWord#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("leWord#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("gtWord#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("geWord#", def(SOp.UCMP, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT)),
+      Map.entry("plusWord#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("minusWord#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("timesWord#", def(SOp.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
+      Map.entry("eqInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("neInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("ltInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("leInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("geInt64#", def(SOp.CMP, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
+      Map.entry("subInt64#", def(SOp.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("timesInt64#", def(SOp.BINARY, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT64)),
+      Map.entry("plusWord64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("subWord64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("timesWord64#", def(SOp.BINARY, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD64)),
+      Map.entry("eqWord64#", def(SOp.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("neWord64#", def(SOp.CMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("ltWord64#", def(SOp.UCMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("leWord64#", def(SOp.UCMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("gtWord64#", def(SOp.UCMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
+      Map.entry("geWord64#", def(SOp.UCMP, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.INT)),
       Map.entry("int64ToInt#", def(SOp.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.INT)),
       Map.entry("intToInt64#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT64)),
       Map.entry("int64ToWord64#", def(SOp.CONV, Rep.Kind.INT64, Rep.Kind.INT64, Rep.Kind.WORD64)),
@@ -2917,7 +2957,7 @@ final class JvmDirectWorkerLowering {
         return false;
       }
       return switch (def.cat()) {
-        case BINARY, CMP, DIV -> op.args().size() == 2
+        case BINARY, CMP, UCMP, DIV -> op.args().size() == 2
             && argKind(op.args().get(0), scope) == def.in0()
             && argKind(op.args().get(1), scope) == def.in1();
         case SHIFT -> op.args().size() == 2
@@ -5265,9 +5305,10 @@ final class JvmDirectWorkerLowering {
           switch (name) {
             // W24b: 64-bit lanes ride the JVM long, so their arithmetic
             // is bitwise-identical to the 32-bit entries.
-            case "+#", "plusInt64#" -> m.cb.ladd();
-            case "-#" -> m.cb.lsub();
-            case "*#" -> m.cb.lmul();
+            // W28E: total modular Word#/Int64#/Word64# arithmetic likewise.
+            case "+#", "plusInt64#", "plusWord#", "plusWord64#" -> m.cb.ladd();
+            case "-#", "subInt64#", "minusWord#", "subWord64#" -> m.cb.lsub();
+            case "*#", "timesInt64#", "timesWord#", "timesWord64#" -> m.cb.lmul();
             case "andI#", "and#", "and64#" -> m.cb.land();
             case "orI#", "or#" -> m.cb.lor();
             case "xorI#", "xor#", "xor64#" -> m.cb.lxor();
@@ -5312,6 +5353,15 @@ final class JvmDirectWorkerLowering {
           loadArg(op.args().get(0));
           loadArg(op.args().get(1));
           m.cb.lcmp();
+          cmpBranch(name);
+        }
+        case UCMP -> {
+          // W28E: Long.compareUnsigned returns int exactly like lcmp, so
+          // cmpBranch applies unchanged; matches EmitterSupport
+          // unsignedCompare bit-for-bit.
+          loadArg(op.args().get(0));
+          loadArg(op.args().get(1));
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
           cmpBranch(name);
         }
         case BITOP ->
@@ -5809,14 +5859,18 @@ final class JvmDirectWorkerLowering {
       Label isTrue = m.cb.newLabel();
       Label end = m.cb.newLabel();
       switch (name) {
-        case "==#" -> m.cb.ifeq(isTrue);
-        case "=#", "/=#" -> m.cb.ifne(isTrue);
-        case "<#" -> m.cb.iflt(isTrue);
-        case "<=#" -> m.cb.ifle(isTrue);
+        // W28E: equality is sign-insensitive, so Char#/Word#/Word64#
+        // equality reuses the signed lcmp path; ordering on unsigned lanes
+        // arrives via Long.compareUnsigned (UCMP arm above) and branches
+        // identically. Int64# ordering is signed (lcmp).
+        case "==#", "eqChar#", "eqWord#", "eqInt64#", "eqWord64#" -> m.cb.ifeq(isTrue);
+        case "=#", "/=#", "neChar#", "neWord#", "neInt64#", "neWord64#" -> m.cb.ifne(isTrue);
+        case "<#", "ltInt64#", "ltChar#", "ltWord#", "ltWord64#" -> m.cb.iflt(isTrue);
+        case "<=#", "leInt64#", "leChar#", "leWord#", "leWord64#" -> m.cb.ifle(isTrue);
         // W24b: the caller emits lcmp for every signed comparison, so the
         // 64-bit signed lane branches identically to the 32-bit one.
-        case ">#", "gtInt64#" -> m.cb.ifgt(isTrue);
-        case ">=#" -> m.cb.ifge(isTrue);
+        case ">#", "gtInt64#", "gtChar#", "gtWord#", "gtWord64#" -> m.cb.ifgt(isTrue);
+        case ">=#", "geInt64#", "geChar#", "geWord#", "geWord64#" -> m.cb.ifge(isTrue);
         default -> throw new Codegen.Failure("jvmDirect: bad comparison " + name);
       }
       m.cb.ldc(0L);
