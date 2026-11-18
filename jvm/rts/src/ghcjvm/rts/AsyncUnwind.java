@@ -15,7 +15,108 @@ import java.util.List;
 public final class AsyncUnwind {
   private AsyncUnwind() {}
 
+  /**
+   * Wave 32D: true when the walk may need to capture suspended computation.
+   * A {@link ThunkUpdate} (or an {@link UnderflowFrame} segment boundary)
+   * above the target {@link CatchFrame} — or on the whole unspilled stack
+   * when no catch intervenes — forces the capturing walk; with zero such
+   * frames the capture would only be discarded on reaching the catch (or
+   * the bottom), so the zero-allocation walk below is exact. Fail-closed:
+   * a missing or negative stack snapshot captures.
+   */
+  private static boolean needsApStackCapture(Fiber f) {
+    Object[] rs = f.rs;
+    int rsp = f.rsp;
+    if (rs == null || rsp < 0) {
+      return true;
+    }
+    for (int i = rsp - 1; i >= 0; i--) {
+      Object slot = rs[i];
+      if (slot == ThunkUpdate.frame() || slot == UnderflowFrame.frame()) {
+        return true;
+      }
+      if (slot instanceof Info inf && CatchFrame.isFrame(inf)) {
+        return false;
+      }
+    }
+    return f.committedR != 0;
+  }
+
+  /**
+   * Wave 32D: zero-allocation {@link #run} for stacks with no {@link
+   * ThunkUpdate} above the target {@link CatchFrame} (or stack bottom).
+   * Zero {@code ArrayList}, zero {@code resumeSnap}, zero {@code
+   * snapAndPop}: every frame kind unwinds identically to {@link #run},
+   * minus the capture bookkeeping that {@link #run} would discard unused
+   * on reaching the catch or the bottom. {@code AP_STACK} / {@code
+   * noDuplicate#} / {@code getApStackVal#} semantics are untouched: any
+   * stack that needs them takes the capturing walk.
+   */
+  private static int unwindWithoutCapture(Fiber f) {
+    while (f.stackDepthRefs() > 0) {
+      Info top = f.peekTopInfo();
+      if (top == null || top.code == null) {
+        return f.fault("async unwind: non-Info stack top");
+      }
+      if (CatchFrame.isFrame(top)) {
+        return top.code.unwind(f);
+      }
+      if (top == MaskFrame.frame()) {
+        f.popR();
+        f.mask = (int) f.popW();
+        continue;
+      }
+      if (top == AtomicallyFrame.frame()) {
+        f.popR(); // Info
+        f.popR(); // action
+        StmTxn parent = (StmTxn) f.popR();
+        Stm.cancel(f);
+        f.currentTxn = parent;
+        continue;
+      }
+      if (top == CatchRetryFrame.frame()) {
+        f.popR(); // Info
+        f.popW(); // phase
+        StmTxn outer = (StmTxn) f.popR();
+        f.popR(); // right
+        f.popR(); // leftTxn
+        StmCatchOps.abortChild(outer, f.currentTxn);
+        Stm.cancel(f);
+        f.currentTxn = outer;
+        continue;
+      }
+      if (top == CatchStmFrame.frame()) {
+        f.popR(); // Info
+        f.popR(); // handler
+        f.popR(); // action
+        StmTxn parent = (StmTxn) f.popR();
+        StmCatchOps.abortChild(parent, f.currentTxn);
+        Stm.cancel(f);
+        f.currentTxn = parent;
+        continue;
+      }
+      if (top == UnderflowFrame.frame()) {
+        // Unreachable: needsApStackCapture forces the capturing walk when
+        // any UnderflowFrame is on the stack. Mirrors run() fail-safe.
+        int st = top.code.unwind(f);
+        if (st != Abi.RAISE) {
+          return st;
+        }
+        continue;
+      }
+      f.popFrame(top);
+    }
+    f.deliveringAsync = false;
+    if (f.asyncHarness != null) {
+      f.asyncHarness.noteDeath(f);
+    }
+    return f.uncaught();
+  }
+
   public static int run(Fiber f) {
+    if (!needsApStackCapture(f)) {
+      return unwindWithoutCapture(f);
+    }
     List<ApStack.FrameSnap> accum = new ArrayList<>();
     // Suspend f.next + live registers first (spike Machine.unwind).
     accum.add(f.resumeSnap());

@@ -165,12 +165,14 @@ public final class CatchFrame extends Code {
    * keeps the full {@code Compiled.unwind} fault-clearing path), the
    * expected pop-catch at {@code expectedDepthRefs} with {@code COMPILED}
    * immediately below and an {@link Info} trampoline below that, and every
-   * frame strictly above the catch (at most 8 ref slots) being ONLY a
-   * {@link MaskFrame} restore or a default-{@link Code#unwind} frame.
+   * frame strictly above the catch (at most 64 ref slots, Wave 32D: deeper
+   * non-tail call chains) being ONLY a {@link MaskFrame} restore or a
+   * default-{@link Code#unwind} frame.
    *
    * <p>The above-catch scan is a non-mutating read of the current segment
-   * through {@link Fiber#exportForClone} (same package; no new accessor, no
-   * semantics change). Anything else — a custom-unwind frame ({@code
+   * through direct package-private {@link Fiber} field reads (same package;
+   * no accessor, no allocation, no semantics change). Anything else — a
+   * custom-unwind frame ({@code
    * ThunkUpdate}, STM frames, {@code CatchRetryFrame}, {@code
    * UnderflowFrame}, ...) above the catch, a cross-segment catch, a word
    * underflow — declines.
@@ -211,18 +213,19 @@ public final class CatchFrame extends Code {
         || HsException.STACK_OVERFLOW.equals(raised.tag())) {
       return Integer.MIN_VALUE;
     }
-    Fiber.StackView view = f.exportForClone();
-    int depth = view.committedR + view.rsp;
+    // Wave 32D: direct package-private field reads (same package, same
+    // carrier) — zero StackView allocation on this hot path.
+    int depth = f.committedR + f.rsp;
     int above = depth - expectedDepthRefs;
-    if (above < 0 || above > 8) {
+    if (above < 0 || above > 64) {
       return Integer.MIN_VALUE;
     }
-    int localCatch = expectedDepthRefs - view.committedR;
-    if (localCatch < 4 || localCatch > view.rsp) {
+    int localCatch = expectedDepthRefs - f.committedR;
+    if (localCatch < 4 || localCatch > f.rsp) {
       return Integer.MIN_VALUE;
     }
-    Object[] rsView = view.rs;
-    if (rsView == null || rsView.length < view.rsp) {
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
       return Integer.MIN_VALUE;
     }
     if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
@@ -234,7 +237,7 @@ public final class CatchFrame extends Code {
     Info maskFrame = MaskFrame.frame();
     int maskRefs = maskFrame.refSlots;
     int maskWords = maskFrame.wordSlots;
-    int idx = view.rsp - 1;
+    int idx = f.rsp - 1;
     int remaining = above;
     int wordsAbove = 0;
     while (remaining > 0) {
@@ -327,6 +330,22 @@ public final class CatchFrame extends Code {
       f.skipAsyncPoll = true;
       f.refreshPollFlags();
     }
+  }
+
+  /**
+   * Wave 32D: true for the standard codegen-emitted compiled catch
+   * trampoline (a 0-word/2-ref arity-2 FUNCTION whose name ends in
+   * {@code "<catch-handler>"}). Synthetic RTS tests use custom trampoline
+   * Infos with other names and keep the exact legacy install path.
+   */
+  private static boolean isStandardCompiledTrampoline(Info trampoline) {
+    return trampoline != null
+        && trampoline.kind == Abi.FUNCTION
+        && trampoline.wordArgs == 0
+        && trampoline.refArgs == 2
+        && trampoline.formalArity == 2
+        && trampoline.name != null
+        && trampoline.name.endsWith("<catch-handler>");
   }
 
   @Override
@@ -461,6 +480,37 @@ public final class CatchFrame extends Code {
         if (resolved != null) {
           argument = resolved;
         }
+      }
+      // Wave 32D: synchronous raises through the standard compiled
+      // <catch-handler> trampoline apply the handler closure directly in
+      // the dispatcher RAISE loop — zero ApplyFrame.voidFrame, zero
+      // bootstrap hops, zero extra poll refreshes per level. Custom
+      // trampolines (synthetic RTS tests whose names do not end in
+      // "<catch-handler>") keep the exact legacy install path below.
+      if (!f.deliveringAsync
+          && allowUserFfi
+          && !f.checking
+          && f.pollFlags == 0
+          && f.fuel > 1
+          && (f.raised == null || !HsException.STACK_OVERFLOW.equals(f.raised.tag()))
+          && isStandardCompiledTrampoline(trampoline)) {
+        // Exact mask transition of installHandler above.
+        int raiseMask = f.mask;
+        if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
+          f.pushW(raiseMask);
+          f.pushInfo(MaskFrame.frame());
+        }
+        f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+        f.r[0] = null;
+        f.r[1] = null;
+        f.raised = null;
+        f.deliveringAsync = false;
+        f.fuel--;
+        int st = Apply.applyRefVoid(f, closure, argument);
+        if (st == Abi.CONTINUE || st == Abi.ENTER) {
+          armBouncedHandlerPollSkip(f);
+        }
+        return st;
       }
       f.r[1] = closure;
       installHandler(f, trampoline, argument, allowUserFfi);

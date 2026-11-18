@@ -141,7 +141,9 @@ public final class Fiber implements Stack {
   static final int INITIAL_BANK_SLOTS = 64;
 
   private long[] ws;
-  private Object[] rs;
+  // Wave 32D: package-visible for the CatchFrame sync-unwind scan and the
+  // AsyncUnwind zero-capture probe (same package, same carrier, no copy).
+  Object[] rs;
 
   /**
    * One-segment spill recycle cache (JFR wave 28: {@code json-parse-render}
@@ -199,7 +201,8 @@ public final class Fiber implements Stack {
     }
   }
   private int wsp;
-  private int rsp;
+  // Wave 32D: package-visible (see rs above).
+  int rsp;
   /**
    * Every reference slot at or above it is null: the last live-extent check that
    * passed saw the slots above the stack pointer null and lowered it there, and
@@ -208,7 +211,8 @@ public final class Fiber implements Stack {
   private int rhw;
   /** Slots used in previous segments (not counting the current one). */
   private int committedW;
-  private int committedR;
+  // Wave 32D: package-visible (see rs above).
+  int committedR;
   /** Fast-path upper bounds for {@link #reserve(int, int)} in the current segment. */
   private int maxW;
   private int maxR;
@@ -2819,6 +2823,33 @@ public final class Fiber implements Stack {
     c.tailBudget--;
     fuel--;
     return true;
+  }
+
+  /**
+   * Wave 32D: releases one {@link #tryEnterBoundedTail} grant when the Java
+   * callee frame that consumed it returns. Live Java tail depth fell by one,
+   * so the budget unit is refunded; {@code fuel} stays debited so yield,
+   * preemption, and inbox-drain cadence are exactly preserved. A live
+   * property read (not a folded constant) so tests can verify both modes;
+   * when disabled this is a no-op. Never drives the budget above {@link
+   * Capability#TAIL_BUDGET} (covers grant-free leaf links that share the
+   * release emission).
+   */
+  public void leaveBoundedTail() {
+    if (!Boolean.parseBoolean(
+        System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"))) {
+      return;
+    }
+    Capability c = mountedCap;
+    if (c == null) {
+      Scheduler s = scheduler;
+      if (s != null && capId >= 0 && capId < s.caps.size()) {
+        c = s.caps.get(capId);
+      }
+    }
+    if (c != null && c.tailBudget < Capability.TAIL_BUDGET) {
+      c.tailBudget++;
+    }
   }
 
   /**

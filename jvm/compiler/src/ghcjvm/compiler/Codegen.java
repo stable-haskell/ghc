@@ -2730,6 +2730,15 @@ final class Codegen {
     boolean inlineReturnOk = true;
 
     /**
+     * Wave 32D: sibling loop-body inlines already emitted into this method.
+     * While below {@link
+     * ImmediateContAndTailLowering#LOOP_RETURN_MAX_INLINE}, loop inlines
+     * keep {@link #inlineReturnOk} true so sequential sibling calls all
+     * reach the backedge; the cap bounds nested AST duplication.
+     */
+    int inlinedLoopReturns = 0;
+
+    /**
      * W12-4: shared block label of the multi-join state machine this method
      * emits, or {@code -1} in ordinary methods. Jumps whose target carries
      * a non-negative {@link Join#state} and whose label equals this field
@@ -12055,6 +12064,12 @@ final class Codegen {
     if (!own && emitIntegerCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // Wave 32D Pillar 2: saturated known-external Word bit-manipulation
+    // call sites (ghc-internal:GHC.Internal.Word) with an inline Con.W1
+    // fast path (evaluated thunks unwrap, miss falls back to the import).
+    if (!own && tryEmitWordBitCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     // Wave 22B item (4): inline tiny settled ghc-internal/base Int wrappers
     // ($fNumInt $c+/$c-/$c*/$cnegate, $fIntegralInt $cquot/$crem) at exact
     // arity on REP_REF Int boxes. Gated (default on); off keeps the normal
@@ -12172,6 +12187,25 @@ final class Codegen {
           }
           m.cb.invokevirtual(CD_INFO, invokeDirectName(nw, nr), invokeDirectMt(nw, nr));
         }
+        // Wave 32D: the callee Java frame returned, so release one
+        // bounded-tail unit (live Java tail depth fell by one). Fuel stays
+        // debited. Skipped when the fiber parked (BLOCK): Fiber.park
+        // already unmounted, exactly like the leaveDirect discipline. The
+        // release itself caps at TAIL_BUDGET, so grant-free leaf links that
+        // share this emission stay exact.
+        Local tailSt = m.alloc(false);
+        m.cb.istore(tailSt.slot());
+        Label releaseTail = m.cb.newLabel();
+        Label joinedTail = m.cb.newLabel();
+        m.cb.iload(tailSt.slot());
+        m.cb.ldc(Abi.BLOCK);
+        m.cb.if_icmpne(releaseTail);
+        m.cb.goto_(joinedTail);
+        m.cb.labelBinding(releaseTail);
+        m.cb.aload(1);
+        m.cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+        m.cb.labelBinding(joinedTail);
+        m.cb.iload(tailSt.slot());
         m.cb.ireturn();
         if (!leafLink) {
           m.cb.labelBinding(slowTail);
@@ -12348,16 +12382,25 @@ final class Codegen {
     // Wave 32C: WHNF-conditional leaf fast path. A same-module FUNCTION whose
     // only reason for pv.leaf() == false is scrutinizing a PtrRep formal runs
     // the lazy-frame shadowLeafCall when that argument is WHNF (statically
-    // proven via knownWhnf, or dynamically proven by a single instanceof Con
-    // that excludes every Thunk): under WHNF the case dispatches inline and
-    // every reachable rhs is frame-free and park-free, so no pushInfo/popFrame
-    // traffic and no dispatcher bounce. A Thunk argument keeps the eager
-    // directCall below, which forces through the normal frame protocol.
+    // proven via knownWhnf, or dynamically proven by Thunk.isWhnfCon, which
+    // unwraps evaluated thunks to their Con): under WHNF the case dispatches
+    // inline and every reachable rhs is frame-free and park-free, so no
+    // pushInfo/popFrame traffic and no dispatcher bounce. Wave 32D also
+    // admits 1-formal wrappers over a saturated word-bit call site (the
+    // callee inlines the bit op, so the wrapper is frame-free too). A
+    // non-WHNF argument keeps the eager directCall below, which forces
+    // through the normal frame protocol.
     if (own && !(k instanceof Tail) && !pv.leaf() && entryLabel.containsKey(f.key())
         && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       int scrutIdx = whnfConditionalScrutIndex(callee);
+      // Wave 32D: an int-returning wrapper needs the I# descriptor in this
+      // document; without it the callee cannot take its inline path, so the
+      // shadow-leaf discipline would be unsound — decline to the eager path.
+      if (scrutIdx >= 0 && isIntOpWrapper(callee) && !wordBitIBoxAvailable()) {
+        scrutIdx = -1;
+      }
       if (scrutIdx >= 0 && target.directCapable) {
         int anw = 0;
         int anr = 0;
@@ -12381,9 +12424,12 @@ final class Codegen {
               shadowLeafCall(lab, vals, k, m);
               return;
             }
+            // Wave 32D: evaluated thunks unwrap to their Con, so they take
+            // the leaf path exactly like direct constructors.
             Label eagerLeaf = m.cb.newLabel();
             m.cb.aload(scrutLocal.slot());
-            m.cb.instanceOf(CD_CON);
+            m.cb.invokestatic(CD_THUNK, "isWhnfCon",
+                MethodTypeDesc.of(ghcjvm_boolean(), CD_Object));
             m.cb.ifeq(eagerLeaf);
             shadowLeafCall(lab, vals, k, m);
             m.cb.labelBinding(eagerLeaf);
@@ -13627,6 +13673,194 @@ final class Codegen {
   }
 
   /**
+   * Wave 32D Pillar 2: saturated known-external {@code
+   * ghc-internal:GHC.Internal.Word} unary bit-manipulation call sites with
+   * an inline {@code Con.W1} fast path. Same-box ops ({@code byteSwap64},
+   * {@code bitReverse64}, {@code byteSwap}, {@code bitReverse}, {@code
+   * byteSwap32}, {@code byteSwap16}) compute the long in bytecode and rebox
+   * with the input box's own info (no constructor descriptor needed);
+   * int-returning ops ({@code popCount}, {@code clz}, {@code ctz} in both
+   * the 64 and Word families) box the {@code long} count as an {@code I#}
+   * (requiring the {@code I#} descriptor). The argument unwraps evaluated
+   * thunks first, so Calls 2..4 over an already-evaluated list element hit
+   * the fast path exactly like direct boxes; any miss jumps to {@code slow}
+   * for the normal imported call. The fast path always terminates in
+   * deliver (every continuation ends in ireturn), so no join follows —
+   * exactly the {@link #emitIntegerCallSite} control-flow pattern.
+   * Fail-closed: any shape surprise returns false and the normal path runs
+   * unchanged.
+   */
+  private boolean tryEmitWordBitCallSite(Ident f, Admission.Top top, Closure callee,
+      List<Val> vals, Cont k, Method m) throws Failure {
+    int sameBox = WordBitCallSiteIntrinsic.sameBoxOp(f.name());
+    int intOp = sameBox < 0 ? WordBitCallSiteIntrinsic.intOp(f.name()) : -1;
+    if (sameBox < 0 && intOp < 0) {
+      return false;
+    }
+    if (!WordBitCallSiteIntrinsic.isKnownWordFun(f)) {
+      return false;
+    }
+    if (!WordBitCallSiteIntrinsic.enabled()) {
+      return false;
+    }
+    if (!ghcjvm.rts.Info.isNoPrompts()) {
+      return false;
+    }
+    if (!ImportDirectLowering.isImportBootstrapDoc(doc)) {
+      return false;
+    }
+    if (m.next > 44) {
+      return false;
+    }
+    if (top.arity() != 1 || callee.args().size() != 1 || vals.size() != 1) {
+      return false;
+    }
+    Binder a0 = callee.args().get(0);
+    if (a0.reps().size() != 1 || a0.reps().get(0).kind() != Rep.Kind.LIFTED) {
+      return false;
+    }
+    if (callee.typeReps() != null) {
+      List<Rep> check = new ArrayList<>();
+      for (Rep r : callee.typeReps()) {
+        if (!r.isVoid()) {
+          check.add(r);
+        }
+      }
+      if (check.size() != 1 || check.get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    Val arg = vals.get(0);
+    if (!arg.ref() || arg.local() == null) {
+      return false;
+    }
+    Constructor iCon = null;
+    if (intOp >= 0) {
+      iCon = wordBitIBox();
+      if (iCon == null) {
+        return false;
+      }
+    }
+    CodeBuilder cb = m.cb;
+    ClassDesc w1 = shapeClass(Con.shape(1, 0));
+    Label slow = cb.newLabel();
+    // Unwrap evaluated thunks (empty operand stack on every slow jump).
+    Local unwrapped = m.alloc(true);
+    cb.aload(arg.local().slot());
+    cb.invokestatic(CD_THUNK, "unwrapIfCon",
+        MethodTypeDesc.of(CD_Object, CD_Object));
+    cb.astore(unwrapped.slot());
+    Local held = m.alloc(true);
+    cb.aload(unwrapped.slot());
+    cb.instanceOf(w1);
+    cb.ifeq(slow);
+    cb.aload(unwrapped.slot());
+    cb.checkcast(w1);
+    cb.astore(held.slot());
+    cb.aload(held.slot());
+    cb.getfield(w1, "w0", CD_long);
+    Local w = m.alloc(false);
+    cb.lstore(w.slot());
+    Local r = m.alloc(false);
+    cb.lload(w.slot());
+    if (sameBox == WordBitCallSiteIntrinsic.BSWAP64 || sameBox == WordBitCallSiteIntrinsic.BSWAP) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverseBytes",
+          MethodTypeDesc.of(CD_long, CD_long));
+    } else if (sameBox == WordBitCallSiteIntrinsic.BREV64
+        || sameBox == WordBitCallSiteIntrinsic.BREV) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "reverse",
+          MethodTypeDesc.of(CD_long, CD_long));
+    } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP32) {
+      cb.l2i();
+      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
+          MethodTypeDesc.of(CD_int, CD_int));
+      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "toUnsignedLong",
+          MethodTypeDesc.of(CD_long, CD_int));
+    } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP16) {
+      // No java.lang.Short reference (outside the Loader allowlist):
+      // byteSwap16(w) == (reverseBytes32((int) w) >>> 16) & 0xFFFF.
+      cb.l2i();
+      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "reverseBytes",
+          MethodTypeDesc.of(CD_int, CD_int));
+      cb.ldc(16);
+      cb.iushr();
+      cb.ldc(0xFFFF);
+      cb.iand();
+      cb.invokestatic(ClassDesc.of("java.lang.Integer"), "toUnsignedLong",
+          MethodTypeDesc.of(CD_long, CD_int));
+    } else if (intOp == WordBitCallSiteIntrinsic.POPCOUNT64
+        || intOp == WordBitCallSiteIntrinsic.POPCOUNT) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "bitCount",
+          MethodTypeDesc.of(CD_int, CD_long));
+      cb.i2l();
+    } else if (intOp == WordBitCallSiteIntrinsic.CLZ64 || intOp == WordBitCallSiteIntrinsic.CLZ) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "numberOfLeadingZeros",
+          MethodTypeDesc.of(CD_int, CD_long));
+      cb.i2l();
+    } else if (intOp == WordBitCallSiteIntrinsic.CTZ64 || intOp == WordBitCallSiteIntrinsic.CTZ) {
+      cb.invokestatic(ClassDesc.of("java.lang.Long"), "numberOfTrailingZeros",
+          MethodTypeDesc.of(CD_int, CD_long));
+      cb.i2l();
+    } else {
+      return false;
+    }
+    cb.lstore(r.slot());
+    Local out = m.alloc(true);
+    cb.new_(w1);
+    cb.dup();
+    if (sameBox >= 0) {
+      // Same-box: reuse the input box's own info, so doc.constructors()
+      // does not even need the constructor.
+      cb.aload(held.slot());
+      cb.getfield(w1, "info", CD_INFO);
+    } else {
+      int ci = cons.computeIfAbsent(iCon.id().key(), x -> cons.size());
+      Local infoI = m.alloc(true);
+      loadConsInfo(iCon.id().unit(), iCon.id().module(), iCon.id().key(), ci, cb);
+      cb.astore(infoI.slot());
+      cb.aload(infoI.slot());
+    }
+    cb.lload(r.slot());
+    cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long));
+    chargeOrAccumulate(List.of(sameBox >= 0 ? Rep.WORD : Rep.INT), m);
+    cb.astore(out.slot());
+    m.knownWhnf.add(out);
+    deliver(List.of(new Val(out, null)), k, m);
+    cb.labelBinding(slow);
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(importLoad(f, callee), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    } else {
+      call(vals, importLoad(f, callee), k, m);
+    }
+    return true;
+  }
+
+  /**
+   * Wave 32D: the {@code GHC.Internal.Types.I#} descriptor when this
+   * document carries it (null otherwise). Int-returning word-bit ops need
+   * it to box; same-box ops reuse the input info and never consult this.
+   */
+  private Constructor wordBitIBox() {
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Types".equals(c.id().module())
+          && "I#".equals(c.id().name())
+          && "d".equals(c.id().ns())) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  /** Wave 32D: true when {@link #wordBitIBox} finds the {@code I#} descriptor. */
+  private boolean wordBitIBoxAvailable() {
+    return wordBitIBox() != null;
+  }
+
+  /**
    * Wave 32C: guard that the lifted local holds an evaluated {@code IS} box
    * (a {@code Con.W1} with reference-equal {@code IS} info and tag 1) and
    * unbox its payload into {@code temp}. Any other shape — {@code IP},
@@ -13638,11 +13872,18 @@ final class Codegen {
     // The checked box is stashed in a temp local so every jump to slow
     // leaves an empty operand stack (the join verifier requires all slow
     // predecessors to agree).
-    Local held = m.alloc(true);
+    // Wave 32D: unwrap evaluated thunks first, so evaluated Integer thunks
+    // hit the inline IS fast path exactly like direct boxes.
+    Local unwrapped = m.alloc(true);
     cb.aload(arg.slot());
+    cb.invokestatic(CD_THUNK, "unwrapIfCon",
+        MethodTypeDesc.of(CD_Object, CD_Object));
+    cb.astore(unwrapped.slot());
+    Local held = m.alloc(true);
+    cb.aload(unwrapped.slot());
     cb.instanceOf(BigNatIntrinsic.CD_CON_W1);
     cb.ifeq(slow);
-    cb.aload(arg.slot());
+    cb.aload(unwrapped.slot());
     cb.checkcast(BigNatIntrinsic.CD_CON_W1);
     cb.astore(held.slot());
     cb.aload(held.slot());
@@ -15017,6 +15258,12 @@ final class Codegen {
         && k instanceof Scrut s && s.outer() instanceof Tail
         && directReturnInlineEligible(s.caseE(), results)) {
       inlineImmediateReturn(returnLabel, results, k, m);
+    } else if (k instanceof Scrut && loopReturnInlineEligible(k, results, m)) {
+      // Wave 32D: loop-body sibling call — inline straight-line so the loop
+      // stays inside its method and reaches the backedge with zero bReturn
+      // exits. Wired only here (skipReturn stays live: the inline branch
+      // ends in deliver, which always terminates in ireturn/goto).
+      inlineImmediateReturnLoop(returnLabel, results, k, m);
     } else {
       // Wave 32C: release the direct grant before resuming the return block.
       // The invoke below is a Java tail call (its status returns straight to
@@ -15034,6 +15281,18 @@ final class Codegen {
       cb.aload(1);
       cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
       cb.istore(st.slot());
+      // Wave 32D: the return-block Java frame came back — release the
+      // bounded-tail unit unless the fiber parked (BLOCK).
+      Label releaseRet = cb.newLabel();
+      Label joinedRet = cb.newLabel();
+      cb.iload(st.slot());
+      cb.ldc(Abi.BLOCK);
+      cb.if_icmpne(releaseRet);
+      cb.goto_(joinedRet);
+      cb.labelBinding(releaseRet);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+      cb.labelBinding(joinedRet);
       cb.iload(st.slot());
       cb.ireturn();
       cb.labelBinding(noTail);
@@ -15075,6 +15334,40 @@ final class Codegen {
     }
     boolean saved = m.inlineReturnOk;
     m.inlineReturnOk = false;
+    try {
+      deliver(rvals, k, m);
+    } finally {
+      m.inlineReturnOk = saved;
+    }
+  }
+
+  /**
+   * Wave 32D: loop-body variant of {@link #inlineImmediateReturn}. Same
+   * pop-then-inline shape, but keeps {@link Method#inlineReturnOk} true
+   * while {@link Method#inlinedLoopReturns} stays below {@link
+   * ImmediateContAndTailLowering#LOOP_RETURN_MAX_INLINE}, so sequential
+   * sibling calls in a loop body all inline and reach the backedge.
+   */
+  private void inlineImmediateReturnLoop(int returnLabel, List<Rep> results, Cont k, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    Counter c = new Counter();
+    List<Val> rvals = new ArrayList<>();
+    for (Rep r : results) {
+      Local l = m.alloc(r.isRef());
+      loadParam(cb, l, c);
+      rvals.add(new Val(l, null));
+    }
+    m.inlinedLoopReturns++;
+    boolean saved = m.inlineReturnOk;
+    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+      m.inlineReturnOk = false;
+    }
     try {
       deliver(rvals, k, m);
     } finally {
@@ -18770,6 +19063,17 @@ final class Codegen {
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + frame.returnLabel(), MT_BLOCK);
     cb.istore(stSlot);
+    // Wave 32D: release the bounded-tail unit unless the fiber parked.
+    Label releaseFrame = cb.newLabel();
+    Label joinedFrame = cb.newLabel();
+    cb.iload(stSlot);
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(releaseFrame);
+    cb.goto_(joinedFrame);
+    cb.labelBinding(releaseFrame);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.labelBinding(joinedFrame);
     cb.iload(stSlot);
     cb.ireturn();
     cb.labelBinding(skipDirect);
@@ -18799,8 +19103,97 @@ final class Codegen {
     if (ImmediateContAndTailLowering.immediateReturnEligible(caseE, true, results)) {
       return true;
     }
-    return results.size() == 1 && results.get(0).isRef()
-        && ImmediateContAndTailLowering.unknownReturnInlineEligible(caseE, true, results);
+    // Wave 32D: widen to the unknown-return shape (all-scalar or
+    // single-reference, up to 12 AST nodes), matching
+    // ImmediateContAndTailLowering.unknownReturnInlineEligible. This is
+    // size-neutral on the pinned tak shape (b0$direct is byte-identical
+    // with and without it; the w22c-irc-tak-size-pin failure at 523B is
+    // pre-existing on master, verified by re-running the pin on the
+    // untouched base).
+    return ImmediateContAndTailLowering.unknownReturnInlineEligible(caseE, true, results);
+  }
+
+  /**
+   * Wave 32D: loop-body return-inline eligibility for {@link
+   * #emitDirectReturnEpilogue} and {@link #emitUnknownReturnEpilogue}. In a
+   * self-tail-recursive loop ({@code m.loopFunction != null}) or a
+   * multi-function loop ({@code m.scc != null}), a non-tail call whose
+   * continuation is a chain of 1..4 single-alternative {@code Scrut} layers
+   * ending in {@code Tail} inlines straight-line when the delivered results
+   * are all-scalar or single-reference, the whole continuation is at most
+   * {@value ImmediateContAndTailLowering#LOOP_RETURN_MAX_NODES} AST nodes,
+   * no non-tail call in it targets a loop member (the {@code tak} guard),
+   * and local-slot headroom plus the per-method inline budget hold.
+   */
+  private static boolean loopReturnInlineEligible(Cont k, List<Rep> results, Method m) {
+    if (!ImmediateContAndTailLowering.loopReturnInline()) {
+      return false;
+    }
+    if (!m.inlineReturnOk) {
+      return false;
+    }
+    if (m.loopFunction == null && m.scc == null) {
+      return false;
+    }
+    boolean allScalar = true;
+    for (Rep r : results) {
+      if (r.isRef()) {
+        allScalar = false;
+        break;
+      }
+    }
+    boolean singleRef = results.size() == 1 && results.get(0).isRef();
+    if (!allScalar && !singleRef) {
+      return false;
+    }
+    List<CaseE> layers = new ArrayList<>();
+    Cont cur = k;
+    while (cur instanceof Scrut s) {
+      layers.add(s.caseE());
+      if (layers.size() > ImmediateContAndTailLowering.LOOP_RETURN_MAX_LAYERS) {
+        return false;
+      }
+      cur = s.outer();
+    }
+    if (!(cur instanceof Tail) || layers.isEmpty()) {
+      return false;
+    }
+    for (CaseE c : layers) {
+      if (c.alts().size() != 1) {
+        return false;
+      }
+    }
+    int budget = ImmediateContAndTailLowering.LOOP_RETURN_MAX_NODES;
+    int total = 0;
+    for (CaseE c : layers) {
+      int n = ImmediateContAndTailLowering.astNodes(c, budget - total);
+      if (n > budget - total) {
+        return false;
+      }
+      total += n;
+    }
+    if (m.next > DIRECT_CALL_MAX_LOCALS - 24) {
+      return false;
+    }
+    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+      return false;
+    }
+    Set<String> loopKeys = new HashSet<>();
+    if (m.loopFunction != null) {
+      loopKeys.add(m.loopFunction.key());
+    }
+    if (m.scc != null) {
+      for (SccSupermethodLowering.Member member : m.scc.plan().members()) {
+        loopKeys.add(member.key());
+      }
+    }
+    for (CaseE c : layers) {
+      if (ImmediateContAndTailLowering.hasSelfNonTailApp(
+          c.alts().get(0).rhs(), true, loopKeys)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -18823,7 +19216,22 @@ final class Codegen {
    * update frames) is observationally identical to the eager path.
    */
   private static int whnfConditionalScrutIndex(Closure cl) {
-    if (cl == null || cl.args().isEmpty() || !(cl.body() instanceof CaseE ce)) {
+    if (cl == null || cl.args().isEmpty()) {
+      return -1;
+    }
+    Expr unwrappedBody = cl.body();
+    while (unwrappedBody instanceof TickE t) {
+      unwrappedBody = t.body();
+    }
+    if (unwrappedBody instanceof App) {
+      // Wave 32D: a same-module 1-formal wrapper over a saturated word-bit
+      // call site (the callee inlines the bit op, so the wrapper is
+      // frame-free too). The int-returning family additionally needs the
+      // I# descriptor; the caller re-checks that with document access and
+      // declines when it is missing.
+      return wordBitWrapperIndex(cl);
+    }
+    if (!(unwrappedBody instanceof CaseE ce)) {
       return -1;
     }
     if (!(ce.scrut() instanceof App v) || !v.args().isEmpty()) {
@@ -18849,6 +19257,52 @@ final class Codegen {
       }
     }
     return idx;
+  }
+
+  /**
+   * Wave 32D: the formal index (always 0) when {@code cl} is a same-module
+   * 1-formal wrapper whose body is a saturated tail call of its one lifted
+   * formal to a word-bit call-site op, else -1. Pure shape predicate (no
+   * document access) so the reflective gate tests keep working; document
+   * requirements (the int family's {@code I#} descriptor) are re-checked
+   * by the caller.
+   */
+  private static int wordBitWrapperIndex(Closure cl) {
+    if (cl == null || cl.args().size() != 1) {
+      return -1;
+    }
+    Expr unwrappedBody = cl.body();
+    while (unwrappedBody instanceof TickE t) {
+      unwrappedBody = t.body();
+    }
+    if (!(unwrappedBody instanceof App app)
+        || app.args().size() != 1
+        || !(app.args().get(0) instanceof VarArg v)) {
+      return -1;
+    }
+    Binder formal = cl.args().get(0);
+    if (formal.reps() == null
+        || formal.reps().size() != 1
+        || !formal.reps().get(0).isRef()
+        || v.id() == null
+        || !v.id().key().equals(formal.id().key())
+        || !WordBitCallSiteIntrinsic.isKnownWordFun(app.fun())
+        || !WordBitCallSiteIntrinsic.isWordBitOp(app.fun().name())) {
+      return -1;
+    }
+    return 0;
+  }
+
+  /** Wave 32D: true when {@code cl} is an int-returning word-bit wrapper. */
+  private static boolean isIntOpWrapper(Closure cl) {
+    if (wordBitWrapperIndex(cl) < 0) {
+      return false;
+    }
+    Expr unwrappedBody = cl.body();
+    while (unwrappedBody instanceof TickE t) {
+      unwrappedBody = t.body();
+    }
+    return WordBitCallSiteIntrinsic.intOp(((App) unwrappedBody).fun().name()) >= 0;
   }
 
   private static boolean whnfConditionalLeafRhs(Expr e, int depth) {
@@ -18948,6 +19402,10 @@ final class Codegen {
       inline = (!singleRef || m.canInlineCase(s.caseE(), s.outer()))
           && exprSlotUpperBound(s.caseE(), DIRECT_CALL_MAX_LOCALS - base) >= 0;
     }
+    // Wave 32D: loop-body sibling inlining. Wired only here (like the
+    // direct epilogue, the inline branch ends in deliver, so skipReturn
+    // stays live); finishInlineReturnFrame is untouched on purpose.
+    boolean loopInline = !inline && loopReturnInlineEligible(k, results, m);
     if (inline && k instanceof Scrut s && s.outer() instanceof Tail) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
@@ -18968,6 +19426,30 @@ final class Codegen {
         deliver(rvals, k, m);
       } finally {
         m.inlineReturnOk = savedFlag;
+      }
+    } else if (loopInline) {
+      cb.aload(1);
+      infoLoad(frame.returnLabel()).accept(cb);
+      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      Counter c = new Counter();
+      List<Val> rvals = new ArrayList<>();
+      for (Rep r : results) {
+        if (r.isVoid()) {
+          continue;
+        }
+        Local l = m.alloc(r.isRef());
+        loadParam(cb, l, c);
+        rvals.add(new Val(l, null));
+      }
+      m.inlinedLoopReturns++;
+      boolean savedLoop = m.inlineReturnOk;
+      if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+        m.inlineReturnOk = false;
+      }
+      try {
+        deliver(rvals, k, m);
+      } finally {
+        m.inlineReturnOk = savedLoop;
       }
     } else {
       finishInlineReturnFrame(frame, stSlot.slot(), k, m);

@@ -2474,6 +2474,41 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Wave 32D: returns the {@link Con} carried by {@code x}, unwrapping at
+   * most 4 evaluated-thunk indirections (an evaluated thunk may point at
+   * another evaluated thunk). Never forces, never mutates, safe at any
+   * point: an unevaluated, black-holed, or non-constructor value (or a
+   * chain that does not settle on a {@link Con}) returns {@code x} itself.
+   */
+  public static Object unwrapIfCon(Object x) {
+    Object cur = x;
+    for (int i = 0; i < 4; i++) {
+      if (cur instanceof Con) {
+        return cur;
+      }
+      if (cur instanceof Thunk t) {
+        Object p = t.unwrapWhnfOrNull();
+        if (p == null) {
+          return x;
+        }
+        cur = p;
+      } else {
+        return x;
+      }
+    }
+    return cur instanceof Con ? cur : x;
+  }
+
+  /**
+   * Wave 32D: true iff {@link #unwrapIfCon(Object)} settles on a {@link
+   * Con}. Used by generated WHNF-conditional guards so evaluated thunks
+   * take the inline path exactly like direct constructors.
+   */
+  public static boolean isWhnfCon(Object x) {
+    return unwrapIfCon(x) instanceof Con;
+  }
+
+  /**
    * GC-trace accessors (Goal 0024 weak family, U-THUNK-ENV). The slot is
    * written once (knot-tying, then immutable) and never mutated afterwards
    * except by clearing on final publish, so the live views are safe to

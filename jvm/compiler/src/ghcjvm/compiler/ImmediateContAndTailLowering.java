@@ -14,6 +14,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Wave 22A promotion of the proven ISO-02a winner (ADR 0012 sections 3-4).
@@ -77,6 +78,75 @@ public final class ImmediateContAndTailLowering {
   public static boolean immediateReturnCont() {
     return Boolean.parseBoolean(
         System.getProperty(IMMEDIATE_RETURN_CONT_PROPERTY, "true"));
+  }
+
+  /**
+   * Wave 32D: loop-body return inlining (default true). In a self-tail-recursive
+   * loop (or a multi-function SCC loop), a non-tail call whose continuation is
+   * a short chain of single-alternative cases ending in the loop backedge may
+   * inline straight-line, so sequential sibling calls in a loop body all reach
+   * the backedge with zero {@code bReturn} exits. Kill switch {@code
+   * -Dghcjvm.codegen.loopReturnInline=false}.
+   */
+  public static final String LOOP_RETURN_INLINE_PROPERTY = "ghcjvm.codegen.loopReturnInline";
+
+  /** Maximum single-alternative case layers in a loop-inline continuation. */
+  static final int LOOP_RETURN_MAX_LAYERS = 4;
+
+  /** Maximum AST nodes in a loop-inline continuation (no double counting). */
+  static final int LOOP_RETURN_MAX_NODES = 56;
+
+  /** Maximum sibling loop inlines per method (bounds nested duplication). */
+  static final int LOOP_RETURN_MAX_INLINE = 6;
+
+  /** Whether loop-body return continuations may inline (default true). */
+  public static boolean loopReturnInline() {
+    return Boolean.parseBoolean(
+        System.getProperty(LOOP_RETURN_INLINE_PROPERTY, "true"));
+  }
+
+  /**
+   * Wave 32D {@code tak} guard: true when {@code e} contains a non-tail call
+   * to a loop member. An {@link App} targeting {@code loopKeys} is allowed
+   * only in tail position (the terminal backedge); the same call as a
+   * scrutinee, an argument, or inside a let-bound closure body (non-tail)
+   * refuses, so 3-way recursive functions like {@code tak} never loop-inline.
+   * Arguments are {@link ghcjvm.compiler.Jstg.VarArg}/{@link
+   * ghcjvm.compiler.Jstg.LitArg} leaves; operators, constructors, and literals
+   * carry no calls.
+   */
+  static boolean hasSelfNonTailApp(Expr e, boolean inTail, Set<String> loopKeys) {
+    if (e == null || loopKeys == null || loopKeys.isEmpty()) {
+      return false;
+    }
+    if (e instanceof App a) {
+      return !inTail && a.fun() != null && loopKeys.contains(a.fun().key());
+    }
+    if (e instanceof CaseE c) {
+      if (hasSelfNonTailApp(c.scrut(), false, loopKeys)) {
+        return true;
+      }
+      for (Alt alt : c.alts()) {
+        if (hasSelfNonTailApp(alt.rhs(), inTail, loopKeys)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          if (hasSelfNonTailApp(cl.body(), false, loopKeys)) {
+            return true;
+          }
+        }
+      }
+      return hasSelfNonTailApp(l.body(), inTail, loopKeys);
+    }
+    if (e instanceof TickE t) {
+      return hasSelfNonTailApp(t.body(), inTail, loopKeys);
+    }
+    return false;
   }
 
   /**

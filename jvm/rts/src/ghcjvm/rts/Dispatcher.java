@@ -232,7 +232,18 @@ public final class Dispatcher {
                 // the fast loop. A handler install (CONTINUE) with a clean
                 // poll word resumes inline; anything else (BLOCK/FAULT/DONE
                 // or a newly-raised poll word) breaks to the outer switch.
-                status = unwindRaise(f);
+                // Wave 32D: loop over RAISE so chained re-raises (STM_RETRY
+                // past direct catches, nested compiled catches) stay in the
+                // fast loop; the loop stops on spent fuel, a real poll word,
+                // or an async delivery, exactly like the outer switch would.
+                while (status == Abi.RAISE) {
+                  if (f.fuel <= 0
+                      || (f.pollFlags != 0 && f.pollFlags != Fiber.POLL_SKIP_BIT)
+                      || f.deliveringAsync) {
+                    break;
+                  }
+                  status = unwindRaise(f);
+                }
                 if (status == Abi.CONTINUE) {
                   if (f.pollFlags == Fiber.POLL_SKIP_BIT) {
                     f.skipAsyncPoll = false;
@@ -243,6 +254,24 @@ public final class Dispatcher {
                       status = Abi.YIELD;
                       break;
                     }
+                    continue;
+                  }
+                } else if (status == Abi.RETURN) {
+                  // Wave 32D: a catching handler completed synchronously via
+                  // Apply.applyRefVoid — resume through update frames inline,
+                  // exactly like the fast-loop RETURN arm.
+                  Info top = unwindThunkUpdates(f);
+                  if (top == null) {
+                    AllocationCounterOps.exitNurseryBuffering(f);
+                    return Abi.FAULT;
+                  }
+                  f.next = top;
+                  if (f.fuel <= 0) {
+                    status = Abi.YIELD;
+                    break;
+                  }
+                  if (f.pollFlags == 0) {
+                    status = Abi.CONTINUE;
                     continue;
                   }
                 }
