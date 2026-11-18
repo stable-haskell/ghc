@@ -103,8 +103,11 @@ public final class Wave31SimdAndDevirtCheck {
     }
     try {
       pillar1PureRec();
+      pillar1Regression();
       pillar2Simd();
+      pillar2Regression();
       pillar3HigherOrder();
+      pillar3Regression();
     } catch (Throwable t) {
       t.printStackTrace(System.out);
       failures.add("threw: " + t);
@@ -562,6 +565,329 @@ public final class Wave31SimdAndDevirtCheck {
         "w31: yieldToScheduler fiber stays exact (got=" + yf.w[0] + ")");
   }
 
+  // --------------------------------------------- Pillar 1 regression probes
+
+  /**
+   * {@code go n acc}: {@code ==#}-counted tail loop with case-bound temps
+   * (the canonical strip-mine shape): {@code case ==# n 0 of 1# -> acc;
+   * _ -> let n1 = -# n 1; a1 = +# acc n in go n1 a1}.
+   */
+  private static Bind eqCountBind(String module, String name) {
+    Ident self = gid(module, name);
+    Ident n = lid("p1eqn");
+    Ident acc = lid("p1eqa");
+    Ident c = lid("p1eqc");
+    Ident n1 = lid("p1eqn1");
+    Ident a1 = lid("p1eqa1");
+    Expr rec = new App(self, List.of(new VarArg(n1), new VarArg(a1)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(n)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr idxStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+            new Alt("default", null, null, List.of(), idxStep)));
+    return fun(self, List.of(localBinder(n, INT), localBinder(acc, INT)), INT, body);
+  }
+
+  private static Bind eqCountDriver(String module, String goName, String target) {
+    Ident go = gid(module, goName);
+    Ident tgt = gid(module, target);
+    Ident n = lid("p1eqdn");
+    Ident r = lid("p1eqdr");
+    Expr body = new CaseE(new App(tgt,
+        List.of(new VarArg(n), new LitArg(intLit("0")))),
+        localBinder(r, INT), primInt(), List.of(new Alt("default", null, null, List.of(),
+            new App(r, List.of()))));
+    return fun(go, List.of(localBinder(n, INT)), INT, body);
+  }
+
+  private static void pillar1Regression() throws Exception {
+    String m = "M31Q";
+    // --- P1-1: ==# counted loop (n = 10_000_000): zero fallback, exact fuel.
+    {
+      String w = "eqCount";
+      String go = "goEq";
+      Doc doc = docOf(m, List.of(eqCountBind(m, w), eqCountDriver(m, go, w)), Map.of());
+      PureWorkerLowering.resetTiledLoopCount();
+      Compiled cc1 = compileDoc(doc);
+      checkLoader(cc1, "w31 P1-1 ==# counted module");
+      check(PureWorkerLowering.tiledLoopCount() >= 1,
+          "w31 P1-1: counted loop strip-mined (tiles=" + PureWorkerLowering.tiledLoopCount()
+              + ")");
+      long n = 10_000_000L;
+      long want = n * (n + 1) / 2;
+      // Baseline: zero-trip run pushes only the entry frames (no backedge,
+      // no tile body, no fallback): every longer exact run must match it.
+      long baseFuel = 1 << 20;
+      Fiber base = runEntry(cc1, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {0}, new Object[0], baseFuel, 1 << 20);
+      check(base.w[0] == 0, "w31 P1-1: zero-trip exact (got=" + base.w[0] + ")");
+      check(baseFuel - base.fuel == 1,
+          "w31 P1-1: zero-trip costs the single entry tick (delta=" + (baseFuel - base.fuel)
+              + ")");
+      long fuel0 = 32_000_000L;
+      Fiber f = runEntry(cc1, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {n}, new Object[0], fuel0, 1 << 20);
+      check(f.w[0] == want, "w31 P1-1: n=10M exact (got=" + f.w[0] + " want=" + want + ")");
+      check(fuel0 - f.fuel == n + 1,
+          "w31 P1-1: exact Fiber.fuel delta (delta=" + (fuel0 - f.fuel) + " want=" + (n + 1)
+              + ")");
+      check(f.framesPushed == base.framesPushed,
+          "w31 P1-1: zero fallback (frames " + f.framesPushed + " == " + base.framesPushed
+              + ")");
+      Fiber f2 = runEntry(cc1, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {n}, new Object[0], fuel0, 1 << 20);
+      check(f2.w[0] == f.w[0] && f2.fuel == f.fuel
+          && f2.framesPushed == f.framesPushed,
+          "w31 P1-1: run-to-run deterministic");
+    }
+    // --- P1-2: tile + scalar tail exact fuel (n = 2500, partial final tile).
+    {
+      String w = "eqPart";
+      String go = "goPart";
+      Doc doc = docOf(m, List.of(eqCountBind(m, w), eqCountDriver(m, go, w)), Map.of());
+      PureWorkerLowering.resetTiledLoopCount();
+      Compiled cc2 = compileDoc(doc);
+      checkLoader(cc2, "w31 P1-2 partial-tile module");
+      check(PureWorkerLowering.tiledLoopCount() >= 1,
+          "w31 P1-2: partial-trip loop strip-mined (tiles="
+              + PureWorkerLowering.tiledLoopCount() + ")");
+      long n = 2500L;
+      long want = n * (n + 1) / 2;
+      long baseFuel2 = 1 << 20;
+      Fiber base = runEntry(cc2, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {0}, new Object[0], baseFuel2, 1 << 20);
+      check(baseFuel2 - base.fuel == 1, "w31 P1-2: zero-trip costs one tick");
+      long fuel0 = 1 << 20;
+      Fiber f = runEntry(cc2, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {n}, new Object[0], fuel0, 1 << 20);
+      check(f.w[0] == want, "w31 P1-2: n=2500 exact (got=" + f.w[0] + ")");
+      check(fuel0 - f.fuel == n + 1,
+          "w31 P1-2: tile-boundary fuel exact (delta=" + (fuel0 - f.fuel) + " want=" + (n + 1)
+              + ")");
+      check(f.framesPushed == base.framesPushed,
+          "w31 P1-2: zero fallback across the tile/tail boundary");
+    }
+    // --- P1-3: in-tile guard abort (quotInt# hits 0/0 mid-tile at iter 5000).
+    {
+      String w = "eqDiv";
+      String go = "goDiv";
+      Ident self = gid(m, w);
+      Ident n = lid("p1dvn");
+      Ident acc = lid("p1dva");
+      Ident c = lid("p1dvc");
+      Ident n1 = lid("p1dvn1");
+      Ident a1 = lid("p1dva1");
+      Ident d = lid("p1dvd");
+      Ident q = lid("p1dvq");
+      Expr rec = new App(self, List.of(new VarArg(n1), new VarArg(a1)));
+      Expr accStep = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(q)), INT, null),
+          localBinder(a1, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), rec)));
+      // The divisor gets a case-bound temp of its own for the tile walk.
+      Expr divFirst = new CaseE(
+          new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("5000"))), INT,
+              null),
+          localBinder(d, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(),
+              new CaseE(
+                  new OpE(primop("quotInt#"),
+                      List.of(new LitArg(intLit("1000")), new VarArg(d)), INT, null),
+                  localBinder(q, INT), primInt(),
+                  List.of(new Alt("default", null, null, List.of(), accStepAfter(n1, n,
+                      a1, acc, rec)))))));
+      Expr body2 = new CaseE(
+          new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+          localBinder(c, INT), primInt(),
+          List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+              new Alt("default", null, null, List.of(),
+                  new CaseE(
+                      new OpE(primop("-#"),
+                          List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+                      localBinder(n1, INT), primInt(),
+                      List.of(new Alt("default", null, null, List.of(), divFirst))))));
+      Bind wb = fun(self, List.of(localBinder(n, INT), localBinder(acc, INT)), INT, body2);
+      Bind gb = eqCountDriver(m, go, w);
+      Doc doc = docOf(m, List.of(wb, gb), Map.of());
+      PureWorkerLowering.resetTiledLoopCount();
+      Compiled cc3 = compileDoc(doc);
+      checkLoader(cc3, "w31 P1-3 guard-abort module");
+      check(PureWorkerLowering.tiledLoopCount() >= 1,
+          "w31 P1-3: guarded loop strip-mined (tiles=" + PureWorkerLowering.tiledLoopCount()
+              + ")");
+      // The divisor hits zero at n = 5000 (iteration 5000 of 10000): the
+      // in-tile guard aborts, the tile trampoline refunds SIMD_TILE -
+      // tileCount, and the eager fallback raises identically.
+      Fiber base = runEntry(cc3, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {0}, new Object[0], 1 << 20, 1 << 20);
+      check(base.w[0] == 0, "w31 P1-3: zero-trip exact (got=" + base.w[0] + ")");
+      Throwable workerEx = runCatching(cc3, m, go, new long[] {10000}, 1 << 20);
+      check(workerEx != null,
+          "w31 P1-3: in-tile guard aborts (raised="
+              + (workerEx == null ? "none" : workerEx.getClass().getSimpleName()) + ")");
+      System.setProperty("ghcjvm.noPureWorker", "true");
+      Throwable eagerEx;
+      try {
+        Compiled legacy = compileDoc(doc);
+        eagerEx = runCatching(legacy, m, go, new long[] {10000}, 1 << 20);
+      } finally {
+        System.clearProperty("ghcjvm.noPureWorker");
+      }
+      if (workerEx != null && eagerEx != null) {
+        check(workerEx.getClass().equals(eagerEx.getClass()),
+            "w31 P1-3: abort-then-raise parity ("
+                + workerEx.getClass().getSimpleName() + " == "
+                + eagerEx.getClass().getSimpleName() + ")");
+      } else {
+        check(false, "w31 P1-3: both modes raise (worker="
+            + (workerEx == null ? "none" : workerEx.getClass().getSimpleName())
+            + " eager=" + (eagerEx == null ? "none" : eagerEx.getClass().getSimpleName())
+            + ")");
+      }
+      if (workerEx != null) {
+        // Re-run on a fresh fiber: the abort path is deterministic.
+        Throwable again = runCatching(cc3, m, go, new long[] {10000}, 1 << 20);
+        check(again != null && again.getClass().equals(workerEx.getClass()),
+            "w31 P1-3: guard abort deterministic");
+      }
+    }
+    // --- P1-4: dual self-call with mismatched steps refuses tiling.
+    // Even steps down by 2, odd steps down by 1: always terminates, but the
+    // two backedges disagree, so no single tile plan exists (fail-closed).
+    {
+      String w = "eqTwo";
+      String go = "goTwo";
+      Ident self = gid(m, w);
+      Ident n = lid("p1twn");
+      Ident acc = lid("p1twa");
+      Ident c = lid("p1twc");
+      Ident p = lid("p1twp");
+      Ident n1 = lid("p1twn1");
+      Ident a1 = lid("p1twa1");
+      Ident n2 = lid("p1twn2");
+      Ident a2 = lid("p1twa2");
+      Expr rec1 = new App(self, List.of(new VarArg(n1), new VarArg(a1)));
+      Expr accStep1 = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(n)), INT, null),
+          localBinder(a1, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), rec1)));
+      Expr idxStep1 = new CaseE(
+          new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+          localBinder(n1, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), accStep1)));
+      Expr rec2 = new App(self, List.of(new VarArg(n2), new VarArg(a2)));
+      Expr accStep2 = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(n)), INT, null),
+          localBinder(a2, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), rec2)));
+      Expr idxStep2 = new CaseE(
+          new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("2"))), INT, null),
+          localBinder(n2, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), accStep2)));
+      Expr parity = new CaseE(
+          new OpE(primop("remInt#"),
+              List.of(new VarArg(n), new LitArg(intLit("2"))), INT, null),
+          localBinder(p, INT), primInt(),
+          List.of(new Alt("lit", null, intLit("0"), List.of(), idxStep2),
+              new Alt("default", null, null, List.of(), idxStep1)));
+      Expr body = new CaseE(
+          new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+          localBinder(c, INT), primInt(),
+          List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+              new Alt("default", null, null, List.of(), parity)));
+      Bind wb = fun(self, List.of(localBinder(n, INT), localBinder(acc, INT)), INT, body);
+      Bind gb = eqCountDriver(m, go, w);
+      Doc doc = docOf(m, List.of(wb, gb), Map.of());
+      PureWorkerLowering.resetTiledLoopCount();
+      Compiled cc4 = compileDoc(doc);
+      checkLoader(cc4, "w31 P1-4 dual-step module");
+      check(PureWorkerLowering.tiledLoopCount() == 0,
+          "w31 P1-4: mismatched steps refuse tiling (tiles="
+              + PureWorkerLowering.tiledLoopCount() + ")");
+      long twoWant = 0;
+      for (long i = 1000; i != 0; i -= (i % 2 == 0) ? 2 : 1) {
+        twoWant += i;
+      }
+      Fiber f = runEntry(cc4, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {1000}, new Object[0], 1 << 20, 1 << 20);
+      check(f.w[0] == twoWant, "w31 P1-4: dual-step exact (got=" + f.w[0] + " want="
+          + twoWant + ")");
+    }
+    // --- P1-5: value-position self call refuses activation-local fuel.
+    {
+      String w = "eqNest";
+      String go = "goNest";
+      Ident self = gid(m, w);
+      Ident n = lid("p1nsn");
+      Ident c = lid("p1nsc");
+      Ident n1 = lid("p1nsn1");
+      Ident r = lid("p1nsr");
+      Ident r2 = lid("p1nsr2");
+      Expr tail = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(r), new VarArg(n)), INT, null),
+          localBinder(r2, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), new App(r2, List.of()))));
+      Expr nest = new CaseE(
+          new App(self, List.of(new VarArg(n1))), localBinder(r, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), tail)));
+      Expr idxStep = new CaseE(
+          new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+          localBinder(n1, INT), primInt(),
+          List.of(new Alt("default", null, null, List.of(), nest)));
+      Expr body = new CaseE(
+          new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+          localBinder(c, INT), primInt(),
+          List.of(new Alt("lit", null, intLit("1"), List.of(), new LitE(intLit("0"))),
+              new Alt("default", null, null, List.of(), idxStep)));
+      Bind wb = fun(self, List.of(localBinder(n, INT)), INT, body);
+      check(PureWorkerLowering.hasValueSelfCall(wb.rhs() instanceof Closure cl ? cl.body()
+          : body, self.key(), true), "w31 P1-5: value-position self call detected");
+      Ident goId = gid(m, go);
+      Ident dn = lid("p1nsdn");
+      Ident rr = lid("p1nsdr");
+      Bind gb = fun(goId, List.of(localBinder(dn, INT)), INT,
+          new CaseE(new App(self, List.of(new VarArg(dn))), localBinder(rr, INT), primInt(),
+              List.of(new Alt("default", null, null, List.of(),
+                  new App(rr, List.of())))));
+      Doc doc = docOf(m, List.of(wb, gb), Map.of());
+      PureWorkerLowering.resetTiledLoopCount();
+      Compiled cc5 = compileDoc(doc);
+      checkLoader(cc5, "w31 P1-5 value-recursion module");
+      check(PureWorkerLowering.tiledLoopCount() == 0,
+          "w31 P1-5: non-tail self recursion refuses tiling (tiles="
+              + PureWorkerLowering.tiledLoopCount() + ")");
+      Fiber f = runEntry(cc5, m, go, 1, List.of("int"), List.of("int"),
+          new long[] {1000}, new Object[0], 1 << 20, 1 << 20);
+      check(f.w[0] == 500500L, "w31 P1-5: nested recursion exact (got=" + f.w[0] + ")");
+    }
+  }
+
+  private static Expr accStepAfter(Ident n1, Ident n, Ident a1, Ident acc, Expr rec) {
+    return new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(n)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+  }
+
+  private static Throwable runCatching(Compiled c, String module, String entry,
+      long[] words, long fuel) {
+    try {
+      runEntry(c, module, entry, 1, List.of("int"), List.of("int"), words, new Object[0],
+          fuel, 1 << 20);
+      return null;
+    } catch (Throwable t) {
+      return t;
+    }
+  }
+
   // ------------------------------------------------------------- Pillar 2: SIMD
 
   private static long splitmix64(long[] st) {
@@ -817,7 +1143,7 @@ public final class Wave31SimdAndDevirtCheck {
     check(out.contains(want), "w31: default probe bit-identical: " + out.trim());
     check(!err.contains("WARNING: Using incubator modules"),
         "w31: default stderr has no incubator WARNING");
-    // Vector mode: the incubator module activates the hidden-class kernels.
+    // Vector mode: the incubator module activates the reflective MethodHandle kernels.
     ProcessBuilder vec = new ProcessBuilder(javaBin, "--add-modules=jdk.incubator.vector",
         "-cp", cp, "ghcjvm.compiler.Wave31SimdAndDevirtCheck$Probe");
     vec.redirectErrorStream(false);
@@ -828,6 +1154,118 @@ public final class Wave31SimdAndDevirtCheck {
     check(vst == 0, "w31: vector probe exits 0 (st=" + vst + " err=" + verr.trim() + ")");
     check(vout.contains("VECTOR=ACTIVE"), "w31: vector probe activates: " + vout.trim());
     check(vout.contains(want), "w31: vector probe bit-identical: " + vout.trim());
+    // S2-1: 64 MiB of 0xFF sums to 17_112_760_320 exactly under the vector path.
+    ProcessBuilder big = new ProcessBuilder(javaBin, "--add-modules=jdk.incubator.vector",
+        "-cp", cp, "ghcjvm.compiler.Wave31SimdAndDevirtCheck$ProbeBig");
+    big.redirectErrorStream(false);
+    Process b = big.start();
+    String bout = new String(b.getInputStream().readAllBytes());
+    String berr = new String(b.getErrorStream().readAllBytes());
+    int bst = b.waitFor();
+    check(bst == 0, "w31 S2-1: big probe exits 0 (st=" + bst + " err=" + berr.trim() + ")");
+    check(bout.contains("BIGSUM=17112760320"),
+        "w31 S2-1: 64MiB 0xFF vector sum exact: " + bout.trim());
+    check(bout.contains("BIGVEC=ACTIVE"), "w31 S2-1: big probe ran vectorized");
+  }
+
+  /** Subprocess entry: 64 MiB {@code 0xFF} sum under the active kernel. */
+  public static final class ProbeBig {
+    public static void main(String[] a) throws Exception {
+      boolean active = false;
+      try {
+        Class<?> sc = Class.forName("ghcjvm.rts.SimdVectorOps");
+        java.lang.reflect.Method m = sc.getDeclaredMethod("isVectorModuleActive");
+        m.setAccessible(true);
+        active = (Boolean) m.invoke(null);
+      } catch (Throwable t) {
+        System.out.println("PROBE-REFLECT-FAIL " + t);
+      }
+      System.out.println("BIGVEC=" + (active ? "ACTIVE" : "INACTIVE"));
+      long[] w = new long[8 * 1024 * 1024];
+      java.util.Arrays.fill(w, -1L);
+      System.out.println("BIGSUM=" + ghcjvm.rts.ByteArray.sumUnsignedBytes(w, 0, 67108864));
+    }
+  }
+
+  private static void pillar2Regression() throws Exception {
+    // --- S2-1 (scalar side): 64 MiB of 0xFF is 17_112_760_320 bit-identically.
+    {
+      long[] w = new long[8 * 1024 * 1024];
+      java.util.Arrays.fill(w, -1L);
+      check(ghcjvm.rts.ByteArray.sumUnsignedBytes(w, 0, 67108864) == 17_112_760_320L,
+          "w31 S2-1: 64MiB 0xFF scalar sum exact");
+    }
+    // --- S2-3: overlapping xorWords runs lane-by-lane in index order.
+    {
+      for (int n : new int[] {1, 7, 8, 64, 257}) {
+        long[] live = randWords(n + 4, 0xE0E0L + n);
+        long[] expect = live.clone();
+        ghcjvm.rts.ByteArray.xorWords(live, 1, live, 0, live, 1, n);
+        for (int i = 0; i < n; i++) {
+          expect[1 + i] = expect[1 + i] ^ expect[i];
+        }
+        check(java.util.Arrays.equals(live, expect),
+            "w31 S2-3: overlapping xorWords n=" + n);
+      }
+    }
+    // --- S2-3: ByteArray.elemIndex across the 64-byte vector threshold.
+    // len 63 stays on the SWAR tier, len 64 routes to SimdVectorOps; both
+    // report the hit relative to off, so the convention must agree exactly.
+    {
+      for (int len : new int[] {63, 64}) {
+        ghcjvm.rts.ByteArray ba = new ghcjvm.rts.ByteArray(len + 16);
+        for (int i = 0; i < len + 16; i++) {
+          ba.writeInt8(i, (byte) 0x11);
+        }
+        byte needle = (byte) 0x5A;
+        ba.writeInt8(5 + 7, needle);
+        ba.writeInt8(5 + 40, needle);
+        check(ba.elemIndex(5, len, needle) == 7,
+            "w31 S2-3: elemIndex off=5 len=" + len + " (got=" + ba.elemIndex(5, len, needle)
+                + " want=7)");
+        check(ba.elemIndex(5, len, (byte) 0x5B) == scanRefWindow(ba, 5, len, (byte) 0x5B),
+            "w31 S2-3: elemIndex absent-needle len=" + len);
+      }
+    }
+    // --- S2-3: Addr.indexOfByte finds 0xFF in an unaligned native tail.
+    {
+      try (NativeSegment seg = new NativeSegment(4096)) {
+        for (int i = 0; i < 4096; i++) {
+          seg.setByte(i, (byte) 0x00);
+        }
+        seg.setByte(4095, (byte) 0xFF);
+        check(Addr.indexOfByte(seg, 3, 4093, (byte) 0xFF) == 4092,
+            "w31 S2-3: native unaligned-tail 0xFF (got="
+                + Addr.indexOfByte(seg, 3, 4093, (byte) 0xFF) + ")");
+        check(Addr.indexOfByte(seg, 3, 4092, (byte) 0xFF) == -1,
+            "w31 S2-3: native needle outside span stays -1");
+      }
+    }
+    // --- S2-3: Addr.sumBytes(base = 3, len = 4096) on a NATIVE segment.
+    {
+      try (NativeSegment seg = new NativeSegment(8192)) {
+        long want = 0;
+        for (int i = 0; i < 4096; i++) {
+          byte v = (byte) (i * 17 + 3);
+          seg.setByte(3 + i, v);
+          want += v & 0xFFL;
+        }
+        check(Addr.sumBytes(seg, 3, 4096) == want,
+            "w31 S2-3: native sumBytes base=3 len=4096 (got=" + Addr.sumBytes(seg, 3, 4096)
+                + " want=" + want + ")");
+      }
+    }
+  }
+
+  private static int scanRefWindow(ghcjvm.rts.ByteArray ba, int off, int len, byte needle)
+      throws Exception {
+    // Independent scalar oracle: read back through the public indexed lane.
+    for (int i = 0; i < len; i++) {
+      if (ba.readInt8(off + i) == needle) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   // ----------------------------------------------- Pillar 3: higher-order HO
@@ -1222,13 +1660,20 @@ public final class Wave31SimdAndDevirtCheck {
     // --- replay-gate units: barrier names, nesting, and the kill-switch.
     check(JvmDirectSupport.HO_DEVIRT_PROPERTY.equals("ghcjvm.jvmDirect.hoDevirt"),
         "w31: runtime and compiler share the hoDevirt property");
-    java.util.Set<String> barriers = JvmDirectWorkerLowering.HO_BARRIER_OPS;
-    boolean hasAll = true;
-    for (String op : List.of("newByteArray#", "writeWord8Array#", "writeInt8Array#",
-        "copyByteArray#", "copyMutableByteArray#", "unsafeFreezeByteArray#")) {
-      hasAll &= barriers.contains(op);
+    java.util.Set<String> safe = JvmDirectWorkerLowering.HO_REPLAY_SAFE_PRIMOPS;
+    boolean admitsPure = true;
+    for (String op : List.of("+#", "-#", "==#", "<#", "<=#", "compareByteArrays#",
+        "sizeofMutableByteArray#", "tagToEnum#", "dataToTagSmall#")) {
+      admitsPure &= safe.contains(op);
     }
-    check(hasAll, "w31: HO_BARRIER_OPS covers the replay-barrier primops");
+    check(admitsPure, "w31: HO_REPLAY_SAFE_PRIMOPS admits the pure read/arithmetic vocabulary");
+    boolean refusesEffects = true;
+    for (String op : List.of("newByteArray#", "writeWord8Array#", "writeInt8Array#",
+        "writeIntArray#", "setByteArray#", "copyByteArray#", "copyMutableByteArray#",
+        "unsafeFreezeByteArray#")) {
+      refusesEffects &= !safe.contains(op);
+    }
+    check(refusesEffects, "w31: HO_REPLAY_SAFE_PRIMOPS refuses mutation/allocation/copy");
     check(JvmDirectWorkerLowering.hoDevirtEnabled(), "w31: hoDevirt on by default");
     check(JvmDirectSupport.hoDevirtEnabled(), "w31: runtime hoDevirt on by default");
     boolean pureClean = !JvmDirectWorkerLowering.hasHoBarrier(
@@ -1269,12 +1714,17 @@ public final class Wave31SimdAndDevirtCheck {
         "w31: barrier worker foldWb refused $jvmDirect (replay fail-closed)");
 
     // --- kill-switch analysis gate: toggle off refuses every HO worker.
+    // The runtime caches its bit at class init (a mid-run flip cannot
+    // half-enable devirtualization); the compiler side re-reads per
+    // analysis, so mid-run the verdicts still refuse while the runtime bit
+    // stays put. The switch takes effect at JVM start.
     String prop = "ghcjvm.jvmDirect.hoDevirt";
     String saved = System.getProperty(prop);
     System.setProperty(prop, "false");
     try {
       check(!JvmDirectWorkerLowering.hoDevirtEnabled(), "w31: kill-switch disables lowering");
-      check(!JvmDirectSupport.hoDevirtEnabled(), "w31: kill-switch disables runtime");
+      check(JvmDirectSupport.hoDevirtEnabled(),
+          "w31: runtime bit immutable mid-run (cached at class init)");
       Verdicts3 off = verdictsOf3(module3Binds(ct, false), ct);
       boolean allOff = true;
       for (String name : new String[] {"foldW", "retF", "lastHeadR", "retR"}) {
@@ -1401,5 +1851,350 @@ public final class Wave31SimdAndDevirtCheck {
         System.setProperty(prop, saved);
       }
     }
+  }
+
+  // -------------------------------------------- Pillar 3 regression probes
+
+  private static Ctors3 ctorsA() {
+    Ident nil = conIdent("M31A", "Nil");
+    Ident cons = conIdent("M31A", "Cons");
+    Ident ihash = ihashIdent();
+    Map<String, Constructor> table = new LinkedHashMap<>();
+    table.put(nil.key(), new Constructor(nil, null, 0, 0, List.of(), null));
+    table.put(cons.key(), new Constructor(cons, null, 1, 2, List.of(Rep.INT, Rep.LIFTED), null));
+    return new Ctors3(nil, cons, ihash, table);
+  }
+
+  /** {@code addAcc a b}: 2-word cyclic worker ({@code WW -> W} callee shape). */
+  private static Bind addAccBind(Ctors3 ct) {
+    Ident self = gid("M31A", "addAcc");
+    Ident a = lid("m1a");
+    Ident b = lid("m1b");
+    Ident c = lid("m1c");
+    Ident a1 = lid("m1a1");
+    Ident b1 = lid("m1b1");
+    Expr rec = new App(self, List.of(new VarArg(a1), new VarArg(b1)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(b), new LitArg(intLit("1"))), INT, null),
+        localBinder(b1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr idxStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(a), new LitArg(intLit("1"))), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(a), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(b, List.of())),
+            new Alt("default", null, null, List.of(), idxStep)));
+    return fun(self, List.of(localBinder(a, INT), localBinder(b, INT)), INT, body);
+  }
+
+  /** {@code lastCell a b}: 2-ref cyclic worker ({@code RR -> R} callee shape). */
+  private static Bind lastCellBind(Ctors3 ct) {
+    Ident self = gid("M31A", "lastCell");
+    Ident a = lid("m1ca");
+    Ident b = lid("m1cb");
+    Ident hd = lid("m1ch");
+    Ident tl = lid("m1ct");
+    Ident bb = lid("m1cbb");
+    Expr body = new CaseE(new App(b, List.of()), localBinder(bb, LIFTED), alg(),
+        List.of(
+            new Alt("data", ct.nil(), null, List.of(), new App(a, List.of())),
+            new Alt("data", ct.cons(), null,
+                List.of(localBinder(hd, INT), localBinder(tl, LIFTED)),
+                new App(self, List.of(new VarArg(b), new VarArg(tl))))));
+    return fun(self, List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)), LIFTED, body);
+  }
+
+  private static Ctors3 ctorsB() {
+    Ident nil = conIdent("M31B", "Nil");
+    Ident cons = conIdent("M31B", "Cons");
+    Ident ihash = ihashIdent();
+    Map<String, Constructor> table = new LinkedHashMap<>();
+    table.put(nil.key(), new Constructor(nil, null, 0, 0, List.of(), null));
+    table.put(cons.key(), new Constructor(cons, null, 1, 2, List.of(Rep.INT, Rep.LIFTED), null));
+    table.put(ihash.key(), new Constructor(ihash, null, 1, 1, List.of(Rep.INT), null));
+    return new Ctors3(nil, cons, ihash, table);
+  }
+
+  /** {@code boxW n}: 1-word cyclic worker returning a boxed {@code I#}. */
+  private static Bind boxWBind(Ctors3 ct) {
+    Ident self = gid("M31B", "boxW");
+    Ident n = lid("m2bn");
+    Ident c = lid("m2bc");
+    Ident n1 = lid("m2bn1");
+    Ident boxed = lid("m2bbox");
+    Expr idxStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(self, List.of(new VarArg(n1))))));
+    Expr litBox = new LetE(false, false,
+        List.of(new Bind(localBinder(boxed, LIFTED),
+            new ConRhs("none", ct.ihash(), List.of(new LitArg(intLit("0"))), List.of()))),
+        new App(boxed, List.of()));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(
+            new Alt("lit", null, intLit("1"), List.of(), litBox),
+            new Alt("default", null, null, List.of(), idxStep)));
+    return fun(self, List.of(localBinder(n, INT)), LIFTED, body);
+  }
+
+  /**
+   * {@code mixR f xs}: recursive worker with a mixed {@code f :: Int# -> Box}
+   * call ({@code f h} for word {@code h}) in a ref-result scrutinee. The
+   * direction gate must bounce the site (no {@code hoCallW} for a ref lane)
+   * while the worker itself stays {@code $jvmDirect} and loads cleanly.
+   */
+  private static Bind mixRBind(Ctors3 ct) {
+    Ident self = gid("M31B", "mixR");
+    Ident f = lid("m2mf");
+    Ident xs = lid("m2mxs");
+    Ident b = lid("m2mb");
+    Ident h = lid("m2mh");
+    Ident t = lid("m2mt");
+    Ident b2 = lid("m2mb2");
+    Ident b3 = lid("m2mb3");
+    Expr inner2 = new CaseE(new App(t, List.of()), localBinder(b3, LIFTED), alg(),
+        List.of(
+            new Alt("data", ct.nil(), null, List.of(), new App(b2, List.of())),
+            new Alt("data", ct.cons(), null,
+                List.of(localBinder(h, INT), localBinder(t, LIFTED)),
+                new App(self, List.of(new VarArg(f), new VarArg(t))))));
+    // NOTE: the cons arm rebinds h/t; the HO result feeds the nil arm.
+    Expr onCons = new CaseE(new App(f, List.of(new VarArg(h))), localBinder(b2, LIFTED),
+        alg(), List.of(new Alt("default", null, null, List.of(), inner2)));
+    Expr body = new CaseE(new App(xs, List.of()), localBinder(b, LIFTED), alg(),
+        List.of(
+            new Alt("data", ct.cons(), null,
+                List.of(localBinder(h, INT), localBinder(t, LIFTED)), onCons),
+            new Alt("data", ct.nil(), null, List.of(), new App(xs, List.of()))));
+    return fun(self, List.of(localBinder(f, LIFTED), localBinder(xs, LIFTED)), LIFTED, body);
+  }
+
+  private static Bind mixDriver() {
+    Ident go = gid("M31B", "goMix");
+    Ident tgt = gid("M31B", "mixR");
+    Ident f = lid("m2df");
+    Ident xs = lid("m2dxs");
+    Ident r = lid("m2dr");
+    Expr body = new CaseE(new App(tgt, List.of(new VarArg(f), new VarArg(xs))),
+        localBinder(r, LIFTED), alg(),
+        List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+    return fun(go, List.of(localBinder(f, LIFTED), localBinder(xs, LIFTED)), LIFTED, body);
+  }
+
+  /**
+   * {@code foldWs f xs acc mba st}: {@code foldW} shape with a
+   * {@code setByteArray#} replay barrier in the nil arm (M4: scrutinee-site
+   * barrier refuses HO devirt).
+   */
+  private static Bind foldWsBind(Ctors3 ct) {
+    Ident self = gid("M31H", "foldWs");
+    Ident f = lid("m4sf");
+    Ident xs = lid("m4sxs");
+    Ident acc = lid("m4sa");
+    Ident mba = lid("m4smba");
+    Ident st = lid("m4sst");
+    Ident b = lid("m4sb");
+    Ident hh = lid("m4shh");
+    Ident tt = lid("m4stt");
+    Ident r = lid("m4sr");
+    Ident a1 = lid("m4sa1");
+    Ident u = lid("m4su");
+    Expr step = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(r)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(self, List.of(new VarArg(f), new VarArg(tt), new VarArg(a1),
+                new VarArg(mba), new VarArg(st))))));
+    Expr call = new CaseE(new App(f, List.of(new VarArg(hh))), localBinder(r, INT),
+        primInt(), List.of(new Alt("default", null, null, List.of(), step)));
+    Expr nilArm = new CaseE(
+        new OpE(primop("setByteArray#"),
+            List.of(new VarArg(mba), new LitArg(intLit("0")), new LitArg(intLit("7")),
+                new LitArg(intLit("1")), new VarArg(st)),
+            INT, null),
+        localBinder(u, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), new App(acc, List.of()))));
+    Expr body = new CaseE(new App(xs, List.of()), localBinder(b, LIFTED), alg(),
+        List.of(
+            new Alt("data", ct.cons(), null,
+                List.of(localBinder(hh, INT), localBinder(tt, LIFTED)), call),
+            new Alt("data", ct.nil(), null, List.of(), nilArm)));
+    return fun(self,
+        List.of(localBinder(f, LIFTED), localBinder(xs, LIFTED), localBinder(acc, INT),
+            localBinder(mba, List.of(Rep.UNLIFTED)), localBinder(st, List.of(Rep.VOID))),
+        INT, body);
+  }
+
+  /**
+   * {@code retWt f n mba st}: {@code retF} shape with a
+   * {@code writeIntArray#} replay barrier ahead of the tail HO call (V2: the
+   * barrier gates tail sites too).
+   */
+  private static Bind retWtBind() {
+    Ident self = gid("M31H", "retWt");
+    Ident f = lid("m4tf");
+    Ident n = lid("m4tn");
+    Ident mba = lid("m4tmba");
+    Ident st = lid("m4tst");
+    Ident b = lid("m4tb");
+    Ident n1 = lid("m4tn1");
+    Ident u = lid("m4tu");
+    Expr baseCall = new CaseE(
+        new OpE(primop("writeIntArray#"),
+            List.of(new VarArg(mba), new LitArg(intLit("0")), new LitArg(intLit("9")),
+                new VarArg(st)),
+            INT, null),
+        localBinder(u, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(f, List.of(new LitArg(intLit("9")))))));
+    Expr rec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(self, List.of(new VarArg(f), new VarArg(n1), new VarArg(mba),
+                new VarArg(st))))));
+    Expr body = new CaseE(new App(n, List.of()), localBinder(b, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("0"), List.of(), baseCall),
+            new Alt("default", null, null, List.of(), rec)));
+    return fun(self,
+        List.of(localBinder(f, LIFTED), localBinder(n, INT),
+            localBinder(mba, List.of(Rep.UNLIFTED)), localBinder(st, List.of(Rep.VOID))),
+        INT, body);
+  }
+
+  private static void pillar3Regression() throws Exception {
+    // --- M1: two Pap sections over the SAME callee stay distinct.
+    Ctors3 ctA = ctorsA();
+    Doc docA = docOf("M31A", List.of(addAccBind(ctA), lastCellBind(ctA)), ctA.table());
+    Compiled cA = compileDoc(docA);
+    checkLoader(cA, "w31 M1 section-callee module");
+    Ctors3 ct = ctors3();
+    Compiled c = compileDoc(docOf("M31H", module3Binds(ct, false), ct.table()));
+    Info addAccInfo = linkEntry(cA, "M31A", "addAcc", 2, List.of("int", "int"),
+        List.of("int"));
+    Info lastCellInfo = linkEntry(cA, "M31A", "lastCell", 2, List.of("lifted", "lifted"),
+        List.of("lifted"));
+    Pap papW1 = new Pap.W1(addAccInfo, 1L, 1);
+    Pap papW2 = new Pap.W1(addAccInfo, 2L, 1);
+    Object hW1 = JvmDirectSupport.resolveHo(papW1, 1, 0, true);
+    Object hW2 = JvmDirectSupport.resolveHo(papW2, 1, 0, true);
+    check(hW1 != null && hW2 != null, "w31 M1: both sections resolve");
+    check(hW1 != hW2, "w31 M1: each resolution binds a fresh target");
+    if (hW1 != null && hW2 != null) {
+      Fiber fh = new Fiber(1 << 20, 1 << 20, false);
+      check(JvmDirectSupport.hoCallW(hW1, fh, 9, JvmDirectSupport.maxDepth()) == 10,
+          "w31 M1: (+# 1#) section exact");
+      check(JvmDirectSupport.hoCallW(hW2, fh, 9, JvmDirectSupport.maxDepth()) == 11,
+          "w31 M1: (+# 2#) section exact");
+    }
+    // Same callee through the SAME $jvmDirect HO worker, sequentially.
+    for (long n : new long[] {0, 3}) {
+      Fiber g1 = runEntry(c, "M31H", "goRetF", 2, List.of("lifted", "int"),
+          List.of("int"), new long[] {n}, new Object[] {papW1}, 1 << 20, 1 << 20);
+      Fiber g2 = runEntry(c, "M31H", "goRetF", 2, List.of("lifted", "int"),
+          List.of("int"), new long[] {n}, new Object[] {papW2}, 1 << 20, 1 << 20);
+      check(g1.w[0] + 1 == g2.w[0],
+          "w31 M1: sequential sections distinct (n=" + n + ": " + g1.w[0] + " vs "
+              + g2.w[0] + ")");
+    }
+    // Ref-capture equivalents: distinct captures select distinct results.
+    Object cellA1 = consV(101, nilV());
+    Object cellA2 = consV(202, nilV());
+    Pap papR1 = new Pap.R1(lastCellInfo, cellA1, 1);
+    Pap papR2 = new Pap.R1(lastCellInfo, cellA2, 1);
+    Object hR1 = JvmDirectSupport.resolveHo(papR1, 0, 1, false);
+    Object hR2 = JvmDirectSupport.resolveHo(papR2, 0, 1, false);
+    check(hR1 != null && hR2 != null, "w31 M1: both ref captures resolve");
+    check(hR1 != hR2, "w31 M1: ref resolutions bind fresh targets");
+    Fiber fr1 = runEntry(c, "M31H", "goRetR", 2, List.of("lifted", "lifted"),
+        List.of("lifted"), new long[0], new Object[] {papR1, nilV()}, 1 << 20, 1 << 20);
+    Fiber fr2 = runEntry(c, "M31H", "goRetR", 2, List.of("lifted", "lifted"),
+        List.of("lifted"), new long[0], new Object[] {papR2, nilV()}, 1 << 20, 1 << 20);
+    check(fr1.r[0] == cellA1 && fr2.r[0] == cellA2 && fr1.r[0] != fr2.r[0],
+        "w31 M1: sequential ref captures distinct and exact");
+
+    // --- M2: mixed f :: Int# -> Box in a ref-result scrutinee loads cleanly.
+    Ctors3 ctB = ctorsB();
+    Doc docB = docOf("M31B", List.of(boxWBind(ctB), mixRBind(ctB), mixDriver()),
+        ctB.table());
+    Compiled cB = compileDoc(docB);
+    checkLoader(cB, "w31 M2 mixed-site module (0 VerifyError)");
+    Verdicts3 vb = verdictsOf3(
+        List.of(boxWBind(ctB), mixRBind(ctB), mixDriver()), ctB);
+    check(!vb.direct().getOrDefault(gid("M31B", "mixR").key(),
+        JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+        "w31 M2: mixR refuses $jvmDirect on mixed word-arg/ref-result scrutinee");
+    Info boxWInfo = linkEntry(cB, "M31B", "boxW", 1, List.of("int"), List.of("lifted"));
+    Pap papBox = new Pap.C0(boxWInfo, 1);
+    check(JvmDirectSupport.resolveHo(papBox, 1, 0, false) == null,
+        "w31 M2: word-arg/ref-result shape misses (no wrong-helper call)");
+    // mixR walks two cells per round and returns the HO result only for a
+    // singleton tail: [6] -> I# 0, longer/non-empty -> the nil cell.
+    Fiber mb1 = runEntry(cB, "M31B", "goMix", 2, List.of("lifted", "lifted"),
+        List.of("lifted"), new long[0], new Object[] {papBox, listV(6, 6)}, 1 << 20,
+        1 << 20);
+    check(mb1.r[0] instanceof Con mc && mc.tag() == 1 && mc.word(0) == 0,
+        "w31 M2: mixed-site singleton run exact");
+    Fiber mb = runEntry(cB, "M31B", "goMix", 2, List.of("lifted", "lifted"),
+        List.of("lifted"), new long[0], new Object[] {papBox, listV(1, 6)}, 1 << 20,
+        1 << 20);
+    check(mb.r[0] instanceof Con mn2 && mn2.tag() == 0,
+        "w31 M2: mixed-site run exact");
+    Fiber mbNil = runEntry(cB, "M31B", "goMix", 2, List.of("lifted", "lifted"),
+        List.of("lifted"), new long[0], new Object[] {papBox, nilV()}, 1 << 20, 1 << 20);
+    check(mbNil.r[0] instanceof Con mn && mn.tag() == 0,
+        "w31 M2: mixed-site nil run exact");
+
+    // --- M3: State#-taking worker, partially applied, is never invoked early.
+    ghcjvm.rts.Code stateCode = new ghcjvm.rts.Code() {
+      @Override
+      public int run(int label, Fiber f) {
+        return Abi.RETURN;
+      }
+
+      @Override
+      public Info info(int label) {
+        return null;
+      }
+    };
+    Info stateFun = new Info(stateCode, 0, Abi.FUNCTION, "m3state", 0, 1, 2, 1, 1, 0,
+        new byte[0], null);
+    Pap partialState = new Pap.R1(stateFun, new Object(), 1);
+    check(JvmDirectSupport.resolveHo(partialState, 0, 0, false) == null,
+        "w31 M3: partial State# application misses (never invoked early)");
+    check(JvmDirectSupport.resolveHo(partialState, 0, 1, false) == null,
+        "w31 M3: saturated counts with a void formal still miss");
+
+    // --- M4/V2: effect primops before a scrutinee or tail HO call refuse.
+    Ctors3 ct3 = ctors3();
+    List<Bind> m4binds = new ArrayList<>(module3Binds(ct3, false));
+    Bind foldWs = foldWsBind(ct3);
+    Bind retWt = retWtBind();
+    m4binds.add(foldWs);
+    m4binds.add(retWt);
+    if (foldWs.rhs() instanceof Closure fc && retWt.rhs() instanceof Closure rc) {
+      check(JvmDirectWorkerLowering.hasHoBarrier(fc.body()),
+          "w31 M4: setByteArray# is a replay barrier");
+      check(JvmDirectWorkerLowering.hasHoBarrier(rc.body()),
+          "w31 V2: writeIntArray# is a replay barrier");
+    } else {
+      check(false, "w31 M4/V2: barrier workers are closures");
+    }
+    Verdicts3 v4 = verdictsOf3(m4binds, ct3);
+    check(!v4.direct().getOrDefault(gid("M31H", "foldWs").key(),
+        JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+        "w31 M4: setByteArray# before a scrutinee HO call refuses HO devirt");
+    check(!v4.direct().getOrDefault(gid("M31H", "retWt").key(),
+        JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+        "w31 V2: writeIntArray# before a tail HO call refuses HO devirt");
+    check(v4.direct().getOrDefault(gid("M31H", "foldW").key(),
+        JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
+        "w31 M4: clean foldW stays admitted next to refused workers");
   }
 }

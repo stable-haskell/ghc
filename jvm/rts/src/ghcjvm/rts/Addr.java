@@ -2888,11 +2888,15 @@ public final class Addr {
   }
 
   /**
-   * W31: lane-wise bulk {@code dst = a ^ b} over {@code wordCount} 8-byte
-   * words. Both spans are validated once ({@code write=true} on the
+   * W31: lane-wise bulk {@code dst[i] ^= src[i]} over {@code wordCount}
+   * 8-byte words. Both spans are validated once ({@code write=true} on the
    * destination, {@code false} on the source); words stream through the
    * 8-byte fast lanes in 256-word windows delegated to the dual-mode
-   * {@link SimdVectorOps} kernel.
+   * {@link SimdVectorOps} kernel. S2-3: when both spans live on the same
+   * owner and overlap partially, the update runs word-by-word in index
+   * order (a windowed read-compute-write would observe its own writes and
+   * diverge from scalar order); disjoint and identical spans keep the
+   * windowed path.
    */
   public static void xorWords(Object dstOwner, long dstBase, Object srcOwner, long srcBase,
       int wordCount) {
@@ -2911,6 +2915,16 @@ public final class Addr {
     long dstOff = absoluteOffset(dstOwner, dstBase);
     Object srcAbs = absoluteOwner(srcOwner);
     long srcOff = absoluteOffset(srcOwner, srcBase);
+    if (dstAbs == srcAbs && dstOff != srcOff
+        && dstOff < srcOff + byteLen && srcOff < dstOff + byteLen) {
+      // Partial same-owner overlap: ordered scalar lane updates.
+      for (int i = 0; i < wordCount; i++) {
+        long d = fastReadInt64(dstAbs, dstOff + ((long) i * 8L));
+        long s = fastReadInt64(srcAbs, srcOff + ((long) i * 8L));
+        fastWriteInt64(dstAbs, dstOff + ((long) i * 8L), d ^ s);
+      }
+      return;
+    }
     long[] dw = new long[256];
     long[] sw = new long[256];
     int remaining = wordCount;

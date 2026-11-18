@@ -7,6 +7,7 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Wave 31: dual-mode SIMD bulk kernels over {@code long[]} word lanes.
@@ -21,10 +22,14 @@ import java.lang.reflect.Modifier;
  *   JVM), per-kernel {@link MethodHandle}s bound reflectively against
  *   {@code LongVector}/{@code VectorSpecies}/{@code VectorOperators} run
  *   the SWAR/vector formulation (single NEON/AVX2 instructions after C2
- *   intrinsification). Binding is adaptive (methods are located by
- *   name+arity with automatic {@link MethodType} derivation from the
- *   erased signatures), so JDK skin changes degrade to the scalar path
- *   instead of failing.</li>
+ *   intrinsification). Overloads are selected by exact parameter types
+ *   (never name+arity alone: {@code add}/{@code sub}/{@code mul}/{@code
+ *   and}/{@code or}/{@code xor}/{@code compare} each share name+arity with
+ *   a scalar shape (and {@code xor} has no direct {@code LongVector} method
+ *   at all, binding through {@code lanewise}), every required handle is
+ *   verified at class init by
+ *   a startup self-test, and a binding miss disables the vector path once
+ *   instead of throwing per call.</li>
  *   <li>Otherwise (the default clean-{@code stderr} runtime, which never
  *   prints {@code WARNING: Using incubator modules} and stays Leyden-CDS
  *   clean), C2-{@code SuperWord}-shaped scalar loops run: {@code int}-counted
@@ -37,6 +42,13 @@ import java.lang.reflect.Modifier;
  * <p>Both modes are bit-for-bit identical (verified by {@code
  * Wave31SimdAndDevirtCheck} across lengths {@code 0..16389} and odd
  * offsets, with and without the incubator module).
+ *
+ * <p>Byte order: the {@code long[]} kernels decompose bytes by shift
+ * ({@code (w >>> ((i & 7) * 8)) & 0xFF}), which defines little-endian lane
+ * order on every host (no endianness assumption to guard). Segment callers
+ * pin little-endian explicitly ({@code JAVA_LONG_UNALIGNED} with {@code
+ * ByteOrder.LITTLE_ENDIAN} in {@code NativeSegment}; {@code HEAP_WORDS_LE}
+ * gates in {@code ByteArray}), so no host needs a fallback.
  *
  * <p>Package-private by design (ADR 0012 sandboxing): generated guest code
  * never names this class (it is absent from {@code Loader.RTS_ALLOWLIST});
@@ -53,17 +65,20 @@ final class SimdVectorOps {
   /**
    * Successful vector-kernel completions since class init (test
    * observability: proves the explicit {@code jdk.incubator.vector} path
-   * executed rather than the scalar fallback).
+   * executed rather than the scalar fallback). One increment per completed
+   * vector kernel invocation (never inside an inner loop: the old
+   * {@code synchronized} per-group counter put a global monitor in the RTS
+   * hot path and contended across capabilities).
    */
-  private static long vectorCalls;
+  private static final AtomicLong VECTOR_CALLS = new AtomicLong();
 
   /** Test-observable count of completed vector-path kernels. */
-  static synchronized long vectorCalls() {
-    return vectorCalls;
+  static long vectorCalls() {
+    return VECTOR_CALLS.get();
   }
 
-  private static synchronized void noteVectorCall() {
-    vectorCalls++;
+  private static void noteVectorCall() {
+    VECTOR_CALLS.incrementAndGet();
   }
 
   /** SWAR mask: 0x00FF00FF00FF00FFL. */
@@ -85,6 +100,13 @@ final class SimdVectorOps {
   private static final Object SPECIES;
   /** Species vector length in lanes, or 0. */
   private static final int SPECIES_LEN;
+  /**
+   * Mode bit chosen once at class init: every required handle bound AND
+   * the startup self-test passed. All vector kernels consult only this bit
+   * (never re-probe), so a binding miss disables the path once instead of
+   * throwing per call.
+   */
+  private static final boolean VECTOR_USABLE;
   /** Bound handles (null when the vector path is unavailable). */
   private static final MethodHandle MH_FROM_ARRAY;
   private static final MethodHandle MH_INTO_ARRAY;
@@ -124,43 +146,61 @@ final class SimdVectorOps {
       try {
         Class<?> lv = Class.forName("jdk.incubator.vector.LongVector");
         Class<?> vops = Class.forName("jdk.incubator.vector.VectorOperators");
+        Class<?> vectorIf = Class.forName("jdk.incubator.vector.Vector");
+        Class<?> speciesIf = Class.forName("jdk.incubator.vector.VectorSpecies");
         Field spField = lv.getDeclaredField("SPECIES_PREFERRED");
         if (Modifier.isStatic(spField.getModifiers())) {
           spField.setAccessible(true);
           species = spField.get(null);
         }
         if (species != null) {
-          Class<?> speciesIf = Class.forName("jdk.incubator.vector.VectorSpecies");
           Method lenM = speciesIf.getMethod("length");
           speciesLen = ((Integer) lenM.invoke(species)).intValue();
           MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-          fromArray = unreflectStatic(lookup, lv, "fromArray", 3);
-          intoArray = unreflectInstance(lookup, lv, "intoArray", 2);
-          add = unreflectInstance(lookup, lv, "add", 1);
-          sub = unreflectInstance(lookup, lv, "sub", 1);
-          mul = unreflectInstance(lookup, lv, "mul", 1);
-          and = unreflectInstance(lookup, lv, "and", 1);
-          or = unreflectInstance(lookup, lv, "or", 1);
-          xor = unreflectInstance(lookup, lv, "xor", 1);
+          // Exact parameter types (never name+arity alone): the vector
+          // overloads each share name+arity with a scalar overload.
+          Class<?>[] vec1 = {vectorIf};
+          Class<?>[] arrOff = {long[].class, int.class};
+          fromArray = unreflectStatic(lookup, lv, "fromArray",
+              new Class<?>[]{speciesIf, long[].class, int.class});
+          intoArray = unreflectInstance(lookup, lv, "intoArray", arrOff);
+          add = unreflectInstance(lookup, lv, "add", vec1);
+          sub = unreflectInstance(lookup, lv, "sub", vec1);
+          mul = unreflectInstance(lookup, lv, "mul", vec1);
+          and = unreflectInstance(lookup, lv, "and", vec1);
+          or = unreflectInstance(lookup, lv, "or", vec1);
+          // LongVector has no direct xor method (name+arity binding used to
+          // miss silently and run scalar); xor binds through lanewise with
+          // the XOR operator, which keeps the (vector, vector) call shape.
+          Object xorOp = field(vops, "XOR");
+          xor = unreflectLanewiseVec(lookup, lv, xorOp, vectorIf);
           Object addOp = field(vops, "ADD");
-          Object subOp = field(vops, "SUB");
           Object lshlOp = field(vops, "LSHL");
           Object lshrOp = field(vops, "LSHR");
           lshl = unreflectLanewise(lookup, lv, lshlOp);
           lshr = unreflectLanewise(lookup, lv, lshrOp);
           reduceAdd = unreflectReduce(lookup, lv, addOp);
-          zero = unreflectStatic(lookup, lv, "zero", 1);
-          broadcast = unreflectStatic(lookup, lv, "broadcast", 2);
+          zero = unreflectStatic(lookup, lv, "zero", new Class<?>[]{speciesIf});
+          broadcast = unreflectStatic(lookup, lv, "broadcast",
+              new Class<?>[]{speciesIf, long.class});
           Object neOp = field(vops, "NE");
-          compareNe = unreflectCompare(lookup, lv, neOp);
+          compareNe = unreflectCompare(lookup, lv, neOp, vectorIf);
           if (compareNe != null) {
             Class<?> maskClass = compareNe.type().returnType();
-            firstTrue = unreflectInstance(lookup, maskClass, "firstTrue", 0);
+            firstTrue = unreflectInstance(lookup, maskClass, "firstTrue", new Class<?>[0]);
           }
-          // Cross-check: SUB is needed by the SWAR formulations; without it
-          // the vector path degrades to scalar even when present.
-          if (subOp == null || sub == null) {
-            throw new ReflectiveOperationException("no SUB");
+          // Every handle the kernels use must be bound (missing handles
+          // used to degrade per call with an exception+stack-trace each
+          // time); then prove the whole pipeline end to end once.
+          if (fromArray == null || intoArray == null || add == null || sub == null
+              || mul == null || and == null || or == null || xor == null
+              || lshl == null || lshr == null || reduceAdd == null || compareNe == null
+              || firstTrue == null || zero == null || broadcast == null) {
+            throw new ReflectiveOperationException("unbound vector handle");
+          }
+          if (!selfTest(species, speciesLen, fromArray, intoArray, add, sub, mul, and, or,
+              xor, lshl, lshr, reduceAdd, compareNe, firstTrue, zero, broadcast)) {
+            throw new ReflectiveOperationException("vector self-test failed");
           }
         }
       } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -185,6 +225,9 @@ final class SimdVectorOps {
     }
     SPECIES = species;
     SPECIES_LEN = speciesLen;
+    // Any binding/self-test failure above nulled every handle, so one
+    // non-null check covers the whole pipeline.
+    VECTOR_USABLE = species != null && speciesLen > 0 && fromArray != null;
     MH_FROM_ARRAY = fromArray;
     MH_INTO_ARRAY = intoArray;
     MH_ADD = add;
@@ -215,15 +258,41 @@ final class SimdVectorOps {
     }
   }
 
-  private static Method findMethod(Class<?> owner, String name, int arity, boolean wantStatic) {
+  /**
+   * Locate an overload by exact parameter types (never name+arity alone).
+   * Each wanted type must be passable in at least one direction: either the
+   * declared parameter accepts our argument type ({@code declared} a
+   * supertype, the normal interface-declaration shape) or the declaration
+   * is a covariant override our argument type accepts. Primitive types
+   * match by identity only, so {@code (Species, long)} never resolves to a
+   * {@code (Species, int)} overload. A {@code null} wanted entry skips that
+   * position.
+   */
+  private static Method findMethod(Class<?> owner, String name, Class<?>[] wantParams,
+      boolean wantStatic) {
     for (Method m : owner.getMethods()) {
       if (!m.getName().equals(name)) {
         continue;
       }
-      if (m.getParameterCount() != arity) {
+      if (m.getParameterCount() != wantParams.length) {
         continue;
       }
       if (Modifier.isStatic(m.getModifiers()) != wantStatic) {
+        continue;
+      }
+      Class<?>[] got = m.getParameterTypes();
+      boolean ok = true;
+      for (int i = 0; i < wantParams.length; i++) {
+        if (wantParams[i] == null) {
+          continue;
+        }
+        if (!got[i].isAssignableFrom(wantParams[i])
+            && !wantParams[i].isAssignableFrom(got[i])) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) {
         continue;
       }
       return m;
@@ -232,9 +301,9 @@ final class SimdVectorOps {
   }
 
   private static MethodHandle unreflectStatic(MethodHandles.Lookup lookup,
-      Class<?> owner, String name, int arity) {
+      Class<?> owner, String name, Class<?>[] wantParams) {
     try {
-      Method m = findMethod(owner, name, arity, true);
+      Method m = findMethod(owner, name, wantParams, true);
       if (m == null) {
         return null;
       }
@@ -246,9 +315,9 @@ final class SimdVectorOps {
   }
 
   private static MethodHandle unreflectInstance(MethodHandles.Lookup lookup,
-      Class<?> owner, String name, int arity) {
+      Class<?> owner, String name, Class<?>[] wantParams) {
     try {
-      Method m = findMethod(owner, name, arity, false);
+      Method m = findMethod(owner, name, wantParams, false);
       if (m == null) {
         return null;
       }
@@ -291,18 +360,67 @@ final class SimdVectorOps {
     }
   }
 
+  /**
+   * Bind {@code lanewise(Binary, Vector)} with the operator bound (used for
+   * xor, which has no direct {@code LongVector} method): {@code
+   * this.lanewise(XOR, v)} is {@code this ^ v}. The result keeps the
+   * two-vector call shape {@code (vector, vector)}.
+   */
+  private static MethodHandle unreflectLanewiseVec(MethodHandles.Lookup lookup,
+      Class<?> lv, Object op, Class<?> vectorIf) {
+    if (op == null) {
+      return null;
+    }
+    try {
+      for (Method m : lv.getMethods()) {
+        if (!m.getName().equals("lanewise") || m.getParameterCount() != 2) {
+          continue;
+        }
+        Class<?>[] ps = m.getParameterTypes();
+        if (!ps[0].isInstance(op)) {
+          continue;
+        }
+        if (!ps[1].isAssignableFrom(vectorIf) && !vectorIf.isAssignableFrom(ps[1])) {
+          continue;
+        }
+        if (!m.getReturnType().getSimpleName().equals("LongVector")) {
+          continue;
+        }
+        m.setAccessible(true);
+        MethodHandle base = lookup.unreflect(m);
+        return MethodHandles.insertArguments(base, 1, op);
+      }
+      return null;
+    } catch (RuntimeException | IllegalAccessException e) {
+      return null;
+    }
+  }
+
   private static MethodHandle unreflectReduce(MethodHandles.Lookup lookup,
       Class<?> lv, Object addOp) {
     if (addOp == null) {
       return null;
     }
     try {
-      Method m = findMethod(lv, "reduceLanes", 1, false);
-      if (m == null || m.getReturnType() != long.class) {
+      // The operator must be passable as the single argument (exact-type
+      // selection, not name+arity).
+      Method pick = null;
+      for (Method m : lv.getMethods()) {
+        if (!m.getName().equals("reduceLanes") || m.getParameterCount() != 1
+            || m.getReturnType() != long.class) {
+          continue;
+        }
+        if (!m.getParameterTypes()[0].isInstance(addOp)) {
+          continue;
+        }
+        pick = m;
+        break;
+      }
+      if (pick == null) {
         return null;
       }
-      m.setAccessible(true);
-      MethodHandle base = lookup.unreflect(m);
+      pick.setAccessible(true);
+      MethodHandle base = lookup.unreflect(pick);
       return MethodHandles.insertArguments(base, 1, addOp);
     } catch (RuntimeException | IllegalAccessException e) {
       return null;
@@ -310,17 +428,33 @@ final class SimdVectorOps {
   }
 
   private static MethodHandle unreflectCompare(MethodHandles.Lookup lookup,
-      Class<?> lv, Object neOp) {
+      Class<?> lv, Object neOp, Class<?> vectorIf) {
     if (neOp == null) {
       return null;
     }
     try {
-      Method m = findMethod(lv, "compare", 2, false);
-      if (m == null) {
+      // (Comparison, Vector): the operator must be passable as the first
+      // argument and a vector as the second.
+      Method pick = null;
+      for (Method m : lv.getMethods()) {
+        if (!m.getName().equals("compare") || m.getParameterCount() != 2) {
+          continue;
+        }
+        Class<?>[] ps = m.getParameterTypes();
+        if (!ps[0].isInstance(neOp)) {
+          continue;
+        }
+        if (!ps[1].isAssignableFrom(vectorIf) && !vectorIf.isAssignableFrom(ps[1])) {
+          continue;
+        }
+        pick = m;
+        break;
+      }
+      if (pick == null) {
         return null;
       }
-      m.setAccessible(true);
-      MethodHandle base = lookup.unreflect(m);
+      pick.setAccessible(true);
+      MethodHandle base = lookup.unreflect(pick);
       return MethodHandles.insertArguments(base, 1, neOp);
     } catch (RuntimeException | IllegalAccessException e) {
       return null;
@@ -328,16 +462,123 @@ final class SimdVectorOps {
   }
 
   /**
-   * True when the incubator vector module is resolved AND every handle the
-   * vector formulations need is bound. The default JVM (no {@code
-   * --add-modules}) reports {@code false} with a clean {@code stderr}.
+   * Startup self-test: run every bound handle through a small end-to-end
+   * pipeline ({@code fromArray} through each arithmetic/logic/shift op to
+   * {@code intoArray}, plus {@code zero}/{@code broadcast}/{@code
+   * reduceLanes}/{@code compare}/{@code firstTrue}) and check each result
+   * against the scalar formula. A wrong-overload pick that would throw on
+   * every call (plus a stack-trace-building catch) instead disables the
+   * vector path once here. Any {@link Throwable} fails the test; the
+   * static initializer maps failure to the scalar path.
+   */
+  private static boolean selfTest(Object species, int lanes, MethodHandle fromArray,
+      MethodHandle intoArray, MethodHandle add, MethodHandle sub, MethodHandle mul,
+      MethodHandle and, MethodHandle or, MethodHandle xor, MethodHandle lshl,
+      MethodHandle lshr, MethodHandle reduceAdd, MethodHandle compareNe,
+      MethodHandle firstTrue, MethodHandle zero, MethodHandle broadcast) {
+    try {
+      if (lanes <= 0) {
+        return false;
+      }
+      long[] src = new long[lanes];
+      for (int i = 0; i < lanes; i++) {
+        src[i] = 0x0102030405060708L + (long) i * 0x1010101010101010L;
+      }
+      long[] dst = new long[lanes];
+      Object v = fromArray.invoke(species, src, 0);
+      // Round-trip: intoArray(fromArray(src)) == src.
+      intoArray.invoke(v, dst, 0);
+      for (int i = 0; i < lanes; i++) {
+        if (dst[i] != src[i]) {
+          return false;
+        }
+      }
+      Object w = fromArray.invoke(species, src, 0);
+      // Each op against its scalar formula.
+      checkOp(add, intoArray, dst, v, w, lanes,
+          (x, y) -> x + y);
+      checkOp(sub, intoArray, dst, v, w, lanes,
+          (x, y) -> x - y);
+      checkOp(mul, intoArray, dst, v, w, lanes,
+          (x, y) -> x * y);
+      checkOp(and, intoArray, dst, v, w, lanes,
+          (x, y) -> x & y);
+      checkOp(or, intoArray, dst, v, w, lanes,
+          (x, y) -> x | y);
+      checkOp(xor, intoArray, dst, v, w, lanes,
+          (x, y) -> x ^ y);
+      checkShift(lshl, intoArray, dst, v, lanes, true);
+      checkShift(lshr, intoArray, dst, v, lanes, false);
+      // zero + broadcast + reduce.
+      Object z = zero.invoke(species);
+      if ((long) reduceAdd.invoke(z) != 0L) {
+        return false;
+      }
+      Object one = broadcast.invoke(species, 1L);
+      if ((long) reduceAdd.invoke(one) != (long) lanes) {
+        return false;
+      }
+      // compare NE against zero, first lane set must be found at 0
+      // (src[0] is nonzero by construction).
+      Object mask = compareNe.invoke(v, z);
+      if ((int) firstTrue.invoke(mask) != 0) {
+        return false;
+      }
+      Object same = compareNe.invoke(v, v);
+      if ((int) firstTrue.invoke(same) != lanes) {
+        return false;
+      }
+      return true;
+    } catch (Throwable t) {
+      return false;
+    }
+  }
+
+  /** Scalar-formula check for one binary vector op. */
+  private interface LongBinary {
+    long apply(long x, long y);
+  }
+
+  private static void checkOp(MethodHandle op, MethodHandle intoArray,
+      long[] dst, Object v, Object w, int lanes, LongBinary formula) throws Throwable {
+    Object r = op.invoke(v, w);
+    intoArray.invoke(r, dst, 0);
+    long[] a = new long[lanes];
+    long[] b = new long[lanes];
+    // Re-read the inputs through the same pipeline (no aliasing: the op
+    // must not have mutated its operands).
+    intoArray.invoke(v, a, 0);
+    intoArray.invoke(w, b, 0);
+    for (int i = 0; i < lanes; i++) {
+      if (dst[i] != formula.apply(a[i], b[i])) {
+        throw new ReflectiveOperationException("self-test op mismatch");
+      }
+    }
+  }
+
+  /** Scalar-formula check for one shift op (shift by 8). */
+  private static void checkShift(MethodHandle op, MethodHandle intoArray, long[] dst,
+      Object v, int lanes, boolean left) throws Throwable {
+    Object r = op.invoke(v, 8);
+    intoArray.invoke(r, dst, 0);
+    long[] a = new long[lanes];
+    intoArray.invoke(v, a, 0);
+    for (int i = 0; i < lanes; i++) {
+      long want = left ? a[i] << 8 : a[i] >>> 8;
+      if (dst[i] != want) {
+        throw new ReflectiveOperationException("self-test shift mismatch");
+      }
+    }
+  }
+
+  /**
+   * True when the incubator vector module resolved AND every handle the
+   * vector formulations need is bound AND the startup self-test passed. The
+   * default JVM (no {@code --add-modules}) reports {@code false} with a
+   * clean {@code stderr}.
    */
   static boolean isVectorModuleActive() {
-    return SPECIES != null && SPECIES_LEN > 0 && MH_FROM_ARRAY != null
-        && MH_ADD != null && MH_SUB != null && MH_MUL != null
-        && MH_AND != null && MH_LSHL != null && MH_LSHR != null
-        && MH_REDUCE_ADD != null && MH_COMPARE_NE != null
-        && MH_FIRST_TRUE != null && MH_ZERO != null && MH_BROADCAST != null;
+    return VECTOR_USABLE;
   }
 
   // ---------------------------------------------------------- range checking
@@ -379,7 +620,14 @@ final class SimdVectorOps {
       try {
         return sumUnsignedBytesVector(words, byteOffset, length);
       } catch (Throwable t) {
-        // Fall through to the scalar path (fail-closed, bit-identical).
+        // Never swallow or retry Errors (notably OutOfMemoryError from
+        // vector boxing and StackOverflowError from adapter frames): the
+        // startup self-test already proved the handle pipeline, so an
+        // Error here is a genuine resource failure, not a binding miss.
+        if (t instanceof Error e) {
+          throw e;
+        }
+        // Fail-closed to the bit-identical scalar path.
       }
     }
     return sumUnsignedBytesScalar(words, byteOffset, length);
@@ -453,27 +701,34 @@ final class SimdVectorOps {
       remaining -= take;
     }
     int full = remaining >>> 3;
-    Object acc = MH_ZERO.invoke(SPECIES);
+    // S2-1: the per-lane SWAR value packs two 32-bit partial sums
+    // ((hi32 << 32) | lo32), each growing by up to 2040 per word; folding
+    // them into one 64-bit lane accumulator would carry across the 32-bit
+    // boundary after ~4.2M words (~34 MiB of 0xFF) and corrupt the total.
+    // Instead the low and high halves accumulate in separate 64-bit lane
+    // accumulators (each bounded by lanes * 2040 * words, far below 2^63
+    // for any int-sized slice), and the two 64-bit reductions add exactly.
+    Object maskLo = MH_BROADCAST.invoke(SPECIES, MASK_LO);
+    Object maskMid = MH_BROADCAST.invoke(SPECIES, MASK_MID);
+    Object mask32 = MH_BROADCAST.invoke(SPECIES, 0xFFFFFFFFL);
+    Object accLo = MH_ZERO.invoke(SPECIES);
+    Object accHi = MH_ZERO.invoke(SPECIES);
     int i = 0;
     int bound = (full / lanes) * lanes;
-    long[] buf = new long[lanes];
     for (; i < bound; i += lanes) {
-      System.arraycopy(words, wordOff + i, buf, 0, lanes);
-      Object v = MH_FROM_ARRAY.invoke(SPECIES, buf, 0);
-      Object t0 = MH_AND.invoke(v, maskVec(MASK_LO));
-      Object t1 = MH_AND.invoke(MH_LSHR.invoke(v, 8), maskVec(MASK_LO));
+      Object v = MH_FROM_ARRAY.invoke(SPECIES, words, wordOff + i);
+      Object t0 = MH_AND.invoke(v, maskLo);
+      Object t1 = MH_AND.invoke(MH_LSHR.invoke(v, 8), maskLo);
       Object s0 = MH_ADD.invoke(t0, t1);
-      Object t2 = MH_AND.invoke(s0, maskVec(MASK_MID));
-      Object t3 = MH_AND.invoke(MH_LSHR.invoke(s0, 16), maskVec(MASK_MID));
+      Object t2 = MH_AND.invoke(s0, maskMid);
+      Object t3 = MH_AND.invoke(MH_LSHR.invoke(s0, 16), maskMid);
       Object s1 = MH_ADD.invoke(t2, t3);
-      acc = MH_ADD.invoke(acc, s1);
+      accLo = MH_ADD.invoke(accLo, MH_AND.invoke(s1, mask32));
+      accHi = MH_ADD.invoke(accHi, MH_LSHR.invoke(s1, 32));
     }
-    long packed = (long) MH_REDUCE_ADD.invoke(acc);
-    // Fold the 16/32-bit partial sums inside each lane (scalar tail of the
-    // vector reduction): each lane holds (hi32_sum << 32) | lo32_sum, and
-    // the lane sums cannot carry across the 32-bit boundary for any
-    // int-sized length, so one shift-add finishes the reduction.
-    long total = prefix + ((packed & 0xFFFFFFFFL) + (packed >>> 32));
+    long total = prefix
+        + (long) MH_REDUCE_ADD.invoke(accLo)
+        + (long) MH_REDUCE_ADD.invoke(accHi);
     for (; i < full; i++) {
       total += swarByteSum(words[wordOff + i]);
     }
@@ -483,10 +738,6 @@ final class SimdVectorOps {
     }
     noteVectorCall();
     return total;
-  }
-
-  private static Object maskVec(long mask) throws Throwable {
-    return MH_BROADCAST.invoke(SPECIES, mask);
   }
 
   // ---------------------------------------------------------- popcount
@@ -503,7 +754,14 @@ final class SimdVectorOps {
       try {
         return popCountLongsVector(words, wordOffset, wordCount);
       } catch (Throwable t) {
-        // Fall through to the scalar path.
+        // Never swallow or retry Errors (notably OutOfMemoryError from
+        // vector boxing and StackOverflowError from adapter frames): the
+        // startup self-test already proved the handle pipeline, so an
+        // Error here is a genuine resource failure, not a binding miss.
+        if (t instanceof Error e) {
+          throw e;
+        }
+        // Fail-closed to the bit-identical scalar path.
       }
     }
     return popCountLongsScalar(words, wordOffset, wordCount);
@@ -538,10 +796,8 @@ final class SimdVectorOps {
     Object acc = MH_ZERO.invoke(SPECIES);
     int i = 0;
     int bound = (wordCount / lanes) * lanes;
-    long[] buf = new long[lanes];
     for (; i < bound; i += lanes) {
-      System.arraycopy(words, wordOffset + i, buf, 0, lanes);
-      Object v = MH_FROM_ARRAY.invoke(SPECIES, buf, 0);
+      Object v = MH_FROM_ARRAY.invoke(SPECIES, words, wordOffset + i);
       Object x = MH_SUB.invoke(v, MH_AND.invoke(MH_LSHR.invoke(v, 1), m1));
       Object y = MH_ADD.invoke(MH_AND.invoke(x, m2), MH_AND.invoke(MH_LSHR.invoke(x, 2), m2));
       Object z = MH_AND.invoke(MH_ADD.invoke(y, MH_LSHR.invoke(y, 4)), m4);
@@ -559,6 +815,45 @@ final class SimdVectorOps {
   // ---------------------------------------------------------- word logic
 
   /**
+   * True when two same-array word windows overlap. Different arrays never
+   * alias, so only identity implies a possible overlap. Offsets and lengths
+   * are pre-validated by {@link #checkWords}, so the additions cannot
+   * overflow.
+   */
+  private static boolean windowsOverlap(long[] x, int xOff, long[] y, int yOff, int len) {
+    if (len <= 0 || x != y) {
+      return false;
+    }
+    return xOff < yOff + len && yOff < xOff + len;
+  }
+
+  /** True when two windows are the identical range (ordered either way). */
+  private static boolean windowsIdentical(long[] x, int xOff, long[] y, int yOff) {
+    return x == y && xOff == yOff;
+  }
+
+  /**
+   * S2-3: true when a destination window partially overlaps a source window
+   * (overlapping but not identical). The vector path buffers a full lane
+   * group before writing, so a partial overlap would read already-written
+   * lanes and diverge from the ordered scalar loop (and from vector/scalar
+   * mode selection). Disjoint and identical windows are safe in both modes:
+   * identical windows read each lane group before writing it, in order.
+   */
+  private static boolean partialOverlap(long[] dst, int dstOff, long[] a, int aOff,
+      long[] b, int bOff, int wordCount) {
+    if (wordCount <= 0) {
+      return false;
+    }
+    if (windowsOverlap(dst, dstOff, a, aOff, wordCount)
+        && !windowsIdentical(dst, dstOff, a, aOff)) {
+      return true;
+    }
+    return windowsOverlap(dst, dstOff, b, bOff, wordCount)
+        && !windowsIdentical(dst, dstOff, b, bOff);
+  }
+
+  /**
    * Lane-wise {@code dst = a ^ b} over {@code wordCount} words. The scalar
    * {@code int}-counted loop is the textbook C2 {@code SuperWord} pattern
    * (emits one AVX2 {@code vpxor} / NEON {@code eor.2d} per 4/2 words);
@@ -569,11 +864,20 @@ final class SimdVectorOps {
     checkWords(dst, dstOff, wordCount);
     checkWords(a, aOff, wordCount);
     checkWords(b, bOff, wordCount);
-    if (isVectorModuleActive()) {
+    // S2-2/S2-3: a partial overlap takes the ordered scalar loop directly
+    // (no vector attempt, no retry that could double-apply after writes);
+    // otherwise a mid-kernel Exception retries safely (disjoint sources are
+    // intact; identical windows fail, if at all, before the first write,
+    // because every group runs the same proven handle pipeline).
+    if (isVectorModuleActive() && !partialOverlap(dst, dstOff, a, aOff, b, bOff, wordCount)) {
       try {
         xorLongsVector(dst, dstOff, a, aOff, b, bOff, wordCount);
         return;
       } catch (Throwable t) {
+        // Never swallow or retry Errors: propagate (see above).
+        if (t instanceof Error e) {
+          throw e;
+        }
         // Fall through to the scalar path.
       }
     }
@@ -588,11 +892,15 @@ final class SimdVectorOps {
     checkWords(dst, dstOff, wordCount);
     checkWords(a, aOff, wordCount);
     checkWords(b, bOff, wordCount);
-    if (isVectorModuleActive()) {
+    if (isVectorModuleActive() && !partialOverlap(dst, dstOff, a, aOff, b, bOff, wordCount)) {
       try {
         logicLongsVector(dst, dstOff, a, aOff, b, bOff, wordCount, MH_AND);
         return;
       } catch (Throwable t) {
+        // Never swallow or retry Errors: propagate (see above).
+        if (t instanceof Error e) {
+          throw e;
+        }
         // Fall through to the scalar path.
       }
     }
@@ -607,11 +915,15 @@ final class SimdVectorOps {
     checkWords(dst, dstOff, wordCount);
     checkWords(a, aOff, wordCount);
     checkWords(b, bOff, wordCount);
-    if (isVectorModuleActive()) {
+    if (isVectorModuleActive() && !partialOverlap(dst, dstOff, a, aOff, b, bOff, wordCount)) {
       try {
         logicLongsVector(dst, dstOff, a, aOff, b, bOff, wordCount, MH_OR);
         return;
       } catch (Throwable t) {
+        // Never swallow or retry Errors: propagate (see above).
+        if (t instanceof Error e) {
+          throw e;
+        }
         // Fall through to the scalar path.
       }
     }
@@ -633,18 +945,14 @@ final class SimdVectorOps {
     int lanes = SPECIES_LEN;
     int i = 0;
     int bound = (wordCount / lanes) * lanes;
-    long[] ba = new long[lanes];
-    long[] bb = new long[lanes];
-    long[] bd = new long[lanes];
     for (; i < bound; i += lanes) {
-      System.arraycopy(a, aOff + i, ba, 0, lanes);
-      System.arraycopy(b, bOff + i, bb, 0, lanes);
-      Object va = MH_FROM_ARRAY.invoke(SPECIES, ba, 0);
-      Object vb = MH_FROM_ARRAY.invoke(SPECIES, bb, 0);
+      // Chunk reads precede chunk writes (fromArray binds the source lanes
+      // before intoArray stores), so disjoint and identical windows match
+      // the ordered scalar loop exactly.
+      Object va = MH_FROM_ARRAY.invoke(SPECIES, a, aOff + i);
+      Object vb = MH_FROM_ARRAY.invoke(SPECIES, b, bOff + i);
       Object vd = op.invoke(va, vb);
-      MH_INTO_ARRAY.invoke(vd, bd, 0);
-      System.arraycopy(bd, 0, dst, dstOff + i, lanes);
-      noteVectorCall();
+      MH_INTO_ARRAY.invoke(vd, dst, dstOff + i);
     }
     for (; i < wordCount; i++) {
       // Scalar epilogue mirrors the caller contract for the active op.
@@ -656,6 +964,7 @@ final class SimdVectorOps {
         dst[dstOff + i] = a[aOff + i] | b[bOff + i];
       }
     }
+    noteVectorCall();
   }
 
   // ---------------------------------------------------------- byte scan
@@ -672,7 +981,14 @@ final class SimdVectorOps {
       try {
         return indexOfByteVector(words, byteOffset, length, target);
       } catch (Throwable t) {
-        // Fall through to the scalar path.
+        // Never swallow or retry Errors (notably OutOfMemoryError from
+        // vector boxing and StackOverflowError from adapter frames): the
+        // startup self-test already proved the handle pipeline, so an
+        // Error here is a genuine resource failure, not a binding miss.
+        if (t instanceof Error e) {
+          throw e;
+        }
+        // Fail-closed to the bit-identical scalar path.
       }
     }
     return indexOfByteScalar(words, byteOffset, length, target);
@@ -749,10 +1065,8 @@ final class SimdVectorOps {
     int full = remaining >>> 3;
     int i = 0;
     int bound = (full / lanes) * lanes;
-    long[] buf = new long[lanes];
     for (; i < bound; i += lanes) {
-      System.arraycopy(words, wordOff + i, buf, 0, lanes);
-      Object v = MH_FROM_ARRAY.invoke(SPECIES, buf, 0);
+      Object v = MH_FROM_ARRAY.invoke(SPECIES, words, wordOff + i);
       Object d = MH_XOR.invoke(v, bcastVec);
       Object sub = MH_SUB.invoke(d, onesVec);
       Object not = MH_XOR.invoke(d, notMask);

@@ -329,24 +329,16 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
-   * Wave 31: primitives whose occurrence anywhere in a worker body bars
-   * value-position higher-order calls (the replay-soundness rule): heap
-   * mutations whose effects a bounce-then-replay could not reproduce from
-   * untouched entry arguments. Pure reads ({@code compareByteArrays#},
-   * {@code sizeofMutableByteArray#}, every index/size primop) and
-   * commit-charged constructor allocation are replay-safe and stay
-   * admitted. Tail-position calls need no gate (returning {@code BOUNCE}
-   * replays from the entry arguments through the explicit-stack
-   * fallback).
+   * Wave 31: whether a body holds any replay-barrier op (fail-closed). A
+   * body with no {@code OpE} at all is clean; a primop outside {@link
+   * #HO_REPLAY_SAFE_PRIMOPS} (mutation, allocation, FFI) bars higher-order
+   * devirtualization for the whole replay unit, as does any non-primop op
+   * (unknown effect vocabulary refuses rather than admits).
    */
-  static final Set<String> HO_BARRIER_OPS = Set.of("newByteArray#", "writeWord8Array#",
-      "writeInt8Array#", "copyByteArray#", "copyMutableByteArray#",
-      "unsafeFreezeByteArray#");
-
-  /** Wave 31: whether a body holds any replay-barrier primop (fail-closed). */
   static boolean hasHoBarrier(Expr e) {
-    if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())
-        && HO_BARRIER_OPS.contains(op.op().name())) {
+    if (e instanceof OpE op && op.op() != null
+        && (!"primop".equals(op.op().k())
+            || !HO_REPLAY_SAFE_PRIMOPS.contains(op.op().name()))) {
       return true;
     }
     if (e instanceof LetE l) {
@@ -451,8 +443,38 @@ final class JvmDirectWorkerLowering {
       return;
     }
     if (e instanceof CaseE c) {
+      // State sequencing has no higher-order emitter path (a dynamic call
+      // in a `multi` scrutinee would fail loudly in `callValue`), so the
+      // whole `multi` scrutinee subtree stays out of the scrutinee set
+      // (fail-closed; `multi` arm bodies are still walked by the caller).
+      if (c.altType() != null && "multi".equals(c.altType().t())) {
+        return;
+      }
       scrutineeApps(c.scrut(), out);
     }
+  }
+
+  /**
+   * Wave 31 (M5): the exact higher-order tail-commit set of one analyzed
+   * node: identity set of tail-position dynamic calls passing the full
+   * {@link Scan#hoAdmitted} gate (shape, lane/direction match, position,
+   * barrier-free replay unit) for the node's declared result direction.
+   * The commit walk ({@link #exprCommits}) consults this set instead of
+   * its own widened rule, so all three admission points (commit walk, case
+   * admission, emitter shape check) agree exactly.
+   */
+  private static Set<App> collectHoTailCommits(Scan probe, Map<String, Lifted> lifted,
+      String key, Closure cl) {
+    Rep res = resultRep(cl);
+    boolean word = res != null && !res.isVoid() && !res.isRef();
+    Map<String, Rep> scope = nodeScope(probe, lifted, key, cl);
+    Set<App> out = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (App app : probe.tailHo) {
+      if (probe.hoAdmitted(app, scope, word)) {
+        out.add(app);
+      }
+    }
+    return out;
   }
 
   /**
@@ -595,8 +617,12 @@ final class JvmDirectWorkerLowering {
     for (Lifted l : rawLifted.values()) {
       rawAlias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
     }
+    // W31: one cached higher-order flag per analysis (the runtime honors
+    // the same flag independently via its own static final).
+    boolean hoOn = hoDevirtEnabled();
     Map<String, Boolean> prelimPure = computePurity(rawAll, rawLifted, rawAlias,
-        conFields, isTupleCon, staticRefs);
+        conFields, isTupleCon, staticRefs, hoOn,
+        computeReplayBarriers(rawAll, rawLifted, rawAlias));
     Map<String, Lifted> lifted = closeTransitiveFrees(rawLifted, prelimPure);
     Map<String, Closure> all = new LinkedHashMap<>(fns);
     for (Lifted l : lifted.values()) {
@@ -609,18 +635,26 @@ final class JvmDirectWorkerLowering {
     for (Lifted l : lifted.values()) {
       alias.put(scopedLocalKey(l.ownerKey(), l.localKey()), l.key());
     }
+    // W31 (M4b): replay-unit barriers before any admission runs, so every
+    // higher-order gate (purity, lanes, commit exits) sees the same unit.
+    Map<String, Boolean> unitBarriers = computeReplayBarriers(all, lifted, alias);
     Map<String, Boolean> pure =
-        computePurity(all, lifted, alias, conFields, isTupleCon, staticRefs);
+        computePurity(all, lifted, alias, conFields, isTupleCon, staticRefs, hoOn,
+            unitBarriers);
     Map<String, Rep> bodyLane = new LinkedHashMap<>();
+    Map<String, Set<App>> hoCommit = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : all.entrySet()) {
       Scan probe = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
       probe.topOwner = ownerOf(e.getKey(), lifted);
-      probe.initHo(e.getValue());
+      probe.hoOn = hoOn;
+      probe.unitBarriers = unitBarriers;
+      probe.initHo(e.getKey(), e.getValue());
       bodyLane.put(e.getKey(),
           probe.laneOf(e.getValue().body(), nodeScope(probe, lifted, e.getKey(), e.getValue())));
+      hoCommit.put(e.getKey(), collectHoTailCommits(probe, lifted, e.getKey(), e.getValue()));
     }
     Map<String, Boolean> rec = admitAll(fns, lifted, alias, all, callers, pure, bodyLane,
-        blocked, excluded, conFields, pureVerdicts, pureCalled);
+        blocked, excluded, conFields, pureVerdicts, pureCalled, hoOn, hoCommit);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       out.put(k, new Verdict(rec.getOrDefault(k, false)));
@@ -641,7 +675,9 @@ final class JvmDirectWorkerLowering {
       Map<String, String> alias,
       Function<String, List<Rep>> conFields,
       Predicate<String> isTupleCon,
-      Map<String, Rep> staticRefs) {
+      Map<String, Rep> staticRefs,
+      boolean hoOn,
+      Map<String, Boolean> unitBarriers) {
     Map<String, Boolean> pure = new LinkedHashMap<>();
     for (String k : all.keySet()) {
       pure.put(k, true);
@@ -652,7 +688,9 @@ final class JvmDirectWorkerLowering {
       for (Map.Entry<String, Closure> e : all.entrySet()) {
         Scan scan = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
         scan.topOwner = ownerOf(e.getKey(), lifted);
-        scan.initHo(e.getValue());
+        scan.hoOn = hoOn;
+        scan.unitBarriers = unitBarriers;
+        scan.initHo(e.getKey(), e.getValue());
         Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
         scan.traceNode = e.getKey();
         boolean ok =
@@ -707,7 +745,9 @@ final class JvmDirectWorkerLowering {
       Predicate<String> excluded,
       Function<String, List<Rep>> conFields,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts,
-      Set<String> pureCalled) {
+      Set<String> pureCalled,
+      boolean hoOn,
+      Map<String, Set<App>> hoCommit) {
     Map<String, Boolean> rec = new LinkedHashMap<>();
     for (String k : all.keySet()) {
       rec.put(k, false);
@@ -813,7 +853,7 @@ final class JvmDirectWorkerLowering {
       // there is nothing to admit. (Lifted self-rec loops are seeded
       // below independently of roots.)
       return seedLiftedSelfRec(fns, lifted, alias, all, callers, succ, admit, rec,
-          pureVerdicts, pureCalled, comp, cyclic, nodes);
+          pureVerdicts, pureCalled, comp, cyclic, nodes, hoCommit);
     }
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
@@ -869,7 +909,7 @@ final class JvmDirectWorkerLowering {
         // gate does not apply while hoDevirt is on. The W24e commit-exit
         // rule below still applies; the admit entry stays set so fellow
         // targets resolve exactly like externally rooted members.
-        if (hoDevirtEnabled() && Scan.hoCalleeShape(all.get(k))) {
+        if (hoOn && Scan.hoCalleeShape(all.get(k))) {
           rec.put(k, true);
         } else {
           admit.put(k, false);
@@ -947,7 +987,8 @@ final class JvmDirectWorkerLowering {
     // path that returns a value or tail-calls an admitted helper/join that
     // commits). Loops whose every exit deoptimizes can never commit and
     // would only burn iterations before aborting (O(N^2) re-entry risk).
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic);
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic,
+        hoCommit);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -966,7 +1007,8 @@ final class JvmDirectWorkerLowering {
   private static void enforceCommitExits(Map<String, Closure> all,
       Map<String, Lifted> lifted, Map<String, Set<String>> succ, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
-      Map<String, String> alias, Map<String, Boolean> cyclic) {
+      Map<String, String> alias, Map<String, Boolean> cyclic,
+      Map<String, Set<App>> hoCommit) {
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -980,7 +1022,7 @@ final class JvmDirectWorkerLowering {
           continue;
         }
         if (!hasCommitExit(k, all, lifted, alias, rec, pureVerdicts, pureCalled,
-            new HashSet<>())) {
+            new HashSet<>(), hoCommit)) {
           rec.put(k, false);
           changed = true;
           if (System.getProperty("jvmDirect.debug") != null) {
@@ -1033,7 +1075,7 @@ final class JvmDirectWorkerLowering {
   private static boolean hasCommitExit(String key, Map<String, Closure> all,
       Map<String, Lifted> lifted, Map<String, String> alias, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts,
-      Set<String> pureCalled, Set<String> visited) {
+      Set<String> pureCalled, Set<String> visited, Map<String, Set<App>> hoCommit) {
     if (!visited.add(key)) {
       return false;
     }
@@ -1042,28 +1084,28 @@ final class JvmDirectWorkerLowering {
       return false;
     }
     return exprCommits(cl.body(), key, all, lifted, alias, rec, pureVerdicts, pureCalled,
-        visited);
+        visited, hoCommit);
   }
 
   private static boolean exprCommits(Expr e, String self, Map<String, Closure> all,
       Map<String, Lifted> lifted, Map<String, String> alias, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts,
-      Set<String> pureCalled, Set<String> visited) {
+      Set<String> pureCalled, Set<String> visited, Map<String, Set<App>> hoCommit) {
     if (e instanceof LitE || e instanceof ConE || e instanceof OpE) {
       return true;
     }
     if (e instanceof TickE t) {
       return exprCommits(t.body(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
-          visited);
+          visited, hoCommit);
     }
     if (e instanceof LetE l) {
       return exprCommits(l.body(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
-          visited);
+          visited, hoCommit);
     }
     if (e instanceof CaseE c) {
       for (Alt a : c.alts()) {
         if (exprCommits(a.rhs(), self, all, lifted, alias, rec, pureVerdicts, pureCalled,
-            new HashSet<>(visited))) {
+            new HashSet<>(visited), hoCommit)) {
           return true;
         }
       }
@@ -1076,15 +1118,15 @@ final class JvmDirectWorkerLowering {
       if (t.equals(self)) {
         return false;
       }
-      // W31: a tail-reachable dynamic call commits with the callee's
-      // value (this walk only visits body/arm positions, never
-      // scrutinees). Lane admission is enforced separately by the purity
-      // fixpoint; this rule only extends the commit vocabulary to
-      // devirtualized edges. Static primop helpers and known callees
-      // keep their existing rules.
-      if (hoDevirtEnabled() && app.args() != null && !app.args().isEmpty()
-          && !isBignumDirectCall(app.fun()) && !isBignumToIntCall(app.fun())
-          && !isDivZeroCall(app.fun()) && !all.containsKey(t)) {
+      // W31 (M5): a tail-reachable dynamic call commits with the callee's
+      // value only when it passes the full higher-order gate (this walk
+      // only visits body/arm positions, never scrutinees): the precomputed
+      // per-node commit set holds exactly the tail apps admitted by
+      // shape, lane/direction match, position, and replay-unit barrier.
+      // Unknown globals, known static callees, mismatched lanes, and
+      // barrier units never appear in the set, so they do not commit.
+      // Static primop helpers and known callees keep their existing rules.
+      if (hoCommit.getOrDefault(self, Set.of()).contains(app)) {
         return true;
       }
       if (Boolean.TRUE.equals(rec.get(t))) {
@@ -1094,7 +1136,7 @@ final class JvmDirectWorkerLowering {
         // its body would admit loops that speculate N steps and then
         // abort at the exit anyway.
         return hasCommitExit(t, all, lifted, alias, rec, pureVerdicts, pureCalled,
-            new HashSet<>(visited));
+            new HashSet<>(visited), hoCommit);
       }
       PureWorkerLowering.Verdict tv =
           pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
@@ -1130,7 +1172,8 @@ final class JvmDirectWorkerLowering {
       Set<String> pureCalled,
       Map<String, Integer> comp,
       Map<String, Boolean> cyclic,
-      Set<String> nodes) {
+      Set<String> nodes,
+      Map<String, Set<App>> hoCommit) {
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
@@ -1177,7 +1220,8 @@ final class JvmDirectWorkerLowering {
     // W24c: same dead-dispatch guard as the rooted path (lifted loops
     // with scrutinee deopts refuse identically).
     validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic);
+    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic,
+        hoCommit);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -1421,6 +1465,90 @@ final class JvmDirectWorkerLowering {
       collectScrutineeCalls(c.scrut(), all, alias, owner, out);
     } else if (e instanceof TickE t) {
       collectScrutineeCalls(t.body(), all, alias, owner, out);
+    }
+  }
+
+  /**
+   * Wave 31 (M4b): replay-unit barrier per node key. A bounce at a
+   * higher-order site replays the whole speculation from the entry
+   * arguments (the owner, its lifted and fellow workers, and everything
+   * they transitively call), so the barrier must cover every member of
+   * that unit, not just the node holding the site. Units are the
+   * undirected connected components of the static call graph (an abort in
+   * the callee replays the caller's prefix and vice versa); the barrier
+   * is the OR of {@link #hasHoBarrier} over member bodies, including
+   * nested closure bodies. Absent nodes fail closed (barrier assumed).
+   * Pure ({@code $pure}) callees are pure by verdict and contribute none.
+   */
+  static Map<String, Boolean> computeReplayBarriers(Map<String, Closure> all,
+      Map<String, Lifted> lifted, Map<String, String> alias) {
+    Map<String, String> parent = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      parent.put(k, k);
+    }
+    for (Map.Entry<String, Closure> e : all.entrySet()) {
+      String owner = ownerOf(e.getKey(), lifted);
+      Set<String> edges = new HashSet<>();
+      collectUnitCalls(e.getValue().body(), all, alias, owner, edges);
+      for (String t : edges) {
+        union(parent, e.getKey(), t);
+      }
+    }
+    Map<String, Boolean> rootBarrier = new HashMap<>();
+    for (Map.Entry<String, Closure> e : all.entrySet()) {
+      if (hasHoBarrier(e.getValue().body())) {
+        rootBarrier.put(find(parent, e.getKey()), true);
+      }
+    }
+    Map<String, Boolean> out = new LinkedHashMap<>();
+    for (String k : all.keySet()) {
+      out.put(k, rootBarrier.getOrDefault(find(parent, k), false));
+    }
+    return out;
+  }
+
+  /** Union-find find with path compression over node keys. */
+  private static String find(Map<String, String> parent, String k) {
+    String p = parent.get(k);
+    if (p == null || p.equals(k)) {
+      return k;
+    }
+    String r = find(parent, p);
+    parent.put(k, r);
+    return r;
+  }
+
+  /** Union-find union over node keys (unknown keys attach fail-closed). */
+  private static void union(Map<String, String> parent, String a, String b) {
+    if (!parent.containsKey(a) || !parent.containsKey(b)) {
+      return;
+    }
+    parent.put(find(parent, a), find(parent, b));
+  }
+
+  /**
+   * Wave 31 (M4b): static call targets of one body for replay-unit
+   * formation: the top-level edges plus every nested closure body
+   * (let-bound joins/closures hold calls the top walk skips). Over-
+   * approximation only grows components, which stays sound (fail-closed).
+   */
+  private static void collectUnitCalls(Expr e, Map<String, Closure> all,
+      Map<String, String> alias, String owner, Set<String> out) {
+    collectCalls(e, all, alias, owner, out);
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          collectUnitCalls(c.body(), all, alias, owner, out);
+        }
+      }
+      collectUnitCalls(l.body(), all, alias, owner, out);
+    } else if (e instanceof CaseE c) {
+      collectUnitCalls(c.scrut(), all, alias, owner, out);
+      for (Alt a : c.alts()) {
+        collectUnitCalls(a.rhs(), all, alias, owner, out);
+      }
+    } else if (e instanceof TickE t) {
+      collectUnitCalls(t.body(), all, alias, owner, out);
     }
   }
 
@@ -2059,6 +2187,29 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * Wave 31 (M4a): replay-safe primops: the exact pure read/arithmetic
+   * vocabulary a bounce-then-replay can re-execute from untouched entry
+   * arguments with identical Haskell semantics. Derived from the same
+   * tables the purity fixpoint uses ({@link #SCALAR_OPS} total arithmetic,
+   * {@link #ARRAY_READ_RESULT} read-only array lanes) plus the pure
+   * state-threaded reads ({@code compareByteArrays#}, {@code
+   * sizeofMutableByteArray#}) and the pure tag primops, so the gate can
+   * never drift to admit an op the purity check refuses. Every other
+   * primop (all writes, freezes, copies, allocation, CAS/fetch, FFI) and
+   * every non-primop op is a replay barrier (fail-closed). Textually after
+   * the op tables so class initialization sees them initialized.
+   */
+  static final Set<String> HO_REPLAY_SAFE_PRIMOPS = buildHoReplaySafePrimops();
+
+  private static Set<String> buildHoReplaySafePrimops() {
+    Set<String> s = new HashSet<>(SCALAR_OPS.keySet());
+    s.addAll(ARRAY_READ_RESULT.keySet());
+    s.addAll(Set.of("compareByteArrays#", "sizeofMutableByteArray#", "tagToEnum#",
+        "dataToTagSmall#"));
+    return Set.copyOf(s);
+  }
+
+  /**
    * W24: the declared lane of a case alternative type. Real frontend JSTG
    * carries {@code rep: null} for {@code alg} cases (see {@code Reader}:
    * only {@code prim} rows carry a rep), so an {@code alg} row means a
@@ -2101,7 +2252,7 @@ final class JvmDirectWorkerLowering {
     /**
      * W31: per-node higher-order site sets (identity over the node's own
      * body objects): dynamic calls in tail position, dynamic calls in
-     * case-scrutinee position, whether the body is free of replay
+     * case-scrutinee position, whether the replay unit is free of replay
      * barriers, and the node's declared result lane (the lane a tail
      * higher-order call carries). Populated by {@link #initHo} once per
      * scanned node.
@@ -2110,13 +2261,32 @@ final class JvmDirectWorkerLowering {
     Set<App> scrutHo = Set.of();
     boolean hoClean = true;
     Rep hoResult;
+    /**
+     * W31: cached admission flag for this scan (set by the caller, exactly
+     * one {@code System.getProperty} per analysis instead of one per call
+     * site). The runtime honors the same flag independently.
+     */
+    boolean hoOn = true;
+    /**
+     * W31 (M2): expected direction of the innermost case scrutinee under
+     * examination (null outside scrutinee examination). Lets the
+     * position-blind purity walk admit exactly the scrutinee sites whose
+     * lanes match the enclosing case; the case admission re-checks exactly.
+     */
+    Boolean scrutDir = null;
+    /**
+     * W31 (M4b): replay-unit barrier per node key (set by the caller from
+     * {@link #computeReplayBarriers}): true when any member of the node's
+     * replay unit holds a replay-barrier op. Absent keys fail closed.
+     */
+    Map<String, Boolean> unitBarriers = Map.of();
 
     /**
      * W31: index one node body for higher-order admission. Tail sites
      * replay from the entry arguments; scrutinee sites additionally need
-     * a barrier-free body (see {@link #HO_BARRIER_OPS}).
+     * a barrier-free replay unit (see {@link #HO_REPLAY_SAFE_PRIMOPS}).
      */
-    void initHo(Closure cl) {
+    void initHo(String nodeKey, Closure cl) {
       hoResult = resultRep(cl);
       Set<App> tail = Collections.newSetFromMap(new IdentityHashMap<>());
       collectTailApps(cl.body(), true, tail);
@@ -2124,7 +2294,23 @@ final class JvmDirectWorkerLowering {
       Set<App> scrut = Collections.newSetFromMap(new IdentityHashMap<>());
       collectScrutineeApps(cl.body(), scrut);
       scrutHo = scrut;
-      hoClean = !hasHoBarrier(cl.body());
+      hoClean = !unitBarriers.getOrDefault(nodeKey, true);
+    }
+
+    /**
+     * W31 (M2): whether a higher-order shape agrees with the expected
+     * result direction: all word lanes for a word result, all reference
+     * lanes for a reference result. Any mix would pick the wrong {@code
+     * hoCall*} helper and fail bytecode verification at load, so the
+     * mismatch refuses (fail-closed) instead of bouncing at runtime.
+     */
+    static boolean hoDirectionOk(HoShape sh, boolean wordResult) {
+      return wordResult ? sh.nRefs() == 0 : sh.nWords() == 0;
+    }
+
+    /** W31 (M2): the node's declared result direction for tail calls. */
+    boolean hoResultWord() {
+      return hoResult != null && !hoResult.isVoid() && !hoResult.isRef();
     }
 
     /**
@@ -2132,11 +2318,15 @@ final class JvmDirectWorkerLowering {
      * the site is not a devirtualizable call: the toggle is off, the
      * function is not a scope-local reference (unknown globals stay
      * refused, exactly like W24), it resolves to a known static target
-     * (handled by the fellow-worker path instead), or any argument lane
-     * is void, unadmitted, or outside the helper-backed shapes.
+     * (handled by the fellow-worker path instead, mirroring the emitter's
+     * {@code recTarget}/{@code isKnownFunction} exclusion), or any
+     * argument lane is void, unadmitted, or outside the helper-backed
+     * shapes. This is the one shared shape gate: the commit walk
+     * (precomputed {@code hoCommit} sets), the case admission, and the
+     * emitter's shape check all agree through it.
      */
     HoShape hoSiteScan(App app, Map<String, Rep> scope) {
-      if (!hoDevirtEnabled() || app.args() == null || app.args().isEmpty()) {
+      if (!hoOn || app.args() == null || app.args().isEmpty()) {
         return null;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
@@ -2166,14 +2356,39 @@ final class JvmDirectWorkerLowering {
 
     /**
      * W31: whether a dynamic call site is admitted as a devirtualized
-     * higher-order edge: a supported shape in tail position (replay from
-     * the entry arguments), or in scrutinee position of a barrier-free
-     * body (pure/ADT prefix only). Every other dynamic call refuses the
-     * caller, exactly like W24.
+     * higher-order edge for the given expected result direction: a
+     * supported shape whose lanes all match the direction (M2), in tail
+     * position carrying the node's declared result lane, or in scrutinee
+     * position of a barrier-free replay unit (M4b/V2: the barrier gates
+     * tail sites too, since a bounce replays the whole unit). Every other
+     * dynamic call refuses the caller, exactly like W24.
      */
-    boolean hoAdmitted(App app, Map<String, Rep> scope) {
-      return hoSiteScan(app, scope) != null
-          && (tailHo.contains(app) || (hoClean && scrutHo.contains(app)));
+    boolean hoAdmitted(App app, Map<String, Rep> scope, boolean wordResult) {
+      HoShape sh = hoSiteScan(app, scope);
+      if (sh == null || !hoDirectionOk(sh, wordResult)) {
+        return false;
+      }
+      if (tailHo.contains(app)) {
+        return hoResult != null && !hoResult.isVoid() && wordResult == !hoResult.isRef();
+      }
+      return hoClean && scrutHo.contains(app);
+    }
+
+    /**
+     * W31: position-sensitive admission for the purity walk (which carries
+     * no direction): tail sites take the node's declared result lane,
+     * scrutinee sites take the enclosing case's lane ({@link #scrutDir},
+     * set by {@link #kase} around the scrutinee examination). The case
+     * admission re-checks every scrutinee site exactly.
+     */
+    boolean hoAdmittedRef(App app, Map<String, Rep> scope) {
+      if (tailHo.contains(app)) {
+        return hoAdmitted(app, scope, hoResultWord());
+      }
+      if (hoClean && scrutHo.contains(app)) {
+        return scrutDir != null && hoAdmitted(app, scope, scrutDir);
+      }
+      return false;
     }
 
     /**
@@ -2469,10 +2684,11 @@ final class JvmDirectWorkerLowering {
         return scope.get(app.fun().key());
       }
       // W31: an admitted higher-order site carries the node's declared
-      // result lane (its dynamic direction is enforced by the emitter's
-      // case context plus the runtime resolve gate, which bounces on
-      // mismatch). Unadmitted dynamic calls have no lane and refuse.
-      if (e instanceof App app && hoAdmitted(app, scope)) {
+      // result lane (M2: the claimed lane is direction-checked against the
+      // node's own result lane, so a site scrutinized under a different
+      // case direction carries no lane here; the case admission checks it
+      // exactly). Unadmitted dynamic calls have no lane and refuse.
+      if (e instanceof App app && hoAdmitted(app, scope, hoResultWord())) {
         return hoResult;
       }
       if (e instanceof App app && all.containsKey(resolve(app.fun().key()))) {
@@ -2837,8 +3053,10 @@ final class JvmDirectWorkerLowering {
       // emitter resolves the target before the loop head for invariant
       // formals, at the site otherwise; a miss or abort replays from the
       // entry arguments through the explicit-stack fallback). Unknown
-      // globals and unsupported shapes still refuse, exactly like W24.
-      if (hoAdmitted(app, scope)) {
+      // globals, unsupported shapes, lane/direction mismatches (M2), and
+      // replay-unit barriers (M4b, tail sites included per V2) still
+      // refuse, exactly like W24.
+      if (hoAdmittedRef(app, scope)) {
         return true;
       }
       String key = resolve(app.fun().key());
@@ -3044,18 +3262,30 @@ final class JvmDirectWorkerLowering {
       if (c.altType() != null && "multi".equals(c.altType().t())) {
         return multiCase(c, scope, eval);
       }
-      if (!expr(c.scrut(), scope, eval)) {
-        return false;
-      }
       Rep scrutRep = altRep(c);
       if (scrutRep == null || scrutRep.isVoid()) {
         return false;
       }
+      // W31 (M2): examine the scrutinee under the case's own expected
+      // direction, so the purity walk admits exactly the scrutinee sites
+      // whose lanes match (nested cases save and restore the context).
+      Boolean savedDir = scrutDir;
+      scrutDir = !scrutRep.isRef();
+      boolean scrutOk;
+      try {
+        scrutOk = expr(c.scrut(), scope, eval);
+      } finally {
+        scrutDir = savedDir;
+      }
+      if (!scrutOk) {
+        return false;
+      }
       // W31: an admitted higher-order scrutinee takes the case's own
-      // lane (its dynamic direction is enforced by the emitter plus the
-      // runtime resolve gate, which bounces on mismatch).
+      // lane (M2: lanes must all match the case direction, checked
+      // exactly here; the emitter re-checks and the runtime resolve gate
+      // bounces residual mismatches with exact semantics).
       Rep scrutLane;
-      if (c.scrut() instanceof App sapp && hoAdmitted(sapp, scope)) {
+      if (c.scrut() instanceof App sapp && hoAdmitted(sapp, scope, !scrutRep.isRef())) {
         scrutLane = scrutRep;
       } else {
         scrutLane = laneOf(c.scrut(), scope);
@@ -3537,6 +3767,12 @@ final class JvmDirectWorkerLowering {
     final Codegen.Method m;
     final Ctx ctx;
     final Map<String, Codegen.Local> env;
+    /**
+     * W31: cached admission flag for this emission (one {@code
+     * System.getProperty} per worker instead of one per call site). The
+     * runtime honors the same flag independently.
+     */
+    final boolean hoOn;
     /** W24: non-null while emitting a {@code $jvmDirect} worker body. */
     RecInfo rec;
     /** W24: loop header for self-tail backedges. */
@@ -3740,6 +3976,7 @@ final class JvmDirectWorkerLowering {
       this.m = m;
       this.ctx = ctx;
       this.env = env;
+      this.hoOn = hoDevirtEnabled();
     }
 
     void loadLocal(Codegen.Local l) {
@@ -4106,7 +4343,7 @@ final class JvmDirectWorkerLowering {
      * handles it (tail or case scrutinee).
      */
     boolean isHoCallSite(App app) {
-      if (!hoDevirtEnabled() || app.args() == null || app.args().isEmpty()) {
+      if (!hoOn || app.args() == null || app.args().isEmpty()) {
         return false;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
@@ -4208,6 +4445,16 @@ final class JvmDirectWorkerLowering {
      */
     void hoInvoke(App app, HoShape sh, boolean wordResult, boolean tail)
         throws Codegen.Failure {
+      // W31 (M2): the lanes must agree with the result direction before
+      // any helper is selected: a mix would pick a descriptor whose slot
+      // count the verifier rejects (or underflows the stack at emit
+      // time). Analysis refuses such sites first (see {@link #hoAdmitted}),
+      // so reaching here is an internal inconsistency and fails loudly
+      // instead of emitting bad bytecode.
+      if (!Scan.hoDirectionOk(sh, wordResult)) {
+        throw new Codegen.Failure("jvmDirect: higher-order lane/direction mismatch at "
+            + app.fun());
+      }
       Codegen.Local tgt = hoTarget(app, sh, wordResult);
       boolean branchLive = live;
       loadLocal(tgt);
@@ -4308,7 +4555,10 @@ final class JvmDirectWorkerLowering {
           && invariants.contains(app.fun().key())) {
         HoShape sh = hoShapeWalkArgs(app, scope);
         Boolean dir = inTail ? rec.wordResult() : scrutWord;
-        if (sh != null && dir != null) {
+        // W31 (M2): only hoist direction-matching resolves; a mismatched
+        // site resolves inline at most (its miss bounces), never through a
+        // wrongly-directed hoisted handle.
+        if (sh != null && dir != null && Scan.hoDirectionOk(sh, dir)) {
           HoKey key = new HoKey(app.fun().key(), sh.nWords(), sh.nRefs(), dir);
           if (!hoCaches.containsKey(key)) {
             Codegen.Local f = env.get(app.fun().key());

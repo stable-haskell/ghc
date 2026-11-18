@@ -2437,7 +2437,12 @@ public final class ByteArray {
       int cur = lengthOwner.inlineLength;
       if (off >= 0 && len >= 0 && (long) off + len <= cur) {
         if (len >= SimdVectorOps.VECTOR_THRESHOLD_BYTES) {
-          return SimdVectorOps.indexOfByte(words, off, len, needle);
+          // SimdVectorOps returns the absolute byte index; every other
+          // tier here (scanSwarWords/scanSwar) returns the offset relative
+          // to off, so translate to keep the convention exact across the
+          // threshold boundary.
+          int hit = SimdVectorOps.indexOfByte(words, off, len, needle);
+          return hit < 0 ? -1 : hit - off;
         }
         return scanSwarWords(words, off, len, needle);
       }

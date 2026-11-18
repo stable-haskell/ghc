@@ -363,9 +363,18 @@ public final class JvmDirectSupport {
    */
   public static final String HO_DEVIRT_PROPERTY = "ghcjvm.jvmDirect.hoDevirt";
 
+  /**
+   * Whether higher-order devirtualization inside {@code $jvmDirect} is
+   * enabled. Cached in a {@code static final} so both the compiler-side
+   * admission and every runtime resolve consult one immutable bit (a
+   * mid-run property flip cannot half-enable devirtualization).
+   */
+  private static final boolean HO_DEVIRT = Boolean.parseBoolean(
+      System.getProperty(HO_DEVIRT_PROPERTY, "true"));
+
   /** Whether higher-order devirtualization inside {@code $jvmDirect} is enabled. */
   public static boolean hoDevirtEnabled() {
-    return Boolean.parseBoolean(System.getProperty(HO_DEVIRT_PROPERTY, "true"));
+    return HO_DEVIRT;
   }
 
   /**
@@ -375,14 +384,18 @@ public final class JvmDirectSupport {
    * JvmDirectSupport} class, never this nested type); the static {@code
    * hoCall*} helpers below cast internally and invoke the bound handle.
    *
-   * <p>The handle is the callee's {@code b<N>$jvmDirect} worker with the
-   * receiver and the {@link Pap} prefix captures bound ({@link
-   * MethodHandles#insertArguments}), so the call shape is always exactly
+   * <p>Each resolution builds a FRESH target: the handle is the callee's
+   * {@code b<N>$jvmDirect} worker with the receiver and this resolution's
+   * {@link Pap} prefix captures bound, so the call shape is always exactly
    * {@code (Fiber, args..., int) -> result} with concrete {@code long} /
-   * {@code Object} lanes. HotSpot C2 profiles this monomorphic final-field
-   * handle per call site ({@code TypeProfileWidth = 2}) and speculatively
-   * inlines the concrete worker into the caller loop — no {@code
-   * jmp *(%rbx)}-style indirect branch on the hot path.
+   * {@code Object} lanes. Two Paps over the same worker with different
+   * captures (e.g. sections {@code (+# 1#)} and {@code (+# 2#)}) therefore
+   * never alias. Targets are short-lived (a worker-frame local or an
+   * inline temporary): no raw Haskell closure root ever rests in a static
+   * map (INV-HEAP-002/005). HotSpot C2 profiles this monomorphic
+   * final-field handle per call site ({@code TypeProfileWidth = 2}) and
+   * speculatively inlines the concrete worker into the caller loop — no
+   * {@code jmp *(%rbx)}-style indirect branch on the hot path.
    */
   public static final class HoTarget {
     final MethodHandle mh;
@@ -394,14 +407,36 @@ public final class JvmDirectSupport {
     }
   }
 
-  /** Cache key: defining class, worker method name, exact method type. */
-  private record HoKey(Class<?> owner, String name, String type) {}
+  /** Cache key: worker method name and exact method type descriptor. */
+  private record HoKey(String name, String type) {}
 
-  private static final ConcurrentHashMap<HoKey, HoTarget> HO_CACHE =
-      new ConcurrentHashMap<>();
+  /** One class's resolved workers: capture-free handle or miss marker. */
+  private record HoEntry(MethodHandle mh, boolean miss) {
+    static HoEntry hit(MethodHandle mh) {
+      return new HoEntry(mh, false);
+    }
 
-  /** Negative-cache sentinel (a failed resolution stays failed). */
-  private static final HoTarget HO_MISS = new HoTarget(null, false);
+    static HoEntry missed() {
+      return new HoEntry(null, true);
+    }
+  }
+
+  /**
+   * Per-class resolve tables. A {@link ClassValue} drops the whole table
+   * when the guest class unloads, so neither the capture-free handles, the
+   * miss markers, nor the guest classes leak in the long-lived {@code
+   * ghcd} daemon (and no static map ever holds a raw Haskell closure root
+   * or a guest {@code ClassLoader}).
+   */
+  private static final class HoTables
+      extends ClassValue<ConcurrentHashMap<HoKey, HoEntry>> {
+    @Override
+    protected ConcurrentHashMap<HoKey, HoEntry> computeValue(Class<?> type) {
+      return new ConcurrentHashMap<>();
+    }
+  }
+
+  private static final HoTables HO_TABLES = new HoTables();
 
   /**
    * Wave 31: resolve a dynamic closure value to its {@code $jvmDirect}
@@ -439,7 +474,10 @@ public final class JvmDirectSupport {
    * @return the bound target, or {@code null} to bounce
    */
   public static Object resolveHo(Object f, int nWords, int nRefs, boolean wordResult) {
-    if (f == null) {
+    // The kill switch is honored here (not only compiler-side): a disabled
+    // runtime misses every resolution, so no $jvmDirect worker can invoke
+    // a devirtualized edge even if it was compiled with the flag on.
+    if (!HO_DEVIRT || f == null) {
       return null;
     }
     Object w = Thunk.unwrapWhnf(f);
@@ -450,12 +488,29 @@ public final class JvmDirectSupport {
       return null;
     }
     Info fun = pap.fun;
-    if (fun == null || fun.code == null) {
+    if (fun == null || fun.code == null || fun.kind != Abi.FUNCTION) {
       return null;
     }
-    int words = countCaptures(pap, true);
-    int refs = countCaptures(pap, false);
+    // M6: explicit capture counts (no exception-driven probing loop, so a
+    // Pap shape that answers out-of-range reads with a default can never
+    // spin forever).
+    int words = pap.wordCount();
+    int refs = pap.refCount();
     if (words < 0 || refs < 0 || words + refs > 1) {
+      return null;
+    }
+    // M3: the call must saturate the callee's FULL STG arity (captures plus
+    // call arguments equal every formal, counting erased void formals),
+    // and the callee must have no erased void (State#) formals at all. A
+    // partial application such as {@code f mba} over {@code
+    // MutableByteArray# -> State# -> ...} (formalArity 2, one argument
+    // here) misses and bounces, returning the PAP/function exactly as STG
+    // demands instead of running the effect early. (formalArity counts
+    // every post-unarise formal including voids; wordArgs+refArgs count
+    // only real lanes, so their equality is exactly "no void formals".)
+    int totalFormals = words + refs + nWords + nRefs;
+    if (totalFormals != fun.formalArity
+        || fun.formalArity != fun.wordArgs + fun.refArgs) {
       return null;
     }
     int totalWords = words + nWords;
@@ -479,34 +534,34 @@ public final class JvmDirectSupport {
       return null;
     }
     String name = "b" + fun.label + "$jvmDirect";
-    HoKey key = new HoKey(fun.code.getClass(), name, mt.toMethodDescriptorString());
-    HoTarget hit = HO_CACHE.get(key);
-    if (hit == null) {
-      hit = discoverHo(fun, pap, name, mt, words, refs, wordResult);
-      HoTarget prev = HO_CACHE.putIfAbsent(key, hit);
+    HoKey key = new HoKey(name, mt.toMethodDescriptorString());
+    ConcurrentHashMap<HoKey, HoEntry> table = HO_TABLES.get(fun.code.getClass());
+    HoEntry entry = table.get(key);
+    if (entry == null) {
+      entry = discoverHo(fun, name, mt);
+      HoEntry prev = table.putIfAbsent(key, entry);
       if (prev != null) {
-        hit = prev;
+        entry = prev;
       }
     }
-    return hit == HO_MISS ? null : hit;
-  }
-
-  /** Wave 31: count a {@link Pap}'s word (or reference) prefix captures. */
-  private static int countCaptures(Pap pap, boolean wordLane) {
-    int n = 0;
+    if (entry.miss()) {
+      return null;
+    }
+    // Fresh target per resolution: bind the receiver and this Pap's prefix
+    // captures now (never cached, never shared), so different captures
+    // over the same worker can never alias and no capture roots in static
+    // state. Binding failures (a pathological handle) miss instead of
+    // throwing into generated code.
     try {
-      while (true) {
-        if (wordLane) {
-          pap.wordAt(n);
-        } else {
-          pap.refAt(n);
-        }
-        n++;
+      MethodHandle mh = entry.mh().bindTo(fun.code);
+      if (words == 1) {
+        mh = MethodHandles.insertArguments(mh, 1, pap.wordAt(0));
+      } else if (refs == 1) {
+        mh = MethodHandles.insertArguments(mh, 1, pap.refAt(0));
       }
-    } catch (IndexOutOfBoundsException e) {
-      return n;
+      return new HoTarget(mh, wordResult);
     } catch (RuntimeException e) {
-      return -1;
+      return null;
     }
   }
 
@@ -535,8 +590,15 @@ public final class JvmDirectSupport {
     }
   }
 
-  private static HoTarget discoverHo(Info fun, Pap pap, String name, MethodType mt,
-      int capWords, int capRefs, boolean wordResult) {
+  /**
+   * Wave 31: locate the callee's {@code b<N>$jvmDirect} worker and bind it
+   * to a capture-free handle (receiver unbound: the caller binds its own
+   * {@code fun.code} per resolution, so one cached handle serves every Pap
+   * over the worker regardless of code identity). Only the name-exact,
+   * lane-exact instance method resolves; anything else is a permanent
+   * miss for this class (cached, so repeated misses cost one map probe).
+   */
+  private static HoEntry discoverHo(Info fun, String name, MethodType mt) {
     try {
       Method found = null;
       for (Method m : fun.code.getClass().getDeclaredMethods()) {
@@ -563,43 +625,39 @@ public final class JvmDirectSupport {
         break;
       }
       if (found == null) {
-        return HO_MISS;
+        return HoEntry.missed();
       }
       if (Modifier.isStatic(found.getModifiers())) {
-        return HO_MISS;
+        return HoEntry.missed();
       }
       found.setAccessible(true);
-      MethodHandle mh = MethodHandles.publicLookup().unreflect(found);
-      mh = mh.bindTo(fun.code);
-      // Bind the single prefix capture positionally (parameter 1), so the
-      // call shape is uniform across capture counts.
-      if (capWords == 1) {
-        mh = MethodHandles.insertArguments(mh, 1, pap.wordAt(0));
-      } else if (capRefs == 1) {
-        mh = MethodHandles.insertArguments(mh, 1, pap.refAt(0));
-      }
-      return new HoTarget(mh, wordResult);
+      return HoEntry.hit(MethodHandles.publicLookup().unreflect(found));
     } catch (RuntimeException | IllegalAccessException e) {
-      return HO_MISS;
+      return HoEntry.missed();
     }
   }
 
   /**
-   * Wave 31: call a resolved {@code (long, long) -> long} target. Any
-   * throwable from the worker (including depth/fuel/thunk aborts, which set
-   * {@link Fiber#jvmDirectAbort} themselves) bounces: the helper records a
-   * transient yield-style abort and answers a dummy, so the caller takes
-   * the shared explicit-stack fallback with exact semantics. {@link
-   * ThreadDeath} is rethrown, never swallowed.
+   * Wave 31: call a resolved {@code (long, long) -> long} target. A {@link
+   * StackOverflowError} (bounded-depth defensive bounce, INV-STACK-005) or a
+   * worker {@link RuntimeException} bounces: the helper records a transient
+   * yield-style abort and answers a dummy, so the caller takes the shared
+   * explicit-stack fallback with exact semantics. Every other {@link
+   * Throwable} (notably {@link OutOfMemoryError}, {@link LinkageError} such
+   * as a shape mismatch, and thread-kill signals) is rethrown, never
+   * swallowed: masking resource exhaustion or a broken handle as a
+   * transient yield would corrupt scheduling and hide the defect.
    */
   public static long hoCallWW(Object h, Fiber f, long a0, long a1, int depth) {
     HoTarget t = (HoTarget) h;
     try {
       return (long) t.mh.invokeExact(f, a0, a1, depth);
-    } catch (Throwable th) {
-      rethrowKill(th);
+    } catch (StackOverflowError | RuntimeException e) {
       abortYield(f);
       return 0L;
+    } catch (Throwable th) {
+      JvmDirectSupport.<RuntimeException>sneakyThrow(th);
+      throw new AssertionError("unreachable");
     }
   }
 
@@ -608,10 +666,12 @@ public final class JvmDirectSupport {
     HoTarget t = (HoTarget) h;
     try {
       return (long) t.mh.invokeExact(f, a0, depth);
-    } catch (Throwable th) {
-      rethrowKill(th);
+    } catch (StackOverflowError | RuntimeException e) {
       abortYield(f);
       return 0L;
+    } catch (Throwable th) {
+      JvmDirectSupport.<RuntimeException>sneakyThrow(th);
+      throw new AssertionError("unreachable");
     }
   }
 
@@ -620,37 +680,31 @@ public final class JvmDirectSupport {
     HoTarget t = (HoTarget) h;
     try {
       return (Object) t.mh.invokeExact(f, a0, depth);
-    } catch (Throwable th) {
-      rethrowKill(th);
+    } catch (StackOverflowError | RuntimeException e) {
       abortYield(f);
       return null;
+    } catch (Throwable th) {
+      JvmDirectSupport.<RuntimeException>sneakyThrow(th);
+      throw new AssertionError("unreachable");
     }
   }
 
   /**
    * Wave 31: call a resolved {@code (Object, Object) -> Object} target
-   * (same contract as {@link #hoCallR}): the {@code Pap.R1} shape (one
-   * reference capture plus one reference call argument).
+   * (same contract as {@link #hoCallR}): two reference call arguments with
+   * no capture (a captured reference plus one call argument binds down to
+   * the single-argument {@link #hoCallR} shape).
    */
   public static Object hoCallRR(Object h, Fiber f, Object a0, Object a1, int depth) {
     HoTarget t = (HoTarget) h;
     try {
       return (Object) t.mh.invokeExact(f, a0, a1, depth);
-    } catch (Throwable th) {
-      rethrowKill(th);
+    } catch (StackOverflowError | RuntimeException e) {
       abortYield(f);
       return null;
-    }
-  }
-
-  /**
-   * Wave 31: rethrow a thread-kill signal without naming the deprecated
-   * type (which {@code -Werror} refuses). Anything else falls through to
-   * the yield-style abort at the call site.
-   */
-  private static void rethrowKill(Throwable th) {
-    if (th.getClass().getName().equals("java.lang.ThreadDeath")) {
+    } catch (Throwable th) {
       JvmDirectSupport.<RuntimeException>sneakyThrow(th);
+      throw new AssertionError("unreachable");
     }
   }
 
