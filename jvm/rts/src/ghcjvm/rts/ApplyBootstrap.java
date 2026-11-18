@@ -367,32 +367,32 @@ public final class ApplyBootstrap {
   // ---------------------------------------------------------------- guards
 
   static boolean testVoid(Fiber f, Object target, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRef(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWord(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRW(Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWR(Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWW(Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && p.wordCount() == cw && p.refCount() == cr;
+    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   // ---------------------------------------------------------------- fast paths
@@ -432,11 +432,141 @@ public final class ApplyBootstrap {
     return (words == 1 && refs == 1) || (words == 2 && refs == 1) || (words == 1 && refs == 2);
   }
 
+  /**
+   * W30B: {@code tableswitch (pap.shapeTag)} lane readers mirroring {@link
+   * Apply}'s devirtualized helpers: a single jump table over the dense
+   * {@code 0..9} tags instead of megamorphic virtual dispatch across the 10
+   * sealed {@code Pap} subclasses (HotSpot C2 {@code TypeProfileWidth=2}
+   * vtable cliff on {@code wordCount}/{@code refCount}/{@code wordAt}/{@code
+   * refAt}/{@code copyWordsInto}/{@code copyRefsInto}). The {@code default}
+   * arms keep the virtual fallback for forward compatibility; they are
+   * unreachable for the sealed hierarchy. Values are identical to the
+   * virtual accessors on every shape.
+   */
+  private static int wordCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> 0;
+      case Pap.TAG_W1, Pap.TAG_W1R1, Pap.TAG_W1R2 -> 1;
+      case Pap.TAG_W2, Pap.TAG_W2R1, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).words.length;
+      default -> pap.wordCount();
+    };
+  }
+
+  private static int refCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> 0;
+      case Pap.TAG_R1, Pap.TAG_W1R1, Pap.TAG_W2R1 -> 1;
+      case Pap.TAG_R2, Pap.TAG_W1R2, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).refs.length;
+      default -> pap.refCount();
+    };
+  }
+
+  /**
+   * Out-of-range indices fall back to the virtual accessor so the thrown
+   * {@link IndexOutOfBoundsException} is exactly the subclass one; every
+   * in-repo call site passes an in-range index (guarded by the counts above).
+   */
+  private static long wordAt(Pap pap, int index) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_W1 -> index == 0 ? ((Pap.W1) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W2 ->
+          index == 0 ? ((Pap.W2) pap).w0 : index == 1 ? ((Pap.W2) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W1R2 -> index == 0 ? ((Pap.W1R2) pap).w0 : pap.wordAt(index);
+      case Pap.TAG_W2R1 ->
+          index == 0 ? ((Pap.W2R1) pap).w0 : index == 1 ? ((Pap.W2R1) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_W2R2 ->
+          index == 0 ? ((Pap.W2R2) pap).w0 : index == 1 ? ((Pap.W2R2) pap).w1 : pap.wordAt(index);
+      case Pap.TAG_N -> ((Pap.N) pap).words[index];
+      default -> pap.wordAt(index);
+    };
+  }
+
+  private static Object refAt(Pap pap, int index) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_R2 ->
+          index == 0 ? ((Pap.R2) pap).r0 : index == 1 ? ((Pap.R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W2R1 -> index == 0 ? ((Pap.W2R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W1R2 ->
+          index == 0 ? ((Pap.W1R2) pap).r0 : index == 1 ? ((Pap.W1R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W2R2 ->
+          index == 0 ? ((Pap.W2R2) pap).r0 : index == 1 ? ((Pap.W2R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_N -> ((Pap.N) pap).refs[index];
+      default -> pap.refAt(index);
+    };
+  }
+
+  private static void copyWordsInto(Pap pap, long[] dst, int dstPos) {
+    switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> {}
+      case Pap.TAG_W1 -> dst[dstPos] = ((Pap.W1) pap).w0;
+      case Pap.TAG_W2 -> {
+        Pap.W2 w = (Pap.W2) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_W1R1 -> dst[dstPos] = ((Pap.W1R1) pap).w0;
+      case Pap.TAG_W1R2 -> dst[dstPos] = ((Pap.W1R2) pap).w0;
+      case Pap.TAG_W2R1 -> {
+        Pap.W2R1 w = (Pap.W2R1) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_W2R2 -> {
+        Pap.W2R2 w = (Pap.W2R2) pap;
+        dst[dstPos] = w.w0;
+        dst[dstPos + 1] = w.w1;
+      }
+      case Pap.TAG_N -> {
+        long[] w = ((Pap.N) pap).words;
+        if (w.length > 0) {
+          System.arraycopy(w, 0, dst, dstPos, w.length);
+        }
+      }
+      default -> pap.copyWordsInto(dst, dstPos);
+    }
+  }
+
+  private static void copyRefsInto(Pap pap, Object[] dst, int dstPos) {
+    switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> {}
+      case Pap.TAG_R1 -> dst[dstPos] = ((Pap.R1) pap).r0;
+      case Pap.TAG_R2 -> {
+        Pap.R2 r = (Pap.R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_W1R1 -> dst[dstPos] = ((Pap.W1R1) pap).r0;
+      case Pap.TAG_W2R1 -> dst[dstPos] = ((Pap.W2R1) pap).r0;
+      case Pap.TAG_W1R2 -> {
+        Pap.W1R2 r = (Pap.W1R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_W2R2 -> {
+        Pap.W2R2 r = (Pap.W2R2) pap;
+        dst[dstPos] = r.r0;
+        dst[dstPos + 1] = r.r1;
+      }
+      case Pap.TAG_N -> {
+        Object[] r = ((Pap.N) pap).refs;
+        if (r.length > 0) {
+          System.arraycopy(r, 0, dst, dstPos, r.length);
+        }
+      }
+      default -> pap.copyRefsInto(dst, dstPos);
+    }
+  }
+
   static int fastVoid(Fiber f, Object target, Info fun) {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
       return Apply.applyVoid(f, target);
     }
-    if (p.wordCount() == fun.wordArgs && p.refCount() == fun.refArgs) {
+    if (wordCountOf(p) == fun.wordArgs && refCountOf(p) == fun.refArgs) {
       int direct = tryDirectVoid(f, p, fun);
       if (direct != Integer.MIN_VALUE) {
         return direct;
@@ -459,8 +589,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
       return Apply.applyRef(f, target, arg);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyRef(f, target, arg);
     }
@@ -481,8 +611,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
       return Apply.applyWord(f, target, arg);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyWord(f, target, arg);
     }
@@ -503,8 +633,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
       return Apply.applyRR(f, target, a0, a1);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw != fun.wordArgs || cr + 2 != fun.refArgs) {
       return Apply.applyRR(f, target, a0, a1);
     }
@@ -525,8 +655,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
       return Apply.applyRW(f, target, a0, a1);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyRW(f, target, a0, a1);
     }
@@ -547,8 +677,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
       return Apply.applyWR(f, target, a0, a1);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyWR(f, target, a0, a1);
     }
@@ -569,8 +699,8 @@ public final class ApplyBootstrap {
     if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
       return Apply.applyWW(f, target, a0, a1);
     }
-    int cw = p.wordCount();
-    int cr = p.refCount();
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
     if (cw + 2 != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyWW(f, target, a0, a1);
     }
@@ -603,8 +733,8 @@ public final class ApplyBootstrap {
   // unwinds the grant before propagating.
 
   private static int tryDirectVoid(Fiber f, Pap p, Info fun) {
-    int tw = p.wordCount();
-    int tr = p.refCount();
+    int tw = wordCountOf(p);
+    int tr = refCountOf(p);
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
@@ -620,26 +750,26 @@ public final class ApplyBootstrap {
         st = fun.invokeDirect0(f);
       } else if (tr == 0 && tw >= 1 && tw <= 3) {
         if (tw == 1) {
-          st = fun.invokeDirectW1(f, p.wordAt(0));
+          st = fun.invokeDirectW1(f, wordAt(p, 0));
         } else if (tw == 2) {
-          st = fun.invokeDirectW2(f, p.wordAt(0), p.wordAt(1));
+          st = fun.invokeDirectW2(f, wordAt(p, 0), wordAt(p, 1));
         } else {
-          st = fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), p.wordAt(2));
+          st = fun.invokeDirectW3(f, wordAt(p, 0), wordAt(p, 1), wordAt(p, 2));
         }
       } else if (tw == 0 && tr >= 1 && tr <= 3) {
         if (tr == 1) {
-          st = fun.invokeDirectR1(f, p.refAt(0));
+          st = fun.invokeDirectR1(f, refAt(p, 0));
         } else if (tr == 2) {
-          st = fun.invokeDirectR2(f, p.refAt(0), p.refAt(1));
+          st = fun.invokeDirectR2(f, refAt(p, 0), refAt(p, 1));
         } else {
-          st = fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), p.refAt(2));
+          st = fun.invokeDirectR3(f, refAt(p, 0), refAt(p, 1), refAt(p, 2));
         }
       } else if (tw == 1 && tr == 1) {
-        st = fun.invokeDirectW1R1(f, p.wordAt(0), p.refAt(0));
+        st = fun.invokeDirectW1R1(f, wordAt(p, 0), refAt(p, 0));
       } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), p.refAt(0));
+        st = fun.invokeDirectW2R1(f, wordAt(p, 0), wordAt(p, 1), refAt(p, 0));
       } else if (tw == 1 && tr == 2) {
-        st = fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), p.refAt(1));
+        st = fun.invokeDirectW1R2(f, wordAt(p, 0), refAt(p, 0), refAt(p, 1));
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -656,8 +786,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectRef(Fiber f, Pap p, Info fun, Object arg) {
-    int tw = p.wordCount();
-    int tr = p.refCount() + 1;
+    int tw = wordCountOf(p);
+    int tr = refCountOf(p) + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -672,16 +802,16 @@ public final class ApplyBootstrap {
       if (tw == 0 && tr == 1) {
         st = fun.invokeDirectR1(f, arg);
       } else if (tw == 0 && tr == 2) {
-        st = fun.invokeDirectR2(f, p.refAt(0), arg);
+        st = fun.invokeDirectR2(f, refAt(p, 0), arg);
       } else if (tw == 0 && tr == 3) {
-        st = fun.invokeDirectR3(f, p.refAt(0), p.refAt(1), arg);
+        st = fun.invokeDirectR3(f, refAt(p, 0), refAt(p, 1), arg);
       } else if (tw == 1 && tr == 1) {
-        st = fun.invokeDirectW1R1(f, p.wordAt(0), arg);
+        st = fun.invokeDirectW1R1(f, wordAt(p, 0), arg);
       } else if (tw == 1 && tr == 2) {
         // Saturation (tr == cr + 1) pins cr == 1 here.
-        st = fun.invokeDirectW1R2(f, p.wordAt(0), p.refAt(0), arg);
+        st = fun.invokeDirectW1R2(f, wordAt(p, 0), refAt(p, 0), arg);
       } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, p.wordAt(0), p.wordAt(1), arg);
+        st = fun.invokeDirectW2R1(f, wordAt(p, 0), wordAt(p, 1), arg);
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -698,8 +828,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectWord(Fiber f, Pap p, Info fun, long arg) {
-    int tw = p.wordCount() + 1;
-    int tr = p.refCount();
+    int tw = wordCountOf(p) + 1;
+    int tr = refCountOf(p);
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -714,16 +844,16 @@ public final class ApplyBootstrap {
       if (tr == 0 && tw == 1) {
         st = fun.invokeDirectW1(f, arg);
       } else if (tr == 0 && tw == 2) {
-        st = fun.invokeDirectW2(f, p.wordAt(0), arg);
+        st = fun.invokeDirectW2(f, wordAt(p, 0), arg);
       } else if (tr == 0 && tw == 3) {
-        st = fun.invokeDirectW3(f, p.wordAt(0), p.wordAt(1), arg);
+        st = fun.invokeDirectW3(f, wordAt(p, 0), wordAt(p, 1), arg);
       } else if (tw == 1 && tr == 1) {
-        st = fun.invokeDirectW1R1(f, arg, p.refAt(0));
+        st = fun.invokeDirectW1R1(f, arg, refAt(p, 0));
       } else if (tw == 2 && tr == 1) {
         // Saturation (tw == cw + 1) pins cw == 1 here.
-        st = fun.invokeDirectW2R1(f, p.wordAt(0), arg, p.refAt(0));
+        st = fun.invokeDirectW2R1(f, wordAt(p, 0), arg, refAt(p, 0));
       } else if (tw == 1 && tr == 2) {
-        st = fun.invokeDirectW1R2(f, arg, p.refAt(0), p.refAt(1));
+        st = fun.invokeDirectW1R2(f, arg, refAt(p, 0), refAt(p, 1));
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -740,8 +870,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectRR(Fiber f, Pap p, Info fun, Object a0, Object a1) {
-    int tw = p.wordCount();
-    int tr = p.refCount() + 2;
+    int tw = wordCountOf(p);
+    int tr = refCountOf(p) + 2;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -758,9 +888,9 @@ public final class ApplyBootstrap {
       if (tw == 0 && tr == 2) {
         st = fun.invokeDirectR2(f, a0, a1);
       } else if (tw == 0 && tr == 3) {
-        st = fun.invokeDirectR3(f, p.refAt(0), a0, a1);
+        st = fun.invokeDirectR3(f, refAt(p, 0), a0, a1);
       } else if (tw == 1 && tr == 2) {
-        st = fun.invokeDirectW1R2(f, p.wordAt(0), a0, a1);
+        st = fun.invokeDirectW1R2(f, wordAt(p, 0), a0, a1);
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -777,8 +907,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectRW(Fiber f, Pap p, Info fun, Object a0, long a1) {
-    int tw = p.wordCount() + 1;
-    int tr = p.refCount() + 1;
+    int tw = wordCountOf(p) + 1;
+    int tr = refCountOf(p) + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -793,10 +923,10 @@ public final class ApplyBootstrap {
       if (tw == 1 && tr == 1) {
         st = fun.invokeDirectW1R1(f, a1, a0);
       } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, p.wordAt(0), a1, a0);
+        st = fun.invokeDirectW2R1(f, wordAt(p, 0), a1, a0);
       } else if (tw == 1 && tr == 2) {
         // Saturation pins cw == 0, cr == 1: one new word, one captured ref, one new ref.
-        st = fun.invokeDirectW1R2(f, a1, p.refAt(0), a0);
+        st = fun.invokeDirectW1R2(f, a1, refAt(p, 0), a0);
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -813,8 +943,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectWR(Fiber f, Pap p, Info fun, long a0, Object a1) {
-    int tw = p.wordCount() + 1;
-    int tr = p.refCount() + 1;
+    int tw = wordCountOf(p) + 1;
+    int tr = refCountOf(p) + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -829,9 +959,9 @@ public final class ApplyBootstrap {
       if (tw == 1 && tr == 1) {
         st = fun.invokeDirectW1R1(f, a0, a1);
       } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, p.wordAt(0), a0, a1);
+        st = fun.invokeDirectW2R1(f, wordAt(p, 0), a0, a1);
       } else if (tw == 1 && tr == 2) {
-        st = fun.invokeDirectW1R2(f, a0, p.refAt(0), a1);
+        st = fun.invokeDirectW1R2(f, a0, refAt(p, 0), a1);
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -848,8 +978,8 @@ public final class ApplyBootstrap {
   }
 
   private static int tryDirectWW(Fiber f, Pap p, Info fun, long a0, long a1) {
-    int tw = p.wordCount() + 2;
-    int tr = p.refCount();
+    int tw = wordCountOf(p) + 2;
+    int tr = refCountOf(p);
     if (tw != fun.wordArgs || tr != fun.refArgs
         || !isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
@@ -867,9 +997,9 @@ public final class ApplyBootstrap {
       if (tr == 0 && tw == 2) {
         st = fun.invokeDirectW2(f, a0, a1);
       } else if (tr == 0 && tw == 3) {
-        st = fun.invokeDirectW3(f, p.wordAt(0), a0, a1);
+        st = fun.invokeDirectW3(f, wordAt(p, 0), a0, a1);
       } else if (tw == 2 && tr == 1) {
-        st = fun.invokeDirectW2R1(f, a0, a1, p.refAt(0));
+        st = fun.invokeDirectW2R1(f, a0, a1, refAt(p, 0));
       } else {
         f.leaveDirect();
         return Integer.MIN_VALUE;
@@ -971,8 +1101,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 1)) {
       return Apply.applyVoid(f, target);
     }
@@ -988,26 +1118,26 @@ public final class ApplyBootstrap {
         st = callDirect(f, entry);
       } else if (cr == 0 && cw >= 1 && cw <= 3) {
         if (cw == 1) {
-          st = callDirect(f, p.wordAt(0), entry);
+          st = callDirect(f, wordAt(p, 0), entry);
         } else if (cw == 2) {
-          st = callDirect(f, p.wordAt(0), p.wordAt(1), entry);
+          st = callDirect(f, wordAt(p, 0), wordAt(p, 1), entry);
         } else {
-          st = callDirect(f, p.wordAt(0), p.wordAt(1), p.wordAt(2), entry);
+          st = callDirect(f, wordAt(p, 0), wordAt(p, 1), wordAt(p, 2), entry);
         }
       } else if (cw == 0 && cr >= 1 && cr <= 3) {
         if (cr == 1) {
-          st = callDirect(f, p.refAt(0), entry);
+          st = callDirect(f, refAt(p, 0), entry);
         } else if (cr == 2) {
-          st = callDirect(f, p.refAt(0), p.refAt(1), entry);
+          st = callDirect(f, refAt(p, 0), refAt(p, 1), entry);
         } else {
-          st = callDirect(f, p.refAt(0), p.refAt(1), p.refAt(2), entry);
+          st = callDirect(f, refAt(p, 0), refAt(p, 1), refAt(p, 2), entry);
         }
       } else if (cw == 1 && cr == 1) {
-        st = callDirect(f, p.wordAt(0), p.refAt(0), entry);
+        st = callDirect(f, wordAt(p, 0), refAt(p, 0), entry);
       } else if (cw == 2 && cr == 1) {
-        st = callDirect(f, p.wordAt(0), p.wordAt(1), p.refAt(0), entry);
+        st = callDirect(f, wordAt(p, 0), wordAt(p, 1), refAt(p, 0), entry);
       } else if (cw == 1 && cr == 2) {
-        st = callDirect(f, p.wordAt(0), p.refAt(0), p.refAt(1), entry);
+        st = callDirect(f, wordAt(p, 0), refAt(p, 0), refAt(p, 1), entry);
       } else {
         f.leaveDirect();
         return Pap.enterWithVoid(f, p);
@@ -1029,8 +1159,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 1)) {
       return Apply.applyRef(f, target, arg);
     }
@@ -1047,15 +1177,15 @@ public final class ApplyBootstrap {
       if (tw == 0 && tr == 1) {
         st = callDirect(f, arg, entry);
       } else if (tw == 0 && tr == 2) {
-        st = callDirect(f, p.refAt(0), arg, entry);
+        st = callDirect(f, refAt(p, 0), arg, entry);
       } else if (tw == 0 && tr == 3) {
-        st = callDirect(f, p.refAt(0), p.refAt(1), arg, entry);
+        st = callDirect(f, refAt(p, 0), refAt(p, 1), arg, entry);
       } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, p.wordAt(0), arg, entry);
+        st = callDirect(f, wordAt(p, 0), arg, entry);
       } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, p.wordAt(0), p.refAt(0), arg, entry);
+        st = callDirect(f, wordAt(p, 0), refAt(p, 0), arg, entry);
       } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, p.wordAt(0), p.wordAt(1), arg, entry);
+        st = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, entry);
       } else {
         f.leaveDirect();
         return Pap.enterWithRef(f, p, arg);
@@ -1077,8 +1207,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 1)) {
       return Apply.applyWord(f, target, arg);
     }
@@ -1095,15 +1225,15 @@ public final class ApplyBootstrap {
       if (tr == 0 && tw == 1) {
         st = callDirect(f, arg, entry);
       } else if (tr == 0 && tw == 2) {
-        st = callDirect(f, p.wordAt(0), arg, entry);
+        st = callDirect(f, wordAt(p, 0), arg, entry);
       } else if (tr == 0 && tw == 3) {
-        st = callDirect(f, p.wordAt(0), p.wordAt(1), arg, entry);
+        st = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, entry);
       } else if (tw == 1 && tr == 1) {
-        st = callDirect(f, arg, p.refAt(0), entry);
+        st = callDirect(f, arg, refAt(p, 0), entry);
       } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, p.wordAt(0), arg, p.refAt(0), entry);
+        st = callDirect(f, wordAt(p, 0), arg, refAt(p, 0), entry);
       } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, arg, p.refAt(0), p.refAt(1), entry);
+        st = callDirect(f, arg, refAt(p, 0), refAt(p, 1), entry);
       } else {
         f.leaveDirect();
         return Pap.enterWithWord(f, p, arg);
@@ -1125,8 +1255,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 2)) {
       return Apply.applyRR(f, target, a0, a1);
     }
@@ -1143,9 +1273,9 @@ public final class ApplyBootstrap {
       if (tw == 0 && tr == 2) {
         st = callDirect(f, a0, a1, entry);
       } else if (tw == 0 && tr == 3) {
-        st = callDirect(f, p.refAt(0), a0, a1, entry);
+        st = callDirect(f, refAt(p, 0), a0, a1, entry);
       } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+        st = callDirect(f, wordAt(p, 0), a0, a1, entry);
       } else {
         f.leaveDirect();
         return enterRRRegisters(f, p, fun, a0, a1);
@@ -1167,8 +1297,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 2)) {
       return Apply.applyRW(f, target, a0, a1);
     }
@@ -1185,9 +1315,9 @@ public final class ApplyBootstrap {
       if (tw == 1 && tr == 1) {
         st = callDirect(f, a1, a0, entry);
       } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, p.wordAt(0), a1, a0, entry);
+        st = callDirect(f, wordAt(p, 0), a1, a0, entry);
       } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, a1, p.refAt(0), a0, entry);
+        st = callDirect(f, a1, refAt(p, 0), a0, entry);
       } else {
         f.leaveDirect();
         return enterRWRegisters(f, p, fun, a0, a1);
@@ -1209,8 +1339,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 2)) {
       return Apply.applyWR(f, target, a0, a1);
     }
@@ -1227,9 +1357,9 @@ public final class ApplyBootstrap {
       if (tw == 1 && tr == 1) {
         st = callDirect(f, a0, a1, entry);
       } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+        st = callDirect(f, wordAt(p, 0), a0, a1, entry);
       } else if (tw == 1 && tr == 2) {
-        st = callDirect(f, a0, p.refAt(0), a1, entry);
+        st = callDirect(f, a0, refAt(p, 0), a1, entry);
       } else {
         f.leaveDirect();
         return enterWRRegisters(f, p, fun, a0, a1);
@@ -1251,8 +1381,8 @@ public final class ApplyBootstrap {
       throws Throwable {
     if (!(target instanceof Pap p
         && p.fun == fun
-        && p.wordCount() == cw
-        && p.refCount() == cr
+        && wordCountOf(p) == cw
+        && refCountOf(p) == cr
         && p.arityLeft == 2)) {
       return Apply.applyWW(f, target, a0, a1);
     }
@@ -1269,9 +1399,9 @@ public final class ApplyBootstrap {
       if (tr == 0 && tw == 2) {
         st = callDirect(f, a0, a1, entry);
       } else if (tr == 0 && tw == 3) {
-        st = callDirect(f, p.wordAt(0), a0, a1, entry);
+        st = callDirect(f, wordAt(p, 0), a0, a1, entry);
       } else if (tw == 2 && tr == 1) {
-        st = callDirect(f, a0, a1, p.refAt(0), entry);
+        st = callDirect(f, a0, a1, refAt(p, 0), entry);
       } else {
         f.leaveDirect();
         return enterWWRegisters(f, p, fun, a0, a1);
@@ -1297,14 +1427,14 @@ public final class ApplyBootstrap {
   // {@code Pap.Saturated}.
 
   private static int enterRRRegisters(Fiber f, Pap pap, Info fun, Object a0, Object a1) {
-    int wLen = pap.wordCount();
-    int nr = pap.refCount();
+    int wLen = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int rLen = nr + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
-    pap.copyRefsInto(f.r, 0);
+    copyWordsInto(pap, f.w, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     f.r[nr + 1] = a1;
     if (!FAST_RUNTIME || f.checking) {
@@ -1316,16 +1446,16 @@ public final class ApplyBootstrap {
   }
 
   private static int enterRWRegisters(Fiber f, Pap pap, Info fun, Object a0, long a1) {
-    int nw = pap.wordCount();
-    int nr = pap.refCount();
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a1;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a0;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1336,16 +1466,16 @@ public final class ApplyBootstrap {
   }
 
   private static int enterWRRegisters(Fiber f, Pap pap, Info fun, long a0, Object a1) {
-    int nw = pap.wordCount();
-    int nr = pap.refCount();
+    int nw = wordCountOf(pap);
+    int nr = refCountOf(pap);
     int wLen = nw + 1;
     int rLen = nr + 1;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a0;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     f.r[nr] = a1;
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
@@ -1356,16 +1486,16 @@ public final class ApplyBootstrap {
   }
 
   private static int enterWWRegisters(Fiber f, Pap pap, Info fun, long a0, long a1) {
-    int nw = pap.wordCount();
-    int rLen = pap.refCount();
+    int nw = wordCountOf(pap);
+    int rLen = refCountOf(pap);
     int wLen = nw + 2;
     if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    pap.copyWordsInto(f.w, 0);
+    copyWordsInto(pap, f.w, 0);
     f.w[nw] = a0;
     f.w[nw + 1] = a1;
-    pap.copyRefsInto(f.r, 0);
+    copyRefsInto(pap, f.r, 0);
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
@@ -1497,7 +1627,7 @@ public final class ApplyBootstrap {
 
   private static Shape shapeOf(Object target) {
     if (target instanceof Pap p && p.fun != null) {
-      return new Shape(p.fun, p.wordCount(), p.refCount(), p.arityLeft,
+      return new Shape(p.fun, wordCountOf(p), refCountOf(p), p.arityLeft,
           PapSpecializer.dictionaryOf(p));
     }
     return null;

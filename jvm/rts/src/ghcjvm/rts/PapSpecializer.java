@@ -307,6 +307,49 @@ public final class PapSpecializer {
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   /**
+   * W30B: {@code tableswitch (pap.shapeTag)} lane readers mirroring {@link
+   * Apply}: a single jump table over the dense {@code 0..9} tags instead of
+   * megamorphic virtual dispatch across the 10 sealed {@code Pap} subclasses.
+   * Values are identical to the virtual accessors on every shape; the {@code
+   * default} arms keep the virtual fallback for forward compatibility.
+   */
+  private static int wordCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> 0;
+      case Pap.TAG_W1, Pap.TAG_W1R1, Pap.TAG_W1R2 -> 1;
+      case Pap.TAG_W2, Pap.TAG_W2R1, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).words.length;
+      default -> pap.wordCount();
+    };
+  }
+
+  private static int refCountOf(Pap pap) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> 0;
+      case Pap.TAG_R1, Pap.TAG_W1R1, Pap.TAG_W2R1 -> 1;
+      case Pap.TAG_R2, Pap.TAG_W1R2, Pap.TAG_W2R2 -> 2;
+      case Pap.TAG_N -> ((Pap.N) pap).refs.length;
+      default -> pap.refCount();
+    };
+  }
+
+  private static Object refAt(Pap pap, int index) {
+    return switch (pap.shapeTag) {
+      case Pap.TAG_R1 -> index == 0 ? ((Pap.R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_R2 ->
+          index == 0 ? ((Pap.R2) pap).r0 : index == 1 ? ((Pap.R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W1R1 -> index == 0 ? ((Pap.W1R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W2R1 -> index == 0 ? ((Pap.W2R1) pap).r0 : pap.refAt(index);
+      case Pap.TAG_W1R2 ->
+          index == 0 ? ((Pap.W1R2) pap).r0 : index == 1 ? ((Pap.W1R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_W2R2 ->
+          index == 0 ? ((Pap.W2R2) pap).r0 : index == 1 ? ((Pap.W2R2) pap).r1 : pap.refAt(index);
+      case Pap.TAG_N -> ((Pap.N) pap).refs[index];
+      default -> pap.refAt(index);
+    };
+  }
+
+  /**
    * The captured constant dictionary identity for {@code pap}: the
    * reference in {@code r0} when exactly one reference is captured and it
    * is a constant dictionary that actually carries reference fields, or a
@@ -319,13 +362,13 @@ public final class PapSpecializer {
    * profiler/specialization tables.
    */
   public static Object dictionaryOf(Pap pap) {
-    if (pap.refCount() == 1) {
-      Object r0 = pap.refAt(0);
+    if (refCountOf(pap) == 1) {
+      Object r0 = refAt(pap, 0);
       if (r0 instanceof Pap rp) {
         // Zero-capture function values (typeclass method Paps): constant
         // identity, safe to profile weakly. Anything capturing lanes is an
         // ephemeral closure: never a dictionary.
-        return rp.wordCount() == 0 && rp.refCount() == 0 ? r0 : null;
+        return wordCountOf(rp) == 0 && refCountOf(rp) == 0 ? r0 : null;
       }
       if (r0 instanceof Con) {
         // Scalar wrappers carry no reference fields: never dictionaries.
@@ -359,8 +402,8 @@ public final class PapSpecializer {
     if (fun == null) {
       return;
     }
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Object dict = dictionaryOf(pap);
     // W16-2: stabilized hot-shape fast path: a repeat observation of the
     // fully hot shape returns here with zero map/atomic profiler ops (one
@@ -899,11 +942,49 @@ public final class PapSpecializer {
     return MISS;
   }
 
+  /**
+   * W30B: post-specialization observe gate for the {@code tryEnter*} hooks.
+   * Called only when a live specialization already serves {@code (fun, cw,
+   * cr)} and {@code dict} is non-null. Returns false (skip {@link #observe})
+   * exactly when observing would be profiler-neutral:
+   * <ul>
+   *   <li>{@link #HOT_SHAPE} names this exact shape: {@code observe} would
+   *       hit its own hot fast path and return before any profiling.</li>
+   *   <li>{@link #capExhausted} is set: {@code observe} early-returns on the
+   *       same flag before counting or feeding anything.</li>
+   *   <li>This dictionary's counter already reached {@link #HOT_THRESHOLD}
+   *       and the shape is not combinator-eligible: {@code observe} would
+   *       only re-bump a saturated counter (a no-op past the threshold).</li>
+   * </ul>
+   * A combinator-eligible shape past the threshold still observes: every
+   * such call feeds the {@link CombinatorSpecializer} clone profiler until
+   * its own clone settles, exactly as before. Warming shapes (counter below
+   * the threshold) always observe, so threshold crossing, {@link
+   * #HOT_SHAPE} arming, hidden-class synthesis, and {@link #countFor}
+   * trajectories are unchanged; {@link #SPECIALIZED_INVOCATIONS} still
+   * increments on every served specialization.
+   */
+  private static boolean dictNeedsObserve(Pap pap, Info fun, int cw, int cr, Object dict) {
+    HotKey hot = HOT_SHAPE;
+    if (hot != null && hot.fun == fun && hot.cw == cw && hot.cr == cr && hot.dict() == dict) {
+      return false;
+    }
+    if (capExhausted) {
+      return false;
+    }
+    HotKey probe = HotKey.probe(fun, cw, cr, dict);
+    AtomicLong c = COUNTERS.get(probe);
+    if (c == null || c.get() < HOT_THRESHOLD) {
+      return true;
+    }
+    return CombinatorSpecializer.isCombinatorShape(pap);
+  }
+
   /** Saturating void apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterVoid(Fiber f, Pap pap) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -911,10 +992,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_VOID, cw, cr)) {
       return MISS;
@@ -933,8 +1019,8 @@ public final class PapSpecializer {
   /** Saturating reference apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRef(Fiber f, Pap pap, Object arg) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     // W16-2: dictionary-method extraction clone first (stricter guard, direct
     // combinator chain). W20-6: widened to (cw <= 1, 1 <= cr <= 2) handler
     // and dictionary-pair shapes. MISS falls through to the shared-class
@@ -952,10 +1038,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_REF, cw, cr)) {
       return MISS;
@@ -974,8 +1065,8 @@ public final class PapSpecializer {
   /** Saturating word apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWord(Fiber f, Pap pap, long w) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -983,10 +1074,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_WORD, cw, cr)) {
       return MISS;
@@ -1005,8 +1101,8 @@ public final class PapSpecializer {
   /** Saturating RR apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRR(Fiber f, Pap pap, Object a0, Object a1) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -1014,10 +1110,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_RR, cw, cr)) {
       return MISS;
@@ -1036,8 +1137,8 @@ public final class PapSpecializer {
   /** Saturating RW apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterRW(Fiber f, Pap pap, Object a0, long a1) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -1045,10 +1146,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_RW, cw, cr)) {
       return MISS;
@@ -1067,8 +1173,8 @@ public final class PapSpecializer {
   /** Saturating WR apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWR(Fiber f, Pap pap, long a0, Object a1) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -1076,10 +1182,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_WR, cw, cr)) {
       return MISS;
@@ -1098,8 +1209,8 @@ public final class PapSpecializer {
   /** Saturating WW apply through the hot specialization, or {@link #MISS}. */
   public static int tryEnterWW(Fiber f, Pap pap, long a0, long a1) {
     Info fun = pap.fun;
-    int cw = pap.wordCount();
-    int cr = pap.refCount();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
     Specialization s = specFor(fun, cw, cr);
     if (s == null) {
       observe(pap);
@@ -1107,10 +1218,15 @@ public final class PapSpecializer {
       if (s == null) {
         return MISS;
       }
-    } else if (dictionaryOf(pap) != null) {
-      // Shared-class shapes still count a fresh dictionary until it is hot
-      // (a no-op past the threshold); dictionary-free shapes are done.
-      observe(pap);
+    } else {
+      // W30B: this shape already serves a live specialization; only a
+      // not-yet-hot (or combinator-eligible) dictionary still needs its
+      // per-call observation. Hot, capped and refused shapes skip observe()
+      // here (zero map/atomic profiler ops); dictionary-free shapes are done.
+      Object dict = dictionaryOf(pap);
+      if (dict != null && dictNeedsObserve(pap, fun, cw, cr, dict)) {
+        observe(pap);
+      }
     }
     if (!usableSite(pap, fun, SITE_WW, cw, cr)) {
       return MISS;
@@ -1156,7 +1272,7 @@ public final class PapSpecializer {
     if (live == null) {
       return false;
     }
-    return p.refCount() == 1 && p.refAt(0) == live;
+    return refCountOf(p) == 1 && refAt(p, 0) == live;
   }
 
   public static boolean testArityVoid(Fiber f, Object t, Object dict, int arity) {

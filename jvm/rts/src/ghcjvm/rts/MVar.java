@@ -207,7 +207,16 @@ public final class MVar implements Blocker {
   private ArrayDeque<Waiter> putQ;
   private ArrayDeque<Waiter> readQ;
   private final List<String> trace;
-  private final AtomicLong nextEdge = new AtomicLong(1L);
+  /**
+   * W30B: per-MVar waiter-edge sequence. Formerly an {@link AtomicLong}
+   * allocated on every {@code new MVar()} (8,000 heap objects in {@code
+   * exception-catch-unwind} alone); now a plain {@code long} incremented
+   * only on the contended slow path in {@link #parkLocked}, which always
+   * runs under both {@link RtsLock#LOCK} and the per-{@code MVar} monitor,
+   * so the increment is mutually excluded exactly like the old
+   * {@code getAndIncrement} with zero allocation on uncontended cells.
+   */
+  private long nextEdge = 1L;
   /** Queue {@link #link} targets under {@link RtsLock#LOCK}. */
   private ArrayDeque<Waiter> linkingInto;
   /** Readers are head-inserted (GHC LIFO among readers). */
@@ -1378,7 +1387,7 @@ public final class MVar implements Blocker {
             WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
             this,
             f,
-            nextEdge.getAndIncrement());
+            nextEdge++);
     linkingKind = kind;
     linkingInto = null;
     linkingReader = reader;
