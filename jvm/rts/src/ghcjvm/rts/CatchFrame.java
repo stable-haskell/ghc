@@ -22,6 +22,27 @@ package ghcjvm.rts;
 public final class CatchFrame extends Code {
   private CatchFrame() {}
 
+  /**
+   * Wave 30C: folded once at class load from the startup-time flag. When the
+   * packaged/fast runtime is on, every {@code catch#} unwind level skips
+   * the per-level {@code System.getProperty} map lookup; otherwise this is
+   * false and {@link #isFastOrAllowUserFfi} delegates purely to {@link
+   * Scheduler#isAllowUserFfi}, preserving mid-JVM property toggles.
+   */
+  private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /**
+   * Wave 30C: true when the fast runtime was granted at startup (which the
+   * packaged jars and the benchmark harness always pair with {@code
+   * -Dghcjvm.allowUserFfi=true}) or the live {@code ghcjvm.allowUserFfi}
+   * toggle allows user FFI. Semantics match the old direct {@link
+   * Scheduler#isAllowUserFfi} read whenever {@code ghcjvm.fastRuntime} is
+   * unset.
+   */
+  private static boolean isFastOrAllowUserFfi() {
+    return FAST_GRANTED || Scheduler.isAllowUserFfi();
+  }
+
   private static final CatchFrame CODE = new CatchFrame();
   private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<catch>", 0, 0, 1, 1);
 
@@ -118,7 +139,7 @@ public final class CatchFrame extends Code {
     // Pinned native rule (Exception.cmm:579-620, T23513): the handler runs
     // masked at least interruptibly, and the raise-context (pre-catch) mask
     // is restored exactly when it returns.
-    installHandler(f, handler, handlerArgument(f.raised), Scheduler.isAllowUserFfi());
+    installHandler(f, handler, handlerArgument(f.raised), isFastOrAllowUserFfi());
     return Abi.CONTINUE;
   }
 
@@ -222,7 +243,7 @@ public final class CatchFrame extends Code {
       f.clearStackOverflowFault();
       // W20-3: one snapshot per unwind, shared with installHandler below
       // (was two Hashtable lookups per level).
-      boolean allowUserFfi = Scheduler.isAllowUserFfi();
+      boolean allowUserFfi = isFastOrAllowUserFfi();
       if (allowUserFfi) {
         if (f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
           f.clearFault();
@@ -238,6 +259,13 @@ public final class CatchFrame extends Code {
     }
 
     private static Object resolveRtsExceptionCaf(Object arg) {
+      // Wave 30C: every placeholder checked below is a 0-field Con.C0,
+      // while real Haskell SomeException values are at least Con.R2, so a
+      // single class-word compare rejects user exceptions before the eight
+      // identity comparisons below (verified against RtsExceptions).
+      if (!(arg instanceof Con.C0)) {
+        return null;
+      }
       String key = null;
       if (arg == RtsExceptions.underflow()) {
         key =

@@ -127,6 +127,18 @@ public final class Dispatcher {
             // legs fold into the single summary-word check; the inbox leg
             // stays fresh through the mounted capability (foreign posts
             // refresh the word, and the periodic drain below re-syncs).
+            // Wave 30C: a bare SKIP summary means the previous block was a
+            // catch# handler install with no inbox, delivery, limit, or
+            // queued work pending: consume the one-shot skip locally
+            // instead of bouncing through the locked pollAsync path. The
+            // refresh (never a raw word clear) keeps a concurrent foreign
+            // inbox post visible. Any other bit present (notably QUEUED)
+            // means a real block boundary still owns the skip, so
+            // pollAsync below consumes it for exactly that boundary.
+            if (f.pollFlags == Fiber.POLL_SKIP_BIT) {
+              f.skipAsyncPoll = false;
+              f.refreshPollFlags();
+            }
             while (f.pollFlags == 0) {
               // W3-5b: same pending-inbox fast drain as the outer arm; the
               // volatile read replaces a queue poll on the empty fast path.
@@ -417,6 +429,15 @@ public final class Dispatcher {
         return f.uncaught();
       }
       Info top = f.topInfo();
+      // Wave 30C: inline the two-instruction MaskFrame restore (the most
+      // common custom unwind on catch-heavy paths) instead of a ClassValue
+      // lookup plus a virtual unwind call. Net stack/clearing effects are
+      // exactly MaskFrame.unwind's.
+      if (top == MaskFrame.frame()) {
+        f.popR();
+        f.mask = (int) f.popW();
+        continue;
+      }
       if (isDefaultUnwind(top.code)) {
         f.popFrame(top);
         continue;
@@ -456,7 +477,7 @@ public final class Dispatcher {
   }
 
   private static boolean isDefaultUnwind(Code code) {
-    return USES_DEFAULT_UNWIND.get(code.getClass());
+    return code.defaultUnwind;
   }
 
   private static Info unwindThunkUpdates(Fiber f) {
@@ -563,8 +584,19 @@ public final class Dispatcher {
   private static int pollAsync(Fiber f, String site) {
     // Wave 19 Track 4: the five per-return legs fold into the summary word;
     // slow paths re-sync it afterwards so the hot check stays exact.
-    if (FAST_RUNTIME && f.pollFlags == 0) {
-      return -1;
+    if (FAST_RUNTIME) {
+      if (f.pollFlags == 0) {
+        return -1;
+      }
+      // Wave 30C: the skip one-shot short-circuits here exactly as the
+      // locked path would (skip consumed, word re-synced, no delivery),
+      // without the global lock or the allocation flush, whenever no
+      // in-flight delivery or enabled limit could need the full path.
+      if (f.skipAsyncPoll && !f.deliveringAsync && !f.allocLimitEnabled) {
+        f.skipAsyncPoll = false;
+        f.refreshPollFlags();
+        return -1;
+      }
     }
     int delivered;
     synchronized (RtsLock.LOCK) {

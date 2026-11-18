@@ -24,6 +24,16 @@ public abstract class Code {
    */
   private volatile boolean trusted;
 
+  /**
+   * Wave 30C: cached {@link Dispatcher#usesDefaultUnwind} classification for
+   * this instance's class, computed once per module (one {@code Code}
+   * instance per module) instead of once per unwound frame via {@code
+   * ClassValue.get}. The value is fixed for the class: generated {@code
+   * RETURN_POINT} blocks that never override {@link #unwind} read true,
+   * handler/frame codes that override it read false.
+   */
+  final boolean defaultUnwind = Dispatcher.usesDefaultUnwind(getClass());
+
   protected Code() {}
 
   /**
