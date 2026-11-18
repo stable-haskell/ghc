@@ -1,0 +1,35 @@
+{
+  "id": "self-codegen-corpus",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "modules": 50,
+    "methods_per_module": 24
+  },
+  "smoke_parameters": {
+    "modules": 4,
+    "methods_per_module": 6
+  },
+  "parameter_bounds": {
+    "modules": [
+      1,
+      207
+    ],
+    "methods_per_module": [
+      1,
+      64
+    ]
+  },
+  "dependencies": [
+    "base",
+    "containers",
+    "bytestring"
+  ],
+  "immutable_setup": "deterministic multi-SCC IR corpus generated from seed in prepare; per-iteration lowering and emission allocate fresh state",
+  "oracle": "constant-pool deduplication invariant (no duplicate Utf8 entries), emitted method count matches input, deterministic checksum across runs",
+  "notes": "Real compiler-style lowering: algebraic IR AST pattern matching, deterministic SCC computation, Map/IntMap constant-pool dedup, ByteString.Builder binary classfile emission. Full-scale calibration targets 50-207 modules mirroring the boot-archive range."
+}

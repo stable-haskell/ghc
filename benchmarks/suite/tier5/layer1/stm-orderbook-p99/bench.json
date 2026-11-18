@@ -1,0 +1,35 @@
+{
+  "id": "stm-orderbook-p99",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "workers": 4,
+    "orders_per_worker": 2000
+  },
+  "smoke_parameters": {
+    "workers": 2,
+    "orders_per_worker": 50
+  },
+  "parameter_bounds": {
+    "workers": [
+      1,
+      16
+    ],
+    "orders_per_worker": [
+      10,
+      20000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "stm",
+    "containers"
+  ],
+  "immutable_setup": "parameters fixed in prepare; per-iteration books, queues and counters are freshly allocated",
+  "oracle": "conserved quantities (placed == matched + resident on both sides), submitted counter exact, nonnegative levels, deterministic checksum across runs",
+  "notes": "Concurrent limit-order book: workers forkIO-submit deterministic orders through per-worker TQueues plus one contended TVar counter; the main thread drains round-robin and matches deterministically. Per-operation latencies accumulate in an IORef and are flushed to --latency-out with p50/p99/p99.9 only in measurement mode (outside the timed region)."
+}

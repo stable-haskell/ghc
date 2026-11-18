@@ -1,0 +1,39 @@
+{
+  "id": "pandoc-doc-convert",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "modules": [
+    "PandocAST.hs",
+    "MarkdownParse.hs",
+    "Renderers.hs",
+    "Main.hs"
+  ],
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "kilobytes": 1024
+  },
+  "smoke_parameters": {
+    "kilobytes": 32
+  },
+  "parameter_bounds": {
+    "kilobytes": [
+      1,
+      8192
+    ]
+  },
+  "dependencies": [
+    "base",
+    "text",
+    "bytestring",
+    "containers",
+    "parsec",
+    "xhtml",
+    "pretty"
+  ],
+  "immutable_setup": "target byte size fixed in prepare; per-iteration document generation allocates fresh text",
+  "oracle": "footnote references resolve to definitions, table rows match header width, heading ids unique, cross-references resolve, deterministic checksum across runs",
+  "notes": "Multi-module Markdown specification parser and converter: deterministic 1 MB technical document (headings, pipe tables, footnotes, fenced code, inline math, cross-references) to a Pandoc-style block/inline AST, then HTML5 (xhtml) and LaTeX (PrettyPrint) renderers with structural and byte-count invariants."
+}

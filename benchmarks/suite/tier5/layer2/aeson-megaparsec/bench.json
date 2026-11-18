@@ -1,0 +1,10 @@
+{
+  "id": "aeson-megaparsec",
+  "tier": 5,
+  "status": "blocked-pending-pin-approval",
+  "variants": [],
+  "parameters": {},
+  "smoke_parameters": {},
+  "dependencies": [],
+  "notes": "Blocked: aeson and megaparsec tarballs are not pinned in nix/hackage-tarballs.nix and AGENTS.md forbids unapproved pin additions. See README.md for the exact minimal tarball closure required. The runner reports this family as skipped-pending-pin-approval and never fabricates a pass."
+}

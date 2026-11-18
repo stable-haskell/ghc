@@ -1,0 +1,39 @@
+{
+  "id": "mtl-service-pipeline",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "modules": [
+    "Types.hs",
+    "Store.hs",
+    "Validation.hs",
+    "Service.hs",
+    "Main.hs"
+  ],
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "requests": 20000
+  },
+  "smoke_parameters": {
+    "requests": 200
+  },
+  "parameter_bounds": {
+    "requests": [
+      10,
+      200000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "mtl",
+    "transformers",
+    "exceptions",
+    "stm",
+    "containers"
+  ],
+  "immutable_setup": "environment and empty store built once in prepare; per-iteration request vectors are fresh",
+  "oracle": "processed + recovered == total requests, store size matches committed writes, deterministic checksum",
+  "notes": "Multi-module ReaderT Env (StateT Metrics (ExceptT AppError IO)) pipeline split across Types/Store/Validation/Service/Main to exercise cross-module typeclass dictionary passing, catchError synchronous recovery on invalid requests, and TVar state commits."
+}

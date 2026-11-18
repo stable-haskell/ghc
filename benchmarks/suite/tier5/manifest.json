@@ -1,0 +1,209 @@
+{
+  "schema": "ghcjvm-native-jvm-suite-manifest-v1",
+  "suite": {
+    "name": "tier5-extended-real-world",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
+    "jvm_version": "25",
+    "machine_model": "64-bit",
+    "profiles": [
+      "native"
+    ]
+  },
+  "sequencing_gate": {
+    "rule": "do NOT run Tier-5 measurement campaigns until the existing benchmark suite reaches < 2.0x across the board",
+    "enforced_by": "scripts/run_tier5_suite.py --mode measure (fail-closed exit 2 on any warm/cold cell >= 2.0x in docs/reports/perf-history.json)"
+  },
+  "families": [
+    {
+      "id": "self-codegen-corpus",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/self-codegen-corpus",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "modules": 50,
+        "methods_per_module": 24
+      },
+      "smoke_parameters": {
+        "modules": 4,
+        "methods_per_module": 6
+      },
+      "dependencies": [
+        "base",
+        "containers",
+        "bytestring"
+      ]
+    },
+    {
+      "id": "text-utf8-pipeline",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/text-utf8-pipeline",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "kilobytes": 2048
+      },
+      "smoke_parameters": {
+        "kilobytes": 64
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "text",
+        "containers"
+      ]
+    },
+    {
+      "id": "binary-protocol-codec",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/binary-protocol-codec",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "records": 100000
+      },
+      "smoke_parameters": {
+        "records": 1000
+      },
+      "dependencies": [
+        "base",
+        "binary",
+        "bytestring",
+        "containers"
+      ]
+    },
+    {
+      "id": "mtl-service-pipeline",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/mtl-service-pipeline",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "requests": 20000
+      },
+      "smoke_parameters": {
+        "requests": 200
+      },
+      "dependencies": [
+        "base",
+        "mtl",
+        "transformers",
+        "exceptions",
+        "stm",
+        "containers"
+      ]
+    },
+    {
+      "id": "alex-happy-parsec-frontends",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/alex-happy-parsec-frontends",
+      "variants": [
+        "table-driven",
+        "parsec"
+      ],
+      "parameters": {
+        "files": 200
+      },
+      "smoke_parameters": {
+        "files": 10
+      },
+      "dependencies": [
+        "base",
+        "array",
+        "bytestring",
+        "parsec",
+        "containers"
+      ]
+    },
+    {
+      "id": "stm-orderbook-p99",
+      "tier": 5,
+      "layer": 1,
+      "path": "layer1/stm-orderbook-p99",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "workers": 4,
+        "orders_per_worker": 2000
+      },
+      "smoke_parameters": {
+        "workers": 2,
+        "orders_per_worker": 50
+      },
+      "dependencies": [
+        "base",
+        "stm",
+        "containers"
+      ]
+    },
+    {
+      "id": "pandoc-doc-convert",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/pandoc-doc-convert",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "kilobytes": 1024
+      },
+      "smoke_parameters": {
+        "kilobytes": 32
+      },
+      "dependencies": [
+        "base",
+        "text",
+        "bytestring",
+        "containers",
+        "parsec",
+        "xhtml",
+        "pretty"
+      ]
+    },
+    {
+      "id": "cabal-solver-dryrun",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/cabal-solver-dryrun",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "packages": 500
+      },
+      "smoke_parameters": {
+        "packages": 25
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "containers",
+        "Cabal-syntax",
+        "pretty"
+      ]
+    },
+    {
+      "id": "aeson-megaparsec",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/aeson-megaparsec",
+      "status": "blocked-pending-pin-approval",
+      "variants": [],
+      "parameters": {},
+      "smoke_parameters": {},
+      "dependencies": []
+    }
+  ]
+}

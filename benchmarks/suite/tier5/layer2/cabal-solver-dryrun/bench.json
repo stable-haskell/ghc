@@ -1,0 +1,31 @@
+{
+  "id": "cabal-solver-dryrun",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "packages": 500
+  },
+  "smoke_parameters": {
+    "packages": 25
+  },
+  "parameter_bounds": {
+    "packages": [
+      1,
+      1000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "bytestring",
+    "containers",
+    "Cabal-syntax",
+    "pretty"
+  ],
+  "immutable_setup": "package count fixed in prepare; per-iteration description generation allocates fresh bytes",
+  "oracle": "every generated description parses with zero errors, the solver assigns all packages, every dependency range holds under the assignment (withinRange), deterministic checksum across runs",
+  "notes": "Offline backtracking/CDCL-lite modular dependency solver over a snapshot of generated .cabal package descriptions parsed with real Cabal-syntax parseGenericPackageDescription. Dependency collection walks every conditional branch (documented over-approximation for the dry run). External base range checked against the pinned compiler environment."
+}

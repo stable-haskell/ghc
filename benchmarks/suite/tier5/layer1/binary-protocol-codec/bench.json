@@ -1,0 +1,30 @@
+{
+  "id": "binary-protocol-codec",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "records": 100000
+  },
+  "smoke_parameters": {
+    "records": 1000
+  },
+  "parameter_bounds": {
+    "records": [
+      100,
+      1000000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "binary",
+    "bytestring",
+    "containers"
+  ],
+  "immutable_setup": "record count fixed in prepare; per-iteration record generation allocates fresh vectors",
+  "oracle": "exact round-trip structural equality (decoded == encoded records), varint boundary coverage, deterministic checksum",
+  "notes": "Continuation-passing Data.Binary.Get (runGetIncremental over 4096-byte chunks) / Data.Binary.Put round trip over nested typed wire-protocol records: Word64/Int32 varints, 32-byte hashes, Map headers, Seq frames."
+}
