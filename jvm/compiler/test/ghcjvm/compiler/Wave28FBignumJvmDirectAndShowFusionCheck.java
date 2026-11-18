@@ -10,9 +10,11 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
@@ -23,6 +25,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.opt.JstgOpt;
 import ghcjvm.compiler.opt.JstgVerify;
@@ -80,6 +83,24 @@ import java.util.Map;
  *   same {@code integerToStringBytes} helper the fused loop scans is
  *   digit-exact with a bounded allocation budget (no per-digit
  *   {@code (:)} spine).</li>
+ *   <li>Show-fold execution: a multi-digit ({@code > 24} digits) show-fold
+ *   {@code Jstg.Doc} (inlined {@code go} over
+ *   {@code $fShowInteger_integerToString'}) runs through {@code JstgOpt}
+ *   {@code default} (fused {@code sff_go} over
+ *   {@code integerToStringBytes#}), then through {@code Main} ({@code Codegen}),
+ *   {@code Linker}, and the RTS dispatch path ({@code Dispatcher.run},
+ *   the same driver {@code Scheduler.stepCapability} uses), asserting the
+ *   exact runtime digit-sum. This executes the 1-byte
+ *   {@code indexWord8Array#} -&gt; {@code word8ToWord#} -&gt;
+ *   {@code word2Int#} -&gt; {@code chr#} chain on real bytes.</li>
+ *   <li>Show-fold refusal: the same consumer recursing on an outer captured
+ *   list ({@code zs} instead of the consumed tail {@code ys}) is refused
+ *   with zero {@code show-fold} rewrites.</li>
+ *   <li>{@code BigNatOps.noteConstructorInfo} publishes
+ *   {@code DIRECT_IS}/{@code DIRECT_IP}/{@code DIRECT_IN} so the
+ *   {@code integer*Direct} register helpers succeed without a prior eager
+ *   {@code packSignedLimbs} call, and {@code IS * IS} 128-bit overflow is
+ *   exact in both {@code integerMul} and {@code integerMulDirect}.</li>
  * </ul>
  */
 public final class Wave28FBignumJvmDirectAndShowFusionCheck {
@@ -101,6 +122,12 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       stamp(t0, "integer");
       showFusion();
       stamp(t0, "show");
+      showFoldExecution();
+      stamp(t0, "showexec");
+      showFoldOuterTailRefused();
+      stamp(t0, "showneg");
+      directNoteAndOverflow();
+      stamp(t0, "direct");
       selfContainedCliDifferential();
       stamp(t0, "cli");
     } catch (Throwable t) {
@@ -483,6 +510,458 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       long bytes = beans.getCurrentThreadAllocatedBytes() - before;
       System.out.println("info w28f.show-alloc-" + i + "=" + bytes);
       check(bytes >= 0 && bytes < 32 * 1024, "w28f.show-no-spine-alloc-" + i);
+    }
+  }
+
+  // ----------------------- show-fold execution + negative (W28F B1/B3)
+  //
+  // B1 runtime proof: a pre-fusion show consumer (digit-sum over
+  // $fShowInteger_integerToString') optimizes to the fused sff_go loop
+  // whose char step is the exact 1-byte indexWord8Array# -> word8ToWord# ->
+  // word2Int# -> chr# chain; compiling the optimized doc and running it on
+  // >24-digit Integers asserts the exact digit sum, which only the 1-byte
+  // lane computes correctly near the buffer end. B3 refusal proof: the same
+  // consumer recursing on a captured outer list is refused with zero
+  // show-fold rewrites.
+
+  private static final String SM = "W28S";
+  private static final String SU = "w28s";
+  private static final String GHCI = "ghc-internal";
+  private static final String SHOW_MOD = "GHC.Internal.Show";
+  private static final String TYPES_MOD = "GHC.Internal.Types";
+  private static final String SHOW_PROD = "$fShowInteger_integerToString'";
+
+  private static Ident sExt(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", GHCI);
+    return new Ident(Json.render(m), "binding", GHCI, module, "v", name, null, -1);
+  }
+
+  private static Ident sCon(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", TYPES_MOD);
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", GHCI);
+    return new Ident(Json.render(m), "constructor", GHCI, TYPES_MOD, "d", name, null, -1);
+  }
+
+  private static Ident sTy(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "tycon");
+    m.put("module", TYPES_MOD);
+    m.put("name", name);
+    m.put("ns", "t");
+    m.put("unit", GHCI);
+    return new Ident(Json.render(m), "tycon", GHCI, TYPES_MOD, "t", name, null, -1);
+  }
+
+  private static Ident sgid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", SM);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", SU);
+    return new Ident(Json.render(m), "binding", SU, SM, "v", name, null, -1);
+  }
+
+  private static AltType sListAlt() {
+    return new AltType("alg", 0, sTy("List"), null);
+  }
+
+  private static AltType sCharAlt() {
+    return new AltType("alg", 0, sTy("Char"), null);
+  }
+
+  /**
+   * Pre-fusion digit-sum show doc. The entry let-binds a strict accumulator
+   * consumer {@code go} over a {@code $fShowInteger_integerToString'} list;
+   * the consumer tail-calls itself on the consumed tail ({@code ys}) or,
+   * for the refusal shape ({@code outerTail}), on the captured outer list
+   * ({@code zs}, a second entry formal). The step accumulator is ANF-bound
+   * (the fused loop only accepts atomic accumulator arguments).
+   */
+  private static Doc buildShowDoc(boolean outerTail) {
+    Ident listTy = sTy("List");
+    Ident charTy = sTy("Char");
+    Ident nilCon = sCon("[]");
+    Ident consCon = sCon(":");
+    Ident charCon = sCon("C#");
+    Ident showFun = sExt(SHOW_MOD, SHOW_PROD);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(nilCon.key(), new Constructor(nilCon, listTy, 1, 0, List.of(), null));
+    ctors.put(consCon.key(), new Constructor(consCon, listTy, 2, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED), null));
+    ctors.put(charCon.key(), new Constructor(charCon, charTy, 1, 1,
+        List.of(Rep.WORD), null));
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(listTy.key(),
+        new TyConEntry(listTy, List.of(nilCon, consCon), List.of(1, 2)));
+    tycons.put(charTy.key(), new TyConEntry(charTy, List.of(charCon), List.of(1)));
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(showFun.key(),
+        new External(showFun, 2, "function", "other", List.of(Rep.LIFTED), false));
+
+    Ident goId = lid("sgo", 100);
+    Ident accId = lid("sacc", 101);
+    Ident xsId = lid("sxs", 102);
+    Ident yId = lid("sy", 104);
+    Ident ysId = lid("sys", 105);
+    Ident chId = lid("sch", 107);
+    Ident oId = lid("so", 108);
+    Ident dId = lid("sd", 109);
+    Ident aId = lid("sa", 110);
+    Ident nId = lid("sn", 111);
+    Ident nilId = lid("snil", 112);
+    Ident lstId = lid("slst", 113);
+    Ident zsId = lid("szs", 114);
+    Ident tailUse = outerTail ? zsId : ysId;
+
+    Expr tailCall = new App(goId, List.of(new VarArg(aId), new VarArg(tailUse)));
+    Expr addAcc = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(accId), new VarArg(dId)),
+            List.of(Rep.INT), null),
+        lb("sa", 110, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), tailCall)));
+    Expr sub48 = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(oId), new LitArg(intL("48"))),
+            List.of(Rep.INT), null),
+        lb("sd", 109, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), addAcc)));
+    Expr ordCh = new CaseE(
+        new OpE(primop("ord#"), List.of(new VarArg(chId)), List.of(Rep.INT), null),
+        lb("so", 108, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), sub48)));
+    Expr charRhs = new CaseE(new App(yId, List.of()), lb("scw", 106, Rep.LIFTED),
+        sCharAlt(),
+        List.of(new Alt("data", charCon, null,
+            List.of(lb("sch", 107, Rep.WORD)), ordCh)));
+    Expr goBody = new CaseE(new App(xsId, List.of()), lb("sw", 103, Rep.LIFTED),
+        sListAlt(),
+        List.of(
+            new Alt("data", nilCon, null, List.of(), new App(accId, List.of())),
+            new Alt("data", consCon, null,
+                List.of(lb("sy", 104, Rep.LIFTED), lb("sys", 105, Rep.LIFTED)),
+                charRhs)));
+    List<Ident> goFree = new ArrayList<>();
+    goFree.add(goId);
+    if (outerTail) {
+      goFree.add(zsId);
+    }
+    Bind goBind = new Bind(new Binder(goId, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", "none", List.copyOf(goFree),
+            List.of(lb("sacc", 101, Rep.INT), lb("sxs", 102, Rep.LIFTED)),
+            goBody, List.of(Rep.INT), false));
+    Bind nilBind = new Bind(new Binder(nilId, List.of(Rep.LIFTED), false),
+        new ConRhs("none", nilCon, List.of(), List.of()));
+    Bind lstBind = new Bind(new Binder(lstId, List.of(Rep.LIFTED), false),
+        new Closure("updatable", "none", List.of(nId, nilId), List.of(),
+            new App(showFun, List.of(new VarArg(nId), new VarArg(nilId))),
+            List.of(Rep.LIFTED), false));
+    Expr call = new App(goId, List.of(new LitArg(intL("0")), new VarArg(lstId)));
+    Expr body = new LetE(false, false, List.of(nilBind),
+        new LetE(false, false, List.of(lstBind), call));
+    List<Binder> formals = new ArrayList<>();
+    formals.add(lb("sn", 111, Rep.LIFTED));
+    if (outerTail) {
+      formals.add(lb("szs", 114, Rep.LIFTED));
+    }
+    Bind entry = new Bind(
+        new Binder(sgid(outerTail ? "runShowNeg" : "runShowSum"), List.of(Rep.INT), true),
+        new Closure("reentrant", "none", List.of(), List.copyOf(formals),
+            new LetE(false, true, List.of(goBind), body), List.of(Rep.INT), false));
+    return new Doc(SU, SM, List.of(), List.of(new BindGroup(false, List.of(entry))),
+        ctors, tycons, externals,
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static long digitSum(BigInteger v) {
+    long s = 0;
+    for (byte ch : v.toString().getBytes(StandardCharsets.US_ASCII)) {
+      s += ch - '0';
+    }
+    return s;
+  }
+
+  /**
+   * End-to-end show-fold execution: the pre-fusion digit-sum doc optimizes
+   * to the fused {@code sff_go} loop, compiles through {@code Main}
+   * ({@code Codegen}) against boot docs, links, and runs on the RTS
+   * dispatch path for two {@code > 24}-digit Integers, asserting the exact
+   * runtime digit sum. Only the fused 1-byte
+   * {@code indexWord8Array#} -&gt; {@code word8ToWord#} -&gt;
+   * {@code word2Int#} -&gt; {@code chr#} chain reads the tail bytes
+   * exactly; the old 8-byte {@code indexWord8ArrayAsInt#} lane overreads
+   * past the end and is refused by the pass.
+   */
+  private static void showFoldExecution() throws Exception {
+    Doc raw = buildShowDoc(false);
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.showexec-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.showexec-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.run(raw, "default", ctx);
+    long rewrote = ctx.statsFor("stream-fold").rewrittenSites();
+    check(rewrote >= 1, "w28f.showexec-fires");
+    System.out.println("info w28f.showexec-rewrote=" + rewrote);
+    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
+    check(showFold != null && showFold >= 1, "w28f.showexec-show-fold-recorded");
+    String post = Writer.write(opt);
+    check(post.contains("sff_go"), "w28f.showexec-fused-loop-present");
+    check(post.contains("integerToStringBytes#"), "w28f.showexec-scans-bytes");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.showexec-verify-post");
+    } catch (Exception e) {
+      fail("w28f.showexec-verify-post", String.valueOf(e));
+      return;
+    }
+    try {
+      Doc back = Reader.read(Writer.write(opt).getBytes(StandardCharsets.UTF_8));
+      check(back.equals(opt), "w28f.showexec-roundtrip-equal");
+    } catch (Exception e) {
+      fail("w28f.showexec-roundtrip-equal", String.valueOf(e));
+    }
+    BigInteger[] vals = {
+        new BigInteger("123456789123456789123456789"),
+        new BigInteger("12345678912345678912345678912345678912345"),
+    };
+    Path json = Files.createTempDirectory("w28f-showexec-").resolve(SM + ".jstg.json");
+    try {
+      Files.writeString(json, Writer.write(opt));
+    } catch (Exception e) {
+      fail("w28f.showexec-stage", String.valueOf(e));
+      return;
+    }
+    Path jar = json.resolveSibling("showexec.jar");
+    int status = Main.run(new String[] {"--opt-jstg=none", "--jar", jar.toString(),
+        "--boot-docs", bootDocsDir.toString(), json.toString()});
+    check(status == 0, "w28f.showexec-compile");
+    if (status != 0) {
+      return;
+    }
+    Map<String, byte[]> files;
+    try {
+      files = withBoot(jarEntries(jar), bootJarPath);
+    } catch (Exception e) {
+      fail("w28f.showexec-jar", String.valueOf(e));
+      return;
+    }
+    int verified = 0;
+    for (Map.Entry<String, byte[]> e : files.entrySet()) {
+      if (!e.getKey().endsWith(".class") || !e.getKey().contains(SM)) {
+        continue;
+      }
+      String name = e.getKey().substring(0, e.getKey().length() - ".class".length());
+      try {
+        new Loader(Map.of(name, e.getValue())).verify(name, name);
+        verified++;
+      } catch (Exception ex) {
+        fail("w28f.showexec-loader-verify", String.valueOf(ex));
+        return;
+      }
+    }
+    check(verified >= 1, "w28f.showexec-loader-verify");
+    Info entry;
+    try {
+      entry =
+          new Linker(files).link(SM, "runShowSum", 1, List.of("lifted"), List.of("int"));
+      ok("w28f.showexec-link");
+    } catch (Throwable t) {
+      fail("w28f.showexec-link", String.valueOf(t));
+      return;
+    }
+    for (int i = 0; i < vals.length; i++) {
+      BigInteger v = vals[i];
+      check(v.toString().length() > 24, "w28f.showexec-multidigit-" + i);
+      long want = digitSum(v);
+      System.out.println("info w28f.showexec-want-" + i + "=" + want);
+      Run got;
+      try {
+        got = runInt(entry, conInteger(v));
+      } catch (Exception e) {
+        fail("w28f.showexec-run-" + i, String.valueOf(e));
+        continue;
+      }
+      System.out.println("info w28f.showexec-got-" + i + "=" + got.value());
+      check(got.value() == want, "w28f.showexec-digitsum-" + i);
+    }
+  }
+
+  /**
+   * B3 refusal: the same digit-sum consumer recursing on the captured outer
+   * list {@code zs} instead of the consumed tail {@code ys} must not fuse
+   * (zero {@code show-fold} rewrites, no {@code sff_go} in the output).
+   * The positive control ({@link #showFoldExecution}) proves the harness
+   * shape fuses when the tail is the consumed list.
+   */
+  private static void showFoldOuterTailRefused() throws Exception {
+    Doc raw = buildShowDoc(true);
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.showneg-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.showneg-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.runPasses(raw, List.of(JstgOpt.forName("stream-fold")), ctx);
+    long rewrote = ctx.statsFor("stream-fold").rewrittenSites();
+    check(rewrote == 0, "w28f.showneg-outer-tail-refused");
+    System.out.println("info w28f.showneg-rewrote=" + rewrote);
+    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
+    check(showFold == null || showFold == 0, "w28f.showneg-no-show-fold");
+    String post = Writer.write(opt);
+    check(!post.contains("sff_go"), "w28f.showneg-no-fused-loop");
+    System.out.println("info w28f.showneg-matched="
+        + ctx.statsFor("stream-fold").matchedSites());
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.showneg-verify-post");
+    } catch (Exception e) {
+      fail("w28f.showneg-verify-post", String.valueOf(e));
+    }
+  }
+
+  // ----------------- BigNatOps Direct register helpers (W28F note + S3)
+  //
+  // The Linker path ({@code noteConstructorInfo}, called for every linked
+  // constructor descriptor) must publish link-current IS/IP/IN descriptors
+  // for the {@code integer*Direct} register helpers independently of the
+  // eager {@code packSignedLimbs} cache. The proof notes fresh distinctive
+  // descriptors and asserts the overflow results carry those exact objects
+  // (identity), which the eager cache could never provide. The same section
+  // asserts IS * IS 128-bit overflow exactness in both the eager
+  // {@code integerMul} and the register {@code integerMulDirect} paths.
+
+  private static void directNoteAndOverflow() throws Exception {
+    Fiber f = intFiber();
+    BigNatOps.noteConstructorInfo(null);
+    ok("w28f.direct-note-null");
+    BigNatOps.noteConstructorInfo(
+        Info.constructor("GHC.Internal.Types.[]", 1, new byte[0]));
+    ok("w28f.direct-note-unrelated");
+    Info sufIS = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IS#1", 1, new byte[] {Abi.REP_INT});
+    Info sufIP = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IP#2", 2, new byte[] {Abi.REP_REF});
+    Info sufIN = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IN#3", 3, new byte[] {Abi.REP_REF});
+    BigNatOps.noteConstructorInfo(sufIS);
+    BigNatOps.noteConstructorInfo(sufIP);
+    BigNatOps.noteConstructorInfo(sufIN);
+    Con probe = BigNatOps.integerAddDirect(
+        f, conInteger(BigInteger.valueOf(40)), conInteger(BigInteger.valueOf(2)));
+    check(probe != null && decodeInteger(probe).equals(BigInteger.valueOf(42)),
+        "w28f.direct-suffixed-note");
+    Info noteIS = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IS", 1, new byte[] {Abi.REP_INT});
+    Info noteIP = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IP", 2, new byte[] {Abi.REP_REF});
+    Info noteIN = Info.constructor(
+        "GHC.Internal.Bignum.Integer.IN", 3, new byte[] {Abi.REP_REF});
+    BigNatOps.noteConstructorInfo(noteIS);
+    BigNatOps.noteConstructorInfo(noteIP);
+    BigNatOps.noteConstructorInfo(noteIN);
+    BigInteger[] vec = {
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.ONE.negate(),
+        BigInteger.valueOf(Long.MAX_VALUE),
+        BigInteger.valueOf(Long.MIN_VALUE),
+        BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).negate(),
+        BigInteger.ONE.shiftLeft(65).add(BigInteger.valueOf(12345)),
+    };
+    boolean opsOk = true;
+    for (BigInteger a : vec) {
+      for (BigInteger b : vec) {
+        Object ca = conInteger(a);
+        Object cb = conInteger(b);
+        Con r = BigNatOps.integerAddDirect(f, ca, cb);
+        if (r == null || !decodeInteger(r).equals(a.add(b))) {
+          fail("w28f.direct-add-value", a + "+" + b);
+          opsOk = false;
+          break;
+        }
+        r = BigNatOps.integerSubDirect(f, ca, cb);
+        if (r == null || !decodeInteger(r).equals(a.subtract(b))) {
+          fail("w28f.direct-sub-value", a + "-" + b);
+          opsOk = false;
+          break;
+        }
+        r = BigNatOps.integerMulDirect(f, ca, cb);
+        if (r == null || !decodeInteger(r).equals(a.multiply(b))) {
+          fail("w28f.direct-mul-value", a + "*" + b);
+          opsOk = false;
+          break;
+        }
+        if (b.signum() != 0) {
+          r = BigNatOps.integerModDirect(f, ca, cb);
+          if (r == null || !decodeInteger(r).equals(floorMod(a, b))) {
+            fail("w28f.direct-mod-value", a + " mod " + b);
+            opsOk = false;
+            break;
+          }
+        }
+      }
+      if (!opsOk) {
+        break;
+      }
+    }
+    if (opsOk) {
+      ok("w28f.direct-add-sub-mul-mod-differential");
+    }
+    BigInteger[][] overflows = {
+        {BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(-1)},
+        {BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MIN_VALUE)},
+        {BigInteger.valueOf(104730L), new BigInteger("6364136223846793005")},
+        {BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(2L)},
+    };
+    for (int i = 0; i < overflows.length; i++) {
+      BigInteger a = overflows[i][0];
+      BigInteger b = overflows[i][1];
+      BigInteger want = a.multiply(b);
+      Object ca = conInteger(a);
+      Object cb = conInteger(b);
+      if (!BigNatOps.integerMul(f, ca, cb, INFO_IS, INFO_IP, INFO_IN)
+          || !(f.r[0] instanceof Con)) {
+        fail("w28f.direct-overflow-eager-answered-" + i, a + "*" + b);
+        continue;
+      }
+      BigInteger gotEager;
+      try {
+        gotEager = decodeInteger(f.r[0]);
+      } catch (Exception e) {
+        fail("w28f.direct-overflow-eager-decode-" + i, String.valueOf(e));
+        continue;
+      }
+      check(gotEager.equals(want), "w28f.direct-overflow-eager-value-" + i);
+      Con gotDirect = BigNatOps.integerMulDirect(f, ca, cb);
+      if (gotDirect == null) {
+        fail("w28f.direct-overflow-direct-answered-" + i, a + "*" + b);
+        continue;
+      }
+      BigInteger gotD;
+      try {
+        gotD = decodeInteger(gotDirect);
+      } catch (Exception e) {
+        fail("w28f.direct-overflow-direct-decode-" + i, String.valueOf(e));
+        continue;
+      }
+      check(gotD.equals(want), "w28f.direct-overflow-direct-value-" + i);
+      Info wantInfo = want.signum() > 0 ? noteIP : noteIN;
+      check(gotDirect.info == wantInfo, "w28f.direct-overflow-info-" + i);
     }
   }
 

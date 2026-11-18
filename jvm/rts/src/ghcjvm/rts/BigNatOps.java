@@ -5008,6 +5008,12 @@ public final class BigNatOps {
 
   /** Trimmed limb count of a raw {@link ByteArray} ({@code n} raw limbs). */
   private static int effLen(ByteArray ba, int n) {
+    // W28F: unpinned fast lane (direct words[] scan); the readInt64 loop
+    // below stays the exact fallback.
+    int fast = ba.unpinnedEffLimbsOrNeg(n);
+    if (fast >= 0) {
+      return fast;
+    }
     while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
       n--;
     }
@@ -5114,7 +5120,14 @@ public final class BigNatOps {
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
     int eff = effLen(ba, ba.length() >>> 3);
     if (eff == 1) {
-      return new long[]{ba.readInt64(0)};
+      long[] one = ba.copyUnpinnedLimbsOrNull(1);
+      return one != null ? one : new long[]{ba.readInt64(0)};
+    }
+    // W28F: unpinned fast lane (one words[] copy); the per-limb loop
+    // below stays the exact fallback.
+    long[] fast = ba.copyUnpinnedLimbsOrNull(eff);
+    if (fast != null) {
+      return fast;
     }
     long[] out = new long[eff];
     for (int i = 0; i < eff; i++) {
@@ -6155,13 +6168,20 @@ public final class BigNatOps {
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
-      try {
+      // Branchless IS * IS: Math.multiplyExact threw an
+      // ArithmeticException (with a stack trace) on every overflowing
+      // limb multiply. Signed-high decides fit with zero allocation and
+      // zero exceptions; overflow packs the unsigned 128-bit product
+      // directly, skipping magLimbsCons + mulLimbsSchoolbook.
+      long lo = x * y;
+      if (Math.multiplyHigh(x, y) == (lo >> 63)) {
         // W16-4: boxIS (shared-box hit + exact charge; see integerAdd).
-        f.r[0] = boxIS(f, Math.multiplyExact(x, y), infoIS);
+        f.r[0] = boxIS(f, lo, infoIS);
         return true;
-      } catch (ArithmeticException overflow) {
-        // Fall through to the zero-box limb leg.
       }
+      f.r[0] = packSignedLimbs(f, (x ^ y) >= 0 ? 1 : -1,
+          unsignedProduct(x, y), infoIS, infoIP, infoIN);
+      return true;
     }
     // W11-2 zero-box limb leg: no IntView allocation. W12-3: pure-limb at
     // every size (schoolbook/Karatsuba), so the BigInteger leg is gone.
@@ -8951,6 +8971,37 @@ public final class BigNatOps {
     }
   }
 
+  /**
+   * S3: record one link-current {@code IS}/{@code IP}/{@code IN}
+   * constructor descriptor for the {@code integer*Direct} register
+   * helpers. Called from the {@link Linker} whenever constructor
+   * {@link Info}s are built or linked (and from
+   * {@code LinkerCondyBootstrap.publishInfo}); matches only
+   * {@code GHC.Internal.Bignum.Integer.IS}/{@code IP}/{@code IN}
+   * constructor descriptors (unit-qualified or bare, with or without a
+   * {@code #ord} suffix). Idempotent and benign under races.
+   */
+  public static void noteConstructorInfo(Info info) {
+    if (info == null || info.kind != Abi.CONSTRUCTOR || info.name == null) {
+      return;
+    }
+    String base = info.name;
+    int hash = base.lastIndexOf('#');
+    if (hash >= 0) {
+      base = base.substring(0, hash);
+    }
+    if (base.equals("GHC.Internal.Bignum.Integer.IS")
+        || base.endsWith(":GHC.Internal.Bignum.Integer.IS")) {
+      DIRECT_IS = info;
+    } else if (base.equals("GHC.Internal.Bignum.Integer.IP")
+        || base.endsWith(":GHC.Internal.Bignum.Integer.IP")) {
+      DIRECT_IP = info;
+    } else if (base.equals("GHC.Internal.Bignum.Integer.IN")
+        || base.endsWith(":GHC.Internal.Bignum.Integer.IN")) {
+      DIRECT_IN = info;
+    }
+  }
+
   /** Resolve the tag-{@code t} constructor: operand-first, cache fallback. */
   private static Info directInfo(Con ca, Con cb, int t) {
     if (ca != null && ca.info != null && ca.info.tag == t) {
@@ -8984,10 +9035,24 @@ public final class BigNatOps {
     }
   }
 
+  /**
+   * Box a small {@code IS} result for {@code $jvmDirect}, reusing
+   * {@link #boxIS}'s {@code -128..255} per-Info static cache (zero fresh
+   * {@code Con.W1} allocation in range) while charging {@code f.jvmDirectCharge}
+   * once so allocation-limit semantics match the eager path bit-for-bit.
+   */
+  private static Con boxISDirect(Fiber f, long x, Info is0) {
+    Con r = boxIS(null, x, is0);
+    if (f != null && is0 != null && is0.hasSemanticFieldReps()) {
+      f.jvmDirectCharge += is0.chargeBytes;
+    }
+    return r;
+  }
+
   /** Canonical {@code Integer} for {@code val} without fiber or charge. */
   private static Con packIntegerDirect(BigInteger val, Info is, Info ip, Info in) {
     if (val.bitLength() <= 63) {
-      return new Con.W1(is, val.longValue());
+      return boxIS(null, val.longValue(), is);
     }
     if (val.signum() > 0) {
       return new Con.R1(ip, fromBigInteger(val));
@@ -9002,18 +9067,22 @@ public final class BigNatOps {
     if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
-      return null;
-    }
+    // S3: the small-word leg needs only IS, so it runs above the
+    // three-Info gate (a missing IP/IN must not refuse small operands).
     if (isSmallWord(ca) && isSmallWord(cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
       try {
-        Con r = new Con.W1(ii[0], Math.addExact(smallWord(ca), smallWord(cb)));
-        chargeDirect(f, r, ca, cb);
-        return r;
+        return boxISDirect(f, Math.addExact(smallWord(ca), smallWord(cb)), is0);
       } catch (ArithmeticException overflow) {
         // Fall through to the limb leg.
       }
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
     }
     Con r = doAddLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
     chargeDirect(f, r, ca, cb);
@@ -9027,18 +9096,22 @@ public final class BigNatOps {
     if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
-      return null;
-    }
+    // S3: the small-word leg needs only IS, so it runs above the
+    // three-Info gate (see integerAddDirect).
     if (isSmallWord(ca) && isSmallWord(cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
       try {
-        Con r = new Con.W1(ii[0], Math.subtractExact(smallWord(ca), smallWord(cb)));
-        chargeDirect(f, r, ca, cb);
-        return r;
+        return boxISDirect(f, Math.subtractExact(smallWord(ca), smallWord(cb)), is0);
       } catch (ArithmeticException overflow) {
         // Fall through to the limb leg.
       }
+    }
+    Info[] ii = directInfos(ca, cb);
+    if (ii == null) {
+      return null;
     }
     Con r = doSubLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
     chargeDirect(f, r, ca, cb);
@@ -9052,22 +9125,52 @@ public final class BigNatOps {
     if (ca == null || cb == null || !isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
+    // Branchless IS * IS (no ArithmeticException storm): signed-high
+    // decides fit, and overflow packs the unsigned 128-bit product
+    // directly (see integerMul). The small leg needs only IS.
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      long lo = x * y;
+      if (Math.multiplyHigh(x, y) == (lo >> 63)) {
+        return boxISDirect(f, lo, is0);
+      }
+      Info[] iio = directInfos(ca, cb);
+      if (iio == null) {
+        return null;
+      }
+      Con r = packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
+          unsignedProduct(x, y), iio[0], iio[1], iio[2]);
+      chargeDirect(f, r, ca, cb);
+      return r;
+    }
     Info[] ii = directInfos(ca, cb);
     if (ii == null) {
       return null;
     }
-    if (isSmallWord(ca) && isSmallWord(cb)) {
-      try {
-        Con r = new Con.W1(ii[0], Math.multiplyExact(smallWord(ca), smallWord(cb)));
-        chargeDirect(f, r, ca, cb);
-        return r;
-      } catch (ArithmeticException overflow) {
-        // Fall through to the limb leg.
-      }
-    }
     Con r = tryMulLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
     chargeDirect(f, r, ca, cb);
     return r;
+  }
+
+  /**
+   * Unsigned 128-bit magnitude of {@code x * y} as a trimmed limb array
+   * (1 limb when the high half is zero, else 2). Operands are reinterpreted
+   * by magnitude ({@code Long.MIN_VALUE} is {@code 2^63}, which negation
+   * leaves intact — exactly right as an unsigned magnitude). Shared by the
+   * branchless {@code IS * IS} legs of {@link #integerMul} and
+   * {@link #integerMulDirect}.
+   */
+  private static long[] unsignedProduct(long x, long y) {
+    long ux = x < 0 ? -x : x;
+    long uy = y < 0 ? -y : y;
+    long ulo = ux * uy;
+    long uhi = Math.unsignedMultiplyHigh(ux, uy);
+    return uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi};
   }
 
   /** {@code integerQuot} (truncation) register helper; null on divisor zero. */
@@ -9082,9 +9185,7 @@ public final class BigNatOps {
       if (is0 == null) {
         return null;
       }
-      Con r = new Con.W1(is0, 0L);
-      chargeDirect(f, r, ca, cb);
-      return r;
+      return boxISDirect(f, 0L, is0);
     }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
@@ -9097,9 +9198,7 @@ public final class BigNatOps {
         if (is0 == null) {
           return null;
         }
-        Con r = new Con.W1(is0, x / y);
-        chargeDirect(f, r, ca, cb);
-        return r;
+        return boxISDirect(f, x / y, is0);
       }
       // MIN_VALUE / -1 overflows long: BigInteger leg below.
     }
@@ -9151,9 +9250,7 @@ public final class BigNatOps {
       if (is0 == null) {
         return null;
       }
-      Con r = new Con.W1(is0, x % y);
-      chargeDirect(f, r, ca, cb);
-      return r;
+      return boxISDirect(f, x % y, is0);
     }
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
@@ -9203,9 +9300,7 @@ public final class BigNatOps {
       if (is0 == null) {
         return null;
       }
-      Con r = new Con.W1(is0, Math.floorMod(x, y));
-      chargeDirect(f, r, ca, cb);
-      return r;
+      return boxISDirect(f, Math.floorMod(x, y), is0);
     }
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;

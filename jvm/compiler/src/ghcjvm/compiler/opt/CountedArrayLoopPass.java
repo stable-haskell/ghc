@@ -802,10 +802,11 @@ public final class CountedArrayLoopPass implements JstgPass {
 
   // ------------------------------------------------------------ reduce
 
+  // B2: the 8-byte unaligned AsInt readers (indexWord8ArrayAsInt# and
+  // friends read a full Int64 lane) are refused here: this pass rewrites a
+  // single-byte counted loop, and an 8-byte lane read is never that shape.
   private static final Set<String> R_LOAD_OPS =
-      Set.of("indexWord8Array#", "readWord8Array#", "readWord8OffAddr#",
-          "indexWord8ArrayAsInt#", "readWord8ArrayAsInt#",
-          "readWord8OffAddrAsInt#");
+      Set.of("indexWord8Array#", "readWord8Array#", "readWord8OffAddr#");
   private static final Set<String> R_ZEXT_OPS =
       Set.of("word8ToWord#", "word2Int#", "int2Word#");
   private static final Set<String> R_FOLD_OPS = Set.of("+#", "plusWord#");
@@ -973,17 +974,19 @@ public final class CountedArrayLoopPass implements JstgPass {
           if (p == h.idxPos() || p == accPos) {
             continue;
           }
+          // B4: every extra accumulator/state argument must be
+          // loop-invariant: passed through unchanged. Literals and void#
+          // are allowed only for void binders, which carry no runtime
+          // lane; anything else (a chain-bound temp, a swapped argument)
+          // refuses the site.
           Arg a = tail.args().get(p);
-          if (a instanceof LitArg) {
+          if (a instanceof VarArg v
+              && v.id().key().equals(h.args().get(p).id().key())) {
             continue;
           }
-          if (a instanceof VarArg v) {
-            String k = v.id().key();
-            if (k.equals(h.idxKey())
-                || k.equals(h.args().get(accPos).id().key())
-                || chain.contains(k)) {
-              return null;
-            }
+          if ((a instanceof LitArg
+              || (a instanceof VarArg vv && "void#".equals(vv.id().name())))
+              && isVoidBinder(h.args().get(p))) {
             continue;
           }
           return null;
@@ -995,8 +998,7 @@ public final class CountedArrayLoopPass implements JstgPass {
         if (resolved == null || !resolved.equals(loadBinderKey)) {
           return null;
         }
-        boolean addr = loadOp.equals("readWord8OffAddr#")
-          || loadOp.equals("readWord8OffAddrAsInt#");
+        boolean addr = loadOp.equals("readWord8OffAddr#");
         return new RMatch(addr, bufKey, bufArg, stateArg, plusAddr,
             plusBaseKey, baseArg, loadBinderKey, tupleCon, multiAlt,
             loadPrimAlt, loadCaseReps, foldOp, operandKey, foldBinderKey,
@@ -1611,15 +1613,17 @@ public final class CountedArrayLoopPass implements JstgPass {
           if (p == h.idxPos()) {
             continue;
           }
+          // B4: every extra argument must be loop-invariant (see the
+          // reduce-side tail check above): the same binder passed through
+          // unchanged, with literals/void# only for void binders.
           Arg a = tail.args().get(p);
-          if (a instanceof LitArg) {
+          if (a instanceof VarArg v
+              && v.id().key().equals(h.args().get(p).id().key())) {
             continue;
           }
-          if (a instanceof VarArg v) {
-            String k = v.id().key();
-            if (k.equals(h.idxKey()) || chain.contains(k)) {
-              return null;
-            }
+          if ((a instanceof LitArg
+              || (a instanceof VarArg vv && "void#".equals(vv.id().name())))
+              && isVoidBinder(h.args().get(p))) {
             continue;
           }
           return null;
@@ -1630,8 +1634,7 @@ public final class CountedArrayLoopPass implements JstgPass {
         if (shadow.contains(valueParamKey)) {
           return null;
         }
-        boolean addr = storeOp.equals("writeWord8OffAddr#")
-            || storeOp.equals("writeWord8OffAddrAsInt#");
+        boolean addr = storeOp.equals("writeWord8OffAddr#");
         return new JStore(addr, bufArg, bufKey,
             plusBaseKey != null, baseArg, plusBaseKey, stateArg, tupleCon,
             multiAlt);
@@ -1648,8 +1651,7 @@ public final class CountedArrayLoopPass implements JstgPass {
       }
       String on = op.op().name();
       String binderKey = ce.binder().id().key();
-      if (on.equals("writeWord8Array#") || on.equals("writeWord8OffAddr#")
-          || on.equals("writeWord8ArrayAsInt#") || on.equals("writeWord8OffAddrAsInt#")) {
+      if (on.equals("writeWord8Array#") || on.equals("writeWord8OffAddr#")) {
         if (storeOp != null) {
           return null;
         }
@@ -2385,7 +2387,12 @@ public final class CountedArrayLoopPass implements JstgPass {
           op("*#", List.of(idxV, new LitArg(intLit(String.valueOf(aff.stride())))), INT),
           init);
     }
-    // Guard |offVal| <= 2^60 so stride*idx + offVal never wraps 64-bit Int#.
+    // Runtime guard: |offVal| <= 2^60, so stride*idx + offVal never wraps
+    // 64-bit Int#. The other summand is bounded without a runtime check:
+    // compile-time |stride| <= 2^20 (enforced by the *# matcher in
+    // matchAffineMod) and Int buffer lengths bound |idx|, so
+    // |stride * idx| stays far below 2^63 and the guarded add cannot
+    // overflow.
     String maxSafe = String.valueOf(1L << 60);
     String minSafe = String.valueOf(-(1L << 60));
     Binder ltMinB = new Binder(c.mint("mlt"), INT, false);
@@ -3300,11 +3307,9 @@ public final class CountedArrayLoopPass implements JstgPass {
       Set<String> shadow, Map<String, String> plusBases,
       Map<String, Arg> plusBaseArgs) {
     String on = op.op().name();
-    // Int-lane loads read the same byte with an int result (no zero-extension
-    // step in the scalar loop); they share the plain shapes below.
-    String shape = on.endsWith("AsInt#")
-        ? on.substring(0, on.length() - "AsInt#".length()) + "#"
-        : on;
+    // B2: AsInt readers are refused (they read a full 8-byte Int64 lane,
+    // never a single byte); only the plain 1-byte shapes below match.
+    String shape = on;
     if (shape.equals("indexWord8Array#")) {
       if (op.args().size() != 2 || !(op.args().get(0) instanceof VarArg vb)
           || !(op.args().get(1) instanceof VarArg vi)) {

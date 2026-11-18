@@ -430,6 +430,8 @@ public final class Linker {
           // closure-vs-payload meaning for size accounting.
           Info fresh = Info.constructor(pretty(cm.get("id")), tag, rb, sem);
           constructors.put(k, fresh);
+          // S3: feed link-current IS/IP/IN descriptors to BigNatOps.
+          BigNatOps.noteConstructorInfo(fresh);
           constructorReps.put(k, reps);
           attachHeapInfo(fresh, cm);
         }
@@ -1548,6 +1550,8 @@ public final class Linker {
       // LinkerCondyBootstrap condy sites. Link-published immutables only;
       // mutable CAFs never publish here (INV-RTS-003).
       LinkerCondyBootstrap.publishInfo(conKey, cons[c]);
+      // S3: the published descriptor is link-current; feed IS/IP/IN on.
+      BigNatOps.noteConstructorInfo(cons[c]);
     }
     String unit = Json.str(m.get("unit"), "unit");
     String className = Json.str(m.get("class"), "class");

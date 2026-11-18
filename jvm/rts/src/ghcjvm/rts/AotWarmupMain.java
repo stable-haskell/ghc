@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -105,6 +106,7 @@ public final class AotWarmupMain {
     Info infoIS = Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
     Info infoIP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
     Info infoIN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
+    BigNatOps.cacheIntegerInfos(infoIS, infoIP, infoIN);
     Con[] ints = {
       new Con.W1(infoIS, 123456789L),
       new Con.R1(infoIP, pool[0]),
@@ -278,6 +280,80 @@ public final class AotWarmupMain {
         checksum += BigNatOps.nLimbs(bigPow);
       }
     }
+    // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
+    // arith limb shape: no ArithmeticException, exact packSignedLimbs
+    // parity with the eager leg), 2-limb mod/quot/rem over the 64-limb
+    // modulus, and full quot/rem/toInt direct-helper parity.
+    Con ovfA = new Con.W1(infoIS, 6364136223846793005L);
+    Con ovfB = new Con.W1(infoIS, 9223372036854775783L);
+    Con twoLimbIP = new Con.R1(infoIP, twoLimbA);
+    for (int i = 0; i < 32; i++) {
+      Con mulOvfD = BigNatOps.integerMulDirect(f, ovfA, ovfB);
+      if (mulOvfD == null) {
+        throw new IllegalStateException("warmup IS*IS overflow direct refused");
+      }
+      if (mulOvfD.info == null || mulOvfD.info.tag == 1) {
+        throw new IllegalStateException("warmup IS*IS overflow fit in IS");
+      }
+      if (!BigNatOps.integerMul(f, ovfA, ovfB, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], mulOvfD)) {
+        throw new IllegalStateException("warmup IS*IS overflow mismatch");
+      }
+      checksum += mulOvfD.info.tag + BigNatOps.integerShowLength(mulOvfD);
+      Object qa = ints[i & 3];
+      Object qb = ints[(i + 2) & 3];
+      Con quotD = BigNatOps.integerQuotDirect(f, qa, qb);
+      Con remD = BigNatOps.integerRemDirect(f, qa, qb);
+      Con modD2 = BigNatOps.integerModDirect(f, qa, qb);
+      if (quotD == null || remD == null || modD2 == null) {
+        throw new IllegalStateException("warmup quot/rem/mod direct refused at " + i);
+      }
+      if (!BigNatOps.integerQuot(f, qa, qb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], quotD)) {
+        throw new IllegalStateException("warmup integerQuotDirect mismatch at " + i);
+      }
+      if (!BigNatOps.integerRem(f, qa, qb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], remD)) {
+        throw new IllegalStateException("warmup integerRemDirect mismatch at " + i);
+      }
+      long toIntD = BigNatOps.integerToIntDirect(f, qa);
+      if (f.jvmDirectAbort) {
+        throw new IllegalStateException("warmup integerToIntDirect aborted at " + i);
+      }
+      f.jvmDirectAbort = false;
+      checksum += quotD.info.tag + remD.info.tag * 3 + toIntD;
+      Con modW = BigNatOps.integerModDirect(f, twoLimbIP, bigIP);
+      if (modW == null) {
+        throw new IllegalStateException("warmup 2-limb mod 64-limb refused at " + i);
+      }
+      if (!BigNatOps.integerMod(f, twoLimbIP, bigIP, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], modW)) {
+        throw new IllegalStateException("warmup 2-limb mod 64-limb mismatch at " + i);
+      }
+      Con quotW = BigNatOps.integerQuotDirect(f, twoLimbIP, bigIP);
+      Con remW = BigNatOps.integerRemDirect(f, twoLimbIP, bigIP);
+      if (quotW == null || remW == null) {
+        throw new IllegalStateException("warmup 2-limb quot/rem 64-limb refused at " + i);
+      }
+      checksum += BigNatOps.integerShowLength(modW) + quotW.info.tag + remW.info.tag;
+    }
+    // W28F: 65-limb decimalBytesFromMag (plus64 = 2^4096 + seed) against
+    // BigInteger.toString.
+    long[] mag65 = new long[65];
+    BigInteger t65 = plus64BI;
+    for (int k = 0; k < 65; k++) {
+      mag65[k] = t65.longValue();
+      t65 = t65.shiftRight(64);
+    }
+    if (t65.signum() != 0) {
+      throw new IllegalStateException("warmup mag65 decomposition overflowed");
+    }
+    byte[] digits65 = BigNatOps.decimalBytesFromMag(mag65);
+    if (digits65 == null
+        || !new String(digits65, StandardCharsets.US_ASCII).equals(plus64BI.toString())) {
+      throw new IllegalStateException("warmup 65-limb decimalBytesFromMag mismatch");
+    }
+    checksum += digits65.length;
     if (checksum == 0) {
       throw new IllegalStateException("BigNatOps warmup checksum is zero");
     }

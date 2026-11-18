@@ -112,6 +112,9 @@ public final class LinkerCondyBootstrap {
       throw new IllegalArgumentException("linker-condy symbol and info");
     }
     INFOS.put(symbol, info);
+    // S3: every linked constructor descriptor flows through here; feed
+    // link-current IS/IP/IN on to BigNatOps (no-op for other descriptors).
+    BigNatOps.noteConstructorInfo(info);
   }
 
   /**

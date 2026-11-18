@@ -427,8 +427,15 @@ public sealed class Thunk implements Blocker
    * lowering proves single-use, so legacy bytecode never names this
    * shape.
    */
+  private static final boolean FAST_SINGLE_ENTRY_ON = FAST_RUNTIME
+      && Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.singleEntryThunk", "true"));
+  private static final boolean FAST_SELECTOR_ON = FAST_RUNTIME
+      && Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.selectorThunk", "true"))
+      && Boolean.parseBoolean(System.getProperty("ghcjvm.rts.selectorThunk", "true"));
+
   public static boolean isSingleEntryEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.singleEntryThunk", "true"));
+    return FAST_SINGLE_ENTRY_ON
+        || Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.singleEntryThunk", "true"));
   }
 
   /**
@@ -438,8 +445,9 @@ public sealed class Thunk implements Blocker
    * true, so either {@code -D...=false} kills the feature.
    */
   public static boolean isSelectorShorteningEnabled() {
-    return Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.selectorThunk", "true"))
-        && Boolean.parseBoolean(System.getProperty("ghcjvm.rts.selectorThunk", "true"));
+    return FAST_SELECTOR_ON
+        || (Boolean.parseBoolean(System.getProperty("ghcjvm.codegen.selectorThunk", "true"))
+            && Boolean.parseBoolean(System.getProperty("ghcjvm.rts.selectorThunk", "true")));
   }
 
   /**

@@ -358,6 +358,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       if (assoc != null) {
         return assoc;
       }
+      Expr consAppend = tryConsAppendLet(ctx, rebuilt);
+      if (consAppend != null) {
+        return consAppend;
+      }
       Expr sink = trySinkLet(ctx, rebuilt, nilVars);
       if (sink != null) {
         return sink;
@@ -445,7 +449,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     Ident y = ya.id();
     Ident z = za.id();
     Ident f = freshLocal("cbs_append");
-    Closure fCl = new Closure(tc.update(), tc.ccs(), List.of(y, z), List.of(),
+    Closure fCl = new Closure(tc.update(), tc.ccs(), captureFor(List.of(y, z)), List.of(),
         new App(plus.fun(), List.of(new VarArg(y), new VarArg(z))),
         tc.typeReps(), tc.deadEnd());
     Expr inner = new App(plus.fun(),
@@ -463,6 +467,115 @@ public final class CharBuilderSinkPass implements JstgPass {
       }
     }
     ctx.recordRewrite(NAME, "append-assoc");
+    if (binds.isEmpty()) {
+      return body;
+    }
+    return new LetE(l.noEscape(), false, List.copyOf(binds), body);
+  }
+
+  // --------------------------------------------- rule: cons-append (W28E JFR)
+  //
+  // <p>Local single-use {@code (h : t) ++ rhs}: when a non-recursive
+  // {@code LetE} binds {@code c = (:) h t} (a {@link ConRhs} cons cell) used
+  // exactly once, in head position of {@code ++}, with no closure boundary
+  // and no shadowing of the cell's head/tail on the path, rewrite to
+  // {@code let w = t ++ rhs in (:) h w} and drop {@code c}. Denotationally
+  // {@code (h : t) ++ rhs === h : (t ++ rhs)} on all inputs including
+  // {@code _|_} (neither side forces {@code h}, {@code t} or {@code rhs}
+  // before producing the head cons), and the new {@code t ++ rhs} append
+  // is immediately visible to {@code builder-sink} in the next rewrite
+  // pass.
+  private Expr tryConsAppendLet(OptCtx ctx, LetE l) {
+    if (l.rec() || consColon == null) {
+      return null;
+    }
+    for (Bind c : l.binds()) {
+      Expr r = tryConsAppendOne(ctx, l, c);
+      if (r != null) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  private Expr tryConsAppendOne(OptCtx ctx, LetE l, Bind c) {
+    if (!(c.rhs() instanceof ConRhs cr) || !cr.con().key().equals(consColon.key())
+        || cr.args().size() != 2 || !(cr.args().get(1) instanceof VarArg t)) {
+      return null;
+    }
+    Arg h = cr.args().get(0);
+    String ck = c.binder().id().key();
+    String tk = t.id().key();
+    if (ck.equals(tk)) {
+      return null;
+    }
+    String hk = h instanceof VarArg hv ? hv.id().key() : null;
+    if (ck.equals(hk)) {
+      return null;
+    }
+    for (Bind s : l.binds()) {
+      if (s == c) {
+        continue;
+      }
+      // A sibling binding either side of the cell would be captured
+      // wrongly when the head/tail references move to the use site
+      // (non-recursive lets scope every bind in the body).
+      String sk = s.binder().id().key();
+      if (sk.equals(ck) || sk.equals(tk) || sk.equals(hk)) {
+        return null;
+      }
+      if (countUses(s.rhs(), ck) != 0) {
+        return null;
+      }
+    }
+    if (countUses(cr, ck) != 0) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "cons-append");
+    if (countUses(l.body(), ck) != 1) {
+      return null;
+    }
+    UseSite use = findUse(l.body(), ck);
+    if (use == null || use.inClosure() || use.binders().contains(ck)) {
+      return null;
+    }
+    if (!(use.node() instanceof App ua) || !isAppendFun(ua) || ua.args().size() != 2) {
+      return null;
+    }
+    if (!(ua.args().get(0) instanceof VarArg uc) || !uc.id().key().equals(ck)
+        || !(ua.args().get(1) instanceof VarArg rhs)) {
+      return null;
+    }
+    // The head/tail references move from the bind scope to the use site:
+    // refuse when the path rebinds them. (The rhs stays at its own site.)
+    if (use.binders().contains(tk)
+        || (hk != null && use.binders().contains(hk))) {
+      return null;
+    }
+    Constructor colon = ctors.get(consColon.key());
+    if (colon == null || colon.fieldReps() == null || colon.fieldReps().size() != 2) {
+      return null;
+    }
+    Ident w = freshLocal("cbs_ca");
+    Closure wc = new Closure("updatable", "current",
+        captureFor(List.of(t.id(), rhs.id())),
+        List.of(),
+        new App(ua.fun(), List.of(new VarArg(t.id()), new VarArg(rhs.id()))),
+        List.of(Rep.LIFTED), false);
+    Expr inner = new ConE(cr.con(), List.of(h, new VarArg(w)), List.of());
+    Expr wrapped = new LetE(false, false,
+        List.of(new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc)), inner);
+    Expr body = replaceAt(l.body(), use.path(), wrapped);
+    if (body == null) {
+      return null;
+    }
+    List<Bind> binds = new ArrayList<>();
+    for (Bind b : l.binds()) {
+      if (b != c) {
+        binds.add(b);
+      }
+    }
+    ctx.recordRewrite(NAME, "cons-append");
     if (binds.isEmpty()) {
       return body;
     }
@@ -884,9 +997,14 @@ public final class CharBuilderSinkPass implements JstgPass {
    * listed in a nested closure's {@code free} (heap-capture soundness).
    */
   private List<Ident> captureFor(List<Ident> refs) {
+    // S2: deduplicate (y == z, or the same local twice) and drop
+    // top-level/external idents so Closure.free() never holds duplicate or
+    // non-local entries (JstgVerify rule 3).
+    LinkedHashSet<String> seen = new LinkedHashSet<>();
     List<Ident> out = new ArrayList<>();
     for (Ident id : refs) {
-      if (!topBinds.containsKey(id.key()) && !exts.containsKey(id.key())) {
+      if (id.module() == null && !topBinds.containsKey(id.key()) && !exts.containsKey(id.key())
+          && seen.add(id.key())) {
         out.add(id);
       }
     }
@@ -905,6 +1023,21 @@ public final class CharBuilderSinkPass implements JstgPass {
         // A bare variable return is a nullary application in JSTG.
         if (isNilRef(a.fun().key())) {
           return new App(tail, List.of());
+        }
+        // (a) The variable names a 0-arg singleton cons string (e.g. an
+        // unpacked punctuation literal): {@code z ++ tail} with
+        // {@code z = ch : []} is exactly {@code ch : tail}, with no
+        // intermediate cell and no append.
+        if (consColon != null) {
+          Bind zb = currentTop(a.fun().key());
+          if (zb != null && zb.rhs() instanceof Closure zc && zc.args().isEmpty()
+              && zc.free().isEmpty() && zc.body() instanceof ConE zc2
+              && zc2.con().key().equals(consColon.key()) && zc2.args().size() == 2
+              && zc2.args().get(1) instanceof VarArg ztl
+              && isNilRef(ztl.id().key())) {
+            return new ConE(zc2.con(),
+                List.of(zc2.args().get(0), new VarArg(tail)), zc2.argReps());
+          }
         }
         return new App(appendFun,
             List.of(new VarArg(a.fun()), new VarArg(tail)));
@@ -969,6 +1102,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
     }
     if (r instanceof LetE l) {
+      Expr rec = tryPushTailConsRec(l, tail, fKey, arity, sink);
+      if (rec != null) {
+        return rec;
+      }
       Expr pb = pushTail(l.body(), tail, appendFun, fKey, arity, sink);
       if (pb == null) {
         return null;
@@ -986,6 +1123,92 @@ public final class CharBuilderSinkPass implements JstgPass {
       return new TickE(t.tick(), pb);
     }
     return null;
+  }
+
+  /**
+   * (b) Recursive cons-tail: when a builder body is a non-recursive let
+   * whose body is a pure chain of {@code (:)} cells (a {@link ConE} head
+   * link, then {@link ConRhs} links through the binds) ending in a variable
+   * bound to a 0-arg {@code f(recArgs)} tail call, rewrite that tail bind
+   * to {@code f_sink(recArgs..., tail)}. Semantics:
+   * {@code (h1 : ... : f(ys)) ++ tail === h1 : ... : f_sink(ys, tail)} —
+   * lazy and bottom-preserving with zero {@code ++} spine copy.
+   */
+  private Expr tryPushTailConsRec(LetE l, Ident tail, String fKey, int arity,
+      Ident sink) {
+    if (l.noEscape() || l.rec() || consColon == null) {
+      return null;
+    }
+    Map<String, Bind> byKey = new LinkedHashMap<>();
+    for (Bind b : l.binds()) {
+      if (byKey.put(b.binder().id().key(), b) != null) {
+        return null;
+      }
+    }
+    // The new tail parameter must not be captured by the let, and the
+    // builder key must resolve to the builder itself, not a local shadow.
+    for (Bind b : l.binds()) {
+      String sk = b.binder().id().key();
+      if (sk.equals(tail.key()) || sk.equals(fKey)) {
+        return null;
+      }
+    }
+    if (!(l.body() instanceof ConE head) || !head.con().key().equals(consColon.key())
+        || head.args().size() != 2 || !(head.args().get(1) instanceof VarArg ht)) {
+      return null;
+    }
+    Set<String> seen = new LinkedHashSet<>();
+    seen.add(head.args().get(0) instanceof VarArg hv ? hv.id().key() : "");
+    String need = ht.id().key();
+    List<String> links = new ArrayList<>();
+    while (true) {
+      if (!seen.add(need)) {
+        return null;
+      }
+      Bind b = byKey.get(need);
+      if (b == null) {
+        return null;
+      }
+      if (b.rhs() instanceof ConRhs cr && cr.con().key().equals(consColon.key())
+          && cr.args().size() == 2 && cr.args().get(1) instanceof VarArg nx) {
+        links.add(need);
+        need = nx.id().key();
+        continue;
+      }
+      if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
+          && cl.body() instanceof App f && f.fun().key().equals(fKey)
+          && f.args().size() == arity) {
+        // Every chain link is used exactly once (as the previous link's
+        // tail); the recursive tail the same. Anything else means the
+        // chain shares structure the rewrite would duplicate or corrupt.
+        List<String> chain = new ArrayList<>(links);
+        chain.add(need);
+        for (String k : chain) {
+          int uses = countUses(l.body(), k);
+          for (Bind s : l.binds()) {
+            uses += countUses(s.rhs(), k);
+          }
+          if (uses != 1) {
+            return null;
+          }
+        }
+        List<Ident> free = new ArrayList<>(cl.free());
+        free.add(tail);
+        List<Arg> nargs = new ArrayList<>(f.args());
+        nargs.add(new VarArg(tail));
+        Closure sunk = new Closure(cl.update(), cl.ccs(),
+            captureFor(free), List.of(),
+            new App(sink, List.copyOf(nargs)), cl.typeReps(), cl.deadEnd());
+        List<Bind> binds = new ArrayList<>();
+        for (Bind s : l.binds()) {
+          binds.add(s == b
+              ? new Bind(s.binder(), sunk)
+              : s);
+        }
+        return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), l.body());
+      }
+      return null;
+    }
   }
 
   // ------------------------------------------------------- rules: app sites
@@ -1007,7 +1230,13 @@ public final class CharBuilderSinkPass implements JstgPass {
       Ident hv = ((VarArg) a.args().get(0)).id();
       Ident tv = ((VarArg) a.args().get(1)).id();
       Bind hb = currentTop(hv.key());
+      // S1: never duplicate a top-level "updatable" CAF across call sites.
+      // Rewriting hv ++ tv with a shared CAF hv would sink a private tail
+      // into shared code (or duplicate the CAF body per use); only
+      // "single-entry" top-level closures may sink here. Local single-use
+      // let thunks keep flowing through trySinkOne below.
       if (hb != null && hb.rhs() instanceof Closure hc && hc.args().isEmpty()
+          && !"updatable".equals(hc.update())
           && hc.body() instanceof App call && !call.fun().key().equals(hv.key())) {
         ctx.recordMatch(NAME, "builder-sink");
         Ident sink = ensureSink(ctx, call, tv, a.fun(), nilVars);

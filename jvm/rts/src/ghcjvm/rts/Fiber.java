@@ -144,6 +144,22 @@ public final class Fiber implements Stack {
   private Object[] rs;
 
   /**
+   * One-segment spill recycle cache (JFR wave 28: {@code json-parse-render}
+   * recursion hovering at the 1024-slot segment boundary allocated
+   * {@code new long[1024] + new Object[1024]} per {@link #spillSegment} and
+   * dropped them in {@link #restoreSegment}). {@link #restoreSegment}
+   * stashes the departing default-sized banks here (scrubbed of guest refs,
+   * never semantic roots — see below) and {@link #spillSegment} reuses them.
+   * Fiber-private, never published: {@link RootSnapshot} and
+   * {@link StackClone} capture only the live stack lanes and
+   * {@code SavedSegment} links, so the cached banks (always all-{@code null}
+   * on the ref lane) are invisible to the reachability pass. Drained to the
+   * capability pool by {@link #releaseDoneStorage}.
+   */
+  private long[] cachedSpillWs;
+  private Object[] cachedSpillRs;
+
+  /**
    * Allocated stack slots across the attached chain (words + refs).
    * Maintained at the existing bank mutations only: reserve grow adds
    * new-minus-old, spill adds the combined new banks, restore subtracts
@@ -319,6 +335,13 @@ public final class Fiber implements Stack {
     // dropping them (scrubbed inside the pool; declined banks drop for GC
     // exactly as before).
     offerBanksToPool(ws, rs);
+    if (cachedSpillWs != null) {
+      // The recycle cache is always scrubbed at stash time (all-null refs),
+      // but route it through the pool anyway so pool accounting stays exact.
+      offerBanksToPool(cachedSpillWs, cachedSpillRs);
+      cachedSpillWs = null;
+      cachedSpillRs = null;
+    }
     ws = EMPTY_WORDS_0;
     rs = EMPTY_REFS_0;
     Arrays.fill(r, null);
@@ -1027,8 +1050,15 @@ public final class Fiber implements Stack {
     SavedSegment prev = new SavedSegment(ws, rs, wsp, rsp, rhw);
     committedW += wsp;
     committedR += rsp;
-    ws = new long[Abi.INITIAL_STACK];
-    rs = new Object[Abi.INITIAL_STACK];
+    if (!checking && cachedSpillWs != null) {
+      ws = cachedSpillWs;
+      rs = cachedSpillRs;
+      cachedSpillWs = null;
+      cachedSpillRs = null;
+    } else {
+      ws = new long[Abi.INITIAL_STACK];
+      rs = new Object[Abi.INITIAL_STACK];
+    }
     // The old banks stay live in the saved segment; the new banks add.
     allocatedStackSlots += 2L * Abi.INITIAL_STACK;
     wsp = 0;
@@ -1046,7 +1076,10 @@ public final class Fiber implements Stack {
   void restoreSegment(SavedSegment prev) {
     committedW -= prev.wsp;
     committedR -= prev.rsp;
-    long departing = (long) ws.length + (long) rs.length;
+    long[] departingWs = ws;
+    Object[] departingRs = rs;
+    int departingRhw = rhw;
+    long departing = (long) departingWs.length + (long) departingRs.length;
     ws = prev.ws;
     rs = prev.rs;
     // The departing current banks detach; the restored banks were counted
@@ -1057,6 +1090,20 @@ public final class Fiber implements Stack {
     rhw = prev.rhw;
     clearSpecials();
     recomputeMax();
+    if (!checking
+        && departingWs.length == Abi.INITIAL_STACK
+        && departingRs.length == Abi.INITIAL_STACK
+        && cachedSpillWs == null) {
+      // INV-HEAP-002: scrub guest refs before caching so the cached banks
+      // retain no live Haskell state; the cache is fiber-private and never
+      // a semantic root (RootSnapshot/StackClone see only live lanes and
+      // SavedSegment links).
+      Arrays.fill(departingRs, 0, Math.min(departingRhw, departingRs.length), null);
+      cachedSpillWs = departingWs;
+      cachedSpillRs = departingRs;
+    } else {
+      offerBanksToPool(departingWs, departingRs);
+    }
   }
 
   private int grow(int current, int needed) {

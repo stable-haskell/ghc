@@ -112,9 +112,29 @@ public final class JvmDirectSupport {
    */
   public static final int THUNK_STREAK_LIMIT = 8;
 
+  /**
+   * Fast-runtime zero-lookup flags (JFR wave 28: {@code enabled()} /
+   * {@code maxDepth()} parsed {@code System.getProperty} on every
+   * {@code $jvmDirect} entry). Under {@code FAST_RUNTIME} (packaged and
+   * benchmark JARs) the defaults are frozen into {@code static final}
+   * constants so the hot path pays zero property lookups; an explicit
+   * {@code -D...=false} (or a custom max-depth) still disables the fast
+   * path and falls through to the dynamic read, so unit-test harnesses
+   * ({@code FAST_RUNTIME == false}) and kill switches behave exactly as
+   * before.
+   */
+  private static final boolean FAST_RUNTIME = Boolean.getBoolean("ghcjvm.allowUserFfi")
+      || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_JVM_DIRECT_ON = FAST_RUNTIME
+      && Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
+  private static final int FAST_MAX_DEPTH = (FAST_RUNTIME
+      && System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY) == null)
+      ? MAX_JVM_DIRECT_DEPTH : -1;
+
   /** Whether {@code $jvmDirect} speculation is enabled (default true). */
   public static boolean enabled() {
-    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
+    return FAST_JVM_DIRECT_ON
+        || Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
   }
 
   /**
@@ -124,6 +144,9 @@ public final class JvmDirectSupport {
    * back to {@link #MAX_JVM_DIRECT_DEPTH} when unset or malformed.
    */
   public static int maxDepth() {
+    if (FAST_MAX_DEPTH > 0) {
+      return FAST_MAX_DEPTH;
+    }
     try {
       int d = Integer.parseInt(System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY, "64"));
       return Math.max(1, d);

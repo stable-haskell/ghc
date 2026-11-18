@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
@@ -84,6 +85,7 @@ public final class Wave28ECharBuilderSinkCheck {
       }
       if (only.equals("all") || only.equals("synth")) {
         syntheticDifferential();
+        gate3Refusals();
       }
     } catch (Throwable t) {
       t.printStackTrace(System.out);
@@ -745,7 +747,7 @@ public final class Wave28ECharBuilderSinkCheck {
 
   private static long benchCounted(BenchHandle h, long n,
       com.sun.management.ThreadMXBean beans) throws Exception {
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < 160; i++) {
       runEntry(h, n);
     }
     System.gc();
@@ -818,6 +820,309 @@ public final class Wave28ECharBuilderSinkCheck {
     }
     int status = Main.run(argv.toArray(new String[0]));
     check(status == 0, "w28e.main-compile-" + outJar.getFileName());
+  }
+
+  // ------------------------------------------------- Gate 3: refusals +
+  // cons-append / recursive-tail pushTail.
+  //
+  // S1: a top-level "updatable" CAF used in append position must never be
+  // sunk/duplicated. cons-append: a local single-use (:) cell in head
+  // position of ++ rewrites to head-cons over a tail append. pushTail
+  // (a)/(b): a builder body returning a singleton cons or a pure cons
+  // chain ending in the recursive call sinks the tail exactly.
+
+  private static int countOccurrences(String haystack, String needle) {
+    int n = 0;
+    int i = 0;
+    while ((i = haystack.indexOf(needle, i)) >= 0) {
+      n++;
+      i += needle.length();
+    }
+    return n;
+  }
+
+  private static long runBuilderSinkAlone(Doc doc, String tag) {
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e." + tag + "-verify");
+    } catch (Exception e) {
+      fail("w28e." + tag + "-verify", String.valueOf(e));
+      return -1;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+    } catch (Exception e) {
+      fail("w28e." + tag + "-opt", String.valueOf(e));
+      return -1;
+    }
+    try {
+      JstgVerify.verify(out);
+      ok("w28e." + tag + "-post-verify");
+    } catch (Exception e) {
+      fail("w28e." + tag + "-post-verify", String.valueOf(e));
+    }
+    roundTrip("w28e." + tag + "-post", out);
+    long total = ctx.statsFor("char-builder-sink").rewrittenSites();
+    System.out.println("info w28e." + tag + " rewrittenSites=" + total
+        + " counters=" + ctx.statsFor("char-builder-sink").counters());
+    return total;
+  }
+
+  private static long counterOf(OptCtx ctx, String rule) {
+    return ctx.statsFor("char-builder-sink").counters()
+        .getOrDefault("rewrote/" + rule, 0L);
+  }
+
+  /** Minimal doc with a recursive group first (self-recursive loops). */
+  private static Doc minimalDoc(Doc pre, List<Bind> rec, List<Bind> nonRec) {
+    List<Item> items = new ArrayList<>();
+    if (!rec.isEmpty()) {
+      items.add(new BindGroup(true, List.copyOf(rec)));
+    }
+    if (!nonRec.isEmpty()) {
+      items.add(new BindGroup(false, List.copyOf(nonRec)));
+    }
+    return new Doc(pre.unit(), pre.module(), pre.requires(), List.copyOf(items),
+        pre.constructors(), pre.tycons(), pre.externals(), pre.iface());
+  }
+
+  private static void gate3Refusals() throws Exception {
+    Doc pre = Reader.read(Files.readAllBytes(MAIN_JSON));
+    gate3UpdatableCaf(pre);
+    gate3ConsAppend(pre);
+    gate3RecursiveTail(pre);
+  }
+
+  // S1 negative: top-level "updatable" CAF hv used twice in append
+  // position. No builder-sink rewrite may fire, and the single hv bind
+  // must survive unsplit (no duplication across the two call sites).
+  private static void gate3UpdatableCaf(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident plus = cx.plus();
+    Ident build = topMain("w28eCafBuild");
+    Ident hv = topMain("w28eCafHv");
+    Ident m = lid("w28eQm");
+    Ident inner = lid("w28eQinner");
+    Ident xs = lid("w28eQs");
+    Ident acc = lid("w28eQa");
+    // build(x, y) = x ++ y (same as the Gate 2 builder).
+    Bind buildB = new Bind(new Binder(build, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(xs, LIFTED1, false), new Binder(acc, LIFTED1, false)),
+            new App(plus, List.of(new VarArg(xs), new VarArg(acc))), LIFTED1, false));
+    // hv = build([], []) as a shared top-level CAF: single-use at each of
+    // two append sites would duplicate it under the old rule.
+    Bind hvB = new Bind(new Binder(hv, LIFTED1, true),
+        new Closure("updatable", "caf", List.of(), List.of(),
+            new App(build, List.of(new VarArg(cx.nilExt()), new VarArg(cx.nilExt()))),
+            LIFTED1, false));
+    Ident u1 = lid("w28eQu1");
+    Ident u2 = lid("w28eQu2");
+    Expr use1 = new App(plus, List.of(new VarArg(hv), new VarArg(m)));
+    Expr innerCall = new App(len, List.of(new VarArg(u1), new LitArg(intLit("0"))));
+    Expr use2 = new App(plus, List.of(new VarArg(hv), new VarArg(m)));
+    Expr outerCall = new App(len, List.of(new VarArg(u2), new VarArg(inner)));
+    Bind lenB = lenBind(cx);
+    Bind testB = new Bind(new Binder(topMain("w28eCafTest"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(m, LIFTED1, false)),
+            new LetE(false, false,
+                List.of(new Bind(new Binder(u1, LIFTED1, false),
+                    thunk(List.of(m), use1))),
+                new LetE(false, false,
+                    List.of(new Bind(new Binder(inner, INT1, false),
+                        thunk(List.of(u1), innerCall))),
+                    new LetE(false, false,
+                        List.of(new Bind(new Binder(u2, LIFTED1, false),
+                            thunk(List.of(m), use2))),
+                        outerCall))),
+            INT1, false));
+    Doc doc = minimalDoc(pre, List.of(lenB), List.of(buildB, hvB, testB));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.caf-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.caf-post-verify");
+    } catch (Exception e) {
+      fail("w28e.caf-opt", String.valueOf(e));
+      return;
+    }
+    check(counterOf(ctx, "builder-sink") == 0, "w28e.caf-no-sink");
+    check(ctx.statsFor("char-builder-sink").rewrittenSites() == 0,
+        "w28e.caf-no-rewrite");
+    String before = Writer.write(doc);
+    String after = Writer.write(out);
+    check(countOccurrences(before, "w28eCafHv") == countOccurrences(after, "w28eCafHv"),
+        "w28e.caf-no-dup");
+  }
+
+  // cons-append positive: a local single-use (:) cell in head position
+  // of ++ rewrites to a head cons over a tail append, with lint holding
+  // on both sides of the rewrite.
+  private static void gate3ConsAppend(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident t1 = lid("w28eBt1");
+    Ident t2 = lid("w28eBt2");
+    Ident m = lid("w28eBm");
+    Ident c = lid("w28eBc");
+    Ident w = lid("w28eBw");
+    Ident hd = lid("w28eBh");
+    Ident tl = lid("w28eBt");
+    Lit charA = new Lit("char", null, "65", null, null, null, null, null);
+    Bind cell = new Bind(new Binder(c, LIFTED1, false),
+        new ConRhs("current", cx.colon(),
+            List.of(new LitArg(charA), new VarArg(t1)), List.of()));
+    Expr scrut = new App(cx.plus(), List.of(new VarArg(c), new VarArg(t2)));
+    Expr body = new LetE(false, false, List.of(cell),
+        new CaseE(scrut, new Binder(w, LIFTED1, false), cx.algList(),
+            List.of(
+                new Alt("data", cx.nilCon(), null, List.of(), new App(m, List.of())),
+                new Alt("data", cx.colon(), null,
+                    List.of(new Binder(hd, LIFTED1, false), new Binder(tl, LIFTED1, false)),
+                    new App(len, List.of(new VarArg(tl), new VarArg(m)))))));
+    Bind entryB = new Bind(new Binder(topMain("w28eCaTest"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(t1, LIFTED1, false), new Binder(t2, LIFTED1, false),
+                new Binder(m, INT1, false)),
+            body, INT1, false));
+    Doc doc = minimalDoc(pre, List.of(lenBind(cx)), List.of(entryB));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.ca-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.ca-post-verify");
+    } catch (Exception e) {
+      fail("w28e.ca-opt", String.valueOf(e));
+      return;
+    }
+    roundTrip("w28e.ca-post", out);
+    check(counterOf(ctx, "cons-append") >= 1, "w28e.ca-fires");
+  }
+
+  // pushTail (a)+(b): goB returns the singleton z in the nil arm and a
+  // pure cons chain ending in the recursive call in the cons arm. Sinking
+  // an append over goB must push the tail into both positions exactly.
+  private static void gate3RecursiveTail(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident goB = topMain("w28eGoB");
+    Ident z = topMain("w28eZq");
+    Ident ys = lid("w28eGy");
+    Ident w = lid("w28eGw");
+    Ident ch = lid("w28eGh");
+    Ident cs = lid("w28eGs");
+    Ident sat = lid("w28eGsat");
+    // z = '"' : [] as a shared singleton cons (ConE over the nil external).
+    Constructor colon = null;
+    for (Constructor k : pre.constructors().values()) {
+      if (":".equals(k.id().name()) && k.fieldReps() != null && k.fieldReps().size() == 2) {
+        colon = k;
+      }
+    }
+    if (colon == null) {
+      fail("w28e.rt-colon", "no (:) constructor");
+      return;
+    }
+    Lit quote = new Lit("char", null, "34", null, null, null, null, null);
+    Bind zB = new Bind(new Binder(z, LIFTED1, true),
+        new Closure("updatable", "caf", List.of(), List.of(),
+            new ConE(colon.id(),
+                List.of(new LitArg(quote), new VarArg(cx.nilExt())), List.of()),
+            LIFTED1, false));
+    // goB(ys) = case ys of { [] -> z; (c:cs) -> let sat = goB(cs) in c:sat }.
+    Expr nilArm = new App(z, List.of());
+    Bind satB = new Bind(new Binder(sat, LIFTED1, false),
+        new Closure("updatable", "current", List.of(cs), List.of(),
+            new App(goB, List.of(new VarArg(cs))), LIFTED1, false));
+    Expr consArm = new LetE(false, false, List.of(satB),
+        new ConE(colon.id(),
+            List.of(new VarArg(ch), new VarArg(sat)), List.of()));
+    Expr goBody = new CaseE(new App(ys, List.of()),
+        new Binder(w, LIFTED1, false), cx.algList(),
+        List.of(
+            new Alt("data", cx.nilCon(), null, List.of(), nilArm),
+            new Alt("data", cx.colon(), null,
+                List.of(new Binder(ch, LIFTED1, false), new Binder(cs, LIFTED1, false)),
+                consArm)));
+    Bind goBnd = new Bind(new Binder(goB, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(ys, LIFTED1, false)), goBody, LIFTED1, false));
+    // stage(x, tt, nn) = let h = goB(x) in case h ++ tt of { [] -> nn; (c:cs) -> len(cs, nn+1) }.
+    Ident x = lid("w28eGx");
+    Ident tt = lid("w28eGt");
+    Ident nn = lid("w28eGn");
+    Ident h = lid("w28eGh2");
+    Ident sw = lid("w28eGsw");
+    Ident sc = lid("w28eGsc");
+    Ident scs = lid("w28eGscs");
+    Ident n1 = lid("w28eGsn1");
+    Bind hB = new Bind(new Binder(h, LIFTED1, false),
+        thunk(List.of(x), new App(goB, List.of(new VarArg(x)))));
+    Expr bump = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(nn), new LitArg(intLit("1"))), INT1, null),
+        new Binder(n1, INT1, false), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(len, List.of(new VarArg(scs), new VarArg(n1))))));
+    Expr stageBody = new LetE(false, false, List.of(hB),
+        new CaseE(new App(cx.plus(), List.of(new VarArg(h), new VarArg(tt))),
+            new Binder(sw, LIFTED1, false), cx.algList(),
+            List.of(
+                new Alt("data", cx.nilCon(), null, List.of(), new App(nn, List.of())),
+                new Alt("data", cx.colon(), null,
+                    List.of(new Binder(sc, LIFTED1, false),
+                        new Binder(scs, LIFTED1, false)),
+                    bump))));
+    Bind stageB = new Bind(new Binder(topMain("w28eGoStage"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(x, LIFTED1, false), new Binder(tt, LIFTED1, false),
+                new Binder(nn, INT1, false)),
+            stageBody, INT1, false));
+    Doc doc = minimalDoc(pre, List.of(lenBind(cx), zB, goBnd), List.of(stageB));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.rt-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.rt-post-verify");
+    } catch (Exception e) {
+      fail("w28e.rt-opt", String.valueOf(e));
+      return;
+    }
+    roundTrip("w28e.rt-post", out);
+    check(counterOf(ctx, "builder-sink") >= 1, "w28e.rt-sink-fires");
+    check(Writer.write(out).contains("cbs_sink"), "w28e.rt-sink-present");
+  }
+
+  /** Harvested-doc context with a caller-chosen length-loop ident. */
+  private static Ctx ctxFor(Doc pre, Ident len) {
+    Ident plus = findExt(pre, "++", 2).id();
+    Ident unpack1 = findExt(pre, "unpackCString#", 1).id();
+    Ident unpack2 = findExt(pre, "unpackAppendCString#", 2).id();
+    Ident nilExt = findExt(pre, "[]", 0).id();
+    Ident colon = findCon(pre, ":", 2).id();
+    Ident nilCon = findCon(pre, "[]", 0).id();
+    Ident listTy = findTycon(pre, "List");
+    AltType algList = new AltType("alg", 0, listTy, null);
+    return new Ctx(plus, unpack1, unpack2, nilExt, colon, nilCon, algList,
+        len, topMain("w28eDummyBuild"), topMain("w28eDummyStage"),
+        topMain("w28eDummyUab"), topMain("w28eDummyUcd"), topMain("w28eDummyUef"),
+        topMain("w28eDummyUgh"), topMain("w28eDummyUapp"));
   }
 
   /** Recursive builder sunk into its append tail. */

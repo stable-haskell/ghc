@@ -87,6 +87,7 @@ public final class Wave28CCountedArrayLoopCheck {
     try {
       gate1RealWorkloads();
       gate2Differential();
+      gate3Refusals();
     } catch (Throwable t) {
       t.printStackTrace(System.out);
       failures.add("threw: " + t);
@@ -1035,5 +1036,212 @@ public final class Wave28CCountedArrayLoopCheck {
           "expected DONE, got " + status + " fault=" + f.faultMessage());
     }
     return f.w[0];
+  }
+
+  // ------------------------------------------------------- Gate 3: refusals
+  //
+  // B2 (AsInt lanes are 8-byte reads/writes, never single-byte loop shapes)
+  // and B4 (every non-index/non-accumulator tail argument must be
+  // loop-invariant) refusal proofs. Each doc holds exactly one loop; the
+  // counted-array-loop pass runs alone with lint, and the assertion is on
+  // its rewrite count. A loop-invariant extra-argument positive control
+  // fires, proving the harness shape is otherwise valid.
+
+  private enum ExtraKind { PASS, LIT, SWAP }
+
+  private static Doc refusalDoc(List<Bind> entries) {
+    Ident st = voidIdent();
+    Map<String, Constructor> cons = Map.of(SOLO_CON.key(),
+        new Constructor(SOLO_CON, SOLO_TY, 1, 1, List.of(), "tuple"));
+    return new Doc(UNIT, MODULE, List.of(), List.of(new BindGroup(false, entries)),
+        cons, Map.of(), Map.of(st.key(), new External(st, 0, "", "", List.of(), false)),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  /**
+   * Checksum reduce {@code go(j, acc[, x[, y]])} with an extra threaded
+   * argument: {@code PASS} threads {@code x} through (must fire),
+   * {@code LIT} passes literal {@code 1#} for {@code x} (B4 refuses), and
+   * {@code SWAP} swaps the two extras (B4 refuses). {@code asIntLoad} swaps
+   * the honest 1-byte {@code indexWord8Array#} lane for the 8-byte
+   * {@code indexWord8ArrayAsInt#} lane (B2 refuses).
+   */
+  private static Bind extraArgReduceEntry(String name, ExtraKind kind, boolean asIntLoad) {
+    Ident buf = uq("rbuf");
+    Ident len = uq("rlen");
+    Ident j = uq("rj");
+    Ident acc = uq("racc");
+    Ident x = uq("rx");
+    Ident y = uq("ry");
+    Ident go = uq("rgo");
+    Ident b = uq("rb");
+    Ident w8 = uq("rw8");
+    Ident wi = uq("rwi");
+    Ident nj = uq("rnj");
+    Ident na = uq("rna");
+    boolean fourArgs = kind == ExtraKind.SWAP;
+    List<Arg> tailArgs = new ArrayList<>();
+    tailArgs.add(var(nj));
+    tailArgs.add(var(na));
+    if (fourArgs) {
+      tailArgs.add(var(y));
+      tailArgs.add(var(x));
+    } else if (kind == ExtraKind.LIT) {
+      tailArgs.add(new LitArg(intLit("1")));
+    } else {
+      tailArgs.add(var(x));
+    }
+    Expr tail = new App(go, List.copyOf(tailArgs));
+    // Honest AsInt frontend shape: the 8-byte lane value (Int) feeds the
+    // fold directly, with no zero-extension step.
+    VarArg operand = asIntLoad ? var(b) : var(wi);
+    Expr fold = primCase(binderOf(na, INT), Rep.INT,
+        op("+#", List.of(var(acc), operand), INT), tail);
+    Expr step = primCase(binderOf(nj, INT), Rep.INT,
+        op("+#", List.of(var(j), new LitArg(intLit("1"))), INT), fold);
+    Expr load;
+    if (asIntLoad) {
+      load = primCase(binderOf(b, INT), Rep.INT,
+          op("indexWord8ArrayAsInt#", List.of(var(buf), var(j)), INT), step);
+    } else {
+      Expr zextInt = primCase(binderOf(wi, INT), Rep.INT,
+          op("word2Int#", List.of(var(w8)), INT), step);
+      Expr zextWord = primCase(binderOf(w8, WORD), Rep.WORD,
+          op("word8ToWord#", List.of(var(b)), WORD), zextInt);
+      load = primCase(binderOf(b, WORD8), Rep.WORD8,
+          op("indexWord8Array#", List.of(var(buf), var(j)), WORD8), zextWord);
+    }
+    Expr exitExpr = new App(acc, List.of());
+    Expr head = new CaseE(op(">=#", List.of(var(j), var(len)), INT),
+        binderOf(uq("rlw"), INT), primAlt(),
+        List.of(defaultAlt(load), litAlt("1", exitExpr)));
+    List<Binder> params = new ArrayList<>();
+    params.add(binderOf(j, INT));
+    params.add(binderOf(acc, INT));
+    params.add(binderOf(x, INT));
+    if (fourArgs) {
+      params.add(binderOf(y, INT));
+    }
+    Closure goCl = new Closure("reentrant", "none", List.of(go, buf, len),
+        List.copyOf(params), head, INT, false);
+    List<Arg> initArgs = new ArrayList<>();
+    initArgs.add(new LitArg(intLit("0")));
+    initArgs.add(new LitArg(intLit("0")));
+    initArgs.add(new LitArg(intLit("5")));
+    if (fourArgs) {
+      initArgs.add(new LitArg(intLit("7")));
+    }
+    Expr body = new LetE(false, true, List.of(new Bind(binderOf(go, LIFTED), goCl)),
+        new App(go, List.copyOf(initArgs)));
+    Closure entry = new Closure("reentrant", "none", List.of(),
+        List.of(binderOf(buf, UNLIFTED), binderOf(len, INT)), body, INT, false);
+    return new Bind(topBinder(name, LIFTED), entry);
+  }
+
+  /**
+   * Join fill {@code goF(i)} with a parameterized store op: the honest
+   * 1-byte {@code writeWord8Array#} control (must fire) versus the 8-byte
+   * {@code writeWord8ArrayAsInt#} lane (B2 refuses; stored straight from
+   * the int value, as a frontend would emit it).
+   */
+  private static Bind joinStoreEntry(String name, boolean asIntStore) {
+    String storeOp = asIntStore ? "writeWord8ArrayAsInt#" : "writeWord8Array#";
+    Ident buf = uq("sbuf");
+    Ident len = uq("slen");
+    Ident seed = uq("sseed");
+    Ident st = voidIdent();
+    Ident i = uq("si");
+    Ident goF = uq("sgoF");
+    Ident fj = uq("sfj");
+    Ident v = uq("sv");
+    Ident w = uq("sw");
+    Ident w8 = uq("sw8");
+    Ident ni = uq("sni");
+    Ident sW = uq("ssW");
+    Expr stepTail = new App(goF, List.of(var(ni)));
+    Expr step = primCase(binderOf(ni, INT), Rep.INT,
+        op("+#", List.of(var(i), new LitArg(intLit("1"))), INT), stepTail);
+    Arg stored = asIntStore ? var(v) : var(w8);
+    Expr write = new CaseE(
+        op(storeOp, List.of(var(buf), var(i), stored, var(st)), EMPTY_REPS),
+        binderOf(sW, EMPTY_REPS), multiAlt(0), List.of(soloAlt(List.of(), step)));
+    Expr narrow = write;
+    if (!asIntStore) {
+      Expr narrowWord8 = primCase(binderOf(w8, WORD8), Rep.WORD8,
+          op("wordToWord8#", List.of(var(w)), WORD8), write);
+      narrow = primCase(binderOf(w, WORD), Rep.WORD,
+          op("int2Word#", List.of(var(v)), WORD), narrowWord8);
+    }
+    Closure fjCl = new Closure("jumped-to", "none",
+        List.of(buf, i, goF), List.of(binderOf(v, INT)), narrow, INT, false);
+    Expr value = new App(fj, List.of(var(seed)));
+    Expr bodyArm = new LetE(true, false,
+        List.of(new Bind(binderOf(fj, LIFTED), fjCl)), value);
+    Expr exitArm = new App(seed, List.of());
+    Expr head = new CaseE(op(">=#", List.of(var(i), var(len)), INT),
+        binderOf(uq("slw"), INT), primAlt(),
+        List.of(defaultAlt(bodyArm), litAlt("1", exitArm)));
+    Closure goFCl = new Closure("jumped-to", "none",
+        List.of(goF, len, seed, buf), List.of(binderOf(i, INT)), head, INT, false);
+    Expr body = new LetE(true, true, List.of(new Bind(binderOf(goF, LIFTED), goFCl)),
+        new App(goF, List.of(new LitArg(intLit("0")))));
+    Closure entry = new Closure("reentrant", "none", List.of(),
+        List.of(binderOf(buf, UNLIFTED), binderOf(len, INT), binderOf(seed, INT)),
+        body, INT, false);
+    return new Bind(topBinder(name, LIFTED), entry);
+  }
+
+  private static long runCountedArrayLoopAlone(Doc doc, String tag) {
+    try {
+      JstgVerify.verify(doc);
+      ok("w28c." + tag + "-verify");
+    } catch (Exception e) {
+      check(false, "w28c." + tag + "-verify", String.valueOf(e.getMessage()));
+      return -1;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      out = JstgOpt.runPasses(doc, List.of(JstgOpt.forName("counted-array-loop")), ctx);
+    } catch (Exception e) {
+      check(false, "w28c." + tag + "-opt", String.valueOf(e));
+      return -1;
+    }
+    try {
+      JstgVerify.verify(out);
+      ok("w28c." + tag + "-post-verify");
+    } catch (Exception e) {
+      check(false, "w28c." + tag + "-post-verify", String.valueOf(e.getMessage()));
+    }
+    long n = ctx.statsFor("counted-array-loop").rewrittenSites();
+    System.out.println("info w28c." + tag + " rewrittenSites=" + n);
+    return n;
+  }
+
+  private static void gate3Refusals() throws Exception {
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(extraArgReduceEntry("rPass", ExtraKind.PASS, false))),
+        "extra-pass") >= 1, "w28c.extra-pass-fires");
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(extraArgReduceEntry("rLit", ExtraKind.LIT, false))),
+        "extra-lit") == 0, "w28c.extra-lit-refused");
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(extraArgReduceEntry("rSwap", ExtraKind.SWAP, false))),
+        "extra-swap") == 0, "w28c.extra-swap-refused");
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(extraArgReduceEntry("rAsInt", ExtraKind.PASS, true))),
+        "asint-load") == 0, "w28c.asint-load-refused");
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(joinStoreEntry("sPass", false))), "store-pass") >= 1,
+        "w28c.store-pass-fires");
+    uqSeq = 0;
+    check(runCountedArrayLoopAlone(
+        refusalDoc(List.of(joinStoreEntry("sAsInt", true))), "asint-store") == 0,
+        "w28c.asint-store-refused");
   }
 }

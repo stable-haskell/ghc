@@ -7,6 +7,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * Byte array with logical length/capacity and pin state (Goal 0011 / W1.13;
@@ -502,6 +503,53 @@ public final class ByteArray {
    */
   long[] wordsIfUnpinned() {
     return lengthOwner.pin == null ? words : null;
+  }
+
+  /**
+   * W28F: fast effective-limb count scanned directly over {@code words[]},
+   * or {@code -1} when the caller must take the exact {@code readInt64}
+   * loop. Gated on {@link #HEAP_WORDS_LE} plus an unpinned fast lane
+   * (allocation-born-unpinned, or the single-capability zero-volatile
+   * lane), and on {@code rawLimbs} fitting the live byte bound
+   * ({@code capacity} for birth-fast arrays, the owner's inline length
+   * otherwise). BigNat limbs are immutable once published, so the direct
+   * scan agrees with the per-limb loop exactly.
+   */
+  int unpinnedEffLimbsOrNeg(int rawLimbs) {
+    if (!HEAP_WORDS_LE || !(unpinnedBirthFast() || singleCapWords())) {
+      return -1;
+    }
+    if (rawLimbs < 0) {
+      return -1;
+    }
+    int bound = unpinnedBirthFast() ? capacity : lengthOwner.inlineLength;
+    if (((long) rawLimbs << 3) > (long) bound) {
+      return -1;
+    }
+    long[] w = words;
+    int n = Math.min(rawLimbs, w.length);
+    while (n > 0 && w[n - 1] == 0L) {
+      n--;
+    }
+    return n;
+  }
+
+  /**
+   * W28F: direct {@code words[]} copy of the first {@code effLimbs} limbs,
+   * or {@code null} when the caller must take the per-limb
+   * {@code readInt64} loop. Same gating and bounds as
+   * {@link #unpinnedEffLimbsOrNeg}; the copy keeps the immutable-limb
+   * snapshot semantics of the loop.
+   */
+  long[] copyUnpinnedLimbsOrNull(int effLimbs) {
+    if (effLimbs <= 0 || !HEAP_WORDS_LE || !(unpinnedBirthFast() || singleCapWords())) {
+      return null;
+    }
+    int bound = unpinnedBirthFast() ? capacity : lengthOwner.inlineLength;
+    if (((long) effLimbs << 3) > (long) bound || effLimbs > words.length) {
+      return null;
+    }
+    return Arrays.copyOf(words, effLimbs);
   }
 
   /**

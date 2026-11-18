@@ -866,8 +866,7 @@ public final class Wave28DStreamFoldFusionCheck {
     assertNoLocal(body, "void");
     String name = useWrapper ? "benchWrapper" : "benchDirect";
     Ident self = topBench(mainDoc, taken, name);
-    List<Ident> free = collectTopRefs(body);
-    Closure cl = new Closure("reentrant", main2Ccs(mainDoc), free,
+    Closure cl = new Closure("reentrant", main2Ccs(mainDoc), List.of(),
         List.of(new Binder(cArg, List.of(Rep.INT), false),
             new Binder(sArg, List.of(Rep.INT), false)),
         body, List.of(Rep.INT), false);

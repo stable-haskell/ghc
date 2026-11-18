@@ -2944,9 +2944,7 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   /** Recognize a {@code $sgo1}-shaped inlined show consumer. Null otherwise. */
   private ShowConsumer matchShowConsumer(Bind b) {
-    boolean dbg = b.binder().id().name().contains("sgo");
     if (!(b.rhs() instanceof Closure cl) || cl.args().size() != 2) {
-      if (dbg) System.err.println("DBG sgo: gate-args");
       return null;
     }
     Rep accRep = singleRep(cl.args().get(0));
@@ -3376,7 +3374,9 @@ public final class StreamFoldFusionPass implements JstgPass {
     Binder bytesB = new Binder(showFresh("sff_b", s), List.of(Rep.UNLIFTED), false);
     Binder lenB = new Binder(showFresh("sff_n", s), List.of(Rep.INT), false);
     Binder nB = new Binder(showFresh("sff_v", s), List.of(Rep.LIFTED), false);
-    Binder w8B = new Binder(showFresh("sff_w8", s), List.of(Rep.INT), false);
+    Binder w8B = new Binder(showFresh("sff_w8", s), List.of(Rep.WORD8), false);
+    Binder wwB = new Binder(showFresh("sff_ww", s), List.of(Rep.WORD), false);
+    Binder wiB = new Binder(showFresh("sff_wi", s), List.of(Rep.INT), false);
     Binder cwB = new Binder(showFresh("sff_c", s), List.of(Rep.WORD), false);
     Binder i2B = new Binder(showFresh("sff_j", s), List.of(Rep.INT), false);
     Binder tB = new Binder(showFresh("sff_t", s), List.of(Rep.INT), false);
@@ -3395,6 +3395,15 @@ public final class StreamFoldFusionPass implements JstgPass {
     App self = selfCalls.get(0);
     if (self.args() == null || self.args().size() != 2
         || !(self.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    // B3: the recursive tail argument must be the consumed list (or a
+    // seq-case re-forcing of it). A consumer like
+    // {@code go acc (c:ys) = go (acc + ord c) zs} recursing on a captured
+    // outer list {@code zs} would otherwise be fused into a loop over the
+    // wrong bytes.
+    Set<String> validTails = validShowTailKeys(step1, cd.tailKey());
+    if (!validTails.contains(((VarArg) self.args().get(1)).id().key())) {
       return null;
     }
     Arg a0 = self.args().get(0);
@@ -3432,21 +3441,33 @@ public final class StreamFoldFusionPass implements JstgPass {
         || baseFree.contains(cd.tailKey()) || baseFree.contains(cd.chKey())) {
       return null;
     }
-    // char step: w8 = indexWord8ArrayAsInt# bytes i; cw = chr# w8. The
-    // AsInt reader keeps the byte on the int lane this backend's chr#
-    // spec takes (INT argument, WORD result), matching the frontend
-    // chr# shape (int argument, word result and binder).
+    // char step: exact 1-byte load plus zero-extension
+    // (indexWord8ArrayAsInt# is an 8-byte unaligned Int64 read in this
+    // backend and throws past len - 8; the AsInt shape is refused here).
+    // w8 = indexWord8Array# bytes i; ww = word8ToWord# w8;
+    // wi = word2Int# ww; cw = chr# wi.
     Expr idxStep = new CaseE(
-        new OpE(showPrimop("indexWord8ArrayAsInt#"),
+        new OpE(showPrimop("indexWord8Array#"),
             List.of(new VarArg(bytesB.id()), new VarArg(iF.id())),
-            List.of(Rep.INT), null),
-        w8B, primIntAlt(),
+            List.of(Rep.WORD8), null),
+        w8B, new AltType("prim", 0, null, Rep.WORD8),
         List.of(new Alt("default", null, null, List.of(),
             new CaseE(
-                new OpE(showPrimop("chr#"), List.of(new VarArg(w8B.id())),
+                new OpE(showPrimop("word8ToWord#"), List.of(new VarArg(w8B.id())),
                     List.of(Rep.WORD), null),
-                cwB, new AltType("prim", 0, null, Rep.WORD),
-                List.of(new Alt("default", null, null, List.of(), step3))))));
+                wwB, new AltType("prim", 0, null, Rep.WORD),
+                List.of(new Alt("default", null, null, List.of(),
+                    new CaseE(
+                        new OpE(showPrimop("word2Int#"), List.of(new VarArg(wwB.id())),
+                            List.of(Rep.INT), null),
+                        wiB, primIntAlt(),
+                        List.of(new Alt("default", null, null, List.of(),
+                            new CaseE(
+                                new OpE(showPrimop("chr#"), List.of(new VarArg(wiB.id())),
+                                    List.of(Rep.WORD), null),
+                                cwB, new AltType("prim", 0, null, Rep.WORD),
+                                List.of(new Alt("default", null, null, List.of(),
+                                    step3))))))))))));
     Expr loopBody = new CaseE(
         new OpE(showPrimop("<#"),
             List.of(new VarArg(iF.id()), new VarArg(lenB.id())),
@@ -3595,6 +3616,79 @@ public final class StreamFoldFusionPass implements JstgPass {
       return body == t.body() ? e : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  /**
+   * Valid tail keys for one fused show-consumer step: the cons tail binder
+   * plus, fixpoint, every seq-case binder {@code w} from
+   * {@code case (App v()) as w { default -> ... }} where {@code v} is
+   * already a valid tail key. A bare variable is a nullary application in
+   * JSTG, so {@code case ys of w} appears as a case on {@code App(ys, [])}.
+   * Only single-arm default cases with no arm binders qualify (exactly the
+   * shape {@link #dropShowSeqs} removes); anything else leaves the set
+   * unchanged and the tail check refuses.
+   */
+  private static Set<String> validShowTailKeys(Expr step, String tailKey) {
+    Set<String> valid = new HashSet<>();
+    valid.add(tailKey);
+    boolean grew = true;
+    while (grew) {
+      grew = collectSeqTails(step, valid);
+    }
+    return valid;
+  }
+
+  private static boolean collectSeqTails(Expr e, Set<String> valid) {
+    boolean[] grew = {false};
+    collectSeqTailsInto(e, valid, grew, new HashSet<>());
+    return grew[0];
+  }
+
+  private static void collectSeqTailsInto(Expr e, Set<String> valid, boolean[] grew,
+      Set<String> shadow) {
+    if (e instanceof CaseE c) {
+      Expr scrut = stripShowTicks(c.scrut());
+      if (c.alts().size() == 1 && c.binder() != null
+          && "default".equals(c.alts().get(0).c())
+          && c.alts().get(0).binders().isEmpty()
+          && scrut instanceof App sv && sv.args().isEmpty()
+          && valid.contains(sv.fun().key())
+          && !shadow.contains(c.binder().id().key())
+          && !valid.contains(c.binder().id().key())) {
+        valid.add(c.binder().id().key());
+        grew[0] = true;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      if (c.binder() != null) {
+        inner.add(c.binder().id().key());
+      }
+      collectSeqTailsInto(c.scrut(), valid, grew, shadow);
+      for (Alt a : c.alts()) {
+        Set<String> arm = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          arm.add(b.id().key());
+        }
+        collectSeqTailsInto(a.rhs(), valid, grew, arm);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> inner = new HashSet<>(shadow);
+          inner.add(b.binder().id().key());
+          for (Binder a : cl.args()) {
+            inner.add(a.id().key());
+          }
+          collectSeqTailsInto(cl.body(), valid, grew, inner);
+        }
+      }
+      collectSeqTailsInto(l.body(), valid, grew, shadow);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectSeqTailsInto(t.body(), valid, grew, shadow);
+    }
   }
 
   /**
