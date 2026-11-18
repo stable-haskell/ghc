@@ -152,6 +152,17 @@ public final class SourceDriver {
       "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields");
 
   /**
+   * W30 full {@code -O2} cross-module unfolding and specialization passes,
+   * appended immediately after {@link #FRONTEND_COTUNE_FLAGS} when the
+   * frontend runs co-tuned at {@code -O2} ({@code -fexpose-all-unfoldings}
+   * for small-combinator cross-module unfoldings, {@code
+   * -fspecialise-aggressively} for forced specialization). Never emitted
+   * at {@code -O0}/{@code -O1} or when co-tuning is opted out.
+   */
+  public static final java.util.List<String> FRONTEND_O2_UNFOLDING_FLAGS = java.util.List.of(
+      "-fexpose-all-unfoldings", "-fspecialise-aggressively");
+
+  /**
    * Env override for selective frontend co-tuning: {@code =1} enables,
    * {@code =0} disables (the {@code --no-frontend-cotune} spelling at
    * the CLI level). An explicit CLI flag wins over the environment;

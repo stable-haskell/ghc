@@ -19,6 +19,10 @@ GHC 9.14 source in dependency order before the jar rebuild, and
 (schema-2 safe: `profile` is a free-form string map), and the JSON
 summary. Without either flag the refresh stays a fast bytecode-only
 rebuild with byte-identical behavior.
+
+Wave 30F: `--o2-unfoldings` selects the Hadrian-equivalent `-O2`
+cross-module unfolding set for `--reexport-docs` and records the full
+`-O2 ...` `frontend_flags` the same way.
 """
 from __future__ import annotations
 
@@ -52,6 +56,19 @@ FRONTEND_OPT = "-O1"
 FRONTEND_COTUNE_FLAGS = ("-fdicts-strict", "-fspec-constr", "-flate-dmd-anal")
 FRONTEND_FLAGS = (FRONTEND_OPT, *FRONTEND_COTUNE_FLAGS)
 
+#: Wave 30F: full ``-O2`` cross-module unfolding and specialization passes
+#: recorded for ``--o2-unfoldings`` boot-doc re-exports, mirroring
+#: ``SourceDriver.FRONTEND_O2_UNFOLDING_FLAGS`` (plus the W25 small-strict
+#: field unboxing the Python-side co-tuning tuple otherwise lacks).
+#: ``frontend_flags(cotune, o2_unfoldings=True)`` returns the full
+#: ``-O2`` set verbatim.
+FRONTEND_O2_OPT = "-O2"
+FRONTEND_O2_UNFOLDING_FLAGS = (
+    "-funbox-small-strict-fields",
+    "-fexpose-all-unfoldings",
+    "-fspecialise-aggressively",
+)
+
 #: Pinned GHC 9.14 oracle for doc re-export (same default as the Makefile
 #: ``PINNED_GHC``). Only consulted for ``--reexport-docs``.
 PINNED_GHC_ENV = "PINNED_GHC"
@@ -66,14 +83,21 @@ GHC_ROOT_ENV = "GHC_JVM_GHC_ROOT"
 GHC_LIB_DIRS = ("libraries/ghc-internal", "libraries/ghc-bignum", "libraries/base")
 
 
-def frontend_flags(cotune: bool) -> list[str]:
+def frontend_flags(cotune: bool, *, o2_unfoldings: bool = False) -> list[str]:
     """Effective frontend flag list: ``-O1`` plus the co-tuning passes.
 
     Mirrors the ``SourceDriver --frontend-cotune`` contract (and the
     ``compile_adapters.FRONTEND_COTUNE_FLAGS`` mirror): plain ``-O1``
     unless opted in, ``-O1 -fdicts-strict -fspec-constr -flate-dmd-anal``
     with ``--frontend-cotune``.
+
+    Wave 30F: with ``o2_unfoldings`` (``--o2-unfoldings``) the full
+    Hadrian-equivalent ``-O2`` cross-module unfolding set is returned
+    verbatim, regardless of ``cotune``. The default (``o2_unfoldings``
+    unset) is byte-identical to the historical one-argument behavior.
     """
+    if o2_unfoldings:
+        return [FRONTEND_O2_OPT, *FRONTEND_COTUNE_FLAGS, *FRONTEND_O2_UNFOLDING_FLAGS]
     return [FRONTEND_OPT, *(FRONTEND_COTUNE_FLAGS if cotune else ())]
 
 
@@ -173,10 +197,12 @@ def reexport_docs(
     ghc_root: Path,
     cotune: bool,
     log_dir: Path,
+    o2_unfoldings: bool = False,
 ) -> dict[str, str]:
     """Re-export every boot doc from pinned GHC 9.14 source in dependency
-    (index) order with ``-O1`` plus the co-tuning passes when ``cotune``."""
-    flags = frontend_flags(cotune)
+    (index) order with ``-O1`` plus the co-tuning passes when ``cotune``,
+    or the full ``-O2`` unfolding set when ``o2_unfoldings``."""
+    flags = frontend_flags(cotune, o2_unfoldings=o2_unfoldings)
     replaced: dict[str, str] = {}
     for doc in docs:
         source, srcdir = resolve_doc_source(ghc_root, doc)
@@ -245,6 +271,7 @@ def refresh(
     frontend_cotune: bool = False,
     ghc: str | None = None,
     ghc_root: str | None = None,
+    o2_unfoldings: bool = False,
 ) -> dict[str, object]:
     build_root = repo_root / ".build"
     boot_dir = build_root / "boot-archive"
@@ -285,7 +312,12 @@ def refresh(
         log_dir = boot_dir / "reexport-logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         new_hashes = reexport_docs(
-            docs, ghc_exe=ghc_exe, ghc_root=root, cotune=frontend_cotune, log_dir=log_dir
+            docs,
+            ghc_exe=ghc_exe,
+            ghc_root=root,
+            cotune=frontend_cotune,
+            log_dir=log_dir,
+            o2_unfoldings=o2_unfoldings,
         )
         by_name = {Path(e["path"]).name: e for e in index_obj["docs"]}
         for name, sha in new_hashes.items():
@@ -299,7 +331,9 @@ def refresh(
     # manifest profile only when declared; the legacy path records
     # nothing and stays byte-identical.
     recorded_flags: list[str] | None = (
-        frontend_flags(frontend_cotune) if (reexport_docs_flag or frontend_cotune) else None
+        frontend_flags(frontend_cotune, o2_unfoldings=o2_unfoldings)
+        if (reexport_docs_flag or frontend_cotune or o2_unfoldings)
+        else None
     )
 
     java_bin = find_java()
@@ -516,6 +550,17 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--o2-unfoldings",
+        action="store_true",
+        help=(
+            "Re-export/declare boot docs with the Hadrian-equivalent -O2 "
+            "cross-module unfolding set (-O2 plus the co-tuning passes, "
+            "-funbox-small-strict-fields, -fexpose-all-unfoldings and "
+            "-fspecialise-aggressively) and record frontend_flags in "
+            "producer-evidence.txt, the manifest profile, and the summary."
+        ),
+    )
+    parser.add_argument(
         "--ghc",
         default=None,
         help="Pinned GHC 9.14 oracle for --reexport-docs (default $PINNED_GHC).",
@@ -533,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         frontend_cotune=args.frontend_cotune,
         ghc=args.ghc,
         ghc_root=args.ghc_root,
+        o2_unfoldings=args.o2_unfoldings,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0

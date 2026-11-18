@@ -100,7 +100,11 @@ public final class SourceCompile {
    * selective passes ({@code -fdicts-strict}, {@code -fspec-constr},
    * {@code -flate-dmd-anal}, {@code -funbox-small-strict-fields}) are
    * appended right after {@code opt}, keeping the default ({@code false})
-   * argv byte-identical to the plain form above.
+   * argv byte-identical to the plain form above. W30: at {@code -O2} the
+   * full cross-module unfolding passes ({@link
+   * SourceDriver#FRONTEND_O2_UNFOLDING_FLAGS}) follow immediately after
+   * the co-tuning passes; with {@code frontendCotune} false (opt-out)
+   * neither set is emitted at any opt level.
    */
   public static List<String> frontendArgv(
       Resources resources,
@@ -116,6 +120,9 @@ public final class SourceCompile {
     argv.add(opt);
     if (frontendCotune) {
       argv.addAll(SourceDriver.FRONTEND_COTUNE_FLAGS);
+      if ("-O2".equals(opt)) {
+        argv.addAll(SourceDriver.FRONTEND_O2_UNFOLDING_FLAGS);
+      }
     }
     argv.add("-no-link");
     argv.add("-outputdir");

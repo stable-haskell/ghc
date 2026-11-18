@@ -156,6 +156,13 @@ frontendCotuneFlags :: [String]
 frontendCotuneFlags =
   ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields"]
 
+-- | W30 full @-O2@ cross-module unfolding and specialization passes,
+-- appended immediately after 'frontendCotuneFlags' when the frontend
+-- runs co-tuned at @-O2@. Byte-identical to
+-- 'SourceDriver.FRONTEND_O2_UNFOLDING_FLAGS'.
+frontendO2UnfoldingFlags :: [String]
+frontendO2UnfoldingFlags = ["-fexpose-all-unfoldings", "-fspecialise-aggressively"]
+
 -- | Whether the frontend receives the co-tuning passes: an explicit
 -- CLI choice wins; otherwise the default is level-gated (on at
 -- @-O1@/@-O2@, never at @-O0@).
@@ -688,6 +695,8 @@ buildSpec repo opts = do
               , petjExtraFrontendArgs =
                   (if optCpp opts then ["-cpp"] else []) ++ optExtraArgs opts
                     ++ (if effectiveFrontendCotune opts then frontendCotuneFlags else [])
+                    ++ (if effectiveFrontendCotune opts && optLevel opts == "-O2"
+                        then frontendO2UnfoldingFlags else [])
               })
 
 -- | Report a fatal diagnostic and exit non-zero.
