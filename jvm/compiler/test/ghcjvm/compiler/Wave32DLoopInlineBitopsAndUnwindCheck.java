@@ -196,33 +196,38 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
       f.leaveBoundedTail();
       check("w32d: release caps at TAIL_BUDGET", cap.tailBudget == Capability.TAIL_BUDGET,
           "budget=" + cap.tailBudget);
-      // Disabled mode: the release is a no-op, grants still debit.
-      String saved = savedProp("ghcjvm.rts.releaseBoundedTail");
-      System.setProperty("ghcjvm.rts.releaseBoundedTail", "false");
-      try {
-        cap.tailBudget = Capability.TAIL_BUDGET;
-        f.fuel = 1_000_000L;
-        for (int i = 0; i < 3; i++) {
-          if (!f.tryEnterBoundedTail()) {
-            check("w32d: disabled mode still grants", false, "iter=" + i);
-            return;
+      // Disabled mode (default runtime; fastRuntime folds the startup constant):
+      // the release is a no-op, grants still debit.
+      if (!Boolean.getBoolean("ghcjvm.fastRuntime")) {
+        String saved = savedProp("ghcjvm.rts.releaseBoundedTail");
+        System.setProperty("ghcjvm.rts.releaseBoundedTail", "false");
+        Fiber.refreshReleaseBoundedTailFlag();
+        try {
+          cap.tailBudget = Capability.TAIL_BUDGET;
+          f.fuel = 1_000_000L;
+          for (int i = 0; i < 3; i++) {
+            if (!f.tryEnterBoundedTail()) {
+              check("w32d: disabled mode still grants", false, "iter=" + i);
+              return;
+            }
           }
+          for (int i = 0; i < 3; i++) {
+            f.leaveBoundedTail();
+          }
+          check("w32d: disabled release is a no-op",
+              cap.tailBudget == Capability.TAIL_BUDGET - 3,
+              "budget=" + cap.tailBudget);
+        } finally {
+          restoreProp("ghcjvm.rts.releaseBoundedTail", saved);
+          Fiber.refreshReleaseBoundedTailFlag();
         }
+        // Re-enabled: the same grants refund again.
         for (int i = 0; i < 3; i++) {
           f.leaveBoundedTail();
         }
-        check("w32d: disabled release is a no-op",
-            cap.tailBudget == Capability.TAIL_BUDGET - 3,
+        check("w32d: re-enabled release refunds", cap.tailBudget == Capability.TAIL_BUDGET,
             "budget=" + cap.tailBudget);
-      } finally {
-        restoreProp("ghcjvm.rts.releaseBoundedTail", saved);
       }
-      // Re-enabled: the same grants refund again.
-      for (int i = 0; i < 3; i++) {
-        f.leaveBoundedTail();
-      }
-      check("w32d: re-enabled release refunds", cap.tailBudget == Capability.TAIL_BUDGET,
-          "budget=" + cap.tailBudget);
       // Deep mutual tail recursion still bounces cleanly at TAIL_BUDGET
       // with zero StackOverflowError after the budget drains.
       Fiber g = scheduledFiber();

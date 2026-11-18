@@ -2826,18 +2826,35 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 32D: startup-folded constant under {@code -Dghcjvm.fastRuntime=true}
+   * (unless {@code -Dghcjvm.rts.releaseBoundedTail=false} was passed at JVM
+   * startup), paired with {@link #releaseBoundedTailFlag} so default-mode
+   * tests can toggle via {@link #refreshReleaseBoundedTailFlag()} with zero
+   * {@code System.getProperty} lookup on the hot return path.
+   */
+  private static final boolean FAST_RELEASE_BOUNDED_TAIL =
+      Boolean.getBoolean("ghcjvm.fastRuntime")
+          && !"false".equalsIgnoreCase(System.getProperty("ghcjvm.rts.releaseBoundedTail"));
+
+  private static volatile boolean releaseBoundedTailFlag =
+      Boolean.parseBoolean(System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"));
+
+  /** Re-syncs {@link #releaseBoundedTailFlag} from system properties (test hook). */
+  public static void refreshReleaseBoundedTailFlag() {
+    releaseBoundedTailFlag =
+        Boolean.parseBoolean(System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"));
+  }
+
+  /**
    * Wave 32D: releases one {@link #tryEnterBoundedTail} grant when the Java
    * callee frame that consumed it returns. Live Java tail depth fell by one,
    * so the budget unit is refunded; {@code fuel} stays debited so yield,
-   * preemption, and inbox-drain cadence are exactly preserved. A live
-   * property read (not a folded constant) so tests can verify both modes;
-   * when disabled this is a no-op. Never drives the budget above {@link
-   * Capability#TAIL_BUDGET} (covers grant-free leaf links that share the
-   * release emission).
+   * preemption, and inbox-drain cadence are exactly preserved. Never drives
+   * the budget above {@link Capability#TAIL_BUDGET} (covers grant-free leaf
+   * links that share the release emission).
    */
   public void leaveBoundedTail() {
-    if (!Boolean.parseBoolean(
-        System.getProperty("ghcjvm.rts.releaseBoundedTail", "true"))) {
+    if (!FAST_RELEASE_BOUNDED_TAIL && !releaseBoundedTailFlag) {
       return;
     }
     Capability c = mountedCap;
