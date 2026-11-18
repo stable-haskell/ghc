@@ -61,6 +61,9 @@ data LlvmModule = LlvmModule
   , modGlobals    :: ![LlvmGlobal] -- ^ globals in emission order
   , modAliases    :: ![LlvmAlias]  -- ^ aliases in emission order
   , modFuncs      :: ![LlvmFunc]   -- ^ functions in emission order
+  , modThinLtoSummary :: !Bool     -- ^ emit @GLOBALVAL_SUMMARY_BLOCK@ (20)
+                                   -- for ThinLTO (@VERSION = 9@, readable
+                                   -- by LLVM 16..21)
   } deriving (Eq, Show)
 
 -- ---------------------------------------------------------------------------
@@ -153,6 +156,8 @@ data LlvmAttr
   | ASpeculatable
   | ANosync
   | ANoCallback
+  | AZeroExt -- ^ @zeroext@ (caller-extends ABI marker on small-int params)
+  | ASignExt -- ^ @signext@ (caller-extends ABI marker on small-int params)
   deriving (Eq, Ord, Show)
 
 -- ---------------------------------------------------------------------------
@@ -196,7 +201,9 @@ data LlvmFunc = LlvmFunc
   , funSection     :: !(Maybe String)
   , funAlign       :: !(Maybe Int) -- ^ alignment in bytes
   , funUnnamedAddr :: !UnnamedAddr
-  , funPrefixData  :: !(Maybe LlvmConst) -- ^ tables-next-to-code prefix data
+  , funPrefixData  :: !(Maybe (LlvmType, LlvmConst)) -- ^ tables-next-to-code
+                                   -- prefix data with its explicit type
+                                   -- (constants are typeless)
   , funBody        :: !(Maybe [LlvmBlock])
   } deriving (Eq, Show)
 
@@ -231,6 +238,7 @@ data LlvmConst
   | ConstBitCast !LlvmType !LlvmConst    -- ^ @bitcast (src to dest)@
   | ConstPtrToInt !LlvmType !LlvmConst   -- ^ @ptrtoint (ptr to iN)@
   | ConstIntToPtr !LlvmType !LlvmConst   -- ^ @inttoptr (iN to destptrty)@
+  | ConstTrunc !LlvmType !LlvmConst      -- ^ @trunc (x to iN)@ (e.g. label-difference offsets)
   | ConstGep !Bool !LlvmType !LlvmConst ![LlvmConst] -- ^ inbounds, srcelemty, base, idxs
   | ConstAdd !LlvmConst !LlvmConst   -- ^ constant @add@
   | ConstSub !LlvmConst !LlvmConst   -- ^ constant @sub@
@@ -245,7 +253,12 @@ data LlvmValue
   = ValArg !Int      -- ^ function argument (0-based)
   | ValTmp !Int      -- ^ Nth result-producing instruction (0-based, function-wide)
   | ValGlobal !String -- ^ module global \/ function \/ alias by name
-  | ValConst !LlvmConst -- ^ constant
+  | ValConst !LlvmConst -- ^ constant (null-like forms take the site type)
+  | ValConstTy !LlvmType !LlvmConst
+      -- ^ null-like constant (@undef@, @null@, @poison@,
+      -- @zeroinitializer@) with its explicit type ascription, for
+      -- operand positions that carry no expected type (e.g. the stored
+      -- value of @store undef, ...@ or @cmpxchg@ comparands)
   deriving (Eq, Ord, Show)
 
 -- ---------------------------------------------------------------------------

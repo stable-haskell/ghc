@@ -345,6 +345,7 @@ modA = LlvmModule
       , fArith, fLoop, fSwitch, fMemops, fAtomics, fMulti, fVec
       , fFast, fCaller, fGhc, fTail, fMemset, fWeak, fPriv
       ]
+  , modThinLtoSummary = False
   }
   where
     struct3366 = TyStruct False [i64, i64, dbl]
@@ -505,7 +506,7 @@ fCaller = (funcDef "f8c" CCC i64 [(i64, [])] [ANounwind]
         [ValTmp 0, c1 0] []
     , IRet (Just (i64, ValTmp 1))
     ]])
-  { funPrefixData = Just (ConstInt i64 57005) }
+  { funPrefixData = Just (i64, ConstInt i64 57005) }
 
 -- | ghccc self tail-jump with six register parameters.
 fGhc :: LlvmFunc
@@ -574,6 +575,7 @@ modB = LlvmModule
       , funcDef "main" CCC i32 [] []
           [LlvmBlock "entry" [IRet (Just (i32, c32 42))]]
       ]
+  , modThinLtoSummary = False
   }
 
 -- | Stdout test via @puts@.
@@ -599,6 +601,7 @@ modC = LlvmModule
             , IRet (Just (i32, c32 0))
             ]]
       ]
+  , modThinLtoSummary = False
   }
 
 -- | ghccc mutual musttail state machine: ping/pong count up to 7,
@@ -611,6 +614,7 @@ modD = LlvmModule
   , modGlobals = []
   , modAliases = []
   , modFuncs = [ping, pong, mainD]
+  , modThinLtoSummary = False
   }
   where
     six = replicate 6 i64
@@ -652,6 +656,44 @@ modD = LlvmModule
         , ICast CTrunc (ValTmp 0) i32
         , IRet (Just (i32, ValTmp 1))
         ]]
+
+-- | ThinLTO summary module: a global with an initializer referencing
+-- another global, an alias, and a caller/callee pair so the summary
+-- reference lists are non-trivial.
+modE :: LlvmModule
+modE = LlvmModule
+  { modTriple = "arm64-apple-macosx14.0.0"
+  , modDataLayout = ""
+  , modSourceFile = "thinlto"
+  , modGlobals =
+      [ LlvmGlobal "e_counter" LInternal VDefault False i64
+          (Just (ConstInt i64 0)) Nothing (Just 8) UANone []
+      , LlvmGlobal "e_seed" LInternal VDefault True i64
+          (Just (ConstAdd
+                  (ConstPtrToInt i64 (ConstGlobalAddr "e_counter"))
+                  (ConstInt i64 7)))
+          Nothing (Just 8) UANone []
+      ]
+  , modAliases =
+      [ LlvmAlias "e_counter_alias" LInternal VDefault i64
+          "e_counter" UANone
+      ]
+  , modFuncs =
+      [ funcDef "e_add" CCC i64 [(i64, [])] []
+          [LlvmBlock "entry"
+            [ IBinop BAdd [] i64 (ValArg 0) (c64 1)
+            , IRet (Just (i64, ValTmp 0))
+            ]]
+      , funcDef "main" CCC i32 [] []
+          [LlvmBlock "entry"
+            [ ICall TailNone CCC (TyFun i64 [i64] False)
+                (ValGlobal "e_add") [c64 41] []
+            , ICast CTrunc (ValTmp 0) i32
+            , IRet (Just (i32, ValTmp 1))
+            ]]
+      ]
+  , modThinLtoSummary = True
+  }
 
 -- ---------------------------------------------------------------------------
 -- * External oracles and entry point
@@ -772,10 +814,12 @@ main = do
   b <- checkModule llvm21 llvm16 "modB" modB False
   c <- checkModule llvm21 llvm16 "modC" modC False
   d <- checkModule llvm21 llvm16 "modD" modD False
+  e <- checkModule llvm21 llvm16 "modE" modE False
   bRun <- checkExit clangBin "modB" 42
   bStrip <- checkDeadStrip nmBin "modB" "dead_helper"
   cRun <- checkStdout clangBin "modC" "llvm-bitcode-ok\n"
   dRun <- checkExit clangBin "modD" 21
-  let ok = and (unit ++ [a, b, c, d, bRun, bStrip, cRun, dRun])
+  eRun <- checkExit clangBin "modE" 42
+  let ok = and (unit ++ [a, b, c, d, e, bRun, bStrip, cRun, dRun, eRun])
   putStrLn (if ok then "ALL CHECKS PASSED" else "CHECKS FAILED")
   unless ok exitFailure

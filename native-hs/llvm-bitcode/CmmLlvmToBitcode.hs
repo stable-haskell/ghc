@@ -1,0 +1,1001 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
+-- | Direct Cmm-to-LLVM-bitcode lowering (Slice A2).
+--
+-- This module replaces the @GHC.CmmToLlvm.Ppr@ / @GHC.Llvm.Ppr@ textual
+-- path and the @llvm-as@ subprocess: it runs GHC 9.14's in-memory
+-- producers ('GHC.CmmToLlvm.Data.genLlvmData' and
+-- 'GHC.CmmToLlvm.CodeGen.genLlvmProc') inside 'GHC.CmmToLlvm.Base.LlvmM'
+-- with a @\/dev\/null@ sink for the textual render, then lowers the
+-- resulting @GHC.Llvm@ syntax trees to 'LlvmBitcodeAst.LlvmModule' and
+-- serializes deterministic @.bc@ bytes with
+-- 'LlvmBitcodeWriter.encodeModule'.
+--
+-- Deliberately dropped (conservative-correct, documented):
+--
+-- * TBAA and instruction metadata ('MExpr' wrappers and @!llvm.module.flags@):
+--   dropping metadata only loses optimization hints, never correctness.
+--
+-- * @GHC.Llvm@ type aliases (@%name = type ...@): dead in the
+--   opaque-pointer world; every 'LMPointer' collapses to 'TyPtr'.
+--
+-- Loud failures (never triggered by GHC 9.14's own 'CodeGen', verified
+-- by source inspection): 'Malloc', 'Asm', 'CallM', @x86_fp80@/@fp128@
+-- floats, and callees that are neither global functions nor local
+-- function pointers (mirroring GHC's own @ppCall@, which accepts
+-- exactly those two shapes). Landing pads, invokes and resumes do
+-- not exist in 'GHC.Llvm.Syntax' at all.
+module CmmLlvmToBitcode
+  ( cmmStreamToBitcode
+  , cmmStreamToBitcodeThin
+  , writeCmmBitcode
+  , bitcodeSummary
+  ) where
+
+import LlvmBitcodeAst
+import LlvmBitcodeWriter (encodeModule)
+
+import Control.Monad (forM, forM_)
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.Writer.Strict (WriterT, runWriterT, tell)
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
+import Data.Word (Word64)
+import System.IO (IOMode (WriteMode), hClose, openBinaryFile)
+
+import qualified GHC.Cmm as C
+import GHC.Cmm.CLabel (CLabel, externallyVisibleCLabel)
+import GHC.Cmm.Dataflow.Label (mapLookup)
+import GHC.Cmm.Type (cIntWidth, widthInBits)
+import GHC.CmmToLlvm.Base
+  ( LlvmM, runLlvm, ghcInternalFunctions, generateExternDecls
+  , aliasify, funInsert, llvmFunTy, llvmFunSig, llvmFunArgs
+  , llvmFunSection, llvmStdFunAttrs, strCLabel_llvm
+  , getConfig, getPlatform, liftUDSMT
+  , setUniqMeta, getMetaUniqueId, withClearVars, getUsedVars
+  , LiveGlobalRegUses
+  )
+import GHC.CmmToLlvm.CodeGen (genLlvmProc)
+import GHC.CmmToLlvm.Config
+  ( LlvmCgConfig (..), LlvmConfig (..), LlvmTarget (..))
+import GHC.CmmToLlvm.Data (genLlvmData, genData)
+import GHC.CmmToLlvm.Regs (stgTBAA)
+import GHC.Utils.Panic (panic)
+import GHC.CmmToLlvm.Version (supportedLlvmVersionLowerBound)
+import qualified GHC.Data.Stream as Stream
+import GHC.Data.FastString (unpackFS)
+import GHC.Platform (Platform, platformWordSizeInBytes)
+import GHC.StgToCmm.CgUtils (CgStream, fixStgRegisters)
+import GHC.Types.Unique (Unique, getKey, getUnique)
+import GHC.Types.Unique.DSM (DUniqSupply)
+import GHC.Utils.BufHandle (bFlush, newBufHandle)
+import GHC.Utils.Logger (Logger)
+import qualified GHC.Llvm as G
+
+-- ---------------------------------------------------------------------------
+-- * Entry points
+-- ---------------------------------------------------------------------------
+
+-- | Run GHC's in-memory LLVM producers over a 'RawCmmGroup' stream and
+-- lower the result to a bitcode AST plus deterministic @.bc@ bytes.
+-- The stream's return value is preserved. No @.ll@ text is produced
+-- and no external tool is spawned. The ThinLTO summary block is off.
+cmmStreamToBitcode
+  :: String -> Logger -> LlvmCgConfig -> DUniqSupply
+  -> CgStream C.RawCmmGroup a
+  -> IO (a, LlvmModule, ByteString)
+cmmStreamToBitcode = cmmStreamToBitcodeThin False
+
+-- | Like 'cmmStreamToBitcode' with an explicit ThinLTO summary switch.
+-- The 'String' is the module label recorded as the bitcode
+-- @SOURCE_FILENAME@. It must be non-empty whenever the ThinLTO
+-- summary is on: LLVM readers only register the module in the summary
+-- index when a source filename is present, and a missing registration
+-- crashes @llvm-dis@/@opt@ in @getThisModule@. The label is the GHC
+-- module name (not an absolute path), keeping emission deterministic.
+cmmStreamToBitcodeThin
+  :: Bool -> String -> Logger -> LlvmCgConfig -> DUniqSupply
+  -> CgStream C.RawCmmGroup a -> IO (a, LlvmModule, ByteString)
+cmmStreamToBitcodeThin thin srcLabel logger cfg dus stream = do
+  h <- openBinaryFile "/dev/null" WriteMode
+  bufh <- newBufHandle h
+  let ver = fromMaybe supportedLlvmVersionLowerBound (llvmCgLlvmVersion cfg)
+  ((r, shells, datas, extGlobals, usedVars), _dus') <-
+    runLlvm logger cfg ver bufh dus $ do
+      ghcInternalFunctions
+      seedTbaaMeta
+      -- Collect structured declarations (never rendered: the BufHandle
+      -- points at @/dev/null@ and 'renderLlvm' output is discarded).
+      (r, (shells, datas)) <-
+        runWriterT (Stream.consume stream (lift . liftUDSMT) collectGroup)
+      -- Extern declarations and @llvm.used@ roots, after every group
+      -- so forward references resolve against all definitions,
+      -- exactly like 'llvmCodeGen''.
+      (extGlobals, _extTys) <- generateExternDecls
+      usedVars <- getUsedVars
+      return (r, shells, datas, extGlobals, usedVars)
+  bFlush bufh
+  hClose h
+  let modul = lowerModule (llvmCgPlatform cfg) cfg thin srcLabel datas shells
+                extGlobals usedVars
+  let bs = encodeModule modul
+  return (r, modul, bs)
+
+-- | Like 'cmmStreamToBitcodeThin' but also writes the @.bc@ file.
+writeCmmBitcode
+  :: FilePath -> Bool -> String -> Logger -> LlvmCgConfig -> DUniqSupply
+  -> CgStream C.RawCmmGroup a -> IO (a, LlvmModule, ByteString)
+writeCmmBitcode path thin srcLabel logger cfg dus stream = do
+  (r, modul, bs) <- cmmStreamToBitcodeThin thin srcLabel logger cfg dus stream
+  BS.writeFile path bs
+  return (r, modul, bs)
+
+-- | One-line-per-item summary for @-ddump-bitcode@: byte size and
+-- symbol/block inventories. Pure and deterministic.
+bitcodeSummary :: LlvmModule -> ByteString -> String
+bitcodeSummary m bs = unlines (hdr : map funcLine (modFuncs m))
+  where
+    ndef = length [ f | f <- modFuncs m, funBody f /= Nothing ]
+    hdr = "bitcode " ++ show (BS.length bs) ++ " bytes;"
+      ++ " globals " ++ show (length (modGlobals m))
+      ++ " aliases " ++ show (length (modAliases m))
+      ++ " functions " ++ show (length (modFuncs m))
+      ++ " defined " ++ show ndef
+      ++ (if modThinLtoSummary m then " thinlto" else "")
+    funcLine f =
+      " func " ++ funName f ++ " "
+        ++ show (maybe 0 length (funBody f)) ++ " blocks "
+        ++ show (sum (map (length . blockInsts) (maybe [] id (funBody f))))
+        ++ " insts"
+
+-- ---------------------------------------------------------------------------
+-- * Collection inside LlvmM (mirrors llvmGroupLlvmGens/cmmDataLlvmGens)
+-- ---------------------------------------------------------------------------
+
+-- | Writer accumulation: lowered procedure shells plus raw data chunks
+-- (globals with their type-alias lists, kept for forward-declaration
+-- types such as intrinsics).
+type Collect = ([ProcShell], [([G.LMGlobal], [G.LlvmType])])
+
+-- | Shell of one procedure: everything needing 'LlvmM' is resolved;
+-- body lowering is pure (see 'lowerProc').
+data ProcShell = ProcShell
+  { psName    :: !String
+  , psLink    :: !G.LlvmLinkageType
+  , psDecl    :: !G.LlvmFunctionDecl
+  , psArgNames :: ![String]
+  , psSection :: !(Maybe String)
+  , psAlign   :: !(Maybe Int)
+  , psPrefix  :: !(Maybe (G.LlvmType, G.LlvmStatic))
+  , psBlocks  :: ![C.GenBasicBlock G.LlvmStatement]
+  }
+
+-- | Consume one 'RawCmmGroup', running the real producers and keeping
+-- their structured output.
+collectGroup :: C.RawCmmGroup -> WriterT Collect LlvmM ()
+collectGroup group = do
+  -- Register procedure entry types first so intra-module forward
+  -- references resolve, exactly like 'llvmGroupLlvmGens'.
+  let split (C.CmmData s d) = return (Just (s, d))
+      split (C.CmmProc h entry live g) = do
+        let lbl = case mapLookup (C.g_entry g) h of
+                    Just (C.CmmStaticsRaw infoLbl _) -> infoLbl
+                    _ -> entry
+        lml <- strCLabel_llvm lbl
+        funInsert lml =<< llvmFunTy live
+        return Nothing
+  cdata <- lift (fmap catMaybes (mapM split group))
+  -- Data chunks (info tables, closures, strings).
+  forM_ cdata $ \(s, d) -> do
+    (gs, ts) <- lift (genLlvmData (s, d))
+    lift $ forM_ gs $ \(G.LMGlobal v _) -> case v of
+      G.LMGlobalVar l ty _ _ _ _ -> funInsert l ty
+      _ -> return ()
+    gs' <- lift (concat <$> mapM aliasify gs)
+    tell ([], [(gs', ts)])
+  -- Procedures (with STG register fixing, like 'cmmLlvmGen').
+  platform <- lift getPlatform
+  forM_ group $ \decl -> case decl of
+    C.CmmProc _ _ _ _ -> do
+      let fixed = fixStgRegisters platform decl
+      llvmBC <- lift (withClearVars (genLlvmProc fixed))
+      forM_ llvmBC $ \bdecl -> case bdecl of
+        C.CmmProc minfo entry live (C.ListGraph blks) -> do
+          shell <- lift (lowerProcShell minfo entry live blks)
+          tell ([shell], [])
+        C.CmmData _ lmdatas ->
+          -- Forward-declaration tops (intrinsics, foreign callees).
+          tell ([], lmdatas)
+    _ -> return ()
+
+-- | Resolve everything 'LlvmM'-bound for one procedure: name, linkage,
+-- signature, argument names, section, alignment and prefix data.
+lowerProcShell
+  :: Maybe C.RawCmmStatics -> CLabel -> LiveGlobalRegUses
+  -> [C.GenBasicBlock G.LlvmStatement] -> LlvmM ProcShell
+lowerProcShell minfo entry live blks = do
+  cfg <- getConfig
+  platform <- getPlatform
+  let lbl = case minfo of
+              Nothing -> entry
+              Just (C.CmmStaticsRaw infoLbl _) -> infoLbl
+      link = if externallyVisibleCLabel lbl
+             then G.ExternallyVisible else G.Internal
+  name <- strCLabel_llvm lbl
+  decl <- llvmFunSig live lbl link
+  let argVars = llvmFunArgs platform live
+  argNames <- forM argVars $ \v -> case v of
+    G.LMNLocalVar n _ -> return (unpackFS n)
+    _ -> die ("llvmFunArgs returned a non-local var")
+  let sect = fmap unpackFS (llvmFunSection cfg (G.decName decl))
+  prefix <- case minfo of
+    Nothing -> return Nothing
+    Just (C.CmmStaticsRaw _ statics) -> do
+      ss <- mapM genData statics
+      let ty = G.LMStruct (map G.getStatType ss)
+      -- Comment statics cannot occur here ('genData' never makes
+      -- them); drop defensively rather than crashing the whole unit.
+      return (Just (ty, G.LMStaticStruc (filterComments ss) ty))
+  return ProcShell
+    { psName = unpackFS name
+    , psLink = link
+    , psDecl = decl
+    , psArgNames = argNames
+    , psSection = sect
+    , psAlign = Just (platformWordSizeInBytes platform)
+    , psPrefix = prefix
+    , psBlocks = blks
+    }
+
+-- | Populate the TBAA metadata environment so 'genLoad'/'genStore'
+-- (which look up per-unique metadata ids) do not fail. The nodes
+-- themselves are never rendered: metadata is dropped on lowering.
+seedTbaaMeta :: LlvmM ()
+seedTbaaMeta = forM_ stgTBAA $ \(u, _name, _parent) -> do
+  i <- getMetaUniqueId
+  setUniqMeta u i
+
+-- | Drop comment statics from aggregates (never produced by 'genData',
+-- filtered defensively so a stray comment cannot shift indices).
+filterComments :: [G.LlvmStatic] -> [G.LlvmStatic]
+filterComments = filter (not . isComment)
+  where
+    isComment (G.LMComment _) = True
+    isComment _ = False
+
+-- | Fail loudly with a namespaced message. Lowering bugs must never
+-- silently emit corrupt bitcode.
+die :: String -> a
+die msg = panic ("CmmLlvmToBitcode: " ++ msg)
+
+-- ---------------------------------------------------------------------------
+-- * Pure module lowering
+-- ---------------------------------------------------------------------------
+
+-- | Assemble the output module. Data globals keep stream order, then
+-- extern declarations, then the synthesized @llvm.used@ root; aliases
+-- follow the same order; functions are the five GHC internal
+-- declarations, forward-declared callees, then procedure bodies.
+lowerModule
+  :: Platform -> LlvmCgConfig -> Bool -> String
+  -> [([G.LMGlobal], [G.LlvmType])]
+  -> [ProcShell] -> [G.LMGlobal] -> [G.LlvmVar]
+  -> LlvmModule
+lowerModule platform cfg thin srcLabel datas shells extGlobals usedVars =
+  LlvmModule
+    { modTriple = llvmCgLlvmTarget cfg
+    , modDataLayout = layoutFor (llvmCgLlvmTarget cfg) (llvmCgLlvmConfig cfg)
+    , modSourceFile = srcLabel
+    , modGlobals = dataGlobals ++ extLowered ++ usedGlobal
+    , modAliases = dataAliases ++ procAliases
+    , modFuncs = internalDecls platform ++ fwdDecls ++ procFuncs
+    , modThinLtoSummary = thin
+    }
+  where
+    garbage = llvmCgFillUndefWithGarbage cfg
+    (dataGlobals, dataAliases) =
+      splitEithers (map (lowerDataGlobal garbage) (concatMap fst datas))
+    fwdDecls = concatMap (mapMaybe lowerFwdType . snd) datas
+    (procFuncs, procAliases) = unzip (map (lowerProc garbage) shells)
+    extLowered = map (lowerExtern garbage) extGlobals
+    usedGlobal = maybe [] (: []) (lowerUsedVars usedVars)
+
+-- | Data layout for the target triple, mirroring 'llvmHeader'.
+layoutFor :: String -> LlvmConfig -> String
+layoutFor target config =
+  case lookup target (llvmTargets config) of
+    Just t -> lDataLayout t
+    Nothing -> die ("no LLVM data layout for target " ++ show target)
+
+-- | The five declarations 'ghcInternalFunctions' inserts into every
+-- GHC-produced module (C library helpers plus @newSpark@). They are
+-- rendered to @/dev/null@ during collection, so re-emit them here.
+internalDecls :: Platform -> [LlvmFunc]
+internalDecls platform =
+  [ decl "memcmp" cint [ptr, ptr, word]
+  , decl "memcpy" ptr [ptr, ptr, word]
+  , decl "memmove" ptr [ptr, ptr, word]
+  , decl "memset" ptr [ptr, word, word]
+  , decl "newSpark" word [ptr, ptr]
+  ]
+  where
+    word = TyInt (platformWordSizeInBytes platform * 8)
+    cint = TyInt (widthInBits (cIntWidth platform))
+    ptr = TyPtr
+    decl n ret args = LlvmFunc
+      { funName = n
+      , funLinkage = LExternal
+      , funVisibility = VDefault
+      , funCallConv = CCC
+      , funRetType = ret
+      , funParams = map (, []) args
+      , funRetAttrs = []
+      , funAttrs = []
+      , funSection = Nothing
+      , funAlign = Nothing
+      , funUnnamedAddr = UANone
+      , funPrefixData = Nothing
+      , funBody = Nothing
+      }
+
+-- | Forward-declaration types from declaration tops (intrinsics such
+-- as @llvm.memcpy@, foreign C callees). Type aliases are dead in the
+-- opaque-pointer world and are dropped.
+lowerFwdType :: G.LlvmType -> Maybe LlvmFunc
+lowerFwdType ty = case ty of
+  G.LMFunction d -> Just LlvmFunc
+    { funName = unpackFS (G.decName d)
+    , funLinkage = lowerLinkage (G.funcLinkage d)
+    , funVisibility = VDefault
+    , funCallConv = lowerCallConv (G.funcCc d)
+    , funRetType = lowerType (G.decReturnType d)
+    , funParams = [ (lowerType t, map lowerParamAttr as)
+                  | (t, as) <- G.decParams d ]
+    , funRetAttrs = []
+    , funAttrs = []
+    , funSection = Nothing
+    , funAlign = G.funcAlign d
+    , funUnnamedAddr = UANone
+    , funPrefixData = Nothing
+    , funBody = Nothing
+    }
+  G.LMAlias _ -> Nothing
+  _ -> die ("unexpected forward-declaration type: " ++ show (ppTy ty))
+
+-- | Extern data declarations from 'generateExternDecls': i8 globals
+-- referenced before (or without) a definition.
+lowerExtern :: Bool -> G.LMGlobal -> LlvmGlobal
+lowerExtern garbage g@(G.LMGlobal v mv) = case (v, mv) of
+  (G.LMGlobalVar n ty link sect align _, Nothing) ->
+    LlvmGlobal
+      { globName = unpackFS n
+      , globLinkage = lowerLinkage link
+      , globVisibility = VDefault
+      , globIsConst = False
+      , globType = case ty of
+          G.LMPointer t -> lowerType t
+          _ -> die ("extern global without pointer type: " ++ unpackFS n)
+      , globInit = Nothing
+      , globSection = fmap unpackFS sect
+      , globAlign = align
+      , globUnnamedAddr = UANone
+      , globAttrs = []
+      }
+  _ -> case lowerDataGlobal garbage g of
+    Right g' -> g'
+    Left _ -> die "extern alias unexpected in extern decls"
+
+-- | The @llvm.used@ appending root over section-kept data globals,
+-- mirroring 'cmmUsedLlvmGens' (@appending@, @llvm.metadata@ section).
+lowerUsedVars :: [G.LlvmVar] -> Maybe LlvmGlobal
+lowerUsedVars vars
+  | null names = Nothing
+  | otherwise = Just LlvmGlobal
+      { globName = "llvm.used"
+      , globLinkage = LAppending
+      , globVisibility = VDefault
+      , globIsConst = True
+      , globType = TyArray (fromIntegral (length names)) TyPtr
+      , globInit = Just (ConstArray
+          [ ConstBitCast TyPtr (ConstGlobalAddr n) | n <- names ])
+      , globSection = Just "llvm.metadata"
+      , globAlign = Nothing
+      , globUnnamedAddr = UANone
+      , globAttrs = []
+      }
+  where
+    -- Ordered deduplication keeps emission deterministic.
+    names = dedup [ unpackFS n | G.LMGlobalVar n _ _ _ _ _ <- vars ]
+
+-- | Split 'Either's without importing 'Data.Either.partitionEithers'
+-- (kept local to avoid another dependency edge).
+splitEithers :: [Either a b] -> ([b], [a])
+splitEithers = foldr go ([], [])
+  where
+    go (Left a) (bs, as) = (bs, a : as)
+    go (Right b) (bs, as) = (b : bs, as)
+
+-- | Ordered deduplication.
+dedup :: Ord a => [a] -> [a]
+dedup = go Map.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | Map.member x seen = go seen xs
+      | otherwise = x : go (Map.insert x () seen) xs
+
+-- ---------------------------------------------------------------------------
+-- * Globals and aliases
+-- ---------------------------------------------------------------------------
+
+-- | Lower one data global: 'Alias'-marked variables become 'LlvmAlias'
+-- (the @$def@ / forward-alias scheme from 'aliasify'), everything
+-- else becomes 'LlvmGlobal'.
+lowerDataGlobal :: Bool -> G.LMGlobal -> Either LlvmAlias LlvmGlobal
+lowerDataGlobal garbage (G.LMGlobal v mv) = case v of
+  G.LMGlobalVar n ty link sect align c -> case c of
+    G.Alias -> Left LlvmAlias
+      { aliasName = unpackFS n
+      , aliasLinkage = lowerLinkage link
+      , aliasVisibility = VDefault
+      , aliasType = case ty of
+          G.LMPointer t -> lowerType t
+          G.LMAlias (_, t) -> lowerType t
+          _ -> die ("alias without pointer type: " ++ unpackFS n)
+      , aliasTarget = case mv of
+          Just s -> aliasTargetOf (unpackFS n) s
+          Nothing -> die ("alias without target: " ++ unpackFS n)
+      , aliasUnnamedAddr = UANone
+      }
+    _ -> Right LlvmGlobal
+      { globName = unpackFS n
+      , globLinkage = lowerLinkage link
+      , globVisibility = VDefault
+      , globIsConst = c == G.Constant
+      , globType = case mv of
+          Just s -> lowerType (G.getStatType (dropComment s))
+          Nothing -> die ("defined global without value: " ++ unpackFS n)
+      , globInit = case mv of
+          Just s -> Just (lowerStatic garbage (dropComment s))
+          Nothing -> die ("defined global without value: " ++ unpackFS n)
+      , globSection = fmap unpackFS sect
+      , globAlign = align
+      , globUnnamedAddr = UANone
+      , globAttrs = []
+      }
+  _ -> die "global is not a global variable"
+  where
+    dropComment (G.LMComment _) = die "stray comment static in defined global"
+    dropComment s = s
+
+-- | Resolve an alias target through (possibly bitcast-wrapped) static
+-- pointers to the aliasee's name.
+aliasTargetOf :: String -> G.LlvmStatic -> String
+aliasTargetOf _ (G.LMStaticPointer (G.LMGlobalVar t _ _ _ _ _)) = unpackFS t
+aliasTargetOf _ (G.LMBitc s _) = aliasTargetOf "" s
+aliasTargetOf n _ = die ("alias without pointer target: " ++ n)
+
+-- ---------------------------------------------------------------------------
+-- * Type, linkage, convention and attribute lowering
+-- ---------------------------------------------------------------------------
+
+-- | Collapse every 'LMPointer' to opaque 'TyPtr' and resolve named
+-- aliases to their underlying type.
+lowerType :: G.LlvmType -> LlvmType
+lowerType ty = case ty of
+  G.LMInt w -> TyInt w
+  G.LMFloat -> TyFloat
+  G.LMDouble -> TyDouble
+  G.LMFloat80 -> die "x86_fp80 has no opaque-pointer bitcode type"
+  G.LMFloat128 -> die "fp128 has no opaque-pointer bitcode type"
+  G.LMPointer _ -> TyPtr
+  G.LMArray n t -> TyArray (fromIntegral n) (lowerType t)
+  G.LMVector n t -> TyVector (fromIntegral n) (lowerType t)
+  G.LMLabel -> TyLabel
+  G.LMVoid -> TyVoid
+  G.LMStruct ts -> TyStruct True (map lowerType ts)
+  G.LMStructU ts -> TyStruct False (map lowerType ts)
+  G.LMAlias (_, t) -> lowerType t
+  G.LMMetadata -> TyMetadata
+  G.LMFunction d -> TyFun (lowerType (G.decReturnType d))
+    [ lowerType t | (t, _) <- G.decParams d ]
+    (G.decVarargs d == G.VarArgs)
+
+-- | Debug tag for failure messages (GHC's 'LlvmType' has no 'Show').
+ppTy :: G.LlvmType -> String
+ppTy G.LMFloat80 = "x86_fp80"
+ppTy G.LMFloat128 = "fp128"
+ppTy (G.LMFunction _) = "<function>"
+ppTy (G.LMPointer _) = "<pointer>"
+ppTy (G.LMArray _ _) = "<array>"
+ppTy (G.LMVector _ _) = "<vector>"
+ppTy (G.LMStruct _) = "<struct>"
+ppTy (G.LMStructU _) = "<structU>"
+ppTy (G.LMAlias _) = "<alias>"
+ppTy _ = "<scalar>"
+
+lowerLinkage :: G.LlvmLinkageType -> Linkage
+lowerLinkage l = case l of
+  G.Internal -> LInternal
+  G.LinkOnce -> LLinkOnceAny
+  G.Weak -> LWeakAny
+  G.Appending -> LAppending
+  G.ExternWeak -> LExternalWeak
+  G.ExternallyVisible -> LExternal
+  G.External -> LExternal
+  G.Private -> LPrivate
+
+lowerCallConv :: G.LlvmCallConvention -> CallConv
+lowerCallConv c = case c of
+  G.CC_Ccc -> CCC
+  G.CC_Fastcc -> CCFast
+  G.CC_Coldcc -> CCOther 9
+  G.CC_Ghc -> CCGhc
+  G.CC_Ncc n -> CCOther n
+  G.CC_X86_Stdcc -> CCOther 64
+
+lowerParamAttr :: G.LlvmParamAttr -> LlvmAttr
+lowerParamAttr a = case a of
+  G.NoAlias -> ANoAlias
+  G.NoCapture -> ACapturesNone
+  G.ZeroExt -> AZeroExt
+  G.SignExt -> ASignExt
+  _ -> die "unsupported parameter attribute on function type"
+
+lowerFuncAttr :: G.LlvmFuncAttr -> LlvmAttr
+lowerFuncAttr a = case a of
+  G.NoUnwind -> ANounwind
+  G.NoReturn -> ANoreturn
+  G.ReadNone -> AReadNone
+  G.ReadOnly -> AReadOnly
+  G.AlwaysInline -> AAlwaysInline
+  G.NoInline -> ANoInline
+  _ -> die "unsupported function attribute on call"
+
+-- ---------------------------------------------------------------------------
+-- * Procedures
+-- ---------------------------------------------------------------------------
+
+-- | Resolution context for one function: argument positions, block
+-- names and the 'ValTmp' index of every result-producing assignment.
+data Ctx = Ctx
+  { ctxProc :: !String
+  , ctxArgs :: !(Map String Int)
+  , ctxBlocks :: !(Map Word64 String)
+  , ctxLocals :: !(Map Word64 Int)
+  , ctxNamedLocals :: !(Map String Int)
+  , ctxGarbage :: !Bool
+  }
+
+-- | Failure message with procedure context.
+ctxDie :: Ctx -> String -> a
+ctxDie ctx msg = die (ctxProc ctx ++ ": " ++ msg)
+
+-- | 'Unique' map key ('Unique' itself has no 'Ord' instance).
+ukey :: Unique -> Word64
+ukey = getKey
+
+-- | Lower one procedure shell to a definition plus its plain-name
+-- alias (@name$def@ defined, @name@ aliasing it, mirroring GHC).
+lowerProc :: Bool -> ProcShell -> (LlvmFunc, LlvmAlias)
+lowerProc garbage shell = (func, alias)
+  where
+    defName = psName shell ++ "$def"
+    bodies = [ (blockName b, stmtsOf b) | b <- psBlocks shell ]
+    blockName (C.BasicBlock bid _) = "bb" ++ show (getKey (getUnique bid))
+    stmtsOf (C.BasicBlock _ ss) = ss
+    ctx0 = Ctx
+      { ctxProc = psName shell
+      , ctxArgs = Map.fromList (zip (psArgNames shell) [0..])
+      , ctxBlocks = Map.fromList
+          [ (ukey (getUnique bid), "bb" ++ show (getKey (getUnique bid)))
+          | C.BasicBlock bid _ <- psBlocks shell ]
+      , ctxLocals = Map.empty
+      , ctxNamedLocals = Map.empty
+      , ctxGarbage = garbage
+      }
+    -- Phase A: number every result-producing assignment, in emission
+    -- order across all blocks. The count must match the writer's
+    -- notion of result-producing instructions exactly. Both
+    -- unique-based ('LMLocalVar', from 'mkLocalVar') and named
+    -- ('LMNLocalVar', the @*_Var@ register spill slots from
+    -- 'lmGlobalRegVar', which are 'alloca'-defined like any local)
+    -- assignments share one numbering.
+    (locals, namedLocals) = numbering bodies
+    numbering = (\(_, mu, mn) -> (mu, mn)) . foldl' goBlock (0, Map.empty, Map.empty)
+    goBlock acc (_, ss) = foldl' goStmt acc ss
+    goStmt (n, mu, mn) s = case defOf s of
+      Just (Left u) -> (n + 1, Map.insert (ukey u) n mu, mn)
+      Just (Right nm) -> (n + 1, mu, Map.insert nm n mn)
+      Nothing -> (n, mu, mn)
+    ctx = ctx0 { ctxLocals = locals, ctxNamedLocals = namedLocals }
+    body = [ LlvmBlock nm (fixEmpty (concatMap (lowerStmt ctx) ss))
+           | (nm, ss) <- bodies ]
+    -- A block with no statements would end without a terminator;
+    -- GHC only produces these from 'CmmUnwind', so terminate with
+    -- 'IUnreachable'.
+    fixEmpty [] = [IUnreachable]
+    fixEmpty is = is
+    func = LlvmFunc
+      { funName = defName
+      , funLinkage = lowerLinkage (G.funcLinkage (psDecl shell))
+      , funVisibility = VDefault
+      , funCallConv = lowerCallConv (G.funcCc (psDecl shell))
+      , funRetType = inferRet body
+      , funParams = [ (lowerType t, map lowerParamAttr as)
+                    | (t, as) <- G.decParams (psDecl shell) ]
+      , funRetAttrs = []
+      , funAttrs = map lowerFuncAttr llvmStdFunAttrs
+      , funSection = psSection shell
+      , funAlign = psAlign shell
+      , funUnnamedAddr = UANone
+      , funPrefixData = fmap (\(t, s) ->
+          (lowerType t, lowerStatic garbage s)) (psPrefix shell)
+      , funBody = Just body
+      }
+    alias = LlvmAlias
+      { aliasName = psName shell
+      , aliasLinkage = lowerLinkage (psLink shell)
+      , aliasVisibility = VDefault
+      -- GHC aliases always carry the pointed-to value type, which is
+      -- @i8@ for both the @$def@ and the plain alias (see the
+      -- @alias i8, bitcast ...@ form in GHC's own @.ll@ output).
+      , aliasType = TyInt 8
+      , aliasTarget = defName
+      , aliasUnnamedAddr = UANone
+      }
+-- | Return type from the body: the first explicit return's type, else
+-- @void@ (GHC STG procedures return via registers, hence @void@).
+inferRet :: [LlvmBlock] -> LlvmType
+inferRet blks = case [ t | b <- blks, IRet (Just (t, _)) <- blockInsts b ] of
+  (t : _) -> t
+  [] -> TyVoid
+
+-- | The assigned variable of a statement, if it produces a value that
+-- the writer will number as a result. Must mirror 'lowerStmt'.
+-- 'Left' is a unique-based local, 'Right' a named (@*_Var@ spill
+-- slot) local.
+defOf :: G.LlvmStatement -> Maybe (Either Unique String)
+defOf (G.Assignment (G.LMLocalVar u _) e)
+  | producesValue e = Just (Left u)
+defOf (G.Assignment (G.LMNLocalVar n _) e)
+  | producesValue e = Just (Right (unpackFS n))
+defOf (G.Expr e)
+  | producesValue e = die "value-producing bare expression"
+defOf _ = Nothing
+
+-- | Whether an expression lowers to a result-producing instruction.
+producesValue :: G.LlvmExpression -> Bool
+producesValue e = case e of
+  G.Call _ fptr _ _ -> not (isVoidCall fptr)
+  G.MExpr _ e' -> producesValue e'
+  G.Malloc _ _ -> die "malloc is not produced by GHC's CodeGen"
+  G.Asm _ _ _ _ _ _ -> die "inline asm is not produced by GHC's CodeGen"
+  G.CallM _ _ _ _ -> die "metadata calls are not produced by GHC's CodeGen"
+  _ -> True
+
+-- | The callee's function declaration. Mirrors GHC's @ppCall@: a
+-- direct callee is a global carrying the declaration itself
+-- (@LMGlobalVar _ (LMFunction d)@, globals are implicitly pointers),
+-- while an indirect callee is a local pointer to one
+-- (@LMLocalVar _ (LMPointer (LMFunction d))@).
+calleeDecl :: G.LlvmVar -> G.LlvmFunctionDecl
+calleeDecl fptr = case fptr of
+  G.LMLocalVar _ (G.LMPointer (G.LMFunction d)) -> d
+  G.LMGlobalVar _ (G.LMFunction d) _ _ _ _ -> d
+  _ -> die "call with non LMFunction callee (global function or local function pointer required)"
+
+-- | Whether the callee returns @void@.
+isVoidCall :: G.LlvmVar -> Bool
+isVoidCall fptr = G.decReturnType (calleeDecl fptr) == G.LMVoid
+
+-- ---------------------------------------------------------------------------
+-- * Statements and expressions
+-- ---------------------------------------------------------------------------
+
+-- | Lower one statement to zero or one instructions. Comments and
+-- labels vanish; everything else maps one-to-one (mirrors 'defOf').
+lowerStmt :: Ctx -> G.LlvmStatement -> [LlvmInst]
+lowerStmt ctx s = case s of
+  G.Assignment dst e -> [lowerExpr ctx dst e]
+  G.Expr e -> [lowerExprVoid ctx e]
+  G.Fence sst ord -> [IFence (lowerOrdering ord) (scopeOf sst)]
+  G.Branch v -> [IBr (labelOf ctx v)]
+  G.BranchIf c t f -> [ICondBr (resolveVal ctx c) (labelOf ctx t) (labelOf ctx f)]
+  G.Comment _ -> []
+  G.MkLabel _ -> []
+  G.Store v p al _ -> [IStore (resolveVal ctx v) (resolveVal ctx p) al False]
+  G.Switch v def tabs -> [ISwitch (lowerType (G.getVarType v))
+    (resolveVal ctx v) (labelOf ctx def)
+    [ (lowerSwitchVal tv, labelOf ctx tl) | (tv, tl) <- tabs ]]
+  G.Return Nothing -> [IRet Nothing]
+  G.Return (Just v) -> [IRet (Just (lowerType (G.getVarType v), resolveVal ctx v))]
+  G.Unreachable -> [IUnreachable]
+  G.Nop -> []
+
+-- | Switch scrutinee arms are integer literals.
+lowerSwitchVal :: G.LlvmVar -> LlvmConst
+lowerSwitchVal (G.LMLitVar l) = case lowerLit False l of
+  c@(ConstInt _ _) -> c
+  _ -> die "non-integer switch arm"
+lowerSwitchVal _ = die "non-literal switch arm"
+
+scopeOf :: Bool -> SyncScope
+scopeOf True = SyncSingleThread
+scopeOf False = SyncSystem
+
+-- | Lower a bare expression: must be a @void@ call (GHC never puts
+-- value-producing expressions in statement position).
+lowerExprVoid :: Ctx -> G.LlvmExpression -> LlvmInst
+lowerExprVoid ctx e@(G.Call _ fptr _ _)
+  | isVoidCall fptr = lowerCall ctx fptr e
+  | otherwise = die "value-producing call in statement position"
+lowerExprVoid _ e = case e of
+  G.MExpr _ e' -> lowerExprVoidHelper e'
+  _ -> die "value-producing bare expression"
+  where
+    lowerExprVoidHelper _ = die "value-producing bare expression"
+
+-- | Lower an assigned expression to its instruction.
+lowerExpr :: Ctx -> G.LlvmVar -> G.LlvmExpression -> LlvmInst
+lowerExpr ctx dst e = case e of
+  G.LlvmOp op l r -> IBinop (lowerMachOp op) []
+    (lowerType (G.getVarType l)) (resolveVal ctx l) (resolveVal ctx r)
+  G.Compare op l r -> case op of
+    G.LM_CMP_Feq -> f FCmpOeq
+    G.LM_CMP_Fne -> f FCmpUne
+    G.LM_CMP_Fgt -> f FCmpOgt
+    G.LM_CMP_Fge -> f FCmpOge
+    G.LM_CMP_Flt -> f FCmpOlt
+    G.LM_CMP_Fle -> f FCmpOle
+    _ -> ICmp (lowerICmpOp op) (lowerType (G.getVarType l))
+      (resolveVal ctx l) (resolveVal ctx r)
+    where f p = FCmp p (lowerType (G.getVarType l))
+                    (resolveVal ctx l) (resolveVal ctx r)
+  G.Extract v i -> IExtractElement (resolveVal ctx v) (resolveVal ctx i)
+  G.ExtractV v k -> IExtractValue (resolveVal ctx v) [k]
+  G.Insert v x i -> IInsertElement (resolveVal ctx v)
+    (resolveVal ctx x) (resolveVal ctx i)
+  G.Shuffle v1 v2 is -> IShuffleVector (resolveVal ctx v1)
+    (resolveVal ctx v2)
+    (ValConst (ConstVector [ ConstInt (TyInt 32) (fromIntegral i) | i <- is ]))
+  G.Malloc _ _ -> die "malloc is not produced by GHC's CodeGen"
+  G.Asm _ _ _ _ _ _ -> die "inline asm is not produced by GHC's CodeGen"
+  G.CallM _ _ _ _ -> die "metadata calls are not produced by GHC's CodeGen"
+  G.Alloca ty n -> IAlloca (lowerType ty)
+    (ValConst (ConstInt (TyInt 32) (fromIntegral n))) Nothing
+  G.Load v al -> ILoad (lowerType (G.getVarType dst))
+    (resolveVal ctx v) al False
+  G.ALoad ord sst v -> ILoadAtomic (lowerType (G.getVarType dst))
+    (resolveVal ctx v) 0 (lowerOrdering ord) (scopeOf sst)
+  G.GetElemPtr inb base is -> IGetElementPtr inb srcty
+    (resolveVal ctx base) (map (resolveVal ctx) is)
+    where srcty = case G.getVarType base of
+            G.LMPointer t -> lowerType t
+            _ -> die "getelementptr through non-pointer"
+  G.Cast op v to -> ICast (lowerCastOp op) (resolveVal ctx v) (lowerType to)
+  G.AtomicRMW op addr val ord -> IAtomicRMW (lowerRMWOp op)
+    (resolveVal ctx addr) (resolveVal ctx val)
+    (lowerOrdering ord) SyncSystem False Nothing
+  G.CmpXChg addr old new sOrd fOrd -> ICmpXchg False
+    (resolveVal ctx addr) (resolveVal ctx old) (resolveVal ctx new)
+    (lowerOrdering sOrd) (lowerOrdering fOrd) SyncSystem Nothing
+  call@(G.Call _ fptr _ _) -> lowerCall ctx fptr call
+  G.Phi ty preds -> IPhi (lowerType ty)
+    [ (resolveVal ctx v, labelOf ctx l) | (v, l) <- preds ]
+  G.MExpr _ e' -> lowerExpr ctx dst e'
+
+-- | Lower a call expression (callee supplies the function type and
+-- calling convention, like 'ppCall').
+lowerCall :: Ctx -> G.LlvmVar -> G.LlvmExpression -> LlvmInst
+lowerCall ctx fptr (G.Call ty _ args attrs) =
+  let d = calleeDecl fptr
+  in ICall (tailOf ty)
+    (lowerCallConv (G.funcCc d))
+    (TyFun (lowerType (G.decReturnType d))
+      [ lowerType t | (t, _) <- G.decParams d ]
+      (G.decVarargs d == G.VarArgs))
+    (resolveVal ctx fptr)
+    (map (resolveVal ctx) args)
+    (map lowerFuncAttr attrs)
+lowerCall _ _ _ = die "lowerCall on non-call"
+
+tailOf :: G.LlvmCallType -> TailKind
+tailOf G.StdCall = TailNone
+tailOf G.TailCall = TailCall
+
+lowerMachOp :: G.LlvmMachOp -> Binop
+lowerMachOp op = case op of
+  G.LM_MO_Add -> BAdd
+  G.LM_MO_Sub -> BSub
+  G.LM_MO_Mul -> BMul
+  G.LM_MO_UDiv -> BUDiv
+  G.LM_MO_SDiv -> BSDiv
+  G.LM_MO_URem -> BURem
+  G.LM_MO_SRem -> BSRem
+  G.LM_MO_FAdd -> BFAdd
+  G.LM_MO_FSub -> BFSub
+  G.LM_MO_FMul -> BFMul
+  G.LM_MO_FDiv -> BFDiv
+  G.LM_MO_FRem -> BFRem
+  G.LM_MO_Shl -> BShl
+  G.LM_MO_LShr -> BLShr
+  G.LM_MO_AShr -> BAShr
+  G.LM_MO_And -> BAnd
+  G.LM_MO_Or -> BOr
+  G.LM_MO_Xor -> BXor
+
+lowerICmpOp :: G.LlvmCmpOp -> ICmpPred
+lowerICmpOp op = case op of
+  G.LM_CMP_Eq -> ICmpEq
+  G.LM_CMP_Ne -> ICmpNe
+  G.LM_CMP_Ugt -> ICmpUgt
+  G.LM_CMP_Uge -> ICmpUge
+  G.LM_CMP_Ult -> ICmpUlt
+  G.LM_CMP_Ule -> ICmpUle
+  G.LM_CMP_Sgt -> ICmpSgt
+  G.LM_CMP_Sge -> ICmpSge
+  G.LM_CMP_Slt -> ICmpSlt
+  G.LM_CMP_Sle -> ICmpSle
+  _ -> die "float comparison in integer-compare position"
+
+lowerCastOp :: G.LlvmCastOp -> CastOp
+lowerCastOp op = case op of
+  G.LM_Trunc -> CTrunc
+  G.LM_Zext -> CZExt
+  G.LM_Sext -> CSExt
+  G.LM_Fptrunc -> CFPTrunc
+  G.LM_Fpext -> CFPExt
+  G.LM_Fptoui -> CFPToUI
+  G.LM_Fptosi -> CFPToSI
+  G.LM_Uitofp -> CUIToFP
+  G.LM_Sitofp -> CSIToFP
+  G.LM_Ptrtoint -> CPtrToInt
+  G.LM_Inttoptr -> CIntToPtr
+  G.LM_Bitcast -> CBitCast
+
+lowerRMWOp :: G.LlvmAtomicOp -> RMWOp
+lowerRMWOp op = case op of
+  G.LAO_Xchg -> RMWXchg
+  G.LAO_Add -> RMWAdd
+  G.LAO_Sub -> RMWSub
+  G.LAO_And -> RMWAnd
+  G.LAO_Nand -> RMWNand
+  G.LAO_Or -> RMWOr
+  G.LAO_Xor -> RMWXor
+  G.LAO_Max -> RMWMax
+  G.LAO_Min -> RMWMin
+  G.LAO_Umax -> RMWUMax
+  G.LAO_Umin -> RMWUMin
+
+-- | Unordered has no counterpart in the writer; promote to monotonic.
+-- Strengthening an ordering is always conservative-correct.
+lowerOrdering :: G.LlvmSyncOrdering -> AtomicOrdering
+lowerOrdering o = case o of
+  G.SyncUnord -> AOMonotonic
+  G.SyncMonotonic -> AOMonotonic
+  G.SyncAcquire -> AOAcquire
+  G.SyncRelease -> AORelease
+  G.SyncAcqRel -> AOAcqRel
+  G.SyncSeqCst -> AOSeqCst
+
+-- ---------------------------------------------------------------------------
+-- * Values, literals and static constants
+-- ---------------------------------------------------------------------------
+
+-- | Resolve an operand variable to a positional value reference.
+-- Label-typed locals never reach here (see 'labelOf').
+resolveVal :: Ctx -> G.LlvmVar -> LlvmValue
+resolveVal ctx v = case v of
+  G.LMGlobalVar n _ _ _ _ _ -> ValGlobal (unpackFS n)
+  G.LMLocalVar u _
+    | G.getVarType v == G.LMLabel -> ctxDie ctx "label in value position"
+    | otherwise -> case Map.lookup (ukey u) (ctxLocals ctx) of
+        Just k -> ValTmp k
+        Nothing -> ctxDie ctx "use of undefined local"
+  G.LMNLocalVar n _ ->
+    -- Assigned named locals (the @*_Var@ spill slots) shadow
+    -- parameters; unassigned names are function parameters.
+    case Map.lookup (unpackFS n) (ctxNamedLocals ctx) of
+      Just k -> ValTmp k
+      Nothing -> case Map.lookup (unpackFS n) (ctxArgs ctx) of
+        Just k -> ValArg k
+        Nothing -> ctxDie ctx ("use of unknown argument: " ++ unpackFS n)
+  G.LMLitVar l ->
+    -- Null-like literals (@undef@, @null@, ...) carry their type in
+    -- GHC's representation but the writer pairs them with a site
+    -- type; where the site has none, keep the explicit ascription.
+    let c = lowerLit (ctxGarbage ctx) l
+    in case isNullLike c of
+         True -> ValConstTy (lowerType (G.getVarType v)) c
+         False -> ValConst c
+
+-- | Labels are 'LMLocalVar's of label type; resolve via the block map.
+labelOf :: Ctx -> G.LlvmVar -> String
+labelOf ctx (G.LMLocalVar u _) = case Map.lookup (ukey u) (ctxBlocks ctx) of
+  Just b -> b
+  Nothing -> die "branch to unknown block"
+labelOf _ _ = die "branch to non-label variable"
+
+-- | Whether a constant needs a site type (textual LLVM always
+-- ascribes one: @i64 undef@, @ptr null@, ...).
+isNullLike :: LlvmConst -> Bool
+isNullLike c = case c of
+  ConstNull -> True
+  ConstUndef -> True
+  ConstPoison -> True
+  ConstZeroInit -> True
+  _ -> False
+
+-- | Lower a literal. Undef becomes the garbage bit pattern when the
+-- module requests it (mirroring 'llvmCgFillUndefWithGarbage').
+lowerLit :: Bool -> G.LlvmLit -> LlvmConst
+lowerLit garbage l = case l of
+  G.LMIntLit i ty -> ConstInt (lowerType ty) i
+  G.LMFloatLit d G.LMFloat -> ConstFloat (realToFrac d)
+  G.LMFloatLit d G.LMDouble -> ConstDouble d
+  G.LMFloatLit _ ty -> die ("float literal of type " ++ ppTy ty)
+  G.LMNullLit _ -> ConstNull
+  G.LMVectorLit ls -> ConstVector (map (lowerLit garbage) ls)
+  G.LMUndefLit ty
+    | garbage -> garbageConst ty
+    | otherwise -> ConstUndef
+
+-- | The garbage bit pattern GHC uses for undef ('garbageLit').
+garbageConst :: G.LlvmType -> LlvmConst
+garbageConst ty = case ty of
+  G.LMInt w -> ConstInt (TyInt w) ((0xbbbbbbbbbbbbbbb0 :: Integer) `mod` (2 ^ w))
+  G.LMFloat -> ConstFloat 12345678.9
+  G.LMDouble -> ConstDouble 12345678.9
+  G.LMPointer _ -> ConstNull
+  _ -> die "garbage for non-scalar type"
+
+-- | Lower a static constant.
+lowerStatic :: Bool -> G.LlvmStatic -> LlvmConst
+lowerStatic garbage s = case s of
+  G.LMComment _ -> die "stray comment static"
+  G.LMStaticLit l -> lowerLit garbage l
+  -- Uninitialized data prints as @undef@ in GHC's backend.
+  G.LMUninitType _ -> ConstUndef
+  G.LMStaticStr str ty ->
+    let ws = map (fromIntegral . fromEnum) (unpackFS str) :: [Integer]
+        bs = BS.pack (map fromIntegral ws)
+    in case lowerType ty of
+      t@(TyArray n (TyInt 8))
+        | fromIntegral (BS.length bs) + 1 == n -> ConstCString bs
+        | otherwise -> ConstDataArray t (ws ++ [0])
+      t -> ConstDataArray t (ws ++ [0])
+  G.LMStaticArray ss _ -> ConstArray
+    (map (lowerStatic garbage) (filterComments ss))
+  G.LMStaticStruc ss _ -> ConstStruct
+    (map (lowerStatic garbage) (filterComments ss))
+  G.LMStaticStrucU ss _ -> ConstStruct
+    (map (lowerStatic garbage) (filterComments ss))
+  G.LMStaticPointer v -> case v of
+    G.LMLitVar (G.LMNullLit _) -> ConstNull
+    G.LMGlobalVar n _ _ _ _ _ -> ConstGlobalAddr (unpackFS n)
+    _ -> die "static pointer to non-global"
+  G.LMTrunc x ty -> case lowerStatic garbage x of
+    -- Integer literals fold eagerly (canonical non-negative form).
+    ConstInt _ i -> ConstInt (lowerType ty) (maskTo ty i)
+    -- Relocatable expressions (e.g. @label1 - label2@ from
+    -- @CmmLabelDiffOff@) stay symbolic: @trunc@ is a bitcode
+    -- @CST_CODE_CE_CAST@ record.
+    c -> ConstTrunc (lowerType ty) c
+  G.LMBitc x ty -> ConstBitCast (lowerType ty) (lowerStatic garbage x)
+  G.LMPtoI x ty -> ConstPtrToInt (lowerType ty) (lowerStatic garbage x)
+  G.LMAdd x y -> ConstAdd (lowerStatic garbage x) (lowerStatic garbage y)
+  G.LMSub x y -> ConstSub (lowerStatic garbage x) (lowerStatic garbage y)
+
+-- | Mask an integer to the target width (non-negative canonical form;
+-- the writer sign-rotates on emission).
+maskTo :: G.LlvmType -> Integer -> Integer
+maskTo ty i = case ty of
+  G.LMInt w -> i `mod` (2 ^ w)
+  _ -> die "truncate to non-integer type"
+
+
+

@@ -1136,6 +1136,18 @@ check-cas-slice4-build: ## Build the Slice 4 Core semantic-hash acceptance check
 check-cas-slice4: check-cas-slice4-build ## Run the Slice 4 Core semantic-hash acceptance check (8/8, exit nonzero on failure)
 	@timeout -k 10 600 "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check"
 
+.PHONY: check-llvm-bitcode-build
+check-llvm-bitcode-build: ## Build-only: LLVM bitcode writer/driver/phase-A checks (no execution)
+	@mkdir -p "$(BUILD_ROOT)/llvm-bitcode-check/bin" "$(BUILD_ROOT)/llvm-bitcode-check/obj-writer" "$(BUILD_ROOT)/llvm-bitcode-check/obj-driver" "$(BUILD_ROOT)/llvm-bitcode-check/obj-check"
+	@$(PINNED_GHC) -O1 -Wall -Werror -outputdir "$(BUILD_ROOT)/llvm-bitcode-check/obj-writer" -inative-hs/llvm-bitcode --make native-hs/llvm-bitcode/LlvmBitcodeWriterCheck.hs -o "$(BUILD_ROOT)/llvm-bitcode-check/bin/LlvmBitcodeWriterCheck"
+	@$(PINNED_GHC) -O1 -Wall -Werror -package ghc -outputdir "$(BUILD_ROOT)/llvm-bitcode-check/obj-driver" -inative-hs/llvm-bitcode --make native-hs/llvm-bitcode/LlvmBitcodeDriver.hs -o "$(BUILD_ROOT)/llvm-bitcode-check/bin/llvm-bitcode-driver"
+	@$(PINNED_GHC) -O1 -Wall -Werror -outputdir "$(BUILD_ROOT)/llvm-bitcode-check/obj-check" --make native-hs/llvm-bitcode/CmmLlvmToBitcodeCheck.hs -o "$(BUILD_ROOT)/llvm-bitcode-check/bin/CmmLlvmToBitcodeCheck"
+
+.PHONY: check-llvm-bitcode
+check-llvm-bitcode: check-llvm-bitcode-build ## Run the LLVM bitcode writer oracle plus the driver/CmmLlvmToBitcode phase-A check
+	@timeout -k 30 1500 "$(BUILD_ROOT)/llvm-bitcode-check/bin/LlvmBitcodeWriterCheck"
+	@BITCODE_DRIVER_BIN="$(abspath $(BUILD_ROOT)/llvm-bitcode-check/bin/llvm-bitcode-driver)" timeout -k 30 1200 "$(BUILD_ROOT)/llvm-bitcode-check/bin/CmmLlvmToBitcodeCheck"
+
 .PHONY: native-plan-collection-pipeline-check
 native-plan-collection-pipeline-check: ## Run the original two-worker Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \

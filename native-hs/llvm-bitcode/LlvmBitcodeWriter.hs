@@ -10,7 +10,8 @@
 -- * @IDENTIFICATION_BLOCK@ (13), @MODULE_BLOCK@ (8) with
 --   @MODULE_CODE_VERSION = [2]@, @PARAMATTR_GROUP_BLOCK@ (10),
 --   @PARAMATTR_BLOCK@ (9), @TYPE_BLOCK_NEW@ (17), @CONSTANTS_BLOCK@ (11),
---   @FUNCTION_BLOCK@ (12) and a top-level @STRTAB_BLOCK@ (23)
+--   @FUNCTION_BLOCK@ (12), an optional @GLOBALVAL_SUMMARY_BLOCK@ (20)
+--   for ThinLTO, and a top-level @STRTAB_BLOCK@ (23)
 -- * value ids are relative (@InstID - ValID@); @PHI@ operands and
 --   forward-reference explicit types use the signed-rotated form
 -- * abbreviations are used for high-frequency records (constant
@@ -150,11 +151,27 @@ funcCodeUnop = 56
 strtabBlob :: Word64
 strtabBlob = 1
 
+-- | ThinLTO per-module summary records
+-- (@GLOBALVAL_SUMMARY_BLOCK@; @VERSION = 9@ is the newest summary
+-- version accepted by every LLVM 16..21 reader: LLVM 16 rejects
+-- @VERSION = 12@, LLVM 21 still reads @VERSION = 9@).
+sumCodePerModule, sumCodeGlobalVarRefs, sumCodeAlias :: Word64
+sumCodePerModule = 1
+sumCodeGlobalVarRefs = 3
+sumCodeAlias = 7
+
+sumCodeVersion, sumCodeFlags :: Word64
+sumCodeVersion = 10
+sumCodeFlags = 20
+
 -- Block ids.
 moduleBlock, paramAttrBlock, paramAttrGroupBlock :: Word32
 moduleBlock = 8
 paramAttrBlock = 9
 paramAttrGroupBlock = 10
+
+summaryBlock :: Word32
+summaryBlock = 20
 
 constantsBlock, functionBlock, identBlock, typeBlockNew, strtabBlock :: Word32
 constantsBlock = 11
@@ -267,19 +284,23 @@ attrKindCode AReadNone     = 20
 attrKindCode AWriteOnly    = 52
 attrKindCode (AAlign _)    = 1
 attrKindCode AImmarg       = 60
-attrKindCode ACapturesNone = 102
+-- Classic @nocapture@ spelling (kind 11): LLVM 16 rejects the newer
+-- @captures(none)@ (kind 102), while LLVM 17+ auto-upgrades kind 11
+-- on parse, so 11 is accepted by every LLVM 16..21 reader.
+attrKindCode ACapturesNone = 11
 attrKindCode ANoFree       = 62
 attrKindCode AWillReturn   = 61
 attrKindCode ASpeculatable = 53
 attrKindCode ANosync       = 63
 attrKindCode ANoCallback   = 71
+attrKindCode AZeroExt      = 34
+attrKindCode ASignExt      = 24
 
 -- | Encode one attribute inside a group: enum attributes as @[0, kind]@,
 -- integer attributes as @[1, kind, value]@ (matches @writeAttributeGroupTable@).
 encAttr :: LlvmAttr -> [Word64]
 encAttr a@(AUwtable v)  = [1, attrKindCode a, fromIntegral v]
 encAttr a@(AAlign v)    = [1, attrKindCode a, fromIntegral v]
-encAttr a@ACapturesNone = [1, attrKindCode a, 0]
 encAttr a               = [0, attrKindCode a]
 
 -- | Float\/double bits.
@@ -371,6 +392,7 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
       ConstBitCast dt x     -> addDeep dt (addConst x s)
       ConstPtrToInt dt x    -> addDeep dt (addConst x s)
       ConstIntToPtr dt x    -> addDeep dt (addConst x s)
+      ConstTrunc dt x       -> addDeep dt (addConst x s)
       ConstGep _ st b is    -> addDeep TyPtr (addDeep st (foldr addConst (addConst b s) is))
       ConstAdd a b          -> addConst b (addConst a s)
       ConstSub a b          -> addConst b (addConst a s)
@@ -405,6 +427,7 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
       IUnreachable             -> s
     addValType v s = case v of
       ValConst c -> addConst c s
+      ValConstTy t c -> addDeep t (addConst c s)
       _          -> s
     addCall ft args s =
       let (rt, ps) = funParts ft
@@ -428,7 +451,7 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
           insts = concatMap blockInsts (fromMaybe [] (funBody f))
       in case funPrefixData f of
            Nothing -> acc5
-           Just c  -> addConst c acc5
+           Just (t, c) -> addDeep t (addConst c acc5)
     -- Add every type referenced by instruction emission: inferred
     -- operand types and instruction result types (mirrors the
     -- 'inferTy' uses and 'instResultType' in instruction emission).
@@ -447,10 +470,14 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
         Nothing -> werr ("forward reference in type collection: ValTmp "
                          ++ show k)
       ValGlobal _ -> TyPtr
+      ValConstTy t _ -> t
       ValConst c -> case constTypeOf c of
         Just t  -> t
         Nothing -> werr ("null-like constant without type context: " ++ show c)
     addOpType tm pts mt v s = case v of
+      -- Belt and braces: 'typedOperands' already ascribes these, so
+      -- this only fires if a future caller bypasses it.
+      ValConstTy t c -> addDeep t (addConst c s)
       ValConst c -> case constTypeOf c of
         Just t  -> addDeep t (addConst c s)
         Nothing -> case mt of
@@ -608,6 +635,7 @@ constTypeOf (ConstGlobalAddr _)  = Just TyPtr
 constTypeOf (ConstBitCast dt _)  = Just dt
 constTypeOf (ConstPtrToInt dt _) = Just dt
 constTypeOf (ConstIntToPtr dt _) = Just dt
+constTypeOf (ConstTrunc dt _)    = Just dt
 constTypeOf (ConstGep _ _ _ _)   = Just TyPtr
 constTypeOf (ConstAdd a _)       = constTypeOf a
 constTypeOf (ConstSub a _)       = constTypeOf a
@@ -631,7 +659,7 @@ numberModConsts
 numberModConsts m names = foldl' goRoot (Map.empty, []) roots
   where
     roots = [ (globType g, c) | g <- modGlobals m, Just c <- [globInit g] ]
-         ++ [ (mustType c, c) | f <- modFuncs m, Just c <- [funPrefixData f] ]
+         ++ [ (t, c) | f <- modFuncs m, Just (t, c) <- [funPrefixData f] ]
     goRoot acc (ty, c) = go ty c acc
     go :: LlvmType -> LlvmConst -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
        -> (Map (LlvmType, LlvmConst) Int, [(LlvmType, LlvmConst)])
@@ -671,6 +699,7 @@ numberModConsts m names = foldl' goRoot (Map.empty, []) roots
       ConstBitCast _ x    -> [(mustType x, x)]
       ConstPtrToInt _ x   -> [(mustType x, x)]
       ConstIntToPtr _ x   -> [(mustType x, x)]
+      ConstTrunc _ x      -> [(mustType x, x)]
       ConstGep _ _ b is   -> (mustType b, b) : [(mustType i, i) | i <- is]
       -- Add\/sub accept null-like operands as zeros of the site type.
       ConstAdd a b -> [(fromMaybe siteTy (constTypeOf a), a),
@@ -735,7 +764,15 @@ instResultType r i = case i of
 -- constant itself" (null-like constants are rejected there). Pure in the
 -- instruction: shared by constant numbering and type collection.
 typedOperands :: LlvmInst -> [(Maybe LlvmType, LlvmValue)]
-typedOperands inst = case inst of
+typedOperands inst = map ascribe (typedOperandsRaw inst)
+  where
+    -- Explicitly ascribed null-like constants supply their own
+    -- expected type, so every consumer sees plain 'ValConst'.
+    ascribe (_, ValConstTy t c) = (Just t, ValConst c)
+    ascribe x = x
+
+typedOperandsRaw :: LlvmInst -> [(Maybe LlvmType, LlvmValue)]
+typedOperandsRaw inst = case inst of
   IBinop _ _ ty a b       -> [(Just ty, a), (Just ty, b)]
   IFNeg ty a               -> [(Just ty, a)]
   ICast _ a _              -> [(Nothing, a)]
@@ -860,6 +897,7 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
       ConstBitCast _ x    -> [(conc x, x)]
       ConstPtrToInt _ x   -> [(conc x, x)]
       ConstIntToPtr _ x   -> [(conc x, x)]
+      ConstTrunc _ x      -> [(conc x, x)]
       ConstGep _ _ b is   -> (conc b, b) : [(conc i, i) | i <- is]
       ConstAdd a b -> [(fromMaybe siteTy (constTypeOf a), a),
                        (fromMaybe siteTy (constTypeOf b), b)]
@@ -882,6 +920,7 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
         Nothing -> werr ("forward reference in result-type inquiry: ValTmp "
                          ++ show k)
       ValGlobal _ -> TyPtr
+      ValConstTy t _ -> t
       ValConst c -> case constTypeOf c of
         Just t  -> t
         Nothing -> werr ("null-like constant needs explicit type context: "
@@ -900,6 +939,14 @@ resolveVal env fe expected v = case v of
   ValGlobal n -> case Map.lookup n (envNames env) of
     Just i  -> i
     Nothing -> werr ("unknown global: " ++ n)
+  ValConstTy _ (ConstGlobalAddr n) -> case Map.lookup n (envNames env) of
+    Just i  -> i
+    Nothing -> werr ("unknown global: " ++ n)
+  ValConstTy t c -> case Map.lookup (t, c) (envConsts env) of
+    Just i  -> i
+    Nothing -> case Map.lookup (t, c) (feConsts fe) of
+      Just i  -> i
+      Nothing -> werr ("constant not numbered: " ++ show (t, c))
   ValConst c -> case c of
     ConstGlobalAddr n -> case Map.lookup n (envNames env) of
       Just i  -> i
@@ -916,6 +963,10 @@ resolveVal env fe expected v = case v of
 -- expected type (null-like constants take the expected type).
 concreteType :: Env -> FuncEnv -> LlvmType -> LlvmValue -> LlvmType
 concreteType env fe expected v = case v of
+  ValConstTy t _
+    | t == expected -> t
+    | otherwise -> werr ("ascribed constant type mismatch: expected "
+                         ++ show expected ++ " but got " ++ show t)
   ValConst c -> case constTypeOf c of
     Just t | t == expected -> t
            | otherwise -> werr ("constant type mismatch: expected "
@@ -1162,6 +1213,8 @@ emitConstBlock env resolve consts = do
         rec cstCodeCast [encCastOp CPtrToInt, oidTy x, rid (mustTy x) x]
       ConstIntToPtr _ x ->
         rec cstCodeCast [encCastOp CIntToPtr, oidTy x, rid (mustTy x) x]
+      ConstTrunc _ x ->
+        rec cstCodeCast [encCastOp CTrunc, oidTy x, rid (mustTy x) x]
       ConstGep inb st b is ->
         rec cstCodeGep (tidOf st : (if inb then 1 else 0)
                         : concatMap gepOp ((mustTy b, b)
@@ -1325,6 +1378,7 @@ emitInst env fe ab nextId inst = case inst of
     encSingle ty v = encodeOperandSingle env fe nextId ty v
     -- Bottom-up type of a value (null-like constants are rejected).
     inferTy v = case v of
+      ValConstTy t _ -> t
       ValConst c -> case constTypeOf c of
         Just t  -> t
         Nothing -> werr ("cannot infer type of null-like constant: "
@@ -1449,6 +1503,7 @@ emitFunction env fe f = case validateFunc f of
         Just t  -> t
         Nothing -> werr ("unknown ValTmp: " ++ show k)
       ValGlobal _ -> TyPtr
+      ValConstTy t _ -> t
       ValConst c -> case constTypeOf c of
         Just t  -> t
         Nothing -> werr "null-like constant in result-type inquiry"
@@ -1569,13 +1624,10 @@ emitFuncDecl env f = do
         Nothing -> werr ("unknown section: " ++ s)
     prefixId = case funPrefixData f of
       Nothing -> 0
-      Just c  ->
-        let t = case constTypeOf c of
-              Just tt -> tt
-              Nothing -> werr "null-like prefix data needs a concrete type"
-        in case Map.lookup (t, c) (envConsts env) of
-             Just i  -> fromIntegral (i + 1)
-             Nothing -> werr ("prefix constant not numbered: " ++ show (t, c))
+      Just (t, c) ->
+        case Map.lookup (t, c) (envConsts env) of
+          Just i  -> fromIntegral (i + 1)
+          Nothing -> werr ("prefix constant not numbered: " ++ show (t, c))
     strOff n = case Map.lookup n (envStrtab env) of
       Just o  -> fromIntegral o
       Nothing -> werr ("name missing from string table: " ++ show n)
@@ -1616,6 +1668,118 @@ checkName :: String -> BW ()
 checkName n
   | null n    = werr "empty global/function/alias names are not supported"
   | otherwise = pure ()
+
+-- | Emit the ThinLTO per-module summary (@GLOBALVAL_SUMMARY_BLOCK@).
+-- Entries reference module value ids (globals, then functions, then
+-- aliases, in emission order, matching 'collectNames'). Record shapes
+-- match LLVM's own writer (verified against clang 21 ThinLTO output
+-- with @llvm-bcanalyzer -dump@ and @llvm-dis@: @PERMODULE@ carries a
+-- @funcFlags@ word after the instruction count, and
+-- @GLOBALVAR_INIT_REFS@ carries a @varFlags@ word after the flags;
+-- omitting either shifts every later operand and aborts real readers
+-- in @makeCallList@). The index is deliberately conservative:
+-- per-function callee/reference lists and per-global initializer
+-- reference lists are exact, @funcFlags@ is zero (may recurse, may
+-- unwind), and @varFlags@ mirrors clang (@readonly|writeonly@ for
+-- mutable globals, plus @constant@ for @globIsConst@), so a ThinLTO
+-- link can only miss an import opportunity, never miscompile.
+emitSummary :: Env -> LlvmModule -> BW ()
+emitSummary env m = do
+  enterBlock summaryBlock 2
+  rec sumCodeVersion [9]
+  rec sumCodeFlags [0]
+  mapM_ emitFunEntry (modFuncs m)
+  mapM_ emitGlobEntry (modGlobals m)
+  mapM_ emitAliasEntry (modAliases m)
+  exitBlock
+  where
+    vid n = case Map.lookup n (envNames env) of
+      Just i  -> fromIntegral i
+      Nothing -> werr ("summary: unknown value: " ++ n)
+    -- Sorted, deduplicated value ids of module values named in a list.
+    vids ns = map vid (dedup (sortStrings ns))
+    sortStrings = foldr insertSorted []
+      where
+        insertSorted x [] = [x]
+        insertSorted x ys@(y:yt) = case compare x y of
+          LT -> x : ys
+          EQ -> ys
+          GT -> y : insertSorted x yt
+    dedup [] = []
+    dedup (x:xs) = x : dedup (dropWhile (== x) xs)
+    emitFunEntry f = do
+      let refs = case funBody f of
+            Nothing -> []
+            Just blks -> vids (concatMap blockRefs blks)
+      -- @PERMODULE@ for summary version >= 7 carries the readonly and
+      -- writeonly reference counts after the reference count (all zero
+      -- here: no reference carries access qualifiers).
+      rec sumCodePerModule
+        (vid (funName f) : 0 : fromIntegral (funInstCount f) : 0 :
+          fromIntegral (length refs) : 0 : 0 : refs)
+    emitGlobEntry g = case globInit g of
+      Nothing -> pure ()
+      Just c  -> rec sumCodeGlobalVarRefs
+                   (vid (globName g) : 0 : varFlags g : vids (constRefs c))
+    -- @varFlags@: @readonly = 1@, @writeonly = 2@, @constant = 4@,
+    -- mirroring clang (mutable globals carry @readonly|writeonly@,
+    -- constant globals additionally carry @constant@).
+    varFlags g
+      | globIsConst g = 5
+      | otherwise     = 3
+    emitAliasEntry a =
+      rec sumCodeAlias [vid (aliasName a), 0, vid (aliasTarget a)]
+    funInstCount f = case funBody f of
+      Nothing   -> 0
+      Just blks -> sum (map (length . blockInsts) blks)
+    blockRefs b = concatMap instRefs (blockInsts b)
+    instRefs i = case i of
+      IBinop _ _ _ x y       -> valRefs x ++ valRefs y
+      IFNeg _ x              -> valRefs x
+      ICast _ x _            -> valRefs x
+      ICmp _ _ x y           -> valRefs x ++ valRefs y
+      FCmp _ _ x y           -> valRefs x ++ valRefs y
+      ISelect _ c x y        -> valRefs c ++ valRefs x ++ valRefs y
+      IAlloca _ x _          -> valRefs x
+      IGetElementPtr _ _ x ys -> valRefs x ++ concatMap valRefs ys
+      ILoad _ x _ _          -> valRefs x
+      IStore x y _ _         -> valRefs x ++ valRefs y
+      ILoadAtomic _ x _ _ _  -> valRefs x
+      IStoreAtomic x y _ _ _ -> valRefs x ++ valRefs y
+      ICmpXchg _ x y z _ _ _ _ -> valRefs x ++ valRefs y ++ valRefs z
+      IAtomicRMW _ x y _ _ _ _ -> valRefs x ++ valRefs y
+      IPhi _ xys            -> concatMap (valRefs . fst) xys
+      IExtractValue x _      -> valRefs x
+      IInsertValue x y _     -> valRefs x ++ valRefs y
+      IExtractElement x y    -> valRefs x ++ valRefs y
+      IInsertElement x y z   -> valRefs x ++ valRefs y ++ valRefs z
+      IShuffleVector x y z   -> valRefs x ++ valRefs y ++ valRefs z
+      ICall _ _ _ c xs _     -> valRefs c ++ concatMap valRefs xs
+      IRet Nothing           -> []
+      IRet (Just (_, x))     -> valRefs x
+      ICondBr c _ _          -> valRefs c
+      ISwitch _ x _ xcs      -> valRefs x ++ concatMap constRefs (map fst xcs)
+      IBr _                  -> []
+      IUnreachable           -> []
+      IFence {}              -> []
+    valRefs v = case v of
+      ValGlobal n -> [n]
+      ValConst c  -> constRefs c
+      ValConstTy _ c -> constRefs c
+      _           -> []
+    constRefs c = case c of
+      ConstArray cs      -> concatMap constRefs cs
+      ConstVector cs     -> concatMap constRefs cs
+      ConstStruct cs     -> concatMap constRefs cs
+      ConstGlobalAddr n  -> [n]
+      ConstBitCast _ x   -> constRefs x
+      ConstPtrToInt _ x  -> constRefs x
+      ConstIntToPtr _ x  -> constRefs x
+      ConstTrunc _ x     -> constRefs x
+      ConstGep _ _ x ys  -> constRefs x ++ concatMap constRefs ys
+      ConstAdd x y       -> constRefs x ++ constRefs y
+      ConstSub x y       -> constRefs x ++ constRefs y
+      _                  -> []
 
 -- | Assemble all numbering environments for a module, plus the raw
 -- string-table bytes for the top-level @STRTAB_BLOCK@.
@@ -1713,6 +1877,10 @@ encodeModule m = runBW $ do
       -- values after each body, so ids are function-scoped, not
       -- threaded across functions.
       mapM_ emitOne (modFuncs m)
+      -- Optional ThinLTO per-module summary (position matches LLVM's
+      -- own writer: after the function bodies, still inside
+      -- MODULE_BLOCK).
+      if modThinLtoSummary m then emitSummary env0 m else pure ()
       exitBlock
     base0 = Map.size (envNames env0) + length (envConstList env0)
     -- Declarations emit only the module-level FUNCTION record (with

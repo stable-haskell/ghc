@@ -1,0 +1,483 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+
+-- | Standalone driver that compiles Haskell modules with GHC's own
+-- frontend and pipeline but intercepts code generation at the
+-- 'cmmToRawCmmHook' seam: every module's 'RawCmmGroup' stream is fed
+-- directly into 'CmmLlvmToBitcode', writing @DIR/<Module>.bc@ with the
+-- pure-Haskell bitcode writer. No @.ll@ text is pretty-printed and no
+-- external @llvm-as@/@opt@/@llc@ process runs on the bitcode path.
+--
+-- The session forces the LLVM backend (@-fllvm@, overriding any caller
+-- backend flag) because only the LLVM Cmm pipeline performs proc-point
+-- splitting: every return address gets its own split procedure with a
+-- concrete info table, exactly like GHC's own LLVM backend. The NCG
+-- pipeline instead attaches continuation info tables to unsplit
+-- procedures, whose mid-procedure code addresses the lowering cannot
+-- name (lowering an NCG session yields an undefined @cNN_info@
+-- reference that fails at link time). Downstream codegen still writes
+-- valid @.hi@ interfaces: the hook yields an empty 'RawCmmGroup'
+-- stream (like @--jstg-only@), and a 'runPhaseHook' neutralizes every
+-- downstream LLVM object phase (@T_LlvmOpt@, @T_LlvmLlc@,
+-- @T_LlvmMangle@, @T_LlvmAs@, plus @T_As@ and @T_MergeForeign@
+-- defensively) by returning the input path unchanged, so zero
+-- external @opt@/@llc@/@as@ processes spawn and @PATH=""@ succeeds.
+-- Downstream scratch objects are never used.
+--
+-- Usage:
+--
+-- > llvm-bitcode-driver [--ghc-libdir DIR] [--ghc-bin GHC] [--clang-bin CLANG] \
+-- >   --bitcode-out DIR [--thinlto] [-ddump-bitcode] \
+-- >   [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...
+--
+-- Exit status: 0 success; 1 compilation (or link) failed; 2 usage error.
+module Main (main) where
+
+import qualified Data.ByteString as BS
+import Control.Monad (unless)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef
+import Data.List (stripPrefix)
+import qualified Data.Set as Set
+import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath ((</>), (<.>))
+import System.IO (hPutStrLn, stderr, stdout)
+import System.Process (readProcessWithExitCode)
+
+import qualified GHC as G
+import GHC.Cmm (CmmGroupSRTs, RawCmmGroup)
+import GHC.Cmm.Info (cmmToRawCmm)
+import qualified GHC.Data.Stream as Stream
+import GHC.CmmToLlvm.Config (LlvmCgConfig (..), LlvmConfig (..), LlvmTarget (..))
+import GHC.Data.Stream (StreamS (..))
+import GHC.Driver.DynFlags (initSDocContext)
+import GHC.Driver.Env (hsc_hooks, hsc_logger, hsc_llvm_config)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Driver.Hooks (Hooks (..))
+import GHC.Driver.LlvmConfigCache (LlvmConfigCache, initLlvmConfigCache)
+import qualified GHC.Driver.Make as Make
+import GHC.Driver.Monad (getSession, modifySession)
+import GHC.Driver.Pipeline (runPhase)
+import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
+import GHC.Driver.Session
+  ( DynFlags (..)
+  , GeneralFlag (..)
+  , bmiVersion
+  , gopt
+  , gopt_set
+  , isAvxEnabled
+  , platformMisc
+  , platformMisc_llvmTarget
+  , targetPlatform
+  , targetProfile
+  )
+import GHC.Platform (Arch (..), platformArch)
+import GHC.Utils.Outputable (PprStyle (PprCode))
+import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.SourceError (throwErrors)
+import GHC.Types.SourceFile (HscSource (..))
+import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.Unique.DSM (UniqDSMT, initDUniqSupply, runUDSMT)
+import GHC.Unit.Module (Module, moduleName, moduleNameString)
+import GHC.Unit.Module.ModSummary (ModSummary, ms_hsc_src)
+import GHC.Utils.Logger (Logger)
+
+import CmmLlvmToBitcode
+  (bitcodeSummary, cmmStreamToBitcodeThin)
+
+-- ---------------------------------------------------------------------------
+-- * Baked pinned-toolchain defaults (overridable on the command line)
+-- ---------------------------------------------------------------------------
+
+-- | Pinned GHC lib dir (never @frontend/@ or @nix/@: a plain default).
+defaultLibdir :: FilePath
+defaultLibdir =
+  "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib"
+
+-- | Pinned GHC binary, used for the final native link (RTS resolution).
+defaultGhcBin :: FilePath
+defaultGhcBin =
+  "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+
+-- | Pinned clang wrapper, used for @.bc -> .o@ compilation.
+defaultClangBin :: FilePath
+defaultClangBin =
+  "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
+
+-- ---------------------------------------------------------------------------
+-- * Options
+-- ---------------------------------------------------------------------------
+
+data Opts = Opts
+  { optLibdir :: !FilePath
+  , optGhcBin :: !FilePath
+  , optClangBin :: !FilePath
+  , optBitcodeOut :: !(Maybe FilePath)
+  , optThinLto :: !Bool
+  , optDumpBitcode :: !Bool
+  , optCompileObj :: !(Maybe FilePath)
+  , optLinkExe :: !(Maybe FilePath)
+  , optRest :: ![String]
+  }
+
+defaultOpts :: Opts
+defaultOpts = Opts
+  { optLibdir = defaultLibdir
+  , optGhcBin = defaultGhcBin
+  , optClangBin = defaultClangBin
+  , optBitcodeOut = Nothing
+  , optThinLto = False
+  , optDumpBitcode = False
+  , optCompileObj = Nothing
+  , optLinkExe = Nothing
+  , optRest = []
+  }
+
+parseOpts :: [String] -> Either String Opts
+parseOpts = go defaultOpts
+  where
+    go o = \case
+      [] -> Right o {optRest = reverse (optRest o)}
+      "--ghc-libdir" : d : xs -> go o {optLibdir = d} xs
+      "--ghc-bin" : d : xs -> go o {optGhcBin = d} xs
+      "--clang-bin" : d : xs -> go o {optClangBin = d} xs
+      "--bitcode-out" : d : xs -> go o {optBitcodeOut = Just d} xs
+      "--thinlto" : xs -> go o {optThinLto = True} xs
+      "-ddump-bitcode" : xs -> go o {optDumpBitcode = True} xs
+      "--compile-obj" : d : xs -> go o {optCompileObj = Just d} xs
+      "--link-exe" : d : xs -> go o {optLinkExe = Just d} xs
+      [flag]
+        | flag `elem` ["--ghc-libdir", "--ghc-bin", "--clang-bin",
+                       "--bitcode-out", "--compile-obj", "--link-exe"] ->
+          Left (flag ++ " needs an argument")
+      x : xs -> go o {optRest = x : optRest o} xs
+
+usage :: String -> IO a
+usage msg = do
+  hPutStrLn stderr ("llvm-bitcode-driver: " ++ msg)
+  hPutStrLn stderr ("usage: llvm-bitcode-driver [--ghc-libdir DIR] [--ghc-bin GHC]"
+    ++ " [--clang-bin CLANG] --bitcode-out DIR [--thinlto] [-ddump-bitcode]"
+    ++ " [--compile-obj OUT.o] [--link-exe OUT] GHC-FLAGS... MODULES...")
+  exitWith (ExitFailure 2)
+
+-- ---------------------------------------------------------------------------
+-- * RawCmm stream helpers (drain inside the hook, re-yield downstream)
+-- ---------------------------------------------------------------------------
+
+-- | Drain a 'UniqDSMT IO' stream into a list, keeping its return value.
+collectGroups :: Stream.Stream (UniqDSMT IO) RawCmmGroup a
+              -> UniqDSMT IO ([RawCmmGroup], a)
+collectGroups str = go [] (Stream.runStream str)
+  where
+    go acc (Done r) = return (reverse acc, r)
+    go acc (Effect m) = m >>= go acc
+    go acc (Yield g k) = go (g : acc) k
+
+-- | Atomically write a file (no torn @.bc@ on interruption).
+atomicWriteFile :: FilePath -> BS.ByteString -> IO ()
+atomicWriteFile final bs = do
+  let tmp = final ++ ".tmp"
+  BS.writeFile tmp bs
+  renameFile tmp final
+
+-- ---------------------------------------------------------------------------
+-- * The codegen hook
+-- ---------------------------------------------------------------------------
+
+-- | Hook environment, captured once at install time.
+data HookEnv = HookEnv
+  { heOutDir :: !FilePath
+  , heThin :: !Bool
+  , heDump :: !Bool
+  , heLayout :: !String
+  , heLogger :: !Logger
+  , heEmitted :: !(IORef [String])
+  }
+
+-- | Query the pinned clang for the host data layout. The pinned GHC
+-- ships no @llvm-targets@ file, so 'GHC.Driver.Config.CmmToLlvm'
+-- cannot initialize; the layout only describes the already-fixed
+-- native target and is queried once per driver run.
+clangDataLayout :: FilePath -> IO String
+clangDataLayout clang = do
+  (code, out, err) <- readProcessWithExitCode clang
+    ["-S", "-emit-llvm", "-o", "-", "-x", "c", "/dev/null"] ""
+  case code of
+    ExitFailure n ->
+      usage ("clang data-layout query failed (exit " ++ show n ++ "): " ++ err)
+    ExitSuccess -> case [dl | l <- lines out, Just dl <- [parseDL l]] of
+      (dl : _) -> return dl
+      [] -> usage ("clang data-layout query found no target datalayout: " ++ out)
+  where
+    parseDL l = case stripPrefix "target datalayout = \"" l of
+      Just rest -> case reverse rest of
+        ('"' : revDl) -> Just (reverse revDl)
+        _ -> Nothing
+      Nothing -> Nothing
+
+-- | Build the LLVM codegen configuration directly from 'DynFlags' and
+-- the clang-derived data layout (mirrors
+-- 'GHC.Driver.Config.CmmToLlvm.initLlvmCgConfig' without the missing
+-- @llvm-targets@ file or an @llc@ version probe).
+mkLlvmCgConfig :: String -> DynFlags -> LlvmCgConfig
+mkLlvmCgConfig layout dflags = LlvmCgConfig
+  { llvmCgPlatform = platform
+  , llvmCgContext = initSDocContext dflags PprCode
+  , llvmCgFillUndefWithGarbage = gopt Opt_LlvmFillUndefWithGarbage dflags
+  , llvmCgSplitSection = gopt Opt_SplitSections dflags
+  , llvmCgAvxEnabled = isAvxEnabled dflags
+  , llvmCgBmiVersion = case platformArch platform of
+      ArchX86_64 -> bmiVersion dflags
+      ArchX86 -> bmiVersion dflags
+      _ -> Nothing
+  , llvmCgLlvmVersion = Nothing
+  , llvmCgDoWarn = False
+  , llvmCgLlvmTarget = triple
+  , llvmCgLlvmConfig = LlvmConfig
+      { llvmTargets = [(triple, LlvmTarget layout "" [])]
+      , llvmPasses = []
+      }
+  }
+  where
+    platform = targetPlatform dflags
+    triple = platformMisc_llvmTarget (platformMisc dflags)
+
+-- | Intercept the Cmm-to-raw-Cmm step: run the real lowering, drain the
+-- resulting 'RawCmmGroup' stream through 'CmmLlvmToBitcode' into
+-- @OUTDIR/<Module>.bc@, then yield an empty 'RawCmmGroup' stream
+-- downstream (like @--jstg-only@) so GHC writes valid @.hi@
+-- interfaces with zero external @opt@/@llc@ calls (those phases are
+-- neutralized by 'neutralizeDownstream'). The module name is recorded
+-- as the bitcode source filename so ThinLTO readers register the
+-- module in the summary index.
+bitcodeHook :: HookEnv
+            -> DynFlags
+            -> Maybe Module
+            -> Stream.Stream (UniqDSMT IO) CmmGroupSRTs a
+            -> IO (Stream.Stream (UniqDSMT IO) RawCmmGroup a)
+bitcodeHook he dflags mbMod srtStream = do
+  let logger = heLogger he
+      profile = targetProfile dflags
+      name = maybe "CmmMain" (moduleNameString . moduleName) mbMod
+  raw0 <- cmmToRawCmm logger profile srtStream
+  ((groups, r), _dus) <-
+    runUDSMT (initDUniqSupply 'B' 0) (collectGroups raw0)
+  let llvmCfg = mkLlvmCgConfig (heLayout he) dflags
+      replay = Stream.fromList groups >> return r
+  (_r, modul, bs) <-
+    cmmStreamToBitcodeThin (heThin he) name logger llvmCfg
+      (initDUniqSupply 'L' 0) replay
+  let bcPath = heOutDir he </> name <.> "bc"
+  atomicWriteFile bcPath bs
+  atomicModifyIORef' (heEmitted he) (\ms -> (name : ms, ()))
+  case heDump he of
+    False -> return ()
+    True -> do
+      putStrLn ("--bitcode-out: " ++ name ++ " -> " ++ bcPath)
+      putStr (bitcodeSummary modul bs)
+      -- Flush ordering: keep one module's summary contiguous.
+      hPutStrLn stdout ("--bitcode-out: " ++ name ++ " done")
+  return (return r)
+
+installBitcodeHook :: LlvmConfigCache -> HookEnv -> G.Ghc ()
+installBitcodeHook cache he =
+  modifySession $ \e ->
+    e { hsc_hooks = (hsc_hooks e)
+          { cmmToRawCmmHook = Just (bitcodeHook he)
+          , runPhaseHook = Just (PhaseHook (neutralizeDownstream (runPhaseHook (hsc_hooks e))))
+          }
+      , hsc_llvm_config = cache
+      }
+
+-- | Neutralize every downstream object phase so zero external
+-- @opt@/@llc@/@as@ processes spawn: the hook already consumed the
+-- 'RawCmmGroup' stream into @.bc@ and yields an empty stream, so
+-- downstream objects are scratch exhaust. Returning the input path
+-- unchanged keeps the pipeline's file threading intact while never
+-- invoking a tool. All other phases delegate to the prior hook (or
+-- the real 'runPhase' when none was installed).
+neutralizeDownstream :: Maybe PhaseHook -> TPhase a -> IO a
+neutralizeDownstream prior tp = case tp of
+  T_LlvmOpt _ _ f -> return f
+  T_LlvmLlc _ _ f -> return f
+  T_LlvmMangle _ _ f -> return f
+  T_LlvmAs _ _ _ _ f -> return f
+  T_As _ _ _ _ f -> return f
+  T_MergeForeign _ _ f _ -> return f
+  _ -> case prior of
+    Nothing -> runPhase tp
+    Just (PhaseHook h) -> h tp
+
+-- | Write the fabricated LLVM backend configuration the pinned GHC
+-- cannot ship (its read-only @libdir@ has no @llvm-targets@ /
+-- @llvm-passes@ files, so plain @-fllvm@ fails). The targets entry
+-- reuses the clang-queried data layout for the session triple with
+-- empty CPU/attribute sets (mirroring 'mkLlvmCgConfig'); the passes
+-- table is empty at every level. Downstream objects are scratch
+-- exhaust whose @opt@/@llc@ phases are neutralized by
+-- 'neutralizeDownstream': only the hook's @.bc@ files are used.
+writeLlvmConfig :: FilePath -> String -> String -> IO ()
+writeLlvmConfig cfgDir triple layout = do
+  createDirectoryIfMissing True cfgDir
+  writeFile (cfgDir </> "llvm-targets") (show [(triple, (layout, "", ""))])
+  writeFile (cfgDir </> "llvm-passes") (show [(0 :: Int, ""), (1, ""), (2, "")])
+
+-- ---------------------------------------------------------------------------
+-- * Post-compile native steps (@--compile-obj@ / @--link-exe@)
+-- ---------------------------------------------------------------------------
+
+-- | Compile every emitted @.bc@ to a relocatable object with pinned
+-- @clang -O2 -Wno-override-module -c@ (plus @-flto=thin@ under
+-- @--thinlto@). Objects land in @objDir@, one per module, sorted by
+-- module name for determinism. Absolute clang path, so minimal @PATH@
+-- is fine.
+compileBitcodeObjs :: Opts -> FilePath -> FilePath -> [String] -> IO [FilePath]
+compileBitcodeObjs opts outDir objDir names = do
+  createDirectoryIfMissing True objDir
+  mapM compileOne names
+  where
+    thinArgs = case optThinLto opts of
+      False -> []
+      True -> ["-flto=thin"]
+    compileOne m = do
+      let bc = outDir </> m <.> "bc"
+          obj = objDir </> m <.> "o"
+      (code, _out, err) <- readProcessWithExitCode (optClangBin opts)
+        (["-O2", "-Wno-override-module"] ++ thinArgs ++ ["-c", bc, "-o", obj]) ""
+      case code of
+        ExitSuccess -> return obj
+        ExitFailure n -> do
+          hPutStrLn stderr ("llvm-bitcode-driver: clang -c failed for "
+            ++ bc ++ " (exit " ++ show n ++ "):\n" ++ err)
+          exitWith (ExitFailure 1)
+
+-- | Link objects into a standalone native binary with the pinned GHC
+-- RTS driver (@-Wl,-dead_strip@ on Mach-O drops unreachable sections).
+linkNativeExe :: Opts -> [FilePath] -> FilePath -> IO ()
+linkNativeExe opts objs exe = do
+  (code, _out, err) <- readProcessWithExitCode (optGhcBin opts)
+    (["-O2"] ++ objs ++ ["-o", exe, "-optl-Wl,-dead_strip"]) ""
+  case code of
+    ExitSuccess -> return ()
+    ExitFailure n -> do
+      hPutStrLn stderr ("llvm-bitcode-driver: link failed for "
+        ++ exe ++ " (exit " ++ show n ++ "):\n" ++ err)
+      exitWith (ExitFailure 1)
+
+-- ---------------------------------------------------------------------------
+-- * Main
+-- ---------------------------------------------------------------------------
+
+main :: IO ()
+main = do
+  opts <- either usage pure . parseOpts =<< getArgs
+  outDir <- case optBitcodeOut opts of
+    Nothing -> usage "--bitcode-out DIR is required"
+    Just d -> pure d
+  -- Sanity-check the baked toolchain before compiling anything.
+  mapM_ requireExecutable
+    [ ("GHC", optGhcBin opts)
+    , ("clang", optClangBin opts)
+    ]
+  createDirectoryIfMissing True outDir
+  -- GHC's own objects/interfaces/dumps stay in owned scratch, never
+  -- beside the sources or in shared build dirs.
+  let scratch = outDir </> "ghc-tmp"
+  layout <- clangDataLayout (optClangBin opts)
+  emitted <- newIORef []
+  compiled <- G.runGhc (Just (optLibdir opts)) $ do
+    env0 <- getSession
+    df0 <- G.getSessionDynFlags
+    -- Force the LLVM backend (@-fllvm@ after caller flags, so it
+    -- overrides any caller backend flag): only the LLVM Cmm pipeline
+    -- performs proc-point splitting, which the lowering requires.
+    -- Downstream @opt@/@llc@ phases are neutralized by
+    -- 'neutralizeDownstream' (zero external calls), so @PATH=""@
+    -- still succeeds. Force @-no-link@: GHC never links (linking runs
+    -- via @--link-exe@); with the empty downstream stream the objects
+    -- are scratch exhaust. The hook's 'LlvmCgConfig' is built directly
+    -- via 'mkLlvmCgConfig'.
+    (df1, files, _warns) <-
+      G.parseDynamicFlags (hsc_logger env0) df0
+        (map noLoc (optRest opts ++ ["-fllvm", "-no-link"]))
+    -- Isolate GHC's own artifacts to owned scratch when the caller did
+    -- not pass @-odir@ (never beside sources or in shared build dirs).
+    -- Explicit caller @-odir@ is honored as-is.
+    let callerOd = "-odir" `elem` optRest opts
+        dfIso
+          | callerOd = gopt_set df1 Opt_ForceRecomp
+          | otherwise = (gopt_set df1 Opt_ForceRecomp)
+              { objectDir = Just scratch
+              , hiDir = Just scratch
+              , hieDir = Just scratch
+              , stubDir = Just scratch
+              , dumpDir = Just scratch
+              }
+    _ <- G.setSessionDynFlags dfIso
+    df <- G.getSessionDynFlags
+    let triple = platformMisc_llvmTarget (platformMisc df)
+        cfgDir = outDir </> "llvm-config"
+    liftIO (writeLlvmConfig cfgDir triple layout)
+    cache <- liftIO (initLlvmConfigCache cfgDir)
+    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
+    G.setTargets targets
+    env <- getSession
+    let he = HookEnv
+          { heOutDir = outDir
+          , heThin = optThinLto opts
+          , heDump = optDumpBitcode opts
+          , heLayout = layout
+          , heLogger = hsc_logger env
+          , heEmitted = emitted
+          }
+    installBitcodeHook cache he
+    (depErrs, graph) <- Make.depanalE mkUnknownDiagnostic Nothing [] False
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets
+      mkUnknownDiagnostic Nothing graph
+    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    finalGraph <- G.getModuleGraph
+    let hscSrc (ms :: ModSummary) = ms_hsc_src ms == HsSrcFile
+    pure (res, [ms | ms <- G.mgModSummaries finalGraph, hscSrc ms])
+  let (flag, _homeMods) = compiled
+  unless (G.succeeded flag) $ do
+    hPutStrLn stderr "llvm-bitcode-driver: compilation failed"
+    exitWith (ExitFailure 1)
+  mods <- Set.toList . Set.fromList <$> readIORef emitted
+  case mods of
+    [] -> do
+      hPutStrLn stderr "llvm-bitcode-driver: no modules emitted bitcode; refusing"
+      exitWith (ExitFailure 1)
+    _ -> pure ()
+  hPutStrLn stderr ("llvm-bitcode-driver: wrote "
+    ++ show (length mods) ++ " modules: " ++ unwords mods)
+  -- @--compile-obj@ is single-module by construction (one @.bc@ maps to
+  -- one @.o@); multi-module programs link via @--link-exe@.
+  case optCompileObj opts of
+    Just obj -> case mods of
+      [m] -> do
+        [o] <- compileBitcodeObjs opts outDir (outDir </> "clang-tmp") [m]
+        clash <- doesFileExist obj
+        case clash of
+          True -> usage ("--compile-obj target exists: " ++ obj)
+          False -> return ()
+        renameFile o obj
+      ms -> usage ("--compile-obj needs a single-module program; emitted: "
+        ++ unwords ms)
+    Nothing -> pure ()
+  case optLinkExe opts of
+    Just exe -> do
+      objs <- compileBitcodeObjs opts outDir (outDir </> "clang-tmp") mods
+      linkNativeExe opts objs exe
+    Nothing -> pure ()
+
+requireExecutable :: (String, FilePath) -> IO ()
+requireExecutable (what, path) = do
+  ok <- doesFileExist path
+  case ok of
+    True -> return ()
+    False -> usage (what ++ " not found: " ++ path)
