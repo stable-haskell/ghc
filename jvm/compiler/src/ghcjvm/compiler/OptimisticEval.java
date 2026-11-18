@@ -9,6 +9,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
@@ -306,6 +307,10 @@ public final class OptimisticEval {
       int[] fuel = {TIER1_NODE_BUDGET};
       if (isEagerRef(body, Map.of(), ctx, fuel)) {
         return Decision.tier1("total-tree", body);
+      }
+      Decision integerLet = classifyIntegerLet(body, ctx);
+      if (integerLet != null) {
+        return integerLet;
       }
       Expr inlined = inlineHeadCall(body, ctx);
       if (inlined == null) {
@@ -723,6 +728,357 @@ public final class OptimisticEval {
       }
     }
     return true;
+  }
+
+  /**
+   * Wave 32C Tier-3: proven-WHNF reference argument. A local proven evaluated
+   * (or constructor-proven, or a static program reference) can be forced
+   * with no divergence and no bottom; anything else stays lazy. This is the
+   * optimistic-side counterpart of {@code Codegen}'s {@code knownWhnf}: the
+   * admission site seeds {@code evaluatedKeys} exactly from {@code
+   * knownWhnf}, so "present in caller knownWhnf" is this predicate's
+   * {@code evaluatedKeys} arm.
+   */
+  private static boolean isWhnfRefArg(Arg arg, Map<String, Alias> env, Ctx ctx) {
+    if (arg instanceof VarArg va) {
+      Alias a = env.get(va.id().key());
+      if (a != null) {
+        return !a.word();
+      }
+      if (!va.id().isLocal()) {
+        return ctx.staticRefs().contains(va.id().key());
+      }
+      if (ctx.evaluatedKeys().contains(va.id().key())
+          && Boolean.TRUE.equals(ctx.refOf().get(va.id().key()))) {
+        return true;
+      }
+      return scrutCtor(va.id().key(), env, ctx) != null;
+    }
+    return false;
+  }
+
+  /** Wave 32C Tier-3: proven-available word argument (unboxed: never a thunk). */
+  private static boolean isWhnfWordArg(Arg arg, Map<String, Alias> env, Ctx ctx) {
+    if (arg instanceof LitArg la) {
+      return litBank(la.lit()) == 0;
+    }
+    if (arg instanceof VarArg va) {
+      Alias a = env.get(va.id().key());
+      if (a != null) {
+        return a.word();
+      }
+      if (!va.id().isLocal() || !ctx.availableKeys().contains(va.id().key())) {
+        return false;
+      }
+      return Boolean.FALSE.equals(ctx.refOf().get(va.id().key()));
+    }
+    return false;
+  }
+
+  /**
+   * Wave 32C Tier-3: a saturated call to an infallible total {@code
+   * GHC.Internal.Bignum.Integer} worker with every argument proven WHNF.
+   * Evaluating such a call cannot force any unknown thunk, cannot diverge,
+   * and cannot raise: partial operators ({@code Quot}/{@code Rem}/{@code
+   * Div}/{@code Mod}, which can raise {@code DivideByZero}) are never
+   * admitted. The IS/I# constructor descriptors must be present (emission
+   * loads their {@code Info} for the runtime shape guards).
+   */
+  private static boolean isEagerIntegerApp(App app, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(app.fun())) {
+      return false;
+    }
+    String name = app.fun().name();
+    if (!IntegerCallSiteIntrinsic.isEagerWorker(name)) {
+      return false;
+    }
+    int arity = IntegerCallSiteIntrinsic.eagerArity(name);
+    if (arity < 0 || app.args().size() != arity) {
+      return false;
+    }
+    if (!hasIntegerCtor(ctx, "IS")) {
+      return false;
+    }
+    if ("integerFromInt".equals(name) && !hasTypesCtor(ctx, "I#")) {
+      return false;
+    }
+    for (int i = 0; i < app.args().size(); i++) {
+      Arg a = app.args().get(i);
+      if (IntegerCallSiteIntrinsic.eagerArgIsRef(name, i)) {
+        if (!isWhnfRefArg(a, env, ctx)) {
+          return false;
+        }
+      } else if (!isWhnfWordArg(a, env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean hasIntegerCtor(Ctx ctx, String name) {
+    return hasCtorIn(ctx, "ghc-internal", "GHC.Internal.Bignum.Integer", name);
+  }
+
+  private static boolean hasTypesCtor(Ctx ctx, String name) {
+    return hasCtorIn(ctx, "ghc-internal", "GHC.Internal.Types", name);
+  }
+
+  private static boolean hasCtorIn(Ctx ctx, String unit, String module, String name) {
+    try {
+      for (Constructor c : ctx.ctors().values()) {
+        if (unit.equals(c.id().unit()) && module.equals(c.id().module())
+            && name.equals(c.id().name()) && "d".equals(c.id().ns())) {
+          return true;
+        }
+      }
+    } catch (RuntimeException ignored) {
+    }
+    return false;
+  }
+
+  /**
+   * Wave 32C Tier-3: admit a non-recursive single-bind {@code LetE} ({@code
+   * let x = cl in body}, zero-argument closure, lifted result) whose closure
+   * body is a total Integer tree and whose inner body strictly consumes
+   * {@code x} immediately. Returns the eager decision, or null when the
+   * shape is not a Tier-3 let (the caller continues to Tier-2 speculation).
+   */
+  static Decision classifyIntegerLet(Expr body, Ctx ctx) {
+    try {
+      if (!(body instanceof LetE let) || let.rec() || let.noEscape() || let.binds().size() != 1) {
+        return null;
+      }
+      Bind b = let.binds().get(0);
+      if (!(b.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+        return null;
+      }
+      Binder xb = b.binder();
+      if (xb.reps().size() != 1 || xb.reps().get(0).isVoid() || !xb.reps().get(0).isRef()) {
+        return null;
+      }
+      String xKey = xb.id().key();
+      if (mentions(cl.body(), xKey)) {
+        return null;
+      }
+      int[] fuel = {TIER1_NODE_BUDGET};
+      if (!isEagerIntegerLetRhs(cl.body(), Map.of(), ctx, fuel)) {
+        return null;
+      }
+      Map<String, Alias> innerEnv = Map.of(xKey, new Alias(false, null));
+      if (!isStrictIntegerConsumer(let.body(), xKey, innerEnv, ctx, fuel)) {
+        return null;
+      }
+      return Decision.tier1("total-integer-let", body);
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The bound closure body: a direct total Integer call, or a {@code LetE}
+   * of {@code ConRhs} (constructor) bindings around one — the "LetE of
+   * ConRhs IS around a saturated App" shape, where the boxes are WHNF by
+   * construction.
+   */
+  private static boolean isEagerIntegerLetRhs(Expr e, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof App app && !app.args().isEmpty()) {
+      return isEagerIntegerApp(app, env, ctx, fuel);
+    }
+    if (e instanceof LetE let && !let.rec() && !let.noEscape() && !let.binds().isEmpty()) {
+      Map<String, Alias> inner = new HashMap<>(env);
+      for (Bind b : let.binds()) {
+        if (!(b.rhs() instanceof ConRhs con)) {
+          return false;
+        }
+        if (b.binder().reps().size() != 1 || b.binder().reps().get(0).isVoid()
+            || !b.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        Constructor desc = ctx.ctors().get(con.con().key());
+        if (desc == null || desc.unboxed() != null || desc.fieldReps() == null
+            || con.args().size() != desc.fieldReps().size()) {
+          return false;
+        }
+        for (int i = 0; i < desc.fieldReps().size(); i++) {
+          if (desc.fieldReps().get(i).isVoid()) {
+            return false;
+          }
+        }
+        inner.put(b.binder().id().key(), new Alias(false, con.con().key()));
+      }
+      return isEagerIntegerLetRhs(let.body(), inner, ctx, fuel);
+    }
+    return false;
+  }
+
+  /**
+   * The strict consumer: a case scrutinizing {@code x}, a saturated call to
+   * a strict total Integer operator with {@code x} in forcing position
+   * (argument 0, or argument 1 for binary operators), or a case whose
+   * scrutinee is such a call. Every non-{@code x} argument is proven WHNF,
+   * so eager evaluation cannot force anything the lazy program would not.
+   */
+  private static boolean isStrictIntegerConsumer(Expr inner, String xKey,
+      Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (inner instanceof CaseE c && c.scrut() instanceof App s && s.args().isEmpty()
+        && s.fun().key().equals(xKey)) {
+      return isEagerIntegerCaseAlts(c, env, ctx, fuel);
+    }
+    if (inner instanceof App app && !app.args().isEmpty()) {
+      return isStrictIntegerApp(app, xKey, env, ctx, fuel);
+    }
+    if (inner instanceof CaseE c2 && c2.scrut() instanceof App sapp && !sapp.args().isEmpty()) {
+      if (!isStrictIntegerApp(sapp, xKey, env, ctx, fuel)) {
+        return false;
+      }
+      Map<String, Alias> inner2 = new HashMap<>(env);
+      if (isValueBinder(c2.binder())) {
+        if (c2.binder().reps().size() != 1 || !c2.binder().reps().get(0).isRef()) {
+          return false;
+        }
+        inner2.put(c2.binder().id().key(), new Alias(false, null));
+      }
+      return isEagerIntegerCaseAlts(c2, inner2, ctx, fuel);
+    }
+    return false;
+  }
+
+  /** Strict Integer call with {@code x} in forcing position and WHNF siblings. */
+  private static boolean isStrictIntegerApp(App app, String xKey,
+      Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(app.fun())) {
+      return false;
+    }
+    String name = app.fun().name();
+    if (!IntegerCallSiteIntrinsic.isEagerWorker(name)) {
+      return false;
+    }
+    int arity = IntegerCallSiteIntrinsic.eagerArity(name);
+    if (arity < 0 || app.args().size() != arity) {
+      return false;
+    }
+    if (!hasIntegerCtor(ctx, "IS")) {
+      return false;
+    }
+    if ("integerFromInt".equals(name) && !hasTypesCtor(ctx, "I#")) {
+      return false;
+    }
+    boolean xFound = false;
+    for (int i = 0; i < app.args().size(); i++) {
+      Arg a = app.args().get(i);
+      if (a instanceof VarArg va && va.id().key().equals(xKey)) {
+        if (IntegerCallSiteIntrinsic.eagerArgIsRef(name, i)) {
+          if (arity == 2 && i > 1) {
+            return false;
+          }
+          xFound = true;
+          continue;
+        }
+        return false;
+      }
+      if (IntegerCallSiteIntrinsic.eagerArgIsRef(name, i)) {
+        if (!isWhnfRefArg(a, env, ctx)) {
+          return false;
+        }
+      } else if (!isWhnfWordArg(a, env, ctx)) {
+        return false;
+      }
+    }
+    return xFound;
+  }
+
+  /**
+   * N-way case over an Integer-typed scrutinee: a default alternative is
+   * required (non-exhaustive dispatch without one would leave the slot
+   * unbound), every data alternative names a known constructor, and every
+   * right-hand side is eagerly total. No constructor proof is needed:
+   * emission dispatches on the runtime tag.
+   */
+  private static boolean isEagerIntegerCaseAlts(CaseE c, Map<String, Alias> env,
+      Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    boolean hasDefault = false;
+    for (Alt alt : c.alts()) {
+      if (fuel[0]-- <= 0) {
+        return false;
+      }
+      if (!alt.c().equals("data") && !alt.c().equals("default")) {
+        return false;
+      }
+      if (alt.c().equals("default")) {
+        if (hasDefault) {
+          return false;
+        }
+        hasDefault = true;
+      }
+    }
+    if (!hasDefault) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    if (isValueBinder(c.binder())) {
+      if (c.binder().reps().size() != 1 || !c.binder().reps().get(0).isRef()) {
+        return false;
+      }
+      inner.put(c.binder().id().key(), new Alias(false, null));
+    }
+    for (Alt alt : c.alts()) {
+      if (!alt.c().equals("data")) {
+        if (!isEagerRef(alt.rhs(), inner, ctx, fuel)) {
+          return false;
+        }
+        continue;
+      }
+      if (alt.con() == null) {
+        return false;
+      }
+      Constructor desc;
+      try {
+        desc = ctx.ctors().get(alt.con().key());
+      } catch (RuntimeException e) {
+        return false;
+      }
+      if (desc == null || desc.unboxed() != null || desc.fieldReps() == null
+          || alt.binders().size() != desc.fieldReps().size()) {
+        return false;
+      }
+      Map<String, Alias> altEnv = new HashMap<>(inner);
+      for (int i = 0; i < alt.binders().size(); i++) {
+        Binder binder = alt.binders().get(i);
+        Rep field = desc.fieldReps().get(i);
+        if (field == null || field.isVoid() || binder.reps().size() != 1
+            || binder.reps().get(0).isVoid()
+            || binder.reps().get(0).isRef() != field.isRef()) {
+          return false;
+        }
+        if (!field.isRef() && isMachineWordRep(field)) {
+          altEnv.put(binder.id().key(), new Alias(true, null));
+        }
+      }
+      if (!isEagerRef(alt.rhs(), altEnv, ctx, fuel)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True for a machine-word representation (an unboxed value, never a thunk). */
+  private static boolean isMachineWordRep(Rep rep) {
+    return switch (rep.kind()) {
+      case INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64 -> true;
+      default -> false;
+    };
   }
 
   /**

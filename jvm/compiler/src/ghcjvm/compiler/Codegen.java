@@ -10033,6 +10033,19 @@ final class Codegen {
         optimistic = OptimisticEval.classify(((Closure) p.bind().rhs()).body(), ctx);
         optimisticSites.put(doc.module() + "::" + bindKey, optimistic.reason());
         if (optimistic.eager()) {
+          // Wave 32C Tier-3: a total-Integer let evaluates eagerly into its
+          // slot with zero Thunk allocation when every shape guard passes;
+          // any guard miss allocates the lazy Thunk instead (original
+          // laziness preserved bit-for-bit).
+          if (optimistic.tree() instanceof LetE integerLet && isTier3IntegerLet(integerLet)) {
+            emitTier3IntegerLet(p, integerLet, words, refs, envLocals, m, available,
+                optimisticRefOf, plans, i, ctx, let.rec());
+            optimisticSites.put(doc.module() + "::" + bindKey,
+                optimistic.reason() + "+integer-guards");
+            available.add(bindKey);
+            optimisticRefOf.put(bindKey, true);
+            continue;
+          }
           List<Arg> guardDivisors = guardedDivisors(optimistic.tree());
           if (!guardDivisors.isEmpty()) {
             // W20-3 guarded division: the tree divides by an outer word
@@ -11009,6 +11022,15 @@ final class Codegen {
       }
       plans.add(new FunPlan(b, spec, slot, List.of(), false));
     }
+    // Wave 32C: a FunPlan whose free set contains no binder defined by this
+    // LetE group itself reads only values finalized before this group, so
+    // flat Pap.of* is exact even inside a recursive group. Plans capturing
+    // a group binder (self- or mutually-recursive knot) keep the
+    // unsafeSharingEnv + fill path, which tolerates forward references.
+    java.util.Set<String> groupKeys = new java.util.HashSet<>();
+    for (Bind b : let.binds()) {
+      groupKeys.add(b.binder().id().key());
+    }
     List<FunPlan> withFree = new ArrayList<>();
     for (FunPlan p : plans) {
       Closure cl = (Closure) p.bind().rhs();
@@ -11032,7 +11054,14 @@ final class Codegen {
           fwn++;
         }
       }
-      boolean flat = !let.rec() && fwn <= 2 && frn <= 2;
+      boolean selfCapturing = false;
+      for (Ident v : free) {
+        if (groupKeys.contains(v.key())) {
+          selfCapturing = true;
+          break;
+        }
+      }
+      boolean flat = !selfCapturing && fwn <= 2 && frn <= 2;
       withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), flat));
     }
     plans = withFree;
@@ -12021,6 +12050,11 @@ final class Codegen {
     if (!own && emitBaseArithCallSite(f, top, callee, vals, k, m)) {
       return;
     }
+    // Wave 32C Pillar 3: saturated known-external Integer call sites
+    // (ghc-internal:GHC.Internal.Bignum.Integer) with an IS fast path.
+    if (!own && emitIntegerCallSite(f, top, callee, vals, k, m)) {
+      return;
+    }
     // Wave 22B item (4): inline tiny settled ghc-internal/base Int wrappers
     // ($fNumInt $c+/$c-/$c*/$cnegate, $fIntegralInt $cquot/$crem) at exact
     // arity on REP_REF Int boxes. Gated (default on); off keeps the normal
@@ -12309,6 +12343,54 @@ final class Codegen {
           && rawLanesMatch(vals, target.jvmDirectParams)) {
         jvmDirectCall(lab, vals, k, m);
         return;
+      }
+    }
+    // Wave 32C: WHNF-conditional leaf fast path. A same-module FUNCTION whose
+    // only reason for pv.leaf() == false is scrutinizing a PtrRep formal runs
+    // the lazy-frame shadowLeafCall when that argument is WHNF (statically
+    // proven via knownWhnf, or dynamically proven by a single instanceof Con
+    // that excludes every Thunk): under WHNF the case dispatches inline and
+    // every reachable rhs is frame-free and park-free, so no pushInfo/popFrame
+    // traffic and no dispatcher bounce. A Thunk argument keeps the eager
+    // directCall below, which forces through the normal frame protocol.
+    if (own && !(k instanceof Tail) && !pv.leaf() && entryLabel.containsKey(f.key())
+        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+      int lab = entryLabel.get(f.key());
+      BlockSpec target = blocks.get(lab);
+      int scrutIdx = whnfConditionalScrutIndex(callee);
+      if (scrutIdx >= 0 && target.directCapable) {
+        int anw = 0;
+        int anr = 0;
+        for (Val av : vals) {
+          if (av.ref()) {
+            anr++;
+          } else {
+            anw++;
+          }
+        }
+        if (anw == target.directWords && anr == target.directRefs) {
+          int vi = 0;
+          for (int i = 0; i < scrutIdx; i++) {
+            if (!isVoidFormal(callee.args().get(i))) {
+              vi++;
+            }
+          }
+          if (vi < vals.size() && vals.get(vi).ref() && vals.get(vi).local() != null) {
+            Local scrutLocal = vals.get(vi).local();
+            if (m.knownWhnf.contains(scrutLocal)) {
+              shadowLeafCall(lab, vals, k, m);
+              return;
+            }
+            Label eagerLeaf = m.cb.newLabel();
+            m.cb.aload(scrutLocal.slot());
+            m.cb.instanceOf(CD_CON);
+            m.cb.ifeq(eagerLeaf);
+            shadowLeafCall(lab, vals, k, m);
+            m.cb.labelBinding(eagerLeaf);
+            directCall(lab, vals, k, m);
+            return;
+          }
+        }
       }
     }
     if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(callee, vals, k, m)) {
@@ -13263,6 +13345,955 @@ final class Codegen {
   }
 
   /**
+   * Wave 32C Pillar 3: saturated known-external {@code
+   * ghc-internal:GHC.Internal.Bignum.Integer} call sites with an inline
+   * {@code IS} fast path. Binary {@code IS -> IS -> IS} operators compute
+   * the 64-bit result in bytecode (overflow-checked {@code ADD}/{@code SUB}/
+   * {@code MUL} via the exact wrap conditions, guarded {@code QUOT}/{@code
+   * REM}/{@code DIV}/{@code MOD} with zero and {@code MIN_VALUE / -1}
+   * bailouts) and box via {@link ghcjvm.rts.BigNatOps#boxIS} (shared
+   * {@code -128..255} cache, exact {@code AllocationCharge}); unboxed
+   * comparisons and conversions fold to a single word; {@code
+   * integerFromInt#}/{@code integerFromInt}/{@code integerFromWord#} box
+   * directly ({@code integerFromWord#} requires {@code w >= 0}). Every guard
+   * miss falls back to the normal imported call, so forcing order, {@code
+   * DivideByZero}, and canonical {@code IP}/{@code IN} packing stay
+   * bit-identical. The result local joins {@code knownWhnf} and is delivered
+   * inline. Fail-closed: any shape surprise returns false and the normal
+   * path runs unchanged.
+   */
+  private boolean emitIntegerCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
+      Cont k, Method m) throws Failure {
+    int bin = IntegerCallSiteIntrinsic.binaryOp(f.name());
+    int frm = bin < 0 ? IntegerCallSiteIntrinsic.fromOp(f.name()) : -1;
+    int cmp = bin < 0 && frm < 0 ? IntegerCallSiteIntrinsic.cmpOp(f.name()) : -1;
+    int cnv = bin < 0 && frm < 0 && cmp < 0 ? IntegerCallSiteIntrinsic.toWordOp(f.name()) : -1;
+    if (bin < 0 && frm < 0 && cmp < 0 && cnv < 0) {
+      return false;
+    }
+    if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(f)) {
+      return false;
+    }
+    if (!ghcjvm.rts.Info.isNoPrompts()) {
+      return false;
+    }
+    if (!ImportDirectLowering.isImportBootstrapDoc(doc)) {
+      return false;
+    }
+    if (m.next > 44) {
+      return false;
+    }
+    Constructor isCon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Bignum.Integer".equals(c.id().module())
+          && "IS".equals(c.id().name())
+          && "d".equals(c.id().ns())) {
+        isCon = c;
+        break;
+      }
+    }
+    if (isCon == null) {
+      return false;
+    }
+    boolean binary = bin >= 0;
+    boolean compare = cmp >= 0;
+    boolean convert = cnv >= 0;
+    int arity = binary || compare ? 2 : 1;
+    if (top.arity() != arity || callee.args().size() != arity || vals.size() != arity) {
+      return false;
+    }
+    for (Binder a : callee.args()) {
+      if (a.reps().size() != 1 || a.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+    }
+    if (callee.typeReps() != null) {
+      List<Rep> results = new ArrayList<>();
+      for (Rep r : callee.typeReps()) {
+        if (!r.isVoid()) {
+          results.add(r);
+        }
+      }
+      if (binary || frm >= 0) {
+        if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
+          return false;
+        }
+      } else if (compare || cnv == IntegerCallSiteIntrinsic.TO_INT) {
+        if (results.size() != 1 || results.get(0).kind() != Rep.Kind.INT) {
+          return false;
+        }
+      } else {
+        if (results.size() != 1 || results.get(0).kind() != Rep.Kind.WORD) {
+          return false;
+        }
+      }
+    }
+    for (Val v : vals) {
+      if (binary || compare || convert || frm == IntegerCallSiteIntrinsic.FROM_INT) {
+        if (!v.ref() || v.local() == null) {
+          return false;
+        }
+      } else if (v.ref() || (v.local() == null && v.word() == null)) {
+        return false;
+      }
+    }
+    if (frm == IntegerCallSiteIntrinsic.FROM_INT) {
+      boolean foundIBox = false;
+      for (Constructor c : doc.constructors().values()) {
+        if ("ghc-internal".equals(c.id().unit()) && "GHC.Internal.Types".equals(c.id().module())
+            && "I#".equals(c.id().name()) && "d".equals(c.id().ns())) {
+          foundIBox = true;
+          break;
+        }
+      }
+      if (!foundIBox) {
+        return false;
+      }
+    }
+    CodeBuilder cb = m.cb;
+    int ci = cons.computeIfAbsent(isCon.id().key(), x -> cons.size());
+    Label slow = cb.newLabel();
+    Local infoIS = m.alloc(true);
+    loadConsInfo(isCon.id().unit(), isCon.id().module(), isCon.id().key(), ci, cb);
+    cb.astore(infoIS.slot());
+    Local outRef = null;
+    Local outWord = null;
+    if (binary || frm >= 0) {
+      outRef = m.alloc(true);
+    } else {
+      outWord = m.alloc(false);
+    }
+    if (binary || compare) {
+      Local xa = vals.get(0).local();
+      Local xb = vals.get(1).local();
+      Local ta = m.alloc(false);
+      Local tb = m.alloc(false);
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
+      emitIntegerBoxGuard(cb, xb, infoIS, tb, slow, m);
+      if (compare) {
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        cb.lcmp();
+        Label eq = cb.newLabel();
+        Label done = cb.newLabel();
+        int op = cmp;
+        if (op == IntegerCallSiteIntrinsic.CMP_EQ) {
+          cb.ifeq(eq);
+        } else if (op == IntegerCallSiteIntrinsic.CMP_NE) {
+          cb.ifne(eq);
+        } else if (op == IntegerCallSiteIntrinsic.CMP_LT) {
+          cb.iflt(eq);
+        } else if (op == IntegerCallSiteIntrinsic.CMP_LE) {
+          cb.ifle(eq);
+        } else if (op == IntegerCallSiteIntrinsic.CMP_GT) {
+          cb.ifgt(eq);
+        } else {
+          cb.ifge(eq);
+        }
+        cb.lconst_0();
+        cb.lstore(outWord.slot());
+        cb.goto_(done);
+        cb.labelBinding(eq);
+        cb.lconst_1();
+        cb.lstore(outWord.slot());
+        cb.labelBinding(done);
+        deliver(List.of(new Val(outWord, null)), k, m);
+      } else {
+        Local r = m.alloc(false);
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        if (bin == IntegerCallSiteIntrinsic.ADD) {
+          cb.ladd();
+        } else if (bin == IntegerCallSiteIntrinsic.SUB) {
+          cb.lsub();
+        } else if (bin == IntegerCallSiteIntrinsic.MUL) {
+          cb.lmul();
+        } else if (bin == IntegerCallSiteIntrinsic.XOR) {
+          cb.lxor();
+        } else if (bin == IntegerCallSiteIntrinsic.AND) {
+          cb.land();
+        } else {
+          cb.lor();
+        }
+        cb.lstore(r.slot());
+        if (bin == IntegerCallSiteIntrinsic.ADD) {
+          cb.lload(ta.slot());
+          cb.lload(r.slot());
+          cb.lxor();
+          cb.lload(tb.slot());
+          cb.lload(r.slot());
+          cb.lxor();
+          cb.land();
+          cb.lconst_0();
+          cb.lcmp();
+          cb.iflt(slow);
+        } else if (bin == IntegerCallSiteIntrinsic.SUB) {
+          cb.lload(ta.slot());
+          cb.lload(tb.slot());
+          cb.lxor();
+          cb.lload(ta.slot());
+          cb.lload(r.slot());
+          cb.lxor();
+          cb.land();
+          cb.lconst_0();
+          cb.lcmp();
+          cb.iflt(slow);
+        } else if (bin == IntegerCallSiteIntrinsic.MUL) {
+          cb.lload(ta.slot());
+          cb.lload(tb.slot());
+          cb.invokestatic(ClassDesc.of("java.lang.Math"), "multiplyHigh",
+              MethodTypeDesc.of(CD_long, CD_long, CD_long));
+          cb.lload(r.slot());
+          cb.ldc(63);
+          cb.lshr();
+          cb.lcmp();
+          cb.ifne(slow);
+        } else if (bin == IntegerCallSiteIntrinsic.QUOT || bin == IntegerCallSiteIntrinsic.REM
+            || bin == IntegerCallSiteIntrinsic.DIV || bin == IntegerCallSiteIntrinsic.MOD) {
+          cb.lload(tb.slot());
+          cb.lconst_0();
+          cb.lcmp();
+          cb.ifeq(slow);
+          cb.lload(ta.slot());
+          cb.ldc(Long.MIN_VALUE);
+          cb.lcmp();
+          Label noOverflow = cb.newLabel();
+          cb.ifne(noOverflow);
+          cb.lload(tb.slot());
+          cb.ldc(-1L);
+          cb.lcmp();
+          cb.ifeq(slow);
+          cb.labelBinding(noOverflow);
+          cb.lload(ta.slot());
+          cb.lload(tb.slot());
+          if (bin == IntegerCallSiteIntrinsic.QUOT) {
+            cb.ldiv();
+          } else if (bin == IntegerCallSiteIntrinsic.REM) {
+            cb.lrem();
+          } else if (bin == IntegerCallSiteIntrinsic.DIV) {
+            cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
+                MethodTypeDesc.of(CD_long, CD_long, CD_long));
+          } else {
+            cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
+                MethodTypeDesc.of(CD_long, CD_long, CD_long));
+          }
+          cb.lstore(r.slot());
+        }
+        emitBoxISCall(cb, r, outRef, infoIS, m);
+        m.knownWhnf.add(outRef);
+        deliver(List.of(new Val(outRef, null)), k, m);
+      }
+    } else if (convert) {
+      Local xa = vals.get(0).local();
+      Local ta = m.alloc(false);
+      emitIntegerUnboxedGuard(cb, xa, ta, slow, m);
+      cb.lload(ta.slot());
+      cb.lstore(outWord.slot());
+      deliver(List.of(new Val(outWord, null)), k, m);
+    } else {
+      Val arg = vals.get(0);
+      Local r = m.alloc(false);
+      if (frm == IntegerCallSiteIntrinsic.FROM_INT_SHARP) {
+        load(arg, cb);
+        cb.lstore(r.slot());
+      } else if (frm == IntegerCallSiteIntrinsic.FROM_WORD) {
+        load(arg, cb);
+        cb.lstore(r.slot());
+        cb.lload(r.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(slow);
+      } else {
+        Local ta = m.alloc(false);
+        emitIntegerIBoxGuard(cb, arg.local(), ta, slow, m);
+        cb.lload(ta.slot());
+        cb.lstore(r.slot());
+      }
+      emitBoxISCall(cb, r, outRef, infoIS, m);
+      m.knownWhnf.add(outRef);
+      deliver(List.of(new Val(outRef, null)), k, m);
+    }
+    cb.labelBinding(slow);
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(importLoad(f, callee), m);
+      cb.ldc(Abi.CONTINUE);
+      cb.ireturn();
+    } else {
+      call(vals, importLoad(f, callee), k, m);
+    }
+    return true;
+  }
+
+  /**
+   * Wave 32C: guard that the lifted local holds an evaluated {@code IS} box
+   * (a {@code Con.W1} with reference-equal {@code IS} info and tag 1) and
+   * unbox its payload into {@code temp}. Any other shape — {@code IP},
+   * {@code IN}, a {@code Thunk}, or an unrelated box — jumps to {@code
+   * slow} with an empty operand stack, so the join verifies.
+   */
+  private void emitIntegerBoxGuard(CodeBuilder cb, Local arg, Local infoIS, Local temp, Label slow,
+      Method m) {
+    // The checked box is stashed in a temp local so every jump to slow
+    // leaves an empty operand stack (the join verifier requires all slow
+    // predecessors to agree).
+    Local held = m.alloc(true);
+    cb.aload(arg.slot());
+    cb.instanceOf(BigNatIntrinsic.CD_CON_W1);
+    cb.ifeq(slow);
+    cb.aload(arg.slot());
+    cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+    cb.astore(held.slot());
+    cb.aload(held.slot());
+    cb.getfield(CD_CON, "info", CD_INFO);
+    cb.aload(infoIS.slot());
+    cb.if_acmpne(slow);
+    cb.aload(held.slot());
+    cb.getfield(CD_CON, "info", CD_INFO);
+    cb.getfield(CD_INFO, "tag", CD_int);
+    cb.ldc(1);
+    cb.if_icmpne(slow);
+    cb.aload(held.slot());
+    cb.getfield(BigNatIntrinsic.CD_CON_W1, "w0", CD_long);
+    cb.lstore(temp.slot());
+  }
+
+  /**
+   * Wave 32C: guard that the lifted local holds a {@code Con.W1} with tag 1
+   * and unbox its payload (used for unboxed conversions, where the payload
+   * is identical for every tag-1 single-word box). {@code IP}/{@code IN} and
+   * thunks jump to {@code slow} with an empty operand stack.
+   */
+  private void emitIntegerUnboxedGuard(CodeBuilder cb, Local arg, Local temp, Label slow,
+      Method m) {
+    // Stash the checked box (see emitIntegerBoxGuard): every slow jump must
+    // leave an empty operand stack.
+    Local held = m.alloc(true);
+    cb.aload(arg.slot());
+    cb.instanceOf(BigNatIntrinsic.CD_CON_W1);
+    cb.ifeq(slow);
+    cb.aload(arg.slot());
+    cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+    cb.astore(held.slot());
+    cb.aload(held.slot());
+    cb.getfield(CD_CON, "info", CD_INFO);
+    cb.getfield(CD_INFO, "tag", CD_int);
+    cb.ldc(1);
+    cb.if_icmpne(slow);
+    cb.aload(held.slot());
+    cb.getfield(BigNatIntrinsic.CD_CON_W1, "w0", CD_long);
+    cb.lstore(temp.slot());
+  }
+
+  /**
+   * Wave 32C: guard that the lifted local holds an {@code I#} box and unbox
+   * its payload (used for {@code integerFromInt}).
+   */
+  private void emitIntegerIBoxGuard(CodeBuilder cb, Local arg, Local temp, Label slow, Method m)
+      throws Failure {
+    Constructor icon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit()) && "GHC.Internal.Types".equals(c.id().module())
+          && "I#".equals(c.id().name()) && "d".equals(c.id().ns())) {
+        icon = c;
+        break;
+      }
+    }
+    if (icon == null) {
+      throw new Failure("integerFromInt has no I# descriptor");
+    }
+    int ci = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
+    Local infoI = m.alloc(true);
+    loadConsInfo(icon.id().unit(), icon.id().module(), icon.id().key(), ci, cb);
+    cb.astore(infoI.slot());
+    // Stash the checked box (see emitIntegerBoxGuard): every slow jump must
+    // leave an empty operand stack.
+    Local held = m.alloc(true);
+    cb.aload(arg.slot());
+    cb.instanceOf(BigNatIntrinsic.CD_CON_W1);
+    cb.ifeq(slow);
+    cb.aload(arg.slot());
+    cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+    cb.astore(held.slot());
+    cb.aload(held.slot());
+    cb.getfield(CD_CON, "info", CD_INFO);
+    cb.aload(infoI.slot());
+    cb.if_acmpne(slow);
+    cb.aload(held.slot());
+    cb.getfield(BigNatIntrinsic.CD_CON_W1, "w0", CD_long);
+    cb.lstore(temp.slot());
+  }
+
+  /** Wave 32C: {@code boxIS(f, value, infoIS)} into {@code out} (exact charge). */
+  private void emitBoxISCall(CodeBuilder cb, Local valueWord, Local out, Local infoIS, Method m) {
+    cb.aload(1);
+    cb.lload(valueWord.slot());
+    cb.aload(infoIS.slot());
+    cb.invokestatic(BigNatIntrinsic.CD_BIGNATOPS, "boxIS", BigNatIntrinsic.MT_BOXIS);
+    cb.astore(out.slot());
+  }
+
+  /**
+   * Wave 32C Tier-3: light structural check for a total-Integer let tree (a
+   * non-escaping, non-recursive single-bind {@code LetE} over a
+   * zero-argument closure with a lifted result). Worker identity, argument
+   * proofs, and strict consumption were decided by {@link
+   * OptimisticEval#classifyIntegerLet}; emission revalidates the full shape
+   * and fails the compile on any mismatch.
+   */
+  private static boolean isTier3IntegerLet(Expr tree) {
+    if (!(tree instanceof LetE let) || let.rec() || let.noEscape() || let.binds().size() != 1) {
+      return false;
+    }
+    Bind b = let.binds().get(0);
+    if (!(b.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+      return false;
+    }
+    Binder xb = b.binder();
+    return xb.reps().size() == 1 && !xb.reps().get(0).isVoid() && xb.reps().get(0).isRef();
+  }
+
+  /**
+   * Wave 32C Tier-3: eager inline evaluation of a total-Integer let with
+   * zero {@code Thunk} allocation on the guard-passing path. The closure
+   * body (plus any nested {@code ConRhs} boxes) evaluates into a fresh
+   * local, then the strictly-consuming inner body evaluates into the
+   * bind's slot. Any shape-guard miss — a non-{@code IS} argument, a
+   * negative {@code FromWord#} payload, or an overflowing result — jumps to
+   * the shared fallback, which allocates the lazy {@code Thunk} and resumes
+   * the reference program exactly (original laziness preserved
+   * bit-for-bit). Mirrors the W20-3 guarded-division fallback shape.
+   */
+  private void emitTier3IntegerLet(ThunkPlan p, LetE let, List<Ident> words, List<Ident> refs,
+      Map<String, Local> envLocals, Method m, Set<String> available,
+      Map<String, Boolean> optimisticRefOf, List<ThunkPlan> plans, int i, OptimisticEval.Ctx ctx,
+      boolean enclosingRec) throws Failure {
+    CodeBuilder cb = m.cb;
+    Map<String, Local> savedLocals = new HashMap<>(m.locals);
+    Map<String, Rep> savedReps = new HashMap<>(m.repEnv);
+    try {
+      Bind b = let.binds().get(0);
+      if (!(b.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+        throw new Failure("tier3 integer let is not a zero-argument closure");
+      }
+      Binder xb = b.binder();
+      if (xb.reps().size() != 1 || xb.reps().get(0).isVoid() || !xb.reps().get(0).isRef()) {
+        throw new Failure("tier3 integer let binder is not a lifted slot");
+      }
+      Constructor isCon = null;
+      for (Constructor c : doc.constructors().values()) {
+        if ("ghc-internal".equals(c.id().unit())
+            && "GHC.Internal.Bignum.Integer".equals(c.id().module())
+            && "IS".equals(c.id().name()) && "d".equals(c.id().ns())) {
+          isCon = c;
+          break;
+        }
+      }
+      if (isCon == null) {
+        throw new Failure("tier3 integer let has no IS descriptor");
+      }
+      int isCi = cons.computeIfAbsent(isCon.id().key(), x -> cons.size());
+      Local infoIS = m.alloc(true);
+      loadConsInfo(isCon.id().unit(), isCon.id().module(), isCon.id().key(), isCi, cb);
+      cb.astore(infoIS.slot());
+      // Split the closure body into leading ConRhs bindings (emitted first)
+      // and the core Integer call.
+      List<Bind> conBinds = new ArrayList<>();
+      App callBody = tier3CallBody(cl.body(), conBinds);
+      if (callBody == null) {
+        throw new Failure("tier3 integer let has no Integer call body");
+      }
+      boolean needIBox = tier3TreeUsesIBox(cl.body(), let.body());
+      Local infoIBox = null;
+      if (needIBox) {
+        Constructor icon = null;
+        for (Constructor c : doc.constructors().values()) {
+          if ("ghc-internal".equals(c.id().unit())
+              && "GHC.Internal.Types".equals(c.id().module())
+              && "I#".equals(c.id().name()) && "d".equals(c.id().ns())) {
+            icon = c;
+            break;
+          }
+        }
+        if (icon == null) {
+          throw new Failure("tier3 integer let has no I# descriptor");
+        }
+        int ici = cons.computeIfAbsent(icon.id().key(), x -> cons.size());
+        infoIBox = m.alloc(true);
+        loadConsInfo(icon.id().unit(), icon.id().module(), icon.id().key(), ici, cb);
+        cb.astore(infoIBox.slot());
+      }
+      BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      gspec.captureWordsFullWidth =
+          captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
+      Label fallback = m.cb.newLabel();
+      Label done = m.cb.newLabel();
+      for (Bind cb2 : conBinds) {
+        ConRhs con = (ConRhs) cb2.rhs();
+        if (cb2.binder().reps().size() != 1 || cb2.binder().reps().get(0).isVoid()
+            || !cb2.binder().reps().get(0).isRef()) {
+          throw new Failure("tier3 integer let binds a non-reference box");
+        }
+        Constructor desc = doc.constructors().get(con.con().key());
+        if (desc == null) {
+          throw new Failure("tier3 integer let has no constructor descriptor");
+        }
+        Local l = m.bind(cb2.binder());
+        allocate(con.con(), con.args(), m);
+        m.cb.astore(l.slot());
+        m.knownWhnf.add(l);
+        m.optimisticCtors.put(l, con.con());
+      }
+      emitIntegerCallGuards(callBody, fallback, infoIS, infoIBox, m);
+      Local xl = m.bind(xb);
+      emitEagerIntegerAppCall(callBody, xl, fallback, infoIS, infoIBox, m);
+      emitTier3Inner(let.body(), xl, p.slot(), fallback, infoIS, infoIBox, m, ctx);
+      m.cb.goto_(done);
+      m.cb.labelBinding(fallback);
+      boolean gfilled = emitLazyThunkAlloc(m.cb, p, gspec, words, refs, envLocals, m,
+          !enclosingRec && isSmallFlatShape(words.size(), refs.size()));
+      if (!gfilled) {
+        fillOneThunkEnv(m.cb, p.slot(), words, refs, envLocals);
+        gfilled = true;
+      }
+      m.cb.labelBinding(done);
+      // The fallback path stores a Thunk, so the slot is NOT proven WHNF:
+      // scrub any per-slot provenance the eager emission recorded.
+      m.optimisticWhnfFields.remove(p.slot());
+      m.optimisticFieldCtors.remove(p.slot());
+      m.optimisticFieldLocals.remove(p.slot());
+      plans.set(i, new ThunkPlan(p.bind(), gspec, p.slot(), p.free(), gfilled));
+    } finally {
+      m.locals.clear();
+      m.locals.putAll(savedLocals);
+      m.repEnv.clear();
+      m.repEnv.putAll(savedReps);
+    }
+  }
+
+  /**
+   * Wave 32C Tier-3: split a closure body into leading {@code ConRhs}
+   * bindings and the core Integer call. Returns null for any other shape.
+   */
+  private static App tier3CallBody(Expr e, List<Bind> conBinds) {
+    if (e instanceof App app && !app.args().isEmpty()) {
+      return app;
+    }
+    if (e instanceof LetE let && !let.rec() && !let.noEscape() && !let.binds().isEmpty()) {
+      for (Bind b : let.binds()) {
+        if (!(b.rhs() instanceof ConRhs)) {
+          return null;
+        }
+        conBinds.add(b);
+      }
+      if (let.body() instanceof App app && !app.args().isEmpty()) {
+        return app;
+      }
+    }
+    return null;
+  }
+
+  /** Wave 32C Tier-3: true when any Integer call in either tree needs I#. */
+  private static boolean tier3TreeUsesIBox(Expr clBody, Expr inner) {
+    return treeUsesIBox(clBody) || treeUsesIBox(inner);
+  }
+
+  private static boolean treeUsesIBox(Expr e) {
+    if (e instanceof App app && !app.args().isEmpty()) {
+      return "integerFromInt".equals(app.fun().name())
+          && "ghc-internal".equals(app.fun().unit())
+          && "GHC.Internal.Bignum.Integer".equals(app.fun().module());
+    }
+    if (e instanceof LetE let) {
+      for (Bind b : let.binds()) {
+        if (b.rhs() instanceof Closure cl && treeUsesIBox(cl.body())) {
+          return true;
+        }
+      }
+      return treeUsesIBox(let.body());
+    }
+    if (e instanceof CaseE c) {
+      if (treeUsesIBox(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (treeUsesIBox(a.rhs())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 32C Tier-3: emit the runtime shape guards for one Integer call.
+   * Reference arguments must be {@code Con.W1} cells with the expected box
+   * info ({@code IS}, or {@code I#} for {@code integerFromInt}); {@code
+   * integerFromWord#} additionally requires a non-negative payload. Any
+   * miss jumps to {@code fallback} with an empty operand stack.
+   */
+  private void emitIntegerCallGuards(App app, Label fallback, Local infoIS, Local infoIBox,
+      Method m) throws Failure {
+    String name = app.fun().name();
+    if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(app.fun())
+        || !IntegerCallSiteIntrinsic.isEagerWorker(name)) {
+      throw new Failure("tier3 integer guard reached a non-Integer call: " + app.fun());
+    }
+    int arity = IntegerCallSiteIntrinsic.eagerArity(name);
+    if (arity < 0 || app.args().size() != arity) {
+      throw new Failure("tier3 integer guard reached an unsaturated call: " + app.fun());
+    }
+    if (infoIS == null || ("integerFromInt".equals(name) && infoIBox == null)) {
+      throw new Failure("tier3 integer guard is missing box info: " + app.fun());
+    }
+    CodeBuilder cb = m.cb;
+    for (int idx = 0; idx < app.args().size(); idx++) {
+      Arg a = app.args().get(idx);
+      if (!IntegerCallSiteIntrinsic.eagerArgIsRef(name, idx)) {
+        if ("integerFromWord#".equals(name)) {
+          Val dv;
+          try {
+            dv = argVal(a, m);
+          } catch (Failure f2) {
+            throw new Failure("tier3 integer guard has no emittable word argument: " + a);
+          }
+          if (dv.ref() || (dv.local() == null && dv.word() == null)) {
+            throw new Failure("tier3 integer guard word argument is not a word value: " + a);
+          }
+          load(dv, m.cb);
+          m.cb.ldc(0L);
+          m.cb.lcmp();
+          m.cb.iflt(fallback);
+        }
+        continue;
+      }
+      Val dv;
+      try {
+        dv = argVal(a, m);
+      } catch (Failure f2) {
+        throw new Failure("tier3 integer guard has no emittable argument: " + a);
+      }
+      if (!dv.ref() || dv.local() == null) {
+        throw new Failure("tier3 integer guard argument is not a reference local: " + a);
+      }
+      Local expected = "integerFromInt".equals(name) ? infoIBox : infoIS;
+      // Stash the checked box in a temp so every fallback jump leaves an
+      // empty operand stack (the join verifier requires all fallback
+      // predecessors to agree).
+      Local held = m.alloc(true);
+      cb.aload(dv.local().slot());
+      cb.instanceOf(BigNatIntrinsic.CD_CON_W1);
+      cb.ifeq(fallback);
+      cb.aload(dv.local().slot());
+      cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+      cb.astore(held.slot());
+      cb.aload(held.slot());
+      cb.getfield(CD_CON, "info", CD_INFO);
+      cb.aload(expected.slot());
+      cb.if_acmpne(fallback);
+      cb.aload(held.slot());
+      cb.getfield(CD_CON, "info", CD_INFO);
+      cb.getfield(CD_INFO, "tag", CD_int);
+      cb.ldc(1);
+      cb.if_icmpne(fallback);
+    }
+  }
+
+  /**
+   * Wave 32C Tier-3: emit one Integer call into {@code out}, assuming the
+   * shape guards already passed. Overflow beyond {@code IS} range ({@code
+   * ADD}/{@code SUB}/{@code MUL} wrap, {@code MIN_VALUE} negation/abs, and
+   * every partial shape, which admission already excluded) jumps to {@code
+   * fallback} for the lazy path; every other worker is infallible here.
+   */
+  private void emitEagerIntegerAppCall(App app, Local out, Label fallback, Local infoIS,
+      Local infoIBox, Method m) throws Failure {
+    String name = app.fun().name();
+    if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(app.fun())
+        || !IntegerCallSiteIntrinsic.isEagerWorker(name)) {
+      throw new Failure("tier3 integer call reached a non-Integer call: " + app.fun());
+    }
+    int arity = IntegerCallSiteIntrinsic.eagerArity(name);
+    if (arity < 0 || app.args().size() != arity) {
+      throw new Failure("tier3 integer call reached an unsaturated call: " + app.fun());
+    }
+    if (infoIS == null) {
+      throw new Failure("tier3 integer call is missing IS info: " + app.fun());
+    }
+    CodeBuilder cb = m.cb;
+    int bin = IntegerCallSiteIntrinsic.binaryOp(name);
+    if (bin >= 0) {
+      Local t0 = m.alloc(false);
+      Local t1 = m.alloc(false);
+      unboxIntegerArg(app.args().get(0), t0, cb, m);
+      unboxIntegerArg(app.args().get(1), t1, cb, m);
+      Local r = m.alloc(false);
+      cb.lload(t0.slot());
+      cb.lload(t1.slot());
+      if (bin == IntegerCallSiteIntrinsic.ADD) {
+        cb.ladd();
+      } else if (bin == IntegerCallSiteIntrinsic.SUB) {
+        cb.lsub();
+      } else if (bin == IntegerCallSiteIntrinsic.MUL) {
+        cb.lmul();
+      } else if (bin == IntegerCallSiteIntrinsic.XOR) {
+        cb.lxor();
+      } else if (bin == IntegerCallSiteIntrinsic.AND) {
+        cb.land();
+      } else {
+        cb.lor();
+      }
+      cb.lstore(r.slot());
+      if (bin == IntegerCallSiteIntrinsic.ADD) {
+        cb.lload(t0.slot());
+        cb.lload(r.slot());
+        cb.lxor();
+        cb.lload(t1.slot());
+        cb.lload(r.slot());
+        cb.lxor();
+        cb.land();
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(fallback);
+      } else if (bin == IntegerCallSiteIntrinsic.SUB) {
+        cb.lload(t0.slot());
+        cb.lload(t1.slot());
+        cb.lxor();
+        cb.lload(t0.slot());
+        cb.lload(r.slot());
+        cb.lxor();
+        cb.land();
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(fallback);
+      } else if (bin == IntegerCallSiteIntrinsic.MUL) {
+        cb.lload(t0.slot());
+        cb.lload(t1.slot());
+        cb.invokestatic(ClassDesc.of("java.lang.Math"), "multiplyHigh",
+            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.lload(r.slot());
+        cb.ldc(63);
+        cb.lshr();
+        cb.lcmp();
+        cb.ifne(fallback);
+      }
+      emitBoxISCall(cb, r, out, infoIS, m);
+      return;
+    }
+    if ("integerNegate".equals(name) || "integerAbs".equals(name)
+        || "integerSignum".equals(name)) {
+      Local t = m.alloc(false);
+      unboxIntegerArg(app.args().get(0), t, cb, m);
+      Local r = m.alloc(false);
+      if ("integerSignum".equals(name)) {
+        Label neg = cb.newLabel();
+        Label pos = cb.newLabel();
+        Label sdone = cb.newLabel();
+        cb.lload(t.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(neg);
+        cb.ifgt(pos);
+        cb.lconst_0();
+        cb.lstore(r.slot());
+        cb.goto_(sdone);
+        cb.labelBinding(neg);
+        cb.ldc(-1L);
+        cb.lstore(r.slot());
+        cb.goto_(sdone);
+        cb.labelBinding(pos);
+        cb.lconst_1();
+        cb.lstore(r.slot());
+        cb.labelBinding(sdone);
+      } else {
+        cb.lload(t.slot());
+        cb.ldc(Long.MIN_VALUE);
+        cb.lcmp();
+        cb.ifeq(fallback);
+        if ("integerNegate".equals(name)) {
+          cb.lload(t.slot());
+          cb.lneg();
+        } else {
+          Label nonNeg = cb.newLabel();
+          Label adone = cb.newLabel();
+          cb.lload(t.slot());
+          cb.lconst_0();
+          cb.lcmp();
+          cb.ifge(nonNeg);
+          cb.lload(t.slot());
+          cb.lneg();
+          cb.lstore(r.slot());
+          cb.goto_(adone);
+          cb.labelBinding(nonNeg);
+          cb.lload(t.slot());
+          cb.lstore(r.slot());
+          cb.labelBinding(adone);
+          emitBoxISCall(cb, r, out, infoIS, m);
+          return;
+        }
+        cb.lstore(r.slot());
+      }
+      emitBoxISCall(cb, r, out, infoIS, m);
+      return;
+    }
+    if ("integerFromInt#".equals(name) || "integerFromWord#".equals(name)) {
+      Val dv = argVal(app.args().get(0), m);
+      if (dv.ref()) {
+        throw new Failure("tier3 fromWord argument is not a word value: " + app.args().get(0));
+      }
+      Local r = m.alloc(false);
+      load(dv, cb);
+      cb.lstore(r.slot());
+      emitBoxISCall(cb, r, out, infoIS, m);
+      return;
+    }
+    if ("integerFromInt".equals(name)) {
+      if (infoIBox == null) {
+        throw new Failure("tier3 integerFromInt is missing I# info");
+      }
+      Local t = m.alloc(false);
+      unboxIntegerArg(app.args().get(0), t, cb, m);
+      Local r = m.alloc(false);
+      cb.lload(t.slot());
+      cb.lstore(r.slot());
+      emitBoxISCall(cb, r, out, infoIS, m);
+      return;
+    }
+    throw new Failure("tier3 integer call reached an unemittable worker: " + name);
+  }
+
+  /** Wave 32C Tier-3: unbox a guarded {@code Con.W1} argument payload. */
+  private void unboxIntegerArg(Arg a, Local temp, CodeBuilder cb, Method m) throws Failure {
+    Val dv;
+    try {
+      dv = argVal(a, m);
+    } catch (Failure f2) {
+      throw new Failure("tier3 integer call has no emittable argument: " + a);
+    }
+    if (!dv.ref() || dv.local() == null) {
+      throw new Failure("tier3 integer call argument is not a reference local: " + a);
+    }
+    cb.aload(dv.local().slot());
+    cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+    cb.getfield(BigNatIntrinsic.CD_CON_W1, "w0", CD_long);
+    cb.lstore(temp.slot());
+  }
+
+  /**
+   * Wave 32C Tier-3: emit the strictly-consuming inner body into {@code
+   * slot}. A case over the computed Integer (or over an Integer call over
+   * it) dispatches on the runtime tag with no constructor proof; a strict
+   * Integer call evaluates inline. Every alternative stays eagerly total by
+   * admission.
+   */
+  private void emitTier3Inner(Expr inner, Local scrutinee, Local slot, Label fallback,
+      Local infoIS, Local infoIBox, Method m, OptimisticEval.Ctx ctx) throws Failure {
+    if (inner instanceof CaseE c && c.scrut() instanceof App s && s.args().isEmpty()) {
+      emitEagerIntegerCase(scrutinee, c, slot, ctx, m);
+      return;
+    }
+    if (inner instanceof App app && !app.args().isEmpty()) {
+      emitIntegerCallGuards(app, fallback, infoIS, infoIBox, m);
+      emitEagerIntegerAppCall(app, slot, fallback, infoIS, infoIBox, m);
+      return;
+    }
+    if (inner instanceof CaseE c2 && c2.scrut() instanceof App sapp && !sapp.args().isEmpty()) {
+      emitIntegerCallGuards(sapp, fallback, infoIS, infoIBox, m);
+      Local temp = m.alloc(true);
+      emitEagerIntegerAppCall(sapp, temp, fallback, infoIS, infoIBox, m);
+      emitEagerIntegerCase(temp, c2, slot, ctx, m);
+      return;
+    }
+    throw new Failure("tier3 integer inner body is not a strict consumer: " + inner);
+  }
+
+  /**
+   * Wave 32C Tier-3: N-way runtime-tag dispatch over an Integer-typed
+   * scrutinee with a mandatory default. Data alternatives bind their fields
+   * and emit into {@code slot} with a shared join; no alternative needs a
+   * static constructor proof.
+   */
+  private void emitEagerIntegerCase(Local scrutinee, CaseE c, Local slot, OptimisticEval.Ctx ctx,
+      Method m) throws Failure {
+    if (!scrutinee.ref()) {
+      throw new Failure("tier3 integer case scrutinee is not a reference");
+    }
+    List<Alt> datas = new ArrayList<>();
+    Alt deflt = null;
+    for (Alt alt : c.alts()) {
+      if (alt.c().equals("data")) {
+        datas.add(alt);
+      } else if (alt.c().equals("default")) {
+        if (deflt != null) {
+          throw new Failure("tier3 integer case has two defaults");
+        }
+        deflt = alt;
+      } else {
+        throw new Failure("tier3 integer case has a " + alt.c() + " alternative");
+      }
+    }
+    if (deflt == null) {
+      throw new Failure("tier3 integer case has no default");
+    }
+    CodeBuilder cb = m.cb;
+    Local bound = bindEagerBinder(c.binder(), m);
+    if (bound != null) {
+      if (!bound.ref()) {
+        throw new Failure("tier3 integer case binds a word");
+      }
+      load(new Val(scrutinee, null), m.cb);
+      store(bound, m.cb);
+      m.optimisticWhnfFields.put(bound, Set.of());
+      m.optimisticFieldCtors.put(bound, new HashMap<>());
+      m.optimisticFieldLocals.put(bound, new HashMap<>());
+    }
+    Local tag = m.alloc(false);
+    m.cb.aload(scrutinee.slot());
+    m.cb.checkcast(CD_CON);
+    m.cb.getfield(CD_CON, "info", CD_INFO);
+    m.cb.getfield(CD_INFO, "tag", CD_int);
+    m.cb.i2l();
+    m.cb.lstore(tag.slot());
+    Label done = m.cb.newLabel();
+    List<Label> nexts = new ArrayList<>(datas.size());
+    for (int d = 0; d < datas.size(); d++) {
+      nexts.add(m.cb.newLabel());
+    }
+    for (int d = 0; d < datas.size(); d++) {
+      Alt a = datas.get(d);
+      if (a.con() == null) {
+        throw new Failure("tier3 integer case data alternative has no constructor");
+      }
+      Constructor desc = doc.constructors().get(a.con().key());
+      if (desc == null || desc.unboxed() != null || desc.fieldReps() == null
+          || a.binders().size() != desc.fieldReps().size()) {
+        throw new Failure("tier3 integer case has no descriptor for " + a.con());
+      }
+      for (int bi = 0; bi < a.binders().size(); bi++) {
+        Binder binder = a.binders().get(bi);
+        Rep field = desc.fieldReps().get(bi);
+        if (field == null || field.isVoid() || binder.reps().size() != 1
+            || binder.reps().get(0).isVoid()
+            || binder.reps().get(0).isRef() != field.isRef()) {
+          throw new Failure("tier3 integer case field " + bi + " mismatches its binder");
+        }
+      }
+      m.cb.lload(tag.slot());
+      m.cb.ldc((long) desc.tag());
+      m.cb.lcmp();
+      m.cb.ifne(nexts.get(d));
+      cons.computeIfAbsent(a.con().key(), x -> cons.size());
+      readFields(scrutinee, desc, a.binders(), m);
+      emitEagerRef(a.rhs(), slot, ctx, m);
+      m.cb.goto_(done);
+      m.cb.labelBinding(nexts.get(d));
+    }
+    emitEagerRef(deflt.rhs(), slot, ctx, m);
+    m.cb.labelBinding(done);
+  }
+
+  /**
    * Wave 22B item (4): inline tiny settled {@code ghc-internal}/{@code base}
    * {@code Int} wrappers called as known external functions ({@code
    * GHC.Internal.Num.$fNumInt} {@code $c+} / {@code $c-} / {@code $c*} /
@@ -13984,21 +15015,30 @@ final class Codegen {
     cb.ifeq(skipReturn);
     if (ImmediateContAndTailLowering.immediateReturnCont() && m.inlineReturnOk
         && k instanceof Scrut s && s.outer() instanceof Tail
-        && ImmediateContAndTailLowering.immediateReturnEligible(s.caseE(), true, results)) {
+        && directReturnInlineEligible(s.caseE(), results)) {
       inlineImmediateReturn(returnLabel, results, k, m);
     } else {
+      // Wave 32C: release the direct grant before resuming the return block.
+      // The invoke below is a Java tail call (its status returns straight to
+      // the dispatcher), so it runs under the bounded-tail budget instead of
+      // holding directDepth across the continuation; on a declined tail
+      // grant the callee status returns with the frame still pushed and the
+      // dispatcher resumes through it (zero Java-stack growth either way).
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+      Label noTail = cb.newLabel();
+      cb.ifeq(noTail);
       cb.aload(0);
       cb.aload(1);
       cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
       cb.istore(st.slot());
-      // Same isolation for a BLOCK raised inside the return block.
-      cb.iload(st.slot());
-      cb.ldc(Abi.BLOCK);
-      Label blockReturn = cb.newLabel();
-      cb.if_icmpne(blockReturn);
       cb.iload(st.slot());
       cb.ireturn();
-      cb.labelBinding(blockReturn);
+      cb.labelBinding(noTail);
+      cb.iload(st.slot());
+      cb.ireturn();
     }
     cb.labelBinding(skipReturn);
     cb.aload(1);
@@ -14056,9 +15096,12 @@ final class Codegen {
    * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
    * int st = this.b&lt;target&gt;(f);                 // bounded Java nesting
    * if (st == BLOCK) return BLOCK;              // park already zeroed depth: touch nothing
-   * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
-   * if (st == BLOCK) return BLOCK;              // same: touch nothing
-   * f.leaveDirect();
+   * if (f.tryDirectReturn(st, returnInfo)) {
+   *   f.leaveDirect();                          // Wave 32C: released first
+   *   if (f.tryEnterBoundedTail()) st = this.b&lt;return&gt;(f); // Java tail call under the tail budget
+   * } else {
+   *   f.leaveDirect();
+   * }
    * return st;
    * </pre>
    *
@@ -14071,9 +15114,10 @@ final class Codegen {
    * prohibition forbids touching {@code f} while unwinding, so a
    * {@code BLOCK} status returns immediately with no
    * {@code tryDirectReturn}/{@code leaveDirect} call. {@code directDepth} is
-   * incremented across both the target and the return-block invocation, so
-   * the number of active {@code b<label>} Java frames above the dispatcher
-   * never exceeds {@link ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus one
+   * held only across the target invocation; the return-block resume runs as
+   * a Java tail call under the bounded-tail budget, so the number of active
+   * {@code b<label>} Java frames above the dispatcher never exceeds {@link
+   * ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus {@code TAIL_BUDGET}
    * (INV-STACK-004/005).
    */
   private void directCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
@@ -14237,9 +15281,12 @@ final class Codegen {
    * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
    * int st = imports[idx].invokeDirect*(f, scalars);  // bounded Java nesting
    * if (st == BLOCK) return BLOCK;              // park already zeroed depth: touch nothing
-   * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
-   * if (st == BLOCK) return BLOCK;              // same: touch nothing
-   * f.leaveDirect();
+   * if (f.tryDirectReturn(st, returnInfo)) {
+   *   f.leaveDirect();                          // Wave 32C: released first
+   *   if (f.tryEnterBoundedTail()) st = this.b&lt;return&gt;(f); // Java tail call under the tail budget
+   * } else {
+   *   f.leaveDirect();
+   * }
    * return st;
    * </pre>
    *
@@ -17668,6 +18715,15 @@ final class Codegen {
    */
   void finishInlineReturnFrame(PushedReturnFrame frame, int stSlot, Cont k, Method m)
       throws Failure {
+    // Wave 32C: the inline gate stays exactly the Wave32B/Wave22C
+    // immediateReturnEligible shape. Widening it here would terminate this
+    // method inside deliver, stranding a forbidden-file caller's trailing
+    // ldc/ireturn as dead bytes before its join label; the class builder
+    // rewrites such dead bound-label regions with nop/athrow plus a
+    // Throwable StackMapTable frame, which the Loader refuses. (The
+    // singleRef widening lives only in emitDirectReturnEpilogue, which owns
+    // its join with an empty gap.) Callers that need the wider shape must
+    // inline under their own join.
     CodeBuilder cb = m.cb;
     if (ImmediateContAndTailLowering.immediateReturnCont()
         && m.inlineReturnOk
@@ -17698,23 +18754,22 @@ final class Codegen {
       }
       return;
     }
+    // Wave 32C: same release-before-resume discipline as the direct-call
+    // epilogue above; on a declined tail grant the transfer status returns
+    // with the frame still pushed for the dispatcher.
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
     Label skipDirect = cb.newLabel();
+    cb.ifeq(skipDirect);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
     cb.ifeq(skipDirect);
     cb.aload(0);
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + frame.returnLabel(), MT_BLOCK);
     cb.istore(stSlot);
-    cb.iload(stSlot);
-    cb.ldc(Abi.BLOCK);
-    Label notBlock = cb.newLabel();
-    cb.if_icmpne(notBlock);
-    cb.iload(stSlot);
-    cb.ireturn();
-    cb.labelBinding(notBlock);
-    cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.iload(stSlot);
     cb.ireturn();
     cb.labelBinding(skipDirect);
@@ -17729,6 +18784,130 @@ final class Codegen {
    */
   private boolean unknownReturnInlineEligible(CaseE caseE, boolean outerIsTail, List<Rep> results) {
     return ImmediateContAndTailLowering.unknownReturnInlineEligible(caseE, outerIsTail, results);
+  }
+
+  /**
+   * Wave 32C: direct-return inline eligibility shared by {@link
+   * #emitDirectReturnEpilogue} and {@link #finishInlineReturnFrame}. Admits
+   * exactly the {@link ImmediateContAndTailLowering#immediateReturnEligible}
+   * shape (scalar results, at most 8 AST nodes — the Wave22A takDoc pin is
+   * untouched) plus the single-reference boxed shape (exactly one {@link
+   * Rep#isRef} result, at most 12 nodes, e.g. {@code go (integerAdd acc x)}),
+   * which inlines through the same popFrame-plus-deliver shape.
+   */
+  private static boolean directReturnInlineEligible(CaseE caseE, List<Rep> results) {
+    if (ImmediateContAndTailLowering.immediateReturnEligible(caseE, true, results)) {
+      return true;
+    }
+    return results.size() == 1 && results.get(0).isRef()
+        && ImmediateContAndTailLowering.unknownReturnInlineEligible(caseE, true, results);
+  }
+
+  /**
+   * Wave 32C: WHNF-conditional leaf check. Returns the callee formal index
+   * scrutinized by the body, or -1. True when {@code cl.body()} is a {@link
+   * CaseE} scrutinizing one of {@code cl.args()} (a single-{@code PtrRep}
+   * formal, i.e. a nullary-{@link App} scrutinee naming the formal), where
+   * every alternative is a pure stack-leaf expression: a {@link ConE}, {@link
+   * LitE}, or side-effect-free primop {@link OpE} without
+   * control/parking/heap-thunk-entry effects, or a nested {@link CaseE} over
+   * computed data ({@link OpE}/{@link ConE}/{@link LitE} scrutinee, never a
+   * variable that could name a thunk). An {@link App} (a call, which can push
+   * frames) or {@link LetE} (which can allocate thunks) anywhere refuses.
+   *
+   * <p>Soundness: when the scrutinized argument is WHNF (proven by {@code
+   * Method#knownWhnf} or checked at runtime to not be a {@link
+   * ghcjvm.rts.Thunk}), the outer case dispatches inline with no forcing, and
+   * every reachable rhs then runs frame-free and park-free, so the {@link
+   * #shadowLeafCall} lazy-frame discipline (no materialized caller frame, no
+   * update frames) is observationally identical to the eager path.
+   */
+  private static int whnfConditionalScrutIndex(Closure cl) {
+    if (cl == null || cl.args().isEmpty() || !(cl.body() instanceof CaseE ce)) {
+      return -1;
+    }
+    if (!(ce.scrut() instanceof App v) || !v.args().isEmpty()) {
+      return -1;
+    }
+    int idx = -1;
+    for (int i = 0; i < cl.args().size(); i++) {
+      if (cl.args().get(i).id().key().equals(v.fun().key())) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      return -1;
+    }
+    Binder formal = cl.args().get(idx);
+    if (formal.reps() == null || formal.reps().size() != 1 || !formal.reps().get(0).isRef()) {
+      return -1;
+    }
+    for (Alt a : ce.alts()) {
+      if (!whnfConditionalLeafRhs(a.rhs(), 0)) {
+        return -1;
+      }
+    }
+    return idx;
+  }
+
+  private static boolean whnfConditionalLeafRhs(Expr e, int depth) {
+    if (depth > 8 || e == null) {
+      return false;
+    }
+    if (e instanceof LitE || e instanceof ConE) {
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return whnfConditionalLeafRhs(t.body(), depth + 1);
+    }
+    if (e instanceof OpE op) {
+      return op.op() != null && "primop".equals(op.op().k()) && isWhnfLeafPrimop(op.op().name());
+    }
+    if (e instanceof CaseE c) {
+      Expr s = c.scrut();
+      if (!(s instanceof OpE) && !(s instanceof ConE) && !(s instanceof LitE)) {
+        return false;
+      }
+      if (!whnfConditionalLeafRhs(s, depth + 1)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!whnfConditionalLeafRhs(a.rhs(), depth + 1)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Wave 32C: leaf-safe primop gate for {@link #whnfConditionalLeafRhs}.
+   * Refuses control (raise/catch/mask), parking (MVar/STM/thread/wait), and
+   * heap-thunk-entry (seq/par/spark/evaluate) families; everything else
+   * (arithmetic, bitwise, conversions, comparisons, addressing, mutable
+   * array/var cell ops) is straight-line with no explicit-stack frames and
+   * no parking. Conservative by design: refusal only loses the fast path.
+   */
+  private static boolean isWhnfLeafPrimop(String name) {
+    if (name == null) {
+      return false;
+    }
+    String n = name.endsWith("#") ? name.substring(0, name.length() - 1) : name;
+    String l = n.toLowerCase(java.util.Locale.ROOT);
+    if (l.contains("raise") || l.contains("throw") || l.contains("catch") || l.contains("mask")
+        || l.contains("unmask") || l.contains("bracket") || l.contains("handler")) {
+      return false;
+    }
+    if (l.contains("mvar") || l.contains("stm") || l.contains("tvar") || l.contains("thread")
+        || l.contains("fork") || l.contains("kill") || l.contains("yield") || l.contains("wait")
+        || l.contains("sleep") || l.contains("delay") || l.contains("spark") || l.contains("seq")
+        || l.contains("par") || l.contains("async") || l.contains("prompt") || l.contains("weak")
+        || l.contains("touch") || l.contains("label") || l.contains("status")) {
+      return false;
+    }
+    return true;
   }
 
   /**

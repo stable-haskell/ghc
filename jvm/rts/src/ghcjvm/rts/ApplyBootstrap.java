@@ -520,6 +520,13 @@ public final class ApplyBootstrap {
     if (target instanceof Thunk t) {
       return Apply.peekIndirectionPap(f, t, wNeed, rNeed);
     }
+    // Wave 32C: bare FUNCTION Info targets (zero-capture fully-unsaturated
+    // function values) resolve to a cached zero-capture Pap so PIC sites
+    // stabilize instead of spinning on fallback forever. Arity-0 keeps the
+    // fault path (entered, never a value).
+    if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity >= 1) {
+      return Pap.ofFunction(info);
+    }
     return null;
   }
 
@@ -2056,6 +2063,16 @@ public final class ApplyBootstrap {
     if (target instanceof Pap p && p.fun != null) {
       return new Shape(p.fun, wordCountOf(p), refCountOf(p), p.arityLeft,
           PapSpecializer.dictionaryOf(p));
+    }
+    // Wave 32C: bare FUNCTION Info targets cache like their zero-capture
+    // Pap.ofFunction image so fallback sites transition instead of missing
+    // forever. Arity-0 keeps the fault path.
+    if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity >= 1) {
+      Pap p = Pap.ofFunction(info);
+      if (p.fun != null) {
+        return new Shape(p.fun, wordCountOf(p), refCountOf(p), p.arityLeft,
+            PapSpecializer.dictionaryOf(p));
+      }
     }
     return null;
   }

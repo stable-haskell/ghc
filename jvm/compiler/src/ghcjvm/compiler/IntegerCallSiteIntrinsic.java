@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+/**
+ * Wave 32C Pillar 3: call-site classification for {@code
+ * ghc-internal:GHC.Internal.Bignum.Integer} fast paths.
+ *
+ * <p>This class owns the operator tables only (names, opcodes, arities,
+ * lanes, totality); bytecode emission lives in {@link Codegen}, which alone
+ * can reach its private frame and register helpers. The same tables back
+ * the {@link OptimisticEval} Tier-3 admission (eager-emittable workers only)
+ * and the saturated-known-external call-site intrinsic in {@code Codegen}.
+ */
+final class IntegerCallSiteIntrinsic {
+  private IntegerCallSiteIntrinsic() {}
+
+  static final String UNIT = "ghc-internal";
+  static final String MODULE = "GHC.Internal.Bignum.Integer";
+
+  /** Binary {@code IS -> IS -> IS} total operators. */
+  static final int ADD = 0;
+  static final int SUB = 1;
+  static final int MUL = 2;
+  static final int XOR = 3;
+  static final int AND = 4;
+  static final int OR = 5;
+  /** Binary {@code IS -> IS -> IS} partial operators (divisor/overflow guards). */
+  static final int QUOT = 6;
+  static final int REM = 7;
+  static final int DIV = 8;
+  static final int MOD = 9;
+  /** Unary construction from an unboxed or boxed value. */
+  static final int FROM_INT_SHARP = 10;
+  static final int FROM_INT = 11;
+  static final int FROM_WORD = 12;
+  /** Unboxed comparisons ({@code Int#} result). */
+  static final int CMP_EQ = 20;
+  static final int CMP_NE = 21;
+  static final int CMP_LT = 22;
+  static final int CMP_LE = 23;
+  static final int CMP_GT = 24;
+  static final int CMP_GE = 25;
+  /** Unboxed conversions ({@code Int#}/{@code Word#} result). */
+  static final int TO_INT = 30;
+  static final int TO_WORD = 31;
+
+  /** True for a call into the known Bignum Integer module. */
+  static boolean isKnownIntegerFun(Jstg.Ident f) {
+    return f != null && UNIT.equals(f.unit()) && MODULE.equals(f.module());
+  }
+
+  /** Binary opcode for {@code name}, or -1 (includes the partial family). */
+  static int binaryOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerAdd" -> ADD;
+      case "integerSub" -> SUB;
+      case "integerMul" -> MUL;
+      case "integerXor" -> XOR;
+      case "integerAnd" -> AND;
+      case "integerOr" -> OR;
+      case "integerQuot" -> QUOT;
+      case "integerRem" -> REM;
+      case "integerDiv" -> DIV;
+      case "integerMod" -> MOD;
+      default -> -1;
+    };
+  }
+
+  /** True for the infallible total binary operators (never raise, never diverge). */
+  static boolean isBinaryTotal(int op) {
+    return op == ADD || op == SUB || op == MUL || op == XOR || op == AND || op == OR;
+  }
+
+  /** Construction opcode for {@code name}, or -1. */
+  static int fromOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerFromInt#" -> FROM_INT_SHARP;
+      case "integerFromInt" -> FROM_INT;
+      case "integerFromWord#" -> FROM_WORD;
+      default -> -1;
+    };
+  }
+
+  /** Comparison opcode for {@code name}, or -1. */
+  static int cmpOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerEq#" -> CMP_EQ;
+      case "integerNe#" -> CMP_NE;
+      case "integerLt#" -> CMP_LT;
+      case "integerLe#" -> CMP_LE;
+      case "integerGt#" -> CMP_GT;
+      case "integerGe#" -> CMP_GE;
+      default -> -1;
+    };
+  }
+
+  /** Conversion opcode for {@code name}, or -1. */
+  static int toWordOp(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerToInt#" -> TO_INT;
+      case "integerToWord#" -> TO_WORD;
+      default -> -1;
+    };
+  }
+
+  /**
+   * Workers admittable to eager evaluation (Tier-3): total, and emittable in
+   * straight-line code with a lazy-bind fallback. Binary partial operators
+   * ({@code Quot}/{@code Rem}/{@code Div}/{@code Mod}, which can raise
+   * {@code DivideByZero}), comparisons and unboxed conversions (unlifted
+   * results cannot fill a lifted slot) stay lazy here; the call-site
+   * intrinsic still fast-paths the total binary operators, the partial
+   * family with guards, comparisons, conversions, and all three
+   * constructions through its normal-call slow path.
+   */
+  static final java.util.Set<String> INTEGER_TOTAL_WORKERS = java.util.Set.of(
+      "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd", "integerOr",
+      "integerNegate", "integerAbs", "integerSignum",
+      "integerFromInt#", "integerFromInt", "integerFromWord#");
+
+  /** True for an eager-emittable total worker name. */
+  static boolean isEagerWorker(String name) {
+    return name != null && INTEGER_TOTAL_WORKERS.contains(name);
+  }
+
+  /** Saturated arity of an eager worker (binary 2, constructions 1). */
+  static int eagerArity(String name) {
+    if (name == null) {
+      return -1;
+    }
+    return switch (name) {
+      case "integerAdd", "integerSub", "integerMul", "integerXor", "integerAnd",
+          "integerOr" -> 2;
+      case "integerNegate", "integerAbs", "integerSignum",
+          "integerFromInt#", "integerFromInt", "integerFromWord#" -> 1;
+      default -> -1;
+    };
+  }
+
+  /**
+   * True for an eager worker reference lane: every eager worker takes
+   * lifted {@code Integer} boxes except {@code integerFromInt#} and {@code
+   * integerFromWord#}, which take unboxed {@code Int#}/{@code Word#}.
+   */
+  static boolean eagerArgIsRef(String name, int index) {
+    if ("integerFromInt#".equals(name) || "integerFromWord#".equals(name)) {
+      return false;
+    }
+    return true;
+  }
+}

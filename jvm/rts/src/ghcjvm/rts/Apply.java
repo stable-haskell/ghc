@@ -2001,7 +2001,17 @@ public final class Apply {
     f.pushW(w);
     f.pushInfo(ApplyFrame.word());
     f.r[0] = thunk;
-    return Abi.ENTER;
+    // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers applyWord,
+    // apply1W, and the applyWordVoid fallback which routes through here).
+    int forced = Thunk.forceForApplyDirect(f, thunk, ApplyFrame.word(), f.stackDepthRefs());
+    if (forced == Integer.MIN_VALUE) {
+      Object fn = f.r[0];
+      f.popR(); // the word ApplyFrame
+      long a = f.popW();
+      f.r[0] = fn;
+      return applyWord(f, fn, a);
+    }
+    return forced;
   }
 
   /** Force {@code thunk}, then apply the reference argument to the result. */
@@ -2012,7 +2022,18 @@ public final class Apply {
     f.pushR(arg);
     f.pushInfo(ApplyFrame.ref());
     f.r[0] = thunk;
-    return Abi.ENTER;
+    // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers applyRef,
+    // apply1R, applyRR/RW oversaturation tails, and the applyRefVoid fallback
+    // which routes through here).
+    int forced = Thunk.forceForApplyDirect(f, thunk, ApplyFrame.ref(), f.stackDepthRefs());
+    if (forced == Integer.MIN_VALUE) {
+      Object fn = f.r[0];
+      f.popR(); // the ref ApplyFrame
+      Object a = f.popR(); // the pending argument
+      f.r[0] = fn;
+      return applyRef(f, fn, a);
+    }
+    return forced;
   }
 
   /** Force {@code thunk}, then deliver the void to the forced function (VD-2 case (a)). */
@@ -2022,7 +2043,17 @@ public final class Apply {
     }
     f.pushInfo(ApplyFrame.voidFrame());
     f.r[0] = thunk;
-    return Abi.ENTER;
+    // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers
+    // applyVoid, e.g. bracket_'s catch# (Thunk io) path, letting
+    // tryUnwindSyncRaiseInline run without bouncing).
+    int forced = Thunk.forceForApplyDirect(f, thunk, ApplyFrame.voidFrame(), f.stackDepthRefs());
+    if (forced == Integer.MIN_VALUE) {
+      Object fn = f.r[0];
+      f.popFrame(ApplyFrame.voidFrame());
+      f.r[0] = fn;
+      return applyVoid(f, fn);
+    }
+    return forced;
   }
 
   private static Pap asPap(Fiber f, Object target) {

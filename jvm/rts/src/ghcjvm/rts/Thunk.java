@@ -3116,6 +3116,224 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Wave 32C: bounded direct forcing of an apply target to a {@link Pap} or
+   * {@code FUNCTION} {@link Info}, called from {@code Apply.enterThenApply*}
+   * after the caller has reserved and pushed its exact {@code ApplyFrame}(s)
+   * ({@code expectedDepthRefs == f.stackDepthRefs()} on entry, with {@code
+   * expectedTopFrame} on top).
+   *
+   * <p>Mirrors {@link #forceDirect} step for step (same gates, same up-to-4
+   * bounded leaf steps, same {@code ThunkUpdate} push/pop/publish discipline
+   * for updating thunks, same {@code SingleEntry} inline run, same {@link
+   * Abi#BLOCK} grant discipline) except the synchronous target is a function
+   * value ({@link Pap} or {@code FUNCTION} {@link Info}) instead of a {@link
+   * Con}.
+   *
+   * <p>Return convention: {@link Integer#MIN_VALUE} iff {@code root}
+   * evaluated synchronously to a {@link Pap} or {@code FUNCTION} {@link
+   * Info}, the explicit stack is untouched ({@code expectedTopFrame} still
+   * on top at {@code expectedDepthRefs}), the drain gate is open with fuel
+   * left, and this method has already released the direct grant and placed
+   * the resolved function value in {@code f.r[0]} — leaving {@code
+   * expectedTopFrame} on top for the {@code Apply} caller to pop cleanly
+   * before saturating/entering inline (returning {@link Abi#RETURN} or
+   * {@link Abi#RAISE} directly without bouncing). Every other outcome is a
+   * standard {@link Abi} status for the dispatcher loop with the explicit
+   * stack left 100% valid.
+   *
+   * <p>On {@link Abi#BLOCK} the grant is deliberately <em>not</em> released:
+   * {@link Fiber#park} already reset the direct depth and post-park touching
+   * of the fiber is prohibited. Every other exit path (including a leaking
+   * {@link Throwable}, which is fatal) releases exactly one grant.
+   */
+  public static int forceForApplyDirect(Fiber f, Thunk root, Info expectedTopFrame,
+      int expectedDepthRefs) {
+    if (CausalJfrTelemetry.isEnabledFast()
+        || !directThunkForceEnabled()
+        || !FAST_RUNTIME
+        || !Apply.drainGateOpen(f)
+        || f.fuel <= 2
+        || !f.tryEnterDirect()) {
+      return Abi.ENTER;
+    }
+    try {
+      Thunk cur = root;
+      for (int step = 0; step < 4; step++) {
+        Object settled = cur.unwrapWhnfOrNull();
+        if (settled != null) {
+          if (settled instanceof Thunk next) {
+            cur = next;
+            continue;
+          }
+          if (settled instanceof Pap
+              || (settled instanceof Info info && info.kind == Abi.FUNCTION)) {
+            if (f.stackDepthRefs() == expectedDepthRefs
+                && f.topInfo() == expectedTopFrame
+                && Apply.drainGateOpen(f)
+                && f.fuel > 1) {
+              f.leaveDirect();
+              f.r[0] = settled;
+              return Integer.MIN_VALUE;
+            }
+            // Disturbed stack: decline so the caller never pops a frame it
+            // did not push; the dispatcher enters the thunk normally.
+            f.leaveDirect();
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (cur instanceof Selector) {
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (cur instanceof SingleEntry se) {
+          se.loadEnv(f);
+          se.clearEnv();
+          --f.fuel;
+          int st = se.info.code.run(se.info.label, f);
+          if (st == Abi.BLOCK) {
+            return Abi.BLOCK;
+          }
+          if (st != Abi.RETURN
+              || f.stackDepthRefs() != expectedDepthRefs
+              || f.topInfo() != expectedTopFrame) {
+            f.leaveDirect();
+            if (st != Abi.DONE) {
+              // A real compiled body owns every non-RETURN status (CONTINUE
+              // tail transfer via f.next, RAISE via f.raised, YIELD, FAULT,
+              // EXIT_REQUEST, or a disturbed-stack ENTER/RETURN): propagate
+              // it directly. The single-entry env was already cleared, so
+              // re-entering cur would run the body on nulled free variables.
+              return st;
+            }
+            // Synthetic DONE (a test stub, never a real compiled body):
+            // decline to the Wave32B bounce with the thunk in r[0].
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          Object val = f.r[0];
+          if (val instanceof Pap
+              || (val instanceof Info info && info.kind == Abi.FUNCTION)) {
+            if (Apply.drainGateOpen(f) && f.fuel > 1) {
+              f.leaveDirect();
+              f.r[0] = val;
+              return Integer.MIN_VALUE;
+            }
+            // Disturbed stack: decline, the caller must not pop a frame it
+            // did not push.
+            f.leaveDirect();
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
+            cur = next;
+            continue;
+          }
+          f.leaveDirect();
+          if (val instanceof Thunk) {
+            return Abi.ENTER;
+          }
+          // Data in function position: the SingleEntry env was already
+          // cleared and val is already in r[0] with expectedTopFrame on top,
+          // so return it exactly like forceDirect (never re-enter the
+          // cleared cur).
+          return Abi.RETURN;
+        }
+        // Ordinary updating thunk: same single-word CAS claim as
+        // {@link #forceDirect} with the update frame managed inline.
+        if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (!f.reserve(0, 2)) {
+          cur.revertBlackhole();
+          f.leaveDirect();
+          return f.reserveFailed();
+        }
+        f.pushR(cur);
+        f.pushInfo(ThunkUpdate.frame());
+        int updateDepth = f.stackDepthRefs();
+        cur.loadEnv(f);
+        --f.fuel;
+        int st = cur.info.code.run(cur.info.label, f);
+        if (st == Abi.BLOCK) {
+          return Abi.BLOCK;
+        }
+        if (st != Abi.RETURN
+            || f.stackDepthRefs() != updateDepth
+            || f.topInfo() != ThunkUpdate.frame()) {
+          f.leaveDirect();
+          if (st != Abi.DONE) {
+            // A real compiled body owns every non-RETURN status (CONTINUE
+            // tail transfer via f.next, RAISE via f.raised, YIELD, FAULT,
+            // EXIT_REQUEST, or a disturbed-stack ENTER/RETURN): propagate
+            // it directly with the update frame still on the stack so the
+            // dispatcher unwinds/publishes exactly like the Wave32B shape.
+            // Rolling back here would pop ThunkUpdate, revert the blackhole,
+            // and re-enter the body (infinite loop on raise#, double run on
+            // tail transfer).
+            return st;
+          }
+          // Synthetic DONE (a test stub, never a real compiled body): roll
+          // the claim back when the body left the stack clean so the
+          // dispatcher re-enters exactly the Wave32B shape; otherwise the
+          // body owns the stack and its status stands.
+          if (f.stackDepthRefs() == updateDepth && f.topInfo() == ThunkUpdate.frame()) {
+            Object popped = f.popThunkUpdatee();
+            if (popped != cur) {
+              return f.fault("direct force popped a foreign update frame");
+            }
+            cur.revertBlackhole();
+            f.r[0] = root;
+            return Abi.ENTER;
+          }
+          return st;
+        }
+        Object val = f.r[0];
+        if (val instanceof Thunk) {
+          // Keep (cur, ThunkUpdate.frame()) on the stack so the dispatcher
+          // chains update frames cleanly.
+          f.leaveDirect();
+          return Abi.ENTER;
+        }
+        Object popped = f.popThunkUpdatee();
+        if (popped != cur) {
+          f.leaveDirect();
+          return f.fault("direct force popped a foreign update frame");
+        }
+        cur.publish(val);
+        f.r[0] = val;
+        if ((val instanceof Pap
+            || (val instanceof Info info && info.kind == Abi.FUNCTION))
+            && f.stackDepthRefs() == expectedDepthRefs
+            && f.topInfo() == expectedTopFrame
+            && Apply.drainGateOpen(f)
+            && f.fuel > 1) {
+          f.leaveDirect();
+          f.r[0] = val;
+          return Integer.MIN_VALUE;
+        }
+        // Published non-Pap (data in function position): decline with the
+        // thunk in r[0] so the dispatcher bounces exactly like Wave32B.
+        f.leaveDirect();
+        f.r[0] = cur;
+        return Abi.ENTER;
+      }
+      f.leaveDirect();
+      f.r[0] = cur;
+      return Abi.ENTER;
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+  }
+
+  /**
    * Synchronous unwind of an UPDATE frame (Goal 0007) and BH-1 owner-death
    * revert. CAS the black hole back to {@link #UNEVALUATED} and wake
    * waiters so they retry enter. A lost CAS means already published.

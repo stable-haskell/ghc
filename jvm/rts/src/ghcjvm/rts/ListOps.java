@@ -74,6 +74,9 @@ final class ListOps {
    * an evaluated value (unevaluated or black-holed thunk, over-long chain, null).
    */
   static Object unwrapIndirection(Object obj) {
+    if (!(obj instanceof Thunk)) {
+      return obj;
+    }
     Object cur = obj;
     for (int hops = 0; hops < MAX_HOPS; hops++) {
       if (cur instanceof Thunk t) {
@@ -98,6 +101,9 @@ final class ListOps {
    * loops allocate nothing).
    */
   static boolean yieldNow(Fiber f) {
+    if (f.pollFlags != 0) {
+      return true;
+    }
     if (f.fuel <= 0) {
       return true;
     }
@@ -154,13 +160,8 @@ final class ListOps {
    * foreign constructors) is the caller's cue to stop.
    */
   static Con.R2 asCons(Object cell, Info infoCons) {
-    if (cell instanceof Con c && c.info == infoCons && c.refCount() == 2) {
-      // Canonical (:) cells are built as R2(head, tail); refCount guards the shape
-      // while the downcast below is total on the R2 carrier. Non-R2 carriers with
-      // two references (impossible via Con.make, possible only hand-built) refuse.
-      if (c instanceof Con.R2 r2) {
-        return r2;
-      }
+    if (cell instanceof Con.R2 r2 && r2.info == infoCons) {
+      return r2;
     }
     return null;
   }
@@ -219,6 +220,35 @@ final class ListOps {
         }
         f.r[0] = cur;
         return ADVANCED;
+      }
+      if (!f.checking && f.pollFlags == 0 && !f.hasPendingAsync() && !inboxPending(f)
+          && f.fuel > 64) {
+        int steps = 0;
+        while (steps < 64 && f.pollFlags == 0) {
+          if (!(cur instanceof Con.R2 cons) || cons.info != infoCons) {
+            break;
+          }
+          Object h = cons.r0;
+          ThreadId ht = null;
+          if (h instanceof Con.R1 c && c.info != null && c.info.tag == 1
+              && c.r0 instanceof ThreadId t) {
+            ht = t;
+          } else {
+            break;
+          }
+          if (ht.id == want.id) {
+            f.fuel -= steps;
+            f.r[0] = trueCon;
+            return DONE;
+          }
+          steps++;
+          cur = cons.r1;
+          advanced = true;
+        }
+        f.fuel -= steps;
+        if (steps > 0) {
+          continue;
+        }
       }
       Object cell = unwrapIndirection(cur);
       if (cell == null) {
@@ -287,6 +317,23 @@ final class ListOps {
         f.r[0] = cur;
         f.w[0] = acc;
         return ADVANCED;
+      }
+      if (!f.checking && f.pollFlags == 0 && !f.hasPendingAsync() && !inboxPending(f)
+          && f.fuel > 64) {
+        int steps = 0;
+        while (steps < 64 && f.pollFlags == 0) {
+          if (!(cur instanceof Con.R2 cons) || cons.info != infoCons) {
+            break;
+          }
+          steps++;
+          cur = cons.r1;
+          advanced = true;
+        }
+        acc += steps;
+        f.fuel -= steps;
+        if (steps > 0) {
+          continue;
+        }
       }
       Object cell = unwrapIndirection(cur);
       if (cell == null) {

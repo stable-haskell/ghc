@@ -98,6 +98,13 @@ public final class ThreadObserveOps {
    *     ThreadId} constructor
    */
   public static ThreadId unwrapEvaluatedThreadId(Object obj) {
+    if (obj instanceof Con.R1 c) {
+      Info i = c.info;
+      return (i != null && i.tag == 1 && c.r0 instanceof ThreadId tid) ? tid : null;
+    }
+    if (!(obj instanceof Thunk)) {
+      return null;
+    }
     Object cur = obj;
     for (int hops = 0; hops < 64; hops++) {
       if (cur instanceof Thunk t) {
