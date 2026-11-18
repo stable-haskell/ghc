@@ -4,7 +4,6 @@ package ghcjvm.compiler.cas;
 import ghcjvm.compiler.Jstg;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -98,12 +97,13 @@ public final class TyConHasher {
     Set<String> nominal =
         nominalBoundaryTyCons == null ? Set.of() : Set.copyOf(nominalBoundaryTyCons);
 
-    // Deterministic node order: sorted identity keys.
+    // Deterministic node order: sorted identity keys (unsigned UTF-8 bytes,
+    // matching the Haskell mirror; see MstgSccHasher.compareKeys).
     List<String> nodes = new ArrayList<>(doc.tycons().keySet());
-    Collections.sort(nodes);
+    nodes.sort(MstgSccHasher.KEY_ORDER);
     Map<String, Set<String>> graph = new HashMap<>();
     for (String n : nodes) {
-      Set<String> outs = new TreeSet<>();
+      Set<String> outs = new TreeSet<>(MstgSccHasher.KEY_ORDER);
       Set<String> declared =
           fieldEdges == null ? Set.of() : fieldEdges.getOrDefault(n, Set.of());
       for (String target : declared) {
@@ -128,7 +128,7 @@ public final class TyConHasher {
       ordered.sort(
           (a, b) -> {
             int c = Arrays.compareUnsigned(pre.get(a), pre.get(b));
-            return c != 0 ? c : a.compareTo(b);
+            return c != 0 ? c : MstgSccHasher.compareKeys(a, b);
           });
       boolean rec =
           ordered.size() > 1
@@ -242,7 +242,7 @@ public final class TyConHasher {
     stack.add(v);
     onStack.add(v);
     List<String> succs = new ArrayList<>(graph.getOrDefault(v, Set.of()));
-    Collections.sort(succs);
+    succs.sort(MstgSccHasher.KEY_ORDER);
     for (String w : succs) {
       if (!index.containsKey(w)) {
         strongconnect(w, graph, index, low, stack, onStack, next, out);
@@ -259,7 +259,7 @@ public final class TyConHasher {
         onStack.remove(w);
         comp.add(w);
       } while (!w.equals(v));
-      Collections.sort(comp);
+      comp.sort(MstgSccHasher.KEY_ORDER);
       out.add(comp);
     }
   }

@@ -20,6 +20,15 @@ expectedAlpha = "619d4e1504fed2a16c15bd4f43ebe7ecf857a80b16e515adf7306c17aab1620
 expectedLocalRec = "e2583475f1ed1631d9955aa8d055eb5ac7d635b0362baa9221587f08d85e2ea5"
 expectedEvenOdd = "383670bd172cf8951261f1e8dcc2c0f9a048c4aa924c5bf1ef959b7aa03fb032"
 
+-- B2 discriminating vector (filled from the Java --print-vectors run; the
+-- live crossCheck below verifies Java == Haskell byte parity independently).
+expectedLexFlip :: String
+expectedLexFlip = "fa9e6e8fa79864278040709326241957452fa4a8afd5c9edf0c6f13f9b161046"
+
+expectedLexSlotA, expectedLexSlotB :: Int
+expectedLexSlotA = 1
+expectedLexSlotB = 0
+
 svecSingleton :: Doc
 svecSingleton =
   let inc = topIdent "test" "Vec" "v" "inc" 0
@@ -68,6 +77,31 @@ svecEvenOdd swapped =
           else [svecParityBind evenI oddI "1", svecParityBind oddI evenI "0"]
    in mkDoc "test" "EO" [BindGroup True binds]
 
+-- | B2 discriminating fixture, mirroring @probePairDoc@ in
+-- @WaveCasSlice1MstgHasherCheck.java@: the enclosing mutual SCC (a, b)
+-- contains a preHash-tied local letrec {u, v} with u calling b and v
+-- calling a (both erase to SelfEdge in probes, so {u, v} ties).
+-- @topSwapped@ flips top-level declaration order; @localFlip@ swaps the
+-- local binder names (alpha-equivalent).
+lexFlipDoc :: String -> String -> Bool -> Bool -> Bool -> Doc
+lexFlipDoc aName bName swapped topSwapped localFlip =
+  let aId = topIdent "test" "LexFlip" "v" aName 0
+      bId = topIdent "test" "LexFlip" "v" bName 1
+      n = localIdent "n" 0
+      m = localIdent "m" 1
+      u = localIdent (if localFlip then "v" else "u") 10
+      v = localIdent (if localFlip then "u" else "v") 11
+      ub = Bind (mkBinder u ["LIFTED"]) (clos [mkBinder m ["LIFTED"]] (App bId [VarArg m]) [bId])
+      vb = Bind (mkBinder v ["LIFTED"]) (clos [mkBinder n ["LIFTED"]] (App aId [VarArg n]) [aId])
+      binds = if swapped then [vb, ub] else [ub, vb]
+      aBind =
+        Bind
+          (mkBinder aId ["LIFTED"])
+          (clos [mkBinder m ["LIFTED"]] (LetE False True binds (App u [VarArg m])) [])
+      bBind = Bind (mkBinder bId ["LIFTED"]) (clos [mkBinder m ["LIFTED"]] (App aId [VarArg m]) [aId])
+      topBinds = if topSwapped then [bBind, aBind] else [aBind, bBind]
+   in mkDoc "test" "LexFlip" [BindGroup True topBinds]
+
 addrOf :: Result -> Ident -> Addr
 addrOf res ident =
   case Map.lookup (identKey ident) (resAddresses res) of
@@ -114,6 +148,27 @@ runChecks = do
       oddB = addrOf v4b (topIdent "test" "EO" "v" "oddN" 1)
       h4a = hashToHex (addrHash evenA)
   putStrLn ("VECTOR svec-evenodd " ++ h4a ++ " " ++ show (addrSlot evenA) ++ " " ++ show (addrSlot oddA))
+  -- B2: all 16 lexical inversions (top names x local decl order x top decl
+  -- order x local names) share exactly one H_mstg with a stable a-role slot.
+  let lexVariants =
+        [ (aHash, aSlot, bSlot)
+          | nameFlip <- [False, True],
+            let aN = if nameFlip then "zz" else "aa",
+            let bN = if nameFlip then "aa" else "zz",
+            sw <- [False, True],
+            ts <- [False, True],
+            lf <- [False, True],
+            let res = hashDoc (lexFlipDoc aN bN sw ts lf),
+            let aAddr = addrOf res (topIdent "test" "LexFlip" "v" aN 0),
+            let bAddr = addrOf res (topIdent "test" "LexFlip" "v" bN 1),
+            let aHash = hashToHex (addrHash aAddr),
+            let aSlot = addrSlot aAddr,
+            let bSlot = addrSlot bAddr
+        ]
+      (lexH, lexSlotA, lexSlotB) = case lexVariants of
+        v0 : _ -> v0
+        [] -> ("", -1, -1)
+  putStrLn ("VECTOR svec-lexflip " ++ lexH ++ " " ++ show lexSlotA ++ " " ++ show lexSlotB)
   let checks =
         [ ("svec-singleton parity", h1 == expectedSingleton),
           ("svec-alpha parity", h2a == expectedAlpha),
@@ -125,7 +180,12 @@ runChecks = do
           ("svec-evenodd shared hash", addrHash evenA == addrHash oddA),
           ("svec-evenodd distinct slots", addrSlot evenA /= addrSlot oddA),
           ("svec-evenodd slots 0 1", addrSlot evenA == 0 && addrSlot oddA == 1),
-          ("svec-evenodd swapped slots 0 1", addrSlot evenB == 0 && addrSlot oddB == 1)
+          ("svec-evenodd swapped slots 0 1", addrSlot evenB == 0 && addrSlot oddB == 1),
+          ("svec-lexflip parity", lexH == expectedLexFlip),
+          ("svec-lexflip slots parity", lexSlotA == expectedLexSlotA && lexSlotB == expectedLexSlotB),
+          ("svec-lexflip single H across 16 inversions", all (\(h, _, _) -> h == lexH) lexVariants),
+          ("svec-lexflip stable a-role slot", all (\(_, s, _) -> s == lexSlotA) lexVariants),
+          ("svec-lexflip distinct slots", all (\(_, sA, sB) -> sA /= sB) lexVariants)
         ]
   mapM_ (\(name, ok) -> if ok then return () else hPutStrLn stderr ("FAIL " ++ name)) checks
   return (length (filter (not . snd) checks))
@@ -145,7 +205,13 @@ crossCheck cp = do
             [ "VECTOR svec-singleton " ++ expectedSingleton,
               "VECTOR svec-alpha " ++ expectedAlpha,
               "VECTOR svec-localrec " ++ expectedLocalRec,
-              "VECTOR svec-evenodd " ++ expectedEvenOdd ++ " 0 1"
+              "VECTOR svec-evenodd " ++ expectedEvenOdd ++ " 0 1",
+              "VECTOR svec-lexflip "
+                ++ expectedLexFlip
+                ++ " "
+                ++ show expectedLexSlotA
+                ++ " "
+                ++ show expectedLexSlotB
             ]
           missing = filter (`notElem` vecLines) expected
       mapM_ (\l -> hPutStrLn stderr ("FAIL java vector mismatch, missing: " ++ l)) missing

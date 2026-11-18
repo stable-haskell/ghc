@@ -356,6 +356,7 @@ public final class WaveCasSlice1MstgHasherCheck {
     tickParsing();
     localLetRecOrderInvariance();
     crossModuleTopLevelRenameInvariance();
+    lexicalBinderNameFlipInvariance();
     negativeDiscrimination();
     nominalTag();
     transitivePropagationAndStore();
@@ -820,13 +821,27 @@ public final class WaveCasSlice1MstgHasherCheck {
   // Mutually recursive pair whose bodies share one local recursive group
   // referencing both top binders (fully symmetric tie: both members erase
   // to the bare SelfEdge pre-hash and order by byte minimization).
-  static Jstg.Doc probePairDoc(String unit, String module, String aName, String bName, boolean swapped) {
+  static Jstg.Doc probePairDoc(
+      String unit, String module, String aName, String bName, boolean swapped) {
+    return probePairDoc(unit, module, aName, bName, swapped, false, false);
+  }
+
+  // Full lexical-inversion form: topSwapped flips top-level declaration
+  // order, localFlip swaps the local binder names (alpha-equivalent).
+  static Jstg.Doc probePairDoc(
+      String unit,
+      String module,
+      String aName,
+      String bName,
+      boolean swapped,
+      boolean topSwapped,
+      boolean localFlip) {
     Jstg.Ident aId = top(unit, module, "v", aName, 0);
     Jstg.Ident bId = top(unit, module, "v", bName, 1);
     Jstg.Ident n = local("n", 0);
     Jstg.Ident m = local("m", 1);
-    Jstg.Ident u = local("u", 10);
-    Jstg.Ident v = local("v", 11);
+    Jstg.Ident u = local(localFlip ? "v" : "u", 10);
+    Jstg.Ident v = local(localFlip ? "u" : "v", 11);
     Jstg.Bind ub =
         new Jstg.Bind(
             binder(u, Jstg.Rep.LIFTED),
@@ -855,13 +870,9 @@ public final class WaveCasSlice1MstgHasherCheck {
                 List.of(binder(m, Jstg.Rep.LIFTED)),
                 new Jstg.App(aId, List.of(new Jstg.VarArg(m))),
                 aId));
+    List<Jstg.Bind> topGroup = topSwapped ? List.of(bBind, aBind) : List.of(aBind, bBind);
     return doc(
-        unit,
-        module,
-        List.of(new Jstg.BindGroup(true, List.of(aBind, bBind))),
-        Map.of(),
-        Map.of(),
-        Map.of());
+        unit, module, List.of(new Jstg.BindGroup(true, topGroup)), Map.of(), Map.of(), Map.of());
   }
 
   static void crossModuleTopLevelRenameInvariance() {
@@ -870,7 +881,7 @@ public final class WaveCasSlice1MstgHasherCheck {
     // under different top-level binder names) hashed distinctly. Across 32
     // module names and 32 top-level binder names there must be exactly one
     // H_mstg per fixture shape, including alternating local declaration
-    // order (which exercises the tied-block visit-log sort).
+    // order (multiset WL refinement makes tied-block visit order irrelevant).
     Set<Hash256> selfRec = new HashSet<>();
     Set<Hash256> pair = new HashSet<>();
     for (int i = 0; i < 32; i++) {
@@ -885,6 +896,71 @@ public final class WaveCasSlice1MstgHasherCheck {
     check(selfRec.size() == 1, "cross-module self-rec go hashes to 1 H_mstg across 32 variants");
     check(pair.size() == 1, "cross-module pair hashes to 1 H_mstg across 32 variants");
     check(!selfRec.equals(pair), "probe fixtures hash distinctly (test is not vacuous)");
+  }
+
+  static void lexicalBinderNameFlipInvariance() {
+    // B2 discriminating test: the enclosing mutual SCC (a, b) contains a
+    // preHash-tied local letrec {u, v} with u calling b and v calling a
+    // (both erase to SelfEdge in probes, so {u, v} ties). The old code
+    // sorted the tied block's appended visit-log segment by raw top-level
+    // binder key strings, so flipping the LEXICAL order of the top-level
+    // names ("aa" vs "zz") changed WL refinement and H_mstg. Multiset WL
+    // over target colors is name- and order-free: all 16 lexical inversions
+    // (top names x local declaration order x top declaration order x local
+    // names) share exactly one H_mstg with a stable a-role slot.
+    Set<Hash256> hashes = new HashSet<>();
+    Set<Integer> aSlots = new HashSet<>();
+    boolean[] bools = {false, true};
+    for (int flip = 0; flip < 2; flip++) {
+      String aName = flip == 0 ? "aa" : "zz";
+      String bName = flip == 0 ? "zz" : "aa";
+      String aKey = top("test", "LexFlip", "v", aName, 0).key();
+      String bKey = top("test", "LexFlip", "v", bName, 1).key();
+      for (boolean localSwap : bools) {
+        for (boolean topSwap : bools) {
+          for (boolean localFlip : bools) {
+            MstgSccHasher.Result r =
+                MstgSccHasher.hashDoc(
+                    probePairDoc("test", "LexFlip", aName, bName, localSwap, topSwap, localFlip));
+            check(r.componentCount() == 1, "lexFlip single mutual SCC");
+            SccAddress aAddr = r.addressOf(aKey);
+            SccAddress bAddr = r.addressOf(bKey);
+            check(aAddr != null && bAddr != null, "lexFlip both roles addressed");
+            check(
+                aAddr.projectionIndex() != bAddr.projectionIndex(),
+                "lexFlip distinct projection indices");
+            hashes.add(aAddr.sccHash());
+            check(
+                aAddr.sccHash().equals(bAddr.sccHash()), "lexFlip pair shares one H_mstg");
+            aSlots.add(aAddr.projectionIndex());
+          }
+        }
+      }
+    }
+    check(hashes.size() == 1, "lexFlip 1 H_mstg across all 16 lexical inversions");
+    check(aSlots.size() == 1, "lexFlip a-role slot stable across all 16 inversions");
+    Hash256 evenOdd =
+        MstgSccHasher.hashDoc(evenOddDoc(false, false))
+            .addressOf(top("test", "EvenOdd", "v", "evenN", 0).key())
+            .sccHash();
+    check(!hashes.contains(evenOdd), "lexFlip hash is a real fixture hash (test not vacuous)");
+  }
+
+  /** Reads one unsigned LEB128 value at {@code off}: returns {@code [value, nextOffset]}. */
+  static int[] readLeb128(byte[] bytes, int off) {
+    int value = 0;
+    int shift = 0;
+    int i = off;
+    while (true) {
+      check(i < bytes.length, "store frame LEB128 terminates inside the payload");
+      int b = bytes[i++] & 0xFF;
+      value |= (b & 0x7F) << shift;
+      if ((b & 0x80) == 0) {
+        return new int[] {value, i};
+      }
+      shift += 7;
+      check(shift < 35, "store frame LEB128 fits in 32 bits");
+    }
   }
 
   static Jstg.Expr intPlusBody(Jstg.Ident x, String op, String lit) {
@@ -1084,9 +1160,26 @@ public final class WaveCasSlice1MstgHasherCheck {
         Hash256.hashRaw(payload).equals(hApp),
         "store canonical bytes re-hash to H_mstg");
     // The canonical stream is the entire lossless normalized SCC AST (full
-    // node streams, not 32-byte node digests): far longer than a
-    // digest-of-digests pre-image for the same closure.
-    check(payload.length > 96, "store canonical bytes hold full node streams, not digests");
+    // node streams, not 32-byte node digests). Assert the EXACT framing, not
+    // just a length floor: a single non-self-recursive SCC encodes as
+    // LEB128(tagLen) + tag + LEB128(nodeLen) + node with nothing else, and
+    // the node stream itself dwarfs a digest-of-digests pre-image.
+    byte[] tag = "CAS-NONREC-SCC-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    int[] tagLen = readLeb128(payload, 0);
+    check(tagLen[0] == tag.length, "store envelope frame tag length exact");
+    int tagEnd = tagLen[1] + tag.length;
+    check(
+        tagEnd <= payload.length
+            && java.util.Arrays.equals(
+                java.util.Arrays.copyOfRange(payload, tagLen[1], tagEnd), tag),
+        "store envelope frame tag bytes exact");
+    int[] nodeLen = readLeb128(payload, tagEnd);
+    int nodeStart = nodeLen[1];
+    check(
+        nodeStart + nodeLen[0] == payload.length,
+        "store canonical bytes are exactly one framed node stream");
+    check(
+        nodeLen[0] > 96, "store node stream holds the full normalized AST, not digests");
     CasStore mem = CasStore.inMemory();
     Hash256 put = mem.putScc(hApp, payload, Map.of("Entry", new byte[] {1, 2, 3, 4}));
     check(put.equals(hApp), "store put returns H_mstg");
@@ -1719,9 +1812,17 @@ public final class WaveCasSlice1MstgHasherCheck {
     }
     files.sort((a, b) -> a.getFileName().toString().compareTo(b.getFileName().toString()));
     check(files.size() == 207, "corpus has all 207 module docs (found " + files.size() + ")");
-    // Only MstgSccHasher.hashDoc runs count toward the gate: disk JSON
-    // parsing (Files.readAllBytes + Reader.read) and test-fixture AST
-    // cloning (permuted/renameLocals/permuteLocalRecLets/shiftExprTicks) are excluded.
+    // JIT warmup (untimed): hash 3 small docs BEFORE the timed window so the
+    // gate measures steady-state hashing. Only MstgSccHasher.hashDoc runs
+    // count toward the gate: disk JSON parsing (Files.readAllBytes +
+    // Reader.read) and test-fixture AST cloning
+    // (permuted/renameLocals/permuteLocalRecLets/shiftExprTicks) are excluded.
+    // Canonical byte streams are already allocation-lean: Hash256.Hasher
+    // buffers into a plain unsynchronized byte[] (no ByteArrayOutputStream),
+    // MessageDigest is thread-local, and ASCII tags/reps are pre-encoded.
+    MstgSccHasher.hashDoc(svecSingleton());
+    MstgSccHasher.hashDoc(svecEvenOdd());
+    MstgSccHasher.hashDoc(evenOddDoc(false, false));
     long hashNs = 0;
     int invariantModules = 0;
     for (Path p : files) {
@@ -1768,7 +1869,7 @@ public final class WaveCasSlice1MstgHasherCheck {
     double secs = hashNs / 1_000_000_000.0;
     System.out.println("corpus sweep: " + invariantModules + "/207 modules invariant in " + String.format("%.2f", secs) + "s");
     check(invariantModules == files.size(), "corpus 207/207 modules 100% invariant");
-    check(secs < 30.0, "corpus sweep completes in under 30s (took " + String.format("%.2f", secs) + "s)");
+    check(secs < 10.0, "corpus sweep completes in under 10s (took " + String.format("%.2f", secs) + "s)");
   }
 
   // ---- shared Java/Haskell test vectors (Finding 6) ----
@@ -1905,6 +2006,20 @@ public final class WaveCasSlice1MstgHasherCheck {
             + evenAddr.projectionIndex()
             + " "
             + oddAddr.projectionIndex());
+    MstgSccHasher.Result v5 =
+        MstgSccHasher.hashDoc(probePairDoc("test", "LexFlip", "aa", "zz", false, false, false));
+    SccAddress lexA = v5.addressOf(top("test", "LexFlip", "v", "aa", 0).key());
+    SccAddress lexB = v5.addressOf(top("test", "LexFlip", "v", "zz", 1).key());
+    check(lexA.sccHash().equals(lexB.sccHash()), "svec lexflip pair shares H_mstg");
+    check(
+        lexA.projectionIndex() != lexB.projectionIndex(), "svec lexflip distinct slots");
+    System.out.println(
+        "VECTOR svec-lexflip "
+            + lexA.sccHash().toHex()
+            + " "
+            + lexA.projectionIndex()
+            + " "
+            + lexB.projectionIndex());
   }
 
   static String shortKey(String key) {

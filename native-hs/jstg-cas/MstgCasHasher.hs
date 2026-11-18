@@ -46,7 +46,7 @@ import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (ord)
 import Data.List (elemIndex, intercalate, sort, sortBy)
 import Data.Ord (comparing)
-import Data.Word (Word8)
+import Data.Word (Word32, Word8)
 #ifdef darwin_HOST_OS
 import Foreign.C.Types (CUInt (..))
 #else
@@ -63,7 +63,10 @@ import qualified Data.Set as Set
 -- The repository rule forbids hand-written cryptography without explicit
 -- user approval, so hashing goes to the standard OS library through FFI:
 -- Apple CommonCrypto on Darwin (in libSystem, no extra -l flags), OpenSSL
--- libcrypto elsewhere.
+-- libcrypto elsewhere. Non-Darwin linking passes -optl-lcrypto from the
+-- Makefile (check-cas-slice1-build), never from an OPTIONS_GHC pragma here:
+-- a pragma after the module header is ignored by GHC and trips
+-- -Wmisplaced-pragmas under -Wall -Werror.
 #ifdef darwin_HOST_OS
 foreign import ccall unsafe "CC_SHA256" c_sha256
   :: Ptr Word8 -> CUInt -> Ptr Word8 -> IO (Ptr Word8)
@@ -71,17 +74,23 @@ foreign import ccall unsafe "CC_SHA256" c_sha256
 foreign import ccall unsafe "SHA256" c_sha256
   :: Ptr Word8 -> CSize -> Ptr Word8 -> IO (Ptr Word8)
 #endif
-#ifndef darwin_HOST_OS
-{-# OPTIONS_GHC -optl-lcrypto #-}
-#endif
 
 -- | Plain SHA-256 of a byte string.
+--
+-- 'CC_SHA256' on Darwin takes a 32-bit length (@CC_LONG@), so inputs above
+-- 'maxBound :: Word32' would be silently truncated by 'fromIntegral'.
+-- Refuse them loudly instead; the same uniform refusal covers the OpenSSL
+-- backend (whose @size_t@ length is wider) so both platforms fail closed on
+-- absurd inputs rather than hashing a truncated prefix.
 sha256 :: B.ByteString -> B.ByteString
-sha256 bs = unsafePerformIO $
-  BSU.unsafeUseAsCStringLen bs $ \(ptr, len) ->
-    allocaBytes 32 $ \out -> do
-      _ <- c_sha256 (castPtr ptr) (fromIntegral len) (castPtr out)
-      B.packCStringLen (castPtr out, 32)
+sha256 bs
+  | B.length bs > fromIntegral (maxBound :: Word32) =
+      error "sha256: input exceeds 32-bit length range (refusing to truncate)"
+  | otherwise = unsafePerformIO $
+      BSU.unsafeUseAsCStringLen bs $ \(ptr, len) ->
+        allocaBytes 32 $ \out -> do
+          _ <- c_sha256 (castPtr ptr) (fromIntegral len) (castPtr out)
+          B.packCStringLen (castPtr out, 32)
 {-# NOINLINE sha256 #-}
 
 -- ------------------------------------------------------------ framing utils
@@ -389,6 +398,13 @@ freeRefsExpr nodeIdx bound expr =
 
 -- ------------------------------------------------------------ Tarjan SCC
 
+-- | Canonical binder-key order: unsigned lexicographic over UTF-8 bytes,
+-- mirroring @MstgSccHasher.compareKeys@. Comparing UTF-8 bytes agrees with
+-- code-point order on every input (UTF-8 preserves code-point order) while
+-- Java UTF-16 @String.compareTo@ would disagree on non-BMP characters.
+keyBytes :: String -> B.ByteString
+keyBytes = utf8
+
 -- | Tarjan over successor lists; visit order and successor order are
 -- key-sorted, members of each component are key-sorted. Returns
 -- components in discovery order plus the component index per node.
@@ -398,8 +414,8 @@ tarjan :: [(String, [Int])] -> ([[Int]], Map.Map Int Int)
 tarjan keyedSuccs = (comps, compOf)
   where
     keyAt v = fst (keyedSuccs !! v)
-    succAt v = sortBy (comparing keyAt) (snd (keyedSuccs !! v))
-    order = sortBy (comparing keyAt) [0 .. length keyedSuccs - 1]
+    succAt v = sortBy (comparing (keyBytes . keyAt)) (snd (keyedSuccs !! v))
+    order = sortBy (comparing (keyBytes . keyAt)) [0 .. length keyedSuccs - 1]
     initial :: (Map.Map Int Int, Map.Map Int Int, Set.Set Int, [Int], Int, [[Int]])
     initial = (Map.empty, Map.empty, Set.empty, [], 0, [])
     go [] st = st
@@ -421,7 +437,7 @@ tarjan keyedSuccs = (comps, compOf)
       | otherwise = st
     popComp v (idx, low, onS, stack, next, cs) =
       let (compRev, restRev) = span (/= v) (reverse stack)
-          comp = sortBy (comparing keyAt) (reverse compRev ++ [v])
+          comp = sortBy (comparing (keyBytes . keyAt)) (reverse compRev ++ [v])
        in (idx, low, foldl' (flip Set.delete) onS comp, reverse restRev, next, cs ++ [comp])
     getIdxMap (idx, _, _, _, _, _) = idx
     getIdx (idx, _, _, _, _, _) v = idx Map.! v
@@ -458,14 +474,20 @@ canonicalOrder pres outTargets
       | B.length p == 32 = Hash256 p
       | otherwise = error "preHash must be 32 bytes"
     rounds = 2 * n + 16
+    -- Multiset semantics: sort the target COLORS (never raw binder key
+    -- strings, never traversal order), mirroring MstgSccHasher.java.
+    -- Classical 1D Weisfeiler-Lehman aggregates neighbor-color multisets,
+    -- so refinement is independent of binder names and visit order,
+    -- including emission order inside a preHash-tied local Rec block.
     refine color =
       [ hashRaw (byteStream h)
         | i <- [0 .. n - 1],
           let tgts = outTargets !! i,
+          let tcols = sort (map (color !!) tgts),
           let h0 = newHasher tagWL,
           let h1 = mixHash h0 (color !! i),
           let h2 = mixInt h1 (length tgts),
-          let h = foldl' mixHash h2 (map (color !!) tgts)
+          let h = foldl' mixHash h2 tcols
       ]
     wlLoop r color cls
       | r >= rounds = finish color
@@ -791,7 +813,6 @@ encodeRecLet env scope open ctx binds body h =
                   ([], [], open)
                   binds
               (perm, colors) = canonicalOrder pres visitLogs
-              tied = tiedBlocks pres colors
               slotOrder = minimizeLetOrder env binds scope outerF ctx perm colors pres body
               frame = [declKeys !! (slotOrder !! s) | s <- [0 .. k - 1]]
               scope1 = pushFrame frame scope
@@ -805,17 +826,17 @@ encodeRecLet env scope open ctx binds body h =
                   (h0, outerF, [])
                   [0 .. k - 1]
               (h2, open2, es2) = encodeExpr env scope1 open1 ctx body h1
-              -- Fully symmetric tied members encode byte-identically in every
-              -- arrangement, so their declaration-order slot order would
-              -- otherwise leak into the enclosing top-level visit log. Sort
-              -- the appended segment to keep the log order-insensitive for
-              -- tied blocks, mirroring Java @encodeRecLet@.
-              esFinal = es1 ++ es2
-           in (h2, open2, if null tied then esFinal else sort esFinal)
+              -- No sorting of the appended visit-log segment: 'canonicalOrder'
+              -- refines WL colors over multisets of target colors, so visit
+              -- order (including emission order inside a preHash-tied block)
+              -- cannot affect the hash. Sorting by raw binder key strings
+              -- would reintroduce exactly the lexical name dependence this
+              -- slice removes; mirror Java @encodeRecLet@ (no sort either).
+           in (h2, open2, es1 ++ es2)
 
 -- | Genuinely tied member blocks: identical WL color and pre-hash (an
--- automorphism orbit). Shared by 'minimizeLetOrder' and the tied-block
--- visit-log sort in 'encodeRecLet' so both agree on what ties.
+-- automorphism orbit). Used by 'minimizeLetOrder' to decide which blocks to
+-- byte-minimize.
 tiedBlocks :: [B.ByteString] -> [Hash256] -> [[Int]]
 tiedBlocks pres colors =
   [b | (_, b) <- byTie, length b > 1]
@@ -842,7 +863,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
    in if not anyTie
         then basePerm
         else
-          -- Same tie definition as the visit-log sort in 'encodeRecLet'.
+          -- Same tie definition as 'tiedBlocks': identical WL color and pre-hash.
           let blocks = tiedBlocks pres colors
            in if null blocks
                 then basePerm
@@ -945,7 +966,7 @@ buildJob :: Doc -> Job
 buildJob doc =
   let (nodes, nodeIdx) = collectNodes doc
       graph =
-        [ sortBy (comparing (nodeKey . (nodes !!))) (Set.toList refs)
+        [ sortBy (comparing (keyBytes . nodeKey . (nodes !!))) (Set.toList refs)
           | n <- nodes,
             let refs = case nodeRhs n of
                   Nothing -> Set.empty
@@ -1009,7 +1030,7 @@ hashComponent job memo comp =
           canonical = byteStream (mixBytes h bodyBytes)
        in (hashRaw canonical, slots)
     hashMulti env members =
-      let ordered = sortBy (comparing (\v -> nodeKey (jobNodes job !! v))) members
+      let ordered = sortBy (comparing (\v -> keyBytes (nodeKey (jobNodes job !! v)))) members
           k = length ordered
           keys = map (\v -> nodeKey (jobNodes job !! v)) ordered
           sccKeys = Set.fromList keys

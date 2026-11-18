@@ -2,9 +2,10 @@
 package ghcjvm.compiler.cas;
 
 import ghcjvm.compiler.Jstg;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.HashSet;
@@ -61,6 +62,22 @@ import java.util.TreeSet;
  */
 public final class MstgSccHasher {
   private MstgSccHasher() {}
+
+  /**
+   * Canonical binder-key order: unsigned lexicographic over UTF-8 bytes.
+   * Java {@code String.compareTo} compares UTF-16 code units and Haskell
+   * {@code Ord String} compares Unicode code points; they disagree on
+   * non-BMP characters. Comparing UTF-8 bytes agrees with the Haskell
+   * {@code utf8}-then-{@code compare} order on every input (UTF-8 preserves
+   * code-point order) and is declaration independent.
+   */
+  static int compareKeys(String a, String b) {
+    return Arrays.compareUnsigned(
+        a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** Canonical binder-key comparator (unsigned UTF-8 bytes). */
+  static final Comparator<String> KEY_ORDER = MstgSccHasher::compareKeys;
 
   // Pre-encoded ASCII domain tags: avoids re-encoding the tag string on
   // every hasher construction in hot paths. Byte-for-byte identical to
@@ -209,8 +226,8 @@ public final class MstgSccHasher {
    *
    * @param preHash pre-hash bytes per member (intra-group edges as
    *     {@code SelfEdge})
-   * @param outTargets per member, intra-group target indices in canonical
-   *     traversal (visit) order
+   * @param outTargets per member, intra-group target indices (multiset: visit
+   *     order is irrelevant because refinement sorts target colors)
    * @return canonical slots in order, with the stabilized colors
    */
   static Canonical canonicalOrder(List<byte[]> preHash, List<List<Integer>> outTargets) {
@@ -239,8 +256,20 @@ public final class MstgSccHasher {
         h.mixHash(color.get(i));
         List<Integer> tgts = outTargets.get(i);
         h.mixInt(tgts.size());
+        // Multiset semantics: sort the target COLORS (never raw binder key
+        // strings, never traversal order). Classical 1D Weisfeiler-Lehman
+        // aggregates neighbor-color multisets, so refinement is independent
+        // of binder names and of the order edges were visited in — including
+        // edges emitted inside a preHash-tied local Rec block, whose emission
+        // order is an automorphism-orbit artifact. Sorting target colors
+        // (not key strings) also preserves Java == Haskell byte parity.
+        List<Hash256> targetColors = new ArrayList<>(tgts.size());
         for (int t : tgts) {
-          h.mixHash(color.get(t));
+          targetColors.add(color.get(t));
+        }
+        targetColors.sort(null);
+        for (Hash256 c : targetColors) {
+          h.mixHash(c);
         }
         next.add(h.digest());
       }
@@ -407,8 +436,8 @@ public final class MstgSccHasher {
     final Set<String> nominal;
     final TyConHasher.Result adts;
     final SymbolSidecar sidecar = new SymbolSidecar();
-    final Set<String> dangling = new TreeSet<>();
-    final Set<String> unresolved = new TreeSet<>();
+    final Set<String> dangling = new TreeSet<>(KEY_ORDER);
+    final Set<String> unresolved = new TreeSet<>(KEY_ORDER);
 
     final List<Node> nodes = new ArrayList<>();
     final Map<String, Integer> nodeByKey = new HashMap<>();
@@ -455,12 +484,13 @@ public final class MstgSccHasher {
               addr);
         }
         List<String> sorted = new ArrayList<>(keys);
-        Collections.sort(sorted);
+        sorted.sort(KEY_ORDER);
         members.merge(
             h,
             sorted,
             (x, y) -> {
-              Set<String> both = new TreeSet<>(x);
+              Set<String> both = new TreeSet<>(KEY_ORDER);
+              both.addAll(x);
               both.addAll(y);
               return new ArrayList<>(both);
             });
@@ -658,7 +688,7 @@ public final class MstgSccHasher {
       for (int i = 0; i < n; i++) {
         order.add(i);
       }
-      order.sort((a, b) -> nodes.get(a).key.compareTo(nodes.get(b).key));
+      order.sort((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key));
       for (int v : order) {
         if (index[v] < 0) {
           strongconnect(v, index, low, onStack, stack, next);
@@ -682,7 +712,7 @@ public final class MstgSccHasher {
       stack.add(v);
       onStack[v] = true;
       List<Integer> succs = new ArrayList<>(graph.get(v));
-      succs.sort((a, b) -> nodes.get(a).key.compareTo(nodes.get(b).key));
+      succs.sort((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key));
       for (int w : succs) {
         if (index[w] < 0) {
           strongconnect(w, index, low, onStack, stack, next);
@@ -699,7 +729,7 @@ public final class MstgSccHasher {
           onStack[w] = false;
           comp.add(w);
         } while (w != v);
-        comp.sort((a, b) -> nodes.get(a).key.compareTo(nodes.get(b).key));
+        comp.sort((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key));
         components.add(comp);
       }
     }
@@ -749,7 +779,7 @@ public final class MstgSccHasher {
 
       // k >= 2: pre-hash with SelfEdge, WL-refine ties, final MutualRef encode.
       List<Integer> ordered = new ArrayList<>(members);
-      ordered.sort((a, b) -> nodes.get(a).key.compareTo(nodes.get(b).key));
+      ordered.sort((a, b) -> compareKeys(nodes.get(a).key, nodes.get(b).key));
       int k = ordered.size();
       Set<String> sccKeys = new HashSet<>();
       for (int v : ordered) {
@@ -815,8 +845,9 @@ public final class MstgSccHasher {
      * distinguished only by which top-level binder they call pre-hash
      * identically and order canonically by byte-stream minimization (see
      * {@link #minimizeLetOrder}). The enclosing top-level visit log stays
-     * declaration-order free because probes never touch it and the final
-     * encoding sorts the segment a tied block appends.
+     * name- and order-free because {@link #canonicalOrder} refines colors
+     * over multisets of target colors: visit order never affects the hash,
+     * so the final encoding never sorts by binder key strings.
      */
     final class Ctx {
       final RefMode mode;
@@ -1367,7 +1398,6 @@ public final class MstgSccHasher {
       // intra-group refs resolve through the canonical scope frame.
       inner.remove(inner.size() - 1);
       Canonical canonical = canonicalOrder(pres, visitLogs);
-      List<List<Integer>> tied = tiedBlocks(pres, canonical.colors());
       int[] slotOrder =
           minimizeLetOrder(
               decl, scope, open, ctx, canonical.perm(), canonical.colors(), pres, l.body());
@@ -1377,22 +1407,18 @@ public final class MstgSccHasher {
       }
       int recMark = scope.pushFrame(frame);
       try {
-        // Fully symmetric tied members encode byte-identically in every
-        // arrangement, so their declaration-order slot order would otherwise
-        // leak into the enclosing top-level visit log (SELF_EDGE pre-hash
-        // observes it for WL refinement). Sorting the appended segment keeps
-        // the log order-insensitive for tied blocks; the segment is a
-        // declaration-independent multiset either way.
-        int logBase = ctx.visitLog == null || tied.isEmpty() ? -1 : ctx.visitLog.size();
+        // No sorting of the appended visit-log segment: canonicalOrder
+        // refines Weisfeiler-Lehman colors over multisets of target colors,
+        // so visit order — including emission order inside a preHash-tied
+        // block — cannot affect the hash. Sorting by raw binder key strings
+        // here would reintroduce exactly the lexical name dependence this
+        // slice removes.
         for (int slot = 0; slot < k; slot++) {
           Jstg.Bind b = decl.get(slotOrder[slot]);
           encodeBinder(b.binder(), h);
           encodeRhs(b.rhs(), scope, open, h, ctx);
         }
         encodeExpr(l.body(), scope, open, h, ctx);
-        if (logBase >= 0 && ctx.visitLog.size() > logBase + 1) {
-          ctx.visitLog.subList(logBase, ctx.visitLog.size()).sort(null);
-        }
       } finally {
         scope.pop(recMark);
       }
@@ -1400,8 +1426,8 @@ public final class MstgSccHasher {
 
     /**
      * Genuinely tied member blocks: identical Weisfeiler-Lehman color and
-     * pre-hash (an automorphism orbit). Shared by {@link #minimizeLetOrder}
-     * and the tied-block visit-log sort above so both agree on what ties.
+     * pre-hash (an automorphism orbit). Used by {@link #minimizeLetOrder} to
+     * decide which blocks to byte-minimize.
      */
     static List<List<Integer>> tiedBlocks(List<byte[]> pres, List<Hash256> colors) {
       Map<String, List<Integer>> byTie = new LinkedHashMap<>();
@@ -1454,7 +1480,7 @@ public final class MstgSccHasher {
       if (!anyTie) {
         return basePerm.clone();
       }
-      // Same tie definition as the visit-log sort in encodeRecLet.
+      // Same tie definition as tiedBlocks: identical WL color and pre-hash.
       List<List<Integer>> blocks = tiedBlocks(pres, colors);
       if (blocks.isEmpty()) {
         return basePerm.clone();

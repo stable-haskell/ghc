@@ -1070,6 +1070,12 @@ compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWrit
 compiler-module-stm-seq-check: compiler-test-build ## Focused StmSeqMethodsCheck over the STM terminal-worker vectors (existing driver build; heavy, run batched under owned lease)
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.StmSeqMethodsCheck
 
+# Extra linker input for the CAS Slice 1 Haskell parity check: OpenSSL
+# libcrypto everywhere except Darwin (CommonCrypto lives in libSystem, so no
+# extra flag). Never via {-# OPTIONS_GHC #-} in the source: a pragma after the
+# module header is ignored and trips -Wmisplaced-pragmas under -Wall -Werror.
+CAS_CRYPTO_LD := $(if $(filter Darwin,$(shell uname -s)),,-optl-lcrypto)
+
 .PHONY: check-cas-slice1-build
 check-cas-slice1-build: ## Strict single-job build of the MSTG CAS Slice 1 Haskell parity check (PINNED_GHC -Wall -Werror; base/bytestring/containers/process; separate owned obj/bin)
 	@set -eu; \
@@ -1078,6 +1084,7 @@ check-cas-slice1-build: ## Strict single-job build of the MSTG CAS Slice 1 Haske
 	  -package base -package bytestring -package containers -package process \
 	  -inative-hs/jstg-cas \
 	  native-hs/jstg-cas/MstgCasHasherCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check"
 
 .PHONY: check-cas-slice1

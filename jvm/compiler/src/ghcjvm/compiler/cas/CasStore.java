@@ -52,11 +52,14 @@ public final class CasStore {
   private static final HexFormat HEX = HexFormat.of();
 
   private final Path root; // null for pure in-memory stores
-  // Authoritative per-file map for inMemory() and the write-through overlay
-  // for at(): entries are never evicted, so a put always round-trips. A
-  // store is not a cache: bounded read caching lives only in the paired
-  // per-SCC read cache of withReadCache(), in front of disk.
-  private final Map<String, byte[]> memory; // null in bounded-cache mode
+  // Authoritative per-file map for inMemory() ONLY: entries are never
+  // evicted, so a put always round-trips. at() keeps no in-memory overlay
+  // at all (the disk is authoritative; an unbounded overlay would grow
+  // forever in a long-lived daemon, and an overlay written before the disk
+  // could disagree with the disk after a failed write). Bounded read
+  // caching lives only in the paired per-SCC read cache of
+  // withReadCache(), in front of disk.
+  private final Map<String, byte[]> memory; // non-null only for inMemory()
   // Bounded read-through cache (withReadCache only): one entry per SCC
   // holding its envelope plus manifest together, so partial eviction is
   // impossible. Evicted entries still load from disk on the next read.
@@ -102,12 +105,16 @@ public final class CasStore {
   }
 
   /**
-   * Directory-backed store (plus an unbounded write-through overlay; writes
-   * land on disk synchronously, so every stored SCC round-trips).
+   * Directory-backed store with no in-memory overlay: the disk is
+   * authoritative, so a long-lived daemon cannot accumulate unbounded memory
+   * and a failed write can never leave memory disagreeing with the disk.
+   * Every write lands on disk synchronously (atomic temp-file move), so every
+   * stored SCC round-trips. Pair with {@link #withReadCache} when a bounded
+   * read-through cache in front of disk is wanted.
    */
   public static CasStore at(Path casRoot) {
     Objects.requireNonNull(casRoot, "casRoot");
-    return new CasStore(casRoot, Collections.synchronizedMap(new LinkedHashMap<>()), 0);
+    return new CasStore(casRoot, null, 0);
   }
 
   /**
@@ -218,7 +225,8 @@ public final class CasStore {
   /**
    * Envelope plus manifest for {@code h}: from the bounded read cache when
    * one is configured (paired hit, or paired disk load on miss), otherwise
-   * from the overlay or disk file by file.
+   * from the authoritative in-memory map ({@link #inMemory()}) or straight
+   * from disk ({@link #at(Path)}) file by file.
    */
   private SccBlobs blobsFor(Hash256 h) throws IOException {
     if (readCache != null) {
@@ -304,14 +312,17 @@ public final class CasStore {
 
   /**
    * Number of entries currently held in memory: the authoritative map size
-   * for {@link #inMemory()} and {@link #at(Path)}, the bounded read-cache
-   * size for {@link #withReadCache}.
+   * for {@link #inMemory()}, the bounded read-cache size for
+   * {@link #withReadCache}, and 0 for the overlay-free {@link #at(Path)}.
    */
   public int memoryEntryCount() {
     if (readCache != null) {
       synchronized (readCache) {
         return readCache.size();
       }
+    }
+    if (memory == null) {
+      return 0;
     }
     synchronized (memory) {
       return memory.size();
@@ -327,7 +338,7 @@ public final class CasStore {
           return true;
         }
       }
-    } else {
+    } else if (memory != null) {
       String rel = sccPath(h);
       synchronized (memory) {
         if (memory.containsKey(rel)) {
@@ -494,23 +505,29 @@ public final class CasStore {
     throw new CorruptedException("envelope truncates \"" + field + "\"");
   }
 
+  /**
+   * Writes one store file. The disk write (atomic temp-file move) always
+   * happens BEFORE any in-memory copy is populated, so a failed write can
+   * never leave memory disagreeing with the disk. Read caches are populated
+   * by the caller only after every disk write for the entry succeeded (see
+   * {@link #putScc}).
+   */
   private void writeFile(String rel, byte[] bytes) throws IOException {
+    if (root != null) {
+      Path dest = root.resolve(rel);
+      Files.createDirectories(dest.getParent());
+      Path tmp = dest.getParent().resolve(dest.getFileName() + ".tmp-" + Thread.currentThread().threadId());
+      Files.write(tmp, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+      try {
+        Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException e) {
+        Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+      }
+    }
     if (memory != null) {
       synchronized (memory) {
         memory.put(rel, bytes.clone());
       }
-    }
-    if (root == null) {
-      return;
-    }
-    Path dest = root.resolve(rel);
-    Files.createDirectories(dest.getParent());
-    Path tmp = dest.getParent().resolve(dest.getFileName() + ".tmp-" + Thread.currentThread().threadId());
-    Files.write(tmp, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-    try {
-      Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
     }
   }
 
