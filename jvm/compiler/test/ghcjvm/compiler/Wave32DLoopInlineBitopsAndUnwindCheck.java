@@ -82,6 +82,8 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
     thunkUnwrapRts();
     loopInlineEmission();
     wordBitEmission();
+    coldIntegerChainEmission();
+    coldSwapChainEmission();
     catchSyncUnwindRts();
     catchSyncInlineDepthRts();
     asyncUnwindRts();
@@ -1190,6 +1192,280 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
       });
     } catch (Throwable t) {
       check("w32d: word-bit emission", false, String.valueOf(t));
+    }
+  }
+
+  // ----------------- Wave 32D follow-up: cold-block explosion guard
+  //
+  // On 20-deep chained Integer expressions (pidigits/symalg/veritas),
+  // every fork-duplicating non-tail call-site fast path used to inline
+  // `deliver(k)` while ALSO registering a `b<return>` whose deferred body
+  // re-lowered the same continuation: T(n) = T(n-1)+...+T(n-4) blocks and
+  // class emission died past the 65,535 constant-pool limit. The chained
+  // modules below reproduce that shape (24 chained non-tail call sites);
+  // they must compile compact, pass Loader.check, and evaluate exact.
+
+  private static final int COLD_CHAIN_DEPTH = 24;
+  private static final int COLD_SIBLINGS = 8;
+
+  private static Ident integerFun(String name) {
+    return gid("ghc-internal", "GHC.Internal.Bignum.Integer", name);
+  }
+
+  private static Constructor integerISConstructor() {
+    return new Constructor(conIdent("ghc-internal", "GHC.Internal.Bignum.Integer", "IS"),
+        null, 1, 1, List.of(Rep.INT), null);
+  }
+
+  private static External integerExternal(String name, int arity) {
+    List<Rep> args = new ArrayList<>();
+    for (int i = 0; i < arity; i++) {
+      args.add(Rep.LIFTED);
+    }
+    return new External(integerFun(name), arity, "function", "", args, false);
+  }
+
+  /**
+   * Integer test module B: a real (wrapping) addition. Levels whose
+   * continuation exceeds the fork gate take the normal call path here, so
+   * the stub must be exact (it is, for every sum that fits in 64 bits —
+   * all sums in the test do). Unbox both {@code IS} payloads, add with
+   * {@code +#}, rebox.
+   */
+  private static Doc integerModuleB() {
+    Constructor is = integerISConstructor();
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(is.id().key(), is);
+    Ident a = lid("w32dB-a");
+    Ident b = lid("w32dB-b");
+    Ident xa = lid("w32dB-xa");
+    Ident xb = lid("w32dB-xb");
+    Ident xr = lid("w32dB-xr");
+    ConE rebox = new ConE(is.id(), List.of(new VarArg(xr)), List.of(INTS));
+    Expr addPrim = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(xa), new VarArg(xb)), INTS, null),
+        localBinder(xr, INTS),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), rebox)));
+    Expr unboxB = new CaseE(new App(b, List.of()), localBinder(lid("w32dB-db"), LIFTED),
+        new AltType("alg", 1, null, Rep.LIFTED),
+        List.of(new Alt("data", is.id(), null, List.of(localBinder(xb, INTS)), addPrim)));
+    Expr unboxA = new CaseE(new App(a, List.of()), localBinder(lid("w32dB-da"), LIFTED),
+        new AltType("alg", 1, null, Rep.LIFTED),
+        List.of(new Alt("data", is.id(), null, List.of(localBinder(xa, INTS)), unboxB)));
+    List<Bind> binds = List.of(fun(integerFun("integerAdd"),
+        List.of(localBinder(a, LIFTED), localBinder(b, LIFTED)), LIFTED, unboxA));
+    return docOfUnit("ghc-internal", "GHC.Internal.Bignum.Integer",
+        List.of(new BindGroup(false, binds)), ctors, Map.of());
+  }
+
+  /**
+   * {@code goFb(x) = x + 1 + ... + 24} as 24 chained non-tail
+   * {@code integerAdd} call sites: each level scrutinizes its sum and the
+   * continuation holds the rest of the chain. Each addend {@code ci} is
+   * materialized by its own saturated call to the same-module {@code mkIS}
+   * box builder over an unboxed literal (a call argument is a variable,
+   * never a constructor), so the nest holds 48 non-tail call sites in
+   * total.
+   */
+  private static Doc coldIntegerChainDoc() {
+    Constructor is = integerISConstructor();
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(is.id().key(), is);
+    Ident x = lid("w32d-fb-x");
+    Ident w = lid("w32d-fb-w");
+    Ident mkISId = gid("u", "W32D", "mkIS");
+    Bind mkIS = fun(mkISId, List.of(localBinder(w, INTS)), LIFTED,
+        new ConE(is.id(), List.of(new VarArg(w)), List.of(INTS)));
+    Expr e = new App(lid("w32d-fb-t" + COLD_CHAIN_DEPTH), List.of());
+    for (int i = COLD_CHAIN_DEPTH; i >= 1; i--) {
+      Ident prev = (i == 1) ? x : lid("w32d-fb-t" + (i - 1));
+      Expr addScrut = new App(integerFun("integerAdd"),
+          List.of(new VarArg(prev), new VarArg(lid("w32d-fb-c" + i))));
+      Expr addCase = new CaseE(addScrut, localBinder(lid("w32d-fb-t" + i), LIFTED),
+          new AltType("alg", 1, null, Rep.LIFTED),
+          List.of(new Alt("default", null, null, List.of(), e)));
+      Expr fromScrut = new App(mkISId, List.of(new LitArg(intLit(String.valueOf(i)))));
+      e = new CaseE(fromScrut, localBinder(lid("w32d-fb-c" + i), LIFTED),
+          new AltType("alg", 1, null, Rep.LIFTED),
+          List.of(new Alt("default", null, null, List.of(), addCase)));
+    }
+    Bind go = fun(gid("u", "W32D", "goFb"), List.of(localBinder(x, LIFTED)), LIFTED, e);
+    List<Bind> binds = new ArrayList<>();
+    binds.add(mkIS);
+    binds.add(go);
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(integerFun("integerAdd").key(), integerExternal("integerAdd", 2));
+    return docOfUnit("u", "W32D", List.of(new BindGroup(false, binds)), ctors, externals);
+  }
+
+  /** Compact emission: well under the 65,535 constant-pool limit and 100 KB. */
+  private static void checkCompact(Compiled c, String what) {
+    try {
+      int cp = ClassFile.of().parse(c.bytes()).constantPool().size();
+      int size = c.bytes().length;
+      check("w32d: " + what + " compact (" + size + "B, " + cp + " CP)",
+          size < 100 * 1024 && cp < 30000, "size=" + size + " cp=" + cp);
+    } catch (Throwable t) {
+      check("w32d: " + what + " compact", false, String.valueOf(t));
+    }
+  }
+
+  private static void coldIntegerChainEmission() {
+    try {
+      withBootstrapForce(() -> {
+        Doc docA = coldIntegerChainDoc();
+        Doc docB = integerModuleB();
+        Compiled c = compileDoc(docA, Map.of(docB.module(), docB));
+        checkLoader(c, "cold integer-chain module");
+        checkCompact(c, "cold integer-chain module");
+        Compiled cb = compileDoc(docB, Map.of(docA.module(), docA));
+        checkLoader(cb, "cold integer-chain stub module");
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.putAll(filesOf(c.cg().className, c.bytes(), c.cg(), c.order()));
+        files.putAll(filesOf(cb.cg().className, cb.bytes(), cb.cg(), cb.order()));
+        long expectedBase = 0;
+        for (int i = 1; i <= COLD_CHAIN_DEPTH; i++) {
+          expectedBase += i;
+        }
+        for (long xv : new long[] {0L, 5L, -7L, 123456789L}) {
+          Info[] pair = new Linker(files).linkUnion("W32D", "mkIS", 1,
+              List.of("int"), List.of("lifted"), "W32D", "goFb", 1,
+              List.of("lifted"), List.of("lifted"));
+          Fiber boxed = runLiftedWord(pair[0], xv);
+          Object box = boxed.r[0];
+          check("w32d: cold chain arg is IS(" + xv + ")",
+              box instanceof Con.W1, String.valueOf(box));
+          Fiber direct = runLiftedRef(pair[1], box);
+          long expected = xv + expectedBase;
+          check("w32d: cold chain(" + xv + ") exact",
+              direct.r[0] instanceof Con.W1 cw && cw.w0 == expected,
+              "got=" + direct.r[0] + " expected=" + expected);
+          // Evaluated-thunk argument unwraps onto the same fast path.
+          Thunk ev = new Thunk(new UnitCode().entry);
+          ev.publish(box);
+          Fiber evaled = runLiftedRef(pair[1], ev);
+          check("w32d: cold chain(" + xv + ") thunk-wrapped exact",
+              evaled.r[0] instanceof Con.W1 cw && cw.w0 == expected,
+              "got=" + evaled.r[0] + " expected=" + expected);
+        }
+      });
+    } catch (Throwable t) {
+      check("w32d: cold integer chain", false, String.valueOf(t));
+    }
+  }
+
+  private static final String COLD_SWAP = "byteSwap64";
+
+  /**
+   * Swap test module B: test-only identity fallback. The 24-chain applies
+   * {@code byteSwap64} an even number of times (and the 8-sibling loop an
+   * even number per iteration), so slow-path levels — which take the
+   * normal call path here under the fork gate — still compose to the exact
+   * identity. The fast path itself is pinned shape-wise by
+   * {@link #wordBitEmission}; this module only checks compact emission of
+   * the deep chain, not which levels take the fast path.
+   */
+  private static Doc coldSwapModuleB() {
+    Constructor w64 = wordW64Constructor();
+    Constructor ibox = wordIBoxConstructor();
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(w64.id().key(), w64);
+    ctors.put(ibox.id().key(), ibox);
+    Ident w = lid("w32dB-sw-w");
+    List<Bind> binds = List.of(fun(wordFun(COLD_SWAP),
+        List.of(localBinder(w, LIFTED)), LIFTED, new App(w, List.of())));
+    return docOfUnit("ghc-internal", "GHC.Internal.Word",
+        List.of(new BindGroup(false, binds)), ctors, Map.of());
+  }
+
+  /**
+   * 24 chained non-tail {@code byteSwap64} call sites (an involution, so
+   * the chain is the identity) plus a self-tail-recursive loop with
+   * {@value #COLD_SIBLINGS} sequential sibling swaps per iteration (past
+   * the loop-inline layer cap, so the cold fallback path carries it).
+   */
+  private static Doc coldSwapDoc() {
+    Constructor w64 = wordW64Constructor();
+    Constructor ibox = wordIBoxConstructor();
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(w64.id().key(), w64);
+    ctors.put(ibox.id().key(), ibox);
+    Ident x = lid("w32d-sw-x");
+    Ident w = lid("w32d-sw-w");
+    Bind mkW = fun(gid("u", "W32D", "mkW"), List.of(localBinder(w, INTS)), LIFTED,
+        new ConE(w64.id(), List.of(new VarArg(w)), List.of(INTS)));
+    Expr e = new App(lid("w32d-sw-s" + COLD_CHAIN_DEPTH), List.of());
+    for (int i = COLD_CHAIN_DEPTH; i >= 1; i--) {
+      Ident prev = (i == 1) ? x : lid("w32d-sw-s" + (i - 1));
+      e = caseLiftedOf(new App(wordFun(COLD_SWAP), List.of(new VarArg(prev))),
+          "w32d-sw-s" + i, e);
+    }
+    Bind goSwap = fun(gid("u", "W32D", "goSwap"), List.of(localBinder(x, LIFTED)), LIFTED, e);
+    Ident acc = lid("w32d-sw-acc");
+    Ident n = lid("w32d-sw-n");
+    Ident m = lid("w32d-sw-m");
+    Expr step = primDec(n, m, new App(gid("u", "W32D", "loop8"),
+        List.of(new VarArg(lid("w32d-sw-q" + COLD_SIBLINGS)), new VarArg(m))));
+    for (int i = COLD_SIBLINGS; i >= 1; i--) {
+      Ident prev = (i == 1) ? acc : lid("w32d-sw-q" + (i - 1));
+      step = caseLiftedOf(new App(wordFun(COLD_SWAP), List.of(new VarArg(prev))),
+          "w32d-sw-q" + i, step);
+    }
+    Expr loopBody = new CaseE(
+        new OpE(primop("<=#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INTS, null),
+        localBinder(lid("w32d-sw-t0"), INTS),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+            new Alt("default", null, null, List.of(), step)));
+    Bind loop8 = fun(gid("u", "W32D", "loop8"),
+        List.of(localBinder(acc, LIFTED), localBinder(n, INTS)), LIFTED, loopBody);
+    List<Bind> binds = new ArrayList<>();
+    binds.add(mkW);
+    binds.add(goSwap);
+    binds.add(loop8);
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(wordFun(COLD_SWAP).key(), wordExternal(COLD_SWAP));
+    return docOfUnit("u", "W32D", List.of(new BindGroup(true, binds)), ctors, externals);
+  }
+
+  private static void coldSwapChainEmission() {
+    try {
+      withBootstrapForce(() -> {
+        Doc docA = coldSwapDoc();
+        Doc docB = coldSwapModuleB();
+        Compiled c = compileDoc(docA, Map.of(docB.module(), docB));
+        checkLoader(c, "cold swap-chain module");
+        checkCompact(c, "cold swap-chain module");
+        Compiled cb = compileDoc(docB, Map.of(docA.module(), docA));
+        checkLoader(cb, "cold swap-chain stub module");
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.putAll(filesOf(c.cg().className, c.bytes(), c.cg(), c.order()));
+        files.putAll(filesOf(cb.cg().className, cb.bytes(), cb.cg(), cb.order()));
+        long[] edges = {0L, 1L, -1L, Long.MIN_VALUE, Long.MAX_VALUE, 0x0123456789ABCDEFL};
+        int[] counts = {0, 1, 3};
+        for (long v : edges) {
+          Info[] swapPair = new Linker(files).linkUnion("W32D", "mkW", 1,
+              List.of("int"), List.of("lifted"), "W32D", "goSwap", 1,
+              List.of("lifted"), List.of("lifted"));
+          Fiber boxed = runLiftedWord(swapPair[0], v);
+          Fiber got = runLiftedRef(swapPair[1], boxed.r[0]);
+          check("w32d: cold swap24(" + v + ") exact",
+              got.r[0] instanceof Con.W1 cw && cw.w0 == v, "got=" + got.r[0]);
+          Info[] loopPair = new Linker(files).linkUnion("W32D", "mkW", 1,
+              List.of("int"), List.of("lifted"), "W32D", "loop8", 2,
+              List.of("lifted", "int"), List.of("lifted"));
+          Fiber lboxed = runLiftedWord(loopPair[0], v);
+          for (int k : counts) {
+            Fiber lgot = runGo(loopPair[1], lboxed.r[0], k);
+            check("w32d: cold loop8(" + v + "," + k + ") exact",
+                lgot.r[0] instanceof Con.W1 cw && cw.w0 == v, "got=" + lgot.r[0]);
+          }
+        }
+      });
+    } catch (Throwable t) {
+      check("w32d: cold swap chain", false, String.valueOf(t));
     }
   }
 

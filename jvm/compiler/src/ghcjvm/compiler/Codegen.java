@@ -1365,6 +1365,15 @@ final class Codegen {
      */
     boolean bodyless;
     boolean bodyEmitted;
+    /**
+     * Wave 32D follow-up: true when this block was registered while its
+     * enclosing method was inside a fork-duplicating non-tail call-site
+     * fallback (or past the global block cap). Deferred bodies copy this
+     * into their child method so cold {@code b<return>} subtrees never
+     * re-fork (the {@code O(1.93^N)} {@code pidigits}/{@code symalg}/
+     * {@code veritas} constant-pool explosion).
+     */
+    boolean inCallSiteFallback;
     boolean directEmitted;
     java.util.function.Consumer<CodeBuilder> body;
     /**
@@ -2737,6 +2746,17 @@ final class Codegen {
      * reach the backedge; the cap bounds nested AST duplication.
      */
     int inlinedLoopReturns = 0;
+
+    /**
+     * Wave 32D follow-up: true while emitting a cold call-site fallback
+     * subtree (a deferred {@code b<return>} body, or the synchronous slow
+     * / fallback / eager-leaf region of a fork-duplicating non-tail fast
+     * path). Fork-duplicating fast paths decline while this holds (or
+     * past the global block cap); {@code Tail} continuations stay enabled.
+     * Snapshotted into each child {@link BlockSpec} at registration and
+     * copied parent-to-child in every deferred body.
+     */
+    boolean inCallSiteFallback = false;
 
     /**
      * W12-4: shared block label of the multi-join state machine this method
@@ -5494,6 +5514,10 @@ final class Codegen {
     BlockSpec loop = newBlock(Abi.JOIN, "<tmc loop " + fn.pretty() + ">", fn);
     BlockSpec link = newBlock(Abi.JOIN, "<tmc link " + fn.pretty() + ">", fn);
     BlockSpec seal = newBlock(Abi.JOIN, "<tmc seal " + fn.pretty() + ">", fn);
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    loop.inCallSiteFallback = m.inCallSiteFallback;
+    link.inCallSiteFallback = m.inCallSiteFallback;
+    seal.inCallSiteFallback = m.inCallSiteFallback;
     loop.wordArgs = wordLanes;
     loop.refArgs = refLanes;
     link.wordArgs = wordLanes;
@@ -5550,6 +5574,8 @@ final class Codegen {
       Ident baseId, List<Binder> carried, Map<String, Join> joins, Map<String, LocalFn> fns,
       LocalFunctions known) throws Failure {
     Method lm = new Method(cb, joins, fns, known);
+    // Wave 32D follow-up: cold return subtrees never re-fork.
+    lm.inCallSiteFallback = loop.inCallSiteFallback;
     lm.topOwner = fn.key();
     Counter c = new Counter();
     Local tH = lm.alloc(true);
@@ -5684,6 +5710,8 @@ final class Codegen {
       List<Binder> linkArgs, Map<String, Join> joins, Map<String, LocalFn> fns,
       LocalFunctions known) throws Failure {
     Method cm = new Method(cb, joins, fns, known);
+    // Wave 32D follow-up: cold return subtrees never re-fork.
+    cm.inCallSiteFallback = loop.inCallSiteFallback;
     cm.topOwner = fn.key();
     Counter c = new Counter();
     List<Local> argLocals = new ArrayList<>();
@@ -5737,6 +5765,8 @@ final class Codegen {
     Map<String, Join> noJoins = new HashMap<>();
     Map<String, LocalFn> noFns = new HashMap<>();
     Method sm = new Method(cb, noJoins, noFns, null);
+    // Wave 32D follow-up: cold return subtrees never re-fork.
+    sm.inCallSiteFallback = seal.inCallSiteFallback;
     sm.topOwner = fn.key();
     Counter c = new Counter();
     Local base = sm.alloc(true);
@@ -6482,6 +6512,8 @@ final class Codegen {
     LocalFunctions known = m.known;
     Set<String> outerZero = new HashSet<>(m.zeroWidth);
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<let spill to " + describe(k) + ">");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     spec.wordArgs = 0;
     spec.refArgs = 0;
     spec.wordSlots = words.size();
@@ -6525,6 +6557,8 @@ final class Codegen {
     Set<Local> spillWhnf = Set.copyOf(m.knownWhnf);
     spec.body = scb -> guarded(() -> {
       Method rm = new Method(scb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      rm.inCallSiteFallback = spec.inCallSiteFallback;
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       rm.zeroWidth.addAll(outerZero);
@@ -6741,6 +6775,8 @@ final class Codegen {
       total += c;
     }
     BlockSpec spec = newBlock(Abi.JOIN, "<multi-join>");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     spec.wordArgs = lanes[0] + 1;
     spec.refArgs = lanes[1];
     Map<String, Join> scope = new HashMap<>(m.joins);
@@ -6757,6 +6793,8 @@ final class Codegen {
     List<Binder> firstFormals = List.copyOf(members.get(0).args());
     spec.body = cb -> guarded(() -> {
       Method mm = new Method(cb, joinsForBody, fnsForBody, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      mm.inCallSiteFallback = spec.inCallSiteFallback;
       mm.callerKey = m.callerKey;
       mm.topOwner = m.topOwner;
       mm.allowInlineCase = false;
@@ -9564,6 +9602,8 @@ final class Codegen {
     List<BlockSpec> specs = new ArrayList<>();
     for (Bind b : let.binds()) {
       BlockSpec spec = newBlock(Abi.JOIN, b.binder().id().pretty());
+      // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+      spec.inCallSiteFallback = m.inCallSiteFallback;
       specs.add(spec);
       scope.put(b.binder().id().key(),
           new Join(spec.label, ((Closure) b.rhs()).args(), freeList, let.rec(), -1));
@@ -9595,6 +9635,8 @@ final class Codegen {
       Set<Local> joinWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
+        // Wave 32D follow-up: cold return subtrees never re-fork.
+        jm.inCallSiteFallback = spec.inCallSiteFallback;
         jm.callerKey = m.callerKey;
         jm.topOwner = m.topOwner;
         jm.allowInlineCase = allowInline;
@@ -9693,6 +9735,8 @@ final class Codegen {
     List<BlockSpec> specs = new ArrayList<>();
     for (Bind b : fns) {
       BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+      // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+      spec.inCallSiteFallback = m.inCallSiteFallback;
       specs.add(spec);
       List<Ident> lifted = liftedLocals(b.binder().id(), m);
       scope.put(b.binder().id().key(), new LocalFn(spec.label, ((Closure) b.rhs()).args(), lifted, let.rec()));
@@ -9731,6 +9775,8 @@ final class Codegen {
         spec.directRefs = lanes[1];
         spec.body = cb -> guarded(() -> {
           Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          // Wave 32D follow-up: cold return subtrees never re-fork.
+          fm.inCallSiteFallback = spec.inCallSiteFallback;
           fm.smallFrame = true;
           fm.allowInlineCase = allowInline;
           List<Local> wordLocals = new ArrayList<>(lanes[0]);
@@ -9763,6 +9809,8 @@ final class Codegen {
         });
         spec.directBody = cb -> guarded(() -> {
           Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          // Wave 32D follow-up: cold return subtrees never re-fork.
+          fm.inCallSiteFallback = spec.inCallSiteFallback;
           fm.smallFrame = true;
           fm.allowInlineCase = allowInline;
           fm.directLane = true;
@@ -9816,6 +9864,8 @@ final class Codegen {
       }
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        // Wave 32D follow-up: cold return subtrees never re-fork.
+        fm.inCallSiteFallback = spec.inCallSiteFallback;
         fm.allowInlineCase = allowInline;
         Counter c = new Counter();
         List<Local> params = new ArrayList<>();
@@ -10237,6 +10287,8 @@ final class Codegen {
       Set<Local> thunkWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
+        // Wave 32D follow-up: cold return subtrees never re-fork.
+        tm.inCallSiteFallback = spec.inCallSiteFallback;
         tm.callerKey = m.callerKey;
         tm.topOwner = m.topOwner;
         Counter c = new Counter();
@@ -11212,6 +11264,8 @@ final class Codegen {
         spec.directRefs = lanes[1];
         spec.body = cb -> guarded(() -> {
           Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          // Wave 32D follow-up: cold return subtrees never re-fork.
+          fm.inCallSiteFallback = spec.inCallSiteFallback;
           fm.smallFrame = isSmallFrameTarget(cl);
           fm.allowInlineCase = allowInline;
           List<Local> wordLocals = new ArrayList<>(lanes[0]);
@@ -11244,6 +11298,8 @@ final class Codegen {
         });
         spec.directBody = cb -> guarded(() -> {
           Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          // Wave 32D follow-up: cold return subtrees never re-fork.
+          fm.inCallSiteFallback = spec.inCallSiteFallback;
           fm.smallFrame = isSmallFrameTarget(cl);
           fm.allowInlineCase = allowInline;
           fm.directLane = true;
@@ -11301,6 +11357,8 @@ final class Codegen {
       }
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        // Wave 32D follow-up: cold return subtrees never re-fork.
+        fm.inCallSiteFallback = spec.inCallSiteFallback;
         fm.allowInlineCase = allowInline;
         fm.smallFrame = isSmallFrameTarget(cl);
         Counter c = new Counter();
@@ -12426,13 +12484,31 @@ final class Codegen {
             }
             // Wave 32D: evaluated thunks unwrap to their Con, so they take
             // the leaf path exactly like direct constructors.
+            // Wave 32D follow-up: a cold fallback subtree (or a past-cap
+            // module) skips the dynamic fork — the single eager path keeps
+            // one return block instead of two fork-duplicated subtrees.
+            // The static knownWhnf fast path above stays enabled (no
+            // duplication). Tail continuations never reach this fork.
+            if (callSiteForkDeclined(k, m)) {
+              directCall(lab, vals, k, m);
+              return;
+            }
             Label eagerLeaf = m.cb.newLabel();
             m.cb.aload(scrutLocal.slot());
             m.cb.invokestatic(CD_THUNK, "isWhnfCon",
                 MethodTypeDesc.of(ghcjvm_boolean(), CD_Object));
             m.cb.ifeq(eagerLeaf);
+            // Wave 32D follow-up: the WHNF leg inlines the wrapper body
+            // into the hot method, so it must NOT run under the cold flag
+            // (that would decline the nested loop-inline fast paths the
+            // sibling-call suites pin). The cold eager leg below stays
+            // marked; big continuations decline via the depth gate.
             shadowLeafCall(lab, vals, k, m);
             m.cb.labelBinding(eagerLeaf);
+            // Wave 32D follow-up: the eager leg must evaluate its epilogue
+            // (including loop-return inlining) under the caller's flag; the
+            // depth gate below keeps its deferred body linear for big
+            // continuations without suppressing small loop nests.
             directCall(lab, vals, k, m);
             return;
           }
@@ -13186,7 +13262,132 @@ final class Codegen {
     m.cb.ireturn();
   }
 
-  /** A non-tail call: save the continuation's live variables in a frame, then transfer to {@code target}. */
+  /* A non-tail call: save the continuation's live variables in a frame, then transfer to {@code target}. */
+  /*
+   * Wave 32D follow-up: fork-duplication gate for every fork-duplicating
+   * non-tail call-site fast path. A {@code Tail} continuation duplicates
+   * nothing and stays enabled everywhere; a non-tail continuation
+   * declines once the enclosing method is already a cold fallback subtree,
+   * the module has passed the global block cap (self-sustaining: the
+   * deferred body re-checks the size at its own emission point), or the
+   * continuation holds more than {@link #CALL_SITE_FORK_MAX_NODES} nodes
+   * (pidigits/symalg/veritas-style static chains take the normal call
+   * path instead: O(1) blocks per level, identical semantics).
+   * Small loop nests stay under the node bound and keep every fast path.
+   */
+  private static final int CALL_SITE_FORK_MAX_NODES = 64;
+
+  /**
+   * Transitive node count of {@code e}, saturating past {@code budget}
+   * (early exit keeps this O(budget)). Counts every expression node,
+   * argument, binder, alternative, and binding once, so a chained
+   * integer/word call nest measures ~5 nodes per level while small loop
+   * nests stay well under the fork bound.
+   */
+  private static int deepForkNodes(Expr e, int budget) {
+    int n = 0;
+    java.util.ArrayDeque<Expr> work = new java.util.ArrayDeque<>();
+    work.add(e);
+    while (!work.isEmpty()) {
+      Expr cur = work.removeFirst();
+      n++;
+      if (n > budget) {
+        return n;
+      }
+      switch (cur) {
+        case App a -> n += a.args().size();
+        case LitE ignored -> {}
+        case ConE c -> n += c.args().size();
+        case OpE o -> n += o.args().size();
+        case TickE t -> work.add(t.body());
+        case CaseE c -> {
+          if (c.binder() != null) {
+            n++;
+          }
+          work.add(c.scrut());
+          for (Alt a : c.alts()) {
+            n += 1 + a.binders().size();
+            work.add(a.rhs());
+          }
+        }
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            n += 2;
+            if (b.rhs() instanceof Closure cl) {
+              work.add(cl.body());
+            }
+          }
+          work.add(l.body());
+        }
+      }
+      if (n > budget) {
+        return n;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Transitive node count of the cases a fork would duplicate, saturating
+   * past {@code budget}. The dangerous duplication is the nested suffix
+   * inside the outermost case (re-lowered once per slow subtree), so the
+   * outermost case dominates; outer layers add their own cases.
+   */
+  private static int forkSuffixNodes(Cont k, int budget) {
+    int n = 0;
+    Cont cur = k;
+    while (cur instanceof Scrut s) {
+      n += deepForkNodes(s.caseE(), budget - n);
+      if (n > budget) {
+        return n;
+      }
+      cur = s.outer();
+    }
+    return n;
+  }
+
+  private boolean callSiteForkDeclined(Cont k, Method m) {
+    if (k instanceof Tail) {
+      return false;
+    }
+    // Wave 32D follow-up: beyond the node bound the continuation holds a
+    // long static chain; forking it here would fan out one slow subtree
+    // per level (O(N^2) blocks). The normal call path keeps O(1) blocks
+    // per level and identical semantics (fail-closed).
+    return m.inCallSiteFallback
+        || blocks.size() > 2048
+        || forkSuffixNodes(k, CALL_SITE_FORK_MAX_NODES) > CALL_SITE_FORK_MAX_NODES;
+  }
+
+  /**
+   * Wave 32D follow-up: run a cold slow/fallback/eager-leaf call with the
+   * fallback flag held, so the synchronously registered return block (and
+   * every descendant block created when its deferred body later runs)
+   * never re-forks. The hot spine keeps the flag clear and stays linear.
+   */
+  private void callCold(List<Val> vals, java.util.function.Consumer<CodeBuilder> target, Cont k,
+      Method m) throws Failure {
+    boolean prevFallback = m.inCallSiteFallback;
+    m.inCallSiteFallback = true;
+    try {
+      call(vals, target, k, m);
+    } finally {
+      m.inCallSiteFallback = prevFallback;
+    }
+  }
+
+  /**
+   * Wave 32D follow-up: mark an already-registered cold bounce return
+   * block so its deferred body (which has not executed yet) never
+   * re-forks after its continuation was inlined into the hot method.
+   * Bounds-checked: unknown labels are ignored.
+   */
+  private void markColdBounce(int returnLabel) {
+    if (returnLabel >= 0 && returnLabel < blocks.size()) {
+      blocks.get(returnLabel).inCallSiteFallback = true;
+    }
+  }
+
   private void call(List<Val> vals, java.util.function.Consumer<CodeBuilder> target, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
@@ -13243,6 +13444,11 @@ final class Codegen {
    */
   private boolean emitBaseArithCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
       Cont k, Method m) throws Failure {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-forks a non-tail fast path (Tail stays enabled).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     int op;
     if ("quotInt".equals(f.name())) {
       op = 0;
@@ -13385,7 +13591,7 @@ final class Codegen {
       cb.ldc(Abi.CONTINUE);
       cb.ireturn();
     } else {
-      call(vals, importLoad(f, callee), k, m);
+      callCold(vals, importLoad(f, callee), k, m);
     }
     return true;
   }
@@ -13410,6 +13616,11 @@ final class Codegen {
    */
   private boolean emitIntegerCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
       Cont k, Method m) throws Failure {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-forks a non-tail fast path (Tail stays enabled).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     int bin = IntegerCallSiteIntrinsic.binaryOp(f.name());
     int frm = bin < 0 ? IntegerCallSiteIntrinsic.fromOp(f.name()) : -1;
     int cmp = bin < 0 && frm < 0 ? IntegerCallSiteIntrinsic.cmpOp(f.name()) : -1;
@@ -13667,7 +13878,7 @@ final class Codegen {
       cb.ldc(Abi.CONTINUE);
       cb.ireturn();
     } else {
-      call(vals, importLoad(f, callee), k, m);
+      callCold(vals, importLoad(f, callee), k, m);
     }
     return true;
   }
@@ -13692,6 +13903,11 @@ final class Codegen {
    */
   private boolean tryEmitWordBitCallSite(Ident f, Admission.Top top, Closure callee,
       List<Val> vals, Cont k, Method m) throws Failure {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-forks a non-tail fast path (Tail stays enabled).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     int sameBox = WordBitCallSiteIntrinsic.sameBoxOp(f.name());
     int intOp = sameBox < 0 ? WordBitCallSiteIntrinsic.intOp(f.name()) : -1;
     if (sameBox < 0 && intOp < 0) {
@@ -13833,7 +14049,7 @@ final class Codegen {
       cb.ldc(Abi.CONTINUE);
       cb.ireturn();
     } else {
-      call(vals, importLoad(f, callee), k, m);
+      callCold(vals, importLoad(f, callee), k, m);
     }
     return true;
   }
@@ -14555,6 +14771,11 @@ final class Codegen {
    */
   private boolean emitBaseIntWrapperCallSite(Ident f, Admission.Top top, Closure callee,
       List<Val> vals, Cont k, Method m) throws Failure {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-forks a non-tail fast path (Tail stays enabled).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     final int opAdd = 0;
     final int opSub = 1;
     final int opMul = 2;
@@ -14686,7 +14907,7 @@ final class Codegen {
         cb.ldc(Abi.CONTINUE);
         cb.ireturn();
       } else {
-        call(vals, importLoad(f, callee), k, m);
+        callCold(vals, importLoad(f, callee), k, m);
       }
       return true;
     } else {
@@ -14779,7 +15000,7 @@ final class Codegen {
         cb.ldc(Abi.CONTINUE);
         cb.ireturn();
       } else {
-        call(vals, importLoad(f, callee), k, m);
+        callCold(vals, importLoad(f, callee), k, m);
       }
       return true;
     }
@@ -14812,6 +15033,11 @@ final class Codegen {
    */
   private boolean emitBaseBitsCallSite(Ident f, Admission.Top top, Closure callee,
       List<Val> vals, Cont k, Method m) throws Failure {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-forks a non-tail fast path (Tail stays enabled).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     final int opAnd = 0;
     final int opOr = 1;
     final int opXor = 2;
@@ -15036,7 +15262,7 @@ final class Codegen {
       cb.ldc(Abi.CONTINUE);
       cb.ireturn();
     } else {
-      call(vals, importLoad(f, callee), k, m);
+      callCold(vals, importLoad(f, callee), k, m);
     }
     return true;
   }
@@ -15258,12 +15484,18 @@ final class Codegen {
         && k instanceof Scrut s && s.outer() instanceof Tail
         && directReturnInlineEligible(s.caseE(), results)) {
       inlineImmediateReturn(returnLabel, results, k, m);
+      // Wave 32D follow-up: the continuation was just inlined into the hot
+      // method — the already-registered cold bounce block must never
+      // re-inline it (its deferred body has not executed yet).
+      markColdBounce(returnLabel);
     } else if (k instanceof Scrut && loopReturnInlineEligible(k, results, m)) {
       // Wave 32D: loop-body sibling call — inline straight-line so the loop
       // stays inside its method and reaches the backedge with zero bReturn
       // exits. Wired only here (skipReturn stays live: the inline branch
       // ends in deliver, which always terminates in ireturn/goto).
       inlineImmediateReturnLoop(returnLabel, results, k, m);
+      // Wave 32D follow-up: see the immediate-return branch above.
+      markColdBounce(returnLabel);
     } else {
       // Wave 32C: release the direct grant before resuming the return block.
       // The invoke below is a Java tail call (its status returns straight to
@@ -18653,6 +18885,8 @@ final class Codegen {
       throws Failure {
     requireNoPlusEscape(saved, m, "dataToTag " + name + " return");
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<dataToTag " + name + " return>");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     List<Rep> results = List.of(Rep.LIFTED);
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -18670,6 +18904,8 @@ final class Codegen {
     Set<Local> dataToTagWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      rm.inCallSiteFallback = spec.inCallSiteFallback;
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       cb.aload(1);
@@ -19125,7 +19361,13 @@ final class Codegen {
    * no non-tail call in it targets a loop member (the {@code tak} guard),
    * and local-slot headroom plus the per-method inline budget hold.
    */
-  private static boolean loopReturnInlineEligible(Cont k, List<Rep> results, Method m) {
+  private boolean loopReturnInlineEligible(Cont k, List<Rep> results, Method m) {
+    // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
+    // never re-inlines a loop-return continuation (Tail stays enabled, and
+    // loopReturnInlineEligible only ever admits non-tail Scrut chains).
+    if (callSiteForkDeclined(k, m)) {
+      return false;
+    }
     if (!ImmediateContAndTailLowering.loopReturnInline()) {
       return false;
     }
@@ -19427,6 +19669,10 @@ final class Codegen {
       } finally {
         m.inlineReturnOk = savedFlag;
       }
+      // Wave 32D follow-up: the continuation was just inlined into the hot
+      // method — the already-registered cold bounce block must never
+      // re-inline it (its deferred body has not executed yet).
+      markColdBounce(frame.returnLabel());
     } else if (loopInline) {
       cb.aload(1);
       infoLoad(frame.returnLabel()).accept(cb);
@@ -19451,6 +19697,8 @@ final class Codegen {
       } finally {
         m.inlineReturnOk = savedLoop;
       }
+      // Wave 32D follow-up: see the immediate-return branch above.
+      markColdBounce(frame.returnLabel());
     } else {
       finishInlineReturnFrame(frame, stSlot.slot(), k, m);
     }
@@ -20240,6 +20488,8 @@ final class Codegen {
       throws Failure {
     requireNoPlusEscape(saved, m, "enter then case " + c.binder().id().pretty());
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<enter then case " + c.binder().id().pretty() + ">");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);
     spec.wordArgs = resultLanes[0];
@@ -20256,6 +20506,8 @@ final class Codegen {
     Set<Local> enterWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      rm.inCallSiteFallback = spec.inCallSiteFallback;
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       cb.aload(1);
@@ -20957,6 +21209,8 @@ final class Codegen {
       return new Tail();
     }
     BlockSpec spec = newBlock(Abi.JOIN, "<continuation of " + inner.binder().id().pretty() + ">");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     capacity(lanes, "continuation of " + inner.binder().id());
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
@@ -20965,6 +21219,8 @@ final class Codegen {
     LocalFunctions known = m.known;
     spec.body = cb -> guarded(() -> {
       Method jm = new Method(cb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      jm.inCallSiteFallback = spec.inCallSiteFallback;
       jm.callerKey = m.callerKey;
       jm.topOwner = m.topOwner;
       Counter c = new Counter();
@@ -21011,6 +21267,9 @@ final class Codegen {
   private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
     requireNoPlusEscape(saved, m, "return to " + describe(k));
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
+    // Wave 32D follow-up: snapshot the cold-subtree flag synchronously; the
+    // deferred body copies it into its child method (never re-forks cold).
+    spec.inCallSiteFallback = m.inCallSiteFallback;
     int[] resultLanes = laneCountsOfReps(results);
     int[] savedLanes = laneCountsOfIdents(saved, m);
     spec.wordArgs = resultLanes[0];
@@ -21034,6 +21293,8 @@ final class Codegen {
     Set<Local> returnWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      rm.inCallSiteFallback = spec.inCallSiteFallback;
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       rm.smallFrame = returnSmallFrame;
@@ -22356,6 +22617,8 @@ final class Codegen {
     ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 96);
     pushReturnFrameIfNeeded(k, m);
     BlockSpec cap = newBlock(Abi.FUNCTION, "<clone stack>");
+    // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
+    cap.inCallSiteFallback = m.inCallSiteFallback;
     cap.wordArgs = 0;
     cap.refArgs = 0;
     cap.formalArity = 0;
@@ -22364,6 +22627,8 @@ final class Codegen {
     LocalFunctions known = m.known;
     cap.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      // Wave 32D follow-up: cold return subtrees never re-fork.
+      rm.inCallSiteFallback = cap.inCallSiteFallback;
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       Local snap = rm.alloc(true);
