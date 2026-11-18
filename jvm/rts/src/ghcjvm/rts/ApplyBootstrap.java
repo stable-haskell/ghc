@@ -49,6 +49,72 @@ public final class ApplyBootstrap {
    */
   static final int MAX_DEPTH = 2;
 
+  // Wave 30D: hoisted fallback descriptor constants (zero allocation on
+  // non-Pap targets: the guarded noteShape call below reuses these instead
+  // of building 4 varargs MethodType arrays per fallback miss).
+  private static final MethodType MT_FALLBACK_VOID_TEST = MethodType.methodType(
+      boolean.class, Fiber.class, Object.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_VOID_FAST =
+      MethodType.methodType(int.class, Fiber.class, Object.class, Info.class);
+  private static final MethodType MT_FALLBACK_VOID_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Info.class, int.class, int.class, MethodHandle.class);
+  private static final MethodType MT_FALLBACK_VOID_APPLY =
+      MethodType.methodType(int.class, Fiber.class, Object.class);
+  private static final MethodType MT_FALLBACK_REF_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_REF_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Info.class);
+  private static final MethodType MT_FALLBACK_REF_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_REF_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class);
+  private static final MethodType MT_FALLBACK_WORD_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_WORD_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Info.class);
+  private static final MethodType MT_FALLBACK_WORD_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_WORD_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class);
+  private static final MethodType MT_FALLBACK_RR_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, Object.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_RR_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Object.class, Info.class);
+  private static final MethodType MT_FALLBACK_RR_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Object.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_RR_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Object.class);
+  private static final MethodType MT_FALLBACK_RW_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, long.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_RW_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, long.class, Info.class);
+  private static final MethodType MT_FALLBACK_RW_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, long.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_RW_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, long.class);
+  private static final MethodType MT_FALLBACK_WR_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, Object.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_WR_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Object.class, Info.class);
+  private static final MethodType MT_FALLBACK_WR_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Object.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_WR_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Object.class);
+  private static final MethodType MT_FALLBACK_WW_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, long.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_WW_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, long.class, Info.class);
+  private static final MethodType MT_FALLBACK_WW_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, long.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_WW_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, long.class);
+
   /**
    * W16-2: per-PIC-site state registry for test seams. Weak keys so a
    * collected call site never survives through this map; values are the
@@ -1508,117 +1574,68 @@ public final class ApplyBootstrap {
 
   static int fallbackVoid(VoidPic st, Fiber f, Object target) throws Throwable {
     int result = Apply.applyVoid(f, target);
-    noteShape(st, target, "testVoid",
-        MethodType.methodType(
-            boolean.class, Fiber.class, Object.class, Info.class, int.class, int.class),
-        "fastVoid", MethodType.methodType(int.class, Fiber.class, Object.class, Info.class),
-        "directVoid",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Info.class, int.class,
-            int.class, MethodHandle.class),
-        "applyVoid",
-        MethodType.methodType(int.class, Fiber.class, Object.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testVoid", MT_FALLBACK_VOID_TEST, "fastVoid", MT_FALLBACK_VOID_FAST,
+          "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid", MT_FALLBACK_VOID_APPLY);
+    }
     return result;
   }
 
   static int fallbackRef(RefPic st, Fiber f, Object target, Object arg) throws Throwable {
     int result = Apply.apply1R(f, target, arg);
-    noteShape(st, target, "testRef",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
-            Info.class, int.class, int.class),
-        "fastRef",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Info.class),
-        "directRef",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Info.class,
-            int.class, int.class, MethodHandle.class),
-        "apply1R",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testRef", MT_FALLBACK_REF_TEST, "fastRef", MT_FALLBACK_REF_FAST,
+          "directRef", MT_FALLBACK_REF_DIRECT, "apply1R", MT_FALLBACK_REF_APPLY);
+    }
     return result;
   }
 
   static int fallbackWord(WordPic st, Fiber f, Object target, long arg) throws Throwable {
     int result = Apply.apply1W(f, target, arg);
-    noteShape(st, target, "testWord",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
-            Info.class, int.class, int.class),
-        "fastWord",
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Info.class),
-        "directWord",
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Info.class,
-            int.class, int.class, MethodHandle.class),
-        "apply1W",
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testWord", MT_FALLBACK_WORD_TEST, "fastWord", MT_FALLBACK_WORD_FAST,
+          "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W", MT_FALLBACK_WORD_APPLY);
+    }
     return result;
   }
 
   static int fallbackRR(RRPic st, Fiber f, Object target, Object a0, Object a1)
       throws Throwable {
     int result = Apply.apply2RR(f, target, a0, a1);
-    noteShape(st, target, "testRR",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
-            Object.class, Info.class, int.class, int.class),
-        "fastRR",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, Object.class, Object.class, Info.class),
-        "directRR",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, Object.class,
-            Info.class, int.class, int.class, MethodHandle.class),
-        "apply2RR",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, Object.class, Object.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testRR", MT_FALLBACK_RR_TEST, "fastRR", MT_FALLBACK_RR_FAST,
+          "directRR", MT_FALLBACK_RR_DIRECT, "apply2RR", MT_FALLBACK_RR_APPLY);
+    }
     return result;
   }
 
   static int fallbackRW(RWPic st, Fiber f, Object target, Object a0, long a1)
       throws Throwable {
     int result = Apply.apply2RW(f, target, a0, a1);
-    noteShape(st, target, "testRW",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, Object.class,
-            long.class, Info.class, int.class, int.class),
-        "fastRW",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, Object.class, long.class, Info.class),
-        "directRW",
-        MethodType.methodType(int.class, Fiber.class, Object.class, Object.class, long.class,
-            Info.class, int.class, int.class, MethodHandle.class),
-        "apply2RW",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, Object.class, long.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testRW", MT_FALLBACK_RW_TEST, "fastRW", MT_FALLBACK_RW_FAST,
+          "directRW", MT_FALLBACK_RW_DIRECT, "apply2RW", MT_FALLBACK_RW_APPLY);
+    }
     return result;
   }
 
   static int fallbackWR(WRPic st, Fiber f, Object target, long a0, Object a1)
       throws Throwable {
     int result = Apply.apply2WR(f, target, a0, a1);
-    noteShape(st, target, "testWR",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
-            Object.class, Info.class, int.class, int.class),
-        "fastWR",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, long.class, Object.class, Info.class),
-        "directWR",
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, Object.class,
-            Info.class, int.class, int.class, MethodHandle.class),
-        "apply2WR",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, long.class, Object.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testWR", MT_FALLBACK_WR_TEST, "fastWR", MT_FALLBACK_WR_FAST,
+          "directWR", MT_FALLBACK_WR_DIRECT, "apply2WR", MT_FALLBACK_WR_APPLY);
+    }
     return result;
   }
 
   static int fallbackWW(WWPic st, Fiber f, Object target, long a0, long a1)
       throws Throwable {
     int result = Apply.apply2WW(f, target, a0, a1);
-    noteShape(st, target, "testWW",
-        MethodType.methodType(boolean.class, Fiber.class, Object.class, long.class,
-            long.class, Info.class, int.class, int.class),
-        "fastWW",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, long.class, long.class, Info.class),
-        "directWW",
-        MethodType.methodType(int.class, Fiber.class, Object.class, long.class, long.class,
-            Info.class, int.class, int.class, MethodHandle.class),
-        "apply2WW",
-        MethodType.methodType(
-            int.class, Fiber.class, Object.class, long.class, long.class));
+    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, target, "testWW", MT_FALLBACK_WW_TEST, "fastWW", MT_FALLBACK_WW_FAST,
+          "directWW", MT_FALLBACK_WW_DIRECT, "apply2WW", MT_FALLBACK_WW_APPLY);
+    }
     return result;
   }
 

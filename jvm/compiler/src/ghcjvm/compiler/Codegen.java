@@ -3378,9 +3378,10 @@ final class Codegen {
     // emits exactly one .class file.
     sdirectEmitted = false;
     if (staticDirectEnabled()) {
+      Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
       for (int i = 0; i < blocks.size(); i++) {
         BlockSpec b = blocks.get(i);
-        if (b.directBody != null) {
+        if (b.directBody != null && topEntryLabels.contains(b.label)) {
           owner = b.owner;
           emitSdirectForwarder(clb, b);
           sdirectEmitted = true;
@@ -4325,7 +4326,22 @@ final class Codegen {
       }
       helpers += runShards;
     }
-    ClassLimits.requireMethodCount(null, n + 3 + helpers);
+    Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
+    int directExtra = 0;
+    for (BlockSpec b : blocks) {
+      if (b.directBody != null) {
+        directExtra++;
+        if (staticDirectEnabled() && topEntryLabels.contains(b.label)) {
+          directExtra++;
+        }
+      }
+    }
+    for (int[] shape : RUN_DIRECT_SHAPES) {
+      if (hasDirectShape(shape[0], shape[1])) {
+        directExtra++;
+      }
+    }
+    ClassLimits.requireMethodCount(null, n + 3 + helpers + directExtra);
   }
 
   /**
@@ -9657,6 +9673,96 @@ final class Codegen {
       spec.formalArity = cl.args().size();
       Map<String, LocalFn> fnsForBody = new HashMap<>(scope);
       boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
+      Set<String> laneKeys = analyzeLaneParams(cl, b.binder().id());
+      if (lanes[0] <= 4 && lanes[1] <= 4 && isSmallFrameTarget(cl) && laneKeys.isEmpty()) {
+        spec.directCapable = true;
+        spec.directWords = lanes[0];
+        spec.directRefs = lanes[1];
+        spec.body = cb -> guarded(() -> {
+          Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          fm.smallFrame = true;
+          fm.allowInlineCase = allowInline;
+          List<Local> wordLocals = new ArrayList<>(lanes[0]);
+          List<Local> refLocals = new ArrayList<>(lanes[1]);
+          int wi = 0;
+          int ri = 0;
+          for (int k = 0; k < lanes[0]; k++) {
+            Local l = fm.alloc(false);
+            loadW(cb, wi++);
+            cb.lstore(l.slot());
+            wordLocals.add(l);
+          }
+          for (int k = 0; k < lanes[1]; k++) {
+            Local l = fm.alloc(true);
+            loadTakeR(cb, ri++);
+            cb.astore(l.slot());
+            refLocals.add(l);
+          }
+          cb.aload(0);
+          cb.aload(1);
+          for (Local l : wordLocals) {
+            cb.lload(l.slot());
+          }
+          for (Local l : refLocals) {
+            cb.aload(l.slot());
+          }
+          cb.invokevirtual(thisClass, "b" + spec.label + "$direct",
+              directMt(spec.directWords, spec.directRefs));
+          cb.ireturn();
+        });
+        spec.directBody = cb -> guarded(() -> {
+          Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          fm.smallFrame = true;
+          fm.allowInlineCase = allowInline;
+          fm.directLane = true;
+          List<Local> bound = new ArrayList<>(cl.args().size());
+          for (Binder a : cl.args()) {
+            bound.add(fm.bind(a));
+          }
+          List<Local> params = new ArrayList<>(cl.args().size());
+          for (int k = 0; k < cl.args().size(); k++) {
+            params.add(null);
+          }
+          int ws = 2;
+          int rs = 2 + 2 * lanes[0];
+          for (int k = 0; k < cl.args().size(); k++) {
+            Local bLoc = bound.get(k);
+            if (bLoc == null) {
+              continue;
+            }
+            Local pLoc = bLoc.ref() ? new Local(rs++, true) : new Local(ws, false);
+            if (!bLoc.ref()) {
+              ws += 2;
+            }
+            fm.locals.put(cl.args().get(k).id().key(), pLoc);
+            params.set(k, pLoc);
+          }
+          List<Local> extra = new ArrayList<>(fn.lifted().size());
+          for (Ident v : fn.lifted()) {
+            boolean isRef = outerLocals.get(v.key()).ref();
+            Local eLoc = isRef ? new Local(rs++, true) : new Local(ws, false);
+            if (!isRef) {
+              ws += 2;
+            }
+            fm.locals.put(v.key(), eLoc);
+            fm.repEnv.put(v.key(), outerReps.get(v.key()));
+            extra.add(eLoc);
+          }
+          fm.next = 2 + 2 * lanes[0] + lanes[1];
+          propagateWhnf(funWhnf, fm, outerLocals, fn.lifted());
+          fm.loopHead = cb.newLabel();
+          fm.loopFunction = b.binder().id();
+          fm.callerKey = b.binder().id().key();
+          fm.topOwner = m.topOwner;
+          fm.loopParams = params;
+          fm.loopExtra = extra;
+          fm.loopLabel = spec.label;
+          fm.loopArity = cl.args().size();
+          cb.labelBinding(fm.loopHead);
+          expr(cl.body(), new Tail(), fm);
+        });
+        continue;
+      }
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
         fm.allowInlineCase = allowInline;
@@ -9692,7 +9798,6 @@ final class Codegen {
         // syntactic and fail-closed; carried Addr params are unboxed once
         // here (no validation yet: deferred to the first lane use, exactly
         // like the boxed path) and their boxed slots poisoned.
-        Set<String> laneKeys = analyzeLaneParams(cl, b.binder().id());
         if (!laneKeys.isEmpty()) {
           List<String> keys = new ArrayList<>();
           for (Binder a : cl.args()) {
@@ -10801,7 +10906,7 @@ final class Codegen {
    * count. Allocation (CG-1) is separated from {@link #fillLocalFunValueEnvs}
    * so mixed recursive groups can construct every Thunk first (R-1).
    */
-  private record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+  private record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free, boolean flat) {}
 
   private List<FunPlan> allocateLocalFunValues(LetE let, Method m) throws Failure {
     List<Bind> funs = new ArrayList<>();
@@ -10823,7 +10928,7 @@ final class Codegen {
       if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
         slot = m.bind(b.binder());
       }
-      plans.add(new FunPlan(b, spec, slot, List.of()));
+      plans.add(new FunPlan(b, spec, slot, List.of(), false));
     }
     List<FunPlan> withFree = new ArrayList<>();
     for (FunPlan p : plans) {
@@ -10839,11 +10944,24 @@ final class Codegen {
         }
         free.add(v);
       }
-      withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
+      int fwn = 0;
+      int frn = 0;
+      for (Ident v : free) {
+        if (m.locals.get(v.key()).ref()) {
+          frn++;
+        } else {
+          fwn++;
+        }
+      }
+      boolean flat = !let.rec() && fwn <= 2 && frn <= 2;
+      withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), flat));
     }
     plans = withFree;
     // Phase 1 (CG-1): allocate shared env arrays and construct every Pap over
     // those final array references before any free-ref aload of a sibling.
+    // Wave 30D: non-recursive small-capture plans build through the flat
+    // Pap.of* overloads (no arrays, no seal); recursive groups and wide
+    // captures keep unsafeSharingEnv + fill + seal below.
     for (FunPlan p : plans) {
       int nw = 0;
       int nr = 0;
@@ -10856,6 +10974,50 @@ final class Codegen {
       }
       int arityLeft = ((Closure) p.bind().rhs()).args().size();
       CodeBuilder cb = m.cb;
+      if (p.flat()) {
+        List<Ident> words = new ArrayList<>(nw);
+        List<Ident> refs = new ArrayList<>(nr);
+        for (Ident v : p.free()) {
+          (m.locals.get(v.key()).ref() ? refs : words).add(v);
+        }
+        loadPapDescriptor(cb, papDescriptorIndex(p.bind().binder().id().pretty() + "/pap"));
+        infoLoad(p.spec().label).accept(cb);
+        for (Ident w : words) {
+          cb.lload(m.locals.get(w.key()).slot());
+        }
+        for (Ident r : refs) {
+          cb.aload(m.locals.get(r.key()).slot());
+        }
+        String ofName = nw == 0 && nr == 0
+            ? "of0"
+            : "of" + (nw == 0 ? "" : "W" + nw) + (nr == 0 ? "" : "R" + nr);
+        List<ClassDesc> ofParams = new ArrayList<>();
+        ofParams.add(CD_INFO);
+        ofParams.add(CD_INFO);
+        for (int i = 0; i < nw; i++) {
+          ofParams.add(CD_long);
+        }
+        for (int i = 0; i < nr; i++) {
+          ofParams.add(CD_Object);
+        }
+        if (!ofName.equals("of0")) {
+          List<Byte> repTemplate = new ArrayList<>(nw + nr);
+          for (Ident v : p.free()) {
+            repTemplate.add(m.locals.get(v.key()).ref() ? Abi.REP_REF : Abi.REP_INT);
+          }
+          loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
+          ofParams.add(CD_byte.arrayType());
+        }
+        ofParams.add(CD_int);
+        cb.ldc(arityLeft);
+        cb.invokestatic(
+            CD_PAP, ofName, MethodTypeDesc.of(CD_PAP, ofParams.toArray(new ClassDesc[0])));
+        cb.astore(p.slot().slot());
+        if (p.slot() != null) {
+          m.knownWhnf.add(p.slot());
+        }
+        continue;
+      }
       // Wave 10-4: the PAP descriptor is hoisted to the module instance
       // (initialized once in <init>), not looked up per allocation.
       loadPapDescriptor(cb, papDescriptorIndex(p.bind().binder().id().pretty() + "/pap"));
@@ -10900,6 +11062,7 @@ final class Codegen {
     }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
+    boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
     for (FunPlan p : plans) {
       Closure cl = (Closure) p.bind().rhs();
       BlockSpec spec = p.spec();
@@ -10926,8 +11089,103 @@ final class Codegen {
       // sibling Con holder (still a Thunk) correctly does not. Never read
       // m.knownWhnf lazily inside the deferred body.
       Set<Local> papWhnf = Set.copyOf(m.knownWhnf);
+      if (lanes[0] <= 4 && lanes[1] <= 4) {
+        spec.directCapable = true;
+        spec.directWords = lanes[0];
+        spec.directRefs = lanes[1];
+        spec.body = cb -> guarded(() -> {
+          Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          fm.smallFrame = isSmallFrameTarget(cl);
+          fm.allowInlineCase = allowInline;
+          List<Local> wordLocals = new ArrayList<>(lanes[0]);
+          List<Local> refLocals = new ArrayList<>(lanes[1]);
+          int wi = 0;
+          int ri = 0;
+          for (int i = 0; i < lanes[0]; i++) {
+            Local l = fm.alloc(false);
+            loadW(cb, wi++);
+            cb.lstore(l.slot());
+            wordLocals.add(l);
+          }
+          for (int i = 0; i < lanes[1]; i++) {
+            Local l = fm.alloc(true);
+            loadTakeR(cb, ri++);
+            cb.astore(l.slot());
+            refLocals.add(l);
+          }
+          cb.aload(0);
+          cb.aload(1);
+          for (Local l : wordLocals) {
+            cb.lload(l.slot());
+          }
+          for (Local l : refLocals) {
+            cb.aload(l.slot());
+          }
+          cb.invokevirtual(thisClass, "b" + spec.label + "$direct",
+              directMt(spec.directWords, spec.directRefs));
+          cb.ireturn();
+        });
+        spec.directBody = cb -> guarded(() -> {
+          Method fm = new Method(cb, Map.of(), fnsForBody, known);
+          fm.smallFrame = isSmallFrameTarget(cl);
+          fm.allowInlineCase = allowInline;
+          fm.directLane = true;
+          List<Local> captured = new ArrayList<>(freeList.size());
+          int ws = 2;
+          int rs = 2 + 2 * lanes[0];
+          for (Ident v : freeList) {
+            Local outer = envLocals.get(v.key());
+            Local l = outer.ref() ? new Local(rs++, true) : new Local(ws, false);
+            if (!outer.ref()) {
+              ws += 2;
+            }
+            fm.locals.put(v.key(), l);
+            fm.repEnv.put(v.key(), envReps.get(v.key()));
+            captured.add(l);
+          }
+          propagateWhnf(papWhnf, fm, envLocals, freeList);
+          List<Local> bound = new ArrayList<>(formals.size());
+          for (Binder a : formals) {
+            bound.add(fm.bind(a));
+          }
+          List<Local> params = new ArrayList<>(formals.size());
+          for (int i = 0; i < formals.size(); i++) {
+            params.add(null);
+          }
+          for (int i = 0; i < formals.size(); i++) {
+            Local b = bound.get(i);
+            if (b == null) {
+              continue;
+            }
+            Local q;
+            if (b.ref()) {
+              q = new Local(rs++, true);
+            } else {
+              q = new Local(ws, false);
+              ws += 2;
+            }
+            fm.locals.put(formals.get(i).id().key(), q);
+            params.set(i, q);
+          }
+          fm.next = 2 + 2 * lanes[0] + lanes[1];
+          fm.loopHead = cb.newLabel();
+          fm.loopFunction = p.bind().binder().id();
+          fm.callerKey = p.bind().binder().id().key();
+          fm.topOwner = m.topOwner;
+          fm.loopParams = params;
+          fm.loopExtra = captured;
+          fm.loopLabel = spec.label;
+          fm.loopArity = formals.size();
+          fm.loopIsFunValue = true;
+          cb.labelBinding(fm.loopHead);
+          expr(cl.body(), new Tail(), fm);
+        });
+        continue;
+      }
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        fm.allowInlineCase = allowInline;
+        fm.smallFrame = isSmallFrameTarget(cl);
         Counter c = new Counter();
         List<Local> captured = new ArrayList<>();
         for (Ident v : freeList) {
@@ -10975,7 +11233,12 @@ final class Codegen {
     if (plans.isEmpty()) {
       return;
     }
+    boolean anyShared = false;
     for (FunPlan p : plans) {
+      if (p.flat()) {
+        continue;
+      }
+      anyShared = true;
       Map<String, Local> envLocals = new HashMap<>(m.locals);
       List<Ident> freeList = p.free();
       // Phase 2: fill shared env array elements (siblings already in slots).
@@ -11030,7 +11293,10 @@ final class Codegen {
     }
     // I2-2: JLS 17.5 does not freeze post-ctor element stores; one release
     // fence after the last store of the group (ADR 0013 amendment proposal).
-    m.cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
+    // Wave 30D: flat plans need no seal; emit it only when a shared plan ran.
+    if (anyShared) {
+      m.cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
+    }
   }
 
   /** The lifted free variables of {@code fn} that occupy a slot; a zero-width one carries nothing. */
