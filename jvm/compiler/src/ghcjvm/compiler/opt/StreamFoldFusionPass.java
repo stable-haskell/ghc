@@ -3427,8 +3427,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     Ident nUse = s.idents.get(prod.n().key());
     // Closed top-level worker identity (module-scoped, reserved up front).
     Ident topId = topIdent("sff_show_loop", s.doc, s.taken, s.topKeys);
-    Binder accF = new Binder(showFresh("sff_acc", s), List.of(Rep.INT), false);
-    Binder iF = new Binder(showFresh("sff_i", s), List.of(Rep.INT), false);
+    // Worker formals are worker-private: fresh identities distinct from the
+    // entry case binders below (bytesB/lenB), so a later inlining of the
+    // worker back into the caller can never rebind the same key.
+    Binder wAcc = new Binder(showFresh("sff_sacc", s), List.of(Rep.INT), false);
+    Binder wIdx = new Binder(showFresh("sff_si", s), List.of(Rep.INT), false);
+    Binder wBytes = new Binder(showFresh("sff_sbytes", s), List.of(Rep.UNLIFTED), false);
+    Binder wLen = new Binder(showFresh("sff_slen", s), List.of(Rep.INT), false);
     Binder bytesB = new Binder(showFresh("sff_b", s), List.of(Rep.UNLIFTED), false);
     Binder lenB = new Binder(showFresh("sff_n", s), List.of(Rep.INT), false);
     Binder nB = new Binder(showFresh("sff_v", s), List.of(Rep.LIFTED), false);
@@ -3442,7 +3447,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Binder resB = new Binder(showFresh("sff_r", s), List.of(Rep.INT), false);
     Map<String, VarArg> sub = Map.of(
         cd.chKey(), new VarArg(cwB.id()),
-        cd.accKey(), new VarArg(accF.id()));
+        cd.accKey(), new VarArg(wAcc.id()));
     Set<String> liveKeys = Set.of(cd.chKey(), cd.accKey());
     // Rewrite the step: substitute, replace the self call, drop seq cases.
     Expr step1 = substShowVars(cd.stepRhs(), sub, new HashSet<>(liveKeys));
@@ -3469,11 +3474,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (!(a0 instanceof VarArg) && !(a0 instanceof LitArg)) {
       return null;
     }
-    Expr recCall = new App(topId, List.of(new VarArg(bytesB.id()), new VarArg(i2B.id()),
-        new VarArg(lenB.id()), a0));
+    Expr recCall = new App(topId, List.of(new VarArg(wBytes.id()), new VarArg(i2B.id()),
+        new VarArg(wLen.id()), a0));
     Expr bump = new CaseE(
         new OpE(showPrimop("+#"),
-            List.of(new VarArg(iF.id()), new LitArg(showIntLit(1))),
+            List.of(new VarArg(wIdx.id()), new LitArg(showIntLit(1))),
             List.of(Rep.INT), null),
         i2B, primIntAlt(),
         List.of(new Alt("default", null, null, List.of(), recCall)));
@@ -3511,7 +3516,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     // wi = word2Int# ww; cw = chr# wi.
     Expr idxStep = new CaseE(
         new OpE(showPrimop("indexWord8Array#"),
-            List.of(new VarArg(bytesB.id()), new VarArg(iF.id())),
+            List.of(new VarArg(wBytes.id()), new VarArg(wIdx.id())),
             List.of(Rep.WORD8), null),
         w8B, new AltType("prim", 0, null, Rep.WORD8),
         List.of(new Alt("default", null, null, List.of(),
@@ -3533,30 +3538,31 @@ public final class StreamFoldFusionPass implements JstgPass {
                                     step3))))))))))));
     Expr loopBody = new CaseE(
         new OpE(showPrimop("<#"),
-            List.of(new VarArg(iF.id()), new VarArg(lenB.id())),
+            List.of(new VarArg(wIdx.id()), new VarArg(wLen.id())),
             List.of(Rep.INT), null),
         tB, primIntAlt(),
         List.of(
             new Alt("lit", null, showIntLit(1), List.of(), idxStep),
             // The loop returns the raw accumulator; the caller replays the
             // consumer's [] arm (exitExpr above) under the result case.
-            new Alt("default", null, null, List.of(), new App(accF.id(), List.of()))));
+            new Alt("default", null, null, List.of(), new App(wAcc.id(), List.of()))));
     // Closedness: the floated loop may reference only its own formals,
     // itself, and top-level/external names. Any outer local (notably the
     // consumer's exit continuation join) refuses the float, leaving the
     // original loop untouched.
     Set<String> loopFree = freeShowKeys(loopBody);
-    loopFree.remove(accF.id().key());
-    loopFree.remove(iF.id().key());
-    loopFree.remove(bytesB.id().key());
-    loopFree.remove(lenB.id().key());
+    loopFree.remove(wAcc.id().key());
+    loopFree.remove(wIdx.id().key());
+    loopFree.remove(wBytes.id().key());
+    loopFree.remove(wLen.id().key());
     loopFree.remove(topId.key());
     if (!loopFree.isEmpty()) {
       return null;
     }
+    // M3: the floated worker always returns its accumulator, so it is never
+    // a dead end, even when the consumer it was fused from was one.
     Closure loopCl = new Closure("reentrant", cd.cl().ccs(), List.of(),
-        List.of(bytesB, iF, lenB, accF), loopBody, List.of(Rep.INT), cd.cl().deadEnd());
-    s.pendingTop.add(new Bind(new Binder(topId, List.of(Rep.LIFTED), false), loopCl));
+        List.of(wBytes, wIdx, wLen, wAcc), loopBody, List.of(Rep.INT), false);
     // Entry: force n, render bytes, empty means the slow leg. The render
     // buffer is unlifted, so no heap thunk may bind it: a 0-arg updatable
     // closure with an unlifted primop tail is refused by Admission's
@@ -3591,6 +3597,9 @@ public final class StreamFoldFusionPass implements JstgPass {
         new AltType("poly", 0, null, null),
         List.of(new Alt("default", null, null, List.of(), bytesCase)));
     ctx.recordRewrite(NAME, "show-fold");
+    // V2: register the worker only on the successful return, so no refusal
+    // can leave an unreferenced top-level binding behind.
+    s.pendingTop.add(new Bind(new Binder(topId, List.of(Rep.LIFTED), false), loopCl));
     return fused;
   }
 
@@ -3986,16 +3995,16 @@ public final class StreamFoldFusionPass implements JstgPass {
     for (Binder a : top.args()) {
       scope.put(a.id().key(), a);
     }
-    return outlineRec(ctx, body, scope, new ArrayList<>(), taken, topKeys, doc,
-        pendingTop);
+    return outlineRec(ctx, body, scope, new ArrayList<>(), new HashSet<>(),
+        taken, topKeys, doc, pendingTop);
   }
 
   private Expr outlineRec(OptCtx ctx, Expr e, Map<String, Binder> scope,
-      List<JoinExit> joins, Set<String> taken, Set<String> topKeys,
-      Doc doc, List<Bind> pendingTop) {
+      List<JoinExit> joins, Set<String> noEscapeKeys, Set<String> taken,
+      Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
     if (e instanceof CaseE c) {
-      Expr scrut = outlineRec(ctx, c.scrut(), scope, joins, taken, topKeys, doc,
-          pendingTop);
+      Expr scrut = outlineRec(ctx, c.scrut(), scope, joins, noEscapeKeys, taken,
+          topKeys, doc, pendingTop);
       Map<String, Binder> inner = new HashMap<>(scope);
       if (c.binder() != null) {
         inner.put(c.binder().id().key(), c.binder());
@@ -4007,8 +4016,8 @@ public final class StreamFoldFusionPass implements JstgPass {
         for (Binder bd : a.binders()) {
           altScope.put(bd.id().key(), bd);
         }
-        Expr rhs = outlineRec(ctx, a.rhs(), altScope, joins, taken, topKeys,
-            doc, pendingTop);
+        Expr rhs = outlineRec(ctx, a.rhs(), altScope, joins, noEscapeKeys,
+            taken, topKeys, doc, pendingTop);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -4024,6 +4033,17 @@ public final class StreamFoldFusionPass implements JstgPass {
       Map<String, Binder> inner = new HashMap<>(scope);
       for (Bind b : l.binds()) {
         inner.put(b.binder().id().key(), b.binder());
+      }
+      // M2: every enclosing no-escape binder is a join the candidate loop
+      // must never capture as a worker value parameter (only the chosen
+      // single-arg strict exit join is exempt, and it is removed from the
+      // capture set before this check runs).
+      Set<String> innerNoEscape = noEscapeKeys;
+      if (l.noEscape()) {
+        innerNoEscape = new HashSet<>(noEscapeKeys);
+        for (Bind b : l.binds()) {
+          innerNoEscape.add(b.binder().id().key());
+        }
       }
       List<JoinExit> innerJoins = new ArrayList<>(joins);
       if (l.noEscape()) {
@@ -4049,7 +4069,8 @@ public final class StreamFoldFusionPass implements JstgPass {
             }
             ctx.recordMatch(NAME, "outline-join-loop-candidate");
             Expr fired = tryOutlineJoinLoop(ctx, loopBind, cl, l.body(), j,
-                scope, innerJoins, taken, topKeys, doc, pendingTop);
+                scope, innerJoins, innerNoEscape, taken, topKeys, doc,
+                pendingTop);
             if (fired != null) {
               return fired;
             }
@@ -4065,8 +4086,8 @@ public final class StreamFoldFusionPass implements JstgPass {
           for (Binder a : c.args()) {
             rhsScope.put(a.id().key(), a);
           }
-          Expr nbody = outlineRec(ctx, c.body(), rhsScope, innerJoins, taken,
-              topKeys, doc, pendingTop);
+          Expr nbody = outlineRec(ctx, c.body(), rhsScope, innerJoins,
+              innerNoEscape, taken, topKeys, doc, pendingTop);
           if (nbody != c.body()) {
             changed = true;
             nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
@@ -4075,8 +4096,8 @@ public final class StreamFoldFusionPass implements JstgPass {
         }
         binds.add(nb);
       }
-      Expr nbody = outlineRec(ctx, l.body(), inner, innerJoins, taken, topKeys,
-          doc, pendingTop);
+      Expr nbody = outlineRec(ctx, l.body(), inner, innerJoins, innerNoEscape,
+          taken, topKeys, doc, pendingTop);
       if (nbody != l.body()) {
         changed = true;
       }
@@ -4086,8 +4107,8 @@ public final class StreamFoldFusionPass implements JstgPass {
       return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), nbody);
     }
     if (e instanceof TickE t) {
-      Expr nbody = outlineRec(ctx, t.body(), scope, joins, taken, topKeys, doc,
-          pendingTop);
+      Expr nbody = outlineRec(ctx, t.body(), scope, joins, noEscapeKeys, taken,
+          topKeys, doc, pendingTop);
       return nbody == t.body() ? e : new TickE(t.tick(), nbody);
     }
     return e;
@@ -4116,6 +4137,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Expr stripped = c.body();
     while (stripped instanceof TickE t) {
+      // Counting/profiling ticks must stay around the original force: after
+      // outlining, the argument is forced inside the worker, before these
+      // ticks would run, so a diverging argument would change the counts.
+      // Only pure source notes may wrap the entry force.
+      if (!"source".equals(t.tick())) {
+        return null;
+      }
       stripped = t.body();
     }
     AltType entry = null;
@@ -4129,7 +4157,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (entry == null) {
       Rep r = p.reps().get(0);
-      entry = r.isRef() ? new AltType("poly", 0, null, r)
+      // A poly alternative never carries a rep in the 2.3-draft (Reader
+      // hard-codes it to null), so build it null here to stay
+      // Writer/Reader roundtrip-stable; prim keeps its rep.
+      entry = r.isRef() ? new AltType("poly", 0, null, null)
           : new AltType("prim", 0, null, r);
     }
     return new JoinExit(b.binder().id().key(), b.binder().id(), p, entry);
@@ -4137,9 +4168,16 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   private Expr tryOutlineJoinLoop(OptCtx ctx, Bind loopBind, Closure cl,
       Expr lBody, JoinExit j, Map<String, Binder> scope, List<JoinExit> joins,
-      Set<String> taken, Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
+      Set<String> enclosingNoEscape, Set<String> taken, Set<String> topKeys,
+      Doc doc, List<Bind> pendingTop) {
     String loopKey = loopBind.binder().id().key();
     int nargs = cl.args().size();
+    // M1: only self-recursive closures are loops. A non-recursive
+    // let-no-escape helper that merely jumps to the exit join has no
+    // back edge and must never outline.
+    if (countSelfCalls(cl.body(), loopKey) < 1) {
+      return null;
+    }
     int[] exits = new int[1];
     String refuse = scanLoopTails(cl.body(), loopKey, nargs, j, doc, exits);
     if (refuse != null || exits[0] == 0) {
@@ -4168,6 +4206,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     List<Binder> capBinders = new ArrayList<>();
     for (String k : caps) {
       if (joinKeys.contains(k)) {
+        return null;
+      }
+      // M2: never capture an enclosing no-escape join (multi-arg joins,
+      // non-strict joins, enclosing loops) as a worker value parameter:
+      // the call site would pass a join as a value, so it escapes, and a
+      // tail call to it inside the worker would return into the exit join.
+      if (enclosingNoEscape.contains(k)) {
         return null;
       }
       Binder b = scope.get(k);
@@ -4217,12 +4262,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (workerBody == null) {
       return null;
     }
-    Ident resId = freshLocalId("sff_jres", taken);
-    taken.add(resId.key());
-    Binder resBinder = new Binder(resId, j.param().reps(), false);
     int[] hooked = new int[1];
+    // hookCallSites mints a fresh result binder per call site, so no two
+    // call sites share one binder key.
     Expr next = hookCallSites(lBody, loopKey, nargs, workerId, callExtra,
-        j.id(), resBinder, j.entryAlt(), hooked);
+        j.id(), j.param().reps(), taken, j.entryAlt(), hooked);
     if (next == null || hooked[0] == 0) {
       return null;
     }
@@ -4234,45 +4278,87 @@ public final class StreamFoldFusionPass implements JstgPass {
   }
 
   /**
-   * Confine every loop/exit reference in the loop body to a rewritable tail
-   * call: self tails must be saturated, exits must call the exit join once
-   * with a single argument, and anything else (including a nested join the
-   * worker carries with its defining let, a top-level helper, or a
-   * captured outer local) is preserved verbatim. Heap-allocated closures
-   * and scrutinees must not reference the loop or the exit at all.
-   * Returns the refusal reason, or null when the shape holds (with the
-   * exit count in {@code exits}).
+   * M1: confine every tail leaf of the loop body to exactly one of four
+   * shapes. In the original nest, any other tail returns to the outer
+   * continuation of the whole {@code let}, not to the exit join; after
+   * outlining, the worker call site runs {@code case worker(..) of r -> J r},
+   * which would wrongly feed that value into the exit join. The four legal
+   * tail leaves (checked recursively inside any inner no-escape join bound
+   * in the loop body) are:
+   *
+   * <ol>
+   * <li>a saturated self-call {@code App(loopKey, args)};</li>
+   * <li>a saturated exit jump {@code App(exitKey, [x])};</li>
+   * <li>a provably non-returning error exit: a saturated call to an
+   * external whose {@code deadEnd} flag is set (or an exact canonical GHC
+   * error identity, since the pinned frontend leaves {@code deadEnd} unset
+   * on them), or the {@code raise#}/{@code raiseIO#} primops;</li>
+   * <li>a saturated tail jump to an inner no-escape join bound inside the
+   * loop body, whose own body validates under this exact rule.</li>
+   * </ol>
+   *
+   * <p>Tail arguments must never mention the loop, the exit, or an inner
+   * join (passing one as a value would let it escape). Heap-allocated
+   * closures and scrutinees must not reference them at all. Returns the
+   * refusal reason, or null when the shape holds (with the exit count in
+   * {@code exits}).
    */
   private String scanLoopTails(Expr e, String loopKey, int nargs, JoinExit j,
       Doc doc, int[] exits) {
+    return scanLoopTailsInner(e, loopKey, nargs, j, doc, exits,
+        new HashMap<>(), new HashMap<>(), new HashSet<>(), new HashSet<>());
+  }
+
+  private String scanLoopTailsInner(Expr e, String loopKey, int nargs,
+      JoinExit j, Doc doc, int[] exits, Map<String, Integer> innerArity,
+      Map<String, Expr> innerBody, Set<String> innerValid,
+      Set<String> validating) {
     if (e instanceof App a) {
       String f = a.fun().key();
       if (f.equals(loopKey)) {
         if (a.args().size() != nargs) {
           return "self-arity";
         }
-        return argsMentionLoop(a.args(), loopKey, j.key());
+        return argsMentionForbid(a.args(), loopKey, j.key(), innerArity);
       }
       if (f.equals(j.key())) {
         if (a.args().size() != 1) {
           return "exit-arity";
         }
         exits[0]++;
-        return argsMentionLoop(a.args(), loopKey, j.key());
+        return argsMentionForbid(a.args(), loopKey, j.key(), innerArity);
       }
-      if (isLoopDeadEnd(a.fun(), doc)) {
-        return argsMentionLoop(a.args(), loopKey, j.key());
+      External dead = loopDeadEnd(a.fun(), doc);
+      if (dead != null) {
+        if (a.args().size() != dead.arity()) {
+          return "dead-arity";
+        }
+        return argsMentionForbid(a.args(), loopKey, j.key(), innerArity);
       }
-      // Preserved verbatim: a nested join carried with its defining let, a
-      // top-level helper, or an outer local that becomes a worker formal.
-      return argsMentionLoop(a.args(), loopKey, j.key());
+      if (innerArity.containsKey(f)) {
+        if (a.args().size() != innerArity.get(f)) {
+          return "inner-arity";
+        }
+        String blocked =
+            argsMentionForbid(a.args(), loopKey, j.key(), innerArity);
+        if (blocked != null) {
+          return blocked;
+        }
+        return validateInnerJoin(f, loopKey, nargs, j, doc, exits,
+            innerArity, innerBody, innerValid, validating);
+      }
+      // Any other tail (helper call, top-level function, outer local) would
+      // be fed into the exit join after outlining: refuse (M1).
+      return "foreign-tail";
     }
     if (e instanceof CaseE c) {
-      if (exprMentionsKeys(c.scrut(), Set.of(loopKey, j.key()))) {
+      if (exprMentionsKeys(c.scrut(),
+          forbidKeys(loopKey, j.key(), innerArity.keySet()))) {
         return "scrutinee-call";
       }
       for (Alt a : c.alts()) {
-        String r = scanLoopTails(a.rhs(), loopKey, nargs, j, doc, exits);
+        String r = scanLoopTailsInner(a.rhs(), loopKey, nargs, j, doc, exits,
+            innerArity, innerBody, innerValid, validating);
         if (r != null) {
           return r;
         }
@@ -4280,81 +4366,128 @@ public final class StreamFoldFusionPass implements JstgPass {
       return null;
     }
     if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure c && l.noEscape()) {
-          // No free-list check here: a nested join's free list routinely
-          // names the loop it tail-calls. The body scan classifies every
-          // actual occurrence, and the rewrite drops the stale free
-          // entries once the body is clean.
-          String r = scanLoopTails(c.body(), loopKey, nargs, j, doc, exits);
-          if (r != null) {
-            return r;
+      Set<String> forbid = forbidKeys(loopKey, j.key(), innerArity.keySet());
+      if (l.noEscape()) {
+        // Register this level's inner joins first (mutual tail jumps need
+        // the full map), then validate each lazily on tail-target below.
+        // No free-list check here: a nested join's free list routinely
+        // names the loop it tail-calls. The body scan classifies every
+        // actual occurrence, and the rewrite drops the stale free
+        // entries once the body is clean.
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            innerArity.putIfAbsent(b.binder().id().key(), c.args().size());
+            innerBody.putIfAbsent(b.binder().id().key(), c.body());
+            forbid = forbidKeys(loopKey, j.key(), innerArity.keySet());
+          } else if (rhsMentionsKeys(b.rhs(), forbid)) {
+            return "heap-capture";
           }
-        } else if (rhsMentionsKeys(b.rhs(), Set.of(loopKey, j.key()))) {
-          return "heap-capture";
+        }
+      } else {
+        for (Bind b : l.binds()) {
+          if (rhsMentionsKeys(b.rhs(), forbid)) {
+            return "heap-capture";
+          }
         }
       }
-      return scanLoopTails(l.body(), loopKey, nargs, j, doc, exits);
+      return scanLoopTailsInner(l.body(), loopKey, nargs, j, doc, exits,
+          innerArity, innerBody, innerValid, validating);
     }
     if (e instanceof TickE t) {
-      return scanLoopTails(t.body(), loopKey, nargs, j, doc, exits);
+      return scanLoopTailsInner(t.body(), loopKey, nargs, j, doc, exits,
+          innerArity, innerBody, innerValid, validating);
     }
-    return argsMentionLoopExpr(e, loopKey, j.key());
-  }
-
-  private static boolean isLoopDeadEnd(Ident fun, Doc doc) {
-    if (doc.externals() != null) {
-      External ext = doc.externals().get(fun.key());
-      if (ext != null && ext.deadEnd()) {
-        return true;
+    if (e instanceof OpE o) {
+      String op = o.op() == null ? "" : o.op().name();
+      if ("raise#".equals(op) || "raiseIO#".equals(op)) {
+        return argsMentionForbid(o.args(), loopKey, j.key(), innerArity);
       }
+      return "foreign-op";
     }
-    return "divZeroError".equals(fun.name())
-        || "overflowError".equals(fun.name());
+    // LitE, ConE, and any other returning leaf would be fed into the exit
+    // join after outlining: refuse (M1).
+    return "foreign-tail";
   }
 
-  private static String argsMentionLoop(List<Arg> args, String loopKey,
-      String exitKey) {
+  /**
+   * Lazily validate an inner no-escape join's body under the exact
+   * {@code scanLoopTails} rule the first time it is tail-targeted. The
+   * {@code validating} set makes mutual tail jumps between inner joins
+   * provisionally valid instead of recursing forever.
+   */
+  private String validateInnerJoin(String key, String loopKey, int nargs,
+      JoinExit j, Doc doc, int[] exits, Map<String, Integer> innerArity,
+      Map<String, Expr> innerBody, Set<String> innerValid,
+      Set<String> validating) {
+    if (innerValid.contains(key) || validating.contains(key)) {
+      return null;
+    }
+    Expr body = innerBody.get(key);
+    if (body == null) {
+      return "inner-missing";
+    }
+    validating.add(key);
+    String r = scanLoopTailsInner(body, loopKey, nargs, j, doc, exits,
+        innerArity, innerBody, innerValid, validating);
+    validating.remove(key);
+    if (r == null) {
+      innerValid.add(key);
+    }
+    return r;
+  }
+
+  /**
+   * M1: a provably non-returning call target. Trust the JSTG
+   * {@code deadEnd} flag; the pinned frontend leaves it unset on the
+   * canonical GHC error thunks, so also accept those exact canonical
+   * identities (never bare-name matching).
+   */
+  private static External loopDeadEnd(Ident fun, Doc doc) {
+    if (doc.externals() == null) {
+      return null;
+    }
+    External ext = doc.externals().get(fun.key());
+    if (ext == null) {
+      return null;
+    }
+    if (ext.deadEnd()) {
+      return ext;
+    }
+    return isCanonicalGhcError(ext.id()) ? ext : null;
+  }
+
+  private static boolean isCanonicalGhcError(Ident id) {
+    if (id == null || !"ghc-internal".equals(id.unit())) {
+      return false;
+    }
+    return "GHC.Internal.Real".equals(id.module())
+        && ("divZeroError".equals(id.name())
+            || "overflowError".equals(id.name()));
+  }
+
+  private static Set<String> forbidKeys(String loopKey, String exitKey,
+      Set<String> inner) {
+    if (inner.isEmpty()) {
+      return Set.of(loopKey, exitKey);
+    }
+    Set<String> out = new HashSet<>(inner);
+    out.add(loopKey);
+    out.add(exitKey);
+    return out;
+  }
+
+  private static String argsMentionForbid(List<Arg> args, String loopKey,
+      String exitKey, Map<String, Integer> innerArity) {
     for (Arg a : args) {
-      if (a instanceof VarArg v
-          && (v.id().key().equals(loopKey) || v.id().key().equals(exitKey))) {
-        return "captured-arg";
+      if (a instanceof VarArg v) {
+        String k = v.id().key();
+        if (k.equals(loopKey) || k.equals(exitKey)
+            || innerArity.containsKey(k)) {
+          return "captured-arg";
+        }
       }
     }
     return null;
-  }
-
-  private static String argsMentionLoopExpr(Expr e, String loopKey,
-      String exitKey) {
-    Set<String> keys = new HashSet<>();
-    collectArgKeys(e, keys);
-    if (keys.contains(loopKey) || keys.contains(exitKey)) {
-      return "captured-value";
-    }
-    return null;
-  }
-
-  private static void collectArgKeys(Expr e, Set<String> out) {
-    if (e instanceof App a) {
-      out.add(a.fun().key());
-      for (Arg arg : a.args()) {
-        if (arg instanceof VarArg v) {
-          out.add(v.id().key());
-        }
-      }
-    } else if (e instanceof ConE c) {
-      for (Arg arg : c.args()) {
-        if (arg instanceof VarArg v) {
-          out.add(v.id().key());
-        }
-      }
-    } else if (e instanceof OpE o) {
-      for (Arg arg : o.args()) {
-        if (arg instanceof VarArg v) {
-          out.add(v.id().key());
-        }
-      }
-    }
   }
 
   private static boolean freeMentionsKeys(Closure c, Set<String> keys) {
@@ -4571,16 +4704,26 @@ public final class StreamFoldFusionPass implements JstgPass {
     return !exprMentionsKeys(e, Set.of(loopKey));
   }
 
-  private static Expr hookCallSites(Expr e, String loopKey, int nargs,
-      Ident workerId, List<Arg> extra, Ident exitId, Binder resBinder,
-      AltType callAlt, int[] hooked) {
+  private Expr hookCallSites(Expr e, String loopKey, int nargs,
+      Ident workerId, List<Arg> extra, Ident exitId, List<Rep> resReps,
+      Set<String> taken, AltType callAlt, int[] hooked) {
     if (e instanceof App a) {
       if (!a.fun().key().equals(loopKey)) {
-        return null;
+        // Preserve loop-free calls: callSitesOk already refused any mention
+        // of the loop in head or argument position, so such a call is
+        // unaffected by outlining (e.g. the fused show-loop entry keeps a
+        // loop-free fast arm next to the hooked slow arm).
+        return exprMentionsKeys(e, Set.of(loopKey)) ? null : e;
       }
       List<Arg> callArgs = new ArrayList<>(a.args());
       callArgs.addAll(extra);
       Expr call = new App(workerId, List.copyOf(callArgs));
+      // A fresh result binder per call site: sharing one binder across
+      // sites breaks the unique-key assumption this pass relies on
+      // (exprMentionsKeys ignores shadowing because GHC keys are unique).
+      Ident resId = freshLocalId("sff_jres", taken);
+      taken.add(resId.key());
+      Binder resBinder = new Binder(resId, resReps, false);
       Expr back = new App(exitId, List.of(new VarArg(resBinder.id())));
       hooked[0]++;
       return new CaseE(call, resBinder, callAlt,
@@ -4591,7 +4734,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       boolean changed = false;
       for (Alt a : c.alts()) {
         Expr rhs = hookCallSites(a.rhs(), loopKey, nargs, workerId, extra,
-            exitId, resBinder, callAlt, hooked);
+            exitId, resReps, taken, callAlt, hooked);
         if (rhs == null) {
           return null;
         }
@@ -4608,7 +4751,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (e instanceof LetE l) {
       Expr nbody = hookCallSites(l.body(), loopKey, nargs, workerId, extra,
-          exitId, resBinder, callAlt, hooked);
+          exitId, resReps, taken, callAlt, hooked);
       if (nbody == null) {
         return null;
       }
@@ -4617,11 +4760,19 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     if (e instanceof TickE t) {
       Expr nbody = hookCallSites(t.body(), loopKey, nargs, workerId, extra,
-          exitId, resBinder, callAlt, hooked);
+          exitId, resReps, taken, callAlt, hooked);
       if (nbody == null) {
         return null;
       }
       return nbody == t.body() ? t : new TickE(t.tick(), nbody);
+    }
+    if (e instanceof ConE || e instanceof OpE) {
+      // Preserve loop-free data/primop leaves for the same reason as
+      // loop-free calls above; anything mentioning the loop still refuses.
+      return exprMentionsKeys(e, Set.of(loopKey)) ? null : e;
+    }
+    if (e instanceof LitE) {
+      return e;
     }
     return null;
   }

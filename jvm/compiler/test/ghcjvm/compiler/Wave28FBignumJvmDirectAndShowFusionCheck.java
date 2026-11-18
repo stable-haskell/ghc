@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
@@ -132,6 +133,12 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       stamp(t0, "direct");
       selfContainedCliDifferential();
       stamp(t0, "cli");
+      m1ForeignTailRefused();
+      stamp(t0, "m1neg");
+      m1NonRecursiveRefused();
+      stamp(t0, "m1nonrec");
+      m2EnclosingJoinRefused();
+      stamp(t0, "m2neg");
     } catch (Throwable t) {
       t.printStackTrace(System.out);
       failures.add("threw: " + t);
@@ -311,7 +318,11 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     check(verified >= 1, "w28f.real-loader-verify");
     System.out.println("info w28f.real-pureRec=" + pureRec);
     System.out.println("info w28f.real-jvmDirect=" + jvmDirect);
-    check(jvmDirect >= 2, "w28f.real-jvmDirect-present");
+    // Wave 28F closure: the real bignum-arith-show Main outlines its
+    // $wgo/$wg counting loops (M1 keeps them firing through the exact-identity
+    // divZeroError leg and the inner-join leg), so Main carries >= 9
+    // $jvmDirect methods alongside the top-level sff_show_loop worker.
+    check(jvmDirect >= 9, "w28f.real-jvmDirect-present");
   }
 
   private static int countOccurrences(byte[] bytes, String needle) {
@@ -1385,6 +1396,351 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     Object lazySpine = cons(7, cons(8, lazyTail));
     Run forced = runInt(postSum, lazySpine);
     check(forced.value == 15, "w28f.cli-thunk-forces-exactly");
+  }
+
+  // ---------------- M1/M2 join-loop outlining negative probes (Wave 28F)
+  //
+  // M1: a tail leaf that returns to the outer continuation (here the `N`
+  // constructor, which the pre-fix pass fed into the exit join as `K N`)
+  // must refuse outlining. M1b: a non-recursive no-escape closure jumping
+  // to the exit join is not a loop and must never outline. M2: a
+  // self-recursive loop referencing an enclosing 2-arg no-escape join must
+  // refuse rather than capture the join as an sff_jcap_* value parameter.
+
+  private static final String JM = "M1T";
+  private static final String JU = "m1t";
+
+  private static Ident jgid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", JM);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", JU);
+    return new Ident(Json.render(m), "binding", JU, JM, "v", name, null, -1);
+  }
+
+  private static Ident jlid(String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  private static Binder jlb(String name, int ord, Rep rep) {
+    return new Binder(jlid(name, ord), List.of(rep), false);
+  }
+
+  private static Ident jTy() {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "tycon");
+    m.put("module", JM);
+    m.put("name", "T");
+    m.put("ns", "t");
+    m.put("unit", JU);
+    return new Ident(Json.render(m), "tycon", JU, JM, "t", "T", null, -1);
+  }
+
+  private static Ident jCon(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", JM);
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", JU);
+    return new Ident(Json.render(m), "constructor", JU, JM, "d", name, null, -1);
+  }
+
+  private static Map<String, Constructor> jCtors() {
+    Map<String, Constructor> table = new LinkedHashMap<>();
+    Ident n = jCon("N");
+    Ident k = jCon("K");
+    table.put(n.key(), new Constructor(n, jTy(), 0, 0, List.of(), null));
+    table.put(k.key(), new Constructor(k, jTy(), 1, 1, List.of(Rep.INT), null));
+    return table;
+  }
+
+  private static Map<String, TyConEntry> jTycons() {
+    Map<String, TyConEntry> table = new LinkedHashMap<>();
+    Ident n = jCon("N");
+    Ident k = jCon("K");
+    table.put(jTy().key(), new TyConEntry(jTy(), List.of(n, k), List.of(0, 1)));
+    return table;
+  }
+
+  private static Doc jDoc(Bind entry) {
+    return new Doc(JU, JM, List.of(), List.of(new BindGroup(false, List.of(entry))),
+        jCtors(), jTycons(), Map.of(),
+        new Interface("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Map.of()));
+  }
+
+  /** Strict 1-arg exit join {@code j1 x = K x} (unlifted formal). */
+  private static Bind jExitBind(Ident j1, Ident x) {
+    // Empty arg_reps: the codegen-input reader (V6.2) refuses non-empty ones.
+    Expr body = new ConE(jCon("K"), List.of(new VarArg(x)), List.of());
+    return new Bind(new Binder(j1, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(), List.of(jlb(x.name(), x.ord(), Rep.INT)),
+            body, List.of(Rep.LIFTED), false));
+  }
+
+  private static long outlineJoinRewrites(OptCtx ctx) {
+    Long n = ctx.statsFor("stream-fold").counters().get("rewrote/outline-join-loop");
+    return n == null ? 0 : n;
+  }
+
+  /**
+   * M1 counterexample: {@code go} returns the {@code N} constructor to the
+   * outer continuation on one arm. Outlining would feed it into the exit
+   * join ({@code K N}); the pass must refuse, verify must pass, and the
+   * compiled program must return {@code N} (tag 0, not tag 1).
+   */
+  private static void m1ForeignTailRefused() throws Exception {
+    Ident j1 = jlid("jj1", 1);
+    Ident go = jlid("jgo", 2);
+    Ident run = jgid("runM1");
+    Ident dummy = jlid("jdummy", 3);
+    Ident i = jlid("ji", 4);
+    Ident w4 = jlid("jw4", 8);
+
+    Expr bump = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(i), new LitArg(intL("1"))),
+            List.of(Rep.INT), null),
+        jlb("jw4", 8, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(go, List.of(new VarArg(w4))))));
+    Expr inner = new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(i), new LitArg(intL("0"))),
+            List.of(Rep.INT), null),
+        jlb("jw2", 6, Rep.INT), primAlt(),
+        List.of(
+            new Alt("lit", null, intL("1"), List.of(),
+                new ConE(jCon("N"), List.of(), List.of())),
+            new Alt("default", null, null, List.of(), bump)));
+    Expr goBody = new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(i), new LitArg(intL("10"))),
+            List.of(Rep.INT), null),
+        jlb("jw1", 5, Rep.INT), primAlt(),
+        List.of(
+            new Alt("lit", null, intL("1"), List.of(),
+                new App(j1, List.of(new LitArg(intL("42"))))),
+            new Alt("default", null, null, List.of(), inner)));
+    Bind goBind = new Bind(new Binder(go, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(go, j1),
+            List.of(jlb("ji", 4, Rep.INT)), goBody, List.of(Rep.LIFTED), false));
+    // Real GHC shape: let-no-escape joins, with the self-recursive loop
+    // under a rec binding (non-rec lets hold exactly one bind, V6.5).
+    Expr body = new LetE(true, false, List.of(jExitBind(j1, jlid("jx", 9))),
+        new LetE(true, true, List.of(goBind),
+            new App(go, List.of(new LitArg(intL("0"))))));
+    Bind entry = new Bind(new Binder(run, List.of(Rep.LIFTED), true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(dummy, List.of(Rep.LIFTED), false)),
+            body, List.of(Rep.LIFTED), false));
+    Doc raw = jDoc(entry);
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.m1-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.m1-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.runPasses(raw, List.of(JstgOpt.forName("stream-fold")), ctx);
+    check(outlineJoinRewrites(ctx) == 0, "w28f.m1-foreign-tail-refused");
+    String post = Writer.write(opt);
+    check(!post.contains("sff_jloop"), "w28f.m1-no-worker");
+    check(!post.contains("sff_jcap"), "w28f.m1-no-capture");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.m1-verify-post");
+    } catch (Exception e) {
+      fail("w28f.m1-verify-post", String.valueOf(e));
+      return;
+    }
+    // The un-outlined nest runs to N (tag 0). The miscompile would have
+    // fed N into the exit join and returned K N (tag 1).
+    Object got;
+    try {
+      got = compileAndRunJoinProbe(opt, run);
+    } catch (Exception e) {
+      fail("w28f.m1-run", String.valueOf(e));
+      return;
+    }
+    check(got instanceof Con && ((Con) got).tag() == 0, "w28f.m1-returns-N");
+  }
+
+  /**
+   * M1b: a non-recursive no-escape closure jumping to the exit join is not
+   * a loop ({@code selfCalls == 0}) and must never outline.
+   */
+  private static void m1NonRecursiveRefused() throws Exception {
+    Ident j1 = jlid("hj1", 11);
+    Ident h = jlid("hh", 12);
+    Ident run = jgid("runH");
+    Ident dummy = jlid("hdummy", 13);
+    Ident i = jlid("hi", 14);
+    // h is not self-recursive, so its free list names only the exit join
+    // and both lets are non-rec let-no-escape joins (real GHC shape).
+    Bind hBind = new Bind(new Binder(h, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(j1),
+            List.of(jlb("hi", 14, Rep.INT)),
+            new App(j1, List.of(new VarArg(i))), List.of(Rep.LIFTED), false));
+    Expr body = new LetE(true, false, List.of(jExitBind(j1, jlid("hx", 15))),
+        new LetE(true, false, List.of(hBind),
+            new App(h, List.of(new LitArg(intL("0"))))));
+    Bind entry = new Bind(new Binder(run, List.of(Rep.LIFTED), true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(dummy, List.of(Rep.LIFTED), false)),
+            body, List.of(Rep.LIFTED), false));
+    Doc raw = jDoc(entry);
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.m1nonrec-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.m1nonrec-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.runPasses(raw, List.of(JstgOpt.forName("stream-fold")), ctx);
+    check(outlineJoinRewrites(ctx) == 0, "w28f.m1nonrec-refused");
+    check(!Writer.write(opt).contains("sff_jloop"), "w28f.m1nonrec-no-worker");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.m1nonrec-verify-post");
+    } catch (Exception e) {
+      fail("w28f.m1nonrec-verify-post", String.valueOf(e));
+    }
+  }
+
+  /**
+   * M2: a self-recursive loop referencing an enclosing 2-arg no-escape join
+   * must refuse outlining rather than capture the join as an
+   * {@code sff_jcap_*} value parameter.
+   */
+  private static void m2EnclosingJoinRefused() throws Exception {
+    Ident j1 = jlid("kj1", 21);
+    Ident k = jlid("kk", 22);
+    Ident go = jlid("kgo", 23);
+    Ident run = jgid("runK");
+    Ident dummy = jlid("kdummy", 24);
+    Ident i = jlid("ki", 25);
+    Ident v = jlid("kv", 26);
+    Ident w4 = jlid("kw4", 28);
+    // k a b = a +# b (2 args: not a JoinExit, but an enclosing noEscape join).
+    Bind kBind = new Bind(new Binder(k, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(),
+            List.of(jlb("ka", 29, Rep.INT), jlb("kb", 30, Rep.INT)),
+            new OpE(primop("+#"),
+                List.of(new VarArg(jlid("ka", 29)), new VarArg(jlid("kb", 30))),
+                List.of(Rep.INT), null),
+            List.of(Rep.INT), false));
+    Expr bump = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(i), new LitArg(intL("1"))),
+            List.of(Rep.INT), null),
+        jlb("kw4", 28, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(go, List.of(new VarArg(w4))))));
+    Expr arms = new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(i), new LitArg(intL("10"))),
+            List.of(Rep.INT), null),
+        jlb("kw1", 27, Rep.INT), primAlt(),
+        List.of(
+            new Alt("lit", null, intL("1"), List.of(),
+                new App(j1, List.of(new VarArg(v)))),
+            new Alt("default", null, null, List.of(), bump)));
+    Expr goBody = new CaseE(new App(k, List.of(new VarArg(i), new LitArg(intL("42")))),
+        jlb("kv", 26, Rep.INT), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), arms)));
+    Bind goBind = new Bind(new Binder(go, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(go, j1, k),
+            List.of(jlb("ki", 25, Rep.INT)), goBody, List.of(Rep.LIFTED), false));
+    // Real GHC shape: nested let-no-escape joins (j1 strict 1-arg exit,
+    // k 2-arg join, go self-recursive loop under a rec binding).
+    Expr body = new LetE(true, false, List.of(jExitBind(j1, jlid("kx", 31))),
+        new LetE(true, false, List.of(kBind),
+            new LetE(true, true, List.of(goBind),
+                new App(go, List.of(new LitArg(intL("0")))))));
+    Bind entry = new Bind(new Binder(run, List.of(Rep.LIFTED), true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(dummy, List.of(Rep.LIFTED), false)),
+            body, List.of(Rep.LIFTED), false));
+    Doc raw = jDoc(entry);
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.m2-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.m2-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.runPasses(raw, List.of(JstgOpt.forName("stream-fold")), ctx);
+    check(outlineJoinRewrites(ctx) == 0, "w28f.m2-enclosing-join-refused");
+    String post = Writer.write(opt);
+    check(!post.contains("sff_jcap"), "w28f.m2-no-jcap");
+    check(!post.contains("sff_jloop"), "w28f.m2-no-worker");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.m2-verify-post");
+    } catch (Exception e) {
+      fail("w28f.m2-verify-post", String.valueOf(e));
+    }
+  }
+
+  /**
+   * Compile one join-probe doc with no further optimization, link the named
+   * entry ({@code lifted -> lifted}), and run it on {@code Nil} over the
+   * RTS dispatch path.
+   */
+  private static Object compileAndRunJoinProbe(Doc opt, Ident entry) throws Exception {
+    Path json = Files.createTempDirectory("w28f-joinprobe-").resolve(JM + ".jstg.json");
+    Files.writeString(json, Writer.write(opt));
+    Path jar = json.resolveSibling("joinprobe.jar");
+    int status = Main.run(new String[] {"--opt-jstg=none", "--jar", jar.toString(),
+        "--boot-docs", bootDocsDir.toString(), json.toString()});
+    check(status == 0, "w28f.m1-compile");
+    if (status != 0) {
+      throw new IllegalStateException("join probe compile failed");
+    }
+    Map<String, byte[]> files;
+    try {
+      files = withBoot(jarEntries(jar), bootJarPath);
+    } catch (Exception e) {
+      fail("w28f.m1-jar", String.valueOf(e));
+      throw e;
+    }
+    for (Map.Entry<String, byte[]> e : files.entrySet()) {
+      if (!e.getKey().endsWith(".class") || !e.getKey().contains(JM)) {
+        continue;
+      }
+      String name = e.getKey().substring(0, e.getKey().length() - ".class".length());
+      try {
+        new Loader(Map.of(name, e.getValue())).verify(name, name);
+      } catch (Exception ex) {
+        fail("w28f.m1-loader-verify", String.valueOf(ex));
+        throw ex;
+      }
+    }
+    ok("w28f.m1-loader-verify");
+    Info info = new Linker(files).link(JM, entry.name(), 1,
+        List.of("lifted"), List.of("lifted"));
+    ok("w28f.m1-link");
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+    if (!f.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = nil();
+    f.next = info;
+    int st = Dispatcher.run(f);
+    while (st == Abi.YIELD) {
+      st = Dispatcher.run(f);
+    }
+    if (st != Abi.DONE) {
+      throw new IllegalStateException("expected DONE, got " + st + " fault=" + f.faultMessage());
+    }
+    return f.r[0];
   }
 }
 

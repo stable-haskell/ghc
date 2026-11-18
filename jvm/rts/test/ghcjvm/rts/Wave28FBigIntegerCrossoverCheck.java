@@ -505,7 +505,86 @@ public final class Wave28FBigIntegerCrossoverCheck {
     powModCrossover();
     integerModSigns();
     showCrossover();
+    divQuot1e19Boundary();
+    showBoundarySweep();
     arithShowMicrobench();
     System.out.println("Wave28FBigIntegerCrossoverCheck ok checks=" + checks);
+  }
+
+  /** Unsigned 64-bit view of a {@code long} bit pattern. */
+  private static BigInteger u(long v) {
+    return new BigInteger(Long.toUnsignedString(v));
+  }
+
+  /**
+   * Wave 28F closure: {@code divQuot1e19} boundary + randomized differential
+   * against the {@link BigInteger} oracle {@code (hi * 2^64 + lo) / 10^19}.
+   * Covers the hairline corner ({@code hi} near {@code 10^19}, which takes
+   * the exact {@code quot128} path) and 10,000 deterministic random pairs.
+   */
+  private static void divQuot1e19Boundary() {
+    BigInteger d = BigInteger.TEN.pow(19);
+    long dh = Long.parseUnsignedLong("10000000000000000000");
+    long[] his = {0L, 1L, 5_000_000_000_000_000_000L, dh - 2, dh - 1};
+    long[] los = {0L, 1L, dh - 1, dh, dh + 1, Long.MAX_VALUE, Long.MIN_VALUE, -1L};
+    for (long hi : his) {
+      for (long lo : los) {
+        BigInteger n = u(hi).shiftLeft(64).or(u(lo));
+        long want = n.divide(d).longValue();
+        check("divq-" + Long.toUnsignedString(hi) + "-" + Long.toUnsignedString(lo),
+            BigNatOps.divQuot1e19(hi, lo) == want);
+      }
+    }
+    Random r = new Random(0x28F19L);
+    for (int t = 0; t < 10000; t++) {
+      long hi = (t & 1) == 0
+          ? r.nextLong() >>> 1
+          : Long.remainderUnsigned(r.nextLong(), dh);
+      if (Long.compareUnsigned(hi, dh) >= 0) {
+        throw new AssertionError("random hi out of range");
+      }
+      long lo = r.nextLong();
+      BigInteger n = u(hi).shiftLeft(64).or(u(lo));
+      long want = n.divide(d).longValue();
+      if (BigNatOps.divQuot1e19(hi, lo) != want) {
+        throw new AssertionError("divQuot1e19 mismatch at hi="
+            + Long.toUnsignedString(hi) + " lo=" + Long.toUnsignedString(lo));
+      }
+    }
+    check("divq-random10000", true);
+  }
+
+  private static void checkShow(String name, BigInteger v) {
+    byte[] got = BigNatOps.integerToStringBytes(conInteger(v), Integer.MAX_VALUE);
+    byte[] want = v.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    check(name + "-bytes", got != null && java.util.Arrays.equals(got, want));
+  }
+
+  /**
+   * Wave 28F closure: {@code decimalBytesBase}/{@code integerShow} boundary
+   * sweep, exact against {@link BigInteger#toString}. Covers 1..256 limbs,
+   * all-ones limbs, MSB-only top limbs, exact powers {@code 10^(19k)} and
+   * their neighbors (19-digit chunk zero-padding), and the 257/300-limb
+   * crossover shapes above the 256-limb cache cap.
+   */
+  private static void showBoundarySweep() {
+    Random r = new Random(0x28F1BL);
+    for (int n = 1; n <= 256; n++) {
+      checkShow("show-limbs" + n, randLimbs(r, n));
+    }
+    for (int n : new int[] {1, 2, 3, 4, 31, 32, 64, 128, 256}) {
+      checkShow("show-ones" + n, BigInteger.ONE.shiftLeft(64 * n).subtract(BigInteger.ONE));
+    }
+    for (int n : new int[] {2, 32, 64, 256}) {
+      checkShow("show-msb" + n, BigInteger.ONE.shiftLeft(64 * (n - 1) + 63));
+    }
+    for (int k = 1; k <= 14; k++) {
+      BigInteger p = BigInteger.TEN.pow(19 * k);
+      checkShow("show-pow" + k + "-m1", p.subtract(BigInteger.ONE));
+      checkShow("show-pow" + k, p);
+      checkShow("show-pow" + k + "-p1", p.add(BigInteger.ONE));
+    }
+    checkShow("show-257", randLimbs(new Random(0x28F1CL), 257));
+    checkShow("show-300", randLimbs(new Random(0x28F1DL), 300));
   }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.ref.WeakReference;
 import java.math.BigInteger;
 import java.util.Arrays;
 
@@ -154,12 +155,12 @@ public final class BigNatOps {
 
   /**
    * W28F: tiny 4-slot thread-local {@code (ByteArray identity -> BigInteger)}
-   * conversion ring for the {@code >= 32}-limb {@link BigInteger} crossover
-   * legs ({@code integerMul}/{@code integerMod}/{@code integerQuot}/
-   * {@code integerRem} via {@code bigNatMul}/{@code bigNatSqr}/
-   * {@code bigNatQuot}/{@code bigNatRem}/{@code bigNatQuotRem}, whose GHC
-   * {@code IP}/{@code IN} {@code ByteArray#} payloads are frozen and
-   * immutable after construction — never on mutable
+   * conversion ring for the {@code [32, 256]}-limb {@link BigInteger}
+   * crossover legs ({@code integerMul}/{@code integerMod}/
+   * {@code integerQuot}/{@code integerRem} via {@code bigNatMul}/
+   * {@code bigNatSqr}/{@code bigNatQuot}/{@code bigNatRem}/
+   * {@code bigNatQuotRem}, whose GHC {@code IP}/{@code IN} {@code ByteArray#}
+   * payloads are frozen and immutable after construction — never on mutable
    * {@code MutableByteArray#} paths). Clock eviction keeps the hot entry
    * (e.g. the {@code arithKernel} modulus, identical across all 32 rounds:
    * 32 conversions become 1) while single-use dividends cycle through.
@@ -169,13 +170,34 @@ public final class BigNatOps {
    * with a content mismatch — e.g. a thawed alias written after caching,
    * which is undefined use of a frozen payload — safely recomputes).
    * Pure Java, per-thread (no locks, no cross-thread visibility issues),
-   * bounded (4 entries per thread).
+   * bounded (4 entries per thread, each at most 256 limbs).
+   *
+   * <p>INV-HEAP-002: this cache is a non-semantic administrative root, not a
+   * Haskell reachability root. Slot keys are {@link WeakReference}s to the
+   * guest {@link ByteArray}, so a cached entry never extends the lifetime
+   * of a guest payload and never perturbs {@code mkWeak#} finalizers: once
+   * the guest array is otherwise unreachable, the slot clears and is reused.
+   * Hits additionally revalidate the full magnitude snapshot, so even a
+   * live-but-mutated alias (undefined use of a frozen payload) safely
+   * recomputes instead of returning a stale value.
    */
   private static final int CONV_CACHE_MIN_LIMBS = 32;
+  /**
+   * M4: upper limb cap for {@code ConvCache} retention. 64-limb
+   * {@code arithKernel} shapes (4096 bits) are the widest hot path; wider
+   * sentinels (e.g. the 16,385-limb {@code sentinel-t22671} shape) must
+   * never be retained, since one slot would pin three objects of the
+   * operand's size per thread indefinitely.
+   */
+  private static final int CONV_CACHE_MAX_LIMBS = 256;
   private static final int CONV_CACHE_SLOTS = 4;
 
   private static final class ConvCache {
-    final ByteArray[] keys = new ByteArray[CONV_CACHE_SLOTS];
+    // Generic array creation is unchecked (and raw): the array never escapes
+    // this private cache, and every element stored is a WeakReference
+    // created at the typed store sites below.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    final WeakReference<ByteArray>[] keys = new WeakReference[CONV_CACHE_SLOTS];
     final BigInteger[] vals = new BigInteger[CONV_CACHE_SLOTS];
     final byte[][] mags = new byte[CONV_CACHE_SLOTS][];
     final boolean[] ref = new boolean[CONV_CACHE_SLOTS];
@@ -187,12 +209,40 @@ public final class BigNatOps {
 
   /** Clock-hand victim selection: hot (referenced) entries survive. */
   private static void convCacheStore(ByteArray a, BigInteger v, byte[] mag) {
+    int n = mag.length >>> 3;
+    if (n < CONV_CACHE_MIN_LIMBS || n > CONV_CACHE_MAX_LIMBS) {
+      return;
+    }
     ConvCache c = CONV_CACHE.get();
+    // Refresh the matching or cleared slot in place: lookup stops at the
+    // first identity match, so leaving a stale slot for the same carrier
+    // ahead of a fresh one would shadow the fresh entry forever.
+    int cleared = -1;
+    for (int s = 0; s < CONV_CACHE_SLOTS; s++) {
+      WeakReference<ByteArray> r = c.keys[s];
+      ByteArray k = r == null ? null : r.get();
+      if (k == a) {
+        c.vals[s] = v;
+        c.mags[s] = mag;
+        c.ref[s] = true;
+        return;
+      }
+      if (k == null && cleared < 0) {
+        cleared = s;
+      }
+    }
+    if (cleared >= 0) {
+      c.keys[cleared] = new WeakReference<>(a);
+      c.vals[cleared] = v;
+      c.mags[cleared] = mag;
+      c.ref[cleared] = false;
+      return;
+    }
     for (int s = 0; s < CONV_CACHE_SLOTS; s++) {
       int i = c.hand;
       c.hand = (c.hand + 1) & (CONV_CACHE_SLOTS - 1);
-      if (c.keys[i] == null || !c.ref[i]) {
-        c.keys[i] = a;
+      if (!c.ref[i]) {
+        c.keys[i] = new WeakReference<>(a);
         c.vals[i] = v;
         c.mags[i] = mag;
         c.ref[i] = false;
@@ -202,7 +252,7 @@ public final class BigNatOps {
     }
     int i = c.hand;
     c.hand = (c.hand + 1) & (CONV_CACHE_SLOTS - 1);
-    c.keys[i] = a;
+    c.keys[i] = new WeakReference<>(a);
     c.vals[i] = v;
     c.mags[i] = mag;
     c.ref[i] = false;
@@ -212,7 +262,8 @@ public final class BigNatOps {
   private static BigInteger convCacheLookup(ByteArray a, int n) {
     ConvCache c = CONV_CACHE.get();
     for (int i = 0; i < CONV_CACHE_SLOTS; i++) {
-      if (c.keys[i] == a) {
+      WeakReference<ByteArray> r = c.keys[i];
+      if (r != null && r.get() == a) {
         BigInteger v = c.vals[i];
         byte[] mag = c.mags[i];
         if (v != null && mag != null && magMatches(a, mag, n)) {
@@ -289,7 +340,7 @@ public final class BigNatOps {
     if (n == 0) {
       return BigInteger.ZERO;
     }
-    if (n >= CONV_CACHE_MIN_LIMBS) {
+    if (n >= CONV_CACHE_MIN_LIMBS && n <= CONV_CACHE_MAX_LIMBS) {
       BigInteger hit = convCacheLookup(a, n);
       if (hit != null) {
         return hit;
@@ -325,7 +376,7 @@ public final class BigNatOps {
       }
     }
     BigInteger v = new BigInteger(1, be);
-    if (n >= CONV_CACHE_MIN_LIMBS) {
+    if (n >= CONV_CACHE_MIN_LIMBS && n <= CONV_CACHE_MAX_LIMBS) {
       // The constructor copies into its own int[] magnitude, so retaining
       // the canonical bytes as the validation snapshot is safe.
       convCacheStore(a, v, be);
@@ -375,7 +426,11 @@ public final class BigNatOps {
       limbs[i] = w;
     }
     ByteArray out = ByteArray.wrapWords(limbs, n << 3);
-    if (n >= CONV_CACHE_MIN_LIMBS) {
+    // V1: only strictly positive values in the [32, 256]-limb window are
+    // cached (negatives throw above; zero returns early). Out-of-range
+    // shapes skip the snapshot allocation entirely.
+    if (v.signum() > 0 && n >= CONV_CACHE_MIN_LIMBS
+        && n <= CONV_CACHE_MAX_LIMBS) {
       // Record (fresh carrier -> value) so the very next toBigInteger on
       // this carrier (e.g. the next arithKernel round's square) validates
       // in O(1) with zero allocation and zero BigInteger construction.
@@ -8622,10 +8677,12 @@ public final class BigNatOps {
    * ({@code 10^19 = 2^19 * 5^19}), so with {@code m} below,
    * {@code (N * m) >> 127} is {@code N / 10^19} or exactly one over, for
    * every {@code 0 <= N < 10^19 * 2^64}: writing {@code m = 2^127/d +
-   * e} ({@code 0 < e <= 1}), {@code (N*m)>>127 = N/d + N*e/2^127} with
-   * {@code 0 <= N*e/2^127 < 1.09}, so flooring lands on {@code q} or
-   * {@code q+1}. One unsigned-128 correction ({@code r = N - q*d})
-   * settles it exactly.
+   * e}, the true excess is {@code e = 17014118346046923174 * 10^19 -
+   * 2^127 ≈ 0.8313 * 10^19}, i.e. {@code e / 10^19 ≈ 0.8313}, giving
+   * {@code (N*m)>>127 = N/d + N*e/2^127} with {@code 0 <= N*e/2^127 <
+   * 0.902 < 1}, so flooring lands on {@code q} or {@code q+1} (and the
+   * {@code q+1} leg below is unreachable). One unsigned-128 correction
+   * ({@code r = N - q*d}) settles it exactly.
    */
   private static final long RECIP_1E19 = 0xec1e4a7db69561a6L; // ceil(2^127 / 10^19)
 
@@ -8641,8 +8698,9 @@ public final class BigNatOps {
    * hardware {@link Math#unsignedMultiplyHigh} multiplies, ~20ns vs
    * ~90ns for the normalized {@link #quot128} path). The hairline corner
    * ({@code hi} within a few units of {@code 10^19}, where the 65-bit
-   * estimate could wrap) takes the exact {@code quot128} path; it is
-   * unreachable for genuine remainders.
+   * estimate could wrap — {@code hi = 10^19 - 1} reaches the
+   * {@code p1hi >= 2^63 - 1} guard) takes the exact {@code quot128} path,
+   * which is exact there, so correctness is unaffected.
    */
   static long divQuot1e19(long hi, long lo) {
     if (hi == 0L) {
