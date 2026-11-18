@@ -44,6 +44,20 @@ import java.util.function.Consumer;
  * dedicated {@code Fiber} seam and stays out of scope: the linear path is one
  * {@code System.arraycopy} per lane, which is the minimum the current
  * {@code Fiber} API admits.
+ *
+ * <p>Slice 3 causal contract (S5): a captured slice provably never holds a
+ * live {@code ThunkUpdate} frame — the capture scan rejects {@code
+ * ThunkUpdate} (and other mutable/structural frames) above the matching
+ * prompt, so a captured slice carries zero causal entries and {@code
+ * frameRsp} monotonicity has nothing to rebase. Outer entries below the
+ * prompt stay on the fiber untouched: detach drops only slots above the
+ * prompt and truncates causal state to the new top (never touching entries
+ * at or below it). Restore re-attaches causal edges for any update frames
+ * in the replayed slice via {@code Fiber.attachCausalForRestoredSlice}
+ * (bottom-up, strictly increasing {@code frameRsp}); pure slices no-op
+ * there exactly. Rejection preserves the full outer causal stack —
+ * {@code captureBarrierAboveUpdates} in {@code
+ * WaveCasSlice3CausalJfrCheck} pins that behavior.
  */
 public final class ContinuationCapture {
   /** A target guard, not a portable native result for an invalid capture. */

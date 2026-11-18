@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -294,14 +298,64 @@ public final class WaveCasSlice3CausalJfrCheck {
         explicit.kind == namedFun.kind && explicit.name.equals(namedFun.name)
             && explicit.code == namedFun.code,
         "not preserved");
+    check("zeroByte: withLexicalCostCenterId preserves geometry",
+        explicit.wordArgs == namedFun.wordArgs && explicit.refArgs == namedFun.refArgs
+            && explicit.formalArity == namedFun.formalArity
+            && explicit.wordSlots == namedFun.wordSlots
+            && explicit.refSlots == namedFun.refSlots && explicit.tag == namedFun.tag,
+        "geometry diverged");
+    boolean refusedUpdate = false;
+    try {
+      ThunkUpdate.frame().withLexicalCostCenterId(123L);
+    } catch (IllegalStateException expected) {
+      refusedUpdate = true;
+    }
+    check("zeroByte: withLexicalCostCenterId refuses <update> singleton", refusedUpdate,
+        "copied a shared frame");
+    boolean refusedCatch = false;
+    try {
+      CatchFrame.frame().withLexicalCostCenterId(123L);
+    } catch (IllegalStateException expected) {
+      refusedCatch = true;
+    }
+    check("zeroByte: withLexicalCostCenterId refuses <catch> singleton", refusedCatch,
+        "copied a shared frame");
     check("zeroByte: withLexicalCostCenterId same id returns this",
         namedFun.withLexicalCostCenterId(namedFun.lexicalCostCenterId) == namedFun, "copied");
   }
 
   // ------------------------------------------------------------------- 2. gate
 
+  private static void symbolCapProbe() {
+    // S4: the symbol dictionary stays bounded for long-lived sessions.
+    CausalJfrTelemetry.clearSymbolsForTest();
+    for (long i = 1; i <= 70_000; i++) {
+      CausalJfrTelemetry.registerSymbol(i, "u", "M", "b", "S", "H");
+    }
+    check("symbols: capped at MAX_SYMBOL_ENTRIES",
+        CausalJfrTelemetry.registeredSymbolCount()
+            == CausalJfrTelemetry.MAX_SYMBOL_ENTRIES,
+        "size=" + CausalJfrTelemetry.registeredSymbolCount());
+    CausalJfrTelemetry.registerSymbol(0xdeadbeefL, "u", "M", "b", "S", "H");
+    check("symbols: full map skips insertion",
+        CausalJfrTelemetry.registeredSymbolCount()
+            == CausalJfrTelemetry.MAX_SYMBOL_ENTRIES,
+        "size=" + CausalJfrTelemetry.registeredSymbolCount());
+    CausalJfrTelemetry.noteInfo(
+        Info.thunk(new ValueBlock(conBox(1), "Test.capped"), 0, "Test.capped"));
+    check("symbols: noteInfo skips when full",
+        CausalJfrTelemetry.registeredSymbolCount()
+            == CausalJfrTelemetry.MAX_SYMBOL_ENTRIES,
+        "size=" + CausalJfrTelemetry.registeredSymbolCount());
+    CausalJfrTelemetry.clearSymbolsForTest();
+    check("symbols: cleared for isolation",
+        CausalJfrTelemetry.registeredSymbolCount() == 0, "not cleared");
+  }
+
   private static void telemetryGate() {
     check("gate: disabled by default", !CausalJfrTelemetry.isEnabled(), "enabled at startup");
+    check("gate: fast gate agrees while stable",
+        CausalJfrTelemetry.isEnabledFast() == CausalJfrTelemetry.isEnabled(), "diverged");
     check("gate: no limit by default", CausalJfrTelemetry.getMaxAllowedThunkDepth() == 0,
         "max=" + CausalJfrTelemetry.getMaxAllowedThunkDepth());
     check("gate: method handle available", CausalJfrTelemetry.mhCausal() != null, "null");
@@ -387,7 +441,9 @@ public final class WaveCasSlice3CausalJfrCheck {
     lazyHandler = new CatchHandler("Test.lazyCatch", resultSentinel);
     check("oracle: catch installed",
         CatchFrame.push(f, lazyHandler.entry(), Abi.UNMASKED), "reserve failed");
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     f.next = new EnterThunk(lazyThunks[ORACLE_DEPTH], "Test.lazyEnter").entry();
     int st = Dispatcher.run(f);
     check("oracle: lazy run completes via handler", st == Abi.DONE,
@@ -405,27 +461,34 @@ public final class WaveCasSlice3CausalJfrCheck {
   }
 
   private static void lazyReforceClean() {
-    // The over-limit link was reverted to UNEVALUATED: forcing it again on a
-    // fresh fiber re-runs the (short-enough-here) chain to the leaf value.
+    // S6: the SPACE_LEAK unwind reverts (never publishRaise's), so no link
+    // is poisoned and no blackhole stays wedged: every link must read
+    // owner-free after the abort.
+    for (int k = 1; k <= ORACLE_DEPTH; k++) {
+      if (lazyThunks[k].blackholeOwner() != null) {
+        check("reforce: link " + k + " owner-free after abort", false,
+            "owner=" + lazyThunks[k].blackholeOwner());
+        return;
+      }
+    }
+    check("reforce: no link wedged after abort", true, "");
+    // Re-forcing at a higher limit re-runs the chain cleanly to the leaf
+    // (S6 re-runnability; emits no new leak event, keeping the JFR count).
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_DEPTH);
     Thunk aborted = lazyThunks[ORACLE_DEPTH - ORACLE_LIMIT];
     Fiber g = newFiber();
     g.pushInfo(Stop.frame(0, 1));
+    // Consumer context, set directly (see lazySpaceLeakOracle).
+    g.currentCostCenterId = consumerCc;
     g.next = new EnterThunk(aborted, "Test.reforce").entry();
     int st = Dispatcher.run(g);
     check("reforce: aborted thunk re-forces cleanly", st == Abi.DONE,
         "st=" + st + " fault=" + g.faultMessage());
-    // A publishRaise'd link re-raises the same deterministic failure.
-    Fiber h = newFiber();
-    h.pushInfo(Stop.frame(0, 1));
-    CatchHandler raised = new CatchHandler("Test.reraiseCatch", resultSentinel);
-    check("reforce: catch installed",
-        CatchFrame.push(h, raised.entry(), Abi.UNMASKED), "reserve failed");
-    h.next = new EnterThunk(lazyThunks[ORACLE_DEPTH], "Test.reraiseEnter").entry();
-    int sth = Dispatcher.run(h);
-    check("reforce: published link re-raises deterministically", sth == Abi.DONE,
-        "st=" + sth + " fault=" + h.faultMessage());
-    check("reforce: re-raise carries space-leak payload",
-        lazyAbortPayload.equals(raised.seen), "seen=" + raised.seen);
+    check("reforce: leaf value delivered", g.r[0] == lazyThunks[1].payload(),
+        "r0=" + g.r[0]);
+    check("reforce: depth clean after re-force", g.activeThunkUpdateDepth == 0,
+        "depth=" + g.activeThunkUpdateDepth);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_LIMIT);
   }
 
   // ------------------------------------------------------- 4. strict oracle
@@ -440,7 +503,9 @@ public final class WaveCasSlice3CausalJfrCheck {
 
   private static void strictFoldPrimeOracle() {
     Fiber f = newFiber();
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     strictAccumulator = 0;
     strictMaxDepthSeen = 0;
     for (int i = 1; i <= 1000; i++) {
@@ -495,7 +560,9 @@ public final class WaveCasSlice3CausalJfrCheck {
     CausalJfrTelemetry.registerSymbol(
         attrProducerCc, "base", "Data.List", "scanl", "Data/List.hs:201:3", "H_mstg:77aa");
     Fiber f = newFiber();
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     int st = p.enter(f);
     check("attr: claim continues", st == Abi.CONTINUE, "st=" + st);
     st = p.info.code.run(0, f);
@@ -524,7 +591,9 @@ public final class WaveCasSlice3CausalJfrCheck {
     CatchHandler handler = new CatchHandler("Test.catch12", conBox(999));
     check("sync: catch installed",
         CatchFrame.push(f, handler.entry(), Abi.UNMASKED), "reserve failed");
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     f.next = new EnterThunk(ts[12], "Test.enter12").entry();
     int st = Dispatcher.run(f);
     check("sync: twelve nested updates unwind to handler", st == Abi.DONE,
@@ -553,7 +622,9 @@ public final class WaveCasSlice3CausalJfrCheck {
     CatchHandler handler = new CatchHandler("Test.asyncCatch", conBox(998));
     check("async: catch installed",
         CatchFrame.push(f, handler.entry(), Abi.UNMASKED), "reserve failed");
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     for (int k = 1; k <= 5; k++) {
       int st = ts[k].enter(f);
       if (st != Abi.CONTINUE) {
@@ -585,7 +656,9 @@ public final class WaveCasSlice3CausalJfrCheck {
     Thunk b = new Thunk(new ForceNext(c, PRODUCER_NAME).entry());
     Thunk a = new Thunk(new ForceNext(b, PRODUCER_NAME).entry());
     Fiber f = newFiber();
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     check("death: claim a continues", a.enter(f) == Abi.CONTINUE, "no");
     check("death: claim b continues", b.enter(f) == Abi.CONTINUE, "no");
     check("death: claim c continues", c.enter(f) == Abi.CONTINUE, "no");
@@ -616,7 +689,9 @@ public final class WaveCasSlice3CausalJfrCheck {
       ts[k] = new Thunk(new ValueBlock(conBox(200 + k), PRODUCER_NAME).entry());
     }
     Fiber f = newFiber();
-    CausalJfrTelemetry.onFunctionEnter(f, consumerInfo);
+    // Consumer context, set directly: no codegen entry hook exists
+    // (onFunctionEnter was removed as unwired dead code in S5).
+    f.currentCostCenterId = consumerCc;
     for (int k = 1; k <= 5; k++) {
       if (ts[k].enter(f) != Abi.CONTINUE) {
         check("prompt: claim " + k + " continues", false, "enter failed");
@@ -703,6 +778,11 @@ public final class WaveCasSlice3CausalJfrCheck {
   }
 
   private static void causalSliceRoundTrip() {
+    // S5: exercises the single live re-attach path — detachTopSlice
+    // truncation plus restoreTopSlice re-attach — instead of the removed
+    // capture/restore slice helpers. Detaching a slice with live updates
+    // drains the causal depth; restoring the identical raw slice rebuilds
+    // it with strictly increasing frameRsps, and every entry completes.
     Thunk[] ts = new Thunk[6];
     for (int k = 1; k <= 5; k++) {
       ts[k] = new Thunk(new ValueBlock(conBox(300 + k), PRODUCER_NAME).entry());
@@ -715,28 +795,28 @@ public final class WaveCasSlice3CausalJfrCheck {
       }
     }
     int topAbs = f.stackDepthRefs();
-    Fiber.CausalSlice slice = f.captureCausalSlice(0, topAbs);
-    check("slice: five entries captured", slice.size() == 5, "size=" + slice.size());
-    // Simulate a detach: drop the five pairs raw, exactly like a bulk drop.
-    for (int k = 0; k < 10; k++) {
-      f.popR();
+    check("slice: five updates live", f.activeThunkUpdateDepth == 5,
+        "depth=" + f.activeThunkUpdateDepth);
+    // Snapshot the raw top slice (update frames carry no word slots).
+    Fiber.StackView view = f.exportForClone();
+    if (view.rsp < 10) {
+      check("slice: ten ref slots live", false, "rsp=" + view.rsp);
+      return;
     }
+    Object[] rsCopy = Arrays.copyOfRange(view.rs, view.rsp - 10, view.rsp);
+    f.detachTopSlice(f.depthWords(), f.depthRefs(), 0, 10);
     check("slice: detach drains depth", f.activeThunkUpdateDepth == 0,
         "depth=" + f.activeThunkUpdateDepth);
     long before = f.currentCostCenterId;
     check("slice: detach restores outer context", before == 0L, "cc=" + before);
-    // Re-push identical frames, then re-attach the slice at the same base.
-    for (int k = 1; k <= 5; k++) {
-      if (!f.reserve(0, 2)) {
-        check("slice: re-push " + k + " reserved", false, "reserve failed");
-        return;
-      }
-      f.pushR(ts[k]);
-      f.pushInfo(ThunkUpdate.frame());
-    }
-    check("slice: re-push rebuilds stack", f.stackDepthRefs() == topAbs,
+    check("slice: detach drops ten slots", f.stackDepthRefs() == topAbs - 10,
         "rsp=" + f.stackDepthRefs());
-    f.restoreCausalSlice(slice, 0);
+    if (!f.restoreTopSlice(new long[0], rsCopy, 5, -1, 0L)) {
+      check("slice: restore reserved", false, "reserve failed");
+      return;
+    }
+    check("slice: restore rebuilds stack", f.stackDepthRefs() == topAbs,
+        "rsp=" + f.stackDepthRefs());
     check("slice: restore rebuilds depth", f.activeThunkUpdateDepth == 5,
         "depth=" + f.activeThunkUpdateDepth);
     check("slice: restore rebuilds context", f.currentCostCenterId == producerCc,
@@ -857,11 +937,497 @@ public final class WaveCasSlice3CausalJfrCheck {
     }
   }
 
+  // --------------------------------------- 10. disabled zero-allocation
+
+  /** Drive one claim/body/update cycle directly (no dispatcher). */
+  private static void forceOne(Thunk t, Fiber f) {
+    int st = t.enter(f);
+    if (st != Abi.CONTINUE) {
+      throw new IllegalStateException("enter st=" + st);
+    }
+    st = t.info.code.run(0, f);
+    if (st != Abi.RETURN) {
+      throw new IllegalStateException("body st=" + st);
+    }
+    st = ThunkUpdate.frame().code.run(0, f);
+    if (st != Abi.RETURN) {
+      throw new IllegalStateException("update st=" + st);
+    }
+  }
+
+  private static void zeroAllocDisabledProbe() {
+    // M2: with causal JFR disabled the update path allocates nothing —
+    // peek returns the UNTRACKED singleton and the gated hot sites never
+    // call into the telemetry.
+    boolean wasEnabled = CausalJfrTelemetry.isEnabled();
+    int wasMax = CausalJfrTelemetry.getMaxAllowedThunkDepth();
+    CausalJfrTelemetry.setEnabled(false);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(0);
+    try {
+      Fiber f = newFiber();
+      check("zeroAlloc: peek returns UNTRACKED while disabled",
+          CausalJfrTelemetry.peekForceAttribution(f)
+              == CausalJfrTelemetry.ForceAttribution.UNTRACKED,
+          "allocated");
+      check("zeroAlloc: complete ignores UNTRACKED",
+          runCompleteUntracked(f), "threw");
+      int n = 10_000;
+      Thunk[] warm = new Thunk[n];
+      for (int i = 0; i < n; i++) {
+        warm[i] = new Thunk(new ValueBlock(conBox(i), "Test.zeroAlloc").entry());
+      }
+      for (Thunk t : warm) {
+        forceOne(t, f);
+      }
+      check("zeroAlloc: warmup drains depth", f.activeThunkUpdateDepth == 0,
+          "depth=" + f.activeThunkUpdateDepth);
+      com.sun.management.ThreadMXBean mx =
+          (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+      if (!mx.isThreadAllocatedMemorySupported()) {
+        check("zeroAlloc: allocation accounting supported", false, "unsupported");
+        return;
+      }
+      if (!mx.isThreadAllocatedMemoryEnabled()) {
+        mx.setThreadAllocatedMemoryEnabled(true);
+      }
+      // Min-of-3 rounds: VM settling noise (deopt reallocation after the
+      // MutableCallSite swap, tiered-compile overlap) is one-sided — it can
+      // only add bytes. A min of exactly 0 proves the steady-state path
+      // allocates nothing; a genuine per-thunk allocation (tens of KB per
+      // round) could never hide in the min.
+      long tid = Thread.currentThread().threadId();
+      long best = Long.MAX_VALUE;
+      for (int round = 0; round < 3; round++) {
+        Thunk[] probe = new Thunk[n];
+        for (int i = 0; i < n; i++) {
+          probe[i] = new Thunk(new ValueBlock(conBox(i - n), "Test.zeroAlloc").entry());
+        }
+        long before = mx.getThreadAllocatedBytes(tid);
+        for (Thunk t : probe) {
+          forceOne(t, f);
+        }
+        long after = mx.getThreadAllocatedBytes(tid);
+        best = Math.min(best, after - before);
+      }
+      check("zeroAlloc: disabled force+update allocates 0 B/thunk", best == 0,
+          "min delta=" + best + "B over " + n + " thunks");
+      check("zeroAlloc: rounds drain depth", f.activeThunkUpdateDepth == 0,
+          "depth=" + f.activeThunkUpdateDepth);
+    } finally {
+      if (wasEnabled) {
+        CausalJfrTelemetry.setEnabled(true);
+      }
+      CausalJfrTelemetry.setMaxAllowedThunkDepth(wasMax);
+    }
+  }
+
+  private static boolean runCompleteUntracked(Fiber f) {
+    try {
+      CausalJfrTelemetry.completeForceAttribution(
+          f, CausalJfrTelemetry.ForceAttribution.UNTRACKED);
+      return true;
+    } catch (RuntimeException | Error e) {
+      return false;
+    }
+  }
+
+  // ----------------------- 11. pre-claim SPACE_LEAK: CAF + contention
+
+  /** Thunk body forcing one child with a spin window to widen claim races. */
+  private static final class YieldForceNext extends Code {
+    final Thunk child;
+    final Info self;
+
+    YieldForceNext(Thunk child, String name) {
+      this.child = child;
+      this.self = Info.thunk(this, 0, name);
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      for (int i = 0; i < 200; i++) {
+        Thread.onSpinWait();
+      }
+      f.r[0] = child;
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void cafSpaceLeakReforceProbe() {
+    // S6: a Thunk.Caf that hits SPACE_LEAK at maxThunkDepth = 8 is not
+    // poisoned. At maxThunkDepth = 64 the same CAF evaluates cleanly; at 8
+    // again it raises the same failure by re-execution (never a stored
+    // re-raise closure, never a wedged blackhole).
+    int links = 12;
+    Thunk[] cs = new Thunk[links + 1];
+    Con leafVal = conBox(31337);
+    cs[1] = new Thunk(new ValueBlock(leafVal, "Test.cafLeaf").entry());
+    for (int k = 2; k <= 11; k++) {
+      cs[k] = new Thunk(new ForceNext(cs[k - 1], "Test.caf" + k).entry());
+    }
+    cs[12] = Thunk.cafThunk(new ForceNext(cs[11], "Test.caf12").entry());
+    check("caf: root is marked CAF", cs[12].isCaf(), "not a CAF");
+    // Limit 8: claims cs[12]..cs[5] win (depths 1..8); cs[4] aborts at 9.
+    // The abort path auto-registers the producer name first, so the
+    // payload is the plain display name (no span).
+    String want = cs[4].info.name;
+    CausalJfrTelemetry.setEnabled(true);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(8);
+    Fiber f = newFiber();
+    f.pushInfo(Stop.frame(0, 1));
+    CatchHandler handler = new CatchHandler("Test.cafCatch", conBox(1));
+    if (!CatchFrame.push(f, handler.entry(), Abi.UNMASKED)) {
+      check("caf: catch installed", false, "reserve failed");
+      return;
+    }
+    // Consumer context, set directly (see lazySpaceLeakOracle).
+    f.currentCostCenterId = consumerCc;
+    f.next = new EnterThunk(cs[12], "Test.cafEnter").entry();
+    int st = Dispatcher.run(f);
+    check("caf: run completes via handler", st == Abi.DONE,
+        "st=" + st + " fault=" + f.faultMessage());
+    check("caf: handler saw space-leak", want.equals(handler.seen), "seen=" + handler.seen);
+    check("caf: depth drained", f.activeThunkUpdateDepth == 0,
+        "depth=" + f.activeThunkUpdateDepth);
+    check("caf: root not wedged", cs[12].blackholeOwner() == null, "wedged");
+    check("caf: links not wedged",
+        cs[11].blackholeOwner() == null && cs[4].blackholeOwner() == null, "wedged");
+    // Same limit again on the still-lazy chain: deterministic re-raise by
+    // re-execution (never a stored re-raise closure).
+    Fiber h = newFiber();
+    h.pushInfo(Stop.frame(0, 1));
+    CatchHandler handler2 = new CatchHandler("Test.cafCatch2", conBox(2));
+    if (!CatchFrame.push(h, handler2.entry(), Abi.UNMASKED)) {
+      check("caf: second catch installed", false, "reserve failed");
+      return;
+    }
+    h.currentCostCenterId = consumerCc;
+    h.next = new EnterThunk(cs[12], "Test.cafEnter2").entry();
+    int sth = Dispatcher.run(h);
+    check("caf: re-force at same limit re-raises", sth == Abi.DONE,
+        "st=" + sth + " fault=" + h.faultMessage());
+    check("caf: re-raise carries same payload", want.equals(handler2.seen),
+        "seen=" + handler2.seen);
+    // Higher limit: the SAME caf evaluates cleanly to its WHNF value.
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(64);
+    Fiber g = newFiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.currentCostCenterId = consumerCc;
+    g.next = new EnterThunk(cs[12], "Test.cafReforce").entry();
+    int stg = Dispatcher.run(g);
+    check("caf: re-force at higher limit completes", stg == Abi.DONE,
+        "st=" + stg + " fault=" + g.faultMessage());
+    check("caf: leaf value delivered", g.r[0] == leafVal, "r0=" + g.r[0]);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_LIMIT);
+  }
+
+  /** Re-drive a fiber to DONE, re-entering after BLOCK wakes (test only). */
+  private static int runToDone(Fiber f, boolean[] blockedSeen, int idx) {
+    long deadline = System.nanoTime() + 30_000_000_000L;
+    int st = Dispatcher.run(f);
+    while (st == Abi.BLOCK) {
+      blockedSeen[idx] = true;
+      while (f.state == FiberState.BLOCKED) {
+        if (System.nanoTime() > deadline) {
+          return Abi.BLOCK;
+        }
+        Thread.yield();
+      }
+      st = Dispatcher.run(f);
+      if (System.nanoTime() > deadline) {
+        return st;
+      }
+    }
+    return st;
+  }
+
+  private static void contentionNoWedgeProbe() {
+    // M1 + S6 under true multi-fiber contention: four fibers race on one
+    // chain with the limit armed. Owners unwind-revert (waking parkers to
+    // retry into the same deterministic abort); afterwards nothing is
+    // wedged and the chain re-forces cleanly at a higher limit.
+    int links = 12;
+    Thunk[] ts = new Thunk[links + 1];
+    Con leafVal = conBox(777001);
+    ts[1] = new Thunk(new ValueBlock(leafVal, "Test.raceLeaf").entry());
+    for (int k = 2; k <= links; k++) {
+      ts[k] = new Thunk(new YieldForceNext(ts[k - 1], "Test.race" + k).entry());
+    }
+    // The abort path auto-registers the producer name first, so the
+    // payload is the plain display name (no span).
+    String want = ts[4].info.name;
+    CausalJfrTelemetry.setEnabled(true);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(8);
+    int parties = 4;
+    boolean anyBlockSeen = false;
+    for (int round = 0; round < 20 && !anyBlockSeen; round++) {
+      CountDownLatch go = new CountDownLatch(1);
+      Thread[] threads = new Thread[parties];
+      int[] statuses = new int[parties];
+      Object[] seens = new Object[parties];
+      boolean[] blockedSeen = new boolean[parties];
+      for (int p = 0; p < parties; p++) {
+        final int idx = p;
+        final int sentinel = 900 + idx;
+        threads[p] = new Thread(() -> {
+          Fiber f = newFiber();
+          f.pushInfo(Stop.frame(0, 1));
+          CatchHandler handler = new CatchHandler("Test.raceCatch" + idx, conBox(sentinel));
+          if (!CatchFrame.push(f, handler.entry(), Abi.UNMASKED)) {
+            statuses[idx] = Abi.FAULT;
+            return;
+          }
+          f.currentCostCenterId = consumerCc;
+          f.next = new EnterThunk(ts[links], "Test.raceEnter" + idx).entry();
+          try {
+            if (!go.await(30, TimeUnit.SECONDS)) {
+              statuses[idx] = Abi.FAULT;
+              return;
+            }
+          } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return;
+          }
+          statuses[idx] = runToDone(f, blockedSeen, idx);
+          seens[idx] = handler.seen;
+        });
+        threads[p].setDaemon(true);
+        threads[p].start();
+      }
+      go.countDown();
+      boolean joined = true;
+      for (Thread t : threads) {
+        try {
+          t.join(30_000);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          joined = false;
+        }
+        if (t.isAlive()) {
+          joined = false;
+        }
+      }
+      check("race: round " + round + " threads terminate (no hang)", joined, "wedge");
+      if (!joined) {
+        return;
+      }
+      for (int p = 0; p < parties; p++) {
+        if (statuses[p] != Abi.DONE) {
+          check("race: round " + round + " fiber " + p + " DONE", false,
+              "st=" + statuses[p]);
+          return;
+        }
+        if (!want.equals(seens[p])) {
+          check("race: round " + round + " fiber " + p + " saw space-leak", false,
+              "seen=" + seens[p]);
+          return;
+        }
+        anyBlockSeen |= blockedSeen[p];
+      }
+      check("race: round " + round + " all fibers saw space-leak", true, "");
+    }
+    check("race: real contention observed (a waiter parked)", anyBlockSeen,
+        "no BLOCK in 20 rounds");
+    for (int k = 1; k <= links; k++) {
+      if (ts[k].blackholeOwner() != null) {
+        check("race: link " + k + " owner-free after contention", false, "wedged");
+        return;
+      }
+    }
+    check("race: no link wedged after contention", true, "");
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(64);
+    Fiber g = newFiber();
+    g.pushInfo(Stop.frame(0, 1));
+    g.currentCostCenterId = consumerCc;
+    g.next = new EnterThunk(ts[links], "Test.raceReforce").entry();
+    int stg = Dispatcher.run(g);
+    check("race: chain re-forces cleanly at higher limit", stg == Abi.DONE,
+        "st=" + stg + " fault=" + g.faultMessage());
+    check("race: leaf value delivered", g.r[0] == leafVal, "r0=" + g.r[0]);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_LIMIT);
+  }
+
+  // --------------------------------- 12. deep spills + periodic dictionary
+
+  /** Leaf body recording the live causal depth and absolute ref depth. */
+  private static final class DepthRecorder extends Code {
+    final Object value;
+    final Info self;
+    int depthSeen = -1;
+    int rspSeen = -1;
+    int topFrameRspSeen = Integer.MIN_VALUE;
+
+    DepthRecorder(Object value, String name) {
+      this.value = value;
+      this.self = Info.thunk(this, 0, name);
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      depthSeen = f.activeThunkUpdateDepth;
+      rspSeen = f.stackDepthRefs();
+      topFrameRspSeen = f.peekCausalFrameRsp();
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void deepSpillAttributionProbe() {
+    // S3: an 800-deep chain forces multi-segment spills (1600 ref slots
+    // against 1024-slot segments) while every claim keys on the absolute
+    // committedR + rsp depth. The leaf pins the exact live depth and rsp;
+    // a segment-local-depth bug would false-positive or corrupt here.
+    int n = 800;
+    Thunk[] ts = new Thunk[n + 1];
+    Con leafVal = conBox(424242);
+    DepthRecorder rec = new DepthRecorder(leafVal, "Test.spillLeaf");
+    ts[1] = new Thunk(rec.entry());
+    for (int k = 2; k <= n; k++) {
+      ts[k] = new Thunk(new ForceNext(ts[k - 1], "Test.spill" + k).entry());
+    }
+    // Limited run first on the lazy chain at limit 300: aborts at exactly
+    // depth 301, proving the limit is measured in absolute frames,
+    // identical across spill boundaries. The payload is the plain display
+    // name (the abort path auto-registers it first).
+    CausalJfrTelemetry.setEnabled(true);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(300);
+    String want = ts[n - 300].info.name;
+    Fiber g = newFiber();
+    g.pushInfo(Stop.frame(0, 1));
+    CatchHandler handler = new CatchHandler("Test.spillCatch", conBox(424243));
+    if (!CatchFrame.push(g, handler.entry(), Abi.UNMASKED)) {
+      check("spill: catch installed", false, "reserve failed");
+      return;
+    }
+    g.currentCostCenterId = consumerCc;
+    g.next = new EnterThunk(ts[n], "Test.spillEnter2").entry();
+    int stg = Dispatcher.run(g);
+    check("spill: limited run completes via handler", stg == Abi.DONE,
+        "st=" + stg + " fault=" + g.faultMessage());
+    check("spill: abort names the exact 301st frame", want.equals(handler.seen),
+        "seen=" + handler.seen);
+    // Full run at a high limit re-executes the reverted chain cleanly
+    // across the same spills (S6 re-runnability at scale).
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(2000);
+    Fiber f = newFiber();
+    f.pushInfo(Stop.frame(0, 1));
+    int cleanBase = f.stackDepthRefs();
+    // Consumer context, set directly (see lazySpaceLeakOracle).
+    f.currentCostCenterId = consumerCc;
+    f.next = new EnterThunk(ts[n], "Test.spillEnter").entry();
+    int st = Dispatcher.run(f);
+    check("spill: 800-deep run completes across spills", st == Abi.DONE,
+        "st=" + st + " fault=" + f.faultMessage());
+    check("spill: leaf value delivered", f.r[0] == leafVal, "r0=" + f.r[0]);
+    check("spill: leaf saw absolute depth 800", rec.depthSeen == n,
+        "depth=" + rec.depthSeen);
+    // S3 key invariant across spills: the top causal key equals the live
+    // absolute ref depth (both shift together through segment links).
+    check("spill: top causal key is the absolute depth", rec.topFrameRspSeen == rec.rspSeen,
+        "key=" + rec.topFrameRspSeen + " rsp=" + rec.rspSeen);
+    // Geometry pin: 800 pairs force exactly one spill (pair 511 crosses
+    // the 1024-slot segment), whose underflow pair (SavedSegment +
+    // UnderflowFrame) contributes 2 absolute slots: 1 + 1600 + 2.
+    check("spill: rsp accounts one underflow pair",
+        rec.rspSeen == cleanBase + 2 * n + 2,
+        "rsp=" + rec.rspSeen + " base=" + cleanBase);
+    check("spill: depth drained", f.activeThunkUpdateDepth == 0,
+        "depth=" + f.activeThunkUpdateDepth);
+    check("spill: context restored", f.currentCostCenterId == consumerCc,
+        "cc=" + f.currentCostCenterId);
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_LIMIT);
+  }
+
+  private static void periodicDictionaryProbe() throws Exception {
+    // S5: SymbolDictionary events must arrive via the registered periodic
+    // hook — no manual emit call. Register fresh symbols, arm tracking
+    // through the genuine setEnabled(true) path, and poll a live dump
+    // (chunk-begin hook) plus the stopped dump (chunk-end hook).
+    CausalJfrTelemetry.setEnabled(false);
+    CausalJfrTelemetry.clearSymbolsForTest();
+    long idA = 0x5eed0001L;
+    long idB = 0x5eed0002L;
+    CausalJfrTelemetry.registerSymbol(idA, "unit-a", "Mod.A", "funA", "A.hs:1:1", "H:aa");
+    CausalJfrTelemetry.registerSymbol(idB, "unit-b", "Mod.B", "funB", "B.hs:2:2", "H:bb");
+    CausalJfrTelemetry.setMaxAllowedThunkDepth(16);
+    Recording rec = new Recording();
+    rec.enable("ghcjvm.SymbolDictionary");
+    rec.start();
+    Path live = Files.createTempFile("cas-s3-periodic-live", ".jfr");
+    boolean seenLive = false;
+    Map<Long, RecordedEvent> byId = new HashMap<>();
+    try {
+      for (int i = 0; i < 50 && !seenLive; i++) {
+        rec.dump(live);
+        byId.clear();
+        for (RecordedEvent e : RecordingFile.readAllEvents(live)) {
+          if (e.getEventType().getName().equals("ghcjvm.SymbolDictionary")) {
+            byId.put(e.getLong("costCenterId"), e);
+          }
+        }
+        seenLive = byId.containsKey(idA) && byId.containsKey(idB);
+        if (!seenLive) {
+          Thread.sleep(100);
+        }
+      }
+      rec.stop();
+      Path fin = Files.createTempFile("cas-s3-periodic-final", ".jfr");
+      try {
+        rec.dump(fin);
+        for (RecordedEvent e : RecordingFile.readAllEvents(fin)) {
+          if (e.getEventType().getName().equals("ghcjvm.SymbolDictionary")) {
+            byId.put(e.getLong("costCenterId"), e);
+          }
+        }
+      } finally {
+        Files.deleteIfExists(fin);
+      }
+      check("periodic: dictionary hook emits registered symbols",
+          byId.containsKey(idA) && byId.containsKey(idB),
+          "live=" + seenLive + " keys=" + byId.keySet().size());
+      RecordedEvent a = byId.get(idA);
+      if (a != null) {
+        check("periodic: entry shape exact",
+            "Mod.A".equals(a.getString("module")) && "funA".equals(a.getString("binder")),
+            "module=" + a.getString("module") + " binder=" + a.getString("binder"));
+      } else {
+        check("periodic: entry shape exact", false, "missing idA");
+      }
+    } finally {
+      try {
+        rec.close();
+      } catch (Exception closeFailed) {
+        System.out.println("note: periodic recording close: " + closeFailed);
+      }
+      Files.deleteIfExists(live);
+      CausalJfrTelemetry.setMaxAllowedThunkDepth(ORACLE_LIMIT);
+    }
+  }
+
   // ------------------------------------------------------------------- driver
 
   public static void main(String[] args) throws Exception {
     zeroByteThunkLayout();
     telemetryGate();
+    symbolCapProbe();
     FlightRecorder.register(ThunkForceEvent.class);
     FlightRecorder.register(SpaceLeakDetectedEvent.class);
     FlightRecorder.register(SymbolDictionaryEvent.class);
@@ -890,10 +1456,20 @@ public final class WaveCasSlice3CausalJfrCheck {
       promptCaptureRestoreBelowUpdates();
       captureBarrierAboveUpdates();
       causalSliceRoundTrip();
-      CausalJfrTelemetry.emitSymbolDictionaryChunk();
+      // No manual emitSymbolDictionaryChunk: the dictionary must arrive
+      // via the periodic hook (wired by setEnabled/setMaxAllowedThunkDepth
+      // and verified by periodicDictionaryProbe). The chunk-end hook at
+      // stop() commits the entries for assertFinalDump.
       rec.stop();
       rec.dump(fin);
       assertFinalDump(fin);
+      // Post-recording probes: JFR is stopped, so leak aborts exercise
+      // behavior only (no event commits to disturb the counts above).
+      zeroAllocDisabledProbe();
+      cafSpaceLeakReforceProbe();
+      contentionNoWedgeProbe();
+      deepSpillAttributionProbe();
+      periodicDictionaryProbe();
     } finally {
       try {
         rec.close();

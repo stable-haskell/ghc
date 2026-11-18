@@ -2290,8 +2290,12 @@ public final class Fiber implements Stack {
    * Already-published thunks are left alone (lost CAS).
    */
   void revertOwnedBlackholes() {
-    // Slice 3: the owner is dead, so its causal tracking dies with it —
-    // depth and context reset rather than retaining stale attribution.
+    // Slice 3 (S3): every caller is a Scheduler death arm (FAULT / catch
+    // Exception after DONE) — the owner is dead, so its causal tracking
+    // dies with it and clearCausal() is exact. If this ever ran on a
+    // surviving raiseAsync handler with frames still below, it would have
+    // to truncateCausalToRsp(stackDepthRefs()) instead of wiping, or the
+    // limit would undercount the surviving depth.
     clearCausal();
     // D-178: follow the SavedSegment underflow links until the chain ends —
     // never stop at a fixed segment count. A deep stack (each spilled
@@ -2406,32 +2410,6 @@ public final class Fiber implements Stack {
     return popR(); // the updatee
   }
 
-  /**
-   * Immutable capture of the causal entries in an absolute {@code rsp}
-   * range (Slice 3). Used to slice the {@code [promptRsp .. topRsp]}
-   * causal segment on continuation capture and re-attach it on restore.
-   */
-  public static final class CausalSlice {
-    final long[] callerCc;
-    final long[] producerCc;
-    final int[] frameRsp;
-    final int baseAbsRsp;
-    final long topCurrent;
-
-    CausalSlice(long[] callerCc, long[] producerCc, int[] frameRsp, int baseAbsRsp, long topCurrent) {
-      this.callerCc = callerCc;
-      this.producerCc = producerCc;
-      this.frameRsp = frameRsp;
-      this.baseAbsRsp = baseAbsRsp;
-      this.topCurrent = topCurrent;
-    }
-
-    /** Number of captured causal entries. */
-    public int size() {
-      return callerCc.length;
-    }
-  }
-
   private void ensureCausalCapacity(int need) {
     if (causalCallerCc == null) {
       int n = Math.max(8, need);
@@ -2444,7 +2422,11 @@ public final class Fiber implements Stack {
       return;
     }
     long grown = Math.max((long) causalCallerCc.length * 2, need);
-    int n = (int) Math.min(grown, 1 << 28);
+    // S2: cap at 1M entries (~12 MB across the three lanes), matching stack
+    // bounds instead of the old 256M-entry (5 GiB) ceiling. A live causal
+    // depth can never exceed the live ref-stack depth; anything beyond the
+    // cap is a bug, and failing loudly beats retaining gigabytes.
+    int n = (int) Math.min(grown, 1 << 20);
     if (n < need) {
       throw new IllegalStateException("causal stack capacity exceeded");
     }
@@ -2480,8 +2462,18 @@ public final class Fiber implements Stack {
    * name the still-live top frame and are kept. Called from every {@code
    * rsp}-lowering path, so unwind/continuation/async-revert trajectories
    * stay exact with no per-site bookkeeping.
+   *
+   * <p>S1: deliberately ungated on {@code CausalJfrTelemetry.isEnabledFast}
+   * (a {@code MutableCallSite} fold at claim/update sites, not here): when
+   * tracking is armed mid-flight or disarmed and re-armed, ungated pops
+   * keep the causal stack exactly in sync with the real stack. Cost when
+   * never armed: one field load plus one predictable not-taken branch
+   * (zero allocations either way).
    */
   void truncateCausalToRsp(int newAbsRsp) {
+    if (activeThunkUpdateDepth == 0) {
+      return;
+    }
     while (activeThunkUpdateDepth > 0
         && causalFrameRsp[activeThunkUpdateDepth - 1] > newAbsRsp) {
       activeThunkUpdateDepth--;
@@ -2506,74 +2498,40 @@ public final class Fiber implements Stack {
     return activeThunkUpdateDepth == 0 ? 0L : causalProducerCc[activeThunkUpdateDepth - 1];
   }
 
-  /** Forget all causal tracking state (fiber death / storage release). */
+  /**
+   * Forget all causal tracking state (fiber death / storage release). S2:
+   * arrays grown past 256 slots are dropped (nulled for GC) rather than
+   * retained, so a single deep fiber never pins large causal lanes on a
+   * reused fiber or in pool-returned storage.
+   */
   void clearCausal() {
     activeThunkUpdateDepth = 0;
     currentCostCenterId = 0L;
-  }
-
-  /**
-   * Capture the causal entries in {@code (loAbsRsp, hiAbsRsp]}. The slice
-   * stores absolute frame rsps plus the capture-time {@code baseAbsRsp}
-   * so {@link #restoreCausalSlice} can rebase it onto a new stack base.
-   */
-  CausalSlice captureCausalSlice(int loAbsRsp, int hiAbsRsp) {
-    int n = 0;
-    for (int i = 0; i < activeThunkUpdateDepth; i++) {
-      int r = causalFrameRsp[i];
-      if (r > loAbsRsp && r <= hiAbsRsp) {
-        n++;
-      }
+    if (causalCallerCc != null && causalCallerCc.length > 256) {
+      causalCallerCc = null;
+      causalProducerCc = null;
+      causalFrameRsp = null;
     }
-    long[] caller = new long[n];
-    long[] producer = new long[n];
-    int[] rsps = new int[n];
-    int k = 0;
-    for (int i = 0; i < activeThunkUpdateDepth; i++) {
-      int r = causalFrameRsp[i];
-      if (r > loAbsRsp && r <= hiAbsRsp) {
-        caller[k] = causalCallerCc[i];
-        producer[k] = causalProducerCc[i];
-        rsps[k] = r;
-        k++;
-      }
-    }
-    return new CausalSlice(caller, producer, rsps, loAbsRsp, currentCostCenterId);
-  }
-
-  /**
-   * Re-attach a slice captured by {@link #captureCausalSlice} onto the
-   * current stack whose matching base sits at {@code newBaseAbsRsp}
-   * (equal to the capture base for an identical re-push). Entry rsps are
-   * rebased by the base delta; {@code currentCostCenterId} is restored to
-   * the capture-time top context.
-   */
-  void restoreCausalSlice(CausalSlice s, int newBaseAbsRsp) {
-    if (s == null || s.size() == 0) {
-      return;
-    }
-    int delta = newBaseAbsRsp - s.baseAbsRsp;
-    ensureCausalCapacity(activeThunkUpdateDepth + s.size());
-    for (int k = 0; k < s.size(); k++) {
-      int d = activeThunkUpdateDepth;
-      causalCallerCc[d] = s.callerCc[k];
-      causalProducerCc[d] = s.producerCc[k];
-      causalFrameRsp[d] = s.frameRsp[k] + delta;
-      activeThunkUpdateDepth = d + 1;
-    }
-    currentCostCenterId = s.topCurrent;
   }
 
   /**
    * Re-attach causal edges for a restored raw slice (flat continuation
-   * resume). Walks the slice top-down by {@code refSlots} geometry —
-   * every {@code ThunkUpdate} frame's updatee slot names its producer —
-   * then appends bottom-up so caller chains nest, starting from the
-   * current context. Slices without update frames (every real capture:
-   * the capture barrier rejects them) return without touching anything.
+   * resume and manual detach/re-push round-trips). Walks the slice
+   * top-down by {@code refSlots} geometry — every {@code ThunkUpdate}
+   * frame's updatee slot names its producer — then appends bottom-up so
+   * caller chains nest with strictly increasing {@code frameRsp}, starting
+   * from the current context. Slices without update frames (every real
+   * capture: the capture barrier rejects them) return without touching
+   * anything.
+   *
+   * <p>S5: this is the single live re-attach path. Continuation detach
+   * preserves outer entries by truncating to the new top (never touching
+   * entries at or below it); restore re-attaches here. No separate
+   * capture-side helper exists — detach truncation plus this re-attach
+   * cover every trajectory, so there is no second representation to drift.
    */
   void attachCausalForRestoredSlice(Object[] rsSlice, int baseAbsRsp) {
-    if (!CausalJfrTelemetry.isEnabled() || rsSlice == null || rsSlice.length == 0) {
+    if (!CausalJfrTelemetry.isEnabledFast() || rsSlice == null || rsSlice.length == 0) {
       return;
     }
     int i = rsSlice.length - 1;

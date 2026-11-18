@@ -90,6 +90,19 @@ public final class CausalJfrTelemetry {
 
   /** True while causal tracking is armed. C2-folds to a constant while stable. */
   public static boolean isEnabled() {
+    return isEnabledFast();
+  }
+
+  /**
+   * Hot-loop predicate for the causal-tracking fast path: reads the {@code
+   * MutableCallSite} invoker directly, so C2/Graal fold the guard away while
+   * the target is the startup constant. Hot claim/update paths gate on this
+   * instead of {@link #isEnabled()}; {@code rsp}-lowering pop paths instead
+   * call {@code Fiber.truncateCausalToRsp} ungated (one field load plus one
+   * predictable {@code causalCount != 0} branch) so tracking stays exact
+   * when armed mid-flight and self-heals when disarmed.
+   */
+  public static boolean isEnabledFast() {
     try {
       return (boolean) INVOKER_CAUSAL.invokeExact();
     } catch (Throwable t) {
@@ -114,6 +127,9 @@ public final class CausalJfrTelemetry {
     enabled = on;
     MCS_CAUSAL.setTarget(MethodHandles.constant(boolean.class, on));
     MutableCallSite.syncAll(new MutableCallSite[] {MCS_CAUSAL});
+    if (on) {
+      ensurePeriodicDictionary();
+    }
   }
 
   /** Current nesting limit; {@code 0} means unbounded. */
@@ -130,14 +146,27 @@ public final class CausalJfrTelemetry {
     int clamped = Math.max(0, maxDepth);
     maxAllowedThunkDepth = clamped;
     if (clamped > 0) {
+      ensurePeriodicDictionary();
       setEnabled(true);
     }
   }
 
   // ---------------------------------------------------------- dictionary
 
+  /**
+   * Registered cost-center symbols (Slice 3). INV-HEAP-002: this map holds
+   * only immutable {@link String} renderings and primitive IDs — never
+   * {@code Closure}, {@code Info}, {@code ClassLoader}, or heap references —
+   * so it is a non-semantic administrative root and never extends a garbage
+   * lifetime. Bounded by {@link #MAX_SYMBOL_ENTRIES} so long-lived {@code
+   * ghcd} sessions stay strictly bounded; once full, new IDs are skipped
+   * (existing entries keep resolving).
+   */
   private static final ConcurrentHashMap<Long, CostCenterSymbol> SYMBOLS =
       new ConcurrentHashMap<>();
+
+  /** Hard bound on registered symbols (long-lived session safety). */
+  static final int MAX_SYMBOL_ENTRIES = 65_536;
 
   private static String emptyToNull(String s) {
     return s == null ? "" : s;
@@ -154,7 +183,10 @@ public final class CausalJfrTelemetry {
       String binder,
       String srcSpan,
       String semanticHash) {
-    if (costCenterId == 0L) {
+    if (costCenterId == 0L || SYMBOLS.containsKey(costCenterId)) {
+      return;
+    }
+    if (SYMBOLS.size() >= MAX_SYMBOL_ENTRIES) {
       return;
     }
     SYMBOLS.put(
@@ -167,12 +199,23 @@ public final class CausalJfrTelemetry {
             emptyToNull(semanticHash)));
   }
 
-  /** Auto-register an {@link Info} name (first registration wins). */
+  /**
+   * Auto-register an {@link Info} name (first registration wins). The
+   * contains-check runs before any {@link CostCenterSymbol} is built, so
+   * steady-state hits allocate nothing; the map itself stays bounded (see
+   * {@link #SYMBOLS}).
+   */
   public static void noteInfo(Info info) {
     if (info == null || info.lexicalCostCenterId == 0L) {
       return;
     }
     long id = info.lexicalCostCenterId;
+    if (SYMBOLS.containsKey(id)) {
+      return;
+    }
+    if (SYMBOLS.size() >= MAX_SYMBOL_ENTRIES) {
+      return;
+    }
     String name = info.name == null ? "" : info.name;
     SYMBOLS.putIfAbsent(id, new CostCenterSymbol("", "", name, "", ""));
   }
@@ -200,6 +243,20 @@ public final class CausalJfrTelemetry {
   }
 
   private static final AtomicBoolean PERIODIC_REGISTERED = new AtomicBoolean(false);
+
+  static {
+    // S5: startup-armed tracking (via -Dghcjvm.jfr.causal / maxThunkDepth)
+    // registers the periodic dictionary hook immediately. Guarded: on a
+    // jlinked image without jdk.jfr this must not fail class init — later
+    // events simply never commit there, exactly as before Slice 3.
+    if (STARTUP_ENABLED) {
+      try {
+        ensurePeriodicDictionary();
+      } catch (LinkageError | RuntimeException ignored) {
+        // jdk.jfr unavailable: telemetry flags stay armed, JFR stays silent.
+      }
+    }
+  }
 
   /**
    * Register the once-per-chunk dictionary flush with {@link
@@ -266,17 +323,30 @@ public final class CausalJfrTelemetry {
       this.producerCc = producerCc;
       this.depth = depth;
     }
+
+    /**
+     * Shared untracked attribution (M2): returned whenever tracking is
+     * disabled or the top frame is unattributed, so disabled/untracked
+     * update paths allocate zero heap. Never mutated; {@link
+     * #completeForceAttribution} treats it as a no-op.
+     */
+    public static final ForceAttribution UNTRACKED = new ForceAttribution(false, 0L, 0L, 0);
   }
 
-  /** Capture the attribution for the update frame on top of {@code f}. */
+  /**
+   * Capture the attribution for the update frame on top of {@code f}. Hot
+   * callers gate on {@link #isEnabledFast()} first; this method re-checks
+   * and returns the {@code UNTRACKED} singleton (zero allocation) whenever
+   * disabled or untracked.
+   */
   public static ForceAttribution peekForceAttribution(Fiber f) {
-    if (!isEnabled() || f == null) {
-      return new ForceAttribution(false, 0L, 0L, 0);
+    if (!isEnabledFast() || f == null) {
+      return ForceAttribution.UNTRACKED;
     }
     int depth = f.activeThunkUpdateDepth;
     boolean tracked = depth > 0 && f.peekCausalFrameRsp() == f.stackDepthRefs();
     if (!tracked) {
-      return new ForceAttribution(false, 0L, 0L, 0);
+      return ForceAttribution.UNTRACKED;
     }
     return new ForceAttribution(true, f.peekCausalCallerCc(), f.peekCausalProducerCc(), depth);
   }
@@ -330,27 +400,13 @@ public final class CausalJfrTelemetry {
   // ----------------------------------------------------------- claim paths
 
   /**
-   * Establish a function-entry consumer context: when tracking is armed
-   * and the descriptor carries a real ID, later claims attribute to it
-   * until the next entry, claim, or unwind restore. Synthetic frames
-   * ({@code 0L}) never disturb the current context.
-   */
-  public static void onFunctionEnter(Fiber f, Info fn) {
-    if (!isEnabled() || f == null || fn == null || fn.lexicalCostCenterId == 0L) {
-      return;
-    }
-    noteInfo(fn);
-    f.currentCostCenterId = fn.lexicalCostCenterId;
-  }
-
-  /**
    * Record a causal edge for a manually pushed {@code ThunkUpdate} frame
    * (selector drives, {@code ApStack} re-claims, test harnesses). The
-   * canonical claim path uses {@link #onThunkClaim} instead, which also
-   * enforces the space-leak limit.
+   * canonical claim path checks the limit with {@link #checkPreClaimDepth}
+   * before the claim CAS and records with {@link #onPostClaimPush} after it.
    */
   public static void onManualUpdatePush(Fiber f, Thunk producer) {
-    if (!isEnabled() || f == null || producer == null) {
+    if (!isEnabledFast() || f == null || producer == null) {
       return;
     }
     Info info = producer.info;
@@ -366,7 +422,7 @@ public final class CausalJfrTelemetry {
    * the frame's updatee slot.
    */
   public static void onFrameRestored(Fiber f, Info frame, Object updatee) {
-    if (!isEnabled() || f == null || frame != ThunkUpdate.frame()) {
+    if (!isEnabledFast() || f == null || frame != ThunkUpdate.frame()) {
       return;
     }
     long id = 0L;
@@ -378,34 +434,57 @@ public final class CausalJfrTelemetry {
   }
 
   /**
-   * Canonical claim hook, called by {@link Thunk} right after it pushes
-   * {@code [thunk, ThunkUpdate.FRAME]}. Records {@code (callerCc,
-   * producerCc)} at the frame's post-push {@code rsp}, points the fiber
-   * at the producer, and — when a positive limit is armed and the new
-   * depth exceeds it — reverts the claim, drops the frame, emits the
-   * space-leak event, and raises a deterministic {@link
-   * HsException#SPACE_LEAK} (the thunk stays cleanly re-forceable, never
-   * a wedged blackhole).
+   * Pre-claim depth check (M1), called by {@link Thunk} <em>before</em> the
+   * blackhole claim CAS and before any {@code ThunkUpdate} frame is pushed.
+   * ADR 0013 L3/L4: because no blackhole is ever published on the abort
+   * path, no concurrent waiter can exist and no post-claim revert is needed.
+   *
+   * <p>When disabled this folds to a single guard returning {@link
+   * Abi#CONTINUE}. When enabled it first self-heals stale causal entries
+   * (drops entries whose frame {@code rsp} exceeds the live top, so a stale
+   * entry can never false-positive), then aborts when {@code
+   * activeThunkUpdateDepth + 1} exceeds the armed positive limit: emits the
+   * space-leak event (plus the periodic dictionary hook) and raises a
+   * deterministic {@link HsException#SPACE_LEAK} whose unwind reverts every
+   * enclosing update frame, keeping every thunk cleanly re-forceable.
    *
    * @return {@link Abi#CONTINUE} normally, or the raise status on abort
    */
-  public static int onThunkClaim(Fiber f, Thunk thunk) {
-    if (!isEnabled()) {
+  public static int checkPreClaimDepth(Fiber f, Thunk thunk) {
+    if (!isEnabledFast()) {
       return Abi.CONTINUE;
+    }
+    // S3 self-heal before measuring: stale entries above the live top must
+    // not inflate the depth.
+    f.truncateCausalToRsp(f.stackDepthRefs());
+    int max = maxAllowedThunkDepth;
+    int depthAfter = f.activeThunkUpdateDepth + 1;
+    if (max > 0 && depthAfter > max) {
+      Info info = thunk.info;
+      long producer = info == null ? 0L : info.lexicalCostCenterId;
+      long caller = f.currentCostCenterId;
+      noteInfo(info);
+      ensurePeriodicDictionary();
+      emitSpaceLeak(producer, caller, depthAfter, max);
+      return f.raise(HsException.spaceLeak(resolveSymbol(producer)));
+    }
+    return Abi.CONTINUE;
+  }
+
+  /**
+   * Post-claim attribution (M1), called by {@link Thunk} once the claim CAS
+   * has won and {@code [thunk, ThunkUpdate.FRAME]} are pushed. Records {@code
+   * (callerCc, producerCc)} at the frame's post-push {@code rsp} and points
+   * the fiber at the producer. No abort return path: the limit was already
+   * enforced by {@link #checkPreClaimDepth} before the claim.
+   */
+  public static void onPostClaimPush(Fiber f, Thunk thunk) {
+    if (!isEnabledFast()) {
+      return;
     }
     Info info = thunk.info;
     long producer = info == null ? 0L : info.lexicalCostCenterId;
     noteInfo(info);
-    long caller = f.currentCostCenterId;
-    int depthAfter = f.activeThunkUpdateDepth + 1;
-    int max = maxAllowedThunkDepth;
-    if (max > 0 && depthAfter > max) {
-      f.popThunkUpdatee();
-      thunk.revertBlackhole();
-      emitSpaceLeak(producer, caller, depthAfter, max);
-      return f.raise(new HsException(HsException.SPACE_LEAK, resolveSymbol(producer)));
-    }
-    f.pushCausalFrame(caller, producer);
-    return Abi.CONTINUE;
+    f.pushCausalFrame(f.currentCostCenterId, producer);
   }
 }

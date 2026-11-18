@@ -43,8 +43,20 @@ public final class ThunkUpdate extends Code {
       // Sound freezing needs origin routing (Dispatcher/Fiber), which is
       // out of R3 ownership; the revert (base behavior) is correct for
       // every shape: re-forcing with more stack re-runs the body.
+      //
+      // S6: SPACE_LEAK reverts for the same reason. The limit abort is a
+      // target-defined synchronous choice: the over-limit claim never
+      // publishes a blackhole, and every enclosing update frame met by the
+      // unwind reverts to UNEVALUATED (waking waiters to retry) instead of
+      // installing a permanent re-raise closure. Re-forcing any enclosing
+      // thunk — or CAF — at a higher limit (or disarmed) re-runs the body
+      // cleanly; re-forcing at the same armed limit raises the same
+      // deterministic failure again by re-execution, never by a stored
+      // poison pill. No wedged blackholes; the oracle stays exact.
+      String unwindTag = f.raised == null ? null : f.raised.tag();
       if (f.raised != null
-          && !HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
+          && !HsException.STACK_OVERFLOW.equals(unwindTag)
+          && !HsException.SPACE_LEAK.equals(unwindTag)) {
         thunk.publishRaise(f.raised);
       } else {
         thunk.revertBlackhole();
@@ -58,15 +70,25 @@ public final class ThunkUpdate extends Code {
     Object result = f.r[0];
     // Slice 3: capture the causal attribution before the two-slot pop
     // truncates it (shared helper with the FAST_RUNTIME collapse loop).
-    CausalJfrTelemetry.ForceAttribution attr = CausalJfrTelemetry.peekForceAttribution(f);
+    // M2: gated on isEnabledFast so disabled runs never call into the
+    // telemetry (and peek itself returns the UNTRACKED singleton).
+    CausalJfrTelemetry.ForceAttribution attr = null;
+    if (CausalJfrTelemetry.isEnabledFast()) {
+      attr = CausalJfrTelemetry.peekForceAttribution(f);
+    }
     // Wave 9-5: one checked two-slot pop for the (updatee, Info) pair —
     // half the stack traffic of two popRs with identical clearing.
     Object raw = f.popThunkUpdatee();
     if (!(raw instanceof Thunk thunk)) {
       return f.fault("UPDATE frame without a Thunk");
     }
-    CausalJfrTelemetry.completeForceAttribution(f, attr);
+    // S-publish: publish first so waiters wake without waiting on JFR
+    // commit, and so no Throwable inside JFR emission can ever leave a
+    // popped-but-unpublished blackhole (ADR 0013 L4).
     thunk.publish(result);
+    if (attr != null) {
+      CausalJfrTelemetry.completeForceAttribution(f, attr);
+    }
     f.r[0] = result;
     return Abi.RETURN;
   }

@@ -49,6 +49,19 @@ public final class HsException {
     return tag;
   }
 
+  /**
+   * Deterministic space-leak abort (Slice 3 causal laziness oracle): raised
+   * when a fiber's live {@code ThunkUpdate} nesting exceeds the configured
+   * {@code maxAllowedThunkDepth}. The payload is the offending producer's
+   * resolved symbol string. Catchable by {@code catch#} like any synchronous
+   * exception; the over-limit claim never publishes a blackhole, and the
+   * unwind reverts every enclosing update frame, so no wedged blackhole
+   * remains and every thunk stays cleanly re-forceable.
+   */
+  public static HsException spaceLeak(Object producerSymbol) {
+    return new HsException(SPACE_LEAK, producerSymbol);
+  }
+
   public Object payload() {
     return payload;
   }

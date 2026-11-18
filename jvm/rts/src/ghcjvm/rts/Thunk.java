@@ -2905,6 +2905,16 @@ public sealed class Thunk implements Blocker
    * invalidation paths alike.
    */
   private int claimUnevaluated(Fiber f) {
+    // M1: enforce the causal space-leak limit BEFORE the blackhole claim
+    // CAS. On abort no blackhole is ever published (ADR 0013 L3/L4: no
+    // waiter can exist, no revert needed); the raise unwinds the enclosing
+    // update frames, each reverting cleanly. Callers funnel through
+    // enter(), whose contract already returns arbitrary dispatcher statuses
+    // (RAISE included: reserveFailed already produced non-CONTINUE here).
+    int pre = CausalJfrTelemetry.checkPreClaimDepth(f, this);
+    if (pre != Abi.CONTINUE) {
+      return pre;
+    }
     if (!STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)) {
       return Abi.ENTER;
     }
@@ -3179,10 +3189,7 @@ public sealed class Thunk implements Blocker
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
-    int causal = CausalJfrTelemetry.onThunkClaim(f, this);
-    if (causal != Abi.CONTINUE) {
-      return causal;
-    }
+    CausalJfrTelemetry.onPostClaimPush(f, this);
     loadEnv(f);
     f.next = info;
     return Abi.CONTINUE;

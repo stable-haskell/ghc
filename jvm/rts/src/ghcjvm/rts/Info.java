@@ -722,28 +722,54 @@ public final class Info {
    * Copy this descriptor with an explicit {@code H_mstg}-derived lexical
    * cost-center ID (Slice 3). Pass {@code 0L} for synthetic descriptors;
    * named function/thunk descriptors normally use the derived ID already
-   * present. Returns {@code this} when the ID is unchanged. All other
-   * fields (geometry, code, tags) are preserved exactly.
+   * present. Returns {@code this} when the ID is unchanged.
+   *
+   * <p>S7: strictly for descriptor <em>construction</em>, before the
+   * descriptor is published. The copy preserves every field faithfully —
+   * geometry, code, tags, field representations, and all link-time
+   * attachments ({@code heapInfo}, {@code cachedFunctionPap}, {@code
+   * directEntry}, unboxed entries, static caches) — so identity-sensitive
+   * caches (PIC / ApplyBootstrap, which key on {@code ==} descriptors)
+   * never observe a divergent twin. Synthetic singleton frames are
+   * refused outright ({@code unwindKind != UNWIND_NORMAL}, plus an
+   * explicit {@code ThunkUpdate.frame()} check): re-IDing a shared frame
+   * would fork the singleton every consumer compares by identity.
    */
   public Info withLexicalCostCenterId(long id) {
     if (id == this.lexicalCostCenterId) {
       return this;
     }
-    return new Info(
-        code,
-        label,
-        kind,
-        name,
-        wordArgs,
-        refArgs,
-        formalArity,
-        wordSlots,
-        refSlots,
-        tag,
-        fieldReps,
-        semanticReps,
-        captureWordsFullWidth,
-        id);
+    if (this == ThunkUpdate.frame() || unwindKind != UNWIND_NORMAL) {
+      throw new IllegalStateException(
+          "withLexicalCostCenterId is construction-time only: refusing "
+              + "singleton/special frame "
+              + name);
+    }
+    Info copy =
+        new Info(
+            code,
+            label,
+            kind,
+            name,
+            wordArgs,
+            refArgs,
+            formalArity,
+            wordSlots,
+            refSlots,
+            tag,
+            fieldReps,
+            semanticReps,
+            captureWordsFullWidth,
+            id);
+    copy.heapInfo = this.heapInfo;
+    copy.heapInfoSupplier = this.heapInfoSupplier;
+    copy.cachedFunctionPap = this.cachedFunctionPap;
+    copy.boxedStaticCache = this.boxedStaticCache;
+    copy.directEntry = this.directEntry;
+    copy.directEntryResolved = this.directEntryResolved;
+    copy.unboxedEntry = this.unboxedEntry;
+    copy.unboxedEntryType = this.unboxedEntryType;
+    return copy;
   }
 
   public int fieldCount() {
