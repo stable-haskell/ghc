@@ -2772,6 +2772,240 @@ public final class Addr {
   }
 
   /**
+   * W31: bulk unsigned-byte checksum over {@code [baseOffset, baseOffset +
+   * byteLen)} on one owner. Validate-then-run (W20-5): the whole span is
+   * validated once with {@link #validateSpan} (bounds precedence and
+   * lifted-cell freedom precede any read, nothing is observed on refusal),
+   * then 8-byte words stream through the {@code fastReadInt64} lane into
+   * 256-word windows delegated to the dual-mode {@link SimdVectorOps}
+   * kernel ({@code STATIC bytes} payloads accumulate through the byte lane
+   * instead, which C2 {@code SuperWord} vectorizes directly). Returns the
+   * sum of the unsigned byte values.
+   */
+  public static long sumBytes(Object owner, long baseOffset, int byteLen) {
+    if (byteLen < 0) {
+      throw new IndexOutOfBoundsException("sumBytes len " + byteLen);
+    }
+    validateSpan(owner, baseOffset, byteLen, false);
+    Object abs = absoluteOwner(owner);
+    long off = absoluteOffset(owner, baseOffset);
+    if (abs instanceof byte[] bytes) {
+      return sumStaticBytes(bytes, off, byteLen);
+    }
+    long total = 0;
+    long[] window = new long[256];
+    int remaining = byteLen;
+    while (remaining >= 8) {
+      int chunk = Math.min(remaining & ~7, 2048);
+      int words = chunk >>> 3;
+      for (int i = 0; i < words; i++) {
+        window[i] = fastReadInt64(abs, off);
+        off += 8;
+      }
+      total += SimdVectorOps.sumUnsignedBytes(window, 0, chunk);
+      remaining -= chunk;
+    }
+    while (remaining > 0) {
+      total += fastReadWord8AsLong(abs, off);
+      off++;
+      remaining--;
+    }
+    return total;
+  }
+
+  /**
+   * W31: bulk population count over {@code wordCount} 8-byte words from
+   * {@code baseOffset}. Same validate-then-run contract as {@link
+   * #sumBytes}; {@code STATIC bytes} payloads are refused (multi-byte
+   * static loads are not served, matching {@link #fastReadInt64}).
+   */
+  public static long popCountWords(Object owner, long baseOffset, int wordCount) {
+    if (wordCount < 0) {
+      throw new IndexOutOfBoundsException("popCountWords count " + wordCount);
+    }
+    long byteLen;
+    try {
+      byteLen = Math.multiplyExact((long) wordCount, 8L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("popCountWords count " + wordCount);
+    }
+    validateSpan(owner, baseOffset, byteLen, false);
+    Object abs = absoluteOwner(owner);
+    long off = absoluteOffset(owner, baseOffset);
+    long total = 0;
+    long[] window = new long[256];
+    int remaining = wordCount;
+    while (remaining > 0) {
+      int chunk = Math.min(remaining, 256);
+      for (int i = 0; i < chunk; i++) {
+        window[i] = fastReadInt64(abs, off);
+        off += 8;
+      }
+      total += SimdVectorOps.popCountLongs(window, 0, chunk);
+      remaining -= chunk;
+    }
+    return total;
+  }
+
+  /**
+   * W31: bulk byte search over {@code [baseOffset, baseOffset + byteLen)}:
+   * offset of the first {@code needle} byte relative to {@code baseOffset},
+   * or {@code -1}. Same validate-then-run contract as {@link #sumBytes}.
+   */
+  public static int indexOfByte(Object owner, long baseOffset, int byteLen, byte needle) {
+    if (byteLen < 0) {
+      throw new IndexOutOfBoundsException("indexOfByte len " + byteLen);
+    }
+    validateSpan(owner, baseOffset, byteLen, false);
+    Object abs = absoluteOwner(owner);
+    long off = absoluteOffset(owner, baseOffset);
+    if (abs instanceof byte[] bytes) {
+      return scanStaticBytes(bytes, off, byteLen, needle);
+    }
+    long[] window = new long[256];
+    int consumed = 0;
+    int remaining = byteLen;
+    while (remaining >= 8) {
+      int chunk = Math.min(remaining & ~7, 2048);
+      int words = chunk >>> 3;
+      for (int i = 0; i < words; i++) {
+        window[i] = fastReadInt64(abs, off + ((long) i * 8L));
+      }
+      int hit = SimdVectorOps.indexOfByte(window, 0, chunk, needle);
+      if (hit >= 0) {
+        return consumed + hit;
+      }
+      off += chunk;
+      consumed += chunk;
+      remaining -= chunk;
+    }
+    for (int k = 0; k < remaining; k++) {
+      if (fastReadWord8(abs, off + k) == needle) {
+        return consumed + k;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * W31: lane-wise bulk {@code dst = a ^ b} over {@code wordCount} 8-byte
+   * words. Both spans are validated once ({@code write=true} on the
+   * destination, {@code false} on the source); words stream through the
+   * 8-byte fast lanes in 256-word windows delegated to the dual-mode
+   * {@link SimdVectorOps} kernel.
+   */
+  public static void xorWords(Object dstOwner, long dstBase, Object srcOwner, long srcBase,
+      int wordCount) {
+    if (wordCount < 0) {
+      throw new IndexOutOfBoundsException("xorWords count " + wordCount);
+    }
+    long byteLen;
+    try {
+      byteLen = Math.multiplyExact((long) wordCount, 8L);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("xorWords count " + wordCount);
+    }
+    validateSpan(dstOwner, dstBase, byteLen, true);
+    validateSpan(srcOwner, srcBase, byteLen, false);
+    Object dstAbs = absoluteOwner(dstOwner);
+    long dstOff = absoluteOffset(dstOwner, dstBase);
+    Object srcAbs = absoluteOwner(srcOwner);
+    long srcOff = absoluteOffset(srcOwner, srcBase);
+    long[] dw = new long[256];
+    long[] sw = new long[256];
+    int remaining = wordCount;
+    while (remaining > 0) {
+      int chunk = Math.min(remaining, 256);
+      for (int i = 0; i < chunk; i++) {
+        dw[i] = fastReadInt64(dstAbs, dstOff + ((long) i * 8L));
+        sw[i] = fastReadInt64(srcAbs, srcOff + ((long) i * 8L));
+      }
+      SimdVectorOps.xorLongs(dw, 0, dw, 0, sw, 0, chunk);
+      for (int i = 0; i < chunk; i++) {
+        fastWriteInt64(dstAbs, dstOff + ((long) i * 8L), dw[i]);
+      }
+      dstOff += (long) chunk * 8L;
+      srcOff += (long) chunk * 8L;
+      remaining -= chunk;
+    }
+  }
+
+  /** W31: unwrap a boxed {@code Addr} carrier to its absolute owner. */
+  private static Object absoluteOwner(Object owner) {
+    if (owner instanceof Addr a) {
+      return a.owner;
+    }
+    return owner;
+  }
+
+  /** W31: resolve a span base through a boxed {@code Addr} carrier token. */
+  private static long absoluteOffset(Object owner, long baseOffset) {
+    if (owner instanceof Addr a) {
+      try {
+        return Math.addExact(a.token, baseOffset);
+      } catch (ArithmeticException e) {
+        throw new IndexOutOfBoundsException("bulk addr+base overflow");
+      }
+    }
+    return baseOffset;
+  }
+
+  /** W31: unsigned-byte sum over a {@code STATIC bytes} payload slice. */
+  private static long sumStaticBytes(byte[] bytes, long baseOffset, int byteLen) {
+    long end;
+    try {
+      end = Math.addExact(baseOffset, (long) byteLen);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("sumStaticBytes range overflow");
+    }
+    // Backstop re-check (validateSpan already admitted this exact span).
+    if (baseOffset < 0 || end > (long) bytes.length) {
+      throw new IndexOutOfBoundsException(
+          "sumStaticBytes [" + baseOffset + ", " + end + ") of " + bytes.length);
+    }
+    long total = 0;
+    int off = (int) baseOffset;
+    int i = 0;
+    int stop4 = byteLen & ~3;
+    long a0 = 0;
+    long a1 = 0;
+    long a2 = 0;
+    long a3 = 0;
+    for (; i < stop4; i += 4) {
+      a0 += bytes[off + i] & 0xFFL;
+      a1 += bytes[off + i + 1] & 0xFFL;
+      a2 += bytes[off + i + 2] & 0xFFL;
+      a3 += bytes[off + i + 3] & 0xFFL;
+    }
+    total = a0 + a1 + a2 + a3;
+    for (; i < byteLen; i++) {
+      total += bytes[off + i] & 0xFFL;
+    }
+    return total;
+  }
+
+  /** W31: byte search over a {@code STATIC bytes} payload slice. */
+  private static int scanStaticBytes(byte[] bytes, long baseOffset, int byteLen, byte needle) {
+    long end;
+    try {
+      end = Math.addExact(baseOffset, (long) byteLen);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("scanStaticBytes range overflow");
+    }
+    if (baseOffset < 0 || end > (long) bytes.length) {
+      throw new IndexOutOfBoundsException(
+          "scanStaticBytes [" + baseOffset + ", " + end + ") of " + bytes.length);
+    }
+    int off = (int) baseOffset;
+    for (int k = 0; k < byteLen; k++) {
+      if (bytes[off + k] == needle) {
+        return k;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * W20-5 lane-level {@code plusAddr#} carrier validation: the exact
    * anchor-shape and open-owner checks of {@link #plus(long)} for a
    * caller that tracks {@code (owner, offset)} lanes instead of a boxed

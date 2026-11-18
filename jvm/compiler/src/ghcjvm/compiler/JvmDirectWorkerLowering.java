@@ -10,6 +10,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
@@ -33,9 +34,11 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -271,6 +274,188 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * Wave 31: kill switch for higher-order devirtualization inside {@code
+   * $jvmDirect} (default {@code true}). Read compiler-side so admission
+   * and emission agree: when {@code false}, dynamic {@code App(VarArg f,
+   * args)} sites refuse exactly like W24 (legacy behavior, byte shapes
+   * unchanged). The runtime honors the same flag independently (see
+   * {@link ghcjvm.rts.JvmDirectSupport#hoDevirtEnabled}).
+   */
+  static final String JVM_DIRECT_HO_DEVIRT_PROPERTY = "ghcjvm.jvmDirect.hoDevirt";
+
+  static boolean hoDevirtEnabled() {
+    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_HO_DEVIRT_PROPERTY, "true"));
+  }
+
+  /**
+   * Wave 31: lane shape of one higher-order call site: the count of
+   * word-lane versus reference-lane call arguments. Exactly the shapes
+   * with a {@link ghcjvm.rts.JvmDirectSupport} call helper ({@code
+   * (W)/(WW) -> long}, {@code (R)/(RR) -> Object}); the call result lane
+   * is contextual (tail workers and prim/ref scrutinees) and checked by
+   * the runtime resolve gate, which bounces on mismatch.
+   */
+  record HoShape(int nWords, int nRefs) {}
+
+  /** Wave 31: the supported higher-order shape, or null (fail-closed). */
+  static HoShape hoShape(int nWords, int nRefs) {
+    if ((nWords == 1 && nRefs == 0) || (nWords == 2 && nRefs == 0)
+        || (nWords == 0 && nRefs == 1) || (nWords == 0 && nRefs == 2)) {
+      return new HoShape(nWords, nRefs);
+    }
+    return null;
+  }
+
+  /**
+   * Wave 31: the higher-order shape of a dynamic call's argument lanes,
+   * or null when any lane is void, unadmitted, or the mix has no call
+   * helper. Pure shape gate over already-resolved lanes (both the
+   * analysis and the emitter build the lane list from their own scope).
+   */
+  static HoShape hoArgShape(List<Rep> argLanes) {
+    int words = 0;
+    int refs = 0;
+    for (Rep r : argLanes) {
+      if (!isAdmittedLane(r)) {
+        return null;
+      }
+      if (r.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    return hoShape(words, refs);
+  }
+
+  /**
+   * Wave 31: primitives whose occurrence anywhere in a worker body bars
+   * value-position higher-order calls (the replay-soundness rule): heap
+   * mutations whose effects a bounce-then-replay could not reproduce from
+   * untouched entry arguments. Pure reads ({@code compareByteArrays#},
+   * {@code sizeofMutableByteArray#}, every index/size primop) and
+   * commit-charged constructor allocation are replay-safe and stay
+   * admitted. Tail-position calls need no gate (returning {@code BOUNCE}
+   * replays from the entry arguments through the explicit-stack
+   * fallback).
+   */
+  static final Set<String> HO_BARRIER_OPS = Set.of("newByteArray#", "writeWord8Array#",
+      "writeInt8Array#", "copyByteArray#", "copyMutableByteArray#",
+      "unsafeFreezeByteArray#");
+
+  /** Wave 31: whether a body holds any replay-barrier primop (fail-closed). */
+  static boolean hasHoBarrier(Expr e) {
+    if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())
+        && HO_BARRIER_OPS.contains(op.op().name())) {
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && hasHoBarrier(c.body())) {
+          return true;
+        }
+      }
+      return hasHoBarrier(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (hasHoBarrier(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasHoBarrier(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return hasHoBarrier(t.body());
+    }
+    return false;
+  }
+
+  /**
+   * Wave 31: dynamic calls in tail position of one node body (mirrors
+   * {@code Emitter.tail}: applications are tail; {@code let} bodies and
+   * value-case arms inherit; scrutinees, nested closure bodies, and
+   * {@code multi} (state-sequencing) arms never are — a dynamic call
+   * after a state edge has no emitter path, so it stays refused and
+   * runs eagerly). Tail calls replay from the entry arguments, so they
+   * need no purity gate.
+   */
+  static void collectTailApps(Expr e, boolean inTail, Set<App> out) {
+    if (e instanceof App app) {
+      if (inTail && app.args() != null && !app.args().isEmpty()) {
+        out.add(app);
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectTailApps(t.body(), inTail, out);
+      return;
+    }
+    if (e instanceof LetE l) {
+      collectTailApps(l.body(), inTail, out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectTailApps(c.scrut(), false, out);
+      boolean armTail = inTail && (c.altType() == null || !"multi".equals(c.altType().t()));
+      for (Alt a : c.alts()) {
+        collectTailApps(a.rhs(), armTail, out);
+      }
+    }
+  }
+
+  /**
+   * Wave 31: dynamic calls in case-scrutinee position (the only
+   * non-trivial value consumer of an argument-simple call). Mirrors
+   * {@code collectScrutineeCalls}: scrutinee spines only; a bare
+   * application in value position is never a scrutinee, and arm bodies
+   * are only walked for nested cases.
+   */
+  static void collectScrutineeApps(Expr e, Set<App> out) {
+    if (e instanceof App) {
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectScrutineeApps(t.body(), out);
+      return;
+    }
+    if (e instanceof LetE l) {
+      collectScrutineeApps(l.body(), out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      scrutineeApps(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectScrutineeApps(a.rhs(), out);
+      }
+    }
+  }
+
+  /** Wave 31: scrutinee-spine walk for {@link #collectScrutineeApps}. */
+  private static void scrutineeApps(Expr e, Set<App> out) {
+    if (e instanceof App app) {
+      if (app.args() != null && !app.args().isEmpty()) {
+        out.add(app);
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      scrutineeApps(t.body(), out);
+      return;
+    }
+    if (e instanceof LetE l) {
+      scrutineeApps(l.body(), out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      scrutineeApps(c.scrut(), out);
+    }
+  }
+
+  /**
    * W24: whether a constructor shape is built inline by the {@code
    * $jvmDirect} emitter (every flat shape; {@code N} stays on the eager
    * path, mirroring the {@code $pure} {@code fixedShape} rule).
@@ -430,6 +615,7 @@ final class JvmDirectWorkerLowering {
     for (Map.Entry<String, Closure> e : all.entrySet()) {
       Scan probe = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
       probe.topOwner = ownerOf(e.getKey(), lifted);
+      probe.initHo(e.getValue());
       bodyLane.put(e.getKey(),
           probe.laneOf(e.getValue().body(), nodeScope(probe, lifted, e.getKey(), e.getValue())));
     }
@@ -466,6 +652,7 @@ final class JvmDirectWorkerLowering {
       for (Map.Entry<String, Closure> e : all.entrySet()) {
         Scan scan = new Scan(all, lifted, alias, pure, conFields, isTupleCon, staticRefs);
         scan.topOwner = ownerOf(e.getKey(), lifted);
+        scan.initHo(e.getValue());
         Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
         scan.traceNode = e.getKey();
         boolean ok =
@@ -675,8 +862,18 @@ final class JvmDirectWorkerLowering {
         rec.put(k, true);
       } else if (Boolean.TRUE.equals(admit.get(k))) {
         // Cyclic but purely internal: keep unadmitted (W24 rule), unless
-        // called from admitted code (helper rule, closed below).
-        admit.put(k, false);
+        // called from admitted code (helper rule, closed below). W31: a
+        // top-level HO-callee-shaped candidate is live to dynamic Pap
+        // application (resolveHo binds its $jvmDirect method at runtime),
+        // which the static call graph cannot see, so the external-caller
+        // gate does not apply while hoDevirt is on. The W24e commit-exit
+        // rule below still applies; the admit entry stays set so fellow
+        // targets resolve exactly like externally rooted members.
+        if (hoDevirtEnabled() && Scan.hoCalleeShape(all.get(k))) {
+          rec.put(k, true);
+        } else {
+          admit.put(k, false);
+        }
       }
     }
     // Helper closure: any candidate called from an admitted node is
@@ -878,6 +1075,17 @@ final class JvmDirectWorkerLowering {
           alias.getOrDefault(scopedLocalKey(owner, app.fun().key()), app.fun().key());
       if (t.equals(self)) {
         return false;
+      }
+      // W31: a tail-reachable dynamic call commits with the callee's
+      // value (this walk only visits body/arm positions, never
+      // scrutinees). Lane admission is enforced separately by the purity
+      // fixpoint; this rule only extends the commit vocabulary to
+      // devirtualized edges. Static primop helpers and known callees
+      // keep their existing rules.
+      if (hoDevirtEnabled() && app.args() != null && !app.args().isEmpty()
+          && !isBignumDirectCall(app.fun()) && !isBignumToIntCall(app.fun())
+          && !isDivZeroCall(app.fun()) && !all.containsKey(t)) {
+        return true;
       }
       if (Boolean.TRUE.equals(rec.get(t))) {
         // Admitted non-self target commits iff its body commits. A
@@ -1890,6 +2098,125 @@ final class JvmDirectWorkerLowering {
     /** W24e: top owner of the node under scan (for scoped alias lookup). */
     String topOwner;
 
+    /**
+     * W31: per-node higher-order site sets (identity over the node's own
+     * body objects): dynamic calls in tail position, dynamic calls in
+     * case-scrutinee position, whether the body is free of replay
+     * barriers, and the node's declared result lane (the lane a tail
+     * higher-order call carries). Populated by {@link #initHo} once per
+     * scanned node.
+     */
+    Set<App> tailHo = Set.of();
+    Set<App> scrutHo = Set.of();
+    boolean hoClean = true;
+    Rep hoResult;
+
+    /**
+     * W31: index one node body for higher-order admission. Tail sites
+     * replay from the entry arguments; scrutinee sites additionally need
+     * a barrier-free body (see {@link #HO_BARRIER_OPS}).
+     */
+    void initHo(Closure cl) {
+      hoResult = resultRep(cl);
+      Set<App> tail = Collections.newSetFromMap(new IdentityHashMap<>());
+      collectTailApps(cl.body(), true, tail);
+      tailHo = tail;
+      Set<App> scrut = Collections.newSetFromMap(new IdentityHashMap<>());
+      collectScrutineeApps(cl.body(), scrut);
+      scrutHo = scrut;
+      hoClean = !hasHoBarrier(cl.body());
+    }
+
+    /**
+     * W31: the higher-order shape of a dynamic call site, or null when
+     * the site is not a devirtualizable call: the toggle is off, the
+     * function is not a scope-local reference (unknown globals stay
+     * refused, exactly like W24), it resolves to a known static target
+     * (handled by the fellow-worker path instead), or any argument lane
+     * is void, unadmitted, or outside the helper-backed shapes.
+     */
+    HoShape hoSiteScan(App app, Map<String, Rep> scope) {
+      if (!hoDevirtEnabled() || app.args() == null || app.args().isEmpty()) {
+        return null;
+      }
+      if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
+          || isDivZeroCall(app.fun())) {
+        return null;
+      }
+      Rep funRep = scope.get(app.fun().key());
+      if (funRep == null || !isAdmittedLane(funRep) || !funRep.isRef()) {
+        return null;
+      }
+      if (all.containsKey(resolve(app.fun().key()))) {
+        return null;
+      }
+      List<Rep> lanes = new ArrayList<>();
+      for (Arg a : app.args()) {
+        if (isStateToken(a) || argIsVoid(a, scope)) {
+          return null;
+        }
+        Rep r = argRep(a, scope);
+        if (r == null) {
+          return null;
+        }
+        lanes.add(r);
+      }
+      return hoArgShape(lanes);
+    }
+
+    /**
+     * W31: whether a dynamic call site is admitted as a devirtualized
+     * higher-order edge: a supported shape in tail position (replay from
+     * the entry arguments), or in scrutinee position of a barrier-free
+     * body (pure/ADT prefix only). Every other dynamic call refuses the
+     * caller, exactly like W24.
+     */
+    boolean hoAdmitted(App app, Map<String, Rep> scope) {
+      return hoSiteScan(app, scope) != null
+          && (tailHo.contains(app) || (hoClean && scrutHo.contains(app)));
+    }
+
+    /**
+     * W31: whether a top-level candidate can serve as a dynamic
+     * higher-order callee: a zero-capture {@link
+     * ghcjvm.rts.JvmDirectSupport#resolveHo} target shape (one or two
+     * value lanes, all word lanes for a word result and all reference
+     * lanes for a reference result, matching the helper-backed {@code
+     * hoCallW}/{@code hoCallWW}/{@code hoCallR}/{@code hoCallRR} lanes).
+     * Mixed word/reference mixes and wider shapes miss at runtime, so
+     * they stay on the W24 rule.
+     */
+    static boolean hoCalleeShape(Closure cl) {
+      if (cl == null || cl.args() == null) {
+        return false;
+      }
+      Rep result = resultRep(cl);
+      if (result == null || result.isVoid() || !isAdmittedLane(result)) {
+        return false;
+      }
+      int words = 0;
+      int refs = 0;
+      for (Binder b : cl.args()) {
+        if (b.reps() == null || b.reps().size() != 1) {
+          return false;
+        }
+        Rep r = b.reps().get(0);
+        if (r == null || r.isVoid() || !isAdmittedLane(r)) {
+          return false;
+        }
+        if (r.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
+      }
+      int total = words + refs;
+      if (total < 1 || total > 2) {
+        return false;
+      }
+      return result.isRef() ? words == 0 : refs == 0;
+    }
+
     Scan(Map<String, Closure> all, Map<String, Lifted> lifted, Map<String, String> alias,
         Map<String, Boolean> pureNow, Function<String, List<Rep>> conFields,
         Predicate<String> isTupleCon, Map<String, Rep> staticRefs) {
@@ -2140,6 +2467,13 @@ final class JvmDirectWorkerLowering {
       }
       if (e instanceof App app && app.args().isEmpty() && scope.containsKey(app.fun().key())) {
         return scope.get(app.fun().key());
+      }
+      // W31: an admitted higher-order site carries the node's declared
+      // result lane (its dynamic direction is enforced by the emitter's
+      // case context plus the runtime resolve gate, which bounces on
+      // mismatch). Unadmitted dynamic calls have no lane and refuse.
+      if (e instanceof App app && hoAdmitted(app, scope)) {
+        return hoResult;
       }
       if (e instanceof App app && all.containsKey(resolve(app.fun().key()))) {
         return resultRep(all.get(resolve(app.fun().key())));
@@ -2499,6 +2833,14 @@ final class JvmDirectWorkerLowering {
       if (isDivZeroCall(app.fun())) {
         return app.args().isEmpty();
       }
+      // W31: dynamic higher-order calls admitted as bounce edges (the
+      // emitter resolves the target before the loop head for invariant
+      // formals, at the site otherwise; a miss or abort replays from the
+      // entry arguments through the explicit-stack fallback). Unknown
+      // globals and unsupported shapes still refuse, exactly like W24.
+      if (hoAdmitted(app, scope)) {
+        return true;
+      }
       String key = resolve(app.fun().key());
       if (scope.containsKey(key)) {
         if (traceArmed) {
@@ -2709,9 +3051,17 @@ final class JvmDirectWorkerLowering {
       if (scrutRep == null || scrutRep.isVoid()) {
         return false;
       }
-      Rep scrutLane = laneOf(c.scrut(), scope);
-      if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
-        return false;
+      // W31: an admitted higher-order scrutinee takes the case's own
+      // lane (its dynamic direction is enforced by the emitter plus the
+      // runtime resolve gate, which bounces on mismatch).
+      Rep scrutLane;
+      if (c.scrut() instanceof App sapp && hoAdmitted(sapp, scope)) {
+        scrutLane = scrutRep;
+      } else {
+        scrutLane = laneOf(c.scrut(), scope);
+        if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
+          return false;
+        }
       }
       if (scrutLane.isVoid()) {
         // W24b: the erased state token is never scrutinized by a value
@@ -3023,6 +3373,16 @@ final class JvmDirectWorkerLowering {
     emitter.qFuel = m.alloc(false);
     m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
     emitter.storeLocal(emitter.qFuel);
+    // W31: hoist loop-invariant higher-order resolutions before the
+    // loop header (outside the fuel-counted loop): one resolve per
+    // entry, so the hot loop carries only the monomorphic handle load.
+    // A site the hoist skips (non-invariant function, unknowable lane)
+    // resolves inline at the site instead; both paths share the miss
+    // bounce below, so skipping is a missed optimization, never a
+    // miscompile. Disabled with the toggle (legacy byte shapes).
+    if (hoDevirtEnabled()) {
+      emitter.hoistInvariantHo(cl);
+    }
     // W24c: the header is fallthrough-live from the entry gates.
     emitter.live = true;
     m.cb.labelBinding(emitter.loopHead);
@@ -3147,6 +3507,25 @@ final class JvmDirectWorkerLowering {
   private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
   private static final MethodTypeDesc MT_THUNK_UNWRAP =
       MethodTypeDesc.of(CD_Object, CD_Object);
+  /**
+   * W31: higher-order devirtualization call shapes (see {@link
+   * JvmDirectSupport#resolveHo}): {@code resolveHo(Object, int, int,
+   * boolean) -> Object} plus one {@code hoCall*} helper per backed lane
+   * shape ({@code W}, {@code WW}, {@code R}, {@code RR}), each taking the
+   * fiber, the call arguments, and {@code depth - 1}.
+   */
+  private static final MethodTypeDesc MT_RESOLVE_HO =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_int, CD_int, CD_boolean);
+  private static final MethodTypeDesc MT_HO_W =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_FIBER, CD_long, CD_int);
+  private static final MethodTypeDesc MT_HO_WW =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_FIBER, CD_long, CD_long, CD_int);
+  private static final MethodTypeDesc MT_HO_R =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_FIBER, CD_Object, CD_int);
+  private static final MethodTypeDesc MT_HO_RR =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_FIBER, CD_Object, CD_Object, CD_int);
+  private static final MethodTypeDesc MT_HO_ISWHNF =
+      MethodTypeDesc.of(CD_boolean, CD_Object);
   private static final MethodTypeDesc MT_CON_TAG = MethodTypeDesc.of(CD_int);
   private static final MethodTypeDesc MT_BA_J = MethodTypeDesc.of(CD_long, CD_BA);
   private static final MethodTypeDesc MT_BAJ_J = MethodTypeDesc.of(CD_long, CD_BA, CD_long);
@@ -3236,6 +3615,16 @@ final class JvmDirectWorkerLowering {
     Codegen.Local qFuel;
     /** W24: loop-invariant ref formals of the worker (elide shuffle). */
     Set<String> invariants = Set.of();
+    /**
+     * W31: hoisted higher-order targets, keyed by function plus call
+     * shape and expected result direction. Entries are resolved once
+     * before {@link #loopHead} (outside the fuel-counted loop, so
+     * HotSpot C2 profiles one monomorphic receiver per call site);
+     * dynamic sites whose shape misses the cache resolve inline at the
+     * site (correct, one extra resolve per call).
+     */
+    record HoKey(String fun, int nWords, int nRefs, boolean wordResult) {}
+    final Map<HoKey, Codegen.Local> hoCaches = new HashMap<>();
     /**
      * W24: whether {@code depth > 0} is proven on the current
      * straight-line spine (same discipline as {@code $pureRec}: the depth
@@ -3706,6 +4095,305 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W31: whether an application is an admitted dynamic higher-order
+     * site from the emitter's point of view: a scope-local reference
+     * function with no static worker target (fellow workers, lifted
+     * loops, and known functions keep their existing paths) and a
+     * helper-backed argument shape. Admission (see {@link #hoAdmitted})
+     * additionally enforced tail/scrutinee position plus the replay
+     * gate; the emitter only runs for admitted workers, so a site
+     * passing this check is reachable exactly where the emitter
+     * handles it (tail or case scrutinee).
+     */
+    boolean isHoCallSite(App app) {
+      if (!hoDevirtEnabled() || app.args() == null || app.args().isEmpty()) {
+        return false;
+      }
+      if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
+          || isDivZeroCall(app.fun())) {
+        return false;
+      }
+      Codegen.Local f = env.get(app.fun().key());
+      if (f == null || !f.ref()) {
+        return false;
+      }
+      String callee = ctx.resolveKey(app.fun().key());
+      if (ctx.recTarget(callee) != null || ctx.isKnownFunction(callee)) {
+        return false;
+      }
+      return hoShapeEmit(app) != null;
+    }
+
+    /**
+     * W31: argument shape of a call site from emitter locals (word lane
+     * for long-carried locals and literals, reference lane for object
+     * locals and module-statics slots). Mirrors {@link #hoSiteScan};
+     * null on any internal inconsistency (the caller then throws, as
+     * for any unanalyzable site).
+     */
+    HoShape hoShapeEmit(App app) {
+      int words = 0;
+      int refs = 0;
+      for (Arg a : app.args()) {
+        if (isStateToken(a)) {
+          return null;
+        }
+        if (a instanceof LitArg la) {
+          try {
+            litWord(la.lit());
+          } catch (Codegen.Failure f) {
+            return null;
+          }
+          words++;
+        } else if (a instanceof VarArg va) {
+          Codegen.Local l = env.get(va.id().key());
+          if (l == null) {
+            // Module-statics / nullary-constructor slot (see loadArg):
+            // a reference lane.
+            refs++;
+          } else if (l.ref()) {
+            refs++;
+          } else {
+            words++;
+          }
+        } else {
+          return null;
+        }
+      }
+      return hoShape(words, refs);
+    }
+
+    /** W31: load a dynamic function value (always a reference local). */
+    void loadHoFun(App app) throws Codegen.Failure {
+      Codegen.Local f = env.get(app.fun().key());
+      if (f == null || !f.ref()) {
+        throw new Codegen.Failure("jvmDirect: higher-order function is not in scope: "
+            + app.fun());
+      }
+      loadLocal(f);
+    }
+
+    /**
+     * W31: resolve one higher-order target: a hoisted loop-invariant
+     * handle when the (function, shape, direction) matches the
+     * pre-header cache, an inline {@code resolveHo} otherwise. The
+     * runtime caches resolutions process-wide, so the inline path
+     * costs one map probe per call.
+     */
+    Codegen.Local hoTarget(App app, HoShape sh, boolean wordResult) throws Codegen.Failure {
+      HoKey key = new HoKey(app.fun().key(), sh.nWords(), sh.nRefs(), wordResult);
+      Codegen.Local hit = hoCaches.get(key);
+      if (hit != null) {
+        return hit;
+      }
+      Codegen.Local t = m.alloc(true);
+      loadHoFun(app);
+      m.cb.ldc(sh.nWords());
+      m.cb.ldc(sh.nRefs());
+      m.cb.ldc(wordResult ? 1 : 0);
+      m.cb.invokestatic(CD_JVM_DIRECT, "resolveHo", MT_RESOLVE_HO);
+      storeLocal(t);
+      return t;
+    }
+
+    /**
+     * W31: devirtualized higher-order invocation. Loads the resolved
+     * target (hoisted or inline), splits a miss into the transient
+     * thunk-peek lane (re-enter immediately; the eager fallback forces
+     * the thunk) and the permanent lane (unknown callee; cooldown-armed
+     * abort), then runs the fuel/depth gates and the lane-exact {@code
+     * hoCall*} helper with {@code depth - 1}. A callee abort propagates
+     * through the already-set flag. Tail sites return the value;
+     * scrutinee sites leave it on the stack.
+     */
+    void hoInvoke(App app, HoShape sh, boolean wordResult, boolean tail)
+        throws Codegen.Failure {
+      Codegen.Local tgt = hoTarget(app, sh, wordResult);
+      boolean branchLive = live;
+      loadLocal(tgt);
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      loadHoFun(app);
+      m.cb.invokestatic(CD_JVM_DIRECT, "isWhnf", MT_HO_ISWHNF);
+      Label perm = m.cb.newLabel();
+      m.cb.ifne(perm);
+      refThunk();
+      m.cb.goto_(thunkAbortLab);
+      terminal();
+      bind("ho-thunk", perm, branchLive);
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("ho-ok", ok, branchLive);
+      fuelQuantum();
+      depthCheck();
+      loadLocal(tgt);
+      m.cb.aload(1);
+      for (Arg a : app.args()) {
+        loadArg(a);
+      }
+      m.cb.iload(rec.depth().slot());
+      m.cb.ldc(1);
+      m.cb.isub();
+      String helper;
+      MethodTypeDesc mt;
+      if (wordResult && sh.nWords() == 1) {
+        helper = "hoCallW";
+        mt = MT_HO_W;
+      } else if (wordResult) {
+        helper = "hoCallWW";
+        mt = MT_HO_WW;
+      } else if (sh.nRefs() == 1) {
+        helper = "hoCallR";
+        mt = MT_HO_R;
+      } else {
+        helper = "hoCallRR";
+        mt = MT_HO_RR;
+      }
+      m.cb.invokestatic(CD_JVM_DIRECT, helper, mt);
+      flagPropagate(wordResult ? Rep.INT : Rep.LIFTED);
+      if (tail) {
+        returnRaw();
+      }
+    }
+
+    /** W31: admitted dynamic call in tail position (see {@link #hoAdmitted}). */
+    void hoTail(App app) throws Codegen.Failure {
+      HoShape sh = hoShapeEmit(app);
+      if (sh == null) {
+        throw new Codegen.Failure("jvmDirect: higher-order shape mismatch at " + app.fun());
+      }
+      hoInvoke(app, sh, rec.wordResult(), true);
+    }
+
+    /**
+     * W31: admitted dynamic call in scrutinee position (see {@link
+     * #hoAdmitted}): the case owns the expected direction, so a
+     * direction mismatch misses at resolve time and bounces to the
+     * eager path with exact semantics.
+     */
+    void hoScrutinee(App app, boolean wordResult) throws Codegen.Failure {
+      HoShape sh = hoShapeEmit(app);
+      if (sh == null) {
+        throw new Codegen.Failure("jvmDirect: higher-order shape mismatch at " + app.fun());
+      }
+      hoInvoke(app, sh, wordResult, false);
+    }
+
+    /**
+     * W31: resolve loop-invariant higher-order targets before {@link
+     * #loopHead} (outside the fuel-counted loop): one resolve per
+     * worker entry per (function, shape, direction), so the hot loop
+     * carries only the handle load and HotSpot C2 profiles one
+     * monomorphic receiver per call site. Skips (inline resolve at the
+     * site) are a missed optimization, never a miscompile.
+     */
+    void hoistInvariantHo(Closure cl) {
+      if (invariants.isEmpty()) {
+        return;
+      }
+      Map<String, Boolean> scope = new HashMap<>();
+      for (Binder b : cl.args()) {
+        if (!isVoidFormal(b) && b.reps() != null && b.reps().size() == 1
+            && !b.reps().get(0).isVoid()) {
+          scope.put(b.id().key(), b.reps().get(0).isRef());
+        }
+      }
+      hoistWalk(cl.body(), true, null, scope);
+    }
+
+    /** W31: scoped walk feeding {@link #hoistInvariantHo}. */
+    void hoistWalk(Expr e, boolean inTail, Boolean scrutWord, Map<String, Boolean> scope) {
+      if (e instanceof App app && app.args() != null && !app.args().isEmpty()
+          && invariants.contains(app.fun().key())) {
+        HoShape sh = hoShapeWalkArgs(app, scope);
+        Boolean dir = inTail ? rec.wordResult() : scrutWord;
+        if (sh != null && dir != null) {
+          HoKey key = new HoKey(app.fun().key(), sh.nWords(), sh.nRefs(), dir);
+          if (!hoCaches.containsKey(key)) {
+            Codegen.Local f = env.get(app.fun().key());
+            if (f != null && f.ref()) {
+              Codegen.Local t = m.alloc(true);
+              m.cb.aload(f.slot());
+              m.cb.ldc(sh.nWords());
+              m.cb.ldc(sh.nRefs());
+              m.cb.ldc(dir ? 1 : 0);
+              m.cb.invokestatic(CD_JVM_DIRECT, "resolveHo", MT_RESOLVE_HO);
+              storeLocal(t);
+              hoCaches.put(key, t);
+            }
+          }
+        }
+        return;
+      }
+      if (e instanceof TickE t) {
+        hoistWalk(t.body(), inTail, scrutWord, scope);
+        return;
+      }
+      if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof ConRhs
+              && b.binder().reps() != null && b.binder().reps().size() == 1
+              && !b.binder().reps().get(0).isVoid()) {
+            scope.put(b.binder().id().key(), b.binder().reps().get(0).isRef());
+          }
+        }
+        hoistWalk(l.body(), inTail, scrutWord, scope);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        if (c.altType() != null && "multi".equals(c.altType().t())) {
+          // State sequencing: dynamic calls in multi arms have no
+          // emitter path (admission refuses them); never hoist here.
+          return;
+        }
+        Rep sr = altRep(c);
+        Boolean dir = (sr == null || sr.isVoid()) ? null : !sr.isRef();
+        hoistWalk(c.scrut(), false, dir, scope);
+        for (Alt a : c.alts()) {
+          Map<String, Boolean> inner = new HashMap<>(scope);
+          if (c.binder() != null && c.binder().id() != null
+              && c.binder().reps() != null && c.binder().reps().size() == 1
+              && !c.binder().reps().get(0).isVoid()) {
+            inner.put(c.binder().id().key(), c.binder().reps().get(0).isRef());
+          }
+          if (a.binders() != null) {
+            for (Binder b : a.binders()) {
+              if (b.reps() != null && b.reps().size() == 1 && !b.reps().get(0).isVoid()) {
+                inner.put(b.id().key(), b.reps().get(0).isRef());
+              }
+            }
+          }
+          hoistWalk(a.rhs(), inTail, null, inner);
+        }
+      }
+    }
+
+    /** W31: call-argument shape from a hoist-walk scope (null if unknowable). */
+    HoShape hoShapeWalkArgs(App app, Map<String, Boolean> scope) {
+      int words = 0;
+      int refs = 0;
+      for (Arg a : app.args()) {
+        if (a instanceof LitArg) {
+          words++;
+        } else if (a instanceof VarArg va) {
+          Boolean r = scope.get(va.id().key());
+          if (r == null) {
+            return null;
+          }
+          if (r) {
+            refs++;
+          } else {
+            words++;
+          }
+        } else {
+          return null;
+        }
+      }
+      return hoShape(words, refs);
+    }
+
+    /**
      * W28F-2: call an admitted external Integer worker through its
      * {@code BigNatOps} register helper. The helper answers a fresh
      * canonical {@code Con} (or {@code null} on unevaluated/invalid input
@@ -3785,6 +4473,14 @@ final class JvmDirectWorkerLowering {
         deoptCall(app);
         return;
       }
+      // W31: dynamic higher-order calls never reach value position
+      // except through an admitted case scrutinee (handled in
+      // wordCase/refCase): anything else here is an internal
+      // inconsistency and fails loudly, as before.
+      if (isHoCallSite(app)) {
+        throw new Codegen.Failure("jvmDirect: higher-order call outside scrutinee: "
+            + app.fun());
+      }
       String callee = ctx.resolveKey(app.fun().key());
       JRecTarget t = ctx.recTarget(callee);
       if (t == null) {
@@ -3835,6 +4531,12 @@ final class JvmDirectWorkerLowering {
       }
       if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
         deoptCall(app);
+        return;
+      }
+      // W31: admitted dynamic higher-order tail call (see hoAdmitted):
+      // resolve and devirtualize, bouncing to the eager path on miss.
+      if (isHoCallSite(app)) {
+        hoTail(app);
         return;
       }
       String callee = ctx.resolveKey(app.fun().key());
@@ -4865,7 +5567,14 @@ final class JvmDirectWorkerLowering {
     }
 
     void wordCase(CaseE c, boolean tail) throws Codegen.Failure {
-      value(c.scrut());
+      // W31: an admitted dynamic scrutinee devirtualizes here (the case
+      // owns the expected word lane; the runtime resolve gate bounces
+      // on direction mismatch). Static scrutinees evaluate as before.
+      if (c.scrut() instanceof App sapp && isHoCallSite(sapp)) {
+        hoScrutinee(sapp, true);
+      } else {
+        value(c.scrut());
+      }
       Codegen.Local t = tmp(Rep.INT);
       storeLocal(t);
       Label end = m.cb.newLabel();
@@ -5000,6 +5709,10 @@ final class JvmDirectWorkerLowering {
       if (c.scrut() instanceof App app && app.args().isEmpty()
           && env.get(app.fun().key()) instanceof Codegen.Local l && l.ref()) {
         loadLocal(l);
+      } else if (c.scrut() instanceof App sapp && isHoCallSite(sapp)) {
+        // W31: admitted dynamic scrutinee (see wordCase): the case owns
+        // the expected reference lane.
+        hoScrutinee(sapp, false);
       } else {
         value(c.scrut());
       }

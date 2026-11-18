@@ -11,6 +11,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
@@ -172,6 +173,57 @@ final class PureWorkerLowering {
   /** Whether binary-call guard amortization is enabled (default true). */
   static boolean pureRecAmortizeEnabled() {
     return Boolean.parseBoolean(System.getProperty(PURE_REC_AMORTIZE_PROPERTY, "true"));
+  }
+
+  /**
+   * W31: strip-mine inner-tile trip count. A tile runs exactly {@code
+   * SIMD_TILE} loop iterations with fuel charged once at tile entry, so the
+   * inner loop is a textbook C2 {@code CountedLoopNode} ({@code int} IV from
+   * 0 to 1024 with {@code iinc}) that C2 {@code SuperWord} and Graal lower
+   * to 128-bit ARM64 NEON / 256-512-bit AVX vector instructions.
+   */
+  static final int SIMD_TILE = 1024;
+
+  /**
+   * W31 kill switch for leaf self-tail activation-local fuel countdown:
+   * when {@code -Dghcjvm.pureRecLocalFuel=false}, every self-tail backedge
+   * keeps the legacy per-iteration heap {@code Fiber.fuel} RMW. The default
+   * ({@code true}) caches one quantum in an {@code int} JVM local: the hot
+   * backedge pays {@code iinc}/{@code iload}/{@code ifgt} with zero heap
+   * traffic, and the four abort gates are polled only at quantum
+   * exhaustion. Read dynamically so harnesses can A/B both modes in one JVM.
+   */
+  static final String PURE_REC_LOCAL_FUEL_PROPERTY = "ghcjvm.pureRecLocalFuel";
+
+  /** Whether activation-local fuel countdown is enabled (default true). */
+  static boolean pureRecLocalFuelEnabled() {
+    return Boolean.parseBoolean(System.getProperty(PURE_REC_LOCAL_FUEL_PROPERTY, "true"));
+  }
+
+  /**
+   * W31 kill switch for {@code 1024}-iteration outer-fuel strip-mining of
+   * canonical counted self-tail loops (default {@code true}). Read
+   * dynamically so harnesses can A/B both modes in one JVM.
+   */
+  static final String PURE_REC_SIMD_TILE_PROPERTY = "ghcjvm.pureRecSimdTile";
+
+  /** Whether {@code 1024}-iteration strip-mining is enabled (default true). */
+  static boolean pureRecSimdTileEnabled() {
+    return Boolean.parseBoolean(System.getProperty(PURE_REC_SIMD_TILE_PROPERTY, "true"));
+  }
+
+  /** W31: number of workers strip-mined into {@code 1024}-iteration tiles. */
+  private static final java.util.concurrent.atomic.AtomicLong TILED_LOOPS =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** W31: tiled {@code $pureRec} worker count (additive codegen stat). */
+  static long tiledLoopCount() {
+    return TILED_LOOPS.get();
+  }
+
+  /** W31: reset the tiled-worker counter (test harnesses only). */
+  static void resetTiledLoopCount() {
+    TILED_LOOPS.set(0);
   }
 
   /**
@@ -3162,6 +3214,24 @@ final class PureWorkerLowering {
   }
 
   /**
+   * W31: strip-mine plan for one canonical counted self-tail loop. {@code
+   * cond} is the continue-condition ({@code LT}/{@code LE}/{@code GT}/
+   * {@code GE}/{@code NE} between the {@code long} index formal and a
+   * loop-invariant bound), {@code stepSign}/{@code stepMag} describe the
+   * index advance ({@code idx += stepSign * stepMag}, {@code 1 <= stepMag <=
+   * 64}), and {@code loopOnTrue} selects which arm of {@code topCase}
+   * carries the self-tail call. A tile of {@link #SIMD_TILE} iterations is
+   * entered only when the overflow guard proves all {@code 1024 * stepMag}
+   * advances stay in range and the continue-condition holds throughout.
+   */
+  record TilePlan(CaseE topCase, Alt loopAlt, Cond cond, String idxKey, int idxRaw, int idxPay,
+      boolean limitIsLit, long limitLit, String limitKey, int limitRaw, int limitPay,
+      int stepSign, long stepMag, boolean loopOnTrue) {}
+
+  /** W31: continue-conditions supported by strip-mining (signed, exact). */
+  enum Cond { LT, LE, GT, GE, NE }
+
+  /**
    * W16-5a: emit the body of a {@code b<N>$pureRec} worker. The method
    * signature is {@code (Fiber, formals.., int depth, int[] abort) ->
    * long/Object}. The body runs in tail position from a loop header: tail
@@ -3170,6 +3240,11 @@ final class PureWorkerLowering {
    * {@code depth - 1} and propagate the abort flag. Every abort path jumps
    * to the shared block at the end, which sets the flag and returns a
    * dummy value, so the root callsite can run the explicit-stack fallback.
+   *
+   * <p>W31: leaf self-tail workers run on activation-local fuel (an {@code
+   * int} countdown; see {@link #PURE_REC_LOCAL_FUEL_PROPERTY}), and
+   * canonical counted loops additionally gain a {@code 1024}-iteration
+   * strip-mined inner tile (see {@link #PURE_REC_SIMD_TILE_PROPERTY}).
    */
   static void emitPureRec(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
       throws Codegen.Failure {
@@ -3184,7 +3259,41 @@ final class PureWorkerLowering {
     emitter.guardFlag = info.flag();
     emitter.guardAbort = emitter.abortLab;
     emitter.guardWordResult = info.wordResult();
+    // W31: activation-local fuel for leaf self-tail workers (zero nested
+    // $pureRec calls; $pure leaf calls are fuel-exact either way).
+    emitter.useLocalFuel = pureRecLocalFuelEnabled()
+        && callsSelfTail(cl.body(), info.selfKey())
+        && !hasNestedPureRecCall(ctx, cl.body(), info.selfKey());
+    if (emitter.useLocalFuel) {
+      emitter.localFuel = new Codegen.Local(m.next, false);
+      m.next += 1;
+      emitLocalFuelPrologue(m, emitter);
+    }
+    // W31: strip-mined inner tile for canonical counted loops (needs local
+    // fuel: the tile charges 1024 iterations once against the local pool).
+    emitter.tilePlan = pureRecSimdTileEnabled() && emitter.useLocalFuel
+        ? matchTilePlan(ctx, cl, info) : null;
+    if (emitter.tilePlan != null) {
+      emitter.tileCount = new Codegen.Local(m.next, false);
+      m.next += 1;
+      emitter.tileHead = m.cb.newLabel();
+      emitter.tileCont = m.cb.newLabel();
+      emitter.scalarHead = m.cb.newLabel();
+      TILED_LOOPS.incrementAndGet();
+    }
     m.cb.labelBinding(emitter.loopHead);
+    if (emitter.tilePlan != null) {
+      emitter.emitTilePrecheck();
+      m.cb.labelBinding(emitter.tileHead);
+      emitter.inTile = true;
+      boolean savedProven = emitter.depthProven;
+      emitter.tail(cl.body());
+      emitter.depthProven = savedProven;
+      emitter.inTile = false;
+      m.cb.labelBinding(emitter.tileCont);
+      emitter.emitTileContinue();
+      m.cb.labelBinding(emitter.scalarHead);
+    }
     emitter.tail(cl.body());
     m.cb.labelBinding(emitter.abortLab);
     emitter.emitAbort();
@@ -3256,6 +3365,632 @@ final class PureWorkerLowering {
     emitter.multiTail(cl.body(), lanes);
     m.cb.labelBinding(emitter.abortLab);
     emitter.emitAbort();
+  }
+
+  /**
+   * W31: emit the activation-local fuel prologue (before the loop header):
+   * {@code take = (int) min(f.fuel, PURE_QUANTUM); if (take <= 0) take = 1;
+   * f.fuel -= take; ticks = take}. The root-callsite {@code PURE_MIN_FUEL}
+   * gate keeps entry fuel non-negative in practice; the {@code take <= 0 ->
+   * 1} clamp preserves the exact first-tick poll semantics even for a
+   * drained fiber (mirroring the legacy decrement-then-poll).
+   */
+  static void emitLocalFuelPrologue(Codegen.Method m, Emitter emitter) {
+    m.cb.aload(1);
+    m.cb.getfield(CD_FIBER, "fuel", CD_long);
+    m.cb.l2i();
+    m.cb.istore(emitter.localFuel.slot());
+    m.cb.aload(1);
+    m.cb.getfield(CD_FIBER, "fuel", CD_long);
+    m.cb.ldc((long) PURE_QUANTUM);
+    m.cb.lcmp();
+    Label noClamp = m.cb.newLabel();
+    m.cb.ifle(noClamp);
+    m.cb.ldc(PURE_QUANTUM);
+    m.cb.istore(emitter.localFuel.slot());
+    m.cb.labelBinding(noClamp);
+    m.cb.iload(emitter.localFuel.slot());
+    Label ok = m.cb.newLabel();
+    m.cb.ifgt(ok);
+    m.cb.ldc(1);
+    m.cb.istore(emitter.localFuel.slot());
+    m.cb.labelBinding(ok);
+    m.cb.aload(1);
+    m.cb.dup();
+    m.cb.getfield(CD_FIBER, "fuel", CD_long);
+    m.cb.iload(emitter.localFuel.slot());
+    m.cb.i2l();
+    m.cb.lsub();
+    m.cb.putfield(CD_FIBER, "fuel", CD_long);
+  }
+
+  /** W31: true when the body applies the closure to itself anywhere. */
+  static boolean callsSelfTail(Expr body, String selfKey) {
+    if (body instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        return true;
+      }
+    } else if (body instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && callsSelfTail(c.body(), selfKey)) {
+          return true;
+        }
+      }
+      return callsSelfTail(l.body(), selfKey);
+    } else if (body instanceof CaseE c) {
+      if (callsSelfTail(c.scrut(), selfKey)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (callsSelfTail(a.rhs(), selfKey)) {
+          return true;
+        }
+      }
+      return false;
+    } else if (body instanceof TickE t) {
+      return callsSelfTail(t.body(), selfKey);
+    }
+    return false;
+  }
+
+  /**
+   * W31: true when the body calls a fellow {@code $pureRec} worker (single
+   * or carrier) other than the closure itself. Local fuel stays exact only
+   * for leaf self-tail workers, so any nested recursive call disables it
+   * (legacy heap quantum preserved bit-for-bit).
+   */
+  static boolean hasNestedPureRecCall(Ctx ctx, Expr body, String selfKey) {
+    if (body instanceof App app) {
+      if (!app.fun().key().equals(selfKey)) {
+        RecTarget t = ctx.recTarget(app.fun().key());
+        if (t != null && t.recursive()) {
+          return true;
+        }
+        UnboxedTarget u = ctx.unboxedTarget(app.fun().key());
+        if (u != null && u.recursive()) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (body instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && hasNestedPureRecCall(ctx, c.body(), selfKey)) {
+          return true;
+        }
+      }
+      return hasNestedPureRecCall(ctx, l.body(), selfKey);
+    }
+    if (body instanceof CaseE c) {
+      if (hasNestedPureRecCall(ctx, c.scrut(), selfKey)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasNestedPureRecCall(ctx, a.rhs(), selfKey)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (body instanceof TickE t) {
+      return hasNestedPureRecCall(ctx, t.body(), selfKey);
+    }
+    return false;
+  }
+
+  /** W31: signed relational primops eligible as tile continue-conditions. */
+  private static Cond condOf(String primop) {
+    return switch (primop) {
+      case "<#", "ltInt64#", "ltWord64#" -> Cond.LT;
+      case "<=#", "leInt64#", "leWord64#" -> Cond.LE;
+      case ">#", "gtInt64#", "gtWord64#" -> Cond.GT;
+      case ">=#", "geInt64#", "geWord64#" -> Cond.GE;
+      // `==#`-true is `NE`-false; the caller flips the loop-on-true sense.
+      case "==#", "eqInt64#" -> Cond.NE;
+      case "/=#", "neInt64#" -> Cond.NE;
+      default -> null;
+    };
+  }
+
+  /** W31: negate a continue-condition (loop arm taken on false). */
+  private static Cond negateCond(Cond c) {
+    return switch (c) {
+      case LT -> Cond.GE;
+      case LE -> Cond.GT;
+      case GT -> Cond.LE;
+      case GE -> Cond.LT;
+      case NE -> null;
+    };
+  }
+
+  /** W31: raw and payload positions of one long-lane formal. */
+  private record FormalSlots(int raw, int pay) {}
+
+  /**
+   * W31: raw/pay positions of the closure's long-lane parameters. Raw
+   * positions index the JSTG actuals (voids included); payload positions
+   * index the worker JVM locals (voids elided, matching {@code
+   * RecInfo.formals}).
+   */
+  private static Map<String, FormalSlots> longFormalPositions(Closure cl) {
+    Map<String, FormalSlots> out = new LinkedHashMap<>();
+    List<Binder> args = cl.args();
+    int pay = 0;
+    for (int raw = 0; raw < args.size(); raw++) {
+      Binder b = args.get(raw);
+      if (isVoidBinder(b)) {
+        continue;
+      }
+      if (b.reps() != null && b.reps().size() == 1) {
+        Rep r = b.reps().get(0);
+        if ((r.equals(Rep.INT) || r.equals(Rep.INT64)) && b.id() != null) {
+          out.put(b.id().key(), new FormalSlots(raw, pay));
+        }
+      }
+      pay++;
+    }
+    return out;
+  }
+
+  /**
+   * W31: match a canonical counted self-tail loop for strip-mining. The
+   * body (modulo {@code TickE} and closure-only {@code LetE} prefixes) must
+   * be a {@code CaseE} over a signed relational primop between a {@code
+   * long} index formal and a loop-invariant bound (formal or literal), with
+   * exactly one arm reaching the self-tail call on every path and no other
+   * exits, no nested recursive calls, and a constant non-zero step with
+   * {@code |step| <= 64} resolved through case-bound primop temps. Anything
+   * else returns {@code null} (fail-closed: scalar local-fuel loop).
+   */
+  static TilePlan matchTilePlan(Ctx ctx, Closure cl, RecInfo info) {
+    Expr body = cl.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    Set<String> prefixBound = new HashSet<>();
+    while (body instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof Closure)) {
+          return null;
+        }
+        prefixBound.add(b.binder().id().key());
+      }
+      body = l.body();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+    }
+    if (!(body instanceof CaseE c)) {
+      return null;
+    }
+    if (!(c.scrut() instanceof OpE op)) {
+      return null;
+    }
+    if (!"primop".equals(op.op().k()) || op.args() == null || op.args().size() != 2) {
+      return null;
+    }
+    Cond rel = condOf(op.op().name());
+    if (rel == null) {
+      return null;
+    }
+    // `==#`-true is `NE`-false: the loop-on-true sense flips, so a
+    // `case ==# of 1# -> exit; _ -> loop` (loop while not equal) tiles and a
+    // loop-while-equal refuses below.
+    boolean eqPrimop = "==#".equals(op.op().name()) || "eqInt64#".equals(op.op().name());
+    if (!(op.args().get(0) instanceof VarArg idxVa)) {
+      return null;
+    }
+    Map<String, FormalSlots> longFormals = longFormalPositions(cl);
+    FormalSlots idxSlots = longFormals.get(idxVa.id().key());
+    if (idxSlots == null) {
+      return null;
+    }
+    String idxKey = idxVa.id().key();
+    boolean limitIsLit = false;
+    long limitLit = 0;
+    String limitKey = null;
+    FormalSlots limitSlots = null;
+    Arg boundArg = op.args().get(1);
+    if (boundArg instanceof VarArg limVa) {
+      limitSlots = longFormals.get(limVa.id().key());
+      if (limitSlots == null || limVa.id().key().equals(idxKey)) {
+        return null;
+      }
+      limitKey = limVa.id().key();
+    } else if (boundArg instanceof LitArg la && la.lit() != null
+        && "number".equals(la.lit().kind()) && "int".equals(la.lit().type())) {
+      try {
+        limitLit = Long.parseLong(la.lit().value());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+      limitIsLit = true;
+    } else {
+      return null;
+    }
+    if (c.alts() == null || c.alts().size() != 2) {
+      return null;
+    }
+    Alt litAlt = null;
+    Alt defaultAlt = null;
+    for (Alt a : c.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null && "1".equals(a.lit().value())) {
+        if (litAlt != null) {
+          return null;
+        }
+        litAlt = a;
+      } else if ("default".equals(a.c())) {
+        if (defaultAlt != null) {
+          return null;
+        }
+        defaultAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (litAlt == null || defaultAlt == null) {
+      return null;
+    }
+    boolean selfInLit = containsSelfCall(litAlt.rhs(), info.selfKey());
+    boolean selfInDefault = containsSelfCall(defaultAlt.rhs(), info.selfKey());
+    if (selfInLit == selfInDefault) {
+      return null;
+    }
+    boolean loopOnTrue = selfInLit ^ eqPrimop;
+    Alt loopAlt = selfInLit ? litAlt : defaultAlt;
+    Cond cond = loopOnTrue ? rel : negateCond(rel);
+    if (cond == null) {
+      return null;
+    }
+    // Reject value-shape surprises before the tail walk.
+    if (!mustReachSelfTail(ctx, loopAlt.rhs(), info.selfKey(), true, prefixBound)) {
+      return null;
+    }
+    if (!containsSelfCall(loopAlt.rhs(), info.selfKey())) {
+      return null;
+    }
+    // Bound/index keys must not be shadowed anywhere in the loop arm.
+    Set<String> rebound = new HashSet<>();
+    collectBoundKeys(loopAlt.rhs(), rebound);
+    if (rebound.contains(idxKey) || (limitKey != null && rebound.contains(limitKey))) {
+      return null;
+    }
+    // Resolve the step: self-call index actual through case-bound primop temps.
+    Map<String, Long> stepDefs = new HashMap<>();
+    collectStepDefs(loopAlt.rhs(), idxKey, stepDefs);
+    StepUse use = findSelfStep(loopAlt.rhs(), info.selfKey(), cl.args().size(), idxSlots.raw(),
+        stepDefs);
+    if (use == null) {
+      return null;
+    }
+    if (use.delta() == 0 || use.delta() == Long.MIN_VALUE || Math.abs(use.delta()) > 64) {
+      return null;
+    }
+    int stepSign = use.delta() > 0 ? 1 : -1;
+    // Direction must agree with the continue-condition.
+    boolean okDir = switch (cond) {
+      case LT, LE -> stepSign > 0;
+      case GT, GE -> stepSign < 0;
+      case NE -> true;
+    };
+    if (!okDir) {
+      return null;
+    }
+    // NE loops pin the direction at tile entry through the signed-side
+    // guard; a wrong-direction entry falls to scalar and exits on the first
+    // check exactly.
+    // Limit invariance: the self call must pass the bound through unchanged.
+    if (!limitPassedThrough(loopAlt.rhs(), info.selfKey(), limitIsLit, limitKey,
+        limitIsLit ? -1 : limitSlots.raw(), cl.args().size())) {
+      return null;
+    }
+    return new TilePlan(c, loopAlt, cond, idxKey, idxSlots.raw(), idxSlots.pay(), limitIsLit,
+        limitLit, limitKey, limitIsLit ? -1 : limitSlots.raw(),
+        limitIsLit ? -1 : limitSlots.pay(), stepSign, Math.abs(use.delta()), loopOnTrue);
+  }
+
+  /** W31: whether the subtree applies the closure to itself. */
+  private static boolean containsSelfCall(Expr e, String selfKey) {
+    if (e instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        return true;
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && containsSelfCall(c.body(), selfKey)) {
+          return true;
+        }
+      }
+      return containsSelfCall(l.body(), selfKey);
+    }
+    if (e instanceof CaseE c) {
+      if (containsSelfCall(c.scrut(), selfKey)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsSelfCall(a.rhs(), selfKey)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return containsSelfCall(t.body(), selfKey);
+    }
+    return false;
+  }
+
+  /**
+   * W31: prove every tail path of the loop arm reaches a self-tail call.
+   * Value-position nested calls must be non-recursive (pure leaves commit
+   * or unwind exactly); any terminal value, mutual/leaf tail transfer, or
+   * nested (non-tail or recursive) self call refuses the tile.
+   */
+  private static boolean mustReachSelfTail(Ctx ctx, Expr e, String selfKey, boolean inTail,
+      Set<String> prefixBound) {
+    if (e instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        return inTail && app.args() != null && !app.args().isEmpty();
+      }
+      if (inTail) {
+        return false;
+      }
+      RecTarget t = ctx.recTarget(app.fun().key());
+      if (t != null && t.recursive()) {
+        return false;
+      }
+      UnboxedTarget u = ctx.unboxedTarget(app.fun().key());
+      if (u != null && u.recursive()) {
+        return false;
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          if (!mustReachSelfTail(ctx, c.body(), selfKey, false, prefixBound)) {
+            return false;
+          }
+        }
+      }
+      return mustReachSelfTail(ctx, l.body(), selfKey, inTail, prefixBound);
+    }
+    if (e instanceof CaseE c) {
+      if (!mustReachSelfTail(ctx, c.scrut(), selfKey, false, prefixBound)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!mustReachSelfTail(ctx, a.rhs(), selfKey, inTail, prefixBound)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return mustReachSelfTail(ctx, t.body(), selfKey, inTail, prefixBound);
+    }
+    // OpE/ConE/LitE/ConRhs values: terminal in tail position.
+    return !inTail;
+  }
+
+  /** W31: collect binder keys introduced in a subtree (shadow check). */
+  private static void collectBoundKeys(Expr e, Set<String> out) {
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure c) {
+          collectBoundKeys(c.body(), out);
+        }
+      }
+      collectBoundKeys(l.body(), out);
+    } else if (e instanceof CaseE c) {
+      if (c.binder() != null && c.binder().id() != null) {
+        out.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        if (a.binders() != null) {
+          for (Binder b : a.binders()) {
+            out.add(b.id().key());
+          }
+        }
+        collectBoundKeys(a.rhs(), out);
+      }
+      collectBoundKeys(c.scrut(), out);
+    } else if (e instanceof TickE t) {
+      collectBoundKeys(t.body(), out);
+    }
+  }
+
+  /**
+   * W31: collect case-bound index-step temps: {@code case +# idx k of s ->
+   * ...} (and {@code -#}/{@code plusInt64#}/{@code subInt64#}) mapping {@code
+   * s -> delta}. Only single-default-alternative cases over the exact index
+   * variable with an integer literal step qualify.
+   */
+  private static void collectStepDefs(Expr e, String idxKey, Map<String, Long> out) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof OpE op && "primop".equals(op.op().k())
+          && op.args() != null && op.args().size() == 2
+          && op.args().get(0) instanceof VarArg va && va.id().key().equals(idxKey)
+          && op.args().get(1) instanceof LitArg la && la.lit() != null
+          && "number".equals(la.lit().kind())
+          && c.alts() != null && c.alts().size() == 1
+          && "default".equals(c.alts().get(0).c())
+          && c.binder() != null && c.binder().id() != null) {
+        long k;
+        try {
+          k = Long.parseLong(la.lit().value());
+        } catch (NumberFormatException ex) {
+          k = Long.MIN_VALUE;
+        }
+        Long delta = switch (op.op().name()) {
+          case "+#", "plusInt64#" -> k == Long.MIN_VALUE ? null : k;
+          case "-#", "subInt64#" -> k == Long.MIN_VALUE ? null : -k;
+          default -> null;
+        };
+        if (delta != null) {
+          out.put(c.binder().id().key(), delta);
+        }
+      }
+      collectStepDefs(c.scrut(), idxKey, out);
+      for (Alt a : c.alts()) {
+        collectStepDefs(a.rhs(), idxKey, out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c2) {
+          collectStepDefs(c2.body(), idxKey, out);
+        }
+      }
+      collectStepDefs(l.body(), idxKey, out);
+    } else if (e instanceof TickE t) {
+      collectStepDefs(t.body(), idxKey, out);
+    }
+  }
+
+  /** W31: one self-tail call's resolved index advance. */
+  private record StepUse(long delta) {}
+
+  /**
+   * W31: find a self-tail call and resolve its index-actual advance. The
+   * actual must name the index formal (delta 0 only when the temp chain is
+   * missing, which refuses) or a case-bound step temp; every self call in
+   * the arm must agree.
+   */
+  private static StepUse findSelfStep(Expr e, String selfKey, int arity, int idxPos,
+      Map<String, Long> stepDefs) {
+    if (e instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        if (app.args() == null || app.args().size() != arity || idxPos >= arity) {
+          return null;
+        }
+        Arg actual = payloadArg(app.args(), idxPos);
+        if (actual == null) {
+          return null;
+        }
+        if (actual instanceof VarArg va) {
+          Long d = stepDefs.get(va.id().key());
+          if (d != null) {
+            return new StepUse(d);
+          }
+          return null;
+        }
+        return null;
+      }
+      // Value-position nested calls carry no step information.
+      return null;
+    }
+    if (e instanceof LetE l) {
+      StepUse out = null;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          StepUse u = findSelfStep(c.body(), selfKey, arity, idxPos, stepDefs);
+          if (u == null) {
+            continue;
+          }
+          if (u.delta() == Long.MIN_VALUE) {
+            return u;
+          }
+          if (out == null) {
+            out = u;
+          } else if (out.delta() != u.delta()) {
+            return null;
+          }
+        }
+      }
+      StepUse u = findSelfStep(l.body(), selfKey, arity, idxPos, stepDefs);
+      return mergeStep(out, u);
+    }
+    if (e instanceof CaseE c) {
+      StepUse out = findSelfStep(c.scrut(), selfKey, arity, idxPos, stepDefs);
+      if (out != null && out.delta() == Long.MIN_VALUE) {
+        return out;
+      }
+      for (Alt a : c.alts()) {
+        StepUse u = findSelfStep(a.rhs(), selfKey, arity, idxPos, stepDefs);
+        if (u != null && u.delta() == Long.MIN_VALUE) {
+          return u;
+        }
+        out = mergeStep(out, u);
+        if (out != null && out.delta() == Long.MIN_VALUE) {
+          return out;
+        }
+      }
+      return out;
+    }
+    if (e instanceof TickE t) {
+      return findSelfStep(t.body(), selfKey, arity, idxPos, stepDefs);
+    }
+    return null;
+  }
+
+  /** W31: positional payload actual (void actuals are already elided here). */
+  private static Arg payloadArg(List<Arg> args, int pos) {
+    if (pos < 0 || pos >= args.size()) {
+      return null;
+    }
+    return args.get(pos);
+  }
+
+  private static StepUse mergeStep(StepUse a, StepUse b) {
+    if (a == null) {
+      return b;
+    }
+    if (b == null) {
+      return a;
+    }
+    if (a.delta() != b.delta()) {
+      return null;
+    }
+    return a;
+  }
+
+  /**
+   * W31: the self call must pass the loop-invariant bound through
+   * unchanged (same variable, or the literal when the bound is one). Every
+   * self call in the arm must agree.
+   */
+  private static boolean limitPassedThrough(Expr e, String selfKey, boolean limitIsLit,
+      String limitKey, int limitPos, int arity) {
+    if (e instanceof App app) {
+      if (app.fun().key().equals(selfKey)) {
+        if (limitIsLit) {
+          return true;
+        }
+        if (app.args() == null || limitPos < 0 || limitPos >= app.args().size()) {
+          return false;
+        }
+        Arg actual = app.args().get(limitPos);
+        return actual instanceof VarArg va && va.id().key().equals(limitKey);
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c
+            && !limitPassedThrough(c.body(), selfKey, limitIsLit, limitKey, limitPos, arity)) {
+          return false;
+        }
+      }
+      return limitPassedThrough(l.body(), selfKey, limitIsLit, limitKey, limitPos, arity);
+    }
+    if (e instanceof CaseE c) {
+      if (!limitPassedThrough(c.scrut(), selfKey, limitIsLit, limitKey, limitPos, arity)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!limitPassedThrough(a.rhs(), selfKey, limitIsLit, limitKey, limitPos, arity)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return limitPassedThrough(t.body(), selfKey, limitIsLit, limitKey, limitPos, arity);
+    }
+    return true;
   }
 
   /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
@@ -3337,6 +4072,31 @@ final class PureWorkerLowering {
      * elided from worker invokes while the descriptor stays payload-only.
      */
     final Set<String> voidKeys = new HashSet<>();
+
+    /**
+     * W31: activation-local fuel countdown (an {@code int} JVM local,
+     * non-null only when {@link #useLocalFuel}). Initialized from {@code
+     * min(max(f.fuel, 1), PURE_QUANTUM)} with the take deducted up-front
+     * from {@code f.fuel}; every exit ({@link #returnResult}, {@link
+     * #returnDummy}, hence the shared abort block) adds the remainder back,
+     * so {@code f.fuel} is conserved to the exact tick while the hot
+     * backedge pays zero heap traffic.
+     */
+    Codegen.Local localFuel;
+    /** W31: whether this worker runs on {@link #localFuel}. */
+    boolean useLocalFuel;
+    /** W31: strip-mine plan for the canonical counted loop (null if none). */
+    TilePlan tilePlan;
+    /** W31: whether the tile copy (rather than the scalar body) is emitting. */
+    boolean inTile;
+    /** W31: inner-tile completed-iteration counter ({@code int} local). */
+    Codegen.Local tileCount;
+    /** W31: inner-tile loop header. */
+    Label tileHead;
+    /** W31: inner-tile backedge join (increments the counter). */
+    Label tileCont;
+    /** W31: scalar body head (tile precheck failures and exits land here). */
+    Label scalarHead;
 
     Emitter(Codegen.Method m, Ctx ctx, Map<String, Codegen.Local> env) {
       this.m = m;
@@ -3580,6 +4340,17 @@ final class PureWorkerLowering {
 
     /** W16-5a: return the stack top as the {@code $pureRec} method result. */
     void returnResult() {
+      // W31: with activation-local fuel the remainder is charged back to
+      // f.fuel under the return value (spilled to a temp): consumed fuel
+      // stays visible exactly once on every exit path.
+      if (useLocalFuel) {
+        Rep rr = rec.resultRep() != null ? rec.resultRep()
+            : (rec.wordResult() ? Rep.INT : Rep.LIFTED);
+        Codegen.Local t = tmp(rr);
+        storeLocal(t);
+        emitFuelRestore();
+        loadLocal(t);
+      }
       // W19-1: FP results return native; wordResult stays long, refs Object.
       if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
         m.cb.dreturn();
@@ -3607,8 +4378,30 @@ final class PureWorkerLowering {
       return bound != null && bound.slot() == formal.slot() && bound.ref() == formal.ref();
     }
 
+    /**
+     * W31: charge the local-fuel remainder back to the fiber. The abort
+     * block and every mid-body unwind funnel through {@link #returnDummy},
+     * so restoring here covers all non-value exits exactly once (the value
+     * path restores in {@link #returnResult} instead).
+     */
+    void emitFuelRestore() {
+      m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
+      m.cb.iload(localFuel.slot());
+      m.cb.i2l();
+      m.cb.ladd();
+      m.cb.putfield(CD_FIBER, "fuel", CD_long);
+    }
+
     /** W16-5a: return a dummy value on an abort unwind (flag already set). */
     void returnDummy() {
+      // W31: local-fuel remainder is still owed on unwinds (mid-iteration
+      // aborts never consumed the current tick; quantum-exhaustion polls
+      // arrive with a zero remainder, restoring nothing).
+      if (useLocalFuel) {
+        emitFuelRestore();
+      }
       if (multiOut != null) {
         // W23: a carrier worker's dummy is null (the root callsite runs
         // the eager path on reference equality with the sentinel).
@@ -3765,6 +4558,21 @@ final class PureWorkerLowering {
           storeLocal(tmp);
           tmps.add(tmp);
         }
+        // W31: inside the strip-mined tile the 1024-iteration fuel charge
+        // was taken once at tile entry, so the backedge skips the quantum
+        // and joins the tile continuation (counter increment) instead of
+        // the outer loop header.
+        if (inTile) {
+          for (int i = 0; i < tmps.size(); i++) {
+            if (invariant.get(i)) {
+              continue;
+            }
+            loadLocal(tmps.get(i));
+            storeLocal(rec.formals().get(i));
+          }
+          m.cb.goto_(tileCont);
+          return;
+        }
         fuelQuantum();
         for (int i = 0; i < tmps.size(); i++) {
           if (invariant.get(i)) {
@@ -3815,6 +4623,40 @@ final class PureWorkerLowering {
      * per-fiber flags below.
      */
     void fuelQuantum() {
+      // W31: activation-local countdown for leaf self-tail workers: two
+      // local JVM instructions per backedge, zero heap traffic; the four
+      // abort gates plus the quantum refill run only at local exhaustion
+      // (the refill mints PURE_QUANTUM local ticks and charges the shared
+      // step cell exactly like the legacy heap refill, so per-iteration
+      // accounting and MAX_STEPS cadence are unchanged).
+      if (useLocalFuel) {
+        m.cb.iinc(localFuel.slot(), -1);
+        m.cb.iload(localFuel.slot());
+        Label cont = m.cb.newLabel();
+        m.cb.ifgt(cont);
+        abortIfSet("checking");
+        abortIfSet("deliveringAsync");
+        abortIfSet("allocLimitEnabled");
+        abortIfSet("yieldToScheduler");
+        loadLocal(rec.flag());
+        m.cb.ldc(1);
+        m.cb.iaload();
+        m.cb.ldc(PURE_QUANTUM);
+        m.cb.iadd();
+        m.cb.istore(rec.tmp().slot());
+        loadLocal(rec.flag());
+        m.cb.ldc(1);
+        m.cb.iload(rec.tmp().slot());
+        m.cb.iastore();
+        m.cb.iload(rec.tmp().slot());
+        m.cb.ldc(PURE_MAX_STEPS);
+        m.cb.isub();
+        m.cb.ifgt(abortLab);
+        m.cb.ldc(PURE_QUANTUM);
+        m.cb.istore(localFuel.slot());
+        m.cb.labelBinding(cont);
+        return;
+      }
       m.cb.aload(1);
       m.cb.dup();
       m.cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -3856,6 +4698,194 @@ final class PureWorkerLowering {
       m.cb.aload(1);
       m.cb.getfield(CD_FIBER, field, CD_boolean);
       m.cb.ifne(abortLab);
+    }
+
+    /**
+     * W31: tile-entry precheck at the outer loop header. Enters the {@code
+     * 1024}-iteration inner tile only when the local pool holds a full
+     * tile ({@code ticks >= 1024}, otherwise the scalar body runs one
+     * iteration and its backedge refills) and the overflow guard proves the
+     * next {@code 1024 * stepMag} advances cannot wrap and must all take
+     * the loop arm. Charges the tile up-front ({@code ticks -= 1024}) and
+     * zeroes the completed-iteration counter.
+     */
+    void emitTilePrecheck() {
+      TilePlan plan = tilePlan;
+      m.cb.iload(localFuel.slot());
+      m.cb.ldc(SIMD_TILE);
+      m.cb.if_icmplt(scalarHead);
+      emitTileGuard(plan);
+      m.cb.iload(localFuel.slot());
+      m.cb.ldc(SIMD_TILE);
+      m.cb.isub();
+      m.cb.istore(localFuel.slot());
+      m.cb.ldc(0);
+      m.cb.istore(tileCount.slot());
+    }
+
+    /**
+     * W31: overflow guard for one tile entry. All comparisons are signed
+     * {@code long} ({@code lcmp}); every subtraction in the guard itself is
+     * proven overflow-free by program order (the range bound is checked
+     * before it is subtracted). Falls through on success, jumps to {@link
+     * #scalarHead} otherwise.
+     */
+    void emitTileGuard(TilePlan plan) {
+      long steps = (long) SIMD_TILE * plan.stepMag();
+      Codegen.Local idxLocal = rec.formals().get(plan.idxPay());
+      switch (plan.cond()) {
+        case LT -> {
+          // remaining = limit - idx >= steps, no wrap: limit >= MIN+steps
+          // (so limit-steps is exact) and idx <= limit-steps.
+          loadTileBound(plan);
+          m.cb.ldc(Long.MIN_VALUE + steps);
+          m.cb.lcmp();
+          m.cb.iflt(scalarHead);
+          loadLocal(idxLocal);
+          loadTileBound(plan);
+          m.cb.ldc(steps);
+          m.cb.lsub();
+          m.cb.lcmp();
+          m.cb.ifgt(scalarHead);
+        }
+        case LE -> {
+          // remaining = limit - idx + 1 >= steps: limit >= MIN+steps-1 and
+          // idx <= limit-(steps-1) (idx+steps-1 <= limit <= MAX: no wrap).
+          loadTileBound(plan);
+          m.cb.ldc(Long.MIN_VALUE + steps - 1L);
+          m.cb.lcmp();
+          m.cb.iflt(scalarHead);
+          loadLocal(idxLocal);
+          loadTileBound(plan);
+          m.cb.ldc(steps - 1L);
+          m.cb.lsub();
+          m.cb.lcmp();
+          m.cb.ifgt(scalarHead);
+        }
+        case GT -> {
+          // remaining = idx - limit >= steps, no wrap: limit <= MAX-steps
+          // and idx >= limit+steps.
+          loadTileBound(plan);
+          m.cb.ldc(Long.MAX_VALUE - steps);
+          m.cb.lcmp();
+          m.cb.ifgt(scalarHead);
+          loadLocal(idxLocal);
+          loadTileBound(plan);
+          m.cb.ldc(steps);
+          m.cb.ladd();
+          m.cb.lcmp();
+          m.cb.iflt(scalarHead);
+        }
+        case GE -> {
+          // remaining = idx - limit + 1 >= steps: limit <= MAX-(steps-1)
+          // and idx >= limit+(steps-1).
+          loadTileBound(plan);
+          m.cb.ldc(Long.MAX_VALUE - steps + 1L);
+          m.cb.lcmp();
+          m.cb.ifgt(scalarHead);
+          loadLocal(idxLocal);
+          loadTileBound(plan);
+          m.cb.ldc(steps - 1L);
+          m.cb.ladd();
+          m.cb.lcmp();
+          m.cb.iflt(scalarHead);
+        }
+        case NE -> {
+          // Direction decides the signed side; the unused-iteration refund
+          // below keeps this exact when the bound lands inside the tile.
+          if (plan.stepSign() > 0) {
+            loadTileBound(plan);
+            m.cb.ldc(Long.MIN_VALUE + steps);
+            m.cb.lcmp();
+            m.cb.iflt(scalarHead);
+            loadLocal(idxLocal);
+            loadTileBound(plan);
+            m.cb.ldc(steps);
+            m.cb.lsub();
+            m.cb.lcmp();
+            m.cb.ifgt(scalarHead);
+          } else {
+            loadTileBound(plan);
+            m.cb.ldc(Long.MAX_VALUE - steps);
+            m.cb.lcmp();
+            m.cb.ifgt(scalarHead);
+            loadLocal(idxLocal);
+            loadTileBound(plan);
+            m.cb.ldc(steps);
+            m.cb.ladd();
+            m.cb.lcmp();
+            m.cb.iflt(scalarHead);
+          }
+        }
+      }
+    }
+
+    /** W31: push the tile bound (invariant formal or literal) as a long. */
+    void loadTileBound(TilePlan plan) {
+      if (plan.limitIsLit()) {
+        m.cb.ldc(plan.limitLit());
+        return;
+      }
+      loadLocal(rec.formals().get(plan.limitPay()));
+    }
+
+    /**
+     * W31: tile-continuation join. Increments the completed-iteration
+     * counter ({@code iinc}: the textbook C2 counted-loop IV) and loops to
+     * {@link #tileHead} until {@code 1024} iterations complete, then falls
+     * through to the scalar head for the outer re-check.
+     */
+    void emitTileContinue() {
+      m.cb.iinc(tileCount.slot(), 1);
+      m.cb.iload(tileCount.slot());
+      m.cb.ldc(SIMD_TILE);
+      m.cb.if_icmplt(tileHead);
+    }
+
+    /**
+     * W31: tile copy of the recognized counted loop. The scrutinee is the
+     * same pure relational primop; the arm holding the self-tail call
+     * lowers in tail position with backedges joining {@link #tileCont},
+     * while the exit arm refunds the unused tile charge ({@code ticks +=
+     * completed}) and transfers to {@link #scalarHead}, which re-evaluates
+     * the (pure) condition and runs the exit exactly.
+     */
+    void emitTileTopCase(CaseE c, TilePlan plan) throws Codegen.Failure {
+      value(c.scrut());
+      Codegen.Local t = tmp(Rep.INT);
+      storeLocal(t);
+      Label isZero = m.cb.newLabel();
+      loadLocal(t);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.ifeq(isZero);
+      // Condition true (1#). The loop arm always transfers (the tile plan
+      // proves every tail path reaches the self-tail backedge to tileCont),
+      // and the exit arm always transfers (emitTileExit jumps to scalarHead),
+      // so no join label exists here: binding one would be dead, and the
+      // class builder rewrites dead bound labels with athrow plus Throwable
+      // StackMapTable frames, which the Loader allowlist refuses.
+      if (plan.loopOnTrue()) {
+        altBody(c, plan.loopAlt(), t, true);
+      } else {
+        emitTileExit();
+      }
+      m.cb.labelBinding(isZero);
+      // Condition false (default).
+      if (plan.loopOnTrue()) {
+        emitTileExit();
+      } else {
+        altBody(c, plan.loopAlt(), t, true);
+      }
+    }
+
+    /** W31: refund unused tile iterations and transfer to the scalar head. */
+    void emitTileExit() {
+      m.cb.iload(localFuel.slot());
+      m.cb.iload(tileCount.slot());
+      m.cb.iadd();
+      m.cb.istore(localFuel.slot());
+      m.cb.goto_(scalarHead);
     }
 
     /**
@@ -4315,6 +5345,7 @@ final class PureWorkerLowering {
     }
 
     /** Bind {@code key}, run the body, and restore any shadowed binding. */
+
     void scoped(String key, Codegen.Local l, Body body) throws Codegen.Failure {
       Codegen.Local prev = env.put(key, l);
       try {
@@ -4370,6 +5401,17 @@ final class PureWorkerLowering {
     }
 
     void kase(CaseE c, boolean tail) throws Codegen.Failure {
+      // W31: the strip-mined tile re-emits the recognized counted loop
+      // with the exit arm rerouted to the scalar head (the iteration state
+      // is unchanged, so the scalar re-evaluation runs the exit exactly)
+      // and self backedges joining the tile continuation.
+      if (inTile && tilePlan != null && c == tilePlan.topCase()) {
+        if (!tail) {
+          throw new Codegen.Failure("pure worker: tile case in value position");
+        }
+        emitTileTopCase(c, tilePlan);
+        return;
+      }
       // W20-4: a multi unboxed-tuple case over an admitted two-result carry
       // primop binds both results to locals and lowers the body (the eager
       // path's bindAndDispatch multi arm binds the same way).

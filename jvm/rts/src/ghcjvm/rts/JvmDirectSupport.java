@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * W24: runtime gates for {@code $jvmDirect} depth-bounded structured
  * recursion over strict/WHNF ADTs, {@link ByteArray}, and {@link HsArray}.
@@ -344,5 +351,311 @@ public final class JvmDirectSupport {
    */
   public static void chargeAlloc(Fiber f, long bytes) {
     AllocationCharge.chargeAfterSuccess(f, bytes);
+  }
+
+  // ---------------------------------------------------------- Wave 31 HO devirt
+
+  /**
+   * Wave 31: kill switch for runtime profile-guided higher-order
+   * devirtualization inside {@code $jvmDirect} (default {@code true}).
+   * Disabled workers keep the legacy behavior (dynamic closure calls refuse
+   * the worker, which falls back to the explicit-stack path).
+   */
+  public static final String HO_DEVIRT_PROPERTY = "ghcjvm.jvmDirect.hoDevirt";
+
+  /** Whether higher-order devirtualization inside {@code $jvmDirect} is enabled. */
+  public static boolean hoDevirtEnabled() {
+    return Boolean.parseBoolean(System.getProperty(HO_DEVIRT_PROPERTY, "true"));
+  }
+
+  /**
+   * Wave 31: opaque resolved higher-order target. Guest (generated) code
+   * only ever observes this as {@link Object} (no checkcast, no interface
+   * dispatch — the Loader allowlist admits the owning {@code
+   * JvmDirectSupport} class, never this nested type); the static {@code
+   * hoCall*} helpers below cast internally and invoke the bound handle.
+   *
+   * <p>The handle is the callee's {@code b<N>$jvmDirect} worker with the
+   * receiver and the {@link Pap} prefix captures bound ({@link
+   * MethodHandles#insertArguments}), so the call shape is always exactly
+   * {@code (Fiber, args..., int) -> result} with concrete {@code long} /
+   * {@code Object} lanes. HotSpot C2 profiles this monomorphic final-field
+   * handle per call site ({@code TypeProfileWidth = 2}) and speculatively
+   * inlines the concrete worker into the caller loop — no {@code
+   * jmp *(%rbx)}-style indirect branch on the hot path.
+   */
+  public static final class HoTarget {
+    final MethodHandle mh;
+    final boolean wordResult;
+
+    HoTarget(MethodHandle mh, boolean wordResult) {
+      this.mh = mh;
+      this.wordResult = wordResult;
+    }
+  }
+
+  /** Cache key: defining class, worker method name, exact method type. */
+  private record HoKey(Class<?> owner, String name, String type) {}
+
+  private static final ConcurrentHashMap<HoKey, HoTarget> HO_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** Negative-cache sentinel (a failed resolution stays failed). */
+  private static final HoTarget HO_MISS = new HoTarget(null, false);
+
+  /**
+   * Wave 31: resolve a dynamic closure value to its {@code $jvmDirect}
+   * worker, or return {@code null} when the call must bounce to the
+   * explicit stack. Resolution is strict and fail-closed:
+   *
+   * <ul>
+   *   <li>An unevaluated {@link Thunk} (or a black hole) peeks to {@code
+   *   null}: the caller bounces immediately rather than forcing on the
+   *   Java stack (INV-RTS-002).</li>
+   *   <li>Only {@link Pap} values resolve (function values are {@link
+   *   Pap.C0} via {@link Pap#ofFunction}; under-saturated applications
+   *   carry their prefix captures, which fill the callee's leading
+   *   formals). A bare {@link Code} value carries no entry label and never
+   *   resolves.</li>
+   *   <li>At most one prefix capture is supported (zero-capture top-level
+   *   functions and dictionary methods, single-capture sections); wider
+   *   prefixes refuse.</li>
+   *   <li>Only helper-backed lane shapes resolve ({@code (W)/(WW) -> long},
+   *   {@code (R)/(RR) -> Object}, matching {@link #hoCallW}, {@link
+   *   #hoCallWW}, {@link #hoCallR}, and {@link #hoCallRR}); every other
+   *   mix misses, so the caller bounces instead of failing an
+   *   invocation.</li>
+   *   <li>The worker is located by exact name ({@code "b" + fun.label +
+   *   "$jvmDirect"}) on the runtime class of {@code fun.code}, and its
+   *   type must equal the expected lane-exact {@link MethodType}; overload
+   *   ambiguity is impossible (name-exact) and a non-{@code $jvmDirect}
+   *   callee simply misses.</li>
+   * </ul>
+   *
+   * @param f the closure value (already a local, never forced here)
+   * @param nWords number of trailing word-lane call arguments
+   * @param nRefs number of trailing reference-lane call arguments
+   * @param wordResult true for a {@code long} result, false for {@code Object}
+   * @return the bound target, or {@code null} to bounce
+   */
+  public static Object resolveHo(Object f, int nWords, int nRefs, boolean wordResult) {
+    if (f == null) {
+      return null;
+    }
+    Object w = Thunk.unwrapWhnf(f);
+    if (w == null) {
+      return null;
+    }
+    if (!(w instanceof Pap pap)) {
+      return null;
+    }
+    Info fun = pap.fun;
+    if (fun == null || fun.code == null) {
+      return null;
+    }
+    int words = countCaptures(pap, true);
+    int refs = countCaptures(pap, false);
+    if (words < 0 || refs < 0 || words + refs > 1) {
+      return null;
+    }
+    int totalWords = words + nWords;
+    int totalRefs = refs + nRefs;
+    if (totalWords + totalRefs < 1 || totalWords + totalRefs > 3) {
+      return null;
+    }
+    // Wave 31: only helper-backed lane shapes resolve (exactly the
+    // signatures the generated $jvmDirect call sites can invoke: single
+    // and double word/ref lanes over the matching result lane). Any other
+    // mix (word/ref hybrids, triples) misses, so the caller takes the
+    // shared explicit-stack fallback with exact semantics instead of
+    // failing a reflective invocation.
+    if (wordResult
+        ? !(totalRefs == 0 && (totalWords == 1 || totalWords == 2))
+        : !(totalWords == 0 && (totalRefs == 1 || totalRefs == 2))) {
+      return null;
+    }
+    MethodType mt = hoMethodType(totalWords, totalRefs, wordResult);
+    if (mt == null) {
+      return null;
+    }
+    String name = "b" + fun.label + "$jvmDirect";
+    HoKey key = new HoKey(fun.code.getClass(), name, mt.toMethodDescriptorString());
+    HoTarget hit = HO_CACHE.get(key);
+    if (hit == null) {
+      hit = discoverHo(fun, pap, name, mt, words, refs, wordResult);
+      HoTarget prev = HO_CACHE.putIfAbsent(key, hit);
+      if (prev != null) {
+        hit = prev;
+      }
+    }
+    return hit == HO_MISS ? null : hit;
+  }
+
+  /** Wave 31: count a {@link Pap}'s word (or reference) prefix captures. */
+  private static int countCaptures(Pap pap, boolean wordLane) {
+    int n = 0;
+    try {
+      while (true) {
+        if (wordLane) {
+          pap.wordAt(n);
+        } else {
+          pap.refAt(n);
+        }
+        n++;
+      }
+    } catch (IndexOutOfBoundsException e) {
+      return n;
+    } catch (RuntimeException e) {
+      return -1;
+    }
+  }
+
+  /**
+   * Wave 31: lane-exact worker type for a (captures + args) shape: {@code
+   * (Fiber, longs..., Objects..., int) -> long/Object}. Captures precede
+   * call arguments (left-to-right application fills leading formals), so
+   * the single capture (if any) is parameter 1. Only {@code long} and
+   * {@code Object} lanes are supported (the {@code $jvmDirect} word/ref
+   * contract); anything else returns {@code null} and the caller bounces.
+   */
+  private static MethodType hoMethodType(int totalWords, int totalRefs, boolean wordResult) {
+    Class<?>[] params = new Class<?>[2 + totalWords + totalRefs];
+    params[0] = Fiber.class;
+    for (int i = 0; i < totalWords; i++) {
+      params[1 + i] = long.class;
+    }
+    for (int i = 0; i < totalRefs; i++) {
+      params[1 + totalWords + i] = Object.class;
+    }
+    params[params.length - 1] = int.class;
+    try {
+      return MethodType.methodType(wordResult ? long.class : Object.class, params);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  private static HoTarget discoverHo(Info fun, Pap pap, String name, MethodType mt,
+      int capWords, int capRefs, boolean wordResult) {
+    try {
+      Method found = null;
+      for (Method m : fun.code.getClass().getDeclaredMethods()) {
+        if (!m.getName().equals(name)) {
+          continue;
+        }
+        if (m.getParameterCount() != mt.parameterCount()
+            || m.getReturnType() != mt.returnType()) {
+          continue;
+        }
+        boolean lanesOk = true;
+        Class<?>[] want = mt.parameterArray();
+        Class<?>[] got = m.getParameterTypes();
+        for (int i = 0; i < want.length; i++) {
+          if (want[i] != got[i]) {
+            lanesOk = false;
+            break;
+          }
+        }
+        if (!lanesOk) {
+          continue;
+        }
+        found = m;
+        break;
+      }
+      if (found == null) {
+        return HO_MISS;
+      }
+      if (Modifier.isStatic(found.getModifiers())) {
+        return HO_MISS;
+      }
+      found.setAccessible(true);
+      MethodHandle mh = MethodHandles.publicLookup().unreflect(found);
+      mh = mh.bindTo(fun.code);
+      // Bind the single prefix capture positionally (parameter 1), so the
+      // call shape is uniform across capture counts.
+      if (capWords == 1) {
+        mh = MethodHandles.insertArguments(mh, 1, pap.wordAt(0));
+      } else if (capRefs == 1) {
+        mh = MethodHandles.insertArguments(mh, 1, pap.refAt(0));
+      }
+      return new HoTarget(mh, wordResult);
+    } catch (RuntimeException | IllegalAccessException e) {
+      return HO_MISS;
+    }
+  }
+
+  /**
+   * Wave 31: call a resolved {@code (long, long) -> long} target. Any
+   * throwable from the worker (including depth/fuel/thunk aborts, which set
+   * {@link Fiber#jvmDirectAbort} themselves) bounces: the helper records a
+   * transient yield-style abort and answers a dummy, so the caller takes
+   * the shared explicit-stack fallback with exact semantics. {@link
+   * ThreadDeath} is rethrown, never swallowed.
+   */
+  public static long hoCallWW(Object h, Fiber f, long a0, long a1, int depth) {
+    HoTarget t = (HoTarget) h;
+    try {
+      return (long) t.mh.invokeExact(f, a0, a1, depth);
+    } catch (Throwable th) {
+      rethrowKill(th);
+      abortYield(f);
+      return 0L;
+    }
+  }
+
+  /** Wave 31: call a resolved {@code (long) -> long} target (same contract). */
+  public static long hoCallW(Object h, Fiber f, long a0, int depth) {
+    HoTarget t = (HoTarget) h;
+    try {
+      return (long) t.mh.invokeExact(f, a0, depth);
+    } catch (Throwable th) {
+      rethrowKill(th);
+      abortYield(f);
+      return 0L;
+    }
+  }
+
+  /** Wave 31: call a resolved {@code (Object) -> Object} target (same contract). */
+  public static Object hoCallR(Object h, Fiber f, Object a0, int depth) {
+    HoTarget t = (HoTarget) h;
+    try {
+      return (Object) t.mh.invokeExact(f, a0, depth);
+    } catch (Throwable th) {
+      rethrowKill(th);
+      abortYield(f);
+      return null;
+    }
+  }
+
+  /**
+   * Wave 31: call a resolved {@code (Object, Object) -> Object} target
+   * (same contract as {@link #hoCallR}): the {@code Pap.R1} shape (one
+   * reference capture plus one reference call argument).
+   */
+  public static Object hoCallRR(Object h, Fiber f, Object a0, Object a1, int depth) {
+    HoTarget t = (HoTarget) h;
+    try {
+      return (Object) t.mh.invokeExact(f, a0, a1, depth);
+    } catch (Throwable th) {
+      rethrowKill(th);
+      abortYield(f);
+      return null;
+    }
+  }
+
+  /**
+   * Wave 31: rethrow a thread-kill signal without naming the deprecated
+   * type (which {@code -Werror} refuses). Anything else falls through to
+   * the yield-style abort at the call site.
+   */
+  private static void rethrowKill(Throwable th) {
+    if (th.getClass().getName().equals("java.lang.ThreadDeath")) {
+      JvmDirectSupport.<RuntimeException>sneakyThrow(th);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T extends Throwable> void sneakyThrow(Throwable th) throws T {
+    throw (T) th;
   }
 }

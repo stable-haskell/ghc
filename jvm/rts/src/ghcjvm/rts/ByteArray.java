@@ -2429,9 +2429,16 @@ public final class ByteArray {
    */
   public int elemIndex(int off, int len, byte needle) {
     // W20-1: single-capability zero-volatile words[] SWAR (no heapView, no FFM).
+    // W31: large slices route through the dual-mode SimdVectorOps byte scan
+    // (explicit Vector API when the incubator module is present, C2
+    // SuperWord-shaped scalar otherwise); bounds precedence is unchanged
+    // (the range check below runs before either scan reads a word).
     if (HEAP_WORDS_LE && singleCapWords()) {
       int cur = lengthOwner.inlineLength;
       if (off >= 0 && len >= 0 && (long) off + len <= cur) {
+        if (len >= SimdVectorOps.VECTOR_THRESHOLD_BYTES) {
+          return SimdVectorOps.indexOfByte(words, off, len, needle);
+        }
         return scanSwarWords(words, off, len, needle);
       }
     }
@@ -2528,6 +2535,65 @@ public final class ByteArray {
       }
     }
     return -1;
+  }
+
+  /**
+   * W31: bulk unsigned-byte checksum over a raw word lane. Pure array
+   * function (no pin state, no allocation): bounds faults precede any read
+   * via {@link SimdVectorOps}. Large slices ({@code >= 64} bytes) run the
+   * dual-mode SIMD kernel (explicit {@code jdk.incubator.vector} when the
+   * module is present, C2 {@code SuperWord}-shaped 4-accumulator scalar
+   * otherwise); short slices take the same kernel's scalar tail.
+   */
+  public static long sumUnsignedBytes(long[] words, int byteOffset, int length) {
+    return SimdVectorOps.sumUnsignedBytes(words, byteOffset, length);
+  }
+
+  /**
+   * W31: bulk population count over raw word lanes. Pure array function
+   * with the same dual-mode contract as {@link #sumUnsignedBytes}.
+   */
+  public static long popCountWords(long[] words, int wordOffset, int wordCount) {
+    return SimdVectorOps.popCountLongs(words, wordOffset, wordCount);
+  }
+
+  /**
+   * W31: lane-wise bulk {@code dst = a ^ b} over raw word lanes. Pure
+   * array function with the same dual-mode contract as {@link
+   * #sumUnsignedBytes}; overlapping {@code dst}/{@code a}/{@code b} windows
+   * behave lane-by-lane in index order (same as the scalar loop).
+   */
+  public static void xorWords(long[] dst, int dstOff,
+      long[] a, int aOff, long[] b, int bOff, int wordCount) {
+    SimdVectorOps.xorLongs(dst, dstOff, a, aOff, b, bOff, wordCount);
+  }
+
+  /**
+   * W31: lane-wise bulk {@code dst = a & b}. Same contract as {@link
+   * #xorWords}.
+   */
+  public static void andWords(long[] dst, int dstOff,
+      long[] a, int aOff, long[] b, int bOff, int wordCount) {
+    SimdVectorOps.andLongs(dst, dstOff, a, aOff, b, bOff, wordCount);
+  }
+
+  /**
+   * W31: lane-wise bulk {@code dst = a | b}. Same contract as {@link
+   * #xorWords}.
+   */
+  public static void orWords(long[] dst, int dstOff,
+      long[] a, int aOff, long[] b, int bOff, int wordCount) {
+    SimdVectorOps.orLongs(dst, dstOff, a, aOff, b, bOff, wordCount);
+  }
+
+  /**
+   * W31: bulk byte search over a raw word lane: index of the first {@code
+   * needle} byte in {@code [byteOffset, byteOffset + length)}, or {@code -1}.
+   * Pure array function with the same dual-mode contract as {@link
+   * #sumUnsignedBytes}.
+   */
+  public static int scanByte(long[] words, int byteOffset, int length, byte needle) {
+    return SimdVectorOps.indexOfByte(words, byteOffset, length, needle);
   }
 
   /**
