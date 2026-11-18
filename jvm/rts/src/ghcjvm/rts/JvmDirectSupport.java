@@ -74,7 +74,7 @@ public final class JvmDirectSupport {
    * at zero, so the worker's own frames stay bounded while the
    * explicit-stack fallback handles deeper recursion exactly.
    */
-  public static final int MAX_JVM_DIRECT_DEPTH = 64;
+  public static final int MAX_JVM_DIRECT_DEPTH = 256;
 
   /**
    * W24: steps between fuel/async/capability polls on a self-tail loop

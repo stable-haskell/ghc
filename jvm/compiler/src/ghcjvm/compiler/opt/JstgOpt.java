@@ -24,7 +24,7 @@ import java.util.Map;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [char-builder-sink, peephole-licm, stream-fold, counted-array-loop,
+ * {@code [char-builder-sink, peephole-licm, counted-array-loop, stream-fold,
  * peephole-licm, lambda-lift]}; otherwise a comma-separated pass list. Unknown names fail
  * closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
@@ -99,7 +99,7 @@ public final class JstgOpt {
     }
     if (spec.equals("default")) {
       return List.of(new CharBuilderSinkPass(), new PeepholeLicmPass(),
-          new StreamFoldFusionPass(), new CountedArrayLoopPass(),
+          new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();

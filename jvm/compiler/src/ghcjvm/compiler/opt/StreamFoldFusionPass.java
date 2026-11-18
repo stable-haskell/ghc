@@ -2885,6 +2885,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   private static final class ShowScope {
     final Map<String, Bind> lets = new HashMap<>();
     final Map<String, Expr> caseScrut = new HashMap<>();
+    final Set<String> sunkCaseBinders = new HashSet<>();
     final Map<String, Rep> reps = new HashMap<>();
     final Map<String, Ident> idents = new HashMap<>();
     final Map<String, Integer> depth = new HashMap<>();
@@ -3576,7 +3577,16 @@ public final class StreamFoldFusionPass implements JstgPass {
         new LitArg(showIntLit(0)), new VarArg(lenB.id()), accArg));
     Expr fastBody = new CaseE(fastCall, resB, primIntAlt(),
         List.of(new Alt("default", null, null, List.of(), exitExpr)));
-    Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), call);
+    String listKey = ((VarArg) call.args().get(1)).id().key();
+    Expr caseProd = s.caseScrut.get(listKey);
+    Expr slowRhs = call;
+    if (caseProd != null) {
+      Binder slowListB = new Binder(showFresh("sff_slist", s), List.of(Rep.LIFTED), false);
+      App slowCall = new App(call.fun(), List.of(accArg, new VarArg(slowListB.id())));
+      slowRhs = new CaseE(caseProd, slowListB, new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), slowCall)));
+    }
+    Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), slowRhs);
     Alt fastArm = new Alt("default", null, null, List.of(), fastBody);
     Expr emptyTest = new CaseE(
         new OpE(showPrimop("==#"),
@@ -3600,6 +3610,9 @@ public final class StreamFoldFusionPass implements JstgPass {
     // V2: register the worker only on the successful return, so no refusal
     // can leave an unreferenced top-level binding behind.
     s.pendingTop.add(new Bind(new Binder(topId, List.of(Rep.LIFTED), false), loopCl));
+    if (caseProd != null) {
+      s.sunkCaseBinders.add(listKey);
+    }
     return fused;
   }
 
@@ -3953,6 +3966,14 @@ public final class StreamFoldFusionPass implements JstgPass {
         if (!changed) {
           return scrut == c.scrut() ? e : new CaseE(scrut, c.binder(),
               c.altType(), List.copyOf(alts));
+        }
+        if (c.binder() != null
+            && s.sunkCaseBinders.contains(c.binder().id().key())
+            && alts.size() == 1
+            && "default".equals(alts.get(0).c())
+            && alts.get(0).binders().isEmpty()
+            && !freeShowKeys(alts.get(0).rhs()).contains(c.binder().id().key())) {
+          return alts.get(0).rhs();
         }
         return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
       } finally {
