@@ -425,9 +425,10 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`java.math.BigInteger` (`_multiplyToLen`/`_montgomeryMultiply`) + D&C `show`."
     ),
     "wave-29": (
-        "4-instruction `Fiber.pushContinuation` split, $O(1)$ `lowestCatchRsp` "
-        "bitmap unwind, inline uncontended `MVar` CAS + stack-reused 2-slot "
-        "`StmTxn`, and direct `$jvmDirect` `ccall unsafe` FFM `MethodHandle`s."
+        "`PeepholeLicmPass` (`opt :: MSTG -> MSTG`) loop-header `CaseE` hoisting "
+        "+ depth-3 `CaseE` spine 1-iteration loop unswitching (cascading into "
+        "`LambdaLiftPass`), plus zero-lookup `flatPap`, fused `catch#`/mask/`raiseUser` "
+        "fast paths, narrow FFI leaf adaptation, and `IS` `div`/`quot` fast paths."
     ),
     "wave-30": (
         "Hadrian-equivalent `-O2` cross-module unfoldings & aggressive "
