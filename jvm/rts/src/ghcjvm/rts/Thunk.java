@@ -2961,7 +2961,8 @@ public sealed class Thunk implements Blocker
    * {@link Throwable}, which is fatal) releases exactly one grant.
    */
   public static int forceDirect(Fiber f, Object scrut, Info expectedReturnInfo, int expectedReturnDepth) {
-    if (!directThunkForceEnabled()
+    if (CausalJfrTelemetry.isEnabledFast()
+        || !directThunkForceEnabled()
         || !FAST_RUNTIME
         || !(scrut instanceof Thunk root)
         || !Apply.drainGateOpen(f)
