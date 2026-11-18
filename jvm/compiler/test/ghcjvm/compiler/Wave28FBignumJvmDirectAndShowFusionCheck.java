@@ -357,6 +357,41 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     } catch (Exception e) {
       fail("w28f.powwire-verify-post-opt", String.valueOf(e.getMessage()));
     }
+    // Regression (thread-ring $j1#1): tryFloatLambdaInvariants must never float
+    // a let-no-escape (jumped-to) or single-entry binding out of a lambda into
+    // a heap LetE(noEscape=false).
+    Ident fn = jlid("trLam", 901);
+    Ident arg = jlid("trArg", 902);
+    Ident jn = jlid("trJoin", 903);
+    Ident se = jlid("trSingle", 904);
+    Bind joinB = new Bind(new Binder(jn, List.of(Rep.LIFTED), false),
+        new Closure("jumped-to", "none", List.of(), List.of(),
+            new ConE(jCon("N"), List.of(), List.of()), List.of(Rep.LIFTED), false));
+    Bind singleB = new Bind(new Binder(se, List.of(Rep.LIFTED), false),
+        new Closure("single-entry", "none", List.of(), List.of(),
+            new ConE(jCon("N"), List.of(), List.of()), List.of(Rep.LIFTED), false));
+    Bind lamJoin = new Bind(new Binder(fn, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(arg, List.of(Rep.LIFTED), false)),
+            new LetE(true, false, List.of(joinB), new App(jn, List.of())),
+            List.of(Rep.LIFTED), false));
+    Bind lamSingle = new Bind(new Binder(fn, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(arg, List.of(Rep.LIFTED), false)),
+            new LetE(false, false, List.of(singleB), new App(se, List.of())),
+            List.of(Rep.LIFTED), false));
+    for (Bind lb : List.of(lamJoin, lamSingle)) {
+      Doc d0 = jDoc(new Bind(new Binder(jgid("trTop"), List.of(Rep.LIFTED), true),
+          new Closure("reentrant", "none", List.of(),
+              List.of(new Binder(jlid("trD", 905), List.of(Rep.LIFTED), false)),
+              new LetE(false, false, List.of(lb), new App(fn, List.of(new VarArg(jlid("trD", 905))))),
+              List.of(Rep.LIFTED), false)));
+      OptCtx lctx = new OptCtx(true, 4);
+      Doc d1 = JstgOpt.runPasses(d0, List.of(JstgOpt.forName("peephole-licm")), lctx);
+      long fl = lctx.statsFor("peephole-licm").counters().getOrDefault("rewrote/licm-lambda-float", 0L);
+      check(fl == 0, "w28f.licm-refuses-noescape-and-single-entry");
+      JstgVerify.verify(d1);
+    }
   }
 
   /** Key of a {@code GHC.Internal.Bignum.Integer} constructor (matches BigNatIntrinsic). */

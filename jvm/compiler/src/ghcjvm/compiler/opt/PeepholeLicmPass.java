@@ -204,7 +204,7 @@ public final class PeepholeLicmPass implements JstgPass {
       // only provably total RHSs float (potentially-throwing bindings such
       // as `2 ^ bits` on a negative `bits` stay put and ride the O(1)
       // `pow2` intrinsic + cache instead, keeping laziness exception-exact).
-      if (!rebuilt.rec()) {
+      if (!rebuilt.rec() && !rebuilt.noEscape()) {
         LetE floated = tryFloatLambdaInvariants(ctx, rebuilt);
         if (floated != null) {
           return floated;
@@ -1308,9 +1308,11 @@ public final class PeepholeLicmPass implements JstgPass {
     boolean fired = false;
     for (Bind b : binds) {
       if (!(b.rhs() instanceof Closure c)
+          || "jumped-to".equals(c.update())
           || c.args().isEmpty()
           || !(c.body() instanceof LetE inner)
-          || inner.rec()) {
+          || inner.rec()
+          || inner.noEscape()) {
         out.add(b);
         continue;
       }
@@ -1402,6 +1404,10 @@ public final class PeepholeLicmPass implements JstgPass {
       return true;
     }
     if (b.rhs() instanceof Closure c) {
+      if ("jumped-to".equals(c.update()) || "single-entry".equals(c.update())
+          || !c.args().isEmpty()) {
+        return false;
+      }
       Expr body = c.body();
       while (body instanceof TickE t) {
         body = t.body();
