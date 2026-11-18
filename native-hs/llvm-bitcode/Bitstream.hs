@@ -1,0 +1,372 @@
+{-# LANGUAGE BangPatterns #-}
+-- SPDX-License-Identifier: Apache-2.0
+-- | Pure-Haskell LLVM bitstream container writer (zero FFI).
+--
+-- Implements the LLVM bitstream format (llvm/docs/BitCodeFormat.rst):
+-- LSB-first bit packing, fixed-width integers, VBR integers, Char6,
+-- 'ENTER_SUBBLOCK' \/ 'END_BLOCK' with word-aligned 32-bit block lengths,
+-- 'DEFINE_ABBREV' and abbreviated \/ unabbreviated records.
+--
+-- Blocks are built independently and concatenated on exit: every sub-block
+-- is word-aligned at its edges, so block lengths need no backpatching.
+--
+-- Abbreviations are scoped to the block they are defined in (LLVM
+-- bitstream rule): entering a block resets the abbreviation table and
+-- exiting restores the parent's table.
+module Bitstream
+  ( BW
+  , runBW
+  , emitMagic
+  , emitBits
+  , emitVBR
+  , emitChar6
+  , emitBlob
+  , align32
+  , enterBlock
+  , exitBlock
+  , enterBlockInfo
+  , setBid
+  , AbbrevOp (..)
+  , AbbrevVal (..)
+  , defineAbbrev
+  , emitAbbrev
+  , emitUnabbrev
+  , curAbbrevWidth
+  , appendBytes
+  ) where
+
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Word (Word32, Word64)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as BB
+
+-- ---------------------------------------------------------------------------
+-- * Bit accumulator
+-- ---------------------------------------------------------------------------
+
+-- | Pending bits plus finished output.
+data Bits = Bits
+  { bAcc :: !Word64      -- ^ pending bits, LSB-aligned
+  , bN   :: !Int         -- ^ number of pending bits (0..63)
+  , bOut :: !BB.Builder  -- ^ finished bytes
+  }
+
+emptyBits :: Bits
+emptyBits = Bits 0 0 mempty
+
+-- | Append the low @w@ bits of @v@ (LSB first). @0 <= w <= 64@.
+putBits :: Word64 -> Int -> Bits -> Bits
+putBits v0 w0 = go v0 w0
+  where
+    go !v !w b@(Bits acc n out)
+      | w <= 0  = b
+      | n == 64 =
+          go v w (Bits 0 0 (out <> BB.word64LE acc))
+      | otherwise =
+          let room = 64 - n
+              chunk = if w < room then w else room
+              mask = if chunk == 64 then maxBound else (1 `shiftL` chunk) - 1
+          in go (v `shiftR` chunk) (w - chunk)
+                 (Bits (acc .|. ((v .&. mask) `shiftL` n)) (n + chunk) out)
+
+-- | Flush pending bits to whole bytes (zero-padded).
+flushBits :: Bits -> Bits
+flushBits b
+  | bN b == 0 = b
+  | otherwise =
+      let nbytes = (bN b + 7) `div` 8
+          raw = BS.toStrict (BB.toLazyByteString (BB.word64LE (bAcc b)))
+      in Bits 0 0 (bOut b <> BB.byteString (BS.take nbytes raw))
+
+-- | Pad with zero bits to the next 32-bit boundary.
+alignBits32 :: Bits -> Bits
+alignBits32 b
+  | bN b `mod` 32 == 0 = b
+  | otherwise           = putBits 0 (32 - (bN b `mod` 32)) b
+
+-- | Append whole bytes (caller must ensure byte alignment).
+appendBytes :: BS.ByteString -> Bits -> Bits
+appendBytes bs b =
+  let b' = flushBits b
+  in b' { bOut = bOut b' <> BB.byteString bs }
+
+-- ---------------------------------------------------------------------------
+-- * Writer state
+-- ---------------------------------------------------------------------------
+
+-- | An open block frame.
+data Frame = Frame
+  { fBlockId    :: !Word32  -- ^ id of the open block
+  , fChildWidth :: !Int     -- ^ abbrev width inside the open block
+  , fParent     :: !Bits    -- ^ parent bitstream
+  , fParentWidth :: !Int    -- ^ abbrev width of the parent
+  , fParentNext :: !Int     -- ^ parent's next abbreviation id
+  , fParentAbbrevs :: ![[AbbrevOp]] -- ^ parent's abbreviation table
+  }
+
+data BWState = BWState
+  { bwBits  :: !Bits
+  , bwStack :: ![Frame]
+  , bwWidth :: !Int  -- ^ current block's abbreviation id width
+  , bwNext  :: !Int  -- ^ next abbreviation id in the current block
+  , bwAbbrevs :: ![[AbbrevOp]] -- ^ current block's abbreviations (aid - 4)
+  }
+
+newtype BW a = BW { unBW :: BWState -> (a, BWState) }
+
+instance Functor BW where
+  fmap f (BW m) = BW $ \s -> let (a, s') = m s in (f a, s')
+  {-# INLINE fmap #-}
+
+instance Applicative BW where
+  pure a = BW $ \s -> (a, s)
+  {-# INLINE pure #-}
+  (BW f) <*> (BW m) = BW $ \s ->
+    let (g, s1) = f s
+        (a, s2) = m s1
+    in (g a, s2)
+  {-# INLINE (<*>) #-}
+
+instance Monad BW where
+  (BW m) >>= k = BW $ \s ->
+    let (a, s1) = m s
+    in unBW (k a) s1
+  {-# INLINE (>>=) #-}
+
+-- | Run a writer, returning the emitted bytes.
+runBW :: BW () -> BS.ByteString
+runBW (BW m) =
+  let (_, s1) = m (BWState emptyBits [] 2 4 [])
+      Bits _ _ out = flushBits (bwBits s1)
+  in BS.toStrict (BB.toLazyByteString out)
+
+-- ---------------------------------------------------------------------------
+-- * Primitives
+-- ---------------------------------------------------------------------------
+
+-- | Emit the LLVM wrapperless bitcode magic: @\'B\',\'C\',0xC0,0xDE@.
+-- Must be the first thing emitted at the top level.
+emitMagic :: BW ()
+emitMagic = BW $ \s ->
+  ((), s { bwBits = appendBytes (BS.pack [0x42, 0x43, 0xC0, 0xDE]) (bwBits s) })
+
+-- | Emit the low @w@ bits of a value (@0 <= w <= 64@).
+emitBits :: Word64 -> Int -> BW ()
+emitBits v w = BW $ \s -> ((), s { bwBits = putBits v w (bwBits s) })
+{-# INLINE emitBits #-}
+
+-- | Emit a variable-bit-rate integer with @w@-bit groups.
+emitVBR :: Word64 -> Int -> BW ()
+emitVBR v0 w = go v0
+  where
+    payload = w - 1
+    mask = (1 `shiftL` payload) - 1 :: Word64
+    go !v = do
+      let g = v .&. mask
+          v' = v `shiftR` payload
+      if v' == 0
+        then emitBits g w
+        else do emitBits (g .|. (1 `shiftL` payload)) w
+                go v'
+{-# INLINE emitVBR #-}
+
+-- | Current block's abbreviation id width.
+curAbbrevWidth :: BW Int
+curAbbrevWidth = BW $ \s -> (bwWidth s, s)
+{-# INLINE curAbbrevWidth #-}
+
+-- | Emit a Char6 character (@a-zA-Z0-9._@). Fails loudly on other input.
+emitChar6 :: Char -> BW ()
+emitChar6 c = emitBits (fromIntegral (char6Code c)) 6
+  where
+    char6Code ch
+      | 'a' <= ch && ch <= 'z' = fromEnum ch - fromEnum 'a'
+      | 'A' <= ch && ch <= 'Z' = 26 + fromEnum ch - fromEnum 'A'
+      | '0' <= ch && ch <= '9' = 52 + fromEnum ch - fromEnum '0'
+      | ch == '.' = 62
+      | ch == '_' = 63
+      | otherwise = error ("Bitstream.emitChar6: not encodable: " ++ show ch)
+{-# INLINE emitChar6 #-}
+
+-- | Emit a blob: @vbr6@ length, 32-bit alignment, raw bytes, tail padding
+-- to a multiple of 4 bytes.
+emitBlob :: BS.ByteString -> BW ()
+emitBlob bs = do
+  emitVBR (fromIntegral (BS.length bs)) 6
+  align32
+  BW $ \s ->
+    let b = flushBits (bwBits s)
+        pad = (4 - BS.length bs `mod` 4) `mod` 4
+        b' = b { bOut = bOut b <> BB.byteString bs
+                             <> BB.byteString (BS.replicate pad 0) }
+    in ((), s { bwBits = b' })
+
+-- | Pad to the next 32-bit boundary.
+align32 :: BW ()
+align32 = BW $ \s -> ((), s { bwBits = alignBits32 (bwBits s) })
+{-# INLINE align32 #-}
+
+-- ---------------------------------------------------------------------------
+-- * Blocks
+-- ---------------------------------------------------------------------------
+
+-- | Enter a sub-block with the given id and abbreviation width.
+-- Standard code: @ENTER_SUBBLOCK = 1@.
+-- The caller must ensure 32-bit alignment before entering.
+enterBlock :: Word32 -> Int -> BW ()
+enterBlock bid newWidth = BW $ \s ->
+  let fr = Frame bid newWidth (bwBits s) (bwWidth s) (bwNext s) (bwAbbrevs s)
+  in ((), BWState emptyBits (fr : bwStack s) newWidth 4 [])
+
+-- | Exit the current sub-block (@END_BLOCK = 0@, 32-bit aligned).
+-- The block length counts 32-bit words of content, excluding END.
+exitBlock :: BW ()
+exitBlock = BW $ \s -> case bwStack s of
+  [] -> error "Bitstream.exitBlock: no open block"
+  (fr : rest) ->
+    -- The END_BLOCK code is read with the inner block's width; it and
+    -- its padding are part of the block, so they count towards the
+    -- 32-bit length (matches LLVM's own writer and @llvm-bcanalyzer@).
+    let ended = alignBits32 (putBits 0 (bwWidth s) (bwBits s))
+        Bits _ _ cout = flushBits ended
+        cbs = BS.toStrict (BB.toLazyByteString cout)
+        nwords = fromIntegral (BS.length cbs `div` 4) :: Word32
+        -- Rebuild the parent stream: ENTER header, length, content+END.
+        b1 = putBits 1 (fParentWidth fr) (fParent fr)
+        b2 = putVBR (fromIntegral (fBlockId fr)) 8 b1
+        b3 = putVBR (fromIntegral (fChildWidth fr)) 4 b2
+        b4 = alignBits32 b3
+        b5 = putBits (fromIntegral nwords) 32 b4
+        b6 = appendBytes cbs b5
+    in ((), BWState b6 rest (fParentWidth fr) (fParentNext fr) (fParentAbbrevs fr))
+  where
+    putVBR :: Word64 -> Int -> Bits -> Bits
+    putVBR v0 w = go v0
+      where
+        payload = w - 1
+        mask = (1 `shiftL` payload) - 1 :: Word64
+        go !v !b =
+          let g = v .&. mask
+              v' = v `shiftR` payload
+          in if v' == 0
+             then putBits g w b
+             else go v' (putBits (g .|. (1 `shiftL` payload)) w b)
+
+-- | Enter the @BLOCKINFO_BLOCK@ (block id 0). Abbreviation width 2
+-- matches what LLVM's own writer uses for the blockinfo block.
+enterBlockInfo :: BW ()
+enterBlockInfo = enterBlock 0 2
+
+-- | Emit a @SETBID@ record (code 1) inside a @BLOCKINFO_BLOCK@,
+-- selecting the block id that following @DEFINE_ABBREV@s apply to.
+setBid :: Word32 -> BW ()
+setBid = emitUnabbrev 1 . (: []) . fromIntegral
+
+-- ---------------------------------------------------------------------------
+-- * Abbreviations and records
+-- ---------------------------------------------------------------------------
+
+-- | Abbreviation operands.
+data AbbrevOp
+  = OpLit Word64        -- ^ literal value
+  | OpFixed Int         -- ^ fixed-width field
+  | OpVBR Int           -- ^ VBR field
+  | OpArray AbbrevOp    -- ^ array (second-to-last; element type follows)
+  | OpChar6             -- ^ Char6 field
+  | OpBlob              -- ^ blob field (last)
+  deriving (Eq, Show)
+
+-- | Define an abbreviation in the current block; returns its id.
+-- Standard code: @DEFINE_ABBREV = 2@, ids assigned from 4.
+-- 'OpArray' must be second-to-last (immediately before the element
+-- operand) and 'OpBlob' must be last; anything else is rejected loudly.
+defineAbbrev :: [AbbrevOp] -> BW Int
+defineAbbrev ops = do
+  checkOps ops
+  aid <- BW $ \s -> (bwNext s, s { bwNext = bwNext s + 1
+                                 , bwAbbrevs = bwAbbrevs s ++ [ops] })
+  w <- curAbbrevWidth
+  emitBits 2 w
+  emitVBR (fromIntegral (length ops)) 5
+  mapM_ emitOp ops
+  pure aid
+  where
+    checkOps [] = error "Bitstream.defineAbbrev: empty abbreviation"
+    checkOps os = mapM_ check (zip [0..] os)
+      where
+        n = length os
+        check (i, OpBlob)
+          | i == n - 1 = pure ()
+          | otherwise =
+              error "Bitstream.defineAbbrev: OpBlob must be the last operand"
+        check (i, OpArray _)
+          | i == n - 2 = pure ()
+          | otherwise =
+              error "Bitstream.defineAbbrev: OpArray must be second-to-last"
+        check _ = pure ()
+    emitOp (OpLit v)   = emitBits 1 1 >> emitVBR v 8
+    emitOp (OpFixed x) = emitBits 0 1 >> emitBits 1 3 >> emitVBR (fromIntegral x) 5
+    emitOp (OpVBR x)   = emitBits 0 1 >> emitBits 2 3 >> emitVBR (fromIntegral x) 5
+    emitOp (OpArray _) = emitBits 0 1 >> emitBits 3 3
+    emitOp OpChar6      = emitBits 0 1 >> emitBits 4 3
+    emitOp OpBlob       = emitBits 0 1 >> emitBits 5 3
+
+-- | Emit an abbreviated record. Values correspond to the non-literal
+-- operands of the abbreviation (literals are filled in automatically).
+-- Array operands take a list of element values; blob operands take the
+-- blob bytes. The operand\/value Counts must match exactly, otherwise
+-- this fails loudly.
+emitAbbrev :: Int -> [AbbrevVal] -> BW ()
+emitAbbrev aid vals = do
+  abbrevs <- BW $ \s -> (bwAbbrevs s, s)
+  ops <- case drop (aid - 4) abbrevs of
+    (o : _) | aid >= 4 -> pure o
+    _ -> error ("Bitstream.emitAbbrev: unknown abbreviation id: " ++ show aid)
+  w <- curAbbrevWidth
+  emitBits (fromIntegral aid) w
+  emitOperands ops vals
+  where
+    emitOperands [] [] = pure ()
+    emitOperands (OpLit _ : ops) vs = emitOperands ops vs
+    emitOperands (OpFixed n : ops) (AVWord v : vs) =
+      emitBits v n >> emitOperands ops vs
+    emitOperands (OpVBR n : ops) (AVWord v : vs) =
+      emitVBR v n >> emitOperands ops vs
+    emitOperands (OpChar6 : ops) (AVWord v : vs) =
+      emitBits v 6 >> emitOperands ops vs
+    emitOperands (OpArray e : ops) (AVArray vs : rest) =
+      emitVBR (fromIntegral (length vs)) 6
+        >> mapM_ (emitElem e) vs
+        >> emitOperands ops rest
+    emitOperands (OpBlob : ops) (AVBlob bs : rest) =
+      emitBlob bs >> emitOperands ops rest
+    emitOperands _ _ =
+      error ("Bitstream.emitAbbrev: operand/value mismatch for aid "
+             ++ show aid)
+    emitElem (OpFixed n) v = emitBits v n
+    emitElem (OpVBR n) v   = emitVBR v n
+    emitElem OpChar6 v     = emitBits v 6
+    emitElem (OpLit lit) v
+      | v == lit  = pure ()
+      | otherwise = error "Bitstream.emitAbbrev: array element literal mismatch"
+    emitElem OpArray{} _ =
+      error "Bitstream.emitAbbrev: nested arrays are not supported"
+    emitElem OpBlob{} _ =
+      error "Bitstream.emitAbbrev: blob inside array is not supported"
+
+-- | A value for an abbreviated record field.
+data AbbrevVal
+  = AVWord !Word64    -- ^ fixed \/ VBR \/ Char6 field
+  | AVArray ![Word64] -- ^ array elements (length emitted as vbr6)
+  | AVBlob !BS.ByteString -- ^ blob bytes
+  deriving (Eq, Show)
+
+-- | Emit an unabbreviated record:
+-- @[UNABBREV_RECORD = 3, code:vbr6, numops:vbr6, ops:vbr6...]@.
+emitUnabbrev :: Word64 -> [Word64] -> BW ()
+emitUnabbrev code ops = do
+  w <- curAbbrevWidth
+  emitBits 3 w
+  emitVBR code 6
+  emitVBR (fromIntegral (length ops)) 6
+  mapM_ (`emitVBR` 6) ops
