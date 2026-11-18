@@ -97,3 +97,17 @@ Each slice is independently runnable, preserves existing AOT `.jar` behavior by 
 - **Slice 4 — Frontend `H_sem` Core Hashing & Invalidation-Free Cross-SCC Summary/Verification Cache:**
   - Add pre-inlining `Core` `H_sem` canonical hashing to `ghc-jvm-frontend` / `ghcd`, caching `{OptFacts, Unfolding, H_mstg, PropertyReceipt}` by `H_sem` so downstream SCCs inline and unbox across hash boundaries with zero `.hi` cascade recompilation.
   - *Acceptance oracle:* Editing an unreferenced sibling function in a multi-module package causes `0` downstream SCC recompilations; α-equivalent edits hit `H_sem` in `< 1 ms`.
+
+---
+
+## 6. Follow-On Frontend Track: Dissolving `.hs` Modules & `.hs-boot` via Declaration-Level SCC Parallelism
+
+Slices 1–4 dissolve `.hs -> .o` **after** typechecking (`Core` `H_sem` and `MSTG` `H_mstg`), while GHC's frontend (`Parse -> Rn -> Tc`) still schedules whole `.hs` modules along `ModGraph`. Lifting SCC granularity all the way to **top-level surface declarations** completes the architecture:
+
+1. **Eliminate `.hs-boot` / `.hi-boot` (`{-# SOURCE #-}`):**
+   - `.hs-boot` exists solely because legacy GHC's dependency graph has *files* as vertices rather than *declarations*. Parsing all unit files in parallel first and building one unit-wide declaration dependency graph lets cross-file type cycles (`A.T <-> B.U`) and cross-file value cycles (`A.f <-> B.g`) form ordinary multi-file Tarjan `DeclSCC`s — feeding directly into Slice 4 (`H_sem`) and Slice 1 (`H_mstg` `MutualRef(0..k-1)`) with zero `.hs-boot` duplication. Legacy `.hs-boot` files and `{-# SOURCE #-}` pragmas degrade to optional signature assertions for unmodified upstream packages.
+2. **Saturate All CPU Cores via Fine-Grained Top-Level Item Compilation (`DeclSCC` Work-Stealing):**
+   - **What Slices 1 & 4 already solve:** Once in `Core`/`MSTG`, every minimal Tarjan SCC is already an independent content-addressed compilation unit (`H_sem -> Core2Core -> MSTG -> JstgOpt -> H_mstg -> Codegen`), so backend optimization and `.class`/`.bc`/native `CodeAtom` emission parallelize per-SCC across all cores without god-module bottlenecks.
+   - **What lifting to `Rn`/`Tc` unlocks:** Separating unit-wide **type/class/instance header checking** from **binding RHS typechecking** — and using **explicit top-level type signatures (`f :: A -> B`) as typecheck cut-points** — allows callers of `f` to typecheck concurrently with `f`'s RHS body on independent cores (joining on `f`'s `H_sem` unfolding summary only at `Core2Core` inlining time, or in `< 1 ms` on a CAS hit).
+   - **Determinism & staging fences:** Typeclass instance environments are sealed per unit after header checking so coherence never depends on worker scheduling; unannotated bindings (no top-level signature) retain inferred-type DAG edges; Template Haskell splices (`$(...)`) fence only on the transitive `DeclSCC` cone required to hot-evaluate the splice via Slice 2 weak hidden classes in `ghcd`.
+
