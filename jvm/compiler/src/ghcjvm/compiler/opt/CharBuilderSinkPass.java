@@ -281,9 +281,27 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
   }
 
+  private static Set<String> withoutBinders(Set<String> vars, List<Binder> binders) {
+    if (vars.isEmpty() || binders.isEmpty()) {
+      return vars;
+    }
+    Set<String> out = null;
+    for (Binder b : binders) {
+      String k = b.id().key();
+      if (vars.contains(k)) {
+        if (out == null) {
+          out = new LinkedHashSet<>(vars);
+        }
+        out.remove(k);
+      }
+    }
+    return out == null ? vars : out;
+  }
+
   private Bind rewriteTopBind(OptCtx ctx, Bind b, Set<String> nilVars) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), nilVars);
+      Set<String> scopeNil = withoutBinders(nilVars, c.args());
+      Expr body = rewriteExpr(ctx, c.body(), scopeNil);
       Bind out;
       if (body != c.body()) {
         out = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
@@ -300,7 +318,8 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   private Bind rewriteBind(OptCtx ctx, Bind b, Set<String> nilVars) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), nilVars);
+      Set<String> scopeNil = withoutBinders(nilVars, c.args());
+      Expr body = rewriteExpr(ctx, c.body(), scopeNil);
       if (body != c.body()) {
         return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
             c.args(), body, c.typeReps(), c.deadEnd()));
@@ -312,10 +331,12 @@ public final class CharBuilderSinkPass implements JstgPass {
   private Expr rewriteExpr(OptCtx ctx, Expr e, Set<String> nilVars) {
     if (e instanceof CaseE c) {
       Expr scrut = rewriteExpr(ctx, c.scrut(), nilVars);
+      Set<String> afterScrut = withoutBinders(nilVars, List.of(c.binder()));
       List<Alt> alts = new ArrayList<>();
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, a.rhs(), nilVars);
+        Set<String> altNil = withoutBinders(afterScrut, a.binders());
+        Expr rhs = rewriteExpr(ctx, a.rhs(), altNil);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -329,6 +350,9 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (e instanceof LetE l) {
       Set<String> inner = new LinkedHashSet<>(nilVars);
+      for (Bind b : l.binds()) {
+        inner.remove(b.binder().id().key());
+      }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof ConRhs cr && isNilCon(cr.con()) && cr.args().isEmpty()) {
           inner.add(b.binder().id().key());
@@ -826,6 +850,9 @@ public final class CharBuilderSinkPass implements JstgPass {
         continue;
       }
       String sk = s.binder().id().key();
+      if (sk.equals(call.fun().key())) {
+        return null;
+      }
       for (Arg fa : call.args()) {
         if (fa instanceof VarArg v && v.id().key().equals(sk)) {
           return null;
@@ -864,7 +891,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (pathBinders.contains(tv.id().key()) || pathBinders.contains(call.fun().key())) {
       return null;
     }
-    Ident sink = ensureSink(ctx, call, tv.id(), ua.fun(), nilVars);
+    Ident sink = ensureSink(call, ua.fun());
     if (sink == null) {
       return null;
     }
@@ -899,11 +926,16 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   /**
    * Return the tail-specialized worker for the builder applied by
-   * {@code call}, synthesizing {@code f_sink(params..., tail)} on first use.
-   * The caller records the match; this returns {@code null} fail-closed.
+   * {@code call}, synthesizing {@code f_sink(params..., cbs_tail)} on first use.
+   *
+   * <p>CRITICAL: the extra tail formal MUST be a fresh local {@link Ident}
+   * ({@code module == null}), never the call-site argument {@code tv} (which
+   * may be a top-level CAF or external {@code Ident} with {@code module != null},
+   * causing {@link #captureFor} to drop {@code tail} from nested thunks'
+   * {@code free()} lists and shadowing the top-level symbol across reused call
+   * sites).
    */
-  private Ident ensureSink(
-      OptCtx ctx, App call, Ident tail, Ident appendFun, Set<String> nilVars) {
+  private Ident ensureSink(App call, Ident appendFun) {
     String fKey = call.fun().key();
     Ident known = sinks.get(fKey);
     if (known != null) {
@@ -915,6 +947,9 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     Bind fresh = currentTop(fKey);
     Closure src = (fresh != null && fresh.rhs() instanceof Closure c) ? c : f;
+    if (src.args().isEmpty() || !"reentrant".equals(src.update()) || !src.free().isEmpty()) {
+      return null;
+    }
     if (call.args().size() != src.args().size()) {
       return null;
     }
@@ -923,23 +958,7 @@ public final class CharBuilderSinkPass implements JstgPass {
         return null;
       }
     }
-    Set<String> params = new LinkedHashSet<>();
-    for (Binder p : src.args()) {
-      params.add(p.id().key());
-    }
-    if (params.contains(tail.key())) {
-      return null;
-    }
-    for (Ident fr : src.free()) {
-      if (fr.key().equals(tail.key())) {
-        return null;
-      }
-    }
-    Set<String> inner = new LinkedHashSet<>();
-    collectBodyBinders(src.body(), inner);
-    if (inner.contains(tail.key())) {
-      return null;
-    }
+    Ident tail = freshLocal("cbs_tail");
     // The worker is appended as a top-level bind, so it needs a global
     // (module-qualified) ident: backend admission resolves same-document
     // calls through the program scope, which never sees local idents.
@@ -951,7 +970,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     List<Binder> sargs = new ArrayList<>(src.args());
     sargs.add(new Binder(tail, List.of(Rep.LIFTED), false));
-    Closure sc = new Closure(src.update(), src.ccs(), src.free(),
+    Closure sc = new Closure("reentrant", src.ccs(), List.of(),
         List.copyOf(sargs), pushed, src.typeReps(), src.deadEnd());
     Bind sb = new Bind(new Binder(sink, fb.binder().reps(), false), sc);
     sinks.put(fKey, sink);
@@ -963,33 +982,6 @@ public final class CharBuilderSinkPass implements JstgPass {
     pendingSinks.add(new PendingSink(gi, sb));
     taken.add(sink.key());
     return sink;
-  }
-
-  /** Every binder key declared inside {@code e} (lets, cases, closures). */
-  private void collectBodyBinders(Expr e, Set<String> out) {
-    if (e instanceof CaseE c) {
-      collectBodyBinders(c.scrut(), out);
-      out.add(c.binder().id().key());
-      for (Alt a : c.alts()) {
-        for (Binder b : a.binders()) {
-          out.add(b.id().key());
-        }
-        collectBodyBinders(a.rhs(), out);
-      }
-    } else if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        out.add(b.binder().id().key());
-        if (b.rhs() instanceof Closure c) {
-          for (Binder a : c.args()) {
-            out.add(a.id().key());
-          }
-          collectBodyBinders(c.body(), out);
-        }
-      }
-      collectBodyBinders(l.body(), out);
-    } else if (e instanceof TickE t) {
-      collectBodyBinders(t.body(), out);
-    }
   }
 
   /**
@@ -1239,7 +1231,7 @@ public final class CharBuilderSinkPass implements JstgPass {
           && !"updatable".equals(hc.update())
           && hc.body() instanceof App call && !call.fun().key().equals(hv.key())) {
         ctx.recordMatch(NAME, "builder-sink");
-        Ident sink = ensureSink(ctx, call, tv, a.fun(), nilVars);
+        Ident sink = ensureSink(call, a.fun());
         if (sink != null) {
           List<Arg> nargs = new ArrayList<>(call.args());
           nargs.add(new VarArg(tv));

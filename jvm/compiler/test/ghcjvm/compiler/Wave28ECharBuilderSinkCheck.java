@@ -747,7 +747,7 @@ public final class Wave28ECharBuilderSinkCheck {
 
   private static long benchCounted(BenchHandle h, long n,
       com.sun.management.ThreadMXBean beans) throws Exception {
-    for (int i = 0; i < 160; i++) {
+    for (int i = 0; i < 300; i++) {
       runEntry(h, n);
     }
     System.gc();
@@ -894,6 +894,7 @@ public final class Wave28ECharBuilderSinkCheck {
     gate3UpdatableCaf(pre);
     gate3ConsAppend(pre);
     gate3RecursiveTail(pre);
+    gate3TopLevelTailAndShadowing(pre);
   }
 
   // S1 negative: top-level "updatable" CAF hv used twice in append
@@ -1107,6 +1108,106 @@ public final class Wave28ECharBuilderSinkCheck {
     roundTrip("w28e.rt-post", out);
     check(counterOf(ctx, "builder-sink") >= 1, "w28e.rt-sink-fires");
     check(Writer.write(out).contains("cbs_sink"), "w28e.rt-sink-present");
+  }
+
+  // Regression for NoFib ansi/prolog/hartel/mate: sinking a builder whose
+  // call-site tail is a top-level CAF (module != null) must still mint a
+  // fresh local cbs_tail formal (captured in nested thunks' free() lists)
+  // rather than reusing the top-level Ident as a formal parameter, and
+  // shadowing a nil-bound variable in a nested CaseE/LetE must not rewrite
+  // the shadowed non-nil variable away as [].
+  private static void gate3TopLevelTailAndShadowing(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident topTail = topMain("w28eTopTailCaf");
+    Ident zCh = lid("w28eTopCh");
+    Lit nl = new Lit("char", null, "10", null, null, null, null, null);
+    Bind topTailB = new Bind(new Binder(topTail, LIFTED1, false),
+        new ConRhs("current", cx.colon(),
+            List.of(new LitArg(nl), new VarArg(cx.nilExt())), List.of()));
+    Ident goB = topMain("w28eTopGo");
+    Ident ys = lid("w28eTopYs");
+    Ident sw = lid("w28eTopSw");
+    Ident hd = lid("w28eTopHd");
+    Ident tl = lid("w28eTopTl");
+    Ident rec = lid("w28eTopRec");
+    Bind recB = new Bind(new Binder(rec, LIFTED1, false),
+        thunk(List.of(tl), new App(goB, List.of(new VarArg(tl)))));
+    Expr goBody = new CaseE(new App(ys, List.of()), new Binder(sw, LIFTED1, false),
+        cx.algList(),
+        List.of(
+            new Alt("data", cx.nilCon(), null, List.of(), new App(cx.nilExt(), List.of())),
+            new Alt("data", cx.colon(), null,
+                List.of(new Binder(hd, LIFTED1, false), new Binder(tl, LIFTED1, false)),
+                new LetE(false, false, List.of(recB),
+                    new ConE(cx.colon(), List.of(new VarArg(hd), new VarArg(rec)), List.of())))));
+    Bind goBnd = new Bind(new Binder(goB, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(ys, LIFTED1, false)), goBody, LIFTED1, false));
+    // Two call sites: first with top-level topTail, second with local lt, plus
+    // a nil-bound variable zCh shadowed by a CaseE alt binder.
+    Ident x = lid("w28eTopX");
+    Ident lt = lid("w28eTopLt");
+    Ident nn = lid("w28eTopNn");
+    Ident h1 = lid("w28eTopH1");
+    Ident h2 = lid("w28eTopH2");
+    Ident s1 = lid("w28eTopS1");
+    Ident s2 = lid("w28eTopS2");
+    Bind nilLocal = new Bind(new Binder(zCh, LIFTED1, false),
+        new ConRhs("current", cx.nilCon(), List.of(), List.of()));
+    Bind h1B = new Bind(new Binder(h1, LIFTED1, false),
+        thunk(List.of(x), new App(goB, List.of(new VarArg(x)))));
+    Bind h2B = new Bind(new Binder(h2, LIFTED1, false),
+        thunk(List.of(s1), new App(goB, List.of(new VarArg(s1)))));
+    // Inside the cons alt, zCh shadows nilLocal with a non-nil tail, so
+    // zCh ++ lt MUST NOT be rewritten to lt!
+    Expr shadowedUse = new App(cx.plus(), List.of(new VarArg(zCh), new VarArg(lt)));
+    Expr stageBody = new LetE(false, false, List.of(nilLocal, h1B),
+        new CaseE(new App(cx.plus(), List.of(new VarArg(h1), new VarArg(topTail))),
+            new Binder(s1, LIFTED1, false), cx.algList(),
+            List.of(
+                new Alt("data", cx.nilCon(), null, List.of(), new App(nn, List.of())),
+                new Alt("data", cx.colon(), null,
+                    List.of(new Binder(s2, LIFTED1, false), new Binder(zCh, LIFTED1, false)),
+                    new LetE(false, false, List.of(h2B),
+                        new CaseE(new App(cx.plus(), List.of(new VarArg(h2), new VarArg(lt))),
+                            new Binder(lid("w28eTopS3"), LIFTED1, false), cx.algList(),
+                            List.of(
+                                new Alt("data", cx.nilCon(), null, List.of(), new App(nn, List.of())),
+                                new Alt("data", cx.colon(), null,
+                                    List.of(new Binder(lid("w28eTopC3"), LIFTED1, false),
+                                        new Binder(lid("w28eTopCs3"), LIFTED1, false)),
+                                    new CaseE(shadowedUse,
+                                        new Binder(lid("w28eTopS4"), LIFTED1, false), cx.algList(),
+                                        List.of(
+                                            new Alt("data", cx.nilCon(), null, List.of(),
+                                                new App(nn, List.of())),
+                                            new Alt("data", cx.colon(), null,
+                                                List.of(new Binder(lid("w28eTopC4"), LIFTED1, false),
+                                                    new Binder(lid("w28eTopCs4"), LIFTED1, false)),
+                                                new App(len, List.of(new VarArg(zCh),
+                                                    new VarArg(nn))))))))))))));
+    Bind stageB = new Bind(new Binder(topMain("w28eTopStage"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(x, LIFTED1, false), new Binder(lt, LIFTED1, false),
+                new Binder(nn, INT1, false)),
+            stageBody, INT1, false));
+    Doc doc = minimalDoc(pre, List.of(lenBind(cx), topTailB, goBnd), List.of(stageB));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.top-tail-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.top-tail-post-verify");
+    } catch (Exception e) {
+      fail("w28e.top-tail-opt", String.valueOf(e));
+      return;
+    }
+    check(counterOf(ctx, "builder-sink") == 2, "w28e.top-tail-both-sites-sunk");
+    check(counterOf(ctx, "append-nil-left") == 0, "w28e.shadowed-nil-not-dropped");
   }
 
   /** Harvested-doc context with a caller-chosen length-loop ident. */

@@ -172,6 +172,9 @@ public final class JstgVerify {
         checkArgsUnique(c.args());
         for (Binder a : c.args()) {
           requireBinder(a);
+          if (!a.id().isLocal()) {
+            fail("non-local formal parameter " + a.id().key() + " in " + where + " closure");
+          }
           scope.put(a.id().key(), "arg");
         }
         checkCapture(c, outer, group, where);
