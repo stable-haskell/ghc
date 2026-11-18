@@ -1492,8 +1492,9 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
         Compiled c = compileSingle(wideningDoc());
         checkLoader(c, "single-entry-widening");
         check("w22c-se-word-general-factory",
-            countInvokes(c.bytes(), "ghcjvm/rts/Thunk", "singleEntry") == 2,
-            "word-capturing and 3-ref shapes must each route through Thunk.singleEntry");
+            countInvokes(c.bytes(), "ghcjvm/rts/Thunk", "singleEntry") == 1
+                && anyMethodInvokes(c.bytes(), "ghcjvm/rts/Thunk", "singleEntryOfRef3"),
+            "(1,3) shape must route through Thunk.singleEntry while (0,3) routes through singleEntryOfRef3");
         check("w22c-se-ref1-fast-path",
             anyMethodInvokes(c.bytes(), "ghcjvm/rts/Thunk", "singleEntryOfRef1"),
             "1-ref shape must keep the thin singleEntryOfRef1 fast path");

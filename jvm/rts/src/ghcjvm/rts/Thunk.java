@@ -480,18 +480,76 @@ public sealed class Thunk implements Blocker
 
   /** Two-reference non-updating single-entry thunk. */
   public static Thunk singleEntryOfRef2(Info info, Object r0, Object r1) {
-    SingleEntry t = new SingleEntry(info);
-    t.slot0 = new Env(EMPTY_WORDS, new Object[] {r0, r1});
-    return t;
+    return new SingleEntry.R2(info, r0, r1);
+  }
+
+  /** Three-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfRef3(Info info, Object r0, Object r1, Object r2) {
+    return new SingleEntry.R3(info, r0, r1, r2);
+  }
+
+  /** Single-word non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord1(Info info, long w0) {
+    return new SingleEntry.W1(info, w0);
+  }
+
+  /** Two-word non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord2(Info info, long w0, long w1) {
+    return new SingleEntry.W2(info, w0, w1);
+  }
+
+  /** One-word plus one-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord1Ref1(Info info, long w0, Object r0) {
+    return new SingleEntry.W1R1(info, w0, r0);
+  }
+
+  /** One-word plus two-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord1Ref2(Info info, long w0, Object r0, Object r1) {
+    return new SingleEntry.W1R2(info, w0, r0, r1);
+  }
+
+  /** Two-word plus one-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord2Ref1(Info info, long w0, long w1, Object r0) {
+    return new SingleEntry.W2R1(info, w0, w1, r0);
+  }
+
+  /** Two-word plus two-reference non-updating single-entry thunk. */
+  public static Thunk singleEntryOfWord2Ref2(Info info, long w0, long w1, Object r0, Object r1) {
+    return new SingleEntry.W2R2(info, w0, w1, r0, r1);
   }
 
   /**
-   * General non-updating single-entry thunk. The environment canonicalizes
-   * exactly like the legacy constructors (empty to null, lone reference
-   * thin, wider to an {@link Env} clone).
+   * General non-updating single-entry thunk. Flat shapes dispatch through
+   * the flat factories above (zero {@link Env} allocation, never cloned);
+   * wider shapes keep the general {@link SingleEntry} environment, which
+   * canonicalizes exactly like the legacy constructors.
    */
   public static Thunk singleEntry(Info info, long[] words, Object[] refs) {
-    return new SingleEntry(info, words, refs);
+    int nw = words == null ? 0 : words.length;
+    int nr = refs == null ? 0 : refs.length;
+    if (nw == 0 && nr == 0) {
+      return new SingleEntry(info);
+    } else if (nw == 0 && nr == 1) {
+      return singleEntryOfRef1(info, refs[0]);
+    } else if (nw == 0 && nr == 2) {
+      return singleEntryOfRef2(info, refs[0], refs[1]);
+    } else if (nw == 0 && nr == 3) {
+      return singleEntryOfRef3(info, refs[0], refs[1], refs[2]);
+    } else if (nw == 1 && nr == 0) {
+      return singleEntryOfWord1(info, words[0]);
+    } else if (nw == 2 && nr == 0) {
+      return singleEntryOfWord2(info, words[0], words[1]);
+    } else if (nw == 1 && nr == 1) {
+      return singleEntryOfWord1Ref1(info, words[0], refs[0]);
+    } else if (nw == 1 && nr == 2) {
+      return singleEntryOfWord1Ref2(info, words[0], refs[0], refs[1]);
+    } else if (nw == 2 && nr == 1) {
+      return singleEntryOfWord2Ref1(info, words[0], words[1], refs[0]);
+    } else if (nw == 2 && nr == 2) {
+      return singleEntryOfWord2Ref2(info, words[0], words[1], refs[0], refs[1]);
+    } else {
+      return new SingleEntry(info, words, refs);
+    }
   }
 
   /** True exactly for a static-origin (CAF) thunk cell. */
@@ -1345,7 +1403,9 @@ public sealed class Thunk implements Blocker
    * it into the registers (INV-HEAP-002): the body runs with its free
    * variables in {@code f.w}/{@code f.r}, so the cell retains nothing.
    */
-  public static final class SingleEntry extends Thunk {
+  public static sealed class SingleEntry extends Thunk
+      permits SingleEntry.R2, SingleEntry.R3, SingleEntry.W1, SingleEntry.W2,
+          SingleEntry.W1R1, SingleEntry.W1R2, SingleEntry.W2R1, SingleEntry.W2R2 {
     /** Dynamic single-entry thunk for direct instantiation or factories. */
     public SingleEntry(Info info) {
       super(info, false);
@@ -1386,6 +1446,908 @@ public sealed class Thunk implements Blocker
     @Override
     public void revertBlackhole() {
       // No blackhole ever exists; nothing to revert.
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 30E flat shapes: zero array/Env allocation. The first reference
+    // reuses the inherited slot0 (like Thunk.R2/W1R1); every other lane is
+    // a scalar field (never an array). Single-entry cells never publish,
+    // so liveness cannot be read off the multiplexed slot (it stays
+    // UNEVALUATED for life): each shape carries an explicit live bit,
+    // cleared by clearEnv, gating every lane accessor (a captured r0 in
+    // slot0 could legitimately be null in synthetic unit tests).
+    // ------------------------------------------------------------------
+
+    /** Two-reference non-updating single-entry thunk. */
+    public static final class R2 extends SingleEntry {
+      Object r1;
+      private boolean live = true;
+
+      /** Dynamic two-reference single-entry thunk. */
+      public R2(Info info, Object r0, Object r1) {
+        super(info);
+        this.slot0 = r0;
+        this.r1 = r1;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return slot0;
+          }
+          if (i == 1) {
+            return r1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0, r1} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.r[0] = slot0;
+        f.r[1] = r1;
+      }
+
+      @Override
+      void clearEnv() {
+        slot0 = null;
+        r1 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        this.slot0 = r0;
+        this.r1 = r1;
+        this.live = true;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 0 && nr == 2) {
+          this.slot0 = refs[0];
+          this.r1 = refs[1];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R2 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** Three-reference non-updating single-entry thunk. */
+    public static final class R3 extends SingleEntry {
+      Object r1;
+      Object r2;
+      private boolean live = true;
+
+      /** Dynamic three-reference single-entry thunk. */
+      public R3(Info info, Object r0, Object r1, Object r2) {
+        super(info);
+        this.slot0 = r0;
+        this.r1 = r1;
+        this.r2 = r2;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 3 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return slot0;
+          }
+          if (i == 1) {
+            return r1;
+          }
+          if (i == 2) {
+            return r2;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0, r1, r2} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.r[0] = slot0;
+        f.r[1] = r1;
+        f.r[2] = r2;
+      }
+
+      @Override
+      void clearEnv() {
+        slot0 = null;
+        r1 = null;
+        r2 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 0 && nr == 3) {
+          this.slot0 = refs[0];
+          this.r1 = refs[1];
+          this.r2 = refs[2];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R3 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R3 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R3 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R3 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.R3 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** Single-word non-updating single-entry thunk. */
+    public static final class W1 extends SingleEntry {
+      long w0;
+      private boolean live = true;
+
+      /** Dynamic single-word single-entry thunk. */
+      public W1(Info info, long w0) {
+        super(info);
+        this.w0 = w0;
+      }
+
+      @Override
+      public int refCount() {
+        return 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 1 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live && i == 0) {
+          return w0;
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.r[0] = null;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        live = false;
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        this.w0 = w0;
+        this.live = true;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 1 && nr == 0) {
+          this.w0 = words[0];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** Two-word non-updating single-entry thunk. */
+    public static final class W2 extends SingleEntry {
+      long w0;
+      long w1;
+      private boolean live = true;
+
+      /** Dynamic two-word single-entry thunk. */
+      public W2(Info info, long w0, long w1) {
+        super(info);
+        this.w0 = w0;
+        this.w1 = w1;
+      }
+
+      @Override
+      public int refCount() {
+        return 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return w0;
+          }
+          if (i == 1) {
+            return w1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0, w1} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.w[1] = w1;
+        f.r[0] = null;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        w1 = 0L;
+        live = false;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 2 && nr == 0) {
+          this.w0 = words[0];
+          this.w1 = words[1];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** One-word plus one-reference non-updating single-entry thunk. */
+    public static final class W1R1 extends SingleEntry {
+      long w0;
+      private boolean live = true;
+
+      /** Dynamic one-word one-reference single-entry thunk. */
+      public W1R1(Info info, long w0, Object r0) {
+        super(info);
+        this.w0 = w0;
+        this.slot0 = r0;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 1 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 1 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live && i == 0) {
+          return slot0;
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live && i == 0) {
+          return w0;
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.r[0] = slot0;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        slot0 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        this.w0 = w0;
+        this.slot0 = r0;
+        this.live = true;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 1 && nr == 1) {
+          this.w0 = words[0];
+          this.slot0 = refs[0];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R1 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** One-word plus two-reference non-updating single-entry thunk. */
+    public static final class W1R2 extends SingleEntry {
+      long w0;
+      Object r1;
+      private boolean live = true;
+
+      /** Dynamic one-word two-reference single-entry thunk. */
+      public W1R2(Info info, long w0, Object r0, Object r1) {
+        super(info);
+        this.w0 = w0;
+        this.slot0 = r0;
+        this.r1 = r1;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 1 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return slot0;
+          }
+          if (i == 1) {
+            return r1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live && i == 0) {
+          return w0;
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0, r1} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.r[0] = slot0;
+        f.r[1] = r1;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        slot0 = null;
+        r1 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 1 && nr == 2) {
+          this.w0 = words[0];
+          this.slot0 = refs[0];
+          this.r1 = refs[1];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W1R2 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** Two-word plus one-reference non-updating single-entry thunk. */
+    public static final class W2R1 extends SingleEntry {
+      long w0;
+      long w1;
+      private boolean live = true;
+
+      /** Dynamic two-word one-reference single-entry thunk. */
+      public W2R1(Info info, long w0, long w1, Object r0) {
+        super(info);
+        this.w0 = w0;
+        this.w1 = w1;
+        this.slot0 = r0;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 1 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live && i == 0) {
+          return slot0;
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return w0;
+          }
+          if (i == 1) {
+            return w1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0, w1} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.w[1] = w1;
+        f.r[0] = slot0;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        w1 = 0L;
+        slot0 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 2 && nr == 1) {
+          this.w0 = words[0];
+          this.w1 = words[1];
+          this.slot0 = refs[0];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R1 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R1 thunk cannot change shape; allocate via new Thunk");
+      }
+    }
+
+    /** Two-word plus two-reference non-updating single-entry thunk. */
+    public static final class W2R2 extends SingleEntry {
+      long w0;
+      long w1;
+      Object r1;
+      private boolean live = true;
+
+      /** Dynamic two-word two-reference single-entry thunk. */
+      public W2R2(Info info, long w0, long w1, Object r0, Object r1) {
+        super(info);
+        this.w0 = w0;
+        this.w1 = w1;
+        this.slot0 = r0;
+        this.r1 = r1;
+      }
+
+      @Override
+      public int refCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public int wordCount() {
+        return live ? 2 : 0;
+      }
+
+      @Override
+      public Object refAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return slot0;
+          }
+          if (i == 1) {
+            return r1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+      }
+
+      @Override
+      public long wordAt(int i) {
+        if (live) {
+          if (i == 0) {
+            return w0;
+          }
+          if (i == 1) {
+            return w1;
+          }
+        }
+        throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+      }
+
+      @Override
+      public Object[] refs() {
+        return live ? new Object[] {slot0, r1} : EMPTY_REFS;
+      }
+
+      @Override
+      public long[] words() {
+        return live ? new long[] {w0, w1} : EMPTY_WORDS;
+      }
+
+      @Override
+      void loadEnv(Fiber f) {
+        f.w[0] = w0;
+        f.w[1] = w1;
+        f.r[0] = slot0;
+        f.r[1] = r1;
+      }
+
+      @Override
+      void clearEnv() {
+        w0 = 0L;
+        w1 = 0L;
+        slot0 = null;
+        r1 = null;
+        live = false;
+      }
+
+      @Override
+      public void setEnv(long[] words, Object[] refs) {
+        requireUnclaimed();
+        int nw = words == null ? 0 : words.length;
+        int nr = refs == null ? 0 : refs.length;
+        if (nw == 2 && nr == 2) {
+          this.w0 = words[0];
+          this.w1 = words[1];
+          this.slot0 = refs[0];
+          this.r1 = refs[1];
+          this.live = true;
+          return;
+        }
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef1(Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvRef2(Object r0, Object r1) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1(long w0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R2 thunk cannot change shape; allocate via new Thunk");
+      }
+
+      @Override
+      public void setEnvWord1Ref1(long w0, Object r0) {
+        requireUnclaimed();
+        throw new IllegalStateException(
+            "factory-sealed SingleEntry.W2R2 thunk cannot change shape; allocate via new Thunk");
+      }
     }
   }
 

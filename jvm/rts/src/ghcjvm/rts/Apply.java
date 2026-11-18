@@ -273,7 +273,7 @@ public final class Apply {
    *
    * @return the resolved {@link Pap}, or {@code null} to take the slow path
    */
-  private static Pap resolveIndirectionPap(Fiber f, Thunk thunk, int wNeed, int rNeed) {
+  static Pap resolveIndirectionPap(Fiber f, Thunk thunk, int wNeed, int rNeed) {
     if (!drainGateOpen(f)) {
       return null;
     }
@@ -296,6 +296,46 @@ public final class Apply {
       Object p = t.payload();
       if (p instanceof Pap pap) {
         f.fuel -= (i + 1);
+        return pap;
+      }
+      if (p instanceof Thunk) {
+        cur = p;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Wave 30E: non-mutating settled-{@code Thunk} indirection peek for the
+   * {@link ApplyBootstrap} {@code invokedynamic} PIC guards. Checks the exact
+   * same preconditions as {@link #resolveIndirectionPap} and walks up to
+   * {@link #INDIRECTION_HOPS} settled {@code t.stateAcquire() == Thunk.INDIRECTION}
+   * hops, returning the {@link Pap} payload (or continuing through a {@link
+   * Thunk} payload), else {@code null}. Never mutates {@code f.fuel}: {@code
+   * MethodHandles.guardWithTest} predicates must not consume fuel when a
+   * guard misses.
+   */
+  static Pap peekIndirectionPap(Fiber f, Thunk thunk, int wNeed, int rNeed) {
+    if (!drainGateOpen(f)) {
+      return null;
+    }
+    if (f.stackDepthWords() + wNeed > f.stackLimit()
+        || f.stackDepthRefs() + rNeed > f.stackLimit()
+        || !f.currentSegmentHasRoom(wNeed, rNeed)) {
+      return null;
+    }
+    Object cur = thunk;
+    for (int i = 0; i < INDIRECTION_HOPS; i++) {
+      if (!(cur instanceof Thunk t)) {
+        return null;
+      }
+      if (t.stateAcquire() != Thunk.INDIRECTION) {
+        return null;
+      }
+      Object p = t.payload();
+      if (p instanceof Pap pap) {
         return pap;
       }
       if (p instanceof Thunk) {

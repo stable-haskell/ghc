@@ -476,6 +476,20 @@ final class Codegen {
       MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object);
   static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_REF2 =
       MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_REF3 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD2 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_long);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD1_REF1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD1_REF2 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD2_REF1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_long, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SINGLEENTRY_OF_WORD2_REF2 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_long, CD_Object, CD_Object);
   /**
    * Wave 22C (ISO-03a): general single-entry factory {@code
    * Thunk.singleEntry(Info, long[], Object[])} for word-capturing and
@@ -10063,13 +10077,13 @@ final class Codegen {
             let.rec() ? "lazy:recursive-group" : "lazy:non-reference-slot");
       }
       // Wave 22A (ISO-03) single-entry thunks, Wave 22C-widened to every
-      // environment shape. Runs after optimistic eager evaluation (which
-      // already eliminates total/cheap bodies with zero allocation); a
-      // lowering hit allocates a SingleEntry with the environment at
-      // construction and never pushes an update frame. Word-capturing and
-      // wider-than-2-ref shapes route through the general
-      // Thunk.singleEntry(words, refs) factory. Kill switch:
-      // -Dghcjvm.codegen.singleEntryThunk=false.
+      // environment shape, Wave 30E flat factories for (nw == 0 && nr <= 3)
+      // and (1..2 words, 0..2 refs). Runs after optimistic eager evaluation
+      // (which already eliminates total/cheap bodies with zero allocation);
+      // a lowering hit allocates a SingleEntry with the environment at
+      // construction and never pushes an update frame. Wider shapes route
+      // through the general Thunk.singleEntry(words, refs) factory. Kill
+      // switch: -Dghcjvm.codegen.singleEntryThunk=false.
       if (!let.rec()
           && singleEntryThunkEnabled()
           && p.slot() != null
@@ -10740,27 +10754,64 @@ final class Codegen {
   }
 
   /**
-   * Wave 22A (ISO-03), Wave 22C-widened (ISO-03a): allocate a non-updating
-   * {@code SingleEntry} with the environment filled at construction. The
-   * entry block still carries the faithful body: {@code SingleEntry.enter}
-   * jumps straight to it with no update frame, no claim CAS, and no
-   * completion indirection. Word-capturing and wider-than-2-ref shapes
-   * route through the general {@code Thunk.singleEntry(words, refs)}
-   * factory with inline array builds (mirroring the general lazy-thunk
-   * fill); the 0/1/2-ref wordless shapes keep their thin factories.
+   * Wave 22A (ISO-03), Wave 22C-widened (ISO-03a), Wave 30E flats: allocate
+   * a non-updating {@code SingleEntry} with the environment filled at
+   * construction. The entry block still carries the faithful body: {@code
+   * SingleEntry.enter} jumps straight to it with no update frame, no claim
+   * CAS, and no completion indirection. All shapes with {@code (nw == 0 &&
+   * nr <= 3) || (nw >= 1 && nw <= 2 && nr <= 2)} emit direct {@code
+   * lload}/{@code aload} plus {@code invokestatic Thunk.singleEntryOf*}
+   * with zero {@code newarray}/{@code anewarray}; wider shapes ({@code nw
+   * >= 3 || nr >= 4 || (nw >= 1 && nr >= 3)}) route through the general
+   * {@code Thunk.singleEntry(words, refs)} factory with inline array
+   * builds (mirroring the general lazy-thunk fill).
    */
   private void emitSingleEntryAlloc(CodeBuilder cb, ThunkPlan p, List<Ident> words,
       List<Ident> refs, Map<String, Local> envLocals) {
     infoLoad(p.spec().label).accept(cb);
-    if (words.isEmpty() && refs.isEmpty()) {
+    int nw = words.size();
+    int nr = refs.size();
+    if (nw == 0 && nr == 0) {
       cb.invokestatic(CD_THUNK, "singleEntryOf0", MT_THUNK_SINGLEENTRY_OF0);
-    } else if (words.isEmpty() && refs.size() == 1) {
+    } else if (nw == 0 && nr == 1) {
       cb.aload(envLocals.get(refs.get(0).key()).slot());
       cb.invokestatic(CD_THUNK, "singleEntryOfRef1", MT_THUNK_SINGLEENTRY_OF_REF1);
-    } else if (words.isEmpty() && refs.size() == 2) {
+    } else if (nw == 0 && nr == 2) {
       cb.aload(envLocals.get(refs.get(0).key()).slot());
       cb.aload(envLocals.get(refs.get(1).key()).slot());
       cb.invokestatic(CD_THUNK, "singleEntryOfRef2", MT_THUNK_SINGLEENTRY_OF_REF2);
+    } else if (nw == 0 && nr == 3) {
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(1).key()).slot());
+      cb.aload(envLocals.get(refs.get(2).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfRef3", MT_THUNK_SINGLEENTRY_OF_REF3);
+    } else if (nw == 1 && nr == 0) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord1", MT_THUNK_SINGLEENTRY_OF_WORD1);
+    } else if (nw == 2 && nr == 0) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.lload(envLocals.get(words.get(1).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord2", MT_THUNK_SINGLEENTRY_OF_WORD2);
+    } else if (nw == 1 && nr == 1) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord1Ref1", MT_THUNK_SINGLEENTRY_OF_WORD1_REF1);
+    } else if (nw == 1 && nr == 2) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(1).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord1Ref2", MT_THUNK_SINGLEENTRY_OF_WORD1_REF2);
+    } else if (nw == 2 && nr == 1) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.lload(envLocals.get(words.get(1).key()).slot());
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord2Ref1", MT_THUNK_SINGLEENTRY_OF_WORD2_REF1);
+    } else if (nw == 2 && nr == 2) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.lload(envLocals.get(words.get(1).key()).slot());
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(1).key()).slot());
+      cb.invokestatic(CD_THUNK, "singleEntryOfWord2Ref2", MT_THUNK_SINGLEENTRY_OF_WORD2_REF2);
     } else {
       if (words.isEmpty()) {
         loadEmptyWords(cb);

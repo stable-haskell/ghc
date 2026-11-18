@@ -431,34 +431,58 @@ public final class ApplyBootstrap {
   }
 
   // ---------------------------------------------------------------- guards
+  //
+  // Wave 30E: settled-Thunk indirection PIC unwrap. When the target is an
+  // already-evaluated Thunk (INDIRECTION -> Pap), the guard resolves it
+  // through Apply.peekIndirectionPap (never mutating f.fuel, so guard
+  // misses stay side-effect-free) instead of missing the PIC. The
+  // per-site (wNeed, rNeed) peak headroom constants match Apply's own
+  // resolveIndirectionPap call sites.
+
+  private static Pap guardPap(Fiber f, Object target, int wNeed, int rNeed) {
+    if (target instanceof Pap p) {
+      return p;
+    }
+    if (target instanceof Thunk t) {
+      return Apply.peekIndirectionPap(f, t, wNeed, rNeed);
+    }
+    return null;
+  }
 
   static boolean testVoid(Fiber f, Object target, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 0, 1);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRef(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 0, 3);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWord(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 1, 2);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 0, 5);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testRW(Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 1, 4);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWR(Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 1, 4);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   static boolean testWW(Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr) {
-    return target instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    Pap p = guardPap(f, target, 2, 3);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
   // ---------------------------------------------------------------- fast paths
@@ -629,8 +653,14 @@ public final class ApplyBootstrap {
   }
 
   static int fastVoid(Fiber f, Object target, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 0, 1);
+    if (p == null || p.fun != fun || p.arityLeft != 1) {
       return Apply.applyVoid(f, target);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 1) != p) {
+        return Apply.applyVoid(f, target);
+      }
     }
     if (wordCountOf(p) == fun.wordArgs && refCountOf(p) == fun.refArgs) {
       int direct = tryDirectVoid(f, p, fun);
@@ -652,13 +682,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastRef(Fiber f, Object target, Object arg, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 0, 3);
+    if (p == null || p.fun != fun || p.arityLeft != 1) {
       return Apply.applyRef(f, target, arg);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyRef(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 3) != p) {
+        return Apply.applyRef(f, target, arg);
+      }
     }
     int direct = tryDirectRef(f, p, fun, arg);
     if (direct != Integer.MIN_VALUE) {
@@ -674,13 +710,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastWord(Fiber f, Object target, long arg, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 1, 2);
+    if (p == null || p.fun != fun || p.arityLeft != 1) {
       return Apply.applyWord(f, target, arg);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyWord(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 2) != p) {
+        return Apply.applyWord(f, target, arg);
+      }
     }
     int direct = tryDirectWord(f, p, fun, arg);
     if (direct != Integer.MIN_VALUE) {
@@ -696,13 +738,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastRR(Fiber f, Object target, Object a0, Object a1, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 0, 5);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
       return Apply.applyRR(f, target, a0, a1);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw != fun.wordArgs || cr + 2 != fun.refArgs) {
       return Apply.applyRR(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 5) != p) {
+        return Apply.applyRR(f, target, a0, a1);
+      }
     }
     int direct = tryDirectRR(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
@@ -718,13 +766,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastRW(Fiber f, Object target, Object a0, long a1, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 1, 4);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
       return Apply.applyRW(f, target, a0, a1);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyRW(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 4) != p) {
+        return Apply.applyRW(f, target, a0, a1);
+      }
     }
     int direct = tryDirectRW(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
@@ -740,13 +794,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastWR(Fiber f, Object target, long a0, Object a1, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 1, 4);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
       return Apply.applyWR(f, target, a0, a1);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw + 1 != fun.wordArgs || cr + 1 != fun.refArgs) {
       return Apply.applyWR(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 4) != p) {
+        return Apply.applyWR(f, target, a0, a1);
+      }
     }
     int direct = tryDirectWR(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
@@ -762,13 +822,19 @@ public final class ApplyBootstrap {
   }
 
   static int fastWW(Fiber f, Object target, long a0, long a1, Info fun) {
-    if (!(target instanceof Pap p && p.fun == fun && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 2, 3);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
       return Apply.applyWW(f, target, a0, a1);
     }
     int cw = wordCountOf(p);
     int cr = refCountOf(p);
     if (cw + 2 != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyWW(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 2, 3) != p) {
+        return Apply.applyWW(f, target, a0, a1);
+      }
     }
     int direct = tryDirectWW(f, p, fun, a0, a1);
     if (direct != Integer.MIN_VALUE) {
@@ -1165,15 +1231,21 @@ public final class ApplyBootstrap {
    */
   static int directVoid(Fiber f, Object target, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 0, 1);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 1) {
       return Apply.applyVoid(f, target);
     }
     if (cw != fun.wordArgs || cr != fun.refArgs) {
       return Apply.applyVoid(f, target);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 1) != p) {
+        return Apply.applyVoid(f, target);
+      }
     }
     if (!isDirectShape(cw, cr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithVoid(f, p);
@@ -1223,17 +1295,23 @@ public final class ApplyBootstrap {
   static int directRef(
       Fiber f, Object target, Object arg, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 0, 3);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 1) {
       return Apply.applyRef(f, target, arg);
     }
     int tw = cw;
     int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyRef(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 3) != p) {
+        return Apply.applyRef(f, target, arg);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithRef(f, p, arg);
@@ -1271,17 +1349,23 @@ public final class ApplyBootstrap {
   static int directWord(
       Fiber f, Object target, long arg, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 1)) {
+    Pap p = guardPap(f, target, 1, 2);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 1) {
       return Apply.applyWord(f, target, arg);
     }
     int tw = cw + 1;
     int tr = cr;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyWord(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 2) != p) {
+        return Apply.applyWord(f, target, arg);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return Pap.enterWithWord(f, p, arg);
@@ -1319,17 +1403,23 @@ public final class ApplyBootstrap {
   static int directRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 0, 5);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
       return Apply.applyRR(f, target, a0, a1);
     }
     int tw = cw;
     int tr = cr + 2;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyRR(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 5) != p) {
+        return Apply.applyRR(f, target, a0, a1);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return enterRRRegisters(f, p, fun, a0, a1);
@@ -1361,17 +1451,23 @@ public final class ApplyBootstrap {
   static int directRW(
       Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 1, 4);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
       return Apply.applyRW(f, target, a0, a1);
     }
     int tw = cw + 1;
     int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyRW(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 4) != p) {
+        return Apply.applyRW(f, target, a0, a1);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return enterRWRegisters(f, p, fun, a0, a1);
@@ -1403,17 +1499,23 @@ public final class ApplyBootstrap {
   static int directWR(
       Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 1, 4);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
       return Apply.applyWR(f, target, a0, a1);
     }
     int tw = cw + 1;
     int tr = cr + 1;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyWR(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 4) != p) {
+        return Apply.applyWR(f, target, a0, a1);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return enterWRRegisters(f, p, fun, a0, a1);
@@ -1445,17 +1547,23 @@ public final class ApplyBootstrap {
   static int directWW(
       Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
       throws Throwable {
-    if (!(target instanceof Pap p
-        && p.fun == fun
-        && wordCountOf(p) == cw
-        && refCountOf(p) == cr
-        && p.arityLeft == 2)) {
+    Pap p = guardPap(f, target, 2, 3);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
       return Apply.applyWW(f, target, a0, a1);
     }
     int tw = cw + 2;
     int tr = cr;
     if (tw != fun.wordArgs || tr != fun.refArgs) {
       return Apply.applyWW(f, target, a0, a1);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 2, 3) != p) {
+        return Apply.applyWW(f, target, a0, a1);
+      }
     }
     if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
       return enterWWRegisters(f, p, fun, a0, a1);
@@ -1572,38 +1680,62 @@ public final class ApplyBootstrap {
 
   // ---------------------------------------------------------------- fallbacks
 
+  // Wave 30E: peek the settled-Thunk indirection BEFORE the Apply call so
+  // the PIC records the settled Pap shape (subsequent calls dispatch
+  // straight to the bound direct entry); unevaluated thunks keep the Thunk
+  // target so the PIC stays unpolluted.
+  private static Object shapeTargetFor(Fiber f, Object target, int wNeed, int rNeed) {
+    if (target instanceof Thunk t) {
+      Pap settled = Apply.peekIndirectionPap(f, t, wNeed, rNeed);
+      if (settled != null) {
+        return settled;
+      }
+    }
+    return target;
+  }
+
   static int fallbackVoid(VoidPic st, Fiber f, Object target) throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 0, 1);
     int result = Apply.applyVoid(f, target);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testVoid", MT_FALLBACK_VOID_TEST, "fastVoid", MT_FALLBACK_VOID_FAST,
-          "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid", MT_FALLBACK_VOID_APPLY);
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testVoid", MT_FALLBACK_VOID_TEST, "fastVoid",
+          MT_FALLBACK_VOID_FAST, "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid",
+          MT_FALLBACK_VOID_APPLY);
     }
     return result;
   }
 
   static int fallbackRef(RefPic st, Fiber f, Object target, Object arg) throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 0, 3);
     int result = Apply.apply1R(f, target, arg);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testRef", MT_FALLBACK_REF_TEST, "fastRef", MT_FALLBACK_REF_FAST,
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testRef", MT_FALLBACK_REF_TEST, "fastRef", MT_FALLBACK_REF_FAST,
           "directRef", MT_FALLBACK_REF_DIRECT, "apply1R", MT_FALLBACK_REF_APPLY);
     }
     return result;
   }
 
   static int fallbackWord(WordPic st, Fiber f, Object target, long arg) throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 1, 2);
     int result = Apply.apply1W(f, target, arg);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testWord", MT_FALLBACK_WORD_TEST, "fastWord", MT_FALLBACK_WORD_FAST,
-          "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W", MT_FALLBACK_WORD_APPLY);
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testWord", MT_FALLBACK_WORD_TEST, "fastWord",
+          MT_FALLBACK_WORD_FAST, "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W",
+          MT_FALLBACK_WORD_APPLY);
     }
     return result;
   }
 
   static int fallbackRR(RRPic st, Fiber f, Object target, Object a0, Object a1)
       throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 0, 5);
     int result = Apply.apply2RR(f, target, a0, a1);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testRR", MT_FALLBACK_RR_TEST, "fastRR", MT_FALLBACK_RR_FAST,
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testRR", MT_FALLBACK_RR_TEST, "fastRR", MT_FALLBACK_RR_FAST,
           "directRR", MT_FALLBACK_RR_DIRECT, "apply2RR", MT_FALLBACK_RR_APPLY);
     }
     return result;
@@ -1611,9 +1743,11 @@ public final class ApplyBootstrap {
 
   static int fallbackRW(RWPic st, Fiber f, Object target, Object a0, long a1)
       throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 1, 4);
     int result = Apply.apply2RW(f, target, a0, a1);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testRW", MT_FALLBACK_RW_TEST, "fastRW", MT_FALLBACK_RW_FAST,
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testRW", MT_FALLBACK_RW_TEST, "fastRW", MT_FALLBACK_RW_FAST,
           "directRW", MT_FALLBACK_RW_DIRECT, "apply2RW", MT_FALLBACK_RW_APPLY);
     }
     return result;
@@ -1621,9 +1755,11 @@ public final class ApplyBootstrap {
 
   static int fallbackWR(WRPic st, Fiber f, Object target, long a0, Object a1)
       throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 1, 4);
     int result = Apply.apply2WR(f, target, a0, a1);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testWR", MT_FALLBACK_WR_TEST, "fastWR", MT_FALLBACK_WR_FAST,
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testWR", MT_FALLBACK_WR_TEST, "fastWR", MT_FALLBACK_WR_FAST,
           "directWR", MT_FALLBACK_WR_DIRECT, "apply2WR", MT_FALLBACK_WR_APPLY);
     }
     return result;
@@ -1631,9 +1767,11 @@ public final class ApplyBootstrap {
 
   static int fallbackWW(WWPic st, Fiber f, Object target, long a0, long a1)
       throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 2, 3);
     int result = Apply.apply2WW(f, target, a0, a1);
-    if (target instanceof Pap || (target instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, target, "testWW", MT_FALLBACK_WW_TEST, "fastWW", MT_FALLBACK_WW_FAST,
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testWW", MT_FALLBACK_WW_TEST, "fastWW", MT_FALLBACK_WW_FAST,
           "directWW", MT_FALLBACK_WW_DIRECT, "apply2WW", MT_FALLBACK_WW_APPLY);
     }
     return result;
