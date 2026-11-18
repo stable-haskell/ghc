@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -77,6 +78,15 @@ public final class OptimisticEval {
 
   /** Tier-1 node budget: non-looping case trees above this size stay lazy. */
   public static final int TIER1_NODE_BUDGET = 8;
+
+  /**
+   * Wave 32A Tier-2 node budget: inlined unboxed-worker trees above this
+   * size stay lazy. Numerically identical to {@link
+   * SpeculationProfiler#SPECULATION_BUDGET} (16) by design; the separate
+   * name keeps the Tier-2 validation budget pinned independently of the
+   * Tier-1 budget above.
+   */
+  public static final int TIER2_NODE_BUDGET = 16;
 
   /**
    * Master switch, on by default in production compilation, {@code ghcd} and
@@ -304,7 +314,7 @@ public final class OptimisticEval {
       if (mentions(inlined, ctx.selfKey())) {
         return Decision.lazy("speculation-self");
       }
-      int[] fuel2 = {SpeculationProfiler.SPECULATION_BUDGET};
+      int[] fuel2 = {TIER2_NODE_BUDGET};
       if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
         return Decision.tier2("speculated-total", inlined);
       }
@@ -773,7 +783,20 @@ public final class OptimisticEval {
       if (callee == null) {
         return null;
       }
-      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx);
+      // Wave 32A: an unboxed worker call scrutinized by a primitive case
+      // admits Tier-2 speculation when the worker's single result
+      // representation is exactly the case's primitive representation
+      // (e.g. {@code let t = case $wcalc x# y# of r# -> Box r#}). A void or
+      // mismatched result never speculates.
+      boolean allowPrim = c.altType() != null
+          && "prim".equals(c.altType().t())
+          && c.altType().rep() != null
+          && callee.typeReps() != null
+          && callee.typeReps().size() == 1
+          && callee.typeReps().get(0) != null
+          && !callee.typeReps().get(0).isVoid()
+          && sameRep(callee.typeReps().get(0), c.altType().rep());
+      Map<String, Arg> subst = matchFormals(callee, app.args(), ctx, allowPrim);
       if (subst == null) {
         return null;
       }
@@ -792,15 +815,52 @@ public final class OptimisticEval {
   }
 
   /**
+   * Representation equality for the Tier-2 unboxed-worker gate. Scalar
+   * representations are interned singletons, but vector representations
+   * compare by payload; neither side may be null.
+   */
+  private static boolean sameRep(Rep a, Rep b) {
+    if (a == null || b == null) {
+      return false;
+    }
+    if (a.kind() != b.kind()) {
+      return false;
+    }
+    return a.kind() != Rep.Kind.VEC
+        || (a.vecCount() == b.vecCount() && Objects.equals(a.vecElement(), b.vecElement()));
+  }
+
+  /**
    * Match callee formals against call actuals. Returns null for
    * under/oversaturated calls, void formals, unusable actuals, or a callee
    * result that could not fill a lifted thunk slot.
    */
   private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx) {
+    return matchFormals(callee, actuals, ctx, false);
+  }
+
+  /**
+   * Wave 32A worker-wrapped form of {@link #matchFormals(Closure, List,
+   * Ctx)}: when {@code allowPrimResult} is true (set only by the primitive-
+   * case head-call site after proving the worker's single result
+   * representation is exactly the case's primitive representation), a
+   * single non-void unboxed result is accepted alongside the lifted
+   * result. Totality, non-throwing, guarded-division, no-recursion, and
+   * rep-consistency checks downstream are unchanged.
+   */
+  private static Map<String, Arg> matchFormals(Closure callee, List<Arg> actuals, Ctx ctx,
+      boolean allowPrimResult) {
     if (callee.args().size() != actuals.size() || callee.args().isEmpty()) {
       return null;
     }
-    if (callee.typeReps().size() != 1 || !callee.typeReps().get(0).isRef()) {
+    if (callee.typeReps() == null || callee.typeReps().size() != 1) {
+      return null;
+    }
+    Rep result = callee.typeReps().get(0);
+    if (result == null || result.isVoid()) {
+      return null;
+    }
+    if (!result.isRef() && !allowPrimResult) {
       return null;
     }
     Map<String, Arg> subst = new HashMap<>();

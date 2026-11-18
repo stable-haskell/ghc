@@ -2909,6 +2909,188 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Wave 32A: whether the bounded direct-forcing path may run. Kill switch
+   * {@code -Dghcjvm.rts.directThunkForce} (default {@code true}). Read
+   * dynamically on every call (never cached) so in-JVM harnesses can toggle
+   * the path off mid-JVM without reloading the class.
+   */
+  private static boolean directThunkForceEnabled() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
+  }
+
+  /**
+   * Wave 32A: bounded direct forcing of a case scrutinee, called from the
+   * {@code CaseE} slow path immediately after the caller has pushed its
+   * {@code expectedReturnInfo} continuation frame
+   * ({@code expectedReturnDepth == f.stackDepthRefs()} on entry).
+   *
+   * <p>ADR 0013 L1&ndash;L5, INV-STACK-001..005, INV-RTS-001..004: no unique
+   * live Haskell state ever exists only in Java frames. The single {@link
+   * Fiber#tryEnterDirect} grant bounds Java-stack nesting ({@link
+   * Fiber#MAX_DIRECT_DEPTH}); every thunk body runs as a bounded leaf Java
+   * call that returns before the next step, so chains of any length keep the
+   * Java stack flat while the explicit fiber stack carries the semantics.
+   *
+   * <p>Return convention: {@link Integer#MIN_VALUE} iff {@code scrut}
+   * evaluated synchronously to a {@link Con} instance, all pushed {@link
+   * ThunkUpdate} frames were popped and published cleanly,
+   * {@code expectedReturnInfo} is still on top of the explicit stack at
+   * {@code expectedReturnDepth}, the drain gate is open with fuel left, and
+   * this method has already popped {@code expectedReturnInfo}, consumed one
+   * unit of fuel, released the direct grant, and placed the resulting
+   * {@code Con} in {@code f.r[0]} (the caller resumes inline without
+   * bouncing). Every other outcome is a standard {@link Abi} status for the
+   * dispatcher loop with the explicit stack left 100% valid.
+   *
+   * <p>On {@link Abi#BLOCK} the grant is deliberately <em>not</em> released:
+   * {@link Fiber#park} already reset the direct depth and post-park touching
+   * of the fiber is prohibited. Every other exit path (including a leaking
+   * {@link Throwable}, which is fatal) releases exactly one grant.
+   */
+  public static int forceDirect(Fiber f, Object scrut, Info expectedReturnInfo, int expectedReturnDepth) {
+    if (!directThunkForceEnabled()
+        || !FAST_RUNTIME
+        || !(scrut instanceof Thunk root)
+        || !Apply.drainGateOpen(f)
+        || f.fuel <= 2
+        || !f.tryEnterDirect()) {
+      f.r[0] = scrut;
+      return Abi.ENTER;
+    }
+    try {
+      Thunk cur = root;
+      for (int step = 0; step < 4; step++) {
+        Object settled = cur.unwrapWhnfOrNull();
+        if (settled != null) {
+          if (settled instanceof Thunk next) {
+            cur = next;
+            continue;
+          }
+          if (settled instanceof Con) {
+            if (f.stackDepthRefs() == expectedReturnDepth
+                && f.topInfo() == expectedReturnInfo
+                && Apply.drainGateOpen(f)
+                && f.fuel > 1) {
+              f.popFrame(expectedReturnInfo);
+              --f.fuel;
+              f.leaveDirect();
+              f.r[0] = settled;
+              return Integer.MIN_VALUE;
+            }
+            f.leaveDirect();
+            f.r[0] = settled;
+            return Abi.RETURN;
+          }
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (cur instanceof Selector) {
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (cur instanceof SingleEntry se) {
+          se.loadEnv(f);
+          se.clearEnv();
+          --f.fuel;
+          int st = se.info.code.run(se.info.label, f);
+          if (st == Abi.BLOCK) {
+            return Abi.BLOCK;
+          }
+          if (st != Abi.RETURN
+              || f.stackDepthRefs() != expectedReturnDepth
+              || f.topInfo() != expectedReturnInfo) {
+            f.leaveDirect();
+            return st;
+          }
+          Object val = f.r[0];
+          if (val instanceof Con) {
+            if (Apply.drainGateOpen(f) && f.fuel > 1) {
+              f.popFrame(expectedReturnInfo);
+              --f.fuel;
+              f.leaveDirect();
+              f.r[0] = val;
+              return Integer.MIN_VALUE;
+            }
+            f.leaveDirect();
+            return Abi.RETURN;
+          }
+          if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
+            cur = next;
+            continue;
+          }
+          f.leaveDirect();
+          return (val instanceof Thunk) ? Abi.ENTER : Abi.RETURN;
+        }
+        // Ordinary updating thunk: the same single-word CAS claim as {@link
+        // #claimUnevaluated}, but the update frame is managed inline below
+        // (instead of {@link #beginEvaluation}) so the body can run as a
+        // bounded leaf call. A lost CAS means another claimant won (park on
+        // its black hole) or a concurrent publish landed (share it).
+        if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+          f.leaveDirect();
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (!f.reserve(0, 2)) {
+          cur.revertBlackhole();
+          f.leaveDirect();
+          return f.reserveFailed();
+        }
+        f.pushR(cur);
+        f.pushInfo(ThunkUpdate.frame());
+        int updateDepth = f.stackDepthRefs();
+        cur.loadEnv(f);
+        --f.fuel;
+        int st = cur.info.code.run(cur.info.label, f);
+        if (st == Abi.BLOCK) {
+          return Abi.BLOCK;
+        }
+        if (st != Abi.RETURN
+            || f.stackDepthRefs() != updateDepth
+            || f.topInfo() != ThunkUpdate.frame()) {
+          f.leaveDirect();
+          return st;
+        }
+        Object val = f.r[0];
+        if (val instanceof Thunk) {
+          // Keep (cur, ThunkUpdate.frame()) on the stack so the dispatcher
+          // chains update frames cleanly.
+          f.leaveDirect();
+          return Abi.ENTER;
+        }
+        Object popped = f.popThunkUpdatee();
+        if (popped != cur) {
+          f.leaveDirect();
+          return f.fault("direct force popped a foreign update frame");
+        }
+        cur.publish(val);
+        f.r[0] = val;
+        if (val instanceof Con
+            && f.stackDepthRefs() == expectedReturnDepth
+            && f.topInfo() == expectedReturnInfo
+            && Apply.drainGateOpen(f)
+            && f.fuel > 1) {
+          f.popFrame(expectedReturnInfo);
+          --f.fuel;
+          f.leaveDirect();
+          f.r[0] = val;
+          return Integer.MIN_VALUE;
+        }
+        f.leaveDirect();
+        return Abi.RETURN;
+      }
+      f.leaveDirect();
+      f.r[0] = cur;
+      return Abi.ENTER;
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+  }
+
+  /**
    * Synchronous unwind of an UPDATE frame (Goal 0007) and BH-1 owner-death
    * revert. CAS the black hole back to {@link #UNEVALUATED} and wake
    * waiters so they retry enter. A lost CAS means already published.

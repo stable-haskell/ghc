@@ -18311,6 +18311,25 @@ final class Codegen {
    * so a constructor is not re-entered forever.
    */
   private void enterThenCase(Val target, CaseE c, Cont outer, Method m) throws Failure {
+    enterThenCasePush(target, c, outer, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+    cb.ldc(0);
+    load(target, cb);
+    cb.aastore();
+    cb.ldc(Abi.ENTER);
+    cb.ireturn();
+  }
+
+  /**
+   * Shared spill prefix for the {@code CaseE} slow path: flush, build the
+   * return block, reserve, and push the saved continuation plus the return
+   * {@code Info}. Returns the return-block label. Byte-identical to the
+   * legacy {@link #enterThenCase} prefix; both slow lanes share it so the
+   * push order, values, and reserve accounting can never drift apart.
+   */
+  private int enterThenCasePush(Val target, CaseE c, Cont outer, Method m) throws Failure {
     // W27: the reserve-fail and ENTER exits below leave this method —
     // flush first so neither path loses the straight-line prefix bytes.
     flushAllocCharge(m);
@@ -18357,12 +18376,50 @@ final class Codegen {
       infoLoad(returnLabel).accept(cb);
       cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     }
+    return returnLabel;
+  }
+
+  /**
+   * Wave 32A: loop-preserving {@code CaseE} slow lane for the tier-1/tier-2
+   * inline split. Spills exactly like {@link #enterThenCasePush}, then calls
+   * {@link Thunk#forceDirect} instead of unconditionally bouncing: when the
+   * scrutinee evaluates synchronously to a {@code Con}, the return frame is
+   * already popped and this method resumes at {@code go} with every outer
+   * local live, so a self-tail call keeps the caller's {@code goto} loop
+   * head. Any other outcome ireturns the status for the dispatcher.
+   *
+   * <p>Frame accounting: besides the inherited {@code dispatch} ref local,
+   * this lane allocates one word status local ({@code st}, 2 JVM slots).
+   * {@link #exprSlotUpperBound} charges every {@code CaseE} at least
+   * {@code 2 * max(1, binderReps) + 4} units plus the scrutinee and
+   * alternatives, which covers the 1-slot {@code dispatch} plus the 2-slot
+   * status with headroom, so {@code m.smallFrame} ({@code maxLocals <=
+   * DIRECT_CALL_MAX_LOCALS}) cannot overflow on this lane.
+   */
+  private void enterThenCaseDirect(Val target, CaseE c, Cont outer, Method m, Local dispatch,
+      Label go) throws Failure {
+    int returnLabel = enterThenCasePush(target, c, outer, m);
+    CodeBuilder cb = m.cb;
+    Local st = m.alloc(false);
     cb.aload(1);
-    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-    cb.ldc(0);
     load(target, cb);
-    cb.aastore();
-    cb.ldc(Abi.ENTER);
+    infoLoad(returnLabel).accept(cb);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.invokestatic(CD_THUNK, "forceDirect",
+        MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_INFO, CD_int));
+    cb.istore(st.slot());
+    cb.iload(st.slot());
+    cb.ldc(Integer.MIN_VALUE);
+    Label bounced = cb.newLabel();
+    cb.if_icmpne(bounced);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(dispatch.slot());
+    cb.goto_(go);
+    cb.labelBinding(bounced);
+    cb.iload(st.slot());
     cb.ireturn();
   }
 
@@ -18591,7 +18648,7 @@ final class Codegen {
         cb.instanceOf(CD_CON);
         cb.ifne(go);
         cb.labelBinding(slow);
-        enterThenCase(target, c, outer, m);
+        enterThenCaseDirect(target, c, outer, m, dispatch, go);
         cb.labelBinding(go);
         List<Val> unwrapped = new ArrayList<>(vals.size());
         unwrapped.add(new Val(dispatch, null));
