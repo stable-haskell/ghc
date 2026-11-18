@@ -73,28 +73,26 @@ public final class BigNatOps {
   private static final int BIGINTEGER_QUOTREM_CROSSOVER = 32;
   private static final int BIGINTEGER_POWMOD_CROSSOVER = 32;
   /**
-   * W28F-2: pure-64-bit-limb D&amp;C show crossover. JFR on
+   * W28F-2: pure-64-bit-limb show crossover. JFR on
    * {@code bignum-arith-show:show} showed {@code BigInteger.smallToString}
    * (32-bit {@code MutableBigInteger.divideMagnitude}) losing to the
-   * 64-bit {@code long[]} {@code 10^(19*2^k)} D&amp;C renderer
-   * ({@code SHOW_LIMB_CAP}) below 256 limbs, so {@code < 256}-limb shapes
-   * (including the 64-limb {@code showKernel}) stay on the fast D&amp;C
-   * legs ({@link #decimalStringFromMag}, {@link #decimalBytesFromMag})
-   * while wider shapes (e.g. the {@code sentinel-t22671} 16,385 limbs)
-   * ride {@link BigInteger}.
+   * 64-bit {@code long[]} in-place base-{@code 10^19} limb renderer
+   * ({@link #decimalBytesBase}) below 256 limbs, so {@code <= 256}-limb
+   * shapes (including the 64-limb {@code showKernel}) stay on the fast
+   * two-allocation limb leg ({@link #decimalStringFromMag},
+   * {@link #decimalBytesFromMag}) while wider shapes (e.g. the
+   * {@code sentinel-t22671} 16,385 limbs) ride {@link BigInteger}.
    */
   private static final int BIGINTEGER_SHOW_CROSSOVER = 256;
 
   /**
    * W11-2: maximum effective 64-bit limbs rendered by the limb-direct
-   * show path (D&amp;C {@code 10^(19*2^k)} at or below this cap; wider
+   * show path (base-{@code 10^19} division at or below this cap; wider
    * shapes keep the {@link BigInteger} leg). W16-4: raised from 256 to
    * {@code SHOW_MAX_BYTES / 8} so multi-thousand-digit {@code Integer}
    * {@code show} ({@code pidigits}, {@code bernoulli},
-   * {@code bignum-arith-show}) stays 100% on the fast D&amp;C
-   * radix-10^(19*2^k) path instead of falling back to slow Haskell
-   * division. The D&amp;C split caps its power table at {@code k &lt;= 8}
-   * and recurses, so no wider table is needed.
+   * {@code bignum-arith-show}) stays 100% on the fast limb-direct path
+   * instead of falling back to slow Haskell division.
    */
   private static final int SHOW_LIMB_CAP = 1048576;
 
@@ -103,12 +101,6 @@ public final class BigNatOps {
    * ({@link #gcdLimbsPure}); wider shapes fall back to {@link BigInteger}.
    */
   private static final int GCD_LIMB_CAP = 1024;
-
-  /**
-   * W11-2: limb count at or above which the D&amp;C show split engages;
-   * smaller magnitudes use the single-{@code 10^19}-chunk base case.
-   */
-  private static final int SHOW_DC_THRESHOLD = 16;
 
   /**
    * W11-2 (restored W16-6): maximum raw backing bytes accepted by either
@@ -150,46 +142,6 @@ public final class BigNatOps {
     }
   }
 
-  /**
-   * W11-2: limb powers {@code P_k = 10^(19*2^k)} for {@code k = 0..8}
-   * (19, 38, 76, 152, 304, 608, 1216, 2432, 4864 digits) as trimmed
-   * little-endian {@code long[]} magnitudes for the D&amp;C show split
-   * (covers up to 2048 bytes ~= 4932 decimal digits with {@code k <= 8}).
-   * Computed once via {@link BigInteger} (class-init only, never on hot paths).
-   */
-  private static final long[][] POW10_LIMBS = buildPow10Limbs();
-  private static long[][] buildPow10Limbs() {
-    long[][] out = new long[9][];
-    for (int k = 0; k < out.length; k++) {
-      int digits = 19 * (1 << k);
-      BigInteger p = BigInteger.TEN.pow(digits);
-      byte[] be = p.toByteArray();
-      int start = 0;
-      while (start < be.length && be[start] == 0) {
-        start++;
-      }
-      int len = be.length - start;
-      int n = (len + 7) >>> 3;
-      long[] limbs = new long[n];
-      for (int i = 0; i < n; i++) {
-        int bytePos = be.length - (i + 1) * 8;
-        long v = 0L;
-        for (int b = 0; b < 8; b++) {
-          int idx = bytePos + b;
-          int bv = (idx < start) ? 0 : (be[idx] & 0xFF);
-          v = (v << 8) | bv;
-        }
-        limbs[i] = v;
-      }
-      int eff = limbs.length;
-      while (eff > 0 && limbs[eff - 1] == 0L) {
-        eff--;
-      }
-      out[k] = Arrays.copyOf(limbs, eff);
-    }
-    return out;
-  }
-
   // ------------------------------------------------------------ conversions
 
   /** Number of canonical 64-bit limbs ({@code length()} is a byte count). */
@@ -198,6 +150,122 @@ public final class BigNatOps {
       return 0;
     }
     return a.length() >>> 3;
+  }
+
+  /**
+   * W28F: tiny 4-slot thread-local {@code (ByteArray identity -> BigInteger)}
+   * conversion ring for the {@code >= 32}-limb {@link BigInteger} crossover
+   * legs ({@code integerMul}/{@code integerMod}/{@code integerQuot}/
+   * {@code integerRem} via {@code bigNatMul}/{@code bigNatSqr}/
+   * {@code bigNatQuot}/{@code bigNatRem}/{@code bigNatQuotRem}, whose GHC
+   * {@code IP}/{@code IN} {@code ByteArray#} payloads are frozen and
+   * immutable after construction — never on mutable
+   * {@code MutableByteArray#} paths). Clock eviction keeps the hot entry
+   * (e.g. the {@code arithKernel} modulus, identical across all 32 rounds:
+   * 32 conversions become 1) while single-use dividends cycle through.
+   * Each slot also retains the canonical big-endian magnitude snapshot, so
+   * a hit revalidates the full limb content with zero allocation before
+   * returning the cached {@link BigInteger} (an identity {@code ==} hit
+   * with a content mismatch — e.g. a thawed alias written after caching,
+   * which is undefined use of a frozen payload — safely recomputes).
+   * Pure Java, per-thread (no locks, no cross-thread visibility issues),
+   * bounded (4 entries per thread).
+   */
+  private static final int CONV_CACHE_MIN_LIMBS = 32;
+  private static final int CONV_CACHE_SLOTS = 4;
+
+  private static final class ConvCache {
+    final ByteArray[] keys = new ByteArray[CONV_CACHE_SLOTS];
+    final BigInteger[] vals = new BigInteger[CONV_CACHE_SLOTS];
+    final byte[][] mags = new byte[CONV_CACHE_SLOTS][];
+    final boolean[] ref = new boolean[CONV_CACHE_SLOTS];
+    int hand;
+  }
+
+  private static final ThreadLocal<ConvCache> CONV_CACHE =
+      ThreadLocal.withInitial(ConvCache::new);
+
+  /** Clock-hand victim selection: hot (referenced) entries survive. */
+  private static void convCacheStore(ByteArray a, BigInteger v, byte[] mag) {
+    ConvCache c = CONV_CACHE.get();
+    for (int s = 0; s < CONV_CACHE_SLOTS; s++) {
+      int i = c.hand;
+      c.hand = (c.hand + 1) & (CONV_CACHE_SLOTS - 1);
+      if (c.keys[i] == null || !c.ref[i]) {
+        c.keys[i] = a;
+        c.vals[i] = v;
+        c.mags[i] = mag;
+        c.ref[i] = false;
+        return;
+      }
+      c.ref[i] = false;
+    }
+    int i = c.hand;
+    c.hand = (c.hand + 1) & (CONV_CACHE_SLOTS - 1);
+    c.keys[i] = a;
+    c.vals[i] = v;
+    c.mags[i] = mag;
+    c.ref[i] = false;
+  }
+
+  /** Identity probe with exact zero-allocation content revalidation. */
+  private static BigInteger convCacheLookup(ByteArray a, int n) {
+    ConvCache c = CONV_CACHE.get();
+    for (int i = 0; i < CONV_CACHE_SLOTS; i++) {
+      if (c.keys[i] == a) {
+        BigInteger v = c.vals[i];
+        byte[] mag = c.mags[i];
+        if (v != null && mag != null && magMatches(a, mag, n)) {
+          c.ref[i] = true;
+          return v;
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Exact limb-content check against a cached canonical magnitude. */
+  private static boolean magMatches(ByteArray a, byte[] mag, int n) {
+    if (mag.length != (n << 3)) {
+      return false;
+    }
+    long[] w = a.wordsIfUnpinned();
+    if (w != null) {
+      if (w.length < n) {
+        return false;
+      }
+      for (int i = 0; i < n; i++) {
+        long v = w[i];
+        int o = (n - 1 - i) << 3;
+        if (mag[o] != (byte) (v >>> 56)
+            || mag[o + 1] != (byte) (v >>> 48)
+            || mag[o + 2] != (byte) (v >>> 40)
+            || mag[o + 3] != (byte) (v >>> 32)
+            || mag[o + 4] != (byte) (v >>> 24)
+            || mag[o + 5] != (byte) (v >>> 16)
+            || mag[o + 6] != (byte) (v >>> 8)
+            || mag[o + 7] != (byte) v) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (int i = 0; i < n; i++) {
+      long v = a.readInt64(i << 3);
+      int o = (n - 1 - i) << 3;
+      if (mag[o] != (byte) (v >>> 56)
+          || mag[o + 1] != (byte) (v >>> 48)
+          || mag[o + 2] != (byte) (v >>> 40)
+          || mag[o + 3] != (byte) (v >>> 32)
+          || mag[o + 4] != (byte) (v >>> 24)
+          || mag[o + 5] != (byte) (v >>> 16)
+          || mag[o + 6] != (byte) (v >>> 8)
+          || mag[o + 7] != (byte) v) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -212,12 +280,20 @@ public final class BigNatOps {
    * (C2/Graal vectorizes the straight-line chain). Positive
    * {@code new BigInteger(1, magnitude)} keeps the MSB-set limb boundary
    * ({@code 0x8000_0000_0000_0000L}) unsigned; never mutates the input
-   * (no {@code payload()} aliasing).
+   * (no {@code payload()} aliasing). {@code >= 32}-limb shapes consult the
+   * thread-local conversion ring first (zero allocation, zero
+   * {@link BigInteger} construction on a validated hit).
    */
   public static BigInteger toBigInteger(ByteArray a) {
     int n = nLimbs(a);
     if (n == 0) {
       return BigInteger.ZERO;
+    }
+    if (n >= CONV_CACHE_MIN_LIMBS) {
+      BigInteger hit = convCacheLookup(a, n);
+      if (hit != null) {
+        return hit;
+      }
     }
     byte[] be = new byte[n << 3];
     long[] w = a.wordsIfUnpinned();
@@ -248,7 +324,13 @@ public final class BigNatOps {
         be[o + 7] = (byte) v;
       }
     }
-    return new BigInteger(1, be);
+    BigInteger v = new BigInteger(1, be);
+    if (n >= CONV_CACHE_MIN_LIMBS) {
+      // The constructor copies into its own int[] magnitude, so retaining
+      // the canonical bytes as the validation snapshot is safe.
+      convCacheStore(a, v, be);
+    }
+    return v;
   }
 
   /**
@@ -292,7 +374,27 @@ public final class BigNatOps {
       }
       limbs[i] = w;
     }
-    return ByteArray.wrapWords(limbs, n << 3);
+    ByteArray out = ByteArray.wrapWords(limbs, n << 3);
+    if (n >= CONV_CACHE_MIN_LIMBS) {
+      // Record (fresh carrier -> value) so the very next toBigInteger on
+      // this carrier (e.g. the next arithKernel round's square) validates
+      // in O(1) with zero allocation and zero BigInteger construction.
+      byte[] mag = new byte[n << 3];
+      for (int i = 0; i < n; i++) {
+        long w = limbs[i];
+        int o = (n - 1 - i) << 3;
+        mag[o] = (byte) (w >>> 56);
+        mag[o + 1] = (byte) (w >>> 48);
+        mag[o + 2] = (byte) (w >>> 40);
+        mag[o + 3] = (byte) (w >>> 32);
+        mag[o + 4] = (byte) (w >>> 24);
+        mag[o + 5] = (byte) (w >>> 16);
+        mag[o + 6] = (byte) (w >>> 8);
+        mag[o + 7] = (byte) w;
+      }
+      convCacheStore(out, v, mag);
+    }
+    return out;
   }
 
   /**
@@ -8515,9 +8617,71 @@ public final class BigNatOps {
   }
 
   /**
-   * W11-2 base case: {@code 10^19} chunks formatted with {@link #DIGIT_PAIRS}
+   * W28F: Barrett reciprocal for {@code 10^19}: {@code ceil(2^127 /
+   * 10^19)} (unsigned). {@code 2^127 / 10^19} is not an integer
+   * ({@code 10^19 = 2^19 * 5^19}), so with {@code m} below,
+   * {@code (N * m) >> 127} is {@code N / 10^19} or exactly one over, for
+   * every {@code 0 <= N < 10^19 * 2^64}: writing {@code m = 2^127/d +
+   * e} ({@code 0 < e <= 1}), {@code (N*m)>>127 = N/d + N*e/2^127} with
+   * {@code 0 <= N*e/2^127 < 1.09}, so flooring lands on {@code q} or
+   * {@code q+1}. One unsigned-128 correction ({@code r = N - q*d})
+   * settles it exactly.
+   */
+  private static final long RECIP_1E19 = 0xec1e4a7db69561a6L; // ceil(2^127 / 10^19)
+
+  /**
+   * W28F: one base-{@code 10^19} 128-by-64 unsigned division step:
+   * {@code (hi:lo) / 10^19} for {@code 0 <= hi < 10^19} (unsigned). The
+   * caller holds the invariant on every entry (the running remainder of
+   * the repeated in-place division below), so the quotient always fits
+   * 64 bits; the matching remainder is {@code lo - q * 10^19} (wrapping
+   * {@code long} multiply keeps exactly the low 64 bits). The
+   * {@code hi == 0} leg is a single {@link Long#divideUnsigned} constant
+   * division; the general leg is the Barrett reciprocal above (four
+   * hardware {@link Math#unsignedMultiplyHigh} multiplies, ~20ns vs
+   * ~90ns for the normalized {@link #quot128} path). The hairline corner
+   * ({@code hi} within a few units of {@code 10^19}, where the 65-bit
+   * estimate could wrap) takes the exact {@code quot128} path; it is
+   * unreachable for genuine remainders.
+   */
+  static long divQuot1e19(long hi, long lo) {
+    if (hi == 0L) {
+      return Long.divideUnsigned(lo, DEC_CHUNK);
+    }
+    long p1lo = hi * RECIP_1E19;
+    long p1hi = Math.unsignedMultiplyHigh(hi, RECIP_1E19);
+    if (Long.compareUnsigned(p1hi, 0x7FFFFFFFFFFFFFFFL) >= 0) {
+      return quot128(hi, lo, DEC_CHUNK);
+    }
+    long p0hi = Math.unsignedMultiplyHigh(lo, RECIP_1E19);
+    long mid = p1lo + p0hi;
+    long carry = Long.compareUnsigned(mid, p1lo) < 0 ? 1L : 0L;
+    long q = (p1hi << 1) + (mid >>> 63) + (carry << 1);
+    long qdLo = q * DEC_CHUNK;
+    long qdHi = Math.unsignedMultiplyHigh(q, DEC_CHUNK);
+    long rLo = lo - qdLo;
+    long borrow = Long.compareUnsigned(lo, qdLo) < 0 ? 1L : 0L;
+    long rHi = hi - qdHi - borrow;
+    if (rHi != 0L) {
+      // Overshoot by exactly one (or the wrapped extremal corner): q - 1.
+      return q - 1L;
+    }
+    if (Long.compareUnsigned(rLo, DEC_CHUNK) >= 0) {
+      // Defensive: the bound above proves this unreachable; correct upward.
+      return q + 1L;
+    }
+    return q;
+  }
+
+  /**
+   * W11-2 base case (W28F: the only limb-direct decimal engine for
+   * {@code 1..256} limbs): repeated in-place division by {@code 10^19}
+   * ({@link #divQuot1e19}) over a single {@code long[]} copy, each
+   * 19-digit remainder chunk formatted backwards with {@link #DIGIT_PAIRS}
    * directly into a pre-sized ASCII buffer (no {@code Long.toString},
-   * {@code StringBuilder}, or reversal allocs).
+   * {@code StringBuilder}, or reversal allocs). Two allocations total
+   * (the work copy plus the {@code 19}-digit chunk vector) besides the
+   * returned buffer.
    */
   private static byte[] decimalBytesBase(long[] mag, int len) {
     int eff = len;
@@ -8535,7 +8699,7 @@ public final class BigNatOps {
       long rem = 0L;
       for (int i = top - 1; i >= 0; i--) {
         long limb = w[i];
-        long qi = quot128(rem, limb, DEC_CHUNK);
+        long qi = divQuot1e19(rem, limb);
         w[i] = qi;
         rem = limb - qi * DEC_CHUNK;
       }
@@ -8563,70 +8727,6 @@ public final class BigNatOps {
     return out;
   }
 
-  /** Render {@code mag} as exactly {@code exactDigits} ASCII digits (zero-padded left). */
-  private static byte[] decimalBytesBasePadded(long[] mag, int len, int exactDigits) {
-    byte[] min = decimalBytesBase(mag, len);
-    if (min.length == exactDigits) {
-      return min;
-    }
-    if (min.length > exactDigits) {
-      return min;
-    }
-    byte[] out = new byte[exactDigits];
-    int pad = exactDigits - min.length;
-    Arrays.fill(out, 0, pad, (byte) '0');
-    System.arraycopy(min, 0, out, pad, min.length);
-    return out;
-  }
-
-  /**
-   * W11-2 divide-and-conquer decimal rendering: split {@code mag = high * P_k +
-   * low} with Knuth-D ({@link #quotRemMag}), recurse on {@code high}, pad
-   * {@code low} to exactly {@code 19 * 2^k} digits. {@code O(M(n) log n)}.
-   */
-  private static byte[] decimalBytesDC(long[] mag, int len) {
-    int eff = len;
-    while (eff > 0 && mag[eff - 1] == 0L) {
-      eff--;
-    }
-    if (eff == 0) {
-      return new byte[]{(byte) '0'};
-    }
-    if (eff < SHOW_DC_THRESHOLD) {
-      return decimalBytesBase(mag, eff);
-    }
-    int log2 = 31 - Integer.numberOfLeadingZeros(eff);
-    int k = log2 - 1;
-    if (k < 0) {
-      k = 0;
-    }
-    if (k > 8) {
-      k = 8;
-    }
-    long[] p = POW10_LIMBS[k];
-    while (k > 0 && p.length >= eff) {
-      k--;
-      p = POW10_LIMBS[k];
-    }
-    if (p.length >= eff) {
-      return decimalBytesBase(mag, eff);
-    }
-    long[][] qr = quotRemMag(mag, eff, p, p.length);
-    long[] high = qr[0];
-    long[] low = qr[1];
-    int highEff = effectiveLength(high, high.length);
-    if (highEff == 0) {
-      return decimalBytesBase(mag, eff);
-    }
-    byte[] highBytes = decimalBytesDC(high, highEff);
-    int lowDigits = 19 * (1 << k);
-    byte[] lowBytes = decimalBytesBasePadded(low, low.length, lowDigits);
-    byte[] out = new byte[highBytes.length + lowBytes.length];
-    System.arraycopy(highBytes, 0, out, 0, highBytes.length);
-    System.arraycopy(lowBytes, 0, out, highBytes.length, lowBytes.length);
-    return out;
-  }
-
   /**
    * W28F: decimal rendering of a trimmed magnitude via the pure-JDK
    * {@link BigInteger#toString} leg (C2/Graal intrinsified). Exact digits,
@@ -8643,15 +8743,14 @@ public final class BigNatOps {
   }
 
   /**
-   * W11-2: decimal rendering of a trimmed unsigned magnitude. Base case uses
-   * {@code 10^19} chunks with {@link #DIGIT_PAIRS}; 16..255-limb magnitudes
-   * split via precomputed {@code 10^(19*2^k)} powers and Knuth-D (no
+   * W11-2: decimal rendering of a trimmed unsigned magnitude via the
+   * in-place base-{@code 10^19} engine ({@link #decimalBytesBase}; no
    * {@code BigInteger}, no {@code Long.toString}).
-   * W28F-2: only {@code > 256}-limb magnitudes (e.g. the 16,385-limb
+   * W28F: only {@code > 256}-limb magnitudes (e.g. the 16,385-limb
    * sentinel) ride the intrinsified {@link BigInteger#toString} leg above,
-   * which beats D&amp;C there while staying bit-identical (verified for
-   * 16,385 limbs); the 64-limb 4096-bit {@code showKernel} stays on the
-   * faster D&amp;C leg.
+   * which wins there while staying bit-identical (verified for
+   * 16,385 limbs); every {@code <= 256}-limb shape (including the 64-limb
+   * 4096-bit {@code showKernel}) stays on the two-allocation limb leg.
    */
   static String decimalStringFromMag(long[] mag) {
     int eff = mag.length;
@@ -8661,17 +8760,16 @@ public final class BigNatOps {
     if (eff == 0) {
       return "0";
     }
-    if (eff >= BIGINTEGER_SHOW_CROSSOVER) {
+    if (eff > BIGINTEGER_SHOW_CROSSOVER) {
       return limbsToBigInteger(mag, eff).toString();
     }
-    byte[] bytes = eff < SHOW_DC_THRESHOLD
-        ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
+    byte[] bytes = decimalBytesBase(mag, eff);
     return new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
   }
 
   /**
    * W11-2: ASCII decimal bytes of a trimmed magnitude (no intermediate
-   * String). W28F-2: same {@code > 256}-limb {@link BigInteger} crossover
+   * String). W28F: same {@code > 256}-limb {@link BigInteger} crossover
    * as {@link #decimalStringFromMag}.
    */
   static byte[] decimalBytesFromMag(long[] mag) {
@@ -8682,11 +8780,10 @@ public final class BigNatOps {
     if (eff == 0) {
       return new byte[]{(byte) '0'};
     }
-    if (eff >= BIGINTEGER_SHOW_CROSSOVER) {
+    if (eff > BIGINTEGER_SHOW_CROSSOVER) {
       return bigIntegerDecimalBytes(mag, eff);
     }
-    return eff < SHOW_DC_THRESHOLD
-        ? decimalBytesBase(mag, eff) : decimalBytesDC(mag, eff);
+    return decimalBytesBase(mag, eff);
   }
 
   /**
@@ -8695,8 +8792,8 @@ public final class BigNatOps {
    * {@code integerToString} would prepend (including {@code '-'} for
    * negatives), or {@code null} for invalid/non-canonical/oversized inputs
    * (same refusal as {@link #integerToString(Fiber,Object,Object,Info,Info)}).
-   * Large magnitudes route through the D&amp;C {@code 10^18} base conversion
-   * ({@link #decimalBytesDC}), so multi-thousand-digit {@code show}
+   * Large magnitudes route through the base-{@code 10^19} limb engine
+   * ({@link #decimalBytesFromMag}), so multi-thousand-digit {@code show}
    * ({@code sentinel-t22671} scale) renders without refusing valid inputs.
    */
   public static byte[] integerToStringBytes(Object n) {

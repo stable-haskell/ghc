@@ -15,14 +15,17 @@ import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
@@ -114,6 +117,9 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   private int freshSeq;
 
+  /** W28F: closed workers floated while rewriting one top-level binding. */
+  private final List<Bind> pendingTop = new ArrayList<>();
+
   @Override
   public String name() {
     return NAME;
@@ -122,6 +128,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     freshSeq = 0;
+    pendingTop.clear();
     Map<String, Constructor> ctors = doc.constructors() == null
         ? Map.of() : doc.constructors();
     Map<String, ghcjvm.compiler.Jstg.External> exts = doc.externals() == null
@@ -147,6 +154,14 @@ public final class StreamFoldFusionPass implements JstgPass {
         items.add(item);
       }
     }
+    // W28F: closed show/join workers float directly to top-level groups
+    // (self-recursive by construction). Keys were reserved in topKeys, so
+    // no collision with existing bindings is possible.
+    for (Bind b : pendingTop) {
+      boolean selfRec = PeepholeLicmPass.occursFree(
+          ((Closure) b.rhs()).body(), b.binder().id().key(), new HashSet<>());
+      items.add(new BindGroup(selfRec, List.of(b)));
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
@@ -159,10 +174,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr body = rewriteExpr(ctx, c.body(), ctors, exts, topKeys, doc);
     // W28F-2: fuse inlined foldl'-over-show loops after the structural
     // rewrites above (disjoint shapes; nested/pair return null here).
-    Expr showFused = fuseShowFold(ctx, c, body, topKeys);
+    Expr showFused = fuseShowFold(ctx, c, body, topKeys, doc, pendingTop);
     if (showFused != body) {
       body = showFused;
     }
+    // W28F: outline join-exiting self-recursive loops (e.g. arithKernel's
+    // $wgo nest) to closed top-level workers. Disjoint from show-fold.
+    body = outlineJoinLoops(ctx, c, body, topKeys, doc, pendingTop);
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -2873,11 +2891,41 @@ public final class StreamFoldFusionPass implements JstgPass {
     final Map<String, ShowConsumer> consumers = new HashMap<>();
     final Set<String> taken;
     final Set<String> topKeys;
+    final Doc doc;
+    final List<Bind> pendingTop;
     int curDepth;
 
-    ShowScope(Set<String> taken, Set<String> topKeys) {
+    ShowScope(Set<String> taken, Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
       this.taken = taken;
       this.topKeys = topKeys;
+      this.doc = doc;
+      this.pendingTop = pendingTop;
+    }
+  }
+
+  /**
+   * W28F: mint a module-scoped top-level identity in this pass. The key
+   * mirrors {@link Writer} field order ({@code entity, module, name, ns,
+   * unit}) so {@link Reader#read}/{@link Writer#write} round-trip it
+   * byte-identically; the key is reserved in both {@code taken} and
+   * {@code topKeys}.
+   */
+  private Ident topIdent(String base, Doc doc, Set<String> taken, Set<String> topKeys) {
+    for (int i = 0; ; i++) {
+      String name = i == 0 ? base : base + "_" + i;
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("entity", "binding");
+      m.put("module", doc.module());
+      m.put("name", name);
+      m.put("ns", "v");
+      m.put("unit", doc.unit());
+      Ident id = new Ident(Json.render(m), "binding", doc.unit(), doc.module(),
+          "v", name, null, -1);
+      if (!taken.contains(id.key()) && !topKeys.contains(id.key())) {
+        taken.add(id.key());
+        topKeys.add(id.key());
+        return id;
+      }
     }
   }
 
@@ -3361,14 +3409,24 @@ public final class StreamFoldFusionPass implements JstgPass {
     return buildShowFused(ctx, cd, call, accArg, prod, s);
   }
 
-  /** Build the fused byte-loop for a matched consumer call. Null on refusal. */
+  /**
+   * Build the fused byte-loop for a matched consumer call. Null on refusal.
+   *
+   * <p>W28F: the digit loop floats directly to a closed top-level
+   * {@code reentrant} worker {@code Main.sff_show_loop(ba, idx, len, acc)}
+   * (unlifted buffer, three ints, unboxed int result) instead of a nested
+   * {@code let-no-escape} closure capturing the outer continuation join.
+   * The loop returns the raw accumulator on {@code idx >= len}; the call
+   * site replays the consumer's {@code []} arm (boxing plus the outer
+   * continuation) under the result case. Closedness is exact: any outer
+   * local referenced from the loop body refuses the float.
+   */
   private Expr buildShowFused(OptCtx ctx, ShowConsumer cd, App call, Arg accArg,
       ShowProducer prod, ShowScope s) {
     String goKey = call.fun().key();
     Ident nUse = s.idents.get(prod.n().key());
-    // Fresh loop skeleton.
-    Ident goId = showFresh("sff_go", s);
-    Binder goB = new Binder(goId, cd.cl().typeReps(), false);
+    // Closed top-level worker identity (module-scoped, reserved up front).
+    Ident topId = topIdent("sff_show_loop", s.doc, s.taken, s.topKeys);
     Binder accF = new Binder(showFresh("sff_acc", s), List.of(Rep.INT), false);
     Binder iF = new Binder(showFresh("sff_i", s), List.of(Rep.INT), false);
     Binder bytesB = new Binder(showFresh("sff_b", s), List.of(Rep.UNLIFTED), false);
@@ -3381,6 +3439,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Binder i2B = new Binder(showFresh("sff_j", s), List.of(Rep.INT), false);
     Binder tB = new Binder(showFresh("sff_t", s), List.of(Rep.INT), false);
     Binder qB = new Binder(showFresh("sff_q", s), List.of(Rep.INT), false);
+    Binder resB = new Binder(showFresh("sff_r", s), List.of(Rep.INT), false);
     Map<String, VarArg> sub = Map.of(
         cd.chKey(), new VarArg(cwB.id()),
         cd.accKey(), new VarArg(accF.id()));
@@ -3410,7 +3469,8 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (!(a0 instanceof VarArg) && !(a0 instanceof LitArg)) {
       return null;
     }
-    Expr recCall = new App(goId, List.of(a0, new VarArg(i2B.id())));
+    Expr recCall = new App(topId, List.of(new VarArg(bytesB.id()), new VarArg(i2B.id()),
+        new VarArg(lenB.id()), a0));
     Expr bump = new CaseE(
         new OpE(showPrimop("+#"),
             List.of(new VarArg(iF.id()), new LitArg(showIntLit(1))),
@@ -3431,14 +3491,17 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (hasShowCall(step3, goKey)) {
       return null;
     }
-    // Rewrite the base arm.
-    Expr base1 = substShowVars(cd.baseRhs(), sub, new HashSet<>(liveKeys));
-    if (countSelfCalls(base1, goKey) != 0) {
+    // The call-site exit: the consumer's [] arm with the returned
+    // accumulator. It stays local (boxing plus the outer continuation),
+    // so the floated loop never captures the exit join.
+    Expr exitExpr = substShowVars(cd.baseRhs(),
+        Map.of(cd.accKey(), new VarArg(resB.id())), Set.of(cd.accKey()));
+    if (countSelfCalls(exitExpr, goKey) != 0) {
       return null;
     }
-    Set<String> baseFree = freeShowKeys(base1);
-    if (baseFree.contains(cd.listKey()) || baseFree.contains(cd.headKey())
-        || baseFree.contains(cd.tailKey()) || baseFree.contains(cd.chKey())) {
+    Set<String> exitFree = freeShowKeys(exitExpr);
+    if (exitFree.contains(cd.listKey()) || exitFree.contains(cd.headKey())
+        || exitFree.contains(cd.tailKey()) || exitFree.contains(cd.chKey())) {
       return null;
     }
     // char step: exact 1-byte load plus zero-extension
@@ -3475,28 +3538,25 @@ public final class StreamFoldFusionPass implements JstgPass {
         tB, primIntAlt(),
         List.of(
             new Alt("lit", null, showIntLit(1), List.of(), idxStep),
-            new Alt("default", null, null, List.of(), base1)));
-    List<Ident> goFree = new ArrayList<>();
-    // Recursive closures capture themselves (mirrors the consumer's free
-    // list, which names the consumer first); JstgVerify rule 3 and the
-    // loopFree accounting below both expect the self key here.
-    goFree.add(goId);
-    goFree.add(bytesB.id());
-    goFree.add(lenB.id());
-    for (String fk : cd.freeKeys()) {
-      goFree.add(s.idents.get(fk));
-    }
-    Closure goCl = new Closure(cd.cl().update(), cd.cl().ccs(), List.copyOf(goFree),
-        List.of(accF, iF), loopBody, cd.cl().typeReps(), cd.cl().deadEnd());
+            // The loop returns the raw accumulator; the caller replays the
+            // consumer's [] arm (exitExpr above) under the result case.
+            new Alt("default", null, null, List.of(), new App(accF.id(), List.of()))));
+    // Closedness: the floated loop may reference only its own formals,
+    // itself, and top-level/external names. Any outer local (notably the
+    // consumer's exit continuation join) refuses the float, leaving the
+    // original loop untouched.
     Set<String> loopFree = freeShowKeys(loopBody);
     loopFree.remove(accF.id().key());
     loopFree.remove(iF.id().key());
-    loopFree.remove(goId.key());
     loopFree.remove(bytesB.id().key());
     loopFree.remove(lenB.id().key());
-    if (!cd.freeKeys().containsAll(loopFree)) {
+    loopFree.remove(topId.key());
+    if (!loopFree.isEmpty()) {
       return null;
     }
+    Closure loopCl = new Closure("reentrant", cd.cl().ccs(), List.of(),
+        List.of(bytesB, iF, lenB, accF), loopBody, List.of(Rep.INT), cd.cl().deadEnd());
+    s.pendingTop.add(new Bind(new Binder(topId, List.of(Rep.LIFTED), false), loopCl));
     // Entry: force n, render bytes, empty means the slow leg. The render
     // buffer is unlifted, so no heap thunk may bind it: a 0-arg updatable
     // closure with an unlifted primop tail is refused by Admission's
@@ -3506,10 +3566,12 @@ public final class StreamFoldFusionPass implements JstgPass {
     // unconditionally forced by the sizeofByteArray# scrutinee below,
     // exactly where this case forces it.
     Expr tail = new App(nUse, List.of());
-    Expr loopCall = new App(goId, List.of(accArg, new LitArg(showIntLit(0))));
-    Expr loopLet = new LetE(true, true, List.of(new Bind(goB, goCl)), loopCall);
+    Expr fastCall = new App(topId, List.of(new VarArg(bytesB.id()),
+        new LitArg(showIntLit(0)), new VarArg(lenB.id()), accArg));
+    Expr fastBody = new CaseE(fastCall, resB, primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), exitExpr)));
     Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), call);
-    Alt fastArm = new Alt("default", null, null, List.of(), loopLet);
+    Alt fastArm = new Alt("default", null, null, List.of(), fastBody);
     Expr emptyTest = new CaseE(
         new OpE(showPrimop("==#"),
             List.of(new VarArg(lenB.id()), new LitArg(showIntLit(0))),
@@ -3760,10 +3822,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     return e;
   }
 
-  private Expr fuseShowFold(OptCtx ctx, Closure top, Expr body, Set<String> topKeys) {
+  private Expr fuseShowFold(OptCtx ctx, Closure top, Expr body, Set<String> topKeys,
+      Doc doc, List<Bind> pendingTop) {
     Set<String> taken = new HashSet<>(topKeys);
     collectExprKeys(body, taken);
-    ShowScope s = new ShowScope(taken, topKeys);
+    ShowScope s = new ShowScope(taken, topKeys, doc, pendingTop);
     // The top closure's formals dominate the whole body. The scope is
     // discarded with the traversal, so no undo entries are needed.
     List<Runnable> argUndo = new ArrayList<>();
@@ -3895,5 +3958,1031 @@ public final class StreamFoldFusionPass implements JstgPass {
       return body == t.body() ? e : new TickE(t.tick(), body);
     }
     return e;
+  }
+
+  // ----------------------------------------- W28F join-loop outlining
+  //
+  // GHC {@code -O2} nests single-entry counting loops as a self-recursive
+  // let-no-escape join ({@code $wgo}) whose only non-self exits jump to an
+  // enclosing strict single-arg join ({@code $j1}). The loop stays nested
+  // (and the backend never sees a closed worker for it) when it captures
+  // outer locals. This section floats such loops to closed top-level
+  // {@code reentrant} workers: captured locals become extra parameters,
+  // self tails recurse on the worker, and {@code $j1} exits return (the
+  // call site re-jumps to {@code $j1} under the result case). Every shape
+  // violation fails closed to the original nest.
+
+  /** An enclosing strict single-arg join usable as a loop exit target. */
+  private record JoinExit(String key, Ident id, Binder param, AltType entryAlt) {}
+
+  private Expr outlineJoinLoops(OptCtx ctx, Closure top, Expr body,
+      Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
+    Set<String> taken = new HashSet<>(topKeys);
+    for (Binder a : top.args()) {
+      taken.add(a.id().key());
+    }
+    collectExprKeys(body, taken);
+    Map<String, Binder> scope = new HashMap<>();
+    for (Binder a : top.args()) {
+      scope.put(a.id().key(), a);
+    }
+    return outlineRec(ctx, body, scope, new ArrayList<>(), taken, topKeys, doc,
+        pendingTop);
+  }
+
+  private Expr outlineRec(OptCtx ctx, Expr e, Map<String, Binder> scope,
+      List<JoinExit> joins, Set<String> taken, Set<String> topKeys,
+      Doc doc, List<Bind> pendingTop) {
+    if (e instanceof CaseE c) {
+      Expr scrut = outlineRec(ctx, c.scrut(), scope, joins, taken, topKeys, doc,
+          pendingTop);
+      Map<String, Binder> inner = new HashMap<>(scope);
+      if (c.binder() != null) {
+        inner.put(c.binder().id().key(), c.binder());
+      }
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Map<String, Binder> altScope = new HashMap<>(inner);
+        for (Binder bd : a.binders()) {
+          altScope.put(bd.id().key(), bd);
+        }
+        Expr rhs = outlineRec(ctx, a.rhs(), altScope, joins, taken, topKeys,
+            doc, pendingTop);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Binder> inner = new HashMap<>(scope);
+      for (Bind b : l.binds()) {
+        inner.put(b.binder().id().key(), b.binder());
+      }
+      List<JoinExit> innerJoins = new ArrayList<>(joins);
+      if (l.noEscape()) {
+        for (Bind b : l.binds()) {
+          JoinExit j = joinExitOf(b);
+          if (j != null) {
+            innerJoins.add(j);
+          }
+        }
+      }
+      // Pre-order: an outer loop gets the first chance at its own exit
+      // join, so an inner loop never floats first and captures the outer
+      // join as a call-site continuation.
+      if (l.noEscape() && l.binds().size() == 1) {
+        Bind loopBind = l.binds().get(0);
+        if (loopBind.rhs() instanceof Closure cl && !cl.args().isEmpty()
+            && ("jumped-to".equals(cl.update())
+                || "reentrant".equals(cl.update()))) {
+          for (int i = innerJoins.size() - 1; i >= 0; i--) {
+            JoinExit j = innerJoins.get(i);
+            if (j.key().equals(loopBind.binder().id().key())) {
+              continue;
+            }
+            ctx.recordMatch(NAME, "outline-join-loop-candidate");
+            Expr fired = tryOutlineJoinLoop(ctx, loopBind, cl, l.body(), j,
+                scope, innerJoins, taken, topKeys, doc, pendingTop);
+            if (fired != null) {
+              return fired;
+            }
+          }
+        }
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Map<String, Binder> rhsScope = new HashMap<>(inner);
+          for (Binder a : c.args()) {
+            rhsScope.put(a.id().key(), a);
+          }
+          Expr nbody = outlineRec(ctx, c.body(), rhsScope, innerJoins, taken,
+              topKeys, doc, pendingTop);
+          if (nbody != c.body()) {
+            changed = true;
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), nbody, c.typeReps(), c.deadEnd()));
+          }
+        }
+        binds.add(nb);
+      }
+      Expr nbody = outlineRec(ctx, l.body(), inner, innerJoins, taken, topKeys,
+          doc, pendingTop);
+      if (nbody != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), nbody);
+    }
+    if (e instanceof TickE t) {
+      Expr nbody = outlineRec(ctx, t.body(), scope, joins, taken, topKeys, doc,
+          pendingTop);
+      return nbody == t.body() ? e : new TickE(t.tick(), nbody);
+    }
+    return e;
+  }
+
+  /**
+   * Recognize an enclosing strict single-arg {@code jumped-to} join: one
+   * non-void formal which is either unlifted (strict by representation) or
+   * unconditionally forced first by an entry case on the formal itself.
+   * The returned alt type scrutinizes the outlined worker call at the old
+   * call sites.
+   */
+  private static JoinExit joinExitOf(Bind b) {
+    if (!(b.rhs() instanceof Closure c)) {
+      return null;
+    }
+    if (!"jumped-to".equals(c.update())) {
+      return null;
+    }
+    if (c.args().size() != 1) {
+      return null;
+    }
+    Binder p = c.args().get(0);
+    if (p.reps().size() != 1 || p.reps().get(0).isVoid()) {
+      return null;
+    }
+    Expr stripped = c.body();
+    while (stripped instanceof TickE t) {
+      stripped = t.body();
+    }
+    AltType entry = null;
+    if (stripped instanceof CaseE ec && ec.scrut() instanceof App sp
+        && sp.args().isEmpty() && sp.fun().key().equals(p.id().key())) {
+      if (ec.alts().size() == 1 && "default".equals(ec.alts().get(0).c())) {
+        entry = ec.altType();
+      }
+    } else if (p.reps().get(0).isRef()) {
+      return null;
+    }
+    if (entry == null) {
+      Rep r = p.reps().get(0);
+      entry = r.isRef() ? new AltType("poly", 0, null, r)
+          : new AltType("prim", 0, null, r);
+    }
+    return new JoinExit(b.binder().id().key(), b.binder().id(), p, entry);
+  }
+
+  private Expr tryOutlineJoinLoop(OptCtx ctx, Bind loopBind, Closure cl,
+      Expr lBody, JoinExit j, Map<String, Binder> scope, List<JoinExit> joins,
+      Set<String> taken, Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
+    String loopKey = loopBind.binder().id().key();
+    int nargs = cl.args().size();
+    int[] exits = new int[1];
+    String refuse = scanLoopTails(cl.body(), loopKey, nargs, j, doc, exits);
+    if (refuse != null || exits[0] == 0) {
+      return null;
+    }
+    Set<String> extKeys =
+        doc.externals() == null ? Set.of() : doc.externals().keySet();
+    Set<String> ctorKeys =
+        doc.constructors() == null ? Set.of() : doc.constructors().keySet();
+    Set<String> free = new HashSet<>();
+    collectLoopRefs(cl, Set.of(), free);
+    free.remove(loopKey);
+    free.remove(j.key());
+    free.removeAll(topKeys);
+    free.removeAll(extKeys);
+    free.removeAll(ctorKeys);
+    if (free.size() > 8) {
+      return null;
+    }
+    Set<String> joinKeys = new HashSet<>();
+    for (JoinExit je : joins) {
+      joinKeys.add(je.key());
+    }
+    List<String> caps = new ArrayList<>(free);
+    caps.sort(null);
+    List<Binder> capBinders = new ArrayList<>();
+    for (String k : caps) {
+      if (joinKeys.contains(k)) {
+        return null;
+      }
+      Binder b = scope.get(k);
+      if (b == null || b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+        return null;
+      }
+      capBinders.add(b);
+    }
+    if (!callSitesOk(lBody, loopKey, nargs)) {
+      return null;
+    }
+    Ident workerId = topIdent("sff_jloop", doc, taken, topKeys);
+    Map<String, Ident> sub = new HashMap<>();
+    List<Binder> workerArgs = new ArrayList<>(nargs + caps.size());
+    for (Binder a : cl.args()) {
+      Ident nid = freshLocalId("sff_jarg", taken);
+      taken.add(nid.key());
+      sub.put(a.id().key(), nid);
+      workerArgs.add(new Binder(nid, a.reps(), false));
+    }
+    List<Ident> capFormals = new ArrayList<>();
+    for (Binder b : capBinders) {
+      Ident nid = freshLocalId("sff_jcap", taken);
+      taken.add(nid.key());
+      sub.put(b.id().key(), nid);
+      workerArgs.add(new Binder(nid, b.reps(), false));
+      capFormals.add(nid);
+    }
+    List<Arg> extra = new ArrayList<>();
+    for (Ident id : capFormals) {
+      extra.add(new VarArg(id));
+    }
+    // At the original call sites the captured locals are still bound under
+    // their original identities; the fresh formals only exist inside the
+    // worker (for self tails) and at nested references (via the subst map).
+    List<Arg> callExtra = new ArrayList<>();
+    for (Binder b : capBinders) {
+      callExtra.add(new VarArg(b.id()));
+    }
+    Map<String, Ident> formalByKey = new HashMap<>();
+    for (Ident v : sub.values()) {
+      formalByKey.put(v.key(), v);
+    }
+    Expr workerBody =
+        substLoopBody(cl.body(), sub, loopKey, workerId, extra, j.key(),
+            formalByKey);
+    if (workerBody == null) {
+      return null;
+    }
+    Ident resId = freshLocalId("sff_jres", taken);
+    taken.add(resId.key());
+    Binder resBinder = new Binder(resId, j.param().reps(), false);
+    int[] hooked = new int[1];
+    Expr next = hookCallSites(lBody, loopKey, nargs, workerId, callExtra,
+        j.id(), resBinder, j.entryAlt(), hooked);
+    if (next == null || hooked[0] == 0) {
+      return null;
+    }
+    pendingTop.add(new Bind(new Binder(workerId, List.of(Rep.LIFTED), false),
+        new Closure("reentrant", cl.ccs(), List.of(), List.copyOf(workerArgs),
+            workerBody, j.param().reps(), false)));
+    ctx.recordRewrite(NAME, "outline-join-loop");
+    return next;
+  }
+
+  /**
+   * Confine every loop/exit reference in the loop body to a rewritable tail
+   * call: self tails must be saturated, exits must call the exit join once
+   * with a single argument, and anything else (including a nested join the
+   * worker carries with its defining let, a top-level helper, or a
+   * captured outer local) is preserved verbatim. Heap-allocated closures
+   * and scrutinees must not reference the loop or the exit at all.
+   * Returns the refusal reason, or null when the shape holds (with the
+   * exit count in {@code exits}).
+   */
+  private String scanLoopTails(Expr e, String loopKey, int nargs, JoinExit j,
+      Doc doc, int[] exits) {
+    if (e instanceof App a) {
+      String f = a.fun().key();
+      if (f.equals(loopKey)) {
+        if (a.args().size() != nargs) {
+          return "self-arity";
+        }
+        return argsMentionLoop(a.args(), loopKey, j.key());
+      }
+      if (f.equals(j.key())) {
+        if (a.args().size() != 1) {
+          return "exit-arity";
+        }
+        exits[0]++;
+        return argsMentionLoop(a.args(), loopKey, j.key());
+      }
+      if (isLoopDeadEnd(a.fun(), doc)) {
+        return argsMentionLoop(a.args(), loopKey, j.key());
+      }
+      // Preserved verbatim: a nested join carried with its defining let, a
+      // top-level helper, or an outer local that becomes a worker formal.
+      return argsMentionLoop(a.args(), loopKey, j.key());
+    }
+    if (e instanceof CaseE c) {
+      if (exprMentionsKeys(c.scrut(), Set.of(loopKey, j.key()))) {
+        return "scrutinee-call";
+      }
+      for (Alt a : c.alts()) {
+        String r = scanLoopTails(a.rhs(), loopKey, nargs, j, doc, exits);
+        if (r != null) {
+          return r;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && l.noEscape()) {
+          // No free-list check here: a nested join's free list routinely
+          // names the loop it tail-calls. The body scan classifies every
+          // actual occurrence, and the rewrite drops the stale free
+          // entries once the body is clean.
+          String r = scanLoopTails(c.body(), loopKey, nargs, j, doc, exits);
+          if (r != null) {
+            return r;
+          }
+        } else if (rhsMentionsKeys(b.rhs(), Set.of(loopKey, j.key()))) {
+          return "heap-capture";
+        }
+      }
+      return scanLoopTails(l.body(), loopKey, nargs, j, doc, exits);
+    }
+    if (e instanceof TickE t) {
+      return scanLoopTails(t.body(), loopKey, nargs, j, doc, exits);
+    }
+    return argsMentionLoopExpr(e, loopKey, j.key());
+  }
+
+  private static boolean isLoopDeadEnd(Ident fun, Doc doc) {
+    if (doc.externals() != null) {
+      External ext = doc.externals().get(fun.key());
+      if (ext != null && ext.deadEnd()) {
+        return true;
+      }
+    }
+    return "divZeroError".equals(fun.name())
+        || "overflowError".equals(fun.name());
+  }
+
+  private static String argsMentionLoop(List<Arg> args, String loopKey,
+      String exitKey) {
+    for (Arg a : args) {
+      if (a instanceof VarArg v
+          && (v.id().key().equals(loopKey) || v.id().key().equals(exitKey))) {
+        return "captured-arg";
+      }
+    }
+    return null;
+  }
+
+  private static String argsMentionLoopExpr(Expr e, String loopKey,
+      String exitKey) {
+    Set<String> keys = new HashSet<>();
+    collectArgKeys(e, keys);
+    if (keys.contains(loopKey) || keys.contains(exitKey)) {
+      return "captured-value";
+    }
+    return null;
+  }
+
+  private static void collectArgKeys(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      out.add(a.fun().key());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    }
+  }
+
+  private static boolean freeMentionsKeys(Closure c, Set<String> keys) {
+    for (Ident f : c.free()) {
+      if (keys.contains(f.key())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean rhsMentionsKeys(Rhs rhs, Set<String> keys) {
+    if (rhs instanceof Closure c) {
+      if (freeMentionsKeys(c, keys)) {
+        return true;
+      }
+      return exprMentionsKeys(c.body(), keys);
+    }
+    if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v && keys.contains(v.id().key())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Deep reference check for the loop/exit keys (shadowing ignored: GHC keys are unique). */
+  private static boolean exprMentionsKeys(Expr e, Set<String> keys) {
+    if (e instanceof App a) {
+      if (keys.contains(a.fun().key())) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (exprMentionsKeys(c.scrut(), keys)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (exprMentionsKeys(a.rhs(), keys)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (rhsMentionsKeys(b.rhs(), keys)) {
+          return true;
+        }
+      }
+      return exprMentionsKeys(l.body(), keys);
+    }
+    if (e instanceof TickE t) {
+      return exprMentionsKeys(t.body(), keys);
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  private static void collectLoopRefs(Closure cl, Set<String> bound,
+      Set<String> out) {
+    Set<String> inner = new HashSet<>(bound);
+    for (Binder a : cl.args()) {
+      inner.add(a.id().key());
+    }
+    for (Ident f : cl.free()) {
+      if (!inner.contains(f.key())) {
+        out.add(f.key());
+      }
+    }
+    collectRefsIn(inner, cl.body(), out);
+  }
+
+  private static void collectRefsIn(Set<String> bound, Expr e,
+      Set<String> out) {
+    if (e instanceof App a) {
+      if (!bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectRefsIn(bound, c.scrut(), out);
+      Set<String> inner = new HashSet<>(bound);
+      if (c.binder() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        Set<String> altBound = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          altBound.add(bd.id().key());
+        }
+        collectRefsIn(altBound, a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        inner.add(b.binder().id().key());
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> rhsBound = new HashSet<>(inner);
+          for (Binder a : c.args()) {
+            rhsBound.add(a.id().key());
+          }
+          for (Ident f : c.free()) {
+            if (!rhsBound.contains(f.key())) {
+              out.add(f.key());
+            }
+          }
+          collectRefsIn(rhsBound, c.body(), out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !inner.contains(v.id().key())) {
+              out.add(v.id().key());
+            }
+          }
+        }
+      }
+      collectRefsIn(inner, l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectRefsIn(bound, t.body(), out);
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+    }
+  }
+
+  /**
+   * Every occurrence of the loop in the let body must be a saturated tail
+   * call on the spine (case alt / let-body edges only): occurrences inside
+   * nested bind right-hand sides are not tail-callable through the exit
+   * join and refuse the float.
+   */
+  private static boolean callSitesOk(Expr e, String loopKey, int nargs) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(loopKey)) {
+        return a.args().size() == nargs;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(loopKey)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (exprMentionsKeys(c.scrut(), Set.of(loopKey))) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!callSitesOk(a.rhs(), loopKey, nargs)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (rhsMentionsKeys(b.rhs(), Set.of(loopKey))) {
+          return false;
+        }
+      }
+      return callSitesOk(l.body(), loopKey, nargs);
+    }
+    if (e instanceof TickE t) {
+      return callSitesOk(t.body(), loopKey, nargs);
+    }
+    return !exprMentionsKeys(e, Set.of(loopKey));
+  }
+
+  private static Expr hookCallSites(Expr e, String loopKey, int nargs,
+      Ident workerId, List<Arg> extra, Ident exitId, Binder resBinder,
+      AltType callAlt, int[] hooked) {
+    if (e instanceof App a) {
+      if (!a.fun().key().equals(loopKey)) {
+        return null;
+      }
+      List<Arg> callArgs = new ArrayList<>(a.args());
+      callArgs.addAll(extra);
+      Expr call = new App(workerId, List.copyOf(callArgs));
+      Expr back = new App(exitId, List.of(new VarArg(resBinder.id())));
+      hooked[0]++;
+      return new CaseE(call, resBinder, callAlt,
+          List.of(new Alt("default", null, null, List.of(), back)));
+    }
+    if (e instanceof CaseE c) {
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = false;
+      for (Alt a : c.alts()) {
+        Expr rhs = hookCallSites(a.rhs(), loopKey, nargs, workerId, extra,
+            exitId, resBinder, callAlt, hooked);
+        if (rhs == null) {
+          return null;
+        }
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Expr nbody = hookCallSites(l.body(), loopKey, nargs, workerId, extra,
+          exitId, resBinder, callAlt, hooked);
+      if (nbody == null) {
+        return null;
+      }
+      return nbody == l.body() ? l
+          : new LetE(l.noEscape(), l.rec(), l.binds(), nbody);
+    }
+    if (e instanceof TickE t) {
+      Expr nbody = hookCallSites(t.body(), loopKey, nargs, workerId, extra,
+          exitId, resBinder, callAlt, hooked);
+      if (nbody == null) {
+        return null;
+      }
+      return nbody == t.body() ? t : new TickE(t.tick(), nbody);
+    }
+    return null;
+  }
+
+  /**
+   * Rewrite the loop body onto the fresh worker formals: self tails recurse
+   * on the worker (plus the captured-locals arguments), exit jumps return.
+   * Null on any unexpected shape (fail-closed; the caller keeps the nest).
+   */
+  private static Expr substLoopBody(Expr e, Map<String, Ident> sub,
+      String loopKey, Ident workerId, List<Arg> extra, String exitKey,
+      Map<String, Ident> formalByKey) {
+    if (e instanceof App a) {
+      String f = a.fun().key();
+      if (f.equals(loopKey)) {
+        List<Arg> nargs = new ArrayList<>();
+        for (Arg arg : a.args()) {
+          Arg na = substLoopArg(arg, sub, loopKey, exitKey);
+          if (na == null) {
+            return null;
+          }
+          nargs.add(na);
+        }
+        nargs.addAll(extra);
+        return new App(workerId, List.copyOf(nargs));
+      }
+      if (f.equals(exitKey)) {
+        if (a.args().size() != 1) {
+          return null;
+        }
+        Arg x = a.args().get(0);
+        if (x instanceof VarArg v) {
+          if (v.id().key().equals(loopKey)
+              || v.id().key().equals(exitKey)) {
+            return null;
+          }
+          return new App(sub.getOrDefault(v.id().key(), v.id()),
+              List.of());
+        }
+        if (x instanceof LitArg l) {
+          return new LitE(l.lit());
+        }
+        return null;
+      }
+      Ident nf = sub.getOrDefault(f, a.fun());
+      if (nf.key().equals(loopKey) || nf.key().equals(exitKey)) {
+        return null;
+      }
+      List<Arg> nargs = new ArrayList<>();
+      for (Arg arg : a.args()) {
+        Arg na = substLoopArg(arg, sub, loopKey, exitKey);
+        if (na == null) {
+          return null;
+        }
+        nargs.add(na);
+      }
+      return new App(nf, List.copyOf(nargs));
+    }
+    if (e instanceof CaseE c) {
+      if (exprMentionsKeys(c.scrut(), Set.of(loopKey, exitKey))) {
+        return null;
+      }
+      Expr scrut = substLoopBody(c.scrut(), sub, loopKey, workerId, extra,
+          exitKey, formalByKey);
+      if (scrut == null) {
+        return null;
+      }
+      Map<String, Ident> inner = new HashMap<>(sub);
+      if (c.binder() != null) {
+        inner.remove(c.binder().id().key());
+      }
+      List<Alt> alts = new ArrayList<>();
+      for (Alt a : c.alts()) {
+        Map<String, Ident> altSub = new HashMap<>(inner);
+        for (Binder bd : a.binders()) {
+          altSub.remove(bd.id().key());
+        }
+        Expr rhs = substLoopBody(a.rhs(), altSub, loopKey, workerId, extra,
+            exitKey, formalByKey);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return new CaseE(scrut, mapBinder(c.binder(), sub), c.altType(),
+          List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> inner = new HashMap<>(sub);
+      for (Bind b : l.binds()) {
+        inner.remove(b.binder().id().key());
+      }
+      List<Bind> nbinds = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Map<String, Ident> cs = new HashMap<>(inner);
+          for (Binder a : c.args()) {
+            cs.remove(a.id().key());
+          }
+          List<Ident> nfree = new ArrayList<>();
+          for (Ident fid : c.free()) {
+            if (fid.key().equals(loopKey) || fid.key().equals(exitKey)) {
+              // Stale entry: the scan guarantees every such occurrence in
+              // the body was a rewritten tail call, so the floated body no
+              // longer references it.
+              continue;
+            }
+            nfree.add(cs.getOrDefault(fid.key(), fid));
+          }
+          Expr nb = substLoopBody(c.body(), cs, loopKey, workerId, extra,
+              exitKey, formalByKey);
+          if (nb == null) {
+            return null;
+          }
+          nfree = repairInnerFree(c, nb, nfree, loopKey, exitKey, formalByKey);
+          nbinds.add(new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+              List.copyOf(nfree), c.args(), nb, c.typeReps(),
+              c.deadEnd())));
+        } else if (b.rhs() instanceof ConRhs cr) {
+          List<Arg> nargs = new ArrayList<>();
+          for (Arg arg : cr.args()) {
+            Arg na = substLoopArg(arg, inner, loopKey, exitKey);
+            if (na == null) {
+              return null;
+            }
+            nargs.add(na);
+          }
+          nbinds.add(new Bind(b.binder(),
+              new ConRhs(cr.ccs(), cr.con(), List.copyOf(nargs),
+                  cr.ticks())));
+        } else {
+          return null;
+        }
+      }
+      Expr nb = substLoopBody(l.body(), inner, loopKey, workerId, extra,
+          exitKey, formalByKey);
+      if (nb == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(nbinds), nb);
+    }
+    if (e instanceof TickE t) {
+      Expr nb = substLoopBody(t.body(), sub, loopKey, workerId, extra,
+          exitKey, formalByKey);
+      return nb == null ? null : new TickE(t.tick(), nb);
+    }
+    if (e instanceof ConE c) {
+      List<Arg> nargs = new ArrayList<>();
+      for (Arg arg : c.args()) {
+        Arg na = substLoopArg(arg, sub, loopKey, exitKey);
+        if (na == null) {
+          return null;
+        }
+        nargs.add(na);
+      }
+      return new ConE(mapIdent(c.con(), sub), List.copyOf(nargs),
+          c.argReps());
+    }
+    if (e instanceof OpE o) {
+      List<Arg> nargs = new ArrayList<>();
+      for (Arg arg : o.args()) {
+        Arg na = substLoopArg(arg, sub, loopKey, exitKey);
+        if (na == null) {
+          return null;
+        }
+        nargs.add(na);
+      }
+      return new OpE(o.op(), List.copyOf(nargs), o.resultReps(),
+          o.resultTycon());
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    return null;
+  }
+
+  /**
+   * Repair a nested local closure's {@code free} list after the worker-body
+   * rewrite: the rewritten body may reference fresh worker formals
+   * ({@code sff_jarg_*}/{@code sff_jcap_*} in {@code formalByKey}) that the
+   * original body reached indirectly through {@code loopKey} (which captured
+   * them). Any such formal referenced free in the rewritten body — and not
+   * bound by the inner closure's own args — is appended (deduplicated,
+   * order-preserving). Stale {@code loopKey}/{@code exitKey} entries are
+   * already dropped by the caller. The nested bodies processed here are
+   * already fully rewritten, so their repaired {@code free} lists are
+   * included as references of this closure (mirroring
+   * {@code JstgVerify}'s capture rule).
+   */
+  private static List<Ident> repairInnerFree(Closure c, Expr nb,
+      List<Ident> nfree, String loopKey, String exitKey,
+      Map<String, Ident> formalByKey) {
+    if (formalByKey == null || formalByKey.isEmpty()) {
+      return nfree;
+    }
+    Map<String, Integer> scope = new HashMap<>();
+    for (Binder a : c.args()) {
+      scope.put(a.id().key(), 1);
+    }
+    List<String> refs = new ArrayList<>();
+    collectOrderedRefs(nb, scope, refs);
+    if (refs.isEmpty()) {
+      return nfree;
+    }
+    Set<String> have = new HashSet<>();
+    for (Ident fid : nfree) {
+      have.add(fid.key());
+    }
+    List<Ident> augmented = new ArrayList<>(nfree);
+    for (String k : refs) {
+      if (have.contains(k) || k.equals(loopKey) || k.equals(exitKey)) {
+        continue;
+      }
+      Ident f = formalByKey.get(k);
+      if (f != null) {
+        augmented.add(f);
+        have.add(k);
+      }
+    }
+    return augmented;
+  }
+
+  /** Deep ordered reference collection mirroring {@code JstgVerify}'s scope
+   * rule: keys bound inside {@code inner} (closure args plus nested
+   * binders) are skipped; every other variable key is recorded once, in
+   * first-appearance order. Nested closure {@code free} entries count as
+   * references of the enclosing body. */
+  private static void collectOrderedRefs(Expr e, Map<String, Integer> inner,
+      List<String> out) {
+    if (e instanceof App a) {
+      noteOrderedRef(a.fun().key(), inner, out);
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          noteOrderedRef(v.id().key(), inner, out);
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          noteOrderedRef(v.id().key(), inner, out);
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          noteOrderedRef(v.id().key(), inner, out);
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectOrderedRefs(c.scrut(), inner, out);
+      boolean pushedBinder = false;
+      if (c.binder() != null) {
+        scopeAddInner(inner, c.binder().id().key());
+        pushedBinder = true;
+      }
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          scopeAddInner(inner, b.id().key());
+        }
+        collectOrderedRefs(a.rhs(), inner, out);
+        for (Binder b : a.binders()) {
+          scopeRemoveInner(inner, b.id().key());
+        }
+      }
+      if (pushedBinder) {
+        scopeRemoveInner(inner, c.binder().id().key());
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      List<String> group = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        group.add(b.binder().id().key());
+      }
+      if (l.rec()) {
+        for (String k : group) {
+          scopeAddInner(inner, k);
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure nc) {
+          for (Ident f : nc.free()) {
+            noteOrderedRef(f.key(), inner, out);
+          }
+          for (Binder a : nc.args()) {
+            scopeAddInner(inner, a.id().key());
+          }
+          collectOrderedRefs(nc.body(), inner, out);
+          for (Binder a : nc.args()) {
+            scopeRemoveInner(inner, a.id().key());
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v) {
+              noteOrderedRef(v.id().key(), inner, out);
+            }
+          }
+        }
+      }
+      if (!l.rec()) {
+        for (String k : group) {
+          scopeAddInner(inner, k);
+        }
+      }
+      collectOrderedRefs(l.body(), inner, out);
+      for (String k : group) {
+        scopeRemoveInner(inner, k);
+      }
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectOrderedRefs(t.body(), inner, out);
+    }
+  }
+
+  private static void noteOrderedRef(String key, Map<String, Integer> inner,
+      List<String> out) {
+    if (inner.containsKey(key) || out.contains(key)) {
+      return;
+    }
+    out.add(key);
+  }
+
+  private static void scopeAddInner(Map<String, Integer> scope, String key) {
+    scope.put(key, scope.getOrDefault(key, 0) + 1);
+  }
+
+  private static void scopeRemoveInner(Map<String, Integer> scope, String key) {
+    int n = scope.getOrDefault(key, 0);
+    if (n <= 1) {
+      scope.remove(key);
+    } else {
+      scope.put(key, n - 1);
+    }
+  }
+
+  private static Arg substLoopArg(Arg arg, Map<String, Ident> sub,
+      String loopKey, String exitKey) {
+    if (arg instanceof VarArg v) {
+      if (v.id().key().equals(loopKey) || v.id().key().equals(exitKey)) {
+        return null;
+      }
+      Ident ni = sub.getOrDefault(v.id().key(), v.id());
+      return ni == v.id() ? arg : new VarArg(ni);
+    }
+    return arg;
+  }
+
+  private static Binder mapBinder(Binder b, Map<String, Ident> sub) {
+    // Binders declare names; substitution never renames a declaration.
+    return b;
+  }
+
+  private static Ident mapIdent(Ident id, Map<String, Ident> sub) {
+    return sub.getOrDefault(id.key(), id);
   }
 }

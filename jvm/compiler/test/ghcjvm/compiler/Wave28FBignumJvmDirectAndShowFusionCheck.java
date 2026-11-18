@@ -78,7 +78,7 @@ import java.util.Map;
  *   {@link BigInteger} oracle for {@code integerAdd/Sub/Mul/Mod/Quot/Rem}
  *   and {@code integerToInt#}, lazy-thunk fallback ({@code false}, never a
  *   crash), and divisor-zero parity (helper refuses, oracle throws).</li>
- *   <li>Show fusion: the fused {@code sff_go} byte loop is present in the
+ *   <li>Show fusion: the fused {@code sff_show_loop} byte loop is present in the
  *   optimized fixture, and rendering a 64-limb {@code Integer} through the
  *   same {@code integerToStringBytes} helper the fused loop scans is
  *   digit-exact with a bounded allocation budget (no per-digit
@@ -86,7 +86,7 @@ import java.util.Map;
  *   <li>Show-fold execution: a multi-digit ({@code > 24} digits) show-fold
  *   {@code Jstg.Doc} (inlined {@code go} over
  *   {@code $fShowInteger_integerToString'}) runs through {@code JstgOpt}
- *   {@code default} (fused {@code sff_go} over
+ *   {@code default} (fused {@code sff_show_loop} over
  *   {@code integerToStringBytes#}), then through {@code Main} ({@code Codegen}),
  *   {@code Linker}, and the RTS dispatch path ({@code Dispatcher.run},
  *   the same driver {@code Scheduler.stepCapability} uses), asserting the
@@ -116,6 +116,8 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       resolveInputs();
       gate1RealWorkload();
       stamp(t0, "gate1");
+      realFixtureCodegen();
+      stamp(t0, "real");
       codegenJvmDirect();
       stamp(t0, "codegen");
       integerDifferential();
@@ -227,6 +229,10 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     System.out.println("info w28f.stream-fold-rewrote=" + rewrote);
     Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
     check(showFold != null && showFold >= 1, "w28f.show-fold-rewrite-recorded");
+    Long outlineJoin =
+        ctx.statsFor("stream-fold").counters().get("rewrote/outline-join-loop");
+    check(outlineJoin != null && outlineJoin >= 1, "w28f.outline-join-loop-recorded");
+    System.out.println("info w28f.outline-join-rewrote=" + outlineJoin);
     try {
       JstgVerify.verify(opt);
       ok("w28f.verify-post-opt");
@@ -240,11 +246,87 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       fail("w28f.writer-roundtrip-equal", String.valueOf(e));
     }
     String post = Writer.write(opt);
-    check(post.contains("sff_go"), "w28f.fused-show-loop-present");
+    check(post.contains("sff_show_loop"), "w28f.fused-show-loop-present");
     check(post.contains("integerToStringBytes"), "w28f.fused-show-scans-bytes");
   }
 
   // ------------------------------------------------- Codegen + Loader proof
+
+  /**
+   * Real-fixture {@code Main} compile: the optimized
+   * {@code bignum-arith-show} {@code Main.jstg.json} (which already fired
+   * both {@code show-fold} and {@code outline-join-loop} above) compiles
+   * through {@code Main} against the boot docs, every {@code Main} class
+   * passes {@link Loader#verify}, and the {@code Main} classes carry
+   * {@code $jvmDirect} ({@code >= 2}). {@code $pureRec} is info-only here:
+   * {@code Main}'s recursive workers are all {@code $jvmDirect}-eligible
+   * (word-only SCCs stay on their proven worker, and a
+   * {@code $pureRec}-admitted closure never carries a {@code $jvmDirect}
+   * verdict), so the direct lane takes every recursive worker and
+   * {@code $pureRec} is correctly absent.
+   */
+  private static void realFixtureCodegen() throws Exception {
+    Path work = Files.createTempDirectory("w28f-real-");
+    Path jar = work.resolve("real.jar");
+    // The whole fixture program: Main plus its sibling BenchmarkHarness so
+    // cross-module calls (e.g. Main.main1 -> BenchmarkHarness.runBenchmark1)
+    // are in the program instead of refused.
+    Path harnessPath = fixturePath.resolveSibling("BenchmarkHarness.jstg.json");
+    List<String> argv = new ArrayList<>(List.of("--opt-jstg=default", "--jar",
+        jar.toString(), "--boot-docs", bootDocsDir.toString(),
+        fixturePath.toString()));
+    if (Files.isRegularFile(harnessPath)) {
+      argv.add(harnessPath.toString());
+    }
+    int status = Main.run(argv.toArray(new String[0]));
+    check(status == 0, "w28f.real-compile");
+    if (status != 0) {
+      return;
+    }
+    Map<String, byte[]> app;
+    try {
+      app = jarEntries(jar);
+    } catch (Exception e) {
+      fail("w28f.real-jar", String.valueOf(e));
+      return;
+    }
+    int verified = 0;
+    int pureRec = 0;
+    int jvmDirect = 0;
+    for (Map.Entry<String, byte[]> e : app.entrySet()) {
+      if (!e.getKey().endsWith(".class") || !e.getKey().contains("Main")) {
+        continue;
+      }
+      String name = e.getKey().substring(0, e.getKey().length() - ".class".length());
+      try {
+        new Loader(Map.of(name, e.getValue())).verify(name, name);
+        verified++;
+      } catch (Exception ex) {
+        fail("w28f.real-loader-verify", String.valueOf(ex));
+        return;
+      }
+      pureRec += countOccurrences(e.getValue(), "$pureRec");
+      jvmDirect += countOccurrences(e.getValue(), "$jvmDirect");
+    }
+    check(verified >= 1, "w28f.real-loader-verify");
+    System.out.println("info w28f.real-pureRec=" + pureRec);
+    System.out.println("info w28f.real-jvmDirect=" + jvmDirect);
+    check(jvmDirect >= 2, "w28f.real-jvmDirect-present");
+  }
+
+  private static int countOccurrences(byte[] bytes, String needle) {
+    String s = new String(bytes, StandardCharsets.ISO_8859_1);
+    int count = 0;
+    int from = 0;
+    while (true) {
+      int at = s.indexOf(needle, from);
+      if (at < 0) {
+        return count;
+      }
+      count++;
+      from = at + needle.length();
+    }
+  }
 
   private static void codegenJvmDirect() throws Exception {
     // The task's self-contained Main-only doc: direct Admission + Codegen
@@ -516,7 +598,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
   // ----------------------- show-fold execution + negative (W28F B1/B3)
   //
   // B1 runtime proof: a pre-fusion show consumer (digit-sum over
-  // $fShowInteger_integerToString') optimizes to the fused sff_go loop
+  // $fShowInteger_integerToString') optimizes to the fused sff_show_loop loop
   // whose char step is the exact 1-byte indexWord8Array# -> word8ToWord# ->
   // word2Int# -> chr# chain; compiling the optimized doc and running it on
   // >24-digit Integers asserts the exact digit sum, which only the 1-byte
@@ -691,7 +773,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
 
   /**
    * End-to-end show-fold execution: the pre-fusion digit-sum doc optimizes
-   * to the fused {@code sff_go} loop, compiles through {@code Main}
+   * to the fused {@code sff_show_loop} loop, compiles through {@code Main}
    * ({@code Codegen}) against boot docs, links, and runs on the RTS
    * dispatch path for two {@code > 24}-digit Integers, asserting the exact
    * runtime digit sum. Only the fused 1-byte
@@ -717,7 +799,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
     check(showFold != null && showFold >= 1, "w28f.showexec-show-fold-recorded");
     String post = Writer.write(opt);
-    check(post.contains("sff_go"), "w28f.showexec-fused-loop-present");
+    check(post.contains("sff_show_loop"), "w28f.showexec-fused-loop-present");
     check(post.contains("integerToStringBytes#"), "w28f.showexec-scans-bytes");
     try {
       JstgVerify.verify(opt);
@@ -801,7 +883,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
   /**
    * B3 refusal: the same digit-sum consumer recursing on the captured outer
    * list {@code zs} instead of the consumed tail {@code ys} must not fuse
-   * (zero {@code show-fold} rewrites, no {@code sff_go} in the output).
+   * (zero {@code show-fold} rewrites, no fused {@code sff_show_loop} in the output).
    * The positive control ({@link #showFoldExecution}) proves the harness
    * shape fuses when the tail is the consumed list.
    */
@@ -823,6 +905,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     check(showFold == null || showFold == 0, "w28f.showneg-no-show-fold");
     String post = Writer.write(opt);
     check(!post.contains("sff_go"), "w28f.showneg-no-fused-loop");
+    check(!post.contains("sff_show_loop"), "w28f.showneg-no-show-loop");
     System.out.println("info w28f.showneg-matched="
         + ctx.statsFor("stream-fold").matchedSites());
     try {
@@ -1283,12 +1366,14 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
         (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
             .getThreadMXBean();
     Object big2 = buildList(1, 2000);
-    runInt(preSum, big2);
+    for (int w = 0; w < 12; w++) {
+      runInt(preSum, big2);
+      runInt(postSum, big2);
+    }
     System.gc();
     long beforeSlow = beans.getCurrentThreadAllocatedBytes();
     runInt(preSum, big2);
     long slowBytes = beans.getCurrentThreadAllocatedBytes() - beforeSlow;
-    runInt(postSum, big2);
     System.gc();
     long beforeFast = beans.getCurrentThreadAllocatedBytes();
     runInt(postSum, big2);
