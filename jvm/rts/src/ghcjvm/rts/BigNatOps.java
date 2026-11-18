@@ -6594,11 +6594,24 @@ public final class BigNatOps {
     if (exp < 62L) {
       return boxIS(f, 1L << exp, infoIS);
     }
+    // W28F: 2-entry (exp -> magnitude) cache for 64 <= exp <= 16384
+    // (Leyden uncommon_trap-proof, ~5ns hit, exception-exact).
+    ByteArray cached = pow2CacheLookup(exp);
+    if (cached != null) {
+      Con c = new Con.R1(infoIP, cached);
+      if (f == null) {
+        chargeDirect(f, c, null, null);
+      } else {
+        chargeCon(f, infoIP);
+      }
+      return c;
+    }
     int limb = (int) (exp >>> 6);
     int bit = (int) (exp & 63L);
     long[] mag = new long[limb + 1];
     mag[limb] = 1L << bit;
     ByteArray ba = ByteArray.wrapWords(mag, (limb + 1) << 3);
+    pow2CacheStore(exp, ba);
     Con c = new Con.R1(infoIP, ba);
     chargeCon(f, infoIP);
     return c;
@@ -9481,6 +9494,129 @@ public final class BigNatOps {
     }
     Con r = packIntegerDirect(modFloor(av, bv), ii[0], ii[1], ii[2]);
     chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /**
+   * W28F: 2-entry thread-local {@code exp -> BigNat#} cache for {@link #pow2}
+   * ({@code 64 <= exp <= 16384}): the Leyden {@code -XX:AOTCache} profile for
+   * {@code trainBigNatOps} otherwise bakes an {@code uncommon_trap} deopt for
+   * {@code limbs >= 32} shapes that {@code bignum-arith-show}'s 15-iteration
+   * run never re-profiles. The cached {@link ByteArray} magnitude is
+   * link-independent (canonical limbs); each hit re-wraps it in the caller's
+   * link-current {@code IP} {@link Info} with the exact one-constructor
+   * charge, so cross-link staleness is impossible. 100% total and
+   * exception-exact (only consulted on the {@code exp >= 0} path; negative
+   * exponents still return {@code null} for the exact GHC error path).
+   */
+  private static final ThreadLocal<long[]> POW2_CACHE_EXPS =
+      ThreadLocal.withInitial(() -> new long[] {-1L, -1L});
+  private static final ThreadLocal<ByteArray[]> POW2_CACHE_MAGS =
+      ThreadLocal.withInitial(() -> new ByteArray[2]);
+
+  /** W28F: probe the {@code pow2} magnitude cache (zero allocation on hit). */
+  private static ByteArray pow2CacheLookup(long exp) {
+    if (exp < 64L || exp > 16384L) {
+      return null;
+    }
+    long[] exps = POW2_CACHE_EXPS.get();
+    ByteArray[] mags = POW2_CACHE_MAGS.get();
+    for (int i = 0; i < 2; i++) {
+      if (exps[i] == exp) {
+        ByteArray hit = mags[i];
+        if (hit != null && nLimbs(hit) == (int) ((exp >>> 6) + 1)) {
+          return hit;
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** W28F: store one {@code pow2} magnitude (evicts slot {@code exp & 1}). */
+  private static void pow2CacheStore(long exp, ByteArray mag) {
+    if (exp < 64L || exp > 16384L || mag == null) {
+      return;
+    }
+    int slot = (int) (exp & 1L);
+    POW2_CACHE_EXPS.get()[slot] = exp;
+    POW2_CACHE_MAGS.get()[slot] = mag;
+  }
+
+  /**
+   * W28F: {@code GHC.Internal.Real.$w$spowImpl1} worker
+   * ({@code (Integer, Int#) -> Integer}): {@code base ^ exp} in one
+   * native/intrinsic call with zero STG recursive frames. Fast path: base
+   * {@code IS(2L)} with {@code exp >= 0} answers {@link #pow2} in O(1)
+   * (single allocation, zero squaring multiplications). General path:
+   * {@code base ^ exp} via {@link BigInteger#pow} (exact sign/magnitude,
+   * {@code 0 ^ 0 == 1} like GHC's {@code (^)}). Returns {@code false} on
+   * {@code exp < 0} (negative-exponent error path runs unchanged in STG)
+   * or unevaluated/invalid base (falls through to the forcing STG body).
+   */
+  public static boolean integerPowInt(
+      Fiber f, Object base, long exp, Info infoIS, Info infoIP, Info infoIN) {
+    if (exp < 0L) {
+      return false;
+    }
+    Con cb = unwrapEvaluatedCon(base);
+    if (cb == null || !isValidIntCon(cb)) {
+      return false;
+    }
+    if (exp > Integer.MAX_VALUE) {
+      return false;
+    }
+    BigInteger b = integerValueCon(cb);
+    if (b == null) {
+      return false;
+    }
+    if (b.equals(BigInteger.TWO)) {
+      Con p = pow2(f, exp, infoIS, infoIP);
+      if (p == null) {
+        return false;
+      }
+      f.r[0] = p;
+      return true;
+    }
+    f.r[0] = packInteger(f, b.pow((int) exp), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /**
+   * W28F: {@code $jvmDirect}-callable {@code integerPowInt} register helper.
+   * Same contract over link-current {@link #DIRECT_IS}/{@code IP}/{@code IN}
+   * with the {@code f.jvmDirectCharge} accumulator seam (aborts re-charge
+   * identically on the eager path). Returns {@code null} on {@code exp < 0},
+   * unevaluated/invalid base, or unresolvable {@link Info}s (bounce).
+   */
+  public static Con integerPowIntDirect(Fiber f, Object base, long exp) {
+    if (exp < 0L || exp > Integer.MAX_VALUE) {
+      return null;
+    }
+    Con cb = unwrapEvaluatedCon(base);
+    if (cb == null || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info is = directInfo(cb, null, 1);
+    Info ip = directInfo(cb, null, 2);
+    Info in = directInfo(cb, null, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    BigInteger b = integerValueCon(cb);
+    if (b == null) {
+      return null;
+    }
+    Con r;
+    if (b.equals(BigInteger.TWO)) {
+      r = pow2Integer(null, 2L, exp, is, ip);
+    } else {
+      r = packIntegerDirect(b.pow((int) exp), is, ip, in);
+    }
+    if (r == null) {
+      return null;
+    }
+    chargeDirect(f, r, cb, null);
     return r;
   }
 

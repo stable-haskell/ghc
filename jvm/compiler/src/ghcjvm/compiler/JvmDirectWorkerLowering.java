@@ -274,6 +274,25 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W28F: {@code GHC.Internal.Real} power workers admitted as total edges
+   * inside {@code $jvmDirect} speculation: {@code $w$spowImpl1} and
+   * {@code $w$spowImpl} (both {@code (Integer, Int#) -> Integer}). The
+   * emitter routes these to {@link ghcjvm.rts.BigNatOps#integerPowIntDirect}
+   * (O(1) {@code pow2} for {@code IS(2)} bases, {@code BigInteger.pow}
+   * otherwise; {@code null} on {@code exp < 0} aborts to the eager path, so
+   * the GHC negative-exponent error runs exactly).
+   */
+  static boolean isPowImplCall(Ident fun) {
+    if (fun == null || !BIGNUM_REAL_MOD.equals(fun.module())) {
+      return false;
+    }
+    return switch (fun.name()) {
+      case "$w$spowImpl1", "$w$spowImpl" -> true;
+      default -> false;
+    };
+  }
+
+  /**
    * Wave 31: kill switch for higher-order devirtualization inside {@code
    * $jvmDirect} (default {@code true}). Read compiler-side so admission
    * and emission agree: when {@code false}, dynamic {@code App(VarArg f,
@@ -2330,7 +2349,7 @@ final class JvmDirectWorkerLowering {
         return null;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
-          || isDivZeroCall(app.fun())) {
+          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())) {
         return null;
       }
       Rep funRep = scope.get(app.fun().key());
@@ -2392,14 +2411,14 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
-     * W31: whether a top-level candidate can serve as a dynamic
-     * higher-order callee: a zero-capture {@link
-     * ghcjvm.rts.JvmDirectSupport#resolveHo} target shape (one or two
-     * value lanes, all word lanes for a word result and all reference
-     * lanes for a reference result, matching the helper-backed {@code
-     * hoCallW}/{@code hoCallWW}/{@code hoCallR}/{@code hoCallRR} lanes).
-     * Mixed word/reference mixes and wider shapes miss at runtime, so
-     * they stay on the W24 rule.
+     * W28F: whether a top-level candidate can serve as a dynamic
+     * higher-order callee: a {@link
+     * ghcjvm.rts.JvmDirectSupport#resolveHo} target shape with one to four
+     * value lanes (zero to two prefix captures plus one to two remaining
+     * call lanes, e.g. {@code f a b x} with arity 3 over {@code W2} plus
+     * one word call arg). The remaining call shape is gated at the call
+     * site (helper-backed {@code hoCallW}/{@code hoCallWW}/{@code hoCallR}/
+     * {@code hoCallRR}); the callee itself may mix word/ref lanes.
      */
     static boolean hoCalleeShape(Closure cl) {
       if (cl == null || cl.args() == null) {
@@ -2426,10 +2445,10 @@ final class JvmDirectWorkerLowering {
         }
       }
       int total = words + refs;
-      if (total < 1 || total > 2) {
+      if (total < 1 || total > 4) {
         return false;
       }
-      return result.isRef() ? words == 0 : refs == 0;
+      return true;
     }
 
     Scan(Map<String, Closure> all, Map<String, Lifted> lifted, Map<String, String> alias,
@@ -2697,7 +2716,7 @@ final class JvmDirectWorkerLowering {
       // W28F-2: declared lanes of the admitted external Integer workers
       // (mirrors the register-helper contract in appRef above).
       if (e instanceof App app2) {
-        if (isBignumDirectCall(app2.fun())) {
+        if (isBignumDirectCall(app2.fun()) || isPowImplCall(app2.fun())) {
           return Rep.LIFTED;
         }
         if (isBignumToIntCall(app2.fun())) {
@@ -3040,11 +3059,44 @@ final class JvmDirectWorkerLowering {
       return true;
     }
 
+    /**
+     * W28F: argument lanes of an admitted {@code $w$spowImpl1}/
+     * {@code $w$spowImpl} worker: a lifted {@code Integer} base plus a
+     * word-lane {@code Int#} exponent (already-bound formal or literal).
+     * Anything else refuses fail-closed.
+     */
+    boolean powImplArgs(App app, Map<String, Rep> scope) {
+      if (app.args() == null || app.args().size() != 2) {
+        return false;
+      }
+      Arg base = app.args().get(0);
+      if (!(base instanceof VarArg)) {
+        return false;
+      }
+      Rep rb = argRep(base, scope);
+      if (rb == null || rb.kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+      Arg exp = app.args().get(1);
+      if (exp instanceof LitArg lit && lit.lit() != null
+          && "number".equals(lit.lit().kind())) {
+        return true;
+      }
+      if (!(exp instanceof VarArg)) {
+        return false;
+      }
+      Rep re = argRep(exp, scope);
+      return re != null && !re.isRef() && !re.isVoid();
+    }
+
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
       // W28F-2: admitted external Integer workers (pure by the register
       // helper contract) and the divZeroError deopt edge.
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())) {
         return bignumDirectArgs(app, scope);
+      }
+      if (isPowImplCall(app.fun())) {
+        return powImplArgs(app, scope);
       }
       if (isDivZeroCall(app.fun())) {
         return app.args().isEmpty();
@@ -3716,6 +3768,9 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_Object);
   private static final MethodTypeDesc MT_BIGNUM_TOINT =
       MethodTypeDesc.of(CD_long, CD_FIBER, CD_Object);
+  /** W28F: {@code integerPowIntDirect} register helper (see section contract). */
+  private static final MethodTypeDesc MT_BIGNUM_POW =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   private static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
@@ -4347,7 +4402,7 @@ final class JvmDirectWorkerLowering {
         return false;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
-          || isDivZeroCall(app.fun())) {
+          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())) {
         return false;
       }
       Codegen.Local f = env.get(app.fun().key());
@@ -4706,6 +4761,35 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W28F: call {@code $w$spowImpl1}/{@code $w$spowImpl} through the
+     * {@code integerPowIntDirect} register helper. A {@code null} answer
+     * (negative exponent, unevaluated/invalid base) aborts to the shared
+     * block so the eager path (exact GHC error/force semantics) runs.
+     * In tail position the answered value is the worker result.
+     */
+    void bignumPow(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: powImpl arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      loadArg(app.args().get(1));
+      m.cb.invokestatic(CD_BIGNATOPS, "integerPowIntDirect", MT_BIGNUM_POW);
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      refAbort();
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("bignum-pow", ok, branchLive);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
      * W24b: non-tail call to a same-module worker ({@code $jvmDirect}
      * with {@code depth - 1}, or plain {@code $pure} for total leaves).
      * Known-but-unadmitted targets deoptimize before the call.
@@ -4717,6 +4801,10 @@ final class JvmDirectWorkerLowering {
       }
       if (isBignumToIntCall(app.fun())) {
         bignumToInt(app, false);
+        return;
+      }
+      if (isPowImplCall(app.fun())) {
+        bignumPow(app, false);
         return;
       }
       if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
@@ -4777,6 +4865,10 @@ final class JvmDirectWorkerLowering {
       }
       if (isBignumToIntCall(app.fun())) {
         bignumToInt(app, true);
+        return;
+      }
+      if (isPowImplCall(app.fun())) {
+        bignumPow(app, true);
         return;
       }
       if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {

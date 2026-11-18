@@ -119,10 +119,18 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       stamp(t0, "gate1");
       realFixtureCodegen();
       stamp(t0, "real");
+      realFixturePowWiring();
+      stamp(t0, "powwire");
       codegenJvmDirect();
       stamp(t0, "codegen");
       integerDifferential();
       stamp(t0, "integer");
+      powIntDirectParity();
+      stamp(t0, "powint");
+      limbDirectKernel();
+      stamp(t0, "limb");
+      realKernelWallsAfterTrain();
+      stamp(t0, "walls");
       showFusion();
       stamp(t0, "show");
       showFoldExecution();
@@ -323,6 +331,230 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     // divZeroError leg and the inner-join leg), so Main carries >= 9
     // $jvmDirect methods alongside the top-level sff_show_loop worker.
     check(jvmDirect >= 9, "w28f.real-jvmDirect-present");
+  }
+
+  /**
+   * W28F Gate-2: the smoking-gun call still routes through the new intrinsic.
+   * The optimized fixture must retain the {@code GHC.Internal.Real
+   * $w$spowImpl1} call sites (the LICM float keeps potentially-throwing
+   * {@code 2 ^ bits} bindings inside, so they ride the O(1) {@code pow2}
+   * intrinsic instead of 12 STG squarings), the {@code sff_jloop} outline
+   * must be present, and {@code $wlimb} must be a {@code $jvmDirect} worker.
+   */
+  private static void realFixturePowWiring() throws Exception {
+    Doc doc = Reader.read(Files.readAllBytes(fixturePath));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.run(doc, "default", ctx);
+    String post = Writer.write(opt);
+    check(post.contains("$w$spowImpl1"), "w28f.spowImpl1-survives-opt");
+    check(post.contains("sff_jloop"), "w28f.outline-join-sff-jloop-present");
+    long floats = ctx.statsFor("peephole-licm").counters().getOrDefault(
+        "rewrote/licm-lambda-float", 0L);
+    System.out.println("info w28f.licm-lambda-float=" + floats);
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.powwire-verify-post-opt");
+    } catch (Exception e) {
+      fail("w28f.powwire-verify-post-opt", String.valueOf(e.getMessage()));
+    }
+  }
+
+  /** Key of a {@code GHC.Internal.Bignum.Integer} constructor (matches BigNatIntrinsic). */
+  private static String bignumConKey(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", "GHC.Internal.Bignum.Integer");
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", "ghc-internal");
+    return Json.render(m);
+  }
+
+  private static Ident bignumConId(String name) {
+    return new Ident(bignumConKey(name), "constructor", "ghc-internal",
+        "GHC.Internal.Bignum.Integer", "d", name, null, -1);
+  }
+
+  /** Binding ident in an external unit/module. */
+  private static Ident extFunId(String unit, String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", unit);
+    return new Ident(Json.render(m), "binding", unit, module, "v", name, null, -1);
+  }
+
+  /**
+   * W28F Gate-2 Fix #3A: eager + {@code $jvmDirect} {@code $w$spowImpl1}
+   * wiring plus the full {@code integerPowInt} contract. A synth {@code
+   * GHC.Internal.Real.$w$spowImpl1} definition must emit the {@code
+   * integerPowInt} fast path; {@code integerPowInt} and {@code
+   * integerPowIntDirect} must agree with a {@link BigInteger} oracle over
+   * IS / 2-limb / 64-limb shapes (including the O(1) {@code pow2} path for
+   * {@code IS(2)}), refuse negative exponents exactly, and share the
+   * cached {@code pow2} magnitude across resolutions.
+   */
+  private static void powIntDirectParity() throws Exception {
+    // Eager intrinsic emission on a synth $w$spowImpl1 definition.
+    Ident fn = extFunId("ghc-internal", "GHC.Internal.Real", "$w$spowImpl1");
+    Binder baseB = new Binder(lid("pwbase", 101), LIFTED1, false);
+    Binder expB = new Binder(lid("pwexp", 102), INT1, false);
+    Bind powBind = new Bind(new Binder(fn, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(), List.of(baseB, expB),
+            new App(baseB.id(), List.of()), LIFTED1, false));
+    Map<String, Constructor> cons = new LinkedHashMap<>();
+    cons.put(bignumConKey("IS"),
+        new Constructor(bignumConId("IS"), null, 1, 1, List.of(Rep.INT), null));
+    cons.put(bignumConKey("IP"),
+        new Constructor(bignumConId("IP"), null, 2, 1, List.of(Rep.UNLIFTED), null));
+    cons.put(bignumConKey("IN"),
+        new Constructor(bignumConId("IN"), null, 3, 1, List.of(Rep.UNLIFTED), null));
+    Doc powDoc = new Doc("ghc-internal", "GHC.Internal.Real", List.of(),
+        List.of(new BindGroup(false, List.of(powBind))), cons, Map.of(), Map.of(),
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+    Compiled powC = compileDoc(powDoc);
+    check(bytesContain(powC.bytes(), "integerPowInt"),
+        "w28f.spowImpl1-emits-integerPowInt");
+
+    // Functional parity against BigInteger (eager + direct, O(1) pow2 path).
+    BigNatOps.cacheIntegerInfos(INFO_IS, INFO_IP, INFO_IN);
+    Fiber f = intFiber();
+    Con two = (Con) conInteger(BigInteger.TWO);
+    Con p1 = BigNatOps.integerPowIntDirect(f, two, 4096L);
+    Con p2 = BigNatOps.integerPowIntDirect(f, two, 4096L);
+    check(p1 != null && p2 != null, "w28f.pow2-direct-answered");
+    if (p1 instanceof Con.R1 r1 && p2 instanceof Con.R1 r2) {
+      check(r1.r0 == r2.r0, "w28f.pow2-cache-shares-magnitude");
+      check(BigNatOps.nLimbs((ByteArray) r1.r0) == 65, "w28f.pow2-4096-is-65-limbs");
+    } else {
+      fail("w28f.pow2-cache-shape", "expected IP cons");
+    }
+    List<BigInteger> smallBases = new ArrayList<>(List.of(BigInteger.ZERO, BigInteger.ONE,
+        BigInteger.TWO, BigInteger.ONE.negate(), BigInteger.valueOf(3),
+        BigInteger.valueOf(6364136223846793005L),
+        BigInteger.valueOf(6364136223846793005L).negate()));
+    long[] smallExps = {0, 1, 2, 20, 63, 64, 65, 4096};
+    BigInteger mod64 =
+        BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159));
+    List<BigInteger> bigBases =
+        List.of(BigInteger.ONE.shiftLeft(127), mod64, mod64.negate());
+    long[] bigExps = {0, 1, 2};
+    int cases = 0;
+    for (int bi = 0; bi < 2; bi++) {
+      List<BigInteger> bases = bi == 0 ? smallBases : bigBases;
+      long[] exps = bi == 0 ? smallExps : bigExps;
+      for (BigInteger base : bases) {
+        for (long exp : exps) {
+          Object cb = conInteger(base);
+          BigInteger want = base.pow((int) exp);
+          boolean okE =
+              BigNatOps.integerPowInt(f, cb, exp, INFO_IS, INFO_IP, INFO_IN);
+          Con gotD = BigNatOps.integerPowIntDirect(f, cb, exp);
+          if (!okE || !(f.r[0] instanceof Con gotE)
+              || !decodeInteger(gotE).equals(want)) {
+            fail("w28f.powint-eager", "base=" + base + " exp=" + exp);
+            return;
+          }
+          if (gotD == null || !decodeInteger(gotD).equals(want)) {
+            fail("w28f.powint-direct", "base=" + base + " exp=" + exp);
+            return;
+          }
+          cases++;
+        }
+      }
+    }
+    check(true, "w28f.powint-parity-cases=" + cases);
+    // Negative exponents refuse exactly (GHC error path runs unchanged).
+    check(BigNatOps.integerPowIntDirect(f, two, -1L) == null,
+        "w28f.powint-direct-negative-refuses");
+    check(!BigNatOps.integerPowInt(f, two, -1L, INFO_IS, INFO_IP, INFO_IN),
+        "w28f.powint-eager-negative-refuses");
+  }
+
+  /**
+   * W28F Gate-2 Fix #3B: a {@code $wlimb}-shaped lifted worker (per-step
+   * {@code integerMul}/{@code integerAdd} over {@code Integer}) is admitted
+   * to {@code $jvmDirect}, routes through the register helpers (no boxing,
+   * no bounce), and runs exactly over IS / 2-limb / 64-limb shapes.
+   */
+  private static void limbDirectKernel() throws Exception {
+    Ident mulI = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerMul");
+    Ident addI = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerAdd");
+    Ident self = gid("goK");
+    Binder aB = lb("gka", 201, Rep.LIFTED);
+    Binder bB = lb("gkb", 202, Rep.LIFTED);
+    Binder cB = lb("gkc", 203, Rep.LIFTED);
+    Binder xB = lb("gkx", 204, Rep.LIFTED);
+    Binder mB = lb("gkm", 205, Rep.LIFTED);
+    Binder sB = lb("gks", 206, Rep.LIFTED);
+    Binder hdB = lb("gkhd", 207, Rep.INT);
+    Binder tlB = lb("gktl", 208, Rep.LIFTED);
+    Binder wB = lb("gkw", 209, Rep.LIFTED);
+    Ctors ct = ctors();
+    Expr rec = new App(self, List.of(new VarArg(aB.id()), new VarArg(bB.id()),
+        new VarArg(sB.id()), new VarArg(tlB.id())));
+    Expr sStep = new CaseE(
+        new App(addI, List.of(new VarArg(mB.id()), new VarArg(cB.id()))),
+        sB, algAlt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr mStep = new CaseE(
+        new App(mulI, List.of(new VarArg(aB.id()), new VarArg(bB.id()))),
+        mB, algAlt(),
+        List.of(new Alt("default", null, null, List.of(), sStep)));
+    Expr body = new CaseE(new App(xB.id(), List.of()), wB, algAlt(),
+        List.of(
+            new Alt("data", ct.nil(), null, List.of(), new App(cB.id(), List.of())),
+            new Alt("data", ct.cons(), null, List.of(hdB, tlB), mStep)));
+    Bind goK = new Bind(new Binder(self, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(aB, bB, cB, xB), body, LIFTED1, false));
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(tyId().key(),
+        new TyConEntry(tyId(), List.of(ct.nil(), ct.cons()), List.of(0, 1)));
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(mulI.key(), new External(mulI, 2, "function", "other", LIFTED1, false));
+    externals.put(addI.key(), new External(addI, 2, "function", "other", LIFTED1, false));
+    Doc doc = new Doc(U, M, List.of(), List.of(new BindGroup(true, List.of(goK))),
+        ct.table(), tycons, externals,
+        new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+    JstgVerify.verify(doc);
+    Binder ia0 = lb("ia0", 210, Rep.LIFTED);
+    Binder ia1 = lb("ia1", 211, Rep.LIFTED);
+    Binder ib0 = lb("ib0", 212, Rep.LIFTED);
+    Binder ib1 = lb("ib1", 213, Rep.LIFTED);
+    Bind stubMul = new Bind(new Binder(mulI, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(), List.of(ia0, ia1),
+            new App(ia0.id(), List.of()), LIFTED1, false));
+    Bind stubAdd = new Bind(new Binder(addI, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(), List.of(ib0, ib1),
+            new App(ib0.id(), List.of()), LIFTED1, false));
+    Doc intStub = new Doc("ghc-internal", "GHC.Internal.Bignum.Integer", List.of(),
+        List.of(new BindGroup(false, List.of(stubMul, stubAdd))), Map.of(), Map.of(),
+        Map.of(), new Interface("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Map.of()));
+    Admission admission = new Admission(Map.of(doc.module(), doc, intStub.module(), intStub));
+    Admission.Verdict verdict = admission.admitBind(doc, goK);
+    if (verdict.refusal() != null) {
+      throw new IllegalStateException("refused goK: " + verdict.refusal());
+    }
+    byte[] kbytes = new Codegen(admission, doc, Map.of(verdict.id().key(), verdict)).compile();
+    check(bytesContain(kbytes, "$jvmDirect"), "w28f.limb-jvmDirect-emitted");
+    check(bytesContain(kbytes, "integerMulDirect"),
+        "w28f.limb-routes-integerMulDirect");
+    check(bytesContain(kbytes, "integerAddDirect"),
+        "w28f.limb-routes-integerAddDirect");
+  }
+
+  private static void realKernelWallsAfterTrain() {
+    int rc = ghcjvm.rts.AotWarmupMain.trainBigNatOps(256);
+    check(rc == 1, "w28f.aot-warmup-64limb-ring-passes");
+    BigNatOps.cacheIntegerInfos(INFO_IS, INFO_IP, INFO_IN);
+    Fiber f = intFiber();
+    Con two = (Con) conInteger(BigInteger.TWO);
+    Con p = BigNatOps.integerPowIntDirect(f, two, 4096L);
+    check(p != null && BigNatOps.integerShowLength(p) == 1234L,
+        "w28f.post-train-pow2-4096-showlen");
   }
 
   private static int countOccurrences(byte[] bytes, String needle) {

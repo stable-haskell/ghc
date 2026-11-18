@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
@@ -195,6 +196,20 @@ public final class PeepholeLicmPass implements JstgPass {
           (pruned.size() != l.binds().size() || body != l.body() || bindsChanged(pruned, l.binds()))
               ? new LetE(l.noEscape(), l.rec(), List.copyOf(pruned), body)
               : l;
+
+      // 1b. W28F full-laziness float-out: hoist pure lambda-invariant lets
+      // out of immediately-nested non-recursive closures (e.g. `modulus`
+      // over outer-bound `bits` bound inside `\seed -> ...`). Thunk
+      // allocation is pure, so sharing it across applications is sound;
+      // only provably total RHSs float (potentially-throwing bindings such
+      // as `2 ^ bits` on a negative `bits` stay put and ride the O(1)
+      // `pow2` intrinsic + cache instead, keeping laziness exception-exact).
+      if (!rebuilt.rec()) {
+        LetE floated = tryFloatLambdaInvariants(ctx, rebuilt);
+        if (floated != null) {
+          return floated;
+        }
+      }
 
       // 2. Guarded 1-iteration loop unswitching on small recursive loops whose
       //    continuation arm forces a loop-invariant single-constructor variable.
@@ -1259,6 +1274,174 @@ public final class PeepholeLicmPass implements JstgPass {
         refs.add(v.id().key());
       }
     }
+  }
+
+  /**
+   * W28F full-laziness float-out: hoist pure lambda-invariant binds out of
+   * immediately-nested non-recursive closures into this (non-recursive)
+   * {@code LetE}'s bind list. A bind floats when its right-hand side is
+   * provably total (constructor allocation or an application of a total
+   * Integer worker over already-bound variables, including
+   * {@code $w$spowImpl1} with a literal non-negative exponent) and none of
+   * its local free variables mentions the inner closure's formals or a
+   * sibling bind that stays inside. Thunk allocation is pure, so sharing
+   * the floated binding across applications preserves semantics; the
+   * totality gate keeps laziness exception-exact (a binding that could
+   * throw, such as {@code 2 ^ bits} for a negative {@code bits} that the
+   * taken branch never forces, stays inside and rides the O(1)
+   * {@code pow2} intrinsic instead).
+   *
+   * <p>Free-list maintenance is verifier-safe by construction: floated binds
+   * keep their own (still outer-bound) free lists, and the shrunk closure
+   * takes a superset of its exact free set (every old entry plus the
+   * floated binder keys, all bound at or above this {@code LetE}), which
+   * {@code JstgVerify} accepts while remaining codegen-exact.
+   */
+  private LetE tryFloatLambdaInvariants(OptCtx ctx, LetE l) {
+    List<Bind> binds = l.binds();
+    Set<String> outerKeys = new HashSet<>();
+    for (Bind b : binds) {
+      outerKeys.add(b.binder().id().key());
+    }
+    List<Bind> allFloated = new ArrayList<>();
+    List<Bind> out = new ArrayList<>(binds.size());
+    boolean fired = false;
+    for (Bind b : binds) {
+      if (!(b.rhs() instanceof Closure c)
+          || c.args().isEmpty()
+          || !(c.body() instanceof LetE inner)
+          || inner.rec()) {
+        out.add(b);
+        continue;
+      }
+      String selfKey = b.binder().id().key();
+      Set<String> argKeys = argKeySet(c.args());
+      if (occursFree(c.body(), selfKey, argKeys)) {
+        out.add(b);
+        continue;
+      }
+      Set<String> allInnerKeys = new HashSet<>();
+      for (Bind ib : inner.binds()) {
+        allInnerKeys.add(ib.binder().id().key());
+      }
+      Set<String> floatedKeys = new HashSet<>();
+      List<Bind> floated = new ArrayList<>();
+      List<Bind> kept = new ArrayList<>();
+      for (Bind ib : inner.binds()) {
+        String ibKey = ib.binder().id().key();
+        Set<String> blocked = new HashSet<>(argKeys);
+        for (String k : allInnerKeys) {
+          if (!floatedKeys.contains(k)) {
+            blocked.add(k);
+          }
+        }
+        blocked.remove(ibKey);
+        if (isFloatableRhs(ib)
+            && !floatFreeKeys(ib).stream().anyMatch(blocked::contains)
+            && !outerKeys.contains(ibKey)
+            && !selfKey.equals(ibKey)
+            && !occursFree(l, ibKey, Set.of())) {
+          floated.add(ib);
+          floatedKeys.add(ibKey);
+          outerKeys.add(ibKey);
+        } else {
+          kept.add(ib);
+        }
+      }
+      if (floated.isEmpty()) {
+        out.add(b);
+        continue;
+      }
+      Expr newInnerBody = kept.isEmpty()
+          ? inner.body()
+          : new LetE(inner.noEscape(), false, List.copyOf(kept), inner.body());
+      List<Ident> newFree = new ArrayList<>();
+      Set<String> added = new HashSet<>();
+      for (Ident f : c.free()) {
+        if (added.add(f.key())) {
+          newFree.add(f);
+        }
+      }
+      for (Bind fb : floated) {
+        if (added.add(fb.binder().id().key())) {
+          newFree.add(fb.binder().id());
+        }
+      }
+      Closure shrunk = new Closure(c.update(), c.ccs(), List.copyOf(newFree),
+          c.args(), newInnerBody, c.typeReps(), c.deadEnd());
+      allFloated.addAll(floated);
+      out.add(new Bind(b.binder(), shrunk));
+      ctx.recordMatch(NAME, "licm-lambda-float");
+      ctx.recordRewrite(NAME, "licm-lambda-float");
+      fired = true;
+    }
+    if (!fired) {
+      return null;
+    }
+    LetE res = new LetE(l.noEscape(), false, List.copyOf(out), l.body());
+    for (int i = allFloated.size() - 1; i >= 0; i--) {
+      res = new LetE(false, false, List.of(allFloated.get(i)), res);
+    }
+    return res;
+  }
+
+  /** W28F: local free-variable keys of a float candidate bind RHS. */
+  private static Set<String> floatFreeKeys(Bind b) {
+    Set<String> out = new HashSet<>();
+    if (b.rhs() instanceof ConRhs cr) {
+      collectUnboundArgKeys(cr.args(), new HashSet<>(), out);
+    } else if (b.rhs() instanceof Closure c) {
+      collectUnboundLocalKeys(c.body(), argKeySet(c.args()), out);
+    }
+    return out;
+  }
+
+  /** W28F: true when a bind RHS is provably total (float-safe). */
+  private static boolean isFloatableRhs(Bind b) {
+    if (b.rhs() instanceof ConRhs) {
+      return true;
+    }
+    if (b.rhs() instanceof Closure c) {
+      Expr body = c.body();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+      if (body instanceof ConE) {
+        return true;
+      }
+      if (body instanceof App app) {
+        return isTotalFloatableApp(app);
+      }
+    }
+    return false;
+  }
+
+  /** W28F: total Integer workers safe to share across applications. */
+  private static boolean isTotalFloatableApp(App app) {
+    Ident f = app.fun();
+    String m = f.module();
+    String n = f.name();
+    if ("GHC.Internal.Bignum.Integer".equals(m)
+        && ("integerAdd".equals(n) || "integerSub".equals(n)
+            || "integerMul".equals(n) || "integerNegate".equals(n))) {
+      return true;
+    }
+    if ("GHC.Internal.Real".equals(m)
+        && ("$w$spowImpl1".equals(n) || "$w$spowImpl".equals(n))) {
+      if (app.args() == null || app.args().size() != 2) {
+        return false;
+      }
+      Arg exp = app.args().get(1);
+      if (exp instanceof LitArg lit && lit.lit() != null
+          && "number".equals(lit.lit().kind())) {
+        try {
+          return Long.parseLong(lit.lit().value()) >= 0L;
+        } catch (NumberFormatException e) {
+          return false;
+        }
+      }
+    }
+    return false;
   }
 
   /** True when {@code key} occurs free in {@code e} (scope-aware). */

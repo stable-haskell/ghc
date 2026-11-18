@@ -118,6 +118,20 @@ final class BigNatIntrinsic {
    * {@code .build/boot-archive/docs/GHC.Internal.Real.jstg.json}).
    */
   private static final Extr[] RATIO_INFOS = {Extr.IS, Extr.IP, Extr.IN, Extr.RATIO};
+  /**
+   * W28F: {@code GHC.Internal.Real} power workers
+   * ({@code $w$spowImpl1}/{@code $w$spowImpl}: {@code (Integer, Int#) ->
+   * Integer}): one native {@code integerPowInt} call with zero STG
+   * recursive frames (the O(1) {@code pow2} fast path for {@code IS(2)}
+   * bases, {@link BigInteger#pow} otherwise; {@code exp < 0} falls through
+   * to the exact GHC error path).
+   */
+  private static final Map<String, OpSpec> POW_OPS = Map.ofEntries(
+      Map.entry("$w$spowImpl1",
+          new OpSpec("integerPowInt", new Lane[]{L, I}, new Lane[]{L}, INT_INFOS)),
+      Map.entry("$w$spowImpl",
+          new OpSpec("integerPowInt", new Lane[]{L, I}, new Lane[]{L}, INT_INFOS)));
+
   private static final Map<String, OpSpec> RATIO_OPS = Map.ofEntries(
       Map.entry("reduce",
           new OpSpec("rationalReduce", new Lane[]{L, L, L}, new Lane[]{L}, RATIO_INFOS)),
@@ -432,7 +446,10 @@ final class BigNatIntrinsic {
         case "GHC.Internal.Bignum.Integer" -> INT_OPS.get(fn.name());
         case "GHC.Internal.Bignum.Natural" -> NAT_OPS.get(fn.name());
         case "GHC.Internal.Show" -> SHOW_OPS.get(fn.name());
-        case "GHC.Internal.Real" -> RATIO_OPS.get(fn.name());
+        case "GHC.Internal.Real" -> {
+          OpSpec pow = POW_OPS.get(fn.name());
+          yield pow != null ? pow : RATIO_OPS.get(fn.name());
+        }
         default -> null;
       };
       if (spec != null) {

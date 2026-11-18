@@ -107,11 +107,27 @@ public final class AotWarmupMain {
     Info infoIP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
     Info infoIN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
     BigNatOps.cacheIntegerInfos(infoIS, infoIP, infoIN);
+    // W28F: 8-element ring mixing IS, 2-limb IP, 4-limb IP and 64/65-limb
+    // IP (25% >= 32-limb), so every direct helper + show leg below trains
+    // with balanced <32- and >=32-limb branch profiles (no Leyden JEP 515
+    // uncommon_trap deopt on bignum-arith-show's 15-iteration run). All
+    // entries are provably nonzero, so every div/mod below must succeed.
+    Con twoIS = new Con.W1(infoIS, 2L);
+    ByteArray mod64pre =
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159)));
+    ByteArray plus64pre =
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).add(BigInteger.valueOf(123456789L)));
+    Con bigIPpre = new Con.R1(infoIP, mod64pre);
+    Con bigIP2pre = new Con.R1(infoIP, plus64pre);
     Con[] ints = {
       new Con.W1(infoIS, 123456789L),
+      new Con.R1(infoIP, pool[2]),
       new Con.R1(infoIP, pool[0]),
-      new Con.R1(infoIP, pool[1]),
+      bigIPpre,
       new Con.W1(infoIS, -987654321L),
+      new Con.R1(infoIP, pool[3]),
+      new Con.R1(infoIP, pool[1]),
+      bigIP2pre,
     };
     // Fixed sub direction (a >= b provably: pool[1] is the largest entry)
     // and odd prime powMod moduli, so every call below must succeed.
@@ -126,11 +142,10 @@ public final class AotWarmupMain {
     // W28F: 64-limb (>= 32-limb crossover) training shapes: the
     // bignum-arith-show modulus (2^4096 - 159, 64 limbs) and value
     // (2^4096 + seed, 65 limbs), plus their BigInteger views for direct
-    // multiply/divide/toString training. One-time setup outside the loop.
-    ByteArray mod64 =
-        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159)));
-    ByteArray plus64 =
-        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(4096).add(BigInteger.valueOf(123456789L)));
+    // multiply/divide/toString training. One-time setup outside the loop
+    // (shared with the 8-element ints[] ring above).
+    ByteArray mod64 = mod64pre;
+    ByteArray plus64 = plus64pre;
     BigInteger mod64BI = BigNatOps.toBigInteger(mod64);
     BigInteger plus64BI = BigNatOps.toBigInteger(plus64);
     BigInteger[] smallBIs = new BigInteger[pool.length];
@@ -175,8 +190,8 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup gcd failed at round " + i);
       }
       checksum += BigNatOps.nLimbs(gcdR);
-      Object ma = ints[i & 3];
-      Object mb = ints[(i + 1) & 3];
+      Object ma = ints[i & 7];
+      Object mb = ints[(i + 1) & 7];
       if (!BigNatOps.integerMod(f, ma, mb, infoIS, infoIP, infoIN)
           || !(f.r[0] instanceof Con modR)) {
         throw new IllegalStateException("warmup integerMod failed at round " + i);
@@ -223,13 +238,40 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup integerDirect zero divisor answered at " + i);
       }
       checksum += addD.info.tag + subD.info.tag * 3 + mulD.info.tag * 7 + directToInt;
-      Con n = ints[(i + 2) & 3];
+      // W28F: $w$spowImpl1 register-helper training (past C2 with balanced
+      // <32- and >=32-limb profiles): O(1) pow2 on alternating 4096/20-bit
+      // exponents every round; eager parity + show length every 16th round.
+      long powExp = (i & 1) == 0 ? 4096L : 20L;
+      Con powD = BigNatOps.integerPowIntDirect(f, twoIS, powExp);
+      if (powD == null) {
+        throw new IllegalStateException("warmup integerPowIntDirect refused at round " + i);
+      }
+      if ((i & 15) == 0) {
+        if (!BigNatOps.integerPowInt(f, twoIS, powExp, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], powD)) {
+          throw new IllegalStateException("warmup integerPowIntDirect mismatch at round " + i);
+        }
+        checksum += BigNatOps.integerShowLength(powD);
+      }
+      checksum += powD.info.tag;
+      if (BigNatOps.integerPowIntDirect(f, twoIS, -1L) != null
+          || BigNatOps.integerPowInt(f, twoIS, -1L, infoIS, infoIP, infoIN)) {
+        throw new IllegalStateException("warmup integerPowInt negative exponent answered at " + i);
+      }
+      Con n = ints[(i + 2) & 7];
       long len = BigNatOps.integerShowLength(n);
       if (len <= 0) {
         throw new IllegalStateException("warmup show length failed at round " + i);
       }
       checksum += len;
       checksum += BigNatOps.foldShowBytes(n, 0L, (acc, v) -> acc * 131 + v);
+      // W28F: 65-limb show training (decimalBytesBase + divQuot1e19 over
+      // bigIP2, 3000 calls at 12000 rounds) alongside the ring show leg
+      // above, so the >= 32-limb show profile matches the < 32-limb one.
+      if ((i & 3) == 0) {
+        checksum += BigNatOps.foldShowBytes(bigIP2, 0L, (acc, v) -> acc * 131 + v);
+        checksum += BigNatOps.integerShowLength(bigIP2);
+      }
       // W28F: lightweight direct BigInteger training on small shapes every
       // trip (pushes multiply/divide/toString past the C2 threshold with
       // sub-microsecond allocs), plus 64-limb crossover training every
@@ -300,8 +342,8 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup IS*IS overflow mismatch");
       }
       checksum += mulOvfD.info.tag + BigNatOps.integerShowLength(mulOvfD);
-      Object qa = ints[i & 3];
-      Object qb = ints[(i + 2) & 3];
+      Object qa = ints[i & 7];
+      Object qb = ints[(i + 2) & 7];
       Con quotD = BigNatOps.integerQuotDirect(f, qa, qb);
       Con remD = BigNatOps.integerRemDirect(f, qa, qb);
       Con modD2 = BigNatOps.integerModDirect(f, qa, qb);

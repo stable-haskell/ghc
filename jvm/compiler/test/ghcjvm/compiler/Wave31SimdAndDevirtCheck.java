@@ -104,10 +104,12 @@ public final class Wave31SimdAndDevirtCheck {
     try {
       pillar1PureRec();
       pillar1Regression();
+      pillar1TileEligibility();
       pillar2Simd();
       pillar2Regression();
       pillar3HigherOrder();
       pillar3Regression();
+      pillar3TwoCapture();
     } catch (Throwable t) {
       t.printStackTrace(System.out);
       failures.add("threw: " + t);
@@ -868,6 +870,113 @@ public final class Wave31SimdAndDevirtCheck {
           new long[] {1000}, new Object[0], 1 << 20, 1 << 20);
       check(f.w[0] == 500500L, "w31 P1-5: nested recursion exact (got=" + f.w[0] + ")");
     }
+  }
+
+  // --------------------------------- W28F: tile-eligibility gates
+
+  /**
+   * W28F: {@code goFus}: {@code fusionKernel}-shaped counted loop with 6
+   * arithmetic primops per step ({@code (i+a)*33+b} accumulation over a
+   * 5-word state). {@code TilePlan} must refuse (no 1024-copy duplication
+   * past HotSpot C2's inlining sweet spot), while the 3-primop tail-sum
+   * loop stays tiled.
+   */
+  private static Bind fusionShapedBind(String module, String name) {
+    Ident self = gid(module, name);
+    Ident acc = lid("q1acc");
+    Ident idx = lid("q1i");
+    Ident a = lid("q1a");
+    Ident b = lid("q1b");
+    Ident lim = lid("q1lim");
+    Ident t1 = lid("q1t1");
+    Ident t2 = lid("q1t2");
+    Ident t3 = lid("q1t3");
+    Ident a1 = lid("q1a1");
+    Ident i1 = lid("q1i1");
+    Ident c = lid("q1c");
+    Expr rec = new App(self, List.of(new VarArg(a1), new VarArg(i1), new VarArg(a),
+        new VarArg(b), new VarArg(lim)));
+    Expr idxStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(idx), new LitArg(intLit("1"))), INT, null),
+        localBinder(i1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(t3)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), idxStep)));
+    Expr mulStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(t2), new VarArg(b)), INT, null),
+        localBinder(t3, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr sclStep = new CaseE(
+        new OpE(primop("*#"), List.of(new VarArg(t1), new LitArg(intLit("33"))), INT, null),
+        localBinder(t2, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), mulStep)));
+    Expr addStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(idx), new VarArg(a)), INT, null),
+        localBinder(t1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), sclStep)));
+    Expr body = new CaseE(
+        new OpE(primop("<=#"), List.of(new VarArg(idx), new VarArg(lim)), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), addStep),
+            new Alt("default", null, null, List.of(), new App(acc, List.of()))));
+    return fun(self,
+        List.of(localBinder(acc, INT), localBinder(idx, INT), localBinder(a, INT),
+            localBinder(b, INT), localBinder(lim, INT)),
+        INT, body);
+  }
+
+  /** Driver {@code goF lo hi = case goFus 0 lo 5 7 hi of r -> r}. */
+  private static Bind fusionDriverBind(String module, String goName, String target) {
+    Ident go = gid(module, goName);
+    Ident tgt = gid(module, target);
+    Ident lo = lid("q1dlo");
+    Ident hi = lid("q1dhi");
+    Ident r = lid("q1dr");
+    Expr body = new CaseE(new App(tgt,
+        List.of(new LitArg(intLit("0")), new VarArg(lo), new LitArg(intLit("5")),
+            new LitArg(intLit("7")), new VarArg(hi))),
+        localBinder(r, INT), primInt(), List.of(new Alt("default", null, null, List.of(),
+            new App(r, List.of()))));
+    return fun(go, List.of(localBinder(lo, INT), localBinder(hi, INT)), INT, body);
+  }
+
+  private static long fusionOracle(long lo, long hi) {
+    long acc = 0;
+    for (long i = lo; i <= hi; i++) {
+      acc += (i + 5) * 33 + 7;
+    }
+    return acc;
+  }
+
+  private static void pillar1TileEligibility() throws Exception {
+    // Control: the 3-primop tail-sum loop stays tiled.
+    PureWorkerLowering.resetTiledLoopCount();
+    Compiled cSum = compileDoc(docOf(M1, List.of(sumToBind(), goSumBind()), Map.of()));
+    check(PureWorkerLowering.tiledLoopCount() == 1,
+        "w28f: tail-sum stays tiled (tiles=" + PureWorkerLowering.tiledLoopCount() + ")");
+    // Fusion-shaped multi-op loop: admitted to $pureRec but NOT tiled.
+    String m = "M31T";
+    PureWorkerLowering.resetTiledLoopCount();
+    Compiled cFus =
+        compileDoc(docOf(m, List.of(fusionShapedBind(m, "goFus"), fusionDriverBind(m, "goF", "goFus")),
+            Map.of()));
+    checkLoader(cFus, "w28f fusion-shaped module");
+    check(PureWorkerLowering.tiledLoopCount() == 0,
+        "w28f: fusionKernel-shaped multi-op loop refuses TilePlan (tiles="
+            + PureWorkerLowering.tiledLoopCount() + ")");
+    for (long[] t : new long[][] {{1, 50}, {0, 0}, {5, 5}}) {
+      Fiber f = runEntry(cFus, m, "goF", 2, List.of("int", "int"), List.of("int"),
+          new long[] {t[0], t[1]}, new Object[0], 1 << 20, 1 << 20);
+      check(f.w[0] == fusionOracle(t[0], t[1]),
+          "w28f: untiled fusion-shaped loop exact [" + t[0] + "," + t[1] + "] (got=" + f.w[0]
+              + " want=" + fusionOracle(t[0], t[1]) + ")");
+    }
+    // The control module still runs exactly (no collateral from the gates).
+    Fiber g = runEntry(cSum, M1, "goSum", 2, List.of("int", "int"), List.of("int"),
+        new long[] {1, 1000}, new Object[0], 1 << 20, 1 << 20);
+    check(g.w[0] == sumOracle(1, 1000), "w28f: tiled tail-sum stays exact (got=" + g.w[0] + ")");
   }
 
   private static Expr accStepAfter(Ident n1, Ident n, Ident a1, Ident acc, Expr rec) {
@@ -2196,5 +2305,290 @@ public final class Wave31SimdAndDevirtCheck {
     check(v4.direct().getOrDefault(gid("M31H", "foldW").key(),
         JvmDirectWorkerLowering.Verdict.NONE).jvmDirect(),
         "w31 M4: clean foldW stays admitted next to refused workers");
+  }
+
+  // --------------------------------- W28F: 2-capture Pap devirtualization
+
+  /** {@code f a b x = (x + a) * 33 + b} (non-recursive, arity 3). */
+  private static Bind f3Bind() {
+    Ident self = gid("M31P", "f");
+    Ident a = lid("p2a");
+    Ident b = lid("p2b");
+    Ident x = lid("p2x");
+    Ident t1 = lid("p2t1");
+    Ident t2 = lid("p2t2");
+    Ident r = lid("p2r");
+    Expr done = new App(r, List.of());
+    Expr addB = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(t2), new VarArg(b)), INT, null),
+        localBinder(r, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), done)));
+    Expr mul = new CaseE(
+        new OpE(primop("*#"), List.of(new VarArg(t1), new LitArg(intLit("33"))), INT, null),
+        localBinder(t2, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), addB)));
+    Expr addA = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(a)), INT, null),
+        localBinder(t1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), mul)));
+    return fun(self,
+        List.of(localBinder(a, INT), localBinder(b, INT), localBinder(x, INT)), INT, addA);
+  }
+
+  /** {@code goF n acc}: per-step {@code f 7 11 k} call admits {@code f} as a helper. */
+  private static Bind goFBind() {
+    Ident self = gid("M31P", "goF");
+    Ident f = gid("M31P", "f");
+    Ident n = lid("p2n");
+    Ident acc = lid("p2acc");
+    Ident c = lid("p2c");
+    Ident n1 = lid("p2n1");
+    Ident t = lid("p2t");
+    Ident a1 = lid("p2a1");
+    Expr rec = new App(self, List.of(new VarArg(n1), new VarArg(a1)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(t)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr tStep = new CaseE(
+        new App(f, List.of(new LitArg(intLit("7")), new LitArg(intLit("11")), new VarArg(n))),
+        localBinder(t, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr nStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), tStep)));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+            new Alt("default", null, null, List.of(), nStep)));
+    return fun(self, List.of(localBinder(n, INT), localBinder(acc, INT)), INT, body);
+  }
+
+  /** {@code applyPAP g x = g x} (non-recursive replay-safe HO boundary). */
+  private static Bind applyPAPBind() {
+    Ident self = gid("M31P", "applyPAP");
+    Ident g = lid("p2g");
+    Ident x = lid("p2xq");
+    return fun(self, List.of(localBinder(g, LIFTED), localBinder(x, INT)), INT,
+        new App(g, List.of(new VarArg(x))));
+  }
+
+  /** {@code goOpaque f n acc}: opaque kernel applying {@code f} behind {@code applyPAP}. */
+  private static Bind goOpaqueBind() {
+    Ident self = gid("M31P", "goOpaque");
+    Ident ap = gid("M31P", "applyPAP");
+    Ident f = lid("p2of");
+    Ident n = lid("p2on");
+    Ident acc = lid("p2oacc");
+    Ident c = lid("p2oc");
+    Ident n1 = lid("p2on1");
+    Ident t = lid("p2ot");
+    Ident a1 = lid("p2oa1");
+    Expr rec = new App(self, List.of(new VarArg(f), new VarArg(n1), new VarArg(a1)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(t)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr tStep = new CaseE(
+        new App(ap, List.of(new VarArg(f), new VarArg(n))),
+        localBinder(t, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr nStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), tStep)));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+            new Alt("default", null, null, List.of(), nStep)));
+    return fun(self,
+        List.of(localBinder(f, LIFTED), localBinder(n, INT), localBinder(acc, INT)), INT, body);
+  }
+
+  /** {@code sel3 a b c = c} (non-recursive, 3 refs). */
+  private static Bind sel3Bind() {
+    Ident self = gid("M31P", "sel3");
+    Ident a = lid("p2sa");
+    Ident b = lid("p2sb");
+    Ident c = lid("p2sc");
+    return fun(self,
+        List.of(localBinder(a, LIFTED), localBinder(b, LIFTED), localBinder(c, LIFTED)),
+        LIFTED, new App(c, List.of()));
+  }
+
+  /** {@code goS f x y}: recurse down {@code x}, select via {@code sel3} at Nil. */
+  private static Bind goSBind(Ctors3 ct) {
+    Ident self = gid("M31P", "goS");
+    Ident sel = gid("M31P", "sel3");
+    Ident f = lid("p2sf");
+    Ident x = lid("p2sx");
+    Ident y = lid("p2sy");
+    Ident b = lid("p2sb2");
+    Ident h = lid("p2sh");
+    Ident t = lid("p2st");
+    Expr body = new CaseE(new App(x, List.of()), localBinder(b, LIFTED), alg(),
+        List.of(
+            new Alt("data", ct.nil(), null, List.of(),
+                new App(sel, List.of(new VarArg(f), new VarArg(x), new VarArg(y)))),
+            new Alt("data", ct.cons(), null,
+                List.of(localBinder(h, INT), localBinder(t, LIFTED)),
+                new App(self, List.of(new VarArg(f), new VarArg(t), new VarArg(y))))));
+    return fun(self,
+        List.of(localBinder(f, LIFTED), localBinder(x, LIFTED), localBinder(y, LIFTED)),
+        LIFTED, body);
+  }
+
+  /** {@code mh w r x = x +# w} (non-recursive, mixed 2-word/1-ref formals). */
+  private static Bind mhBind() {
+    Ident self = gid("M31P", "mh");
+    Ident w = lid("p2mw");
+    Ident r = lid("p2mr");
+    Ident x = lid("p2mx");
+    Ident res = lid("p2mres");
+    Expr body = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(x), new VarArg(w)), INT, null),
+        localBinder(res, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), new App(res, List.of()))));
+    return fun(self,
+        List.of(localBinder(w, INT), localBinder(r, LIFTED), localBinder(x, INT)), INT, body);
+  }
+
+  /** {@code goM box n acc}: per-step {@code mh 5 box k} call admits {@code mh}. */
+  private static Bind goMBind() {
+    Ident self = gid("M31P", "goM");
+    Ident mh = gid("M31P", "mh");
+    Ident box = lid("p2mb");
+    Ident n = lid("p2mn");
+    Ident acc = lid("p2macc");
+    Ident c = lid("p2mc");
+    Ident n1 = lid("p2mn1");
+    Ident t = lid("p2mt");
+    Ident a1 = lid("p2ma1");
+    Expr rec = new App(self, List.of(new VarArg(box), new VarArg(n1), new VarArg(a1)));
+    Expr accStep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(t)), INT, null),
+        localBinder(a1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    Expr tStep = new CaseE(
+        new App(mh, List.of(new LitArg(intLit("5")), new VarArg(box), new VarArg(n))),
+        localBinder(t, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), accStep)));
+    Expr nStep = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))), INT, null),
+        localBinder(n1, INT), primInt(),
+        List.of(new Alt("default", null, null, List.of(), tStep)));
+    Expr body = new CaseE(
+        new OpE(primop("==#"), List.of(new VarArg(n), new LitArg(intLit("0"))), INT, null),
+        localBinder(c, INT), primInt(),
+        List.of(new Alt("lit", null, intLit("1"), List.of(), new App(acc, List.of())),
+            new Alt("default", null, null, List.of(), nStep)));
+    return fun(self,
+        List.of(localBinder(box, LIFTED), localBinder(n, INT), localBinder(acc, INT)), INT, body);
+  }
+
+  private static long f3Oracle(long a, long b, long x) {
+    return (x + a) * 33 + b;
+  }
+
+  private static long goFOracle(long n) {
+    long acc = 0;
+    for (long k = 1; k <= n; k++) {
+      acc += f3Oracle(7, 11, k);
+    }
+    return acc;
+  }
+
+  private static long goMOracle(long n) {
+    long acc = 0;
+    for (long k = 1; k <= n; k++) {
+      acc += k + 5;
+    }
+    return acc;
+  }
+
+  private static void pillar3TwoCapture() throws Exception {
+    Ctors3 ct = ctors3();
+    List<Bind> binds = new ArrayList<>();
+    binds.add(f3Bind());
+    binds.add(goFBind());
+    binds.add(applyPAPBind());
+    binds.add(goOpaqueBind());
+    binds.add(sel3Bind());
+    binds.add(goSBind(ct));
+    binds.add(mhBind());
+    binds.add(goMBind());
+    Compiled cP = compileDoc(docOf("M31P", binds, ct.table()));
+    checkLoader(cP, "w28f 2-capture Pap module");
+
+    // --- W2: f a b applied to x (the higher-order-pap opaque-pap shape).
+    Info fInfo = linkEntry(cP, "M31P", "f", 3,
+        List.of("int", "int", "int"), List.of("int"));
+    Pap papF1 = new Pap.W2(fInfo, 7L, 11L, 1);
+    Pap papF2 = new Pap.W2(fInfo, 1L, 2L, 1);
+    Object hF1 = JvmDirectSupport.resolveHo(papF1, 1, 0, true);
+    Object hF2 = JvmDirectSupport.resolveHo(papF2, 1, 0, true);
+    check(hF1 != null && hF2 != null, "w28f: 2-capture Pap.W2 (f a b) resolves");
+    check(hF1 != hF2, "w28f: distinct 2-capture Paps bind fresh targets");
+    if (hF1 != null && hF2 != null) {
+      Fiber fh = new Fiber(1 << 20, 1 << 20, false);
+      check(JvmDirectSupport.hoCallW(hF1, fh, 100, JvmDirectSupport.maxDepth()) == f3Oracle(7, 11, 100),
+          "w28f: (f 7 11) 100 exact via $jvmDirect");
+      check(JvmDirectSupport.hoCallW(hF2, fh, 100, JvmDirectSupport.maxDepth()) == f3Oracle(1, 2, 100),
+          "w28f: (f 1 2) 100 exact via $jvmDirect");
+      check(!fh.jvmDirectAbort,
+          "w28f: 2-capture HO calls commit with 0 fallback frames");
+    }
+    // End-to-end through the NOINLINE boundary: opaque kernel exact.
+    for (long n : new long[] {0, 7, 500}) {
+      Fiber g = runEntry(cP, "M31P", "goOpaque", 3, List.of("lifted", "int", "int"),
+          List.of("int"), new long[] {n, 0}, new Object[] {papF1}, 1 << 20, 1 << 20);
+      check(g.w[0] == goFOracle(n),
+          "w28f: opaque-pap kernel via applyPAP exact (n=" + n + " got=" + g.w[0] + ")");
+      Fiber d = runEntry(cP, "M31P", "goF", 2, List.of("int", "int"),
+          List.of("int"), new long[] {n, 0}, new Object[0], 1 << 20, 1 << 20);
+      check(d.w[0] == goFOracle(n),
+          "w28f: direct fusion kernel exact (n=" + n + " got=" + d.w[0] + ")");
+    }
+
+    // --- R2: two captured references over a 3-formal callee.
+    Info sel3Info = linkEntry(cP, "M31P", "sel3", 3,
+        List.of("lifted", "lifted", "lifted"), List.of("lifted"));
+    Object cellB1 = consV(301, nilV());
+    Object cellB2 = consV(302, nilV());
+    Object yVal = consV(303, nilV());
+    Pap papR2 = new Pap.R2(sel3Info, cellB1, cellB2, 1);
+    Object hR2 = JvmDirectSupport.resolveHo(papR2, 0, 1, false);
+    check(hR2 != null, "w28f: 2-capture Pap.R2 resolves");
+    if (hR2 != null) {
+      Fiber fr = new Fiber(1 << 20, 1 << 20, false);
+      check(JvmDirectSupport.hoCallR(hR2, fr, yVal, JvmDirectSupport.maxDepth()) == yVal,
+          "w28f: 2-capture ref Pap applies exactly");
+      check(!fr.jvmDirectAbort, "w28f: 2-capture ref call commits with 0 fallback frames");
+    }
+    Object yBox = nilV();
+    Fiber gs = runEntry(cP, "M31P", "goS", 3,
+        List.of("lifted", "lifted", "lifted"), List.of("lifted"),
+        new long[0], new Object[] {nilV(), listV(1, 3), yBox}, 1 << 20, 1 << 20);
+    check(gs.r[0] == yBox, "w28f: 3-formal ref worker selects exactly via $jvmDirect");
+
+    // --- W1R1: mixed word/ref captures over a mixed-formal callee.
+    Info mhInfo = linkEntry(cP, "M31P", "mh", 3,
+        List.of("int", "lifted", "int"), List.of("int"));
+    Pap papM = new Pap.W1R1(mhInfo, 5L, nilV(), new byte[] {Abi.REP_INT, Abi.REP_REF}, 1);
+    Object hM = JvmDirectSupport.resolveHo(papM, 1, 0, true);
+    check(hM != null, "w28f: mixed Pap.W1R1 resolves");
+    if (hM != null) {
+      Fiber fm = new Fiber(1 << 20, 1 << 20, false);
+      check(JvmDirectSupport.hoCallW(hM, fm, 41, JvmDirectSupport.maxDepth()) == 46,
+          "w28f: mixed-capture Pap applies exactly");
+      check(!fm.jvmDirectAbort, "w28f: mixed-capture call commits with 0 fallback frames");
+    }
+    Fiber gm = runEntry(cP, "M31P", "goM", 3, List.of("lifted", "int", "int"),
+        List.of("int"), new long[] {50, 0}, new Object[] {nilV()}, 1 << 20, 1 << 20);
+    check(gm.w[0] == goMOracle(50),
+        "w28f: mixed-formal driver exact (got=" + gm.w[0] + ")");
   }
 }

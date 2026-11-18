@@ -3620,6 +3620,106 @@ final class PureWorkerLowering {
    */
   static final int TILE_MAX_AST_NODES = 128;
 
+  /** W28F: maximum CaseE/OpE nodes for a tileable loop body. */
+  static final int TILE_MAX_CASE_OP_NODES = 10;
+
+  /** W28F: maximum arithmetic primops for a tileable loop body. */
+  static final int TILE_MAX_ARITH_PRIMOPS = 5;
+
+  /**
+   * W28F: true when the loop body holds any {@code *Array#}/{@code *Addr#}
+   * primop (SWAR loops from CountedArrayLoopPass already process 64-bit
+   * words; tiling them doubles bytecode and breaks C2 SWAR unrolling).
+   */
+  static boolean containsArrayAddrPrimop(Expr e) {
+    if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())
+        && op.op().name() != null
+        && (op.op().name().contains("Array#") || op.op().name().contains("Addr#"))) {
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && containsArrayAddrPrimop(c.body())) {
+          return true;
+        }
+      }
+      return containsArrayAddrPrimop(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (containsArrayAddrPrimop(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsArrayAddrPrimop(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return containsArrayAddrPrimop(t.body());
+    }
+    return false;
+  }
+
+  /** W28F: CaseE/OpE node and arithmetic-primop counts over a body. */
+  private record TileCounts(int caseOp, int arith) {}
+
+  private static TileCounts countTileNodes(Expr e) {
+    if (e instanceof TickE t) {
+      return countTileNodes(t.body());
+    }
+    if (e instanceof LetE l) {
+      int c = 0;
+      int a = 0;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          TileCounts k = countTileNodes(cl.body());
+          c += k.caseOp();
+          a += k.arith();
+        }
+      }
+      TileCounts k = countTileNodes(l.body());
+      return new TileCounts(c + k.caseOp(), a + k.arith());
+    }
+    if (e instanceof CaseE c) {
+      int cN = 1;
+      int aN = 0;
+      TileCounts s = countTileNodes(c.scrut());
+      cN += s.caseOp();
+      aN += s.arith();
+      for (Alt al : c.alts()) {
+        TileCounts k = countTileNodes(al.rhs());
+        cN += k.caseOp();
+        aN += k.arith();
+      }
+      return new TileCounts(cN, aN);
+    }
+    if (e instanceof OpE op) {
+      int aN = (op.op() != null && "primop".equals(op.op().k())) ? 1 : 0;
+      int cN = 1;
+      if (op.args() != null) {
+        for (Arg arg : op.args()) {
+          if (arg instanceof VarArg) {
+            continue;
+          }
+        }
+      }
+      return new TileCounts(cN, aN);
+    }
+    return new TileCounts(0, 0);
+  }
+
+  /**
+   * W28F: true when the loop body exceeds the small vectorizable counted-loop
+   * budget (genuinely small scalar loops tile; multi-multiply fusionKernel
+   * bodies stay on the lean single-copy {@code $pureRec} loop).
+   */
+  static boolean tileBodyTooComplex(Expr e) {
+    TileCounts k = countTileNodes(e);
+    return k.caseOp() > TILE_MAX_CASE_OP_NODES || k.arith() > TILE_MAX_ARITH_PRIMOPS;
+  }
+
   /** W31: count expression nodes (apps, ops, cases, lets, leaves). */
   static int astSize(Expr e) {
     if (e instanceof TickE t) {
@@ -3666,6 +3766,17 @@ final class PureWorkerLowering {
     // matching work so emission can never push a method past
     // HugeMethodLimit or the 64 KiB limit.
     if (astSize(cl.body()) > TILE_MAX_AST_NODES) {
+      return null;
+    }
+    // W28F: refuse strip-mining on SWAR/array loops (CountedArrayLoopPass
+    // already unrolled 8-byte word loops at 0.46x native; tiling doubles
+    // method bytecode and breaks C2 SWAR unrolling) and on complex
+    // multi-multiply loop bodies (fusionKernel (x+a)*33+b with 9+ ops;
+    // keep tail-sum at 0.13x while leaving the lean $pureRec loop).
+    if (containsArrayAddrPrimop(cl.body())) {
+      return null;
+    }
+    if (tileBodyTooComplex(cl.body())) {
       return null;
     }
     Expr body = cl.body();

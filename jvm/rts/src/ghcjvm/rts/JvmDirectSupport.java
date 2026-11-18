@@ -400,10 +400,23 @@ public final class JvmDirectSupport {
   public static final class HoTarget {
     final MethodHandle mh;
     final boolean wordResult;
+    final long capW0;
+    final long capW1;
+    final Object capR0;
+    final Object capR1;
 
     HoTarget(MethodHandle mh, boolean wordResult) {
+      this(mh, wordResult, 0L, 0L, null, null);
+    }
+
+    HoTarget(MethodHandle mh, boolean wordResult,
+        long capW0, long capW1, Object capR0, Object capR1) {
       this.mh = mh;
       this.wordResult = wordResult;
+      this.capW0 = capW0;
+      this.capW1 = capW1;
+      this.capR0 = capR0;
+      this.capR1 = capR1;
     }
   }
 
@@ -452,14 +465,17 @@ public final class JvmDirectSupport {
    *   carry their prefix captures, which fill the callee's leading
    *   formals). A bare {@link Code} value carries no entry label and never
    *   resolves.</li>
-   *   <li>At most one prefix capture is supported (zero-capture top-level
-   *   functions and dictionary methods, single-capture sections); wider
-   *   prefixes refuse.</li>
-   *   <li>Only helper-backed lane shapes resolve ({@code (W)/(WW) -> long},
-   *   {@code (R)/(RR) -> Object}, matching {@link #hoCallW}, {@link
-   *   #hoCallWW}, {@link #hoCallR}, and {@link #hoCallRR}); every other
-   *   mix misses, so the caller bounces instead of failing an
-   *   invocation.</li>
+   *   <li>At most two prefix captures are supported (zero-capture top-level
+   *   functions and dictionary methods, single-capture sections, and
+   *   two-capture PAPs such as {@code f a b} with arity 3: {@link Pap.W2},
+   *   {@link Pap.R2}, {@link Pap.W1R1} plus general {@link Pap} shapes with
+   *   {@code capturedWords + capturedRefs <= 2}); wider prefixes refuse.</li>
+   *   <li>Only helper-backed remaining-call shapes resolve ({@code (W)/(WW)
+   *   -> long}, {@code (R)/(RR) -> Object}, matching {@link #hoCallW}, {@link
+   *   #hoCallWW}, {@link #hoCallR}, and {@link #hoCallRR}); the total worker
+   *   type stays lane-exact ({@code (Fiber, longs..., Objects..., int)} with
+   *   captures preceding call arguments. Any other remaining mix misses, so
+   *   the caller bounces instead of failing an invocation.</li>
    *   <li>The worker is located by exact name ({@code "b" + fun.label +
    *   "$jvmDirect"}) on the runtime class of {@code fun.code}, and its
    *   type must equal the expected lane-exact {@link MethodType}; overload
@@ -496,7 +512,7 @@ public final class JvmDirectSupport {
     // spin forever).
     int words = pap.wordCount();
     int refs = pap.refCount();
-    if (words < 0 || refs < 0 || words + refs > 1) {
+    if (words < 0 || refs < 0 || words + refs > 2) {
       return null;
     }
     // M3: the call must saturate the callee's FULL STG arity (captures plus
@@ -515,21 +531,22 @@ public final class JvmDirectSupport {
     }
     int totalWords = words + nWords;
     int totalRefs = refs + nRefs;
-    if (totalWords + totalRefs < 1 || totalWords + totalRefs > 3) {
+    if (totalWords + totalRefs < 1 || totalWords + totalRefs > 4) {
       return null;
     }
-    // Wave 31: only helper-backed lane shapes resolve (exactly the
-    // signatures the generated $jvmDirect call sites can invoke: single
-    // and double word/ref lanes over the matching result lane). Any other
-    // mix (word/ref hybrids, triples) misses, so the caller takes the
-    // shared explicit-stack fallback with exact semantics instead of
+    // W28F: the REMAINING call shape (after prefix captures) must be
+    // helper-backed (single/double word/ref lanes over the matching result
+    // lane); the total worker type may be mixed (e.g. W1R1 captures plus a
+    // word call arg). Any other remaining mix misses, so the caller takes
+    // the shared explicit-stack fallback with exact semantics instead of
     // failing a reflective invocation.
     if (wordResult
-        ? !(totalRefs == 0 && (totalWords == 1 || totalWords == 2))
-        : !(totalWords == 0 && (totalRefs == 1 || totalRefs == 2))) {
+        ? !(nRefs == 0 && (nWords == 1 || nWords == 2))
+        : !(nWords == 0 && (nRefs == 1 || nRefs == 2))) {
       return null;
     }
-    MethodType mt = hoMethodType(totalWords, totalRefs, wordResult);
+    byte[] capReps = pap.argReps();
+    MethodType mt = hoMethodType(capReps, words, refs, nWords, nRefs, wordResult);
     if (mt == null) {
       return null;
     }
@@ -554,33 +571,80 @@ public final class JvmDirectSupport {
     // throwing into generated code.
     try {
       MethodHandle mh = entry.mh().bindTo(fun.code);
-      if (words == 1) {
-        mh = MethodHandles.insertArguments(mh, 1, pap.wordAt(0));
-      } else if (refs == 1) {
-        mh = MethodHandles.insertArguments(mh, 1, pap.refAt(0));
+      long capW0 = 0L;
+      long capW1 = 0L;
+      Object capR0 = null;
+      Object capR1 = null;
+      if (capReps.length > 0) {
+        Object[] caps = new Object[capReps.length];
+        int wi = 0;
+        int ri = 0;
+        for (int i = 0; i < capReps.length; i++) {
+          if (capReps[i] == Abi.REP_REF) {
+            Object rv = pap.refAt(ri);
+            caps[i] = rv;
+            if (ri == 0) {
+              capR0 = rv;
+            } else {
+              capR1 = rv;
+            }
+            ri++;
+          } else {
+            long wv = pap.wordAt(wi);
+            caps[i] = wv;
+            if (wi == 0) {
+              capW0 = wv;
+            } else {
+              capW1 = wv;
+            }
+            wi++;
+          }
+        }
+        mh = MethodHandles.insertArguments(mh, 1, caps);
       }
-      return new HoTarget(mh, wordResult);
+      return new HoTarget(mh, wordResult, capW0, capW1, capR0, capR1);
     } catch (RuntimeException e) {
       return null;
     }
   }
 
   /**
-   * Wave 31: lane-exact worker type for a (captures + args) shape: {@code
-   * (Fiber, longs..., Objects..., int) -> long/Object}. Captures precede
-   * call arguments (left-to-right application fills leading formals), so
-   * the single capture (if any) is parameter 1. Only {@code long} and
-   * {@code Object} lanes are supported (the {@code $jvmDirect} word/ref
-   * contract); anything else returns {@code null} and the caller bounces.
+   * Wave 31 / W28F: lane-exact worker type for a (captures + args) shape in
+   * formal order: {@code (Fiber, capturesInOrder..., callArgsInOrder..., int)
+   * -> long/Object}. Only {@code long} ({@code REP_INT}/{@code REP_WORD}) and
+   * {@code Object} ({@code REP_REF}) lanes are supported; anything else returns
+   * {@code null} and the caller bounces.
    */
-  private static MethodType hoMethodType(int totalWords, int totalRefs, boolean wordResult) {
-    Class<?>[] params = new Class<?>[2 + totalWords + totalRefs];
-    params[0] = Fiber.class;
-    for (int i = 0; i < totalWords; i++) {
-      params[1 + i] = long.class;
+  private static MethodType hoMethodType(
+      byte[] capReps, int words, int refs, int nWords, int nRefs, boolean wordResult) {
+    if (capReps == null || capReps.length != words + refs) {
+      return null;
     }
-    for (int i = 0; i < totalRefs; i++) {
-      params[1 + totalWords + i] = Object.class;
+    Class<?>[] params = new Class<?>[2 + capReps.length + nWords + nRefs];
+    params[0] = Fiber.class;
+    int seenW = 0;
+    int seenR = 0;
+    for (int i = 0; i < capReps.length; i++) {
+      byte r = capReps[i];
+      if (r == Abi.REP_REF) {
+        params[1 + i] = Object.class;
+        seenR++;
+      } else if (r == Abi.REP_INT || r == Abi.REP_WORD) {
+        params[1 + i] = long.class;
+        seenW++;
+      } else {
+        return null;
+      }
+    }
+    if (seenW != words || seenR != refs) {
+      return null;
+    }
+    int base = 1 + capReps.length;
+    for (int i = 0; i < nWords; i++) {
+      params[base + i] = long.class;
+    }
+    for (int i = 0; i < nRefs; i++) {
+      params[base + nWords + i] = Object.class;
     }
     params[params.length - 1] = int.class;
     try {
