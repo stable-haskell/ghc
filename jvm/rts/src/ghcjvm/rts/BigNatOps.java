@@ -9151,16 +9151,40 @@ public final class BigNatOps {
     if (eff == 0) {
       return new byte[]{(byte) '0'};
     }
-    // W28F: divide-and-conquer for >= 20 limbs (the 65-limb showKernel):
-    // split by powers of 10^19 into a variable-width top plus fixed-width
-    // zero-padded blocks instead of one serial 2145-step dependency chain.
-    if (eff >= 20) {
+    // W28F: divide-and-conquer for >= 128 limbs (at < 128 limbs, 4-pass
+    // register-pipelined Barrett divQuot1e19 beats Knuth-D quotRemMag).
+    if (eff >= 128) {
       return decimalBytesDC(mag, eff);
     }
     long[] w = Arrays.copyOf(mag, eff);
-    long[] chunks = new long[2 * eff + 2];
+    long[] chunks = new long[2 * eff + 4];
     int nc = 0;
     int top = eff;
+    while (top >= 4) {
+      long rem0 = 0L;
+      long rem1 = 0L;
+      long rem2 = 0L;
+      long rem3 = 0L;
+      for (int i = top - 1; i >= 0; i--) {
+        long limb = w[i];
+        long q0 = divQuot1e19(rem0, limb);
+        rem0 = limb - q0 * DEC_CHUNK;
+        long q1 = divQuot1e19(rem1, q0);
+        rem1 = q0 - q1 * DEC_CHUNK;
+        long q2 = divQuot1e19(rem2, q1);
+        rem2 = q1 - q2 * DEC_CHUNK;
+        long q3 = divQuot1e19(rem3, q2);
+        rem3 = q2 - q3 * DEC_CHUNK;
+        w[i] = q3;
+      }
+      chunks[nc++] = rem0;
+      chunks[nc++] = rem1;
+      chunks[nc++] = rem2;
+      chunks[nc++] = rem3;
+      while (top > 0 && w[top - 1] == 0L) {
+        top--;
+      }
+    }
     while (top > 0) {
       long rem = 0L;
       for (int i = top - 1; i >= 0; i--) {

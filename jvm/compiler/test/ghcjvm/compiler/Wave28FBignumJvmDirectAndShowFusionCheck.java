@@ -274,6 +274,10 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     String post = Writer.write(opt);
     check(post.contains("sff_show_loop"), "w28f.fused-show-loop-present");
     check(post.contains("integerToStringBytes"), "w28f.fused-show-scans-bytes");
+    Long boxThunkFold = ctx.statsFor("peephole-licm").counters().get("rewrote/box-thunk-fold");
+    System.out.println("info w28f.box-thunk-fold=" + boxThunkFold);
+    check(boxThunkFold != null && boxThunkFold >= 1, "w28f.box-thunk-fold-fires-on-real");
+    check(!post.contains("\"lvl45\""), "w28f.lvl45-thunk-eliminated");
   }
 
   // ------------------------------------------------- Codegen + Loader proof

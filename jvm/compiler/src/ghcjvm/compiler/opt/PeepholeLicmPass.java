@@ -2,6 +2,7 @@
 package ghcjvm.compiler.opt;
 
 import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
 import ghcjvm.compiler.Jstg.App;
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
@@ -18,6 +19,7 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -112,6 +114,9 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private record ConInfo(Ident con, List<Arg> args) {}
 
+  private record BoxPrimThunk(
+      Ident srcVar, Ident con, OpE op, String xKey, AltType primAltType) {}
+
   private Bind rewriteTopBind(OptCtx ctx, Bind b) {
     if (b.rhs() instanceof Closure c) {
       Expr body = rewriteExpr(ctx, c.body(), Map.of(), 0);
@@ -132,12 +137,18 @@ public final class PeepholeLicmPass implements JstgPass {
   }
 
   private Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, ConInfo> env, int unswitchDepth) {
+    return rewriteExpr(ctx, e, env, Map.of(), unswitchDepth);
+  }
+
+  private Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, ConInfo> env,
+      Map<String, BoxPrimThunk> boxThunks, int unswitchDepth) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut(), env, unswitchDepth);
+      Expr scrut = rewriteExpr(ctx, c.scrut(), env, boxThunks, unswitchDepth);
       List<Alt> alts = new ArrayList<>();
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
-        Expr rhs = rewriteExpr(ctx, a.rhs(), envForAlt(env, c, scrut, a), unswitchDepth);
+        Expr rhs = rewriteExpr(ctx, a.rhs(), envForAlt(env, c, scrut, a),
+            boxThunksForAlt(boxThunks, c, a), unswitchDepth);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -145,12 +156,12 @@ public final class PeepholeLicmPass implements JstgPass {
             : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       CaseE rebuilt = changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
-      Expr folded = tryFoldCase(ctx, rebuilt, env);
+      Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
         return rebuilt;
       }
       for (int i = 0; i < 8 && folded instanceof CaseE fc; i++) {
-        Expr again = tryFoldCase(ctx, fc, env);
+        Expr again = tryFoldCase(ctx, fc, env, boxThunks);
         if (again == null) {
           break;
         }
@@ -164,30 +175,38 @@ public final class PeepholeLicmPass implements JstgPass {
       if (l.rec() && l.binds().size() == 1) {
         Expr hoisted = tryHoistLoopHeaderCase(ctx, l);
         if (hoisted != null) {
-          return rewriteExpr(ctx, hoisted, env, unswitchDepth);
+          return rewriteExpr(ctx, hoisted, env, boxThunks, unswitchDepth);
         }
       }
 
       Map<String, ConInfo> inner = new HashMap<>(env);
+      Map<String, BoxPrimThunk> innerBox = new HashMap<>(boxThunks);
       Set<String> letBoundKeys = new HashSet<>();
       for (Bind b : l.binds()) {
         String bk = b.binder().id().key();
         letBoundKeys.add(bk);
         killShadowed(inner, bk);
+        killShadowedBox(innerBox, bk);
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof ConRhs c) {
           if (!argsMentionAny(c.args(), letBoundKeys)) {
             inner.put(b.binder().id().key(), new ConInfo(c.con(), c.args()));
           }
+        } else if (!l.rec() && !l.noEscape()) {
+          BoxPrimThunk bt = matchBoxPrimThunk(b, letBoundKeys);
+          if (bt != null) {
+            innerBox.put(b.binder().id().key(), bt);
+          }
         }
       }
       Map<String, ConInfo> rhsEnv = l.rec() ? inner : env;
+      Map<String, BoxPrimThunk> rhsBox = l.rec() ? innerBox : boxThunks;
       List<Bind> binds = new ArrayList<>();
       for (Bind b : l.binds()) {
-        binds.add(rewriteBind(ctx, b, rhsEnv, unswitchDepth));
+        binds.add(rewriteBind(ctx, b, rhsEnv, rhsBox, unswitchDepth));
       }
-      Expr body = rewriteExpr(ctx, l.body(), inner, unswitchDepth);
+      Expr body = rewriteExpr(ctx, l.body(), inner, innerBox, unswitchDepth);
       List<Bind> pruned = pruneDead(ctx, binds, body, l.rec());
       if (pruned.isEmpty()) {
         return body;
@@ -222,7 +241,7 @@ public final class PeepholeLicmPass implements JstgPass {
       return rebuilt;
     }
     if (e instanceof TickE t) {
-      Expr body = rewriteExpr(ctx, t.body(), env, unswitchDepth);
+      Expr body = rewriteExpr(ctx, t.body(), env, boxThunks, unswitchDepth);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
@@ -262,6 +281,95 @@ public final class PeepholeLicmPass implements JstgPass {
     if (!env.isEmpty()) {
       env.entrySet().removeIf(e -> argsMentionBinder(e.getValue().args(), key));
     }
+  }
+
+  private static void killShadowedBox(Map<String, BoxPrimThunk> boxThunks, String key) {
+    if (boxThunks.isEmpty()) {
+      return;
+    }
+    boxThunks.remove(key);
+    if (!boxThunks.isEmpty()) {
+      boxThunks.entrySet().removeIf(e ->
+          e.getValue().srcVar().key().equals(key)
+              || argsMentionBinder(e.getValue().op().args(), key));
+    }
+  }
+
+  private static Map<String, BoxPrimThunk> boxThunksForAlt(
+      Map<String, BoxPrimThunk> boxThunks, CaseE c, Alt a) {
+    if (boxThunks.isEmpty()) {
+      return boxThunks;
+    }
+    Map<String, BoxPrimThunk> inner = new HashMap<>(boxThunks);
+    killShadowedBox(inner, c.binder().id().key());
+    for (Binder b : a.binders()) {
+      killShadowedBox(inner, b.id().key());
+    }
+    return inner;
+  }
+
+  private static boolean isTotalScalarBoxPrimop(String name) {
+    return switch (name) {
+      case "+#", "-#", "*#", "negateInt#", "xorI#", "andI#", "orI#",
+          "plusWord#", "minusWord#", "timesWord#", "xor#", "and#", "or#" -> true;
+      default -> false;
+    };
+  }
+
+  private static BoxPrimThunk matchBoxPrimThunk(Bind b, Set<String> letBoundKeys) {
+    if (!(b.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+      return null;
+    }
+    if (!"updatable".equals(cl.update()) && !"single-entry".equals(cl.update())) {
+      return null;
+    }
+    if (!(cl.body() instanceof CaseE oc) || !"alg".equals(oc.altType().t())
+        || !(oc.scrut() instanceof App sv) || !sv.args().isEmpty()
+        || letBoundKeys.contains(sv.fun().key()) || oc.alts().size() != 1) {
+      return null;
+    }
+    Alt da = oc.alts().get(0);
+    if (!"data".equals(da.c()) || da.con() == null || da.binders().size() != 1) {
+      return null;
+    }
+    Binder xB = da.binders().get(0);
+    if (xB.reps() == null || xB.reps().size() != 1
+        || xB.reps().get(0).isRef() || xB.reps().get(0).isVoid()) {
+      return null;
+    }
+    String xKey = xB.id().key();
+    String ocBinderKey = oc.binder().id().key();
+    if (!(da.rhs() instanceof CaseE pc) || !"prim".equals(pc.altType().t())
+        || pc.alts().size() != 1 || !"default".equals(pc.alts().get(0).c())
+        || !pc.alts().get(0).binders().isEmpty()
+        || !(pc.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
+        || !isTotalScalarBoxPrimop(op.op().name())) {
+      return null;
+    }
+    for (Arg oa : op.args()) {
+      if (oa instanceof LitArg) {
+        continue;
+      }
+      if (oa instanceof VarArg va) {
+        String vk = va.id().key();
+        if (vk.equals(xKey)) {
+          continue;
+        }
+        if (vk.equals(ocBinderKey) || letBoundKeys.contains(vk)) {
+          return null;
+        }
+        continue;
+      }
+      return null;
+    }
+    if (!(pc.alts().get(0).rhs() instanceof ConE ce)
+        || !ce.con().key().equals(da.con().key())
+        || ce.args().size() != 1
+        || !(ce.args().get(0) instanceof VarArg outV)
+        || !outV.id().key().equals(pc.binder().id().key())) {
+      return null;
+    }
+    return new BoxPrimThunk(sv.fun(), da.con(), op, xKey, pc.altType());
   }
 
   /**
@@ -311,11 +419,27 @@ public final class PeepholeLicmPass implements JstgPass {
     return inner;
   }
 
-  private Bind rewriteBind(OptCtx ctx, Bind b, Map<String, ConInfo> env, int unswitchDepth) {
+  private Bind rewriteBind(OptCtx ctx, Bind b, Map<String, ConInfo> env,
+      Map<String, BoxPrimThunk> boxThunks, int unswitchDepth) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), envWithoutArgs(env, c.args()), unswitchDepth);
+      Map<String, BoxPrimThunk> innerBox = boxThunks;
+      if (!boxThunks.isEmpty() && !c.args().isEmpty()) {
+        innerBox = new HashMap<>(boxThunks);
+        for (Binder a : c.args()) {
+          killShadowedBox(innerBox, a.id().key());
+        }
+      }
+      Expr body = rewriteExpr(ctx, c.body(), envWithoutArgs(env, c.args()),
+          innerBox, unswitchDepth);
       if (body != c.body()) {
-        return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+        Set<String> argKeys = argKeySet(c.args());
+        List<Ident> prunedFree = new ArrayList<>(c.free().size());
+        for (Ident f : c.free()) {
+          if (occursFree(body, f.key(), argKeys)) {
+            prunedFree.add(f);
+          }
+        }
+        return new Bind(b.binder(), new Closure(c.update(), c.ccs(), List.copyOf(prunedFree),
             c.args(), body, c.typeReps(), c.deadEnd()));
       }
     }
@@ -1154,12 +1278,49 @@ public final class PeepholeLicmPass implements JstgPass {
    * Fold a case over a known constructor. Returns the replacement
    * expression, or null when no fold applies.
    */
-  private Expr tryFoldCase(OptCtx ctx, CaseE c, Map<String, ConInfo> env) {
+  private Expr tryFoldCase(OptCtx ctx, CaseE c, Map<String, ConInfo> env,
+      Map<String, BoxPrimThunk> boxThunks) {
     if (!"alg".equals(c.altType().t())) {
       return null;
     }
     ConInfo known = resolveCon(c.scrut(), env);
     if (known == null) {
+      if (!boxThunks.isEmpty() && c.scrut() instanceof App sa && sa.args().isEmpty()) {
+        BoxPrimThunk bt = boxThunks.get(sa.fun().key());
+        if (bt != null) {
+          ConInfo srcKnown = resolveCon(new App(bt.srcVar(), List.of()), env);
+          if (srcKnown != null
+              && srcKnown.con().key().equals(bt.con().key())
+              && srcKnown.args().size() == 1) {
+            Alt hitAlt = null;
+            for (Alt a : c.alts()) {
+              if ("data".equals(a.c()) && a.con() != null
+                  && a.con().key().equals(bt.con().key())
+                  && a.binders().size() == 1) {
+                hitAlt = a;
+                break;
+              }
+            }
+            if (hitAlt != null
+                && !occursFree(hitAlt.rhs(), c.binder().id().key(), new HashSet<>())) {
+              List<Arg> newOpArgs = new ArrayList<>(bt.op().args().size());
+              for (Arg oa : bt.op().args()) {
+                if (oa instanceof VarArg va && va.id().key().equals(bt.xKey())) {
+                  newOpArgs.add(srcKnown.args().get(0));
+                } else {
+                  newOpArgs.add(oa);
+                }
+              }
+              ctx.recordMatch(NAME, "box-thunk-fold");
+              ctx.recordRewrite(NAME, "box-thunk-fold");
+              OpE newOp = new OpE(bt.op().op(), List.copyOf(newOpArgs),
+                  bt.op().resultReps(), bt.op().resultTycon());
+              return new CaseE(newOp, hitAlt.binders().get(0), bt.primAltType(),
+                  List.of(new Alt("default", null, null, List.of(), hitAlt.rhs())));
+            }
+          }
+        }
+      }
       return null;
     }
     ctx.recordMatch(NAME, "case-con-fold");
