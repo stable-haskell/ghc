@@ -39,6 +39,17 @@ import java.util.TreeSet;
 public final class TyConHasher {
   private TyConHasher() {}
 
+  // Pre-encoded ASCII domain tags: avoids re-encoding the tag string on
+  // every hasher construction. Byte-for-byte identical to
+  // Hash256.newHasher(String) over the same spelling.
+  private static final byte[] TAG_ADT_TYCON = ascii("CAS-ADT-TYCON-v1");
+  private static final byte[] TAG_ADT_REC_SCC = ascii("CAS-ADT-REC-SCC-v1");
+  private static final byte[] TAG_ADT_NONREC_SCC = ascii("CAS-ADT-NONREC-SCC-v1");
+
+  private static byte[] ascii(String tag) {
+    return tag.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+  }
+
   /** One hashed ADT component: canonical member order + component hash. */
   public record AdtComponent(Hash256 hash, List<String> tyconKeys) {
     public AdtComponent {
@@ -123,10 +134,10 @@ public final class TyConHasher {
           ordered.size() > 1
               || graph.getOrDefault(ordered.get(0), Set.of()).contains(ordered.get(0));
       Hash256.Hasher h =
-          Hash256.newHasher(rec ? "CAS-ADT-REC-SCC-v1" : "CAS-ADT-NONREC-SCC-v1");
+          Hash256.newHasher(rec ? TAG_ADT_REC_SCC : TAG_ADT_NONREC_SCC);
       h.mixInt(ordered.size());
       for (String key : ordered) {
-        h.mixBytes(encodeTycon(doc, key, nominal.contains(key)));
+        h.mixBytes(pre.get(key));
       }
       Hash256 digest = h.digest();
       AdtComponent comp = new AdtComponent(digest, List.copyOf(ordered));
@@ -151,7 +162,7 @@ public final class TyConHasher {
    */
   static byte[] encodeTycon(Jstg.Doc doc, String tyconKey, boolean nominal) {
     Jstg.TyConEntry entry = doc.tycons().get(tyconKey);
-    Hash256.Hasher h = Hash256.newHasher("CAS-ADT-TYCON-v1");
+    Hash256.Hasher h = Hash256.newHasher(TAG_ADT_TYCON);
     h.mixBool(nominal);
     if (nominal) {
       Jstg.Ident id = entry.id();
@@ -180,7 +191,7 @@ public final class TyConHasher {
         h.mixBool(true);
         h.mixInt(con.fieldReps().size());
         for (Jstg.Rep rep : con.fieldReps()) {
-          h.mixString(rep.name());
+          h.mixBytes(MstgSccHasher.repNameBytes(rep));
         }
       }
       if (con.unboxed() == null) {
@@ -197,7 +208,7 @@ public final class TyConHasher {
     for (int t : tags) {
       h.mixInt(t);
     }
-    return h.digest().bytes();
+    return h.digestBytes();
   }
 
   /** Minimal Tarjan SCC over string-keyed nodes; components sorted for determinism. */

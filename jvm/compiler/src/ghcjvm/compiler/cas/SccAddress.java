@@ -34,9 +34,15 @@ public final class SccAddress {
   }
 
   /**
-   * Lexical cost-center id derived deterministically from
-   * {@code (H_mstg, projectionIndex)}: the truncated id of the SCC hash
-   * folded with the slot and normalized to nonzero.
+   * Address-derived lexical cost-center id from {@code (H_mstg,
+   * projectionIndex)}: the truncated id of the SCC hash folded with the slot
+   * and normalized to nonzero.
+   *
+   * <p>Slice 3 {@code Info} ids use the finer binder-scoped {@link
+   * Hash256#hash64(String, String, String, Hash256)} over {@code (unit,
+   * module, binderKey, H_mstg)} (see {@code SymbolSidecar}), which keeps two
+   * &alpha;-identical top-level definitions in one module distinct; this
+   * address-only id cannot.
    */
   public long lexicalCostCenterId() {
     long id = sccHash.truncatedCostCenterId();

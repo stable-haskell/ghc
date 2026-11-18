@@ -8,38 +8,66 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.TreeMap;
 
 /**
  * Deterministic content-addressable store for normalized SCCs and sidecars.
  *
- * <p>Two backends share one layout: an in-memory map (relative path to
- * bytes) and an atomic directory-backed store rooted at
- * {@code casRoot/v1/mstg/<hh>/<hex>.*}. Every read cryptographically
- * verifies its payload before returning it, so corrupted entries fail
- * closed:
+ * <p>SCC payloads are addressed by {@code H_mstg}: {@link
+ * #putScc(Hash256, byte[], String, Map)} stores the canonical normalized SCC
+ * byte stream (whose plain SHA-256 {@link Hash256#hashRaw} is
+ * {@code H_mstg}), verifies it, and {@link #getScc(Hash256)} re-verifies on
+ * every read, so corrupted entries fail closed.
+ *
+ * <p>Two backends share one layout: a bounded in-memory LRU map (relative
+ * path to bytes, at most {@link #MEMORY_MAX_ENTRIES} entries so a hosting
+ * daemon never grows unboundedly) and an atomic directory-backed store
+ * rooted at {@code casRoot/v1/mstg/<hh>/<hex>.*}:
  * <ul>
  *   <li>{@code <hex>.scc.json} — JSON envelope
  *       {@code {"v":1,"hash":"<hex>","payloadHex":"..."}}; the decoded
  *       canonical bytes must re-hash to {@code <hex>}.</li>
- *   <li>{@code <hex>.sidecar.json} — the {@link SymbolSidecar} JSON.</li>
+ *   <li>{@code <hex>.sidecar.json} — the {@link SymbolSidecar} JSON for one
+ *       contributing module.</li>
  *   <li>{@code <hex>.manifest.json} — {@code {"v":1,"scc":"<hex>",
- *       "sccBytes":N,"sidecarBlake3":"<hex>"}}; the sidecar bytes must
- *       re-hash to {@code sidecarBlake3}.</li>
+ *       "sccBytes":N,"sidecarSha256":"<hex>","classes":{... sorted ...}}};
+ *       the sidecar bytes must re-hash to {@code sidecarSha256}, and the
+ *       classes table is serialized with sorted keys so manifests are
+ *       byte-for-bit deterministic across JVM restarts.</li>
  *   <li>{@code <hex>.<name>.class} — optional attached class artifact,
  *       verified against {@code manifest.json}'s {@code classes} table when
  *       present.</li>
  * </ul>
+ *
+ * <p>Because {@code H_mstg} is many-to-one across modules (&alpha;-equivalent
+ * helpers in {@code ModA} and {@code ModB} share one {@code H_mstg}),
+ * per-module sidecars live under {@code casRoot/v1/sidecars/<unit>/
+ * <module>.sidecar.json} instead: writing {@code ModB}'s sidecar merges into
+ * (and never overwrites) {@code ModA}'s entries.
  */
 public final class CasStore {
   private static final String LAYOUT_VERSION = "v1";
   private static final HexFormat HEX = HexFormat.of();
 
+  /** Bound for the in-memory overlay so a hosting daemon stays bounded. */
+  public static final int MEMORY_MAX_ENTRIES = 4096;
+
   private final Path root; // null for pure in-memory stores
-  private final ConcurrentHashMap<String, byte[]> memory = new ConcurrentHashMap<>();
+  private final Map<String, byte[]> memory =
+      Collections.synchronizedMap(
+          new LinkedHashMap<>(256, 0.75f, true) {
+            @java.io.Serial private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) {
+              return size() > MEMORY_MAX_ENTRIES;
+            }
+          });
 
   private CasStore(Path root) {
     this.root = root;
@@ -79,32 +107,40 @@ public final class CasStore {
   }
 
   /**
-   * Stores one SCC: canonical bytes (addressed by their BLAKE3), the sidecar
-   * JSON, and optional named class artifacts.
+   * Stores one SCC keyed by {@code H_mstg}: the canonical normalized SCC
+   * bytes (whose plain SHA-256 must be {@code hMstg}), the sidecar JSON, and
+   * optional named class artifacts.
    *
-   * @param canonicalBytes canonical SCC bytes; the address is their BLAKE3
+   * @param hMstg content address; must equal {@code SHA-256(canonicalBytes)}
+   * @param canonicalBytes canonical SCC bytes from {@code MstgSccHasher}
    * @param sidecarJson {@link SymbolSidecar} JSON
    * @param classArtifacts name (no dots or slashes) to class bytes; may be empty
-   * @return the content address ({@code H_scc})
+   * @return {@code hMstg}
+   * @throws CorruptedException when the canonical bytes do not hash to {@code hMstg}
    */
-  public Hash256 putScc(byte[] canonicalBytes, String sidecarJson, Map<String, byte[]> classArtifacts)
+  public Hash256 putScc(
+      Hash256 hMstg, byte[] canonicalBytes, String sidecarJson, Map<String, byte[]> classArtifacts)
       throws IOException {
+    Objects.requireNonNull(hMstg, "hMstg");
     Objects.requireNonNull(canonicalBytes, "canonicalBytes");
     Objects.requireNonNull(sidecarJson, "sidecarJson");
+    if (!Hash256.hashRaw(canonicalBytes).equals(hMstg)) {
+      throw new CorruptedException("canonical bytes do not hash to H_mstg " + hMstg.toHex());
+    }
+    // Sorted (TreeMap) so manifest serialization is deterministic: Map.copyOf
+    // iteration order is randomized per JVM launch.
     Map<String, byte[]> classes =
-        classArtifacts == null ? Map.of() : Map.copyOf(classArtifacts);
-    Hash256 h = Hash256.hash(canonicalBytes);
-    Hash256 sidecarHash =
-        Hash256.hash(sidecarJson.getBytes(StandardCharsets.UTF_8));
-    String sccPath = sccPath(h);
-    String sidecarPath = sidecarPath(h);
-    String manifestPath = manifestPath(h);
-    writeFile(sccPath, sccEnvelope(h, canonicalBytes).getBytes(StandardCharsets.UTF_8));
+        classArtifacts == null ? Map.of() : new TreeMap<>(classArtifacts);
+    Hash256 sidecarHash = Hash256.hashRaw(sidecarJson.getBytes(StandardCharsets.UTF_8));
+    String sccPath = sccPath(hMstg);
+    String sidecarPath = sidecarPath(hMstg);
+    String manifestPath = manifestPath(hMstg);
+    writeFile(sccPath, sccEnvelope(hMstg, canonicalBytes).getBytes(StandardCharsets.UTF_8));
     writeFile(sidecarPath, sidecarJson.getBytes(StandardCharsets.UTF_8));
     StringBuilder manifest = new StringBuilder();
-    manifest.append("{\"v\":1,\"scc\":\"").append(h.toHex()).append("\",");
+    manifest.append("{\"v\":1,\"scc\":\"").append(hMstg.toHex()).append("\",");
     manifest.append("\"sccBytes\":").append(canonicalBytes.length).append(',');
-    manifest.append("\"sidecarBlake3\":\"").append(sidecarHash.toHex()).append("\",");
+    manifest.append("\"sidecarSha256\":\"").append(sidecarHash.toHex()).append("\",");
     manifest.append("\"classes\":{");
     boolean first = true;
     for (Map.Entry<String, byte[]> e : classes.entrySet()) {
@@ -112,8 +148,8 @@ public final class CasStore {
       if (!name.matches("[A-Za-z0-9_$]{1,64}")) {
         throw new IllegalArgumentException("bad class artifact name: " + name);
       }
-      Hash256 ch = Hash256.hash(e.getValue());
-      writeFile(classPath(h, name), e.getValue());
+      Hash256 ch = Hash256.hashRaw(e.getValue());
+      writeFile(classPath(hMstg, name), e.getValue());
       if (!first) {
         manifest.append(',');
       }
@@ -122,7 +158,12 @@ public final class CasStore {
     }
     manifest.append("}}");
     writeFile(manifestPath, manifest.toString().getBytes(StandardCharsets.UTF_8));
-    return h;
+    return hMstg;
+  }
+
+  /** Reads and cryptographically verifies one SCC payload keyed by {@code H_mstg}. */
+  public Entry getScc(Hash256 h) throws IOException {
+    return readScc(h);
   }
 
   /** Reads and cryptographically verifies one SCC entry. */
@@ -133,8 +174,8 @@ public final class CasStore {
     byte[] sidecarBytes = readFile(sidecarPath(h));
     byte[] manifestBytes = readFile(manifestPath(h));
     String manifest = new String(manifestBytes, StandardCharsets.UTF_8);
-    String wantSidecar = extractJsonString(manifest, "sidecarBlake3");
-    Hash256 gotSidecar = Hash256.hash(sidecarBytes);
+    String wantSidecar = extractJsonString(manifest, "sidecarSha256");
+    Hash256 gotSidecar = Hash256.hashRaw(sidecarBytes);
     if (!gotSidecar.toHex().equals(wantSidecar)) {
       throw new CorruptedException("sidecar hash mismatch for " + h.toHex());
     }
@@ -150,18 +191,69 @@ public final class CasStore {
     String classes = extractJsonObject(manifest, "classes");
     String want = extractJsonString(classes, name);
     byte[] blob = readFile(classPath(h, name));
-    if (!Hash256.hash(blob).toHex().equals(want)) {
+    if (!Hash256.hashRaw(blob).toHex().equals(want)) {
       throw new CorruptedException("class artifact " + name + " mismatch for " + h.toHex());
     }
     return blob;
+  }
+
+  /**
+   * Stores the module-scoped sidecar for {@code (unit, module)}, merging with
+   * any entries already stored for that module (incoming entries win on key
+   * conflicts) so writing one module's sidecar never overwrites another
+   * module's entries even when both modules share an {@code H_mstg}.
+   */
+  public void putModuleSidecar(String unit, String module, SymbolSidecar sidecar)
+      throws IOException {
+    Objects.requireNonNull(unit, "unit");
+    Objects.requireNonNull(module, "module");
+    Objects.requireNonNull(sidecar, "sidecar");
+    String rel = moduleSidecarPath(unit, module);
+    SymbolSidecar merged = new SymbolSidecar();
+    byte[] existing = readFileIfPresent(rel);
+    if (existing != null) {
+      try {
+        merged.mergeFrom(
+            SymbolSidecar.fromJson(new String(existing, StandardCharsets.UTF_8)));
+      } catch (ghcjvm.rts.Json.Refused e) {
+        throw new CorruptedException("stored module sidecar is corrupt: " + rel);
+      }
+    }
+    merged.mergeFrom(sidecar);
+    writeFile(rel, merged.toJson().getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Reads the merged module-scoped sidecar for {@code (unit, module)}.
+   *
+   * @throws CorruptedException when no sidecar (or only corrupt bytes) is stored
+   */
+  public SymbolSidecar getModuleSidecar(String unit, String module) throws IOException {
+    Objects.requireNonNull(unit, "unit");
+    Objects.requireNonNull(module, "module");
+    byte[] raw = readFile(moduleSidecarPath(unit, module));
+    try {
+      return SymbolSidecar.fromJson(new String(raw, StandardCharsets.UTF_8));
+    } catch (ghcjvm.rts.Json.Refused e) {
+      throw new CorruptedException("stored module sidecar is corrupt for " + unit + "/" + module);
+    }
+  }
+
+  /** Number of entries currently held by the in-memory overlay. */
+  public int memoryEntryCount() {
+    synchronized (memory) {
+      return memory.size();
+    }
   }
 
   /** True when the SCC envelope for {@code h} is present. */
   public boolean contains(Hash256 h) {
     Objects.requireNonNull(h, "h");
     String rel = sccPath(h);
-    if (memory.containsKey(rel)) {
-      return true;
+    synchronized (memory) {
+      if (memory.containsKey(rel)) {
+        return true;
+      }
     }
     return root != null && Files.isRegularFile(root.resolve(rel));
   }
@@ -182,6 +274,35 @@ public final class CasStore {
 
   private String classPath(Hash256 h, String name) {
     return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + "." + name + ".class";
+  }
+
+  private String moduleSidecarPath(String unit, String module) {
+    return LAYOUT_VERSION
+        + "/sidecars/"
+        + sanitize(unit)
+        + "/"
+        + sanitize(module)
+        + ".sidecar.json";
+  }
+
+  private static String sanitize(String component) {
+    StringBuilder sb = new StringBuilder(component.length());
+    for (int i = 0; i < component.length(); i++) {
+      char c = component.charAt(i);
+      boolean ok =
+          (c >= 'A' && c <= 'Z')
+              || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9')
+              || c == '.'
+              || c == '-'
+              || c == '_'
+              || c == '$';
+      sb.append(ok ? c : '_');
+    }
+    if (sb.length() == 0) {
+      return "_";
+    }
+    return sb.toString();
   }
 
   private static String sccEnvelope(Hash256 h, byte[] payload) {
@@ -210,7 +331,7 @@ public final class CasStore {
     } catch (IllegalArgumentException e) {
       throw new CorruptedException("scc payload is not hex for " + want.toHex());
     }
-    if (!Hash256.hash(payload).equals(want)) {
+    if (!Hash256.hashRaw(payload).equals(want)) {
       throw new CorruptedException("scc payload hash mismatch for " + want.toHex());
     }
     return payload;
@@ -298,7 +419,9 @@ public final class CasStore {
   }
 
   private void writeFile(String rel, byte[] bytes) throws IOException {
-    memory.put(rel, bytes.clone());
+    synchronized (memory) {
+      memory.put(rel, bytes.clone());
+    }
     if (root == null) {
       return;
     }
@@ -314,17 +437,28 @@ public final class CasStore {
   }
 
   private byte[] readFile(String rel) throws IOException {
-    byte[] mem = memory.get(rel);
+    byte[] mem = readFileIfPresent(rel);
     if (mem != null) {
-      return mem.clone();
+      return mem;
+    }
+    throw new CorruptedException("missing entry: " + rel);
+  }
+
+  /** Overlay hit, else disk bytes; null when neither has the entry. */
+  private byte[] readFileIfPresent(String rel) throws IOException {
+    synchronized (memory) {
+      byte[] mem = memory.get(rel);
+      if (mem != null) {
+        return mem.clone();
+      }
     }
     if (root == null) {
-      throw new CorruptedException("missing entry: " + rel);
+      return null;
     }
     Path p = root.resolve(rel);
     if (!Files.isRegularFile(p)) {
       // Fall through to disk even when the overlay missed (restarted JVM).
-      throw new CorruptedException("missing entry: " + rel);
+      return null;
     }
     return Files.readAllBytes(p);
   }

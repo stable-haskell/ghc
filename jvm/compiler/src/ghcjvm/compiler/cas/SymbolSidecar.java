@@ -18,12 +18,18 @@ import java.util.TreeMap;
  * never changes {@code H_mstg}) and their spans are recorded here instead, so
  * human {@code (Module, OccName, SrcSpan)} lookup stays exact.
  *
- * <p>Tick payload convention: the JSTG model carries a tick as a bare kind
- * string, so a source span rides in the string as
- * {@code source <file>:<startLine>:<startCol>:<endLine>:<endCol>[:<label>]}
+ * <p>Tick payload convention: the JSTG wire format carries a tick as a bare
+ * kind string, so a source span rides in the string as either
+ * {@code source <file>:<sl>:<sc>:<el>:<ec>[:<label>]} or
+ * {@code source <file>:<sl>:<sc>-<el>:<ec>[:<label>]}
  * (1-based lines/columns; the file must not contain {@code ':'}). A bare
- * {@code "source"} tick carries no location and records nothing. Malformed
- * payloads are ignored (the tick is still stripped from the hash).
+ * {@code "source"} tick carries no location and records no span, but its raw
+ * tag is still recorded. Malformed payloads are ignored (the tick is still
+ * stripped from the hash).
+ *
+ * <p>Every observed raw tick tag (including bare {@code "source"}) is
+ * recorded per binder alongside spans, so every top-level symbol keeps a
+ * deterministic sidecar entry even when GHC emitted no locations.
  */
 public final class SymbolSidecar {
   /** One lexical source span (1-based lines/columns; {@code label} may be empty). */
@@ -35,24 +41,35 @@ public final class SymbolSidecar {
     }
   }
 
-  /** Metadata for one top-level binder: its address, cost center, and spans. */
+  /**
+   * Metadata for one top-level binder: its address, binder-scoped cost
+   * center, source spans, and raw tick tags.
+   *
+   * <p>{@code tickTags} holds every raw tick tag observed while
+   * canonicalizing the binder (sorted, one entry per occurrence), so bare
+   * {@code "source"} ticks without locations still leave a deterministic
+   * trace.
+   */
   public record SymbolEntry(
       String unit,
       String module,
       String occName,
       SccAddress address,
       long lexicalCostCenterId,
-      List<SourceSpan> spans) {
+      List<SourceSpan> spans,
+      List<String> tickTags) {
     public SymbolEntry {
       Objects.requireNonNull(unit, "unit");
       Objects.requireNonNull(module, "module");
       Objects.requireNonNull(occName, "occName");
       Objects.requireNonNull(address, "address");
       spans = List.copyOf(Objects.requireNonNull(spans, "spans"));
+      tickTags = List.copyOf(Objects.requireNonNull(tickTags, "tickTags"));
     }
   }
 
   private final TreeMap<String, List<SourceSpan>> pendingSpans = new TreeMap<>();
+  private final TreeMap<String, List<String>> pendingTicks = new TreeMap<>();
   private final TreeMap<String, SymbolEntry> entries = new TreeMap<>();
 
   /** Records a span observed while canonicalizing the binder with this identity key. */
@@ -63,8 +80,24 @@ public final class SymbolSidecar {
   }
 
   /**
+   * Records a raw tick tag observed while canonicalizing the binder with
+   * this identity key (called for every tick, including bare
+   * {@code "source"} ticks that carry no span).
+   */
+  public synchronized void recordTick(String binderKey, String tick) {
+    Objects.requireNonNull(binderKey, "binderKey");
+    Objects.requireNonNull(tick, "tick");
+    if (!tick.isEmpty()) {
+      pendingTicks.computeIfAbsent(binderKey, k -> new ArrayList<>()).add(tick);
+    }
+  }
+
+  /**
    * Publishes the final entry for a binder once its {@link SccAddress} is
-   * known; the lexical id is derived deterministically from the address.
+   * known; the lexical id is the binder-scoped {@link
+   * Hash256#hash64(String, String, String, Hash256)} over {@code (unit,
+   * module, binderKey, H_mstg)}, so two &alpha;-identical top-level
+   * definitions in one module hash to distinct ids.
    */
   public synchronized void publish(
       String binderKey, String unit, String module, String occName, SccAddress address) {
@@ -72,9 +105,39 @@ public final class SymbolSidecar {
     Objects.requireNonNull(address, "address");
     List<SourceSpan> spans =
         List.copyOf(pendingSpans.getOrDefault(binderKey, List.of()));
+    List<String> ticks =
+        new ArrayList<>(pendingTicks.getOrDefault(binderKey, List.of()));
+    Collections.sort(ticks);
     entries.put(
         binderKey,
-        new SymbolEntry(unit, module, occName, address, address.lexicalCostCenterId(), spans));
+        new SymbolEntry(
+            unit,
+            module,
+            occName,
+            address,
+            Hash256.hash64(unit, module, binderKey, address.sccHash()),
+            spans,
+            ticks));
+  }
+
+  /**
+   * Merges every entry of {@code other} into this sidecar (incoming entries
+   * win on key conflicts). Used when a module-scoped sidecar file already
+   * exists on disk.
+   */
+  public void mergeFrom(SymbolSidecar other) {
+    Objects.requireNonNull(other, "other");
+    List<SymbolEntry> incoming;
+    List<String> keys;
+    synchronized (other) {
+      keys = List.copyOf(other.entries.keySet());
+      incoming = keys.stream().map(other.entries::get).toList();
+    }
+    synchronized (this) {
+      for (int i = 0; i < keys.size(); i++) {
+        entries.put(keys.get(i), incoming.get(i));
+      }
+    }
   }
 
   /** Entry for this binder identity key, or null. */
@@ -110,6 +173,10 @@ public final class SymbolSidecar {
   /**
    * Parses a source-tick payload into a span, or null when {@code tick} is
    * not a source tick or carries no parseable location.
+   *
+   * <p>Accepts both {@code source <file>:<sl>:<sc>:<el>:<ec>[:<label>]} and
+   * {@code source <file>:<sl>:<sc>-<el>:<ec>[:<label>]}; the label may itself
+   * contain {@code ':'} characters.
    */
   public static SourceSpan parseSourceTick(String tick) {
     if (tick == null || !tick.startsWith("source")) {
@@ -120,33 +187,50 @@ public final class SymbolSidecar {
       return null;
     }
     String[] parts = rest.split(":", -1);
-    if (parts.length < 5) {
+    if (parts.length < 4) {
       return null;
     }
     String label = "";
-    String file;
+    String file = parts[0];
     int sl;
     int sc;
     int el;
     int ec;
     try {
-      if (parts.length == 5) {
-        file = parts[0];
+      if (parts[2].contains("-") && parts.length >= 4) {
+        // Dash form: <file>:<sl>:<sc>-<el>:<ec>[:<label>]; the label may
+        // itself contain ':' characters.
         sl = Integer.parseInt(parts[1]);
-        sc = Integer.parseInt(parts[2]);
-        el = Integer.parseInt(parts[3]);
-        ec = Integer.parseInt(parts[4]);
-      } else {
-        file = parts[0];
-        sl = Integer.parseInt(parts[1]);
-        sc = Integer.parseInt(parts[2]);
-        el = Integer.parseInt(parts[3]);
-        ec = Integer.parseInt(parts[4]);
-        StringBuilder sb = new StringBuilder(parts[5]);
-        for (int i = 6; i < parts.length; i++) {
-          sb.append(':').append(parts[i]);
+        String[] ends = parts[2].split("-", -1);
+        if (ends.length != 2 || ends[0].isEmpty() || ends[1].isEmpty()) {
+          return null;
         }
-        label = sb.toString();
+        sc = Integer.parseInt(ends[0]);
+        el = Integer.parseInt(ends[1]);
+        ec = Integer.parseInt(parts[3]);
+        if (parts.length > 4) {
+          StringBuilder sb = new StringBuilder(parts[4]);
+          for (int i = 5; i < parts.length; i++) {
+            sb.append(':').append(parts[i]);
+          }
+          label = sb.toString();
+        }
+      } else if (parts.length >= 5 && !parts[2].contains("-")) {
+        // Colon form: <file>:<sl>:<sc>:<el>:<ec>[:<label>]; the label may
+        // itself contain ':' characters.
+        sl = Integer.parseInt(parts[1]);
+        sc = Integer.parseInt(parts[2]);
+        el = Integer.parseInt(parts[3]);
+        ec = Integer.parseInt(parts[4]);
+        if (parts.length > 5) {
+          StringBuilder sb = new StringBuilder(parts[5]);
+          for (int i = 6; i < parts.length; i++) {
+            sb.append(':').append(parts[i]);
+          }
+          label = sb.toString();
+        }
+      } else {
+        return null;
       }
     } catch (NumberFormatException e) {
       return null;
@@ -185,6 +269,7 @@ public final class SymbolSidecar {
         spans.add(sm);
       }
       m.put("spans", spans);
+      m.put("ticks", new ArrayList<>(e.tickTags()));
       list.add(m);
     }
     root.put("entries", list);
@@ -221,19 +306,25 @@ public final class SymbolSidecar {
                 Json.num(Json.get(sm, "ec", "span"), "ec"),
                 Json.str(Json.get(sm, "label", "span"), "label")));
       }
+      String unit = Json.str(Json.get(m, "unit", "entry"), "unit");
+      String modName = Json.str(Json.get(m, "module", "entry"), "module");
+      String occ = Json.str(Json.get(m, "name", "entry"), "name");
       SccAddress addr = new SccAddress(hash, proj);
-      if (addr.lexicalCostCenterId() != cc) {
-        throw new Refused("sidecar cost-center id does not match (scc, proj)");
+      if (Hash256.hash64(unit, modName, key, hash) != cc) {
+        throw new Refused("sidecar cost-center id does not match (unit, module, key, scc)");
       }
-      out.entries.put(
-          key,
-          new SymbolEntry(
-              Json.str(Json.get(m, "unit", "entry"), "unit"),
-              Json.str(Json.get(m, "module", "entry"), "module"),
-              Json.str(Json.get(m, "name", "entry"), "name"),
-              addr,
-              cc,
-              spans));
+      List<String> ticks = new ArrayList<>();
+      Object ticksRaw = m.get("ticks");
+      if (ticksRaw != null) {
+        for (Object to : Json.arr(ticksRaw, "ticks")) {
+          if (!(to instanceof String s)) {
+            throw new Refused("sidecar tick tag is not a string");
+          }
+          ticks.add(s);
+        }
+        Collections.sort(ticks);
+      }
+      out.entries.put(key, new SymbolEntry(unit, modName, occ, addr, cc, spans, ticks));
     }
     return out;
   }

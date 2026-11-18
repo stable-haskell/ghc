@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.cas;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
-import org.bouncycastle.crypto.digests.Blake3Digest;
 
 /**
- * Immutable 256-bit BLAKE3 digest used as the content address of a canonical
+ * Immutable 256-bit SHA-256 digest used as the content address of a canonical
  * MSTG SCC ({@code H_mstg}), an ADT component ({@code H_adt}), or any other
  * canonical byte stream in the {@code cas} package.
+ *
+ * <p>The digest runs over the JDK {@link MessageDigest} {@code "SHA-256"}
+ * provider (hardware-accelerated on Apple Silicon ARMv8 SHA2, zero external
+ * JARs), so {@code jvm/compiler} builds without BouncyCastle on its
+ * classpath.
  *
  * <p>Ordering is unsigned lexicographic over the 32 bytes so canonical SCC
  * member sorting is declaration-order independent.
  */
 public final class Hash256 implements Comparable<Hash256> {
-  /** Digest length in bytes (BLAKE3-256). */
+  /** Digest length in bytes (SHA-256). */
   public static final int LEN = 32;
 
   private final byte[] bytes;
@@ -46,11 +52,45 @@ public final class Hash256 implements Comparable<Hash256> {
     return new Hash256(raw);
   }
 
-  /** BLAKE3-256 of a single byte string. */
+  /** Domain-tagged SHA-256 of a single byte string (tag {@code 0x00}). */
   public static Hash256 hash(byte[] input) {
     Hasher h = newHasher((byte) 0x00);
     h.mixBytes(input);
     return h.digest();
+  }
+
+  /** Plain SHA-256 of a byte string with no domain separation. */
+  public static Hash256 hashRaw(byte[] input) {
+    Objects.requireNonNull(input, "input");
+    return new Hash256(sha256(input, 0, input.length));
+  }
+
+  /**
+   * 64-bit cost-center id for {@code (unit, module, binderKey, H_mstg)}:
+   * big-endian {@code long} of the first 8 digest bytes of the domain-tagged
+   * SHA-256, normalized so it is never zero. Two &alpha;-identical top-level
+   * definitions in the same module have distinct {@code binderKey}s, so they
+   * hash to distinct ids even when they share {@code H_mstg}.
+   */
+  public static long hash64(String unit, String module, String binderKey, Hash256 hMstg) {
+    Objects.requireNonNull(binderKey, "binderKey");
+    Objects.requireNonNull(hMstg, "hMstg");
+    Hasher h = newHasher("CAS-CC-v1");
+    h.mixString(unit == null ? "" : unit);
+    h.mixString(module == null ? "" : module);
+    h.mixString(binderKey);
+    h.mixHash(hMstg);
+    byte[] d = h.digest().bytes;
+    long id =
+        ((d[0] & 0xFFL) << 56)
+            | ((d[1] & 0xFFL) << 48)
+            | ((d[2] & 0xFFL) << 40)
+            | ((d[3] & 0xFFL) << 32)
+            | ((d[4] & 0xFFL) << 24)
+            | ((d[5] & 0xFFL) << 16)
+            | ((d[6] & 0xFFL) << 8)
+            | (d[7] & 0xFFL);
+    return id == 0L ? 1L : id;
   }
 
   /** Returns a defensive copy of the 32 digest bytes. */
@@ -100,12 +140,12 @@ public final class Hash256 implements Comparable<Hash256> {
     return toHex();
   }
 
-  /** Starts a domain-separated BLAKE3 builder with a single tag byte. */
+  /** Starts a domain-separated SHA-256 builder with a single tag byte. */
   public static Hasher newHasher(byte domainTag) {
     return new Hasher(new byte[] {domainTag});
   }
 
-  /** Starts a domain-separated BLAKE3 builder with an ASCII tag. */
+  /** Starts a domain-separated SHA-256 builder with an ASCII tag. */
   public static Hasher newHasher(String domainTag) {
     Objects.requireNonNull(domainTag, "domainTag");
     byte[] tag = domainTag.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -115,27 +155,56 @@ public final class Hash256 implements Comparable<Hash256> {
     return new Hasher(tag);
   }
 
+  private static final ThreadLocal<MessageDigest> SHA256_DIGEST =
+      ThreadLocal.withInitial(
+          () -> {
+            try {
+              return MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+              throw new IllegalStateException("JDK lacks SHA-256", e);
+            }
+          });
+
+  /** Starts a domain-separated SHA-256 builder over pre-encoded ASCII tag bytes. */
+  public static Hasher newHasher(byte[] asciiDomainTag) {
+    Objects.requireNonNull(asciiDomainTag, "asciiDomainTag");
+    return new Hasher(asciiDomainTag.clone());
+  }
+
+  private static byte[] sha256(byte[] input, int off, int len) {
+    MessageDigest md = SHA256_DIGEST.get();
+    md.reset();
+    md.update(input, off, len);
+    return md.digest();
+  }
+
   /**
-   * Incremental, domain-separated BLAKE3-256 builder with unambiguous
-   * framing: every variable-length field is length-prefixed (unsigned LEB128)
-   * and every fixed-width integer is big-endian, so distinct field sequences
+   * Incremental, domain-separated SHA-256 builder with unambiguous framing:
+   * every variable-length field is length-prefixed (unsigned LEB128) and
+   * every fixed-width integer is big-endian, so distinct field sequences
    * never collide on the byte stream.
+   *
+   * <p>The builder buffers the exact domain-tagged byte stream; {@link
+   * #byteStream()} exposes that stream so callers can persist canonical
+   * bytes whose plain SHA-256 ({@link #hashRaw}) is the content address.
    */
   public static final class Hasher {
-    private final Blake3Digest digest;
+    // Plain growable byte buffer: ByteArrayOutputStream's synchronized
+    // methods and per-byte bounds checks were a hot-spot sample source.
+    // Layout and growth are identical in effect (initial 64, doubling).
+    private byte[] buf;
+    private int count;
 
     private Hasher(byte[] domainTag) {
-      digest = new Blake3Digest();
-      if (digest.getDigestSize() != LEN) {
-        throw new IllegalStateException("BLAKE3 is not 256-bit: " + digest.getDigestSize());
-      }
+      buf = new byte[64];
       // Domain separation first: tag length + tag bytes.
       mixLen(domainTag.length);
-      digest.update(domainTag, 0, domainTag.length);
+      writeBytes(domainTag, 0, domainTag.length);
     }
 
     private Hasher(Hasher other) {
-      digest = new Blake3Digest(other.digest);
+      buf = Arrays.copyOf(other.buf, Math.max(64, other.count + 16));
+      count = other.count;
     }
 
     /** Forks this builder state; the original is unaffected. */
@@ -143,41 +212,59 @@ public final class Hash256 implements Comparable<Hash256> {
       return new Hasher(this);
     }
 
+    private void ensure(int need) {
+      if (count + need > buf.length) {
+        int next = buf.length * 2;
+        if (next < count + need) {
+          next = count + need;
+        }
+        buf = Arrays.copyOf(buf, next);
+      }
+    }
+
+    private void writeBytes(byte[] src, int off, int len) {
+      ensure(len);
+      System.arraycopy(src, off, buf, count, len);
+      count += len;
+    }
+
     /** Mixes one raw tag byte. */
     public Hasher mixByte(int v) {
-      digest.update((byte) v);
+      ensure(1);
+      buf[count++] = (byte) v;
       return this;
     }
 
     /** Mixes a 4-byte big-endian integer. */
     public Hasher mixInt(int v) {
-      byte[] b = new byte[4];
-      b[0] = (byte) (v >>> 24);
-      b[1] = (byte) (v >>> 16);
-      b[2] = (byte) (v >>> 8);
-      b[3] = (byte) v;
-      digest.update(b, 0, 4);
+      ensure(4);
+      buf[count] = (byte) (v >>> 24);
+      buf[count + 1] = (byte) (v >>> 16);
+      buf[count + 2] = (byte) (v >>> 8);
+      buf[count + 3] = (byte) v;
+      count += 4;
       return this;
     }
 
     /** Mixes an 8-byte big-endian long. */
     public Hasher mixLong(long v) {
-      byte[] b = new byte[8];
-      b[0] = (byte) (v >>> 56);
-      b[1] = (byte) (v >>> 48);
-      b[2] = (byte) (v >>> 40);
-      b[3] = (byte) (v >>> 32);
-      b[4] = (byte) (v >>> 24);
-      b[5] = (byte) (v >>> 16);
-      b[6] = (byte) (v >>> 8);
-      b[7] = (byte) v;
-      digest.update(b, 0, 8);
+      ensure(8);
+      buf[count] = (byte) (v >>> 56);
+      buf[count + 1] = (byte) (v >>> 48);
+      buf[count + 2] = (byte) (v >>> 40);
+      buf[count + 3] = (byte) (v >>> 32);
+      buf[count + 4] = (byte) (v >>> 24);
+      buf[count + 5] = (byte) (v >>> 16);
+      buf[count + 6] = (byte) (v >>> 8);
+      buf[count + 7] = (byte) v;
+      count += 8;
       return this;
     }
 
     /** Mixes a boolean as one byte ({@code 0}/{@code 1}). */
     public Hasher mixBool(boolean v) {
-      digest.update(v ? (byte) 1 : (byte) 0);
+      ensure(1);
+      buf[count++] = (byte) (v ? 1 : 0);
       return this;
     }
 
@@ -185,38 +272,66 @@ public final class Hash256 implements Comparable<Hash256> {
     public Hasher mixBytes(byte[] v) {
       Objects.requireNonNull(v, "bytes");
       mixLen(v.length);
-      digest.update(v, 0, v.length);
+      writeBytes(v, 0, v.length);
       return this;
     }
 
     /** Mixes a UTF-8 string as LEB128 byte-length + raw bytes. */
     public Hasher mixString(String v) {
       Objects.requireNonNull(v, "string");
-      return mixBytes(v.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      int n = v.length();
+      // ASCII fast path (the overwhelmingly common case: identifiers, rep
+      // names, ticks, tags): single scan validates, then length-prefix plus
+      // a direct copy with no Charset lookup and no temporary array.
+      // Non-ASCII falls back to the exact previous behavior.
+      for (int i = 0; i < n; i++) {
+        if (v.charAt(i) >= 0x80) {
+          return mixBytes(v.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+      }
+      mixLen(n);
+      ensure(n);
+      for (int i = 0; i < n; i++) {
+        buf[count++] = (byte) v.charAt(i);
+      }
+      return this;
     }
 
     /** Mixes another digest as its raw 32 bytes (fixed width, no framing). */
     public Hasher mixHash(Hash256 h) {
       Objects.requireNonNull(h, "hash");
-      digest.update(h.bytes, 0, LEN);
+      writeBytes(h.bytes, 0, LEN);
       return this;
     }
 
     private void mixLen(long n) {
       // Unsigned LEB128; terminates for every n >= 0.
+      ensure(10);
       long v = n;
       while ((v & ~0x7FL) != 0L) {
-        digest.update((byte) ((v & 0x7F) | 0x80));
+        buf[count++] = (byte) ((v & 0x7F) | 0x80);
         v >>>= 7;
       }
-      digest.update((byte) v);
+      buf[count++] = (byte) v;
+    }
+
+    /** Returns a copy of the exact domain-tagged byte stream hashed. */
+    public byte[] byteStream() {
+      return Arrays.copyOf(buf, count);
     }
 
     /** Finalizes and returns the 256-bit digest. */
     public Hash256 digest() {
-      byte[] out = new byte[LEN];
-      new Blake3Digest(digest).doFinal(out, 0);
-      return new Hash256(out);
+      return new Hash256(digestBytes());
+    }
+
+    /**
+     * Finalizes and returns the fresh 32-byte digest array directly, without
+     * the defensive copy of {@link #digest()}{@code .bytes()}. The caller
+     * takes ownership: the array is newly allocated and never shared.
+     */
+    byte[] digestBytes() {
+      return sha256(buf, 0, count);
     }
   }
 }

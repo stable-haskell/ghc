@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,7 +46,9 @@ import java.util.TreeSet;
  *       Weisfeiler-Lehman partition refinement on ties, then encode
  *       intra-SCC edges as {@code MutualRef(0..k-1)}. Residual ties after
  *       stabilization are automorphism orbits: any orbit ordering produces the
- *       identical {@code MutualRef} stream.</li>
+ *       identical {@code MutualRef} stream. Every component hash is the plain
+ *       SHA-256 of its exact domain-tagged canonical byte stream (see {@link
+ *       Result#canonicalBytes}), so the stream re-hashes to {@code H_mstg}.</li>
  * </ol>
  *
  * <p>Source / {@code SourceNote} ticks are stripped (spans go to
@@ -59,6 +62,52 @@ import java.util.TreeSet;
 public final class MstgSccHasher {
   private MstgSccHasher() {}
 
+  // Pre-encoded ASCII domain tags: avoids re-encoding the tag string on
+  // every hasher construction in hot paths. Byte-for-byte identical to
+  // Hash256.newHasher(String) over the same spelling.
+  private static final byte[] TAG_NODE = ascii("CAS-NODE-v1");
+  private static final byte[] TAG_FREE = ascii("CAS-FREE-v1");
+  private static final byte[] TAG_ALT_DISC = ascii("CAS-ALT-DISC-v1");
+  private static final byte[] TAG_WL = ascii("CAS-WL-v1");
+  private static final byte[] TAG_LOCAL_LET = ascii("CAS-LOCAL-LET-v1");
+  private static final byte[] TAG_LOCAL_LET_EVAL = ascii("CAS-LOCAL-LET-EVAL-v1");
+  private static final byte[] TAG_REC_SCC = ascii("CAS-REC-SCC-v1");
+  private static final byte[] TAG_NONREC_SCC = ascii("CAS-NONREC-SCC-v1");
+
+  private static byte[] ascii(String tag) {
+    return tag.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+  }
+
+  // Pre-encoded ASCII bytes of every scalar representation name
+  // ("LIFTED", "INT", ...): rep names are mixed on every binder, closure
+  // type list, constructor field list, op result list, and rubbish literal.
+  // Scalar Rep objects are canonical singletons, so one table serves all.
+  // US-ASCII bytes of an ASCII name are identical to its UTF-8 bytes.
+  private static final byte[][] SCALAR_REP_BYTES = scalarRepBytes();
+
+  private static byte[][] scalarRepBytes() {
+    Jstg.Rep.Kind[] kinds = Jstg.Rep.Kind.values();
+    byte[][] out = new byte[kinds.length][];
+    for (Jstg.Rep.Kind kind : kinds) {
+      if (kind != Jstg.Rep.Kind.VEC) {
+        out[kind.ordinal()] =
+            kind.name().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * ASCII bytes of a representation name for framed mixing (identical to
+   * {@code rep.name().getBytes(UTF_8)}, without re-encoding scalars).
+   */
+  static byte[] repNameBytes(Jstg.Rep rep) {
+    if (rep.kind() == Jstg.Rep.Kind.VEC) {
+      return rep.name().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    }
+    return SCALAR_REP_BYTES[rep.kind().ordinal()];
+  }
+
   // Expression / atom tags (fixed-width ints; every var-length field framed).
   private static final int T_APP = 1;
   private static final int T_LIT = 2;
@@ -69,6 +118,7 @@ public final class MstgSccHasher {
   private static final int T_TICK = 7;
   private static final int R_LOCAL = 11;
   private static final int R_SELF_EDGE = 12;
+  private static final int R_SELF_KEY = 20;
   private static final int R_MUTUAL = 13;
   private static final int R_EXT = 14;
   private static final int R_UNRESOLVED_EXT = 15;
@@ -84,6 +134,7 @@ public final class MstgSccHasher {
   public record Result(
       Map<String, SccAddress> addresses,
       Map<Hash256, List<String>> sccMembers,
+      Map<Hash256, byte[]> canonicalSccBytes,
       TyConHasher.Result adts,
       SymbolSidecar sidecar,
       Set<String> danglingLocalRefs,
@@ -95,6 +146,10 @@ public final class MstgSccHasher {
       Objects.requireNonNull(sccMembers, "sccMembers")
           .forEach((k, v) -> m.put(k, List.copyOf(v)));
       sccMembers = Map.copyOf(m);
+      Map<Hash256, byte[]> c = new LinkedHashMap<>();
+      Objects.requireNonNull(canonicalSccBytes, "canonicalSccBytes")
+          .forEach((k, v) -> c.put(k, v.clone()));
+      canonicalSccBytes = Map.copyOf(c);
       Objects.requireNonNull(adts, "adts");
       Objects.requireNonNull(sidecar, "sidecar");
       danglingLocalRefs =
@@ -106,6 +161,17 @@ public final class MstgSccHasher {
     /** Address of the binder with this identity key, or null. */
     public SccAddress addressOf(String binderKey) {
       return addresses.get(binderKey);
+    }
+
+    /**
+     * Canonical normalized SCC byte stream for {@code hMstg}: the exact
+     * domain-tagged pre-image whose plain SHA-256 ({@link Hash256#hashRaw})
+     * is {@code hMstg}. Suitable as the {@code CasStore} payload keyed by
+     * {@code H_mstg}.
+     */
+    public byte[] canonicalBytes(Hash256 hMstg) {
+      byte[] found = canonicalSccBytes.get(Objects.requireNonNull(hMstg, "hMstg"));
+      return found == null ? null : found.clone();
     }
   }
 
@@ -129,6 +195,14 @@ public final class MstgSccHasher {
     return new Job(doc, resolvedUpstream, nominalBoundaryTyCons).run();
   }
 
+  /** Canonical ordering plus the stabilized Weisfeiler-Lehman colors. */
+  record Canonical(int[] perm, List<Hash256> colors) {
+    Canonical {
+      perm = perm.clone();
+      colors = List.copyOf(colors);
+    }
+  }
+
   /**
    * Canonical member ordering shared by top-level SCCs and local recursive
    * {@code let} groups: ascending {@code (finalColor, preHash)} where colors
@@ -138,25 +212,31 @@ public final class MstgSccHasher {
    *     {@code SelfEdge})
    * @param outTargets per member, intra-group target indices in canonical
    *     traversal (visit) order
-   * @return permutation of {@code 0..n-1}: canonical slots in order
+   * @return canonical slots in order, with the stabilized colors
    */
-  static int[] canonicalOrder(List<byte[]> preHash, List<List<Integer>> outTargets) {
+  static Canonical canonicalOrder(List<byte[]> preHash, List<List<Integer>> outTargets) {
     int n = preHash.size();
     if (n <= 1) {
       int[] trivial = new int[n];
       for (int i = 0; i < n; i++) {
         trivial[i] = i;
       }
-      return trivial;
+      List<Hash256> single = new ArrayList<>(n);
+      for (byte[] p : preHash) {
+        single.add(Hash256.of(p));
+      }
+      return new Canonical(trivial, single);
     }
     List<Hash256> color = new ArrayList<>(n);
     for (byte[] p : preHash) {
       color.add(Hash256.of(p));
     }
+    int[] numCls = new int[1];
+    int[] curCls = partitionClasses(color, numCls);
     for (int round = 0; round < 2 * n + 16; round++) {
       List<Hash256> next = new ArrayList<>(n);
       for (int i = 0; i < n; i++) {
-        Hash256.Hasher h = Hash256.newHasher("CAS-WL-v1");
+        Hash256.Hasher h = Hash256.newHasher(TAG_WL);
         h.mixHash(color.get(i));
         List<Integer> tgts = outTargets.get(i);
         h.mixInt(tgts.size());
@@ -165,19 +245,23 @@ public final class MstgSccHasher {
         }
         next.add(h.digest());
       }
-      if (sameGrouping(color, next)) {
+      int[] nextCls = partitionClasses(next, numCls);
+      if (Arrays.equals(curCls, nextCls)) {
         color = next;
         break;
       }
       color = next;
+      curCls = nextCls;
     }
     List<Hash256> finalColor = color;
     Integer[] perm = new Integer[n];
     for (int i = 0; i < n; i++) {
       perm[i] = i;
     }
-    // Stable: residual (automorphism-orbit) ties keep pre-hash encounter
-    // order, and any orbit ordering encodes to identical bytes.
+    // Stable: residual (automorphism-orbit) ties keep encounter order here.
+    // Top-level ties break by key-sorted encounter order, which is already
+    // declaration independent; local recursive groups re-canonicalize
+    // genuine ties by minimizing the final byte stream (see encodeRecLet).
     Arrays.sort(
         perm,
         (a, b) -> {
@@ -191,22 +275,108 @@ public final class MstgSccHasher {
     for (int i = 0; i < n; i++) {
       out[i] = perm[i];
     }
-    return out;
+    return new Canonical(out, finalColor);
   }
 
-  private static boolean sameGrouping(List<Hash256> a, List<Hash256> b) {
-    int n = a.size();
+  /**
+   * Assigns canonical first-occurrence partition class ids in {@code O(n)}:
+   * equal colors share an id, and the first occurrence of each distinct
+   * color takes the next id in encounter order. Two colorings induce the
+   * same grouping (the Weisfeiler-Lehman stabilization test) exactly when
+   * their class-id vectors are equal.
+   */
+  static int[] partitionClasses(List<Hash256> colors, int[] outNumClasses) {
+    int n = colors.size();
+    int[] cls = new int[n];
+    Map<Hash256, Integer> seen = new HashMap<>(n * 2);
+    int nextId = 0;
     for (int i = 0; i < n; i++) {
-      for (int j = 0; j < n; j++) {
-        if (a.get(i).equals(a.get(j)) != b.get(i).equals(b.get(j))) {
-          return false;
-        }
+      Integer id = seen.putIfAbsent(colors.get(i), nextId);
+      if (id == null) {
+        cls[i] = nextId++;
+      } else {
+        cls[i] = id;
       }
     }
-    return true;
+    outNumClasses[0] = nextId;
+    return cls;
   }
 
   // ------------------------------------------------------------- hashing job
+
+  /**
+   * Ordered binder frames with {@code O(1)} innermost-match lookup.
+   *
+   * <p>Replaces the previous {@code List<List<String>>} scope plus linear
+   * per-frame scan: every {@code VarArg} occurrence resolved in amortized
+   * constant time with zero scope-list copies on binder enter. Lookup
+   * returns {@code ((long) depth << 32) | (slot & 0xFFFFFFFFL)}, or
+   * {@code -1L} when the key is not in scope, where {@code depth} counts
+   * frames outward from the innermost (matching the old linear scan) and
+   * {@code slot} is the position inside the matched frame (first index wins
+   * on duplicate keys inside one frame, matching {@code List.indexOf}).
+   */
+  static final class ScopeStack {
+    private final Map<String, Long> latest = new HashMap<>(64);
+    private final List<String> undoKeys = new ArrayList<>(64);
+    private final List<Long> undoPrev = new ArrayList<>(64);
+    private int numFrames = 0;
+
+    int pushSingle(String key) {
+      int mark = undoKeys.size();
+      int f = numFrames++;
+      Long prev = latest.put(key, ((long) f << 32));
+      undoKeys.add(key);
+      undoPrev.add(prev);
+      return mark;
+    }
+
+    int pushFrame(List<String> keys) {
+      if (keys.isEmpty()) {
+        return -1; // matches pushArgs empty-args no-op
+      }
+      int mark = undoKeys.size();
+      int f = numFrames++;
+      // A frame never holds duplicate keys from callers today, but if one
+      // ever did, first index wins in List.indexOf; iterating backwards from
+      // size - 1 down to 0 guarantees slot 0 wins on ties here too.
+      for (int s = keys.size() - 1; s >= 0; s--) {
+        String k = keys.get(s);
+        Long prev = latest.put(k, ((long) f << 32) | (s & 0xFFFF_FFFFL));
+        undoKeys.add(k);
+        undoPrev.add(prev);
+      }
+      return mark;
+    }
+
+    void pop(int mark) {
+      if (mark < 0) {
+        return;
+      }
+      numFrames--;
+      for (int i = undoKeys.size() - 1; i >= mark; i--) {
+        String k = undoKeys.remove(i);
+        Long p = undoPrev.remove(i);
+        if (p == null) {
+          latest.remove(k);
+        } else {
+          latest.put(k, p);
+        }
+      }
+    }
+
+    /** Returns ((long) depth << 32) | (slot & 0xFFFFFFFFL), or -1L if unbound. */
+    long lookup(String key) {
+      Long v = latest.get(key);
+      if (v == null) {
+        return -1L;
+      }
+      int f = (int) (v >>> 32);
+      int slot = (int) v.longValue();
+      int depth = (numFrames - 1) - f;
+      return ((long) depth << 32) | (slot & 0xFFFF_FFFFL);
+    }
+  }
 
   private static final class Node {
     final String key;
@@ -247,6 +417,7 @@ public final class MstgSccHasher {
     final List<List<Integer>> components = new ArrayList<>();
     int[] compOf;
     final Map<Integer, Hash256> compHash = new HashMap<>();
+    final Map<Integer, byte[]> compCanonical = new HashMap<>();
     final Map<Integer, Map<String, Integer>> compSlots = new HashMap<>();
     final Map<Integer, List<Integer>> compMembers = new HashMap<>();
 
@@ -266,8 +437,10 @@ public final class MstgSccHasher {
       }
       Map<String, SccAddress> addresses = new LinkedHashMap<>();
       Map<Hash256, List<String>> members = new LinkedHashMap<>();
+      Map<Hash256, byte[]> canonicals = new LinkedHashMap<>();
       for (int c = 0; c < components.size(); c++) {
         Hash256 h = compHash.get(c);
+        canonicals.putIfAbsent(h, compCanonical.get(c));
         Map<String, Integer> slots = compSlots.get(c);
         List<String> keys = new ArrayList<>(slots.keySet());
         keys.sort((a, b) -> Integer.compare(slots.get(a), slots.get(b)));
@@ -293,7 +466,8 @@ public final class MstgSccHasher {
               return new ArrayList<>(both);
             });
       }
-      return new Result(addresses, members, adts, sidecar, dangling, unresolved, components.size());
+      return new Result(
+          addresses, members, canonicals, adts, sidecar, dangling, unresolved, components.size());
     }
 
     void collectNodes() {
@@ -329,7 +503,7 @@ public final class MstgSccHasher {
           continue;
         }
         Set<String> refs = new HashSet<>();
-        collectRefs(node.rhs, new ArrayList<>(), refs);
+        collectRefs(node.rhs, new HashMap<>(), refs);
         for (String key : refs) {
           Integer target = nodeByKey.get(key);
           if (target != null) {
@@ -339,118 +513,137 @@ public final class MstgSccHasher {
       }
     }
 
+    static void enterBinder(Map<String, Integer> bound, String key) {
+      bound.merge(key, 1, Integer::sum);
+    }
+
+    static void exitBinder(Map<String, Integer> bound, String key) {
+      int n = bound.getOrDefault(key, 0);
+      if (n <= 1) {
+        bound.remove(key);
+      } else {
+        bound.put(key, n - 1);
+      }
+    }
+
+    static void enterBinders(Map<String, Integer> bound, List<Jstg.Binder> binders) {
+      for (Jstg.Binder b : binders) {
+        enterBinder(bound, b.id().key());
+      }
+    }
+
+    static void exitBinders(Map<String, Integer> bound, List<Jstg.Binder> binders) {
+      for (int i = binders.size() - 1; i >= 0; i--) {
+        exitBinder(bound, binders.get(i).id().key());
+      }
+    }
+
     /**
-     * Scope-aware free-reference collection over ordered frames (innermost
-     * last); only free identifiers land in {@code out}.
+     * Scope-aware free-reference collection over a binder-count map; only
+     * free identifiers land in {@code out}. Non-local keys that are not
+     * value nodes are skipped up front (the value graph would filter them
+     * by node membership afterwards).
      */
-    void collectRefs(Jstg.Rhs rhs, List<List<String>> scope, Set<String> out) {
+    void collectRefs(Jstg.Rhs rhs, Map<String, Integer> bound, Set<String> out) {
       if (rhs instanceof Jstg.Closure c) {
-        collectRefs(c.body(), pushArgs(scope, c.args()), out);
+        enterBinders(bound, c.args());
+        try {
+          collectRefs(c.body(), bound, out);
+        } finally {
+          exitBinders(bound, c.args());
+        }
       } else if (rhs instanceof Jstg.ConRhs c) {
-        noteIdent(c.con(), scope, out);
+        noteIdent(c.con(), bound, out);
         for (Jstg.Arg a : c.args()) {
-          collectArg(a, scope, out);
+          collectArg(a, bound, out);
         }
       }
     }
 
-    void collectArg(Jstg.Arg arg, List<List<String>> scope, Set<String> out) {
+    void collectArg(Jstg.Arg arg, Map<String, Integer> bound, Set<String> out) {
       if (arg instanceof Jstg.VarArg v) {
-        noteIdent(v.id(), scope, out);
+        noteIdent(v.id(), bound, out);
       }
     }
 
-    void noteIdent(Jstg.Ident id, List<List<String>> scope, Set<String> out) {
-      if (!isBound(id.key(), scope)) {
+    void noteIdent(Jstg.Ident id, Map<String, Integer> bound, Set<String> out) {
+      if (!bound.containsKey(id.key()) && nodeByKey.containsKey(id.key())) {
         out.add(id.key());
       }
     }
 
-    void collectRefs(Jstg.Expr e, List<List<String>> scope, Set<String> out) {
+    void collectRefs(Jstg.Expr e, Map<String, Integer> bound, Set<String> out) {
       if (e instanceof Jstg.App app) {
-        noteIdent(app.fun(), scope, out);
+        noteIdent(app.fun(), bound, out);
         for (Jstg.Arg a : app.args()) {
-          collectArg(a, scope, out);
+          collectArg(a, bound, out);
         }
       } else if (e instanceof Jstg.LitE) {
         // no idents
       } else if (e instanceof Jstg.ConE c) {
-        noteIdent(c.con(), scope, out);
+        noteIdent(c.con(), bound, out);
         for (Jstg.Arg a : c.args()) {
-          collectArg(a, scope, out);
+          collectArg(a, bound, out);
         }
       } else if (e instanceof Jstg.OpE op) {
         for (Jstg.Arg a : op.args()) {
-          collectArg(a, scope, out);
+          collectArg(a, bound, out);
         }
         if (op.resultTycon() != null) {
           out.add(op.resultTycon().key());
         }
       } else if (e instanceof Jstg.CaseE c) {
-        collectRefs(c.scrut(), scope, out);
+        collectRefs(c.scrut(), bound, out);
         if (c.altType().tycon() != null) {
           out.add(c.altType().tycon().key());
         }
-        List<List<String>> inner = pushBinder(scope, c.binder());
-        for (Jstg.Alt alt : c.alts()) {
-          if (alt.con() != null) {
-            // Constructor refs are ADT edges, not value edges; still record
-            // the key so callers can observe them. The value graph filters
-            // by node membership afterwards.
-            out.add(alt.con().key());
+        enterBinder(bound, c.binder().id().key());
+        try {
+          for (Jstg.Alt alt : c.alts()) {
+            if (alt.con() != null) {
+              // Constructor refs are ADT edges, not value edges; still record
+              // the key so callers can observe them. The value graph filters
+              // by node membership afterwards.
+              out.add(alt.con().key());
+            }
+            enterBinders(bound, alt.binders());
+            try {
+              collectRefs(alt.rhs(), bound, out);
+            } finally {
+              exitBinders(bound, alt.binders());
+            }
           }
-          List<List<String>> altScope = inner;
-          for (Jstg.Binder b : alt.binders()) {
-            altScope = pushBinder(altScope, b);
-          }
-          collectRefs(alt.rhs(), altScope, out);
+        } finally {
+          exitBinder(bound, c.binder().id().key());
         }
       } else if (e instanceof Jstg.LetE l) {
         if (l.rec()) {
-          List<List<String>> inner = scope;
+          List<Jstg.Binder> binders = new ArrayList<>(l.binds().size());
           for (Jstg.Bind b : l.binds()) {
-            inner = pushBinder(inner, b.binder());
+            binders.add(b.binder());
           }
-          for (Jstg.Bind b : l.binds()) {
-            collectRefs(b.rhs(), inner, out);
+          enterBinders(bound, binders);
+          try {
+            for (Jstg.Bind b : l.binds()) {
+              collectRefs(b.rhs(), bound, out);
+            }
+            collectRefs(l.body(), bound, out);
+          } finally {
+            exitBinders(bound, binders);
           }
-          collectRefs(l.body(), inner, out);
         } else {
           Jstg.Bind b = l.binds().get(0);
-          collectRefs(b.rhs(), scope, out);
-          collectRefs(l.body(), pushBinder(scope, b.binder()), out);
+          collectRefs(b.rhs(), bound, out);
+          enterBinder(bound, b.binder().id().key());
+          try {
+            collectRefs(l.body(), bound, out);
+          } finally {
+            exitBinder(bound, b.binder().id().key());
+          }
         }
       } else if (e instanceof Jstg.TickE t) {
-        collectRefs(t.body(), scope, out);
+        collectRefs(t.body(), bound, out);
       }
-    }
-
-    static boolean isBound(String key, List<List<String>> scope) {
-      for (List<String> frame : scope) {
-        if (frame.contains(key)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    static List<List<String>> pushBinder(List<List<String>> scope, Jstg.Binder b) {
-      List<List<String>> out = new ArrayList<>(scope);
-      out.add(List.of(b.id().key()));
-      return out;
-    }
-
-    static List<List<String>> pushArgs(List<List<String>> scope, List<Jstg.Binder> args) {
-      if (args.isEmpty()) {
-        return scope;
-      }
-      List<String> frame = new ArrayList<>();
-      for (Jstg.Binder b : args) {
-        frame.add(b.id().key());
-      }
-      List<List<String>> out = new ArrayList<>(scope);
-      out.add(List.copyOf(frame));
-      return out;
     }
 
     void tarjan() {
@@ -542,14 +735,16 @@ public final class MstgSccHasher {
         Ctx ctx =
             new Ctx(
                 RefMode.MUTUAL, slots, Set.of(nodes.get(v).key), null, true, nodes.get(v).key);
-        byte[] body = encodeNode(nodes.get(v), ctx, new ArrayList<>(), new ArrayList<>());
+        byte[] body = encodeNode(nodes.get(v), ctx, new ScopeStack(), new ArrayList<>());
         Hash256.Hasher h =
-            Hash256.newHasher(selfRec ? "CAS-REC-SCC-v1" : "CAS-NONREC-SCC-v1");
+            Hash256.newHasher(selfRec ? TAG_REC_SCC : TAG_NONREC_SCC);
         if (selfRec) {
           h.mixInt(1);
         }
         h.mixBytes(body);
-        compHash.put(comp, h.digest());
+        byte[] canonical = h.byteStream();
+        compCanonical.put(comp, canonical);
+        compHash.put(comp, Hash256.hashRaw(canonical));
         return;
       }
 
@@ -570,7 +765,7 @@ public final class MstgSccHasher {
       for (int i = 0; i < k; i++) {
         List<String> log = new ArrayList<>();
         Ctx ctx = new Ctx(RefMode.SELF_EDGE, Map.of(), sccKeys, log, false, nodes.get(ordered.get(i)).key);
-        pres.add(encodeNode(nodes.get(ordered.get(i)), ctx, new ArrayList<>(), new ArrayList<>()));
+        pres.add(encodeNode(nodes.get(ordered.get(i)), ctx, new ScopeStack(), new ArrayList<>()));
         List<Integer> targets = new ArrayList<>();
         for (String key : log) {
           Integer t = preIndex.get(key);
@@ -580,20 +775,22 @@ public final class MstgSccHasher {
         }
         visitLogs.add(targets);
       }
-      int[] perm = canonicalOrder(pres, visitLogs);
+      int[] perm = canonicalOrder(pres, visitLogs).perm();
       Map<String, Integer> slots = new HashMap<>();
       for (int slot = 0; slot < k; slot++) {
         slots.put(nodes.get(ordered.get(perm[slot])).key, slot);
       }
       compSlots.put(comp, slots);
-      Hash256.Hasher h = Hash256.newHasher("CAS-REC-SCC-v1");
+      Hash256.Hasher h = Hash256.newHasher(TAG_REC_SCC);
       h.mixInt(k);
       for (int slot = 0; slot < k; slot++) {
         String key = nodes.get(ordered.get(perm[slot])).key;
         Ctx ctx = new Ctx(RefMode.MUTUAL, slots, sccKeys, null, true, key);
-        h.mixBytes(encodeNode(nodes.get(nodeByKey.get(key)), ctx, new ArrayList<>(), new ArrayList<>()));
+        h.mixBytes(encodeNode(nodes.get(nodeByKey.get(key)), ctx, new ScopeStack(), new ArrayList<>()));
       }
-      compHash.put(comp, h.digest());
+      byte[] canonical = h.byteStream();
+      compCanonical.put(comp, canonical);
+      compHash.put(comp, Hash256.hashRaw(canonical));
     }
 
     enum RefMode {
@@ -606,6 +803,14 @@ public final class MstgSccHasher {
      * recording. {@code slots} / {@code sccKeys} describe the current
      * top-level component; {@code visitLog} collects intra-component targets
      * in traversal order during {@code SELF_EDGE} pre-hashing.
+     *
+     * <p>{@code probeKeys} marks a pre-hash probe of a local recursive
+     * group: references to enclosing top-level SCC members encode by
+     * identity key ({@code R_SELF_KEY}) instead of the bare {@code
+     * SelfEdge} sentinel, so members distinguished only by which top-level
+     * binder they call (a false symmetry under full erasure) still
+     * pre-hash distinctly and canonically. Local-group references still
+     * erase to {@code SelfEdge} with visit-log edges for WL refinement.
      */
     final class Ctx {
       final RefMode mode;
@@ -614,6 +819,7 @@ public final class MstgSccHasher {
       final List<String> visitLog;
       final boolean recordSpans;
       final String currentKey;
+      final boolean probeKeys;
 
       Ctx(
           RefMode mode,
@@ -622,19 +828,31 @@ public final class MstgSccHasher {
           List<String> visitLog,
           boolean recordSpans,
           String currentKey) {
+        this(mode, slots, sccKeys, visitLog, recordSpans, currentKey, false);
+      }
+
+      Ctx(
+          RefMode mode,
+          Map<String, Integer> slots,
+          Set<String> sccKeys,
+          List<String> visitLog,
+          boolean recordSpans,
+          String currentKey,
+          boolean probeKeys) {
         this.mode = mode;
         this.slots = slots;
         this.sccKeys = sccKeys;
         this.visitLog = visitLog;
         this.recordSpans = recordSpans;
         this.currentKey = currentKey;
+        this.probeKeys = probeKeys;
       }
     }
 
     // ------------------------------------------------- canonical encoding
 
-    byte[] encodeNode(Node node, Ctx ctx, List<List<String>> scope, List<OpenGroup> open) {
-      Hash256.Hasher h = Hash256.newHasher("CAS-NODE-v1");
+    byte[] encodeNode(Node node, Ctx ctx, ScopeStack scope, List<OpenGroup> open) {
+      Hash256.Hasher h = Hash256.newHasher(TAG_NODE);
       encodeBinder(node.binder, h);
       if (node.rhs == null) {
         h.mixInt(H_STRING);
@@ -644,7 +862,7 @@ public final class MstgSccHasher {
       } else if (node.rhs instanceof Jstg.ConRhs c) {
         encodeConRhs(c, scope, open, h, ctx);
       }
-      return h.digest().bytes();
+      return h.digestBytes();
     }
 
     void encodeBinder(Jstg.Binder binder, Hash256.Hasher h) {
@@ -652,12 +870,12 @@ public final class MstgSccHasher {
       List<Jstg.Rep> reps = binder.reps();
       h.mixInt(reps.size());
       for (Jstg.Rep rep : reps) {
-        h.mixString(rep.name());
+        h.mixBytes(repNameBytes(rep));
       }
     }
 
     void encodeClosure(
-        Jstg.Closure c, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.Closure c, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       h.mixInt(H_CLOSURE);
       h.mixString(c.update());
       h.mixBool(c.deadEnd());
@@ -667,15 +885,15 @@ public final class MstgSccHasher {
         h.mixBool(true);
         h.mixInt(c.typeReps().size());
         for (Jstg.Rep rep : c.typeReps()) {
-          h.mixString(rep.name());
+          h.mixBytes(repNameBytes(rep));
         }
       }
       // Free list: canonicalized + sorted, never source identifier strings.
       List<byte[]> frees = new ArrayList<>();
       for (Jstg.Ident f : c.free()) {
-        Hash256.Hasher fh = Hash256.newHasher("CAS-FREE-v1");
+        Hash256.Hasher fh = Hash256.newHasher(TAG_FREE);
         encodeIdentRef(f, scope, open, fh, ctx);
-        frees.add(fh.digest().bytes());
+        frees.add(fh.digestBytes());
       }
       frees.sort(Arrays::compareUnsigned);
       h.mixInt(frees.size());
@@ -683,16 +901,31 @@ public final class MstgSccHasher {
         h.mixBytes(f);
       }
       h.mixInt(c.args().size());
-      List<List<String>> inner = pushArgs(scope, c.args());
+      // Push the argument frame (popped symmetrically below): empty argument
+      // lists push no frame, matching the old pushArgs no-op exactly.
+      List<String> argFrame = new ArrayList<>(c.args().size());
       for (Jstg.Binder b : c.args()) {
-        encodeBinder(b, h);
+        argFrame.add(b.id().key());
       }
-      encodeExpr(c.body(), inner, open, h, ctx);
+      int argsMark = scope.pushFrame(argFrame);
+      try {
+        for (Jstg.Binder b : c.args()) {
+          encodeBinder(b, h);
+        }
+        encodeExpr(c.body(), scope, open, h, ctx);
+      } finally {
+        scope.pop(argsMark);
+      }
     }
 
     void encodeConRhs(
-        Jstg.ConRhs c, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.ConRhs c, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       h.mixInt(H_CON_RHS);
+      if (ctx.recordSpans) {
+        for (String tick : c.ticks()) {
+          sidecar.recordTick(ctx.currentKey, tick);
+        }
+      }
       encodeConRef(c.con(), h);
       h.mixInt(c.args().size());
       for (Jstg.Arg a : c.args()) {
@@ -705,7 +938,7 @@ public final class MstgSccHasher {
     }
 
     void encodeArg(
-        Jstg.Arg arg, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.Arg arg, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       if (arg instanceof Jstg.VarArg v) {
         h.mixBool(true);
         encodeIdentRef(v.id(), scope, open, h, ctx);
@@ -720,67 +953,78 @@ public final class MstgSccHasher {
      * edge, intra-SCC edge, cross-SCC {@code ExtRef}, or axiom leaf.
      */
     void encodeIdentRef(
-        Jstg.Ident id, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
-      int depth = 0;
-      for (int f = scope.size() - 1; f >= 0; f--) {
-        List<String> frame = scope.get(f);
-        int slot = frame.indexOf(id.key());
-        if (slot >= 0) {
-          h.mixInt(R_LOCAL);
-          h.mixInt(depth);
-          h.mixInt(slot);
-          return;
-        }
-        depth++;
+        Jstg.Ident id, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+      String key = id.key();
+      long hit = scope.lookup(key);
+      if (hit >= 0) {
+        h.mixInt(R_LOCAL);
+        h.mixInt((int) (hit >>> 32));
+        h.mixInt((int) hit);
+        return;
       }
       // Open local recursive groups (innermost first): pre-hash phase only.
       for (int g = open.size() - 1; g >= 0; g--) {
         OpenGroup group = open.get(g);
-        if (group.members.contains(id.key())) {
-          group.visitLog.add(id.key());
+        if (group.members.contains(key)) {
+          group.visitLog.add(key);
           h.mixInt(R_SELF_EDGE);
           return;
         }
       }
       // Top-level intra-component reference.
-      if (ctx.sccKeys.contains(id.key())) {
+      if (ctx.sccKeys.contains(key)) {
+        if (ctx.probeKeys) {
+          // Local pre-hash probe: keep the callee identity (top-level keys
+          // are semantic and declaration independent) instead of erasing it.
+          h.mixInt(R_SELF_KEY);
+          h.mixString(key);
+          return;
+        }
         if (ctx.mode == RefMode.SELF_EDGE) {
           if (ctx.visitLog != null) {
-            ctx.visitLog.add(id.key());
+            ctx.visitLog.add(key);
           }
           h.mixInt(R_SELF_EDGE);
         } else {
           h.mixInt(R_MUTUAL);
-          h.mixInt(ctx.slots.get(id.key()));
+          h.mixInt(ctx.slots.get(key));
         }
         return;
       }
-      Integer target = nodeByKey.get(id.key());
+      Integer target = nodeByKey.get(key);
       if (target != null) {
         int depComp = compOf[target];
         Hash256 depHash = compHash.get(depComp);
         if (depHash == null) {
           throw new IllegalStateException("dependency component not hashed first");
         }
-        int proj = compSlots.get(depComp).get(id.key());
+        int proj = compSlots.get(depComp).get(key);
         h.mixInt(R_EXT);
         h.mixHash(depHash);
         h.mixInt(proj);
         return;
       }
-      SccAddress up = upstream.get(id.key());
-      if (up != null) {
-        h.mixInt(R_EXT);
-        h.mixHash(up.sccHash());
-        h.mixInt(up.projectionIndex());
-        return;
+      // The upstream and table maps are usually empty (single-module hashing
+      // with no ADTs/externals): skip the probing hash of the long key string.
+      if (!upstream.isEmpty()) {
+        SccAddress up = upstream.get(key);
+        if (up != null) {
+          h.mixInt(R_EXT);
+          h.mixHash(up.sccHash());
+          h.mixInt(up.projectionIndex());
+          return;
+        }
       }
-      if (doc.constructors().containsKey(id.key())) {
+      Map<String, Jstg.Constructor> constructors = doc.constructors();
+      if (!constructors.isEmpty() && constructors.containsKey(key)) {
         encodeConRef(id, h);
         return;
       }
-      if (doc.externals().containsKey(id.key()) || id.unit() != null || id.module() != null) {
-        unresolved.add(id.key());
+      Map<String, Jstg.External> externals = doc.externals();
+      if ((!externals.isEmpty() && externals.containsKey(key))
+          || id.unit() != null
+          || id.module() != null) {
+        unresolved.add(key);
         h.mixInt(R_UNRESOLVED_EXT);
         h.mixString(id.unit() == null ? "" : id.unit());
         h.mixString(id.module() == null ? "" : id.module());
@@ -788,9 +1032,9 @@ public final class MstgSccHasher {
         h.mixString(id.name() == null ? "" : id.name());
         return;
       }
-      dangling.add(id.key());
+      dangling.add(key);
       h.mixInt(R_DANGLING);
-      h.mixString(id.key());
+      h.mixString(key);
     }
 
     void encodeConRef(Jstg.Ident con, Hash256.Hasher h) {
@@ -853,7 +1097,7 @@ public final class MstgSccHasher {
           h.mixInt(37);
           h.mixInt(lit.rubbishReps().size());
           for (Jstg.Rep rep : lit.rubbishReps()) {
-            h.mixString(rep.name());
+            h.mixBytes(repNameBytes(rep));
           }
         }
         case "label" -> {
@@ -869,7 +1113,7 @@ public final class MstgSccHasher {
     }
 
     void encodeExpr(
-        Jstg.Expr e, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.Expr e, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       if (e instanceof Jstg.App app) {
         h.mixInt(T_APP);
         encodeIdentRef(app.fun(), scope, open, h, ctx);
@@ -904,7 +1148,7 @@ public final class MstgSccHasher {
         }
         h.mixInt(op.resultReps().size());
         for (Jstg.Rep rep : op.resultReps()) {
-          h.mixString(rep.name());
+          h.mixBytes(repNameBytes(rep));
         }
         h.mixBool(op.resultTycon() != null);
         if (op.resultTycon() != null) {
@@ -914,51 +1158,78 @@ public final class MstgSccHasher {
         h.mixInt(T_CASE);
         encodeExpr(c.scrut(), scope, open, h, ctx);
         encodeBinder(c.binder(), h);
-        List<List<String>> inner = pushBinder(scope, c.binder());
-        Jstg.AltType at = c.altType();
-        h.mixString(at.t());
-        h.mixInt(at.arity());
-        if (at.tycon() != null) {
-          h.mixBool(true);
-          encodeTyconRef(at.tycon(), h);
-        } else {
-          h.mixBool(false);
-        }
-        h.mixString(at.rep() == null ? "" : at.rep().name());
-        // Canonical alt order: default last, the rest sorted by
-        // discriminant encoding (dispatch is by tag, order is free).
-        List<Jstg.Alt> ordered = new ArrayList<>(c.alts());
-        Map<Jstg.Alt, byte[]> disc = new HashMap<>();
-        for (Jstg.Alt alt : ordered) {
-          Hash256.Hasher dh = Hash256.newHasher("CAS-ALT-DISC-v1");
-          dh.mixString(alt.c());
-          if (alt.con() != null) {
-            encodeConRef(alt.con(), dh);
+        // Push the case-binder frame (popped symmetrically below).
+        int caseMark = scope.pushSingle(c.binder().id().key());
+        try {
+          Jstg.AltType at = c.altType();
+          h.mixString(at.t());
+          h.mixInt(at.arity());
+          if (at.tycon() != null) {
+            h.mixBool(true);
+            encodeTyconRef(at.tycon(), h);
+          } else {
+            h.mixBool(false);
           }
-          if (alt.lit() != null) {
-            encodeLit(alt.lit(), dh);
+          h.mixString(at.rep() == null ? "" : at.rep().name());
+          // Canonical alt order: default last, the rest sorted by
+          // discriminant encoding (dispatch is by tag, order is free).
+          // Discriminants live in a positional array, never in a map keyed
+          // by the Alt record: record keys would deep-hash (and deep-equal)
+          // whole alt subtrees on every sort comparison.
+          List<Jstg.Alt> ordered = new ArrayList<>(c.alts());
+          byte[][] disc = new byte[ordered.size()][];
+          for (int i = 0; i < ordered.size(); i++) {
+            Jstg.Alt alt = ordered.get(i);
+            Hash256.Hasher dh = Hash256.newHasher(TAG_ALT_DISC);
+            dh.mixString(alt.c());
+            if (alt.con() != null) {
+              encodeConRef(alt.con(), dh);
+            }
+            if (alt.lit() != null) {
+              encodeLit(alt.lit(), dh);
+            }
+            disc[i] = dh.digestBytes();
           }
-          disc.put(alt, dh.digest().bytes());
-        }
-        ordered.sort(
-            (x, y) -> {
-              boolean xd = x.c().equals("default");
-              boolean yd = y.c().equals("default");
-              if (xd != yd) {
-                return xd ? 1 : -1;
+          Integer[] idx = new Integer[ordered.size()];
+          for (int i = 0; i < idx.length; i++) {
+            idx[i] = i;
+          }
+          Arrays.sort(
+              idx,
+              (x, y) -> {
+                Jstg.Alt ax = ordered.get(x);
+                Jstg.Alt ay = ordered.get(y);
+                boolean xd = ax.c().equals("default");
+                boolean yd = ay.c().equals("default");
+                if (xd != yd) {
+                  return xd ? 1 : -1;
+                }
+                return Arrays.compareUnsigned(disc[x], disc[y]);
+              });
+          h.mixInt(ordered.size());
+          for (int i : idx) {
+            Jstg.Alt alt = ordered.get(i);
+            h.mixBytes(disc[i]);
+            h.mixInt(alt.binders().size());
+            // One single-binder frame per alt binder (popped in reverse
+            // below): each binder keeps its own (depth, slot) De Bruijn
+            // index exactly as before.
+            int[] altMarks = new int[alt.binders().size()];
+            for (int bi = 0; bi < alt.binders().size(); bi++) {
+              Jstg.Binder b = alt.binders().get(bi);
+              encodeBinder(b, h);
+              altMarks[bi] = scope.pushSingle(b.id().key());
+            }
+            try {
+              encodeExpr(alt.rhs(), scope, open, h, ctx);
+            } finally {
+              for (int bi = altMarks.length - 1; bi >= 0; bi--) {
+                scope.pop(altMarks[bi]);
               }
-              return Arrays.compareUnsigned(disc.get(x), disc.get(y));
-            });
-        h.mixInt(ordered.size());
-        for (Jstg.Alt alt : ordered) {
-          h.mixBytes(disc.get(alt));
-          h.mixInt(alt.binders().size());
-          List<List<String>> altScope = inner;
-          for (Jstg.Binder b : alt.binders()) {
-            encodeBinder(b, h);
-            altScope = pushBinder(altScope, b);
+            }
           }
-          encodeExpr(alt.rhs(), altScope, open, h, ctx);
+        } finally {
+          scope.pop(caseMark);
         }
       } else if (e instanceof Jstg.LetE l) {
         h.mixInt(T_LET);
@@ -970,17 +1241,31 @@ public final class MstgSccHasher {
           Jstg.Bind b = l.binds().get(0);
           encodeBinder(b.binder(), h);
           encodeRhs(b.rhs(), scope, open, h, ctx);
-          encodeExpr(l.body(), pushBinder(scope, b.binder()), open, h, ctx);
+          int letMark = scope.pushSingle(b.binder().id().key());
+          try {
+            encodeExpr(l.body(), scope, open, h, ctx);
+          } finally {
+            scope.pop(letMark);
+          }
         }
       } else if (e instanceof Jstg.TickE t) {
         if (t.tick().startsWith("source")) {
-          SymbolSidecar.SourceSpan span = SymbolSidecar.parseSourceTick(t.tick());
-          if (span != null && ctx.recordSpans) {
-            sidecar.recordSpan(ctx.currentKey, span);
+          // Every raw tick tag lands in the sidecar (even a bare "source"
+          // with no span) so every symbol keeps a deterministic entry;
+          // source spans additionally ride along for human lookup.
+          if (ctx.recordSpans) {
+            sidecar.recordTick(ctx.currentKey, t.tick());
+            SymbolSidecar.SourceSpan span = SymbolSidecar.parseSourceTick(t.tick());
+            if (span != null) {
+              sidecar.recordSpan(ctx.currentKey, span);
+            }
           }
           // Stripped: contributes nothing to the hash.
           encodeExpr(t.body(), scope, open, h, ctx);
         } else {
+          if (ctx.recordSpans) {
+            sidecar.recordTick(ctx.currentKey, t.tick());
+          }
           h.mixInt(T_TICK);
           h.mixString(t.tick());
           encodeExpr(t.body(), scope, open, h, ctx);
@@ -989,7 +1274,7 @@ public final class MstgSccHasher {
     }
 
     void encodeRhs(
-        Jstg.Rhs rhs, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.Rhs rhs, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       if (rhs instanceof Jstg.Closure c) {
         encodeClosure(c, scope, open, h, ctx);
       } else if (rhs instanceof Jstg.ConRhs c) {
@@ -1004,9 +1289,29 @@ public final class MstgSccHasher {
      * are ordinary {@code LocalVar(0, slot)} entries.
      */
     void encodeRecLet(
-        Jstg.LetE l, List<List<String>> scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
+        Jstg.LetE l, ScopeStack scope, List<OpenGroup> open, Hash256.Hasher h, Ctx ctx) {
       int k = l.binds().size();
       h.mixInt(k);
+      if (k == 1) {
+        // Single-member group: the canonical order is trivially [0], so
+        // pre-hash probes, Weisfeiler-Lehman refinement, and tie
+        // minimization are all no-ops. Encode the member and body directly
+        // under the one-slot frame. This avoids the exponential re-encoding
+        // that nested single-member groups (e.g. 15-deep tuple workers in
+        // GHC.Internal.Ix) otherwise inflict on every probe level, and every
+        // other aspect (frame contents, ctx, open stack, sidecar) matches the
+        // general path's final encoding exactly.
+        Jstg.Bind only = l.binds().get(0);
+        int singleMark = scope.pushFrame(List.of(only.binder().id().key()));
+        try {
+          encodeBinder(only.binder(), h);
+          encodeRhs(only.rhs(), scope, open, h, ctx);
+          encodeExpr(l.body(), scope, open, h, ctx);
+        } finally {
+          scope.pop(singleMark);
+        }
+        return;
+      }
       List<Jstg.Bind> decl = new ArrayList<>(l.binds());
       Set<String> groupKeys = new HashSet<>();
       for (Jstg.Bind b : decl) {
@@ -1019,14 +1324,40 @@ public final class MstgSccHasher {
       OpenGroup group = new OpenGroup(groupKeys);
       List<OpenGroup> inner = new ArrayList<>(open);
       inner.add(group);
+      // Pre-hash probes must be side-effect free with respect to every
+      // declaration-order-sensitive log: the probe context drops the outer
+      // top-level visit log (SELF_EDGE mode would otherwise append
+      // traversal-order entries that pollute the enclosing SCC's
+      // canonical ordering) and suppresses sidecar span recording (spans
+      // are recorded exactly once, during the canonical pass below).
+      // Enclosing open groups are an exception: probing through them is
+      // still observed, so their logs are snapshotted and truncated back
+      // after every member probe.
+      //
+      // The probe keeps top-level callee identities (probeKeys) instead of
+      // erasing them to SelfEdge: members distinguished only by which
+      // top-level binder they call would otherwise pre-hash identically and
+      // tie-break by declaration order (see below).
+      Ctx probe =
+          new Ctx(ctx.mode, ctx.slots, ctx.sccKeys, null, false, ctx.currentKey, true);
+      int[] openBases = new int[open.size()];
+      for (int g = 0; g < open.size(); g++) {
+        openBases[g] = open.get(g).visitLog.size();
+      }
       List<byte[]> pres = new ArrayList<>(k);
       List<List<Integer>> visitLogs = new ArrayList<>(k);
       for (int i = 0; i < k; i++) {
         group.visitLog.clear();
-        Hash256.Hasher ph = Hash256.newHasher("CAS-LOCAL-LET-v1");
+        Hash256.Hasher ph = Hash256.newHasher(TAG_LOCAL_LET);
         encodeBinder(decl.get(i).binder(), ph);
-        encodeRhs(decl.get(i).rhs(), scope, inner, ph, ctx);
-        pres.add(ph.digest().bytes());
+        encodeRhs(decl.get(i).rhs(), scope, inner, ph, probe);
+        for (int g = 0; g < open.size(); g++) {
+          List<String> log = open.get(g).visitLog;
+          while (log.size() > openBases[g]) {
+            log.remove(log.size() - 1);
+          }
+        }
+        pres.add(ph.digestBytes());
         List<Integer> targets = new ArrayList<>();
         for (String key : group.visitLog) {
           Integer t = declIndex.get(key);
@@ -1039,19 +1370,190 @@ public final class MstgSccHasher {
       // The group leaves the open stack before final encoding; afterwards
       // intra-group refs resolve through the canonical scope frame.
       inner.remove(inner.size() - 1);
-      int[] perm = canonicalOrder(pres, visitLogs);
+      Canonical canonical = canonicalOrder(pres, visitLogs);
+      int[] slotOrder =
+          minimizeLetOrder(
+              decl, scope, open, ctx, canonical.perm(), canonical.colors(), pres, l.body());
       List<String> frame = new ArrayList<>(k);
       for (int s = 0; s < k; s++) {
-        frame.add(decl.get(perm[s]).binder().id().key());
+        frame.add(decl.get(slotOrder[s]).binder().id().key());
       }
-      List<List<String>> withFrame = new ArrayList<>(scope);
-      withFrame.add(List.copyOf(frame));
-      for (int slot = 0; slot < k; slot++) {
-        Jstg.Bind b = decl.get(perm[slot]);
-        encodeBinder(b.binder(), h);
-        encodeRhs(b.rhs(), withFrame, open, h, ctx);
+      int recMark = scope.pushFrame(frame);
+      try {
+        for (int slot = 0; slot < k; slot++) {
+          Jstg.Bind b = decl.get(slotOrder[slot]);
+          encodeBinder(b.binder(), h);
+          encodeRhs(b.rhs(), scope, open, h, ctx);
+        }
+        encodeExpr(l.body(), scope, open, h, ctx);
+      } finally {
+        scope.pop(recMark);
       }
-      encodeExpr(l.body(), withFrame, open, h, ctx);
+    }
+
+    /**
+     * Chooses the declaration-independent member order for a local recursive
+     * group: {@code basePerm} (WL order) except that genuinely tied members
+     * (identical WL color and pre-hash, i.e. an automorphism orbit) are
+     * arranged to minimize the final byte stream. Without this, the stable
+     * sort's declaration-order fallback would leak into De Bruijn slots and
+     * the enclosing component hash.
+     *
+     * <p>Enumeration is bounded ({@value #MAX_TIE_EVALUATIONS} candidate
+     * evaluations); beyond that the WL order stands (documented limitation
+     * for adversarial inputs with huge identical-member groups).
+     */
+    int[] minimizeLetOrder(
+        List<Jstg.Bind> decl,
+        ScopeStack scope,
+        List<OpenGroup> open,
+        Ctx ctx,
+        int[] basePerm,
+        List<Hash256> colors,
+        List<byte[]> pres,
+        Jstg.Expr body) {
+      int k = decl.size();
+      // Fast path: when no two adjacent base-order members tie (identical WL
+      // color and pre-hash), there is no tied block to rearrange, so skip the
+      // HexFormat encodings and LinkedHashMap build below.
+      boolean anyTie = false;
+      for (int s = 0; s + 1 < k; s++) {
+        int a = basePerm[s], b = basePerm[s + 1];
+        if (colors.get(a).equals(colors.get(b)) && Arrays.equals(pres.get(a), pres.get(b))) {
+          anyTie = true;
+          break;
+        }
+      }
+      if (!anyTie) {
+        return basePerm.clone();
+      }
+      Map<String, List<Integer>> byTie = new LinkedHashMap<>();
+      for (int i = 0; i < k; i++) {
+        String tieKey =
+            colors.get(i).toHex() + "/" + HexFormat.of().formatHex(pres.get(i));
+        byTie.computeIfAbsent(tieKey, x -> new ArrayList<>()).add(i);
+      }
+      List<List<Integer>> tiedBlocks = new ArrayList<>();
+      for (List<Integer> block : byTie.values()) {
+        if (block.size() > 1) {
+          tiedBlocks.add(List.copyOf(block));
+        }
+      }
+      if (tiedBlocks.isEmpty()) {
+        return basePerm.clone();
+      }
+      // Slots currently holding each tied block's members.
+      List<List<Integer>> blockSlots = new ArrayList<>(tiedBlocks.size());
+      List<List<int[]>> blockArrangements = new ArrayList<>(tiedBlocks.size());
+      long total = 1;
+      for (List<Integer> block : tiedBlocks) {
+        List<Integer> slots = new ArrayList<>();
+        for (int s = 0; s < k; s++) {
+          if (block.contains(basePerm[s])) {
+            slots.add(s);
+          }
+        }
+        List<int[]> arrangements = new ArrayList<>();
+        permuteInto(block.stream().mapToInt(Integer::intValue).toArray(), 0, arrangements);
+        total *= arrangements.size();
+        if (total > MAX_TIE_EVALUATIONS) {
+          return basePerm.clone();
+        }
+        blockSlots.add(slots);
+        blockArrangements.add(arrangements);
+      }
+      int[] combo = new int[tiedBlocks.size()];
+      int[] bestOrder = basePerm.clone();
+      byte[] bestBytes = evalLetOrder(decl, scope, open, ctx, bestOrder, body);
+      while (nextCombo(combo, blockArrangements)) {
+        int[] cand = basePerm.clone();
+        for (int j = 0; j < tiedBlocks.size(); j++) {
+          int[] arrangement = blockArrangements.get(j).get(combo[j]);
+          List<Integer> slots = blockSlots.get(j);
+          for (int r = 0; r < slots.size(); r++) {
+            cand[slots.get(r)] = arrangement[r];
+          }
+        }
+        byte[] candBytes = evalLetOrder(decl, scope, open, ctx, cand, body);
+        if (Arrays.compareUnsigned(candBytes, bestBytes) < 0) {
+          bestBytes = candBytes;
+          bestOrder = cand;
+        }
+      }
+      return bestOrder;
+    }
+
+    /** Maximum candidate final-stream evaluations when breaking local ties. */
+    static final int MAX_TIE_EVALUATIONS = 1024;
+
+    private static void permuteInto(int[] a, int from, List<int[]> out) {
+      if (from == a.length) {
+        out.add(a.clone());
+        return;
+      }
+      for (int i = from; i < a.length; i++) {
+        int t = a[from];
+        a[from] = a[i];
+        a[i] = t;
+        permuteInto(a, from + 1, out);
+        t = a[from];
+        a[from] = a[i];
+        a[i] = t;
+      }
+    }
+
+    private static boolean nextCombo(int[] combo, List<List<int[]>> arrangements) {
+      for (int j = 0; j < combo.length; j++) {
+        combo[j]++;
+        if (combo[j] < arrangements.get(j).size()) {
+          return true;
+        }
+        combo[j] = 0;
+      }
+      return false;
+    }
+
+    /**
+     * Purely evaluates the exact bytes one local-group slot order would mix:
+     * sidecar spans suppressed and every enclosing log restored, so losing
+     * candidates leave no trace.
+     */
+    byte[] evalLetOrder(
+        List<Jstg.Bind> decl,
+        ScopeStack scope,
+        List<OpenGroup> open,
+        Ctx ctx,
+        int[] slotOrder,
+        Jstg.Expr body) {
+      Hash256.Hasher eh = Hash256.newHasher(TAG_LOCAL_LET_EVAL);
+      eh.mixInt(decl.size());
+      List<String> frame = new ArrayList<>(decl.size());
+      for (int s = 0; s < decl.size(); s++) {
+        frame.add(decl.get(slotOrder[s]).binder().id().key());
+      }
+      int evalMark = scope.pushFrame(frame);
+      try {
+        Ctx cand = new Ctx(ctx.mode, ctx.slots, ctx.sccKeys, null, false, ctx.currentKey);
+        int[] bases = new int[open.size()];
+        for (int g = 0; g < open.size(); g++) {
+          bases[g] = open.get(g).visitLog.size();
+        }
+        for (int slot = 0; slot < decl.size(); slot++) {
+          Jstg.Bind b = decl.get(slotOrder[slot]);
+          encodeBinder(b.binder(), eh);
+          encodeRhs(b.rhs(), scope, open, eh, cand);
+        }
+        encodeExpr(body, scope, open, eh, cand);
+        for (int g = 0; g < open.size(); g++) {
+          List<String> log = open.get(g).visitLog;
+          while (log.size() > bases[g]) {
+            log.remove(log.size() - 1);
+          }
+        }
+      } finally {
+        scope.pop(evalMark);
+      }
+      return eh.byteStream();
     }
   }
 }

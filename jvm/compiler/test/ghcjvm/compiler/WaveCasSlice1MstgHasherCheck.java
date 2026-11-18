@@ -341,14 +341,24 @@ public final class WaveCasSlice1MstgHasherCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("--print-vectors")) {
+      printSharedVectors();
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " checks failed");
+      }
+      return;
+    }
     declarationOrderInvariance();
     asymmetricCycleTieBreaking();
     genuineAutomorphism();
     alphaEquivalence();
     sourceNoteShift();
+    tickParsing();
+    localLetRecOrderInvariance();
     negativeDiscrimination();
     nominalTag();
     transitivePropagationAndStore();
+    casStoreDeterminismAndBounds();
     corpusQualification();
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) {
@@ -505,15 +515,32 @@ public final class WaveCasSlice1MstgHasherCheck {
     String odd = top("test", "EvenOdd", "v", "oddN", 1).key();
     check(pre.addressOf(even).equals(post.addressOf(even)), "sourceNote evenN H_mstg shift-invariant");
     check(pre.addressOf(odd).equals(post.addressOf(odd)), "sourceNote oddN H_mstg shift-invariant");
-    check(
-        pre.addressOf(even).lexicalCostCenterId() == post.addressOf(even).lexicalCostCenterId(),
-        "sourceNote evenN costCenterId shift-invariant");
-    check(
-        pre.addressOf(odd).lexicalCostCenterId() == post.addressOf(odd).lexicalCostCenterId(),
-        "sourceNote oddN costCenterId shift-invariant");
     SymbolSidecar.SymbolEntry pe = pre.sidecar().byKey(even);
     SymbolSidecar.SymbolEntry qe = post.sidecar().byKey(even);
     check(pe != null && qe != null, "sourceNote sidecar entries present");
+    check(
+        pe.lexicalCostCenterId() == qe.lexicalCostCenterId(),
+        "sourceNote evenN binder-scoped costCenterId shift-invariant");
+    SymbolSidecar.SymbolEntry po = pre.sidecar().byKey(odd);
+    SymbolSidecar.SymbolEntry qo = post.sidecar().byKey(odd);
+    check(po != null && qo != null, "sourceNote oddN sidecar entries present");
+    check(
+        po.lexicalCostCenterId() == qo.lexicalCostCenterId(),
+        "sourceNote oddN binder-scoped costCenterId shift-invariant");
+    check(
+        pe.lexicalCostCenterId() != po.lexicalCostCenterId(),
+        "sourceNote distinct binders hash to distinct costCenterIds");
+    check(
+        pe.lexicalCostCenterId()
+            == Hash256.hash64("test", "EvenOdd", even, pre.addressOf(even).sccHash()),
+        "sourceNote costCenterId is hash64(unit, module, key, H_mstg)");
+    // Every raw tick tag is recorded, including the payload-carrying source tick.
+    check(
+        qe.tickTags().equals(List.of("source Even/Moved.hs:60:5:60:20:ticked")),
+        "sourceNote raw tick tag recorded");
+    check(
+        pe.tickTags().equals(List.of("source Even/Orig.hs:10:5:10:20:ticked")),
+        "sourceNote pre-shift raw tick tag recorded");
     check(
         pe.spans().equals(List.of(new SymbolSidecar.SourceSpan("Even/Orig.hs", 10, 5, 10, 20, "ticked"))),
         "sourceNote pre-shift span exact");
@@ -523,6 +550,36 @@ public final class WaveCasSlice1MstgHasherCheck {
         "sourceNote post-shift span exact");
     SymbolSidecar.SymbolEntry byCc = post.sidecar().byCostCenterId(qe.lexicalCostCenterId());
     check(byCc != null && byCc.occName().equals("evenN"), "sourceNote costCenterId resolves to evenN");
+    // Bare "source" ticks (the real wire format) record the tag but no span.
+    Jstg.Ident bareId = top("test", "EvenOdd", "v", "evenN", 0);
+    Jstg.Ident bareOdd = top("test", "EvenOdd", "v", "oddN", 1);
+    Jstg.Closure bareCl = (Jstg.Closure) evenBind(true, bareId, bareOdd).rhs();
+    Jstg.Bind bareBind =
+        new Jstg.Bind(
+            binder(bareId, Jstg.Rep.LIFTED),
+            new Jstg.Closure(
+                bareCl.update(),
+                bareCl.ccs(),
+                bareCl.free(),
+                bareCl.args(),
+                new Jstg.TickE("source", bareCl.body()),
+                bareCl.typeReps(),
+                bareCl.deadEnd()));
+    MstgSccHasher.Result bareRes =
+        MstgSccHasher.hashDoc(
+            doc(
+                "test",
+                "EvenOdd",
+                List.of(new Jstg.BindGroup(false, List.of(bareBind))),
+                boolCons("test", "EvenOdd"),
+                boolTycons("test", "EvenOdd"),
+                Map.of()));
+    SymbolSidecar.SymbolEntry bareEntry = bareRes.sidecar().byKey(bareId.key());
+    check(
+        bareEntry != null
+            && bareEntry.tickTags().equals(List.of("source"))
+            && bareEntry.spans().isEmpty(),
+        "sourceNote bare source tick records tag with no span");
     MstgSccHasher.Result plain = MstgSccHasher.hashDoc(evenOddDoc(false, false));
     check(
         plain.addressOf(even).equals(pre.addressOf(even)),
@@ -572,6 +629,160 @@ public final class WaveCasSlice1MstgHasherCheck {
     check(
         !plainSingle.addressOf(evenId.key()).sccHash().equals(profSingle.addressOf(evenId.key()).sccHash()),
         "sourceNote semantic prof tick changes H_mstg");
+  }
+
+  static void tickParsing() {
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:10:5:10:20:lbl")
+            .equals(new SymbolSidecar.SourceSpan("Foo.hs", 10, 5, 10, 20, "lbl")),
+        "tick colon form with label parses");
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:10:5:10:20")
+            .equals(new SymbolSidecar.SourceSpan("Foo.hs", 10, 5, 10, 20, "")),
+        "tick colon form without label parses");
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:10:5-10:20")
+            .equals(new SymbolSidecar.SourceSpan("Foo.hs", 10, 5, 10, 20, "")),
+        "tick dash form without label parses");
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:10:5-10:20:lbl:x")
+            .equals(new SymbolSidecar.SourceSpan("Foo.hs", 10, 5, 10, 20, "lbl:x")),
+        "tick dash form keeps colon label suffix");
+    check(SymbolSidecar.parseSourceTick("source") == null, "tick bare source has no span");
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:10") == null, "tick truncated refuses");
+    check(SymbolSidecar.parseSourceTick("prof") == null, "tick prof kind is not a span");
+    check(
+        SymbolSidecar.parseSourceTick("source Foo.hs:x:5:10:20") == null,
+        "tick non-numeric refuses");
+    // Dash and colon spellings of the same span hash identically.
+    Jstg.Ident f = top("test", "Tick", "v", "f", 0);
+    Jstg.Ident x = local("x", 0);
+    java.util.function.Function<String, MstgSccHasher.Result> hashed =
+        tick ->
+            MstgSccHasher.hashDoc(
+                doc(
+                    "test",
+                    "Tick",
+                    List.of(
+                        new Jstg.BindGroup(
+                            false,
+                            List.of(
+                                new Jstg.Bind(
+                                    binder(f, Jstg.Rep.LIFTED),
+                                    clos(
+                                        List.of(binder(x, Jstg.Rep.LIFTED)),
+                                        new Jstg.TickE(tick, var(x))))))),
+                    Map.of(),
+                    Map.of(),
+                    Map.of()));
+    MstgSccHasher.Result colon = hashed.apply("source Foo.hs:10:5:10:20:lbl");
+    MstgSccHasher.Result dash = hashed.apply("source Foo.hs:10:5-10:20:lbl");
+    check(
+        colon.addressOf(f.key()).equals(dash.addressOf(f.key())),
+        "tick dash vs colon spellings hash identically");
+    check(
+        colon.sidecar().byKey(f.key()).spans().equals(dash.sidecar().byKey(f.key()).spans()),
+        "tick dash vs colon spellings record identical spans");
+  }
+
+  // Top-level mutual SCC {a, b} where a carries local rec {u, v}: declaring
+  // [u, v] vs [v, u] must hash identically (32 salts), with exactly one
+  // sidecar span per tick (no pre-hash duplicates).
+  static Jstg.Doc recLetOrderDoc(boolean swapped, int salt) {
+    Jstg.Ident aId = top("test", "RecLet", "v", "a", 0);
+    Jstg.Ident bId = top("test", "RecLet", "v", "b", 1);
+    Jstg.Ident n = local("n", 0);
+    Jstg.Ident w = local("w", 1);
+    Jstg.Ident d = local("d", 2);
+    Jstg.Ident u = local("u", 10);
+    Jstg.Ident v = local("v", 11);
+    Jstg.Ident y = local("y", 20);
+    Jstg.Ident z = local("z", 21);
+    Jstg.Bind ub =
+        new Jstg.Bind(
+            binder(u, Jstg.Rep.LIFTED),
+            clos(
+                List.of(binder(y, Jstg.Rep.LIFTED)),
+                new Jstg.TickE(
+                    "source RecLet.hs:10:3:10:20:u",
+                    new Jstg.App(bId, List.of(new Jstg.VarArg(y)))),
+                bId));
+    Jstg.Bind vb =
+        new Jstg.Bind(
+            binder(v, Jstg.Rep.LIFTED),
+            clos(
+                List.of(binder(z, Jstg.Rep.LIFTED)),
+                new Jstg.TickE(
+                    "source RecLet.hs:12:3:12:20:v",
+                    new Jstg.App(aId, List.of(new Jstg.VarArg(z)))),
+                aId));
+    List<Jstg.Bind> group = swapped ? List.of(vb, ub) : List.of(ub, vb);
+    Jstg.Expr aBody =
+        new Jstg.LetE(false, true, group, new Jstg.App(u, List.of(new Jstg.VarArg(n))));
+    Jstg.Bind aBind =
+        new Jstg.Bind(
+            binder(aId, Jstg.Rep.LIFTED), clos(List.of(binder(n, Jstg.Rep.LIFTED)), aBody));
+    // b's body carries the salt as a freshly computed literal so every salt
+    // hashes distinctly while staying comparable across declaration orders.
+    Jstg.Expr salted =
+        new Jstg.OpE(
+            primop("+#"),
+            List.of(new Jstg.VarArg(w), new Jstg.LitArg(numLit("int", Integer.toString(salt)))),
+            List.of(),
+            null);
+    Jstg.Expr bBody =
+        new Jstg.LetE(
+            false,
+            false,
+            List.of(new Jstg.Bind(binder(d, Jstg.Rep.INT), clos(List.of(), salted))),
+            new Jstg.App(aId, List.of(new Jstg.VarArg(d))));
+    Jstg.Bind bBind =
+        new Jstg.Bind(
+            binder(bId, Jstg.Rep.LIFTED), clos(List.of(binder(w, Jstg.Rep.LIFTED)), bBody));
+    return doc(
+        "test",
+        "RecLet",
+        List.of(new Jstg.BindGroup(true, List.of(aBind, bBind))),
+        Map.of(),
+        Map.of(),
+        Map.of());
+  }
+
+  static void localLetRecOrderInvariance() {
+    String a = top("test", "RecLet", "v", "a", 0).key();
+    String b = top("test", "RecLet", "v", "b", 1).key();
+    List<SymbolSidecar.SourceSpan> expectSpans =
+        List.of(
+            new SymbolSidecar.SourceSpan("RecLet.hs", 10, 3, 10, 20, "u"),
+            new SymbolSidecar.SourceSpan("RecLet.hs", 12, 3, 12, 20, "v"));
+    Set<Hash256> saltsSeen = new HashSet<>();
+    for (int salt = 0; salt < 32; salt++) {
+      MstgSccHasher.Result uv = MstgSccHasher.hashDoc(recLetOrderDoc(false, salt));
+      MstgSccHasher.Result vu = MstgSccHasher.hashDoc(recLetOrderDoc(true, salt));
+      check(uv.componentCount() == 1, "recLet salt " + salt + " single mutual SCC");
+      check(
+          uv.addressOf(a).equals(vu.addressOf(a)),
+          "recLet salt " + salt + " binder a stable under local rec swap");
+      check(
+          uv.addressOf(b).equals(vu.addressOf(b)),
+          "recLet salt " + salt + " binder b stable under local rec swap");
+      check(
+          uv.addressOf(a).projectionIndex() != uv.addressOf(b).projectionIndex(),
+          "recLet salt " + salt + " distinct projection indices");
+      // Canonical slot order may differ from declaration order; spans must
+      // match as a set with no duplicates (pre-hash probes record nothing).
+      check(
+          new HashSet<>(uv.sidecar().byKey(a).spans()).equals(new HashSet<>(expectSpans))
+              && uv.sidecar().byKey(a).spans().size() == 2,
+          "recLet salt " + salt + " spans recorded exactly once");
+      check(
+          new HashSet<>(vu.sidecar().byKey(a).spans()).equals(new HashSet<>(expectSpans))
+              && vu.sidecar().byKey(a).spans().size() == 2,
+          "recLet salt " + salt + " swapped spans recorded exactly once");
+      saltsSeen.add(uv.addressOf(a).sccHash());
+    }
+    check(saltsSeen.size() == 32, "recLet all 32 salts hash distinctly (salts are live)");
   }
 
   static Jstg.Expr intPlusBody(Jstg.Ident x, String op, String lit) {
@@ -763,27 +974,40 @@ public final class WaveCasSlice1MstgHasherCheck {
     MstgSccHasher.Result appEdit = appDoc(libEdit.addresses());
     check(
         !appEdit.addressOf(appF).equals(app.addressOf(appF)), "transitive edit changes App H_mstg");
-    // CasStore round-trip (in-memory).
-    CasStore mem = CasStore.inMemory();
-    byte[] payload = app.addressOf(appF).sccHash().bytes();
+    // CasStore round-trip (in-memory), keyed by H_mstg over canonical bytes.
+    Hash256 hApp = app.addressOf(appF).sccHash();
+    byte[] payload = app.canonicalBytes(hApp);
+    check(payload != null, "store canonical SCC bytes exposed");
+    check(
+        Hash256.hashRaw(payload).equals(hApp),
+        "store canonical bytes re-hash to H_mstg");
     String sidecarJson = app.sidecar().toJson();
+    CasStore mem = CasStore.inMemory();
     Hash256 put =
-        mem.putScc(payload, sidecarJson, Map.of("Entry", new byte[] {1, 2, 3, 4}));
-    check(put.equals(Hash256.hash(payload)), "store put returns content address");
+        mem.putScc(hApp, payload, sidecarJson, Map.of("Entry", new byte[] {1, 2, 3, 4}));
+    check(put.equals(hApp), "store put returns H_mstg");
     check(mem.contains(put), "store contains fresh entry");
-    CasStore.Entry got = mem.readScc(put);
+    CasStore.Entry got = mem.getScc(put);
     check(java.util.Arrays.equals(got.canonicalBytes(), payload), "store round-trip payload bytes");
     check(got.sidecarJson().equals(sidecarJson), "store round-trip sidecar JSON");
     check(
         java.util.Arrays.equals(mem.readClassArtifact(put, "Entry"), new byte[] {1, 2, 3, 4}),
         "store round-trip class artifact");
-    check(!mem.contains(Hash256.hash(new byte[] {9})), "store missing entry reported absent");
+    check(
+        !mem.contains(Hash256.hashRaw(new byte[] {9})), "store missing entry reported absent");
+    boolean mismatchFails = false;
+    try {
+      mem.putScc(Hash256.hashRaw(new byte[] {9}), payload, sidecarJson, Map.of());
+    } catch (CasStore.CorruptedException e) {
+      mismatchFails = true;
+    }
+    check(mismatchFails, "store put with wrong H_mstg fails closed");
     // Dir-backed store: round-trip, tamper detection, missing entry.
     Path tmp = Files.createTempDirectory("cas-slice1");
     CasStore disk = CasStore.at(tmp);
-    Hash256 dput = disk.putScc(payload, sidecarJson, Map.of("Entry", new byte[] {5, 6, 7}));
+    Hash256 dput = disk.putScc(hApp, payload, sidecarJson, Map.of("Entry", new byte[] {5, 6, 7}));
     check(dput.equals(put), "store dir-backed agrees with in-memory address");
-    CasStore.Entry dgot = disk.readScc(dput);
+    CasStore.Entry dgot = disk.getScc(dput);
     check(java.util.Arrays.equals(dgot.canonicalBytes(), payload), "store dir-backed round-trip");
     SymbolSidecar round = SymbolSidecar.fromJson(dgot.sidecarJson());
     check(
@@ -802,7 +1026,7 @@ public final class WaveCasSlice1MstgHasherCheck {
       sccTamper = true;
     }
     check(sccTamper, "store tampered scc payload fails closed");
-    Hash256 reput = disk.putScc(payload, sidecarJson, Map.of());
+    Hash256 reput = disk.putScc(hApp, payload, sidecarJson, Map.of());
     check(reput.equals(dput), "store re-put restores entry");
     Path sidecarFile =
         tmp.resolve("v1/mstg/" + dput.toHex().substring(0, 2) + "/" + dput.toHex() + ".sidecar.json");
@@ -818,18 +1042,103 @@ public final class WaveCasSlice1MstgHasherCheck {
     check(sidecarTamper, "store tampered sidecar fails closed");
     boolean missingFails = false;
     try {
-      CasStore.at(tmp).readScc(Hash256.hash(new byte[] {7, 7, 7}));
+      CasStore.at(tmp).readScc(Hash256.hashRaw(new byte[] {7, 7, 7}));
     } catch (java.io.IOException e) {
       missingFails = e instanceof CasStore.CorruptedException;
     }
     check(missingFails, "store missing entry fails closed");
     boolean classTamper = false;
     try {
-      disk.readClassArtifact(Hash256.hash(new byte[] {7, 7, 7}), "Entry");
+      disk.readClassArtifact(Hash256.hashRaw(new byte[] {7, 7, 7}), "Entry");
     } catch (java.io.IOException e) {
       classTamper = e instanceof CasStore.CorruptedException;
     }
     check(classTamper, "store missing class artifact fails closed");
+  }
+
+  static void casStoreDeterminismAndBounds() throws Exception {
+    // Manifest class tables serialize with sorted keys: insertion order
+    // (and Map.copyOf randomization) must never leak into the manifest.
+    CasStore mem = CasStore.inMemory();
+    byte[] tiny = new byte[] {1};
+    Hash256 tinyHash = Hash256.hashRaw(tiny);
+    Map<String, byte[]> unordered = new LinkedHashMap<>();
+    unordered.put("z9", new byte[] {3});
+    unordered.put("A1", new byte[] {1});
+    unordered.put("m5", new byte[] {2});
+    Path tmp = Files.createTempDirectory("cas-determinism");
+    CasStore disk = CasStore.at(tmp);
+    String sidecarJson = "{\"v\":1,\"entries\":[]}";
+    disk.putScc(tinyHash, tiny, sidecarJson, unordered);
+    Path manifestFile =
+        tmp.resolve("v1/mstg/" + tinyHash.toHex().substring(0, 2) + "/" + tinyHash.toHex() + ".manifest.json");
+    String manifest = Files.readString(manifestFile);
+    int a1 = manifest.indexOf("\"A1\"");
+    int m5 = manifest.indexOf("\"m5\"");
+    int z9 = manifest.indexOf("\"z9\"");
+    check(a1 >= 0 && m5 >= 0 && z9 >= 0, "store manifest lists every class artifact");
+    check(a1 < m5 && m5 < z9, "store manifest class keys sorted byte-wise");
+    check(
+        manifest.contains("\"sidecarSha256\"") && !manifest.contains("Blake"),
+        "store manifest names the SHA-256 sidecar field");
+    // Re-putting with a differently-ordered map yields byte-identical files.
+    Map<String, byte[]> reordered = new LinkedHashMap<>();
+    reordered.put("m5", new byte[] {2});
+    reordered.put("z9", new byte[] {3});
+    reordered.put("A1", new byte[] {1});
+    Path tmp2 = Files.createTempDirectory("cas-determinism2");
+    CasStore disk2 = CasStore.at(tmp2);
+    disk2.putScc(tinyHash, tiny, sidecarJson, reordered);
+    Path manifestFile2 =
+        tmp2.resolve(
+            "v1/mstg/" + tinyHash.toHex().substring(0, 2) + "/" + tinyHash.toHex() + ".manifest.json");
+    check(
+        java.util.Arrays.equals(Files.readAllBytes(manifestFile), Files.readAllBytes(manifestFile2)),
+        "store reordered class map yields byte-identical manifest");
+    // Module-scoped sidecars: ModB merges without clobbering ModA, even when
+    // both modules share one H_mstg.
+    SymbolSidecar modA = new SymbolSidecar();
+    modA.publish("kA", "u", "ModA", "f", new SccAddress(tinyHash, 0));
+    SymbolSidecar modB = new SymbolSidecar();
+    modB.publish("kB", "u", "ModB", "f", new SccAddress(tinyHash, 0));
+    mem.putModuleSidecar("u", "ModA", modA);
+    mem.putModuleSidecar("u", "ModB", modB);
+    check(
+        mem.getModuleSidecar("u", "ModA").byKey("kA") != null
+            && mem.getModuleSidecar("u", "ModA").byKey("kB") == null,
+        "store ModA sidecar keeps only ModA entries");
+    check(
+        mem.getModuleSidecar("u", "ModB").byKey("kB") != null
+            && mem.getModuleSidecar("u", "ModB").byKey("kA") == null,
+        "store ModB sidecar keeps only ModB entries");
+    // Two alpha-identical top-level definitions in one module share H_mstg
+    // but hash to distinct binder-scoped cost-center ids.
+    long ccA = Hash256.hash64("u", "ModA", "kA", tinyHash);
+    long ccB = Hash256.hash64("u", "ModA", "kA2", tinyHash);
+    check(ccA != 0 && ccB != 0 && ccA != ccB, "store hash64 distinguishes binder keys");
+    check(
+        mem.getModuleSidecar("u", "ModA").byKey("kA").lexicalCostCenterId() == ccA,
+        "store sidecar costCenterId is hash64(unit, module, key, H_mstg)");
+    // In-memory overlay stays bounded past MEMORY_MAX_ENTRIES puts.
+    CasStore bounded = CasStore.inMemory();
+    int extra = 200;
+    int total = CasStore.MEMORY_MAX_ENTRIES + extra;
+    Hash256 first = null;
+    Hash256 last = null;
+    for (int i = 0; i < total; i++) {
+      byte[] p = new byte[] {(byte) (i & 0xFF), (byte) ((i >>> 8) & 0xFF), (byte) (i >>> 16)};
+      Hash256 hh = Hash256.hashRaw(p);
+      if (i == 0) {
+        first = hh;
+      }
+      last = hh;
+      bounded.putScc(hh, p, "{}", Map.of());
+    }
+    check(
+        bounded.memoryEntryCount() == CasStore.MEMORY_MAX_ENTRIES,
+        "store memory overlay bounded at MEMORY_MAX_ENTRIES");
+    check(!bounded.contains(first), "store LRU evicts the oldest entry");
+    check(bounded.contains(last), "store LRU retains the newest entry");
   }
 
   // ------------------------------------------------------------- corpus
@@ -874,17 +1183,30 @@ public final class WaveCasSlice1MstgHasherCheck {
         return p;
       }
     }
-    Path rel = asDocsDir(Path.of(".build/boot-archive"));
-    if (rel != null) {
-      return rel;
+    // Caller-bound build roots (system property first, then environment).
+    String buildProp = System.getProperty("ghcjvm.buildRoot");
+    if (buildProp != null && !buildProp.isBlank()) {
+      Path p = asDocsDir(Path.of(buildProp, "boot-archive"));
+      if (p != null) {
+        return p;
+      }
     }
-    Path relUp = asDocsDir(Path.of("../.build/boot-archive"));
-    if (relUp != null) {
-      return relUp;
+    String buildEnv = System.getenv("BUILD_ROOT");
+    if (buildEnv != null && !buildEnv.isBlank()) {
+      Path p = asDocsDir(Path.of(buildEnv, "boot-archive"));
+      if (p != null) {
+        return p;
+      }
     }
-    Path abs = asDocsDir(Path.of("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive"));
-    if (abs != null) {
-      return abs;
+    // Walk up from the working directory: covers both a repository checkout
+    // (./.build) and a worktree (../../.build) with no hardcoded username.
+    Path cwd = Path.of("").toAbsolutePath();
+    for (int up = 0; up < 8 && cwd != null; up++) {
+      Path p = asDocsDir(cwd.resolve(".build/boot-archive"));
+      if (p != null) {
+        return p;
+      }
+      cwd = cwd.getParent();
     }
     return null;
   }
@@ -937,6 +1259,209 @@ public final class WaveCasSlice1MstgHasherCheck {
         d.unit(), d.module(), d.requires(), items, d.constructors(), d.tycons(), d.externals(), d.iface());
   }
 
+  // ---- corpus-wide JSTG rewrites (Finding 5) ----
+
+  static void collectLocalExprBinders(Jstg.Expr e, List<Jstg.Ident> out) {
+    if (e instanceof Jstg.App
+        || e instanceof Jstg.LitE
+        || e instanceof Jstg.ConE
+        || e instanceof Jstg.OpE) {
+      return;
+    } else if (e instanceof Jstg.CaseE c) {
+      if (c.binder().id().module() == null) {
+        out.add(c.binder().id());
+      }
+      for (Jstg.Alt alt : c.alts()) {
+        for (Jstg.Binder b : alt.binders()) {
+          if (b.id().module() == null) {
+            out.add(b.id());
+          }
+        }
+        collectLocalExprBinders(alt.rhs(), out);
+      }
+      collectLocalExprBinders(c.scrut(), out);
+    } else if (e instanceof Jstg.LetE l) {
+      for (Jstg.Bind b : l.binds()) {
+        if (b.binder().id().module() == null) {
+          out.add(b.binder().id());
+        }
+        if (b.rhs() instanceof Jstg.Closure c) {
+          for (Jstg.Binder a : c.args()) {
+            if (a.id().module() == null) {
+              out.add(a.id());
+            }
+          }
+          collectLocalExprBinders(c.body(), out);
+        }
+      }
+      collectLocalExprBinders(l.body(), out);
+    } else if (e instanceof Jstg.TickE t) {
+      collectLocalExprBinders(t.body(), out);
+    }
+  }
+
+  /** Returns a copy of {@code d} with every local binder alpha-renamed. */
+  static Jstg.Doc renameLocals(Jstg.Doc d) {
+    List<Jstg.Ident> locals = new ArrayList<>();
+    for (Jstg.Item item : d.bindings()) {
+      if (item instanceof Jstg.BindGroup g) {
+        for (Jstg.Bind b : g.binds()) {
+          if (b.binder().id().module() == null) {
+            locals.add(b.binder().id());
+          }
+          if (b.rhs() instanceof Jstg.Closure c) {
+            for (Jstg.Binder a : c.args()) {
+              if (a.id().module() == null) {
+                locals.add(a.id());
+              }
+            }
+            collectLocalExprBinders(c.body(), locals);
+          }
+        }
+      }
+    }
+    Map<String, Jstg.Ident> subst = new LinkedHashMap<>();
+    int n = 0;
+    for (Jstg.Ident id : locals) {
+      if (!subst.containsKey(id.key())) {
+        n++;
+        subst.put(
+            id.key(),
+            new Jstg.Ident(
+                "local:rl" + n + "#" + (9000 + n),
+                id.entity(),
+                null,
+                null,
+                id.ns(),
+                "rl" + n,
+                id.parent(),
+                9000 + n));
+      }
+    }
+    return transformDoc(d, subst, false);
+  }
+
+  /** Returns a copy of {@code d} with every local recursive group reversed. */
+  static Jstg.Doc permuteLocalRecLets(Jstg.Doc d) {
+    return transformDoc(d, Map.of(), true);
+  }
+
+  static Jstg.Ident substIdent(Jstg.Ident id, Map<String, Jstg.Ident> subst) {
+    if (id.module() != null) {
+      return id;
+    }
+    Jstg.Ident fresh = subst.get(id.key());
+    return fresh == null ? id : fresh;
+  }
+
+  static Jstg.Binder substBinder(Jstg.Binder b, Map<String, Jstg.Ident> subst) {
+    return new Jstg.Binder(substIdent(b.id(), subst), b.reps(), b.exported());
+  }
+
+  static Jstg.Arg substArg(Jstg.Arg a, Map<String, Jstg.Ident> subst) {
+    if (a instanceof Jstg.VarArg v) {
+      return new Jstg.VarArg(substIdent(v.id(), subst));
+    }
+    return a;
+  }
+
+  static List<Jstg.Arg> substArgs(List<Jstg.Arg> args, Map<String, Jstg.Ident> subst) {
+    List<Jstg.Arg> out = new ArrayList<>(args.size());
+    for (Jstg.Arg a : args) {
+      out.add(substArg(a, subst));
+    }
+    return out;
+  }
+
+  static Jstg.Expr substExpr(Jstg.Expr e, Map<String, Jstg.Ident> subst, boolean reverseRec) {
+    if (e instanceof Jstg.App app) {
+      return new Jstg.App(substIdent(app.fun(), subst), substArgs(app.args(), subst));
+    } else if (e instanceof Jstg.LitE) {
+      return e;
+    } else if (e instanceof Jstg.ConE c) {
+      return new Jstg.ConE(substIdent(c.con(), subst), substArgs(c.args(), subst), c.argReps());
+    } else if (e instanceof Jstg.OpE op) {
+      return new Jstg.OpE(
+          op.op(),
+          substArgs(op.args(), subst),
+          op.resultReps(),
+          op.resultTycon() == null ? null : substIdent(op.resultTycon(), subst));
+    } else if (e instanceof Jstg.CaseE c) {
+      List<Jstg.Alt> alts = new ArrayList<>(c.alts().size());
+      for (Jstg.Alt alt : c.alts()) {
+        List<Jstg.Binder> binders = new ArrayList<>(alt.binders().size());
+        for (Jstg.Binder b : alt.binders()) {
+          binders.add(substBinder(b, subst));
+        }
+        alts.add(
+            new Jstg.Alt(
+                alt.c(),
+                alt.con() == null ? null : substIdent(alt.con(), subst),
+                alt.lit(),
+                binders,
+                substExpr(alt.rhs(), subst, reverseRec)));
+      }
+      return new Jstg.CaseE(
+          substExpr(c.scrut(), subst, reverseRec),
+          substBinder(c.binder(), subst),
+          c.altType().tycon() == null
+              ? c.altType()
+              : new Jstg.AltType(
+                  c.altType().t(),
+                  c.altType().arity(),
+                  substIdent(c.altType().tycon(), subst),
+                  c.altType().rep()),
+          alts);
+    } else if (e instanceof Jstg.LetE l) {
+      List<Jstg.Bind> binds = new ArrayList<>(l.binds().size());
+      for (Jstg.Bind b : l.binds()) {
+        binds.add(new Jstg.Bind(substBinder(b.binder(), subst), substRhs(b.rhs(), subst, reverseRec)));
+      }
+      if (reverseRec && l.rec()) {
+        Collections.reverse(binds);
+      }
+      return new Jstg.LetE(l.noEscape(), l.rec(), binds, substExpr(l.body(), subst, reverseRec));
+    } else if (e instanceof Jstg.TickE t) {
+      return new Jstg.TickE(t.tick(), substExpr(t.body(), subst, reverseRec));
+    }
+    throw new IllegalArgumentException("unknown expr " + e.getClass());
+  }
+
+  static Jstg.Rhs substRhs(Jstg.Rhs rhs, Map<String, Jstg.Ident> subst, boolean reverseRec) {
+    if (rhs instanceof Jstg.Closure c) {
+      List<Jstg.Binder> args = new ArrayList<>(c.args().size());
+      for (Jstg.Binder a : c.args()) {
+        args.add(substBinder(a, subst));
+      }
+      List<Jstg.Ident> free = new ArrayList<>(c.free().size());
+      for (Jstg.Ident f : c.free()) {
+        free.add(substIdent(f, subst));
+      }
+      return new Jstg.Closure(
+          c.update(), c.ccs(), free, args, substExpr(c.body(), subst, reverseRec), c.typeReps(), c.deadEnd());
+    } else if (rhs instanceof Jstg.ConRhs c) {
+      return new Jstg.ConRhs(c.ccs(), substIdent(c.con(), subst), substArgs(c.args(), subst), c.ticks());
+    }
+    throw new IllegalArgumentException("unknown rhs " + rhs.getClass());
+  }
+
+  static Jstg.Doc transformDoc(Jstg.Doc d, Map<String, Jstg.Ident> subst, boolean reverseRec) {
+    List<Jstg.Item> items = new ArrayList<>(d.bindings().size());
+    for (Jstg.Item item : d.bindings()) {
+      if (item instanceof Jstg.BindGroup g) {
+        List<Jstg.Bind> binds = new ArrayList<>(g.binds().size());
+        for (Jstg.Bind b : g.binds()) {
+          binds.add(new Jstg.Bind(substBinder(b.binder(), subst), substRhs(b.rhs(), subst, reverseRec)));
+        }
+        items.add(new Jstg.BindGroup(g.rec(), binds));
+      } else if (item instanceof Jstg.StringItem s) {
+        items.add(new Jstg.StringItem(substBinder(s.binder(), subst), s.bytes()));
+      }
+    }
+    return new Jstg.Doc(
+        d.unit(), d.module(), d.requires(), items, d.constructors(), d.tycons(), d.externals(), d.iface());
+  }
+
   static void corpusQualification() throws Exception {
     Path dir = bootDocsDir();
     check(dir != null, "corpus boot-archive docs directory found");
@@ -951,29 +1476,192 @@ public final class WaveCasSlice1MstgHasherCheck {
     }
     files.sort((a, b) -> a.getFileName().toString().compareTo(b.getFileName().toString()));
     check(files.size() == 207, "corpus has all 207 module docs (found " + files.size() + ")");
-    Set<String> sample = Set.of("GHC.Internal.Base", "GHC.Internal.List", "Data.Either");
-    Map<String, MstgSccHasher.Result> originals = new TreeMap<>();
-    Map<String, Jstg.Doc> docs = new TreeMap<>();
+    // Only MstgSccHasher.hashDoc runs count toward the gate: disk JSON
+    // parsing (Files.readAllBytes + Reader.read) and test-fixture AST
+    // cloning (permuted/renameLocals/permuteLocalRecLets) are excluded.
+    long hashNs = 0;
+    int invariantModules = 0;
     for (Path p : files) {
       String name = p.getFileName().toString().replace(".jstg.json", "");
       byte[] bytes = Files.readAllBytes(p);
       Jstg.Doc d = Reader.read(bytes);
-      docs.put(name, d);
-      MstgSccHasher.Result r = MstgSccHasher.hashDoc(d);
-      check(r.addresses().size() == topLevelBinders(d), "corpus " + name + " every binding addressed");
-      check(r.danglingLocalRefs().isEmpty(), "corpus " + name + " no dangling locals");
-      if (sample.contains(name)) {
-        originals.put(name, r);
+      long h0 = System.nanoTime();
+      MstgSccHasher.Result base = MstgSccHasher.hashDoc(d);
+      hashNs += System.nanoTime() - h0;
+      check(base.addresses().size() == topLevelBinders(d), "corpus " + name + " every binding addressed");
+      check(base.danglingLocalRefs().isEmpty(), "corpus " + name + " no dangling locals");
+      check(
+          base.sidecar().size() == base.addresses().size(),
+          "corpus " + name + " every symbol has a sidecar entry");
+      boolean stable = true;
+      Jstg.Doc shuffledDoc = permuted(d, 0xC0FFEE);
+      MstgSccHasher.Result shuffled = MstgSccHasher.hashDoc(shuffledDoc);
+      stable &= shuffled.addresses().equals(base.addresses());
+      check(
+          shuffled.addresses().equals(base.addresses()),
+          "corpus " + name + " top-level permutation plus source-note shift invariant");
+      Jstg.Doc renamedDoc = renameLocals(d);
+      MstgSccHasher.Result renamed = MstgSccHasher.hashDoc(renamedDoc);
+      stable &= renamed.addresses().equals(base.addresses());
+      check(
+          renamed.addresses().equals(base.addresses()),
+          "corpus " + name + " local-binder alpha-renaming invariant");
+      Jstg.Doc recPermutedDoc = permuteLocalRecLets(d);
+      MstgSccHasher.Result recPermuted = MstgSccHasher.hashDoc(recPermutedDoc);
+      stable &= recPermuted.addresses().equals(base.addresses());
+      check(
+          recPermuted.addresses().equals(base.addresses()),
+          "corpus " + name + " local let rec permutation invariant");
+      Jstg.Doc tickShiftedDoc = permuted(d, 0x5EED);
+      MstgSccHasher.Result tickShifted = MstgSccHasher.hashDoc(tickShiftedDoc);
+      stable &= tickShifted.addresses().equals(base.addresses());
+      check(
+          tickShifted.addresses().equals(base.addresses()),
+          "corpus " + name + " TickE source-note stripping invariant");
+      if (stable) {
+        invariantModules++;
       }
     }
-    check(!originals.isEmpty(), "corpus sample modules present");
-    for (Map.Entry<String, MstgSccHasher.Result> e : originals.entrySet()) {
-      Jstg.Doc shuffled = permuted(docs.get(e.getKey()), 0xC0FFEE);
-      MstgSccHasher.Result r = MstgSccHasher.hashDoc(shuffled);
-      for (Map.Entry<String, SccAddress> a : e.getValue().addresses().entrySet()) {
-        check(a.getValue().equals(r.addressOf(a.getKey())), "corpus " + e.getKey() + " permuted stable " + shortKey(a.getKey()));
-      }
-    }
+    double secs = hashNs / 1_000_000_000.0;
+    System.out.println("corpus sweep: " + invariantModules + "/207 modules invariant in " + String.format("%.2f", secs) + "s");
+    check(invariantModules == files.size(), "corpus 207/207 modules 100% invariant");
+    check(secs < 10.0, "corpus sweep completes in under 10s (took " + String.format("%.2f", secs) + "s)");
+  }
+
+  // ---- shared Java/Haskell test vectors (Finding 6) ----
+  //
+  // Hand-built fixtures with wire-canonical spellings (lowercase rep/literal
+  // types, primop kinds) mirrored one-for-one in
+  // native-hs/jstg-cas/MstgCasHasherCheck.hs. Both sides must print the same
+  // 256-bit H_mstg hex digests.
+
+  static Jstg.Doc svecSingleton() {
+    Jstg.Ident inc = top("test", "Vec", "v", "inc", 0);
+    Jstg.Ident x = local("x", 0);
+    Jstg.Expr body =
+        new Jstg.OpE(
+            primop("+#"),
+            List.of(new Jstg.VarArg(x), new Jstg.LitArg(numLit("int", "1"))),
+            List.of(),
+            null);
+    Jstg.Bind b =
+        new Jstg.Bind(
+            binder(inc, Jstg.Rep.LIFTED), clos(List.of(binder(x, Jstg.Rep.LIFTED)), body));
+    return doc(
+        "test", "Vec", List.of(new Jstg.BindGroup(false, List.of(b))), Map.of(), Map.of(), Map.of());
+  }
+
+  static Jstg.Doc svecAlpha(boolean renamed) {
+    Jstg.Ident f = top("test", "Alpha2", "v", "f", 0);
+    Jstg.Ident a = renamed ? local("b", 7) : local("a", 1);
+    Jstg.Expr body =
+        new Jstg.OpE(
+            primop("+#"),
+            List.of(new Jstg.VarArg(a), new Jstg.LitArg(numLit("int", "2"))),
+            List.of(),
+            null);
+    Jstg.Bind b =
+        new Jstg.Bind(
+            binder(f, Jstg.Rep.LIFTED), clos(List.of(binder(a, Jstg.Rep.LIFTED)), body));
+    return doc(
+        "test",
+        "Alpha2",
+        List.of(new Jstg.BindGroup(false, List.of(b))),
+        Map.of(),
+        Map.of(),
+        Map.of());
+  }
+
+  static Jstg.Doc svecLocalRec() {
+    Jstg.Ident g = top("test", "LRec", "v", "g", 0);
+    Jstg.Ident n = local("n", 0);
+    Jstg.Ident u = local("u", 10);
+    Jstg.Ident v = local("v", 11);
+    Jstg.Ident y = local("y", 20);
+    Jstg.Ident z = local("z", 21);
+    Jstg.Bind ub =
+        new Jstg.Bind(
+            binder(u, Jstg.Rep.LIFTED),
+            clos(
+                List.of(binder(y, Jstg.Rep.LIFTED)),
+                new Jstg.App(v, List.of(new Jstg.VarArg(y))),
+                v));
+    Jstg.Bind vb =
+        new Jstg.Bind(
+            binder(v, Jstg.Rep.LIFTED),
+            clos(
+                List.of(binder(z, Jstg.Rep.LIFTED)),
+                new Jstg.App(g, List.of(new Jstg.VarArg(z))),
+                g));
+    Jstg.Expr body =
+        new Jstg.LetE(
+            false, true, List.of(ub, vb), new Jstg.App(u, List.of(new Jstg.VarArg(n))));
+    Jstg.Bind gb =
+        new Jstg.Bind(
+            binder(g, Jstg.Rep.LIFTED), clos(List.of(binder(n, Jstg.Rep.LIFTED)), body));
+    return doc(
+        "test", "LRec", List.of(new Jstg.BindGroup(false, List.of(gb))), Map.of(), Map.of(), Map.of());
+  }
+
+  static Jstg.Bind svecParityBind(Jstg.Ident self, Jstg.Ident other, String base) {
+    Jstg.Ident n = local("n", 0);
+    Jstg.Ident w = local("w", 1);
+    Jstg.Expr baseLit = new Jstg.LitE(numLit("int", base));
+    Jstg.Alt litAlt = new Jstg.Alt("lit", null, numLit("int", "0"), List.of(), baseLit);
+    Jstg.Alt defAlt =
+        new Jstg.Alt(
+            "default", null, null, List.of(), new Jstg.App(other, List.of(new Jstg.VarArg(n))));
+    Jstg.Expr body =
+        new Jstg.CaseE(
+            var(n),
+            binder(w, Jstg.Rep.LIFTED),
+            new Jstg.AltType("prim", 0, null, Jstg.Rep.INT),
+            List.of(litAlt, defAlt));
+    return new Jstg.Bind(
+        binder(self, Jstg.Rep.LIFTED), clos(List.of(binder(n, Jstg.Rep.LIFTED)), body));
+  }
+
+  static Jstg.Doc svecEvenOdd() {
+    Jstg.Ident even = top("test", "EO", "v", "evenN", 0);
+    Jstg.Ident odd = top("test", "EO", "v", "oddN", 1);
+    return doc(
+        "test",
+        "EO",
+        List.of(
+            new Jstg.BindGroup(
+                true, List.of(svecParityBind(even, odd, "1"), svecParityBind(odd, even, "0")))),
+        Map.of(),
+        Map.of(),
+        Map.of());
+  }
+
+  static void printSharedVectors() {
+    MstgSccHasher.Result v1 = MstgSccHasher.hashDoc(svecSingleton());
+    System.out.println(
+        "VECTOR svec-singleton " + v1.addressOf(top("test", "Vec", "v", "inc", 0).key()).sccHash().toHex());
+    MstgSccHasher.Result v2a = MstgSccHasher.hashDoc(svecAlpha(false));
+    MstgSccHasher.Result v2b = MstgSccHasher.hashDoc(svecAlpha(true));
+    check(
+        v2a.addressOf(top("test", "Alpha2", "v", "f", 0).key())
+            .equals(v2b.addressOf(top("test", "Alpha2", "v", "f", 0).key())),
+        "svec alpha-renamed pair agrees");
+    System.out.println(
+        "VECTOR svec-alpha " + v2a.addressOf(top("test", "Alpha2", "v", "f", 0).key()).sccHash().toHex());
+    MstgSccHasher.Result v3 = MstgSccHasher.hashDoc(svecLocalRec());
+    System.out.println(
+        "VECTOR svec-localrec " + v3.addressOf(top("test", "LRec", "v", "g", 0).key()).sccHash().toHex());
+    MstgSccHasher.Result v4 = MstgSccHasher.hashDoc(svecEvenOdd());
+    SccAddress evenAddr = v4.addressOf(top("test", "EO", "v", "evenN", 0).key());
+    SccAddress oddAddr = v4.addressOf(top("test", "EO", "v", "oddN", 1).key());
+    check(evenAddr.sccHash().equals(oddAddr.sccHash()), "svec even/odd share H_mstg");
+    check(evenAddr.projectionIndex() != oddAddr.projectionIndex(), "svec even/odd distinct slots");
+    System.out.println(
+        "VECTOR svec-evenodd "
+            + evenAddr.sccHash().toHex()
+            + " "
+            + evenAddr.projectionIndex()
+            + " "
+            + oddAddr.projectionIndex());
   }
 
   static String shortKey(String key) {
