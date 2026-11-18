@@ -1118,6 +1118,19 @@ native-scheduling-captured-check: native-scheduling-captured-check-build ## Run 
 	@test -n "$(SCHEDULING_CAPTURED_JSTG)" || { echo "native-scheduling-captured-check: set SCHEDULING_CAPTURED_JSTG to the admitted captured Main.jstg.json" >&2; exit 2; }
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check" "$(SCHEDULING_CAPTURED_JSTG)" +RTS -M384m -RTS
 
+.PHONY: check-cas-slice4-build check-cas-slice4
+check-cas-slice4-build: ## Build the Slice 4 Core semantic-hash acceptance check (pinned GHC 9.14, -O1 -Wall -Werror)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/core-sem-cas-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/core-sem-cas/bin"; \
+	CRYPTO=""; if [ "$$(uname -s)" = "Linux" ]; then CRYPTO="-lcrypto"; fi; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -package ghc \
+	  -inative-hs/core-sem-cas \
+	  native-hs/core-sem-cas/CoreSemHasherCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check" $$CRYPTO
+
+check-cas-slice4: check-cas-slice4-build ## Run the Slice 4 Core semantic-hash acceptance check (8/8, exit nonzero on failure)
+	@timeout -k 10 600 "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check"
+
 .PHONY: native-plan-collection-pipeline-check
 native-plan-collection-pipeline-check: ## Run the original two-worker Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \
