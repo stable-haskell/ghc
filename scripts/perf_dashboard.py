@@ -431,9 +431,13 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "fast paths, narrow FFI leaf adaptation, and `IS` `div`/`quot` fast paths."
     ),
     "wave-30": (
-        "Hadrian-equivalent `-O2` cross-module unfoldings & aggressive "
-        "specialization (`-fexpose-all-unfoldings -fspecialise-aggressively`) "
-        "paired with load-time cross-JAR monomorphization."
+        "Hadrian `-O2` cross-module unfoldings (`-fexpose-all-unfoldings "
+        "-fspecialise-aggressively`), `PeepholeLicmPass` `LetE`-spine unswitch + "
+        "`LambdaLiftPass` local-fn lift, flat `Pap.of*` + `$direct` local lambdas, "
+        "PIC `Thunk->Pap` unwrap + flat `SingleEntry`, inline `Abi.RETURN` "
+        "`catch#`/`mask*#`/`keepAlive#`/`atomically#`/`catchRetry#` + `MVar.tryPutDirect`, "
+        "`$unboxed` `st+1` fix (`real/anna` `114/118`), and W32A `Thunk.forceDirect` + "
+        "Tier-2 `$w*` `OptimisticEval`."
     ),
     "wave-31": (
         "Runtime profile-guided higher-order devirtualization + `1024`-step "
