@@ -11,6 +11,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
@@ -251,6 +252,19 @@ public final class Wave22APromotedIsoAndBootCotuneCheck {
       check("w22a-se-con-escape-refused",
           !SingleEntryThunkLowering.isEligible(new LetE(false, false, List.of(inCon), conUse), inCon),
           "constructor capture must refuse");
+      // Use captured into a nested LetE ConRhs cell (NoFib hartel/ansi/prolog/mate repro).
+      Bind cellBind = new Bind(refBinder("cell"),
+          new ConRhs("current", lid("MkPair"), List.of(new VarArg(lid("c"))), List.of()));
+      Expr nestedConRhsUse = new LetE(false, false, List.of(cellBind),
+          new App(lid("cell"), List.of()));
+      check("w22a-se-nested-conrhs-escape-refused",
+          !SingleEntryThunkLowering.isEligible(
+              new LetE(false, false, List.of(inCon), nestedConRhsUse), inCon),
+          "nested ConRhs capture must refuse");
+      check("w22a-se-sibling-conrhs-escape-refused",
+          !SingleEntryThunkLowering.isEligible(
+              new LetE(false, false, List.of(inCon, cellBind), forcingUse("cell")), inCon),
+          "sibling ConRhs capture must refuse");
       // Use captured into a sibling (nested-closure) body.
       Bind nested = new Bind(refBinder("n"),
           thunkClosure("single-entry", new LitE(new Lit("number", "Int", "8", null, null, null, null, null))));

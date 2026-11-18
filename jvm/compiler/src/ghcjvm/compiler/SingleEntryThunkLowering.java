@@ -9,11 +9,13 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.HashSet;
@@ -91,7 +93,8 @@ final class SingleEntryThunkLowering {
     if (containsSuspiciousOp(cl.body())) {
       return false;
     }
-    // Sibling bodies must not capture the binder into another heap closure.
+    // Sibling bodies and constructor RHSs must not capture the binder into
+    // another heap closure or constructor cell.
     for (Bind sib : let.binds()) {
       if (sib == bind) {
         continue;
@@ -99,7 +102,7 @@ final class SingleEntryThunkLowering {
       if (containsSuspiciousOp(rhsExpr(sib))) {
         return false;
       }
-      if (pathUses(rhsExpr(sib), key, false, false).maxCount() != 0) {
+      if (rhsUses(sib.rhs(), key).maxCount() != 0) {
         return false;
       }
     }
@@ -120,6 +123,39 @@ final class SingleEntryThunkLowering {
       return cl.body();
     }
     return null;
+  }
+
+  /**
+   * Uses of {@code key} in a {@link Bind} right-hand side ({@link Closure} or
+   * {@link ConRhs}). Every occurrence inside a sibling or nested {@code Bind}
+   * escapes into a heap closure or heap constructor field (never an in-place
+   * force), so {@code allForcing} is always false when {@code maxCount > 0}.
+   */
+  private static PathUses rhsUses(Rhs rhs, String key) {
+    if (rhs instanceof Closure cl) {
+      PathUses acc = PathUses.NONE;
+      for (Ident f : cl.free()) {
+        if (f.key().equals(key)) {
+          acc = acc.then(mention(false));
+        }
+      }
+      Set<String> args = new HashSet<>();
+      for (Binder a : cl.args()) {
+        args.add(a.id().key());
+      }
+      if (!args.contains(key)) {
+        acc = acc.then(pathUses(cl.body(), key, false, true));
+      }
+      return acc;
+    }
+    if (rhs instanceof ConRhs cr) {
+      PathUses acc = cr.con().key().equals(key) ? mention(false) : PathUses.NONE;
+      for (Arg a : cr.args()) {
+        acc = acc.then(argUses(a, key, true, false));
+      }
+      return acc;
+    }
+    return PathUses.NONE;
   }
 
   /**
@@ -211,11 +247,21 @@ final class SingleEntryThunkLowering {
       }
       case LetE l -> {
         // Sequence (fail-closed: every binding is charged even though laziness
-        // may skip some). Nested binding bodies are heap closures: capture
-        // counts as inside-closure even for the forcing-position test.
+        // may skip some). Nested binding RHSs are heap closures or heap
+        // ConRhs cells: capture in either counts as non-forcing heap escape!
+        Set<String> groupKeys = new HashSet<>();
+        for (Bind b : l.binds()) {
+          groupKeys.add(b.binder().id().key());
+        }
+        if (l.rec() && groupKeys.contains(key)) {
+          return PathUses.NONE;
+        }
         PathUses acc = PathUses.NONE;
         for (Bind b : l.binds()) {
-          acc = acc.then(pathUses(rhsExpr(b), key, insideCon, true));
+          acc = acc.then(rhsUses(b.rhs(), key));
+        }
+        if (groupKeys.contains(key)) {
+          return acc;
         }
         return acc.then(pathUses(l.body(), key, insideCon, insideClosure));
       }
