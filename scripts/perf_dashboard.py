@@ -440,9 +440,10 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "Tier-2 `$w*` `OptimisticEval`."
     ),
     "wave-31": (
-        "Runtime profile-guided higher-order devirtualization + `1024`-step "
-        "strip-mined `$pureRec`/`$jvmDirect` loops for C2/Graal NEON/AVX2 "
-        "auto-SIMD + `jdk.incubator.vector` `ByteArray`/`Addr`/`BigNat` kernels."
+        "Wave 28F `>=32`-limb `BigNatOps` `BigInteger` crossover + base-`10^19` "
+        "`show-fold` fusion + `$w$spowImpl1` `pow2` intrinsic + `MAX_JVM_DIRECT_DEPTH=256`, "
+        "plus Wave 31 `1024`-step SIMD strip-mined `$pureRec` loops (`tail-sum:int64` `0.13x`), "
+        "runtime higher-order `Pap` devirtualization, and `SimdVectorOps`."
     ),
     "wave-32": (
         "Fault-reverting runtime force-rate `OptimisticEval` speculative thunk "
