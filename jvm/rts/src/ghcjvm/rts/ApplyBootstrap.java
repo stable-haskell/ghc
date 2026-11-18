@@ -39,7 +39,9 @@ public final class ApplyBootstrap {
       "bootstrapRR",
       "bootstrapRW",
       "bootstrapWR",
-      "bootstrapWW");
+      "bootstrapWW",
+      "bootstrapRV",
+      "bootstrapWV");
 
   /**
    * W28: cap inline PIC guard chains at 2 shapes (matching HotSpot C2's
@@ -114,6 +116,24 @@ public final class ApplyBootstrap {
       MethodHandle.class);
   private static final MethodType MT_FALLBACK_WW_APPLY = MethodType.methodType(int.class,
       Fiber.class, Object.class, long.class, long.class);
+  private static final MethodType MT_FALLBACK_RV_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_RV_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Info.class);
+  private static final MethodType MT_FALLBACK_RV_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_RV_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class);
+  private static final MethodType MT_FALLBACK_WV_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, Info.class, int.class, int.class);
+  private static final MethodType MT_FALLBACK_WV_FAST = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Info.class);
+  private static final MethodType MT_FALLBACK_WV_DIRECT = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Info.class, int.class, int.class,
+      MethodHandle.class);
+  private static final MethodType MT_FALLBACK_WV_APPLY = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class);
 
   /**
    * W16-2: per-PIC-site state registry for test seams. Weak keys so a
@@ -188,6 +208,18 @@ public final class ApplyBootstrap {
     return newWWSite(type);
   }
 
+  public static CallSite bootstrapRV(MethodHandles.Lookup lookup, String name, MethodType type)
+      throws Exception {
+    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, Object.class));
+    return newRVSite(type);
+  }
+
+  public static CallSite bootstrapWV(MethodHandles.Lookup lookup, String name, MethodType type)
+      throws Exception {
+    expect(type, MethodType.methodType(int.class, Fiber.class, Object.class, long.class));
+    return newWVSite(type);
+  }
+
   private static void expect(MethodType got, MethodType want) {
     if (!got.equals(want)) {
       throw new IllegalArgumentException("bad indy type " + got + ", want " + want);
@@ -250,7 +282,7 @@ public final class ApplyBootstrap {
 
   /** Per-site PIC state; mutated only under its own monitor. */
   private abstract static sealed class Pic
-      permits VoidPic, RefPic, WordPic, RRPic, RWPic, WRPic, WWPic {
+      permits VoidPic, RefPic, WordPic, RRPic, RWPic, WRPic, WWPic, RVPic, WVPic {
     final MutableCallSite site;
     final List<Entry> entries = new ArrayList<>();
     boolean megamorphic;
@@ -300,6 +332,18 @@ public final class ApplyBootstrap {
 
   private static final class WWPic extends Pic {
     WWPic(MethodType type) {
+      super(type);
+    }
+  }
+
+  private static final class RVPic extends Pic {
+    RVPic(MethodType type) {
+      super(type);
+    }
+  }
+
+  private static final class WVPic extends Pic {
+    WVPic(MethodType type) {
       super(type);
     }
   }
@@ -430,6 +474,36 @@ public final class ApplyBootstrap {
     return st.site;
   }
 
+  private static CallSite newRVSite(MethodType type) throws Exception {
+    RVPic st = new RVPic(type);
+    MethodHandle fb = MethodHandles.lookup()
+        .findStatic(
+            ApplyBootstrap.class,
+            "fallbackRV",
+            MethodType.methodType(
+                int.class, RVPic.class, Fiber.class, Object.class, Object.class));
+    MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
+    st.fallback = bound;
+    st.site.setTarget(bound);
+    SITES.put(st.site, st);
+    return st.site;
+  }
+
+  private static CallSite newWVSite(MethodType type) throws Exception {
+    WVPic st = new WVPic(type);
+    MethodHandle fb = MethodHandles.lookup()
+        .findStatic(
+            ApplyBootstrap.class,
+            "fallbackWV",
+            MethodType.methodType(
+                int.class, WVPic.class, Fiber.class, Object.class, long.class));
+    MethodHandle bound = MethodHandles.insertArguments(fb, 0, st);
+    st.fallback = bound;
+    st.site.setTarget(bound);
+    SITES.put(st.site, st);
+    return st.site;
+  }
+
   // ---------------------------------------------------------------- guards
   //
   // Wave 30E: settled-Thunk indirection PIC unwrap. When the target is an
@@ -482,6 +556,16 @@ public final class ApplyBootstrap {
 
   static boolean testWW(Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 2, 3);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+  }
+
+  static boolean testRV(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
+    Pap p = guardPap(f, target, 0, 4);
+    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+  }
+
+  static boolean testWV(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
+    Pap p = guardPap(f, target, 1, 3);
     return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
   }
 
@@ -847,6 +931,62 @@ public final class ApplyBootstrap {
       return specialized;
     }
     return enterWWRegisters(f, p, fun, a0, a1);
+  }
+
+  static int fastRV(Fiber f, Object target, Object arg, Info fun) {
+    Pap p = guardPap(f, target, 0, 4);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
+      return Apply.applyRefVoid(f, target, arg);
+    }
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
+    if (cw != fun.wordArgs || cr + 1 != fun.refArgs) {
+      return Apply.applyRefVoid(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 4) != p) {
+        return Apply.applyRefVoid(f, target, arg);
+      }
+    }
+    int direct = tryDirectRef(f, p, fun, arg);
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterRef(f, p, arg);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
+    return Pap.enterWithRef(f, p, arg);
+  }
+
+  static int fastWV(Fiber f, Object target, long arg, Info fun) {
+    Pap p = guardPap(f, target, 1, 3);
+    if (p == null || p.fun != fun || p.arityLeft != 2) {
+      return Apply.applyWordVoid(f, target, arg);
+    }
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
+    if (cw + 1 != fun.wordArgs || cr != fun.refArgs) {
+      return Apply.applyWordVoid(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 3) != p) {
+        return Apply.applyWordVoid(f, target, arg);
+      }
+    }
+    int direct = tryDirectWord(f, p, fun, arg);
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
+    // W16-2: hot hidden-class specialization on the stabilized guard-hit
+    // path (see fastVoid); MISS falls through to the register path.
+    int specialized = PapSpecializer.tryEnterWord(f, p, arg);
+    if (specialized != PapSpecializer.MISS) {
+      return specialized;
+    }
+    return Pap.enterWithWord(f, p, arg);
   }
 
   // ------------------------------------------------------- direct attempts
@@ -1543,6 +1683,114 @@ public final class ApplyBootstrap {
     return st;
   }
 
+  /** Bound-entry saturation for the RV site (one new reference lane plus void). */
+  static int directRV(
+      Fiber f, Object target, Object arg, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    Pap p = guardPap(f, target, 0, 4);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
+      return Apply.applyRefVoid(f, target, arg);
+    }
+    int tw = cw;
+    int tr = cr + 1;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyRefVoid(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 0, 4) != p) {
+        return Apply.applyRefVoid(f, target, arg);
+      }
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      if (tw == 0 && tr == 1) {
+        st = callDirect(f, arg, entry);
+      } else if (tw == 0 && tr == 2) {
+        st = callDirect(f, refAt(p, 0), arg, entry);
+      } else if (tw == 0 && tr == 3) {
+        st = callDirect(f, refAt(p, 0), refAt(p, 1), arg, entry);
+      } else if (tw == 1 && tr == 1) {
+        st = callDirect(f, wordAt(p, 0), arg, entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, wordAt(p, 0), refAt(p, 0), arg, entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, entry);
+      } else {
+        f.leaveDirect();
+        return Pap.enterWithRef(f, p, arg);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
+  /** Bound-entry saturation for the WV site (one new word lane plus void). */
+  static int directWV(
+      Fiber f, Object target, long arg, Info fun, int cw, int cr, MethodHandle entry)
+      throws Throwable {
+    Pap p = guardPap(f, target, 1, 3);
+    if (p == null
+        || p.fun != fun
+        || wordCountOf(p) != cw
+        || refCountOf(p) != cr
+        || p.arityLeft != 2) {
+      return Apply.applyWordVoid(f, target, arg);
+    }
+    int tw = cw + 1;
+    int tr = cr;
+    if (tw != fun.wordArgs || tr != fun.refArgs) {
+      return Apply.applyWordVoid(f, target, arg);
+    }
+    if (target instanceof Thunk t) {
+      if (Apply.resolveIndirectionPap(f, t, 1, 3) != p) {
+        return Apply.applyWordVoid(f, target, arg);
+      }
+    }
+    if (!isDirectShape(tw, tr) || !Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      if (tr == 0 && tw == 1) {
+        st = callDirect(f, arg, entry);
+      } else if (tr == 0 && tw == 2) {
+        st = callDirect(f, wordAt(p, 0), arg, entry);
+      } else if (tr == 0 && tw == 3) {
+        st = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, entry);
+      } else if (tw == 1 && tr == 1) {
+        st = callDirect(f, arg, refAt(p, 0), entry);
+      } else if (tw == 2 && tr == 1) {
+        st = callDirect(f, wordAt(p, 0), arg, refAt(p, 0), entry);
+      } else if (tw == 1 && tr == 2) {
+        st = callDirect(f, arg, refAt(p, 0), refAt(p, 1), entry);
+      } else {
+        f.leaveDirect();
+        return Pap.enterWithWord(f, p, arg);
+      }
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    f.leaveDirect();
+    return st;
+  }
+
   /** Bound-entry saturation for the WW site (two new word lanes). */
   static int directWW(
       Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr, MethodHandle entry)
@@ -1777,6 +2025,30 @@ public final class ApplyBootstrap {
     return result;
   }
 
+  static int fallbackRV(RVPic st, Fiber f, Object target, Object arg)
+      throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 0, 4);
+    int result = Apply.applyRefVoid(f, target, arg);
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testRV", MT_FALLBACK_RV_TEST, "fastRV", MT_FALLBACK_RV_FAST,
+          "directRV", MT_FALLBACK_RV_DIRECT, "applyRefVoid", MT_FALLBACK_RV_APPLY);
+    }
+    return result;
+  }
+
+  static int fallbackWV(WVPic st, Fiber f, Object target, long arg)
+      throws Throwable {
+    Object shapeTarget = shapeTargetFor(f, target, 1, 3);
+    int result = Apply.applyWordVoid(f, target, arg);
+    if (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+      noteShape(st, shapeTarget, "testWV", MT_FALLBACK_WV_TEST, "fastWV", MT_FALLBACK_WV_FAST,
+          "directWV", MT_FALLBACK_WV_DIRECT, "applyWordVoid", MT_FALLBACK_WV_APPLY);
+    }
+    return result;
+  }
+
   /** Cacheable Pap shape, or null for Thunk/Con/other targets (fallback only). */
   private record Shape(Info fun, int cw, int cr, int arityLeft, Object dict) {}
 
@@ -1955,15 +2227,15 @@ public final class ApplyBootstrap {
   /**
    * W13-FIX2: the number of arguments the named fast site supplies: the
    * single-lane sites (fastVoid/fastRef/fastWord) supply one, the two-lane
-   * sites (fastRR/fastRW/fastWR/fastWW) supply two. A cached shape binds
-   * the bound-entry {@code direct*} target only when its {@code arityLeft}
-   * equals the site arity, so undersaturated shapes with trailing
+   * sites (fastRR/fastRW/fastWR/fastWW/fastRV/fastWV) supply two. A cached
+   * shape binds the bound-entry {@code direct*} target only when its {@code
+   * arityLeft} equals the site arity, so undersaturated shapes with trailing
    * {@code void} formals keep the {@code fast*} target instead.
    */
   private static int siteArity(String fastName) {
     return switch (fastName) {
       case "fastVoid", "fastRef", "fastWord" -> 1;
-      case "fastRR", "fastRW", "fastWR", "fastWW" -> 2;
+      case "fastRR", "fastRW", "fastWR", "fastWW", "fastRV", "fastWV" -> 2;
       default -> throw new IllegalArgumentException("unknown fast site: " + fastName);
     };
   }
@@ -1971,7 +2243,8 @@ public final class ApplyBootstrap {
   /**
    * W13-fix: the full saturated lane image for a cached shape on the named
    * fast site, or null for an unknown site. Void adds no lanes; ref/word add
-   * one; RR/RW/WR/WW add two.
+   * one; RR/RW/WR/WW/RV/WV add two (RV supplies one lane plus void, WV
+   * supplies one lane plus void).
    */
   private static int[] saturatedLanes(String fastName, int cw, int cr) {
     return switch (fastName) {
@@ -1981,6 +2254,8 @@ public final class ApplyBootstrap {
       case "fastRR" -> new int[] {cw, cr + 2};
       case "fastRW", "fastWR" -> new int[] {cw + 1, cr + 1};
       case "fastWW" -> new int[] {cw + 2, cr};
+      case "fastRV" -> new int[] {cw, cr + 1};
+      case "fastWV" -> new int[] {cw + 1, cr};
       default -> null;
     };
   }

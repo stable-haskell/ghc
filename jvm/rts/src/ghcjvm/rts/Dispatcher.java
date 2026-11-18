@@ -227,6 +227,25 @@ public final class Dispatcher {
                 }
                 status = Abi.CONTINUE;
                 continue;
+              } else if (status == Abi.RAISE) {
+                // Wave 32B slice 4a: tight local raise unwind without leaving
+                // the fast loop. A handler install (CONTINUE) with a clean
+                // poll word resumes inline; anything else (BLOCK/FAULT/DONE
+                // or a newly-raised poll word) breaks to the outer switch.
+                status = unwindRaise(f);
+                if (status == Abi.CONTINUE) {
+                  if (f.pollFlags == Fiber.POLL_SKIP_BIT) {
+                    f.skipAsyncPoll = false;
+                    f.refreshPollFlags();
+                  }
+                  if (f.pollFlags == 0) {
+                    if (f.fuel <= 0) {
+                      status = Abi.YIELD;
+                      break;
+                    }
+                    continue;
+                  }
+                }
               }
               break;
             }

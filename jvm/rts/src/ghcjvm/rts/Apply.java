@@ -1793,6 +1793,43 @@ public final class Apply {
   }
 
   /**
+   * W32B-2a: saturate a two-formal (reference lane plus void) call with the
+   * lane argument, consuming the void with zero void-frame push/pop. The
+   * lane image is exactly the {@link #tryDirectRef} saturation image (the
+   * void takes no lane), so the direct entry runs first; on refusal the
+   * hidden-class specialization and then the register install ({@link
+   * Pap#enterWithRef}) enter with identical semantics.
+   */
+  private static int enterSaturatedRef(Fiber f, Pap pap, Object arg) {
+    int direct = tryDirectRef(f, pap, arg);
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
+    int specialized = PapSpecializer.tryEnterRef(f, pap, arg);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
+    return Pap.enterWithRef(f, pap, arg);
+  }
+
+  /**
+   * W32B-2a: saturate a two-formal (word lane plus void) call with the lane
+   * argument; the direct/specialized/register cascade mirrors {@link
+   * #enterSaturatedRef}.
+   */
+  private static int enterSaturatedWord(Fiber f, Pap pap, long arg) {
+    int direct = tryDirectWord(f, pap, arg);
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
+    int specialized = PapSpecializer.tryEnterWord(f, pap, arg);
+    if (specialized != Integer.MIN_VALUE) {
+      return specialized;
+    }
+    return Pap.enterWithWord(f, pap, arg);
+  }
+
+  /**
    * Deliver one void actual to {@code target} (ADR 0018 §1/§3, the
    * {@code stg_ap_v} analogue with the thunk path).
    *
@@ -1877,6 +1914,83 @@ public final class Apply {
     f.fault("apply of void# to a non-function value: "
         + (target == null ? "null" : target.getClass().getName()));
     return Abi.FAULT;
+  }
+
+  /**
+   * W32B-2a: apply a reference-lane argument plus a void actual to an
+   * unknown function value (the {@code stg_ap_pv} analogue for a void
+   * second actual). A {@link Pap} with exactly two formals left whose lane
+   * image the reference argument completes saturates in place with zero
+   * void-frame push/pop; a bare two-formal {@link Info} function value
+   * wraps via {@link Pap#ofFunction} and saturates identically. Every other
+   * shape pushes the marker-only void frame and continues through {@link
+   * #applyRef}, exactly the sequential protocol.
+   */
+  public static int applyRefVoid(Fiber f, Object target, Object arg) {
+    if (target instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 4);
+      if (ind != null) {
+        target = ind;
+      }
+    }
+    if (target instanceof Pap pap
+        && pap.fun != null
+        && pap.arityLeft == 2
+        && wordCountOf(pap) == pap.fun.wordArgs
+        && refCountOf(pap) + 1 == pap.fun.refArgs
+        && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+      return enterSaturatedRef(f, pap, arg);
+    }
+    if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity == 2) {
+      Pap fn = Pap.ofFunction(info);
+      if (fn.arityLeft == 2
+          && wordCountOf(fn) == info.wordArgs
+          && refCountOf(fn) + 1 == info.refArgs
+          && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+        return enterSaturatedRef(f, fn, arg);
+      }
+    }
+    if (!f.reserve(0, 1)) {
+      return f.reserveFailed();
+    }
+    f.pushInfo(ApplyFrame.voidFrame());
+    return applyRef(f, target, arg);
+  }
+
+  /**
+   * W32B-2a: apply a word-lane argument plus a void actual (the {@code
+   * stg_ap_vv} analogue for a word first actual). Fast-path, bare-function
+   * and fallback rules mirror {@link #applyRefVoid}.
+   */
+  public static int applyWordVoid(Fiber f, Object target, long arg) {
+    if (target instanceof Thunk thunk) {
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 3);
+      if (ind != null) {
+        target = ind;
+      }
+    }
+    if (target instanceof Pap pap
+        && pap.fun != null
+        && pap.arityLeft == 2
+        && wordCountOf(pap) + 1 == pap.fun.wordArgs
+        && refCountOf(pap) == pap.fun.refArgs
+        && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+      return enterSaturatedWord(f, pap, arg);
+    }
+    if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity == 2) {
+      Pap fn = Pap.ofFunction(info);
+      if (fn.arityLeft == 2
+          && wordCountOf(fn) + 1 == info.wordArgs
+          && refCountOf(fn) == info.refArgs
+          && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+        return enterSaturatedWord(f, fn, arg);
+      }
+    }
+    if (!f.reserve(0, 1)) {
+      return f.reserveFailed();
+    }
+    f.pushInfo(ApplyFrame.voidFrame());
+    return applyWord(f, target, arg);
   }
 
   /** Force {@code thunk}, then apply the word argument to the result. */

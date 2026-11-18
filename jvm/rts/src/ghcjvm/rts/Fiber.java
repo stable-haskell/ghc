@@ -2851,6 +2851,35 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 32B slice 3a: grant for a direct unknown (non-{@code $direct}) call
+   * that returned {@code st} immediately. Returns true only when {@code st}
+   * is {@link Abi#RETURN}, the explicit reference stack still sits at {@code
+   * expectedDepthRefs} with {@code expectedReturnInfo} on top, no poll work
+   * is armed ({@link #pollFlags}), {@link #checking} is off, no async work is
+   * pending or inbound, and fuel remains. Leaves the stack and registers
+   * untouched: the return block method's own prologue pops the frame and
+   * loads the results, exactly as on the dispatcher path. Otherwise returns
+   * false and the caller propagates {@code st} so the dispatcher resumes
+   * from the explicit stack.
+   */
+  public boolean tryDirectUnknownReturn(int expectedDepthRefs, int st, Info expectedReturnInfo) {
+    if (st != Abi.RETURN) {
+      return false;
+    }
+    if (rsp <= 0 || stackDepthRefs() != expectedDepthRefs || rs[rsp - 1] != expectedReturnInfo) {
+      return false;
+    }
+    if (pollFlags != 0 || checking || hasPendingAsync() || inboxPending()) {
+      return false;
+    }
+    if (fuel <= 1) {
+      fuel = 0;
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Whether the owning capability has undrained inbox work (same read as the
    * dispatcher's fast path: a volatile flag instead of a queue poll; false
    * when the fiber has no scheduler or names no live capability).

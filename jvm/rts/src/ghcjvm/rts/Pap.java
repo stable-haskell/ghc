@@ -1530,15 +1530,29 @@ public abstract sealed class Pap
   }
 
   static int enterFromStack(Fiber f, Pap pap, int headKind, long headW, Object headR) {
-    // W11-5: accessor reads; flat captured prefixes install via unrolled
-    // field stores (copyWordsInto/copyRefsInto), not arraycopy.
-    int wIdx = pap.wordCount();
-    int rIdx = pap.refCount();
+    // W32B-2a: shapeTag-devitalized counts and install (no megamorphic
+    // wordCount/refCount/copyWordsInto/copyRefsInto dispatch across the 10
+    // sealed Pap subclasses); behavior identical to the virtual calls.
+    int wIdx =
+        switch (pap.shapeTag) {
+          case TAG_C0, TAG_R1, TAG_R2 -> 0;
+          case TAG_W1, TAG_W1R1, TAG_W1R2 -> 1;
+          case TAG_W2, TAG_W2R1, TAG_W2R2 -> 2;
+          case TAG_N -> ((N) pap).words.length;
+          default -> pap.wordCount();
+        };
+    int rIdx =
+        switch (pap.shapeTag) {
+          case TAG_C0, TAG_W1, TAG_W2 -> 0;
+          case TAG_R1, TAG_W1R1, TAG_W2R1 -> 1;
+          case TAG_R2, TAG_W1R2, TAG_W2R2 -> 2;
+          case TAG_N -> ((N) pap).refs.length;
+          default -> pap.refCount();
+        };
     if (wIdx + pap.arityLeft > Abi.REGISTER_CAPACITY || rIdx + pap.arityLeft > Abi.REGISTER_CAPACITY) {
       return -1;
     }
-    pap.copyWordsInto(f.w, 0);
-    pap.copyRefsInto(f.r, 0);
+    pap.installCaptures(f);
     if (headKind == 0) {
       f.w[wIdx++] = headW;
     } else if (headKind == 1) {

@@ -602,6 +602,16 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long, CD_long);
   static final MethodTypeDesc MT_APPLY_VOID = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
   /**
+   * Wave32B: void-carrying unknown applies ({@code Apply.applyRefVoid}/
+   * {@code Apply.applyWordVoid}): the same operand shape as {@link
+   * #MT_APPLY_REF}/{@link #MT_APPLY_WORD} — the void step rides the transfer
+   * itself, so no marker-only void frame is pushed.
+   */
+  static final MethodTypeDesc MT_APPLY_RV =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_APPLY_WV =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
+  /**
    * ADR 0012 §1a: unknown generic application leaves Codegen as {@code invokedynamic}
    * bootstrapped by {@link ghcjvm.rts.ApplyBootstrap} (same stack signatures as the
    * matching {@code Apply.apply*} entrypoints). {@code CD_APPLY} stays for the RTS
@@ -642,6 +652,15 @@ final class Codegen {
       java.lang.constant.MethodHandleDesc.ofMethod(
           java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
           CD_APPLY_BOOTSTRAP, "bootstrapWW", MT_BSM);
+  /** Wave32B: bootstraps for the void-carrying {@code applyRefVoid}/{@code applyWordVoid}. */
+  static final java.lang.constant.DirectMethodHandleDesc BSM_RV =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapRV", MT_BSM);
+  static final java.lang.constant.DirectMethodHandleDesc BSM_WV =
+      java.lang.constant.MethodHandleDesc.ofMethod(
+          java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+          CD_APPLY_BOOTSTRAP, "bootstrapWV", MT_BSM);
 
   /** Emit one unknown-application {@code invokedynamic} (ADR 0012 §1a). */
   static void indyApply(
@@ -12769,9 +12788,10 @@ final class Codegen {
       // shared pushApplyFrame (which already handles word lanes with
       // pushW + word frames), then the head applyRef/applyWord immediate
       // by the head lane kind. The void frame sits below any frame Apply
-      // adds for a thunk and above the saved continuation. The exact
-      // [REF, VOID] pair emits byte-identically to before (no lane
-      // frames); all-REF shapes emit byte-identically to S6X. The frame
+      // adds for a thunk and above the saved continuation. Exact one-lane
+      // shapes route through the void-carrying entry point above (no lane
+      // frames, no void frame); longer all-REF shapes emit byte-identically
+      // to S6X. The frame
       // structure and left-to-right order argument are lane-kind
       // agnostic, so WORD lanes need no separate rule. Every other mixed
       // shape (VOID-first/middle, extra/lone VOID) keeps the owned
@@ -12790,6 +12810,38 @@ final class Codegen {
           }
         }
         if (lanesOk && !lanes.isEmpty()) {
+          // Wave32B: exact one-lane void-carrying apply ([REF,VOID]/[WORD,VOID])
+          // transfers through the dedicated void-carrying entry point with no
+          // marker-only void frame and no reserve: the void step rides the
+          // transfer itself. Tail transfers directly; non-tail pushes the
+          // return frame first, then resumes through the unknown-return
+          // epilogue.
+          if (lanes.size() == 1) {
+            Val lane = lanes.get(0);
+            boolean laneRef = lane.ref();
+            String applyV = laneRef ? "applyRefVoid" : "applyWordVoid";
+            MethodTypeDesc applyVMt = laneRef ? MT_APPLY_RV : MT_APPLY_WV;
+            java.lang.constant.DirectMethodHandleDesc applyVBsm = laneRef ? BSM_RV : BSM_WV;
+            if (k instanceof Tail) {
+              m.cb.aload(1);
+              load(target, m.cb);
+              load(lane, m.cb);
+              indyApply(m.cb, applyV, applyVMt, applyVBsm);
+              m.cb.ireturn();
+              return;
+            }
+            PushedReturnFrame frame = pushReturnFrameForInline(k, m);
+            Local stSlot = m.alloc(false);
+            m.cb.aload(1);
+            m.cb.aload(1);
+            m.cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+            m.cb.aload(1);
+            load(target, m.cb);
+            load(lane, m.cb);
+            indyApply(m.cb, applyV, applyVMt, applyVBsm);
+            emitUnknownReturnEpilogue(frame, stSlot, k, m);
+            return;
+          }
           pushReturnFrameIfNeeded(k, m);
           CodeBuilder cb = m.cb;
           cb.aload(1);
@@ -12915,18 +12967,29 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    // Wave32B: the fiber and the post-push ref depth ride the operand stack
+    // across the transfer (no extra locals), so the unknown-return epilogue
+    // can attempt a direct resume past it.
+    PushedReturnFrame frame = new PushedReturnFrame(returnLabel, results);
+    Local stSlot = m.alloc(false);
     if (apply2 != null) {
+      cb.aload(1);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
       cb.aload(1);
       load(target, cb);
       load(arg, cb);
       load(arg1, cb);
       indyApply(cb, apply2, apply2Mt, bsmForApply2(apply2));
-      cb.ireturn();
+      emitUnknownReturnEpilogue(frame, stSlot, k, m);
       return;
     }
     if (passing.size() > 1) {
       pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
     }
+    cb.aload(1);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
     cb.aload(1);
     load(target, cb);
     load(arg, cb);
@@ -12935,7 +12998,7 @@ final class Codegen {
     } else {
       indyApply(cb, "applyWord", MT_APPLY_WORD, BSM_WORD);
     }
-    cb.ireturn();
+    emitUnknownReturnEpilogue(frame, stSlot, k, m);
   }
 
   /**
@@ -17658,6 +17721,84 @@ final class Codegen {
   }
 
   /**
+   * Wave32B: unknown-return eligibility for the {@link #genericApply} non-tail
+   * epilogue. The shared immediate-return shape gate; the small-frame,
+   * single-ref, and slot-budget refinements live at the use site in {@link
+   * #emitUnknownReturnEpilogue} where the continuation and frame budget are in
+   * scope.
+   */
+  private boolean unknownReturnInlineEligible(CaseE caseE, boolean outerIsTail, List<Rep> results) {
+    return ImmediateContAndTailLowering.unknownReturnInlineEligible(caseE, outerIsTail, results);
+  }
+
+  /**
+   * Wave32B: non-tail {@link #genericApply} epilogue (single-lane, pair, and
+   * 1-lane void-carrying transfers). On entry the operand stack carries
+   * {@code [f, expectedDepthRefs, st]}: the fiber kept across the transfer
+   * (receiver for the resume attempt, so at most the one {@code stSlot} local
+   * is allocated), the ref depth sampled after the return frame (and any
+   * surplus frames) were pushed, and the transfer status. Spills the status,
+   * then attempts {@code Fiber.tryDirectUnknownReturn}: on grant, either pops
+   * the return frame and delivers a tiny tail-Scrut continuation inline (with
+   * {@link Method#inlineReturnOk} false, like {@link
+   * #finishInlineReturnFrame}) or resumes through {@link
+   * #finishInlineReturnFrame}; on decline, bounces the status to the
+   * dispatcher, which resumes through the pushed frames.
+   */
+  private void emitUnknownReturnEpilogue(PushedReturnFrame frame, Local stSlot, Cont k, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Rep> results = frame.results();
+    cb.dup();
+    cb.istore(stSlot.slot());
+    infoLoad(frame.returnLabel()).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectUnknownReturn", MethodTypeDesc.of(
+        java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_int, CD_INFO));
+    Label bounceRet = cb.newLabel();
+    cb.ifeq(bounceRet);
+    boolean inline = false;
+    if (ImmediateContAndTailLowering.immediateReturnCont()
+        && m.inlineReturnOk
+        && m.next <= 32
+        && k instanceof Scrut s
+        && s.outer() instanceof Tail
+        && unknownReturnInlineEligible(s.caseE(), true, results)) {
+      boolean singleRef = results.size() == 1 && results.get(0).isRef();
+      List<Ident> saved = List.copyOf(freeCont(k, m));
+      int base = 2 + 2 * saved.size() + 2 * results.size();
+      inline = (!singleRef || m.canInlineCase(s.caseE(), s.outer()))
+          && exprSlotUpperBound(s.caseE(), DIRECT_CALL_MAX_LOCALS - base) >= 0;
+    }
+    if (inline && k instanceof Scrut s && s.outer() instanceof Tail) {
+      cb.aload(1);
+      infoLoad(frame.returnLabel()).accept(cb);
+      cb.invokevirtual(CD_FIBER, "popFrame", MethodTypeDesc.of(CD_void, CD_INFO));
+      Counter c = new Counter();
+      List<Val> rvals = new ArrayList<>();
+      for (Rep r : results) {
+        if (r.isVoid()) {
+          continue;
+        }
+        Local l = m.alloc(r.isRef());
+        loadParam(cb, l, c);
+        rvals.add(new Val(l, null));
+      }
+      boolean savedFlag = m.inlineReturnOk;
+      m.inlineReturnOk = false;
+      try {
+        deliver(rvals, k, m);
+      } finally {
+        m.inlineReturnOk = savedFlag;
+      }
+    } else {
+      finishInlineReturnFrame(frame, stSlot.slot(), k, m);
+    }
+    cb.labelBinding(bounceRet);
+    cb.iload(stSlot.slot());
+    cb.ireturn();
+  }
+
+  /**
    * Run a nullary action (thunk / 1-void PAP / bare FUNCTION {@link ghcjvm.rts.Info})
    * by delivering the void step (ADR 0018 §4). Used by {@code catch#} io, {@code mask*},
    * and the STM callers. Thunks are forced with the void frame pushed (VD-2 case (a));
@@ -17743,26 +17884,13 @@ final class Codegen {
       cb.aaload();
       Local ex = hm.alloc(true);
       cb.astore(ex.slot());
-      // S1 (ADR 0018 §4, VD-1b): the handler is \e s -> ... (formal 2). Push
-      // the marker-only void frame BEFORE the lane apply, because applyRef may
-      // ENTER or CONTINUE and the pending void lives only in that frame.
-      cb.aload(1);
-      cb.ldc(0);
-      cb.ldc(1);
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-      Label vok = cb.newLabel();
-      cb.ifne(vok);
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-      cb.ireturn();
-      cb.labelBinding(vok);
-      cb.aload(1);
-      cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+      // Wave32B: the handler is \e s -> ... (formal 2). applyRefVoid applies
+      // the exception and the void step in one transfer, so no marker-only
+      // void frame is pushed and no reserve is needed.
       cb.aload(1);
       cb.aload(h.slot());
       cb.aload(ex.slot());
-      indyApply(cb, "applyRef", MT_APPLY_REF, BSM_REF);
+      indyApply(cb, "applyRefVoid", MT_APPLY_RV, BSM_RV);
       cb.ireturn();
     };
     return spec.label;

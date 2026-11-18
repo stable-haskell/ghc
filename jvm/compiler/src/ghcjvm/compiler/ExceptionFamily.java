@@ -230,6 +230,88 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ireturn();
     }
     cb.labelBinding(nonReturn);
+    // Wave32B: inline raise handling. Only RAISE attempts the synchronous
+    // handler path; every other non-RETURN status bounces to the dispatcher.
+    cb.iload(stSlot);
+    cb.ldc(Abi.RAISE);
+    Label notRaise = cb.newLabel();
+    cb.if_icmpne(notRaise);
+    // Synchronously unwind the compiled catch + popCatch frames and install
+    // the trampoline (r0 = exception argument, r1 = handler closure).
+    // tryUnwindSyncRaiseInline returns the signed mask depth for
+    // MaskFrame.finishInline, or Integer.MIN_VALUE when it declines (the
+    // stack is then untouched and the raise bounces to the dispatcher).
+    // depthSlot is reused for the signed depth: zero extra JVM locals.
+    cb.aload(1);
+    ctx.infoLoad(popCatch).accept(cb);
+    cb.iload(depthSlot.slot());
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseInline",
+        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    cb.istore(depthSlot.slot());
+    cb.iload(depthSlot.slot());
+    cb.ldc(Integer.MIN_VALUE);
+    Label handlerInline = cb.newLabel();
+    cb.if_icmpne(handlerInline);
+    cb.ldc(Abi.RAISE);
+    cb.ireturn();
+    cb.labelBinding(handlerInline);
+    // arg = f.takeR(0) (clears the register: no stale root survives the
+    // handler's incoming lanes); st = Apply.applyRefVoid(f, handler, arg).
+    // The handler closure is reloaded from its own local; both values ride
+    // the operand stack, so no extra local is allocated.
+    cb.aload(1);
+    cb.aload(handler.local().slot());
+    cb.aload(1);
+    cb.ldc(0);
+    cb.invokevirtual(Codegen.CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    Codegen.indyApply(cb, "applyRefVoid", Codegen.MT_APPLY_RV, Codegen.BSM_RV);
+    cb.istore(stSlot);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label handlerNonReturn = cb.newLabel();
+    cb.if_icmpne(handlerNonReturn);
+    cb.aload(1);
+    cb.iload(depthSlot.slot());
+    if (retFrame == null) {
+      cb.aconst_null();
+    } else {
+      ctx.infoLoad(retFrame.returnLabel()).accept(cb);
+    }
+    cb.invokestatic(Codegen.CD_MASK_FRAME, "finishInline", MethodTypeDesc.of(
+        java.lang.constant.ConstantDescs.CD_boolean, Codegen.CD_FIBER, CD_int, Codegen.CD_INFO));
+    if (retFrame == null) {
+      cb.pop();
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      Label bounceRet = cb.newLabel();
+      cb.ifeq(bounceRet);
+      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cb.labelBinding(bounceRet);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    }
+    cb.labelBinding(handlerNonReturn);
+    // CONTINUE/ENTER arm the bounced-handler poll skip, then bounce; any
+    // other status (e.g. BLOCK) bounces as-is.
+    cb.iload(stSlot);
+    cb.ldc(Abi.CONTINUE);
+    Label armPoll = cb.newLabel();
+    cb.if_icmpeq(armPoll);
+    cb.iload(stSlot);
+    cb.ldc(Abi.ENTER);
+    Label bounceSt = cb.newLabel();
+    cb.if_icmpne(bounceSt);
+    cb.labelBinding(armPoll);
+    cb.aload(1);
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "armBouncedHandlerPollSkip",
+        MethodTypeDesc.of(CD_void, Codegen.CD_FIBER));
+    cb.iload(stSlot);
+    cb.ireturn();
+    cb.labelBinding(bounceSt);
+    cb.iload(stSlot);
+    cb.ireturn();
+    cb.labelBinding(notRaise);
     cb.iload(stSlot);
     cb.ireturn();
   }

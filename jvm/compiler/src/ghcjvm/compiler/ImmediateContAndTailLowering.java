@@ -117,6 +117,35 @@ public final class ImmediateContAndTailLowering {
     return astNodes(c, IMMEDIATE_RETURN_MAX_NODES) <= IMMEDIATE_RETURN_MAX_NODES;
   }
 
+  /**
+   * Wave 32B slice 3a: size gate for an unknown-callee immediate-return
+   * continuation. Admits exactly the {@link #immediateReturnEligible} shape
+   * (single alternative, at most 12 AST nodes) for scalar (unboxed word)
+   * results, plus the single-reference constructor-unboxing shape (exactly
+   * one {@link Rep#isRef} result). Multi-alternative dispatches and larger
+   * trees refuse, so they keep the exact legacy path.
+   */
+  static boolean unknownReturnInlineEligible(CaseE c, boolean outerIsTail, List<Rep> results) {
+    if (c == null || !outerIsTail) {
+      return false;
+    }
+    if (c.alts().size() != 1) {
+      return false;
+    }
+    boolean allScalar = true;
+    for (Rep r : results) {
+      if (r.isRef()) {
+        allScalar = false;
+        break;
+      }
+    }
+    boolean singleRef = results.size() == 1 && results.get(0).isRef();
+    if (!allScalar && !singleRef) {
+      return false;
+    }
+    return astNodes(c, 12) <= 12;
+  }
+
   /** Bounded AST node count for {@link #immediateReturnEligible}. */
   static int astNodes(Expr e, int budget) {
     return astNodes(e, budget, 0);

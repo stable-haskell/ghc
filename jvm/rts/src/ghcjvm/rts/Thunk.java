@@ -277,6 +277,7 @@ public sealed class Thunk implements Blocker
   private static final Object[] EMPTY_REFS = new Object[0];
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
 
@@ -2922,12 +2923,25 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * Wave 32A: whether the bounded direct-forcing path may run. Kill switch
-   * {@code -Dghcjvm.rts.directThunkForce} (default {@code true}). Read
-   * dynamically on every call (never cached) so in-JVM harnesses can toggle
-   * the path off mid-JVM without reloading the class.
+   * Wave 32B: whether the bounded direct-forcing path may run. Kill switch
+   * {@code -Dghcjvm.rts.directThunkForce} (default {@code true}). When the
+   * fast runtime was granted at class-load ({@link #FAST_GRANTED}) the flag
+   * is cached and refreshed via {@link #refreshDirectThunkForceFlag} so
+   * in-JVM harnesses can still toggle the path mid-JVM without reloading the
+   * class; otherwise it is read dynamically on every call.
    */
+  private static volatile boolean directThunkForceCached =
+      Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
+
+  public static void refreshDirectThunkForceFlag() {
+    directThunkForceCached =
+        Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
+  }
+
   private static boolean directThunkForceEnabled() {
+    if (FAST_GRANTED) {
+      return directThunkForceCached;
+    }
     return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
   }
 
@@ -2986,7 +3000,6 @@ public sealed class Thunk implements Blocker
                 && Apply.drainGateOpen(f)
                 && f.fuel > 1) {
               f.popFrame(expectedReturnInfo);
-              --f.fuel;
               f.leaveDirect();
               f.r[0] = settled;
               return Integer.MIN_VALUE;
@@ -3022,7 +3035,6 @@ public sealed class Thunk implements Blocker
           if (val instanceof Con) {
             if (Apply.drainGateOpen(f) && f.fuel > 1) {
               f.popFrame(expectedReturnInfo);
-              --f.fuel;
               f.leaveDirect();
               f.r[0] = val;
               return Integer.MIN_VALUE;
@@ -3087,7 +3099,6 @@ public sealed class Thunk implements Blocker
             && Apply.drainGateOpen(f)
             && f.fuel > 1) {
           f.popFrame(expectedReturnInfo);
-          --f.fuel;
           f.leaveDirect();
           f.r[0] = val;
           return Integer.MIN_VALUE;

@@ -650,6 +650,7 @@ public final class Wave32ADirectThunkForceAndOptEvalCheck {
     String prev = System.getProperty("ghcjvm.rts.directThunkForce");
     try {
       System.setProperty("ghcjvm.rts.directThunkForce", "false");
+      Thunk.refreshDirectThunkForceFlag();
       CountingBody body = new CountingBody(intCon(7), "w32-killsw");
       Thunk t = Thunk.of0(body.entry());
       ReturnSink sink = new ReturnSink("w32-killsw-ret");
@@ -667,8 +668,10 @@ public final class Wave32ADirectThunkForceAndOptEvalCheck {
     } finally {
       if (prev == null) {
         System.clearProperty("ghcjvm.rts.directThunkForce");
+        Thunk.refreshDirectThunkForceFlag();
       } else {
         System.setProperty("ghcjvm.rts.directThunkForce", prev);
+        Thunk.refreshDirectThunkForceFlag();
       }
     }
   }

@@ -149,6 +149,186 @@ public final class CatchFrame extends Code {
         && --f.fuel > 0;
   }
 
+  /**
+   * Wave 32B: fail-closed synchronous-raise counterpart of {@link
+   * #popCompiledInline} for the fused {@code pushCompiledWithPop} geometry
+   * (pop-catch return point over {@code COMPILED} over the trampoline over
+   * the handler closure over the saved mask word).
+   *
+   * <p>Returns the signed mask depth for {@code MaskFrame.finishInline} on
+   * success, {@link Integer#MIN_VALUE} with zero mutation on decline. Success
+   * requires ALL of:
+   * {@link #isFastOrAllowUserFfi()}, no checking, no in-flight async
+   * delivery, a clean poll word, no queued async work, {@code fuel > 1}, a
+   * raised exception that is neither {@code STM_RETRY} ({@code retry#}
+   * propagates past {@code catch#}, W1.4) nor {@code STACK_OVERFLOW} (which
+   * keeps the full {@code Compiled.unwind} fault-clearing path), the
+   * expected pop-catch at {@code expectedDepthRefs} with {@code COMPILED}
+   * immediately below and an {@link Info} trampoline below that, and every
+   * frame strictly above the catch (at most 8 ref slots) being ONLY a
+   * {@link MaskFrame} restore or a default-{@link Code#unwind} frame.
+   *
+   * <p>The above-catch scan is a non-mutating read of the current segment
+   * through {@link Fiber#exportForClone} (same package; no new accessor, no
+   * semantics change). Anything else — a custom-unwind frame ({@code
+   * ThunkUpdate}, STM frames, {@code CatchRetryFrame}, {@code
+   * UnderflowFrame}, ...) above the catch, a cross-segment catch, a word
+   * underflow — declines.
+   *
+   * <p>On success the above frames unwind exactly like {@code
+   * Dispatcher.unwindRaise} (inline {@code popR}/{@code popW} mask restore
+   * for {@code MaskFrame}, {@link Fiber#popFrame} otherwise), then the
+   * fused catch pops exactly like {@code Compiled.unwind} (including {@code
+   * resolveRtsExceptionCaf} under the already-granted FFI gate and the
+   * {@code Exception.cmm:601} mask transition: from UNMASKED without a
+   * matching {@code MaskFrame} on top, push the raise-mask restore and run
+   * the handler {@code MASKED_INTERRUPTIBLE}). The exception lands in
+   * {@code r[0]}. The trampoline and handler closure are popped and discarded:
+   * the compiled {@code catch#} site reloads the handler from its own local
+   * and applies it directly, so {@code next} is left for that transfer to
+   * set. The bounced-handler poll skip is armed, exactly like {@code
+   * Compiled.unwind} via {@code installHandler}.
+   *
+   * <p>Encoding (verified against {@link MaskFrame#finishInline}): a
+   * positive depth means a handler {@code MaskFrame} was pushed and sits on
+   * top at exactly that ref depth; a negative value means no restore was
+   * pushed and {@code -value} is the current ref depth (whose top frame is
+   * the caller's skip-top, mirroring {@code finishInline}'s {@code
+   * expectedSkipTop} at {@code -signedDepth}). {@link Integer#MIN_VALUE} is
+   * reserved for "declined" (never produced here; depths are small and
+   * non-negative).
+   */
+  public static int tryUnwindSyncRaiseInline(Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
+    if (!isFastOrAllowUserFfi() || f.checking || f.deliveringAsync) {
+      return Integer.MIN_VALUE;
+    }
+    if (f.pollFlags != 0 || f.hasPendingAsync() || f.fuel <= 1) {
+      return Integer.MIN_VALUE;
+    }
+    HsException raised = f.raised;
+    if (raised == null
+        || HsException.STM_RETRY.equals(raised.tag())
+        || HsException.STACK_OVERFLOW.equals(raised.tag())) {
+      return Integer.MIN_VALUE;
+    }
+    Fiber.StackView view = f.exportForClone();
+    int depth = view.committedR + view.rsp;
+    int above = depth - expectedDepthRefs;
+    if (above < 0 || above > 8) {
+      return Integer.MIN_VALUE;
+    }
+    int localCatch = expectedDepthRefs - view.committedR;
+    if (localCatch < 4 || localCatch > view.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsView = view.rs;
+    if (rsView == null || rsView.length < view.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsView[localCatch - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    Info maskFrame = MaskFrame.frame();
+    int maskRefs = maskFrame.refSlots;
+    int maskWords = maskFrame.wordSlots;
+    int idx = view.rsp - 1;
+    int remaining = above;
+    int wordsAbove = 0;
+    while (remaining > 0) {
+      if (idx < localCatch || idx < 0) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsView[idx] instanceof Info cur)) {
+        return Integer.MIN_VALUE;
+      }
+      if (cur == maskFrame) {
+        idx -= 1 + maskRefs;
+        remaining -= 1 + maskRefs;
+        wordsAbove += maskWords;
+      } else if (cur.code != null && cur.code.defaultUnwind) {
+        int refs = cur.refSlots;
+        int words = cur.wordSlots;
+        if (refs < 0 || words < 0) {
+          return Integer.MIN_VALUE;
+        }
+        idx -= 1 + refs;
+        remaining -= 1 + refs;
+        wordsAbove += words;
+      } else {
+        return Integer.MIN_VALUE;
+      }
+    }
+    // Word floor uses the total word depth, not the current segment's: word
+    // and ref banks spill independently, so the above frames' words may live
+    // in older word segments while the frames themselves are all in the
+    // current ref segment (shown above). The commit pops via Fiber.popW,
+    // which crosses segments; with no poll/async/checking activity nothing
+    // can concurrently pop, so the total cannot underflow mid-commit.
+    if (idx != localCatch - 1 || wordsAbove < 0
+        || f.stackDepthWords() < wordsAbove + 1) {
+      return Integer.MIN_VALUE;
+    }
+    // Geometry verified with zero mutation; commit exactly like
+    // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
+    while (f.stackDepthRefs() > expectedDepthRefs) {
+      Info top = f.topInfo();
+      if (top == maskFrame) {
+        f.popR();
+        f.mask = (int) f.popW();
+      } else if (top.code != null && top.code.defaultUnwind) {
+        f.popFrame(top);
+      } else {
+        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+      }
+    }
+    f.popR(); // expectedPopCatch
+    f.popR(); // COMPILED
+    f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
+    f.popR(); // handler closure (reloaded from the catch# site's own local)
+    f.popW(); // saved install word: storage only, never the handler mask.
+    Object argument = handlerArgument(raised);
+    Object resolved = Compiled.resolveRtsExceptionCaf(argument);
+    if (resolved != null) {
+      argument = resolved;
+    }
+    int raiseMask = f.mask;
+    boolean pushedMaskRestore = false;
+    if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
+      f.pushW(raiseMask);
+      f.pushInfo(maskFrame);
+      pushedMaskRestore = true;
+    }
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    f.r[0] = argument;
+    f.clearStackOverflowFault();
+    f.raised = null;
+    f.deliveringAsync = false;
+    // No poll-skip arming here: the inline handler runs synchronously inside
+    // the raiser's clean poll generation, so arming would leak a skip that
+    // blocks the next inline step (tryDirectUnknownReturn, finishInline, and
+    // a nested tryUnwind all require a clean poll word). The compiled catch#
+    // site arms the skip explicitly on the bounced (CONTINUE/ENTER) paths,
+    // exactly matching installHandler for those paths.
+    return pushedMaskRestore ? f.stackDepthRefs() : -f.stackDepthRefs();
+  }
+
+  /**
+   * Wave 32B: arm the one-shot async-poll skip after a bounced (non-{@code
+   * pollAsync}) handler install. The refresh (never a raw word clear) keeps
+   * a concurrent foreign inbox post visible. No-op while an async delivery
+   * is in flight. Called by the compiled {@code catch#} site when the
+   * handler transfer bounces, never on the fully-inline path.
+   */
+  public static void armBouncedHandlerPollSkip(Fiber f) {
+    if (!f.deliveringAsync) {
+      f.skipAsyncPoll = true;
+      f.refreshPollFlags();
+    }
+  }
+
   @Override
   public int run(int label, Fiber f) {
     return f.fault("RETURN into <catch>");
