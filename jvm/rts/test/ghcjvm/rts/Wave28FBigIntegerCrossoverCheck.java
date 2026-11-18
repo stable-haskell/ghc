@@ -507,6 +507,9 @@ public final class Wave28FBigIntegerCrossoverCheck {
     showCrossover();
     divQuot1e19Boundary();
     showBoundarySweep();
+    directAddSubMul18();
+    showDcAdversarial();
+    directKernelMicrobench();
     arithShowMicrobench();
     System.out.println("Wave28FBigIntegerCrossoverCheck ok checks=" + checks);
   }
@@ -552,6 +555,251 @@ public final class Wave28FBigIntegerCrossoverCheck {
       }
     }
     check("divq-random10000", true);
+  }
+
+  /** Unsigned {@code Integer} value of a {@code Con}; throws on other shapes. */
+  private static BigInteger integerOfCon(Object c) {
+    if (c instanceof Con.W1 w) {
+      return BigInteger.valueOf(w.w0);
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      BigInteger m = BigNatOps.toBigInteger(ba);
+      return r.info.tag == 2 ? m : m.negate();
+    }
+    throw new AssertionError("not an Integer con: " + c);
+  }
+
+  /**
+   * Canonical-shape plus value equality of a {@code $jvmDirect} result
+   * against the {@link BigInteger} oracle: {@code IS} bit-for-bit, wider
+   * values same tag with trimmed magnitude bytes.
+   */
+  private static void checkIntCon(String name, Object got, BigInteger want) {
+    check(name + "-nonnull", got != null);
+    Object exp = conInteger(want);
+    if (exp instanceof Con.W1 ew && got instanceof Con.W1 gw) {
+      check(name + "-is", ew.w0 == gw.w0 && ew.info.tag == gw.info.tag);
+    } else if (exp instanceof Con.R1 er && got instanceof Con.R1 gr
+        && er.r0 instanceof ByteArray && gr.r0 instanceof ByteArray) {
+      check(name + "-tag", er.info.tag == gr.info.tag);
+      check(name + "-value", integerOfCon(got).equals(want));
+      int wantLimbs = (want.abs().bitLength() + 63) / 64;
+      check(name + "-trimmed", BigNatOps.nLimbs((ByteArray) gr.r0) == wantLimbs);
+    } else {
+      check(name + "-shape", false);
+    }
+  }
+
+  private static Fiber bigFiber() {
+    return new Fiber(1 << 20, 1 << 20, false);
+  }
+
+  /**
+   * Wave 28F Stage-2 Fix #2: 1..8-limb zero-copy
+   * {@code integerAddDirect}/{@code integerSubDirect}/
+   * {@code integerMulDirect} differential against {@link BigInteger}:
+   * positive, negative, zero, the {@code IS} boundaries
+   * ({@code 2^63 - 1}, {@code -2^63}, {@code +/-2^63 +/- 1}), carry
+   * propagation across limbs, and {@code IS * IS} 128-bit overflow —
+   * plus eager-leg parity on a sampled subset.
+   */
+  private static void directAddSubMul18() {
+    BigInteger[] edges = {
+      BigInteger.ZERO,
+      BigInteger.ONE,
+      BigInteger.ONE.negate(),
+      BigInteger.valueOf(Long.MAX_VALUE),
+      BigInteger.valueOf(Long.MIN_VALUE),
+      BigInteger.ONE.shiftLeft(63),
+      BigInteger.ONE.shiftLeft(63).negate().subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(64),
+      BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE),
+      BigInteger.valueOf(6364136223846793005L),
+      BigInteger.valueOf(9223372036854775783L),
+      BigInteger.valueOf(6364136223846793005L).negate(),
+      BigInteger.ONE.shiftLeft(127).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(127),
+      BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(255),
+      BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(256),
+      BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE),
+      BigInteger.ONE.shiftLeft(512),
+      BigInteger.ONE.shiftLeft(512).add(BigInteger.ONE),
+    };
+    Random r = new Random(0x28F81L);
+    java.util.ArrayList<BigInteger> vals = new java.util.ArrayList<>(java.util.Arrays.asList(edges));
+    for (int n = 1; n <= 8; n++) {
+      for (int t = 0; t < 4; t++) {
+        BigInteger v = randLimbs(r, n);
+        vals.add(v);
+        vals.add(v.negate());
+      }
+    }
+    Fiber f = bigFiber();
+    int eagerEvery = 0;
+    for (int i = 0; i < vals.size(); i++) {
+      for (int j = 0; j < vals.size(); j++) {
+        BigInteger a = vals.get(i);
+        BigInteger b = vals.get(j);
+        Object ca = conInteger(a);
+        Object cb = conInteger(b);
+        String tag = "direct18-" + i + "-" + j;
+        checkIntCon(tag + "-add", BigNatOps.integerAddDirect(f, ca, cb), a.add(b));
+        checkIntCon(tag + "-sub", BigNatOps.integerSubDirect(f, ca, cb), a.subtract(b));
+        checkIntCon(tag + "-mul", BigNatOps.integerMulDirect(f, ca, cb), a.multiply(b));
+        if (b.signum() != 0 && (eagerEvery++ % 11) == 0) {
+          Fiber g = bigFiber();
+          check(tag + "-eager-add",
+              BigNatOps.integerAdd(g, ca, cb, INFO_IS, INFO_IP, INFO_IN)
+                  && integerOfCon(g.r[0]).equals(a.add(b)));
+          Fiber h = bigFiber();
+          check(tag + "-eager-sub",
+              BigNatOps.integerSub(h, ca, cb, INFO_IS, INFO_IP, INFO_IN)
+                  && integerOfCon(h.r[0]).equals(a.subtract(b)));
+          Fiber k = bigFiber();
+          check(tag + "-eager-mul",
+              BigNatOps.integerMul(k, ca, cb, INFO_IS, INFO_IP, INFO_IN)
+                  && integerOfCon(k.r[0]).equals(a.multiply(b)));
+        }
+      }
+    }
+    // Divisor zero still refuses on the direct legs.
+    Fiber z = bigFiber();
+    Object zero = conInteger(BigInteger.ZERO);
+    Object one = conInteger(BigInteger.ONE);
+    check("direct18-divzero",
+        BigNatOps.integerQuotDirect(z, one, zero) == null
+            && BigNatOps.integerRemDirect(z, one, zero) == null
+            && BigNatOps.integerModDirect(z, one, zero) == null);
+  }
+
+  /**
+   * Wave 28F Stage-2 Fix #3: divide-and-conquer
+   * {@code decimalBytesBase}/{@code integerToStringBytes} adversarial
+   * sweep, exact against {@link BigInteger#toString}: every limb count
+   * 1..260 (all split widths plus the {@code > 256}-limb
+   * {@link BigInteger} leg), the exact D&amp;C split powers
+   * {@code 10^304}/{@code 10^608}/{@code 10^1216} and their neighbors
+   * (zero-padding of lower fixed-width blocks, e.g. {@code 2^4096} or
+   * {@code 10^608} with a zero low block), and {@code 2^k +/- 1} for
+   * {@code k} in 64..4200, plus signs.
+   */
+  private static void showDcAdversarial() {
+    for (int k : new int[] {304, 608, 1216}) {
+      BigInteger p = BigInteger.TEN.pow(k);
+      checkShow("show-dc-pow" + k + "-m1", p.subtract(BigInteger.ONE));
+      checkShow("show-dc-pow" + k, p);
+      checkShow("show-dc-pow" + k + "-p1", p.add(BigInteger.ONE));
+      checkShow("show-dc-negpow" + k, p.negate());
+    }
+    for (int k = 64; k <= 4200; k++) {
+      BigInteger p = BigInteger.ONE.shiftLeft(k);
+      checkShow("show-dc-2e" + k + "-m1", p.subtract(BigInteger.ONE));
+      checkShow("show-dc-2e" + k, p);
+      checkShow("show-dc-2e" + k + "-p1", p.add(BigInteger.ONE));
+      if ((k & 63) == 0) {
+        checkShow("show-dc-neg2e" + k, p.negate());
+      }
+    }
+    Random r = new Random(0x28F3DL);
+    for (int n = 1; n <= 260; n++) {
+      checkShow("show-dc-limbs" + n, randLimbs(r, n));
+    }
+    // Exact DC threshold boundaries (the eff >= 20 switch): all-ones and
+    // exact powers around 16..21 limbs.
+    for (int n : new int[] {16, 17, 19, 20, 21}) {
+      checkShow("show-dc-ones" + n, BigInteger.ONE.shiftLeft(64 * n).subtract(BigInteger.ONE));
+      checkShow("show-dc-pow2-" + n, BigInteger.ONE.shiftLeft(64 * n));
+    }
+  }
+
+  /**
+   * Wave 28F Stage-2 register-path kernel timing: one 32-round
+   * arithKernel-shaped call ({@code IS * IS} overflow multiply,
+   * 2-limb multiply, 4-limb add, 2-limb mod 64-limb, tripled per round
+   * like the real kernel) plus one 65-limb showKernel render, 30 warmup
+   * + measured reps. Prints per-op ns; sanity only (no threshold: shared
+   * runners are noisy, the committed targets live in the work order).
+   */
+  private static void directKernelMicrobench() {
+    Fiber f = bigFiber();
+    BigInteger modulus = BigInteger.ONE.shiftLeft(4096).subtract(BigInteger.valueOf(159));
+    BigInteger seed = BigInteger.valueOf(123456789L);
+    Con modC = (Con) conInteger(modulus);
+    Con acc0 = (Con) conInteger(seed);
+    Con ovfB = (Con) conInteger(BigInteger.valueOf(9223372036854775783L));
+    // Pre-built round operands: the timed region runs only register-path
+    // direct calls (no BigInteger/Con allocation inside, like compiled code).
+    Con[] xs = new Con[32 * 3];
+    Con[] ys = new Con[32 * 3];
+    for (int k = 0; k < xs.length; k++) {
+      xs[k] = (Con) conInteger(seed.add(BigInteger.valueOf(k)));
+      ys[k] = (Con) conInteger(seed.multiply(BigInteger.TWO).add(BigInteger.valueOf(k)));
+    }
+    for (int w = 0; w < 2000; w++) {
+      directKernelOnce(f, modC, acc0, ovfB, xs, ys);
+    }
+    int reps = 200;
+    long cks = 0;
+    long tMin = Long.MAX_VALUE;
+    long t0 = System.nanoTime();
+    for (int i = 0; i < reps; i++) {
+      long s = System.nanoTime();
+      cks += directKernelOnce(f, modC, acc0, ovfB, xs, ys);
+      long e = System.nanoTime() - s;
+      if (e < tMin) {
+        tMin = e;
+      }
+    }
+    long tArith = System.nanoTime() - t0;
+    Object showCon = conInteger(BigInteger.ONE.shiftLeft(4096).add(seed));
+    for (int w = 0; w < 2000; w++) {
+      BigNatOps.integerToStringBytes(showCon, Integer.MAX_VALUE);
+    }
+    long scks = 0;
+    long sMin = Long.MAX_VALUE;
+    long s0 = System.nanoTime();
+    for (int i = 0; i < reps; i++) {
+      long s = System.nanoTime();
+      byte[] b = BigNatOps.integerToStringBytes(showCon, Integer.MAX_VALUE);
+      long e = System.nanoTime() - s;
+      if (e < sMin) {
+        sMin = e;
+      }
+      scks += b.length + (b[0] & 0xFF);
+    }
+    long tShow = System.nanoTime() - s0;
+    if (cks == 0 || scks == 0) {
+      throw new AssertionError("direct kernel checksum is zero");
+    }
+    System.out.println("wave28f-direct-arith-ns-per-op-mean=" + (tArith / reps));
+    System.out.println("wave28f-direct-arith-ns-per-op-min=" + tMin);
+    System.out.println("wave28f-direct-show-ns-per-op-mean=" + (tShow / reps));
+    System.out.println("wave28f-direct-show-ns-per-op-min=" + sMin);
+    check("direct-microbench-sanity", tArith > 0 && tShow > 0);
+  }
+
+  /**
+   * One 32-round register-path kernel call (3 mul/add/mod triples per
+   * round, the real arithKernel shape); returns a live checksum. All
+   * operands are pre-built: zero allocation inside besides the results.
+   */
+  private static long directKernelOnce(Fiber f, Con modC, Con acc0, Con ovfB, Con[] xs, Con[] ys) {
+    Con acc = acc0;
+    for (int k = 0; k < xs.length; k++) {
+      Con xy = BigNatOps.integerMulDirect(f, xs[k], ys[k]);
+      Con ovf = BigNatOps.integerMulDirect(f, xs[k], ovfB);
+      Con sum = BigNatOps.integerAddDirect(f, acc, xy);
+      Con sum2 = BigNatOps.integerAddDirect(f, sum, ovf);
+      Con nr = BigNatOps.integerModDirect(f, sum2, modC);
+      if (xy == null || ovf == null || sum == null || sum2 == null || nr == null) {
+        throw new AssertionError("direct kernel refused at k=" + k);
+      }
+      acc = nr;
+    }
+    return integerOfCon(acc).bitLength() + 1;
   }
 
   private static void checkShow(String name, BigInteger v) {

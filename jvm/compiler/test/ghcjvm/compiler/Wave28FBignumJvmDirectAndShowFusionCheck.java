@@ -26,6 +26,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.opt.JstgOpt;
@@ -97,6 +98,14 @@ import java.util.Map;
  *   <li>Show-fold refusal: the same consumer recursing on an outer captured
  *   list ({@code zs} instead of the consumed tail {@code ys}) is refused
  *   with zero {@code show-fold} rewrites.</li>
+ *   <li>Speculative {@code IS} loops at {@code -O2}: the real
+ *   {@code tail-sum:integer-tail} shape ({@code CaseE} spine,
+ *   {@code ConRhs(IS)} index box, {@code acc1} alias, enclosing-join exit)
+ *   and the pure {@code -O1} direct-exit regression stay preserved through
+ *   {@code JstgOpt} and fuse in {@code SpeculativeIsLoopLowering}; both
+ *   shapes then execute end-to-end ({@code Codegen}, {@code Loader.verify},
+ *   {@code Linker}, {@code Dispatcher.run}) with exact sums and the
+ *   overflow fallback, fuse on and off.</li>
  *   <li>{@code BigNatOps.noteConstructorInfo} publishes
  *   {@code DIRECT_IS}/{@code DIRECT_IP}/{@code DIRECT_IN} so the
  *   {@code integer*Direct} register helpers succeed without a prior eager
@@ -121,6 +130,8 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       stamp(t0, "real");
       realFixturePowWiring();
       stamp(t0, "powwire");
+      specIsLoopPreserved();
+      stamp(t0, "specloop");
       codegenJvmDirect();
       stamp(t0, "codegen");
       integerDifferential();
@@ -392,6 +403,561 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       check(fl == 0, "w28f.licm-refuses-noescape-and-single-entry");
       JstgVerify.verify(d1);
     }
+  }
+
+  /**
+   * W28F Stage-2 Fix #1: {@code tail-sum:integer-tail} stays a 2-formal
+   * {@code let-no-escape} loop through {@code stream-fold} and fuses in
+   * {@code SpeculativeIsLoopLowering}. The synth doc mirrors
+   * {@code integerTail} ({@code go !acc i | i > n = acc | otherwise =
+   * go (acc + (fromIntegral i `xor` s)) (i + 1)}) inside an IO-style lambda
+   * with a strict exit join: the passing arm jumps to the exit join (the
+   * shape {@code tryOutlineJoinLoop} used to outline into a 4-formal
+   * top-level {@code sff_jloop}, tearing the loop out of the
+   * {@code SpeculativeIsLoopLowering} shape and regressing the benchmark
+   * ~80x). Asserts the preserve-guard fires, no {@code sff_jloop} worker
+   * is outlined, the preserved loop still fuses (one fused group with the
+   * unboxed {@code xorInt#} register loop), and the real
+   * {@code bignum-arith-show} fixture still outlines its {@code $wgo}
+   * counting loops (which call partial {@code integerMod} plus the
+   * {@code $wlimb} helper, so the guard must not fire there).
+   */
+  private static void specIsLoopPreserved() throws Exception {
+    Ident go = jlid("tsgo", 701);
+    Ident acc = jlid("tsacc", 702);
+    Ident idx = jlid("tsi", 703);
+    Ident sV = jlid("tss", 704);
+    Ident nV = jlid("tsn", 705);
+    Ident fV = jlid("tsf", 706);
+    Ident xV = jlid("tsx", 707);
+    Ident uV = jlid("tsupd", 708);
+    Ident pV = jlid("tsip", 709);
+    Ident exitJ = jlid("tsexit", 710);
+    Ident dummy = jlid("tsdummy", 711);
+    Ident sq = jlid("tssq", 712);
+    Ident bw = jlid("tsbw", 713);
+    Ident run = jgid("runTailSum");
+    Ident addF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerAdd");
+    Ident xorF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerXor");
+    Ident fromF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerFromInt#");
+    AltType poly = new AltType("poly", 0, null, null);
+
+    App fromInt = new App(fromF, List.of(new VarArg(idx)));
+    App inner = new App(xorF, List.of(new VarArg(fV), new VarArg(sV)));
+    App upd = new App(addF, List.of(new VarArg(acc), new VarArg(xV)));
+    OpE step = new OpE(primop("+#"), List.of(new VarArg(idx), new LitArg(intL("1"))),
+        List.of(Rep.INT), null);
+    App tail = new App(go, List.of(new VarArg(uV), new VarArg(pV)));
+    // Sequentially nested single-binding lets (real GHC ANF: each update
+    // thunk only sees outer scope, matching JstgVerify rule 3).
+    LetE recArm = new LetE(false, false,
+        List.of(new Bind(new Binder(fV, LIFTED1, false),
+            new Closure("single-entry", "none", List.of(idx), List.of(), fromInt, LIFTED1, false))),
+        new LetE(false, false,
+            List.of(new Bind(new Binder(xV, LIFTED1, false),
+                new Closure("single-entry", "none", List.of(fV, sV), List.of(), inner, LIFTED1, false))),
+            new LetE(false, false,
+                List.of(new Bind(new Binder(uV, LIFTED1, false),
+                    new Closure("single-entry", "none", List.of(acc, xV), List.of(), upd, LIFTED1, false))),
+                new LetE(false, false,
+                    List.of(new Bind(new Binder(pV, INT1, false),
+                        new Closure("single-entry", "none", List.of(idx), List.of(), step, INT1, false))),
+                    tail))));
+    Expr exitTest = new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(idx), new VarArg(nV)),
+            List.of(Rep.INT), null),
+        new Binder(bw, INT1, false), primAlt(),
+        List.of(
+            new Alt("lit", null, intL("1"), List.of(),
+                new App(exitJ, List.of(new VarArg(acc)))),
+            new Alt("default", null, null, List.of(), recArm)));
+    Expr core = new CaseE(new App(acc, List.of()),
+        new Binder(sq, LIFTED1, false), poly,
+        List.of(new Alt("default", null, null, List.of(), exitTest)));
+    Bind goBind = new Bind(new Binder(go, LIFTED1, false),
+        new Closure("jumped-to", "none", List.of(go, exitJ, sV, nV),
+            List.of(new Binder(acc, LIFTED1, false), new Binder(idx, INT1, false)),
+            core, LIFTED1, false));
+    Bind exitBind = new Bind(new Binder(exitJ, LIFTED1, false),
+        new Closure("jumped-to", "none", List.of(),
+            List.of(new Binder(jlid("tsx", 714), LIFTED1, false)),
+            new CaseE(new App(jlid("tsx", 714), List.of()),
+                new Binder(jlid("tsxs", 715), LIFTED1, false), poly,
+                List.of(new Alt("default", null, null, List.of(),
+                    new App(jlid("tsx", 714), List.of())))),
+            LIFTED1, false));
+    Expr body = new LetE(true, false, List.of(exitBind),
+        new LetE(true, true, List.of(goBind),
+            new App(go, List.of(new VarArg(dummy), new LitArg(intL("0"))))));
+    Bind entry = new Bind(new Binder(run, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(dummy, LIFTED1, false),
+                new Binder(sV, LIFTED1, false), new Binder(nV, INT1, false)),
+            body, LIFTED1, false));
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(addF.key(), new External(addF, 2, "function", "other", LIFTED1, false));
+    externals.put(xorF.key(), new External(xorF, 2, "function", "other", LIFTED1, false));
+    externals.put(fromF.key(), new External(fromF, 1, "function", "other", LIFTED1, false));
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Map<String, Object> tm = new LinkedHashMap<>();
+    tm.put("entity", "tycon");
+    tm.put("module", "GHC.Internal.Bignum.Integer");
+    tm.put("name", "Integer");
+    tm.put("ns", "t");
+    tm.put("unit", "ghc-internal");
+    Ident isTy = new Ident(Json.render(tm), "tycon", "ghc-internal",
+        "GHC.Internal.Bignum.Integer", "t", "Integer", null, -1);
+    Constructor isCon = new Constructor(bignumConId("IS"), isTy, 1, 1, List.of(Rep.INT), null);
+    ctors.put(isCon.id().key(), isCon);
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(isTy.key(), new TyConEntry(isTy, List.of(bignumConId("IS")), List.of(1)));
+    Doc raw = new Doc(JU, JM, List.of(), List.of(new BindGroup(false, List.of(entry))),
+        ctors, tycons, externals,
+        new Interface("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Map.of()));
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f.specloop-verify-pre");
+    } catch (Exception e) {
+      fail("w28f.specloop-verify-pre", String.valueOf(e));
+      return;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.run(raw, "default", ctx);
+    long preserved = ctx.statsFor("stream-fold").counters()
+        .getOrDefault("matched/outline-join-preserved-speculative-is-loop", 0L);
+    check(preserved >= 1, "w28f.specloop-preserved");
+    check(outlineJoinRewrites(ctx) == 0, "w28f.specloop-no-outline");
+    String post = Writer.write(opt);
+    check(!post.contains("sff_jloop"), "w28f.specloop-no-worker");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f.specloop-verify-post");
+    } catch (Exception e) {
+      fail("w28f.specloop-verify-post", String.valueOf(e));
+    }
+    // The preserved 2-formal loop must still fuse in the exact Codegen
+    // hook (SpeculativeIsLoopLowering.rewriteLet over the optimized doc).
+    SpeculativeIsLoopLowering.drainStats();
+    LetE loop = findIsLoop(opt);
+    check(loop != null, "w28f.specloop-shape-survives-opt");
+    if (loop == null) {
+      return;
+    }
+    LetE fused = SpeculativeIsLoopLowering.rewriteLet(loop, ctors, new java.util.HashSet<>());
+    System.out.println("info w28f.specloop-refusal=" + SpeculativeIsLoopLowering.drainRefusal());
+    check(SpeculativeIsLoopLowering.drainStats().fusedLoops() == 1, "w28f.specloop-fuses");
+    check(fused.binds().size() == 3, "w28f.specloop-fused-group");
+    // bignum-arith-show's $wgo (partial integerMod + $wlimb helper) must
+    // still outline into sff_jloop: the guard fires only for total-op loops.
+    Doc fdoc = Reader.read(Files.readAllBytes(fixturePath));
+    OptCtx fctx = new OptCtx(true, 4);
+    Doc fopt = JstgOpt.run(fdoc, "default", fctx);
+    check(Writer.write(fopt).contains("sff_jloop"), "w28f.specloop-wgo-still-outlines");
+    // W28F Stage-2: the real -O2 tail-sum:integer-tail shape (CaseE spine,
+    // ConRhs(IS) index box, acc1 alias, enclosing-join exit) plus the pure
+    // -O1 direct-exit regression, then end-to-end execution parity of the
+    // fused register loop (exact sums, overflow fallback, fuse on/off).
+    specIsLoopO2Shapes();
+  }
+
+  /**
+   * W28F Stage-2: unit + end-to-end coverage for the real {@code -O2}
+   * {@code tail-sum:integer-tail} loop shape ({@code CaseE} spine,
+   * {@code ConRhs(IS)} index box, {@code acc1} alias, enclosing-join exit)
+   * and the pure {@code -O1} direct-exit regression. Each shape is verified,
+   * optimized (join preserved, no {@code sff_jloop} outline), fused through
+   * the exact Codegen hook, and then executed end-to-end (exact sums plus
+   * the overflow fallback, fuse on and off).
+   */
+  private static void specIsLoopO2Shapes() throws Exception {
+    Doc directRaw = buildTailSumDoc(false, false);
+    checkTailSumUnit(directRaw, "speclo1direct", false);
+    Doc letRaw = buildTailSumDoc(false, true);
+    Doc letOpt = checkTailSumUnit(letRaw, "specloople", true);
+    Doc o2Raw = buildTailSumDoc(true, true);
+    Doc o2Opt = checkTailSumUnit(o2Raw, "speclo2", true);
+    runTailSumCases(letOpt, "tailsum-let");
+    runTailSumCases(o2Opt, "tailsum-o2");
+  }
+
+  private static final String SLO_M = "SLO";
+  private static final String SLO_U = "slo";
+
+  private static Ident sloId(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", SLO_M);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", SLO_U);
+    return new Ident(Json.render(m), "binding", SLO_U, SLO_M, "v", name, null, -1);
+  }
+
+  private static Ident sloLocal(String name, int ord) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  /**
+   * Closed single-entry {@code runO2 :: Integer -> Integer} doc running
+   * {@code go !acc i | i > 100 = acc | otherwise = go (acc + (box(i) xor s)) (i + 1)}
+   * from {@code (acc0, 1)} with {@code s = 42} as a top-level CAF.
+   *
+   * @param o2CaseSpine true for the real {@code -O2} shape ({@code CaseE}
+   *     spine, {@code ConRhs(IS)} box, live {@code acc1} alias); false for
+   *     the {@code -O1} shape ({@code LetE} thunks, {@code integerFromInt#}
+   *     box, dead seq binder).
+   * @param joinExit true to exit by jumping to the enclosing join with the
+   *     accumulator; false to return it directly.
+   */
+  private static Doc buildTailSumDoc(boolean o2CaseSpine, boolean joinExit) {
+    Ident go = sloLocal("o2go", 1);
+    Ident acc = sloLocal("o2acc", 2);
+    Ident idx = sloLocal("o2i", 3);
+    Ident alias = sloLocal("o2acc1", 4);
+    Ident dead = sloLocal("o2sq", 5);
+    Ident tst = sloLocal("o2t", 6);
+    Ident nextI = sloLocal("o2nextI", 7);
+    Ident iBox = sloLocal("o2iBox", 8);
+    Ident xorVal = sloLocal("o2xor", 9);
+    Ident nextAcc = sloLocal("o2nextAcc", 10);
+    Ident fV = sloLocal("o2f", 11);
+    Ident xV = sloLocal("o2x", 12);
+    Ident uV = sloLocal("o2u", 13);
+    Ident pV = sloLocal("o2p", 14);
+    Ident exitJ = sloLocal("o2exit", 15);
+    Ident tx = sloLocal("o2tx", 16);
+    Ident txs = sloLocal("o2txs", 17);
+    Ident acc0 = sloLocal("o2acc0", 18);
+    Ident sC = sloId("sC");
+    Ident run = sloId("runO2");
+    Ident addF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerAdd");
+    Ident xorF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerXor");
+    Ident fromF = extFunId("ghc-internal", "GHC.Internal.Bignum.Integer", "integerFromInt#");
+    Map<String, Object> tm = new LinkedHashMap<>();
+    tm.put("entity", "tycon");
+    tm.put("module", "GHC.Internal.Bignum.Integer");
+    tm.put("name", "Integer");
+    tm.put("ns", "t");
+    tm.put("unit", "ghc-internal");
+    Ident isTy = new Ident(Json.render(tm), "tycon", "ghc-internal",
+        "GHC.Internal.Bignum.Integer", "t", "Integer", null, -1);
+    AltType intAlg = new AltType("alg", 0, isTy, null);
+    AltType poly = new AltType("poly", 0, null, null);
+    Ident seqBinder = o2CaseSpine ? alias : dead;
+    Ident exitArg = o2CaseSpine ? alias : acc;
+    Expr exitArm = joinExit
+        ? new App(exitJ, List.of(new VarArg(exitArg)))
+        : new App(acc, List.of());
+    Expr tail = new App(go, List.of(new VarArg(o2CaseSpine ? nextAcc : uV),
+        new VarArg(o2CaseSpine ? nextI : pV)));
+    Expr recArm;
+    if (o2CaseSpine) {
+      CaseE addCase = new CaseE(new App(addF, List.of(new VarArg(alias), new VarArg(xorVal))),
+          new Binder(nextAcc, LIFTED1, false), intAlg,
+          List.of(new Alt("default", null, null, List.of(), tail)));
+      CaseE xorCase = new CaseE(new App(xorF, List.of(new VarArg(iBox), new VarArg(sC))),
+          new Binder(xorVal, LIFTED1, false), intAlg,
+          List.of(new Alt("default", null, null, List.of(), addCase)));
+      LetE boxLet = new LetE(false, false,
+          List.of(new Bind(new Binder(iBox, LIFTED1, false),
+              new ConRhs("current", bignumConId("IS"), List.of(new VarArg(idx)), List.of()))),
+          xorCase);
+      recArm = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(idx), new LitArg(intL("1"))), INT1, null),
+          new Binder(nextI, INT1, false), primAlt(),
+          List.of(new Alt("default", null, null, List.of(), boxLet)));
+    } else {
+      // The boxed chain (index box, mask, accumulator update) is
+      // LetE-bound; the unboxed index step is case-bound (a heap thunk
+      // with a known non-lifted result is refused by Admission, and real
+      // GHC never materializes one either).
+      App fromInt = new App(fromF, List.of(new VarArg(idx)));
+      App inner = new App(xorF, List.of(new VarArg(fV), new VarArg(sC)));
+      App upd = new App(addF, List.of(new VarArg(acc), new VarArg(xV)));
+      OpE step = new OpE(primop("+#"), List.of(new VarArg(idx), new LitArg(intL("1"))),
+          INT1, null);
+      CaseE stepCase = new CaseE(step,
+          new Binder(pV, INT1, false), primAlt(),
+          List.of(new Alt("default", null, null, List.of(), tail)));
+      recArm = new LetE(false, false,
+          List.of(new Bind(new Binder(fV, LIFTED1, false),
+              new Closure("single-entry", "none", List.of(idx), List.of(), fromInt, LIFTED1, false))),
+          new LetE(false, false,
+              List.of(new Bind(new Binder(xV, LIFTED1, false),
+                  new Closure("single-entry", "none", List.of(fV), List.of(), inner, LIFTED1, false))),
+              new LetE(false, false,
+                  List.of(new Bind(new Binder(uV, LIFTED1, false),
+                      new Closure("single-entry", "none", List.of(acc, xV), List.of(), upd,
+                          LIFTED1, false))),
+                  stepCase)));
+    }
+    // Real -O2 order (recursive default arm first); -O1 order (exit lit
+    // arm first) for the let shape: both orders are accepted.
+    List<Alt> testAlts = o2CaseSpine
+        ? List.of(new Alt("default", null, null, List.of(), recArm),
+            new Alt("lit", null, intL("1"), List.of(), exitArm))
+        : List.of(new Alt("lit", null, intL("1"), List.of(), exitArm),
+            new Alt("default", null, null, List.of(), recArm));
+    Expr exitTest = new CaseE(
+        new OpE(primop(">#"), List.of(new VarArg(idx), new LitArg(intL("100"))), INT1, null),
+        new Binder(tst, INT1, false), primAlt(), testAlts);
+    Expr core = new CaseE(new App(acc, List.of()),
+        new Binder(seqBinder, LIFTED1, false), poly,
+        List.of(new Alt("default", null, null, List.of(), exitTest)));
+    Bind goBind = new Bind(new Binder(go, LIFTED1, false),
+        new Closure("jumped-to", "none",
+            joinExit ? List.of(go, exitJ) : List.of(go),
+            List.of(new Binder(acc, LIFTED1, false), new Binder(idx, INT1, false)),
+            core, LIFTED1, false));
+    Expr call = new App(go, List.of(new VarArg(acc0), new LitArg(intL("1"))));
+    Expr innerBody = new LetE(true, true, List.of(goBind), call);
+    Expr body = innerBody;
+    List<Bind> topBinds = new ArrayList<>();
+    if (joinExit) {
+      Bind exitBind = new Bind(new Binder(exitJ, LIFTED1, false),
+          new Closure("jumped-to", "none", List.of(),
+              List.of(new Binder(tx, LIFTED1, false)),
+              new CaseE(new App(tx, List.of()),
+                  new Binder(txs, LIFTED1, false), poly,
+                  List.of(new Alt("default", null, null, List.of(),
+                      new App(tx, List.of())))),
+              LIFTED1, false));
+      body = new LetE(true, false, List.of(exitBind), innerBody);
+    }
+    Bind runBind = new Bind(new Binder(run, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(acc0, LIFTED1, false)), body, LIFTED1, false));
+    Bind sBind = new Bind(new Binder(sC, LIFTED1, false),
+        new ConRhs("current", bignumConId("IS"), List.of(new LitArg(intL("42"))), List.of()));
+    topBinds.add(sBind);
+    topBinds.add(runBind);
+    Map<String, External> externals = new LinkedHashMap<>();
+    externals.put(addF.key(), new External(addF, 2, "function", "other", LIFTED1, false));
+    externals.put(xorF.key(), new External(xorF, 2, "function", "other", LIFTED1, false));
+    if (!o2CaseSpine) {
+      externals.put(fromF.key(), new External(fromF, 1, "function", "other", LIFTED1, false));
+    }
+    // The full Integer family: Admission cross-checks the constructor
+    // declarations against the boot docs entry exactly (IS/IP/IN tags).
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    ctors.put(bignumConKey("IS"),
+        new Constructor(bignumConId("IS"), isTy, 1, 1, List.of(Rep.INT), null));
+    ctors.put(bignumConKey("IP"),
+        new Constructor(bignumConId("IP"), isTy, 2, 1, List.of(Rep.UNLIFTED), null));
+    ctors.put(bignumConKey("IN"),
+        new Constructor(bignumConId("IN"), isTy, 3, 1, List.of(Rep.UNLIFTED), null));
+    Map<String, TyConEntry> tycons = new LinkedHashMap<>();
+    tycons.put(isTy.key(),
+        new TyConEntry(isTy,
+            List.of(bignumConId("IS"), bignumConId("IP"), bignumConId("IN")),
+            List.of(1, 2, 3)));
+    return new Doc(SLO_U, SLO_M, List.of(), List.of(new BindGroup(true, topBinds)),
+        ctors, tycons, externals,
+        new Interface("cccccccccccccccccccccccccccccccc", Map.of()));
+  }
+
+  /** Verify, optimize (join preserved, never outlined), and fuse one tail-sum shape. */
+  private static Doc checkTailSumUnit(Doc raw, String tag, boolean joinExit) throws Exception {
+    try {
+      JstgVerify.verify(raw);
+      ok("w28f." + tag + "-verify-pre");
+    } catch (Exception e) {
+      fail("w28f." + tag + "-verify-pre", String.valueOf(e));
+      return raw;
+    }
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc opt = JstgOpt.run(raw, "default", ctx);
+    if (joinExit) {
+      long preserved = ctx.statsFor("stream-fold").counters()
+          .getOrDefault("matched/outline-join-preserved-speculative-is-loop", 0L);
+      check(preserved >= 1, "w28f." + tag + "-preserved");
+      check(outlineJoinRewrites(ctx) == 0, "w28f." + tag + "-no-outline");
+    }
+    check(!Writer.write(opt).contains("sff_jloop"), "w28f." + tag + "-no-worker");
+    try {
+      JstgVerify.verify(opt);
+      ok("w28f." + tag + "-verify-post");
+    } catch (Exception e) {
+      fail("w28f." + tag + "-verify-post", String.valueOf(e));
+    }
+    SpeculativeIsLoopLowering.drainStats();
+    LetE loop = findIsLoop(opt);
+    check(loop != null, "w28f." + tag + "-shape-survives-opt");
+    if (loop == null) {
+      return opt;
+    }
+    Map<String, Constructor> ctors = new LinkedHashMap<>(opt.constructors());
+    LetE fused = SpeculativeIsLoopLowering.rewriteLet(loop, ctors, new java.util.HashSet<>());
+    System.out.println("info w28f." + tag + "-refusal=" + SpeculativeIsLoopLowering.drainRefusal());
+    check(SpeculativeIsLoopLowering.drainStats().fusedLoops() == 1, "w28f." + tag + "-fuses");
+    check(fused.binds().size() == 3, "w28f." + tag + "-fused-group");
+    return opt;
+  }
+
+  /** Exact oracle: {@code acc0 + sum_{i=1}^{n} (i xor mask)} over integers. */
+  private static BigInteger tailSumExpected(BigInteger acc0, int n, int mask) {
+    BigInteger acc = acc0;
+    for (int i = 1; i <= n; i++) {
+      acc = acc.add(BigInteger.valueOf((long) (i ^ mask)));
+    }
+    return acc;
+  }
+
+  private static void runTailSumCases(Doc opt, String tag) throws Exception {
+    BigInteger sum = tailSumExpected(BigInteger.ZERO, 100, 42);
+    BigInteger big = tailSumExpected(BigInteger.valueOf(Long.MAX_VALUE - 5), 100, 42);
+    runTailSumCase(opt, BigInteger.ZERO, sum, tag + "-sum", true);
+    runTailSumCase(opt, BigInteger.ZERO, sum, tag + "-sum", false);
+    runTailSumCase(opt, BigInteger.valueOf(Long.MAX_VALUE - 5), big, tag + "-overflow", true);
+    runTailSumCase(opt, BigInteger.valueOf(Long.MAX_VALUE - 5), big, tag + "-overflow", false);
+  }
+
+  /**
+   * End-to-end: compile the optimized tail-sum doc ({@code --opt-jstg=none}
+   * so only the Codegen hook fuses), prove fusion fired exactly when
+   * enabled, then {@link Loader#verify}, {@link Linker}, and
+   * {@link Dispatcher#run} the entry and compare the exact integer result.
+   */
+  private static void runTailSumCase(
+      Doc opt, BigInteger acc0, BigInteger expected, String tag, boolean fusionOn)
+      throws Exception {
+    String mode = fusionOn ? "on" : "off";
+    String prev = System.getProperty("ghcjvm.speculativeIsLoop");
+    System.setProperty("ghcjvm.speculativeIsLoop", fusionOn ? "true" : "false");
+    SpeculativeIsLoopLowering.drainStats();
+    SpeculativeIsLoopLowering.drainRefusal();
+    int status;
+    Path jar;
+    try {
+      Path json = Files.createTempDirectory("w28f-tailsum-").resolve(SLO_M + ".jstg.json");
+      Files.writeString(json, Writer.write(opt));
+      jar = json.resolveSibling("tailsum.jar");
+      status = Main.run(new String[] {"--opt-jstg=none", "--jar", jar.toString(),
+          "--boot-docs", bootDocsDir.toString(), json.toString()});
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.speculativeIsLoop");
+      } else {
+        System.setProperty("ghcjvm.speculativeIsLoop", prev);
+      }
+    }
+    check(status == 0, "w28f." + tag + "-compile-fuse" + mode);
+    System.out.println("info w28f." + tag + "-coderefusal-fuse" + mode + "="
+        + SpeculativeIsLoopLowering.drainRefusal());
+    if (status != 0) {
+      return;
+    }
+    check(SpeculativeIsLoopLowering.drainStats().fusedLoops() == (fusionOn ? 1 : 0),
+        "w28f." + tag + "-fused-fuse" + mode);
+    Map<String, byte[]> files;
+    try {
+      files = withBoot(jarEntries(jar), bootJarPath);
+    } catch (Exception e) {
+      fail("w28f." + tag + "-jar-fuse" + mode, String.valueOf(e));
+      return;
+    }
+    int verified = 0;
+    for (Map.Entry<String, byte[]> e : files.entrySet()) {
+      if (!e.getKey().endsWith(".class") || !e.getKey().contains(SLO_M)) {
+        continue;
+      }
+      String name = e.getKey().substring(0, e.getKey().length() - ".class".length());
+      try {
+        new Loader(Map.of(name, e.getValue())).verify(name, name);
+        verified++;
+      } catch (Exception ex) {
+        fail("w28f." + tag + "-loader-verify-fuse" + mode, String.valueOf(ex));
+        return;
+      }
+    }
+    check(verified >= 1, "w28f." + tag + "-loader-verify-fuse" + mode);
+    Info entry;
+    try {
+      entry = new Linker(files).link(SLO_M, "runO2", 1, List.of("lifted"), List.of("lifted"));
+      ok("w28f." + tag + "-link-fuse" + mode);
+    } catch (Throwable t) {
+      fail("w28f." + tag + "-link-fuse" + mode, String.valueOf(t));
+      return;
+    }
+    Object got;
+    try {
+      got = runRef(entry, conInteger(acc0));
+    } catch (Exception e) {
+      fail("w28f." + tag + "-run-fuse" + mode, String.valueOf(e));
+      return;
+    }
+    BigInteger have;
+    try {
+      have = decodeInteger(got);
+    } catch (Exception e) {
+      fail("w28f." + tag + "-decode-fuse" + mode, String.valueOf(e));
+      return;
+    }
+    System.out.println("info w28f." + tag + "-fuse" + mode + "-want=" + expected);
+    System.out.println("info w28f." + tag + "-fuse" + mode + "-got=" + have);
+    check(expected.equals(have), "w28f." + tag + "-value-fuse" + mode);
+  }
+
+  /** Like {@link #runInt} but returns the lifted result register. */
+  private static Object runRef(Info info, Object refArg) throws Exception {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 21, false);
+    if (!f.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = refArg;
+    f.next = info;
+    int status = Dispatcher.run(f);
+    while (status == Abi.YIELD) {
+      status = Dispatcher.run(f);
+    }
+    if (status != Abi.DONE) {
+      throw new IllegalStateException(
+          "expected DONE, got " + status + " fault=" + f.faultMessage());
+    }
+    return f.r[0];
+  }
+
+  /** Outermost 2-formal no-escape recursive loop group in a doc, if any. */
+  private static LetE findIsLoop(Doc doc) {
+    java.util.ArrayList<Expr> work = new java.util.ArrayList<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            work.add(c.body());
+          }
+        }
+      }
+    }
+    while (!work.isEmpty()) {
+      Expr e = work.remove(work.size() - 1);
+      if (e instanceof LetE l) {
+        if (l.noEscape() && l.rec() && l.binds().size() == 1
+            && l.binds().get(0).rhs() instanceof Closure c && c.args().size() == 2) {
+          return l;
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            work.add(c.body());
+          }
+        }
+        work.add(l.body());
+      } else if (e instanceof CaseE c) {
+        work.add(c.scrut());
+        for (Alt a : c.alts()) {
+          work.add(a.rhs());
+        }
+      } else if (e instanceof TickE t) {
+        work.add(t.body());
+      }
+    }
+    return null;
   }
 
   /** Key of a {@code GHC.Internal.Bignum.Integer} constructor (matches BigNatIntrinsic). */

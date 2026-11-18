@@ -4242,6 +4242,19 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (countSelfCalls(cl.body(), loopKey) < 1) {
       return null;
     }
+    // W28F: never outline a SpeculativeIsLoopLowering loop. A 2-formal
+    // (LIFTED, INT/WORD) loop whose body only calls total
+    // GHC.Internal.Bignum.Integer update/mask workers fuses into an
+    // unboxed long register loop in Codegen (which only matches 2-formal
+    // let-no-escape closures); outlining it into a 4-formal top-level
+    // sff_jloop tears it out of that shape (tail-sum:integer-tail
+    // regressed ~80x this way). Loops calling partial operators
+    // (integerMod/..., e.g. bignum-arith-show's $wgo) or user helpers
+    // still outline below.
+    if (isSpeculativeIsLoopCandidate(cl, loopKey, j.key())) {
+      ctx.recordMatch(NAME, "outline-join-preserved-speculative-is-loop");
+      return null;
+    }
     int[] exits = new int[1];
     String refuse = scanLoopTails(cl.body(), loopKey, nargs, j, doc, exits);
     if (refuse != null || exits[0] == 0) {
@@ -4343,6 +4356,124 @@ public final class StreamFoldFusionPass implements JstgPass {
             workerBody, j.param().reps(), false)));
     ctx.recordRewrite(NAME, "outline-join-loop");
     return next;
+  }
+
+  // --------------------------------------- W28F SpeculativeIsLoop preserve
+  //
+  // Mirror of the structural gate in SpeculativeIsLoopLowering (same
+  // package family: ghcjvm.compiler): a single self-recursive no-escape
+  // closure with exactly two formals (LIFTED accumulator, unboxed
+  // INT/WORD index) whose updates are total no-fail Integer workers.
+  // The positive signal is a saturated call to one of the outer update
+  // workers; any partial Integer operator, any inner no-escape join, and
+  // any saturated call outside the Integer module (user helpers such as
+  // bignum-arith-show's $wlimb, error legs) disqualifies, so those loops
+  // still outline. Nullary applications are variable/CAF references, not
+  // calls, and always pass.
+
+  /** Bignum module both this pass and SpeculativeIsLoopLowering match. */
+  private static final String IS_LOOP_INTEGER_MODULE = "GHC.Internal.Bignum.Integer";
+
+  /** Total no-fail outer update workers (mirrors SpeculativeIsLoopLowering). */
+  private static final Set<String> IS_LOOP_OUTER_OPS =
+      Set.of("integerAdd", "integerSub", "integerMul",
+          "integerXor", "integerAnd", "integerOr");
+
+  /** Total no-fail inner mask workers (mirrors SpeculativeIsLoopLowering). */
+  private static final Set<String> IS_LOOP_INNER_OPS =
+      Set.of("integerXor", "integerAnd", "integerOr");
+
+  /** Index conversion workers (mirrors SpeculativeIsLoopLowering). */
+  private static final Set<String> IS_LOOP_FROM_OPS =
+      Set.of("integerFromInt", "integerFromInt#");
+
+  private static boolean isSpeculativeIsLoopCandidate(Closure cl,
+      String loopKey, String exitKey) {
+    if (cl.args().size() != 2) {
+      return false;
+    }
+    Binder acc = cl.args().get(0);
+    Binder idx = cl.args().get(1);
+    if (acc.reps() == null || acc.reps().size() != 1
+        || !Rep.LIFTED.equals(acc.reps().get(0))) {
+      return false;
+    }
+    if (idx.reps() == null || idx.reps().size() != 1) {
+      return false;
+    }
+    Rep r = idx.reps().get(0);
+    if (r.isRef() || r.isVoid()) {
+      return false;
+    }
+    if (!(r.kind() == Rep.Kind.INT || r.kind() == Rep.Kind.WORD)) {
+      return false;
+    }
+    boolean[] found = new boolean[1];
+    boolean[] refused = new boolean[1];
+    scanIsLoopBody(cl.body(), loopKey, exitKey, found, refused);
+    return found[0] && !refused[0];
+  }
+
+  private static void scanIsLoopBody(Expr e, String loopKey,
+      String exitKey, boolean[] found, boolean[] refused) {
+    if (refused[0] || e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      Ident fun = a.fun();
+      if (fun != null) {
+        String key = fun.key();
+        if (!key.equals(loopKey) && !key.equals(exitKey)) {
+          String mod = fun.module();
+          if (IS_LOOP_INTEGER_MODULE.equals(mod)) {
+            String name = fun.name();
+            if (IS_LOOP_OUTER_OPS.contains(name)) {
+              found[0] = true;
+            } else if (!IS_LOOP_INNER_OPS.contains(name)
+                && !IS_LOOP_FROM_OPS.contains(name)) {
+              refused[0] = true;
+              return;
+            }
+          } else if (a.args() != null && !a.args().isEmpty()) {
+            // Saturated call outside the total Integer workers: a user
+            // helper ($wlimb), an error leg, or any other foreign worker.
+            // Nullary applications are mere variable/CAF references and
+            // always pass.
+            refused[0] = true;
+            return;
+          }
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      scanIsLoopBody(c.scrut(), loopKey, exitKey, found, refused);
+      if (c.alts() != null) {
+        for (Alt alt : c.alts()) {
+          scanIsLoopBody(alt.rhs(), loopKey, exitKey, found, refused);
+        }
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      // Inner no-escape joins ($j2/$j3 multi-joins) disqualify: the exact
+      // SpeculativeIsLoopLowering gate needs a direct two-argument tail
+      // call, never a join indirection.
+      if (l.noEscape()) {
+        refused[0] = true;
+        return;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          scanIsLoopBody(c.body(), loopKey, exitKey, found, refused);
+        }
+      }
+      scanIsLoopBody(l.body(), loopKey, exitKey, found, refused);
+      return;
+    }
+    if (e instanceof TickE t) {
+      scanIsLoopBody(t.body(), loopKey, exitKey, found, refused);
+    }
   }
 
   /**

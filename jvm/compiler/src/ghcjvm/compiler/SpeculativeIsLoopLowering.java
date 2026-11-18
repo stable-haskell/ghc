@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
@@ -51,6 +52,15 @@ import java.util.Set;
  * non-{@code IS} accumulators observe bit-identical behavior with zero fast
  * path effect on them.
  *
+ * <p>Two frontend shapes are accepted. Under {@code -O1} the update chain
+ * is {@code LetE}-bound thunks returning {@code App(acc, [])} on exit with
+ * the index boxed by {@code integerFromInt#}. Under {@code -O2} GHC inlines
+ * the loop (so the exit arm jumps to an enclosing join with the
+ * accumulator), StgCSE swaps the accumulator for the forcing-case binder
+ * ({@code Case (App acc []) as acc1}), the update chain threads through
+ * single-{@code default}-arm scrutinizing {@code CaseE}s, and the index is
+ * boxed by an already-evaluated {@code ConRhs(IS, [idx])} allocation.
+ *
  * <p>Soundness gates (every one fail-closed):
  *
  * <ul>
@@ -71,10 +81,12 @@ import java.util.Set;
  *       module. Partial operators ({@code integerMod}, {@code integerRem},
  *       {@code integerDiv}, ...) refuse: their zero-divisor error must raise
  *       through the legacy path.
- *   <li>The inner operand is exactly {@code OP(fromInt#(i), s)} with an
+ *   <li>The inner operand is exactly {@code OP(box(i), s)} with an
  *       unboxed index use (proving the worker accepts {@code Int#}, which is
- *       also the worker reused for exit boxing) and never mentions the
- *       accumulator.
+ *       also the worker reused for exit boxing, or the {@code IS}
+ *       constructor reused for exit boxing) and never mentions the
+ *       accumulator, where {@code box(i)} is {@code fromInt#(i)} or the
+ *       already-evaluated {@code IS} allocation.
  *   <li>The xor-mask {@code s} is forced lazily: the peeled entry test runs
  *       first, so an immediately-exiting loop never forces {@code s}, exactly
  *       like the legacy loop. Forcing order on the continuing path is
@@ -180,9 +192,9 @@ public final class SpeculativeIsLoopLowering {
       case "integerAdd" -> "+#";
       case "integerSub" -> "-#";
       case "integerMul" -> "*#";
-      case "integerXor" -> "xorInt#";
-      case "integerAnd" -> "andInt#";
-      case "integerOr" -> "orInt#";
+      case "integerXor" -> "xorI#";
+      case "integerAnd" -> "andI#";
+      case "integerOr" -> "orI#";
       default -> null;
     };
   }
@@ -190,9 +202,9 @@ public final class SpeculativeIsLoopLowering {
   /** Unboxed primop implementing an inner mask worker. */
   private static String innerPrim(String worker) {
     return switch (worker) {
-      case "integerXor" -> "xorInt#";
-      case "integerAnd" -> "andInt#";
-      case "integerOr" -> "orInt#";
+      case "integerXor" -> "xorI#";
+      case "integerAnd" -> "andI#";
+      case "integerOr" -> "orI#";
       default -> null;
     };
   }
@@ -223,13 +235,13 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("index is not a single unboxed int argument");
     }
     String goKey = b.binder().id().key();
-    // The call site applies the loop directly (e.g. `go 0 1`).
-    Expr callSite = stripTick(let.body());
-    if (!(callSite instanceof App call) || !call.fun().key().equals(goKey)
-        || call.args().size() != 2) {
+    // Every entry occurrence of goKey in let.body() (including peeled LICM
+    // CaseE/LetE wrappers such as $wgo_hot_licm) must be a 2-arg tail call.
+    int[] entryCalls = new int[1];
+    if (!validEntryBody(let.body(), goKey, entryCalls) || entryCalls[0] < 1) {
       throw refuse("let body is not a direct two-argument loop call");
     }
-    Match m = matchBody(goKey, go, stripTick(go.body()));
+    Match m = matchBody(goKey, go, stripTick(go.body()), ctors);
     Constructor isCon = findIsConstructor(ctors);
     Set<String> taken = new LinkedHashSet<>(avoid);
     collectKeys(let, taken);
@@ -251,6 +263,129 @@ public final class SpeculativeIsLoopLowering {
         && (r.kind() == Rep.Kind.INT || r.kind() == Rep.Kind.WORD);
   }
 
+  private static boolean validEntryBody(Expr e, String goKey, int[] calls) {
+    if (e instanceof TickE t) {
+      return validEntryBody(t.body(), goKey, calls);
+    }
+    if (e instanceof App a) {
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(goKey)) {
+          return false;
+        }
+      }
+      if (a.fun().key().equals(goKey)) {
+        if (a.args().size() != 2) {
+          return false;
+        }
+        calls[0]++;
+      }
+      return true;
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsKey(c.scrut(), goKey)) {
+        return false;
+      }
+      for (Alt alt : c.alts()) {
+        for (Binder b : alt.binders()) {
+          if (b.id().key().equals(goKey)) {
+            return false;
+          }
+        }
+        if (!validEntryBody(alt.rhs(), goKey, calls)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(goKey)) {
+          return false;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          if (l.noEscape() && "jumped-to".equals(cl.update())) {
+            if (!validEntryBody(cl.body(), goKey, calls)) {
+              return false;
+            }
+          } else if (mentionsKey(cl.body(), goKey)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg va && va.id().key().equals(goKey)) {
+              return false;
+            }
+          }
+        }
+      }
+      return validEntryBody(l.body(), goKey, calls);
+    }
+    return !mentionsKey(e, goKey);
+  }
+
+  private static boolean mentionsKey(Expr e, String key) {
+    if (e == null) {
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return mentionsKey(t.body(), key);
+    }
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsKey(c.scrut(), key)) {
+        return true;
+      }
+      for (Alt alt : c.alts()) {
+        if (mentionsKey(alt.rhs(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && mentionsKey(cl.body(), key)) {
+          return true;
+        }
+        if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg va && va.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+      }
+      return mentionsKey(l.body(), key);
+    }
+    return false;
+  }
+
   // ------------------------------------------------------ shape matching
 
   private record Match(
@@ -259,9 +394,27 @@ public final class SpeculativeIsLoopLowering {
       App recCall, App accUpdate, OpE idxUpdate,
       String updName, Ident updFun,
       String innerName, Ident innerFun, Ident fromFun, String maskKey, Ident maskId,
-      String boxUpdate, String boxCcs) {}
+      String boxUpdate, String boxCcs,
+      Ident exitJoin, String seqBinderKey) {}
 
-  private static Match matchBody(String goKey, Closure go, Expr body) {
+  /**
+   * Accumulator reference: the head formal ({@code accKey}) or, under
+   * {@code -O2} StgCSE binder-swap, the forcing {@code case} binder
+   * ({@code seqBinderKey}, e.g. {@code acc1} in
+   * {@code Case (App acc []) as acc1}).
+   */
+  private static boolean isAccRef(Ident id, String accKey, String seqBinderKey) {
+    if (id == null) {
+      return false;
+    }
+    if (id.key().equals(accKey)) {
+      return true;
+    }
+    return seqBinderKey != null && id.key().equals(seqBinderKey);
+  }
+
+  private static Match matchBody(
+      String goKey, Closure go, Expr body, Map<String, Constructor> ctors) {
     // The bang on the accumulator surfaces as an explicit seq-style case
     // forcing it before the exit test: `case acc of _ -> ...`.
     if (!(body instanceof CaseE seq)) {
@@ -277,7 +430,18 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("accumulator forcing case needs exactly a default arm");
     }
     Alt seqAlt = seq.alts().get(0);
-    deadBinder(seq.binder(), body);
+    // The forcing-case binder is dead under -O1, but under -O2 StgCSE
+    // swaps the accumulator for the case binder (`Case (App acc []) as
+    // acc1`, using `acc1` in the update and the exit jump). A live
+    // binder is kept as an accumulator alias; confinement (never the
+    // mask, never inside the index step, never the index itself) is
+    // enforced in matchUpdate.
+    String seqBinderKey = null;
+    if (seq.binder() != null
+        && (countVarUses(body, seq.binder().id().key()) != 0
+            || countFunUses(body, seq.binder().id().key()) != 0)) {
+      seqBinderKey = seq.binder().id().key();
+    }
     Expr loop = stripTick(seqAlt.rhs());
     if (!(loop instanceof CaseE exit)) {
       throw refuse("loop core is not an exit-test case");
@@ -306,35 +470,47 @@ public final class SpeculativeIsLoopLowering {
     if (recAlt == null || exitAlt == null) {
       throw refuse("exit test needs one recursive and one exit arm");
     }
-    // The exit arm returns the accumulator untouched.
+    // The exit arm returns the accumulator untouched: either directly
+    // (`App(acc, [])`, -O1) or by jumping to an enclosing join with it
+    // (`App(exitJ, [acc])`, -O2 where GHC inlines the loop into a
+    // `main2_sat` carrying an exit join `$j`). The join must differ from
+    // the loop and from every loop variable (checked below and in
+    // matchUpdate once the mask is known).
+    String accKey = go.args().get(0).id().key();
+    String idxKey = go.args().get(1).id().key();
     Expr exitRhs = stripTick(exitAlt.rhs());
-    if (!(exitRhs instanceof App ret)
-        || !ret.fun().key().equals(go.args().get(0).id().key())
-        || !ret.args().isEmpty()) {
+    Ident exitJoin = null;
+    if (exitRhs instanceof App ret && ret.args().isEmpty()
+        && isAccRef(ret.fun(), accKey, seqBinderKey)) {
+      // Case A: direct accumulator return; exitJoin stays null.
+    } else if (exitRhs instanceof App jump
+        && jump.args() != null && jump.args().size() == 1
+        && jump.args().get(0) instanceof VarArg retArg
+        && !jump.fun().key().equals(goKey)
+        && isAccRef(retArg.id(), accKey, seqBinderKey)
+        && !jump.fun().key().equals(accKey)
+        && (seqBinderKey == null || !jump.fun().key().equals(seqBinderKey))
+        && !jump.fun().key().equals(idxKey)) {
+      exitJoin = jump.fun();
+    } else {
       throw refuse("exit arm does not return the accumulator");
     }
     // Call arguments are atomic (ANF): the updates sit in single-use
-    // lets above the terminal tail call. Resolve them through the spine.
+    // lets/cases above the terminal tail call. Resolve them through the spine.
     ResolvedTail tail = resolveTail(recAlt.rhs(), goKey);
-    String accKey = go.args().get(0).id().key();
-    String idxKey = go.args().get(1).id().key();
-    if (!(tail.arg0() instanceof VarArg accTmp) || !(tail.arg1() instanceof VarArg idxTmp)) {
-      throw refuse("recursive call arguments are not variables");
-    }
-    Expr accExpr = closureBody(tail.binds().get(accTmp.id().key()));
-    Expr idxExpr = closureBody(tail.binds().get(idxTmp.id().key()));
-    if (!(accExpr instanceof App accUpdate) || !(idxExpr instanceof OpE idxUpdate)) {
-      throw refuse("recursive call updates have unexpected shapes");
-    }
     return matchUpdate(goKey, accKey, idxKey, seq, seqAlt, loop, exit,
-        recAlt, exitAlt, recFirst, tail.call(), tail.binds(), accUpdate, idxUpdate);
+        recAlt, exitAlt, recFirst, tail.call(), tail.binds(), tail.caseExprs(),
+        seqBinderKey, exitJoin, ctors);
   }
 
-  /** One let-spine unwrapped to its terminal call plus bound right-hand sides. */
-  private record ResolvedTail(App call, Arg arg0, Arg arg1, Map<String, Rhs> binds) {}
+  /** One spine unwrapped to its terminal call plus bound right-hand sides. */
+  private record ResolvedTail(
+      App call, Arg arg0, Arg arg1,
+      Map<String, Rhs> binds, Map<String, Expr> caseExprs) {}
 
   private static ResolvedTail resolveTail(Expr arm, String goKey) {
     java.util.LinkedHashMap<String, Rhs> binds = new java.util.LinkedHashMap<>();
+    java.util.LinkedHashMap<String, Expr> caseExprs = new java.util.LinkedHashMap<>();
     Expr cur = stripTick(arm);
     for (int depth = 0; depth < 64; depth++) {
       if (cur instanceof LetE l) {
@@ -344,32 +520,74 @@ public final class SpeculativeIsLoopLowering {
         cur = stripTick(l.body());
         continue;
       }
+      // Under -O2 the update chain threads through single-`default`-arm
+      // scrutinizing cases (e.g. `Case (+# ww 1) as nextI` for the index
+      // step, `Case (App integerAdd ..) as nextAcc` for the accumulator):
+      // record each case binder's scrutinee alongside the let bindings.
+      if (cur instanceof CaseE c) {
+        if (c.alts() == null || c.alts().size() != 1
+            || !"default".equals(c.alts().get(0).c())
+            || (c.alts().get(0).binders() != null
+                && !c.alts().get(0).binders().isEmpty())) {
+          throw refuse("recursive arm spine has a scrutinizing case");
+        }
+        if (c.binder() == null) {
+          throw refuse("recursive arm spine case has no binder");
+        }
+        caseExprs.put(c.binder().id().key(), stripTick(c.scrut()));
+        cur = stripTick(c.alts().get(0).rhs());
+        continue;
+      }
       if (cur instanceof App rec && rec.fun().key().equals(goKey)
           && rec.args().size() == 2) {
-        return new ResolvedTail(rec, rec.args().get(0), rec.args().get(1), binds);
+        return new ResolvedTail(
+            rec, rec.args().get(0), rec.args().get(1), binds, caseExprs);
       }
       throw refuse("recursive arm is not a two-argument tail call");
     }
     throw refuse("recursive arm let-spine too deep");
   }
 
+  /**
+   * The tick-stripped scrutinee/expression behind one update-chain
+   * temporary: either a case binder's scrutinee (under {@code -O2} the
+   * index step and the boxed updates are {@code CaseE}-bound) or the body
+   * of a {@code let}-bound closure thunk (under {@code -O1}).
+   */
+  private static Expr chainExpr(
+      String key, Map<String, Rhs> binds, Map<String, Expr> caseExprs) {
+    if (caseExprs.containsKey(key)) {
+      return caseExprs.get(key);
+    }
+    return closureBody(binds.get(key));
+  }
+
   private static Match matchUpdate(String goKey, String accKey, String idxKey,
       CaseE seqCase, Alt seqAlt, Expr loop, CaseE exitCase,
       Alt recAlt, Alt exitAlt, boolean recFirst,
-      App rec, Map<String, Rhs> binds, App accUpdateRaw, OpE idxUpdateRaw) {
-    App accUpdate = accUpdateRaw;
+      App rec, Map<String, Rhs> binds, Map<String, Expr> caseExprs,
+      String seqBinderKey, Ident exitJoin, Map<String, Constructor> ctors) {
+    if (!(rec.args().get(0) instanceof VarArg accTmp)
+        || !(rec.args().get(1) instanceof VarArg idxTmp)) {
+      throw refuse("recursive call arguments are not variables");
+    }
+    Expr accExpr = chainExpr(accTmp.id().key(), binds, caseExprs);
+    Expr idxExpr = chainExpr(idxTmp.id().key(), binds, caseExprs);
+    if (!(accExpr instanceof App accUpdate) || !(idxExpr instanceof OpE idxUpdate)) {
+      throw refuse("recursive call updates have unexpected shapes");
+    }
     // The box thunk inherits the update strategy of the matched update
     // thunk (single-entry vs reentrant), preserving blackholing behavior.
     String boxUpdate = "reentrant";
     String boxCcs = "none";
-    Rhs updRhs = binds.get(((VarArg) rec.args().get(0)).id().key());
+    Rhs updRhs = binds.get(accTmp.id().key());
     if (updRhs instanceof Closure updCl) {
       boxUpdate = updCl.update();
       boxCcs = updCl.ccs();
     }
     if (accUpdate.args() == null || accUpdate.args().size() != 2
         || !(accUpdate.args().get(0) instanceof VarArg accUse)
-        || !accUse.id().key().equals(accKey)) {
+        || !isAccRef(accUse.id(), accKey, seqBinderKey)) {
       throw refuse("accumulator update does not thread the accumulator");
     }
     Ident updFun = accUpdate.fun();
@@ -377,17 +595,28 @@ public final class SpeculativeIsLoopLowering {
       throw refuse("accumulator update is not a total IS operator: "
           + (updFun == null ? "null" : updFun.name()));
     }
-    OpE idxUpdate = idxUpdateRaw;
     if (!"primop".equals(idxUpdate.op().k()) || !"+#".equals(idxUpdate.op().name())
         || idxUpdate.args() == null || idxUpdate.args().size() != 2
         || !isIdxStep(idxUpdate.args().get(0), idxUpdate.args().get(1), idxKey)) {
       throw refuse("index update is not an unboxed successor step");
     }
-    // The inner operand and the index conversion are let-bound atoms.
+    if (seqBinderKey != null) {
+      // The StgCSE alias must stay confined to the accumulator lane:
+      // never the index, never the mask, never inside the index step.
+      if (seqBinderKey.equals(idxKey)) {
+        throw refuse("accumulator alias collides with the index");
+      }
+      for (Arg a : idxUpdate.args()) {
+        if (a instanceof VarArg v && v.id().key().equals(seqBinderKey)) {
+          throw refuse("index update mentions the accumulator alias");
+        }
+      }
+    }
+    // The inner operand and the index conversion are spine-bound atoms.
     if (!(accUpdate.args().get(1) instanceof VarArg xTmp)) {
       throw refuse("accumulator update has no inner operand");
     }
-    Expr xExpr = closureBody(binds.get(xTmp.id().key()));
+    Expr xExpr = chainExpr(xTmp.id().key(), binds, caseExprs);
     if (!(xExpr instanceof App inner)) {
       throw refuse("inner operand has an unexpected shape");
     }
@@ -403,28 +632,85 @@ public final class SpeculativeIsLoopLowering {
     if (!(inner.args().get(0) instanceof VarArg fTmp)) {
       throw refuse("inner operand does not convert the index");
     }
-    Expr fExpr = closureBody(binds.get(fTmp.id().key()));
-    if (!(fExpr instanceof App from)) {
-      throw refuse("index conversion has an unexpected shape");
-    }
-    if (!("integerFromInt".equals(from.fun().name())
+    // The boxed index fed to the inner mask is either the -O1 call to
+    // `integerFromInt`/`integerFromInt#` on the unboxed index, or the -O2
+    // already-evaluated `IS` constructor allocation (`ConRhs(IS, [idx])`
+    // let-bound, or its `ConE` scrutinee form when case-bound).
+    Ident fromFun = null;
+    Rhs fRhs = binds.get(fTmp.id().key());
+    Expr fCase = caseExprs.get(fTmp.id().key());
+    Expr fClosureBody = closureBody(fRhs);
+    if (fClosureBody instanceof App from
+        && ("integerFromInt".equals(from.fun().name())
             || "integerFromInt#".equals(from.fun().name()))
-        || !INTEGER_MODULE.equals(from.fun().module())
-        || from.args() == null || from.args().size() != 1
-        || !(from.args().get(0) instanceof VarArg idxUse)
-        || !idxUse.id().key().equals(idxKey)) {
-      throw refuse("index conversion does not wrap the loop index");
+        && INTEGER_MODULE.equals(from.fun().module())
+        && from.args() != null && from.args().size() == 1
+        && from.args().get(0) instanceof VarArg idxUse
+        && idxUse.id().key().equals(idxKey)) {
+      fromFun = from.fun();
+    } else if (fCase instanceof App fromCase
+        && ("integerFromInt".equals(fromCase.fun().name())
+            || "integerFromInt#".equals(fromCase.fun().name()))
+        && INTEGER_MODULE.equals(fromCase.fun().module())
+        && fromCase.args() != null && fromCase.args().size() == 1
+        && fromCase.args().get(0) instanceof VarArg idxUseCase
+        && idxUseCase.id().key().equals(idxKey)) {
+      fromFun = fromCase.fun();
+    } else {
+      Constructor isCon = findIsConstructor(ctors);
+      if (fRhs instanceof ConRhs box
+          && box.con().key().equals(isCon.id().key())
+          && box.args() != null && box.args().size() == 1
+          && box.args().get(0) instanceof VarArg idxBoxed
+          && idxBoxed.id().key().equals(idxKey)) {
+        // fromFun stays null: rebuild boxes via the IS constructor.
+      } else if (fCase instanceof ConE boxE
+          && boxE.con().key().equals(isCon.id().key())
+          && boxE.args() != null && boxE.args().size() == 1
+          && boxE.args().get(0) instanceof VarArg idxBoxedE
+          && idxBoxedE.id().key().equals(idxKey)) {
+        // fromFun stays null: rebuild boxes via the IS constructor.
+      } else {
+        throw refuse("index conversion does not wrap the loop index");
+      }
     }
     String maskKey = mask.id().key();
-    if (maskKey.equals(accKey) || maskKey.equals(idxKey)) {
+    if (maskKey.equals(accKey) || maskKey.equals(idxKey)
+        || (seqBinderKey != null && maskKey.equals(seqBinderKey))) {
       throw refuse("mask aliases a loop variable");
+    }
+    if (exitJoin != null
+        && (exitJoin.key().equals(maskKey) || maskKey.equals(exitJoin.key()))) {
+      throw refuse("exit join aliases the mask");
     }
     if (mentionsFun(inner, goKey)) {
       throw refuse("inner operand mentions the loop");
     }
+    // Every spine-bound temporary is single-use along the update chain
+    // and never escapes as a function: the rewrite drops the spine and
+    // reuses each right-hand side once. Anything shared, re-entered, or
+    // dead-on-arrival as a function refuses fail-closed.
+    Expr recArm = recAlt.rhs();
+    for (Map.Entry<String, Rhs> e : binds.entrySet()) {
+      if (countFunUses(recArm, e.getKey()) != 0) {
+        throw refuse("update-chain binder escapes as a function");
+      }
+      if (countVarUses(recArm, e.getKey()) > 1) {
+        throw refuse("update-chain binder is shared");
+      }
+    }
+    for (Map.Entry<String, Expr> e : caseExprs.entrySet()) {
+      if (countFunUses(recArm, e.getKey()) != 0) {
+        throw refuse("update-chain binder escapes as a function");
+      }
+      if (countVarUses(recArm, e.getKey()) > 1) {
+        throw refuse("update-chain binder is shared");
+      }
+    }
     return new Match(seqCase, seqAlt, loop, exitCase, recAlt, exitAlt, recFirst,
         rec, accUpdate, idxUpdate, updFun.name(), updFun,
-        innerFun.name(), innerFun, from.fun(), maskKey, mask.id(), boxUpdate, boxCcs);
+        innerFun.name(), innerFun, fromFun, maskKey, mask.id(), boxUpdate, boxCcs,
+        exitJoin, seqBinderKey);
   }
 
   private static boolean isIdxStep(Arg a, Arg b, String idxKey) {
@@ -455,22 +741,50 @@ public final class SpeculativeIsLoopLowering {
     Closure goSlow = new Closure(go.update(), go.ccs(), go.free(), go.args(),
         substFun(go.body(), goKey, goSlowId), go.typeReps(), go.deadEnd());
 
-    // Slow call: box the unboxed accumulator through the same fromInt
-    // worker the fast path consumed (proven Int#-accepting by the match),
-    // threading the unboxed index straight through. The box is let-bound:
-    // call arguments are atomic, and right-hand sides are closures.
+    // Slow call: box the unboxed accumulator, threading the unboxed index
+    // straight through. The box is let-bound: call arguments are atomic.
+    // Through the same fromInt worker the fast path consumed when the
+    // match proved it Int#-accepting (fromFun != null); otherwise through
+    // a direct IS constructor allocation (fromFun == null, the -O2
+    // `ConRhs(IS, [idx])` shape with no conversion worker at all).
     Binder boxB = new Binder(freshIdent(freshName("boxW", taken), taken),
         List.of(go.args().get(0).reps().get(0)), false);
+    Rhs boxRhs = m.fromFun() != null
+        ? new Closure(m.boxUpdate(), m.boxCcs(), List.of(), List.of(),
+            new App(m.fromFun(), List.of(new VarArg(accH.id()))),
+            List.of(go.args().get(0).reps().get(0)), false)
+        : new ConRhs("dont-care", isCon.id(),
+            List.of(new VarArg(accH.id())), List.of());
     Expr slowCall = new LetE(false, false,
-        List.of(new Bind(boxB,
-            new Closure(m.boxUpdate(), m.boxCcs(), List.of(), List.of(),
-                new App(m.fromFun(), List.of(new VarArg(accH.id()))),
-                List.of(go.args().get(0).reps().get(0)), false))),
+        List.of(new Bind(boxB, boxRhs)),
         new App(goSlowId, List.of(new VarArg(boxB.id()), new VarArg(idxH.id()))));
 
     // Unboxed loop body.
     Expr testW = substVar(m.exitCase().scrut(), idxKey, idxH.id());
-    Expr exitBox = new App(m.fromFun(), List.of(new VarArg(accH.id())));
+    Expr exitBox;
+    if (m.exitJoin() == null) {
+      exitBox = m.fromFun() != null
+          ? new App(m.fromFun(), List.of(new VarArg(accH.id())))
+          : new ConE(isCon.id(), List.of(new VarArg(accH.id())),
+              List.of(List.of(isRep)));
+    } else {
+      // Under -O2 the legacy loop exits by jumping to an enclosing join
+      // with the boxed accumulator, so the register loop boxes into a
+      // fresh local first (call arguments are atomic) and jumps with it,
+      // mirroring the matched exit arm. JstgVerify rule 3: the box binder
+      // is inner to the synthesized let, and the join resolves through
+      // goW.free exactly as in the matched loop.
+      Binder exitBoxB = new Binder(freshIdent(freshName("exitBoxW", taken), taken),
+          List.of(go.args().get(0).reps().get(0)), false);
+      Rhs exitBindRhs = m.fromFun() != null
+          ? new Closure(m.boxUpdate(), m.boxCcs(), List.of(), List.of(),
+              new App(m.fromFun(), List.of(new VarArg(accH.id()))),
+              List.of(go.args().get(0).reps().get(0)), false)
+          : new ConRhs("dont-care", isCon.id(),
+              List.of(new VarArg(accH.id())), List.of());
+      exitBox = new LetE(false, false, List.of(new Bind(exitBoxB, exitBindRhs)),
+          new App(m.exitJoin(), List.of(new VarArg(exitBoxB.id()))));
+    }
     Expr fastStep = buildStep(m, goWId, accH, idxH, mskH, slowCall, taken);
     Alt recAltW = new Alt(m.recAlt().c(), m.recAlt().con(), m.recAlt().lit(),
         m.recAlt().binders(), fastStep);
@@ -528,7 +842,7 @@ public final class SpeculativeIsLoopLowering {
     Binder mskDead = new Binder(freshIdent(freshName("sE", taken), taken),
         List.of(go.args().get(0).reps().get(0)), false);
     CaseE unboxAcc = new CaseE(new App(go.args().get(0).id(), List.of()),
-        accDead, m.seqCase().altType(),
+        accDead, isType,
         List.of(
             new Alt("data", isCon.id(), null, List.of(accUb), callW),
             new Alt("default", null, null, List.of(), slowDirect)));
@@ -597,16 +911,16 @@ public final class SpeculativeIsLoopLowering {
     OpE update = new OpE(primop(outerOp),
         List.of(new VarArg(accH.id()), new VarArg(xH.id())),
         List.of(Rep.INT), null);
-    // The stepped index is itself a primop application: let-bind it, since
-    // call arguments are atomic.
-    Binder idx2 = tmpBinder(taken, "i2W", idxH.reps().get(0));
-    Expr recCall = new LetE(false, false,
-        List.of(new Bind(idx2,
-            new Closure("reentrant", "none", List.of(), List.of(),
-                substVar(m.idxUpdate(), idxKeyOf(idxH, m), idxH.id()),
-                List.of(idxH.reps().get(0)), false))),
-        new App(goWId, List.of(new VarArg(rH.id()),
-            new VarArg(idx2.id()), new VarArg(mskH.id()))));
+    // Bind the stepped unboxed index via a primitive CaseE (never a heap
+    // LetE closure over an unboxed lane) so i2W stays in a JVM local slot.
+    Rep idxRep = idxH.reps().get(0);
+    Binder idx2 = tmpBinder(taken, "i2W", idxRep);
+    OpE stepOp = (OpE) substVar(m.idxUpdate(), idxKeyOf(idxH, m), idxH.id());
+    Expr recCall = new CaseE(stepOp, idx2,
+        new AltType("prim", 0, null, idxRep),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(goWId, List.of(new VarArg(rH.id()),
+                new VarArg(idx2.id()), new VarArg(mskH.id()))))));
     return switch (outer) {
       case "integerXor", "integerAnd", "integerOr" ->
         primCase(update, rH, recCall);
@@ -617,14 +931,14 @@ public final class SpeculativeIsLoopLowering {
         Binder t = tmpBinder(taken, "tW", rep);
         // t1 = acc ^ r; t2 = (add ? x : acc) ^ r; t = t1 & t2.
         // ADD overflows iff ((a^r)&(x^r)) < 0; SUB iff ((a^x)&(a^r)) < 0.
-        OpE xor1 = new OpE(primop("xorInt#"),
+        OpE xor1 = new OpE(primop("xorI#"),
             List.of(new VarArg(accH.id()),
                 new VarArg(isAdd ? rH.id() : xH.id())),
             List.of(Rep.INT), null);
-        OpE xor2 = new OpE(primop("xorInt#"),
+        OpE xor2 = new OpE(primop("xorI#"),
             List.of(new VarArg(isAdd ? xH.id() : accH.id()), new VarArg(rH.id())),
             List.of(Rep.INT), null);
-        OpE and = new OpE(primop("andInt#"),
+        OpE and = new OpE(primop("andI#"),
             List.of(new VarArg(t1.id()), new VarArg(t2.id())),
             List.of(Rep.INT), null);
         OpE isNeg = new OpE(primop("<#"),
@@ -816,17 +1130,6 @@ public final class SpeculativeIsLoopLowering {
       }
     }
     return false;
-  }
-
-  /** True when a case binder is never referenced (dead seq binder). */
-  private static void deadBinder(Binder binder, Expr body) {
-    if (binder == null) {
-      return;
-    }
-    if (countVarUses(body, binder.id().key()) != 0
-        || countFunUses(body, binder.id().key()) != 0) {
-      throw refuse("live case binder");
-    }
   }
 
   private static int countVarUses(Expr e, String key) {

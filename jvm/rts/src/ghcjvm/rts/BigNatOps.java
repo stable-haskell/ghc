@@ -129,6 +129,32 @@ public final class BigNatOps {
    */
   private static final long DEC_CHUNK = 0x8AC7230489E80000L;
 
+  /**
+   * W28F: static immutable canonical limb arrays for powers of
+   * {@code 10^19} (pure-JDK {@link BigInteger} construction, zero
+   * {@code libgmp}/FFI): {@code (10^19)^16 = 10^304} (16 nineteen-digit
+   * chunks, 16 limbs), {@code (10^19)^32 = 10^608} (32 chunks, 32 limbs),
+   * {@code (10^19)^64 = 10^1216} (64 chunks, 64 limbs). Divide-and-conquer
+   * decimal rendering splits by these via {@link #quotRemMag} so a
+   * 65-limb value cascades into four independent {@code <= 16}-limb
+   * quarters rendered in a 4-way lockstep loop.
+   */
+  private static final long[] POW_1E19_16 = pow10Limbs(304);
+  private static final long[] POW_1E19_32 = pow10Limbs(608);
+  private static final long[] POW_1E19_64 = pow10Limbs(1216);
+
+  private static long[] pow10Limbs(int digits) {
+    return bigIntegerToLimbs(BigInteger.TEN.pow(digits));
+  }
+
+  /** W28F: effective limb count of a {@code long[]} magnitude. */
+  private static int effOf(long[] mag, int n) {
+    while (n > 0 && mag[n - 1] == 0L) {
+      n--;
+    }
+    return n;
+  }
+
   private static final long MASK32 = 0xFFFF_FFFFL;
 
   /**
@@ -5990,10 +6016,354 @@ public final class BigNatOps {
   // {@link #isValidIntCon} on both sides; they never allocate an IntView and
   // preserve the same commit/charge discipline (null path touches nothing).
 
+  /**
+   * W28F: effective limb count of a valid {@code Con} without allocation
+   * ({@code IS} is 0 for zero else 1; {@code IP}/{@code IN} is the trimmed
+   * count). Call only after {@link #isValidIntCon}.
+   */
+  private static int magEffOfValid(Con c) {
+    if (c instanceof Con.W1 w) {
+      return w.w0 == 0L ? 0 : 1;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    return effLen(ba, ba.length() >>> 3);
+  }
+
+  /**
+   * W28F: limb {@code i} of a valid {@code Con}'s magnitude without
+   * allocation (0 past the end). Matches {@link #magLimbsCons} limb for
+   * limb, including the {@code Long.MIN_VALUE}-as-{@code 2^63} unsigned
+   * magnitude. Call only after {@link #isValidIntCon}.
+   */
+  private static long magLimbOfValid(Con c, int i) {
+    if (c instanceof Con.W1 w) {
+      if (i != 0) {
+        return 0L;
+      }
+      long x = w.w0;
+      if (x == 0L) {
+        return 0L;
+      }
+      return x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    int raw = ba.length() >>> 3;
+    if (i >= raw) {
+      return 0L;
+    }
+    return ba.readInt64(i << 3);
+  }
+
+  /**
+   * W28F: canonical {@code Con} for a pre-trimmed {@code out[0..eff)}
+   * magnitude with zero copy. Exactly mirrors {@link #packSignedLimbs}
+   * (zero is {@code IS(0)}, magnitudes fitting the signed 64-bit range are
+   * {@code IS} including {@code -2^63}, anything larger is
+   * {@code IP}/{@code IN}, same single-constructor charge): the
+   * {@code out} array is wrapped directly when its length is exactly
+   * {@code eff}, else one exact-size copy (the only allocation besides the
+   * unavoidable {@code ByteArray} shell).
+   */
+  private static Con packTrimmed(Fiber f, int sign, long[] out, int eff,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (DIRECT_IS == null) {
+      cacheIntegerInfos(infoIS, infoIP, infoIN);
+    }
+    if (eff == 0 || sign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    if (eff == 1) {
+      long m = out[0];
+      if (sign > 0) {
+        if (m >= 0L) {
+          return newIS(f, m, infoIS);
+        }
+      } else {
+        if (m == Long.MIN_VALUE) {
+          return newIS(f, Long.MIN_VALUE, infoIS);
+        }
+        if (m > 0L) {
+          return newIS(f, -m, infoIS);
+        }
+      }
+      Info use = sign > 0 ? infoIP : infoIN;
+      Con c = new Con.R1(use, ByteArray.wrapWords(new long[]{m}, 8));
+      chargeCon(f, use);
+      return c;
+    }
+    Info use = sign > 0 ? infoIP : infoIN;
+    Con c = new Con.R1(use, ByteArray.wrapWords(
+        out.length == eff ? out : Arrays.copyOf(out, eff), eff << 3));
+    chargeCon(f, use);
+    return c;
+  }
+
+  /**
+   * W28F: zero-input-copy magnitude add/sub for {@code <= 8}-limb operands
+   * (the bignum-arith-show 2..4-limb kernel). Both magnitudes are read limb
+   * by limb straight from their {@link Con}s (zero past each effective
+   * length: no {@code magLimbsCons} clones); {@code <= 4}-limb sums run in
+   * pure {@code long} locals ({@code s0..s3} plus carry, zero temporary
+   * {@code long[]} at all) and wider shapes accumulate into the single
+   * result array. Subtraction folds in as addition of the negated
+   * {@code bSign}; the result packs through {@link #packTrimmed} (single
+   * canonical {@link ByteArray}, same fit-in-{@code IS} and charge rules as
+   * {@link #packSignedLimbs}). Total for every sign combination, exactly
+   * matching {@link #doAddLimbsCon}/{@link #doSubLimbsCon} ({@code cmp == 0}
+   * answers {@code IS(0)}).
+   */
+  private static Con addMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
+      int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
+    int sign;
+    int n;
+    boolean sub;
+    Con minu;
+    Con subt;
+    if (aSign == 0) {
+      sign = bSign;
+      n = bn;
+      sub = false;
+      minu = null;
+      subt = null;
+    } else if (bSign == 0) {
+      sign = aSign;
+      n = an;
+      sub = false;
+      minu = null;
+      subt = null;
+    } else if (aSign == bSign) {
+      sign = aSign;
+      n = Math.max(an, bn);
+      sub = false;
+      minu = null;
+      subt = null;
+    } else {
+      int cmp = compareMagCons(a, b);
+      if (cmp == 0) {
+        return newIS(f, 0L, infoIS);
+      }
+      sub = true;
+      if (cmp > 0) {
+        sign = aSign;
+        minu = a;
+        subt = b;
+        n = an;
+      } else {
+        sign = bSign;
+        minu = b;
+        subt = a;
+        n = bn;
+      }
+    }
+    if (!sub) {
+      if (n <= 4) {
+        long a0 = magLimbOfValid(a, 0);
+        long b0 = magLimbOfValid(b, 0);
+        long a1 = magLimbOfValid(a, 1);
+        long b1 = magLimbOfValid(b, 1);
+        long a2 = magLimbOfValid(a, 2);
+        long b2 = magLimbOfValid(b, 2);
+        long a3 = magLimbOfValid(a, 3);
+        long b3 = magLimbOfValid(b, 3);
+        long s0 = a0 + b0;
+        long c = Long.compareUnsigned(s0, a0) < 0 ? 1L : 0L;
+        long t1 = a1 + b1;
+        long s1 = t1 + c;
+        c = (Long.compareUnsigned(t1, a1) < 0 ? 1L : 0L)
+            + (Long.compareUnsigned(s1, t1) < 0 ? 1L : 0L);
+        long t2 = a2 + b2;
+        long s2 = t2 + c;
+        c = (Long.compareUnsigned(t2, a2) < 0 ? 1L : 0L)
+            + (Long.compareUnsigned(s2, t2) < 0 ? 1L : 0L);
+        long t3 = a3 + b3;
+        long s3 = t3 + c;
+        c = (Long.compareUnsigned(t3, a3) < 0 ? 1L : 0L)
+            + (Long.compareUnsigned(s3, t3) < 0 ? 1L : 0L);
+        int eff = 5;
+        if (c == 0L) {
+          eff = 4;
+          if (s3 == 0L) {
+            eff = 3;
+            if (s2 == 0L) {
+              eff = 2;
+              if (s1 == 0L) {
+                eff = 1;
+                if (s0 == 0L) {
+                  eff = 0;
+                }
+              }
+            }
+          }
+        }
+        long[] out = new long[eff];
+        if (eff > 0) {
+          out[0] = s0;
+          if (eff > 1) {
+            out[1] = s1;
+            if (eff > 2) {
+              out[2] = s2;
+              if (eff > 3) {
+                out[3] = s3;
+                if (eff > 4) {
+                  out[4] = c;
+                }
+              }
+            }
+          }
+        }
+        return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+      }
+      long[] out = new long[n + 1];
+      long carry = 0L;
+      for (int i = 0; i <= n; i++) {
+        long x = magLimbOfValid(a, i);
+        long y = magLimbOfValid(b, i);
+        long s = x + y;
+        long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = c;
+      }
+      int eff = n + 1;
+      while (eff > 0 && out[eff - 1] == 0L) {
+        eff--;
+      }
+      return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+    }
+    if (n <= 4) {
+      long m0 = magLimbOfValid(minu, 0);
+      long r0 = magLimbOfValid(subt, 0);
+      long m1 = magLimbOfValid(minu, 1);
+      long r1 = magLimbOfValid(subt, 1);
+      long m2 = magLimbOfValid(minu, 2);
+      long r2 = magLimbOfValid(subt, 2);
+      long m3 = magLimbOfValid(minu, 3);
+      long r3 = magLimbOfValid(subt, 3);
+      long d0 = m0 - r0;
+      long br = Long.compareUnsigned(m0, r0) < 0 ? 1L : 0L;
+      long d1 = m1 - r1 - br;
+      br = Long.compareUnsigned(m1, r1) < 0 || (br != 0L && m1 - r1 == 0L) ? 1L : 0L;
+      long d2 = m2 - r2 - br;
+      br = Long.compareUnsigned(m2, r2) < 0 || (br != 0L && m2 - r2 == 0L) ? 1L : 0L;
+      long d3 = m3 - r3 - br;
+      br = Long.compareUnsigned(m3, r3) < 0 || (br != 0L && m3 - r3 == 0L) ? 1L : 0L;
+      int eff = 4;
+      if (d3 == 0L) {
+        eff = 3;
+        if (d2 == 0L) {
+          eff = 2;
+          if (d1 == 0L) {
+            eff = 1;
+            if (d0 == 0L) {
+              eff = 0;
+            }
+          }
+        }
+      }
+      long[] out = new long[eff];
+      if (eff > 0) {
+        out[0] = d0;
+        if (eff > 1) {
+          out[1] = d1;
+          if (eff > 2) {
+            out[2] = d2;
+            if (eff > 3) {
+              out[3] = d3;
+            }
+          }
+        }
+      }
+      return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+    }
+    long[] out = new long[n];
+    long borrow = 0L;
+    for (int i = 0; i < n; i++) {
+      long x = magLimbOfValid(minu, i);
+      long y = magLimbOfValid(subt, i);
+      out[i] = x - y - borrow;
+      borrow = Long.compareUnsigned(x, y) < 0 || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+    }
+    int eff = n;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W28F: zero-input-copy magnitude multiply for {@code <= 8}-limb operands
+   * (the bignum-arith-show 2-limb by 2-limb kernel). Both magnitudes are
+   * read limb by limb straight from their {@link Con}s (no
+   * {@code magLimbsCons} clones); the schoolbook product accumulates with
+   * the exact carry idiom of {@link #mulLimbsSchoolbook} directly into the
+   * single {@code an + bn}-limb result array, then packs through
+   * {@link #packTrimmed} (single canonical {@link ByteArray}, same
+   * fit-in-{@code IS} and charge rules). Total for every sign combination,
+   * exactly matching {@link #tryMulLimbsCon}.
+   */
+  private static Con mulMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
+      int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
+    if (aSign == 0 || bSign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    long[] p = new long[an + bn];
+    for (int i = 0; i < an; i++) {
+      long ai = magLimbOfValid(a, i);
+      if (ai == 0L) {
+        continue;
+      }
+      long carry = 0L;
+      long carryTop = 0L;
+      int k = i;
+      for (int j = 0; j < bn; j++, k++) {
+        long bj = magLimbOfValid(b, j);
+        long pLo = ai * bj;
+        long pHi = Math.unsignedMultiplyHigh(ai, bj);
+        long s = p[k] + pLo;
+        long c = Long.compareUnsigned(s, p[k]) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        long before = s;
+        s += carryTop;
+        c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+        p[k] = s;
+        long nc = pHi + c;
+        carryTop = Long.compareUnsigned(nc, pHi) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      long s = p[k] + carry;
+      long c = Long.compareUnsigned(s, p[k]) < 0 ? 1L : 0L;
+      long before = s;
+      s += carryTop;
+      c += Long.compareUnsigned(s, before) < 0 ? 1L : 0L;
+      p[k] = s;
+      carry = c;
+      k++;
+      while (carry != 0L && k < p.length) {
+        s = p[k] + carry;
+        carry = Long.compareUnsigned(s, p[k]) < 0 ? 1L : 0L;
+        p[k] = s;
+        k++;
+      }
+    }
+    int eff = an + bn;
+    while (eff > 0 && p[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, aSign * bSign, p, eff, infoIS, infoIP, infoIN);
+  }
+
   private static Con doAddLimbsCon(Fiber f, Con a, Con b,
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
     int bSign = intSignOfValid(b);
+    // W28F: zero-input-copy fast path (no magLimbsCons clones).
+    int an = magEffOfValid(a);
+    int bn = magEffOfValid(b);
+    if (an <= 8 && bn <= 8) {
+      return addMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
+    }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
     int sign;
@@ -6028,6 +6398,12 @@ public final class BigNatOps {
     int aSign = intSignOfValid(a);
     int bSign = intSignOfValid(b);
     int nbSign = -bSign;
+    // W28F: zero-input-copy fast path (subtraction is addition of -b).
+    int an = magEffOfValid(a);
+    int bn = magEffOfValid(b);
+    if (an <= 8 && bn <= 8) {
+      return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
+    }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
     int sign;
@@ -6063,6 +6439,12 @@ public final class BigNatOps {
     int bSign = intSignOfValid(b);
     if (aSign == 0 || bSign == 0) {
       return newIS(f, 0L, infoIS);
+    }
+    // W28F: zero-input-copy fast path (no magLimbsCons clones).
+    int an = magEffOfValid(a);
+    int bn = magEffOfValid(b);
+    if (an <= 8 && bn <= 8) {
+      return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
     }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
@@ -6336,8 +6718,15 @@ public final class BigNatOps {
         f.r[0] = boxIS(f, lo, infoIS);
         return true;
       }
+      // W28F: single-allocation unsigned 128-bit pack (no unsignedProduct
+      // long[], no second copy: the exact-size array wraps directly).
+      long ux = x < 0 ? -x : x;
+      long uy = y < 0 ? -y : y;
+      long ulo = ux * uy;
+      long uhi = Math.unsignedMultiplyHigh(ux, uy);
       f.r[0] = packSignedLimbs(f, (x ^ y) >= 0 ? 1 : -1,
-          unsignedProduct(x, y), infoIS, infoIP, infoIN);
+          uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi},
+          infoIS, infoIP, infoIN);
       return true;
     }
     // W11-2 zero-box limb leg: no IntView allocation. W12-3: pure-limb at
@@ -8762,6 +9151,12 @@ public final class BigNatOps {
     if (eff == 0) {
       return new byte[]{(byte) '0'};
     }
+    // W28F: divide-and-conquer for >= 20 limbs (the 65-limb showKernel):
+    // split by powers of 10^19 into a variable-width top plus fixed-width
+    // zero-padded blocks instead of one serial 2145-step dependency chain.
+    if (eff >= 20) {
+      return decimalBytesDC(mag, eff);
+    }
     long[] w = Arrays.copyOf(mag, eff);
     long[] chunks = new long[2 * eff + 2];
     int nc = 0;
@@ -8796,6 +9191,146 @@ public final class BigNatOps {
       pos += 19;
     }
     return out;
+  }
+
+  /**
+   * W28F: divide-and-conquer decimal rendering for {@code 20..256} limbs
+   * (the 65-limb {@code 2^4096 + seed} showKernel). The magnitude splits by
+   * the largest power of {@code 10^19} below it ({@link #POW_1E19_16},
+   * {@link #POW_1E19_32}, {@link #POW_1E19_64}) via {@link #quotRemMag}
+   * into a variable-width top (rendered exactly, leading zeros stripped)
+   * plus fixed-width zero-padded blocks: a {@code <= 64}-limb value peels
+   * one {@code <= 32}-limb half pair, each half peels two {@code <= 16}-limb
+   * quarters, and the four quarters of a block render their 16 chunks each
+   * in one 4-way lockstep loop (four independent
+   * {@code divQuot1e19} remainder chains in flight per inner step, so
+   * out-of-order execution pipelines all four {@code umulh} chains at
+   * once). Wider values peel whole 1216-digit blocks the same way. A lower
+   * block that is zero (or has leading zero chunks) emits its full fixed
+   * width of {@code '0'} bytes: only the most significant block strips.
+   */
+  private static byte[] decimalBytesDC(long[] mag, int eff) {
+    // Peel fixed-width lower blocks (most significant last), then render
+    // the variable-width top and concatenate top + blocks in order.
+    java.util.ArrayList<byte[]> lows = new java.util.ArrayList<>();
+    long[] cur = Arrays.copyOf(mag, eff);
+    int curLen = eff;
+    while (curLen > 16) {
+      long[] pow;
+      int chunks;
+      if (curLen > 64) {
+        pow = POW_1E19_64;
+        chunks = 64;
+      } else if (curLen > 32) {
+        pow = POW_1E19_32;
+        chunks = 32;
+      } else {
+        pow = POW_1E19_16;
+        chunks = 16;
+      }
+      // Thresholds prove the high part is non-zero (2^4096 > 10^1216,
+      // 2^2048 > 10^608, 2^1024 > 10^304), so the top keeps its exact
+      // rendering and every peeled block keeps its full fixed width.
+      long[][] qr = quotRemMag(cur, curLen, pow, pow.length);
+      long[] hi = qr[0];
+      long[] lo = qr[1];
+      lows.add(decimalFixedBlock(lo, effOf(lo, lo.length), chunks));
+      cur = hi;
+      curLen = effOf(hi, hi.length);
+    }
+    byte[] top = decimalBytesBase(cur, curLen);
+    int total = top.length;
+    for (byte[] b : lows) {
+      total += b.length;
+    }
+    byte[] out = new byte[total];
+    int pos = top.length;
+    System.arraycopy(top, 0, out, 0, pos);
+    for (int i = lows.size() - 1; i >= 0; i--) {
+      byte[] b = lows.get(i);
+      System.arraycopy(b, 0, out, pos, b.length);
+      pos += b.length;
+    }
+    return out;
+  }
+
+  /**
+   * W28F: exactly {@code chunks} (16, 32, or 64) nineteen-digit groups of
+   * {@code mag} (a value below {@code 10^(19*chunks)}), zero-padded.
+   * Splits recursively to {@code <= 16}-limb quarters rendered by
+   * {@link #writeQuarters}.
+   */
+  private static byte[] decimalFixedBlock(long[] mag, int eff, int chunks) {
+    if (chunks == 16) {
+      byte[] out = new byte[16 * 19];
+      long[] q0 = Arrays.copyOf(mag, 16);
+      writeQuarters(new long[][]{q0}, out, 0);
+      return out;
+    }
+    long[] pow;
+    if (chunks == 64) {
+      pow = POW_1E19_32;
+    } else {
+      pow = POW_1E19_16;
+    }
+    long[][] qr = quotRemMag(mag, eff, pow, pow.length);
+    long[] hiQ = qr[0];
+    long[] loQ = qr[1];
+    byte[] out = new byte[chunks * 19];
+    if (chunks == 64) {
+      // Least-significant quarter first: lo-low, lo-high, hi-low, hi-high.
+      long[][] q = splitQuarters(hiQ, effOf(hiQ, hiQ.length), POW_1E19_16);
+      long[][] r = splitQuarters(loQ, effOf(loQ, loQ.length), POW_1E19_16);
+      writeQuarters(new long[][]{r[1], r[0], q[1], q[0]}, out, 0);
+    } else {
+      long[] q1 = Arrays.copyOf(hiQ, 16);
+      long[] q0 = Arrays.copyOf(loQ, 16);
+      writeQuarters(new long[][]{q0, q1}, out, 0);
+    }
+    return out;
+  }
+
+  /**
+   * W28F: split a below-{@code 10^608} magnitude by {@code pow} (for
+   * {@code POW_1E19_16}: both halves land below {@code 10^304}), each half
+   * padded to exactly 16 limbs (zero padding preserves the value;
+   * leading-zero limbs divide through as identity steps).
+   */
+  private static long[][] splitQuarters(long[] mag, int eff, long[] pow) {
+    long[][] qr = quotRemMag(mag, eff, pow, pow.length);
+    return new long[][]{Arrays.copyOf(qr[0], 16), Arrays.copyOf(qr[1], 16)};
+  }
+
+  /**
+   * W28F: 4-way lockstep 19-digit chunk extraction over {@code qs}
+   * (least-significant quarter first), each padded to exactly 16 limbs.
+   * Every inner step runs {@code divQuot1e19} on all quarters in parallel
+   * inside the same {@code i} loop, so the four independent remainder
+   * chains stay in flight together; each quarter yields exactly 16
+   * zero-padded chunks and the block writes most-significant first.
+   */
+  private static void writeQuarters(long[][] qs, byte[] out, int pos) {
+    int nq = qs.length;
+    long[] cc = new long[nq * 16];
+    for (int step = 0; step < 16; step++) {
+      for (int q = 0; q < nq; q++) {
+        long[] w = qs[q];
+        // Every pass divides the current quotient array and restarts the
+        // remainder at zero (exactly like the serial engine); the finished
+        // remainder is the emitted chunk, never the next pass's input.
+        long rem = 0L;
+        for (int i = 15; i >= 0; i--) {
+          long limb = w[i];
+          long qi = divQuot1e19(rem, limb);
+          w[i] = qi;
+          rem = limb - qi * DEC_CHUNK;
+        }
+        cc[q * 16 + step] = rem;
+      }
+    }
+    for (int j = 0; j < cc.length; j++) {
+      write19(out, pos + (cc.length - 1 - j) * 19, cc[j]);
+    }
   }
 
   /**
@@ -9181,14 +9716,6 @@ public final class BigNatOps {
     return t == 1 ? DIRECT_IS : t == 2 ? DIRECT_IP : DIRECT_IN;
   }
 
-  /** All three constructor Infos, or null when any is unresolvable. */
-  private static Info[] directInfos(Con ca, Con cb) {
-    Info is = directInfo(ca, cb, 1);
-    Info ip = directInfo(ca, cb, 2);
-    Info in = directInfo(ca, cb, 3);
-    return (is == null || ip == null || in == null) ? null : new Info[]{is, ip, in};
-  }
-
   /**
    * Accumulate one constructor charge for a fresh helper result (no-op for
    * the {@code rem == a} identity, exactly like the eager shortcut legs).
@@ -9248,11 +9775,13 @@ public final class BigNatOps {
         // Fall through to the limb leg.
       }
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = doAddLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    Con r = doAddLimbsCon(null, ca, cb, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -9277,11 +9806,13 @@ public final class BigNatOps {
         // Fall through to the limb leg.
       }
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = doSubLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    Con r = doSubLimbsCon(null, ca, cb, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -9307,38 +9838,32 @@ public final class BigNatOps {
       if (Math.multiplyHigh(x, y) == (lo >> 63)) {
         return boxISDirect(f, lo, is0);
       }
-      Info[] iio = directInfos(ca, cb);
-      if (iio == null) {
+      // W28F: single-allocation unsigned 128-bit pack (no Info[3], no
+      // unsignedProduct long[]: the exact-size array wraps directly).
+      Info isO = directInfo(ca, cb, 1);
+      Info ipO = directInfo(ca, cb, 2);
+      Info inO = directInfo(ca, cb, 3);
+      if (isO == null || ipO == null || inO == null) {
         return null;
       }
+      long ux = x < 0 ? -x : x;
+      long uy = y < 0 ? -y : y;
+      long ulo = ux * uy;
+      long uhi = Math.unsignedMultiplyHigh(ux, uy);
       Con r = packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
-          unsignedProduct(x, y), iio[0], iio[1], iio[2]);
+          uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi}, isO, ipO, inO);
       chargeDirect(f, r, ca, cb);
       return r;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con r = tryMulLimbsCon(null, ca, cb, ii[0], ii[1], ii[2]);
+    Con r = tryMulLimbsCon(null, ca, cb, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
-  }
-
-  /**
-   * Unsigned 128-bit magnitude of {@code x * y} as a trimmed limb array
-   * (1 limb when the high half is zero, else 2). Operands are reinterpreted
-   * by magnitude ({@code Long.MIN_VALUE} is {@code 2^63}, which negation
-   * leaves intact — exactly right as an unsigned magnitude). Shared by the
-   * branchless {@code IS * IS} legs of {@link #integerMul} and
-   * {@link #integerMulDirect}.
-   */
-  private static long[] unsignedProduct(long x, long y) {
-    long ux = x < 0 ? -x : x;
-    long uy = y < 0 ? -y : y;
-    long ulo = ux * uy;
-    long uhi = Math.unsignedMultiplyHigh(ux, uy);
-    return uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi};
   }
 
   /** {@code integerQuot} (truncation) register helper; null on divisor zero. */
@@ -9373,16 +9898,18 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = truncShortCon(null, ca, cb, NEED_Q, ii[0], ii[1], ii[2]);
+    Con[] s = truncShortCon(null, ca, cb, NEED_Q, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[0], ca, cb);
       return s[0];
     }
-    Con[] k = truncKnuthCon(null, ca, cb, NEED_Q, ii[0], ii[1], ii[2]);
+    Con[] k = truncKnuthCon(null, ca, cb, NEED_Q, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[0], ca, cb);
       return k[0];
@@ -9392,7 +9919,7 @@ public final class BigNatOps {
     if (av == null || bv == null || bv.signum() == 0) {
       return null;
     }
-    Con r = packIntegerDirect(av.divide(bv), ii[0], ii[1], ii[2]);
+    Con r = packIntegerDirect(av.divide(bv), is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -9423,16 +9950,18 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = truncShortCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    Con[] s = truncShortCon(null, ca, cb, NEED_R, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
     }
-    Con[] k = truncKnuthCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    Con[] k = truncKnuthCon(null, ca, cb, NEED_R, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[1], ca, cb);
       return k[1];
@@ -9442,7 +9971,7 @@ public final class BigNatOps {
     if (av == null || bv == null || bv.signum() == 0) {
       return null;
     }
-    Con r = packIntegerDirect(av.remainder(bv), ii[0], ii[1], ii[2]);
+    Con r = packIntegerDirect(av.remainder(bv), is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }
@@ -9473,16 +10002,18 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
-    Info[] ii = directInfos(ca, cb);
-    if (ii == null) {
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
       return null;
     }
-    Con[] s = floorShortCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    Con[] s = floorShortCon(null, ca, cb, NEED_R, is, ip, in);
     if (s != null) {
       chargeDirect(f, s[1], ca, cb);
       return s[1];
     }
-    Con[] k = floorKnuthCon(null, ca, cb, NEED_R, ii[0], ii[1], ii[2]);
+    Con[] k = floorKnuthCon(null, ca, cb, NEED_R, is, ip, in);
     if (k != null) {
       chargeDirect(f, k[1], ca, cb);
       return k[1];
@@ -9492,7 +10023,7 @@ public final class BigNatOps {
     if (av == null || bv == null || bv.signum() == 0) {
       return null;
     }
-    Con r = packIntegerDirect(modFloor(av, bv), ii[0], ii[1], ii[2]);
+    Con r = packIntegerDirect(modFloor(av, bv), is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
   }

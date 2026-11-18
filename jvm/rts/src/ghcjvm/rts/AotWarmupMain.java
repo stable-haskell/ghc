@@ -154,6 +154,14 @@ public final class AotWarmupMain {
     }
     Con bigIP = new Con.R1(infoIP, mod64);
     Con bigIP2 = new Con.R1(infoIP, plus64);
+    // W28F: arithKernel-shape $jvmDirect operands, shared by the in-loop
+    // every-2nd-round profile training below and the post-loop
+    // differential: IS * IS 128-bit overflow pair, the two 2-limb ring
+    // entries, and the 64-limb modulus.
+    Con ovfA = new Con.W1(infoIS, 6364136223846793005L);
+    Con ovfB = new Con.W1(infoIS, 9223372036854775783L);
+    Con twoLimbIP = new Con.R1(infoIP, pool[2]);
+    Con twoLimbIPB = new Con.R1(infoIP, pool[3]);
     ByteArray twoLimbA = pool[2];
     ByteArray twoLimbB = pool[3];
     BigInteger twoLimbABI = smallBIs[2];
@@ -230,6 +238,34 @@ public final class AotWarmupMain {
         }
         checksum += xorR.info.tag;
       }
+      // W28F: arithKernel-shape $jvmDirect profile training every 2nd
+      // round (6000 calls at 12000 rounds): IS * IS 128-bit overflow,
+      // 2-limb * 2-limb, 4-limb + 4-limb, and 2-limb mod 64-limb. These
+      // previously trained only 32 times after the loop, so HotSpot's MDO
+      // branch counters baked uncommon_trap deopts on IS * IS overflow
+      // and isSmallVsWide (IP vs IP) into the Leyden AOTCache.
+      if ((i & 1) == 0) {
+        Con mulOvfD = BigNatOps.integerMulDirect(f, ovfA, ovfB);
+        if (mulOvfD == null || mulOvfD.info == null || mulOvfD.info.tag == 1) {
+          throw new IllegalStateException("warmup IS*IS overflow direct refused at round " + i);
+        }
+        checksum += mulOvfD.info.tag + BigNatOps.integerShowLength(mulOvfD);
+        Con mul2D = BigNatOps.integerMulDirect(f, twoLimbIP, twoLimbIPB);
+        if (mul2D == null) {
+          throw new IllegalStateException("warmup 2-limb mul direct refused at round " + i);
+        }
+        checksum += mul2D.info.tag;
+        Con add4D = BigNatOps.integerAddDirect(f, ints[3], ints[4]);
+        if (add4D == null) {
+          throw new IllegalStateException("warmup 4-limb add direct refused at round " + i);
+        }
+        checksum += add4D.info.tag;
+        Con modWD = BigNatOps.integerModDirect(f, twoLimbIP, bigIP);
+        if (modWD == null) {
+          throw new IllegalStateException("warmup 2-limb mod 64-limb direct refused at round " + i);
+        }
+        checksum += BigNatOps.integerShowLength(modWD);
+      }
       if (!BigNatOps.integerToInt(f, ma)) {
         throw new IllegalStateException("warmup integerToInt refused at round " + i);
       }
@@ -278,6 +314,20 @@ public final class AotWarmupMain {
       if ((i & 3) == 0) {
         checksum += BigNatOps.foldShowBytes(bigIP2, 0L, (acc, v) -> acc * 131 + v);
         checksum += BigNatOps.integerShowLength(bigIP2);
+        // W28F: integerToStringBytes profile training (3000 calls at 12000
+        // rounds on the 65-limb bigIP2 plus the small/medium ring value):
+        // the showKernel path had zero Leyden profile across the 45-call
+        // fork. The 65-limb value renders exactly 1234 digits.
+        byte[] bigBytes = BigNatOps.integerToStringBytes(bigIP2);
+        if (bigBytes == null || bigBytes.length != 1234) {
+          throw new IllegalStateException("warmup integerToStringBytes(bigIP2) failed at round " + i);
+        }
+        checksum += bigBytes.length;
+        byte[] nBytes = BigNatOps.integerToStringBytes(n);
+        if (nBytes == null) {
+          throw new IllegalStateException("warmup integerToStringBytes(n) failed at round " + i);
+        }
+        checksum += nBytes.length;
       }
       // W28F: lightweight direct BigInteger training on small shapes every
       // trip (pushes multiply/divide/toString past the C2 threshold with
@@ -332,10 +382,9 @@ public final class AotWarmupMain {
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
     // arith limb shape: no ArithmeticException, exact packSignedLimbs
     // parity with the eager leg), 2-limb mod/quot/rem over the 64-limb
-    // modulus, and full quot/rem/toInt direct-helper parity.
-    Con ovfA = new Con.W1(infoIS, 6364136223846793005L);
-    Con ovfB = new Con.W1(infoIS, 9223372036854775783L);
-    Con twoLimbIP = new Con.R1(infoIP, twoLimbA);
+    // modulus, and full quot/rem/toInt direct-helper parity. (Operand Cons
+    // are shared with the in-loop every-2nd-round profile training above;
+    // this block keeps the exact eager/differential parity.)
     for (int i = 0; i < 32; i++) {
       Con mulOvfD = BigNatOps.integerMulDirect(f, ovfA, ovfB);
       if (mulOvfD == null) {
