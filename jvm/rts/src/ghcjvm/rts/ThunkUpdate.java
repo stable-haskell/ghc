@@ -56,12 +56,16 @@ public final class ThunkUpdate extends Code {
   @Override
   public int run(int label, Fiber f) {
     Object result = f.r[0];
+    // Slice 3: capture the causal attribution before the two-slot pop
+    // truncates it (shared helper with the FAST_RUNTIME collapse loop).
+    CausalJfrTelemetry.ForceAttribution attr = CausalJfrTelemetry.peekForceAttribution(f);
     // Wave 9-5: one checked two-slot pop for the (updatee, Info) pair —
     // half the stack traffic of two popRs with identical clearing.
     Object raw = f.popThunkUpdatee();
     if (!(raw instanceof Thunk thunk)) {
       return f.fault("UPDATE frame without a Thunk");
     }
+    CausalJfrTelemetry.completeForceAttribution(f, attr);
     thunk.publish(result);
     f.r[0] = result;
     return Abi.RETURN;

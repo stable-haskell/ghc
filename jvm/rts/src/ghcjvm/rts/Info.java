@@ -80,6 +80,20 @@ public final class Info {
   public final int kind;
   /** A diagnostic name: the JSTG identity rendered for people. */
   public final String name;
+  /**
+   * Lexical cost-center identity for causal laziness attribution (Slice 3).
+   * Zero bytes of extra heap state per {@link Thunk} or {@link Con}: this
+   * lives strictly on the shared static descriptor.
+   *
+   * <p>{@code 0L} is reserved for synthetic/internal runtime frames
+   * ({@code <update>}, {@code <catch>}, {@code <stop>}, constructors with
+   * no cost center, etc.). Named function/thunk descriptors (kind {@link
+   * Abi#FUNCTION} or {@link Abi#THUNK} with a non-synthetic name) carry a
+   * deterministic non-zero 64-bit ID derived from the name (see {@link
+   * #deriveLexicalCostCenterId}), unless an explicit {@code H_mstg}-derived
+   * ID was supplied via {@link #withLexicalCostCenterId}.
+   */
+  public final long lexicalCostCenterId;
   /** Word-lane registers the block reads on entry. */
   public final int wordArgs;
   /** Reference-lane registers the block reads on entry. */
@@ -416,6 +430,39 @@ public final class Info {
         false);
   }
 
+  /**
+   * Deterministic non-zero 64-bit ID for a named function/thunk
+   * descriptor, {@code 0L} for everything synthetic.
+   *
+   * <p>Only kinds {@link Abi#FUNCTION}/{@link Abi#THUNK} with a
+   * non-synthetic name (non-null, non-empty, not starting with {@code
+   * '<'}) hash to a non-zero ID. Every other shape — synthetic frames,
+   * constructors, PAPs, return points — maps to {@code 0L}. The mix is a
+   * fast FNV-1a plus SplitMix64 finalizer over the name chars only:
+   * {@code <clinit>}-safe (touches no other class, allocates nothing).
+   * A zero mixer output folds to {@code 1L} so named descriptors never
+   * read as synthetic.
+   */
+  static long deriveLexicalCostCenterId(int kind, String name) {
+    if ((kind != Abi.THUNK && kind != Abi.FUNCTION)
+        || name == null
+        || name.isEmpty()
+        || name.charAt(0) == '<') {
+      return 0L;
+    }
+    long h = 0xcbf29ce484222325L;
+    for (int i = 0; i < name.length(); i++) {
+      h ^= name.charAt(i);
+      h *= 0x100000001b3L;
+    }
+    h ^= h >>> 30;
+    h *= 0xbf58476d1ce4e5b9L;
+    h ^= h >>> 27;
+    h *= 0x94d049bb133111ebL;
+    h ^= h >>> 31;
+    return h == 0L ? 1L : h;
+  }
+
   private Info(
       Code code,
       int label,
@@ -430,10 +477,43 @@ public final class Info {
       byte[] fieldReps,
       String[] semanticReps,
       boolean captureWordsFullWidth) {
+    this(
+        code,
+        label,
+        kind,
+        name,
+        wordArgs,
+        refArgs,
+        formalArity,
+        wordSlots,
+        refSlots,
+        tag,
+        fieldReps,
+        semanticReps,
+        captureWordsFullWidth,
+        deriveLexicalCostCenterId(kind, name));
+  }
+
+  private Info(
+      Code code,
+      int label,
+      int kind,
+      String name,
+      int wordArgs,
+      int refArgs,
+      int formalArity,
+      int wordSlots,
+      int refSlots,
+      int tag,
+      byte[] fieldReps,
+      String[] semanticReps,
+      boolean captureWordsFullWidth,
+      long lexicalCostCenterId) {
     this.code = code;
     this.label = label;
     this.kind = kind;
     this.name = name;
+    this.lexicalCostCenterId = lexicalCostCenterId;
     this.wordArgs = wordArgs;
     this.refArgs = refArgs;
     this.formalArity = formalArity;
@@ -636,6 +716,34 @@ public final class Info {
    */
   public static Info reEnter() {
     return ReEnter.frame();
+  }
+
+  /**
+   * Copy this descriptor with an explicit {@code H_mstg}-derived lexical
+   * cost-center ID (Slice 3). Pass {@code 0L} for synthetic descriptors;
+   * named function/thunk descriptors normally use the derived ID already
+   * present. Returns {@code this} when the ID is unchanged. All other
+   * fields (geometry, code, tags) are preserved exactly.
+   */
+  public Info withLexicalCostCenterId(long id) {
+    if (id == this.lexicalCostCenterId) {
+      return this;
+    }
+    return new Info(
+        code,
+        label,
+        kind,
+        name,
+        wordArgs,
+        refArgs,
+        formalArity,
+        wordSlots,
+        refSlots,
+        tag,
+        fieldReps,
+        semanticReps,
+        captureWordsFullWidth,
+        id);
   }
 
   public int fieldCount() {

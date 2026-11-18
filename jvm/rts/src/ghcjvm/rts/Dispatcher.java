@@ -488,6 +488,11 @@ public final class Dispatcher {
         && f.pollFlags == 0) {
       Object result = f.r[0];
       do {
+        // Slice 3: capture the causal attribution before the pop (same
+        // helper as ThunkUpdate.run; the pop's truncation restores the
+        // caller and completion emits the force event).
+        CausalJfrTelemetry.ForceAttribution attr =
+            CausalJfrTelemetry.peekForceAttribution(f);
         // Wave 9-5: one checked two-slot pop per collapsed update — half
         // the stack traffic of two popRs with identical clearing,
         // underflow, and publication semantics.
@@ -496,6 +501,7 @@ public final class Dispatcher {
           f.fault("UPDATE frame without a Thunk");
           return null;
         }
+        CausalJfrTelemetry.completeForceAttribution(f, attr);
         thunk.publish(result);
         top = f.topInfo();
       } while (top == ThunkUpdate.frame());

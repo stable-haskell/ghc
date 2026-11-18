@@ -661,6 +661,11 @@ public final class ContinuationCapture {
         f.pushR(ref);
       }
       f.pushInfo(frame.info);
+      // Slice 3: re-attach the causal edge when a restored frame is a
+      // live update (legacy captures never hold one — the capture barrier
+      // rejects them — but the hook keeps restore exact if one arrives).
+      CausalJfrTelemetry.onFrameRestored(
+          f, frame.info, frame.refs.length == 0 ? null : frame.refs[0]);
     }
     return Abi.CONTINUE;
   }

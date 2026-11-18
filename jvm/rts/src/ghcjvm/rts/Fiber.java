@@ -326,6 +326,7 @@ public final class Fiber implements Stack {
     rsp = 0;
     rhw = 0;
     clearSpecials();
+    clearCausal();
     committedW = 0;
     committedR = 0;
     maxW = 0;
@@ -430,6 +431,7 @@ public final class Fiber implements Stack {
     wsp -= dropWords;
     rsp -= dropRefs;
     trimSpecials();
+    truncateCausalToRsp(committedR + rsp);
   }
 
   /**
@@ -461,11 +463,13 @@ public final class Fiber implements Stack {
     if (rsSlice.length > 0) {
       System.arraycopy(rsSlice, 0, rs, rsp, rsSlice.length);
     }
+    int sliceBaseAbsRsp = committedR + rsp;
     wsp += wsSlice.length;
     rsp += rsSlice.length;
     if (rsp > rhw) {
       rhw = rsp;
     }
+    attachCausalForRestoredSlice(rsSlice, sliceBaseAbsRsp);
     framesPushed += framesInSlice;
     return true;
   }
@@ -727,6 +731,34 @@ public final class Fiber implements Stack {
 
   /** True while an asynchronous delivery is unwinding (raiseAsync). */
   public boolean deliveringAsync;
+
+  /**
+   * Slice 3 causal laziness tracking (INV-STACK-001..005, INV-RTS-001..002).
+   *
+   * <p>{@code currentCostCenterId} is the forcing context new claims
+   * attribute to; {@code activeThunkUpdateDepth} counts live {@code
+   * ThunkUpdate} frames. The parallel causal arrays are lazily allocated
+   * on first claim (null until then) and grow 2x: per live update frame
+   * they record the forcing caller ID, the producer (updatee) ID, and the
+   * frame's absolute post-push {@code rsp} ({@code committedR + rsp}, so
+   * segment spills never invalidate them). They hold no references — zero
+   * GC/header impact (INV-HEAP-001).
+   *
+   * <p>Every {@code rsp}-lowering path truncates entries whose frame is
+   * gone ({@code causalFrameRsp > newAbsRsp}), restoring {@code
+   * currentCostCenterId} from the deepest popped frame's caller, so sync
+   * unwind, async unwind, and range pre-pass dispatches stay self-healing
+   * with no per-frame bookkeeping at unwind sites.
+   */
+  public long currentCostCenterId;
+
+  public int activeThunkUpdateDepth;
+
+  private long[] causalCallerCc;
+
+  private long[] causalProducerCc;
+
+  private int[] causalFrameRsp;
 
   /**
    * Wave 19 Track 4: the capability this fiber is currently mounted on, or
@@ -1250,6 +1282,7 @@ public final class Fiber implements Stack {
   public Object popR() {
     Object o = rs[--rsp];
     rs[rsp] = null;
+    truncateCausalToRsp(committedR + rsp);
     return o;
   }
 
@@ -2059,6 +2092,7 @@ public final class Fiber implements Stack {
         clearRefs(rs, targetRsp, rsp);
         rsp = targetRsp;
         wsp = targetWsp;
+        truncateCausalToRsp(committedR + rsp);
         unwindFastJumps++;
         continue;
       }
@@ -2068,6 +2102,7 @@ public final class Fiber implements Stack {
         // range is nulled exactly like per-slot popR (INV-HEAP-002).
         clearRefs(rs, targetRsp, rsp);
         rsp = targetRsp;
+        truncateCausalToRsp(committedR + rsp);
         wsp = targetWsp;
         unwindFastJumps++;
       }
@@ -2255,6 +2290,9 @@ public final class Fiber implements Stack {
    * Already-published thunks are left alone (lost CAS).
    */
   void revertOwnedBlackholes() {
+    // Slice 3: the owner is dead, so its causal tracking dies with it —
+    // depth and context reset rather than retaining stale attribution.
+    clearCausal();
     // D-178: follow the SavedSegment underflow links until the chain ends —
     // never stop at a fixed segment count. A deep stack (each spilled
     // segment is ~1024 slots against a 64M-slot limit) otherwise leaves
@@ -2361,10 +2399,229 @@ public final class Fiber implements Stack {
       rs[rsp - 1] = null;
       rs[rsp - 2] = null;
       rsp -= 2;
+      truncateCausalToRsp(committedR + rsp);
       return raw;
     }
     popR(); // the UPDATE Info; identical underflow behavior to the old sequence
     return popR(); // the updatee
+  }
+
+  /**
+   * Immutable capture of the causal entries in an absolute {@code rsp}
+   * range (Slice 3). Used to slice the {@code [promptRsp .. topRsp]}
+   * causal segment on continuation capture and re-attach it on restore.
+   */
+  public static final class CausalSlice {
+    final long[] callerCc;
+    final long[] producerCc;
+    final int[] frameRsp;
+    final int baseAbsRsp;
+    final long topCurrent;
+
+    CausalSlice(long[] callerCc, long[] producerCc, int[] frameRsp, int baseAbsRsp, long topCurrent) {
+      this.callerCc = callerCc;
+      this.producerCc = producerCc;
+      this.frameRsp = frameRsp;
+      this.baseAbsRsp = baseAbsRsp;
+      this.topCurrent = topCurrent;
+    }
+
+    /** Number of captured causal entries. */
+    public int size() {
+      return callerCc.length;
+    }
+  }
+
+  private void ensureCausalCapacity(int need) {
+    if (causalCallerCc == null) {
+      int n = Math.max(8, need);
+      causalCallerCc = new long[n];
+      causalProducerCc = new long[n];
+      causalFrameRsp = new int[n];
+      return;
+    }
+    if (need <= causalCallerCc.length) {
+      return;
+    }
+    long grown = Math.max((long) causalCallerCc.length * 2, need);
+    int n = (int) Math.min(grown, 1 << 28);
+    if (n < need) {
+      throw new IllegalStateException("causal stack capacity exceeded");
+    }
+    causalCallerCc = Arrays.copyOf(causalCallerCc, n);
+    causalProducerCc = Arrays.copyOf(causalProducerCc, n);
+    causalFrameRsp = Arrays.copyOf(causalFrameRsp, n);
+  }
+
+  private void appendCausal(long callerCc, long producerCc, int absRsp) {
+    int d = activeThunkUpdateDepth;
+    ensureCausalCapacity(d + 1);
+    causalCallerCc[d] = callerCc;
+    causalProducerCc[d] = producerCc;
+    causalFrameRsp[d] = absRsp;
+    activeThunkUpdateDepth = d + 1;
+    currentCostCenterId = producerCc;
+  }
+
+  /**
+   * Record one live {@code ThunkUpdate} frame at the current top of stack
+   * (Slice 3 claim path). Stores the forcing caller, the producer, and
+   * the frame's absolute post-push {@code rsp}, then points the fiber at
+   * the producer.
+   */
+  void pushCausalFrame(long callerCc, long producerCc) {
+    appendCausal(callerCc, producerCc, committedR + rsp);
+  }
+
+  /**
+   * Drop every causal entry whose frame is gone (frame {@code rsp} above
+   * the new absolute top), restoring {@code currentCostCenterId} from the
+   * deepest popped frame's caller. Entries with {@code frameRsp == newAbsRsp}
+   * name the still-live top frame and are kept. Called from every {@code
+   * rsp}-lowering path, so unwind/continuation/async-revert trajectories
+   * stay exact with no per-site bookkeeping.
+   */
+  void truncateCausalToRsp(int newAbsRsp) {
+    while (activeThunkUpdateDepth > 0
+        && causalFrameRsp[activeThunkUpdateDepth - 1] > newAbsRsp) {
+      activeThunkUpdateDepth--;
+      currentCostCenterId = causalCallerCc[activeThunkUpdateDepth];
+    }
+  }
+
+  /** Absolute {@code rsp} recorded for the top causal entry, or -1. */
+  int peekCausalFrameRsp() {
+    return activeThunkUpdateDepth == 0 ? -1 : causalFrameRsp[activeThunkUpdateDepth - 1];
+  }
+
+  /** Forcing caller of the top causal entry (or the current context). */
+  long peekCausalCallerCc() {
+    return activeThunkUpdateDepth == 0
+        ? currentCostCenterId
+        : causalCallerCc[activeThunkUpdateDepth - 1];
+  }
+
+  /** Producer of the top causal entry (or {@code 0L}). */
+  long peekCausalProducerCc() {
+    return activeThunkUpdateDepth == 0 ? 0L : causalProducerCc[activeThunkUpdateDepth - 1];
+  }
+
+  /** Forget all causal tracking state (fiber death / storage release). */
+  void clearCausal() {
+    activeThunkUpdateDepth = 0;
+    currentCostCenterId = 0L;
+  }
+
+  /**
+   * Capture the causal entries in {@code (loAbsRsp, hiAbsRsp]}. The slice
+   * stores absolute frame rsps plus the capture-time {@code baseAbsRsp}
+   * so {@link #restoreCausalSlice} can rebase it onto a new stack base.
+   */
+  CausalSlice captureCausalSlice(int loAbsRsp, int hiAbsRsp) {
+    int n = 0;
+    for (int i = 0; i < activeThunkUpdateDepth; i++) {
+      int r = causalFrameRsp[i];
+      if (r > loAbsRsp && r <= hiAbsRsp) {
+        n++;
+      }
+    }
+    long[] caller = new long[n];
+    long[] producer = new long[n];
+    int[] rsps = new int[n];
+    int k = 0;
+    for (int i = 0; i < activeThunkUpdateDepth; i++) {
+      int r = causalFrameRsp[i];
+      if (r > loAbsRsp && r <= hiAbsRsp) {
+        caller[k] = causalCallerCc[i];
+        producer[k] = causalProducerCc[i];
+        rsps[k] = r;
+        k++;
+      }
+    }
+    return new CausalSlice(caller, producer, rsps, loAbsRsp, currentCostCenterId);
+  }
+
+  /**
+   * Re-attach a slice captured by {@link #captureCausalSlice} onto the
+   * current stack whose matching base sits at {@code newBaseAbsRsp}
+   * (equal to the capture base for an identical re-push). Entry rsps are
+   * rebased by the base delta; {@code currentCostCenterId} is restored to
+   * the capture-time top context.
+   */
+  void restoreCausalSlice(CausalSlice s, int newBaseAbsRsp) {
+    if (s == null || s.size() == 0) {
+      return;
+    }
+    int delta = newBaseAbsRsp - s.baseAbsRsp;
+    ensureCausalCapacity(activeThunkUpdateDepth + s.size());
+    for (int k = 0; k < s.size(); k++) {
+      int d = activeThunkUpdateDepth;
+      causalCallerCc[d] = s.callerCc[k];
+      causalProducerCc[d] = s.producerCc[k];
+      causalFrameRsp[d] = s.frameRsp[k] + delta;
+      activeThunkUpdateDepth = d + 1;
+    }
+    currentCostCenterId = s.topCurrent;
+  }
+
+  /**
+   * Re-attach causal edges for a restored raw slice (flat continuation
+   * resume). Walks the slice top-down by {@code refSlots} geometry —
+   * every {@code ThunkUpdate} frame's updatee slot names its producer —
+   * then appends bottom-up so caller chains nest, starting from the
+   * current context. Slices without update frames (every real capture:
+   * the capture barrier rejects them) return without touching anything.
+   */
+  void attachCausalForRestoredSlice(Object[] rsSlice, int baseAbsRsp) {
+    if (!CausalJfrTelemetry.isEnabled() || rsSlice == null || rsSlice.length == 0) {
+      return;
+    }
+    int i = rsSlice.length - 1;
+    int found = 0;
+    while (i >= 0) {
+      if (!(rsSlice[i] instanceof Info info)) {
+        return;
+      }
+      if (info == ThunkUpdate.frame()) {
+        found++;
+      }
+      int step = info.refSlots + 1;
+      if (step <= 0 || step > i + 1) {
+        return;
+      }
+      i -= step;
+    }
+    if (found == 0) {
+      return;
+    }
+    int[] absRsps = new int[found];
+    long[] producers = new long[found];
+    int idx = found - 1;
+    i = rsSlice.length - 1;
+    while (i >= 0 && idx >= 0) {
+      Info info = (Info) rsSlice[i];
+      int step = info.refSlots + 1;
+      if (info == ThunkUpdate.frame()) {
+        Object updatee = info.refSlots > 0 ? rsSlice[i - info.refSlots] : null;
+        long id = 0L;
+        if (updatee instanceof Thunk thunk && thunk.info != null) {
+          id = thunk.info.lexicalCostCenterId;
+          CausalJfrTelemetry.noteInfo(thunk.info);
+        }
+        producers[idx] = id;
+        absRsps[idx] = baseAbsRsp + i + 1;
+        idx--;
+      }
+      i -= step;
+    }
+    if (idx >= 0) {
+      return;
+    }
+    long caller = currentCostCenterId;
+    for (int k = 0; k < found; k++) {
+      appendCausal(caller, producers[k], absRsps[k]);
+      caller = producers[k];
+    }
   }
 
   /**
@@ -2388,6 +2645,7 @@ public final class Fiber implements Stack {
     }
     clearRefs(rs, rsp - n, rsp);
     rsp -= n;
+    truncateCausalToRsp(committedR + rsp);
   }
 
   /**
@@ -2421,6 +2679,7 @@ public final class Fiber implements Stack {
       rsp -= refs;
     }
     wsp -= words;
+    truncateCausalToRsp(committedR + rsp);
   }
 
   ApStack.FrameSnap snapAndPop(Info info) {
@@ -2453,6 +2712,7 @@ public final class Fiber implements Stack {
       System.arraycopy(ws, wsp - words, wordCopy, 0, words);
       wsp -= words;
     }
+    truncateCausalToRsp(committedR + rsp);
     return ApStack.FrameSnap.adopt(info, wordCopy, refCopy);
   }
 

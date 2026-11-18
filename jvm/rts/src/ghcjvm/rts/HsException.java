@@ -10,6 +10,15 @@ package ghcjvm.rts;
  */
 public final class HsException {
   public static final String STACK_OVERFLOW = "stackOverflow";
+  /**
+   * Deterministic space-leak abort (Slice 3 causal laziness oracle): raised
+   * by {@link CausalJfrTelemetry} when a fiber's live {@code ThunkUpdate}
+   * nesting exceeds the configured {@code maxAllowedThunkDepth}. The
+   * payload is the offending producer's resolved symbol string. Catchable
+   * by {@code catch#} like any synchronous exception; the over-limit claim
+   * is reverted before the raise, so no wedged blackhole remains.
+   */
+  public static final String SPACE_LEAK = "spaceLeak";
   public static final String USER = "user";
   /**
    * Close/shutdown outcome for a fiber parked on TimerService or NioWait when

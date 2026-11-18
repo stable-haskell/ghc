@@ -199,6 +199,11 @@ public final class ApStack {
           f.pushR(r);
         }
         f.pushInfo(snap.info);
+        // Slice 3: re-attach the causal edge when a restored frame is a
+        // live update (the updatee slot names its producer; the resuming
+        // context is the caller). Pure-resume slices never hit this.
+        CausalJfrTelemetry.onFrameRestored(
+            f, snap.info, snap.refs.length == 0 ? null : snap.refs[0]);
       }
       return Abi.RETURN;
     }

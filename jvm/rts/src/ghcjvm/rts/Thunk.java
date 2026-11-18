@@ -1288,6 +1288,7 @@ public sealed class Thunk implements Blocker
         }
         f.pushR(this);
         f.pushInfo(ThunkUpdate.frame());
+        CausalJfrTelemetry.onManualUpdatePush(f, this);
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1350,6 +1351,7 @@ public sealed class Thunk implements Blocker
         }
         f.pushR(sel);
         f.pushInfo(ThunkUpdate.frame());
+        CausalJfrTelemetry.onManualUpdatePush(f, sel);
         f.r[0] = ft;
         return Abi.ENTER;
       }
@@ -2613,6 +2615,7 @@ public sealed class Thunk implements Blocker
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
+    CausalJfrTelemetry.onManualUpdatePush(f, this);
     f.r[0] = null;
   }
 
@@ -3176,6 +3179,10 @@ public sealed class Thunk implements Blocker
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
+    int causal = CausalJfrTelemetry.onThunkClaim(f, this);
+    if (causal != Abi.CONTINUE) {
+      return causal;
+    }
     loadEnv(f);
     f.next = info;
     return Abi.CONTINUE;
@@ -3338,6 +3345,7 @@ public sealed class Thunk implements Blocker
       }
       f.pushR(this);
       f.pushInfo(ThunkUpdate.frame());
+      CausalJfrTelemetry.onManualUpdatePush(f, this);
       f.next = ap.entry();
       f.r[0] = null;
       return Abi.CONTINUE;
