@@ -242,6 +242,8 @@ public final class CharBuilderSinkPass implements JstgPass {
   private List<PendingSink> pendingSinks;
   /** Dynamic prefix-match worker, minted once per module (see below). */
   private Ident eqTakeWorker;
+  /** Monomorphic dropWhile-elem workers, keyed by predicate binding key. */
+  private Map<String, Ident> dropWhileWorkers;
   /** Module-top-level worker binds appended as one trailing group. */
   private List<Bind> pendingTopWorkers;
   /** Owning document identity: synthesized top-level workers need global idents. */
@@ -314,6 +316,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     sinkKeys = new LinkedHashSet<>(persistentSinks);
     pendingSinks = new ArrayList<>();
     eqTakeWorker = null;
+    dropWhileWorkers = new LinkedHashMap<>();
     pendingTopWorkers = new ArrayList<>();
     int groupIdx = 0;
     for (Item item : doc.bindings()) {
@@ -567,7 +570,7 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   // ------------------------------------------------------------ rule: assoc
   private Expr tryAssocLet(OptCtx ctx, LetE l) {
-    if (l.rec()) {
+    if (l.rec() || l.noEscape()) {
       return null;
     }
     for (Bind t : l.binds()) {
@@ -1610,7 +1613,7 @@ public final class CharBuilderSinkPass implements JstgPass {
   // is immediately visible to {@code builder-sink} in the next rewrite
   // pass.
   private Expr tryConsAppendLet(OptCtx ctx, LetE l) {
-    if (l.rec() || consColon == null) {
+    if (l.rec() || l.noEscape() || consColon == null) {
       return null;
     }
     for (Bind c : l.binds()) {
@@ -1990,15 +1993,23 @@ public final class CharBuilderSinkPass implements JstgPass {
    * duplicates, no top-level or external entries).
    */
   private List<Ident> repairedFree(Closure cl, Expr nb, String droppedKey) {
+    Set<String> formalKeys = new LinkedHashSet<>();
+    for (Binder a : cl.args()) {
+      formalKeys.add(a.id().key());
+    }
     LinkedHashSet<String> seen = new LinkedHashSet<>();
     List<Ident> out = new ArrayList<>();
     for (Ident id : cl.free()) {
-      if ((droppedKey == null || !id.key().equals(droppedKey)) && seen.add(id.key())) {
+      if (!formalKeys.contains(id.key())
+          && (droppedKey == null || !id.key().equals(droppedKey))
+          && seen.add(id.key())) {
         out.add(id);
       }
     }
     for (Ident id : captureFor(freeIdents(nb))) {
-      if ((droppedKey == null || !id.key().equals(droppedKey)) && seen.add(id.key())) {
+      if (!formalKeys.contains(id.key())
+          && (droppedKey == null || !id.key().equals(droppedKey))
+          && seen.add(id.key())) {
         out.add(id);
       }
     }
@@ -2086,7 +2097,7 @@ public final class CharBuilderSinkPass implements JstgPass {
 
   // --------------------------------------------- rule: builder-sink (let)
   private Expr trySinkLet(OptCtx ctx, LetE l, Set<String> nilVars) {
-    if (l.rec()) {
+    if (l.rec() || l.noEscape()) {
       return null;
     }
     for (Bind h : l.binds()) {
@@ -2650,7 +2661,29 @@ public final class CharBuilderSinkPass implements JstgPass {
    */
   private Expr pushTail(Expr r, Ident tail, Ident appendFun, String fKey,
       int arity, Ident sink) {
+    return pushTail(r, tail, appendFun, fKey, arity, sink, Map.of());
+  }
+
+  private Expr pushTail(Expr r, Ident tail, Ident appendFun, String fKey,
+      int arity, Ident sink, Map<String, Integer> noEscapeArity) {
     if (r instanceof App a) {
+      Integer joinArity = noEscapeArity.get(a.fun().key());
+      if (joinArity != null) {
+        if (a.args().size() != joinArity) {
+          return null;
+        }
+        for (Arg fa : a.args()) {
+          if (fa instanceof VarArg v && noEscapeArity.containsKey(v.id().key())) {
+            return null;
+          }
+        }
+        return a;
+      }
+      for (Arg fa : a.args()) {
+        if (fa instanceof VarArg v && noEscapeArity.containsKey(v.id().key())) {
+          return null;
+        }
+      }
       if (a.args().isEmpty()) {
         // A bare variable return is a nullary application in JSTG.
         if (isNilRef(a.fun().key())) {
@@ -2828,6 +2861,11 @@ public final class CharBuilderSinkPass implements JstgPass {
           || c.args().size() != 2 || !(c.args().get(1) instanceof VarArg tl)) {
         return null;
       }
+      for (Arg ca : c.args()) {
+        if (ca instanceof VarArg v && noEscapeArity.containsKey(v.id().key())) {
+          return null;
+        }
+      }
       if (isNilRef(tl.id().key())) {
         return new ConE(c.con(),
             List.of(c.args().get(0), new VarArg(tail)), c.argReps());
@@ -2844,9 +2882,19 @@ public final class CharBuilderSinkPass implements JstgPass {
       return new LetE(false, false, List.of(wb), inner);
     }
     if (r instanceof CaseE c) {
+      String cbKey = c.binder().id().key();
+      if (cbKey.equals(tail.key()) || cbKey.equals(fKey) || noEscapeArity.containsKey(cbKey)) {
+        return null;
+      }
       List<Alt> alts = new ArrayList<>();
       for (Alt a : c.alts()) {
-        Expr pr = pushTail(a.rhs(), tail, appendFun, fKey, arity, sink);
+        for (Binder bd : a.binders()) {
+          String bdk = bd.id().key();
+          if (bdk.equals(tail.key()) || bdk.equals(fKey) || noEscapeArity.containsKey(bdk)) {
+            return null;
+          }
+        }
+        Expr pr = pushTail(a.rhs(), tail, appendFun, fKey, arity, sink, noEscapeArity);
         if (pr == null) {
           return null;
         }
@@ -2856,11 +2904,60 @@ public final class CharBuilderSinkPass implements JstgPass {
       return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
     }
     if (r instanceof LetE l) {
+      if (l.noEscape()) {
+        Map<String, Integer> bodyNoEscape = new LinkedHashMap<>(noEscapeArity);
+        for (Bind jb : l.binds()) {
+          String jbk = jb.binder().id().key();
+          if (jbk.equals(tail.key()) || jbk.equals(fKey) || noEscapeArity.containsKey(jbk)) {
+            return null;
+          }
+          if (!(jb.rhs() instanceof Closure jc) || !"jumped-to".equals(jc.update())) {
+            return null;
+          }
+          for (Binder p : jc.args()) {
+            String pk = p.id().key();
+            if (pk.equals(tail.key()) || pk.equals(fKey) || noEscapeArity.containsKey(pk)) {
+              return null;
+            }
+          }
+          bodyNoEscape.put(jbk, jc.args().size());
+        }
+        Map<String, Integer> rhsNoEscape = l.rec() ? bodyNoEscape : noEscapeArity;
+        List<Bind> newBinds = new ArrayList<>(l.binds().size());
+        for (Bind jb : l.binds()) {
+          Closure jc = (Closure) jb.rhs();
+          for (Binder p : jc.args()) {
+            if (rhsNoEscape.containsKey(p.id().key())) {
+              return null;
+            }
+          }
+          Expr pjb = pushTail(jc.body(), tail, appendFun, fKey, arity, sink, rhsNoEscape);
+          if (pjb == null) {
+            return null;
+          }
+          List<Ident> jFree = new ArrayList<>(jc.free());
+          jFree.add(tail);
+          newBinds.add(new Bind(jb.binder(),
+              new Closure(jc.update(), jc.ccs(), captureFor(jFree), jc.args(), pjb,
+                  jc.typeReps(), jc.deadEnd())));
+        }
+        Expr pb = pushTail(l.body(), tail, appendFun, fKey, arity, sink, bodyNoEscape);
+        if (pb == null) {
+          return null;
+        }
+        return new LetE(true, l.rec(), List.copyOf(newBinds), pb);
+      }
+      for (Bind sb : l.binds()) {
+        String sbk = sb.binder().id().key();
+        if (sbk.equals(tail.key()) || sbk.equals(fKey) || noEscapeArity.containsKey(sbk)) {
+          return null;
+        }
+      }
       Expr rec = tryPushTailConsRec(l, tail, fKey, arity, sink);
       if (rec != null) {
         return rec;
       }
-      Expr pb = pushTail(l.body(), tail, appendFun, fKey, arity, sink);
+      Expr pb = pushTail(l.body(), tail, appendFun, fKey, arity, sink, noEscapeArity);
       if (pb == null) {
         return null;
       }
@@ -2874,7 +2971,7 @@ public final class CharBuilderSinkPass implements JstgPass {
       return deepSinkLets(rebuilt, tail, appendFun);
     }
     if (r instanceof TickE t) {
-      Expr pb = pushTail(t.body(), tail, appendFun, fKey, arity, sink);
+      Expr pb = pushTail(t.body(), tail, appendFun, fKey, arity, sink, noEscapeArity);
       if (pb == null) {
         return null;
       }
@@ -3008,6 +3105,9 @@ public final class CharBuilderSinkPass implements JstgPass {
    * {@code tail} on the path, unsinkable {@code g}).
    */
   private Expr deepSinkLets(LetE l, Ident tail, Ident appendFun) {
+    if (l.noEscape()) {
+      return l;
+    }
     List<Bind> binds = new ArrayList<>(l.binds());
     for (Bind sb : binds) {
       if (sb.binder().id().key().equals(tail.key())) {
@@ -3331,7 +3431,7 @@ public final class CharBuilderSinkPass implements JstgPass {
   private TailThunk findTailThunk(Expr e, String vKey, Ident tail, Ident appendFun,
       boolean allowBindBody, List<Step> path, Set<String> binders) {
     if (e instanceof LetE l) {
-      if (!l.rec() && l.binds().size() == 1) {
+      if (!l.rec() && !l.noEscape() && l.binds().size() == 1) {
         Bind w = l.binds().get(0);
         if (w.rhs() instanceof Closure wc && wc.args().isEmpty()
             && wc.body() instanceof App ua && isAppendFun(ua) && ua.args().size() == 2
@@ -3344,7 +3444,7 @@ public final class CharBuilderSinkPass implements JstgPass {
               Set.copyOf(binders));
         }
       }
-      if (allowBindBody && !l.rec()) {
+      if (allowBindBody && !l.rec() && !l.noEscape()) {
         for (int bi = 0; bi < l.binds().size(); bi++) {
           Bind b = l.binds().get(bi);
           if (b.rhs() instanceof Closure bc && isTransparentThunk(bc)) {
@@ -3625,6 +3725,19 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     External e = exts.get(a.fun().key());
     return e != null && e.arity() == 3;
+  }
+
+  private boolean isDropWhileFun(App a) {
+    if (a.args().size() != 2 || !"dropWhile".equals(a.fun().name())) {
+      return false;
+    }
+    External e = exts.get(a.fun().key());
+    if (e == null || e.arity() != 2) {
+      return false;
+    }
+    String mod = e.id().module();
+    return "GHC.Internal.List".equals(mod) || "GHC.List".equals(mod)
+        || "Data.OldList".equals(mod);
   }
 
   /** The compiler-known character-equality dictionary (imported, never local). */
@@ -4200,10 +4313,81 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   // ------------------------------------------------------- rules: app sites
+  private Expr tryDropWhileElemStatic(OptCtx ctx, App a) {
+    if (!isDropWhileFun(a)) {
+      return null;
+    }
+    if (!(a.args().get(0) instanceof VarArg predArg)
+        || !(a.args().get(1) instanceof VarArg listArg)) {
+      return null;
+    }
+    if (consColon == null || consNilCon == null || conCharU == null
+        || tyList == null || tyChar == null) {
+      return null;
+    }
+    String predKey = predArg.id().key();
+    Ident existing = dropWhileWorkers.get(predKey);
+    if (existing != null) {
+      ctx.recordMatch(NAME, "dropwhile-elem-static");
+      ctx.recordRewrite(NAME, "dropwhile-elem-static");
+      return new App(existing, List.of(listArg));
+    }
+    Bind pb = topBinds.get(predKey);
+    if (pb == null || !(pb.rhs() instanceof Closure pc)
+        || !pc.free().isEmpty() || pc.args().size() != 1) {
+      return null;
+    }
+    Binder param = pc.args().get(0);
+    if (param.reps() == null || !param.reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    if (!(pc.body() instanceof App elemApp) || !isElemFun(elemApp)
+        || !isCharEqDict(elemApp.args().get(0))
+        || !(elemApp.args().get(1) instanceof VarArg elemX)
+        || !elemX.id().key().equals(param.id().key())) {
+      return null;
+    }
+    byte[] bytes = resolveStaticBytes(elemApp.args().get(2));
+    if (bytes == null || bytes.length > MAX_UNROLL) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "dropwhile-elem-static");
+    Ident worker = freshTop("cbs_dropWhile");
+    Ident s = freshLocal("cbs_dwS");
+    Ident wList = freshLocal("cbs_dwW");
+    Ident c = freshLocal("cbs_dwC");
+    Ident cs = freshLocal("cbs_dwCs");
+    Expr hit = new App(worker, List.of(new VarArg(cs)));
+    Expr miss = new App(wList, List.of());
+    Expr elemBranch = buildElemTest(c, bytes, hit, miss);
+    Expr body = new CaseE(
+        new App(s, List.of()),
+        new Binder(wList, List.of(Rep.LIFTED), false),
+        algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(),
+                new ConE(consNilCon, List.of(), List.of())),
+            new Alt("data", consColon, null,
+                List.of(new Binder(c, List.of(Rep.LIFTED), false),
+                    new Binder(cs, List.of(Rep.LIFTED), false)),
+                elemBranch)));
+    Closure cl = new Closure("reentrant", "current", List.of(),
+        List.of(new Binder(s, List.of(Rep.LIFTED), false)), body,
+        List.of(Rep.LIFTED), false);
+    pendingTopWorkers.add(new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
+    dropWhileWorkers.put(predKey, worker);
+    ctx.recordRewrite(NAME, "dropwhile-elem-static");
+    return new App(worker, List.of(listArg));
+  }
+
   private Expr tryAppRules(OptCtx ctx, App a, Set<String> nilVars) {
     Expr elem = tryElemStatic(ctx, a);
     if (elem != null) {
       return elem;
+    }
+    Expr dw = tryDropWhileElemStatic(ctx, a);
+    if (dw != null) {
+      return dw;
     }
     if (isAppendFun(a) && a.args().size() == 2
         && a.args().get(0) instanceof VarArg && a.args().get(1) instanceof VarArg) {

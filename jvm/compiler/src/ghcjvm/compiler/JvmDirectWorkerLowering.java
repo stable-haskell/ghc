@@ -208,7 +208,13 @@ final class JvmDirectWorkerLowering {
    * module compile.
    */
   static Rep litLane(Lit l) {
-    if (l == null || !"number".equals(l.kind())) {
+    if (l == null) {
+      return null;
+    }
+    if ("char".equals(l.kind())) {
+      return Rep.WORD;
+    }
+    if (!"number".equals(l.kind())) {
       return null;
     }
     String t = l.type();
@@ -2558,14 +2564,26 @@ final class JvmDirectWorkerLowering {
     }
 
     Long litWord(Lit l) {
+      if (l == null) {
+        return null;
+      }
+      if ("char".equals(l.kind())) {
+        try {
+          return Long.parseLong(l.value());
+        } catch (NumberFormatException e) {
+          return null;
+        }
+      }
       if (!"number".equals(l.kind())) {
         return null;
       }
       try {
-        if ("int".equals(l.type())) {
+        if ("int".equals(l.type()) || "int8".equals(l.type()) || "int16".equals(l.type())
+            || "int32".equals(l.type()) || "int64".equals(l.type())) {
           return Long.parseLong(l.value());
         }
-        if ("word".equals(l.type())) {
+        if ("word".equals(l.type()) || "word8".equals(l.type()) || "word16".equals(l.type())
+            || "word32".equals(l.type()) || "word64".equals(l.type())) {
           return Long.parseUnsignedLong(l.value());
         }
       } catch (NumberFormatException e) {
@@ -2574,28 +2592,26 @@ final class JvmDirectWorkerLowering {
       return null;
     }
 
+    Rep nullaryOrStaticRefLane(Ident id) {
+      List<Rep> fields = conFields.apply(id.key());
+      String conKey = conKeyOrNull(id);
+      if (fields == null && conKey != null) {
+        fields = conFields.apply(conKey);
+      }
+      if (fields != null && fields.isEmpty() && !isTupleCon.test(id.key())
+          && (conKey == null || !isTupleCon.test(conKey))) {
+        return Rep.LIFTED;
+      }
+      return topDataLane(resolve(id.key()));
+    }
+
     Rep argRep(Arg a, Map<String, Rep> scope) {
       if (a instanceof VarArg va) {
         Rep s = scope.get(va.id().key());
         if (s != null) {
           return s;
         }
-        // W24d: a nullary data constructor reference (e.g. `[]` as a
-        // constructor field) rides the reference lane: the emitter
-        // materializes it from the linker's canonical slot
-        // (sharedNullaryIndex), exactly like the eager allocate path, so
-        // no thunk or cell is ever read. Constructor references surface
-        // as binding keys, so probe the constructor identity too.
-        List<Rep> fields = conFields.apply(va.id().key());
-        String conKey = conKeyOrNull(va.id());
-        if (fields == null && conKey != null) {
-          fields = conFields.apply(conKey);
-        }
-        if (fields != null && fields.isEmpty() && !isTupleCon.test(va.id().key())
-            && (conKey == null || !isTupleCon.test(conKey))) {
-          return Rep.LIFTED;
-        }
-        return topDataLane(resolve(va.id().key()));
+        return nullaryOrStaticRefLane(va.id());
       }
       if (a instanceof LitArg la) {
         return litLane(la.lit());
@@ -2739,8 +2755,14 @@ final class JvmDirectWorkerLowering {
         }
         return laneOf(l.body(), inner);
       }
-      if (e instanceof App app && app.args().isEmpty() && scope.containsKey(app.fun().key())) {
-        return scope.get(app.fun().key());
+      if (e instanceof App app && app.args().isEmpty()) {
+        if (scope.containsKey(app.fun().key())) {
+          return scope.get(app.fun().key());
+        }
+        Rep sr = nullaryOrStaticRefLane(app.fun());
+        if (sr != null) {
+          return sr;
+        }
       }
       // W31: an admitted higher-order site carries the node's declared
       // result lane (M2: the claimed lane is direction-checked against the
@@ -3157,6 +3179,9 @@ final class JvmDirectWorkerLowering {
           System.err.println("W24WHY app " + key + " scope-hit empty=" + app.args().isEmpty());
         }
         return app.args().isEmpty();
+      }
+      if (app.args().isEmpty() && nullaryOrStaticRefLane(app.fun()) != null) {
+        return true;
       }
       Closure tc = all.get(key);
       if (tc == null) {
@@ -4095,32 +4120,32 @@ final class JvmDirectWorkerLowering {
       return m.alloc(rep.isRef());
     }
 
+    boolean tryLoadStaticOrNullaryRef(Ident id) {
+      Integer idx = ctx.sharedNullaryIndex(ctx.resolveKey(id.key()));
+      String conKey = conKeyOrNull(id);
+      if (idx == null && conKey != null) {
+        idx = ctx.sharedNullaryIndex(conKey);
+      }
+      if (idx == null) {
+        idx = ctx.staticClosureIndex(ctx.resolveKey(id.key()));
+      }
+      if (idx == null) {
+        return false;
+      }
+      m.cb.aload(0);
+      m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
+      m.cb.ldc(idx);
+      m.cb.aaload();
+      return true;
+    }
+
     void loadArg(Arg a) throws Codegen.Failure {
       if (a instanceof VarArg va) {
         Codegen.Local l = env.get(va.id().key());
         if (l == null) {
-          // W24d: a nullary data constructor reference (e.g. `[]` as a
-          // constructor field) reuses the linker's canonical slot
-          // (sharedNullaryIndex, mirroring the eager allocate fast path);
-          // a same-module top-level data closure (floated literal or CAF)
-          // rides the module statics slot instead. Either way the reference
-          // lane carries object identity, never a thunk cell. Constructor
-          // references surface as binding keys, so probe both identities.
-          Integer idx = ctx.sharedNullaryIndex(ctx.resolveKey(va.id().key()));
-          String conKey = conKeyOrNull(va.id());
-          if (idx == null && conKey != null) {
-            idx = ctx.sharedNullaryIndex(conKey);
-          }
-          if (idx == null) {
-            idx = ctx.staticClosureIndex(ctx.resolveKey(va.id().key()));
-          }
-          if (idx == null) {
+          if (!tryLoadStaticOrNullaryRef(va.id())) {
             throw new Codegen.Failure("jvmDirect: local " + va.id() + " is not in scope");
           }
-          m.cb.aload(0);
-          m.cb.getfield(ctx.thisClass(), "statics", Codegen.CD_OBJECT_ARR);
-          m.cb.ldc(idx);
-          m.cb.aaload();
           return;
         }
         loadLocal(l);
@@ -4132,6 +4157,13 @@ final class JvmDirectWorkerLowering {
     }
 
     static long litWord(Lit l) throws Codegen.Failure {
+      if ("char".equals(l.kind())) {
+        try {
+          return Long.parseLong(l.value());
+        } catch (NumberFormatException e) {
+          throw new Codegen.Failure("jvmDirect: bad char literal " + l.value());
+        }
+      }
       if (!"number".equals(l.kind())) {
         throw new Codegen.Failure("jvmDirect: literal kind " + l.kind());
       }
@@ -4206,6 +4238,11 @@ final class JvmDirectWorkerLowering {
           }
           return;
         }
+        if (tryLoadStaticOrNullaryRef(app.fun())) {
+          m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+          peekOrAbort();
+          return;
+        }
         callValue(app);
         return;
       }
@@ -4259,6 +4296,10 @@ final class JvmDirectWorkerLowering {
         Codegen.Local l = env.get(app.fun().key());
         if (l != null) {
           loadLocal(l);
+          returnResult();
+          return;
+        }
+        if (!rec.wordResult() && tryLoadStaticOrNullaryRef(app.fun())) {
           returnResult();
           return;
         }

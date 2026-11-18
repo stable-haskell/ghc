@@ -154,6 +154,8 @@ public final class Wave28ECharBuilderSinkCheck {
         + ctxJson.statsFor("char-builder-sink").counters());
     check(jsonRewrote > 0, "w28e.json-fires");
     check(counterOf(ctxJson, "elem-static") >= 1, "w28e.json-elem-static-ge1");
+    check(counterOf(ctxJson, "dropwhile-elem-static") >= 4,
+        "w28e.json-dropwhile-elem-static-ge4");
   }
 
   private static int countExprPlus(Expr e) {
@@ -765,6 +767,7 @@ public final class Wave28ECharBuilderSinkCheck {
     check(Files.isRegularFile(postJar) && Files.size(postJar) > 0, "w28e.post-jar-built");
     byte[] preBytes = Files.readAllBytes(preJar);
     byte[] postBytes = Files.readAllBytes(postJar);
+    verifyJsonCharLiteralWorkers(work, postJson);
     List<Case> cases = List.of(
         new Case("w28eAssoc", 0, 6), new Case("w28eAssoc", 7, 13),
         new Case("w28eNilL", 0, 2), new Case("w28eNilR", 0, 2),
@@ -839,6 +842,109 @@ public final class Wave28ECharBuilderSinkCheck {
     }
     System.out.println("info w28e.alloc-total pre=" + totalPre + " post=" + totalPost);
     check(totalPost < totalPre, "w28e.alloc-total-reduced");
+  }
+
+  private static void verifyJsonCharLiteralWorkers(Path work, Path postJson) throws Exception {
+    Doc jsonOpt = JstgOpt.run(
+        Reader.read(Files.readAllBytes(JSON_JSON)), "default", new OptCtx(true, 4));
+    Path jsonOptPath = work.resolve("Jstg.Json.opt.jstg.json");
+    Files.writeString(jsonOptPath, Writer.write(jsonOpt));
+
+    // Add a pureSig (unboxed Word# -> Int#) char-literal helper + caller to
+    // postJson's Doc to verify PureWorkerLowering emits $pure on "char" lits.
+    Doc postDoc = Reader.read(Files.readAllBytes(postJson));
+    Ident pureFn = topMain("w28ePureCharClassify");
+    Ident pureCaller = topMain("w28ePureCharEntry");
+    Ident chParam = lid("w28ePch");
+    Ident chCaseW = lid("w28ePcw");
+    Ident eqW = lid("w28ePeq");
+    Lit spaceLit = new Lit("char", null, "32", null, null, null, null, null);
+    Lit bangLit = new Lit("char", null, "33", null, null, null, null, null);
+    Expr pureBody = new CaseE(
+        new App(chParam, List.of()),
+        new Binder(chCaseW, List.of(Rep.WORD), false),
+        new AltType("prim", 0, null, Rep.WORD),
+        List.of(
+            new Alt("lit", null, spaceLit, List.of(),
+                new Jstg.LitE(intLit("10"))),
+            new Alt("default", null, null, List.of(),
+                new CaseE(
+                    new OpE(primop("eqChar#"),
+                        List.of(new VarArg(chCaseW), new LitArg(bangLit)), INT1, null),
+                    new Binder(eqW, INT1, false), primAlt(),
+                    List.of(
+                        new Alt("lit", null, intLit("1"), List.of(),
+                            new Jstg.LitE(intLit("20"))),
+                        new Alt("default", null, null, List.of(),
+                            new Jstg.LitE(intLit("0"))))))));
+    Bind pureB = new Bind(new Binder(pureFn, INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(chParam, List.of(Rep.WORD), false)),
+            pureBody, INT1, false));
+    Ident callerArg = lid("w28eParg");
+    Ident callerChr = lid("w28ePchr");
+    Bind pureCallerB = new Bind(new Binder(pureCaller, INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(callerArg, INT1, false)),
+            new CaseE(
+                new OpE(primop("chr#"), List.of(new VarArg(callerArg)),
+                    List.of(Rep.WORD), null),
+                new Binder(callerChr, List.of(Rep.WORD), false),
+                new AltType("prim", 0, null, Rep.WORD),
+                List.of(new Alt("default", null, null, List.of(),
+                    new App(pureFn, List.of(new VarArg(callerChr)))))),
+            INT1, false));
+    List<Item> augItems = new ArrayList<>(postDoc.bindings());
+    augItems.add(new BindGroup(false, List.of(pureB)));
+    augItems.add(new BindGroup(false, List.of(pureCallerB)));
+    Doc postWithPure = new Doc(postDoc.unit(), postDoc.module(), postDoc.requires(),
+        List.copyOf(augItems), postDoc.constructors(), postDoc.tycons(),
+        postDoc.externals(), postDoc.iface());
+    Path postWithPurePath = work.resolve("Main.purechar.jstg.json");
+    Files.writeString(postWithPurePath, Writer.write(postWithPure));
+
+    Path optRaw = work.resolve("opt-json.raw.jar");
+    compileWithMain(
+        optRaw, List.of(BOOT_DOCS, CLOSURE_DOCS),
+        List.of(postWithPurePath, jsonOptPath, HARNESS_JSON));
+    int jvmDirectMethods = 0;
+    int pureMethods = 0;
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(optRaw.toFile())) {
+      var en = jf.entries();
+      while (en.hasMoreElements()) {
+        var e = en.nextElement();
+        if (!e.isDirectory() && e.getName().endsWith(".class")) {
+          byte[] bytes;
+          try (var in = jf.getInputStream(e)) {
+            bytes = in.readAllBytes();
+          }
+          var cm = java.lang.classfile.ClassFile.of().parse(bytes);
+          for (var m : cm.methods()) {
+            String mn = m.methodName().stringValue();
+            if (e.getName().contains("Json") && mn.contains("$jvmDirect")) {
+              jvmDirectMethods++;
+            }
+            if (mn.contains("$pure")) {
+              pureMethods++;
+            }
+          }
+        }
+      }
+    }
+    System.out.println("info w28e.json-workers jvmDirect=" + jvmDirectMethods
+        + " pure=" + pureMethods);
+    check(jvmDirectMethods >= 4, "w28e.json-charlit-jvmDirect-ge4");
+    check(pureMethods >= 1, "w28e.charlit-pure-ge1");
+
+    Path optMerged = work.resolve("opt-json.jar");
+    mergeProgramJar(optMerged, optRaw, null, BOOT_ARCHIVE);
+    byte[] optBytes = Files.readAllBytes(optMerged);
+    check(runEntry(prepareBench(optBytes, "w28ePureCharEntry"), 32L) == 10L,
+        "w28e.exec-pure-char-space");
+    check(runEntry(prepareBench(optBytes, "w28ePureCharEntry"), 33L) == 20L,
+        "w28e.exec-pure-char-bang");
+    check(runEntry(prepareBench(optBytes, "w28ePureCharEntry"), 65L) == 0L,
+        "w28e.exec-pure-char-other");
   }
 
   private static String runStrict(BenchHandle h, long n) {
@@ -1041,6 +1147,120 @@ public final class Wave28ECharBuilderSinkCheck {
     gate3RecursiveTail(pre);
     gate3TopLevelTailAndShadowing(pre);
     gate3IntercalateMismatchSep(pre);
+    gate3LetNoEscapeJoinSink(pre);
+  }
+
+  // Regression for NoFib real/grep: a builder body containing a recursive
+  // let-no-escape ("jumped-to") join $j#0 must push the tail into the join
+  // body and keep App($j#0, args) as a direct tail jump — NEVER wrapping
+  // $j#0 inside a heap Closure (which Admission refuses as out-of-scope).
+  private static void gate3LetNoEscapeJoinSink(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident charCon = findCon(pre, "C#", 1).id();
+    Ident joinBuild = topMain("w28eJoinBuild");
+    Ident cA = topMain("w28eJoinChA");
+    Bind cAB = new Bind(new Binder(cA, LIFTED1, false),
+        new ConRhs("none", charCon,
+            List.of(new LitArg(new Lit("char", null, "65", null, null, null, null, null))),
+            List.of()));
+
+    Ident xs = lid("w28eJxs");
+    Ident jFun = lid("w28eJ0");
+    Ident jy = lid("w28eJy");
+    Ident jw = lid("w28eJw");
+    Ident jh = lid("w28eJh");
+    Ident jt = lid("w28eJt");
+    // $j#0(jy) = case jy of { [] -> []; (jh : jt) -> $j#0(jt) }
+    Expr joinBody = new CaseE(new App(jy, List.of()), new Binder(jw, LIFTED1, false), cx.algList(),
+        List.of(
+            new Alt("data", cx.nilCon(), null, List.of(),
+                new ConE(cx.nilCon(), List.of(), List.of())),
+            new Alt("data", cx.colon(), null,
+                List.of(new Binder(jh, LIFTED1, false), new Binder(jt, LIFTED1, false)),
+                new App(jFun, List.of(new VarArg(jt))))));
+    Bind joinBind = new Bind(new Binder(jFun, LIFTED1, false),
+        new Closure("jumped-to", "current", List.of(jFun),
+            List.of(new Binder(jy, LIFTED1, false)), joinBody, LIFTED1, false));
+
+    Ident w0 = lid("w28eJw0");
+    Ident h0 = lid("w28eJh0");
+    Ident t0 = lid("w28eJt0");
+    // joinBuild(xs) = let-no-escape rec { $j#0(jy) = ... } in
+    //   case xs of { [] -> 'A' : []; (h0 : t0) -> $j#0(t0) }
+    Expr builderBody = new LetE(true, true, List.of(joinBind),
+        new CaseE(new App(xs, List.of()), new Binder(w0, LIFTED1, false), cx.algList(),
+            List.of(
+                new Alt("data", cx.nilCon(), null, List.of(),
+                    new ConE(cx.colon(), List.of(new VarArg(cA), new VarArg(cx.nilExt())),
+                        List.of())),
+                new Alt("data", cx.colon(), null,
+                    List.of(new Binder(h0, LIFTED1, false), new Binder(t0, LIFTED1, false)),
+                    new App(jFun, List.of(new VarArg(t0)))))));
+    Bind joinBuildB = new Bind(new Binder(joinBuild, LIFTED1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(xs, LIFTED1, false)), builderBody, LIFTED1, false));
+
+    Ident inXs = lid("w28eJinXs");
+    Ident inTt = lid("w28eJinTt");
+    Ident inNn = lid("w28eJinNn");
+    Ident h = lid("w28eJinH");
+    Ident sw = lid("w28eJinSw");
+    Ident sc = lid("w28eJinSc");
+    Ident scs = lid("w28eJinScs");
+    Bind hBind = new Bind(new Binder(h, LIFTED1, false),
+        thunk(List.of(inXs), new App(joinBuild, List.of(new VarArg(inXs)))));
+    Expr callerBody = new LetE(false, false, List.of(hBind),
+        new CaseE(new App(cx.plus(), List.of(new VarArg(h), new VarArg(inTt))),
+            new Binder(sw, LIFTED1, false), cx.algList(),
+            List.of(
+                new Alt("data", cx.nilCon(), null, List.of(), new App(inNn, List.of())),
+                new Alt("data", cx.colon(), null,
+                    List.of(new Binder(sc, LIFTED1, false), new Binder(scs, LIFTED1, false)),
+                    new App(len, List.of(new VarArg(scs), new VarArg(inNn)))))));
+    Bind callerB = new Bind(new Binder(topMain("w28eJoinCaller"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(inXs, LIFTED1, false), new Binder(inTt, LIFTED1, false),
+                new Binder(inNn, INT1, false)),
+            callerBody, INT1, false));
+
+    Doc doc = minimalDoc(pre, List.of(lenBind(cx)), List.of(cAB, joinBuildB, callerB));
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.noescape-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.noescape-post-verify");
+    } catch (Exception e) {
+      fail("w28e.noescape-opt", String.valueOf(e));
+      return;
+    }
+    roundTrip("w28e.noescape-post", out);
+    check(counterOf(ctx, "builder-sink") == 1, "w28e.noescape-sunk");
+    Path tmp = Files.createTempDirectory("w28e-noescape-");
+    Path outJson = tmp.resolve("Main.jstg.json");
+    Path outRaw = tmp.resolve("raw.jar");
+    Path outJar = tmp.resolve("prog.jar");
+    Files.writeString(outJson, Writer.write(out));
+    compileWithMain(outRaw, List.of(BOOT_DOCS, CLOSURE_DOCS),
+        List.of(outJson, JSON_JSON, HARNESS_JSON));
+    mergeProgramJar(outJar, outRaw, null, BOOT_ARCHIVE);
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    try (var zin = new java.util.zip.ZipInputStream(Files.newInputStream(outJar))) {
+      java.util.zip.ZipEntry e;
+      while ((e = zin.getNextEntry()) != null) {
+        if (!e.isDirectory()) {
+          files.put(e.getName(), zin.readAllBytes());
+        }
+      }
+    }
+    Linker linker = new Linker(files);
+    Info linked = linker.link("Main", "w28eJoinCaller", 3,
+        List.of("lifted", "lifted", "int"), List.of("int"));
+    check(linked != null, "w28e.noescape-link-admitted");
   }
 
   // intercalate-map-sink negative: if the outer separator (",") differs from

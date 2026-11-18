@@ -1729,6 +1729,13 @@ final class PureWorkerLowering {
         return null;
       }
     }
+    if ("char".equals(l.kind())) {
+      try {
+        return Long.parseLong(l.value());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
     if (!"number".equals(l.kind())) {
       return null;
     }
@@ -1850,6 +1857,13 @@ final class PureWorkerLowering {
           return null;
         }
       }
+      if ("char".equals(l.kind())) {
+        try {
+          return Long.parseLong(l.value());
+        } catch (NumberFormatException e) {
+          return null;
+        }
+      }
       if (!"number".equals(l.kind())) {
         return null;
       }
@@ -1878,6 +1892,9 @@ final class PureWorkerLowering {
         }
         if ("float".equals(la.lit().kind())) {
           return litWord(la.lit()) == null ? null : Rep.FLOAT;
+        }
+        if ("char".equals(la.lit().kind())) {
+          return litWord(la.lit()) == null ? null : Rep.WORD;
         }
         Long w = litWord(la.lit());
         if (w == null) {
@@ -1937,6 +1954,9 @@ final class PureWorkerLowering {
         }
         if ("float".equals(le.lit().kind())) {
           return Rep.FLOAT;
+        }
+        if ("char".equals(le.lit().kind())) {
+          return Rep.WORD;
         }
         // Opaque 64-bit literals keep their exact lane; the final
         // body/declared gate compares ref-ness, and emission is lane-agnostic
@@ -4520,6 +4540,13 @@ final class PureWorkerLowering {
           return Long.parseLong(l.bits(), 16);
         } catch (NumberFormatException e) {
           throw new Codegen.Failure("pure worker: bad float literal " + l.bits());
+        }
+      }
+      if ("char".equals(l.kind())) {
+        try {
+          return Long.parseLong(l.value());
+        } catch (NumberFormatException e) {
+          throw new Codegen.Failure("pure worker: bad char literal " + l.value());
         }
       }
       if (!"number".equals(l.kind())) {
