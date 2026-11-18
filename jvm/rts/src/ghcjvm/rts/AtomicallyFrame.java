@@ -14,6 +14,15 @@ package ghcjvm.rts;
 public final class AtomicallyFrame extends Code {
   private AtomicallyFrame() {}
 
+  /**
+   * Wave 29E fast-mode flag, mirroring {@link CatchFrame} (packaged runtime
+   * pre-armed via {@code -Dghcjvm.fastRuntime=true}; user-FFI builds take
+   * every fast path). Checking fibers always bounce so they keep exercising
+   * the exact frame + {@code Dispatcher} extent verification.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
   private static final AtomicallyFrame CODE = new AtomicallyFrame();
   private static final Info FRAME =
       Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically>", 0, 0, 0, 2);
@@ -102,6 +111,60 @@ public final class AtomicallyFrame extends Code {
     f.currentTxn = parent;
     f.raised = new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnSTM());
     return Abi.RAISE;
+  }
+
+  /**
+   * Wave 29E: inline fast-path completion when the STM action returned
+   * {@link Abi#RETURN} directly across {@code applyVoid} at exact ref-depth
+   * {@code expectedDepthRefs}. If the action pushed an inner frame above
+   * {@code FRAME} (for example {@code ApplyFrame.voidFrame()} from an
+   * over-saturated call inside the action, or an {@code UnderflowFrame} after
+   * segment spill), leaves {@code FRAME} on the stack and returns {@link
+   * Abi#RETURN} so {@code Dispatcher.runInner} drives the inner frame first
+   * (and then {@link #run}). If the transaction requested retry, likewise
+   * leaves {@code FRAME} in place and returns {@link Abi#RETURN} so {@code
+   * Dispatcher.runInner} invokes {@link #run} to park cleanly.
+   *
+   * <p>Otherwise pops {@code FRAME}, {@code action} and {@code parent} and
+   * returns the exact status {@link #run} would return ({@code COMMITTED}
+   * restore, conflict {@code reenter}, retry {@code parkKeepingFrame},
+   * {@code FAULT}), except that a clean commit with no armed async delivery
+   * and remaining fuel returns {@link Integer#MIN_VALUE} so generated code
+   * can resume a non-tail continuation inline instead of bouncing through
+   * {@code Dispatcher}.
+   */
+  public static int finishInline(Fiber f, int expectedDepthRefs) {
+    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != FRAME) {
+      return Abi.RETURN;
+    }
+    StmTxn txn = f.currentTxn;
+    if (txn != null && txn.retryRequested()) {
+      return Abi.RETURN;
+    }
+    f.popR(); // Info
+    Object action = f.popR();
+    StmTxn parent = (StmTxn) f.popR();
+    if (txn == null) {
+      return f.fault("atomically return without currentTxn");
+    }
+    StmTxn.Outcome out = txn.finish(f, false);
+    if (out == StmTxn.Outcome.COMMITTED) {
+      f.currentTxn = parent;
+      if (f.pollFlags != 0 || f.hasPendingAsync()) {
+        f.fuel = 0L;
+        return Abi.RETURN;
+      }
+      if (FAST_RUNTIME && !f.checking && --f.fuel > 0) {
+        return Integer.MIN_VALUE;
+      }
+      return Abi.RETURN;
+    }
+    if (out == StmTxn.Outcome.ABORTED || out == StmTxn.Outcome.CONFLICT) {
+      // Conflict: re-enter the same action under a fresh transaction.
+      return reenter(f, parent, action);
+    }
+    // RETRY from finish (retryRequested without raise): keep frame across park.
+    return parkKeepingFrame(f, parent, action);
   }
 
   /** Re-push this frame and enter {@code action} under a fresh transaction. */

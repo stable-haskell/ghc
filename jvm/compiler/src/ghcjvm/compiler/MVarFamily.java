@@ -55,6 +55,12 @@ public final class MVarFamily implements PrimopFamilySpi {
   private static final MethodTypeDesc MT_TRY_PUT_SYNC_FAST =
       MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object);
   /**
+   * Wave 29E direct un-staged try-put: value by parameter, 1/0 flag as the
+   * {@code long} return — no bank staging, no {@code clearResultBank}.
+   */
+  private static final MethodTypeDesc MT_TRY_PUT_DIRECT =
+      MethodTypeDesc.of(CD_long, EmitterSupport.CD_FIBER, CD_Object);
+  /**
    * W10-6 P1: take/read fast probes return the payload {@code Object}
    * directly (or {@code MVar.FAST_MISS} on a miss), never staging through
    * {@code f.r} (INV-HEAP-002).
@@ -97,24 +103,16 @@ public final class MVarFamily implements PrimopFamilySpi {
     });
 
     // tryPutMVar#: MVar# → a → State# → (# State#, Int# #)
+    // Wave 29E: direct un-staged MVar.tryPutDirect(Fiber, Object)J — the
+    // value arrives from the caller's local and the 1/0 flag returns on the
+    // operand stack. Zero clearResultBank and zero f.r[]/f.w[] touches on
+    // the uncontended fast path; contention delegates inside the RTS call.
     out.put("tryPutMVar#", (cb, a, r) -> {
-      cb.aload(1);
-      cb.invokevirtual(EmitterSupport.CD_FIBER, "clearResultBank", MethodTypeDesc.of(CD_void));
-      // value → f.r[1]
-      cb.aload(1);
-      cb.getfield(EmitterSupport.CD_FIBER, "r", CD_OBJECT_ARR);
-      cb.iconst_1();
-      cb.aload(a[1]);
-      cb.aastore();
       cb.aload(a[0]);
       cb.checkcast(CD_MVAR);
       cb.aload(1);
-      cb.invokevirtual(CD_MVAR, "tryPut", MT_MVAR_FIBER_I);
-      cb.pop(); // CONTINUE
-      cb.aload(1);
-      cb.getfield(EmitterSupport.CD_FIBER, "w", CD_long.arrayType());
-      cb.iconst_0();
-      cb.laload();
+      cb.aload(a[1]);
+      cb.invokevirtual(CD_MVAR, "tryPutDirect", MT_TRY_PUT_DIRECT);
       cb.lstore(r[0]);
     });
 

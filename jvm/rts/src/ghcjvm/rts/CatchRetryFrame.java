@@ -9,6 +9,15 @@ package ghcjvm.rts;
 public final class CatchRetryFrame extends Code {
   private CatchRetryFrame() {}
 
+  /**
+   * Wave 29E fast-mode flag, mirroring {@link CatchFrame} (packaged runtime
+   * pre-armed via {@code -Dghcjvm.fastRuntime=true}; user-FFI builds take
+   * every fast path). Checking fibers always bounce so they keep exercising
+   * the exact frame + {@code Dispatcher} extent verification.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
   private static final CatchRetryFrame CODE = new CatchRetryFrame();
   /** Stack: leftChild, right, outer, phase(w), Info. */
   private static final Info FRAME =
@@ -54,6 +63,48 @@ public final class CatchRetryFrame extends Code {
     }
     outer.mergeChild(child);
     f.currentTxn = outer;
+    return Abi.RETURN;
+  }
+
+  /**
+   * Wave 29E: inline fast-path completion when the left branch returned
+   * {@link Abi#RETURN} directly across {@code applyVoid} at exact ref-depth
+   * {@code expectedDepthRefs}. If the branch pushed an inner frame above
+   * {@code FRAME} (for example {@code ApplyFrame.voidFrame()} from an
+   * over-saturated call inside the branch, or an {@code UnderflowFrame}
+   * after segment spill), leaves {@code FRAME} on the stack and returns
+   * {@link Abi#RETURN} so {@code Dispatcher.runInner} drives the inner
+   * frame first (and then {@link #run}).
+   *
+   * <p>Otherwise pops {@code FRAME}, {@code phase}, {@code outer}, {@code
+   * right} and {@code leftTxn}, merges the child into {@code outer} exactly
+   * like {@link #run}, and returns {@link Integer#MIN_VALUE} when the
+   * transaction merged cleanly with no armed async delivery and remaining
+   * fuel (so generated code can resume a non-tail continuation inline), or
+   * {@link Abi#RETURN} to bounce through {@code Dispatcher}.
+   */
+  public static int finishInline(Fiber f, int expectedDepthRefs) {
+    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != FRAME) {
+      return Abi.RETURN;
+    }
+    f.popR(); // Info
+    f.popW(); // phase
+    StmTxn outer = (StmTxn) f.popR();
+    f.popR(); // right
+    f.popR(); // leftTxn (reads merge through outer.mergeChild below)
+    StmTxn child = f.currentTxn;
+    if (outer == null || child == null) {
+      return f.fault("catchRetry return without txn");
+    }
+    outer.mergeChild(child);
+    f.currentTxn = outer;
+    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+      f.fuel = 0L;
+      return Abi.RETURN;
+    }
+    if (FAST_RUNTIME && !f.checking && --f.fuel > 0) {
+      return Integer.MIN_VALUE;
+    }
     return Abi.RETURN;
   }
 

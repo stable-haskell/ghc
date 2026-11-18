@@ -629,15 +629,18 @@ public final class MVar implements Blocker {
     // invariant, so one CAS publishes value and FULL atomically — no
     // monitor, linearizable under -N1..N. Observed traces stay on the
     // monitor path so every event is recorded under the lock.
-    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
-      consumePut(f);
-      return Abi.CONTINUE;
-    }
-    synchronized (this) {
-      if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
-        note("mvar-put");
+    if (trace == StmTxn.NO_TRACE) {
+      if (STATE.compareAndSet(this, EMPTY, v)) {
         consumePut(f);
         return Abi.CONTINUE;
+      }
+    } else {
+      synchronized (this) {
+        if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
+          note("mvar-put");
+          consumePut(f);
+          return Abi.CONTINUE;
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
@@ -1120,6 +1123,28 @@ public final class MVar implements Blocker {
         }
       }
     }
+  }
+
+  /**
+   * Wave 29E direct un-staged {@code tryPutMVar#}: the value arrives as
+   * {@code rawVal} (read from the caller's Java local, never staged through
+   * {@code f.r[1]}), and the 1/0 flag returns on the operand stack (never
+   * through {@code f.w[0]}). The uncontended {@code NO_TRACE} CAS publishes
+   * with zero {@code clearResultBank} and zero {@code f.r[]}/{@code f.w[]}
+   * touches (not even {@code consumePut}: nothing was staged, and the
+   * payload now lives in the cell itself). Any other state delegates to
+   * the exact {@link #tryPut} logic (staging {@code f.r[1]} first, since
+   * the bank is scratch at a primop call site), so the slow path keeps the
+   * identical trace lines and hand-off protocol.
+   */
+  public long tryPutDirect(Fiber f, Object rawVal) {
+    Object v = encode(rawVal);
+    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
+      return 1L;
+    }
+    f.r[1] = rawVal;
+    tryPut(f);
+    return f.w[0];
   }
 
   public int tryTake(Fiber f) {

@@ -7,6 +7,7 @@ import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
@@ -114,6 +115,14 @@ public final class StmFamily implements PrimopFamilySpi {
   /**
    * {@code atomically# action s}: push {@link ghcjvm.rts.AtomicallyFrame}, enter
    * {@code action}. Frame commits on return; STM retry parks or aborts.
+   *
+   * <p>Wave 29E (mirroring {@code ExceptionFamily.emitCatch}): the
+   * continuation frame is pushed first (a no-op for a tail continuation),
+   * then {@code AtomicallyFrame.finishInline} completes a synchronous {@link
+   * Abi#RETURN} across {@code applyVoid} without a {@code Dispatcher}
+   * round trip. {@link Integer#MIN_VALUE} resumes the pushed continuation
+   * inline; any other status returns directly (inner-frame {@code RETURN}
+   * re-drives the frame, {@code BLOCK} parks, conflict re-enters).
    */
   private static void emitAtomically(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
@@ -121,8 +130,10 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null) {
       throw new Codegen.Failure("atomically# expects a reference-lane action local");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 192);
-    ctx.pushReturnFrameIfNeeded(k, m);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 320);
+    Codegen cg = m.codegen();
+    // Non-tail: push the real continuation frame first (results come from IO registers).
+    Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(action.local().slot());
@@ -134,7 +145,44 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    ctx.enterNullary(action.local().slot(), m);
+    // Wave 29E: record post-push ref depth, then branch on applyVoid status.
+    // A direct RETURN pops the atomically frame inline (commit, reenter, or
+    // park) and either tails or resumes the pushed continuation frame; an
+    // inner ApplyFrame/UnderflowFrame return or any non-RETURN status keeps
+    // the exact Dispatcher bounce path.
+    Codegen.Local depthSlot = m.alloc(false);
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(depthSlot.slot());
+    int stSlot = cg.emitApplyVoidStatus(action.local().slot(), m);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label nonReturn = cb.newLabel();
+    cb.if_icmpne(nonReturn);
+    cb.aload(1);
+    cb.iload(depthSlot.slot());
+    cb.invokestatic(Codegen.CD_ATOMICALLY_FRAME, "finishInline",
+        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    Codegen.Local st2 = m.alloc(false);
+    cb.istore(st2.slot());
+    cb.iload(st2.slot());
+    cb.ldc(Integer.MIN_VALUE);
+    Label returnSt2 = cb.newLabel();
+    cb.if_icmpne(returnSt2);
+    if (retFrame == null) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    }
+    cb.labelBinding(returnSt2);
+    cb.iload(st2.slot());
+    cb.ireturn();
+    cb.labelBinding(nonReturn);
+    cb.iload(stSlot);
+    cb.ireturn();
   }
 
   /** {@code retry# s}: mark txn + raise {@link ghcjvm.rts.HsException#STM_RETRY}. */
@@ -149,6 +197,11 @@ public final class StmFamily implements PrimopFamilySpi {
   /**
    * {@code catchRetry# left right s}: push {@link ghcjvm.rts.CatchRetryFrame},
    * enter left; on STM retry enter right (saturated Spec shape).
+   *
+   * <p>Wave 29E (mirroring {@code emitAtomically} above): the continuation
+   * frame is pushed first (a no-op for a tail continuation), then {@link
+   * ghcjvm.rts.CatchRetryFrame#finishInline} merges a synchronous {@link
+   * Abi#RETURN} of the left branch without a {@code Dispatcher} round trip.
    */
   private static void emitCatchRetry(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
@@ -157,8 +210,10 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {
       throw new Codegen.Failure("catchRetry# expects reference-lane left and right locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catchRetry#"), 192);
-    ctx.pushReturnFrameIfNeeded(k, m);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("catchRetry#"), 320);
+    Codegen cg = m.codegen();
+    // Non-tail: push the real continuation frame first (results come from IO registers).
+    Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(left.local().slot());
@@ -171,6 +226,43 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    ctx.enterNullary(left.local().slot(), m);
+    // Wave 29E: record post-push ref depth, then branch on applyVoid status.
+    // A direct RETURN merges the child transaction inline and either tails
+    // or resumes the pushed continuation frame; an inner ApplyFrame/
+    // UnderflowFrame return or any non-RETURN status keeps the exact
+    // Dispatcher bounce path.
+    Codegen.Local depthSlot = m.alloc(false);
+    cb.aload(1);
+    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(depthSlot.slot());
+    int stSlot = cg.emitApplyVoidStatus(left.local().slot(), m);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label nonReturn = cb.newLabel();
+    cb.if_icmpne(nonReturn);
+    cb.aload(1);
+    cb.iload(depthSlot.slot());
+    cb.invokestatic(Codegen.CD_CATCH_RETRY_FRAME, "finishInline",
+        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, CD_int));
+    Codegen.Local st2 = m.alloc(false);
+    cb.istore(st2.slot());
+    cb.iload(st2.slot());
+    cb.ldc(Integer.MIN_VALUE);
+    Label returnSt2 = cb.newLabel();
+    cb.if_icmpne(returnSt2);
+    if (retFrame == null) {
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    } else {
+      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    }
+    cb.labelBinding(returnSt2);
+    cb.iload(st2.slot());
+    cb.ireturn();
+    cb.labelBinding(nonReturn);
+    cb.iload(stSlot);
+    cb.ireturn();
   }
 }
