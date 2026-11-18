@@ -118,7 +118,6 @@ public final class MstgSccHasher {
   private static final int T_TICK = 7;
   private static final int R_LOCAL = 11;
   private static final int R_SELF_EDGE = 12;
-  private static final int R_SELF_KEY = 20;
   private static final int R_MUTUAL = 13;
   private static final int R_EXT = 14;
   private static final int R_UNRESOLVED_EXT = 15;
@@ -735,7 +734,7 @@ public final class MstgSccHasher {
         Ctx ctx =
             new Ctx(
                 RefMode.MUTUAL, slots, Set.of(nodes.get(v).key), null, true, nodes.get(v).key);
-        byte[] body = encodeNode(nodes.get(v), ctx, new ScopeStack(), new ArrayList<>());
+        byte[] body = encodeNodeBytes(nodes.get(v), ctx, new ScopeStack(), new ArrayList<>());
         Hash256.Hasher h =
             Hash256.newHasher(selfRec ? TAG_REC_SCC : TAG_NONREC_SCC);
         if (selfRec) {
@@ -765,7 +764,12 @@ public final class MstgSccHasher {
       for (int i = 0; i < k; i++) {
         List<String> log = new ArrayList<>();
         Ctx ctx = new Ctx(RefMode.SELF_EDGE, Map.of(), sccKeys, log, false, nodes.get(ordered.get(i)).key);
-        pres.add(encodeNode(nodes.get(ordered.get(i)), ctx, new ScopeStack(), new ArrayList<>()));
+        // Pre-hash for canonical ordering is the 32-byte SHA-256 of the full
+        // node stream; the final encoding below mixes the stream itself.
+        pres.add(
+            Hash256.hashRaw(
+                    encodeNodeBytes(nodes.get(ordered.get(i)), ctx, new ScopeStack(), new ArrayList<>()))
+                .bytes());
         List<Integer> targets = new ArrayList<>();
         for (String key : log) {
           Integer t = preIndex.get(key);
@@ -786,7 +790,8 @@ public final class MstgSccHasher {
       for (int slot = 0; slot < k; slot++) {
         String key = nodes.get(ordered.get(perm[slot])).key;
         Ctx ctx = new Ctx(RefMode.MUTUAL, slots, sccKeys, null, true, key);
-        h.mixBytes(encodeNode(nodes.get(nodeByKey.get(key)), ctx, new ScopeStack(), new ArrayList<>()));
+        h.mixBytes(
+            encodeNodeBytes(nodes.get(nodeByKey.get(key)), ctx, new ScopeStack(), new ArrayList<>()));
       }
       byte[] canonical = h.byteStream();
       compCanonical.put(comp, canonical);
@@ -802,15 +807,16 @@ public final class MstgSccHasher {
      * Encoding context: how to resolve top-level references plus span
      * recording. {@code slots} / {@code sccKeys} describe the current
      * top-level component; {@code visitLog} collects intra-component targets
-     * in traversal order during {@code SELF_EDGE} pre-hashing.
+     * during {@code SELF_EDGE} pre-hashing.
      *
-     * <p>{@code probeKeys} marks a pre-hash probe of a local recursive
-     * group: references to enclosing top-level SCC members encode by
-     * identity key ({@code R_SELF_KEY}) instead of the bare {@code
-     * SelfEdge} sentinel, so members distinguished only by which top-level
-     * binder they call (a false symmetry under full erasure) still
-     * pre-hash distinctly and canonically. Local-group references still
-     * erase to {@code SelfEdge} with visit-log edges for WL refinement.
+     * <p>Local-group pre-hash probes erase enclosing top-level references to
+     * the bare {@code SelfEdge} sentinel (never to identity key strings, so
+     * cross-module and top-level renames cannot change the hash); members
+     * distinguished only by which top-level binder they call pre-hash
+     * identically and order canonically by byte-stream minimization (see
+     * {@link #minimizeLetOrder}). The enclosing top-level visit log stays
+     * declaration-order free because probes never touch it and the final
+     * encoding sorts the segment a tied block appends.
      */
     final class Ctx {
       final RefMode mode;
@@ -819,7 +825,6 @@ public final class MstgSccHasher {
       final List<String> visitLog;
       final boolean recordSpans;
       final String currentKey;
-      final boolean probeKeys;
 
       Ctx(
           RefMode mode,
@@ -828,30 +833,26 @@ public final class MstgSccHasher {
           List<String> visitLog,
           boolean recordSpans,
           String currentKey) {
-        this(mode, slots, sccKeys, visitLog, recordSpans, currentKey, false);
-      }
-
-      Ctx(
-          RefMode mode,
-          Map<String, Integer> slots,
-          Set<String> sccKeys,
-          List<String> visitLog,
-          boolean recordSpans,
-          String currentKey,
-          boolean probeKeys) {
         this.mode = mode;
         this.slots = slots;
         this.sccKeys = sccKeys;
         this.visitLog = visitLog;
         this.recordSpans = recordSpans;
         this.currentKey = currentKey;
-        this.probeKeys = probeKeys;
       }
     }
 
     // ------------------------------------------------- canonical encoding
 
-    byte[] encodeNode(Node node, Ctx ctx, ScopeStack scope, List<OpenGroup> open) {
+    /**
+     * Encodes one top-level node to its complete, unambiguous domain-tagged
+     * De Bruijn-normalized byte stream. Component hashing mixes these streams
+     * (not 32-byte digests) so the canonical SCC bytes are the entire
+     * lossless normalized SCC AST stream whose plain SHA-256 is {@code
+     * H_mstg}; callers needing a 32-byte pre-hash for {@link
+     * #canonicalOrder} hash the stream with {@link Hash256#hashRaw}.
+     */
+    byte[] encodeNodeBytes(Node node, Ctx ctx, ScopeStack scope, List<OpenGroup> open) {
       Hash256.Hasher h = Hash256.newHasher(TAG_NODE);
       encodeBinder(node.binder, h);
       if (node.rhs == null) {
@@ -862,7 +863,7 @@ public final class MstgSccHasher {
       } else if (node.rhs instanceof Jstg.ConRhs c) {
         encodeConRhs(c, scope, open, h, ctx);
       }
-      return h.digestBytes();
+      return h.byteStream();
     }
 
     void encodeBinder(Jstg.Binder binder, Hash256.Hasher h) {
@@ -971,15 +972,11 @@ public final class MstgSccHasher {
           return;
         }
       }
-      // Top-level intra-component reference.
+      // Top-level intra-component reference. Pre-hash probes erase to the
+      // bare SelfEdge sentinel exactly like the observed pass: mixing key
+      // strings here would flip pre-hash order per module and top-level
+      // binder name and break cross-module dedup.
       if (ctx.sccKeys.contains(key)) {
-        if (ctx.probeKeys) {
-          // Local pre-hash probe: keep the callee identity (top-level keys
-          // are semantic and declaration independent) instead of erasing it.
-          h.mixInt(R_SELF_KEY);
-          h.mixString(key);
-          return;
-        }
         if (ctx.mode == RefMode.SELF_EDGE) {
           if (ctx.visitLog != null) {
             ctx.visitLog.add(key);
@@ -1334,12 +1331,11 @@ public final class MstgSccHasher {
       // still observed, so their logs are snapshotted and truncated back
       // after every member probe.
       //
-      // The probe keeps top-level callee identities (probeKeys) instead of
-      // erasing them to SelfEdge: members distinguished only by which
-      // top-level binder they call would otherwise pre-hash identically and
-      // tie-break by declaration order (see below).
-      Ctx probe =
-          new Ctx(ctx.mode, ctx.slots, ctx.sccKeys, null, false, ctx.currentKey, true);
+      // The probe erases enclosing top-level references to the bare SelfEdge
+      // sentinel (never to identity key strings): members distinguished only
+      // by which top-level binder they call pre-hash identically and order
+      // by byte-stream minimization below.
+      Ctx probe = new Ctx(ctx.mode, ctx.slots, ctx.sccKeys, null, false, ctx.currentKey);
       int[] openBases = new int[open.size()];
       for (int g = 0; g < open.size(); g++) {
         openBases[g] = open.get(g).visitLog.size();
@@ -1371,6 +1367,7 @@ public final class MstgSccHasher {
       // intra-group refs resolve through the canonical scope frame.
       inner.remove(inner.size() - 1);
       Canonical canonical = canonicalOrder(pres, visitLogs);
+      List<List<Integer>> tied = tiedBlocks(pres, canonical.colors());
       int[] slotOrder =
           minimizeLetOrder(
               decl, scope, open, ctx, canonical.perm(), canonical.colors(), pres, l.body());
@@ -1380,15 +1377,45 @@ public final class MstgSccHasher {
       }
       int recMark = scope.pushFrame(frame);
       try {
+        // Fully symmetric tied members encode byte-identically in every
+        // arrangement, so their declaration-order slot order would otherwise
+        // leak into the enclosing top-level visit log (SELF_EDGE pre-hash
+        // observes it for WL refinement). Sorting the appended segment keeps
+        // the log order-insensitive for tied blocks; the segment is a
+        // declaration-independent multiset either way.
+        int logBase = ctx.visitLog == null || tied.isEmpty() ? -1 : ctx.visitLog.size();
         for (int slot = 0; slot < k; slot++) {
           Jstg.Bind b = decl.get(slotOrder[slot]);
           encodeBinder(b.binder(), h);
           encodeRhs(b.rhs(), scope, open, h, ctx);
         }
         encodeExpr(l.body(), scope, open, h, ctx);
+        if (logBase >= 0 && ctx.visitLog.size() > logBase + 1) {
+          ctx.visitLog.subList(logBase, ctx.visitLog.size()).sort(null);
+        }
       } finally {
         scope.pop(recMark);
       }
+    }
+
+    /**
+     * Genuinely tied member blocks: identical Weisfeiler-Lehman color and
+     * pre-hash (an automorphism orbit). Shared by {@link #minimizeLetOrder}
+     * and the tied-block visit-log sort above so both agree on what ties.
+     */
+    static List<List<Integer>> tiedBlocks(List<byte[]> pres, List<Hash256> colors) {
+      Map<String, List<Integer>> byTie = new LinkedHashMap<>();
+      for (int i = 0; i < pres.size(); i++) {
+        String tieKey = colors.get(i).toHex() + "/" + HexFormat.of().formatHex(pres.get(i));
+        byTie.computeIfAbsent(tieKey, x -> new ArrayList<>()).add(i);
+      }
+      List<List<Integer>> out = new ArrayList<>();
+      for (List<Integer> block : byTie.values()) {
+        if (block.size() > 1) {
+          out.add(List.copyOf(block));
+        }
+      }
+      return out;
     }
 
     /**
@@ -1427,26 +1454,16 @@ public final class MstgSccHasher {
       if (!anyTie) {
         return basePerm.clone();
       }
-      Map<String, List<Integer>> byTie = new LinkedHashMap<>();
-      for (int i = 0; i < k; i++) {
-        String tieKey =
-            colors.get(i).toHex() + "/" + HexFormat.of().formatHex(pres.get(i));
-        byTie.computeIfAbsent(tieKey, x -> new ArrayList<>()).add(i);
-      }
-      List<List<Integer>> tiedBlocks = new ArrayList<>();
-      for (List<Integer> block : byTie.values()) {
-        if (block.size() > 1) {
-          tiedBlocks.add(List.copyOf(block));
-        }
-      }
-      if (tiedBlocks.isEmpty()) {
+      // Same tie definition as the visit-log sort in encodeRecLet.
+      List<List<Integer>> blocks = tiedBlocks(pres, colors);
+      if (blocks.isEmpty()) {
         return basePerm.clone();
       }
       // Slots currently holding each tied block's members.
-      List<List<Integer>> blockSlots = new ArrayList<>(tiedBlocks.size());
-      List<List<int[]>> blockArrangements = new ArrayList<>(tiedBlocks.size());
+      List<List<Integer>> blockSlots = new ArrayList<>(blocks.size());
+      List<List<int[]>> blockArrangements = new ArrayList<>(blocks.size());
       long total = 1;
-      for (List<Integer> block : tiedBlocks) {
+      for (List<Integer> block : blocks) {
         List<Integer> slots = new ArrayList<>();
         for (int s = 0; s < k; s++) {
           if (block.contains(basePerm[s])) {
@@ -1462,12 +1479,12 @@ public final class MstgSccHasher {
         blockSlots.add(slots);
         blockArrangements.add(arrangements);
       }
-      int[] combo = new int[tiedBlocks.size()];
+      int[] combo = new int[blocks.size()];
       int[] bestOrder = basePerm.clone();
       byte[] bestBytes = evalLetOrder(decl, scope, open, ctx, bestOrder, body);
       while (nextCombo(combo, blockArrangements)) {
         int[] cand = basePerm.clone();
-        for (int j = 0; j < tiedBlocks.size(); j++) {
+        for (int j = 0; j < blocks.size(); j++) {
           int[] arrangement = blockArrangements.get(j).get(combo[j]);
           List<Integer> slots = blockSlots.get(j);
           for (int r = 0; r < slots.size(); r++) {

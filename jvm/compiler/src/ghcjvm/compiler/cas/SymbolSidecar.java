@@ -122,8 +122,8 @@ public final class SymbolSidecar {
 
   /**
    * Merges every entry of {@code other} into this sidecar (incoming entries
-   * win on key conflicts). Used when a module-scoped sidecar file already
-   * exists on disk.
+   * win on key conflicts). A general in-memory union helper; the store's
+   * {@code putModuleSidecar} replaces (never merges) on disk.
    */
   public void mergeFrom(SymbolSidecar other) {
     Objects.requireNonNull(other, "other");

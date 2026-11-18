@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP, ForeignFunctionInterface #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure-Haskell mirror of @MstgSccHasher.java@: canonical MSTG SCC
 -- hashing (Tarjan + De Bruijn alpha-normalization + SelfEdge pre-hash +
@@ -26,7 +27,6 @@ module MstgCasHasher
     hashToHex,
     sha256,
     hashDoc,
-    debugNodeHex,
     topIdent,
     localIdent,
     mkBinder,
@@ -41,93 +41,48 @@ where
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
+import qualified Data.ByteString.Unsafe as BSU
+import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (ord)
-import Data.List (elemIndex, intercalate, sortBy)
+import Data.List (elemIndex, intercalate, sort, sortBy)
 import Data.Ord (comparing)
-import Data.Word (Word32, Word64, Word8)
+import Data.Word (Word8)
+#ifdef darwin_HOST_OS
+import Foreign.C.Types (CUInt (..))
+#else
+import Foreign.C.Types (CSize (..))
+#endif
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Ptr (Ptr, castPtr)
+import System.IO.Unsafe (unsafePerformIO)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 
--- ------------------------------------------------------------ SHA-256 (FIPS 180-4)
+-- ------------------------------------------------------------ SHA-256 via the OS cryptographic library
 
-rotr32 :: Word32 -> Int -> Word32
-rotr32 w n = (w `shiftR` n) .|. (w `shiftL` (32 - n))
-
-shaK :: [Word32]
-shaK =
-  [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
-    0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
-    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-    0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
-    0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
-    0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-  ]
-
-word32BE :: [Word8] -> Word32
-word32BE [a, b, c, d] =
-  (fromIntegral a `shiftL` 24)
-    .|. (fromIntegral b `shiftL` 16)
-    .|. (fromIntegral c `shiftL` 8)
-    .|. fromIntegral d
-word32BE _ = 0
-
-chunksOf :: Int -> [a] -> [[a]]
-chunksOf _ [] = []
-chunksOf n xs = take n xs : chunksOf n (drop n xs)
+-- The repository rule forbids hand-written cryptography without explicit
+-- user approval, so hashing goes to the standard OS library through FFI:
+-- Apple CommonCrypto on Darwin (in libSystem, no extra -l flags), OpenSSL
+-- libcrypto elsewhere.
+#ifdef darwin_HOST_OS
+foreign import ccall unsafe "CC_SHA256" c_sha256
+  :: Ptr Word8 -> CUInt -> Ptr Word8 -> IO (Ptr Word8)
+#else
+foreign import ccall unsafe "SHA256" c_sha256
+  :: Ptr Word8 -> CSize -> Ptr Word8 -> IO (Ptr Word8)
+#endif
+#ifndef darwin_HOST_OS
+{-# OPTIONS_GHC -optl-lcrypto #-}
+#endif
 
 -- | Plain SHA-256 of a byte string.
 sha256 :: B.ByteString -> B.ByteString
-sha256 input =
-  let ml = B.length input
-      bitLen = fromIntegral ml * 8 :: Word64
-      padLen = (55 - ml) `mod` 64
-      padded =
-        input <> B.singleton 0x80 <> B.replicate padLen 0 <> word64BEBytes bitLen
-      blocks = chunksOf 64 (B.unpack padded)
-      (h0, h1, h2, h3, h4, h5, h6, h7) =
-        foldl' compress (0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
-          blocks
-   in B.pack (concatMap word32BEList [h0, h1, h2, h3, h4, h5, h6, h7])
-  where
-    word64BEBytes :: Word64 -> B.ByteString
-    word64BEBytes w = B.pack [fromIntegral (w `shiftR` s) | s <- [56, 48 .. 0]]
-    word32BEList :: Word32 -> [Word8]
-    word32BEList w = [fromIntegral (w `shiftR` s) | s <- [24, 16, 8, 0]]
-    compress (a, b, c, d, e, f, g, h) blk =
-      let w0 = map word32BE (chunksOf 4 blk)
-          ws = sched w0
-          (a', b', c', d', e', f', g', h') =
-            foldl' rnd (a, b, c, d, e, f, g, h) (zip ws shaK)
-       in (a + a', b + b', c + c', d + d', e + e', f + f', g + g', h + h')
-    sched w0 = w0 ++ go (length w0) w0
-      where
-        go i acc
-          | i > 63 = []
-          | otherwise =
-              let s0 = rotr32 (acc !! (i - 15)) 7 `xor` rotr32 (acc !! (i - 15)) 18 `xor` (acc !! (i - 15) `shiftR` 3)
-                  s1 = rotr32 (acc !! (i - 2)) 17 `xor` rotr32 (acc !! (i - 2)) 19 `xor` (acc !! (i - 2) `shiftR` 10)
-                  wi = acc !! (i - 16) + s0 + acc !! (i - 7) + s1
-               in wi : go (i + 1) (acc ++ [wi])
-    rnd (a, b, c, d, e, f, g, h) (wi, ki) =
-      let s1 = rotr32 e 6 `xor` rotr32 e 11 `xor` rotr32 e 25
-          ch = (e .&. f) `xor` (complement e .&. g)
-          t1 = h + s1 + ch + ki + wi
-          s0 = rotr32 a 2 `xor` rotr32 a 13 `xor` rotr32 a 22
-          mj = (a .&. b) `xor` (a .&. c) `xor` (b .&. c)
-          t2 = s0 + mj
-       in (t1 + t2, a, b, c, d + t1, e, f, g)
+sha256 bs = unsafePerformIO $
+  BSU.unsafeUseAsCStringLen bs $ \(ptr, len) ->
+    allocaBytes 32 $ \out -> do
+      _ <- c_sha256 (castPtr ptr) (fromIntegral len) (castPtr out)
+      B.packCStringLen (castPtr out, 32)
+{-# NOINLINE sha256 #-}
 
 -- ------------------------------------------------------------ framing utils
 
@@ -320,10 +275,9 @@ tCase = 5
 tLet = 6
 tTick = 7
 
-rLocal, rSelfEdge, rSelfKey, rMutual, rExt, rUnresolvedExt :: Int
+rLocal, rSelfEdge, rMutual, rExt, rUnresolvedExt :: Int
 rLocal = 11
 rSelfEdge = 12
-rSelfKey = 20
 rMutual = 13
 rExt = 14
 rUnresolvedExt = 15
@@ -527,7 +481,11 @@ canonicalOrder pres outTargets
 
 data Mode = SelfEdge | Mutual deriving (Eq, Show)
 
-data Ctx = Ctx Mode (Map.Map String Int) (Set.Set String) (Maybe [String]) Bool
+-- | Encoding context: the Bool-free mirror of Java @Ctx@. Pre-hash probes
+-- erase enclosing top-level references to the bare @SelfEdge@ sentinel
+-- (never to identity key strings), so cross-module and top-level renames
+-- cannot change the hash.
+data Ctx = Ctx Mode (Map.Map String Int) (Set.Set String) (Maybe [String])
   deriving (Show)
 
 -- | Open local recursive groups: members plus traversal visit log.
@@ -576,7 +534,7 @@ encodeTyconRefLeaf tycon h =
 -- entries appended during this call (in traversal order). The entries
 -- are only non-empty when the context records top-level pre-hash edges.
 encodeIdentRef :: Env -> Scope -> Open -> Ctx -> Ident -> Hasher -> (Hasher, Open, [String])
-encodeIdentRef env scope open (Ctx mode slots sccKeys visitLog probeKeys) ident h =
+encodeIdentRef env scope open (Ctx mode slots sccKeys visitLog) ident h =
   let key = identKey ident
    in case lookupScope key scope of
         Just (depth, slot) ->
@@ -587,13 +545,14 @@ encodeIdentRef env scope open (Ctx mode slots sccKeys visitLog probeKeys) ident 
               (mixInt h rSelfEdge, open1, [])
             Nothing
               | Set.member key sccKeys ->
-                  if probeKeys
-                    then (mixString (mixInt h rSelfKey) key, open, [])
-                    else case mode of
-                      SelfEdge ->
-                        (mixInt h rSelfEdge, open, if recording then [key] else [])
-                      Mutual ->
-                        (mixInt (mixInt h rMutual) (slots Map.! key), open, [])
+                  -- Pre-hash probes erase exactly like the observed pass:
+                  -- mixing key strings here would flip pre-hash order per
+                  -- module and top-level binder name.
+                  case mode of
+                    SelfEdge ->
+                      (mixInt h rSelfEdge, open, if recording then [key] else [])
+                    Mutual ->
+                      (mixInt (mixInt h rMutual) (slots Map.! key), open, [])
               | otherwise ->
                   case Map.lookup key (envNodeIdx env) of
                     Just target ->
@@ -815,8 +774,8 @@ encodeRecLet env scope open ctx binds body h =
           let declKeys = map (\(Bind b _) -> identKey (binderId b)) binds
               groupKeys = Set.fromList declKeys
               declIndex = Map.fromList (zip declKeys [0 ..])
-              Ctx mode slots sccKeys _ _ = ctx
-              probeCtx = Ctx mode slots sccKeys Nothing True
+              Ctx mode slots sccKeys _ = ctx
+              probeCtx = Ctx mode slots sccKeys Nothing
               bases = map (length . snd) open
               probeMember outer (Bind b rhs) =
                 let inner = outer ++ [(groupKeys, [])]
@@ -832,6 +791,7 @@ encodeRecLet env scope open ctx binds body h =
                   ([], [], open)
                   binds
               (perm, colors) = canonicalOrder pres visitLogs
+              tied = tiedBlocks pres colors
               slotOrder = minimizeLetOrder env binds scope outerF ctx perm colors pres body
               frame = [declKeys !! (slotOrder !! s) | s <- [0 .. k - 1]]
               scope1 = pushFrame frame scope
@@ -845,7 +805,32 @@ encodeRecLet env scope open ctx binds body h =
                   (h0, outerF, [])
                   [0 .. k - 1]
               (h2, open2, es2) = encodeExpr env scope1 open1 ctx body h1
-           in (h2, open2, es1 ++ es2)
+              -- Fully symmetric tied members encode byte-identically in every
+              -- arrangement, so their declaration-order slot order would
+              -- otherwise leak into the enclosing top-level visit log. Sort
+              -- the appended segment to keep the log order-insensitive for
+              -- tied blocks, mirroring Java @encodeRecLet@.
+              esFinal = es1 ++ es2
+           in (h2, open2, if null tied then esFinal else sort esFinal)
+
+-- | Genuinely tied member blocks: identical WL color and pre-hash (an
+-- automorphism orbit). Shared by 'minimizeLetOrder' and the tied-block
+-- visit-log sort in 'encodeRecLet' so both agree on what ties.
+tiedBlocks :: [B.ByteString] -> [Hash256] -> [[Int]]
+tiedBlocks pres colors =
+  [b | (_, b) <- byTie, length b > 1]
+  where
+    tieKey i = hashToHex (colors !! i) ++ "/" ++ hexLower (pres !! i)
+    byTie =
+      foldl'
+        ( \acc i ->
+            let tk = tieKey i
+             in case lookup tk acc of
+                  Just _ -> map (\(kk, vv) -> if kk == tk then (kk, vv ++ [i]) else (kk, vv)) acc
+                  Nothing -> acc ++ [(tk, [i])]
+        )
+        []
+        [0 .. length pres - 1]
 
 minimizeLetOrder :: Env -> [Bind] -> Scope -> Open -> Ctx -> [Int] -> [Hash256] -> [B.ByteString] -> Expr -> [Int]
 minimizeLetOrder env decl scope open ctx basePerm colors pres body =
@@ -857,23 +842,13 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
    in if not anyTie
         then basePerm
         else
-          let tieKey i = hashToHex (colors !! i) ++ "/" ++ hexLower (pres !! i)
-              byTie =
-                foldl'
-                  ( \acc i ->
-                      let tk = tieKey i
-                       in case lookup tk acc of
-                            Just _ -> map (\(kk, vv) -> if kk == tk then (kk, vv ++ [i]) else (kk, vv)) acc
-                            Nothing -> acc ++ [(tk, [i])]
-                  )
-                  []
-                  [0 .. k - 1]
-              tiedBlocks = [b | (_, b) <- byTie, length b > 1]
-           in if null tiedBlocks
+          -- Same tie definition as the visit-log sort in 'encodeRecLet'.
+          let blocks = tiedBlocks pres colors
+           in if null blocks
                 then basePerm
                 else
-                  let blockSlots = [[s | s <- [0 .. k - 1], (basePerm !! s) `elem` block] | block <- tiedBlocks]
-                      arrangements = [permuteInto block 0 | block <- tiedBlocks]
+                  let blockSlots = [[s | s <- [0 .. k - 1], (basePerm !! s) `elem` block] | block <- blocks]
+                      arrangements = [permuteInto block 0 | block <- blocks]
                       total = product (map length arrangements)
                    in if total > 1024
                         then basePerm
@@ -896,7 +871,7 @@ minimizeLetOrder env decl scope open ctx basePerm colors pres body =
                                   )
                                   basePerm
                                   (zip3 [0 ..] blockSlots arrangements)
-                           in search (replicate (length tiedBlocks) 0) basePerm best0
+                           in search (replicate (length blocks) 0) basePerm best0
   where
     updateList xs ups = [maybe x id (lookup i ups) | (i, x) <- zip [0 ..] xs]
 
@@ -921,8 +896,8 @@ evalLetOrder env decl scope open ctx slotOrder body =
       h0 = mixInt (newHasher tagLocalLetEval) k
       frame = [identKey (binderId b) | s <- [0 .. k - 1], let (Bind b _) = decl !! (slotOrder !! s)]
       scope1 = pushFrame frame scope
-      Ctx mode slots sccKeys _ _ = ctx
-      cand = Ctx mode slots sccKeys Nothing False
+      Ctx mode slots sccKeys _ = ctx
+      cand = Ctx mode slots sccKeys Nothing
       (h1, open1, _) =
         foldl'
           ( \(hh, o, _) s ->
@@ -942,15 +917,20 @@ evalLetOrder env decl scope open ctx slotOrder body =
 data Node = Node {nodeKey :: String, nodeBinder :: Binder, nodeRhs :: Maybe Rhs, nodeBytes :: Maybe B.ByteString}
   deriving (Show)
 
+-- | One top-level node to its complete domain-tagged De Bruijn-normalized
+-- byte stream. Component hashing mixes these streams (not 32-byte digests)
+-- so the canonical SCC bytes are the entire lossless normalized SCC AST
+-- stream whose plain SHA-256 is @H_mstg@; callers needing a 32-byte
+-- pre-hash for 'canonicalOrder' hash the stream with 'hashRaw'.
 encodeNode :: Env -> Scope -> Open -> Ctx -> Node -> (B.ByteString, Open, [String])
 encodeNode env scope open ctx node =
   let h0 = encodeBinder (nodeBinder node) (newHasher tagNode)
    in case (nodeRhs node, nodeBytes node) of
         (Nothing, Just bs) ->
-          (unHash (hashRaw (byteStream (mixBytes (mixInt h0 hString) bs))), open, [])
+          (byteStream (mixBytes (mixInt h0 hString) bs), open, [])
         (Just rhs, _) ->
           let (h1, open1, es) = encodeRhs env scope open ctx rhs h0
-           in (unHash (hashRaw (byteStream h1)), open1, es)
+           in (byteStream h1, open1, es)
         _ -> error "node needs an rhs or string bytes"
 
 data Job = Job
@@ -1023,7 +1003,7 @@ hashComponent job memo comp =
           key = nodeKey node
           selfRec = v `elem` (jobGraph job !! v)
           slots = Map.singleton key 0
-          ctx = Ctx Mutual slots (Set.singleton key) Nothing False
+          ctx = Ctx Mutual slots (Set.singleton key) Nothing
           (bodyBytes, _, _) = encodeNode env [] [] ctx node
           h = if selfRec then mixInt (newHasher tagRecSCC) 1 else newHasher tagNonRecSCC
           canonical = byteStream (mixBytes h bodyBytes)
@@ -1035,8 +1015,11 @@ hashComponent job memo comp =
           sccKeys = Set.fromList keys
           preIndex = Map.fromList (zip keys [0 ..])
           probeOne v =
-            let ctx = Ctx SelfEdge Map.empty sccKeys (Just []) False
-                (pre, _, entries) = encodeNode env [] [] ctx (jobNodes job !! v)
+            let ctx = Ctx SelfEdge Map.empty sccKeys (Just [])
+                (stream, _, entries) = encodeNode env [] [] ctx (jobNodes job !! v)
+                -- Pre-hash for canonical ordering is the 32-byte SHA-256 of
+                -- the full node stream; the final encoding mixes the stream.
+                pre = unHash (hashRaw stream)
                 targets = [preIndex Map.! e | e <- entries, Map.member e preIndex]
              in (pre, targets)
           (pres, visitLogs) = unzip (map probeOne ordered)
@@ -1047,7 +1030,7 @@ hashComponent job memo comp =
             foldl'
               ( \hh slot ->
                   let key = keys !! (perm !! slot)
-                      ctx = Ctx Mutual slots sccKeys Nothing False
+                      ctx = Ctx Mutual slots sccKeys Nothing
                       (b, _, _) = encodeNode env [] [] ctx (nodeByKey key)
                    in mixBytes hh b
               )
@@ -1055,22 +1038,6 @@ hashComponent job memo comp =
               [0 .. k - 1]
           canonical = byteStream hF
        in (hashRaw canonical, slots)
-
--- TEMPORARY debug helper (removed before commit).
-debugNodeHex :: Doc -> String
-debugNodeHex doc =
-  let job = buildJob doc
-      env =
-        Env (jobNodeIdx job) (jobCompOf job) Map.empty Map.empty
-      node = case jobNodes job of
-        (n : _) -> n
-        [] -> error "empty doc"
-      ctx = Ctx Mutual Map.empty Set.empty Nothing False
-      h0 = encodeBinder (nodeBinder node) (newHasher tagNode)
-      (h1, _, _) = case nodeRhs node of
-        Just rhs -> encodeRhs env [] [] ctx rhs h0
-        Nothing -> (h0, [], [])
-   in hexLower (byteStream h1)
 
 -- ------------------------------------------------------------ result and entry point
 

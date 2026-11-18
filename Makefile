@@ -1070,6 +1070,21 @@ compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWrit
 compiler-module-stm-seq-check: compiler-test-build ## Focused StmSeqMethodsCheck over the STM terminal-worker vectors (existing driver build; heavy, run batched under owned lease)
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.StmSeqMethodsCheck
 
+.PHONY: check-cas-slice1-build
+check-cas-slice1-build: ## Strict single-job build of the MSTG CAS Slice 1 Haskell parity check (PINNED_GHC -Wall -Werror; base/bytestring/containers/process; separate owned obj/bin)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/casslice1check-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package process \
+	  -inative-hs/jstg-cas \
+	  native-hs/jstg-cas/MstgCasHasherCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check"
+
+.PHONY: check-cas-slice1
+check-cas-slice1: rts-build-fast compiler-build-fast compiler-test-build-fast check-cas-slice1-build ## CAS Slice 1: Java WaveCasSlice1MstgHasherCheck plus Haskell MstgCasHasherCheck live Java==Haskell parity
+	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.WaveCasSlice1MstgHasherCheck
+	@"$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check" --java-cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test"
+
 .PHONY: compiler-wave26b-check
 compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 26B: allocation-free 1-2 limb BigNat div/mod differential, mega-switch cold-arm outlining, suspend/unwind (heavy, run batched under owned lease)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26BBigNatDivAndMethodSplitCheck

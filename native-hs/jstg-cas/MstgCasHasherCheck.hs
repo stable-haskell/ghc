@@ -15,10 +15,10 @@ import System.IO (hPutStrLn, stderr)
 import System.Process (readProcess)
 
 expectedSingleton, expectedAlpha, expectedLocalRec, expectedEvenOdd :: String
-expectedSingleton = "b198d52917d655627fb608476ac0334fe03a00e0c35e6ca4e14be06748919fdd"
-expectedAlpha = "f43b8fc096ffa4c2b218354892e69ef331d4ab0a5b3b269068aa9a3b2aa87f2e"
-expectedLocalRec = "1a46664b5965335fa9345df30dd700f1ba18711fddadee0c4bf11cae69711756"
-expectedEvenOdd = "367ab1e5bbeb5f8d4c272dd0da79f79cb5f26b8973831aecd2b146c1fba81b90"
+expectedSingleton = "e973613021734efa6f14ca22e709dcd9e7a0f69701317387486c346fa867a335"
+expectedAlpha = "619d4e1504fed2a16c15bd4f43ebe7ecf857a80b16e515adf7306c17aab16202"
+expectedLocalRec = "e2583475f1ed1631d9955aa8d055eb5ac7d635b0362baa9221587f08d85e2ea5"
+expectedEvenOdd = "383670bd172cf8951261f1e8dcc2c0f9a048c4aa924c5bf1ef959b7aa03fb032"
 
 svecSingleton :: Doc
 svecSingleton =
