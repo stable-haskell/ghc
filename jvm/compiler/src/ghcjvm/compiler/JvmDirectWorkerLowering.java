@@ -852,6 +852,7 @@ final class JvmDirectWorkerLowering {
         scan.hoOn = hoOn;
         scan.unitBarriers = unitBarriers;
         scan.initHo(e.getKey(), e.getValue());
+        scan.initSubterms(e.getValue());
         Scan.traceArmed = Scan.traceTarget != null && e.getKey().contains(Scan.traceTarget);
         scan.traceNode = e.getKey();
         boolean ok =
@@ -1587,12 +1588,28 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W34B: whether a let binding is a speculative-thunk-shaped right-hand
+   * side: a zero-argument {@code updatable} closure in a non-recursive
+   * group that is not a lambda-lifted worker (those are separate nodes,
+   * walked on their own). Such bodies evaluate inline in the owner's
+   * worker, so their call edges belong to the owner (a self-edge through
+   * a right-subtree thunk is what makes a structural fold recursive).
+   */
+  private static boolean isInlineThunkBody(LetE l, Bind b, Closure tc, String owner,
+      Map<String, String> alias) {
+    return !l.rec()
+        && (tc.args() == null || tc.args().isEmpty())
+        && "updatable".equals(tc.update())
+        && !alias.containsKey(scopedLocalKey(owner, b.binder().id().key()));
+  }
+
+  /**
    * W24b: call edges of one node body. A call through a lambda-lifted
    * local's binding-site name resolves to its worker node via {@code alias}
    * (scoped local key to synthetic worker key). Lifted closure bodies are separate
    * nodes walked on their own, so {@code let} contributes only its own
-   * body here (walking into the closure RHS would attribute the loop's
-   * calls to its owner and corrupt the SCCs).
+   * body here, plus W34B inline speculative-thunk bodies (those evaluate
+   * in the owner's worker, so their edges belong to the owner).
    * W24e: {@code owner} is the node's top-level owner; resolution uses
    * scopedLocalKey(owner, funKey) so cross-function same-ord locals never
    * collide.
@@ -1606,6 +1623,11 @@ final class JvmDirectWorkerLowering {
         out.add(target);
       }
     } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure tc && isInlineThunkBody(l, b, tc, owner, alias)) {
+          collectCalls(tc.body(), all, alias, owner, out);
+        }
+      }
       collectCalls(l.body(), all, alias, owner, out);
     } else if (e instanceof CaseE c) {
       collectCalls(c.scrut(), all, alias, owner, out);
@@ -2624,6 +2646,40 @@ final class JvmDirectWorkerLowering {
     Map<String, Boolean> unitBarriers = Map.of();
 
     /**
+     * W34B: {@code LIFTED} formal parameter keys of the closure under scan
+     * (set once per node by {@link #initSubterms}). A zero-argument
+     * application of such a formal is a subterm projection root.
+     */
+    Set<String> formalRefKeys = Set.of();
+
+    /**
+     * W34B: {@code LIFTED} case-binder keys dominating the current program
+     * point (arms of a multi-binder algebraic case over a subterm root
+     * extend it; restored on arm exit). A speculative thunk is admitted
+     * only when it consumes one subterm while a sibling call consumes a
+     * distinct one, which rules out linear spines and scalar generators.
+     */
+    Set<String> subterms = new HashSet<>();
+
+    /**
+     * W34B: per-node subterm entry state: the closure's {@code LIFTED}
+     * formals become projection roots and the dominated-subterm set
+     * starts empty. Called once per node before {@link #expr}.
+     */
+    void initSubterms(Closure cl) {
+      Set<String> formals = new HashSet<>();
+      if (cl.args() != null) {
+        for (Binder a : cl.args()) {
+          if (a.reps() != null && a.reps().equals(List.of(Rep.LIFTED))) {
+            formals.add(a.id().key());
+          }
+        }
+      }
+      formalRefKeys = formals;
+      subterms = new HashSet<>();
+    }
+
+    /**
      * W31: index one node body for higher-order admission. Tail sites
      * replay from the entry arguments; scrutinee sites additionally need
      * a barrier-free replay unit (see {@link #HO_REPLAY_SAFE_PRIMOPS}).
@@ -3030,6 +3086,16 @@ final class JvmDirectWorkerLowering {
               && topOwner != null
               && alias.containsKey(scopedLocalKey(topOwner, b.binder().id().key()))) {
             continue;
+          } else if (!l.rec() && b.rhs() instanceof Closure tc
+              && (tc.args() == null || tc.args().isEmpty())
+              && "updatable".equals(tc.update())
+              && b.binder().reps() != null
+              && b.binder().reps().equals(List.of(Rep.LIFTED))
+              && Rep.LIFTED.equals(laneOf(tc.body(), inner))) {
+            // W34B: a speculative subterm thunk (admission is decided by
+            // the purity walk; the lane walk only threads the settled
+            // WHNF lane so fellow locals see the bound reference).
+            inner.put(b.binder().id().key(), Rep.LIFTED);
           } else {
             return null;
           }
@@ -3797,6 +3863,197 @@ final class JvmDirectWorkerLowering {
       return ok;
     }
 
+    /**
+     * W34B: whether an expression tree contains a nested {@code Closure}
+     * right-hand side. Speculative thunks must be first-order bodies (a
+     * single application spine over constructors, primops, and fellow
+     * calls); anything closing over a nested function stays eager.
+     */
+    static boolean hasNestedClosure(Expr e) {
+      if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure) {
+            return true;
+          }
+        }
+        return hasNestedClosure(l.body());
+      }
+      if (e instanceof CaseE c) {
+        if (hasNestedClosure(c.scrut())) {
+          return true;
+        }
+        for (Alt a : c.alts()) {
+          if (hasNestedClosure(a.rhs())) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof TickE t) {
+        return hasNestedClosure(t.body());
+      }
+      return false;
+    }
+
+    /**
+     * W34B: every application in an expression tree, without descending
+     * into nested {@code Closure} right-hand sides (those are separate
+     * scopes; their calls belong to their own node, never to the thunk
+     * or sibling under examination).
+     */
+    static void collectThunkApps(Expr e, List<App> out) {
+      if (e instanceof App app) {
+        out.add(app);
+        return;
+      }
+      if (e instanceof TickE t) {
+        collectThunkApps(t.body(), out);
+        return;
+      }
+      if (e instanceof LetE l) {
+        collectThunkApps(l.body(), out);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        collectThunkApps(c.scrut(), out);
+        for (Alt a : c.alts()) {
+          collectThunkApps(a.rhs(), out);
+        }
+      }
+    }
+
+    /**
+     * W34B: extend the dominated-subterm set for one algebraic arm: when
+     * the case scrutinizes a reference by projecting a subterm root (a
+     * zero-argument application of a {@code LIFTED} formal or of an
+     * already-dominated subterm), every {@code LIFTED} binder of a
+     * multi-binder data alternative is itself a subterm on that arm path.
+     * Single-binder wrappers (unboxings, newtypes) project nothing, so
+     * they extend nothing.
+     */
+    void trackSubtermBinders(CaseE c, Rep scrutRep, Alt a) {
+      if (scrutRep == null || !scrutRep.isRef()) {
+        return;
+      }
+      if (!(c.scrut() instanceof App sapp) || sapp.args() == null
+          || !sapp.args().isEmpty()) {
+        return;
+      }
+      String scrutKey = sapp.fun().key();
+      if (!formalRefKeys.contains(scrutKey) && !subterms.contains(scrutKey)) {
+        return;
+      }
+      if (!"data".equals(a.c()) || a.binders() == null) {
+        return;
+      }
+      int lifted = 0;
+      for (Binder b : a.binders()) {
+        if (b.reps() != null && b.reps().equals(List.of(Rep.LIFTED))) {
+          lifted++;
+        }
+      }
+      if (lifted < 2) {
+        return;
+      }
+      for (Binder b : a.binders()) {
+        if (b.reps() != null && b.reps().equals(List.of(Rep.LIFTED))) {
+          subterms.add(b.id().key());
+        }
+      }
+    }
+
+    /**
+     * W34B: the multi-branch structural-subterm gate. A binding in a
+     * non-recursive {@code LetE} whose right-hand side is a zero-argument
+     * {@code updatable} closure over a single {@code LIFTED} result is
+     * admitted as an inline speculative subterm thunk iff every clause
+     * holds: first-order body, pure with a {@code LIFTED} lane, at least
+     * one fellow call consuming a dominated subterm, a sibling call in
+     * the let body consuming a <em>distinct</em> dominated subterm, and
+     * no dynamic higher-order call (those have no value-position emitter
+     * path). The distinct-sibling rule admits binary/multi-way folds
+     * (each branch consumes its own subterm) while refusing linear
+     * spines ({@code ++}, {@code map}) and scalar generators.
+     */
+    boolean isAdmittedSubtermThunk(LetE l, Bind b, Closure tc, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (l.rec()) {
+        return false;
+      }
+      if (tc.args() != null && !tc.args().isEmpty()) {
+        return false;
+      }
+      if (!"updatable".equals(tc.update())) {
+        return false;
+      }
+      if (b.binder().reps() == null || !b.binder().reps().equals(List.of(Rep.LIFTED))) {
+        return false;
+      }
+      if (tc.typeReps() != null && !tc.typeReps().isEmpty()
+          && !tc.typeReps().equals(List.of(Rep.LIFTED))) {
+        return false;
+      }
+      if (hasNestedClosure(tc.body())) {
+        return false;
+      }
+      Map<String, Rep> checkScope = new LinkedHashMap<>(scope);
+      Set<String> checkEval = new HashSet<>(eval);
+      if (!expr(tc.body(), checkScope, checkEval)) {
+        return false;
+      }
+      if (!Rep.LIFTED.equals(laneOf(tc.body(), scope))) {
+        return false;
+      }
+      List<App> tcApps = new ArrayList<>();
+      collectThunkApps(tc.body(), tcApps);
+      List<App> fellow = new ArrayList<>();
+      for (App app : tcApps) {
+        String rk = resolve(app.fun().key());
+        if (!all.containsKey(rk)) {
+          continue;
+        }
+        fellow.add(app);
+      }
+      if (fellow.isEmpty()) {
+        return false;
+      }
+      Set<String> usedSubterms = new HashSet<>();
+      for (App app : fellow) {
+        boolean consumes = false;
+        if (app.args() != null) {
+          for (Arg a : app.args()) {
+            if (a instanceof VarArg va && subterms.contains(va.id().key())) {
+              consumes = true;
+              usedSubterms.add(va.id().key());
+            }
+          }
+        }
+        if (!consumes) {
+          return false;
+        }
+        if (app.args() != null && !app.args().isEmpty() && hoAdmittedRef(app, checkScope)) {
+          return false;
+        }
+      }
+      List<App> sibApps = new ArrayList<>();
+      collectThunkApps(l.body(), sibApps);
+      for (App app : sibApps) {
+        if (app.args() == null || app.args().isEmpty()) {
+          continue;
+        }
+        if (!all.containsKey(resolve(app.fun().key()))) {
+          continue;
+        }
+        for (Arg a : app.args()) {
+          if (a instanceof VarArg va && subterms.contains(va.id().key())
+              && !usedSubterms.contains(va.id().key())) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
     boolean let(LetE l, Map<String, Rep> scope, Set<String> eval) {
       for (var b : l.binds()) {
         // W24: JSTG let bindings are constructors or closures ({@code Rhs
@@ -3820,6 +4077,14 @@ final class JvmDirectWorkerLowering {
           // own node; calls resolve through the worker, so the name takes
           // no scope slot here.
           continue;
+        } else if (b.rhs() instanceof Closure tc
+            && isAdmittedSubtermThunk(l, b, tc, scope, eval)) {
+          // W34B: an admitted speculative subterm thunk. The emitter
+          // evaluates the body inline and settles WHNF (unwrap plus a
+          // peek-abort for an unevaluated indirection), so the local is
+          // guaranteed evaluated exactly like a constructor binding.
+          scope.put(b.binder().id().key(), Rep.LIFTED);
+          eval.add(b.binder().id().key());
         } else {
           return false;
         }
@@ -4250,17 +4515,27 @@ final class JvmDirectWorkerLowering {
           innerEval.add(c.binder().id().key());
         }
         bindAlt(inner, c, a);
-        if (!expr(a.rhs(), inner, innerEval)) {
-          return false;
-        }
-        Rep r = laneOf(a.rhs(), inner);
-        if (r == null) {
-          return false;
-        }
-        if (lane == null) {
-          lane = r;
-        } else if (!lane.equals(r)) {
-          return false;
+        // W34B: subterm binders dominate only their own arm (sibling
+        // arms project disjoint subterms, and shadowing binds hide
+        // correctly on restore).
+        Set<String> savedSubterms = new HashSet<>(subterms);
+        trackSubtermBinders(c, scrutRep, a);
+        try {
+          if (!expr(a.rhs(), inner, innerEval)) {
+            return false;
+          }
+          Rep r = laneOf(a.rhs(), inner);
+          if (r == null) {
+            return false;
+          }
+          if (lane == null) {
+            lane = r;
+          } else if (!lane.equals(r)) {
+            return false;
+          }
+        } finally {
+          subterms.clear();
+          subterms.addAll(savedSubterms);
         }
       }
       return true;
@@ -6746,6 +7021,15 @@ final class JvmDirectWorkerLowering {
               && b.binder().reps() != null && b.binder().reps().size() == 1
               && !b.binder().reps().get(0).isVoid()) {
             scope.put(b.binder().id().key(), b.binder().reps().get(0).isRef());
+          } else if (!l.rec() && b.rhs() instanceof Closure tc
+              && (tc.args() == null || tc.args().isEmpty())
+              && "updatable".equals(tc.update())
+              && b.binder().reps() != null
+              && b.binder().reps().equals(List.of(Rep.LIFTED))) {
+            // W34B: a speculative subterm thunk binds a settled reference;
+            // inner bindings stay inside the thunk body (walked with the
+            // body scope when the thunk is emitted inline).
+            scope.put(b.binder().id().key(), true);
           }
         }
         hoistWalk(l.body(), inTail, scrutWord, scope);
@@ -9268,6 +9552,28 @@ final class JvmDirectWorkerLowering {
       throw new DeadCode();
     }
 
+    /**
+     * W34B: whether a let-bound closure is an admitted speculative
+     * subterm thunk rather than a lambda-lifted worker: a zero-argument
+     * {@code updatable} closure over a single {@code LIFTED} result whose
+     * binding-site name resolves to itself (lifted workers resolve to
+     * their synthetic worker key through the target map). The analysis
+     * ({@code Scan}) admits exactly these bindings, so emission sees
+     * them only in admitted workers.
+     */
+    boolean isSpeculativeThunkBind(Bind b, Closure tc) {
+      if (tc.args() != null && !tc.args().isEmpty()) {
+        return false;
+      }
+      if (!"updatable".equals(tc.update())) {
+        return false;
+      }
+      if (b.binder().reps() == null || !b.binder().reps().equals(List.of(Rep.LIFTED))) {
+        return false;
+      }
+      return ctx.resolveKey(b.binder().id().key()).equals(b.binder().id().key());
+    }
+
     void let(LetE l, boolean tail) throws Codegen.Failure {
       if (tail && !l.rec() && l.noEscape() && l.binds() != null && l.binds().size() == 1
           && l.binds().get(0).rhs() instanceof Closure jc
@@ -9291,7 +9597,26 @@ final class JvmDirectWorkerLowering {
             continue;
           }
           con(cr.con().key(), cr.args());
-        } else if (b.rhs() instanceof Closure) {
+        } else if (b.rhs() instanceof Closure tc) {
+          if (isSpeculativeThunkBind(b, tc)) {
+            // W34B: an admitted speculative subterm thunk. Evaluate the
+            // body inline (any recursive call inside is a non-tail
+            // value call, so it consumes depth and propagates the abort
+            // flag exactly like a strict binding), settle WHNF in case
+            // the body answered an evaluated indirection, and bind the
+            // settled reference. An unevaluated thunk peeks null and
+            // aborts to the unchanged lazy STG body, preserving exact
+            // non-strictness.
+            value(tc.body());
+            m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+            peekOrAbort();
+            Codegen.Local t = tmp(Rep.LIFTED);
+            storeLocal(t);
+            keys.add(b.binder().id().key());
+            prevs.add(env.put(b.binder().id().key(), t));
+            wordPrevs.add(null);
+            continue;
+          }
           // W24b: a lambda-lifted loop/helper. Its worker method is
           // emitted separately; calls resolve through the target map, so
           // the binding takes no local here (rec groups of workers are
