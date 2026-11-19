@@ -329,7 +329,7 @@ public final class Wave28ES3BJsonIntPartCheck {
     long postLoopVal = runEntryBounded(postLoop, 200);
     check(preLoopVal == postLoopVal && postLoopVal > 0, "s3b.num-loop-parity");
 
-    long tid = Thread.currentThread().getId();
+    long tid = Thread.currentThread().threadId();
     long b0 = mx.getThreadAllocatedBytes(tid);
     runEntry(preLoop, 200);
     long b1 = mx.getThreadAllocatedBytes(tid);

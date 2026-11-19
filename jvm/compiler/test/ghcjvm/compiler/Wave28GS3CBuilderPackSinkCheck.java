@@ -338,7 +338,7 @@ public final class Wave28GS3CBuilderPackSinkCheck {
     Info postI2 = postL2.link("W28GS3C", "runBuilder", 1, List.of("int"), List.of("int"));
     execInt1(preI2, seed);
     execInt1(postI2, seed);
-    long tid = Thread.currentThread().getId();
+    long tid = Thread.currentThread().threadId();
     long b0 = mx.getThreadAllocatedBytes(tid);
     execInt1(preI2, seed);
     long b1 = mx.getThreadAllocatedBytes(tid);

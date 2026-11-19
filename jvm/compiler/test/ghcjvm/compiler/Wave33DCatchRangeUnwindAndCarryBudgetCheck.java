@@ -685,6 +685,7 @@ public final class Wave33DCatchRangeUnwindAndCarryBudgetCheck {
     throw new IllegalStateException("no method " + name);
   }
 
+  @SuppressWarnings("unchecked")
   private static List<Object> picEntries(Object pic) throws Exception {
     java.lang.reflect.Field f = pic.getClass().getSuperclass().getDeclaredField("entries");
     f.setAccessible(true);
