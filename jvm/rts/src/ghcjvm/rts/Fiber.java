@@ -2928,6 +2928,39 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 33C: inline fast-path consumption of {@link ApplyFrame#voidFrame()}
+   * when a direct oversaturated {@code [VOID]} call returned {@link Abi#RETURN}
+   * straight to the pushed void frame at {@code expectedDepthRefs}. Leaves the
+   * stack untouched and returns {@code false} whenever an inner frame sits above
+   * {@code expectedDepthRefs}, poll/async/checking state requires the dispatcher,
+   * or fuel is exhausted.
+   *
+   * <p>The depth/top gate reads the raw slot (like {@link
+   * #tryDirectUnknownReturn}) instead of {@link #topInfo()} so a non-{@code
+   * Info} top (an unbalanced direct callee that pushed a value and still
+   * returned {@code RETURN}) declines cleanly instead of faulting with a
+   * {@code ClassCastException}. The fast gate is the live {@link
+   * Scheduler#isFastRuntime} (mid-JVM property toggles take effect
+   * immediately); checking fibers decline through {@link #checking} exactly
+   * like the unknown-return grant.
+   */
+  public boolean tryConsumeVoidReturn(int expectedDepthRefs) {
+    if (rsp <= 0 || stackDepthRefs() != expectedDepthRefs || rs[rsp - 1] != ApplyFrame.voidFrame()) {
+      return false;
+    }
+    if (pollFlags != 0 || hasPendingAsync() || checking) {
+      fuel = 0L;
+      return false;
+    }
+    if (!Scheduler.isFastRuntime() || fuel <= 1) {
+      return false;
+    }
+    popR(); // pop ApplyFrame.voidFrame()
+    fuel--;
+    return true;
+  }
+
+  /**
    * Whether the owning capability has undrained inbox work (same read as the
    * dispatcher's fast path: a volatile flag instead of a queue poll; false
    * when the fiber has no scheduler or names no live capability).

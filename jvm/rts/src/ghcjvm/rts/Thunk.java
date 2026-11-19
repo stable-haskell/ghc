@@ -244,10 +244,11 @@ public sealed class Thunk implements Blocker
    * The single captured-environment slot (W14-4). Three disjoint contents:
    * {@code null} (zero-capture), a thin reference (the {@link R1} shape and
    * {@code setEnvRef1} knot payloads: the one captured ref inline, no
-   * array), or an {@link Env} (the general shape: recursive-let
-   * knot-tying, {@code setEnv*} multi-lane payloads, and {@link N}).
-   * Never an array directly, so {@code instanceof Env} cleanly separates
-   * the general environment from a thin ref.
+   * array), or an {@link EnvBase} (the general shape: recursive-let
+   * knot-tying, {@code setEnv*} multi-lane payloads, and {@link N} —
+   * either a general {@link Env} or an array-free Wave 33C flat carrier).
+   * Never an array directly, so {@code instanceof EnvBase} cleanly
+   * separates the general environment from a thin ref.
    *
    * <p>This one reference is the whole W14-4 size win: it reuses the base
    * object's padding (8B header + 3 refs + 1 bit = 21B, still 24B), gives
@@ -262,8 +263,45 @@ public sealed class Thunk implements Blocker
    * multi-lane payloads; flat payloads stay thin in {@link #slot0} with no
    * allocation. Immutable after construction; the lanes follow the same
    * empty-canonicalization and clone rules the base arrays always had.
+   *
+   * <p>Wave 33C widens this into a sealed carrier hierarchy ({@link EnvBase}):
+   * the general {@link Env} keeps the exact historical aliasing contract
+   * ({@link #words()}/{@link #refs()} return the stored arrays), while the
+   * five wide flat shapes ({@code (2,0)}, {@code (0,3)}, {@code (1,2)},
+   * {@code (2,1)}, {@code (2,2)}) ride scalar-only carriers with zero array
+   * allocation on {@code of*}/{@code setEnv*}/{@code loadEnv}. None of these
+   * classes extends {@link Thunk}, so the sealed {@link Thunk} taxonomy and
+   * the {@code WaveCasSlice3CausalJfrCheck} field baseline are untouched.
    */
-  private static final class Env {
+  private abstract static sealed class EnvBase
+      permits Env, EnvW2, EnvR3, EnvW1R2, EnvW2R1, EnvW2R2 {
+    abstract int wordCount();
+
+    abstract long wordAt(int i);
+
+    /**
+     * Lane snapshot for {@link Thunk#words()}. The general {@link Env}
+     * returns its stored array (the historical aliasing contract); flat
+     * carriers return a fresh lane copy (or the shared empty).
+     */
+    abstract long[] wordsCopy();
+
+    abstract int refCount();
+
+    abstract Object refAt(int i);
+
+    /**
+     * Lane snapshot for {@link Thunk#refs()}. The general {@link Env}
+     * returns its stored array (the historical aliasing contract); flat
+     * carriers return a fresh lane copy (or the shared empty).
+     */
+    abstract Object[] refsCopy();
+
+    /** Zero-loop register image installation for {@link Thunk#loadEnv}. */
+    abstract void loadInto(Fiber f);
+  }
+
+  private static final class Env extends EnvBase {
     final long[] words;
     final Object[] refs;
 
@@ -271,10 +309,394 @@ public sealed class Thunk implements Blocker
       this.words = words;
       this.refs = refs;
     }
+
+    @Override
+    int wordCount() {
+      return words.length;
+    }
+
+    @Override
+    long wordAt(int i) {
+      if (i >= 0 && i < words.length) {
+        return words[i];
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return words;
+    }
+
+    @Override
+    int refCount() {
+      return refs.length;
+    }
+
+    @Override
+    Object refAt(int i) {
+      if (i >= 0 && i < refs.length) {
+        return refs[i];
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return refs;
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      for (int i = 0; i < words.length; i++) {
+        f.w[i] = words[i];
+      }
+      for (int i = 0; i < refs.length; i++) {
+        f.r[i] = refs[i];
+      }
+      if (refs.length == 0) {
+        f.r[0] = null;
+      }
+    }
+  }
+
+  /** Wave 33C: array-free {@code (2,0)} carrier. */
+  private static final class EnvW2 extends EnvBase {
+    final long w0;
+    final long w1;
+
+    EnvW2(long w0, long w1) {
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+
+    @Override
+    int wordCount() {
+      return 2;
+    }
+
+    @Override
+    long wordAt(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      if (i == 1) {
+        return w1;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return new long[] {w0, w1};
+    }
+
+    @Override
+    int refCount() {
+      return 0;
+    }
+
+    @Override
+    Object refAt(int i) {
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return EMPTY_REFS;
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      f.w[0] = w0;
+      f.w[1] = w1;
+      f.r[0] = null;
+    }
+  }
+
+  /** Wave 33C: array-free {@code (0,3)} carrier. */
+  private static final class EnvR3 extends EnvBase {
+    final Object r0;
+    final Object r1;
+    final Object r2;
+
+    EnvR3(Object r0, Object r1, Object r2) {
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+    }
+
+    @Override
+    int wordCount() {
+      return 0;
+    }
+
+    @Override
+    long wordAt(int i) {
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return EMPTY_WORDS;
+    }
+
+    @Override
+    int refCount() {
+      return 3;
+    }
+
+    @Override
+    Object refAt(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      if (i == 1) {
+        return r1;
+      }
+      if (i == 2) {
+        return r2;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return new Object[] {r0, r1, r2};
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      f.r[0] = r0;
+      f.r[1] = r1;
+      f.r[2] = r2;
+    }
+  }
+
+  /** Wave 33C: array-free {@code (1,2)} carrier. */
+  private static final class EnvW1R2 extends EnvBase {
+    final long w0;
+    final Object r0;
+    final Object r1;
+
+    EnvW1R2(long w0, Object r0, Object r1) {
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    @Override
+    int wordCount() {
+      return 1;
+    }
+
+    @Override
+    long wordAt(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return new long[] {w0};
+    }
+
+    @Override
+    int refCount() {
+      return 2;
+    }
+
+    @Override
+    Object refAt(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      if (i == 1) {
+        return r1;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return new Object[] {r0, r1};
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      f.w[0] = w0;
+      f.r[0] = r0;
+      f.r[1] = r1;
+    }
+  }
+
+  /** Wave 33C: array-free {@code (2,1)} carrier. */
+  private static final class EnvW2R1 extends EnvBase {
+    final long w0;
+    final long w1;
+    final Object r0;
+
+    EnvW2R1(long w0, long w1, Object r0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+    }
+
+    @Override
+    int wordCount() {
+      return 2;
+    }
+
+    @Override
+    long wordAt(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      if (i == 1) {
+        return w1;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return new long[] {w0, w1};
+    }
+
+    @Override
+    int refCount() {
+      return 1;
+    }
+
+    @Override
+    Object refAt(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return new Object[] {r0};
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      f.w[0] = w0;
+      f.w[1] = w1;
+      f.r[0] = r0;
+    }
+  }
+
+  /** Wave 33C: array-free {@code (2,2)} carrier. */
+  private static final class EnvW2R2 extends EnvBase {
+    final long w0;
+    final long w1;
+    final Object r0;
+    final Object r1;
+
+    EnvW2R2(long w0, long w1, Object r0, Object r1) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    @Override
+    int wordCount() {
+      return 2;
+    }
+
+    @Override
+    long wordAt(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      if (i == 1) {
+        return w1;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    long[] wordsCopy() {
+      return new long[] {w0, w1};
+    }
+
+    @Override
+    int refCount() {
+      return 2;
+    }
+
+    @Override
+    Object refAt(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      if (i == 1) {
+        return r1;
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    Object[] refsCopy() {
+      return new Object[] {r0, r1};
+    }
+
+    @Override
+    void loadInto(Fiber f) {
+      f.w[0] = w0;
+      f.w[1] = w1;
+      f.r[0] = r0;
+      f.r[1] = r1;
+    }
   }
 
   private static final long[] EMPTY_WORDS = new long[0];
   private static final Object[] EMPTY_REFS = new Object[0];
+
+  /**
+   * Wave 33C: wide flat env carrier gate ({@code -Dghcjvm.rts.wideFlatThunk},
+   * default {@code true}). Read live (never folded) so mid-JVM property
+   * toggles and test harnesses take effect immediately, exactly like the
+   * compiler-side {@code voidUnknownIndy} gates. When disabled, every legacy
+   * entry point ({@link #of}, {@link #cafThunk}, {@link #setEnv},
+   * {@link #canonicalEnv}) falls back to {@code new Env(...)}.
+   */
+  public static boolean isWideFlatThunkEnabled() {
+    return !"false".equals(System.getProperty("ghcjvm.rts.wideFlatThunk", "true"));
+  }
+
+  /**
+   * Wave 33C: build the wide flat carrier for {@code (nw, nr)} when it is
+   * one of the five array-free shapes, or null when the shape is small,
+   * empty, or genuinely general. Reads the raw caller arrays directly:
+   * words copy by value and refs are shared element-wise, exactly matching
+   * what the {@link Env} array path would have retained, so no
+   * canonicalization or cloning pass is needed first.
+   */
+  private static EnvBase wideFlatEnv(long[] w, Object[] r, int nw, int nr) {
+    if (nw == 2 && nr == 0) {
+      return new EnvW2(w[0], w[1]);
+    }
+    if (nw == 0 && nr == 3) {
+      return new EnvR3(r[0], r[1], r[2]);
+    }
+    if (nw == 1 && nr == 2) {
+      return new EnvW1R2(w[0], r[0], r[1]);
+    }
+    if (nw == 2 && nr == 1) {
+      return new EnvW2R1(w[0], w[1], r[0]);
+    }
+    if (nw == 2 && nr == 2) {
+      return new EnvW2R2(w[0], w[1], r[0], r[1]);
+    }
+    return null;
+  }
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
   private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
@@ -327,9 +749,13 @@ public sealed class Thunk implements Blocker
   /**
    * Canonicalize a general environment into the {@link #slot0} content
    * (W14-4): empty to {@code null}, a lone reference to itself (thin, no
-   * allocation), anything wider to an {@link Env}. Non-empty lanes keep
-   * the constructor's copy rules (canonical empties, clones unless the
-   * fast runtime aliases).
+   * allocation), anything wider to an {@link Env} — or, Wave 33C, to an
+   * array-free {@link EnvBase} flat carrier for the {@code (2,0)}, {@code
+   * (0,3)}, {@code (1,2)}, {@code (2,1)}, {@code (2,2)} shapes when {@link
+   * #isWideFlatThunkEnabled} holds. Non-empty lanes keep the constructor's
+   * copy rules (canonical empties, clones unless the fast runtime
+   * aliases); the flat carriers read the raw lanes directly with identical
+   * retained references.
    */
   private static Object canonicalEnv(long[] words, Object[] refs) {
     int nw = words == null ? 0 : words.length;
@@ -339,6 +765,12 @@ public sealed class Thunk implements Blocker
     }
     if (nw == 0 && nr == 1) {
       return refs[0];
+    }
+    if (isWideFlatThunkEnabled()) {
+      EnvBase wide = wideFlatEnv(words, refs, nw, nr);
+      if (wide != null) {
+        return wide;
+      }
     }
     long[] w = nw == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
     Object[] r = nr == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
@@ -377,6 +809,22 @@ public sealed class Thunk implements Blocker
     return dispatchShape(info, words, refs, false);
   }
 
+  /**
+   * Wave 33C: trusted environment-carrier constructor. Same validation as
+   * the plain constructors; installs the prebuilt {@link EnvBase} (general
+   * or array-free flat) directly into {@link #slot0} with no copy and no
+   * new fields on {@link Thunk}.
+   */
+  Thunk(Info info, EnvBase env, boolean caf) {
+    if (info == null || info.kind != Abi.THUNK || info.code == null) {
+      throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
+    }
+    this.info = info;
+    this.caf = caf;
+    this.slot0 = env;
+    this.stateOrPayload = UNEVAL_SENTINEL;
+  }
+
   private static Thunk dispatchShape(Info info, long[] words, Object[] refs, boolean caf) {
     int nw = words == null ? 0 : words.length;
     int nr = refs == null ? 0 : refs.length;
@@ -391,6 +839,14 @@ public sealed class Thunk implements Blocker
     } else if (nw == 1 && nr == 1) {
       return new W1R1(info, words[0], refs[0], caf);
     } else {
+      // Wave 33C: the five wide flat shapes keep returning an N (so
+      // `t instanceof Thunk.N` holds 100%) with an array-free carrier.
+      if (isWideFlatThunkEnabled()) {
+        EnvBase wide = wideFlatEnv(words, refs, nw, nr);
+        if (wide != null) {
+          return new N(info, wide, caf);
+        }
+      }
       return new N(info, words, refs, caf);
     }
   }
@@ -418,6 +874,52 @@ public sealed class Thunk implements Blocker
   /** One-word plus one-reference capture dynamic thunk. */
   public static Thunk ofWord1Ref1(Info info, long w0, Object r0) {
     return new W1R1(info, w0, r0, false);
+  }
+
+  /**
+   * Wave 33C: two-word-capture dynamic thunk. Array-free: the lanes ride an
+   * {@link EnvW2} scalar carrier inside an {@link N} (so {@code t instanceof
+   * Thunk.N} holds), with the same {@code THUNK Info} validation as {@link
+   * #ofWord1Ref1}.
+   */
+  public static Thunk ofWord2(Info info, long w0, long w1) {
+    return new N(info, new EnvW2(w0, w1), false);
+  }
+
+  /**
+   * Wave 33C: three-reference-capture dynamic thunk. Array-free: the lanes
+   * ride an {@link EnvR3} scalar carrier inside an {@link N}, with the same
+   * validation as {@link #ofWord1Ref1}.
+   */
+  public static Thunk ofRef3(Info info, Object r0, Object r1, Object r2) {
+    return new N(info, new EnvR3(r0, r1, r2), false);
+  }
+
+  /**
+   * Wave 33C: one-word plus two-reference capture dynamic thunk.
+   * Array-free: the lanes ride an {@link EnvW1R2} scalar carrier inside an
+   * {@link N}, with the same validation as {@link #ofWord1Ref1}.
+   */
+  public static Thunk ofWord1Ref2(Info info, long w0, Object r0, Object r1) {
+    return new N(info, new EnvW1R2(w0, r0, r1), false);
+  }
+
+  /**
+   * Wave 33C: two-word plus one-reference capture dynamic thunk.
+   * Array-free: the lanes ride an {@link EnvW2R1} scalar carrier inside an
+   * {@link N}, with the same validation as {@link #ofWord1Ref1}.
+   */
+  public static Thunk ofWord2Ref1(Info info, long w0, long w1, Object r0) {
+    return new N(info, new EnvW2R1(w0, w1, r0), false);
+  }
+
+  /**
+   * Wave 33C: two-word plus two-reference capture dynamic thunk.
+   * Array-free: the lanes ride an {@link EnvW2R2} scalar carrier inside an
+   * {@link N}, with the same validation as {@link #ofWord1Ref1}.
+   */
+  public static Thunk ofWord2Ref2(Info info, long w0, long w1, Object r0, Object r1) {
+    return new N(info, new EnvW2R2(w0, w1, r0, r1), false);
   }
 
   /**
@@ -746,6 +1248,41 @@ public sealed class Thunk implements Blocker
       throw new IllegalStateException(
           "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
     }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R1 thunk cannot change shape; allocate via new Thunk");
+    }
   }
 
   /** Two-reference-capture thunk (32B: {@link #slot0} plus one ref). */
@@ -859,6 +1396,41 @@ public sealed class Thunk implements Blocker
       throw new IllegalStateException(
           "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
     }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed R2 thunk cannot change shape; allocate via new Thunk");
+    }
   }
 
   /** Single-word-capture thunk (32B: {@link #slot0} is null, one word). */
@@ -959,6 +1531,41 @@ public sealed class Thunk implements Blocker
 
     @Override
     public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
       requireUnclaimed();
       throw new IllegalStateException(
           "factory-sealed W1 thunk cannot change shape; allocate via new Thunk");
@@ -1074,6 +1681,41 @@ public sealed class Thunk implements Blocker
       throw new IllegalStateException(
           "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
     }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed W1R1 thunk cannot change shape; allocate via new Thunk");
+    }
   }
 
   /**
@@ -1092,6 +1734,15 @@ public sealed class Thunk implements Blocker
 
     N(Info info, long[] words, Object[] refs, boolean caf) {
       super(info, words, refs, caf);
+    }
+
+    /**
+     * Wave 33C: dynamic wide-flat-shape thunk over a prebuilt {@link EnvBase}
+     * carrier. Adds no fields; {@code t instanceof Thunk.N} holds exactly
+     * like the array-carried general shape.
+     */
+    N(Info info, EnvBase env, boolean caf) {
+      super(info, env, caf);
     }
   }
 
@@ -1297,6 +1948,41 @@ public sealed class Thunk implements Blocker
       publish(ft);
       return super.enter(f);
     }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed Selector thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed Selector thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed Selector thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed Selector thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed Selector thunk cannot change shape; allocate via new Thunk");
+    }
   }
 
   /**
@@ -1449,6 +2135,41 @@ public sealed class Thunk implements Blocker
     @Override
     public void revertBlackhole() {
       // No blackhole ever exists; nothing to revert.
+    }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed SingleEntry thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed SingleEntry thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed SingleEntry thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed SingleEntry thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed SingleEntry thunk cannot change shape; allocate via new Thunk");
     }
 
     // ------------------------------------------------------------------
@@ -2418,6 +3139,56 @@ public sealed class Thunk implements Blocker
     this.slot0 = new Env(new long[] {w0}, new Object[] {r0});
   }
 
+  /**
+   * Wave 33C: install a two-word environment after construction
+   * (recursive-let knot-tying). Array-free. Pre-publication only: refuses
+   * once the thunk has been entered.
+   */
+  public void setEnvWord2(long w0, long w1) {
+    requireUnclaimed();
+    this.slot0 = new EnvW2(w0, w1);
+  }
+
+  /**
+   * Wave 33C: install a three-reference environment after construction.
+   * Array-free. Pre-publication only: refuses once the thunk has been
+   * entered.
+   */
+  public void setEnvRef3(Object r0, Object r1, Object r2) {
+    requireUnclaimed();
+    this.slot0 = new EnvR3(r0, r1, r2);
+  }
+
+  /**
+   * Wave 33C: install a one-word plus two-reference environment after
+   * construction. Array-free. Pre-publication only: refuses once the thunk
+   * has been entered.
+   */
+  public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+    requireUnclaimed();
+    this.slot0 = new EnvW1R2(w0, r0, r1);
+  }
+
+  /**
+   * Wave 33C: install a two-word plus one-reference environment after
+   * construction. Array-free. Pre-publication only: refuses once the thunk
+   * has been entered.
+   */
+  public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+    requireUnclaimed();
+    this.slot0 = new EnvW2R1(w0, w1, r0);
+  }
+
+  /**
+   * Wave 33C: install a two-word plus two-reference environment after
+   * construction. Array-free. Pre-publication only: refuses once the thunk
+   * has been entered.
+   */
+  public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+    requireUnclaimed();
+    this.slot0 = new EnvW2R2(w0, w1, r0, r1);
+  }
+
   /** Acquire-read the state, decoded from the multiplexed slot. */
   public int stateAcquire() {
     return decodeState(STATE_OR_PAYLOAD.getAcquire(this));
@@ -2518,8 +3289,8 @@ public sealed class Thunk implements Blocker
    */
   public Object[] refs() {
     Object s = slot0;
-    if (s instanceof Env e) {
-      return e.refs;
+    if (s instanceof EnvBase eb) {
+      return eb.refsCopy();
     }
     if (s != null) {
       return new Object[] {s};
@@ -2529,8 +3300,8 @@ public sealed class Thunk implements Blocker
 
   public long[] words() {
     Object s = slot0;
-    if (s instanceof Env e) {
-      return e.words;
+    if (s instanceof EnvBase eb) {
+      return eb.wordsCopy();
     }
     return EMPTY_WORDS;
   }
@@ -2541,8 +3312,8 @@ public sealed class Thunk implements Blocker
    */
   public int refCount() {
     Object s = slot0;
-    if (s instanceof Env e) {
-      return e.refs.length;
+    if (s instanceof EnvBase eb) {
+      return eb.refCount();
     }
     return s == null ? 0 : 1;
   }
@@ -2554,10 +3325,8 @@ public sealed class Thunk implements Blocker
    */
   public Object refAt(int i) {
     Object s = slot0;
-    if (s instanceof Env e) {
-      if (i >= 0 && i < e.refs.length) {
-        return e.refs[i];
-      }
+    if (s instanceof EnvBase eb) {
+      return eb.refAt(i);
     } else if (s != null && i == 0) {
       return s;
     }
@@ -2570,8 +3339,8 @@ public sealed class Thunk implements Blocker
    */
   public int wordCount() {
     Object s = slot0;
-    if (s instanceof Env e) {
-      return e.words.length;
+    if (s instanceof EnvBase eb) {
+      return eb.wordCount();
     }
     return 0;
   }
@@ -2583,10 +3352,8 @@ public sealed class Thunk implements Blocker
    */
   public long wordAt(int i) {
     Object s = slot0;
-    if (s instanceof Env e) {
-      if (i >= 0 && i < e.words.length) {
-        return e.words[i];
-      }
+    if (s instanceof EnvBase eb) {
+      return eb.wordAt(i);
     }
     throw new IndexOutOfBoundsException("thunk carries no word field " + i);
   }
@@ -2600,16 +3367,8 @@ public sealed class Thunk implements Blocker
    */
   void loadEnv(Fiber f) {
     Object s = slot0;
-    if (s instanceof Env e) {
-      for (int i = 0; i < e.words.length; i++) {
-        f.w[i] = e.words[i];
-      }
-      for (int i = 0; i < e.refs.length; i++) {
-        f.r[i] = e.refs[i];
-      }
-      if (e.refs.length == 0) {
-        f.r[0] = null;
-      }
+    if (s instanceof EnvBase eb) {
+      eb.loadInto(f);
     } else if (s != null) {
       f.r[0] = s;
     } else {
