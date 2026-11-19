@@ -194,6 +194,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (builderSunk != body) {
       body = builderSunk;
     }
+    // W34B: strict-consumed local map (e.g. rb-tree-map go1) consumed by a
+    // spine+head-strict loop (e.g. go2) rewrites to peel-0 + revMap + revList.
+    // Disjoint from the shapes above (single-rec map let + default consumer).
+    Expr strictFused = tryFuseStrictConsumedMap(ctx, c, body, ctors, exts, topKeys, doc);
+    if (strictFused != body) {
+      body = strictFused;
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -8470,5 +8477,1823 @@ public final class StreamFoldFusionPass implements JstgPass {
         patchedFree(wetaCl, bsKey, localIds, wetaCl.args()), wetaCl.args(),
         outerSpace, wetaCl.typeReps(), wetaCl.deadEnd());
     return new Bind(wetaBind.binder(), newWeta);
+  }
+
+  // ---------------- W34B strict-consumed-map ----------------
+  //
+  // A local single-list `map` (`go1`) whose result is consumed by a
+  // spine+head-strict loop (`go2`, e.g. rb-tree-map's key/insertion-stream
+  // zipper) rewrites `go1(src)` to peel-step-0 + tail-recursive `revMap` +
+  // `revList`. The peel forces the loop-invariant outer thunks captured by
+  // the mapped head once, up front; the fused loops then run with zero
+  // `Thunk` aborts. Evaluation order is identical because the consumer
+  // forces every head in order anyway (proved below), so even
+  // deterministic-exception head bodies surface identically.
+  //
+  // All gates are 100% fail-closed.
+
+  /** Total scalar primops allowed in a mapped head body (deterministic-exception-only). */
+  private static final Set<String> HEAD_TOTAL_PRIMOPS = Set.of(
+      "+#", "-#", "*#", "negateInt#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
+      "andI#", "orI#", "xorI#", "notI#",
+      "and#", "or#", "xor#", "not#",
+      "plusWord#", "minusWord#", "timesWord#",
+      "plusWord64#", "minusWord64#", "timesWord64#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
+      "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#",
+      "quotInt#", "remInt#", "quotRemInt#", "divInt#", "modInt#", "divModInt#",
+      "quotWord#", "remWord#", "divWord#", "modWord#",
+      "quotWord64#", "remWord64#", "divWord64#", "modWord64#",
+      "intToWord#", "wordToInt#", "intToInt64#", "int64ToInt#",
+      "wordToWord64#", "word64ToWord#",
+      "narrow8Int#", "narrow16Int#", "narrow32Int#",
+      "narrow8Word#", "narrow16Word#", "narrow32Word#",
+      "extend8Int#", "extend16Int#", "extend32Int#",
+      "extend8Word#", "extend16Word#", "extend32Word#",
+      "chr#", "ord#", "eqChar#", "neChar#", "gtChar#", "geChar#", "ltChar#", "leChar#",
+      "plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#", "negateFloat#",
+      "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#",
+      "plusDouble#", "minusDouble#", "timesDouble#", "divideDouble#", "negateDouble#",
+      "eqDouble#", "neDouble#", "gtDouble#", "geDouble#", "ltDouble#", "leDouble#");
+
+  /** Total `GHC.Internal.Bignum.Integer` calls allowed with arguments in a head body. */
+  private static final Map<String, Integer> HEAD_BIGNUM_ARITY = Map.ofEntries(
+      Map.entry("integerAdd", 2), Map.entry("integerSub", 2), Map.entry("integerMul", 2),
+      Map.entry("integerQuot", 2), Map.entry("integerRem", 2), Map.entry("integerDiv", 2),
+      Map.entry("integerMod", 2),
+      Map.entry("integerNegate", 1), Map.entry("integerAbs", 1), Map.entry("integerSignum", 1),
+      Map.entry("integerToInt#", 1), Map.entry("integerFromInt", 1));
+
+  /** Maximum unboxed/int value: infinite enum streams stop only here. */
+  private static final long STREAM_MAX_STOP = 9223372036854775807L;
+
+  /**
+   * W34B driver: top-down search for strict-consumed map sites inside one
+   * top-level closure body, carrying the lexical ancestor-let scope so the
+   * mapped source and zipped streams resolve to their producers.
+   */
+  private Expr tryFuseStrictConsumedMap(OptCtx ctx, Closure topCl, Expr body,
+      Map<String, Constructor> ctors, Map<String, External> exts,
+      Set<String> topKeys, Doc doc) {
+    Map<String, Bind> topBinds = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          topBinds.putIfAbsent(b.binder().id().key(), b);
+        }
+      }
+    }
+    Set<String> taken = new HashSet<>(topKeys);
+    taken.addAll(topBinds.keySet());
+    collectStrictKeys(body, taken);
+    for (Binder a : topCl.args()) {
+      taken.add(a.id().key());
+    }
+    taken.addAll(exts.keySet());
+    Map<String, Bind> scope = new LinkedHashMap<>();
+    return strictWalk(ctx, body, scope, topBinds, ctors, exts, taken, topKeys);
+  }
+
+  private void collectStrictKeys(Expr e, Set<String> taken) {
+    if (e instanceof App a) {
+      taken.add(a.fun().key());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      taken.add(c.binder().id().key());
+      collectStrictKeys(c.scrut(), taken);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          taken.add(b.id().key());
+        }
+        collectStrictKeys(a.rhs(), taken);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        taken.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure cc) {
+          for (Binder a : cc.args()) {
+            taken.add(a.id().key());
+          }
+          for (Ident f : cc.free()) {
+            taken.add(f.key());
+          }
+          collectStrictKeys(cc.body(), taken);
+        }
+      }
+      collectStrictKeys(l.body(), taken);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectStrictKeys(t.body(), taken);
+    }
+  }
+
+  /** W34B: top-down walk carrying ancestor lets; rewrites map sites in place. */
+  private Expr strictWalk(OptCtx ctx, Expr e, Map<String, Bind> scope,
+      Map<String, Bind> topBinds, Map<String, Constructor> ctors,
+      Map<String, External> exts, Set<String> taken, Set<String> topKeys) {
+    if (e instanceof LetE l) {
+      Expr fused = tryStrictConsumedMapAt(ctx, l, scope, topBinds, ctors, exts, taken, topKeys);
+      if (fused != null) {
+        return strictWalk(ctx, fused, scope, topBinds, ctors, exts, taken, topKeys);
+      }
+      Map<String, Bind> inner = new LinkedHashMap<>(scope);
+      for (Bind b : l.binds()) {
+        inner.put(b.binder().id().key(), b);
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Expr nb2 = strictWalk(ctx, c.body(), inner, topBinds, ctors, exts, taken, topKeys);
+          if (nb2 != c.body()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), nb2, c.typeReps(), c.deadEnd()));
+            changed = true;
+          }
+        }
+        binds.add(nb);
+      }
+      Expr body = strictWalk(ctx, l.body(), inner, topBinds, ctors, exts, taken, topKeys);
+      changed |= body != l.body();
+      if (!changed) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = strictWalk(ctx, c.scrut(), scope, topBinds, ctors, exts, taken, topKeys);
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Map<String, Bind> inner = new LinkedHashMap<>(scope);
+        Expr rhs = strictWalk(ctx, a.rhs(), inner, topBinds, ctors, exts, taken, topKeys);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof TickE t) {
+      Expr body = strictWalk(ctx, t.body(), scope, topBinds, ctors, exts, taken, topKeys);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  private static Expr stripStrictTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** W34B: matched local map definition feeding a strict consumer. */
+  private record StrictMapDef(String mapKey, String dsKey, String srcKey, Ident srcId,
+      String yKey, String ysKey, String headSatKey, String tailSatKey,
+      Expr headBody, List<Ident> headFree, AltType headAltType,
+      Ident nilCon, List<List<Rep>> nilArgReps, Ident consCon, List<List<Rep>> consArgReps,
+      AltType algListAltType, CaseE callCase, Expr consumerBody) {}
+
+  /**
+   * W34B: match `let rec map(ds) = ... in case map(src) of keys { default ->
+   * consumer }` with a 2-arm list body whose `(:)` arm builds
+   * `Cons(headSat, tailSat)` from two 0-arg thunks. Returns null unless the
+   * map definition gate holds.
+   */
+  private StrictMapDef matchStrictMapDef(LetE mapLet, Map<String, External> exts,
+      Set<String> topKeys) {
+    if (!mapLet.rec() || mapLet.noEscape() || mapLet.binds().size() != 1) {
+      return null;
+    }
+    Bind mb = mapLet.binds().get(0);
+    if (!(mb.rhs() instanceof Closure mapCl) || mapCl.args().size() != 1
+        || !"reentrant".equals(mapCl.update())) {
+      return null;
+    }
+    Binder dsB = mapCl.args().get(0);
+    if (dsB.reps() == null || dsB.reps().size() != 1
+        || dsB.reps().get(0) != Rep.LIFTED) {
+      return null;
+    }
+    String mapKey = mb.binder().id().key();
+    String dsKey = dsB.id().key();
+    if (!(stripStrictTicks(mapLet.body()) instanceof CaseE callCase)
+        || callCase.alts().size() != 1
+        || !"default".equals(callCase.alts().get(0).c())) {
+      return null;
+    }
+    Expr consumerBody = callCase.alts().get(0).rhs();
+    if (PeepholeLicmPass.occursFree(consumerBody, mapKey, new HashSet<>())) {
+      return null;
+    }
+    if (!(stripStrictTicks(callCase.scrut()) instanceof App callApp)
+        || callApp.args().size() != 1
+        || !callApp.fun().key().equals(mapKey)) {
+      return null;
+    }
+    if (!(callApp.args().get(0) instanceof VarArg srcArg)
+        || srcArg.id().key().equals(mapKey)) {
+      return null;
+    }
+    String srcKey = srcArg.id().key();
+    Ident srcId = srcArg.id();
+    if (!(stripStrictTicks(mapCl.body()) instanceof CaseE mapCase)) {
+      return null;
+    }
+    if (!(stripStrictTicks(mapCase.scrut()) instanceof App dsApp)
+        || !dsApp.fun().key().equals(dsKey) || !dsApp.args().isEmpty()) {
+      return null;
+    }
+    if (mapCase.alts().size() != 2) {
+      return null;
+    }
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : mapCase.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if ("[]".equals(a.con().name()) && a.binders().isEmpty()) {
+        nilAlt = a;
+      } else if (":".equals(a.con().name()) && a.binders().size() == 2) {
+        consAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return null;
+    }
+    if (!(stripStrictTicks(nilAlt.rhs()) instanceof ConE nilConE)
+        || !nilConE.args().isEmpty()) {
+      return null;
+    }
+    if (consAlt.binders().size() != 2
+        || !isLiftedBinder(consAlt.binders().get(0))
+        || !isLiftedBinder(consAlt.binders().get(1))) {
+      return null;
+    }
+    String yKey = consAlt.binders().get(0).id().key();
+    String ysKey = consAlt.binders().get(1).id().key();
+    // Two nested non-recursive single-bind lets (either order) ending in Cons.
+    Expr lvl1 = stripStrictTicks(consAlt.rhs());
+    if (!(lvl1 instanceof LetE l1) || l1.rec() || l1.binds().size() != 1) {
+      return null;
+    }
+    Expr lvl2 = stripStrictTicks(l1.body());
+    if (!(lvl2 instanceof LetE l2) || l2.rec() || l2.binds().size() != 1) {
+      return null;
+    }
+    if (!(stripStrictTicks(l2.body()) instanceof ConE consConE)
+        || consConE.args().size() != 2
+        || !(consConE.args().get(0) instanceof VarArg)
+        || !(consConE.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    String firstKey = ((VarArg) consConE.args().get(0)).id().key();
+    String secondKey = ((VarArg) consConE.args().get(1)).id().key();
+    Bind b1 = l1.binds().get(0);
+    Bind b2 = l2.binds().get(0);
+    // Identify tailSat (body App(map,[ys])) vs headSat (pure head body).
+    String tailKey = null;
+    String headKey = null;
+    Expr headBody = null;
+    Ident headSatId = null;
+    for (Bind cand : List.of(b1, b2)) {
+      if (!(cand.rhs() instanceof Closure cc) || !cc.args().isEmpty()
+          || !"updatable".equals(cc.update())) {
+        return null;
+      }
+      Expr cb = stripStrictTicks(cc.body());
+      if (cb instanceof App tailApp && tailApp.args().size() == 1
+          && tailApp.fun().key().equals(mapKey)
+          && tailApp.args().get(0) instanceof VarArg tailArg
+          && tailArg.id().key().equals(ysKey)) {
+        if (tailKey != null) {
+          return null;
+        }
+        tailKey = cand.binder().id().key();
+      } else {
+        if (headKey != null) {
+          return null;
+        }
+        headKey = cand.binder().id().key();
+        headBody = cc.body();
+        headSatId = cand.binder().id();
+      }
+    }
+    if (tailKey == null || headKey == null || headBody == null) {
+      return null;
+    }
+    if (!firstKey.equals(headKey) || !secondKey.equals(tailKey)) {
+      return null;
+    }
+    Bind headBind = headKey.equals(b1.binder().id().key()) ? b1 : b2;
+    if (!(headBind.rhs() instanceof Closure headCl)
+        || headCl.typeReps() == null || headCl.typeReps().size() != 1
+        || headCl.typeReps().get(0) != Rep.LIFTED) {
+      return null;
+    }
+    Set<String> forbidden = Set.of(mapKey, ysKey, dsKey, tailKey, headKey);
+    for (String fk : forbidden) {
+      if (PeepholeLicmPass.occursFree(headBody, fk, new HashSet<>())) {
+        return null;
+      }
+    }
+    if (!isPureMapHeadBody(headBody, topKeys, exts)) {
+      return null;
+    }
+    AltType headAltType = findIntAltType(headBody);
+    if (headAltType == null) {
+      return null;
+    }
+    return new StrictMapDef(mapKey, dsKey, srcKey, srcId, yKey, ysKey, headKey, tailKey,
+        headBody, List.copyOf(headCl.free()), headAltType,
+        nilConE.con(), nilConE.argReps(), consConE.con(), consConE.argReps(),
+        mapCase.altType(), callCase, consumerBody);
+  }
+
+  private static boolean isLiftedBinder(Binder b) {
+    return b.reps() != null && b.reps().size() == 1 && b.reps().get(0) == Rep.LIFTED;
+  }
+
+  /**
+   * W34B: pure/deterministic-exception-only mapped head body: cases,
+   * constructors, literals, ticks, non-recursive `ConRhs`-only lets, total
+   * scalar primops (int/word div families allowed: deterministic exceptions
+   * surface in identical order through the strict consumer), 0-arg local/top
+   * apps, total `Integer` bignum calls, and cold `divZeroError`/
+   * `overflowError` exits. No state/IO, no unknown calls.
+   */
+  private boolean isPureMapHeadBody(Expr e, Set<String> topKeys,
+      Map<String, External> exts) {
+    if (e instanceof CaseE c) {
+      if (!isPureMapHeadBody(c.scrut(), topKeys, exts)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!isPureMapHeadBody(a.rhs(), topKeys, exts)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof ConE || e instanceof LitE) {
+      return true;
+    }
+    if (e instanceof TickE t) {
+      return isPureMapHeadBody(t.body(), topKeys, exts);
+    }
+    if (e instanceof LetE l) {
+      if (l.rec()) {
+        return false;
+      }
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof ConRhs)) {
+          return false;
+        }
+      }
+      return isPureMapHeadBody(l.body(), topKeys, exts);
+    }
+    if (e instanceof OpE o) {
+      return "primop".equals(o.op().k()) && HEAD_TOTAL_PRIMOPS.contains(o.op().name());
+    }
+    if (e instanceof App a) {
+      if (a.args().isEmpty()) {
+        if ("divZeroError".equals(a.fun().name())
+            || "overflowError".equals(a.fun().name())) {
+          return true;
+        }
+        return a.fun().isLocal() || topKeys.contains(a.fun().key())
+            || exts.containsKey(a.fun().key());
+      }
+      Integer arity = HEAD_BIGNUM_ARITY.get(a.fun().name());
+      if (arity == null || a.args().size() != arity) {
+        return false;
+      }
+      return a.fun().isLocal() || topKeys.contains(a.fun().key())
+          || exts.containsKey(a.fun().key());
+    }
+    return false;
+  }
+
+  /** W34B: outermost `alg Int` alternative type in a head body (for the peeled case). */
+  private static AltType findIntAltType(Expr e) {
+    if (e instanceof CaseE c) {
+      if ("alg".equals(c.altType().t()) && c.altType().tycon() != null
+          && "Int".equals(c.altType().tycon().name())) {
+        return c.altType();
+      }
+      AltType inScrut = findIntAltType(c.scrut());
+      if (inScrut != null) {
+        return inScrut;
+      }
+      for (Alt a : c.alts()) {
+        AltType inAlt = findIntAltType(a.rhs());
+        if (inAlt != null) {
+          return inAlt;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          AltType inCl = findIntAltType(cc.body());
+          if (inCl != null) {
+            return inCl;
+          }
+        }
+      }
+      return findIntAltType(l.body());
+    }
+    if (e instanceof TickE t) {
+      return findIntAltType(t.body());
+    }
+    return null;
+  }
+
+  /** W34B: matched spine+head-strict consumer of a mapped list. */
+  private record StrictConsumer(String loopKey, Closure loopCl, int kIdx,
+      String dsKey, String hKey, String tKey, String yFormalKey, Expr innerBody) {}
+
+  /**
+   * W34B: spine + head strictness gate. Peels outer `let-no-escape` wrappers
+   * down to a tail call of a `let-no-escape rec` loop, proves the loop
+   * traverses the mapped list strictly to `[]` while forcing every head
+   * before advancing, and (two-list case) proves the zipped stream outlives
+   * the mapped source.
+   */
+  private StrictConsumer matchStrictConsumer(StrictMapDef def, Map<String, Bind> scope,
+      Map<String, Bind> topBinds) {
+    String keysKey = def.callCase().binder().id().key();
+    Expr body = stripStrictTicks(def.consumerBody());
+    Map<String, Closure> locals = new LinkedHashMap<>();
+    while (body instanceof LetE l && l.noEscape()) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          locals.put(b.binder().id().key(), c);
+        }
+      }
+      body = stripStrictTicks(l.body());
+    }
+    if (!(body instanceof App entryApp)) {
+      w34bDebug("consumer-no-tail-app");
+      return null;
+    }
+    String loopKey = entryApp.fun().key();
+    Closure loopCl = locals.get(loopKey);
+    if (loopCl == null || loopCl.args().size() != entryApp.args().size()) {
+      w34bDebug("consumer-no-loop " + loopKey);
+      return null;
+    }
+    int kIdx = -1;
+    for (int i = 0; i < entryApp.args().size(); i++) {
+      Arg a = entryApp.args().get(i);
+      if (a instanceof VarArg va && va.id().key().equals(keysKey)) {
+        if (kIdx >= 0) {
+          return null;
+        }
+        kIdx = i;
+      }
+    }
+    if (kIdx < 0) {
+      w34bDebug("consumer-no-kidx " + loopKey);
+      return null;
+    }
+    for (Ident f : loopCl.free()) {
+      if (f.key().equals(keysKey)) {
+        w34bDebug("consumer-keys-captured " + loopKey);
+        return null;
+      }
+    }
+    if (kIdx >= loopCl.args().size()) {
+      return null;
+    }
+    String dsKey = loopCl.args().get(kIdx).id().key();
+    if (!(stripStrictTicks(loopCl.body()) instanceof CaseE loopCase)) {
+      w34bDebug("consumer-no-loop-case " + loopKey);
+      return null;
+    }
+    if (!(stripStrictTicks(loopCase.scrut()) instanceof App dsApp)
+        || !dsApp.fun().key().equals(dsKey) || !dsApp.args().isEmpty()) {
+      w34bDebug("consumer-no-ds-scrut " + loopKey);
+      return null;
+    }
+    if (loopCase.alts().size() != 2) {
+      w34bDebug("consumer-no-2-alts " + loopKey);
+      return null;
+    }
+    Alt listNil = null;
+    Alt listCons = null;
+    for (Alt a : loopCase.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if ("[]".equals(a.con().name()) && a.binders().isEmpty()) {
+        listNil = a;
+      } else if (":".equals(a.con().name()) && a.binders().size() == 2) {
+        listCons = a;
+      } else {
+        return null;
+      }
+    }
+    if (listNil == null || listCons == null) {
+      w34bDebug("consumer-no-nil-cons " + loopKey);
+      return null;
+    }
+    if (PeepholeLicmPass.occursFree(listNil.rhs(), loopKey, new HashSet<>())) {
+      w34bDebug("consumer-nil-recurses " + loopKey);
+      return null;
+    }
+    String hKey = listCons.binders().get(0).id().key();
+    String tKey = listCons.binders().get(1).id().key();
+    Expr armBody = listCons.rhs();
+    // A second list induction variable scrutinized as a list?
+    Set<String> argKeys = new HashSet<>();
+    for (Binder a : loopCl.args()) {
+      argKeys.add(a.id().key());
+    }
+    Set<String> listFormals = listScrutFormals(loopCl.body(), argKeys);
+    listFormals.remove(dsKey);
+    String yFormalKey = null;
+    if (listFormals.size() == 1) {
+      yFormalKey = listFormals.iterator().next();
+      if (!(stripStrictTicks(armBody) instanceof CaseE yCase)) {
+        return null;
+      }
+      if (!(stripStrictTicks(yCase.scrut()) instanceof App yApp)
+          || !yApp.fun().key().equals(yFormalKey) || !yApp.args().isEmpty()) {
+        return null;
+      }
+      if (yCase.alts().size() != 2) {
+        return null;
+      }
+      Alt yNil = null;
+      Alt yCons = null;
+      for (Alt a : yCase.alts()) {
+        if (!"data".equals(a.c()) || a.con() == null) {
+          return null;
+        }
+        if ("[]".equals(a.con().name()) && a.binders().isEmpty()) {
+          yNil = a;
+        } else if (":".equals(a.con().name()) && a.binders().size() == 2) {
+          yCons = a;
+        } else {
+          return null;
+        }
+      }
+      if (yNil == null || yCons == null) {
+        return null;
+      }
+      if (PeepholeLicmPass.occursFree(yNil.rhs(), loopKey, new HashSet<>())) {
+        return null;
+      }
+      armBody = yCons.rhs();
+    } else if (!listFormals.isEmpty()) {
+      return null;
+    }
+    Map<String, Closure> helpers = new LinkedHashMap<>(locals);
+    for (Map.Entry<String, Bind> en : topBinds.entrySet()) {
+      if (en.getValue().rhs() instanceof Closure c) {
+        helpers.putIfAbsent(en.getKey(), c);
+      }
+    }
+    if (!forcesOrdered(armBody, hKey, Set.of(tKey, loopKey), null, -1,
+        helpers, new HashSet<>(), new HashSet<>(), 0)) {
+      w34bDebug("consumer-h-fail " + loopKey);
+      return null;
+    }
+    if (!forcesOrdered(armBody, tKey, Set.of(loopKey), loopKey, kIdx,
+        helpers, new HashSet<>(), new HashSet<>(), 0)) {
+      w34bDebug("consumer-t-fail " + loopKey);
+      return null;
+    }
+    if (yFormalKey != null
+        && !secondStreamOutlivesFirst(entryApp, loopCl, kIdx, yFormalKey,
+            def.srcKey(), scope, topBinds)) {
+      w34bDebug("consumer-length-fail " + loopKey);
+      return null;
+    }
+    return new StrictConsumer(loopKey, loopCl, kIdx, dsKey, hKey, tKey, yFormalKey, armBody);
+  }
+
+  /** W34B: formals of {@code loopCl} scrutinized as lists (`[]` + `(:)` alts). */
+  private static Set<String> listScrutFormals(Expr e, Set<String> argKeys) {
+    Set<String> out = new HashSet<>();
+    listScrutFormalsInto(e, argKeys, new HashSet<>(), out);
+    return out;
+  }
+
+  private static void listScrutFormalsInto(Expr e, Set<String> argKeys,
+      Set<String> shadow, Set<String> out) {
+    if (e instanceof CaseE c) {
+      Expr scrut = stripStrictTicks(c.scrut());
+      if (scrut instanceof App s && s.args().isEmpty()
+          && argKeys.contains(s.fun().key()) && !shadow.contains(s.fun().key())
+          && c.alts().size() == 2) {
+        boolean hasNil = false;
+        boolean hasCons = false;
+        for (Alt a : c.alts()) {
+          if ("data".equals(a.c()) && a.con() != null
+              && "[]".equals(a.con().name()) && a.binders().isEmpty()) {
+            hasNil = true;
+          }
+          if ("data".equals(a.c()) && a.con() != null
+              && ":".equals(a.con().name()) && a.binders().size() == 2) {
+            hasCons = true;
+          }
+        }
+        if (hasNil && hasCons) {
+          out.add(s.fun().key());
+        }
+      }
+      listScrutFormalsInto(c.scrut(), argKeys, shadow, out);
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        listScrutFormalsInto(a.rhs(), argKeys, alt, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        inner.add(b.binder().id().key());
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          Set<String> cl = new HashSet<>(inner);
+          for (Binder a : cc.args()) {
+            cl.add(a.id().key());
+          }
+          listScrutFormalsInto(cc.body(), argKeys, cl, out);
+        }
+      }
+      listScrutFormalsInto(l.body(), argKeys, inner, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      listScrutFormalsInto(t.body(), argKeys, shadow, out);
+    }
+  }
+
+  /**
+   * W34B: ordering check — on every execution path, {@code target} is forced
+   * before any of {@code forbidden} is touched. In tail position an
+   * application of the loop itself is allowed only through the direct
+   * exception (the tail value itself is passed at {@code directIdx}).
+   * Local helper closures are proved transitively (formals mapped to
+   * actuals), with cycle/depth fail-closed guards.
+   */
+  private boolean forcesOrdered(Expr e, String target, Set<String> forbidden,
+      String directLoopKey, int directIdx, Map<String, Closure> helpers,
+      Set<String> shadow, Set<String> visiting, int depth) {
+    if (depth > 12) {
+      return false;
+    }
+    if (e instanceof App a) {
+      String fk = a.fun().key();
+      boolean funShadowed = shadow.contains(fk);
+      boolean targetShadowed = shadow.contains(target);
+      if (!funShadowed && directLoopKey != null && fk.equals(directLoopKey)) {
+        if (a.args().size() <= directIdx) {
+          return false;
+        }
+        for (int i = 0; i < a.args().size(); i++) {
+          if (a.args().get(i) instanceof VarArg va && !shadow.contains(va.id().key())
+              && forbidden.contains(va.id().key()) && i != directIdx) {
+            return false;
+          }
+        }
+        Arg at = a.args().get(directIdx);
+        return at instanceof VarArg va && va.id().key().equals(target) && !targetShadowed;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadow.contains(v.id().key())
+            && forbidden.contains(v.id().key())) {
+          return false;
+        }
+      }
+      if (!funShadowed && !targetShadowed && fk.equals(target)) {
+        return a.args().isEmpty();
+      }
+      if (!funShadowed && forbidden.contains(fk)) {
+        return false;
+      }
+      if (!funShadowed && helpers.containsKey(fk)) {
+        if (!visiting.add(fk)) {
+          return false;
+        }
+        Closure h = helpers.get(fk);
+        if (h.args().size() != a.args().size()) {
+          return false;
+        }
+        Set<String> innerShadow = new HashSet<>(shadow);
+        for (Binder b : h.args()) {
+          innerShadow.add(b.id().key());
+        }
+        List<String> candidates = new ArrayList<>();
+        for (int i = 0; i < a.args().size(); i++) {
+          if (a.args().get(i) instanceof VarArg va && !shadow.contains(va.id().key())
+              && va.id().key().equals(target) && !targetShadowed) {
+            candidates.add(h.args().get(i).id().key());
+          }
+        }
+        if (!targetShadowed
+            && PeepholeLicmPass.occursFree(h.body(), target, argKeySetOf(h.args()))) {
+          candidates.add(target);
+        }
+        for (String cand : candidates) {
+          if (forcesOrdered(h.body(), cand, forbidden, directLoopKey, directIdx,
+              helpers, innerShadow, new HashSet<>(visiting), depth + 1)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return false;
+    }
+    if (e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (forcesOrdered(c.scrut(), target, forbidden, directLoopKey, directIdx,
+          helpers, shadow, new HashSet<>(visiting), depth + 1)) {
+        return true;
+      }
+      if (mayTouchForbidden(c.scrut(), forbidden, helpers, shadow, new HashSet<>())) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        if (!forcesOrdered(a.rhs(), target, forbidden, directLoopKey, directIdx,
+            helpers, alt, new HashSet<>(visiting), depth + 1)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      Set<String> bodyShadow = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(target) && !shadow.contains(target)) {
+          return false;
+        }
+        // W34B: a let-bound closure stays provable through the helper map
+        // below (JSTG identity keys are unique per binder, so `helpers` holds
+        // the current binding for that key), hence it must NOT shadow the
+        // function position. Anything else (values, case scrutinees) still
+        // shadows, so a rebound name can never resolve to a stale helper.
+        // Target rebinding still fails closed above.
+        if (!(b.rhs() instanceof Closure)) {
+          bodyShadow.add(b.binder().id().key());
+        }
+      }
+      Map<String, Closure> innerHelpers = new LinkedHashMap<>(helpers);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          innerHelpers.put(b.binder().id().key(), c);
+        }
+      }
+      return forcesOrdered(l.body(), target, forbidden, directLoopKey, directIdx,
+          innerHelpers, bodyShadow, new HashSet<>(visiting), depth + 1);
+    }
+    if (e instanceof TickE t) {
+      return forcesOrdered(t.body(), target, forbidden, directLoopKey, directIdx,
+          helpers, shadow, visiting, depth + 1);
+    }
+    return false;
+  }
+
+  private static Set<String> argKeySetOf(List<Binder> args) {
+    Set<String> out = new HashSet<>();
+    for (Binder b : args) {
+      out.add(b.id().key());
+    }
+    return out;
+  }
+
+  /** W34B: true when evaluating {@code e} may touch a forbidden key first. */
+  private boolean mayTouchForbidden(Expr e, Set<String> forbidden,
+      Map<String, Closure> helpers, Set<String> shadow, Set<String> seen) {
+    if (e instanceof App a) {
+      if (!shadow.contains(a.fun().key()) && forbidden.contains(a.fun().key())) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadow.contains(v.id().key())
+            && forbidden.contains(v.id().key())) {
+          return true;
+        }
+      }
+      if (!shadow.contains(a.fun().key()) && helpers.containsKey(a.fun().key())
+          && seen.add(a.fun().key())) {
+        Closure h = helpers.get(a.fun().key());
+        Set<String> inner = new HashSet<>(shadow);
+        for (Binder b : h.args()) {
+          inner.add(b.id().key());
+        }
+        for (String f : forbidden) {
+          if (PeepholeLicmPass.occursFree(h.body(), f, inner)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (mayTouchForbidden(c.scrut(), forbidden, helpers, shadow, new HashSet<>(seen))) {
+        return true;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        if (mayTouchForbidden(a.rhs(), forbidden, helpers, alt, new HashSet<>(seen))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        inner.add(b.binder().id().key());
+      }
+      return mayTouchForbidden(l.body(), forbidden, helpers, inner, new HashSet<>(seen));
+    }
+    if (e instanceof TickE t) {
+      return mayTouchForbidden(t.body(), forbidden, helpers, shadow, seen);
+    }
+    return false;
+  }
+
+  private static void w34bDebug(String tag) {
+    if (Boolean.getBoolean("w34b.debug")) {
+      System.err.println("w34b: " + tag);
+    }
+  }
+
+  /**
+   * W34B: attempt the strict-consumed-map rewrite at one `let rec` site.
+   * Returns the rewritten expression or null.
+   */
+  private Expr tryStrictConsumedMapAt(OptCtx ctx, LetE mapLet,
+      Map<String, Bind> scope, Map<String, Bind> topBinds,
+      Map<String, Constructor> ctors, Map<String, External> exts, Set<String> taken,
+      Set<String> topKeys) {
+    StrictMapDef def = matchStrictMapDef(mapLet, exts, topKeys);
+    if (def == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "strict-consumed-map");
+    w34bDebug("map-def-ok " + def.mapKey());
+    StrictConsumer cons =
+        matchStrictConsumer(def, scope, topBinds);
+    if (cons == null) {
+      w34bDebug("consumer-refused " + def.mapKey());
+      return null;
+    }
+    w34bDebug("consumer-ok " + cons.loopKey());
+    Expr fused = buildStrictFused(def, cons, taken);
+    if (fused == null) {
+      w34bDebug("build-refused " + def.mapKey());
+      return null;
+    }
+    ctx.recordRewrite(NAME, "strict-consumed-map");
+    return fused;
+  }
+
+  /**
+   * W34B: unfolded producer application with literal start. {@code loopBind}
+   * is the loop's bind when discovered at a local `let rec` site, else null
+   * (the loop resolves through top-level bindings).
+   */
+  private record ProducerApp(String fnKey, Bind loopBind, long startLit) {}
+
+  /** W34B: resolve a variable through ancestor lets/top bindings to a producer call. */
+  private ProducerApp unfoldProducerApp(String key, Map<String, Bind> scope,
+      Map<String, Bind> topBinds, Set<String> minusOnes, Set<String> nonNegGuards) {
+    Bind b = scope.get(key);
+    if (b == null) {
+      b = topBinds.get(key);
+    }
+    if (b == null || !(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return null;
+    }
+    Expr e = stripStrictTicks(c.body());
+    for (int i = 0; i < 24 && e != null; i++) {
+      e = stripStrictTicks(e);
+      if (e instanceof App app) {
+        if (app.args().size() != 1 || !(app.args().get(0) instanceof LitArg lit)) {
+          return null;
+        }
+        long start = parseNumLit(lit);
+        if (start == Long.MIN_VALUE) {
+          return null;
+        }
+        return new ProducerApp(app.fun().key(), b, start);
+      }
+      if (e instanceof CaseE cc) {
+        // Single-default descent (records `x -# 1` predecessors).
+        if (cc.alts().size() == 1 && "default".equals(cc.alts().get(0).c())) {
+          recordMinusOne(cc.scrut(), cc.binder(), minusOnes);
+          e = cc.alts().get(0).rhs();
+          continue;
+        }
+        // Guard descent: one `lit 1 -> []` arm plus a default continuation.
+        if (cc.alts().size() == 2) {
+          Alt litArm = null;
+          Alt dfltArm = null;
+          for (Alt a : cc.alts()) {
+            if ("lit".equals(a.c()) && isNumLit(a.lit(), 1)
+                && stripStrictTicks(a.rhs()) instanceof ConE ce && ce.args().isEmpty()
+                && "[]".equals(ce.con().name())) {
+              litArm = a;
+            } else if ("default".equals(a.c())) {
+              dfltArm = a;
+            }
+          }
+          if (litArm != null && dfltArm != null) {
+            recordNonNegGuard(cc.scrut(), nonNegGuards);
+            e = dfltArm.rhs();
+            continue;
+          }
+        }
+        // W34B: single-alternative unboxing prefix (`case nkeys of I# x -> ...`):
+        // exactly one continuation reaches the producer loop, and the fused
+        // builder replays the original source thunk (prefix included), so loop
+        // shape and strictness are unaffected. No facts to record here; later
+        // primop cases record their own `minusOnes`/`nonNeg` facts.
+        if (cc.alts().size() == 1) {
+          e = cc.alts().get(0).rhs();
+          continue;
+        }
+        return null;
+      }
+      if (e instanceof LetE l && l.rec() && l.binds().size() == 1) {
+        Expr lb = stripStrictTicks(l.body());
+        if (lb instanceof App app && app.fun().key().equals(l.binds().get(0).binder().id().key())
+            && app.args().size() == 1 && app.args().get(0) instanceof LitArg lit) {
+          long start = parseNumLit(lit);
+          if (start == Long.MIN_VALUE) {
+            return null;
+          }
+          return new ProducerApp(app.fun().key(), l.binds().get(0), start);
+        }
+        return null;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  private static void recordMinusOne(Expr scrut, Binder binder, Set<String> minusOnes) {
+    if (scrut instanceof OpE o && "-#".equals(o.op().name()) && o.args().size() == 2
+        && o.args().get(0) instanceof VarArg && o.args().get(1) instanceof LitArg lit
+        && isNumLit(lit.lit(), 1)) {
+      minusOnes.add(binder.id().key());
+    }
+    if (scrut instanceof OpE o2 && "+#".equals(o2.op().name()) && o2.args().size() == 2
+        && o2.args().get(0) instanceof VarArg && o2.args().get(1) instanceof LitArg lit2
+        && isNumLit(lit2.lit(), -1)) {
+      minusOnes.add(binder.id().key());
+    }
+  }
+
+  private static void recordNonNegGuard(Expr scrut, Set<String> nonNegGuards) {
+    // `># 0 v`, `<# v 0`, `>=# 0 v`, `<=# v 0` with a `lit 1 -> []` arm prove v >= 0.
+    if (!(scrut instanceof OpE o) || o.args().size() != 2) {
+      return;
+    }
+    String name = o.op().name();
+    Arg a0 = o.args().get(0);
+    Arg a1 = o.args().get(1);
+    String var = null;
+    if ((">#".equals(name) || ">=#".equals(name)) && a0 instanceof LitArg l0
+        && isNumLit(l0.lit(), 0) && a1 instanceof VarArg v1) {
+      var = v1.id().key();
+    } else if (("<#".equals(name) || "<=#".equals(name)) && a1 instanceof LitArg l1
+        && isNumLit(l1.lit(), 0) && a0 instanceof VarArg v0) {
+      var = v0.id().key();
+    }
+    if (var != null) {
+      nonNegGuards.add(var);
+    }
+  }
+
+  private static long parseNumLit(LitArg lit) {
+    if (lit == null || lit.lit() == null || !"number".equals(lit.lit().kind())) {
+      return Long.MIN_VALUE;
+    }
+    try {
+      return Long.parseLong(lit.lit().value());
+    } catch (NumberFormatException ex) {
+      return Long.MIN_VALUE;
+    }
+  }
+
+  private static boolean isNumLit(Lit lit, long want) {
+    if (lit == null || !"number".equals(lit.kind())) {
+      return false;
+    }
+    try {
+      return Long.parseLong(lit.value()) == want;
+    } catch (NumberFormatException ex) {
+      return false;
+    }
+  }
+
+  /**
+   * W34B: two-list length proof — the zipped stream provably outlives the
+   * mapped source, so its `[]` exit is dead and full traversal holds.
+   * Accepts an infinite `[s..maxBound]` enum zipper over a bounded
+   * `[s..stop]` source with strictly fewer elements.
+   */
+  private boolean secondStreamOutlivesFirst(App entryApp, Closure loopCl, int kIdx,
+      String yFormalKey, String srcKey, Map<String, Bind> scope,
+      Map<String, Bind> topBinds) {
+    int yIdx = -1;
+    for (int i = 0; i < loopCl.args().size(); i++) {
+      if (loopCl.args().get(i).id().key().equals(yFormalKey)) {
+        yIdx = i;
+        break;
+      }
+    }
+    if (yIdx < 0 || yIdx >= entryApp.args().size()) {
+      return false;
+    }
+    if (!(entryApp.args().get(yIdx) instanceof VarArg ySrcArg)) {
+      return false;
+    }
+    Set<String> minusOnes = new HashSet<>();
+    Set<String> nonNeg = new HashSet<>();
+    ProducerApp ysProd = unfoldProducerApp(ySrcArg.id().key(), scope, topBinds,
+        new HashSet<>(), new HashSet<>());
+    ProducerApp srcProd = unfoldProducerApp(srcKey, scope, topBinds, minusOnes, nonNeg);
+    if (ysProd == null || srcProd == null) {
+      return false;
+    }
+    if (!matchInfiniteEnum(ysProd, topBinds)) {
+      return false;
+    }
+    return matchBoundedEnum(srcProd, minusOnes, nonNeg, topBinds, ysProd.startLit());
+  }
+
+  /** W34B: resolve a producer application to its loop closure. */
+  private static Closure resolveLoopClosure(ProducerApp prod, Map<String, Bind> topBinds) {
+    // W34B: `loopBind` is the loop itself only when its key matches `fnKey`
+    // (the `let rec` unfolding). Otherwise it is a 0-arg thunk (e.g. a CAF
+    // like `lvl12 = go 0`) whose body merely applies the loop; returning it
+    // would fail the 1-arg loop checks below, so fall through to `fnKey`.
+    if (prod.loopBind() != null && prod.loopBind().rhs() instanceof Closure c
+        && prod.loopBind().binder().id().key().equals(prod.fnKey())) {
+      return c;
+    }
+    Bind b = topBinds.get(prod.fnKey());
+    if (b != null && b.rhs() instanceof Closure tc) {
+      return tc;
+    }
+    return null;
+  }
+
+  /**
+   * W34B: infinite `[s..maxBound]` producer: the `[]` arm fires only at
+   * `9223372036854775807`, the default arm yields `Cons` with a `+1`
+   * self-call, and no other `[]` value exists.
+   */
+  private boolean matchInfiniteEnum(ProducerApp ysProd, Map<String, Bind> topBinds) {
+    Closure fnCl = resolveLoopClosure(ysProd, topBinds);
+    if (fnCl == null) {
+      return false;
+    }
+    long startLit = ysProd.startLit();
+    if (fnCl.args().size() != 1) {
+      return false;
+    }
+    Expr body = stripStrictTicks(fnCl.body());
+    Map<String, Rhs> lets = new LinkedHashMap<>();
+    while (body instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        lets.put(b.binder().id().key(), b.rhs());
+      }
+      body = stripStrictTicks(l.body());
+    }
+    if (!(body instanceof ConE cons) || cons.args().size() != 2
+        || !":".equals(cons.con().name())) {
+      return false;
+    }
+    if (countNilCons(body, lets) != 1) {
+      return false;
+    }
+    StrictStepCase stop = findMaxStopCase(body, lets, ysProd.fnKey());
+    if (stop == null) {
+      return false;
+    }
+    return startLit <= STREAM_MAX_STOP;
+  }
+
+  /** W34B: number of `[]` constructor values in a producer body subtree. */
+  private int countNilCons(Expr e, Map<String, Rhs> lets) {
+    if (e instanceof ConE c) {
+      int n = "[]".equals(c.con().name()) && c.args().isEmpty() ? 1 : 0;
+      if (lets != null) {
+        for (Arg arg : c.args()) {
+          if (arg instanceof VarArg v && lets.get(v.id().key()) instanceof Closure cc) {
+            n += countNilCons(cc.body(), null);
+          } else if (arg instanceof VarArg v2
+              && lets.get(v2.id().key()) instanceof ConRhs) {
+            n += 0;
+          }
+        }
+      }
+      return n;
+    }
+    if (e instanceof CaseE c) {
+      int n = countNilCons(c.scrut(), null);
+      for (Alt a : c.alts()) {
+        n += countNilCons(a.rhs(), null);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          n += countNilCons(c.body(), null);
+        }
+      }
+      return n + countNilCons(l.body(), null);
+    }
+    if (e instanceof TickE t) {
+      return countNilCons(t.body(), lets);
+    }
+    return 0;
+  }
+
+  /** W34B: the maxBound stop case plus its stepping self-call. */
+  private record StrictStepCase(String stepVar) {}
+
+  private StrictStepCase findMaxStopCase(Expr e, Map<String, Rhs> lets, String fnKey) {
+    if (lets != null) {
+      for (Rhs r : lets.values()) {
+        if (r instanceof Closure cc) {
+          StrictStepCase hit = findMaxStopCase(cc.body(), null, fnKey);
+          if (hit != null) {
+            return hit;
+          }
+        }
+      }
+    }
+    if (e instanceof CaseE c && c.alts().size() == 2) {
+      Alt maxArm = null;
+      Alt dfltArm = null;
+      for (Alt a : c.alts()) {
+        if ("lit".equals(a.c()) && isNumLit(a.lit(), STREAM_MAX_STOP)
+            && stripStrictTicks(a.rhs()) instanceof ConE ce && ce.args().isEmpty()
+            && "[]".equals(ce.con().name())) {
+          maxArm = a;
+        } else if ("default".equals(a.c())) {
+          dfltArm = a;
+        }
+      }
+      if (maxArm != null && dfltArm != null
+          && c.scrut() instanceof App s && s.args().isEmpty()) {
+        String stepVar = s.fun().key();
+        Expr arm = stripStrictTicks(dfltArm.rhs());
+        Map<String, Rhs> armLets = new LinkedHashMap<>();
+        while (arm instanceof LetE l && !l.rec()) {
+          for (Bind b : l.binds()) {
+            armLets.put(b.binder().id().key(), b.rhs());
+          }
+          arm = stripStrictTicks(l.body());
+        }
+        Set<String> seed = new HashSet<>();
+        seed.add(stepVar);
+        seed.add(c.binder().id().key());
+        if (armHasSingleSteppingSelfCall(arm, armLets, fnKey, seed)) {
+          return new StrictStepCase(stepVar);
+        }
+      }
+    }
+    if (e instanceof CaseE c) {
+      StrictStepCase hit = findMaxStopCase(c.scrut(), null, fnKey);
+      if (hit != null) {
+        return hit;
+      }
+      for (Alt a : c.alts()) {
+        StrictStepCase inAlt = findMaxStopCase(a.rhs(), null, fnKey);
+        if (inAlt != null) {
+          return inAlt;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          StrictStepCase hit = findMaxStopCase(cc.body(), null, fnKey);
+          if (hit != null) {
+            return hit;
+          }
+        }
+      }
+      return findMaxStopCase(l.body(), null, fnKey);
+    }
+    if (e instanceof TickE t) {
+      return findMaxStopCase(t.body(), lets, fnKey);
+    }
+    return null;
+  }
+
+  /**
+   * W34B: evaluated-variable aliases of a stepping counter. `case v of w`
+   * forces `v` and binds `w` to the same value, so `w +# 1` steps the
+   * counter exactly like `v +# 1`. Fixpoint over the subtree.
+   */
+  private void collectStepAliases(Expr e, Set<String> stepVars) {
+    for (int i = 0; i < 8; i++) {
+      int before = stepVars.size();
+      collectStepAliasesOnce(e, stepVars);
+      if (stepVars.size() == before) {
+        return;
+      }
+    }
+  }
+
+  private void collectStepAliasesOnce(Expr e, Set<String> stepVars) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof App s && s.args().isEmpty()
+          && stepVars.contains(s.fun().key())) {
+        stepVars.add(c.binder().id().key());
+      }
+      collectStepAliasesOnce(c.scrut(), stepVars);
+      for (Alt a : c.alts()) {
+        collectStepAliasesOnce(a.rhs(), stepVars);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          collectStepAliasesOnce(cc.body(), stepVars);
+        }
+      }
+      collectStepAliasesOnce(l.body(), stepVars);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectStepAliasesOnce(t.body(), stepVars);
+    }
+  }
+
+  /**
+   * W34B: collect case binders stepped as {@code stepVar +# 1}. STG binds the
+   * incremented counter to a case binder (`case +# v 1 of s -> ...`); the
+   * recursive self-call then passes that binder, not the raw primop.
+   */
+  private void collectSteppedBinders(Expr e, Map<String, Rhs> lets, Set<String> stepVars,
+      Set<String> stepped) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof OpE op && "+#".equals(op.op().name())
+          && op.args().size() == 2) {
+        boolean onStep = (op.args().get(0) instanceof VarArg v0
+                && stepVars.contains(v0.id().key()) && op.args().get(1) instanceof LitArg l1
+                && isNumLit(l1.lit(), 1))
+            || (op.args().get(1) instanceof VarArg v1 && stepVars.contains(v1.id().key())
+                && op.args().get(0) instanceof LitArg l0 && isNumLit(l0.lit(), 1));
+        if (onStep) {
+          stepped.add(c.binder().id().key());
+        }
+      }
+      collectSteppedBinders(c.scrut(), lets, stepVars, stepped);
+      for (Alt a : c.alts()) {
+        collectSteppedBinders(a.rhs(), lets, stepVars, stepped);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          collectSteppedBinders(cc.body(), lets, stepVars, stepped);
+        }
+      }
+      collectSteppedBinders(l.body(), lets, stepVars, stepped);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectSteppedBinders(t.body(), lets, stepVars, stepped);
+    }
+  }
+
+  /**
+   * W34B: count saturated self-calls while verifying each one passes a
+   * stepped binder. Returns the count; clears {@code ok[0]} on any
+   * non-stepped self-call shape.
+   */
+  private int checkSteppingSelfCalls(Expr e, Map<String, Rhs> lets, String fnKey,
+      Set<String> stepped, boolean[] ok) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(fnKey)) {
+        if (a.args().size() != 1 || !(a.args().get(0) instanceof VarArg va)
+            || !stepped.contains(va.id().key())) {
+          ok[0] = false;
+        }
+        return 1;
+      }
+      int n = 0;
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && lets.get(v.id().key()) instanceof Closure cc) {
+          n += checkSteppingSelfCalls(cc.body(), lets, fnKey, stepped, ok);
+        }
+      }
+      return n;
+    }
+    if (e instanceof CaseE c) {
+      int n = checkSteppingSelfCalls(c.scrut(), lets, fnKey, stepped, ok);
+      for (Alt a : c.alts()) {
+        n += checkSteppingSelfCalls(a.rhs(), lets, fnKey, stepped, ok);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          n += checkSteppingSelfCalls(cc.body(), lets, fnKey, stepped, ok);
+        }
+      }
+      return n + checkSteppingSelfCalls(l.body(), lets, fnKey, stepped, ok);
+    }
+    if (e instanceof TickE t) {
+      return checkSteppingSelfCalls(t.body(), lets, fnKey, stepped, ok);
+    }
+    if (e instanceof ConE c) {
+      int n = 0;
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && lets.get(v.id().key()) instanceof Closure cc) {
+          n += checkSteppingSelfCalls(cc.body(), lets, fnKey, stepped, ok);
+        }
+      }
+      return n;
+    }
+    return 0;
+  }
+
+  /**
+   * W34B: the arm carries exactly one self-call and every self-call in the
+   * arm (including stripped let thunks) steps the counter {@code +# 1}.
+   * {@code stepVars} seeds the counter's evaluated-variable aliases.
+   */
+  private boolean armHasSingleSteppingSelfCall(Expr arm, Map<String, Rhs> armLets,
+      String fnKey, Set<String> stepVarsSeed) {
+    Set<String> stepVars = new HashSet<>(stepVarsSeed);
+    collectStepAliases(arm, stepVars);
+    for (Rhs r : armLets.values()) {
+      if (r instanceof Closure cc) {
+        collectStepAliases(cc.body(), stepVars);
+      }
+    }
+    Set<String> stepped = new HashSet<>();
+    collectSteppedBinders(arm, armLets, stepVars, stepped);
+    for (Rhs r : armLets.values()) {
+      if (r instanceof Closure cc) {
+        collectSteppedBinders(cc.body(), armLets, stepVars, stepped);
+      }
+    }
+    boolean[] ok = {true};
+    int n = checkSteppingSelfCalls(arm, armLets, fnKey, stepped, ok);
+    for (Rhs r : armLets.values()) {
+      if (r instanceof Closure cc) {
+        n += checkSteppingSelfCalls(cc.body(), armLets, fnKey, stepped, ok);
+      }
+    }
+    return ok[0] && n == 1;
+  }
+
+  /**
+   * W34B: bounded `[s..stop]` producer with start literal and stop bound
+   * strictly below the infinite stream's remaining length.
+   */
+  private boolean matchBoundedEnum(ProducerApp srcProd, Set<String> minusOnes,
+      Set<String> nonNeg, Map<String, Bind> topBinds, long ysStart) {
+    Closure fnCl = resolveLoopClosure(srcProd, topBinds);
+    if (fnCl == null) {
+      return false;
+    }
+    if (fnCl.args().size() != 1) {
+      return false;
+    }
+    String counterKey = fnCl.args().get(0).id().key();
+    long startLit = srcProd.startLit();
+    Set<String> stepVars = new HashSet<>();
+    stepVars.add(counterKey);
+    collectStepAliases(fnCl.body(), stepVars);
+    if (stripStrictTicks(fnCl.body()) instanceof CaseE stopCase) {
+      BoundedStop stop = matchBoundedStopCase(stopCase, stepVars);
+      if (stop == null) {
+        return false;
+      }
+      // Default arm: exactly one Cons whose tail carries the single stepping self-call.
+      Expr arm = stripStrictTicks(stop.goArm().rhs());
+      Map<String, Rhs> armLets = new LinkedHashMap<>();
+      while (arm instanceof LetE l && !l.rec()) {
+        for (Bind b : l.binds()) {
+          armLets.put(b.binder().id().key(), b.rhs());
+        }
+        arm = stripStrictTicks(l.body());
+      }
+      if (!(arm instanceof ConE cons) || cons.args().size() != 2
+          || !":".equals(cons.con().name())) {
+        return false;
+      }
+      if (!armHasSingleSteppingSelfCall(arm, armLets, srcProd.fnKey(), stepVars)) {
+        return false;
+      }
+      return boundedLengthHolds(stop.stopVar(), stop.stopLit(), startLit,
+          minusOnes, nonNeg, ysStart);
+    }
+    // W34B: LICM/float shape: `loop x = let tail = \[] -> case x ==# stop of
+    // { lit 1 -> []; default -> <stepping self-call> } in : head tail`.
+    // Same produced sequence as the stop-at-top shape (one Cons per iteration,
+    // stop test inside the freshly allocated tail thunk), so the same length
+    // bound applies. Anything else fails closed below.
+    Expr top = stripStrictTicks(fnCl.body());
+    Map<String, Rhs> topLets = new LinkedHashMap<>();
+    while (top instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        topLets.put(b.binder().id().key(), b.rhs());
+      }
+      top = stripStrictTicks(l.body());
+    }
+    if (!(top instanceof ConE cons) || cons.args().size() != 2
+        || !":".equals(cons.con().name())) {
+      return false;
+    }
+    if (!(cons.args().get(1) instanceof VarArg tv)) {
+      return false;
+    }
+    if (!(topLets.get(tv.id().key()) instanceof Closure tailCl)
+        || !tailCl.args().isEmpty()) {
+      return false;
+    }
+    if (!(stripStrictTicks(tailCl.body()) instanceof CaseE tailStop)) {
+      return false;
+    }
+    BoundedStop tailBounded = matchBoundedStopCase(tailStop, stepVars);
+    if (tailBounded == null) {
+      return false;
+    }
+    Expr tailArm = stripStrictTicks(tailBounded.goArm().rhs());
+    Map<String, Rhs> tailArmLets = new LinkedHashMap<>();
+    while (tailArm instanceof LetE l && !l.rec()) {
+      for (Bind b : l.binds()) {
+        tailArmLets.put(b.binder().id().key(), b.rhs());
+      }
+      tailArm = stripStrictTicks(l.body());
+    }
+    if (!armHasSingleSteppingSelfCall(tailArm, tailArmLets, srcProd.fnKey(), stepVars)) {
+      return false;
+    }
+    return boundedLengthHolds(tailBounded.stopVar(), tailBounded.stopLit(), startLit,
+        minusOnes, nonNeg, ysStart);
+  }
+
+  /** W34B: the `==#` stop case shared by both bounded-enum producer shapes. */
+  private record BoundedStop(String stopVar, Long stopLit, Alt goArm) {}
+
+  private BoundedStop matchBoundedStopCase(CaseE stopCase, Set<String> stepVars) {
+    if (!(stopCase.scrut() instanceof OpE cmp) || !"==#".equals(cmp.op().name())
+        || cmp.args().size() != 2) {
+      return null;
+    }
+    String stopVar = null;
+    Long stopLit = null;
+    for (int i = 0; i < 2; i++) {
+      Arg ai = cmp.args().get(i);
+      Arg aj = cmp.args().get(1 - i);
+      if (ai instanceof VarArg va && stepVars.contains(va.id().key())) {
+        if (aj instanceof VarArg vb) {
+          stopVar = vb.id().key();
+        } else if (aj instanceof LitArg lit) {
+          long v = parseNumLit(lit);
+          if (v == Long.MIN_VALUE) {
+            return null;
+          }
+          stopLit = v;
+        }
+      }
+    }
+    if (stopVar == null && stopLit == null) {
+      return null;
+    }
+    if (stopCase.alts().size() != 2) {
+      return null;
+    }
+    Alt stopArm = null;
+    Alt goArm = null;
+    for (Alt a : stopCase.alts()) {
+      if ("lit".equals(a.c()) && isNumLit(a.lit(), 1)
+          && stripStrictTicks(a.rhs()) instanceof ConE ce && ce.args().isEmpty()
+          && "[]".equals(ce.con().name())) {
+        stopArm = a;
+      } else if ("default".equals(a.c())) {
+        goArm = a;
+      }
+    }
+    if (stopArm == null || goArm == null) {
+      return null;
+    }
+    return new BoundedStop(stopVar, stopLit, goArm);
+  }
+
+  /** W34B: the source's element count fits strictly inside the zipper's rest. */
+  private static boolean boundedLengthHolds(String stopVar, Long stopLit, long startLit,
+      Set<String> minusOnes, Set<String> nonNeg, long ysStart) {
+    long bound;
+    if (stopLit != null) {
+      bound = stopLit;
+      if (startLit > bound || bound > STREAM_MAX_STOP - 1) {
+        return false;
+      }
+    } else {
+      if (stopVar == null || !minusOnes.contains(stopVar)) {
+        return false;
+      }
+      if (startLit != 0 || !nonNeg.contains(stopVar)) {
+        return false;
+      }
+      bound = STREAM_MAX_STOP - 1;
+    }
+    return (STREAM_MAX_STOP - ysStart) > (bound - startLit);
+  }
+
+  /**
+   * W34B rewrite (`strict-consumed-map`): peel step 0 plus tail-recursive
+   * `revMap` + `revList`, dropping the dead map. The peeled step forces the
+   * loop-invariant outer thunks captured by the head once, up front.
+   */
+  private Expr buildStrictFused(StrictMapDef def, StrictConsumer cons, Set<String> taken) {
+    Ident revMapId = strictFresh("sff_revMap", taken);
+    Ident revListId = strictFresh("sff_revList", taken);
+    Binder dsR = new Binder(strictFresh("sff_rm_ds", taken), List.of(Rep.LIFTED), false);
+    Binder accR = new Binder(strictFresh("sff_rm_acc", taken), List.of(Rep.LIFTED), false);
+    Binder xsL = new Binder(strictFresh("sff_rl_xs", taken), List.of(Rep.LIFTED), false);
+    Binder outL = new Binder(strictFresh("sff_rl_out", taken), List.of(Rep.LIFTED), false);
+    Binder wildSrc = new Binder(strictFresh("sff_src", taken), List.of(Rep.LIFTED), false);
+    Binder y0 = new Binder(strictFresh("sff_y0", taken), List.of(Rep.LIFTED), false);
+    Binder ys0 = new Binder(strictFresh("sff_ys0", taken), List.of(Rep.LIFTED), false);
+    Binder h0 = new Binder(strictFresh("sff_h0", taken), List.of(Rep.LIFTED), false);
+    Binder nil0 = new Binder(strictFresh("sff_nil0", taken), List.of(Rep.LIFTED), false);
+    Binder c0 = new Binder(strictFresh("sff_c0", taken), List.of(Rep.LIFTED), false);
+    Binder wildRM = new Binder(strictFresh("sff_rm", taken), List.of(Rep.LIFTED), false);
+    Binder yR = new Binder(strictFresh("sff_rm_y", taken), List.of(Rep.LIFTED), false);
+    Binder ysR = new Binder(strictFresh("sff_rm_ys", taken), List.of(Rep.LIFTED), false);
+    Binder hR = new Binder(strictFresh("sff_rm_h", taken), List.of(Rep.LIFTED), false);
+    Binder c1 = new Binder(strictFresh("sff_rm_c", taken), List.of(Rep.LIFTED), false);
+    Binder wildRL = new Binder(strictFresh("sff_rl", taken), List.of(Rep.LIFTED), false);
+    Binder zR = new Binder(strictFresh("sff_rl_z", taken), List.of(Rep.LIFTED), false);
+    Binder zsR = new Binder(strictFresh("sff_rl_zs", taken), List.of(Rep.LIFTED), false);
+    Binder c2 = new Binder(strictFresh("sff_rl_c", taken), List.of(Rep.LIFTED), false);
+    Binder nilEnd = new Binder(strictFresh("sff_rl_nil", taken), List.of(Rep.LIFTED), false);
+
+    Map<String, Ident> seedPeel = new HashMap<>();
+    seedPeel.put(def.yKey(), y0.id());
+    Expr headPeel = cloneWithSeed(def.headBody(), seedPeel, taken);
+    Map<String, Ident> seedRm = new HashMap<>();
+    seedRm.put(def.yKey(), yR.id());
+    Expr headRm = cloneWithSeed(def.headBody(), seedRm, taken);
+    if (headPeel == null || headRm == null) {
+      return null;
+    }
+
+    // revList(xs, out): the tail-recursive spine reverser.
+    ConRhs c2Rhs = new ConRhs("current", def.consCon(),
+        List.of(new VarArg(zR.id()), new VarArg(outL.id())), List.of());
+    Expr rlConsArm = new LetE(false, false, List.of(new Bind(c2, c2Rhs)),
+        new App(revListId, List.of(new VarArg(zsR.id()), new VarArg(c2.id()))));
+    CaseE rlBody = new CaseE(new App(xsL.id(), List.of()), wildRL, def.algListAltType(),
+        List.of(
+            new Alt("data", def.nilCon(), null, List.of(),
+                new App(outL.id(), List.of())),
+            new Alt("data", def.consCon(), null, List.of(zR, zsR), rlConsArm)));
+    Closure revListCl = new Closure("reentrant", "current", List.of(revListId),
+        List.of(xsL, outL), rlBody, List.of(Rep.LIFTED), false);
+
+    // revMap free: self + revList + the head's captured outer locals.
+    List<Ident> revMapFree = new ArrayList<>();
+    Set<String> have = new HashSet<>();
+    revMapFree.add(revMapId);
+    have.add(revMapId.key());
+    revMapFree.add(revListId);
+    have.add(revListId.key());
+    Set<String> skipFree = Set.of(def.yKey(), def.ysKey(), def.dsKey(), def.mapKey(),
+        def.headSatKey(), def.tailSatKey());
+    for (Ident f : def.headFree()) {
+      if (!f.isLocal() || skipFree.contains(f.key())) {
+        continue;
+      }
+      if (have.add(f.key())) {
+        revMapFree.add(f);
+      }
+    }
+    ConRhs nilEndRhs = new ConRhs("current", def.nilCon(), List.of(), List.of());
+    Expr rmNilArm = new LetE(false, false, List.of(new Bind(nilEnd, nilEndRhs)),
+        new App(revListId, List.of(new VarArg(accR.id()), new VarArg(nilEnd.id()))));
+    ConRhs c1Rhs = new ConRhs("current", def.consCon(),
+        List.of(new VarArg(hR.id()), new VarArg(accR.id())), List.of());
+    Expr rmConsArm = new CaseE(headRm, hR, def.headAltType(),
+        List.of(new Alt("default", null, null, List.of(),
+            new LetE(false, false, List.of(new Bind(c1, c1Rhs)),
+                new App(revMapId,
+                    List.of(new VarArg(ysR.id()), new VarArg(c1.id())))))));
+    CaseE rmBody = new CaseE(new App(dsR.id(), List.of()), wildRM, def.algListAltType(),
+        List.of(
+            new Alt("data", def.nilCon(), null, List.of(), rmNilArm),
+            new Alt("data", def.consCon(), null, List.of(yR, ysR), rmConsArm)));
+    Closure revMapCl = new Closure("reentrant", "current", List.copyOf(revMapFree),
+        List.of(dsR, accR), rmBody, List.of(Rep.LIFTED), false);
+
+    // Step-0 peel: force src cell 0 and head 0 eagerly, then revMap the tail.
+    ConRhs nil0Rhs = new ConRhs("current", def.nilCon(), List.of(), List.of());
+    ConRhs c0Rhs = new ConRhs("current", def.consCon(),
+        List.of(new VarArg(h0.id()), new VarArg(nil0.id())), List.of());
+    Expr step0 = new CaseE(headPeel, h0, def.headAltType(),
+        List.of(new Alt("default", null, null, List.of(),
+            new LetE(false, false, List.of(new Bind(nil0, nil0Rhs)),
+                new LetE(false, false, List.of(new Bind(c0, c0Rhs)),
+                    new App(revMapId,
+                        List.of(new VarArg(ys0.id()), new VarArg(c0.id()))))))));
+    CaseE peel = new CaseE(new App(def.srcId(), List.of()), wildSrc, def.algListAltType(),
+        List.of(
+            new Alt("data", def.nilCon(), null, List.of(),
+                new ConE(def.nilCon(), List.of(), def.nilArgReps())),
+            new Alt("data", def.consCon(), null, List.of(y0, ys0), step0)));
+
+    CaseE newCall = new CaseE(peel, def.callCase().binder(), def.callCase().altType(),
+        List.of(new Alt("default", null, null, List.of(), def.consumerBody())));
+    Bind revListBind = new Bind(
+        new Binder(revListId, List.of(Rep.LIFTED), false), revListCl);
+    Bind revMapBind = new Bind(
+        new Binder(revMapId, List.of(Rep.LIFTED), false), revMapCl);
+    return new LetE(false, true, List.of(revListBind),
+        new LetE(false, true, List.of(revMapBind), newCall));
+  }
+
+  /** W34B: capture-avoiding head-body clone with the element mapped to its use site. */
+  private Expr cloneWithSeed(Expr e, Map<String, Ident> sub, Set<String> taken) {
+    if (e instanceof App a) {
+      Ident fun = sub.getOrDefault(a.fun().key(), a.fun());
+      List<Arg> args = new ArrayList<>(a.args().size());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          args.add(new VarArg(sub.getOrDefault(v.id().key(), v.id())));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new App(fun, List.copyOf(args));
+    }
+    if (e instanceof ConE c) {
+      List<Arg> args = new ArrayList<>(c.args().size());
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          args.add(new VarArg(sub.getOrDefault(v.id().key(), v.id())));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new ConE(c.con(), List.copyOf(args), c.argReps());
+    }
+    if (e instanceof OpE o) {
+      List<Arg> args = new ArrayList<>(o.args().size());
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          args.add(new VarArg(sub.getOrDefault(v.id().key(), v.id())));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = cloneWithSeed(c.scrut(), sub, taken);
+      if (scrut == null) {
+        return null;
+      }
+      Map<String, Ident> inner = new HashMap<>(sub);
+      Binder cb = strictFreshBinder(c.binder(), inner, taken);
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      for (Alt a : c.alts()) {
+        Map<String, Ident> altSub = new HashMap<>(inner);
+        List<Binder> bs = new ArrayList<>(a.binders().size());
+        for (Binder b : a.binders()) {
+          bs.add(strictFreshBinder(b, altSub, taken));
+        }
+        Expr rhs = cloneWithSeed(a.rhs(), altSub, taken);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(bs), rhs));
+      }
+      return new CaseE(scrut, cb, c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> bodySub = new HashMap<>(sub);
+      List<Binder> freshBinders = new ArrayList<>(l.binds().size());
+      for (Bind b : l.binds()) {
+        freshBinders.add(strictFreshBinder(b.binder(), bodySub, taken));
+      }
+      Map<String, Ident> rhsSub = l.rec() ? bodySub : sub;
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        if (!(b.rhs() instanceof ConRhs cr)) {
+          return null;
+        }
+        List<Arg> args = new ArrayList<>(cr.args().size());
+        for (Arg arg : cr.args()) {
+          if (arg instanceof VarArg v) {
+            args.add(new VarArg(rhsSub.getOrDefault(v.id().key(), v.id())));
+          } else {
+            args.add(arg);
+          }
+        }
+        binds.add(new Bind(freshBinders.get(i),
+            new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks())));
+      }
+      Expr body = cloneWithSeed(l.body(), bodySub, taken);
+      if (body == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = cloneWithSeed(t.body(), sub, taken);
+      return body == null ? null : new TickE(t.tick(), body);
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    return null;
+  }
+
+  /** W34B: mint a taken-set-checked fresh local identity. */
+  private Ident strictFresh(String base, Set<String> taken) {
+    Ident id = freshLocalId(base, taken);
+    taken.add(id.key());
+    return id;
+  }
+
+  /** W34B: freshen one binder, mapping its old key for the cloned scope. */
+  private Binder strictFreshBinder(Binder proto, Map<String, Ident> sub, Set<String> taken) {
+    Binder fb = new Binder(strictFresh(proto.id().name(), taken), proto.reps(), false);
+    sub.put(proto.id().key(), fb.id());
+    return fb;
   }
 }

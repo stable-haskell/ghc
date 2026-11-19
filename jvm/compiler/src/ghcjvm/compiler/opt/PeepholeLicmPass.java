@@ -668,6 +668,17 @@ public final class PeepholeLicmPass implements JstgPass {
       return folded;
     }
     if (e instanceof LetE l) {
+      // 0. W34B sink-base-case-thunk: a floated single-use pure leaf thunk
+      //    feeding exactly one base arm of a single-path recursive loop
+      //    sinks back into that arm (undoes the harmful Full Laziness
+      //    float-out, e.g. rb-tree-map `lvl35` into `ins`'s `E` arm).
+      //    Runs before child rewrites; the sunk loop redrives below.
+      if (!l.noEscape() && !l.rec() && l.binds().size() == 1) {
+        Expr sunk = trySinkBaseCaseThunk(ctx, l);
+        if (sunk != null) {
+          return rewriteExpr(ctx, sunk, env, boxThunks, knownNonZero, unswitchDepth);
+        }
+      }
       // 1. First hoist any unconditional loop-header single-arm CaseE out of an
       //    immediately-entered LetRec loop so its unboxed fields become visible in env!
       if (l.rec() && l.binds().size() == 1) {
@@ -786,6 +797,564 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     if (e instanceof TickE t) {
       Expr body = rewriteExpr(ctx, t.body(), env, boxThunks, knownNonZero, unswitchDepth);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  // ---------------- W34B sink-base-case-thunk ----------------
+  //
+  // GHC's Full Laziness floats a leaf thunk out of a recursive loop even
+  // when the loop visits the thunk's arm at most once per call (rb-tree-map:
+  // `lvl35` floated out of `ins`, allocating one `Thunk` per `ins` call and
+  // aborting `Main.ins$jvmDirect` at `E -> lvl35`). When the floated thunk
+  // is pure, tiny, used exactly once (in tail/arm-result position of one
+  // base arm), and the loop is single-path (at most one recursive call per
+  // execution path), sinking the thunk body back into that arm is exactly
+  // evaluation-order identical and removes the allocation (and the abort).
+  //
+  // All gates are 100% fail-closed: any shape deviation returns null and
+  // the site is left untouched.
+
+  /** Total scalar primops allowed in a sunk thunk body (no state/IO/div-by-zero). */
+  private static final Set<String> SINK_TOTAL_PRIMOPS = Set.of(
+      "+#", "-#", "*#", "negateInt#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
+      "andI#", "orI#", "xorI#", "notI#",
+      "and#", "or#", "xor#", "not#",
+      "plusWord#", "minusWord#", "timesWord#",
+      "plusWord64#", "minusWord64#", "timesWord64#",
+      "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#",
+      "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#",
+      "intToWord#", "wordToInt#", "intToInt64#", "int64ToInt#",
+      "wordToWord64#", "word64ToWord#",
+      "narrow8Int#", "narrow16Int#", "narrow32Int#",
+      "narrow8Word#", "narrow16Word#", "narrow32Word#",
+      "extend8Int#", "extend16Int#", "extend32Int#",
+      "extend8Word#", "extend16Word#", "extend32Word#",
+      "chr#", "ord#", "eqChar#", "neChar#", "gtChar#", "geChar#", "ltChar#", "leChar#",
+      "plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#", "negateFloat#",
+      "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#",
+      "plusDouble#", "minusDouble#", "timesDouble#", "divideDouble#", "negateDouble#",
+      "eqDouble#", "neDouble#", "gtDouble#", "geDouble#", "ltDouble#", "leDouble#");
+
+  /** 0-arg error-raising calls forbidden in a sunk thunk body. */
+  private static final Set<String> SINK_ERROR_FUNS =
+      Set.of("divZeroError", "overflowError", "error", "undefined", "absentError");
+
+  /**
+   * W34B {@code sink-base-case-thunk}: {@code let t = <pure leaf thunk> in
+   * {@code let rec f ... in <body invoking f at most once>}} rewrites to the
+   * {@code rec} let with {@code t}'s body spliced at its single use site.
+   * Returns null unless every soundness gate holds.
+   */
+  private Expr trySinkBaseCaseThunk(OptCtx ctx, LetE l) {
+    Bind tb = l.binds().get(0);
+    if (!(tb.rhs() instanceof Closure thunkCl) || !thunkCl.args().isEmpty()
+        || !"updatable".equals(thunkCl.update())) {
+      return null;
+    }
+    String thunkKey = tb.binder().id().key();
+    if (astNodes(thunkCl.body()) > 32
+        || !isPureSinkableThunkBody(thunkCl.body(), thunkKey)) {
+      return null;
+    }
+    Expr inner = l.body();
+    List<String> ticks = new ArrayList<>();
+    while (inner instanceof TickE t) {
+      ticks.add(t.tick());
+      inner = t.body();
+    }
+    if (!(inner instanceof LetE recLet) || !recLet.rec() || recLet.noEscape()
+        || recLet.binds().size() != 1) {
+      return null;
+    }
+    Bind rb = recLet.binds().get(0);
+    if (!(rb.rhs() instanceof Closure recCl) || recCl.args().isEmpty()) {
+      return null;
+    }
+    String recKey = rb.binder().id().key();
+    // The thunk must not reference itself or the recursive function.
+    if (countKeyRefs(thunkCl.body(), thunkKey) != 0
+        || countKeyRefs(thunkCl.body(), recKey) != 0) {
+      return null;
+    }
+    // The entry body must not mention the thunk at all, must invoke the
+    // recursive function at most once per path, and must not capture it.
+    if (countKeyRefs(recLet.body(), thunkKey) != 0) {
+      return null;
+    }
+    if (maxRecCalls(recLet.body(), recKey, null, Set.of()) > 1) {
+      return null;
+    }
+    // The thunk must not be shadowed by the loop formals, and its single
+    // use must be a 0-arg tail/arm-result application.
+    for (Binder a : recCl.args()) {
+      if (a.id().key().equals(thunkKey)) {
+        return null;
+      }
+    }
+    ThunkSite site = findThunkAppSite(recCl.body(), thunkKey);
+    if (site == null || site.goodCount != 1 || site.bad) {
+      return null;
+    }
+    Set<String> thunkFreeKeys = new HashSet<>();
+    for (Ident f : thunkCl.free()) {
+      thunkFreeKeys.add(f.key());
+    }
+    for (String b : site.pathBinders) {
+      if (thunkFreeKeys.contains(b)) {
+        return null;
+      }
+    }
+    // Single-path base-arm proof on the loop body.
+    if (maxRecCalls(recCl.body(), recKey, thunkKey, Set.of()) > 1) {
+      return null;
+    }
+    Expr cloned = alphaCloneExpr(thunkCl.body(), Map.of());
+    if (cloned == null) {
+      return null;
+    }
+    Expr newBody = spliceThunkAppSite(recCl.body(), thunkKey, cloned);
+    if (newBody == null) {
+      return null;
+    }
+    Set<String> argKeys = argKeySet(recCl.args());
+    List<Ident> newFree = new ArrayList<>();
+    Set<String> have = new HashSet<>();
+    for (Ident f : recCl.free()) {
+      if (!f.key().equals(thunkKey) && have.add(f.key())) {
+        newFree.add(f);
+      }
+    }
+    for (Ident f : thunkCl.free()) {
+      if (f.key().equals(thunkKey) || argKeys.contains(f.key())) {
+        continue;
+      }
+      if (have.add(f.key())) {
+        newFree.add(f);
+      }
+    }
+    Closure newRecCl = new Closure(recCl.update(), recCl.ccs(), List.copyOf(newFree),
+        recCl.args(), newBody, recCl.typeReps(), recCl.deadEnd());
+    Expr out = new LetE(recLet.noEscape(), recLet.rec(),
+        List.of(new Bind(rb.binder(), newRecCl)), recLet.body());
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      out = new TickE(ticks.get(i), out);
+    }
+    ctx.recordMatch(NAME, "sink-base-case-thunk");
+    ctx.recordRewrite(NAME, "sink-base-case-thunk");
+    return out;
+  }
+
+  /**
+   * W34B: true when a thunk body is a pure sinkable leaf: only
+   * {@code CaseE}/{@code ConE}/{@code LitE}/{@code TickE}, non-recursive
+   * {@code ConRhs}-only {@code LetE}s, total scalar primops, and 0-arg
+   * applications of locals/tops. No closures, no calls with args, no errors.
+   */
+  private boolean isPureSinkableThunkBody(Expr e, String thunkKey) {
+    if (e instanceof CaseE c) {
+      if (!isPureSinkableThunkBody(c.scrut(), thunkKey)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!isPureSinkableThunkBody(a.rhs(), thunkKey)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      if (l.rec()) {
+        return false;
+      }
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof ConRhs)) {
+          return false;
+        }
+      }
+      return isPureSinkableThunkBody(l.body(), thunkKey);
+    }
+    if (e instanceof TickE t) {
+      return isPureSinkableThunkBody(t.body(), thunkKey);
+    }
+    if (e instanceof ConE || e instanceof LitE) {
+      return true;
+    }
+    if (e instanceof OpE o) {
+      return "primop".equals(o.op().k()) && SINK_TOTAL_PRIMOPS.contains(o.op().name());
+    }
+    if (e instanceof App a) {
+      if (!a.args().isEmpty() || SINK_ERROR_FUNS.contains(a.fun().name())) {
+        return false;
+      }
+      if (a.fun().isLocal()) {
+        return true;
+      }
+      return (topEnv != null && topEnv.containsKey(a.fun().key()))
+          || (totalTopKeys != null && totalTopKeys.contains(a.fun().key()));
+    }
+    return false;
+  }
+
+  /** W34B: total textual occurrences of {@code key} in binding-ish positions. */
+  private static int countKeyRefs(Expr e, String key) {
+    int[] n = {0};
+    countKeyRefsInto(e, key, n);
+    return n[0];
+  }
+
+  private static void countKeyRefsInto(Expr e, String key, int[] n) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        n[0]++;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      countKeyRefsInto(c.scrut(), key, n);
+      if (c.binder().id().key().equals(key)) {
+        n[0]++;
+      }
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          if (b.id().key().equals(key)) {
+            n[0]++;
+          }
+        }
+        countKeyRefsInto(a.rhs(), key, n);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key)) {
+          n[0]++;
+        }
+        if (b.rhs() instanceof Closure c) {
+          for (Ident f : c.free()) {
+            if (f.key().equals(key)) {
+              n[0]++;
+            }
+          }
+          for (Binder a : c.args()) {
+            if (a.id().key().equals(key)) {
+              n[0]++;
+            }
+          }
+          countKeyRefsInto(c.body(), key, n);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && v.id().key().equals(key)) {
+              n[0]++;
+            }
+          }
+        }
+      }
+      countKeyRefsInto(l.body(), key, n);
+      return;
+    }
+    if (e instanceof TickE t) {
+      countKeyRefsInto(t.body(), key, n);
+    }
+  }
+
+  /**
+   * W34B: path-max recursive-call count with the single-path base-arm proof.
+   * Returns the path-max call count, or {@code 2} (refuse) when any gate
+   * fails. With non-null {@code thunkKey}, arms mentioning the thunk must be
+   * call-free and the scrutinee must not mention it.
+   */
+  private static int maxRecCalls(Expr e, String recKey, String thunkKey, Set<String> shadow) {
+    if (e instanceof App a) {
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadow.contains(v.id().key())
+            && (v.id().key().equals(recKey)
+                || (thunkKey != null && v.id().key().equals(thunkKey)))) {
+          return 2;
+        }
+      }
+      if (!shadow.contains(a.fun().key()) && a.fun().key().equals(recKey)) {
+        return 1;
+      }
+      return 0;
+    }
+    if (e instanceof ConE c) {
+      return argsHaveRecOrThunk(c.args(), recKey, thunkKey, shadow) ? 2 : 0;
+    }
+    if (e instanceof OpE o) {
+      return argsHaveRecOrThunk(o.args(), recKey, thunkKey, shadow) ? 2 : 0;
+    }
+    if (e instanceof CaseE c) {
+      int mScrut = maxRecCalls(c.scrut(), recKey, thunkKey, shadow);
+      if (mScrut > 1) {
+        return 2;
+      }
+      if (thunkKey != null && !shadow.contains(thunkKey)
+          && occursFree(c.scrut(), thunkKey, shadow)) {
+        return 2;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      int best = 0;
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        int mAlt = maxRecCalls(a.rhs(), recKey, thunkKey, alt);
+        if (mAlt > 1) {
+          return 2;
+        }
+        if (thunkKey != null && !alt.contains(thunkKey)
+            && occursFree(a.rhs(), thunkKey, alt)) {
+          if (mScrut != 0 || mAlt != 0) {
+            return 2;
+          }
+        }
+        best = Math.max(best, mAlt);
+      }
+      return Math.min(2, mScrut + best);
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          if (thunkKey == null) {
+            Set<String> inner = new HashSet<>(shadow);
+            if (l.rec()) {
+              for (Bind sb : l.binds()) {
+                inner.add(sb.binder().id().key());
+              }
+            }
+            for (Binder a : c.args()) {
+              inner.add(a.id().key());
+            }
+            if (occursFree(c.body(), recKey, inner)) {
+              return 2;
+            }
+          } else {
+            // Strict mode: no nested closures at all in the loop body.
+            return 2;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (argsHaveRecOrThunk(cr.args(), recKey, thunkKey, shadow)) {
+            return 2;
+          }
+        }
+      }
+      Set<String> bodyShadow = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        bodyShadow.add(b.binder().id().key());
+      }
+      return maxRecCalls(l.body(), recKey, thunkKey, bodyShadow);
+    }
+    if (e instanceof TickE t) {
+      return maxRecCalls(t.body(), recKey, thunkKey, shadow);
+    }
+    return 0;
+  }
+
+  private static boolean argsHaveRecOrThunk(
+      List<Arg> args, String recKey, String thunkKey, Set<String> shadow) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !shadow.contains(v.id().key())
+          && (v.id().key().equals(recKey)
+              || (thunkKey != null && v.id().key().equals(thunkKey)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** W34B: outcome of the single-use-site search for a floated thunk. */
+  private static final class ThunkSite {
+    int goodCount;
+    boolean bad;
+    List<String> pathBinders = List.of();
+  }
+
+  /**
+   * W34B: locate the single 0-arg tail/arm-result application of
+   * {@code thunkKey} in a loop body. Result positions are alternative
+   * right-hand sides, {@code LetE} bodies and {@code TickE} bodies;
+   * scrutinees, call arguments and closure captures are failures.
+   */
+  private static ThunkSite findThunkAppSite(Expr e, String thunkKey) {
+    ThunkSite site = new ThunkSite();
+    findThunkAppSiteInto(e, thunkKey, new ArrayList<>(), new HashSet<>(), true, site);
+    return site;
+  }
+
+  private static void findThunkAppSiteInto(Expr e, String thunkKey,
+      List<String> path, Set<String> shadow, boolean inResult, ThunkSite site) {
+    if (e instanceof App a) {
+      boolean funIsThunk =
+          a.fun().key().equals(thunkKey) && !shadow.contains(thunkKey);
+      if (funIsThunk) {
+        if (inResult && a.args().isEmpty()) {
+          site.goodCount++;
+          site.pathBinders = List.copyOf(path);
+        } else {
+          site.bad = true;
+        }
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(thunkKey)
+            && !shadow.contains(thunkKey)) {
+          site.bad = true;
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(thunkKey)
+            && !shadow.contains(thunkKey)) {
+          site.bad = true;
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(thunkKey)
+            && !shadow.contains(thunkKey)) {
+          site.bad = true;
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      findThunkAppSiteInto(c.scrut(), thunkKey, path, shadow, false, site);
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      List<String> innerPath = new ArrayList<>(path);
+      innerPath.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        List<String> altPath = new ArrayList<>(innerPath);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+          altPath.add(b.id().key());
+        }
+        findThunkAppSiteInto(a.rhs(), thunkKey, altPath, alt, true, site);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsShadow = new HashSet<>(shadow);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsShadow.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Set<String> inner = new HashSet<>(rhsShadow);
+          for (Binder a : c.args()) {
+            inner.add(a.id().key());
+          }
+          if (occursFree(c.body(), thunkKey, inner)) {
+            site.bad = true;
+          }
+          for (Ident f : c.free()) {
+            if (f.key().equals(thunkKey) && !rhsShadow.contains(thunkKey)) {
+              site.bad = true;
+            }
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && v.id().key().equals(thunkKey)
+                && !rhsShadow.contains(thunkKey)) {
+              site.bad = true;
+            }
+          }
+        }
+      }
+      Set<String> bodyShadow = new HashSet<>(shadow);
+      List<String> bodyPath = new ArrayList<>(path);
+      for (Bind b : l.binds()) {
+        bodyShadow.add(b.binder().id().key());
+        bodyPath.add(b.binder().id().key());
+      }
+      findThunkAppSiteInto(l.body(), thunkKey, bodyPath, bodyShadow, true, site);
+      return;
+    }
+    if (e instanceof TickE t) {
+      findThunkAppSiteInto(t.body(), thunkKey, path, shadow, inResult, site);
+    }
+  }
+
+  /**
+   * W34B: replace the single result-position 0-arg application of
+   * {@code thunkKey} with {@code replacement}. Returns null unless exactly
+   * one site is replaced.
+   */
+  private static Expr spliceThunkAppSite(Expr e, String thunkKey, Expr replacement) {
+    int[] n = {0};
+    Expr out = spliceThunkAppSiteInto(e, thunkKey, replacement, true, n);
+    return out != null && n[0] == 1 ? out : null;
+  }
+
+  private static Expr spliceThunkAppSiteInto(
+      Expr e, String thunkKey, Expr replacement, boolean inResult, int[] n) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(thunkKey) && inResult && a.args().isEmpty()) {
+        n[0]++;
+        return replacement;
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = false;
+      for (Alt a : c.alts()) {
+        Expr rhs = spliceThunkAppSiteInto(a.rhs(), thunkKey, replacement, true, n);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed
+          ? new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts)) : c;
+    }
+    if (e instanceof LetE l) {
+      Expr body = spliceThunkAppSiteInto(l.body(), thunkKey, replacement, true, n);
+      if (body == null) {
+        return null;
+      }
+      return body == l.body() ? l
+          : new LetE(l.noEscape(), l.rec(), l.binds(), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = spliceThunkAppSiteInto(t.body(), thunkKey, replacement, inResult, n);
+      if (body == null) {
+        return null;
+      }
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
