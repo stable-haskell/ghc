@@ -2007,12 +2007,18 @@ final class Codegen {
    * W4-1 whole-method frame budget: a block method (caller entry, callee
    * entry, or return block) fits the direct-call fast path when its
    * prologue plus its entire body across all branches needs at most this
-   * many JVM local-variable slots. At {@code MAX_DIRECT_DEPTH = 24},
-   * {@code 24 * 192 * 8 = 36 KiB} fits comfortably inside {@code -Xss256k}
-   * while admitting multi-call functions like {@code tak} (~118 charged
-   * slots across its full case tree) and rejecting wide sibling branches.
+   * many JVM local-variable slots. At 16 simultaneously-maximal nested
+   * frames, {@code 16 * 384 * 8 = 48 KiB} fits comfortably inside {@code
+   * -Xss256k} while admitting medium-sized worker loops with wide sibling
+   * branches (like {@code sfw_go_12_12}, ~220 monotonic slots across two
+   * 22-primop arms) into {@code b<N>$direct} and {@code m.smallFrame},
+   * plus multi-call functions like {@code tak} (~118 charged slots across
+   * its full case tree).
+   *
+   * <p>Wave 33A: raised from 192 to 448 (still {@code <= 56 KiB} even if 16
+   * nested frames all hit max simultaneously).
    */
-  private static final int DIRECT_CALL_MAX_LOCALS = 192;
+  private static final int DIRECT_CALL_MAX_LOCALS = 448;
 
   /**
    * W8-3: per-method budget for proven-WHNF skips. Each skip emits one
@@ -2329,8 +2335,20 @@ final class Codegen {
     }
     if (e instanceof OpE op) {
       int results = op.resultReps() == null ? 0 : op.resultReps().size();
-      int args = op.args() == null ? 0 : op.args().size();
-      budget -= 2 * args + 2 * Math.max(1, results) + 4;
+      List<Arg> opArgs = op.args() == null ? List.of() : op.args();
+      if (op.op() != null
+          && "primop".equals(op.op().k())
+          && !handlers().containsKey(op.op().name())) {
+        int litArgs = 0;
+        for (Arg a : opArgs) {
+          if (a instanceof LitArg) {
+            litArgs++;
+          }
+        }
+        budget -= 2 * litArgs + 2 * Math.max(1, results) + 2;
+      } else {
+        budget -= 2 * opArgs.size() + 2 * Math.max(1, results) + 4;
+      }
       return budget < 0 ? -1 : budget;
     }
     if (e instanceof TickE t) {
@@ -2367,7 +2385,8 @@ final class Codegen {
       if (budget < 0) {
         return -1;
       }
-      return caseSlotUpperBound(c.binder().reps().size(), c.alts(), budget);
+      boolean isPrim = c.altType() != null && "prim".equals(c.altType().t());
+      return caseSlotUpperBound(c.binder().reps().size(), isPrim, c.alts(), budget);
     }
     throw new IllegalArgumentException("unknown Expr " + e);
   }
@@ -2391,7 +2410,8 @@ final class Codegen {
     }
     if (k instanceof Scrut s) {
       CaseE c = s.caseE();
-      budget = caseSlotUpperBound(c.binder().reps().size(), c.alts(), budget);
+      boolean isPrim = c.altType() != null && "prim".equals(c.altType().t());
+      budget = caseSlotUpperBound(c.binder().reps().size(), isPrim, c.alts(), budget);
       if (budget < 0) {
         return -1;
       }
@@ -2402,10 +2422,13 @@ final class Codegen {
 
   /**
    * Shared case-dispatch charge: the case binder plus every alternative's
-   * binders and right-hand side, accumulated across siblings.
+   * binders and right-hand side, accumulated across siblings. Primitive
+   * cases never enter {@code enterThenCaseDirect} (no {@code dispatch}/{@code st}
+   * locals), so only algebraic/polymorphic cases reserve the +4-slot slow lane.
    */
-  private static int caseSlotUpperBound(int binderReps, List<Alt> alts, int budget) {
-    budget -= 2 * Math.max(1, binderReps) + 4;
+  private static int caseSlotUpperBound(
+      int binderReps, boolean isPrim, List<Alt> alts, int budget) {
+    budget -= 2 * Math.max(1, binderReps) + (isPrim ? 0 : 4);
     if (budget < 0) {
       return -1;
     }
@@ -2451,8 +2474,20 @@ final class Codegen {
     }
     if (e instanceof OpE op) {
       int results = op.resultReps() == null ? 0 : op.resultReps().size();
-      int args = op.args() == null ? 0 : op.args().size();
-      budget -= 2 * args + 2 * Math.max(1, results) + 4;
+      List<Arg> opArgs = op.args() == null ? List.of() : op.args();
+      if (op.op() != null
+          && "primop".equals(op.op().k())
+          && !handlers().containsKey(op.op().name())) {
+        int litArgs = 0;
+        for (Arg a : opArgs) {
+          if (a instanceof LitArg) {
+            litArgs++;
+          }
+        }
+        budget -= 2 * litArgs + 2 * Math.max(1, results) + 2;
+      } else {
+        budget -= 2 * opArgs.size() + 2 * Math.max(1, results) + 4;
+      }
       return budget < 0 ? -1 : budget;
     }
     if (e instanceof TickE t) {
@@ -2739,13 +2774,13 @@ final class Codegen {
     boolean inlineReturnOk = true;
 
     /**
-     * Wave 32D: sibling loop-body inlines already emitted into this method.
-     * While below {@link
-     * ImmediateContAndTailLowering#LOOP_RETURN_MAX_INLINE}, loop inlines
-     * keep {@link #inlineReturnOk} true so sequential sibling calls all
-     * reach the backedge; the cap bounds nested AST duplication.
+     * Wave 32D / Wave 33A: active loop-return nesting depth along the current
+     * root-to-leaf lowering path (decremented on exit so sibling {@code if/else}
+     * branches do not steal each other's budget), paired with a generous
+     * cumulative per-method ceiling ({@link #totalInlinedLoopReturns}).
      */
     int inlinedLoopReturns = 0;
+    int totalInlinedLoopReturns = 0;
 
     /**
      * Wave 32D follow-up: true while emitting a cold call-site fallback
@@ -2799,11 +2834,12 @@ final class Codegen {
      * tail position nor {@code allocatesNoBlocks} applies.
      */
     boolean canInlineCase(CaseE c, Cont outer) {
+      boolean loop = loopFunction != null || scc != null;
       return allowInlineCase
-          && inlinedCases < 3
+          && inlinedCases < (loop ? 6 : 3)
           && c.alts().size() <= 6
           && outer instanceof Tail
-          && allocatesNoBlocks(c, 16, this);
+          && allocatesNoBlocks(c, loop ? 64 : 16, this);
     }
 
     /**
@@ -2817,8 +2853,15 @@ final class Codegen {
      * inline budget.
      */
     boolean canInlineSharedCase(CaseE c, Cont outer, int[] costOut) {
+      // Wave 33A: loop methods admit a wider shared-case budget (192 nodes,
+      // 512-node method budget, up to 4 inline splits) so loop-carried list
+      // spines and multi-wrapper bitop loops stay inside the $direct body;
+      // non-loop methods keep the Wave 9-3 budgets. Cold call-site fallback
+      // subtrees and past-cap modules decline (no re-inline in cold copies).
+      boolean loop = loopFunction != null || scc != null;
+      int inlineCap = loop ? 4 : 3;
       if (!allowInlineCase
-          || inlinedCases >= 3
+          || inlinedCases >= inlineCap
           || c.alts().size() > 6
           || !(outer instanceof Tail)) {
         return false;
@@ -2827,11 +2870,18 @@ final class Codegen {
       if (!t.equals("alg") && !t.equals("poly")) {
         return false;
       }
-      int cost = Wave9Region.countNodesFull(c, Wave9Region.MAX_SHARED_NODES);
-      if (cost > Wave9Region.MAX_SHARED_NODES) {
+      if (inCallSiteFallback || codegen().blocks.size() > 2048) {
         return false;
       }
-      if (inlinedWhnfNodes + cost > MAX_PROVEN_METHOD_NODES) {
+      int maxNodes = loop ? 448 : Wave9Region.MAX_SHARED_NODES;
+      int maxMethodNodes = loop ? 1280 : MAX_PROVEN_METHOD_NODES;
+      int cost = loop
+          ? deepForkNodes(c, maxNodes)
+          : Wave9Region.countNodesFull(c, maxNodes);
+      if (cost > maxNodes) {
+        return false;
+      }
+      if (inlinedWhnfNodes + cost > maxMethodNodes) {
         return false;
       }
       costOut[0] = cost;
@@ -9767,7 +9817,10 @@ final class Codegen {
       spec.refArgs = lanes[1];
       spec.formalArity = cl.args().size();
       Map<String, LocalFn> fnsForBody = new HashMap<>(scope);
-      boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
+      // Wave 33A: a local FUNCTION closure is an independent method with a
+      // fresh inline budget (never inlined into m's bytecode), so it re-arms
+      // unless emitted inside a cold call-site fallback subtree.
+      boolean allowInline = !spec.inCallSiteFallback;
       Set<String> laneKeys = analyzeLaneParams(cl, b.binder().id());
       if (lanes[0] <= 4 && lanes[1] <= 4 && isSmallFrameTarget(cl) && laneKeys.isEmpty()) {
         spec.directCapable = true;
@@ -11077,6 +11130,9 @@ final class Codegen {
     // Rec groups may already hold slots from preRegisterRecClosures (R-1).
     for (Bind b : funs) {
       BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+      // Wave 33A: snapshot the cold-subtree flag (see returnBlock) so the
+      // per-plan allowInline below reads the emission-point flag.
+      spec.inCallSiteFallback = m.inCallSiteFallback;
       Local slot = m.locals.get(b.binder().id().key());
       if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
         slot = m.bind(b.binder());
@@ -11231,10 +11287,14 @@ final class Codegen {
     }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
-    boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
+    // Wave 33A: a local Pap FUNCTION closure is an independent method with
+    // a fresh inline budget (never inlined into m's bytecode), so it
+    // re-arms unless emitted inside a cold call-site fallback subtree
+    // (snapshotted per plan above).
     for (FunPlan p : plans) {
       Closure cl = (Closure) p.bind().rhs();
       BlockSpec spec = p.spec();
+      boolean allowInline = !spec.inCallSiteFallback;
       List<Binder> formals = cl.args();
       List<Rep> paramReps = new ArrayList<>();
       Map<String, Local> envLocals = new HashMap<>(m.locals);
@@ -12326,8 +12386,10 @@ final class Codegen {
     // continuation. Recursive callees keep the eager $direct path below.
     PureWorkerLowering.Verdict pv =
         pureVerdicts.getOrDefault(f.key(), PureWorkerLowering.Verdict.NONE);
-    if (own && entryLabel.containsKey(f.key()) && pv.leaf()
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+    boolean inlineSiteOk = !inlineCallSiteDeclined(k, m);
+    if (inlineSiteOk && own && entryLabel.containsKey(f.key()) && pv.leaf()
+        && (directCallBudgetOk(callee, vals, k, m) || leafCallBudgetOk(callee, vals, k, m))
+        && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
@@ -12368,7 +12430,8 @@ final class Codegen {
     // emitted), so nested speculation re-enters $pureRec with a fresh depth
     // budget; self-contained SCCs are never emitted and keep the eager
     // path, which keeps their modules byte-identical.
-    if (pv.pureRec() && pv.multi() == null && own && entryLabel.containsKey(f.key())
+    if (inlineSiteOk && pv.pureRec() && pv.multi() == null && own
+        && entryLabel.containsKey(f.key())
         && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
@@ -12389,7 +12452,7 @@ final class Codegen {
     // null bounce falls back to the eager path below. Unknown and
     // indirect callers keep the standard $direct wrapper entrypoints, so
     // the universal return ABI is untouched.
-    if (k instanceof Scrut s && isMultiScrutiny(s.caseE()) && own
+    if (inlineSiteOk && k instanceof Scrut s && isMultiScrutiny(s.caseE()) && own
         && entryLabel.containsKey(f.key())
         && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)
         && !noUnboxedSpeculation()) {
@@ -12423,7 +12486,7 @@ final class Codegen {
     // reference-lane remainder (trees, lists, ASTs, arrays).
     JvmDirectWorkerLowering.Verdict jv =
         jvmDirectVerdicts.getOrDefault(f.key(), JvmDirectWorkerLowering.Verdict.NONE);
-    if (jv.jvmDirect() && own && entryLabel.containsKey(f.key())
+    if (inlineSiteOk && jv.jvmDirect() && own && entryLabel.containsKey(f.key())
         && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
@@ -12448,8 +12511,13 @@ final class Codegen {
     // callee inlines the bit op, so the wrapper is frame-free too). A
     // non-WHNF argument keeps the eager directCall below, which forces
     // through the normal frame protocol.
-    if (own && !(k instanceof Tail) && !pv.leaf() && entryLabel.containsKey(f.key())
-        && directCallBudgetOk(callee, vals, k, m) && shadowDoubleFit(k, m)) {
+    boolean directBud =
+        inlineSiteOk && own && !(k instanceof Tail) && !pv.leaf() && entryLabel.containsKey(f.key())
+            && directCallBudgetOk(callee, vals, k, m);
+    if (inlineSiteOk && own && !(k instanceof Tail) && !pv.leaf()
+        && entryLabel.containsKey(f.key())
+        && (directBud || leafCallBudgetOk(callee, vals, k, m))
+        && shadowDoubleFit(k, m)) {
       int lab = entryLabel.get(f.key());
       BlockSpec target = blocks.get(lab);
       int scrutIdx = whnfConditionalScrutIndex(callee);
@@ -12482,35 +12550,42 @@ final class Codegen {
               shadowLeafCall(lab, vals, k, m);
               return;
             }
-            // Wave 32D: evaluated thunks unwrap to their Con, so they take
-            // the leaf path exactly like direct constructors.
-            // Wave 32D follow-up: a cold fallback subtree (or a past-cap
-            // module) skips the dynamic fork — the single eager path keeps
-            // one return block instead of two fork-duplicated subtrees.
-            // The static knownWhnf fast path above stays enabled (no
-            // duplication). Tail continuations never reach this fork.
-            if (callSiteForkDeclined(k, m)) {
+            if (directBud) {
+              // Wave 32D: evaluated thunks unwrap to their Con, so they take
+              // the leaf path exactly like direct constructors.
+              // Wave 32D follow-up: a cold fallback subtree (or a past-cap
+              // module) skips the dynamic fork — the single eager path keeps
+              // one return block instead of two fork-duplicated subtrees.
+              // The static knownWhnf fast path above stays enabled (no
+              // duplication). Tail continuations never reach this fork.
+              if (callSiteForkDeclined(k, m)) {
+                directCall(lab, vals, k, m);
+                return;
+              }
+              Label eagerLeaf = m.cb.newLabel();
+              m.cb.aload(scrutLocal.slot());
+              m.cb.invokestatic(CD_THUNK, "isWhnfCon",
+                  MethodTypeDesc.of(ghcjvm_boolean(), CD_Object));
+              m.cb.ifeq(eagerLeaf);
+              // Wave 32D follow-up: the WHNF leg inlines the wrapper body
+              // into the hot method, so it must NOT run under the cold flag
+              // (that would decline the nested loop-inline fast paths the
+              // sibling-call suites pin). The cold eager leg below stays
+              // marked; big continuations decline via the depth gate.
+              int savedCases = m.inlinedCases;
+              try {
+                shadowLeafCall(lab, vals, k, m);
+              } finally {
+                m.inlinedCases = savedCases;
+              }
+              m.cb.labelBinding(eagerLeaf);
+              // Wave 32D follow-up: the eager leg must evaluate its epilogue
+              // (including loop-return inlining) under the caller's flag; the
+              // depth gate below keeps its deferred body linear for big
+              // continuations without suppressing small loop nests.
               directCall(lab, vals, k, m);
               return;
             }
-            Label eagerLeaf = m.cb.newLabel();
-            m.cb.aload(scrutLocal.slot());
-            m.cb.invokestatic(CD_THUNK, "isWhnfCon",
-                MethodTypeDesc.of(ghcjvm_boolean(), CD_Object));
-            m.cb.ifeq(eagerLeaf);
-            // Wave 32D follow-up: the WHNF leg inlines the wrapper body
-            // into the hot method, so it must NOT run under the cold flag
-            // (that would decline the nested loop-inline fast paths the
-            // sibling-call suites pin). The cold eager leg below stays
-            // marked; big continuations decline via the depth gate.
-            shadowLeafCall(lab, vals, k, m);
-            m.cb.labelBinding(eagerLeaf);
-            // Wave 32D follow-up: the eager leg must evaluate its epilogue
-            // (including loop-return inlining) under the caller's flag; the
-            // depth gate below keeps its deferred body linear for big
-            // continuations without suppressing small loop nests.
-            directCall(lab, vals, k, m);
-            return;
           }
         }
       }
@@ -12528,7 +12603,7 @@ final class Codegen {
     // ahead of the scalar $direct import below: a compatible $unboxed
     // sibling skips the register round-trip, anything else falls back to
     // the eager trampoline at link time, still correct.
-    if (!own && k instanceof Scrut s2 && isMultiScrutiny(s2.caseE())
+    if (inlineSiteOk && !own && k instanceof Scrut s2 && isMultiScrutiny(s2.caseE())
         && directCallBudgetOk(callee, vals, k, m) && importUnboxedShapeOk(callee, vals)
         && !noUnboxedSpeculation()) {
       unboxedImportCall(f, callee, vals, k, m);
@@ -13357,6 +13432,18 @@ final class Codegen {
     return m.inCallSiteFallback
         || blocks.size() > 2048
         || forkSuffixNodes(k, CALL_SITE_FORK_MAX_NODES) > CALL_SITE_FORK_MAX_NODES;
+  }
+
+  /**
+   * Wave 33A: cold fallback subtrees and past-cap modules never fork an
+   * additional inline continuation copy (preventing O(2^N) cold return-block
+   * trees across leaf/pureRec/jvmDirect/unboxed call sites).
+   */
+  private boolean inlineCallSiteDeclined(Cont k, Method m) {
+    if (k instanceof Tail) {
+      return false;
+    }
+    return m.inCallSiteFallback || blocks.size() > 2048;
   }
 
   /**
@@ -15404,7 +15491,12 @@ final class Codegen {
    */
   private boolean directCallBudgetOk(Closure callee, List<Val> vals, Cont k, Method m)
       throws Failure {
-    if (!m.smallFrame || m.next > 32) {
+    // Wave 33A: widened from m.next > 32 (rejected any method past ~15 long
+    // temporaries) to m.next > 160, and base <= 16 to base <= 32, so
+    // medium-sized workers keep the direct-call shape. tak's
+    // non-loop continuation inlining stays pinned by immediateReturnEligible
+    // (8 AST nodes) and unknownReturnInlineEligible (m.next <= 32), untouched.
+    if (!m.smallFrame || m.next > 160) {
       return false;
     }
     if (vals.size() > 8) {
@@ -15421,7 +15513,21 @@ final class Codegen {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
     int base = 2 + 2 * saved.size() + 2 * results.size();
-    return base <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - base) >= 0;
+    return base <= 32 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - base) >= 0;
+  }
+
+  /**
+   * Wave 33A: leaf-call budget exemption for frame-free non-recursive leaf
+   * calls ({@link #pureLeafCall} and the static-WHNF {@link #shadowLeafCall}
+   * leg) in wide methods where {@code !m.smallFrame} or {@code m.next > 160}.
+   * Declines when {@link #callSiteForkDeclined} flags a deep static chain or
+   * cold fallback subtree so cold eager-fallback blocks remain O(N).
+   */
+  private boolean leafCallBudgetOk(Closure callee, List<Val> vals, Cont k, Method m) {
+    return !callSiteForkDeclined(k, m)
+        && vals.size() <= 8
+        && m.next <= 256
+        && isSmallFrameTarget(callee);
   }
 
   /**
@@ -15596,14 +15702,17 @@ final class Codegen {
       rvals.add(new Val(l, null));
     }
     m.inlinedLoopReturns++;
+    m.totalInlinedLoopReturns++;
     boolean saved = m.inlineReturnOk;
-    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE
+        || m.totalInlinedLoopReturns >= 32) {
       m.inlineReturnOk = false;
     }
     try {
       deliver(rvals, k, m);
     } finally {
       m.inlineReturnOk = saved;
+      m.inlinedLoopReturns--;
     }
   }
 
@@ -17059,10 +17168,14 @@ final class Codegen {
   private void unboxedLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
+    BlockSpec target = blocks.get(targetLabel);
+    boolean directBacked = target.directUnboxedBody;
+    int returnLabel = directBacked ? returnBlock(k, saved, results, m) : -1;
+    if (directBacked) {
+      markColdBounce(returnLabel);
+    }
     int[] savedLanes = laneCountsOfIdents(saved, m);
     CodeBuilder cb = m.cb;
-    BlockSpec target = blocks.get(targetLabel);
     cb.aload(1);
     cb.ldc(savedLanes[0]);
     cb.ldc(savedLanes[1] + 1);
@@ -17089,7 +17202,6 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
     cb.goto_(eager);
     cb.labelBinding(fuelOk);
-    boolean directBacked = target.directUnboxedBody;
     if (directBacked) {
       // W23: $direct-backed siblings may suspend with stack effects, so the
       // caller frame is pushed BEFORE the speculative invoke (exactly the
@@ -17165,7 +17277,7 @@ final class Codegen {
       }
       deliver(laneVals, k, m);
       cb.labelBinding(eager);
-      call(vals, infoLoad(targetLabel), k, m);
+      callCold(vals, infoLoad(targetLabel), k, m);
       return;
     }
     // W23: $direct-backed hot path. Pop the pushed caller frame, release
@@ -17178,7 +17290,7 @@ final class Codegen {
     List<Val> laneVals = extractCarrier(cb, m, target.pureUnboxedLanes, k);
     deliver(laneVals, k, m);
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -17194,8 +17306,6 @@ final class Codegen {
       return;
     }
     List<Ident> saved = List.copyOf(freeCont(k, m));
-    List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -17258,7 +17368,7 @@ final class Codegen {
     cb.ifne(eager);
     deliver(laneVals, k, m);
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -17273,11 +17383,6 @@ final class Codegen {
    */
   private void unboxedImportCall(Ident f, Closure callee, List<Val> vals, Cont k, Method m)
       throws Failure {
-    List<Ident> saved = List.copyOf(freeCont(k, m));
-    List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
-    int[] savedLanes = laneCountsOfIdents(saved, m);
-    CodeBuilder cb = m.cb;
     List<Rep> formals = callFormals(callee);
     List<Rep> lanes = PureWorkerLowering.multiResult(callee);
     if (lanes == null || !rawLanesMatch(vals, formals)) {
@@ -17290,6 +17395,12 @@ final class Codegen {
       call(vals, importLoad(f, callee), k, m);
       return;
     }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    markColdBounce(returnLabel);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.ldc(savedLanes[0]);
     cb.ldc(savedLanes[1] + 1);
@@ -17385,7 +17496,7 @@ final class Codegen {
     m.knownWhnf.clear();
     m.knownWhnf.addAll(savedWhnf);
     cb.labelBinding(eager);
-    call(vals, importLoad(f, callee), k, m);
+    callCold(vals, importLoad(f, callee), k, m);
   }
 
   /**
@@ -17422,7 +17533,6 @@ final class Codegen {
   private void pureLeafCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
     int[] savedLanes = laneCountsOfIdents(saved, m);
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
@@ -17482,7 +17592,7 @@ final class Codegen {
     }
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -17585,15 +17695,13 @@ final class Codegen {
    * (INV-RTS-001/002, INV-STACK-001).
    */
   private void pureRecCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
-    List<Ident> saved = List.copyOf(freeCont(k, m));
-    List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
-    CodeBuilder cb = m.cb;
-    BlockSpec target = blocks.get(targetLabel);
     if (noPureRecSpeculation()) {
       call(vals, infoLoad(targetLabel), k, m);
       return;
     }
+    List<Rep> results = valueReps(k);
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
     Label eager = cb.newLabel();
     cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
     cb.ifeq(eager);
@@ -17631,7 +17739,7 @@ final class Codegen {
     cb.ifne(eager);
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -17677,15 +17785,12 @@ final class Codegen {
    * non-{@code $jvmDirect} build (INV-STACK-001..005, INV-RTS-001/002).
    */
   private void jvmDirectCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
-    List<Ident> saved = List.copyOf(freeCont(k, m));
-    List<Rep> results = valueReps(k);
-    int returnLabel = returnBlock(k, saved, results, m);
-    CodeBuilder cb = m.cb;
-    BlockSpec target = blocks.get(targetLabel);
     if (noJvmDirectSpeculation()) {
       call(vals, infoLoad(targetLabel), k, m);
       return;
     }
+    CodeBuilder cb = m.cb;
+    BlockSpec target = blocks.get(targetLabel);
     Label eager = cb.newLabel();
     cb.invokestatic(CD_INFO, "isNoPrompts", MethodTypeDesc.of(ghcjvm_boolean()));
     cb.ifeq(eager);
@@ -17759,7 +17864,7 @@ final class Codegen {
     countJvmDirect(cb, "jvmDirectCommits");
     deliver(List.of(new Val(out, null)), k, m);
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -17904,6 +18009,7 @@ final class Codegen {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
     int returnLabel = returnBlock(k, saved, results, m);
+    markColdBounce(returnLabel);
     int[] savedLanes = laneCountsOfIdents(saved, m);
     CodeBuilder cb = m.cb;
     BlockSpec target = blocks.get(targetLabel);
@@ -18015,7 +18121,7 @@ final class Codegen {
       cb.ireturn();
     }
     cb.labelBinding(eager);
-    call(vals, infoLoad(targetLabel), k, m);
+    callCold(vals, infoLoad(targetLabel), k, m);
   }
 
   /**
@@ -19417,7 +19523,8 @@ final class Codegen {
     if (m.next > DIRECT_CALL_MAX_LOCALS - 24) {
       return false;
     }
-    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+    if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE
+        || m.totalInlinedLoopReturns >= 32) {
       return false;
     }
     Set<String> loopKeys = new HashSet<>();
@@ -19688,14 +19795,17 @@ final class Codegen {
         rvals.add(new Val(l, null));
       }
       m.inlinedLoopReturns++;
+      m.totalInlinedLoopReturns++;
       boolean savedLoop = m.inlineReturnOk;
-      if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE) {
+      if (m.inlinedLoopReturns >= ImmediateContAndTailLowering.LOOP_RETURN_MAX_INLINE
+          || m.totalInlinedLoopReturns >= 32) {
         m.inlineReturnOk = false;
       }
       try {
         deliver(rvals, k, m);
       } finally {
         m.inlineReturnOk = savedLoop;
+        m.inlinedLoopReturns--;
       }
       // Wave 32D follow-up: see the immediate-return branch above.
       markColdBounce(frame.returnLabel());
@@ -20343,19 +20453,76 @@ final class Codegen {
   }
 
   /**
+   * Wave 33A: whether the {@code CaseE} slow path may attempt the bounded
+   * {@link Thunk#enterForCaseReturn} fast path. Reads the same
+   * {@code -Dghcjvm.rts.directThunkForce} kill switch the RTS method honors
+   * (default {@code true}), so shape-pinning tests that disable the RTS
+   * flag keep the legacy exact {@code Abi.ENTER} sequence.
+   */
+  private static boolean directThunkForce() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
+  }
+
+  /**
    * ENTER a possible thunk, then resume case dispatch on the evaluated value.
    * The return block calls {@link #bindAndDispatch} with {@code entered=true}
    * so a constructor is not re-entered forever.
    */
   private void enterThenCase(Val target, CaseE c, Cont outer, Method m) throws Failure {
-    enterThenCasePush(target, c, outer, m);
+    int returnLabel = enterThenCasePush(target, c, outer, m);
     CodeBuilder cb = m.cb;
+    if (!ImmediateContAndTailLowering.boundedDirectTail() || !directThunkForce()) {
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.ldc(0);
+      load(target, cb);
+      cb.aastore();
+      cb.ldc(Abi.ENTER);
+      cb.ireturn();
+      return;
+    }
+    // Wave 33A: zero-duplication fast path. The cold b<returnLabel> copy
+    // already exists (1.0x code size); when the scrutinee is already WHNF
+    // (or evaluates synchronously), enterForCaseReturn leaves it in f.r[0]
+    // with the return frame on top and returns Abi.RETURN, so the caller
+    // transfers straight into b<returnLabel> with zero Dispatcher bounce.
+    // Any other outcome ireturns the status for the dispatcher with the
+    // explicit stack 100% valid. One word status local; covered by CaseE's
+    // +4 exprSlotUpperBound headroom.
+    Local st = m.alloc(false);
     cb.aload(1);
-    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
-    cb.ldc(0);
     load(target, cb);
-    cb.aastore();
-    cb.ldc(Abi.ENTER);
+    cb.invokestatic(CD_THUNK, "enterForCaseReturn",
+        MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object));
+    cb.istore(st.slot());
+    cb.aload(1);
+    cb.iload(st.slot());
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
+    Label bounce = cb.newLabel();
+    cb.ifeq(bounce);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(bounce);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    Label rel = cb.newLabel();
+    Label done = cb.newLabel();
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(rel);
+    cb.goto_(done);
+    cb.labelBinding(rel);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.labelBinding(done);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
+    cb.iload(st.slot());
     cb.ireturn();
   }
 
@@ -20436,6 +20603,10 @@ final class Codegen {
   private void enterThenCaseDirect(Val target, CaseE c, Cont outer, Method m, Local dispatch,
       Label go) throws Failure {
     int returnLabel = enterThenCasePush(target, c, outer, m);
+    // Wave 33A O(N) anti-blowup guard: the fast path already lowers c inline
+    // at go in m; the cold enterReturnBlock copy must never re-inline nested
+    // cases or call-site forks.
+    blocks.get(returnLabel).inCallSiteFallback = true;
     CodeBuilder cb = m.cb;
     Local st = m.alloc(false);
     cb.aload(1);
