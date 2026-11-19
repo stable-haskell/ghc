@@ -879,5 +879,73 @@ public final class Wave34ACarryOverflowAndIntegerDivModCheck {
       check(hasPair, "w34a.integer-divmod.wgo1-pair");
       check(hasAbsOrCmp, "w34a.integer-divmod.signedaround-abscmp");
     }
+    checkWgo1JoinCalls(name, refs);
+  }
+
+  /**
+   * Wave 34A part 2: the {@code $wgo1} loop worker (the 3-arg+free lifted
+   * loop calling {@code listIndexDirect} in {@code carry-overflow} and
+   * {@code integerQuotRemDirect}/{@code integerDivModDirect} in {@code
+   * integer-divmod}) must carry at most one out-of-line {@code
+   * jd*$jvmDirect} call (the single loop-exit join). Every per-iteration
+   * {@code $j1..$j9} join lowers to an in-method label instead.
+   */
+  private static void checkWgo1JoinCalls(String name, Map<String, List<String>> refs) {
+    Map<String, List<String>> candidates = new LinkedHashMap<>();
+    for (Map.Entry<String, List<String>> e : refs.entrySet()) {
+      boolean isWgo1;
+      if ("carry-overflow".equals(name)) {
+        isWgo1 = e.getValue().contains("ghcjvm/rts/ThreadObserveOps.listIndexDirect");
+      } else {
+        isWgo1 = e.getValue().contains("ghcjvm/rts/BigNatOps.integerQuotRemDirect")
+            || e.getValue().contains("ghcjvm/rts/BigNatOps.integerDivModDirect");
+      }
+      if (isWgo1) {
+        candidates.put(e.getKey(), e.getValue());
+      }
+    }
+    check(!candidates.isEmpty(), "w34a." + name + ".wgo1-found");
+    if (candidates.isEmpty()) {
+      return;
+    }
+    // THE $wgo1 loop worker: the candidate that never calls another
+    // candidate. Entry wrappers and peels tail-call the loop (a sibling
+    // $jvmDirect edge with depth - 1); the loop itself only calls the
+    // single loop-exit join.
+    int worst = -1;
+    int loops = 0;
+    for (Map.Entry<String, List<String>> e : candidates.entrySet()) {
+      boolean callsCandidate = false;
+      for (String c : e.getValue()) {
+        String callee = c.substring(c.lastIndexOf('.') + 1);
+        if (callee.matches("(?:b|jd)\\d+\\$jvmDirect") && candidates.containsKey(callee)) {
+          callsCandidate = true;
+          break;
+        }
+      }
+      if (callsCandidate) {
+        continue;
+      }
+      loops++;
+      int jdCalls = 0;
+      for (String c : e.getValue()) {
+        String callee = c.substring(c.lastIndexOf('.') + 1);
+        if (callee.matches("jd\\d+\\$jvmDirect")) {
+          jdCalls++;
+        }
+      }
+      System.out.println("info w34a." + name + ".wgo1-jd-calls=" + jdCalls);
+      if (jdCalls > worst) {
+        worst = jdCalls;
+      }
+    }
+    check(loops >= 1, "w34a." + name + ".wgo1-found");
+    if (loops >= 1) {
+      if (worst <= 1) {
+        ok("w34a." + name + ".wgo1-inline-joins");
+      } else {
+        fail("w34a." + name + ".wgo1-inline-joins", "jd-calls=" + worst);
+      }
+    }
   }
 }

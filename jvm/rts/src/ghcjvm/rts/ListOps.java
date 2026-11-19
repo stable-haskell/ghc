@@ -170,6 +170,9 @@ final class ListOps {
         }
         if (cur instanceof Con.R2 cons && cons.info == infoCons) {
           Object h = cons.r0;
+          if (h instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
+            h = t.payload();
+          }
           if (h instanceof Con) {
             if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
               f.fuel -= idx;

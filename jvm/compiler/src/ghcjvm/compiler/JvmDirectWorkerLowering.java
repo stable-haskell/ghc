@@ -5963,6 +5963,35 @@ final class JvmDirectWorkerLowering {
      */
     final Map<String, Codegen.Local> isWordEnv = new HashMap<>();
     /**
+     * Wave 34A: one tail-only non-recursive {@code let-no-escape} {@code
+     * jumped-to} join lowered as an in-method {@link Label} basic block
+     * (see {@link #canInlineTailJoin}): jumps copy the actuals into the
+     * join formals in parallel and {@code goto} the label, so a chain of
+     * sequential-guard joins costs zero Java stack frames and zero {@code
+     * depth} instead of one out-of-line {@code jd*$jvmDirect} call per
+     * join per loop iteration. Keyed lexically by binder key with
+     * save/restore discipline, so shadowing binds hide correctly.
+     */
+    static final class InlineJoin {
+      final Label label;
+      final List<Rep> reps;
+      final List<Codegen.Local> formals;
+      boolean jumped = false;
+      boolean allDepthProven = true;
+      InlineJoin(Label label, List<Rep> reps, List<Codegen.Local> formals) {
+        this.label = label;
+        this.reps = reps;
+        this.formals = formals;
+      }
+      List<Rep> formalReps() {
+        return reps;
+      }
+      List<Codegen.Local> formals() {
+        return formals;
+      }
+    }
+    final Map<String, InlineJoin> inlineJoins = new HashMap<>();
+    /**
      * W24: whether {@code depth > 0} is proven on the current
      * straight-line spine (same discipline as {@code $pureRec}: the depth
      * local is loop-invariant within one activation and every abort
@@ -7115,6 +7144,11 @@ final class JvmDirectWorkerLowering {
      * through the already-set flag.
      */
     void callTail(App app) throws Codegen.Failure {
+      InlineJoin ij = inlineJoins.get(app.fun().key());
+      if (ij != null) {
+        jumpInlineJoin(ij, app);
+        return;
+      }
       if (isBignumDirectCall(app.fun())) {
         bignumDirect(app, true);
         return;
@@ -8727,7 +8761,510 @@ final class JvmDirectWorkerLowering {
       void run() throws Codegen.Failure;
     }
 
+    /**
+     * Wave 34A: whether {@code l} is a tail-only non-recursive {@code
+     * let-no-escape} {@code jumped-to} join that can be lowered as an
+     * in-method {@link Label} basic block (see {@link #emitInlineJoinLet})
+     * instead of an out-of-line {@code jd*$jvmDirect} worker call. Every
+     * free occurrence of the join name inside {@code l.body()} must be a
+     * saturated tail-position call (see {@link #isTailOnlyJoinIn}); the
+     * join result lane must match the enclosing worker result lane
+     * exactly, and every formal must ride an admitted lane. Anything else
+     * stays out-of-line (a missed optimization, never a miscompile).
+     */
+    boolean canInlineTailJoin(LetE l, Bind jb, Closure jc) {
+      if (l.rec() || !l.noEscape() || l.binds() == null || l.binds().size() != 1) {
+        return false;
+      }
+      if (!"jumped-to".equals(jc.update())) {
+        return false;
+      }
+      String liftedKey = ctx.resolveKey(jb.binder().id().key());
+      JRecTarget t = ctx.recTarget(liftedKey);
+      if (t == null || t.resultRep() == null || t.resultRep().isVoid()) {
+        return false;
+      }
+      if (t.resultRep().isRef() == rec.wordResult()) {
+        return false;
+      }
+      if (jc.args() != null) {
+        for (Binder fb : jc.args()) {
+          if (isVoidFormal(fb)) {
+            continue;
+          }
+          if (fb.reps() == null || fb.reps().size() != 1
+              || !isAdmittedLane(fb.reps().get(0))) {
+            return false;
+          }
+        }
+      }
+      int arity = jc.args() == null ? 0 : jc.args().size();
+      return isTailOnlyJoinIn(l.body(), jb.binder().id().key(), arity, true);
+    }
+
+    /**
+     * Wave 34A: cheap shape pre-check for a nested join closure (see the
+     * {@code LetE} branch of {@link #isTailOnlyJoinIn}): whether {@code
+     * inner} could itself lower inline. The caller additionally runs the
+     * full {@link #canInlineTailJoin} to decide the branch exactly.
+     */
+    boolean canInlineTailJoinClosureOnly(LetE inner, Bind ib, Closure ic) {
+      return !inner.rec() && inner.noEscape() && inner.binds() != null
+          && inner.binds().size() == 1 && "jumped-to".equals(ic.update());
+    }
+
+    /**
+     * Wave 34A: whether every free occurrence of {@code jKey} inside
+     * {@code e} is a saturated tail-position call {@code App(j, args)}
+     * with {@code args.size() == arity}. Value occurrences (constructor
+     * and primop arguments, scrutinees, out-of-line closure bodies)
+     * refuse, so the join can only ever be entered by an in-method jump.
+     */
+    boolean isTailOnlyJoinIn(Expr e, String jKey, int arity, boolean inTail) {
+      if (e instanceof App a) {
+        if (argsMentionKey(a.args(), jKey)) {
+          return false;
+        }
+        if (a.fun() != null && a.fun().key().equals(jKey)) {
+          return inTail && a.args() != null && a.args().size() == arity;
+        }
+        return true;
+      }
+      if (e instanceof ConE ce) {
+        return !argsMentionKey(ce.args(), jKey);
+      }
+      if (e instanceof OpE o) {
+        return !argsMentionKey(o.args(), jKey);
+      }
+      if (e instanceof LitE) {
+        return true;
+      }
+      if (e instanceof TickE t) {
+        return isTailOnlyJoinIn(t.body(), jKey, arity, inTail);
+      }
+      if (e instanceof CaseE c) {
+        if (exprMentionsKey(c.scrut(), jKey)) {
+          return false;
+        }
+        if (c.altType() != null && "multi".equals(c.altType().t())) {
+          if (c.alts() == null) {
+            return true;
+          }
+          for (Alt a : c.alts()) {
+            if (binderShadows(c.binder(), jKey) || bindersShadow(a.binders(), jKey)) {
+              continue;
+            }
+            if (!isTailOnlyJoinIn(a.rhs(), jKey, arity, inTail)) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (binderShadows(c.binder(), jKey)) {
+          return true;
+        }
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (bindersShadow(a.binders(), jKey)) {
+              continue;
+            }
+            if (!isTailOnlyJoinIn(a.rhs(), jKey, arity, inTail)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+      if (e instanceof LetE inner) {
+        if (inner.binds() == null) {
+          return isTailOnlyJoinIn(inner.body(), jKey, arity, inTail);
+        }
+        if (inner.rec() && bindsShadow(inner.binds(), jKey)) {
+          return true;
+        }
+        for (Bind ib : inner.binds()) {
+          if (ib.rhs() instanceof ConRhs cr) {
+            if (argsMentionKey(cr.args(), jKey)) {
+              return false;
+            }
+          } else if (ib.rhs() instanceof Closure ic) {
+            if (inTail && canInlineTailJoinClosureOnly(inner, ib, ic)
+                && canInlineTailJoin(inner, ib, ic)) {
+              if (!bindersShadow(ic.args(), jKey)
+                  && !isTailOnlyJoinIn(ic.body(), jKey, arity, true)) {
+                return false;
+              }
+            } else if (occursFreeInClosure(ic, jKey)) {
+              return false;
+            }
+          }
+        }
+        if (!inner.rec() && bindsShadow(inner.binds(), jKey)) {
+          return true;
+        }
+        return isTailOnlyJoinIn(inner.body(), jKey, arity, inTail);
+      }
+      return false;
+    }
+
+    /** Wave 34A: whether any argument names {@code key}. */
+    static boolean argsMentionKey(List<Arg> args, String key) {
+      if (args == null || key == null) {
+        return false;
+      }
+      for (Arg a : args) {
+        if (a instanceof VarArg va && va.id() != null && key.equals(va.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** Wave 34A: whether {@code key} occurs free anywhere inside {@code e}. */
+    boolean exprMentionsKey(Expr e, String key) {
+      if (e == null || key == null) {
+        return false;
+      }
+      return mentionsKey(e, key, new HashSet<>());
+    }
+
+    /**
+     * Wave 34A: scope-aware free-occurrence check covering every JSTG
+     * form, including constructor RHS arguments and closure free lists
+     * (which the W28F-3E probe does not scan).
+     */
+    boolean mentionsKey(Expr e, String key, Set<String> bound) {
+      if (e == null) {
+        return false;
+      }
+      if (e instanceof App a) {
+        if (a.fun() != null && !bound.contains(a.fun().key())
+            && a.fun().key().equals(key)) {
+          return true;
+        }
+        if (a.args() != null) {
+          for (Arg x : a.args()) {
+            if (x instanceof VarArg v && v.id() != null && !bound.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof ConE ce) {
+        if (ce.args() != null) {
+          for (Arg x : ce.args()) {
+            if (x instanceof VarArg v && v.id() != null && !bound.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof OpE o) {
+        if (o.args() != null) {
+          for (Arg x : o.args()) {
+            if (x instanceof VarArg v && v.id() != null && !bound.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof LitE) {
+        return false;
+      }
+      if (e instanceof TickE t) {
+        return mentionsKey(t.body(), key, bound);
+      }
+      if (e instanceof CaseE c) {
+        if (mentionsKey(c.scrut(), key, bound)) {
+          return true;
+        }
+        Set<String> inner = new HashSet<>(bound);
+        if (c.binder() != null && c.binder().id() != null) {
+          inner.add(c.binder().id().key());
+        }
+        if (c.alts() != null) {
+          for (Alt al : c.alts()) {
+            Set<String> alt = new HashSet<>(inner);
+            if (al.binders() != null) {
+              for (Binder b : al.binders()) {
+                if (b != null && b.id() != null) {
+                  alt.add(b.id().key());
+                }
+              }
+            }
+            if (mentionsKey(al.rhs(), key, alt)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE le) {
+        Set<String> rhsScope = new HashSet<>(bound);
+        if (le.rec() && le.binds() != null) {
+          for (Bind b : le.binds()) {
+            if (b != null && b.binder() != null && b.binder().id() != null) {
+              rhsScope.add(b.binder().id().key());
+            }
+          }
+        }
+        if (le.binds() != null) {
+          for (Bind b : le.binds()) {
+            if (b == null || b.rhs() == null) {
+              continue;
+            }
+            if (b.rhs() instanceof ConRhs cr) {
+              if (cr.args() != null) {
+                for (Arg x : cr.args()) {
+                  if (x instanceof VarArg v && v.id() != null
+                      && !rhsScope.contains(v.id().key())
+                      && v.id().key().equals(key)) {
+                    return true;
+                  }
+                }
+              }
+            } else if (b.rhs() instanceof Closure cl) {
+              if (cl.free() != null) {
+                for (Ident fi : cl.free()) {
+                  if (fi != null && !rhsScope.contains(fi.key())
+                      && fi.key().equals(key)) {
+                    return true;
+                  }
+                }
+              }
+              Set<String> inner = new HashSet<>(rhsScope);
+              if (cl.args() != null) {
+                for (Binder a : cl.args()) {
+                  if (a != null && a.id() != null) {
+                    inner.add(a.id().key());
+                  }
+                }
+              }
+              if (mentionsKey(cl.body(), key, inner)) {
+                return true;
+              }
+            }
+          }
+        }
+        Set<String> bodyScope = new HashSet<>(bound);
+        if (le.binds() != null) {
+          for (Bind b : le.binds()) {
+            if (b != null && b.binder() != null && b.binder().id() != null) {
+              bodyScope.add(b.binder().id().key());
+            }
+          }
+        }
+        return mentionsKey(le.body(), key, bodyScope);
+      }
+      return false;
+    }
+
+    /** Wave 34A: whether binder {@code b} shadows {@code key}. */
+    static boolean binderShadows(Binder b, String key) {
+      return b != null && b.id() != null && key != null && key.equals(b.id().key());
+    }
+
+    /** Wave 34A: whether any binder in {@code binders} shadows {@code key}. */
+    static boolean bindersShadow(List<Binder> binders, String key) {
+      if (binders == null || key == null) {
+        return false;
+      }
+      for (Binder b : binders) {
+        if (binderShadows(b, key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** Wave 34A: whether any bind in {@code binds} shadows {@code key}. */
+    static boolean bindsShadow(List<Bind> binds, String key) {
+      if (binds == null || key == null) {
+        return false;
+      }
+      for (Bind b : binds) {
+        if (b != null && binderShadows(b.binder(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /** Wave 34A: whether {@code key} occurs free inside closure {@code ic}. */
+    boolean occursFreeInClosure(Closure ic, String key) {
+      if (ic == null || key == null) {
+        return false;
+      }
+      if (ic.free() != null) {
+        for (Ident fi : ic.free()) {
+          if (fi != null && key.equals(fi.key())) {
+            return true;
+          }
+        }
+      }
+      Set<String> bound = new HashSet<>();
+      if (ic.args() != null) {
+        for (Binder a : ic.args()) {
+          if (a != null && a.id() != null) {
+            bound.add(a.id().key());
+          }
+        }
+      }
+      return mentionsKey(ic.body(), key, bound);
+    }
+
+    /**
+     * Wave 34A: lower a tail-only join (see {@link #canInlineTailJoin}) as
+     * an in-method label basic block. The join formals ride fresh locals
+     * initialized before branching (so the verifier sees them initialized
+     * on every {@code StackMapTable} path); {@code l.body()} emits in
+     * tail position with jumps routed to the label; then the label binds
+     * and the join body emits in tail position with the formals in scope.
+     * When no live path jumps, the label stays unbound and the region
+     * unwinds with {@link DeadCode} (W24c dead-label cleanliness).
+     */
+    void emitInlineJoinLet(LetE l, Bind jb, Closure jc) throws Codegen.Failure {
+      List<Rep> jReps = new ArrayList<>();
+      List<Codegen.Local> jFormals = new ArrayList<>();
+      if (jc.args() != null) {
+        for (Binder fb : jc.args()) {
+          if (isVoidFormal(fb)) {
+            jReps.add(Rep.VOID);
+            jFormals.add(null);
+            continue;
+          }
+          Rep r = fb.reps().get(0);
+          Codegen.Local loc = tmp(r);
+          if (r.isRef()) {
+            m.cb.aconst_null();
+            m.cb.astore(loc.slot());
+          } else if (r.kind() == Rep.Kind.DOUBLE) {
+            m.cb.dconst_0();
+            m.cb.dstore(loc.slot());
+          } else if (r.kind() == Rep.Kind.FLOAT) {
+            m.cb.fconst_0();
+            m.cb.fstore(loc.slot());
+          } else {
+            m.cb.lconst_0();
+            m.cb.lstore(loc.slot());
+          }
+          jReps.add(r);
+          jFormals.add(loc);
+        }
+      }
+      InlineJoin ij = new InlineJoin(m.cb.newLabel(), List.copyOf(jReps), jFormals);
+      String jKey = jb.binder().id().key();
+      InlineJoin prevJoin = inlineJoins.put(jKey, ij);
+      try {
+        try {
+          tail(l.body());
+        } catch (DeadCode d) {
+          // Expected: tail(l.body()) terminates on every path.
+        }
+      } finally {
+        if (prevJoin == null) {
+          inlineJoins.remove(jKey);
+        } else {
+          inlineJoins.put(jKey, prevJoin);
+        }
+      }
+      if (!ij.jumped) {
+        throw new DeadCode();
+      }
+      bindJoin("inline-join", ij.label, true);
+      depthProven = ij.allDepthProven;
+      List<String> keys = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      List<Codegen.Local> wordPrevs = new ArrayList<>();
+      if (jc.args() != null) {
+        for (int i = 0; i < jc.args().size(); i++) {
+          Binder fb = jc.args().get(i);
+          if (isVoidFormal(fb)) {
+            continue;
+          }
+          String key = fb.id().key();
+          keys.add(key);
+          prevs.add(env.put(key, ij.formals().get(i)));
+          wordPrevs.add(isWordEnv.remove(key));
+        }
+      }
+      try {
+        tail(jc.body());
+      } finally {
+        for (int i = 0; i < keys.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(keys.get(i));
+          } else {
+            env.put(keys.get(i), prevs.get(i));
+          }
+          Codegen.Local wp = wordPrevs.get(i);
+          if (wp == null) {
+            isWordEnv.remove(keys.get(i));
+          } else {
+            isWordEnv.put(keys.get(i), wp);
+          }
+        }
+      }
+    }
+
+    /**
+     * Wave 34A: forward jump to an in-method join (see {@link
+     * #emitInlineJoinLet}). Actuals evaluate into fresh temporaries in
+     * parallel (self-moves elide exactly like self-tail backedges), then
+     * copy into the join formals. No {@code fuelQuantum()} or {@code
+     * depthCheck()}: the jump is an acyclic forward edge inside one
+     * activation, and the enclosing loop's self-tail backedge already
+     * polls once per iteration.
+     */
+    void jumpInlineJoin(InlineJoin ij, App app) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != ij.formalReps().size()) {
+        throw new Codegen.Failure("jvmDirect: inline join arity mismatch calling " + app.fun());
+      }
+      List<Codegen.Local> tmps = new ArrayList<>();
+      for (int i = 0; i < ij.formalReps().size(); i++) {
+        Rep r = ij.formalReps().get(i);
+        if (r.isVoid() || ij.formals().get(i) == null) {
+          tmps.add(null);
+          continue;
+        }
+        if (invariantElideEnabled() && isSelfLocal(app.args().get(i), ij.formals().get(i))) {
+          tmps.add(null);
+          continue;
+        }
+        Codegen.Local tmp = tmp(r);
+        loadArg(app.args().get(i));
+        storeLocal(tmp);
+        tmps.add(tmp);
+      }
+      if (live) {
+        ij.jumped = true;
+        ij.allDepthProven &= depthProven;
+        for (int i = 0; i < tmps.size(); i++) {
+          if (tmps.get(i) == null) {
+            continue;
+          }
+          loadLocal(tmps.get(i));
+          storeLocal(ij.formals().get(i));
+        }
+        m.cb.goto_(ij.label);
+        terminal();
+      }
+      throw new DeadCode();
+    }
+
     void let(LetE l, boolean tail) throws Codegen.Failure {
+      if (tail && !l.rec() && l.noEscape() && l.binds() != null && l.binds().size() == 1
+          && l.binds().get(0).rhs() instanceof Closure jc
+          && canInlineTailJoin(l, l.binds().get(0), jc)) {
+        emitInlineJoinLet(l, l.binds().get(0), jc);
+        return;
+      }
       List<String> keys = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
       List<Codegen.Local> wordPrevs = new ArrayList<>();
@@ -8770,6 +9307,21 @@ final class JvmDirectWorkerLowering {
         prevs.add(env.put(b.binder().id().key(), t));
         wordPrevs.add(null);
       }
+      // Wave 34A: an inner bind shadows any in-method join of the same
+      // name inside this body (the analysis treats such occurrences as
+      // the inner binding, never the outer join), so hide shadowed joins
+      // while the body emits; tail calls then resolve to the inner worker
+      // through the normal path instead of jumping to the outer label.
+      Map<String, InlineJoin> hiddenJoins = null;
+      for (String key : keys) {
+        InlineJoin hidden = inlineJoins.remove(key);
+        if (hidden != null) {
+          if (hiddenJoins == null) {
+            hiddenJoins = new HashMap<>();
+          }
+          hiddenJoins.put(key, hidden);
+        }
+      }
       try {
         if (tail) {
           tail(l.body());
@@ -8777,6 +9329,9 @@ final class JvmDirectWorkerLowering {
           value(l.body());
         }
       } finally {
+        if (hiddenJoins != null) {
+          inlineJoins.putAll(hiddenJoins);
+        }
         for (int i = 0; i < keys.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(keys.get(i));
