@@ -188,6 +188,12 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (packFused != body) {
       body = packFused;
     }
+    // W28G-S3C: direct ByteString.Builder buffer sink for pack sites
+    // (bytestring-pack-builder-sink). Zero allocation on the fast path.
+    Expr builderSunk = trySinkPackIntoBuilder(ctx, c, body, topKeys, doc);
+    if (builderSunk != body) {
+      body = builderSunk;
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -7684,5 +7690,785 @@ public final class StreamFoldFusionPass implements JstgPass {
       }
     }
     return null;
+  }
+
+  // ------------------------------------------------- W28G-S3C builder sink
+  //
+  // Direct ByteString.Builder buffer sink for pack sites
+  // ({@code bytestring-pack-builder-sink}): when a fused
+  // {@code newPinnedByteArray#(n) -> sff_pack_loop -> BS} thunk {@code bs}
+  // has exactly one use as the scrutinee of a Builder
+  // {@code $weta(ww :: ADDR, ww1 :: ADDR, ...)} consumer
+  // {@code case bs of wild1 { BS(bx, bx1, bx2) -> ... }}, and the consumer
+  // fast path copies {@code (bx, bx2)} into the Builder chunk with zero
+  // uses of {@code wild1/bx/bx1} in its continuation, rewrite the consumer
+  // to call {@code sff_pack_loop(ww, start, ...)} directly into the chunk
+  // on the fast path and keep the original allocation only on the cold
+  // chunk-overflow path.
+
+  /** Threaded scope for the builder-sink search (fresh ids only). */
+  private static final class SinkScope {
+    final Set<String> taken;
+    final Set<String> topKeys;
+    final Doc doc;
+
+    SinkScope(Set<String> taken, Set<String> topKeys, Doc doc) {
+      this.taken = taken;
+      this.topKeys = topKeys;
+      this.doc = doc;
+    }
+  }
+
+  /** Validated pack prologue inside a {@code bs} thunk. */
+  private record PackPrologue(long n, long start, Ident worker, List<Arg> restArgs,
+      List<Ident> freeIds) {}
+
+  /** Result of rewriting one {@code let bs} site. */
+  private record SinkRewrite(Expr body) {}
+
+  private Ident sinkFresh(String base, SinkScope s) {
+    Ident id = freshLocalId(base, s.taken);
+    s.taken.add(id.key());
+    return id;
+  }
+
+  /** Entry point called from {@link #rewriteTopBind}. */
+  private Expr trySinkPackIntoBuilder(OptCtx ctx, Closure top, Expr body,
+      Set<String> topKeys, Doc doc) {
+    Set<String> taken = new HashSet<>(topKeys);
+    for (Binder a : top.args()) {
+      taken.add(a.id().key());
+    }
+    collectExprKeys(body, taken);
+    // Include pending top-level pack workers in the avoidance set.
+    for (Bind b : pendingTop) {
+      taken.add(b.binder().id().key());
+      if (b.rhs() instanceof Closure cl) {
+        for (Binder a : cl.args()) {
+          taken.add(a.id().key());
+        }
+        collectExprKeys(cl.body(), taken);
+      }
+    }
+    SinkScope s = new SinkScope(taken, topKeys, doc);
+    return sinkRec(ctx, body, s);
+  }
+
+  private Expr sinkRec(OptCtx ctx, Expr e, SinkScope s) {
+    if (e instanceof CaseE c) {
+      Expr scrut = sinkRec(ctx, c.scrut(), s);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = sinkRec(ctx, a.rhs(), s);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      if (!l.rec() && l.binds().size() == 1) {
+        Expr sunk = trySinkAtLet(ctx, l, s);
+        if (sunk != null) {
+          return sunk;
+        }
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr nb2 = sinkRec(ctx, cl.body(), s);
+          if (nb2 != cl.body()) {
+            changed = true;
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                cl.free(), cl.args(), nb2, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+      }
+      Expr be = sinkRec(ctx, l.body(), s);
+      if (be != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = sinkRec(ctx, t.body(), s);
+      return inner == t.body() ? e : new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  private Expr trySinkAtLet(OptCtx ctx, LetE outer, SinkScope s) {
+    Bind bsBind = outer.binds().get(0);
+    PackPrologue pp = matchPackPrologue(bsBind, s.doc);
+    if (pp == null) {
+      return null;
+    }
+    String bsKey = bsBind.binder().id().key();
+    Expr letBody = outer.body();
+    if (countSinkUses(letBody, bsKey, Set.of()) != 1) {
+      return null;
+    }
+    Set<String> bsFreeKeys = new HashSet<>();
+    List<Ident> bsFreeIds = new ArrayList<>();
+    if (bsBind.rhs() instanceof Closure cl) {
+      for (Ident f : cl.free()) {
+        bsFreeKeys.add(f.key());
+        bsFreeIds.add(f);
+      }
+    }
+    for (Arg a : pp.restArgs()) {
+      if (a instanceof VarArg v) {
+        bsFreeKeys.add(v.id().key());
+      }
+    }
+    // Local capture set needing free-list patching (non-top, non-external).
+    Map<String, External> exts = s.doc.externals() == null ? Map.of() : s.doc.externals();
+    List<Ident> localIds = new ArrayList<>();
+    Set<String> localKeys = new HashSet<>();
+    for (Ident f : bsFreeIds) {
+      if (!f.isLocal() || s.topKeys.contains(f.key()) || exts.containsKey(f.key())) {
+        continue;
+      }
+      if (localKeys.add(f.key())) {
+        localIds.add(f);
+      }
+    }
+    for (Arg a : pp.restArgs()) {
+      if (a instanceof VarArg v && v.id().isLocal()
+          && !s.topKeys.contains(v.id().key()) && !exts.containsKey(v.id().key())) {
+        if (localKeys.add(v.id().key())) {
+          localIds.add(v.id());
+        }
+      }
+    }
+    boolean[] found = new boolean[1];
+    boolean[] failed = new boolean[1];
+    Expr patched = patchSinkBody(letBody, bsKey, bsBind, pp, bsFreeKeys, localIds,
+        s, new HashSet<>(), found, failed);
+    if (failed[0] || !found[0] || patched == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "bytestring-pack-builder-sink");
+    return patched;
+  }
+
+  /** Validated pack prologue; null on any mismatch (fail-closed). */
+  private PackPrologue matchPackPrologue(Bind bsBind, Doc doc) {
+    if (!(bsBind.rhs() instanceof Closure cl) || !cl.args().isEmpty()) {
+      return null;
+    }
+    Expr cur = stripPackTicks(cl.body());
+    int depth = 0;
+    while (cur instanceof LetE l && depth < 32) {
+      cur = stripPackTicks(l.body());
+      depth++;
+    }
+    if (!(cur instanceof CaseE c1)) {
+      return null;
+    }
+    if (!(stripPackTicks(c1.scrut()) instanceof OpE newPin)
+        || !"primop".equals(newPin.op().k())
+        || !"newPinnedByteArray#".equals(newPin.op().name())
+        || newPin.args().size() != 2
+        || !(newPin.args().get(0) instanceof LitArg nArg)
+        || !(newPin.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    Lit nLit = nArg.lit();
+    if (!isIntLit(nLit, "int")) {
+      return null;
+    }
+    Long nVal = packLongValue(nLit);
+    if (nVal == null || nVal < 1 || nVal > 8160) {
+      return null;
+    }
+    if (c1.alts().size() != 1) {
+      return null;
+    }
+    Alt a1 = c1.alts().get(0);
+    if (!"data".equals(a1.c()) || a1.con() == null || !"MkSolo#".equals(a1.con().name())
+        || a1.binders().size() != 1) {
+      return null;
+    }
+    Expr c2e = stripPackTicks(a1.rhs());
+    if (!(c2e instanceof CaseE c2)) {
+      return null;
+    }
+    if (!(stripPackTicks(c2.scrut()) instanceof OpE contents)
+        || !"primop".equals(contents.op().k())
+        || !"mutableByteArrayContents#".equals(contents.op().name())
+        || contents.args().size() != 1
+        || c2.alts().size() != 1 || !isPackDefaultAlt(c2.alts().get(0))
+        || !c2.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Expr c3e = stripPackTicks(c2.alts().get(0).rhs());
+    if (!(c3e instanceof CaseE c3)) {
+      return null;
+    }
+    if (!(stripPackTicks(c3.scrut()) instanceof App wcall) || wcall.args().size() < 2) {
+      return null;
+    }
+    if (!(wcall.args().get(0) instanceof VarArg)
+        || !(wcall.args().get(1) instanceof LitArg sArg)) {
+      return null;
+    }
+    if (!isIntLit(sArg.lit(), "int")) {
+      return null;
+    }
+    Long sVal = packLongValue(sArg.lit());
+    if (sVal == null) {
+      return null;
+    }
+    if (c3.alts().size() != 1 || !isPackDefaultAlt(c3.alts().get(0))
+        || !c3.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Expr c4e = stripPackTicks(c3.alts().get(0).rhs());
+    if (!(c4e instanceof CaseE c4)) {
+      return null;
+    }
+    if (!(stripPackTicks(c4.scrut()) instanceof OpE touch)
+        || !"primop".equals(touch.op().k()) || !"touch#".equals(touch.op().name())
+        || c4.alts().size() != 1 || !"data".equals(c4.alts().get(0).c())) {
+      return null;
+    }
+    Expr tail = stripPackTicks(c4.alts().get(0).rhs());
+    if (!(tail instanceof LetE satLet) || satLet.rec() || satLet.binds().size() != 1) {
+      return null;
+    }
+    Bind satB = satLet.binds().get(0);
+    if (!(satB.rhs() instanceof ConRhs satCr) || satCr.con() == null
+        || !"PlainPtr".equals(satCr.con().name()) || satCr.args().size() != 1) {
+      return null;
+    }
+    if (!(satLet.body() instanceof ConE bsCon) || bsCon.con() == null
+        || !"BS".equals(bsCon.con().name()) || bsCon.args().size() != 3
+        || !(bsCon.args().get(2) instanceof LitArg nArg2)
+        || !isIntLit(nArg2.lit(), "int")
+        || !Long.toString(nVal).equals(nArg2.lit().value())) {
+      return null;
+    }
+    List<Arg> rest = List.copyOf(wcall.args().subList(2, wcall.args().size()));
+    List<Ident> frees = cl.free() == null ? List.of() : List.copyOf(cl.free());
+    return new PackPrologue(nVal, sVal, wcall.fun(), rest, frees);
+  }
+
+  /** Count free {@code VarArg}/{@code App.fun} uses of {@code key}. */
+  private static int countSinkUses(Expr e, String key, Set<String> bound) {
+    if (e instanceof App a) {
+      int n = (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) ? 1 : 0;
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof ConE c) {
+      int n = 0;
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof OpE o) {
+      int n = 0;
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof CaseE c) {
+      int n = countSinkUses(c.scrut(), key, bound);
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        n += countSinkUses(a.rhs(), key, alt);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder a : cl.args()) {
+            inner.add(a.id().key());
+          }
+          n += countSinkUses(cl.body(), key, inner);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              n++;
+            }
+          }
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      return n + countSinkUses(l.body(), key, bodyScope);
+    }
+    if (e instanceof TickE t) {
+      return countSinkUses(t.body(), key, bound);
+    }
+    return 0;
+  }
+
+  /**
+   * Rewrite the single {@code $weta} consumer inside {@code e}; returns the
+   * rebuilt expression, or the original when the subtree holds no match.
+   * Sets {@code failed} on any soundness refusal after the unique use was
+   * located (fail-closed, no partial rewrite).
+   */
+  private Expr patchSinkBody(Expr e, String bsKey, Bind bsBind, PackPrologue pp,
+      Set<String> bsFreeKeys, List<Ident> localIds, SinkScope s,
+      Set<String> shadow, boolean[] found, boolean[] failed) {
+    if (failed[0]) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = patchSinkBody(c.scrut(), bsKey, bsBind, pp, bsFreeKeys, localIds,
+          s, shadow, found, failed);
+      if (failed[0]) {
+        return e;
+      }
+      Set<String> inner = new HashSet<>(shadow);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          alt.add(b.id().key());
+        }
+        Expr rhs = patchSinkBody(a.rhs(), bsKey, bsBind, pp, bsFreeKeys, localIds,
+            s, alt, found, failed);
+        if (failed[0]) {
+          return e;
+        }
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(bsKey) || bsFreeKeys.contains(b.binder().id().key())) {
+          failed[0] = true;
+          return e;
+        }
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      Set<String> rhsScope = new HashSet<>(shadow);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            if (a.id().key().equals(bsKey) || bsFreeKeys.contains(a.id().key())) {
+              failed[0] = true;
+              return e;
+            }
+          }
+          // Direct $weta shape: closure body is the bs case itself.
+          Expr stripped = stripPackTicks(cl.body());
+          if (stripped instanceof CaseE bsCase && isBsScrutinee(bsCase, bsKey)) {
+            if (found[0]) {
+              failed[0] = true;
+              return e;
+            }
+            Bind rewritten = rewriteWetaClosure(b, cl, bsCase, bsKey, bsBind, pp,
+                bsFreeKeys, localIds, s, rhsScope);
+            if (rewritten == null) {
+              failed[0] = true;
+              return e;
+            }
+            found[0] = true;
+            changed = true;
+            nb = rewritten;
+          } else {
+            Set<String> inner = new HashSet<>(rhsScope);
+            for (Binder a : cl.args()) {
+              inner.add(a.id().key());
+            }
+            Expr nb2 = patchSinkBody(cl.body(), bsKey, bsBind, pp, bsFreeKeys, localIds,
+                s, inner, found, failed);
+            if (failed[0]) {
+              return e;
+            }
+            if (nb2 != cl.body()) {
+              changed = true;
+              nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                  patchedFree(cl, bsKey, localIds, cl.args()), cl.args(), nb2,
+                  cl.typeReps(), cl.deadEnd()));
+            }
+          }
+        }
+        binds.add(nb);
+      }
+      Set<String> bodyScope = new HashSet<>(shadow);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      Expr be = patchSinkBody(l.body(), bsKey, bsBind, pp, bsFreeKeys, localIds,
+          s, bodyScope, found, failed);
+      if (failed[0]) {
+        return e;
+      }
+      if (be != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      // Enclosing closures on the path gain the pack captures.
+      List<Bind> patchedBinds = new ArrayList<>();
+      for (Bind b : binds) {
+        if (b.rhs() instanceof Closure cl && found[0]
+            && closureMentionsBs(b, bsKey, localIds)) {
+          patchedBinds.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+              patchedFree(cl, bsKey, localIds, cl.args()), cl.args(), cl.body(),
+              cl.typeReps(), cl.deadEnd())));
+        } else {
+          patchedBinds.add(b);
+        }
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(patchedBinds), be);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = patchSinkBody(t.body(), bsKey, bsBind, pp, bsFreeKeys, localIds,
+          s, shadow, found, failed);
+      return inner == t.body() ? e : new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  private static boolean closureMentionsBs(Bind b, String bsKey, List<Ident> localIds) {
+    if (!(b.rhs() instanceof Closure cl)) {
+      return false;
+    }
+    for (Ident f : cl.free()) {
+      if (f.key().equals(bsKey)) {
+        return true;
+      }
+    }
+    // Patched enclosers reference the pack captures once sunk.
+    return true;
+  }
+
+  private static List<Ident> patchedFree(Closure cl, String bsKey, List<Ident> localIds,
+      List<Binder> args) {
+    Set<String> argKeys = new HashSet<>();
+    for (Binder a : args) {
+      argKeys.add(a.id().key());
+    }
+    List<Ident> out = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    if (cl.free() != null) {
+      for (Ident f : cl.free()) {
+        if (f.key().equals(bsKey) || argKeys.contains(f.key()) || !seen.add(f.key())) {
+          continue;
+        }
+        out.add(f);
+      }
+    }
+    for (Ident id : localIds) {
+      if (argKeys.contains(id.key()) || !seen.add(id.key())) {
+        continue;
+      }
+      out.add(id);
+    }
+    return List.copyOf(out);
+  }
+
+  private static boolean isBsScrutinee(CaseE c, String bsKey) {
+    if (!(stripPackTicks(c.scrut()) instanceof App app) || !app.args().isEmpty()
+        || !app.fun().key().equals(bsKey)) {
+      return false;
+    }
+    return "alg".equals(c.altType().t());
+  }
+
+  /**
+   * Rewrite one {@code $weta} closure whose body cases {@code bs}; null on
+   * any mismatch (fail-closed).
+   */
+  private Bind rewriteWetaClosure(Bind wetaBind, Closure wetaCl, CaseE bsCase,
+      String bsKey, Bind bsBind, PackPrologue pp, Set<String> bsFreeKeys,
+      List<Ident> localIds, SinkScope s, Set<String> shadow) {
+    if (wetaCl.args().size() < 3) {
+      return null;
+    }
+    if (!List.of(Rep.ADDR).equals(wetaCl.args().get(0).reps())
+        || !List.of(Rep.ADDR).equals(wetaCl.args().get(1).reps())) {
+      return null;
+    }
+    Ident wwId = wetaCl.args().get(0).id();
+    Ident ww1Id = wetaCl.args().get(1).id();
+    for (Ident f : wetaCl.free()) {
+      if (f.key().equals(bsKey)) {
+        continue;
+      }
+    }
+    for (String k : bsFreeKeys) {
+      if (shadow.contains(k)) {
+        return null;
+      }
+    }
+    if (bsCase.alts().size() != 1) {
+      return null;
+    }
+    Alt bsAlt = bsCase.alts().get(0);
+    if (!"data".equals(bsAlt.c()) || bsAlt.con() == null
+        || !"BS".equals(bsAlt.con().name()) || bsAlt.binders().size() != 3) {
+      return null;
+    }
+    Binder bx = bsAlt.binders().get(0);
+    Binder bx1 = bsAlt.binders().get(1);
+    Binder bx2 = bsAlt.binders().get(2);
+    if (!List.of(Rep.ADDR).equals(bx.reps()) || !List.of(Rep.LIFTED).equals(bx1.reps())
+        || !List.of(Rep.INT).equals(bx2.reps())) {
+      return null;
+    }
+    String wildKey = bsCase.binder().id().key();
+    String bxKey = bx.id().key();
+    String bx1Key = bx1.id().key();
+    String bx2Key = bx2.id().key();
+    Set<String> innerShadow = new HashSet<>(shadow);
+    innerShadow.add(wildKey);
+    innerShadow.add(bxKey);
+    innerShadow.add(bx1Key);
+    innerShadow.add(bx2Key);
+    for (String k : bsFreeKeys) {
+      if (innerShadow.contains(k)) {
+        return null;
+      }
+    }
+    Expr builderBody = stripPackTicks(bsAlt.rhs());
+    if (!(builderBody instanceof CaseE outer)) {
+      return null;
+    }
+    if (!(stripPackTicks(outer.scrut()) instanceof OpE le0)
+        || !"primop".equals(le0.op().k()) || !"<=#".equals(le0.op().name())
+        || le0.args().size() != 2 || !(le0.args().get(0) instanceof VarArg bx2Ref)
+        || !bx2Ref.id().key().equals(bx2Key) || !(le0.args().get(1) instanceof LitArg limArg)
+        || !isIntLit(limArg.lit(), "int")) {
+      return null;
+    }
+    Long lim = packLongValue(limArg.lit());
+    if (lim == null || pp.n() > lim) {
+      return null;
+    }
+    if (outer.alts().size() != 2) {
+      return null;
+    }
+    Alt outerDflt = null;
+    Alt outerLit = null;
+    for (Alt a : outer.alts()) {
+      if (isPackDefaultAlt(a)) {
+        outerDflt = a;
+      } else if ("lit".equals(a.c()) && a.lit() != null && "1".equals(a.lit().value())) {
+        outerLit = a;
+      } else {
+        return null;
+      }
+    }
+    if (outerDflt == null || outerLit == null || !outerDflt.binders().isEmpty()
+        || !outerLit.binders().isEmpty()) {
+      return null;
+    }
+    Expr smallArm = stripPackTicks(outerLit.rhs());
+    List<Bind> flushLets = new ArrayList<>();
+    int unwrap = 0;
+    while (smallArm instanceof LetE fl && unwrap < 32) {
+      if (fl.rec()) {
+        return null;
+      }
+      flushLets.addAll(fl.binds());
+      smallArm = stripPackTicks(fl.body());
+      unwrap++;
+    }
+    Set<String> flushKeys = new HashSet<>();
+    for (Bind b : flushLets) {
+      flushKeys.add(b.binder().id().key());
+    }
+    if (!(smallArm instanceof CaseE spaceCase)) {
+      return null;
+    }
+    if (!(stripPackTicks(spaceCase.scrut()) instanceof OpE minus)
+        || !"primop".equals(minus.op().k()) || !"minusAddr#".equals(minus.op().name())
+        || minus.args().size() != 2 || !(minus.args().get(0) instanceof VarArg m0)
+        || !(minus.args().get(1) instanceof VarArg m1)
+        || !m0.id().key().equals(ww1Id.key()) || !m1.id().key().equals(wwId.key())) {
+      return null;
+    }
+    if (spaceCase.alts().size() != 1 || !isPackDefaultAlt(spaceCase.alts().get(0))
+        || !spaceCase.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Binder spaceB = spaceCase.binder();
+    if (!List.of(Rep.INT).equals(spaceB.reps())) {
+      return null;
+    }
+    Expr innerE = stripPackTicks(spaceCase.alts().get(0).rhs());
+    if (!(innerE instanceof CaseE inner)) {
+      return null;
+    }
+    if (!(stripPackTicks(inner.scrut()) instanceof OpE le1)
+        || !"primop".equals(le1.op().k()) || !"<=#".equals(le1.op().name())
+        || le1.args().size() != 2 || !(le1.args().get(0) instanceof VarArg bx2Ref2)
+        || !bx2Ref2.id().key().equals(bx2Key) || !(le1.args().get(1) instanceof VarArg spRef)
+        || !spRef.id().key().equals(spaceB.id().key())) {
+      return null;
+    }
+    if (inner.alts().size() != 2) {
+      return null;
+    }
+    Alt innerDflt = null;
+    Alt innerLit = null;
+    for (Alt a : inner.alts()) {
+      if (isPackDefaultAlt(a)) {
+        innerDflt = a;
+      } else if ("lit".equals(a.c()) && a.lit() != null && "1".equals(a.lit().value())) {
+        innerLit = a;
+      } else {
+        return null;
+      }
+    }
+    if (innerDflt == null || innerLit == null || !innerDflt.binders().isEmpty()
+        || !innerLit.binders().isEmpty()) {
+      return null;
+    }
+    Expr flushSlow = stripPackTicks(innerDflt.rhs());
+    Expr fastRoot = stripPackTicks(innerLit.rhs());
+    if (!(fastRoot instanceof CaseE copyCase)) {
+      return null;
+    }
+    if (!(stripPackTicks(copyCase.scrut()) instanceof OpE copy)
+        || !"primop".equals(copy.op().k())
+        || !"copyAddrToAddrNonOverlapping#".equals(copy.op().name())
+        || copy.args().size() != 4 || !(copy.args().get(0) instanceof VarArg c0)
+        || !c0.id().key().equals(bxKey) || !(copy.args().get(1) instanceof VarArg c1)
+        || !c1.id().key().equals(wwId.key()) || !(copy.args().get(2) instanceof VarArg c2)
+        || !c2.id().key().equals(bx2Key) || !(copy.args().get(3) instanceof VarArg)) {
+      return null;
+    }
+    if (copyCase.alts().size() != 1) {
+      return null;
+    }
+    Alt copyAlt = copyCase.alts().get(0);
+    if (!"data".equals(copyAlt.c()) || copyAlt.con() == null
+        || !"(##)".equals(copyAlt.con().name()) || !copyAlt.binders().isEmpty()) {
+      return null;
+    }
+    Expr touchE = stripPackTicks(copyAlt.rhs());
+    if (!(touchE instanceof CaseE touchCase)) {
+      return null;
+    }
+    if (!(stripPackTicks(touchCase.scrut()) instanceof OpE touch)
+        || !"primop".equals(touch.op().k()) || !"touch#".equals(touch.op().name())
+        || touch.args().size() != 2 || !(touch.args().get(0) instanceof VarArg t0)
+        || !t0.id().key().equals(bx1Key) || !(touch.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    if (touchCase.alts().size() != 1) {
+      return null;
+    }
+    Alt touchAlt = touchCase.alts().get(0);
+    if (!"data".equals(touchAlt.c()) || touchAlt.con() == null
+        || !"(##)".equals(touchAlt.con().name()) || !touchAlt.binders().isEmpty()) {
+      return null;
+    }
+    Expr fastCont = stripPackTicks(touchAlt.rhs());
+    // Fast continuation must not need the packed triple or its box.
+    if (PeepholeLicmPass.occursFree(fastCont, wildKey, new HashSet<>())
+        || PeepholeLicmPass.occursFree(fastCont, bxKey, new HashSet<>())
+        || PeepholeLicmPass.occursFree(fastCont, bx1Key, new HashSet<>())) {
+      return null;
+    }
+    for (String k : flushKeys) {
+      if (PeepholeLicmPass.occursFree(fastCont, k, new HashSet<>())) {
+        return null;
+      }
+    }
+    Map<String, Arg> sub = new LinkedHashMap<>();
+    sub.put(bx2Key, new LitArg(packIntLit(pp.n())));
+    Expr fastSubst = Substitution.apply(sub, fastCont);
+    if (fastSubst == null) {
+      return null;
+    }
+    // Cold chunk-overflow path: original allocation + flush.
+    Expr coldInner = flushLets.isEmpty() ? flushSlow
+        : new LetE(false, false, List.copyOf(flushLets), flushSlow);
+    CaseE coldCase = new CaseE(new App(bsBind.binder().id(), List.of()),
+        bsCase.binder(), bsCase.altType(),
+        List.of(new Alt(bsAlt.c(), bsAlt.con(), bsAlt.lit(),
+            List.of(bx, bx1, bx2), coldInner)));
+    LetE cold = new LetE(false, false, List.of(bsBind), coldCase);
+    // Hot fast path: write directly into the Builder chunk.
+    List<Arg> callArgs = new ArrayList<>();
+    callArgs.add(new VarArg(wwId));
+    callArgs.add(new LitArg(packIntLit(pp.start())));
+    callArgs.addAll(pp.restArgs());
+    Binder doneB = new Binder(sinkFresh("sff_pack_builder_done", s), List.of(Rep.ADDR), false);
+    CaseE fast = new CaseE(new App(pp.worker(), List.copyOf(callArgs)), doneB,
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), fastSubst)));
+    OpE cmp = new OpE(packPrimop("<=#"),
+        List.of(new LitArg(packIntLit(pp.n())), new VarArg(spaceB.id())),
+        List.of(Rep.INT), null);
+    CaseE spl = new CaseE(cmp, inner.binder(), inner.altType(),
+        List.of(new Alt("default", null, null, List.of(), cold),
+            new Alt("lit", null, packIntLit(1), List.of(), fast)));
+    CaseE outerSpace = new CaseE(spaceCase.scrut(), spaceB, spaceCase.altType(),
+        List.of(new Alt("default", null, null, List.of(), spl)));
+    Closure newWeta = new Closure(wetaCl.update(), wetaCl.ccs(),
+        patchedFree(wetaCl, bsKey, localIds, wetaCl.args()), wetaCl.args(),
+        outerSpace, wetaCl.typeReps(), wetaCl.deadEnd());
+    return new Bind(wetaBind.binder(), newWeta);
   }
 }
