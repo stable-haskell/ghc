@@ -181,6 +181,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     // W28F: outline join-exiting self-recursive loops (e.g. arithKernel's
     // $wgo nest) to closed top-level workers. Disjoint from show-fold.
     body = outlineJoinLoops(ctx, c, body, topKeys, doc, pendingTop);
+    // W28G: counted [Word8] producer -> $wlenAcc -> $wunsafePackLenBytes
+    // deforestation (bytestring-builder-binary encode/verify). Disjoint
+    // from show-fold/join-outlining (pure CaseE chains, not LetE loops).
+    Expr packFused = tryFusePackCounted(ctx, c, body, topKeys, doc, pendingTop);
+    if (packFused != body) {
+      body = packFused;
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -5334,5 +5341,1217 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   private static Ident mapIdent(Ident id, Map<String, Ident> sub) {
     return sub.getOrDefault(id.key(), id);
+  }
+
+  // ------------------------------------------------- W28G pack-counted
+  //
+  // Counted {@code [Word8]} producer -> {@code $wlenAcc} ->
+  // {@code $wunsafePackLenBytes} deforestation (bytestring-builder-binary
+  // {@code BS.pack [payload .. | j <- [0 .. 31]]} in {@code Main.go1}
+  // encode and {@code Main.main2} verify; 20,000 list builds per
+  // iteration, each allocating 32 cons cells + 32 {@code W8#} thunks and
+  // traversed twice).
+  //
+  // <p>Match (all fail-closed): a 3-case chain
+  // {@code case App(prodFn, [startLit, extras...]) of ws ->
+  // case App($wlenAcc, [ws, 0]) of wwLen ->
+  // case App($wunsafePackLenBytes, [wwLen, ws]) of (# a, mba, n #) -> rhs}
+  // (also when {@code ws} is let-bound to a 0-arg closure over the
+  // producer application), {@code ws} occurring only in the two
+  // scrutinies, {@code wwLen} only in the pack scrutinee, and
+  // {@code prodFn} a top-level reentrant closure whose body let-binds
+  // two non-recursive 0-arg thunks and returns {@code (:) head tail}:
+  // the tail thunk forces the {@code INT} index formal
+  // ({@code lit stop -> []}, default {@code +# 1} self-call) with
+  // constant {@code 0 <= start <= stop} ({@code n = stop - start + 1} in
+  // {@code 1..65536}), and the head thunk is a total pure scalar tree
+  // over the formals whose leaves construct {@code W8#} (either
+  // {@code ConE(W8#, [v])} or {@code App(lvl, [])} with {@code lvl} a
+  // top-level {@code ConRhs(W8#, [0])} such as {@code Main.lvl49}).
+  //
+  // <p>Rewrite: emit a fresh top-level recursive worker
+  // {@code sff_pack_loop(mba :: UNLIFTED, idx :: INT, extras...)}
+  // computing the byte per index, writing it with
+  // {@code writeWord8Array#}, and recursing until {@code stop}; the
+  // call site becomes {@code newPinnedByteArray# n} /
+  // {@code mutableByteArrayContents#} / worker-call prologue binding
+  // the pack triple. The worker threads only ints/words plus the
+  // buffer, so it lowers to {@code $jvmDirect}.
+
+  /** One matched pack-counted call site. */
+  private record PackSite(Binder wsB, App prodApp, Ident prodTop, long start,
+      List<Arg> extraArgs, Binder wwLenB, List<Binder> tripleB, Expr rhs,
+      Bind prodBind, Map<String, Binder> bindScope) {}
+
+  /** A local producer binding with the scope visible where it was bound. */
+  private record PackLocal(Bind bind, Map<String, Binder> scope) {}
+
+  /** Validated counted producer. */
+  private record PackProd(Bind prodBind, Closure prodCl, Binder idxF,
+      List<Binder> extraF, List<Ident> capIds, List<Rep> capReps,
+      Expr headBody, long stop) {}
+
+  /** Total pure scalar primops allowed inside a pack head tree. */
+  private static final Set<String> PACK_SCALAR_OPS = Set.of(
+      "+#", "-#", "*#", "andI#", "orI#", "xorI#",
+      "==#", "/=#", "<#", "<=#", ">#", ">=#",
+      "int2Word#", "word2Int#", "wordToWord8#", "word8ToWord#",
+      "remInt#", "quotInt#");
+
+  private Expr tryFusePackCounted(OptCtx ctx, Closure top, Expr body,
+      Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
+    Set<String> taken = new HashSet<>(topKeys);
+    for (Binder a : top.args()) {
+      taken.add(a.id().key());
+    }
+    collectExprKeys(body, taken);
+    Map<String, Integer> counts = new HashMap<>();
+    countPackRefs(body, counts);
+    Map<String, Bind> topBinds = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          topBinds.putIfAbsent(b.binder().id().key(), b);
+        }
+      }
+    }
+    PackScope scope = new PackScope(taken, topKeys, doc, topBinds, counts, pendingTop);
+    if (!packBinderKeysUnique(body)) {
+      return body;
+    }
+    return packRec(ctx, body, scope, Map.of(), Map.of());
+  }
+
+  /** Fail-closed guard: no binder key is declared twice in this body. */
+  private static boolean packBinderKeysUnique(Expr body) {
+    Map<String, Integer> seen = new HashMap<>();
+    packCollectBinders(body, seen);
+    for (int n : seen.values()) {
+      if (n > 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void packCollectBinders(Expr e, Map<String, Integer> seen) {
+    if (e instanceof CaseE c) {
+      seen.merge(c.binder().id().key(), 1, Integer::sum);
+      packCollectBinders(c.scrut(), seen);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          seen.merge(b.id().key(), 1, Integer::sum);
+        }
+        packCollectBinders(a.rhs(), seen);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        seen.merge(b.binder().id().key(), 1, Integer::sum);
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            seen.merge(a.id().key(), 1, Integer::sum);
+          }
+          packCollectBinders(cl.body(), seen);
+        }
+      }
+      packCollectBinders(l.body(), seen);
+      return;
+    }
+    if (e instanceof TickE t) {
+      packCollectBinders(t.body(), seen);
+    }
+  }
+
+  /** Threaded scope for the pack-counted search. */
+  private static final class PackScope {
+    final Set<String> taken;
+    final Set<String> topKeys;
+    final Doc doc;
+    final Map<String, Bind> topBinds;
+    final Map<String, Integer> counts;
+    final List<Bind> pendingTop;
+
+    PackScope(Set<String> taken, Set<String> topKeys, Doc doc,
+        Map<String, Bind> topBinds, Map<String, Integer> counts,
+        List<Bind> pendingTop) {
+      this.taken = taken;
+      this.topKeys = topKeys;
+      this.doc = doc;
+      this.topBinds = topBinds;
+      this.counts = counts;
+      this.pendingTop = pendingTop;
+    }
+  }
+
+  /** Count {@code VarArg} + {@code App.fun} references by key. */
+  private static void countPackRefs(Expr e, Map<String, Integer> counts) {
+    if (e instanceof App a) {
+      counts.merge(a.fun().key(), 1, Integer::sum);
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          counts.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          counts.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          counts.merge(v.id().key(), 1, Integer::sum);
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      countPackRefs(c.scrut(), counts);
+      for (Alt a : c.alts()) {
+        countPackRefs(a.rhs(), counts);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            counts.merge(f.key(), 1, Integer::sum);
+          }
+          countPackRefs(cl.body(), counts);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v) {
+              counts.merge(v.id().key(), 1, Integer::sum);
+            }
+          }
+        }
+      }
+      countPackRefs(l.body(), counts);
+      return;
+    }
+    if (e instanceof TickE t) {
+      countPackRefs(t.body(), counts);
+    }
+  }
+
+  /** Recursive search for pack-counted chains; rebuilds on the way out. */
+  private Expr packRec(OptCtx ctx, Expr e, PackScope s,
+      Map<String, PackLocal> locals, Map<String, Binder> scope) {
+    if (e instanceof CaseE c) {
+      PackSite site = matchPackChain(c, s, locals, scope);
+      if (site != null) {
+        Expr fused = buildPackFused(ctx, site, s, scope);
+        if (fused != null) {
+          return fused;
+        }
+      }
+      Expr scrut = packRec(ctx, c.scrut(), s, locals, scope);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Map<String, Binder> altScope = new HashMap<>(scope);
+        altScope.put(c.binder().id().key(), c.binder());
+        for (Binder bd : a.binders()) {
+          altScope.put(bd.id().key(), bd);
+        }
+        Expr rhs = packRec(ctx, a.rhs(), s, locals, altScope);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, PackLocal> llocals = new HashMap<>(locals);
+      Map<String, Binder> lscope = new HashMap<>(scope);
+      for (Bind b : l.binds()) {
+        llocals.put(b.binder().id().key(), new PackLocal(b, new HashMap<>(lscope)));
+        lscope.put(b.binder().id().key(), b.binder());
+      }
+      PackSite site = matchPackLetChain(l, s, llocals, lscope);
+      if (site != null) {
+        Expr fused = buildPackFused(ctx, site, s, lscope);
+        if (fused != null) {
+          return fused;
+        }
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Map<String, Binder> clScope = new HashMap<>(lscope);
+          for (Binder a : cl.args()) {
+            clScope.put(a.id().key(), a);
+          }
+          Expr nb2 = packRec(ctx, cl.body(), s, llocals, clScope);
+          if (nb2 != cl.body()) {
+            changed = true;
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                cl.free(), cl.args(), nb2, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+      }
+      Expr be = packRec(ctx, l.body(), s, llocals, lscope);
+      if (be != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = packRec(ctx, t.body(), s, locals, scope);
+      return inner == t.body() ? e : new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  private static Expr stripPackTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  private static boolean isPackDefaultAlt(Alt a) {
+    return "default".equals(a.c());
+  }
+
+  private static Lit packLitArg(Arg a) {
+    if (a instanceof LitArg l) {
+      return l.lit();
+    }
+    return null;
+  }
+
+  private static boolean isIntLit(Lit l, String type) {
+    return l != null && "number".equals(l.kind()) && type.equals(l.type())
+        && l.value() != null;
+  }
+
+  private static Long packLongValue(Lit l) {
+    try {
+      if ("int".equals(l.type()) || "int8".equals(l.type())
+          || "int16".equals(l.type()) || "int32".equals(l.type())
+          || "int64".equals(l.type())) {
+        return Long.parseLong(l.value());
+      }
+      return Long.parseUnsignedLong(l.value());
+    } catch (NumberFormatException ex) {
+      return null;
+    }
+  }
+
+  /** Match the case-bound 3-case chain at this case node. */
+  private PackSite matchPackChain(CaseE c1, PackScope s,
+      Map<String, PackLocal> locals, Map<String, Binder> scope) {
+    Expr scrut1 = stripPackTicks(c1.scrut());
+    if (!(scrut1 instanceof App prodApp) || prodApp.args().isEmpty()) {
+      return null;
+    }
+    // First scrutinee must be the counted producer application: a
+    // top-level or lexically enclosing closure call with a constant int
+    // start argument.
+    Bind prodBind = s.topBinds.get(prodApp.fun().key());
+    Map<String, Binder> bindScope = null;
+    if (prodBind == null) {
+      PackLocal pl = locals.get(prodApp.fun().key());
+      if (pl == null) {
+        return null;
+      }
+      prodBind = pl.bind();
+      bindScope = pl.scope();
+    }
+    if (!(prodBind.rhs() instanceof Closure)) {
+      return null;
+    }
+    if (!(prodApp.args().get(0) instanceof LitArg)) {
+      return null;
+    }
+    Lit startLit = packLitArg(prodApp.args().get(0));
+    if (!isIntLit(startLit, "int")) {
+      return null;
+    }
+    Long startVal = packLongValue(startLit);
+    if (startVal == null) {
+      return null;
+    }
+    if (c1.alts().size() != 1 || !isPackDefaultAlt(c1.alts().get(0))
+        || !c1.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Binder wsB = c1.binder();
+    if (!List.of(Rep.LIFTED).equals(wsB.reps())) {
+      return null;
+    }
+    Expr c2e = stripPackTicks(c1.alts().get(0).rhs());
+    if (!(c2e instanceof CaseE c2)) {
+      return null;
+    }
+    Expr scrut2 = stripPackTicks(c2.scrut());
+    if (!(scrut2 instanceof App lenApp) || lenApp.args().size() != 2) {
+      return null;
+    }
+    if (!isPackOp(lenApp.fun(), "GHC.Internal.List", "$wlenAcc")) {
+      return null;
+    }
+    if (!(lenApp.args().get(0) instanceof VarArg wsRef)
+        || !wsRef.id().key().equals(wsB.id().key())) {
+      return null;
+    }
+    Lit zeroLit = packLitArg(lenApp.args().get(1));
+    if (!isIntLit(zeroLit, "int") || !"0".equals(zeroLit.value())) {
+      return null;
+    }
+    if (c2.alts().size() != 1 || !isPackDefaultAlt(c2.alts().get(0))
+        || !c2.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Binder wwLenB = c2.binder();
+    if (!List.of(Rep.INT).equals(wwLenB.reps())) {
+      return null;
+    }
+    Expr c3e = stripPackTicks(c2.alts().get(0).rhs());
+    if (!(c3e instanceof CaseE c3)) {
+      return null;
+    }
+    Expr scrut3 = stripPackTicks(c3.scrut());
+    if (!(scrut3 instanceof App packApp) || packApp.args().size() != 2) {
+      return null;
+    }
+    if (!isPackOp(packApp.fun(), "Data.ByteString.Internal.Type",
+        "$wunsafePackLenBytes")) {
+      return null;
+    }
+    if (!(packApp.args().get(0) instanceof VarArg lenRef)
+        || !lenRef.id().key().equals(wwLenB.id().key())) {
+      return null;
+    }
+    if (!(packApp.args().get(1) instanceof VarArg wsRef2)
+        || !wsRef2.id().key().equals(wsB.id().key())) {
+      return null;
+    }
+    if (c3.alts().size() != 1) {
+      return null;
+    }
+    Alt packAlt = c3.alts().get(0);
+    if (!"data".equals(packAlt.c()) || packAlt.con() == null
+        || !"(#,,#)".equals(packAlt.con().name())
+        || packAlt.binders().size() != 3) {
+      return null;
+    }
+    List<Rep> r0 = packAlt.binders().get(0).reps();
+    List<Rep> r1 = packAlt.binders().get(1).reps();
+    List<Rep> r2 = packAlt.binders().get(2).reps();
+    if (!List.of(Rep.ADDR).equals(r0) || !List.of(Rep.UNLIFTED).equals(r1)
+        || !List.of(Rep.INT).equals(r2)) {
+      return null;
+    }
+    // Linear-use gates: ws only in the two scrutinies, wwLen only in
+    // the pack scrutinee.
+    if (s.counts.getOrDefault(wsB.id().key(), 0) != 2
+        || s.counts.getOrDefault(wwLenB.id().key(), 0) != 1) {
+      return null;
+    }
+    List<Arg> extraArgs = List.copyOf(prodApp.args().subList(1, prodApp.args().size()));
+    return new PackSite(wsB, prodApp, prodApp.fun(), startVal, extraArgs,
+        wwLenB, List.copyOf(packAlt.binders()), packAlt.rhs(), prodBind, bindScope);
+  }
+
+  /** Match the let-bound ws variant of the 3-case chain. */
+  private PackSite matchPackLetChain(LetE l, PackScope s,
+      Map<String, PackLocal> locals, Map<String, Binder> scope) {
+    if (l.rec() || l.binds().size() != 1) {
+      return null;
+    }
+    Bind wb = l.binds().get(0);
+    if (!(wb.rhs() instanceof Closure thc) || !thc.args().isEmpty()) {
+      return null;
+    }
+    Expr inner = stripPackTicks(thc.body());
+    if (!(inner instanceof App prodApp) || prodApp.args().isEmpty()) {
+      return null;
+    }
+    if (!(prodApp.args().get(0) instanceof LitArg)) {
+      return null;
+    }
+    Lit startLit = packLitArg(prodApp.args().get(0));
+    if (!isIntLit(startLit, "int")) {
+      return null;
+    }
+    Long startVal = packLongValue(startLit);
+    if (startVal == null) {
+      return null;
+    }
+    if (!List.of(Rep.LIFTED).equals(wb.binder().reps())) {
+      return null;
+    }
+    // The let body must be the $wlenAcc case; reuse the case-bound
+    // matcher by synthesizing the equivalent C1 node.
+    Expr body = stripPackTicks(l.body());
+    if (!(body instanceof CaseE c2)) {
+      return null;
+    }
+    CaseE c1 = new CaseE(inner, wb.binder(),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), body)));
+    return matchPackChain(c1, s, locals, scope);
+  }
+
+  private static boolean isPackOp(Ident fun, String module, String name) {
+    return fun != null && module.equals(fun.module()) && name.equals(fun.name());
+  }
+
+  /** Validate the counted producer closure; null when the shape refuses. */
+  private PackProd matchPackProducer(PackSite site, PackScope s,
+      Map<String, Binder> chainScope) {
+    Bind pb = site.prodBind();
+    if (pb == null || !(pb.rhs() instanceof Closure cl)) {
+      return null;
+    }
+    if (!"reentrant".equals(cl.update())) {
+      return null;
+    }
+    // Loop-invariant captures (a local producer's free list): the
+    // recursive self key needs no worker lane; top-level and external
+    // references stay direct; every other capture must resolve to the
+    // same binder at the producer and at the call site and becomes an
+    // extra worker formal.
+    List<Ident> capIds = new ArrayList<>();
+    List<Rep> capReps = new ArrayList<>();
+    if (cl.free() != null) {
+      for (Ident f : cl.free()) {
+        if (f.key().equals(site.prodTop().key())) {
+          continue;
+        }
+        if (s.topBinds.containsKey(f.key()) || packIsExternal(s, f.key())) {
+          continue;
+        }
+        if (site.bindScope() == null) {
+          return null;
+        }
+        Binder fb = site.bindScope().get(f.key());
+        if (fb == null) {
+          return null;
+        }
+        Rep fr = singleRep(fb);
+        if (fr == null) {
+          return null;
+        }
+        Binder atCall = chainScope.get(f.key());
+        if (atCall == null || !atCall.id().key().equals(fb.id().key())) {
+          return null;
+        }
+        capIds.add(fb.id());
+        capReps.add(fr);
+      }
+    }
+    if (cl.args().size() < 1) {
+      return null;
+    }
+    Binder idxF = cl.args().get(0);
+    if (!List.of(Rep.INT).equals(idxF.reps())) {
+      return null;
+    }
+    List<Binder> extraF = List.copyOf(cl.args().subList(1, cl.args().size()));
+    for (Binder f : extraF) {
+      if (singleRep(f) == null) {
+        return null;
+      }
+    }
+    if (site.extraArgs().size() != extraF.size()) {
+      return null;
+    }
+    Map<String, Constructor> ctors =
+        s.doc.constructors() == null ? Map.of() : s.doc.constructors();
+    List<Bind> spine = new ArrayList<>();
+    Expr cur = stripPackTicks(cl.body());
+    while (cur instanceof LetE l) {
+      if (l.rec()) {
+        return null;
+      }
+      spine.addAll(l.binds());
+      cur = stripPackTicks(l.body());
+    }
+    if (!(cur instanceof ConE cons) || cons.args().size() != 2) {
+      return null;
+    }
+    if (!isConsKey(cons.con(), ctors)) {
+      return null;
+    }
+    if (!(cons.args().get(0) instanceof VarArg hv)
+        || !(cons.args().get(1) instanceof VarArg tv)) {
+      return null;
+    }
+    if (hv.id().key().equals(tv.id().key())) {
+      return null;
+    }
+    if (spine.size() != 2) {
+      return null;
+    }
+    Bind headBind = null;
+    Bind tailBind = null;
+    for (Bind b : spine) {
+      if (!(b.rhs() instanceof Closure thc) || !thc.args().isEmpty()) {
+        return null;
+      }
+      if (b.binder().id().key().equals(hv.id().key())) {
+        headBind = b;
+      } else if (b.binder().id().key().equals(tv.id().key())) {
+        tailBind = b;
+      } else {
+        return null;
+      }
+    }
+    if (headBind == null || tailBind == null) {
+      return null;
+    }
+    Long stop = matchPackTail((Closure) tailBind.rhs(), idxF, extraF,
+        site.prodTop().key(), ctors);
+    if (stop == null) {
+      return null;
+    }
+    long n;
+    try {
+      n = Math.toIntExact(stop - site.start() + 1);
+    } catch (ArithmeticException ex) {
+      return null;
+    }
+    if (site.start() < 0 || n < 1 || n > 65536) {
+      return null;
+    }
+    return new PackProd(pb, cl, idxF, extraF, List.copyOf(capIds),
+        List.copyOf(capReps), ((Closure) headBind.rhs()).body(), stop);
+  }
+
+  private static boolean packIsExternal(PackScope s, String key) {
+    return s.doc.externals() != null && s.doc.externals().containsKey(key);
+  }
+
+  /** Validate the tail thunk; returns the stop literal, else null. */
+  private Long matchPackTail(Closure tailCl, Binder idxF, List<Binder> extraF,
+      String prodKey, Map<String, Constructor> ctors) {
+    Expr e = stripPackTicks(tailCl.body());
+    if (!(e instanceof CaseE c)) {
+      return null;
+    }
+    if (!(stripPackTicks(c.scrut()) instanceof App idxApp)
+        || !idxApp.args().isEmpty()
+        || !idxApp.fun().key().equals(idxF.id().key())) {
+      return null;
+    }
+    if (!Rep.INT.equals(singleRep(c.binder()))) {
+      return null;
+    }
+    if (c.alts().size() != 2) {
+      return null;
+    }
+    Alt dflt = null;
+    Alt lit = null;
+    for (Alt a : c.alts()) {
+      if (isPackDefaultAlt(a)) {
+        dflt = a;
+      } else if ("lit".equals(a.c())) {
+        lit = a;
+      } else {
+        return null;
+      }
+    }
+    if (dflt == null || lit == null || !dflt.binders().isEmpty()
+        || !lit.binders().isEmpty()) {
+      return null;
+    }
+    Lit stopLit = lit.lit();
+    if (!isIntLit(stopLit, "int")) {
+      return null;
+    }
+    Long stop = packLongValue(stopLit);
+    if (stop == null) {
+      return null;
+    }
+    Expr nilE = stripPackTicks(lit.rhs());
+    if (!(nilE instanceof ConE nil) || !nil.args().isEmpty()
+        || !isNilKey(nil.con(), ctors)) {
+      return null;
+    }
+    Expr d = stripPackTicks(dflt.rhs());
+    if (!(d instanceof CaseE step)) {
+      return null;
+    }
+    if (!(stripPackTicks(step.scrut()) instanceof OpE plus)
+        || !"primop".equals(plus.op().k()) || !"+#".equals(plus.op().name())
+        || plus.args().size() != 2
+        || !List.of(Rep.INT).equals(plus.resultReps())) {
+      return null;
+    }
+    if (!(plus.args().get(0) instanceof VarArg wv)
+        || !wv.id().key().equals(c.binder().id().key())) {
+      return null;
+    }
+    Lit oneLit = packLitArg(plus.args().get(1));
+    if (!isIntLit(oneLit, "int") || !"1".equals(oneLit.value())) {
+      return null;
+    }
+    if (step.alts().size() != 1 || !isPackDefaultAlt(step.alts().get(0))
+        || !step.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    Binder nextB = step.binder();
+    if (!Rep.INT.equals(singleRep(nextB))) {
+      return null;
+    }
+    Expr callE = stripPackTicks(step.alts().get(0).rhs());
+    if (!(callE instanceof App call) || call.args().size() != extraF.size() + 1
+        || !call.fun().key().equals(prodKey)) {
+      return null;
+    }
+    if (!(call.args().get(0) instanceof VarArg nv)
+        || !nv.id().key().equals(nextB.id().key())) {
+      return null;
+    }
+    for (int i = 0; i < extraF.size(); i++) {
+      if (!(call.args().get(i + 1) instanceof VarArg ev)
+          || !ev.id().key().equals(extraF.get(i).id().key())) {
+        return null;
+      }
+    }
+    return stop;
+  }
+
+  /** Find an external ident by name; null when absent (fail-closed). */
+  private static Ident findPackExternal(Doc doc, String name) {
+    if (doc.externals() != null) {
+      for (External e : doc.externals().values()) {
+        if (name.equals(e.id().name())) {
+          return e.id();
+        }
+      }
+    }
+    return null;
+  }
+
+  private static Op packPrimop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static Lit packIntLit(long v) {
+    return new Lit("number", "int", Long.toString(v), null, null, null, null, null);
+  }
+
+  private static Lit packWord8Zero() {
+    return new Lit("number", "word8", "0", null, null, null, null, null);
+  }
+
+  private Ident packFresh(String base, PackScope s) {
+    Ident id = freshLocalId(base, s.taken);
+    s.taken.add(id.key());
+    return id;
+  }
+
+  /** Loop-construction context for one fused pack worker. */
+  private record PackLoop(Binder mbaW, Binder idxW, List<Binder> extraW,
+      Ident workerTop, long start, long stop, Ident voidId, Ident unitCon,
+      Map<String, Rep> lanes, Set<String> liftedExtras,
+      Map<String, Bind> topBinds, Expr tailT) {}
+
+  private static void packDebug(String stage, PackSite site) {
+    if (Boolean.getBoolean("w28g.debug")) {
+      System.err.println("w28g: pack refuse at " + stage + " prod="
+          + (site == null ? "?" : site.prodTop()));
+    }
+  }
+
+  /** Build the fused worker + call-site prologue; null on refusal. */
+  private Expr buildPackFused(OptCtx ctx, PackSite site, PackScope s,
+      Map<String, Binder> chainScope) {
+    ctx.recordMatch(NAME, "bytestring-pack-candidate");
+    PackProd prod = matchPackProducer(site, s, chainScope);
+    if (prod == null) {
+      packDebug("producer", site);
+      return null;
+    }
+    Map<String, Constructor> ctors =
+        s.doc.constructors() == null ? Map.of() : s.doc.constructors();
+    Ident w8Con = findConIdent(ctors, "W8#");
+    Ident mkSoloCon = findConIdent(ctors, "MkSolo#");
+    Ident unitCon = findConIdent(ctors, "(##)");
+    if (w8Con == null || mkSoloCon == null || unitCon == null) {
+      packDebug("build", site);
+      return null;
+    }
+    Ident realWorldId = findPackExternal(s.doc, "realWorld#");
+    Ident voidId = findPackExternal(s.doc, "void#");
+    if (realWorldId == null || voidId == null) {
+      packDebug("build", site);
+      return null;
+    }
+    long n;
+    try {
+      n = Math.toIntExact(prod.stop() - site.start() + 1);
+    } catch (ArithmeticException ex) {
+      packDebug("build", site);
+      return null;
+    }
+    Binder mbaW = new Binder(packFresh("sff_pack_mba", s), List.of(Rep.UNLIFTED), false);
+    Binder idxW = new Binder(packFresh("sff_pack_idx", s), List.of(Rep.INT), false);
+    List<Binder> extraW = new ArrayList<>();
+    for (Binder f : prod.extraF()) {
+      extraW.add(new Binder(packFresh("sff_pack_x", s), List.copyOf(f.reps()), false));
+    }
+    List<Binder> capW = new ArrayList<>();
+    for (Rep r : prod.capReps()) {
+      capW.add(new Binder(packFresh("sff_pack_c", s), List.of(r), false));
+    }
+    Ident workerTop = topIdent("sff_pack_loop", s.doc, s.taken, s.topKeys);
+    Map<String, Rep> lanes = new HashMap<>();
+    lanes.put(idxW.id().key(), Rep.INT);
+    Set<String> liftedExtras = new HashSet<>();
+    for (Binder w : extraW) {
+      Rep r = singleRep(w);
+      if (r == null) {
+        packDebug("build", site);
+        return null;
+      }
+      lanes.put(w.id().key(), r);
+      if (Rep.LIFTED.equals(r)) {
+        liftedExtras.add(w.id().key());
+      }
+    }
+    for (int i = 0; i < capW.size(); i++) {
+      lanes.put(capW.get(i).id().key(), prod.capReps().get(i));
+      if (Rep.LIFTED.equals(prod.capReps().get(i))) {
+        liftedExtras.add(capW.get(i).id().key());
+      }
+    }
+    Map<String, Arg> sub = new LinkedHashMap<>();
+    sub.put(prod.idxF().id().key(), new VarArg(idxW.id()));
+    for (int i = 0; i < prod.extraF().size(); i++) {
+      sub.put(prod.extraF().get(i).id().key(), new VarArg(extraW.get(i).id()));
+    }
+    for (int i = 0; i < prod.capIds().size(); i++) {
+      sub.put(prod.capIds().get(i).key(), new VarArg(capW.get(i).id()));
+    }
+    Expr headSub = Substitution.apply(sub, prod.headBody());
+    if (headSub == null) {
+      packDebug("build", site);
+      return null;
+    }
+    // Loop tail shared by every byte continuation.
+    Binder wildB = new Binder(packFresh("sff_pack_w", s), List.of(Rep.INT), false);
+    Binder nextB = new Binder(packFresh("sff_pack_n", s), List.of(Rep.INT), false);
+    List<Arg> recArgs = new ArrayList<>();
+    recArgs.add(new VarArg(mbaW.id()));
+    recArgs.add(new VarArg(nextB.id()));
+    for (Binder w : extraW) {
+      recArgs.add(new VarArg(w.id()));
+    }
+    for (Binder w : capW) {
+      recArgs.add(new VarArg(w.id()));
+    }
+    Expr stepCall = new App(workerTop, List.copyOf(recArgs));
+    Expr stepCase = new CaseE(
+        new OpE(packPrimop("+#"),
+            List.of(new VarArg(wildB.id()), new LitArg(packIntLit(1))),
+            List.of(Rep.INT), null),
+        nextB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), stepCall)));
+    Expr tailT = new CaseE(new App(idxW.id(), List.of()), wildB,
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("default", null, null, List.of(), stepCase),
+            new Alt("lit", null, packIntLit(prod.stop()), List.of(),
+                new App(mbaW.id(), List.of()))));
+    List<Binder> loopExtras = new ArrayList<>(extraW);
+    loopExtras.addAll(capW);
+    PackLoop loop = new PackLoop(mbaW, idxW, List.copyOf(loopExtras), workerTop,
+        site.start(), prod.stop(), voidId, unitCon, lanes, liftedExtras,
+        s.topBinds, tailT);
+    Expr loopBody = transformPackHead(headSub, loop, s);
+    if (loopBody == null) {
+      packDebug("build", site);
+      return null;
+    }
+    List<Binder> workerArgs = new ArrayList<>();
+    workerArgs.add(mbaW);
+    workerArgs.add(idxW);
+    workerArgs.addAll(extraW);
+    workerArgs.addAll(capW);
+    Closure workerCl = new Closure("reentrant", prod.prodCl().ccs(), List.of(),
+        List.copyOf(workerArgs), loopBody, List.of(Rep.UNLIFTED), false);
+    // Call-site prologue.
+    Binder mbaB = new Binder(packFresh("sff_pack_buf", s), List.of(Rep.UNLIFTED), false);
+    Binder dummyB = new Binder(packFresh("sff_pack_s", s), List.of(Rep.UNLIFTED), false);
+    Binder addrB = new Binder(packFresh("sff_pack_addr", s), List.of(Rep.ADDR), false);
+    Binder mbaDoneB = new Binder(packFresh("sff_pack_done", s), List.of(Rep.UNLIFTED), false);
+    Map<String, Arg> tsub = new LinkedHashMap<>();
+    tsub.put(site.tripleB().get(0).id().key(), new VarArg(addrB.id()));
+    tsub.put(site.tripleB().get(1).id().key(), new VarArg(mbaDoneB.id()));
+    tsub.put(site.tripleB().get(2).id().key(), new LitArg(packIntLit(n)));
+    Expr rhs2 = Substitution.apply(tsub, site.rhs());
+    if (rhs2 == null) {
+      packDebug("build", site);
+      return null;
+    }
+    List<Arg> callArgs = new ArrayList<>();
+    callArgs.add(new VarArg(mbaB.id()));
+    callArgs.add(new LitArg(packIntLit(site.start())));
+    callArgs.addAll(site.extraArgs());
+    for (Ident cap : prod.capIds()) {
+      callArgs.add(new VarArg(cap));
+    }
+    Expr c3p = new CaseE(new App(workerTop, List.copyOf(callArgs)), mbaDoneB,
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), rhs2)));
+    Expr c2p = new CaseE(
+        new OpE(packPrimop("mutableByteArrayContents#"),
+            List.of(new VarArg(mbaB.id())), List.of(Rep.ADDR), null),
+        addrB, new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), c3p)));
+    Expr c1p = new CaseE(
+        new OpE(packPrimop("newPinnedByteArray#"),
+            List.of(new LitArg(packIntLit(n)), new VarArg(realWorldId)),
+            List.of(Rep.UNLIFTED), null),
+        dummyB, new AltType("multi", 1, null, null),
+        List.of(new Alt("data", mkSoloCon, null, List.of(mbaB), c2p)));
+    ctx.recordRewrite(NAME, "bytestring-pack-counted");
+    s.pendingTop.add(new Bind(new Binder(workerTop, List.of(Rep.LIFTED), false), workerCl));
+    return c1p;
+  }
+
+  /** Value lane of a scalar scrutinee; null when the shape refuses. */
+  private static Rep packScalarLane(Expr e, Map<String, Rep> lanes) {
+    if (e instanceof OpE op) {
+      if (!packScalarOpOk(op, lanes)) {
+        return null;
+      }
+      return op.resultReps().get(0);
+    }
+    if (e instanceof App app && app.args().isEmpty()) {
+      return lanes.get(app.fun().key());
+    }
+    if (e instanceof LitE le) {
+      return packLitLane(le.lit());
+    }
+    return null;
+  }
+
+  private static Rep packLitLane(Lit l) {
+    if (l == null || l.kind() == null) {
+      return null;
+    }
+    if ("char".equals(l.kind())) {
+      return Rep.WORD;
+    }
+    if (!"number".equals(l.kind()) || l.type() == null) {
+      return null;
+    }
+    return switch (l.type()) {
+      case "int" -> Rep.INT;
+      case "word" -> Rep.WORD;
+      case "int8" -> Rep.INT8;
+      case "word8" -> Rep.WORD8;
+      case "int16" -> Rep.INT16;
+      case "word16" -> Rep.WORD16;
+      case "int32" -> Rep.INT32;
+      case "word32" -> Rep.WORD32;
+      case "int64" -> Rep.INT64;
+      case "word64" -> Rep.WORD64;
+      default -> null;
+    };
+  }
+
+  /** Validate one scalar argument position of a pack head tree. */
+  private static boolean packScalarArgOk(Arg a, Map<String, Rep> lanes) {
+    if (a instanceof LitArg l) {
+      return l.lit() != null && packLitLane(l.lit()) != null;
+    }
+    if (a instanceof VarArg v) {
+      Rep r = lanes.get(v.id().key());
+      return r != null && !r.isVoid();
+    }
+    return false;
+  }
+
+  /** Validate a scalar primop application inside a pack head tree. */
+  private static boolean packScalarOpOk(OpE op, Map<String, Rep> lanes) {
+    if (!"primop".equals(op.op().k()) || !PACK_SCALAR_OPS.contains(op.op().name())) {
+      return false;
+    }
+    if (op.args() == null || op.resultReps() == null
+        || op.resultReps().size() != 1 || op.resultReps().get(0).isVoid()) {
+      return false;
+    }
+    for (Arg a : op.args()) {
+      if (!packScalarArgOk(a, lanes)) {
+        return false;
+      }
+    }
+    String name = op.op().name();
+    if (("remInt#".equals(name) || "quotInt#".equals(name))) {
+      if (op.args().size() != 2) {
+        return false;
+      }
+      Lit div = packLitArg(op.args().get(1));
+      if (!isIntLit(div, "int")) {
+        return false;
+      }
+      Long dv = packLongValue(div);
+      if (dv == null || dv == 0L || dv == -1L) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether an application is the top-level W8# zero constant. */
+  private static boolean isPackZeroConst(App app, Map<String, Bind> topBinds) {
+    if (!app.args().isEmpty()) {
+      return false;
+    }
+    Bind b = topBinds.get(app.fun().key());
+    if (b == null || !(b.rhs() instanceof ConRhs cr)) {
+      return false;
+    }
+    if (cr.con() == null || !"W8#".equals(cr.con().name()) || cr.args().size() != 1) {
+      return false;
+    }
+    if (!(cr.args().get(0) instanceof LitArg l)) {
+      return false;
+    }
+    Lit lit = l.lit();
+    return lit != null && "number".equals(lit.kind()) && "word8".equals(lit.type())
+        && "0".equals(lit.value());
+  }
+
+  /** Emit one written byte followed by the shared loop tail. */
+  private Expr packEmitByte(Arg byteArg, PackLoop loop, PackScope s) {
+    Arg offArg;
+    Expr writeInner;
+    Binder sB = new Binder(packFresh("sff_pack_t", s), List.of(), false);
+    if (loop.start() == 0) {
+      offArg = new VarArg(loop.idxW().id());
+      writeInner = new CaseE(
+          new OpE(packPrimop("writeWord8Array#"),
+              List.of(new VarArg(loop.mbaW().id()), offArg, byteArg,
+                  new VarArg(loop.voidId())),
+              List.of(), null),
+          sB, new AltType("multi", 0, null, null),
+          List.of(new Alt("data", loop.unitCon(), null, List.of(), loop.tailT())));
+      return writeInner;
+    }
+    Binder offB = new Binder(packFresh("sff_pack_off", s), List.of(Rep.INT), false);
+    Expr writeCase = new CaseE(
+        new OpE(packPrimop("writeWord8Array#"),
+            List.of(new VarArg(loop.mbaW().id()), new VarArg(offB.id()), byteArg,
+                new VarArg(loop.voidId())),
+            List.of(), null),
+        sB, new AltType("multi", 0, null, null),
+        List.of(new Alt("data", loop.unitCon(), null, List.of(), loop.tailT())));
+    return new CaseE(
+        new OpE(packPrimop("-#"),
+            List.of(new VarArg(loop.idxW().id()),
+                new LitArg(packIntLit(loop.start()))),
+            List.of(Rep.INT), null),
+        offB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), writeCase)));
+  }
+
+  /**
+   * Validate + splice the head tree: every {@code W8#} production leaf
+   * becomes a byte write followed by the loop tail. Null on refusal.
+   */
+  private Expr transformPackHead(Expr e, PackLoop loop, PackScope s) {
+    if (e instanceof TickE t) {
+      Expr inner = transformPackHead(t.body(), loop, s);
+      return inner == null ? null : new TickE(t.tick(), inner);
+    }
+    if (e instanceof CaseE c) {
+      if ("alg".equals(c.altType().t())) {
+        return transformPackAlg(c, loop, s);
+      }
+      if ("prim".equals(c.altType().t())) {
+        return transformPackPrim(c, loop, s);
+      }
+      return null;
+    }
+    if (e instanceof ConE cons) {
+      if (cons.args().size() == 1 && cons.args().get(0) instanceof VarArg v
+          && "W8#".equals(cons.con().name())
+          && Rep.WORD8.equals(loop.lanes().get(v.id().key()))) {
+        return packEmitByte(new VarArg(v.id()), loop, s);
+      }
+      return null;
+    }
+    if (e instanceof App app && app.args().isEmpty()
+        && isPackZeroConst(app, loop.topBinds())) {
+      return packEmitByte(new LitArg(packWord8Zero()), loop, s);
+    }
+    if (e instanceof LitE le && Rep.WORD8.equals(packLitLane(le.lit()))) {
+      return packEmitByte(new LitArg(le.lit()), loop, s);
+    }
+    if (e instanceof OpE op && packScalarOpOk(op, loop.lanes())
+        && Rep.WORD8.equals(packScalarLane(e, loop.lanes()))) {
+      Binder wB = new Binder(packFresh("sff_pack_b", s), List.of(Rep.WORD8), false);
+      loop.lanes().put(wB.id().key(), Rep.WORD8);
+      try {
+        return new CaseE(e, wB, new AltType("prim", 0, null, Rep.WORD8),
+            List.of(new Alt("default", null, null, List.of(),
+                packEmitByte(new VarArg(wB.id()), loop, s))));
+      } finally {
+        loop.lanes().remove(wB.id().key());
+      }
+    }
+    return null;
+  }
+
+  /** Transform an unboxing case ({@code case liftedExtra of I# x}). */
+  private Expr transformPackAlg(CaseE c, PackLoop loop, PackScope s) {
+    if (c.alts().size() != 1) {
+      return null;
+    }
+    Alt a = c.alts().get(0);
+    if (!"data".equals(a.c()) || a.con() == null
+        || !"I#".equals(a.con().name()) || a.binders().size() != 1
+        || !Rep.INT.equals(singleRep(a.binders().get(0)))) {
+      return null;
+    }
+    if (!(c.scrut() instanceof App unbox) || !unbox.args().isEmpty()) {
+      // The scrutinee must be a bare lifted-extra reference; case-of-App
+      // forces the thunk exactly like the producer.
+      if (!(stripPackTicks(c.scrut()) instanceof App unbox2)
+          || !unbox2.args().isEmpty()
+          || !loop.liftedExtras().contains(unbox2.fun().key())) {
+        return null;
+      }
+    } else if (!loop.liftedExtras().contains(unbox.fun().key())) {
+      return null;
+    }
+    if (singleRep(c.binder()) == null) {
+      return null;
+    }
+    loop.lanes().put(a.binders().get(0).id().key(), Rep.INT);
+    try {
+      Expr rhs = transformPackHead(a.rhs(), loop, s);
+      if (rhs == null) {
+        return null;
+      }
+      return new CaseE(c.scrut(), c.binder(), c.altType(),
+          List.of(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs)));
+    } finally {
+      loop.lanes().remove(a.binders().get(0).id().key());
+    }
+  }
+
+  /** Transform a prim case: threading, zero-arm, or terminal byte leaf. */
+  private Expr transformPackPrim(CaseE c, PackLoop loop, PackScope s) {
+    Rep scrutLane = packScalarLane(stripPackTicks(c.scrut()), loop.lanes());
+    if (scrutLane == null || scrutLane.isVoid()) {
+      // Ordering scrutinee: the producer only scrutinizes scalar primop
+      // results, nullary formal applications, and word8 literals.
+      if (!(stripPackTicks(c.scrut()) instanceof OpE op)
+          || !packScalarOpOk(op, loop.lanes())) {
+        return null;
+      }
+    }
+    if (singleRep(c.binder()) == null) {
+      return null;
+    }
+    // Terminal leaf: single default arm producing W8# from the binder.
+    if (c.alts().size() == 1 && isPackDefaultAlt(c.alts().get(0))
+        && c.alts().get(0).binders().isEmpty()) {
+      Expr rhs = stripPackTicks(c.alts().get(0).rhs());
+      if (rhs instanceof ConE cons && cons.args().size() == 1
+          && "W8#".equals(cons.con().name())
+          && cons.args().get(0) instanceof VarArg v
+          && Rep.WORD8.equals(loop.lanes().get(v.id().key()))) {
+        return new CaseE(c.scrut(), c.binder(), c.altType(),
+            List.of(new Alt("default", null, null, List.of(),
+                packEmitByte(new VarArg(v.id()), loop, s))));
+      }
+    }
+    if (c.alts().size() == 1 && isPackDefaultAlt(c.alts().get(0))) {
+      Alt a = c.alts().get(0);
+      if (!a.binders().isEmpty()) {
+        return null;
+      }
+      loop.lanes().put(c.binder().id().key(), scrutLane);
+      try {
+        Expr rhs = transformPackHead(a.rhs(), loop, s);
+        if (rhs == null) {
+          return null;
+        }
+        return new CaseE(c.scrut(), c.binder(), c.altType(),
+            List.of(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs)));
+      } finally {
+        loop.lanes().remove(c.binder().id().key());
+      }
+    }
+    if (c.alts().size() == 2) {
+      Alt dflt = null;
+      Alt lit = null;
+      for (Alt a : c.alts()) {
+        if (isPackDefaultAlt(a)) {
+          dflt = a;
+        } else if ("lit".equals(a.c())) {
+          lit = a;
+        } else {
+          return null;
+        }
+      }
+      if (dflt == null || lit == null || !dflt.binders().isEmpty()
+          || !lit.binders().isEmpty()) {
+        return null;
+      }
+      Lit zero = lit.lit();
+      if (!isIntLit(zero, "int") || !"0".equals(zero.value())) {
+        return null;
+      }
+      Expr litRhs = stripPackTicks(lit.rhs());
+      boolean zeroOk = (litRhs instanceof App zapp && isPackZeroConst(zapp, loop.topBinds()))
+          || (litRhs instanceof ConE zcon && zcon.args().size() == 1
+              && "W8#".equals(zcon.con().name())
+              && zcon.args().get(0) instanceof LitArg zl
+              && "number".equals(zl.lit().kind()) && "word8".equals(zl.lit().type())
+              && "0".equals(zl.lit().value()));
+      if (!zeroOk) {
+        return null;
+      }
+      loop.lanes().put(c.binder().id().key(), scrutLane);
+      try {
+        Expr dfltRhs = transformPackHead(dflt.rhs(), loop, s);
+        if (dfltRhs == null) {
+          return null;
+        }
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          if (isPackDefaultAlt(a)) {
+            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), dfltRhs));
+          } else {
+            alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(),
+                packEmitByte(new LitArg(packWord8Zero()), loop, s)));
+          }
+        }
+        return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+      } finally {
+        loop.lanes().remove(c.binder().id().key());
+      }
+    }
+    return null;
   }
 }

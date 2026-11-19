@@ -563,12 +563,14 @@ public final class Wave28DStreamFoldFusionCheck {
       throw new IllegalStateException("w28d.bench-l1");
     }
     Bind cntBind = l1.binds().get(0);
-    LetE l2 = asLet(l1.body());
-    if (l2.binds().size() != 1 || !l2.binds().get(0).binder().id().name().equals("lvl19")) {
-      throw new IllegalStateException("w28d.bench-l2");
+    LetE l2 = null;
+    Bind lvlBind = null;
+    LetE l3 = asLet(l1.body());
+    if (l3.binds().size() == 1 && l3.binds().get(0).binder().id().name().equals("lvl19")) {
+      l2 = l3;
+      lvlBind = l2.binds().get(0);
+      l3 = asLet(l2.body());
     }
-    Bind lvlBind = l2.binds().get(0);
-    LetE l3 = asLet(l2.body());
     if (l3.binds().size() != 1 || !l3.binds().get(0).binder().id().name().equals("main2_sat")) {
       throw new IllegalStateException("w28d.bench-l3");
     }
@@ -858,7 +860,9 @@ public final class Wave28DStreamFoldFusionCheck {
             List.of(new Binder(rInt, List.of(Rep.INT), false)), new App(rInt, List.of()))));
     Expr b3 = new LetE(l3.noEscape(), l3.rec(), List.of(satBind),
         new LetE(false, false, List.of(seedBind), tail));
-    Expr b2 = new LetE(l2.noEscape(), l2.rec(), List.of(lvlBind), b3);
+    Expr b2 = (l2 != null && lvlBind != null)
+        ? new LetE(l2.noEscape(), l2.rec(), List.of(lvlBind), b3)
+        : b3;
     Expr b1 = new LetE(l1.noEscape(), l1.rec(), List.of(cnt2), b2);
     Expr body = new LetE(l0.noEscape(), l0.rec(), List.of(uw2), b1);
     // main2's (params, void) args and the top params CAF must be gone.

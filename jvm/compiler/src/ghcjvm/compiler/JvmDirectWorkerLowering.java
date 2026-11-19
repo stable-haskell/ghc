@@ -3,6 +3,8 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_boolean;
+import static java.lang.constant.ConstantDescs.CD_byte;
+import static java.lang.constant.ConstantDescs.CD_char;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
@@ -147,14 +149,22 @@ final class JvmDirectWorkerLowering {
   }
 
   private static boolean isRefKind(Rep.Kind k) {
-    return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED;
+    return k == Rep.Kind.LIFTED || k == Rep.Kind.UNLIFTED || k == Rep.Kind.ADDR;
   }
 
   /**
    * W24b: whether a rep is an admitted {@code $jvmDirect} value lane: a
    * long-carried word lane (all of which ride the JVM {@code long},
    * sub-word values in canonical masked form) or a reference lane.
-   * Floating-point, address, vector, and boxed lanes stay refused.
+   * Floating-point, vector, and boxed lanes stay refused.
+   *
+   * <p>W28G: {@code Rep.Kind.ADDR} rides the lane exactly like {@code
+   * Rep.UNLIFTED}: on the JVM it is an {@code Object} local/param/return
+   * ({@code slotWidth = 1}, {@code CD_Object}), it is unlifted (never a
+   * {@code Thunk}, never scrutinizes algebraic constructors, never goes
+   * through constructor unwrapping), and every admission/emission site
+   * that branches on unlifted-vs-lifted treats {@code ADDR} identically
+   * to {@code UNLIFTED}.
    */
   private static boolean isAdmittedLane(Rep r) {
     if (r == null || r.isVoid()) {
@@ -277,6 +287,18 @@ final class JvmDirectWorkerLowering {
   static boolean isDivZeroCall(Ident fun) {
     return fun != null && BIGNUM_REAL_MOD.equals(fun.module())
         && "divZeroError".equals(fun.name());
+  }
+
+  /**
+   * W28G: {@code GHC.Internal.Real.overflowError} is the same zero-argument
+   * external-thunk shape as {@code divZeroError}: a cold shift-overflow
+   * guard (e.g. in {@code readWord32LE}/{@code readWord64LE}) that
+   * deoptimizes to the eager path, which raises exactly. Mirrored at
+   * every {@code divZeroError} admission/emission site.
+   */
+  static boolean isOverflowCall(Ident fun) {
+    return fun != null && BIGNUM_REAL_MOD.equals(fun.module())
+        && "overflowError".equals(fun.name());
   }
 
   /**
@@ -2241,7 +2263,15 @@ final class JvmDirectWorkerLowering {
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
               List.of())),
       Map.entry("sizeofMutableByteArray#",
-          sdef(List.of(Rep.UNLIFTED), List.of(Rep.INT))));
+          sdef(List.of(Rep.UNLIFTED), List.of(Rep.INT))),
+      // W28G: state-threaded Addr# byte load/store (bytestring-builder
+      // checksum/LE-reader loops). Shapes mirror the eager families
+      // exactly: the reference lane is the Addr object, the word lane
+      // the byte offset (and stored value), the erased state token last.
+      Map.entry("readWord8OffAddr#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.WORD8))),
+      Map.entry("writeWord8OffAddr#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of())));
 
   /**
    * W24b: whether an op name is a state-threaded primop (sequenced via a
@@ -2249,6 +2279,58 @@ final class JvmDirectWorkerLowering {
    */
   static boolean isStateOp(String name) {
     return STATE_OPS.containsKey(name);
+  }
+
+  /**
+   * W28G: admission shape of one pure {@code Addr#} primop: two lane
+   * operands and one lane result (kinds mirror {@code Primops}
+   * exactly). All are total on admitted lanes or refuse inside the RTS
+   * entry point exactly like the eager path (pure/static profile
+   * refusals, cross-profile minus, FFM span faults), so the emitter
+   * routes them through the same helpers with no extra pre-check.
+   */
+  private record ADef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out) {}
+
+  private static ADef adef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out) {
+    return new ADef(in0, in1, out);
+  }
+
+  /** W28G: pure {@code Addr#} primops admitted in {@code $jvmDirect}. */
+  static final Map<String, ADef> ADDR_PURE_OPS = Map.ofEntries(
+      Map.entry("plusAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.ADDR)),
+      Map.entry("minusAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.ADDR, Rep.Kind.INT)),
+      Map.entry("eqAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.ADDR, Rep.Kind.INT)),
+      Map.entry("indexWord8OffAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD8)),
+      Map.entry("indexInt8OffAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.INT8)),
+      Map.entry("indexCharOffAddr#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD)),
+      Map.entry("indexWord8OffAddrAsChar#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD)));
+
+  /**
+   * W28G: whether an op name is {@code touch#}: the keep-alive fence
+   * over any single non-void reference lane plus the erased state
+   * token, sequenced via a {@code multi} case with no results. The
+   * reference position is rep-polymorphic (any admitted reference
+   * lane), so it is checked structurally rather than through {@link
+   * #STATE_OPS}.
+   */
+  static boolean isTouchOp(String name) {
+    return "touch#".equals(name);
+  }
+
+  /**
+   * W28G: whether an op name is {@code mutableByteArrayContents#}: the
+   * pure (stateless) {@code MutableByteArray#} reference to {@code
+   * Addr#} reference projection.
+   */
+  static boolean isMbaContentsOp(String name) {
+    return "mutableByteArrayContents#".equals(name);
   }
 
   /**
@@ -2395,7 +2477,8 @@ final class JvmDirectWorkerLowering {
         return null;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
-          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())) {
+          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())
+          || isOverflowCall(app.fun())) {
         return null;
       }
       Rep funRep = scope.get(app.fun().key());
@@ -2784,7 +2867,8 @@ final class JvmDirectWorkerLowering {
         if (isBignumToIntCall(app2.fun())) {
           return Rep.INT;
         }
-        if (isDivZeroCall(app2.fun()) && app2.args().isEmpty()) {
+        if ((isDivZeroCall(app2.fun()) || isOverflowCall(app2.fun()))
+            && app2.args().isEmpty()) {
           return Rep.LIFTED;
         }
       }
@@ -2961,6 +3045,15 @@ final class JvmDirectWorkerLowering {
       if (STATE_OPS.containsKey(name)) {
         return stateOp(op, scope, name);
       }
+      if (ADDR_PURE_OPS.containsKey(name)) {
+        return addrPureOp(op, scope, name);
+      }
+      if (isTouchOp(name)) {
+        return touchOp(op, scope);
+      }
+      if (isMbaContentsOp(name)) {
+        return mbaContentsOp(op, scope);
+      }
       if ("tagToEnum#".equals(name) || "dataToTagSmall#".equals(name)) {
         return tagOp(op, scope, name);
       }
@@ -3058,6 +3151,67 @@ final class JvmDirectWorkerLowering {
         }
       }
       return true;
+    }
+
+    /**
+     * W28G: admit a pure {@code Addr#} primop: both operands match their
+     * tabled lanes exactly (reference lanes are peeked at runtime; the
+     * {@code Addr} object itself is never a thunk, so the peek is a
+     * no-op that aborts only on a missing local), and the declared
+     * result equals the tabled kind.
+     */
+    boolean addrPureOp(OpE op, Map<String, Rep> scope, String name) {
+      ADef def = ADDR_PURE_OPS.get(name);
+      if (def == null || op.args() == null || op.args().size() != 2) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != def.out()) {
+        return false;
+      }
+      return argKind(op.args().get(0), scope) == def.in0()
+          && argKind(op.args().get(1), scope) == def.in1();
+    }
+
+    /**
+     * W28G: admit {@code touch#}: the first argument is any non-void
+     * reference lane (the keep-alive is rep-polymorphic in the
+     * frontend), the second the erased state token; no results. The RTS
+     * fence helper never runs user code and never throws, so the edge
+     * is total exactly like the eager lowering.
+     */
+    boolean touchOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 2) {
+        return false;
+      }
+      if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      Rep got = argRep(op.args().get(0), scope);
+      if (got == null || got.isVoid() || !got.isRef()) {
+        return false;
+      }
+      return argIsVoid(op.args().get(1), scope);
+    }
+
+    /**
+     * W28G: admit {@code mutableByteArrayContents#}: one reference-lane
+     * array argument to one {@code ADDR} lane, no state positions. The
+     * RTS helper owns pinned/mutable validation exactly like the eager
+     * family, so the edge is pure with identical refusal behavior.
+     */
+    boolean mbaContentsOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 1) {
+        return false;
+      }
+      if (op.resultReps() == null || !op.resultReps().equals(List.of(Rep.ADDR))) {
+        return false;
+      }
+      Rep arr = argRep(op.args().get(0), scope);
+      return arr != null && arr.isRef();
     }
 
     /**
@@ -3160,7 +3314,7 @@ final class JvmDirectWorkerLowering {
       if (isPowImplCall(app.fun())) {
         return powImplArgs(app, scope);
       }
-      if (isDivZeroCall(app.fun())) {
+      if (isDivZeroCall(app.fun()) || isOverflowCall(app.fun())) {
         return app.args().isEmpty();
       }
       // W31: dynamic higher-order calls admitted as bounce edges (the
@@ -3345,6 +3499,10 @@ final class JvmDirectWorkerLowering {
       if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
         return false;
       }
+      // W28G: touch# sequences through a multi case with no results.
+      if (isTouchOp(op.op().name())) {
+        return touchCase(c, a, op, scope, eval);
+      }
       StateDef def = STATE_OPS.get(op.op().name());
       if (def == null || !stateOp(op, scope, op.op().name())) {
         return false;
@@ -3366,6 +3524,28 @@ final class JvmDirectWorkerLowering {
           innerEval.add(k);
         }
       }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * W28G: admit a {@code multi} case sequencing {@code touch#}. The
+     * single arm binds nothing (pure effect, no results); the arm body
+     * carries the case value. The case binder names the erased state
+     * sequencing point and takes no scope slot.
+     */
+    boolean touchCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!touchOp(op, scope)) {
+        return false;
+      }
+      if (a.binders() == null || !a.binders().isEmpty()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
       if (!expr(a.rhs(), inner, innerEval)) {
         return false;
       }
@@ -3838,6 +4018,24 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
+  /** W28G: {@code Addr} carrier for OffAddr emitters (see section contract). */
+  private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  private static final MethodTypeDesc MT_ADDR_PLUS =
+      MethodTypeDesc.of(CD_ADDR, CD_long);
+  private static final MethodTypeDesc MT_ADDR_MINUS_CARRIER =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_ADDR_CARRIER_CMP =
+      MethodTypeDesc.of(CD_boolean, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_ADDR_READ_INT8 =
+      MethodTypeDesc.of(CD_byte, CD_long);
+  private static final MethodTypeDesc MT_ADDR_READ_CHAR =
+      MethodTypeDesc.of(CD_char, CD_long);
+  private static final MethodTypeDesc MT_ADDR_WRITE_INT8 =
+      MethodTypeDesc.of(CD_void, CD_long, CD_byte);
+  private static final MethodTypeDesc MT_BA_ADDR =
+      MethodTypeDesc.of(CD_ADDR, CD_Object);
+  private static final MethodTypeDesc MT_TOUCH =
+      MethodTypeDesc.of(CD_void, CD_Object);
   private static final ClassDesc CD_CHARGE = ClassDesc.of("ghcjvm.rts.AllocationCharge");
   private static final MethodTypeDesc MT_J_J = MethodTypeDesc.of(CD_long, CD_long);
   private static final MethodTypeDesc MT_J_BA = MethodTypeDesc.of(CD_BA, CD_long);
@@ -4483,7 +4681,8 @@ final class JvmDirectWorkerLowering {
         return false;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
-          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())) {
+          || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())
+          || isOverflowCall(app.fun())) {
         return false;
       }
       Codegen.Local f = env.get(app.fun().key());
@@ -4888,7 +5087,8 @@ final class JvmDirectWorkerLowering {
         bignumPow(app, false);
         return;
       }
-      if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
+      if ((isDivZeroCall(app.fun()) || isOverflowCall(app.fun()))
+          && app.args().isEmpty()) {
         deoptCall(app);
         return;
       }
@@ -4952,7 +5152,8 @@ final class JvmDirectWorkerLowering {
         bignumPow(app, true);
         return;
       }
-      if (isDivZeroCall(app.fun()) && app.args().isEmpty()) {
+      if ((isDivZeroCall(app.fun()) || isOverflowCall(app.fun()))
+          && app.args().isEmpty()) {
         deoptCall(app);
         return;
       }
@@ -5321,6 +5522,14 @@ final class JvmDirectWorkerLowering {
         stateOp(op);
         return;
       }
+      if (ADDR_PURE_OPS.containsKey(name)) {
+        addrPureOp(op);
+        return;
+      }
+      if (isMbaContentsOp(name)) {
+        mbaContentsOp(op);
+        return;
+      }
       if ("tagToEnum#".equals(name)) {
         tagToEnum(op);
         return;
@@ -5499,6 +5708,87 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W28G: pure {@code Addr#} primop emission. Reference operands ride
+     * {@code Object} locals; every effect and refusal lives inside the
+     * same RTS entry point the eager families call, so committed
+     * behavior is identical (pure/static refusals, cross-profile minus,
+     * FFM span faults all raise in the helper, never in the worker).
+     */
+    void addrPureOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      switch (name) {
+        case "plusAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
+        }
+        case "minusAddr#" -> {
+          // Stash the first peeked Addr in a local so the second peekOrAbort()
+          // runs on an empty operand stack (matching thunkAbortLab's stack map).
+          loadAddrArg(op.args().get(0));
+          Codegen.Local a0 = tmp(Rep.ADDR);
+          storeLocal(a0);
+          loadAddrArg(op.args().get(1));
+          Codegen.Local a1 = tmp(Rep.ADDR);
+          storeLocal(a1);
+          loadLocal(a0);
+          loadLocal(a1);
+          m.cb.invokestatic(CD_ADDR, "minusCarrier", MT_ADDR_MINUS_CARRIER);
+        }
+        case "eqAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          Codegen.Local a0 = tmp(Rep.ADDR);
+          storeLocal(a0);
+          loadAddrArg(op.args().get(1));
+          Codegen.Local a1 = tmp(Rep.ADDR);
+          storeLocal(a1);
+          loadLocal(a0);
+          loadLocal(a1);
+          m.cb.invokestatic(CD_ADDR, "eqCarrier", MT_ADDR_CARRIER_CMP);
+          // A boolean 0/1 widens into the INT lane exactly like the
+          // eager compare-bit (see EqAddrFamily).
+          m.cb.i2l();
+        }
+        case "indexWord8OffAddr#", "indexWord8OffAddrAsChar#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ_INT8);
+          m.cb.sipush(0xFF);
+          m.cb.iand();
+          m.cb.i2l();
+        }
+        case "indexInt8OffAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ_INT8);
+          m.cb.i2l();
+        }
+        case "indexCharOffAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readCharOff", MT_ADDR_READ_CHAR);
+          m.cb.i2l();
+        }
+        default -> throw new Codegen.Failure("jvmDirect: bad addr primop " + name);
+      }
+    }
+
+    /**
+     * W28G: {@code mutableByteArrayContents#} emission. The RTS helper
+     * owns pinned/mutable validation exactly like the eager
+     * {@code MutableByteArrayContentsFamily}, so behavior (including
+     * refusal) is identical.
+     */
+    void mbaContentsOp(OpE op) throws Codegen.Failure {
+      loadArrayArg(op.args().get(0));
+      m.cb.invokestatic(CD_BA_OPS, "mutableByteArrayContents", MT_BA_ADDR);
+    }
+
+    /**
      * W24: evaluate an array-typed argument to the stack and normalize it
      * through the WHNF peek: a {@code null} peek (unevaluated thunk)
      * bails out to the eager machine, which forces the array first.
@@ -5507,6 +5797,42 @@ final class JvmDirectWorkerLowering {
       loadArg(a);
       m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
       peekOrAbort();
+    }
+
+    /**
+     * W28G: evaluate an {@code Addr#}-typed argument. The {@code Addr}
+     * object itself is never a thunk, so the shared peek is a no-op that
+     * aborts only on a missing local (exactly like the array path).
+     */
+    void loadAddrArg(Arg a) throws Codegen.Failure {
+      loadArrayArg(a);
+    }
+
+    /**
+     * W28G: {@code touch#} multi-case emission. Loads the kept-alive
+     * reference and runs the RTS reachability fence (which never runs
+     * user code and never throws); no value is delivered and no local
+     * is bound.
+     */
+    void touchMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: touch# needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !isStateCon(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad touch# alternative");
+      }
+      if (a.binders() == null || !a.binders().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad touch# binders");
+      }
+      loadArg(op.args().get(0));
+      m.cb.invokestatic(CD_THUNK, "touch", MT_TOUCH);
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
     }
 
     /**
@@ -5633,6 +5959,29 @@ final class JvmDirectWorkerLowering {
           loadLocal(doff);
           loadLocal(n);
           m.cb.invokestatic(CD_BA_OPS, "copy", MT_BAJBAJJ_V);
+        }
+        // W28G: state-threaded Addr# byte load/store. No bounds
+        // pre-check here: the RTS entry points own the exact eager
+        // bounds/refusal behavior (FFM span faults, pure/static
+        // refusals raise in the helper, never in the worker), and the
+        // byte store/load shapes mirror ReadWord8Family/WriteWord8Family.
+        case "readWord8OffAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt8Off", MT_ADDR_READ_INT8);
+          m.cb.sipush(0xFF);
+          m.cb.iand();
+          m.cb.i2l();
+        }
+        case "writeWord8OffAddr#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          m.cb.l2i();
+          m.cb.i2b();
+          m.cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8);
         }
         default -> throw new Codegen.Failure("jvmDirect: bad state primop " + name);
       }
@@ -5780,6 +6129,11 @@ final class JvmDirectWorkerLowering {
     void multi(CaseE c, boolean tail) throws Codegen.Failure {
       if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
         throw new Codegen.Failure("jvmDirect: multi case needs a primop scrutinee");
+      }
+      // W28G: touch# sequences through a multi case with no results.
+      if (isTouchOp(op.op().name())) {
+        touchMulti(c, op, tail);
+        return;
       }
       StateDef def = STATE_OPS.get(op.op().name());
       if (def == null) {

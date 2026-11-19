@@ -307,6 +307,15 @@ public final class Addr {
   }
 
   /**
+   * W28G: object-lane {@code plusAddr#} for the {@code $jvmDirect}
+   * emitter (whose reference lanes are {@code Object} locals): the
+   * exact semantics of {@code ((Addr) addrObj).plus(bytes)}.
+   */
+  public static Object plusCarrier(Object addrObj, long bytes) {
+    return ((Addr) addrObj).plus(bytes);
+  }
+
+  /**
    * {@code minusAddr#}. Same profile and (for native) same owner; otherwise
    * REFUSED. On static addresses stays REFUSED (target-defined: native
    * defines it within one literal, e.g. {@code minusAddr# (plusAddr# lit 3#)
@@ -2196,6 +2205,36 @@ public final class Addr {
   /** 2-lane {@code readWord8OffAddr#} (unsigned byte). */
   public static long readWord8Off(Object owner, long base, long offset) {
     return Byte.toUnsignedLong(readInt8Off(owner, base, offset));
+  }
+
+  /**
+   * W28G: fused {@code plusAddr#} + {@code readWord8OffAddr#} for the
+   * {@code $jvmDirect} emitter: the exact semantics of
+   * {@code ((Addr) addrObj).plus(plusBytes)} followed by
+   * {@code readInt8Off(offset) & 0xFF}, without allocating the
+   * intermediate {@code Addr} wrapper. Validation mirrors {@link
+   * #plus(long)} exactly (zero-displacement identity checks, MANAGED
+   * anchor, NATIVE open owner, same effective owner in every profile),
+   * and the read delegates to {@link #readInt8Off(Object, long, long)},
+   * so bounds and refusal behavior are identical edge-for-edge.
+   */
+  public static long readPlusUint8Off(Object addrObj, long plusBytes, long offset) {
+    Addr a = (Addr) addrObj;
+    if (plusBytes == 0L) {
+      // Identity path validates exactly like plus(0) and allocates
+      // nothing (see plus(long)).
+      a.plus(0L);
+      return Byte.toUnsignedLong(readInt8Off(a.owner, a.token, offset));
+    }
+    if (a.profile() == Profile.MANAGED && !(a.owner instanceof Anchor)) {
+      throw new IllegalStateException(
+          "REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+    }
+    if (a.profile() == Profile.NATIVE) {
+      a.requireOpenOwner();
+    }
+    long base = a.token + plusBytes;
+    return Byte.toUnsignedLong(readInt8Off(a.owner, base, offset));
   }
 
   /** 2-lane immutable {@code indexInt8OffAddr#} (same STATIC/NUL rule as {@link #readInt8Off(Object,long,long)}). */
