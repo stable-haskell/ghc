@@ -461,6 +461,14 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "local-thunk `smallFrame`, indy void apply & compact flat-`Pap` PIC "
         "(`opaque-pap` `-49.2%`, `fusion` `-48.7%` to `1.05x`, 11 cells `<1.0x`)."
     ),
+    "wave-33c": (
+        "Wave 28G Stage-2C `writeWord8OffAddr#` pack loop & `bytestring-pack-eq-sink` "
+        "(`bytestring-builder-binary` `-53.4%` to `2.40x`) + Wave 28E/28F Stage-2A/2B "
+        "strict-suffix `$wspan`, finite-acc `reverse`, `$jvmDirect` `reallyUnsafePtrEquality#`, "
+        "& `BigNatOps` `DEC_PAIRS` (`bignum:show` `-5.1%` to `9.04x`) + Wave 33C array-free "
+        "wide updating `Thunk` envs & direct oversaturated `[VOID]` calls "
+        "(`higher-order-pap:fusion` `-22.2%` to `0.82x`, 12 cells `<1.0x`, Graal warm `2.46x`)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
