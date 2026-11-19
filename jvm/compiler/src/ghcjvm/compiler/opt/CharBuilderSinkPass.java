@@ -287,6 +287,14 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** Slice A: boxed pair constructor/tycon for cbs_spanStrict results. */
   private Ident pairCon;
   private Ident pairTycon;
+  /** W28E S3B: strict {@code Either err ([Char],[Char])} span clones, by source key. */
+  private Map<String, Ident> strictEitherSpanClones;
+  /** W28E S3B: sources that failed strict-clone synthesis (do not retry). */
+  private Set<String> strictCloneFailed;
+  /** W28E S3B: sources with synthesis in flight (cycle guard). */
+  private Set<String> strictCloneActive;
+  /** W28E S3B: remaining single-use join beta-specializations this pass. */
+  private int joinInlineBudget;
   /** Module-top-level worker binds appended as one trailing group. */
   private List<Bind> pendingTopWorkers;
   /** Owning document identity: synthesized top-level workers need global idents. */
@@ -364,6 +372,10 @@ public final class CharBuilderSinkPass implements JstgPass {
     threadElemLoopWorker = null;
     spanStrictWorker = null;
     revWorker = null;
+    strictEitherSpanClones = new LinkedHashMap<>();
+    strictCloneFailed = new LinkedHashSet<>();
+    strictCloneActive = new LinkedHashSet<>();
+    joinInlineBudget = 512;
     tyBool = findTycon("Bool");
     pairCon = findCon("(,)", 2);
     pairTycon = null;
@@ -577,6 +589,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       if (span != null) {
         return span;
       }
+      Expr eitherStrict = tryEitherPairSpanStrict(ctx, out);
+      if (eitherStrict != null) {
+        return eitherStrict;
+      }
       return out;
     }
     if (e instanceof LetE l) {
@@ -602,7 +618,26 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
         binds.add(nb);
       }
-      Expr body = rewriteExpr(ctx, l.body(), inner);
+      // W28E S3B: forward nil-valued rewritten binds (e.g. a thunk whose
+      // body simplified to `[]`) into the body's nil set, so `xs ++ nil`
+      // fires `append-nil-right` transitively. Denotationally `xs ++ []`
+      // is identical to `xs` on every `[a]` value, so this only widens the
+      // existing rule to provable aliases. Scope-correct: only let-bound
+      // keys of this group are added, and nested shadowing is still
+      // honored by the existing `withoutBinders` machinery downstream.
+      Set<String> bodyNil = new LinkedHashSet<>(inner);
+      boolean grew = true;
+      while (grew) {
+        grew = false;
+        for (Bind b : binds) {
+          String k = b.binder().id().key();
+          if (!bodyNil.contains(k) && isNilRhs(b.rhs(), bodyNil)) {
+            bodyNil.add(k);
+            grew = true;
+          }
+        }
+      }
+      Expr body = rewriteExpr(ctx, l.body(), bodyNil);
       if (body != l.body()) {
         changed = true;
       }
@@ -620,6 +655,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       Expr sink = trySinkLet(ctx, rebuilt, nilVars);
       if (sink != null) {
         return sink;
+      }
+      Expr inline = tryLocalInline(ctx, rebuilt, nilVars);
+      if (inline != null) {
+        return inline;
       }
       return rebuilt;
     }
@@ -5070,6 +5109,990 @@ public final class CharBuilderSinkPass implements JstgPass {
         new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
     revWorker = worker;
     return worker;
+  }
+
+  // ----------------------- W28E S3B: either-pair-span-strict (Rule 1)
+  //
+  // <p>Call-site strict specialization of {@code Either err ([Char],[Char])}
+  // span helpers (such as {@code parseIntPart} / {@code $sparseIntPart}).
+  // The helpers themselves must stay lazy (an external caller may inspect
+  // {@code Right _} without demanding the suffix), so the earlier
+  // {@code span-strict} rule soundly refuses to rewrite inside them.
+  // However, a call site of the general form
+  // {@code case f(args) of { Left l -> ...; Right r -> case r of
+  // (ys,zs) -> tupRhs }} with {@code demandedStrictly(tupRhs, ys, zs)}
+  // observes the pair strictly on every non-raising path. Such a site may
+  // call a strict clone {@code cbs_strictEitherSpan_f} whose lazy
+  // {@code $wspan} + selector thunks are replaced by a direct strict
+  // {@code cbs_spanStrict} case. The clone is denotationally equal to the
+  // original under any strictly-demanding context (same control flow, same
+  // {@code Left} leaves, same pair values, strictly computed), while the
+  // exported original is left 100% untouched for lazy callers.
+
+  /** Destructured strict {@code Either}-then-pair call site. */
+  private record EitherPairSite(App call, Alt leftAlt, Alt rightAlt, Binder rB,
+      CaseE tupCase, Alt pairAlt, Binder ysB, Binder zsB, Expr tupRhs) {}
+
+  private EitherPairSite matchEitherPairSite(CaseE c) {
+    Expr rawScrut = unwrapTick(c.scrut());
+    if (!(rawScrut instanceof App call)) {
+      return null;
+    }
+    if (c.alts().size() != 2) {
+      return null;
+    }
+    Alt leftAlt = null;
+    Alt rightAlt = null;
+    for (Alt a : c.alts()) {
+      if (a.con() == null || a.lit() != null || a.binders().size() != 1) {
+        return null;
+      }
+      if ("Left".equals(a.con().name())) {
+        if (leftAlt != null) {
+          return null;
+        }
+        leftAlt = a;
+      } else if ("Right".equals(a.con().name())) {
+        if (rightAlt != null) {
+          return null;
+        }
+        rightAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (leftAlt == null || rightAlt == null) {
+      return null;
+    }
+    Ident leftCon = findCon("Left", 1);
+    Ident rightCon = findCon("Right", 1);
+    if (leftCon == null || rightCon == null
+        || !leftAlt.con().key().equals(leftCon.key())
+        || !rightAlt.con().key().equals(rightCon.key())) {
+      return null;
+    }
+    if (pairCon == null) {
+      return null;
+    }
+    Binder rB = rightAlt.binders().get(0);
+    Expr tupCase = unwrapTick(rightAlt.rhs());
+    if (!(tupCase instanceof CaseE tc)) {
+      return null;
+    }
+    Expr tupScrut = unwrapTick(tc.scrut());
+    if (!(tupScrut instanceof App rv) || !rv.args().isEmpty()
+        || !rv.fun().key().equals(rB.id().key())) {
+      return null;
+    }
+    if (tc.alts().size() != 1) {
+      return null;
+    }
+    Alt pair = tc.alts().get(0);
+    if (pair.con() == null || !pair.con().key().equals(pairCon.key())) {
+      return null;
+    }
+    if (pair.binders().size() != 2) {
+      return null;
+    }
+    Binder ysB = pair.binders().get(0);
+    Binder zsB = pair.binders().get(1);
+    if (!isLiftedBinder(ysB) || !isLiftedBinder(zsB)) {
+      return null;
+    }
+    if (ysB.id().key().equals(zsB.id().key())) {
+      return null;
+    }
+    Expr tupRhs = pair.rhs();
+    if (countUses(tupRhs, rB.id().key()) != 0) {
+      return null;
+    }
+    if (tc.binder() != null
+        && countUses(tupRhs, tc.binder().id().key()) != 0) {
+      return null;
+    }
+    if (c.binder() != null
+        && countUses(tupRhs, c.binder().id().key()) != 0) {
+      return null;
+    }
+    return new EitherPairSite(call, leftAlt, rightAlt, rB, tc, pair, ysB, zsB,
+        tupRhs);
+  }
+
+  private Expr tryEitherPairSpanStrict(OptCtx ctx, CaseE c) {
+    EitherPairSite s = matchEitherPairSite(c);
+    if (s == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "either-pair-span-strict");
+    if (!demandedStrictly(s.tupRhs(), s.ysB().id().key(),
+        s.zsB().id().key(), 0)) {
+      return null;
+    }
+    Bind fb = currentTop(s.call().fun().key());
+    if (fb == null || !(fb.rhs() instanceof Closure fc)) {
+      return null;
+    }
+    if (fc.args().size() != s.call().args().size()) {
+      return null;
+    }
+    Ident clone = ensureStrictEitherSpanClone(s.call().fun());
+    if (clone == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "either-pair-span-strict");
+    return new CaseE(new App(clone, List.copyOf(s.call().args())), c.binder(),
+        c.altType(), c.alts());
+  }
+
+  /**
+   * Mint (once per source key) the strict clone
+   * {@code cbs_strictEitherSpan_<f>} of a top-level reentrant zero-free-var
+   * helper whose {@code Right} leaves build {@code (prefix, suffix)} from
+   * lazy {@code $wspan} span-pair thunks. Every lazy span leaf is replaced
+   * by a direct strict {@code cbs_spanStrict} case; the {@code '-'}
+   * negative arm keeps its strict unpack but runs it directly on a
+   * recursive strict-clone call with zero thunks. Returns null (fail-closed)
+   * unless the finished clone contains zero {@code $wspan} calls and zero
+   * empty-argument closures.
+   */
+  private Ident ensureStrictEitherSpanClone(Ident fId) {
+    String fKey = fId.key();
+    Ident known = strictEitherSpanClones.get(fKey);
+    if (known != null) {
+      return known;
+    }
+    if (strictCloneFailed.contains(fKey) || strictCloneActive.contains(fKey)) {
+      return null;
+    }
+    if (fId.name() != null && fId.name().startsWith("cbs_strictEitherSpan")) {
+      return null;
+    }
+    Bind fb = currentTop(fKey);
+    if (fb == null || !(fb.rhs() instanceof Closure fc)) {
+      return null;
+    }
+    if (!"reentrant".equals(fc.update()) || !fc.free().isEmpty()) {
+      return null;
+    }
+    if (pairCon == null || pairTycon == null || nilValue == null) {
+      return null;
+    }
+    Ident rightCon = findCon("Right", 1);
+    if (rightCon == null || findCon("Left", 1) == null) {
+      return null;
+    }
+    if (ensureSpanStrictWorker() == null) {
+      return null;
+    }
+    Set<String> before = new LinkedHashSet<>(strictEitherSpanClones.keySet());
+    int mark = pendingTopWorkers.size();
+    Ident clone = freshTop("cbs_strictEitherSpan_" + fId.name());
+    strictEitherSpanClones.put(fKey, clone);
+    strictCloneActive.add(fKey);
+    Expr nb = strictEitherSpanBody(((Closure) fb.rhs()).body(), rightCon);
+    boolean ok = nb != null && cloneIsClean(nb);
+    strictCloneActive.remove(fKey);
+    if (!ok) {
+      strictEitherSpanClones.keySet().retainAll(before);
+      while (pendingTopWorkers.size() > mark) {
+        pendingTopWorkers.remove(pendingTopWorkers.size() - 1);
+      }
+      strictCloneFailed.add(fKey);
+      strictCloneFailed.addAll(strictCloneActive);
+      return null;
+    }
+    Closure sc = new Closure("reentrant", fc.ccs(), List.of(),
+        List.copyOf(fc.args()), nb, fc.typeReps(), fc.deadEnd());
+    pendingTopWorkers.add(
+        new Bind(new Binder(clone, fb.binder().reps(), false), sc));
+    return clone;
+  }
+
+  /**
+   * Rewrite a helper body into its strict clone. Returns null on any
+   * refusal. Bare applications are never re-pointed (only
+   * {@code Either}-scrutinee positions at strict sites switch to the
+   * clone); everything else recurs structurally.
+   */
+  private Expr strictEitherSpanBody(Expr e, Ident rightCon) {
+    if (e instanceof LetE l) {
+      Expr leaf = tryStrictSpanLeaf(l, rightCon);
+      if (leaf != null) {
+        return leaf;
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          Expr nb = strictEitherSpanBody(c.body(), rightCon);
+          if (nb == null) {
+            return null;
+          }
+          if (nb != c.body()) {
+            binds.add(new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+                c.free(), c.args(), nb, c.typeReps(), c.deadEnd())));
+            changed = true;
+          } else {
+            binds.add(b);
+          }
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr nb = strictEitherSpanBody(l.body(), rightCon);
+      if (nb == null) {
+        return null;
+      }
+      if (!changed && nb == l.body()) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), nb);
+    }
+    if (e instanceof CaseE c) {
+      EitherPairSite s = matchEitherPairSite(c);
+      if (s != null && demandedStrictly(s.tupRhs(), s.ysB().id().key(),
+          s.zsB().id().key(), 0)) {
+        Bind fb = currentTop(s.call().fun().key());
+        if (fb == null || !(fb.rhs() instanceof Closure fc)
+            || fc.args().size() != s.call().args().size()) {
+          return null;
+        }
+        Ident cl = ensureStrictEitherSpanClone(s.call().fun());
+        if (cl == null) {
+          return null;
+        }
+        Expr rhs2 = strictEitherSpanBody(s.tupRhs(), rightCon);
+        if (rhs2 == null) {
+          return null;
+        }
+        Alt newPair = new Alt(s.pairAlt().c(), s.pairAlt().con(),
+            s.pairAlt().lit(), s.pairAlt().binders(), rhs2);
+        CaseE newTup = new CaseE(s.tupCase().scrut(), s.tupCase().binder(),
+            s.tupCase().altType(), List.of(newPair));
+        Alt newRight = new Alt(s.rightAlt().c(), s.rightAlt().con(),
+            s.rightAlt().lit(), s.rightAlt().binders(), newTup);
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          alts.add(a == s.rightAlt() ? newRight : a);
+        }
+        return new CaseE(new App(cl, List.copyOf(s.call().args())), c.binder(),
+            c.altType(), List.copyOf(alts));
+      }
+      Expr neg = tryStrictNegArm(c, rightCon);
+      if (neg != null) {
+        return neg;
+      }
+      Expr scrut = strictEitherSpanBody(c.scrut(), rightCon);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr r = strictEitherSpanBody(a.rhs(), rightCon);
+        if (r == null) {
+          return null;
+        }
+        if (r != a.rhs()) {
+          changed = true;
+        }
+        alts.add(r == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof TickE t) {
+      Expr b = strictEitherSpanBody(t.body(), rightCon);
+      if (b == null) {
+        return null;
+      }
+      return b == t.body() ? t : new TickE(t.tick(), b);
+    }
+    return e;
+  }
+
+  /**
+   * Digit leaf: a flattened chain of exactly four single non-recursive
+   * lets ending in {@code ConE Right [pair]} where the binds are one
+   * {@code $wspan} thunk (directly, or behind {@code ConRhs}-value lets),
+   * a prefix selector, a suffix selector, and the {@code (,)} pair. The
+   * replacement is a direct strict {@code cbs_spanStrict} case building
+   * the same pair with zero thunks. Returns null when the shape differs
+   * in any detail.
+   */
+  private Expr tryStrictSpanLeaf(LetE l, Ident rightCon) {
+    List<Bind> chain = new ArrayList<>();
+    Expr cur = l;
+    while (cur instanceof LetE le && !le.rec() && le.binds().size() == 1) {
+      chain.add(le.binds().get(0));
+      cur = le.body();
+    }
+    if (chain.size() != 4) {
+      return null;
+    }
+    if (!(cur instanceof ConE rc) || rc.con() == null
+        || !rc.con().key().equals(rightCon.key())) {
+      return null;
+    }
+    if (rc.args().size() != 1 || !(rc.args().get(0) instanceof VarArg rv)) {
+      return null;
+    }
+    Bind dBind = null;
+    Bind preSel = null;
+    Bind sufSel = null;
+    Bind pairBind = null;
+    for (Bind b : chain) {
+      boolean isPair = b.rhs() instanceof ConRhs pr && pr.con() != null
+          && pairCon != null && pr.con().key().equals(pairCon.key())
+          && pr.args().size() == 2 && pr.args().get(0) instanceof VarArg
+          && pr.args().get(1) instanceof VarArg;
+      boolean isClosure = b.rhs() instanceof Closure cl && cl.args().isEmpty();
+      if (isPair && pairBind == null && !isClosure) {
+        pairBind = b;
+      } else if (isClosure && dBind == null && !isPair) {
+        dBind = b;
+      } else if (isClosure && !isPair) {
+        if (preSel == null) {
+          preSel = b;
+        } else if (sufSel == null) {
+          sufSel = b;
+        } else {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+    if (dBind == null || preSel == null || sufSel == null || pairBind == null) {
+      return null;
+    }
+    // The $wspan thunk: directly, or behind ConRhs-value lets.
+    Expr dBody = unwrapTick(((Closure) dBind.rhs()).body());
+    List<Bind> prelude = new ArrayList<>();
+    Expr spanTop = dBody;
+    if (spanTop instanceof LetE) {
+      Expr icur = spanTop;
+      while (icur instanceof LetE ile && !ile.rec()
+          && ile.binds().size() == 1) {
+        Bind ib = ile.binds().get(0);
+        if (!(ib.rhs() instanceof ConRhs)) {
+          return null;
+        }
+        prelude.add(ib);
+        icur = ile.body();
+      }
+      spanTop = icur;
+    }
+    if (!(spanTop instanceof CaseE sc)) {
+      return null;
+    }
+    Expr spanScrut = unwrapTick(sc.scrut());
+    if (!(spanScrut instanceof App wspan) || !isWspanFun(wspan)
+        || !(wspan.args().get(0) instanceof VarArg pred)
+        || !(wspan.args().get(1) instanceof VarArg xs)) {
+      return null;
+    }
+    if (sc.alts().size() != 1) {
+      return null;
+    }
+    Alt sa = sc.alts().get(0);
+    if (sa.con() == null || !"(#,#)".equals(sa.con().name())
+        || sa.binders().size() != 2) {
+      return null;
+    }
+    if (!(sa.rhs() instanceof ConE boxed) || boxed.con() == null
+        || pairCon == null || !boxed.con().key().equals(pairCon.key())
+        || boxed.args().size() != 2
+        || !(boxed.args().get(0) instanceof VarArg bw)
+        || !(boxed.args().get(1) instanceof VarArg bw1)
+        || !((VarArg) boxed.args().get(0)).id().key().equals(
+            sa.binders().get(0).id().key())
+        || !((VarArg) boxed.args().get(1)).id().key().equals(
+            sa.binders().get(1).id().key())) {
+      return null;
+    }
+    if (!prelude.isEmpty()) {
+      boolean inPrelude = false;
+      for (Bind pb : prelude) {
+        if (pb.binder().id().key().equals(xs.id().key())) {
+          inPrelude = true;
+        }
+      }
+      if (!inPrelude) {
+        return null;
+      }
+    }
+    String dKey = dBind.binder().id().key();
+    String preKey = selectorTarget(preSel, dKey, true);
+    String sufKey = selectorTarget(sufSel, dKey, false);
+    if (preKey == null || sufKey == null) {
+      // Allow either order of the two selector binds.
+      preKey = selectorTarget(sufSel, dKey, true);
+      sufKey = selectorTarget(preSel, dKey, false);
+      if (preKey == null || sufKey == null) {
+        return null;
+      }
+      Bind t = preSel;
+      preSel = sufSel;
+      sufSel = t;
+    }
+    ConRhs pr = (ConRhs) pairBind.rhs();
+    if (!((VarArg) pr.args().get(0)).id().key().equals(
+        preSel.binder().id().key())
+        || !((VarArg) pr.args().get(1)).id().key().equals(
+            sufSel.binder().id().key())) {
+      return null;
+    }
+    if (!rv.id().key().equals(pairBind.binder().id().key())) {
+      return null;
+    }
+    if (spanStrictWorker == null || nilValue == null || pairTycon == null) {
+      return null;
+    }
+    Ident wwN = freshLocal("cbs_eepW");
+    Ident ww1N = freshLocal("cbs_eepW");
+    Bind newPair = new Bind(pairBind.binder(), new ConRhs(pr.ccs(), pairCon,
+        List.of(new VarArg(wwN), new VarArg(ww1N)), pr.ticks()));
+    Expr then = new LetE(false, false, List.of(newPair), new ConE(rc.con(),
+        List.of(new VarArg(pairBind.binder().id())), rc.argReps()));
+    CaseE strict = new CaseE(
+        new App(spanStrictWorker, List.of(new VarArg(pred.id()),
+            new VarArg(xs.id()), new VarArg(nilValue))),
+        new Binder(freshLocal("cbs_eepP"), List.of(Rep.LIFTED), false),
+        algAlt(pairTycon),
+        List.of(new Alt("data", pairCon, null,
+            List.of(new Binder(wwN, List.of(Rep.LIFTED), false),
+                new Binder(ww1N, List.of(Rep.LIFTED), false)),
+            then)));
+    Expr out = strict;
+    for (int i = prelude.size() - 1; i >= 0; i--) {
+      out = new LetE(false, false, List.of(prelude.get(i)), out);
+    }
+    return out;
+  }
+
+  /**
+   * Classify a {@code $wspan}-pair selector: a zero-argument closure casing
+   * {@code dsKey} with a single {@code (,)} alternative that returns one of
+   * the two components. When {@code wantFirst}, the returned component must
+   * be the first binder. Returns the selector's own key, or null.
+   */
+  private String selectorTarget(Bind b, String dsKey, boolean wantFirst) {
+    if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+      return null;
+    }
+    Expr ub = unwrapTick(c.body());
+    if (!(ub instanceof CaseE sc)) {
+      return null;
+    }
+    Expr sscr = unwrapTick(sc.scrut());
+    if (!(sscr instanceof App v) || !v.args().isEmpty()
+        || !v.fun().key().equals(dsKey)) {
+      return null;
+    }
+    if (sc.alts().size() != 1) {
+      return null;
+    }
+    Alt a = sc.alts().get(0);
+    if (a.con() == null || pairCon == null
+        || !a.con().key().equals(pairCon.key())
+        || a.binders().size() != 2) {
+      return null;
+    }
+    if (!(a.rhs() instanceof App r) || !r.args().isEmpty()) {
+      return null;
+    }
+    String rk = r.fun().key();
+    String first = a.binders().get(0).id().key();
+    String second = a.binders().get(1).id().key();
+    if (wantFirst && rk.equals(first) && !rk.equals(second)) {
+      return b.binder().id().key();
+    }
+    if (!wantFirst && rk.equals(second) && !rk.equals(first)) {
+      return b.binder().id().key();
+    }
+    return null;
+  }
+
+  /**
+   * Negative arm: {@code case g(r) of { Left x -> ...; Right y -> let s =
+   * <thunk casing y with a single pair alternative whose ConRhs-only body
+   * ends in ConE (,)> in Right s }}. Rewrites to the same {@code Either}
+   * case on the strict clone with the pair case lifted out of the thunk,
+   * so no updatable closure remains. Returns null on any shape mismatch
+   * (the caller then recurs verbatim, and the clone post-check refuses).
+   */
+  private Expr tryStrictNegArm(CaseE c, Ident rightCon) {
+    Expr rawScrut = unwrapTick(c.scrut());
+    if (!(rawScrut instanceof App g)) {
+      return null;
+    }
+    if (c.alts().size() != 2) {
+      return null;
+    }
+    Alt leftAlt = null;
+    Alt rightAlt = null;
+    for (Alt a : c.alts()) {
+      if (a.con() == null || a.lit() != null || a.binders().size() != 1) {
+        return null;
+      }
+      if ("Left".equals(a.con().name())) {
+        if (leftAlt != null) {
+          return null;
+        }
+        leftAlt = a;
+      } else if ("Right".equals(a.con().name())) {
+        if (rightAlt != null) {
+          return null;
+        }
+        rightAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (leftAlt == null || rightAlt == null || pairCon == null) {
+      return null;
+    }
+    Ident leftCon = findCon("Left", 1);
+    if (leftCon == null || !leftAlt.con().key().equals(leftCon.key())
+        || !rightAlt.con().key().equals(rightCon.key())) {
+      return null;
+    }
+    String yKey = rightAlt.binders().get(0).id().key();
+    Expr r = unwrapTick(rightAlt.rhs());
+    if (!(r instanceof LetE rl) || rl.rec() || rl.binds().size() != 1) {
+      return null;
+    }
+    Bind s6 = rl.binds().get(0);
+    if (!(s6.rhs() instanceof Closure th) || !th.args().isEmpty()) {
+      return null;
+    }
+    if (!(rl.body() instanceof ConE fin) || fin.con() == null
+        || !fin.con().key().equals(rightCon.key()) || fin.args().size() != 1
+        || !(fin.args().get(0) instanceof VarArg fv)
+        || !fv.id().key().equals(s6.binder().id().key())) {
+      return null;
+    }
+    Expr tb = unwrapTick(th.body());
+    if (!(tb instanceof CaseE yc)) {
+      return null;
+    }
+    Expr yscr = unwrapTick(yc.scrut());
+    if (!(yscr instanceof App yv) || !yv.args().isEmpty()
+        || !yv.fun().key().equals(yKey)) {
+      return null;
+    }
+    if (yc.alts().size() != 1) {
+      return null;
+    }
+    Alt pa = yc.alts().get(0);
+    if (pa.con() == null || !pa.con().key().equals(pairCon.key())
+        || pa.binders().size() != 2
+        || !isLiftedBinder(pa.binders().get(0))
+        || !isLiftedBinder(pa.binders().get(1))) {
+      return null;
+    }
+    List<Bind> ibinds = new ArrayList<>();
+    Expr icur = pa.rhs();
+    while (icur instanceof LetE ile && !ile.rec()
+        && ile.binds().size() == 1) {
+      ibinds.add(ile.binds().get(0));
+      icur = ile.body();
+    }
+    if (!(icur instanceof ConE ip) || ip.con() == null
+        || !ip.con().key().equals(pairCon.key()) || ip.args().size() != 2) {
+      return null;
+    }
+    for (Bind b : ibinds) {
+      if (!(b.rhs() instanceof ConRhs)) {
+        return null;
+      }
+    }
+    if (countUses(pa.rhs(), s6.binder().id().key()) != 0) {
+      return null;
+    }
+    Bind fb = currentTop(g.fun().key());
+    if (fb == null || !(fb.rhs() instanceof Closure fc)
+        || fc.args().size() != g.args().size()) {
+      return null;
+    }
+    Ident cl = ensureStrictEitherSpanClone(g.fun());
+    if (cl == null) {
+      return null;
+    }
+    Ident pairId = freshLocal("cbs_eepP");
+    Bind pairB = new Bind(new Binder(pairId, List.of(Rep.LIFTED), false),
+        new ConRhs("current", pairCon, List.copyOf(ip.args()), List.of()));
+    Expr inner = pa.rhs();
+    // Rebuild the ConRhs-only prefix around the new pair bind, preserving order.
+    List<Bind> tail = new ArrayList<>(ibinds);
+    tail.add(pairB);
+    Expr rebuiltInner = new ConE(fin.con(),
+        List.of(new VarArg(pairId)), fin.argReps());
+    for (int i = tail.size() - 1; i >= 0; i--) {
+      rebuiltInner = new LetE(false, false, List.of(tail.get(i)), rebuiltInner);
+    }
+    Alt newPa = new Alt(pa.c(), pa.con(), pa.lit(), pa.binders(), rebuiltInner);
+    CaseE newY = new CaseE(yc.scrut(), yc.binder(), yc.altType(),
+        List.of(newPa));
+    Alt newRight = new Alt(rightAlt.c(), rightAlt.con(), rightAlt.lit(),
+        rightAlt.binders(), newY);
+    List<Alt> alts = new ArrayList<>();
+    for (Alt a : c.alts()) {
+      alts.add(a == rightAlt ? newRight : a);
+    }
+    return new CaseE(new App(cl, List.copyOf(g.args())), c.binder(),
+        c.altType(), List.copyOf(alts));
+  }
+
+  /** True when the expression contains no {@code $wspan} call and no
+   *  empty-argument closure (thunk) anywhere. */
+  private boolean cloneIsClean(Expr e) {
+    if (e instanceof App a) {
+      return !isWspanFun(a);
+    }
+    if (e instanceof CaseE c) {
+      if (!cloneIsClean(c.scrut())) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!cloneIsClean(a.rhs())) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (!cloneIsCleanRhs(b.rhs())) {
+          return false;
+        }
+      }
+      return cloneIsClean(l.body());
+    }
+    if (e instanceof TickE t) {
+      return cloneIsClean(t.body());
+    }
+    return true;
+  }
+
+  private boolean cloneIsCleanRhs(Rhs r) {
+    if (r instanceof Closure c) {
+      if (c.args().isEmpty()) {
+        return false;
+      }
+      return cloneIsClean(c.body());
+    }
+    return true;
+  }
+
+  // ----------------- W28E S3B: nil forwarding + join-argument cleanup
+  // (Rule 2)
+  //
+  // <p>{@code xs ++ []} is denotationally identical to {@code xs} on every
+  // list value, so the existing {@code append-nil-right} rule only needs to
+  // know that the right argument is nil. The nil set is therefore extended
+  // (see the {@code LetE} case in {@link #rewriteExpr}) with let-bound
+  // keys whose rewritten right-hand side is provably nil, which covers
+  // chains such as {@code let sat = [] ++ [] in intPart ++ sat}.
+  //
+  // <p>On top of that, three single-use local cleanups remove the
+  // remaining integer-fast-path thunks: dropping dead nil-valued thunk
+  // binds ({@code dead-nil-let}), inlining single-use forwarder thunks
+  // ({@code forwarder-inline}), and beta-specializing a single-use local
+  // join applied to closed (top-level/external) actuals
+  // ({@code join-inline}, e.g. {@code $s$w$j([])}). Every variant removes
+  // exactly one bind per step and re-runs the rewriter on the result, so
+  // cascades (inline, then nil-forward, then drop) settle in one pass.
+
+  private boolean isNilRhs(Rhs rhs, Set<String> nils) {
+    if (rhs instanceof ConRhs c) {
+      return isNilCon(c.con()) && c.args().isEmpty();
+    }
+    if (rhs instanceof Closure c) {
+      if (!c.args().isEmpty()) {
+        return false;
+      }
+      return isNilExpr(c.body(), nils);
+    }
+    return false;
+  }
+
+  private boolean isNilExpr(Expr e, Set<String> nils) {
+    e = unwrapTick(e);
+    if (e instanceof App a && a.args().isEmpty()) {
+      return isNilRef(a.fun().key()) || nils.contains(a.fun().key());
+    }
+    if (e instanceof ConE c && c.args().isEmpty()) {
+      return isNilCon(c.con());
+    }
+    return false;
+  }
+
+  private Expr tryLocalInline(OptCtx ctx, LetE l, Set<String> nilVars) {
+    // NOTE: no-escape join lets are the primary target (e.g. inlining
+    // `$s$w$j([])`); the transforms preserve scope (single use stays in the
+    // same group scope, one bind removed per step), so the marker stays
+    // valid on the rebuilt group.
+    if (l.rec()) {
+      return null;
+    }
+    for (Bind g : l.binds()) {
+      if (!(g.rhs() instanceof Closure c)) {
+        continue;
+      }
+      String gk = g.binder().id().key();
+      if (countUses(c.body(), gk) != 0) {
+        continue;
+      }
+      boolean sibUse = false;
+      for (Bind s : l.binds()) {
+        if (s != g && countUses(s.rhs(), gk) != 0) {
+          sibUse = true;
+          break;
+        }
+      }
+      if (sibUse) {
+        continue;
+      }
+      long uses = countUses(l.body(), gk);
+      if (uses == 0) {
+        // Dead nil-valued thunk: never forced, and nil cannot raise.
+        if (!c.args().isEmpty() || !isNilRhs(g.rhs(), Set.of())) {
+          continue;
+        }
+        ctx.recordMatch(NAME, "dead-nil-let");
+        List<Bind> rest = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          if (b != g) {
+            rest.add(b);
+          }
+        }
+        ctx.recordRewrite(NAME, "dead-nil-let");
+        Expr rebuilt =
+            rest.isEmpty() ? l.body() : new LetE(l.noEscape(), false,
+                List.copyOf(rest), l.body());
+        return rewriteExpr(ctx, rebuilt, nilVars);
+      }
+      if (uses != 1) {
+        continue;
+      }
+      if (c.args().isEmpty()) {
+        Expr ub = unwrapTick(c.body());
+        if (!(ub instanceof App v) || !v.args().isEmpty()) {
+          continue;
+        }
+        Expr sub = substVar(l.body(), gk, v.fun());
+        if (sub == null) {
+          continue;
+        }
+        sub = stripFreeKeyExpr(sub, gk);
+        ctx.recordMatch(NAME, "forwarder-inline");
+        List<Bind> rest = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          if (b != g) {
+            rest.add(b);
+          }
+        }
+        ctx.recordRewrite(NAME, "forwarder-inline");
+        Expr rebuilt = rest.isEmpty() ? sub : new LetE(l.noEscape(), false,
+            List.copyOf(rest), sub);
+        return rewriteExpr(ctx, rebuilt, nilVars);
+      }
+      boolean allLifted = true;
+      for (Binder p : c.args()) {
+        if (!isLiftedBinder(p)) {
+          allLifted = false;
+          break;
+        }
+      }
+      if (!allLifted) {
+        continue;
+      }
+      UseSite use = findUse(l.body(), gk);
+      if (use == null || use.inClosure()) {
+        continue;
+      }
+      if (use.binders().contains(gk)) {
+        continue;
+      }
+      if (hasBindBodyStep(use.path())) {
+        continue;
+      }
+      if (!(use.node() instanceof App ua) || !ua.fun().key().equals(gk)) {
+        continue;
+      }
+      if (ua.args().size() != c.args().size()) {
+        continue;
+      }
+      Map<String, Ident> subMap = new LinkedHashMap<>();
+      boolean ok = true;
+      for (int i = 0; i < c.args().size(); i++) {
+        Arg a = ua.args().get(i);
+        if (!(a instanceof VarArg vv) || vv.id().module() == null) {
+          ok = false;
+          break;
+        }
+        String pk = c.args().get(i).id().key();
+        if (use.binders().contains(pk)) {
+          ok = false;
+          break;
+        }
+        subMap.put(pk, vv.id());
+      }
+      if (!ok) {
+        continue;
+      }
+      if (nodeCountE(c.body(), 300) < 0) {
+        continue;
+      }
+      if (joinInlineBudget <= 0) {
+        continue;
+      }
+      Expr inlined = c.body();
+      for (Map.Entry<String, Ident> se : subMap.entrySet()) {
+        inlined = substVar(inlined, se.getKey(), se.getValue());
+        if (inlined == null) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      for (String pk : subMap.keySet()) {
+        inlined = stripFreeKeyExpr(inlined, pk);
+      }
+      ctx.recordMatch(NAME, "join-inline");
+      Expr placed = replaceAt(l.body(), use.path(), inlined);
+      if (placed == null) {
+        continue;
+      }
+      joinInlineBudget--;
+      List<Bind> rest = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        if (b != g) {
+          rest.add(b);
+        }
+      }
+      ctx.recordRewrite(NAME, "join-inline");
+      Expr rebuilt = rest.isEmpty() ? placed : new LetE(l.noEscape(), false,
+          List.copyOf(rest), placed);
+      return rewriteExpr(ctx, rebuilt, nilVars);
+    }
+    return null;
+  }
+
+  private static boolean hasBindBodyStep(List<Step> path) {
+    for (Step s : path) {
+      if (s.kind() == BIND_BODY) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drop {@code droppedKey} from every nested closure {@code free} list,
+   *  repairing with genuinely-free locals of the new bodies. */
+  private Expr stripFreeKeyExpr(Expr e, String droppedKey) {
+    if (e instanceof CaseE c) {
+      Expr scrut = stripFreeKeyExpr(c.scrut(), droppedKey);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = stripFreeKeyExpr(a.rhs(), droppedKey);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return !changed ? c
+          : new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Rhs nr = stripFreeKeyRhs(b.rhs(), droppedKey);
+        if (nr != b.rhs()) {
+          changed = true;
+        }
+        binds.add(nr == b.rhs() ? b : new Bind(b.binder(), nr));
+      }
+      Expr body = stripFreeKeyExpr(l.body(), droppedKey);
+      if (body != l.body()) {
+        changed = true;
+      }
+      return !changed ? l
+          : new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr b = stripFreeKeyExpr(t.body(), droppedKey);
+      return b == t.body() ? t : new TickE(t.tick(), b);
+    }
+    return e;
+  }
+
+  private Rhs stripFreeKeyRhs(Rhs r, String droppedKey) {
+    if (r instanceof Closure c) {
+      Expr nb = stripFreeKeyExpr(c.body(), droppedKey);
+      List<Ident> free = repairedFree(c, nb, droppedKey);
+      if (nb == c.body() && free.equals(c.free())) {
+        return r;
+      }
+      return new Closure(c.update(), c.ccs(), free, c.args(), nb,
+          c.typeReps(), c.deadEnd());
+    }
+    return r;
+  }
+
+  /** Remaining node budget after counting {@code e} (negative = over). */
+  private static int nodeCountE(Expr e, int budget) {
+    if (budget < 0) {
+      return -1;
+    }
+    budget--;
+    if (e instanceof CaseE c) {
+      budget = nodeCountE(c.scrut(), budget);
+      if (budget < 0) {
+        return -1;
+      }
+      for (Alt a : c.alts()) {
+        budget = nodeCountE(a.rhs(), budget);
+        if (budget < 0) {
+          return -1;
+        }
+      }
+      return budget;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        budget = nodeCountR(b.rhs(), budget);
+        if (budget < 0) {
+          return -1;
+        }
+      }
+      return nodeCountE(l.body(), budget);
+    }
+    if (e instanceof TickE t) {
+      return nodeCountE(t.body(), budget);
+    }
+    return budget;
+  }
+
+  private static int nodeCountR(Rhs r, int budget) {
+    if (budget < 0) {
+      return -1;
+    }
+    budget--;
+    if (r instanceof Closure c) {
+      return nodeCountE(c.body(), budget);
+    }
+    return budget;
   }
 
   // --------------------------------------- Slice A: finite-accumulator walk
