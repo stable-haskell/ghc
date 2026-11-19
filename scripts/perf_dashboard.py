@@ -476,10 +476,20 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "(`bytestring-builder-binary` `-9.7%` to `2.17x` Temurin / `1.99x` Graal) + Wave 33D "
         "sync-catch range unwind, `ThunkEntry` PIC & 256-deep `$jvmDirect` (`exception:sync` `-4.5%`)."
     ),
+    "wave-34a": (
+        "Wave 28F Stage-3D..3F counted `Integer` loop runner, worker inlining, & bulk show box "
+        "(`bignum:arith` `-77.8%` to `7.93x`, `show` `-27.6%` to `6.54x`, Wave 28F `<8.0x` target met!) "
+        "+ Wave 33E stream-thunk drain & guarded `OptimisticEval` (`opaque-pap` `-80.3%` to `1.53x`, "
+        "`bytestring-builder` `1.96x`, `json-parse-render` `2.61x` / `0.842s`) + Wave 34A `$jvmDirect` "
+        "`(#,#)` multi, inline `let-no-escape` joins, `$w!!`, & sub-270B `BigNatOps` helpers "
+        "(`carry-overflow` `-79.9%` to `1.75x`, `integer-divmod` `-69.6%` to `3.11x`; Temurin warm "
+        "`1.92x < 2.0x`! Graal warm `2.12x`!)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
 WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
+WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34a"]
 
 
 def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
@@ -512,7 +522,8 @@ WAVE_ORDER: list[str] = (
     + ["wave-21-5", "wave-22-gate", "wave-22", "wave-22a", "wave-22b", "wave-22c"]
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
-    + [f"wave-{n}" for n in range(29, 34)]
+    + [f"wave-{n}" for n in range(29, 35)]
+    + ["wave-34a"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
