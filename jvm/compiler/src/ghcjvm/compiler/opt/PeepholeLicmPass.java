@@ -59,6 +59,24 @@ import java.util.Set;
  *       that arm where the variable's constructor fields are already unboxed,
  *       keeping 0-iteration laziness intact while running iterations {@code 1..N-1}
  *       with zero boxed forces or {@code Dispatcher} bounces.</li>
+ *   <li>Canonical {@code Integer} zero-divisor guard folding
+ *       ({@code nonzero-int-guard-fold}). A {@code case m of default -> D;
+ *       IS x -> case x of default -> R; 0# -> divZeroError/overflowError}
+ *       guard folds to its default arm once {@code m} is a known-nonzero
+ *       {@code Integer}; the inner check folds whenever the divisor is known
+ *       nonzero. Nonzero facts flow from non-{@code IS} arms, the inner
+ *       non-zero arm itself, {@code IP}/{@code IN} arms, specialized hot loops,
+ *       and single-bind {@code let-no-escape} joins reached from both
+ *       non-diverging guard arms.</li>
+ *   <li>Single-call {@code let-no-escape} join inlining
+ *       ({@code lne-single-inline}). A non-recursive single-bind
+ *       {@code jumped-to} join referenced exactly once by a saturated tail
+ *       call is beta-reduced in place with freshened binders.</li>
+ *   <li>Guarded 1-iteration loop unswitching on loop-invariant {@code Integer}
+ *       divisors ({@code licm-nonzero-int}). When a guarded loop body checks a
+ *       loop-invariant divisor, a specialized {@code go_nz} loop with the
+ *       divisor marked known-nonzero is hoisted over the guard, preserving
+ *       0-iteration laziness while later iterations skip the check.</li>
  * </ol>
  */
 public final class PeepholeLicmPass implements JstgPass {
@@ -67,7 +85,9 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private static final int MAX_HEADER_HOISTS = 4;
   private static final int MAX_UNSWITCH_DEPTH = 2;
+  private static final int MAX_NZ_UNSWITCH_DEPTH = 4;
   private static final int MAX_UNSWITCH_SPINE_DEPTH = 4;
+  private static final int MAX_NZ_SPINE_DEPTH = 7;
   private static final int MAX_UNSWITCH_NODES = 160;
 
   private int freshSeq;
@@ -119,7 +139,7 @@ public final class PeepholeLicmPass implements JstgPass {
 
   private Bind rewriteTopBind(OptCtx ctx, Bind b) {
     if (b.rhs() instanceof Closure c) {
-      Expr body = rewriteExpr(ctx, c.body(), Map.of(), 0);
+      Expr body = rewriteExpr(ctx, c.body(), Map.of(), Set.of(), 0);
       if (body != c.body()) {
         Map<String, Ident> scope = new LinkedHashMap<>();
         for (Binder a : c.args()) {
@@ -137,18 +157,29 @@ public final class PeepholeLicmPass implements JstgPass {
   }
 
   private Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, ConInfo> env, int unswitchDepth) {
-    return rewriteExpr(ctx, e, env, Map.of(), unswitchDepth);
+    return rewriteExpr(ctx, e, env, Map.of(), Set.of(), unswitchDepth);
   }
 
   private Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, ConInfo> env,
-      Map<String, BoxPrimThunk> boxThunks, int unswitchDepth) {
+      Set<String> knownNonZero, int unswitchDepth) {
+    return rewriteExpr(ctx, e, env, Map.of(), knownNonZero, unswitchDepth);
+  }
+
+  private Expr rewriteExpr(OptCtx ctx, Expr e, Map<String, ConInfo> env,
+      Map<String, BoxPrimThunk> boxThunks, Set<String> knownNonZero, int unswitchDepth) {
     if (e instanceof CaseE c) {
-      Expr scrut = rewriteExpr(ctx, c.scrut(), env, boxThunks, unswitchDepth);
+      Expr scrut = rewriteExpr(ctx, c.scrut(), env, boxThunks, knownNonZero, unswitchDepth);
+      NonZeroGuard guard = matchNonZeroGuard(c, scrut);
+      if (guard != null) {
+        return rewriteNonZeroGuard(ctx, c, guard, scrut, env, boxThunks,
+            knownNonZero, unswitchDepth);
+      }
       List<Alt> alts = new ArrayList<>();
       boolean changed = scrut != c.scrut();
       for (Alt a : c.alts()) {
         Expr rhs = rewriteExpr(ctx, a.rhs(), envForAlt(env, c, scrut, a),
-            boxThunksForAlt(boxThunks, c, a), unswitchDepth);
+            boxThunksForAlt(boxThunks, c, a), nzForAlt(knownNonZero, c, scrut, a),
+            unswitchDepth);
         if (rhs != a.rhs()) {
           changed = true;
         }
@@ -175,7 +206,7 @@ public final class PeepholeLicmPass implements JstgPass {
       if (l.rec() && l.binds().size() == 1) {
         Expr hoisted = tryHoistLoopHeaderCase(ctx, l);
         if (hoisted != null) {
-          return rewriteExpr(ctx, hoisted, env, boxThunks, unswitchDepth);
+          return rewriteExpr(ctx, hoisted, env, boxThunks, knownNonZero, unswitchDepth);
         }
       }
 
@@ -202,11 +233,41 @@ public final class PeepholeLicmPass implements JstgPass {
       }
       Map<String, ConInfo> rhsEnv = l.rec() ? inner : env;
       Map<String, BoxPrimThunk> rhsBox = l.rec() ? innerBox : boxThunks;
-      List<Bind> binds = new ArrayList<>();
+      Set<String> innerNz = new HashSet<>(knownNonZero);
       for (Bind b : l.binds()) {
-        binds.add(rewriteBind(ctx, b, rhsEnv, rhsBox, unswitchDepth));
+        innerNz.remove(b.binder().id().key());
       }
-      Expr body = rewriteExpr(ctx, l.body(), inner, innerBox, unswitchDepth);
+      Set<String> rhsNz = l.rec() ? innerNz : knownNonZero;
+      Bind singleJoin =
+          (l.noEscape() && l.binds().size() == 1
+              && l.binds().get(0).rhs() instanceof Closure) ? l.binds().get(0) : null;
+      List<Bind> binds;
+      Expr body;
+      if (singleJoin != null) {
+        // Guard-join nonzero propagation and single-call join inlining share
+        // one body-first traversal so the join seed observes the rewritten
+        // call sites.
+        body = rewriteExpr(ctx, l.body(), inner, innerBox, innerNz, unswitchDepth);
+        Set<String> seed = matchJoinGuardSeed(body, singleJoin.binder().id().key());
+        Set<String> bindNz = new HashSet<>(rhsNz);
+        bindNz.addAll(seed);
+        bindNz.remove(singleJoin.binder().id().key());
+        binds = List.of(rewriteBind(ctx, singleJoin, rhsEnv, rhsBox, bindNz, unswitchDepth));
+        Bind nb = binds.get(0);
+        if (!l.rec() && nb.rhs() instanceof Closure ncl && "jumped-to".equals(ncl.update())) {
+          Expr inlined = tryInlineSingleJoin(ctx, nb, ncl, body);
+          if (inlined != null) {
+            return inlined;
+          }
+        }
+      } else {
+        List<Bind> tmp = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          tmp.add(rewriteBind(ctx, b, rhsEnv, rhsBox, rhsNz, unswitchDepth));
+        }
+        binds = tmp;
+        body = rewriteExpr(ctx, l.body(), inner, innerBox, innerNz, unswitchDepth);
+      }
       List<Bind> pruned = pruneDead(ctx, binds, body, l.rec());
       if (pruned.isEmpty()) {
         return body;
@@ -232,16 +293,32 @@ public final class PeepholeLicmPass implements JstgPass {
 
       // 2. Guarded 1-iteration loop unswitching on small recursive loops whose
       //    continuation arm forces a loop-invariant single-constructor variable.
-      if (rebuilt.rec() && rebuilt.binds().size() == 1 && unswitchDepth < MAX_UNSWITCH_DEPTH) {
-        LetE unswitched = tryUnswitchBranchCase(ctx, rebuilt, inner, unswitchDepth);
-        if (unswitched != null) {
-          return unswitched;
+      //    W28F Stage-3D: re-drive rewriting over a successful unswitch (same
+      //    depth, at most 4 fires per visit) so a freshly specialized inner
+      //    loop (go_hot/go_nz) gets its own spine walk in the same pass run.
+      //    Each fire consumes its trigger (self-calls redirect inward, so the
+      //    recursion check fails on re-match) and all rules preserve
+      //    0-iteration laziness, so the chain terminates with strictly fewer
+      //    unprocessed triggers per iteration.
+      if (rebuilt.rec() && rebuilt.binds().size() == 1 && unswitchDepth < MAX_NZ_UNSWITCH_DEPTH) {
+        LetE cur = rebuilt;
+        for (int i = 0; i < 4; i++) {
+          LetE unswitched = tryUnswitchBranchCase(ctx, cur, inner, innerNz, unswitchDepth);
+          if (unswitched == null) {
+            return cur;
+          }
+          Expr redriven = rewriteExpr(ctx, unswitched, env, boxThunks, knownNonZero, unswitchDepth);
+          if (!(redriven instanceof LetE rl) || !rl.rec() || rl.binds().size() != 1) {
+            return redriven;
+          }
+          cur = rl;
         }
+        return cur;
       }
       return rebuilt;
     }
     if (e instanceof TickE t) {
-      Expr body = rewriteExpr(ctx, t.body(), env, boxThunks, unswitchDepth);
+      Expr body = rewriteExpr(ctx, t.body(), env, boxThunks, knownNonZero, unswitchDepth);
       return body == t.body() ? t : new TickE(t.tick(), body);
     }
     return e;
@@ -420,7 +497,7 @@ public final class PeepholeLicmPass implements JstgPass {
   }
 
   private Bind rewriteBind(OptCtx ctx, Bind b, Map<String, ConInfo> env,
-      Map<String, BoxPrimThunk> boxThunks, int unswitchDepth) {
+      Map<String, BoxPrimThunk> boxThunks, Set<String> knownNonZero, int unswitchDepth) {
     if (b.rhs() instanceof Closure c) {
       Map<String, BoxPrimThunk> innerBox = boxThunks;
       if (!boxThunks.isEmpty() && !c.args().isEmpty()) {
@@ -430,7 +507,7 @@ public final class PeepholeLicmPass implements JstgPass {
         }
       }
       Expr body = rewriteExpr(ctx, c.body(), envWithoutArgs(env, c.args()),
-          innerBox, unswitchDepth);
+          innerBox, nzWithoutArgs(knownNonZero, c.args()), unswitchDepth);
       if (body != c.body()) {
         Set<String> argKeys = argKeySet(c.args());
         List<Ident> prunedFree = new ArrayList<>(c.free().size());
@@ -574,7 +651,8 @@ public final class PeepholeLicmPass implements JstgPass {
    * arm where {@code v}'s fields are already bound in registers.
    */
   private LetE tryUnswitchBranchCase(
-      OptCtx ctx, LetE l, Map<String, ConInfo> env, int unswitchDepth) {
+      OptCtx ctx, LetE l, Map<String, ConInfo> env, Set<String> knownNonZero,
+      int unswitchDepth) {
     Bind lb = l.binds().get(0);
     if (!(lb.rhs() instanceof Closure cl) || !isLoopFunctionClosure(cl)) {
       return null;
@@ -593,9 +671,12 @@ public final class PeepholeLicmPass implements JstgPass {
     baseBound.add(gKey);
     Map<String, ConInfo> baseEnv = new HashMap<>(envWithoutArgs(env, cl.args()));
     killShadowed(baseEnv, gKey);
+    Set<String> baseNz = nzWithoutArgs(knownNonZero, cl.args());
+    baseNz.remove(gKey);
 
     Expr newOuterBody = tryUnswitchCaseSpine(
-        ctx, l.noEscape(), lb.binder(), cl, cl.body(), 0, baseBound, baseEnv, unswitchDepth);
+        ctx, l.noEscape(), lb.binder(), cl, cl.body(), 0, baseBound, baseEnv, baseNz,
+        unswitchDepth);
     if (newOuterBody == null) {
       return null;
     }
@@ -614,14 +695,28 @@ public final class PeepholeLicmPass implements JstgPass {
       int spineDepth,
       Set<String> boundInsideLoop,
       Map<String, ConInfo> envAtSite,
+      Set<String> nzAtSite,
       int unswitchDepth) {
     if (cur instanceof LetE spineLet) {
+      if (spineDepth >= 1
+          && spineDepth <= MAX_NZ_SPINE_DEPTH
+          && spineLet.noEscape()
+          && !spineLet.rec()
+          && spineLet.binds().size() == 1
+          && stripTicks(spineLet.body()) instanceof CaseE guardCase) {
+        Expr unswitchedJoinNz = tryUnswitchJoinWrappedNonZeroGuard(
+            ctx, noEscape, gBinder, cl, spineLet, guardCase,
+            boundInsideLoop, envAtSite, nzAtSite, unswitchDepth);
+        if (unswitchedJoinNz != null) {
+          return unswitchedJoinNz;
+        }
+      }
       // Wave 30A: step through `LetE` bindings interleaved in the guard/unpack
       // spine (e.g. `case xs of : y ys -> let thunk = ... in case seed ...`).
       // Every locally bound key becomes loop-internal (an invariant scrutinee
       // `v` bound here can never be loop-invariant), and its shadowing is
       // evicted from the constructor environment.
-      if (spineDepth < 1 || spineDepth >= MAX_UNSWITCH_SPINE_DEPTH) {
+      if (spineDepth < 1 || spineDepth >= MAX_NZ_SPINE_DEPTH) {
         return null;
       }
       if (spineLet.noEscape()) {
@@ -641,13 +736,15 @@ public final class PeepholeLicmPass implements JstgPass {
       }
       Set<String> innerBound = new HashSet<>(boundInsideLoop);
       Map<String, ConInfo> bodyEnv = new HashMap<>(envAtSite);
+      Set<String> bodyNz = new HashSet<>(nzAtSite);
       for (Bind b : spineLet.binds()) {
         innerBound.add(b.binder().id().key());
         killShadowed(bodyEnv, b.binder().id().key());
+        bodyNz.remove(b.binder().id().key());
       }
       Expr rewrittenBody = tryUnswitchCaseSpine(
           ctx, noEscape, gBinder, cl, spineLet.body(),
-          spineDepth + 1, innerBound, bodyEnv, unswitchDepth);
+          spineDepth + 1, innerBound, bodyEnv, bodyNz, unswitchDepth);
       if (rewrittenBody == null) {
         return null;
       }
@@ -657,15 +754,25 @@ public final class PeepholeLicmPass implements JstgPass {
       return null;
     }
     // At spineDepth >= 1 (strictly under at least one loop guard / spine unpack),
-    // check whether c itself is a loop-invariant single-constructor CaseE.
+    // check whether c itself is a loop-invariant single-constructor CaseE, or a
+    // loop-invariant Integer zero-divisor guard.
     if (spineDepth >= 1) {
-      CaseE unswitchedHere = tryUnswitchInvariantCase(
-          ctx, noEscape, gBinder, cl, c, boundInsideLoop, envAtSite, unswitchDepth);
-      if (unswitchedHere != null) {
-        return unswitchedHere;
+      if (unswitchDepth < MAX_UNSWITCH_DEPTH && spineDepth <= MAX_UNSWITCH_SPINE_DEPTH) {
+        CaseE unswitchedHere = tryUnswitchInvariantCase(
+            ctx, noEscape, gBinder, cl, c, boundInsideLoop, envAtSite, nzAtSite,
+            unswitchDepth);
+        if (unswitchedHere != null) {
+          return unswitchedHere;
+        }
+      }
+      Expr unswitchedNz = tryUnswitchNonZeroGuard(
+          ctx, noEscape, gBinder, cl, c, boundInsideLoop, envAtSite, nzAtSite,
+          unswitchDepth);
+      if (unswitchedNz != null) {
+        return unswitchedNz;
       }
     }
-    if (spineDepth >= MAX_UNSWITCH_SPINE_DEPTH) {
+    if (spineDepth >= MAX_NZ_SPINE_DEPTH) {
       return null;
     }
     String cbKey = c.binder().id().key();
@@ -684,8 +791,10 @@ public final class PeepholeLicmPass implements JstgPass {
         armBound.add(b.id().key());
         killShadowed(armEnv, b.id().key());
       }
+      Set<String> armNz = nzForAlt(nzAtSite, c, c.scrut(), alt);
       Expr rewrittenRhs = tryUnswitchCaseSpine(
-          ctx, noEscape, gBinder, cl, alt.rhs(), spineDepth + 1, armBound, armEnv, unswitchDepth);
+          ctx, noEscape, gBinder, cl, alt.rhs(), spineDepth + 1, armBound, armEnv, armNz,
+          unswitchDepth);
       if (rewrittenRhs != null) {
         didUnswitch = true;
         newAlts.add(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rewrittenRhs));
@@ -707,6 +816,7 @@ public final class PeepholeLicmPass implements JstgPass {
       CaseE innerCase,
       Set<String> boundInsideLoop,
       Map<String, ConInfo> envAtSite,
+      Set<String> nzAtSite,
       int unswitchDepth) {
     if (!"alg".equals(innerCase.altType().t()) || innerCase.alts().size() != 1) {
       return null;
@@ -757,7 +867,8 @@ public final class PeepholeLicmPass implements JstgPass {
 
     long foldsBefore = ctx.statsFor(NAME).counters().getOrDefault("rewrote/case-con-fold", 0L);
     Expr hotBody = rewriteExpr(
-        ctx, clHotRaw.body(), envWithoutArgs(hotEnv, clHotRaw.args()), unswitchDepth + 1);
+        ctx, clHotRaw.body(), envWithoutArgs(hotEnv, clHotRaw.args()),
+        nzWithoutArgs(nzAtSite, clHotRaw.args()), unswitchDepth + 1);
     long foldsAfter = ctx.statsFor(NAME).counters().getOrDefault("rewrote/case-con-fold", 0L);
     if (foldsAfter <= foldsBefore) {
       return null;
@@ -1368,6 +1479,911 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  /**
+   * A canonical {@code Integer} zero-divisor guard: {@code case m of
+   * default -> D; IS x -> case x of default -> R; 0# -> divZeroError}.
+   * The default arm is optional (exhaustive GHC output spells out
+   * {@code IS}/{@code IP}/{@code IN} instead).
+   */
+  private record NonZeroGuard(
+      Ident divisor,
+      Alt defaultAlt,
+      Alt isAlt,
+      Binder isBinder,
+      CaseE inner,
+      Alt innerDefault,
+      Alt innerError) {}
+
+  /** Match the canonical guard shape against already-rewritten scrutinee. */
+  private static NonZeroGuard matchNonZeroGuard(CaseE c, Expr scrut) {
+    if (!"alg".equals(c.altType().t())) {
+      return null;
+    }
+    if (!(scrut instanceof App s) || !s.args().isEmpty()) {
+      return null;
+    }
+    Alt dflt = null;
+    Alt is = null;
+    for (Alt a : c.alts()) {
+      if ("default".equals(a.c()) && a.binders().isEmpty()) {
+        if (dflt == null) {
+          dflt = a;
+        }
+      } else if ("data".equals(a.c()) && a.con() != null
+          && "IS".equals(a.con().name()) && a.binders().size() == 1) {
+        if (is == null) {
+          is = a;
+        }
+      }
+    }
+    if (is == null) {
+      return null;
+    }
+    Expr isRhs = stripTicks(is.rhs());
+    if (!(isRhs instanceof CaseE inner)) {
+      return null;
+    }
+    if (!"prim".equals(inner.altType().t())) {
+      return null;
+    }
+    if (!(inner.scrut() instanceof App xs) || !xs.args().isEmpty()) {
+      return null;
+    }
+    if (!xs.fun().key().equals(is.binders().get(0).id().key())) {
+      return null;
+    }
+    Alt iDflt = null;
+    Alt iErr = null;
+    for (Alt ia : inner.alts()) {
+      if ("default".equals(ia.c()) && ia.binders().isEmpty()) {
+        if (iDflt == null) {
+          iDflt = ia;
+        }
+      } else if ("lit".equals(ia.c()) && ia.lit() != null
+          && "0".equals(ia.lit().value())
+          && stripTicks(ia.rhs()) instanceof App ea
+          && isDivZeroError(ea.fun())) {
+        if (iErr == null) {
+          iErr = ia;
+        }
+      }
+    }
+    if (iDflt == null || iErr == null) {
+      return null;
+    }
+    return new NonZeroGuard(s.fun(), dflt, is, is.binders().get(0), inner, iDflt, iErr);
+  }
+
+  private static boolean isDivZeroError(Ident fun) {
+    String n = fun.name();
+    return "divZeroError".equals(n) || "overflowError".equals(n) || n.contains("divZero");
+  }
+
+  private static Expr stripTicks(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /**
+   * Nonzero facts for an alternative body: shadowed keys leave scope, the
+   * non-{@code IS} arm of a guard and {@code IP}/{@code IN} arms prove the
+   * scrutinee nonzero, and the taken arm of a zero check proves its scrutinee
+   * nonzero.
+   */
+  private static Set<String> nzForAlt(Set<String> nz, CaseE c, Expr scrut, Alt a) {
+    Set<String> inner = new HashSet<>(nz);
+    inner.remove(c.binder().id().key());
+    for (Binder b : a.binders()) {
+      inner.remove(b.id().key());
+    }
+    if (!(scrut instanceof App s) || !s.args().isEmpty()) {
+      return inner;
+    }
+    if ("default".equals(a.c()) && a.binders().isEmpty()) {
+      if ("prim".equals(c.altType().t())) {
+        if (hasDivZeroArm(c)) {
+          inner.add(s.fun().key());
+        }
+      } else if ("alg".equals(c.altType().t()) && matchNonZeroGuard(c, scrut) != null) {
+        inner.add(s.fun().key());
+      }
+      return inner;
+    }
+    if ("data".equals(a.c()) && a.con() != null && "alg".equals(c.altType().t())) {
+      String cn = a.con().name();
+      if ("IP".equals(cn) || "IN".equals(cn)) {
+        inner.add(s.fun().key());
+      }
+    }
+    return inner;
+  }
+
+  private static boolean hasDivZeroArm(CaseE c) {
+    for (Alt ia : c.alts()) {
+      if ("lit".equals(ia.c()) && ia.lit() != null && "0".equals(ia.lit().value())
+          && stripTicks(ia.rhs()) instanceof App ea && isDivZeroError(ea.fun())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static Set<String> nzWithoutArgs(Set<String> nz, List<Binder> args) {
+    if (args.isEmpty()) {
+      return new HashSet<>(nz);
+    }
+    Set<String> inner = new HashSet<>(nz);
+    for (Binder a : args) {
+      inner.remove(a.id().key());
+    }
+    return inner;
+  }
+
+  /**
+   * Guard-aware rewrite of a canonical {@code Integer} zero-divisor guard.
+   * Non-diverging arms are rewritten with the divisor (and, inside the taken
+   * zero-check arm, the unboxed field) marked known-nonzero, then the
+   * existing constructor fold and the redundant-guard fold run.
+   */
+  private Expr rewriteNonZeroGuard(OptCtx ctx, CaseE c, NonZeroGuard guard, Expr scrut,
+      Map<String, ConInfo> env, Map<String, BoxPrimThunk> boxThunks,
+      Set<String> knownNonZero, int unswitchDepth) {
+    Set<String> baseNz = new HashSet<>(knownNonZero);
+    baseNz.remove(c.binder().id().key());
+    List<Alt> newAlts = new ArrayList<>(c.alts().size());
+    boolean changed = scrut != c.scrut();
+    for (Alt a : c.alts()) {
+      Expr newRhs;
+      if (a == guard.isAlt()) {
+        newRhs = rewriteGuardIsArm(ctx, c, guard, scrut, env, boxThunks,
+            baseNz, unswitchDepth);
+      } else {
+        newRhs = rewriteExpr(ctx, a.rhs(), envForAlt(env, c, scrut, a),
+            boxThunksForAlt(boxThunks, c, a), nzForAlt(baseNz, c, scrut, a),
+            unswitchDepth);
+      }
+      if (newRhs != a.rhs()) {
+        changed = true;
+      }
+      newAlts.add(newRhs == a.rhs() ? a
+          : new Alt(a.c(), a.con(), a.lit(), a.binders(), newRhs));
+    }
+    CaseE rebuilt = changed
+        ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(newAlts)) : c;
+    Expr cur = rebuilt;
+    Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
+    if (folded != null) {
+      cur = folded;
+      for (int i = 0; i < 8 && cur instanceof CaseE fc; i++) {
+        Expr again = tryFoldCase(ctx, fc, env, boxThunks);
+        if (again == null) {
+          break;
+        }
+        cur = again;
+      }
+      if (!(cur instanceof CaseE)) {
+        return cur;
+      }
+    }
+    Expr guardFold = tryFoldNonZeroGuard(ctx, (CaseE) cur, knownNonZero);
+    if (guardFold != null) {
+      if (guardFold instanceof CaseE gf) {
+        Expr cascade = tryFoldCase(ctx, gf, env, boxThunks);
+        if (cascade != null) {
+          return cascade;
+        }
+      }
+      return guardFold;
+    }
+    return cur;
+  }
+
+  /** Rewrite the {@code IS x} arm: the taken zero-check arm knows {@code x}. */
+  private Expr rewriteGuardIsArm(OptCtx ctx, CaseE c, NonZeroGuard guard, Expr scrut,
+      Map<String, ConInfo> env, Map<String, BoxPrimThunk> boxThunks,
+      Set<String> baseNz, int unswitchDepth) {
+    CaseE inner = guard.inner();
+    String mKey = guard.divisor().key();
+    String xKey = guard.isBinder().id().key();
+    Map<String, ConInfo> isEnv = envForAlt(env, c, scrut, guard.isAlt());
+    Map<String, BoxPrimThunk> isBox = boxThunksForAlt(boxThunks, c, guard.isAlt());
+    Expr iscrut = rewriteExpr(ctx, inner.scrut(), isEnv, isBox, baseNz, unswitchDepth);
+    List<Alt> newAlts = new ArrayList<>(inner.alts().size());
+    boolean changed = iscrut != inner.scrut();
+    for (Alt ia : inner.alts()) {
+      Set<String> iaNz = nzForAlt(baseNz, inner, iscrut, ia);
+      if (ia == guard.innerDefault()) {
+        iaNz.add(xKey);
+        iaNz.add(mKey);
+      }
+      Expr newRhs = rewriteExpr(ctx, ia.rhs(), envForAlt(isEnv, inner, iscrut, ia),
+          boxThunksForAlt(isBox, inner, ia), iaNz, unswitchDepth);
+      if (newRhs != ia.rhs()) {
+        changed = true;
+      }
+      newAlts.add(newRhs == ia.rhs() ? ia
+          : new Alt(ia.c(), ia.con(), ia.lit(), ia.binders(), newRhs));
+    }
+    if (!changed) {
+      return guard.isAlt().rhs();
+    }
+    return new CaseE(iscrut, inner.binder(), inner.altType(), List.copyOf(newAlts));
+  }
+
+  /**
+   * Fold a redundant zero-divisor guard once its divisor is known nonzero:
+   * the canonical two-arm guard folds to the default arm (which must not
+   * mention the unboxed field), otherwise the inner zero check folds to its
+   * taken arm. Returns null when the divisor is unknown or Capture blocks.
+   */
+  private Expr tryFoldNonZeroGuard(OptCtx ctx, CaseE c, Set<String> knownNonZero) {
+    NonZeroGuard guard = matchNonZeroGuard(c, c.scrut());
+    if (guard == null || !knownNonZero.contains(guard.divisor().key())) {
+      return null;
+    }
+    String xKey = guard.isBinder().id().key();
+    String innerCbKey = guard.inner().binder().id().key();
+    ctx.recordMatch(NAME, "nonzero-int-guard-fold");
+    Expr isTaken = guard.innerDefault().rhs();
+    if (c.alts().size() >= 2
+        && !occursFree(isTaken, xKey, new HashSet<>())
+        && !occursFree(isTaken, innerCbKey, new HashSet<>())) {
+      Alt witnessAlt = null;
+      boolean allEquivalent = true;
+      for (Alt a : c.alts()) {
+        if (a == guard.isAlt()) {
+          continue;
+        }
+        for (Binder b : a.binders()) {
+          if (occursFree(a.rhs(), b.id().key(), new HashSet<>())) {
+            allEquivalent = false;
+            break;
+          }
+        }
+        if (!allEquivalent || !alphaEqualExpr(isTaken, a.rhs(), Map.of())) {
+          allEquivalent = false;
+          break;
+        }
+        if (witnessAlt == null) {
+          witnessAlt = a;
+        }
+      }
+      if (allEquivalent && witnessAlt != null) {
+        Expr folded = Substitution.apply(
+            Map.of(c.binder().id().key(), new VarArg(guard.divisor())), witnessAlt.rhs());
+        if (folded != null) {
+          ctx.recordRewrite(NAME, "nonzero-int-guard-fold");
+          return folded;
+        }
+      }
+    }
+    Expr isRhs = guard.innerDefault().rhs();
+    Expr foldedInner = Substitution.apply(
+        Map.of(guard.inner().binder().id().key(), new VarArg(guard.isBinder().id())), isRhs);
+    if (foldedInner == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "nonzero-int-guard-fold");
+    List<Alt> newAlts = new ArrayList<>(c.alts().size());
+    for (Alt a : c.alts()) {
+      if (a == guard.isAlt()) {
+        newAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), foldedInner));
+      } else {
+        newAlts.add(a);
+      }
+    }
+    return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(newAlts));
+  }
+
+  /** Alpha-equivalence check for duplicate non-zero divisor guard branches. */
+  private static boolean alphaEqualExpr(Expr a, Expr b, Map<String, String> ren) {
+    Expr x = stripTicks(a);
+    Expr y = stripTicks(b);
+    if (x instanceof App ax && y instanceof App ay) {
+      String fx = ren.getOrDefault(ax.fun().key(), ax.fun().key());
+      if (!fx.equals(ay.fun().key()) || ax.args().size() != ay.args().size()) {
+        return false;
+      }
+      for (int i = 0; i < ax.args().size(); i++) {
+        if (!alphaEqualArg(ax.args().get(i), ay.args().get(i), ren)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (x instanceof ConE cx && y instanceof ConE cy) {
+      if (!cx.con().key().equals(cy.con().key()) || cx.args().size() != cy.args().size()) {
+        return false;
+      }
+      for (int i = 0; i < cx.args().size(); i++) {
+        if (!alphaEqualArg(cx.args().get(i), cy.args().get(i), ren)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (x instanceof OpE ox && y instanceof OpE oy) {
+      if (!ox.op().equals(oy.op()) || ox.args().size() != oy.args().size()) {
+        return false;
+      }
+      for (int i = 0; i < ox.args().size(); i++) {
+        if (!alphaEqualArg(ox.args().get(i), oy.args().get(i), ren)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (x instanceof LitE lx && y instanceof LitE ly) {
+      return lx.lit().equals(ly.lit());
+    }
+    if (x instanceof CaseE cx && y instanceof CaseE cy) {
+      if (!cx.altType().equals(cy.altType())
+          || cx.alts().size() != cy.alts().size()
+          || !alphaEqualExpr(cx.scrut(), cy.scrut(), ren)) {
+        return false;
+      }
+      Map<String, String> baseRen = new HashMap<>(ren);
+      baseRen.put(cx.binder().id().key(), cy.binder().id().key());
+      for (int i = 0; i < cx.alts().size(); i++) {
+        Alt ax = cx.alts().get(i);
+        Alt ay = cy.alts().get(i);
+        if (!ax.c().equals(ay.c())
+            || !java.util.Objects.equals(ax.con(), ay.con())
+            || !java.util.Objects.equals(ax.lit(), ay.lit())
+            || ax.binders().size() != ay.binders().size()) {
+          return false;
+        }
+        Map<String, String> altRen = new HashMap<>(baseRen);
+        for (int j = 0; j < ax.binders().size(); j++) {
+          altRen.put(ax.binders().get(j).id().key(), ay.binders().get(j).id().key());
+        }
+        if (!alphaEqualExpr(ax.rhs(), ay.rhs(), altRen)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean alphaEqualArg(Arg a, Arg b, Map<String, String> ren) {
+    if (a instanceof VarArg va && b instanceof VarArg vb) {
+      String ka = ren.getOrDefault(va.id().key(), va.id().key());
+      return ka.equals(vb.id().key());
+    }
+    if (a instanceof LitArg la && b instanceof LitArg lb) {
+      return la.lit().equals(lb.lit());
+    }
+    return false;
+  }
+
+  /**
+   * Seed for a single-bind {@code let-no-escape} join: when the (rewritten)
+   * body is a zero-divisor guard whose non-diverging arms all tail-jump to
+   * the join (with no reference in the zero-error arm or scrutinee), every
+   * entry proves the divisor nonzero.
+   */
+  private static Set<String> matchJoinGuardSeed(Expr body, String bindKey) {
+    Expr b = stripTicks(body);
+    if (!(b instanceof CaseE c)) {
+      return Set.of();
+    }
+    NonZeroGuard guard = matchNonZeroGuard(c, c.scrut());
+    if (guard == null || c.alts().size() < 2 || guard.inner().alts().size() != 2) {
+      return Set.of();
+    }
+    if (guard.divisor().key().equals(bindKey) || occursFree(c.scrut(), bindKey, new HashSet<>())) {
+      return Set.of();
+    }
+    Set<String> outerShadow = new HashSet<>();
+    outerShadow.add(c.binder().id().key());
+    for (Alt a : c.alts()) {
+      if (a == guard.isAlt()) {
+        Set<String> isShadow = new HashSet<>(outerShadow);
+        isShadow.add(guard.isBinder().id().key());
+        isShadow.add(guard.inner().binder().id().key());
+        if (occursFree(guard.innerError().rhs(), bindKey, isShadow)) {
+          return Set.of();
+        }
+        if (!isTailJumpTo(guard.innerDefault().rhs(), bindKey, isShadow)) {
+          return Set.of();
+        }
+      } else {
+        Set<String> altShadow = new HashSet<>(outerShadow);
+        for (Binder bd : a.binders()) {
+          altShadow.add(bd.id().key());
+        }
+        if (!isTailJumpTo(a.rhs(), bindKey, altShadow)) {
+          return Set.of();
+        }
+      }
+    }
+    return Set.of(guard.divisor().key());
+  }
+
+  private static boolean isTailJumpTo(Expr e, String key, Set<String> shadowed) {
+    Expr b = stripTicks(e);
+    if (b instanceof App a) {
+      return !shadowed.contains(a.fun().key())
+          && a.fun().key().equals(key)
+          && !argsFree(a.args(), key, shadowed);
+    }
+    if (b instanceof CaseE c) {
+      if (occursFree(c.scrut(), key, shadowed) || c.alts().isEmpty()) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(shadowed);
+      inner.add(c.binder().id().key());
+      for (Alt alt : c.alts()) {
+        Set<String> altS = new HashSet<>(inner);
+        for (Binder bd : alt.binders()) {
+          altS.add(bd.id().key());
+        }
+        if (!isTailJumpTo(alt.rhs(), key, altS)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (b instanceof LetE l && !l.rec()) {
+      for (Bind bd : l.binds()) {
+        if (bd.rhs() instanceof Closure bc) {
+          Set<String> s = new HashSet<>(shadowed);
+          for (Binder a : bc.args()) {
+            s.add(a.id().key());
+          }
+          if (occursFree(bc.body(), key, s)) {
+            return false;
+          }
+        } else if (bd.rhs() instanceof ConRhs cr && argsFree(cr.args(), key, shadowed)) {
+          return false;
+        }
+      }
+      Set<String> inner = new HashSet<>(shadowed);
+      for (Bind bd : l.binds()) {
+        inner.add(bd.binder().id().key());
+      }
+      return isTailJumpTo(l.body(), key, inner);
+    }
+    return false;
+  }
+
+  /** Scope-aware free-occurrence count, saturating at 3. */
+  private static int countFreeOcc(Expr e, String key, Set<String> bound) {
+    if (e instanceof App a) {
+      int n = 0;
+      if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        n++;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !bound.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return Math.min(3, n);
+    }
+    if (e instanceof ConE c) {
+      return Math.min(3, countFreeArgs(c.args(), key, bound));
+    }
+    if (e instanceof OpE o) {
+      return Math.min(3, countFreeArgs(o.args(), key, bound));
+    }
+    if (e instanceof CaseE c) {
+      int n = countFreeOcc(c.scrut(), key, bound);
+      if (n >= 3) {
+        return 3;
+      }
+      Set<String> inner = new HashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        n += countFreeOcc(a.rhs(), key, alt);
+        if (n >= 3) {
+          return 3;
+        }
+      }
+      return Math.min(3, n);
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      Set<String> rhsScope = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cc) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder ba : cc.args()) {
+            inner.add(ba.id().key());
+          }
+          n += countFreeOcc(cc.body(), key, inner);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          n += countFreeArgs(cr.args(), key, rhsScope);
+        }
+        if (n >= 3) {
+          return 3;
+        }
+      }
+      Set<String> bodyScope = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bodyScope.add(b.binder().id().key());
+      }
+      return Math.min(3, n + countFreeOcc(l.body(), key, bodyScope));
+    }
+    if (e instanceof TickE t) {
+      return countFreeOcc(t.body(), key, bound);
+    }
+    return 0;
+  }
+
+  private static int countFreeArgs(List<Arg> args, String key, Set<String> bound) {
+    int n = 0;
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && !bound.contains(v.id().key())
+          && v.id().key().equals(key)) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Single-call {@code let-no-escape} join inlining: a non-recursive
+   * {@code jumped-to} join referenced exactly once, by a saturated tail call,
+   * beta-reduces in place over freshened binders. Capture risk fails closed.
+   */
+  private Expr tryInlineSingleJoin(OptCtx ctx, Bind b, Closure cl, Expr body) {
+    ctx.recordMatch(NAME, "lne-single-inline");
+    Closure fresh = alphaCloneClosure(cl, Map.of());
+    if (fresh == null) {
+      return null;
+    }
+    InlineTailCall inliner = new InlineTailCall(b.binder().id().key(), fresh);
+    Expr out = inliner.run(body);
+    if (out == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "lne-single-inline");
+    return out;
+  }
+
+  /** Exactly-once saturated tail-call replacement over a freshened join. */
+  private static final class InlineTailCall {
+    final String key;
+    final List<Binder> formals;
+    final Expr joinBody;
+    boolean found;
+    boolean failed;
+
+    InlineTailCall(String key, Closure fresh) {
+      this.key = key;
+      this.formals = fresh.args();
+      this.joinBody = fresh.body();
+    }
+
+    Expr run(Expr e) {
+      Expr out = go(e, new HashSet<>());
+      if (failed || !found) {
+        return null;
+      }
+      return out;
+    }
+
+    private Expr go(Expr e, Set<String> bound) {
+      if (failed) {
+        return e;
+      }
+      if (e instanceof App a) {
+        if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+          if (found || a.args().size() != formals.size()) {
+            failed = true;
+            return e;
+          }
+          Map<String, Arg> sub = new HashMap<>();
+          for (int i = 0; i < formals.size(); i++) {
+            sub.put(formals.get(i).id().key(), a.args().get(i));
+          }
+          Expr r = Substitution.apply(sub, joinBody);
+          if (r == null) {
+            failed = true;
+            return e;
+          }
+          found = true;
+          return r;
+        }
+        if (argsFree(a.args(), key, bound)) {
+          failed = true;
+        }
+        return e;
+      }
+      if (e instanceof ConE c) {
+        if (argsFree(c.args(), key, bound)) {
+          failed = true;
+        }
+        return e;
+      }
+      if (e instanceof OpE o) {
+        if (argsFree(o.args(), key, bound)) {
+          failed = true;
+        }
+        return e;
+      }
+      if (e instanceof LitE) {
+        return e;
+      }
+      if (e instanceof CaseE c) {
+        if (occursFree(c.scrut(), key, bound)) {
+          failed = true;
+          return e;
+        }
+        Set<String> inner = new HashSet<>(bound);
+        inner.add(c.binder().id().key());
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean changed = false;
+        for (Alt a : c.alts()) {
+          Set<String> alt = new HashSet<>(inner);
+          for (Binder bd : a.binders()) {
+            alt.add(bd.id().key());
+          }
+          Expr rhs = go(a.rhs(), alt);
+          if (failed) {
+            return e;
+          }
+          if (rhs != a.rhs()) {
+            changed = true;
+          }
+          alts.add(rhs == a.rhs() ? a
+              : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+        if (!changed) {
+          return e;
+        }
+        return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
+      }
+      if (e instanceof LetE l) {
+        Set<String> rhsScope = new HashSet<>(bound);
+        if (l.rec()) {
+          for (Bind b : l.binds()) {
+            rhsScope.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cc) {
+            Set<String> inner = new HashSet<>(rhsScope);
+            for (Binder ba : cc.args()) {
+              inner.add(ba.id().key());
+            }
+            if (occursFree(cc.body(), key, inner)) {
+              failed = true;
+              return e;
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            if (argsFree(cr.args(), key, rhsScope)) {
+              failed = true;
+              return e;
+            }
+          }
+        }
+        Set<String> bodyScope = new HashSet<>(bound);
+        for (Bind b : l.binds()) {
+          bodyScope.add(b.binder().id().key());
+        }
+        Expr nb = go(l.body(), bodyScope);
+        if (failed) {
+          return e;
+        }
+        if (nb == l.body()) {
+          return e;
+        }
+        return new LetE(l.noEscape(), l.rec(), l.binds(), nb);
+      }
+      if (e instanceof TickE t) {
+        Expr nb = go(t.body(), bound);
+        if (failed) {
+          return e;
+        }
+        if (nb == t.body()) {
+          return e;
+        }
+        return new TickE(t.tick(), nb);
+      }
+      return e;
+    }
+  }
+
+  /**
+   * Rule ({@code licm-nonzero-int}): 1-iteration unswitching over a
+   * loop-invariant {@code Integer} divisor guard. Hoists a specialized
+   * {@code go_nz} loop (with the divisor marked known-nonzero) over the
+   * guard, redirecting the non-diverging arms' self-calls into it. The
+   * {@code let rec} binding stays lazy, so 0-iteration strictness is
+   * unchanged; the rewrite only fires when the hot body folds at least one
+   * redundant guard away.
+   */
+  private Expr tryUnswitchNonZeroGuard(
+      OptCtx ctx,
+      boolean noEscape,
+      Binder gBinder,
+      Closure cl,
+      CaseE c,
+      Set<String> boundInsideLoop,
+      Map<String, ConInfo> envAtSite,
+      Set<String> nzAtSite,
+      int unswitchDepth) {
+    NonZeroGuard guard = matchNonZeroGuard(c, c.scrut());
+    if (guard == null) {
+      return null;
+    }
+    String mKey = guard.divisor().key();
+    if (boundInsideLoop.contains(mKey)) {
+      return null;
+    }
+    String gKey = gBinder.id().key();
+    Set<String> innerShadow = new HashSet<>();
+    innerShadow.add(c.binder().id().key());
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        innerShadow.add(b.id().key());
+      }
+    }
+    if (innerShadow.contains(gKey)) {
+      return null;
+    }
+    boolean recurs = false;
+    for (Alt a : c.alts()) {
+      if ("lit".equals(a.c())) {
+        continue;
+      }
+      if (occursFree(a.rhs(), gKey, innerShadow)) {
+        recurs = true;
+        break;
+      }
+    }
+    if (!recurs) {
+      return null;
+    }
+    if (!noEscape && worstCaseLanes(cl, guard.isAlt().binders()) > Abi.REGISTER_CAPACITY) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "licm-nonzero-int");
+    Binder gNzBinder =
+        new Binder(freshLocal(gBinder.id().name() + "_nz"), gBinder.reps(), false);
+    Closure clHotRaw = alphaCloneClosure(cl, Map.of(gKey, gNzBinder.id()));
+    if (clHotRaw == null) {
+      return null;
+    }
+    Map<String, ConInfo> hotEnv = new HashMap<>(envAtSite);
+    killShadowed(hotEnv, c.binder().id().key());
+    for (Alt a : c.alts()) {
+      for (Binder b : a.binders()) {
+        killShadowed(hotEnv, b.id().key());
+      }
+    }
+    Set<String> hotNz = nzWithoutArgs(nzAtSite, clHotRaw.args());
+    hotNz.remove(gNzBinder.id().key());
+    hotNz.add(mKey);
+    long foldsBefore =
+        ctx.statsFor(NAME).counters().getOrDefault("rewrote/nonzero-int-guard-fold", 0L);
+    Expr hotBody = rewriteExpr(ctx, clHotRaw.body(),
+        envWithoutArgs(hotEnv, clHotRaw.args()), hotNz, unswitchDepth + 1);
+    long foldsAfter =
+        ctx.statsFor(NAME).counters().getOrDefault("rewrote/nonzero-int-guard-fold", 0L);
+    if (foldsAfter <= foldsBefore) {
+      return null;
+    }
+    Map<String, Arg> goSub = Map.of(gKey, new VarArg(gNzBinder.id()));
+    List<Alt> newAlts = new ArrayList<>(c.alts().size());
+    for (Alt a : c.alts()) {
+      Expr r = Substitution.apply(goSub, a.rhs());
+      if (r == null) {
+        return null;
+      }
+      newAlts.add(r == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+    }
+    ctx.recordRewrite(NAME, "licm-nonzero-int");
+    boolean hotSelfRec =
+        occursFree(hotBody, gNzBinder.id().key(), argKeySet(clHotRaw.args()));
+    Closure clHot = new Closure(clHotRaw.update(), clHotRaw.ccs(), List.of(),
+        clHotRaw.args(), hotBody, clHotRaw.typeReps(), clHotRaw.deadEnd());
+    return new LetE(noEscape, hotSelfRec,
+        List.of(new Bind(gNzBinder, clHot)),
+        new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(newAlts)));
+  }
+
+  /**
+   * Join-wrapped variant of {@link #tryUnswitchNonZeroGuard}: matches
+   * {@code let-no-escape $j = <BODY_CALLING_GO> in <NONZERO_GUARD_CALLING_J>}
+   * where {@code m} is loop-invariant and {@code $j}'s body recurses back to
+   * {@code gBinder}. Hoists {@code go_nz} over {@code spineLet} and redirects
+   * {@code gBinder -> go_nz} across the whole {@code spineLet}.
+   */
+  private Expr tryUnswitchJoinWrappedNonZeroGuard(
+      OptCtx ctx,
+      boolean noEscape,
+      Binder gBinder,
+      Closure cl,
+      LetE spineLet,
+      CaseE guardCase,
+      Set<String> boundInsideLoop,
+      Map<String, ConInfo> envAtSite,
+      Set<String> nzAtSite,
+      int unswitchDepth) {
+    Bind jb = spineLet.binds().get(0);
+    if (!(jb.rhs() instanceof Closure jcl) || !"jumped-to".equals(jcl.update())) {
+      return null;
+    }
+    String jKey = jb.binder().id().key();
+    NonZeroGuard guard = matchNonZeroGuard(guardCase, guardCase.scrut());
+    if (guard == null || guardCase.alts().size() < 2) {
+      return null;
+    }
+    String mKey = guard.divisor().key();
+    if (boundInsideLoop.contains(mKey) || mKey.equals(jKey)) {
+      return null;
+    }
+    if (matchJoinGuardSeed(guardCase, jKey).isEmpty()) {
+      return null;
+    }
+    String gKey = gBinder.id().key();
+    if (jKey.equals(gKey)) {
+      return null;
+    }
+    Set<String> jShadow = argKeySet(jcl.args());
+    if (!occursFree(jcl.body(), gKey, jShadow)) {
+      return null;
+    }
+    if (!noEscape && worstCaseLanes(cl, guard.isAlt().binders()) > Abi.REGISTER_CAPACITY) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "licm-nonzero-int");
+    Binder gNzBinder =
+        new Binder(freshLocal(gBinder.id().name() + "_nz"), gBinder.reps(), false);
+    Closure clHotRaw = alphaCloneClosure(cl, Map.of(gKey, gNzBinder.id()));
+    if (clHotRaw == null) {
+      return null;
+    }
+    Map<String, ConInfo> hotEnv = new HashMap<>(envAtSite);
+    killShadowed(hotEnv, jKey);
+    killShadowed(hotEnv, guardCase.binder().id().key());
+    for (Alt a : guardCase.alts()) {
+      for (Binder b : a.binders()) {
+        killShadowed(hotEnv, b.id().key());
+      }
+    }
+    Set<String> hotNz = nzWithoutArgs(nzAtSite, clHotRaw.args());
+    hotNz.remove(gNzBinder.id().key());
+    hotNz.add(mKey);
+    long foldsBefore =
+        ctx.statsFor(NAME).counters().getOrDefault("rewrote/nonzero-int-guard-fold", 0L);
+    Expr hotBody = rewriteExpr(ctx, clHotRaw.body(),
+        envWithoutArgs(hotEnv, clHotRaw.args()), hotNz, unswitchDepth + 1);
+    long foldsAfter =
+        ctx.statsFor(NAME).counters().getOrDefault("rewrote/nonzero-int-guard-fold", 0L);
+    if (foldsAfter <= foldsBefore) {
+      return null;
+    }
+    Expr redirected = Substitution.apply(Map.of(gKey, new VarArg(gNzBinder.id())), spineLet);
+    if (redirected == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "licm-nonzero-int");
+    boolean hotSelfRec =
+        occursFree(hotBody, gNzBinder.id().key(), argKeySet(clHotRaw.args()));
+    Closure clHot = new Closure(clHotRaw.update(), clHotRaw.ccs(), List.of(),
+        clHotRaw.args(), hotBody, clHotRaw.typeReps(), clHotRaw.deadEnd());
+    return new LetE(noEscape, hotSelfRec,
+        List.of(new Bind(gNzBinder, clHot)),
+        redirected);
   }
 
   /** Drop unused local bindings; returns the surviving binds. */

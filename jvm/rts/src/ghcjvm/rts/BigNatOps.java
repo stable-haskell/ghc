@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.ref.WeakReference;
 import java.math.BigInteger;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -6037,6 +6038,15 @@ public final class BigNatOps {
   }
 
   /**
+   * W28F: host little-endian gate mirroring {@code ByteArray}'s private
+   * {@code HEAP_WORDS_LE} (kept local since that flag is private): only on
+   * an LE host do {@code words[]} lanes read back exactly what the
+   * little-endian {@code readInt64} byte path observes.
+   */
+  private static final boolean HEAP_WORDS_LE =
+      ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+
+  /**
    * W28F: limb {@code i} of a valid {@code Con}'s magnitude without
    * allocation (0 past the end). Matches {@link #magLimbsCons} limb for
    * limb, including the {@code Long.MIN_VALUE}-as-{@code 2^63} unsigned
@@ -6048,15 +6058,19 @@ public final class BigNatOps {
         return 0L;
       }
       long x = w.w0;
-      if (x == 0L) {
-        return 0L;
-      }
-      return x >= 0L ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+      // Branchless magnitude: -Long.MIN_VALUE == Long.MIN_VALUE, so the
+      // MIN_VALUE-as-2^63 unsigned magnitude falls out with no extra leg.
+      return x >= 0L ? x : -x;
     }
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
-    int raw = ba.length() >>> 3;
+    int raw = (ba.isUnpinnedAtBirth() && RtsSwitchPoints.fastSingleCapNoPinOrShrink()
+        ? ba.capacity() : ba.length()) >>> 3;
     if (i >= raw) {
       return 0L;
+    }
+    long[] w = HEAP_WORDS_LE ? ba.wordsIfUnpinned() : null;
+    if (w != null && i < w.length) {
+      return w[i];
     }
     return ba.readInt64(i << 3);
   }
@@ -6106,18 +6120,79 @@ public final class BigNatOps {
   }
 
   /**
+   * W28F: same-sign {@code <= 4}-limb add (the bignum-arith-show tiny-add
+   * kernel). Counted loop over exactly 4 limbs with the same carry idiom as
+   * the {@code 5..8}-limb loop in {@link #addMagFast} (C2 unrolls the
+   * constant bound); the single 5-limb result array is the only allocation
+   * besides {@link #packTrimmed}'s canonical shell. Kept tiny so it inlines
+   * into the hot direct helpers.
+   */
+  private static Con addSameSign4(Fiber f, Con a, Con b, int sign,
+      Info infoIS, Info infoIP, Info infoIN) {
+    long[] out = new long[5];
+    long carry = 0L;
+    for (int i = 0; i < 4; i++) {
+      long x = magLimbOfValid(a, i);
+      long y = magLimbOfValid(b, i);
+      long s = x + y;
+      // (cmp >> 31) & 1 folds compareUnsigned's -1/0/+1 to the 0/1 carry:
+      // -1 >> 31 is -1 (all ones) so & 1 gives 1; 0 and +1 give 0.
+      long c = (Long.compareUnsigned(s, x) >> 31) & 1;
+      s += carry;
+      c += (Long.compareUnsigned(s, carry) >> 31) & 1;
+      out[i] = s;
+      carry = c;
+    }
+    out[4] = carry;
+    int eff = 5;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W28F: {@code <= 4}-limb {@code minu - subt} (requires
+   * {@code |minu| >= |subt|}) in pure {@code long} locals; the single
+   * 4-limb result array is the only allocation besides
+   * {@link #packTrimmed}'s canonical shell. Kept tiny so it inlines into
+   * the hot direct helpers.
+   */
+  private static Con subMag4(Fiber f, Con minu, Con subt, int sign,
+      Info infoIS, Info infoIP, Info infoIN) {
+    long m0 = magLimbOfValid(minu, 0);
+    long r0 = magLimbOfValid(subt, 0);
+    long m1 = magLimbOfValid(minu, 1);
+    long r1 = magLimbOfValid(subt, 1);
+    long m2 = magLimbOfValid(minu, 2);
+    long r2 = magLimbOfValid(subt, 2);
+    long m3 = magLimbOfValid(minu, 3);
+    long r3 = magLimbOfValid(subt, 3);
+    long[] out = new long[4];
+    out[0] = m0 - r0;
+    long br = Long.compareUnsigned(m0, r0) < 0 ? 1L : 0L;
+    out[1] = m1 - r1 - br;
+    br = Long.compareUnsigned(m1, r1) < 0 || (br != 0L && m1 - r1 == 0L) ? 1L : 0L;
+    out[2] = m2 - r2 - br;
+    br = Long.compareUnsigned(m2, r2) < 0 || (br != 0L && m2 - r2 == 0L) ? 1L : 0L;
+    out[3] = m3 - r3 - br;
+    int eff = 4;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
+  /**
    * W28F: zero-input-copy magnitude add/sub for {@code <= 8}-limb operands
    * (the bignum-arith-show 2..4-limb kernel). Both magnitudes are read limb
    * by limb straight from their {@link Con}s (zero past each effective
-   * length: no {@code magLimbsCons} clones); {@code <= 4}-limb sums run in
-   * pure {@code long} locals ({@code s0..s3} plus carry, zero temporary
-   * {@code long[]} at all) and wider shapes accumulate into the single
-   * result array. Subtraction folds in as addition of the negated
-   * {@code bSign}; the result packs through {@link #packTrimmed} (single
-   * canonical {@link ByteArray}, same fit-in-{@code IS} and charge rules as
-   * {@link #packSignedLimbs}). Total for every sign combination, exactly
-   * matching {@link #doAddLimbsCon}/{@link #doSubLimbsCon} ({@code cmp == 0}
-   * answers {@code IS(0)}).
+   * length: no {@code magLimbsCons} clones). Subtraction folds in as
+   * addition of the negated {@code bSign}; the result packs through {@link
+   * #packTrimmed} (single canonical {@link ByteArray}, same fit-in-{@code
+   * IS} and charge rules as {@link #packSignedLimbs}). Total for every sign
+   * combination, exactly matching {@link #doAddLimbsCon}/{@link
+   * #doSubLimbsCon} ({@code cmp == 0} answers {@code IS(0)}).
    */
   private static Con addMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
       int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
@@ -6164,61 +6239,7 @@ public final class BigNatOps {
     }
     if (!sub) {
       if (n <= 4) {
-        long a0 = magLimbOfValid(a, 0);
-        long b0 = magLimbOfValid(b, 0);
-        long a1 = magLimbOfValid(a, 1);
-        long b1 = magLimbOfValid(b, 1);
-        long a2 = magLimbOfValid(a, 2);
-        long b2 = magLimbOfValid(b, 2);
-        long a3 = magLimbOfValid(a, 3);
-        long b3 = magLimbOfValid(b, 3);
-        long s0 = a0 + b0;
-        long c = Long.compareUnsigned(s0, a0) < 0 ? 1L : 0L;
-        long t1 = a1 + b1;
-        long s1 = t1 + c;
-        c = (Long.compareUnsigned(t1, a1) < 0 ? 1L : 0L)
-            + (Long.compareUnsigned(s1, t1) < 0 ? 1L : 0L);
-        long t2 = a2 + b2;
-        long s2 = t2 + c;
-        c = (Long.compareUnsigned(t2, a2) < 0 ? 1L : 0L)
-            + (Long.compareUnsigned(s2, t2) < 0 ? 1L : 0L);
-        long t3 = a3 + b3;
-        long s3 = t3 + c;
-        c = (Long.compareUnsigned(t3, a3) < 0 ? 1L : 0L)
-            + (Long.compareUnsigned(s3, t3) < 0 ? 1L : 0L);
-        int eff = 5;
-        if (c == 0L) {
-          eff = 4;
-          if (s3 == 0L) {
-            eff = 3;
-            if (s2 == 0L) {
-              eff = 2;
-              if (s1 == 0L) {
-                eff = 1;
-                if (s0 == 0L) {
-                  eff = 0;
-                }
-              }
-            }
-          }
-        }
-        long[] out = new long[eff];
-        if (eff > 0) {
-          out[0] = s0;
-          if (eff > 1) {
-            out[1] = s1;
-            if (eff > 2) {
-              out[2] = s2;
-              if (eff > 3) {
-                out[3] = s3;
-                if (eff > 4) {
-                  out[4] = c;
-                }
-              }
-            }
-          }
-        }
-        return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+        return addSameSign4(f, a, b, sign, infoIS, infoIP, infoIN);
       }
       long[] out = new long[n + 1];
       long carry = 0L;
@@ -6239,49 +6260,7 @@ public final class BigNatOps {
       return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
     }
     if (n <= 4) {
-      long m0 = magLimbOfValid(minu, 0);
-      long r0 = magLimbOfValid(subt, 0);
-      long m1 = magLimbOfValid(minu, 1);
-      long r1 = magLimbOfValid(subt, 1);
-      long m2 = magLimbOfValid(minu, 2);
-      long r2 = magLimbOfValid(subt, 2);
-      long m3 = magLimbOfValid(minu, 3);
-      long r3 = magLimbOfValid(subt, 3);
-      long d0 = m0 - r0;
-      long br = Long.compareUnsigned(m0, r0) < 0 ? 1L : 0L;
-      long d1 = m1 - r1 - br;
-      br = Long.compareUnsigned(m1, r1) < 0 || (br != 0L && m1 - r1 == 0L) ? 1L : 0L;
-      long d2 = m2 - r2 - br;
-      br = Long.compareUnsigned(m2, r2) < 0 || (br != 0L && m2 - r2 == 0L) ? 1L : 0L;
-      long d3 = m3 - r3 - br;
-      br = Long.compareUnsigned(m3, r3) < 0 || (br != 0L && m3 - r3 == 0L) ? 1L : 0L;
-      int eff = 4;
-      if (d3 == 0L) {
-        eff = 3;
-        if (d2 == 0L) {
-          eff = 2;
-          if (d1 == 0L) {
-            eff = 1;
-            if (d0 == 0L) {
-              eff = 0;
-            }
-          }
-        }
-      }
-      long[] out = new long[eff];
-      if (eff > 0) {
-        out[0] = d0;
-        if (eff > 1) {
-          out[1] = d1;
-          if (eff > 2) {
-            out[2] = d2;
-            if (eff > 3) {
-              out[3] = d3;
-            }
-          }
-        }
-      }
-      return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+      return subMag4(f, minu, subt, sign, infoIS, infoIP, infoIN);
     }
     long[] out = new long[n];
     long borrow = 0L;
@@ -6299,20 +6278,63 @@ public final class BigNatOps {
   }
 
   /**
+   * W28F: {@code <= 2}-by-{@code <= 2}-limb schoolbook product limbs (the
+   * bignum-arith-show 2-limb by 2-limb kernel) over pre-read limbs (zero
+   * past each effective length; both values are {@code < 2^128} so the
+   * product is {@code < 2^256}). Exact column sums: each column's wraps are
+   * counted with {@code (compareUnsigned >> 31) & 1}, which folds
+   * {@code -1/0/+1} to the {@code 0/1} carry ({@code -1 >> 31} is all ones).
+   * Returns the untrimmed 4-limb product; the caller trims and packs, so
+   * this helper stays well under the inline budget.
+   */
+  private static long[] mulMag2x2(long a0, long a1, long b0, long b1) {
+    long h00 = Math.unsignedMultiplyHigh(a0, b0);
+    long l01 = a0 * b1;
+    long h01 = Math.unsignedMultiplyHigh(a0, b1);
+    long l10 = a1 * b0;
+    long l11 = a1 * b1;
+    long[] out = new long[4];
+    out[0] = a0 * b0;
+    long s = h00 + l01;
+    int c = (Long.compareUnsigned(s, l01) >> 31) & 1;
+    s += l10;
+    c += (Long.compareUnsigned(s, l10) >> 31) & 1;
+    out[1] = s;
+    s = h01 + Math.unsignedMultiplyHigh(a1, b0);
+    int c2 = (Long.compareUnsigned(s, h01) >> 31) & 1;
+    s += l11;
+    c2 += (Long.compareUnsigned(s, l11) >> 31) & 1;
+    out[2] = s + c;
+    c2 += (Long.compareUnsigned(out[2], s) >> 31) & 1;
+    out[3] = Math.unsignedMultiplyHigh(a1, b1) + c2;
+    return out;
+  }
+
+  /**
    * W28F: zero-input-copy magnitude multiply for {@code <= 8}-limb operands
    * (the bignum-arith-show 2-limb by 2-limb kernel). Both magnitudes are
    * read limb by limb straight from their {@link Con}s (no
-   * {@code magLimbsCons} clones); the schoolbook product accumulates with
-   * the exact carry idiom of {@link #mulLimbsSchoolbook} directly into the
-   * single {@code an + bn}-limb result array, then packs through
-   * {@link #packTrimmed} (single canonical {@link ByteArray}, same
-   * fit-in-{@code IS} and charge rules). Total for every sign combination,
-   * exactly matching {@link #tryMulLimbsCon}.
+   * {@code magLimbsCons} clones); {@code <= 2}-by-{@code <= 2} products run
+   * through {@link #mulMag2x2} and wider shapes accumulate with the exact
+   * carry idiom of {@link #mulLimbsSchoolbook} directly into the single
+   * {@code an + bn}-limb result array, then pack through {@link
+   * #packTrimmed} (single canonical {@link ByteArray}, same fit-in-{@code
+   * IS} and charge rules). Total for every sign combination, exactly
+   * matching {@link #tryMulLimbsCon}.
    */
   private static Con mulMagFast(Fiber f, Con a, Con b, int aSign, int bSign,
       int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
     if (aSign == 0 || bSign == 0) {
       return newIS(f, 0L, infoIS);
+    }
+    if (an <= 2 && bn <= 2) {
+      long[] q = mulMag2x2(magLimbOfValid(a, 0), magLimbOfValid(a, 1),
+          magLimbOfValid(b, 0), magLimbOfValid(b, 1));
+      int eff = 4;
+      while (eff > 0 && q[eff - 1] == 0L) {
+        eff--;
+      }
+      return packTrimmed(f, aSign * bSign, q, eff, infoIS, infoIP, infoIN);
     }
     long[] p = new long[an + bn];
     for (int i = 0; i < an; i++) {
@@ -9568,11 +9590,7 @@ public final class BigNatOps {
     if (b == null) {
       return new ByteArray(0);
     }
-    ByteArray out = new ByteArray(b.length);
-    for (int i = 0; i < b.length; i++) {
-      out.writeInt8(i, b[i]);
-    }
-    return out;
+    return ByteArray.fromAsciiBytes(b);
   }
 
   /**

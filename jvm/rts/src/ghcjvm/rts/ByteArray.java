@@ -587,6 +587,35 @@ public final class ByteArray {
   }
 
   /**
+   * Fix-1: bulk ASCII-bytes box. Wraps an already-rendered ASCII {@code
+   * byte[]} in a single ordinary unpinned allocation: one {@code long[]},
+   * one bulk {@link MemorySegment#copy} on little-endian hosts, one scalar
+   * LE shift-or lane per byte otherwise. {@code heapEnvelope}/{@code
+   * heapView} materialize lazily like {@link #wrapWords}. Null or empty
+   * input becomes the canonical empty array. Construction-only: touches no
+   * locking, switchpoint, Pin, or shrink state.
+   */
+  static ByteArray fromAsciiBytes(byte[] b) {
+    if (b == null || b.length == 0) {
+      return new ByteArray(0);
+    }
+    long[] w = new long[ceilWords(b.length)];
+    if (HEAP_WORDS_LE) {
+      MemorySegment.copy(MemorySegment.ofArray(b), 0, MemorySegment.ofArray(w), 0, b.length);
+    } else {
+      for (int i = 0; i < b.length; i++) {
+        w[i >>> 3] |= ((long) (b[i] & 0xFF)) << ((i & 7) << 3);
+      }
+    }
+    return new ByteArray(w, b.length);
+  }
+
+  /** Fix-1: plain final capacity read (no lock, no epoch, no switchpoint). */
+  int capacityPlain() {
+    return capacity;
+  }
+
+  /**
    * W20-1: counted-loop / basic-block hoisted view. One call hoists the
    * three loop invariants ({@code words}, plain {@code length}, and
    * {@code pin == null}) so tight scalar byte loops keep them in registers

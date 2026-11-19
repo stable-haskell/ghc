@@ -129,6 +129,7 @@ public final class AotWarmupMain {
       bigIP2pre,
       bigIPpre,
     };
+    Con isZero = new Con.W1(infoIS, 0L);
     // Fixed sub direction (a >= b provably: pool[1] is the largest entry)
     // and odd prime powMod moduli, so every call below must succeed.
     if (BigNatOps.toBigInteger(pool[1]).compareTo(BigNatOps.toBigInteger(pool[0])) < 0) {
@@ -166,6 +167,16 @@ public final class AotWarmupMain {
     ByteArray twoLimbB = pool[3];
     BigInteger twoLimbABI = smallBIs[2];
     BigInteger twoLimbBBI = smallBIs[3];
+    // W28F Fix-2: second provably-2-limb IP (2^100 + seed, 101 bits) for
+    // the every-round IP(2)*IP(2) direct-helper training below. pool[3] is
+    // 3 limbs (2^128 + 1), so it cannot serve as the second 2-limb factor.
+    ByteArray twoLimbC =
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(100).add(BigInteger.valueOf(987654321L)));
+    Con twoLimbIPC = new Con.R1(infoIP, twoLimbC);
+    if (BigNatOps.nLimbs(pool[0]) != 4 || BigNatOps.nLimbs(pool[1]) != 4
+        || BigNatOps.nLimbs(pool[2]) != 2 || BigNatOps.nLimbs(twoLimbC) != 2) {
+      throw new IllegalStateException("warmup tiny-shape pool changed");
+    }
     long checksum = 0;
     for (int i = 0; i < rounds; i++) {
       ByteArray a = pool[i & 7];
@@ -280,6 +291,22 @@ public final class AotWarmupMain {
           || BigNatOps.integerRemDirect(f, ma, BigNatOps.boxIS(f, 0L, infoIS)) != null) {
         throw new IllegalStateException("warmup integerDirect zero divisor answered at " + i);
       }
+      // W28F Fix-2: tiny-shape direct-helper profile training every round
+      // (IS(0), IS(0)+IP(4), IP(2)+IS(pos/neg), IP(2)*IP(2), IP(4)+IP(2)),
+      // so the <=2-limb magLimb/addMagFast/mulMag2x2 lanes carry hot Tier-4
+      // MDO profiles in the Leyden AOTCache.
+      Con wZero = BigNatOps.integerAddDirect(f, isZero, isZero);
+      Con wZ4 = BigNatOps.integerAddDirect(f, isZero, ints[3]);
+      Con w2p = BigNatOps.integerAddDirect(f, twoLimbIP, ints[0]);
+      Con w2n = BigNatOps.integerAddDirect(f, twoLimbIP, ints[1]);
+      Con w22 = BigNatOps.integerMulDirect(f, twoLimbIP, twoLimbIPC);
+      Con w42 = BigNatOps.integerAddDirect(f, ints[3], twoLimbIP);
+      if (wZero == null || wZ4 == null || w2p == null || w2n == null
+          || w22 == null || w42 == null) {
+        throw new IllegalStateException("warmup tiny-shape direct refused at round " + i);
+      }
+      checksum += wZero.info.tag + wZ4.info.tag * 3 + w2p.info.tag * 7
+          + w2n.info.tag * 11 + w22.info.tag * 13 + w42.info.tag * 17;
       checksum += addD.info.tag + subD.info.tag * 3 + mulD.info.tag * 7 + directToInt;
       // W28F: $w$spowImpl1 register-helper training (past C2 with balanced
       // <32- and >=32-limb profiles): O(1) pow2 on alternating 4096/20-bit
@@ -388,6 +415,21 @@ public final class AotWarmupMain {
           throw new IllegalStateException("warmup integerToStringBytes failed at round " + i);
         }
         checksum += showBytes[i & 15];
+      }
+    }
+    // Fix-1: integerToStringBytesBoxed + indexWord8 + length training
+    // (3000 iterations over the 65-limb bigIP2, which renders exactly 1234
+    // digits) so the boxed show path carries a hot Tier-4 MDO profile in
+    // the Leyden -XX:AOTCache.
+    for (int i = 0; i < 3000; i++) {
+      ByteArray boxed = BigNatOps.integerToStringBytesBoxed(bigIP2);
+      if (boxed == null || boxed.length() != 1234) {
+        throw new IllegalStateException("warmup integerToStringBytesBoxed failed at " + i);
+      }
+      checksum += boxed.length();
+      int blen = boxed.length();
+      for (int j = 0; j < blen; j += 64) {
+        checksum += ByteArrayOps.indexWord8(boxed, (long) j);
       }
     }
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
