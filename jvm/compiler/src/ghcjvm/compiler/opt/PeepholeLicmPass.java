@@ -17,6 +17,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
@@ -77,6 +78,12 @@ import java.util.Set;
  *       loop-invariant divisor, a specialized {@code go_nz} loop with the
  *       divisor marked known-nonzero is hoisted over the guard, preserving
  *       0-iteration laziness while later iterations skip the check.</li>
+ *   <li>GHC {@code -O2} {@code modInt#} sign-adjustment tower folding
+ *       ({@code rem-sign-adjust-zero}). On the {@code default} arm of
+ *       {@code case remInt#(x, d) of r#} the final {@code case +#(r#, s8) of
+ *       mod# { lit:0 -> dead; default -> live }} always takes the live arm,
+ *       so the whole tower folds to it once its binders occur nowhere in the
+ *       live arm (an {@code ==#}/{@code /=#} final comparison folds too).</li>
  * </ol>
  */
 public final class PeepholeLicmPass implements JstgPass {
@@ -656,7 +663,8 @@ public final class PeepholeLicmPass implements JstgPass {
       CaseE rebuilt = changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
       Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
-        return rebuilt;
+        Expr remFolded = tryFoldRemSignAdjustZero(ctx, rebuilt);
+        return remFolded != null ? remFolded : rebuilt;
       }
       for (int i = 0; i < 8 && folded instanceof CaseE fc; i++) {
         Expr again = tryFoldCase(ctx, fc, env, boxThunks);
@@ -2875,6 +2883,309 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  // ---------------- W34C rem-sign-adjust-zero ----------------
+  //
+  // GHC {@code -O2} compiles {@code x `mod` p /= 0} (Integral Int {@code mod}
+  // via {@code $fIntegralInt_$cmod}) to {@code case remInt#(x, d) of r#} with
+  // a {@code lit:0} zero arm and a {@code default} arm carrying the
+  // sign-adjustment tower:
+  //   {@code <#(d, 0) -> yn#; >#(x, 0); andI#; notI#; <#(x, 0); andI#; orI#;
+  //   andI#(.., 1); -#(0, ..); andI#(.., d) -> s8;}
+  //   {@code case +#(r#, s8) of mod# { lit:0 -> dead; default -> live }}.
+  // On the {@code default} arm {@code r# != 0} and {@code 0 < |r#| < |d|}, so
+  // {@code s8} is either {@code 0} ({@code mod# = r# != 0}) or {@code d}
+  // ({@code mod# = r# + d != 0} since {@code 0 < |r# + d| < |d|}); the final
+  // {@code lit:0} arm is unreachable. When none of the tower binders occurs
+  // free in the live arm, the {@code default} arm folds to it. An
+  // {@code ==#(mod#, 0)} / {@code /=#(mod#, 0)} comparison as the final
+  // 2-arm case is folded the same way. Every deviation fails closed.
+  private Expr tryFoldRemSignAdjustZero(OptCtx ctx, CaseE remCase) {
+    if (!"prim".equals(remCase.altType().t())) {
+      return null;
+    }
+    if (!(remCase.scrut() instanceof OpE remOp) || !isPrimop(remOp, "remInt#")
+        || remOp.args().size() != 2 || remCase.alts().size() != 2) {
+      return null;
+    }
+    Arg xArg = remOp.args().get(0);
+    Arg dArg = remOp.args().get(1);
+    Alt dflt = null;
+    Alt zero = null;
+    for (Alt a : remCase.alts()) {
+      if ("default".equals(a.c()) && a.binders().isEmpty()) {
+        if (dflt != null) {
+          return null;
+        }
+        dflt = a;
+      } else if ("lit".equals(a.c()) && isIntLit(a.lit(), "0") && a.binders().isEmpty()) {
+        if (zero != null) {
+          return null;
+        }
+        zero = a;
+      } else {
+        return null;
+      }
+    }
+    if (dflt == null || zero == null || !(dflt.rhs() instanceof CaseE lvl)) {
+      return null;
+    }
+    String rKey = remCase.binder().id().key();
+    // L1: <#(d, 0) -> yn.
+    Level l1 = asSingleLevel(lvl);
+    if (l1 == null || !isPrimop(l1.op(), "<#") || !argEquals(l1.op().args(), dArg, 0)
+        || !isIntLitArg(l1.op().args(), 1, "0")) {
+      return null;
+    }
+    // L2: >#(x, 0).
+    Level l2 = asSingleLevel(l1.body());
+    if (l2 == null || !isPrimop(l2.op(), ">#") || !argEquals(l2.op().args(), xArg, 0)
+        || !isIntLitArg(l2.op().args(), 1, "0")) {
+      return null;
+    }
+    // L3: andI#(s0, yn) in either order.
+    Level l3 = asSingleLevel(l2.body());
+    if (l3 == null || !isPrimop(l3.op(), "andI#") || !isUnorderedPair(l3.op(), l2.key(), l1.key())) {
+      return null;
+    }
+    // L4: notI#(yn).
+    Level l4 = asSingleLevel(l3.body());
+    if (l4 == null || !isPrimop(l4.op(), "notI#") || l4.op().args().size() != 1
+        || !isVarKey(l4.op().args().get(0), l1.key())) {
+      return null;
+    }
+    // L5: <#(x, 0).
+    Level l5 = asSingleLevel(l4.body());
+    if (l5 == null || !isPrimop(l5.op(), "<#") || !argEquals(l5.op().args(), xArg, 0)
+        || !isIntLitArg(l5.op().args(), 1, "0")) {
+      return null;
+    }
+    // L6: andI#(s3, s2) in either order.
+    Level l6 = asSingleLevel(l5.body());
+    if (l6 == null || !isPrimop(l6.op(), "andI#") || !isUnorderedPair(l6.op(), l5.key(), l4.key())) {
+      return null;
+    }
+    // L7: orI#(s4, s1) in either order.
+    Level l7 = asSingleLevel(l6.body());
+    if (l7 == null || !isPrimop(l7.op(), "orI#") || !isUnorderedPair(l7.op(), l6.key(), l3.key())) {
+      return null;
+    }
+    // L8: andI#(s5, 1) in either order.
+    Level l8 = asSingleLevel(l7.body());
+    if (l8 == null || !isPrimop(l8.op(), "andI#") || l8.op().args().size() != 2
+        || !(isVarKey(l8.op().args().get(0), l7.key())
+            && isIntLitArg(l8.op().args(), 1, "1")
+            || isIntLitArg(l8.op().args(), 0, "1")
+                && isVarKey(l8.op().args().get(1), l7.key()))) {
+      return null;
+    }
+    // L9: -#(0, s6), exact order.
+    Level l9 = asSingleLevel(l8.body());
+    if (l9 == null || !isPrimop(l9.op(), "-#") || l9.op().args().size() != 2
+        || !isIntLitArg(l9.op().args(), 0, "0")
+        || !isVarKey(l9.op().args().get(1), l8.key())) {
+      return null;
+    }
+    // L10: andI#(s7, d) in either order.
+    Level l10 = asSingleLevel(l9.body());
+    if (l10 == null || !isPrimop(l10.op(), "andI#") || l10.op().args().size() != 2
+        || !(isVarKey(l10.op().args().get(0), l9.key()) && argEquals(l10.op().args(), dArg, 1)
+            || argEquals(l10.op().args(), dArg, 0)
+                && isVarKey(l10.op().args().get(1), l9.key()))) {
+      return null;
+    }
+    FinalFold fin = matchFinalModCase(l10.body(), rKey, l10.key());
+    if (fin == null) {
+      return null;
+    }
+    Set<String> dead = new HashSet<>(
+        List.of(rKey, l1.key(), l2.key(), l3.key(), l4.key(), l5.key(),
+            l6.key(), l7.key(), l8.key(), l9.key(), l10.key(), fin.modKey()));
+    if (fin.condKey() != null) {
+      dead.add(fin.condKey());
+    }
+    if (dead.size() != (fin.condKey() != null ? 13 : 12)) {
+      return null;
+    }
+    for (String key : dead) {
+      if (occursFree(fin.liveArm(), key, Set.of())) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, "rem-sign-adjust-zero");
+    List<Alt> alts = new ArrayList<>(remCase.alts().size());
+    for (Alt a : remCase.alts()) {
+      if (a == dflt) {
+        alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), fin.liveArm()));
+      } else {
+        alts.add(a);
+      }
+    }
+    ctx.recordRewrite(NAME, "rem-sign-adjust-zero");
+    return new CaseE(remCase.scrut(), remCase.binder(), remCase.altType(), List.copyOf(alts));
+  }
+
+  /** One single-{@code default} pure-primop tower level. */
+  private record Level(OpE op, String key, Expr body) {}
+
+  /** The live arm of the final {@code mod#} case plus its binder keys. */
+  private record FinalFold(Expr liveArm, String modKey, String condKey) {}
+
+  /** Match one single-{@code default} primop- {@code CaseE} level. */
+  private static Level asSingleLevel(Expr e) {
+    if (!(e instanceof CaseE c) || !"prim".equals(c.altType().t())
+        || !(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())
+        || c.alts().size() != 1) {
+      return null;
+    }
+    Alt a = c.alts().get(0);
+    if (!"default".equals(a.c()) || !a.binders().isEmpty()) {
+      return null;
+    }
+    return new Level(op, c.binder().id().key(), a.rhs());
+  }
+
+  /**
+   * Match the final 2-arm {@code mod#} case: either {@code +#(r#, s8)} with
+   * {@code lit:0} + {@code default}, or a single-{@code default} {@code +#}
+   * level binding {@code mod#} feeding a 2-arm {@code ==#}/{@code /=#}
+   * comparison on {@code (mod#, 0)}.
+   */
+  private static FinalFold matchFinalModCase(Expr e, String rKey, String s8Key) {
+    if (e instanceof CaseE fin && "prim".equals(fin.altType().t())
+        && fin.scrut() instanceof OpE op && "primop".equals(op.op().k())) {
+      if ("+#".equals(op.op().name()) && isUnorderedVarPair(op, rKey, s8Key)) {
+        Expr live = null;
+        boolean sawZero = false;
+        for (Alt a : fin.alts()) {
+          if ("default".equals(a.c()) && a.binders().isEmpty()) {
+            if (live != null) {
+              return null;
+            }
+            live = a.rhs();
+          } else if ("lit".equals(a.c()) && isIntLit(a.lit(), "0") && a.binders().isEmpty()) {
+            if (sawZero) {
+              return null;
+            }
+            sawZero = true;
+          } else {
+            return null;
+          }
+        }
+        if (live != null && sawZero) {
+          return new FinalFold(live, fin.binder().id().key(), null);
+        }
+        return null;
+      }
+      if (("==#".equals(op.op().name()) || "/=#".equals(op.op().name()))
+          && op.args().size() == 2) {
+        boolean negated = "/=#".equals(op.op().name());
+        return matchFinalCmpCase(fin, op, negated);
+      }
+    }
+    // Possible +#(r#, s8) level directly above the comparison case.
+    Level plus = asSingleLevel(e);
+    if (plus != null && isPrimop(plus.op(), "+#")
+        && isUnorderedVarPair(plus.op(), rKey, s8Key)
+        && plus.body() instanceof CaseE fin && "prim".equals(fin.altType().t())
+        && fin.scrut() instanceof OpE op && "primop".equals(op.op().k())
+        && ("==#".equals(op.op().name()) || "/=#".equals(op.op().name()))
+        && op.args().size() == 2) {
+      FinalFold inner = matchFinalCmpCase(fin, op, "/=#".equals(op.op().name()));
+      if (inner != null && inner.modKey().equals(plus.key())) {
+        return new FinalFold(inner.liveArm(), plus.key(), inner.condKey());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Match a 2-arm {@code ==#(mod#, 0)} / {@code /=#(mod#, 0)} case (either
+   * argument order): for {@code ==#} the {@code lit:1} arm is dead and the
+   * {@code default} (or {@code lit:0}) arm is live; for {@code /=#} it is
+   * the other way round.
+   */
+  private static FinalFold matchFinalCmpCase(CaseE fin, OpE op, boolean negated) {
+    String modKey = null;
+    for (int i = 0; i < 2; i++) {
+      if (op.args().get(i) instanceof VarArg va
+          && op.args().get(1 - i) instanceof LitArg la && isIntLit(la.lit(), "0")) {
+        modKey = va.id().key();
+      }
+    }
+    if (modKey == null || fin.alts().size() != 2) {
+      return null;
+    }
+    Expr live = null;
+    boolean sawOther = false;
+    for (Alt a : fin.alts()) {
+      boolean isOne = "lit".equals(a.c()) && isIntLit(a.lit(), "1") && a.binders().isEmpty();
+      boolean isZeroish = ("default".equals(a.c())
+          || "lit".equals(a.c()) && isIntLit(a.lit(), "0")) && a.binders().isEmpty();
+      if (!isOne && !isZeroish) {
+        return null;
+      }
+      boolean armLive = negated ? isOne : isZeroish;
+      if (armLive) {
+        if (live != null) {
+          return null;
+        }
+        live = a.rhs();
+      } else {
+        if (sawOther) {
+          return null;
+        }
+        sawOther = true;
+      }
+    }
+    if (live != null && sawOther) {
+      return new FinalFold(live, modKey, fin.binder().id().key());
+    }
+    return null;
+  }
+
+  private static boolean isPrimop(OpE op, String name) {
+    return "primop".equals(op.op().k()) && name.equals(op.op().name());
+  }
+
+  private static boolean isVarKey(Arg arg, String key) {
+    return arg instanceof VarArg va && va.id().key().equals(key);
+  }
+
+  private static boolean argEquals(List<Arg> args, Arg want, int index) {
+    if (index < 0 || index >= args.size()) {
+      return false;
+    }
+    Arg got = args.get(index);
+    if (got instanceof VarArg gv && want instanceof VarArg wv) {
+      return gv.id().key().equals(wv.id().key());
+    }
+    return got instanceof LitArg gl && want instanceof LitArg wl && gl.lit().equals(wl.lit());
+  }
+
+  private static boolean isIntLitArg(List<Arg> args, int index, String value) {
+    return index >= 0 && index < args.size() && args.get(index) instanceof LitArg la
+        && isIntLit(la.lit(), value);
+  }
+
+  private static boolean isIntLit(Lit lit, String value) {
+    return lit != null && "number".equals(lit.kind()) && "int".equals(lit.type())
+        && value.equals(lit.value());
+  }
+
+  /** True when the 2-arg op is exactly {@code f(aKey, bKey)} in either order. */
+  private static boolean isUnorderedPair(OpE op, String aKey, String bKey) {
+    return op.args().size() == 2
+        && (isVarKey(op.args().get(0), aKey) && isVarKey(op.args().get(1), bKey)
+            || isVarKey(op.args().get(0), bKey) && isVarKey(op.args().get(1), aKey));
+  }
+
+  private static boolean isUnorderedVarPair(OpE op, String aKey, String bKey) {
+    if (aKey.equals(bKey)) {
+      return false;
+    }
+    return isUnorderedPair(op, aKey, bKey);
   }
 
   /**
