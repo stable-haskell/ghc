@@ -2,12 +2,17 @@
 package ghcjvm.rts;
 
 /**
- * Guarded evaluated-spine list loops behind {@link ThreadObserveOps} (PERF-WAVE W9-2).
+ * Guarded evaluated-spine list loops behind {@link ThreadObserveOps} (PERF-WAVE W9-2,
+ * extended by Wave 28E Stage-3A with the {@code json-parse-render} lanes {@code
+ * GHC.Internal.Base.++} and {@code GHC.Internal.List.$wspan}).
  *
- * <p>Covers the two hot lanes of {@code thread-enumerate} ({@code length live} behind
+ * <p>Covers the hot lanes of {@code thread-enumerate} ({@code length live} behind
  * {@code GHC.Internal.List.$wlenAcc} and {@code filter (`elem` live) owned} behind
- * {@code GHC.Internal.List.elem}): an evaluated-spine fast loop that collapses a whole
- * evaluated prefix into one preamble instead of one dispatcher block per element.
+ * {@code GHC.Internal.List.elem}) plus the hot lanes of {@code json-parse-render}
+ * (short already-evaluated {@code [Char]} prefixes behind {@code ++}, and the
+ * already-evaluated digit spine behind {@code $wspan isDigit}): an evaluated-spine
+ * fast loop that collapses a whole evaluated prefix into one preamble instead of one
+ * dispatcher block per element.
  *
  * <p>Exactness contract (INV-STACK-001..005, INV-RTS-001..004, INV-HEAP-001..005):
  *
@@ -51,6 +56,48 @@ package ghcjvm.rts;
  */
 final class ListOps {
   private ListOps() {}
+
+  /**
+   * Maximum evaluated-spine cells one {@link #appendEvaluated} / {@link #wspanEvaluated}
+   * preamble walks. A longer evaluated run falls back to STG (bounded preamble, no
+   * semantic difference: STG is the reference).
+   */
+  static final int MAX_SHORT_SPINE = 64;
+
+  /** Canonical {@code isDigit} predicate behind the guarded {@code $wspan} loop. */
+  static final String IS_DIGIT_METHOD = "GHC.Internal.Unicode.isDigit";
+
+  /**
+   * Canonical constructor key of the {@code Char} box ({@code GHC.Internal.Types.C#}),
+   * byte-identical to {@code ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, "C#")}. Used
+   * only for the link-canonical fallback in {@link #canonicalCharInfo}: the owning
+   * module's own doc may not name {@code C#} at all (the polymorphic {@code $wspan}
+   * worker never scrutinizes it), so the module slot can be absent while the linked
+   * program still publishes the canonical descriptor.
+   */
+  static final String CHAR_BOX_KEY;
+
+  static {
+    java.util.LinkedHashMap<String, Object> id = new java.util.LinkedHashMap<>();
+    id.put("entity", "constructor");
+    id.put("module", "GHC.Internal.Types");
+    id.put("name", "C#");
+    id.put("ns", "d");
+    id.put("unit", "ghc-internal");
+    CHAR_BOX_KEY = Json.render(id);
+  }
+
+  /**
+   * The link-canonical {@code C#} descriptor when some linked module published it, else
+   * null. Identity-compares equal to the {@code info} of every genuine {@code C#} box
+   * built through the same {@link Linker} (one interned {@link Info} per constructor
+   * key per link), so it proves evaluated {@code Char} boxes exactly where a module
+   * table slot would. Fail-closed: null when {@code C#} was never linked (then no
+   * {@code C#} box can be observed either, and the caller runs STG).
+   */
+  static Info canonicalCharInfo() {
+    return LinkerCondyBootstrap.publishedInfoForTest(CHAR_BOX_KEY);
+  }
 
   /** Refused: run the normal STG body with the original arguments (registers untouched). */
   static final int NO_PROGRESS = 0;
@@ -364,5 +411,301 @@ final class ListOps {
       cur = cons.r1;
       advanced = true;
     }
+  }
+
+  /**
+   * Guarded evaluated-spine {@code (++)} (Wave 28E Stage-3A): copies at most {@link
+   * #MAX_SHORT_SPINE} already-evaluated {@code (:)} cells of {@code xs} in front of
+   * {@code ys} without entering anything.
+   *
+   * <p>Exactness contract: never forces (every cell via {@link #unwrapIndirection};
+   * {@code ys} is reused by reference, never evaluated); one {@code f.fuel} unit per
+   * copied cell; the guest charge lands exactly once, after success, via {@link
+   * AllocationCharge#chargeAfterSuccess}. The identity-reuse lanes ({@code xs ++ []}
+   * with a clean spine) allocate zero bytes. Anything unevaluated, non-canonical, or
+   * longer than {@link #MAX_SHORT_SPINE} cells returns {@link #NO_PROGRESS} with
+   * registers untouched so STG runs the reference {@code (++)} (which preserves exact
+   * per-cell {@code AllocationLimitExceeded} semantics, hence the {@code
+   * allocLimitEnabled} refusal).
+   *
+   * @return {@link #DONE} with the appended list in {@code f.r[0]}; {@link #NO_PROGRESS}
+   *     with registers untouched otherwise (this lane never advances: it either copies
+   *     the whole evaluated prefix or refuses)
+   */
+  static int appendEvaluated(Fiber f, Object xs, Object ys,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (f == null || xs == null || ys == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    Object cell0 = unwrapIndirection(xs);
+    if (cell0 == null) {
+      return NO_PROGRESS;
+    }
+    if (isNil(cell0, infoNil, nilCon)) {
+      f.fuel--;
+      f.r[0] = ys;
+      return DONE;
+    }
+    Con.R2 cons0 = asCons(cell0, infoCons);
+    if (cons0 == null) {
+      return NO_PROGRESS;
+    }
+    Object cell1 = unwrapIndirection(cons0.r1);
+    if (cell1 == null) {
+      // 'a' : undefined must not force: STG handles 'a' : (undefined ++ ys) lazily.
+      return NO_PROGRESS;
+    }
+    if (isNil(cell1, infoNil, nilCon)) {
+      Object ysU = unwrapIndirection(ys);
+      if (ysU != null && isNil(ysU, infoNil, nilCon) && cons0.r1 == nilCon) {
+        // "5" ++ []: zero heap bytes, identity reuse of the input cell.
+        f.fuel--;
+        f.r[0] = cons0;
+        return DONE;
+      }
+      Con.R2 out = new Con.R2(infoCons, cons0.r0, ys);
+      AllocationCharge.chargeAfterSuccess(f, infoCons.chargeBytes);
+      f.fuel--;
+      f.r[0] = out;
+      return DONE;
+    }
+    // General bounded case: 2..MAX_SHORT_SPINE cells. Four scalar head slots cover
+    // k <= 4 with zero array allocation; the spill array is allocated lazily only
+    // when a fifth head is recorded.
+    Object h0 = cons0.r0;
+    Object h1 = null;
+    Object h2 = null;
+    Object h3 = null;
+    Object[] extraHeads = null;
+    boolean cleanLinks = (xs == cons0);
+    Object cur = cons0.r1;
+    int k = 1;
+    while (true) {
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        return NO_PROGRESS;
+      }
+      if (isNil(cell, infoNil, nilCon)) {
+        if (cur != nilCon) {
+          cleanLinks = false;
+        }
+        break;
+      }
+      Con.R2 cons = asCons(cell, infoCons);
+      if (cons == null) {
+        return NO_PROGRESS;
+      }
+      if (k == MAX_SHORT_SPINE) {
+        // A 65th cons cell without termination: over-64 run falls back to STG.
+        return NO_PROGRESS;
+      }
+      if (cur != cons) {
+        cleanLinks = false;
+      }
+      if (k == 1) {
+        h1 = cons.r0;
+      } else if (k == 2) {
+        h2 = cons.r0;
+      } else if (k == 3) {
+        h3 = cons.r0;
+      } else {
+        if (extraHeads == null) {
+          extraHeads = new Object[MAX_SHORT_SPINE - 4];
+        }
+        extraHeads[k - 4] = cons.r0;
+      }
+      k++;
+      cur = cons.r1;
+    }
+    if (f.fuel < k) {
+      return NO_PROGRESS;
+    }
+    Object ysU = unwrapIndirection(ys);
+    if (ysU != null && isNil(ysU, infoNil, nilCon) && cleanLinks) {
+      // "1234" ++ [] with a clean spine: zero heap bytes, identity reuse.
+      f.fuel -= k;
+      f.r[0] = cons0;
+      return DONE;
+    }
+    Object acc = ys;
+    for (int i = k - 1; i >= 0; i--) {
+      Object h;
+      if (i == 0) {
+        h = h0;
+      } else if (i == 1) {
+        h = h1;
+      } else if (i == 2) {
+        h = h2;
+      } else if (i == 3) {
+        h = h3;
+      } else {
+        h = extraHeads[i - 4];
+      }
+      acc = new Con.R2(infoCons, h, acc);
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+    f.fuel -= k;
+    f.r[0] = acc;
+    return DONE;
+  }
+
+  /**
+   * Guarded evaluated-spine {@code $wspan} for the canonical {@code isDigit} predicate
+   * (Wave 28E Stage-3A): splits at most {@link #MAX_SHORT_SPINE} already-evaluated
+   * digit cells without entering anything, publishing the unboxed pair in {@code f.r[0]}
+   * (prefix) and {@code f.r[1]} (suffix).
+   *
+   * <p>Exactness contract: never forces (spine cells, {@code Char} heads, and the
+   * predicate all resolve through {@link #unwrapIndirection} only; the suffix is the
+   * original cons cell itself, so {@code span isDigit ('1' : ',' : undefined)} never
+   * touches {@code undefined}); one {@code f.fuel} unit per consumed prefix cell plus
+   * one for the scrutinized miss cell; the guest charge lands exactly once, after
+   * success. All-digits and empty inputs reuse the input spine with zero allocation.
+   * Anything unevaluated, non-canonical, non-{@code isDigit}, or longer than {@link
+   * #MAX_SHORT_SPINE} digit cells returns {@link #NO_PROGRESS} with registers untouched
+   * so STG runs the reference worker.
+   *
+   * @return {@link #DONE} with the pair in {@code f.r[0]}/{@code f.r[1]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never advances)
+   */
+  static int wspanEvaluated(Fiber f, Object pred, Object xs,
+      Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
+    if (f == null || pred == null || xs == null
+        || infoCons == null || infoNil == null || nilCon == null || infoChar == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    Object pObj = unwrapIndirection(pred);
+    if (!(pObj instanceof Pap p) || p.arityLeft != 1 || p.wordCount() != 0
+        || p.refCount() != 0 || p.fun == null
+        || !IS_DIGIT_METHOD.equals(p.fun.name)) {
+      return NO_PROGRESS;
+    }
+    Object cur = xs;
+    boolean cleanLinks = true;
+    Object firstCons = null;
+    Object h0 = null;
+    Object h1 = null;
+    Object h2 = null;
+    Object h3 = null;
+    Object[] extraHeads = null;
+    int k = 0;
+    while (true) {
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        // Unevaluated spine (a lazy span/filter spine, a black hole, a raise):
+        // STG forces exactly this cell on the explicit stack.
+        return NO_PROGRESS;
+      }
+      if (isNil(cell, infoNil, nilCon)) {
+        if (cur != nilCon) {
+          cleanLinks = false;
+        }
+        if (k == 0) {
+          f.fuel--;
+          f.r[0] = nilCon;
+          f.r[1] = nilCon;
+          return DONE;
+        }
+        if (f.fuel < k) {
+          return NO_PROGRESS;
+        }
+        if (cleanLinks) {
+          f.fuel -= k;
+          f.r[0] = firstCons;
+          f.r[1] = nilCon;
+          return DONE;
+        }
+        Object prefix = nilCon;
+        for (int i = k - 1; i >= 0; i--) {
+          prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
+        }
+        AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+        f.fuel -= k;
+        f.r[0] = prefix;
+        f.r[1] = nilCon;
+        return DONE;
+      }
+      Con.R2 cons = asCons(cell, infoCons);
+      if (cons == null) {
+        return NO_PROGRESS;
+      }
+      if (cur != cell) {
+        cleanLinks = false;
+      }
+      Object hVal = unwrapIndirection(cons.r0);
+      if (!(hVal instanceof Con.W1 cw) || cw.info != infoChar) {
+        // Unevaluated, black-holed, or non-Char head: never force it here.
+        return NO_PROGRESS;
+      }
+      if (cons.r0 != cw) {
+        cleanLinks = false;
+      }
+      boolean isDig = Long.compareUnsigned(cw.w0 - 48L, 9L) <= 0;
+      if (!isDig) {
+        // Miss: the suffix is this cons cell itself; its tail is never touched.
+        if (f.fuel < k + 1) {
+          return NO_PROGRESS;
+        }
+        if (k == 0) {
+          f.fuel--;
+          f.r[0] = nilCon;
+          f.r[1] = cons;
+          return DONE;
+        }
+        Object prefix = nilCon;
+        for (int i = k - 1; i >= 0; i--) {
+          prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
+        }
+        AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+        f.fuel -= (k + 1);
+        f.r[0] = prefix;
+        f.r[1] = cons;
+        return DONE;
+      }
+      if (k == MAX_SHORT_SPINE) {
+        // Over-64 digit run falls back to STG.
+        return NO_PROGRESS;
+      }
+      Object head = (cons.r0 == cw) ? cons.r0 : cw;
+      if (k == 0) {
+        h0 = head;
+        firstCons = cons;
+      } else if (k == 1) {
+        h1 = head;
+      } else if (k == 2) {
+        h2 = head;
+      } else if (k == 3) {
+        h3 = head;
+      } else {
+        if (extraHeads == null) {
+          extraHeads = new Object[MAX_SHORT_SPINE - 4];
+        }
+        extraHeads[k - 4] = head;
+      }
+      cur = cons.r1;
+      k++;
+    }
+  }
+
+  /** Scalar-plus-spill head access for the bounded prefix builders above. */
+  private static Object headAt(
+      Object h0, Object h1, Object h2, Object h3, Object[] extraHeads, int i) {
+    if (i == 0) {
+      return h0;
+    } else if (i == 1) {
+      return h1;
+    } else if (i == 2) {
+      return h2;
+    } else if (i == 3) {
+      return h3;
+    }
+    return extraHeads[i - 4];
   }
 }

@@ -434,4 +434,42 @@ public final class ThreadObserveOps {
       Info infoCons, Info infoNil, Object nilCon) {
     return ListOps.wlenAcc(f, list, acc, infoCons, infoNil, nilCon);
   }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.Base.++} fast path (Wave 28E Stage-3A):
+   * copies at most 64 already-evaluated {@code (:)} cells of {@code xs} in front of
+   * {@code ys} (which is reused by reference, never evaluated), with identity reuse
+   * and zero allocation when {@code ys} is {@code []} over a clean spine.
+   *
+   * <p>Same calling convention as {@link #wlenAcc}: generated code calls this from the
+   * {@code ++} preamble, the loop lives in {@link ListOps}. Returns {@link
+   * ListOps#DONE} with the appended list in {@code f.r[0]}, or {@link
+   * ListOps#NO_PROGRESS} with registers untouched. See {@link ListOps} for the exact
+   * laziness, fuel, and safe-point contract.
+   */
+  public static int appendEvaluated(Fiber f, Object xs, Object ys,
+      Info infoCons, Info infoNil, Object nilCon) {
+    return ListOps.appendEvaluated(f, xs, ys, infoCons, infoNil, nilCon);
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.$wspan} fast path for the canonical
+   * {@code isDigit} predicate (Wave 28E Stage-3A): splits at most 64 already-evaluated
+   * digit cells, publishing the unboxed pair in {@code f.r[0]} (prefix) and {@code
+   * f.r[1]} (suffix, the original miss cell itself — its tail is never touched).
+   *
+   * <p>The polymorphic {@code $wspan} worker never scrutinizes {@code Char}, so a
+   * module doc may carry no {@code C#} entry and generated code passes null for {@code
+   * infoChar}. That null is resolved here against the link-published canonical
+   * descriptor ({@link ListOps#canonicalCharInfo}) before delegating: identity-equal to
+   * every genuine {@code C#} box of the same link, fail-closed to {@link
+   * ListOps#NO_PROGRESS} when {@code C#} was never linked. An explicitly passed
+   * descriptor is authoritative and used as-is. See {@link ListOps} for the exact
+   * laziness, fuel, and safe-point contract.
+   */
+  public static int wspanEvaluated(Fiber f, Object pred, Object xs,
+      Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
+    return ListOps.wspanEvaluated(f, pred, xs, infoCons, infoNil, nilCon,
+        infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+  }
 }
