@@ -5938,13 +5938,14 @@ public final class StreamFoldFusionPass implements JstgPass {
   // top-level {@code ConRhs(W8#, [0])} such as {@code Main.lvl49}).
   //
   // <p>Rewrite: emit a fresh top-level recursive worker
-  // {@code sff_pack_loop(mba :: UNLIFTED, idx :: INT, extras...)}
+  // {@code sff_pack_loop(addr :: ADDR, idx :: INT, extras...)}
   // computing the byte per index, writing it with
-  // {@code writeWord8Array#}, and recursing until {@code stop}; the
+  // {@code writeWord8OffAddr#}, and recursing until {@code stop}; the
   // call site becomes {@code newPinnedByteArray# n} /
   // {@code mutableByteArrayContents#} / worker-call prologue binding
-  // the pack triple. The worker threads only ints/words plus the
-  // buffer, so it lowers to {@code $jvmDirect}.
+  // the pack triple, with a trailing {@code touch#} keep-alive on the
+  // buffer (ADR 0019). The worker threads only addresses/ints/words,
+  // so it lowers to {@code $jvmDirect}.
 
   /** One matched pack-counted call site. */
   private record PackSite(Binder wsB, App prodApp, Ident prodTop, long start,
@@ -6633,10 +6634,16 @@ public final class StreamFoldFusionPass implements JstgPass {
   }
 
   /** Loop-construction context for one fused pack worker. */
-  private record PackLoop(Binder mbaW, Binder idxW, List<Binder> extraW,
+  private record PackLoop(Binder addrW, Binder idxW, List<Binder> extraW,
       Ident workerTop, long start, long stop, Ident voidId, Ident unitCon,
       Map<String, Rep> lanes, Set<String> liftedExtras,
-      Map<String, Bind> topBinds, Expr tailT) {}
+      Map<String, Bind> topBinds, Expr tailT, boolean eqSink) {}
+
+  /** Validated {@code bytestring-pack-eq-sink} consumer shape. */
+  private record EqSink(CaseE lenCase, OpE lenOp, boolean lenTriFirst,
+      Alt continueAlt, Ident otherAddr, Ident otherFp, Ident otherLen,
+      Bind j1Bind, String j1Key, Expr matchBranch,
+      Expr lenMismatch, Expr mismatch, Expr eqBranch) {}
 
   private static void packDebug(String stage, PackSite site) {
     if (Boolean.getBoolean("w28g.debug")) {
@@ -6676,7 +6683,7 @@ public final class StreamFoldFusionPass implements JstgPass {
       packDebug("build", site);
       return null;
     }
-    Binder mbaW = new Binder(packFresh("sff_pack_mba", s), List.of(Rep.UNLIFTED), false);
+    Binder addrW = new Binder(packFresh("sff_pack_addr_w", s), List.of(Rep.ADDR), false);
     Binder idxW = new Binder(packFresh("sff_pack_idx", s), List.of(Rep.INT), false);
     List<Binder> extraW = new ArrayList<>();
     for (Binder f : prod.extraF()) {
@@ -6724,7 +6731,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     Binder wildB = new Binder(packFresh("sff_pack_w", s), List.of(Rep.INT), false);
     Binder nextB = new Binder(packFresh("sff_pack_n", s), List.of(Rep.INT), false);
     List<Arg> recArgs = new ArrayList<>();
-    recArgs.add(new VarArg(mbaW.id()));
+    recArgs.add(new VarArg(addrW.id()));
     recArgs.add(new VarArg(nextB.id()));
     for (Binder w : extraW) {
       recArgs.add(new VarArg(w.id()));
@@ -6744,32 +6751,39 @@ public final class StreamFoldFusionPass implements JstgPass {
         List.of(
             new Alt("default", null, null, List.of(), stepCase),
             new Alt("lit", null, packIntLit(prod.stop()), List.of(),
-                new App(mbaW.id(), List.of()))));
+                new App(addrW.id(), List.of()))));
     List<Binder> loopExtras = new ArrayList<>(extraW);
     loopExtras.addAll(capW);
-    PackLoop loop = new PackLoop(mbaW, idxW, List.copyOf(loopExtras), workerTop,
+    PackLoop loop = new PackLoop(addrW, idxW, List.copyOf(loopExtras), workerTop,
         site.start(), prod.stop(), voidId, unitCon, lanes, liftedExtras,
-        s.topBinds, tailT);
+        s.topBinds, tailT, false);
     Expr loopBody = transformPackHead(headSub, loop, s);
     if (loopBody == null) {
       packDebug("build", site);
       return null;
     }
+    // Zero-allocation equality sink: try before the allocating prologue.
+    Expr eqSunk = tryBuildPackEqSink(ctx, site, prod, n, s, chainScope,
+        headSub, loop);
+    if (eqSunk != null) {
+      return eqSunk;
+    }
     List<Binder> workerArgs = new ArrayList<>();
-    workerArgs.add(mbaW);
+    workerArgs.add(addrW);
     workerArgs.add(idxW);
     workerArgs.addAll(extraW);
     workerArgs.addAll(capW);
     Closure workerCl = new Closure("reentrant", prod.prodCl().ccs(), List.of(),
-        List.copyOf(workerArgs), loopBody, List.of(Rep.UNLIFTED), false);
+        List.copyOf(workerArgs), loopBody, List.of(Rep.ADDR), false);
     // Call-site prologue.
     Binder mbaB = new Binder(packFresh("sff_pack_buf", s), List.of(Rep.UNLIFTED), false);
     Binder dummyB = new Binder(packFresh("sff_pack_s", s), List.of(Rep.UNLIFTED), false);
     Binder addrB = new Binder(packFresh("sff_pack_addr", s), List.of(Rep.ADDR), false);
-    Binder mbaDoneB = new Binder(packFresh("sff_pack_done", s), List.of(Rep.UNLIFTED), false);
+    Binder addrDoneB = new Binder(packFresh("sff_pack_done", s), List.of(Rep.ADDR), false);
+    Binder sTouchB = new Binder(packFresh("sff_pack_st", s), List.of(), false);
     Map<String, Arg> tsub = new LinkedHashMap<>();
-    tsub.put(site.tripleB().get(0).id().key(), new VarArg(addrB.id()));
-    tsub.put(site.tripleB().get(1).id().key(), new VarArg(mbaDoneB.id()));
+    tsub.put(site.tripleB().get(0).id().key(), new VarArg(addrDoneB.id()));
+    tsub.put(site.tripleB().get(1).id().key(), new VarArg(mbaB.id()));
     tsub.put(site.tripleB().get(2).id().key(), new LitArg(packIntLit(n)));
     Expr rhs2 = Substitution.apply(tsub, site.rhs());
     if (rhs2 == null) {
@@ -6777,15 +6791,20 @@ public final class StreamFoldFusionPass implements JstgPass {
       return null;
     }
     List<Arg> callArgs = new ArrayList<>();
-    callArgs.add(new VarArg(mbaB.id()));
+    callArgs.add(new VarArg(addrB.id()));
     callArgs.add(new LitArg(packIntLit(site.start())));
     callArgs.addAll(site.extraArgs());
     for (Ident cap : prod.capIds()) {
       callArgs.add(new VarArg(cap));
     }
-    Expr c3p = new CaseE(new App(workerTop, List.copyOf(callArgs)), mbaDoneB,
+    Expr c4p = new CaseE(
+        new OpE(packPrimop("touch#"),
+            List.of(new VarArg(mbaB.id()), new VarArg(voidId)), List.of(), null),
+        sTouchB, new AltType("multi", 0, null, null),
+        List.of(new Alt("data", unitCon, null, List.of(), rhs2)));
+    Expr c3p = new CaseE(new App(workerTop, List.copyOf(callArgs)), addrDoneB,
         new AltType("poly", 0, null, null),
-        List.of(new Alt("default", null, null, List.of(), rhs2)));
+        List.of(new Alt("default", null, null, List.of(), c4p)));
     Expr c2p = new CaseE(
         new OpE(packPrimop("mutableByteArrayContents#"),
             List.of(new VarArg(mbaB.id())), List.of(Rep.ADDR), null),
@@ -6800,6 +6819,491 @@ public final class StreamFoldFusionPass implements JstgPass {
     ctx.recordRewrite(NAME, "bytestring-pack-counted");
     s.pendingTop.add(new Bind(new Binder(workerTop, List.of(Rep.LIFTED), false), workerCl));
     return c1p;
+  }
+
+  /**
+   * Build the zero-allocation {@code bytestring-pack-eq-sink} worker +
+   * call-site prologue for a {@code BS.pack} triple consumed by GHC's
+   * inlined {@code (/=)} / {@code (==)} over
+   * {@code Data.ByteString.Internal.Type.$wcompareBytes}; null on refusal.
+   * The worker scans the other buffer with {@code indexWord8OffAddr#} and
+   * returns {@code 1#} when all {@code n} bytes match, {@code 0#} on the
+   * first mismatch. The call site keeps {@code otherFpContents} live with
+   * a trailing {@code touch#} (ADR 0019) while allocating nothing.
+   */
+  private Expr tryBuildPackEqSink(OptCtx ctx, PackSite site, PackProd prod, long n,
+      PackScope s, Map<String, Binder> chainScope, Expr headSub, PackLoop loop) {
+    EqSink m = matchEqSink(site, s, chainScope);
+    if (m == null || n < 1 || prod.stop() < site.start()) {
+      packDebug("eq-sink", site);
+      return null;
+    }
+    Binder otherAddrW =
+        new Binder(packFresh("sff_pack_oaddr_w", s), List.of(Rep.ADDR), false);
+    Binder wildB = new Binder(packFresh("sff_pack_w", s), List.of(Rep.INT), false);
+    Binder nextB = new Binder(packFresh("sff_pack_n", s), List.of(Rep.INT), false);
+    List<Arg> recArgs = new ArrayList<>();
+    recArgs.add(new VarArg(otherAddrW.id()));
+    recArgs.add(new VarArg(nextB.id()));
+    for (Binder w : loop.extraW()) {
+      recArgs.add(new VarArg(w.id()));
+    }
+    Expr stepCall = new App(loop.workerTop(), List.copyOf(recArgs));
+    Expr stepCase = new CaseE(
+        new OpE(packPrimop("+#"),
+            List.of(new VarArg(wildB.id()), new LitArg(packIntLit(1))),
+            List.of(Rep.INT), null),
+        nextB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), stepCall)));
+    Expr tailT = new CaseE(new App(loop.idxW().id(), List.of()), wildB,
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("default", null, null, List.of(), stepCase),
+            new Alt("lit", null, packIntLit(prod.stop()), List.of(),
+                new LitE(packIntLit(1)))));
+    PackLoop eqLoop = new PackLoop(otherAddrW, loop.idxW(), loop.extraW(),
+        loop.workerTop(), loop.start(), loop.stop(), loop.voidId(), loop.unitCon(),
+        loop.lanes(), loop.liftedExtras(), loop.topBinds(), tailT, true);
+    Expr loopBody = transformPackHead(headSub, eqLoop, s);
+    if (loopBody == null) {
+      packDebug("eq-sink", site);
+      return null;
+    }
+    List<Binder> workerArgs = new ArrayList<>();
+    workerArgs.add(otherAddrW);
+    workerArgs.add(loop.idxW());
+    workerArgs.addAll(loop.extraW());
+    Closure workerCl = new Closure("reentrant", prod.prodCl().ccs(), List.of(),
+        List.copyOf(workerArgs), loopBody, List.of(Rep.INT), false);
+    Binder eqResB = new Binder(packFresh("sff_pack_eq", s), List.of(Rep.INT), false);
+    Binder sTouchB = new Binder(packFresh("sff_pack_st", s), List.of(), false);
+    Binder eqWildB = new Binder(packFresh("sff_pack_ew", s), List.of(Rep.INT), false);
+    Expr innerEq = new CaseE(new App(eqResB.id(), List.of()), eqWildB,
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("default", null, null, List.of(), m.mismatch()),
+            new Alt("lit", null, packIntLit(1), List.of(), m.eqBranch())));
+    Expr touchCase = new CaseE(
+        new OpE(packPrimop("touch#"),
+            List.of(new VarArg(m.otherFp()), new VarArg(loop.voidId())),
+            List.of(), null),
+        sTouchB, new AltType("multi", 0, null, null),
+        List.of(new Alt("data", loop.unitCon(), null, List.of(), innerEq)));
+    List<Arg> callArgs = new ArrayList<>();
+    callArgs.add(new VarArg(m.otherAddr()));
+    callArgs.add(new LitArg(packIntLit(site.start())));
+    callArgs.addAll(site.extraArgs());
+    for (Ident cap : prod.capIds()) {
+      callArgs.add(new VarArg(cap));
+    }
+    Expr workerCall = new CaseE(new App(loop.workerTop(), List.copyOf(callArgs)),
+        eqResB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), touchCase)));
+    Expr j1let = new LetE(true, false, List.of(m.j1Bind()), workerCall);
+    List<Arg> newLenArgs = new ArrayList<>();
+    if (m.lenTriFirst()) {
+      newLenArgs.add(new VarArg(m.otherLen()));
+      newLenArgs.add(new LitArg(packIntLit(n)));
+    } else {
+      newLenArgs.add(new LitArg(packIntLit(n)));
+      newLenArgs.add(new VarArg(m.otherLen()));
+    }
+    OpE newLenOp = new OpE(m.lenOp().op(), List.copyOf(newLenArgs),
+        m.lenOp().resultReps(), m.lenOp().resultTycon());
+    List<Alt> lenAlts = new ArrayList<>();
+    for (Alt a : m.lenCase().alts()) {
+      if (a == m.continueAlt()) {
+        lenAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), j1let));
+      } else {
+        lenAlts.add(a);
+      }
+    }
+    Expr lenCheck = new CaseE(newLenOp, m.lenCase().binder(),
+        m.lenCase().altType(), List.copyOf(lenAlts));
+    ctx.recordRewrite(NAME, "bytestring-pack-counted");
+    ctx.recordRewrite(NAME, "bytestring-pack-eq-sink");
+    s.pendingTop.add(
+        new Bind(new Binder(loop.workerTop(), List.of(Rep.LIFTED), false), workerCl));
+    return lenCheck;
+  }
+
+  /**
+   * Validate the {@code bytestring-pack-eq-sink} consumer shape on
+   * {@code site.rhs()}: a {@code /=#} / {@code ==#} length check whose
+   * continue arm binds {@code $j1}, cases {@code eqAddr#}, then
+   * {@code PlainPtr}-wraps the packed buffer for a 6-argument
+   * {@code $wcompareBytes} call. Null on any mismatch (fail-closed).
+   */
+  private EqSink matchEqSink(PackSite site, PackScope s,
+      Map<String, Binder> chainScope) {
+    String addrTriK = site.tripleB().get(0).id().key();
+    String mbaTriK = site.tripleB().get(1).id().key();
+    String lenTriK = site.tripleB().get(2).id().key();
+    Expr rhs = stripPackTicks(site.rhs());
+    if (!(rhs instanceof CaseE cLen)) {
+      return null;
+    }
+    if (!(stripPackTicks(cLen.scrut()) instanceof OpE lenOp)) {
+      return null;
+    }
+    if (!"primop".equals(lenOp.op().k())) {
+      return null;
+    }
+    String lop = lenOp.op().name();
+    boolean isNe = "/=#".equals(lop);
+    boolean isEq = "==#".equals(lop);
+    if (!isNe && !isEq) {
+      return null;
+    }
+    if (lenOp.args().size() != 2) {
+      return null;
+    }
+    if (!(lenOp.args().get(0) instanceof VarArg lv0)
+        || !(lenOp.args().get(1) instanceof VarArg lv1)) {
+      return null;
+    }
+    String k0 = lv0.id().key();
+    String k1 = lv1.id().key();
+    Ident otherLenId;
+    boolean lenTriFirst;
+    if (k0.equals(lenTriK)) {
+      otherLenId = lv1.id();
+      lenTriFirst = true;
+    } else if (k1.equals(lenTriK)) {
+      otherLenId = lv0.id();
+      lenTriFirst = false;
+    } else {
+      return null;
+    }
+    if (!List.of(Rep.INT).equals(lenOp.resultReps())) {
+      return null;
+    }
+    if (!Rep.INT.equals(singleRep(cLen.binder()))) {
+      return null;
+    }
+    if (cLen.alts().size() != 2) {
+      return null;
+    }
+    Alt dflt = null;
+    Alt lit = null;
+    for (Alt a : cLen.alts()) {
+      if (isPackDefaultAlt(a)) {
+        dflt = a;
+      } else if ("lit".equals(a.c())) {
+        lit = a;
+      } else {
+        return null;
+      }
+    }
+    if (dflt == null || lit == null) {
+      return null;
+    }
+    if (!dflt.binders().isEmpty() || !lit.binders().isEmpty()) {
+      return null;
+    }
+    if (!isIntLit(lit.lit(), "int") || !"1".equals(lit.lit().value())) {
+      return null;
+    }
+    Alt continueAlt = isNe ? dflt : lit;
+    Expr lenMismatch = isNe ? lit.rhs() : dflt.rhs();
+    Expr contRhs = stripPackTicks(continueAlt.rhs());
+    if (!(contRhs instanceof LetE lJ)) {
+      return null;
+    }
+    if (!lJ.noEscape() || lJ.rec() || lJ.binds().size() != 1) {
+      return null;
+    }
+    Bind j1Bind = lJ.binds().get(0);
+    if (!(j1Bind.rhs() instanceof Closure j1cl)) {
+      return null;
+    }
+    if (!j1cl.args().isEmpty()) {
+      return null;
+    }
+    String j1Key = j1Bind.binder().id().key();
+    if (!List.of(Rep.LIFTED).equals(j1Bind.binder().reps())) {
+      return null;
+    }
+    Expr matchBranch = j1cl.body();
+    Expr eqRhs = stripPackTicks(lJ.body());
+    if (!(eqRhs instanceof CaseE cEq)) {
+      return null;
+    }
+    if (!(stripPackTicks(cEq.scrut()) instanceof OpE eqOp)) {
+      return null;
+    }
+    if (!"primop".equals(eqOp.op().k()) || !"eqAddr#".equals(eqOp.op().name())) {
+      return null;
+    }
+    if (eqOp.args().size() != 2) {
+      return null;
+    }
+    if (!(eqOp.args().get(0) instanceof VarArg ev0)
+        || !(eqOp.args().get(1) instanceof VarArg ev1)) {
+      return null;
+    }
+    String ek0 = ev0.id().key();
+    String ek1 = ev1.id().key();
+    Ident otherAddrId;
+    if (ek0.equals(addrTriK) && !ek1.equals(addrTriK)) {
+      otherAddrId = ev1.id();
+    } else if (ek1.equals(addrTriK) && !ek0.equals(addrTriK)) {
+      otherAddrId = ev0.id();
+    } else {
+      return null;
+    }
+    if (!List.of(Rep.INT).equals(eqOp.resultReps())) {
+      return null;
+    }
+    if (!Rep.INT.equals(singleRep(cEq.binder()))) {
+      return null;
+    }
+    if (cEq.alts().size() != 2) {
+      return null;
+    }
+    Alt eqDflt = null;
+    Alt eqLit = null;
+    for (Alt a : cEq.alts()) {
+      if (isPackDefaultAlt(a)) {
+        eqDflt = a;
+      } else if ("lit".equals(a.c())) {
+        eqLit = a;
+      } else {
+        return null;
+      }
+    }
+    if (eqDflt == null || eqLit == null) {
+      return null;
+    }
+    if (!eqDflt.binders().isEmpty() || !eqLit.binders().isEmpty()) {
+      return null;
+    }
+    if (!isIntLit(eqLit.lit(), "int") || !"1".equals(eqLit.lit().value())) {
+      return null;
+    }
+    Expr eqAddrTrue = eqLit.rhs();
+    if (!(eqAddrTrue instanceof App j1call) || !j1call.args().isEmpty()
+        || !j1call.fun().key().equals(j1Key)) {
+      return null;
+    }
+    Expr eqDefRhs = stripPackTicks(eqDflt.rhs());
+    if (!(eqDefRhs instanceof LetE lSat)) {
+      return null;
+    }
+    if (lSat.rec() || lSat.binds().size() != 1) {
+      return null;
+    }
+    Bind satBind = lSat.binds().get(0);
+    String satKey = satBind.binder().id().key();
+    if (!List.of(Rep.LIFTED).equals(satBind.binder().reps())) {
+      return null;
+    }
+    if (!(satBind.rhs() instanceof ConRhs satCr)) {
+      return null;
+    }
+    if (satCr.con() == null || !"PlainPtr".equals(satCr.con().name())) {
+      return null;
+    }
+    String satMod = satCr.con().module();
+    if (!"GHC.Internal.ForeignPtr".equals(satMod) && !"GHC.ForeignPtr".equals(satMod)) {
+      return null;
+    }
+    if (satCr.args().size() != 1) {
+      return null;
+    }
+    if (!(satCr.args().get(0) instanceof VarArg satRef)
+        || !satRef.id().key().equals(mbaTriK)) {
+      return null;
+    }
+    Expr cmpRhs = stripPackTicks(lSat.body());
+    if (!(cmpRhs instanceof CaseE cCmp)) {
+      return null;
+    }
+    if (!"alg".equals(cCmp.altType().t())) {
+      return null;
+    }
+    if (!List.of(Rep.LIFTED).equals(cCmp.binder().reps())) {
+      return null;
+    }
+    if (!(stripPackTicks(cCmp.scrut()) instanceof App cmpApp)) {
+      return null;
+    }
+    Ident cmpFun = cmpApp.fun();
+    if (!"Data.ByteString.Internal.Type".equals(cmpFun.module())
+        || !"$wcompareBytes".equals(cmpFun.name())) {
+      return null;
+    }
+    if (cmpApp.args().size() != 6) {
+      return null;
+    }
+    List<String> q = new ArrayList<>();
+    for (Arg a : cmpApp.args()) {
+      if (!(a instanceof VarArg v)) {
+        return null;
+      }
+      q.add(v.id().key());
+    }
+    External cmpExt =
+        s.doc.externals() == null ? null : s.doc.externals().get(cmpFun.key());
+    if (cmpExt == null || cmpExt.arity() != 6) {
+      return null;
+    }
+    Ident otherFpId;
+    if (q.get(3).equals(addrTriK) && q.get(4).equals(satKey)
+        && q.get(5).equals(lenTriK)) {
+      if (!q.get(0).equals(otherAddrId.key()) || !q.get(2).equals(otherLenId.key())) {
+        return null;
+      }
+      otherFpId = ((VarArg) cmpApp.args().get(1)).id();
+    } else if (q.get(0).equals(addrTriK) && q.get(1).equals(satKey)
+        && q.get(2).equals(lenTriK)) {
+      if (!q.get(3).equals(otherAddrId.key()) || !q.get(5).equals(otherLenId.key())) {
+        return null;
+      }
+      otherFpId = ((VarArg) cmpApp.args().get(4)).id();
+    } else {
+      return null;
+    }
+    Binder otherAddrB = chainScope.get(otherAddrId.key());
+    Binder otherFpB = chainScope.get(otherFpId.key());
+    Binder otherLenB = chainScope.get(otherLenId.key());
+    if (otherAddrB == null || !Rep.ADDR.equals(singleRep(otherAddrB))) {
+      return null;
+    }
+    if (otherFpB == null || !Rep.LIFTED.equals(singleRep(otherFpB))) {
+      return null;
+    }
+    if (otherLenB == null || !Rep.INT.equals(singleRep(otherLenB))) {
+      return null;
+    }
+    if (cCmp.alts().size() != 2) {
+      return null;
+    }
+    Alt cmpDflt = null;
+    Alt cmpEq = null;
+    for (Alt a : cCmp.alts()) {
+      if (isPackDefaultAlt(a)) {
+        cmpDflt = a;
+      } else if ("data".equals(a.c()) && a.con() != null
+          && "EQ".equals(a.con().name())) {
+        cmpEq = a;
+      } else {
+        return null;
+      }
+    }
+    if (cmpDflt == null || cmpEq == null) {
+      return null;
+    }
+    if (!cmpDflt.binders().isEmpty() || !cmpEq.binders().isEmpty()) {
+      return null;
+    }
+    Expr mismatch = cmpDflt.rhs();
+    Expr eqBranch = cmpEq.rhs();
+    if (!(eqBranch instanceof App eqCall) || !eqCall.args().isEmpty()
+        || !eqCall.fun().key().equals(j1Key)) {
+      return null;
+    }
+    Set<String> forbid = new HashSet<>(List.of(addrTriK, mbaTriK, lenTriK));
+    forbid.add(satKey);
+    if (countEqSinkRefs(matchBranch, forbid) != 0) {
+      return null;
+    }
+    for (Ident f : j1cl.free()) {
+      if (forbid.contains(f.key())) {
+        return null;
+      }
+    }
+    if (countEqSinkRefs(lenMismatch, forbid) != 0
+        || countEqSinkRefs(lenMismatch, Set.of(j1Key)) != 0) {
+      return null;
+    }
+    if (countEqSinkRefs(mismatch, forbid) != 0) {
+      return null;
+    }
+    if (countEqSinkRefs(eqBranch, forbid) != 0) {
+      return null;
+    }
+    if (countEqSinkRefs(eqAddrTrue, forbid) != 0) {
+      return null;
+    }
+    Set<String> triple = new HashSet<>(List.of(addrTriK, mbaTriK, lenTriK));
+    Set<String> intermed = new HashSet<>(List.of(
+        cLen.binder().id().key(), j1Key, cEq.binder().id().key(),
+        satKey, cCmp.binder().id().key()));
+    for (String k : intermed) {
+      if (triple.contains(k) || k.equals(otherAddrId.key())
+          || k.equals(otherFpId.key()) || k.equals(otherLenId.key())) {
+        return null;
+      }
+    }
+    return new EqSink(cLen, lenOp, lenTriFirst, continueAlt, otherAddrId,
+        otherFpId, otherLenId, j1Bind, j1Key, matchBranch, lenMismatch,
+        mismatch, eqBranch);
+  }
+
+  /** Count {@code VarArg} / {@code App.fun} / {@code Closure.free} key hits. */
+  private static int countEqSinkRefs(Expr e, Set<String> keys) {
+    if (e == null) {
+      return 0;
+    }
+    if (e instanceof App a) {
+      int n = keys.contains(a.fun().key()) ? 1 : 0;
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof ConE c) {
+      int n = 0;
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof OpE o) {
+      int n = 0;
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof CaseE c) {
+      int n = countEqSinkRefs(c.scrut(), keys);
+      for (Alt a : c.alts()) {
+        n += countEqSinkRefs(a.rhs(), keys);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 0;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            if (keys.contains(f.key())) {
+              n++;
+            }
+          }
+          n += countEqSinkRefs(cl.body(), keys);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+              n++;
+            }
+          }
+        }
+      }
+      return n + countEqSinkRefs(l.body(), keys);
+    }
+    if (e instanceof TickE t) {
+      return countEqSinkRefs(t.body(), keys);
+    }
+    return 0;
   }
 
   /** Value lane of a scalar scrutinee; null when the shape refuses. */
@@ -6909,14 +7413,17 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   /** Emit one written byte followed by the shared loop tail. */
   private Expr packEmitByte(Arg byteArg, PackLoop loop, PackScope s) {
+    if (loop.eqSink()) {
+      return packEmitEqByte(byteArg, loop, s);
+    }
     Arg offArg;
     Expr writeInner;
     Binder sB = new Binder(packFresh("sff_pack_t", s), List.of(), false);
     if (loop.start() == 0) {
       offArg = new VarArg(loop.idxW().id());
       writeInner = new CaseE(
-          new OpE(packPrimop("writeWord8Array#"),
-              List.of(new VarArg(loop.mbaW().id()), offArg, byteArg,
+          new OpE(packPrimop("writeWord8OffAddr#"),
+              List.of(new VarArg(loop.addrW().id()), offArg, byteArg,
                   new VarArg(loop.voidId())),
               List.of(), null),
           sB, new AltType("multi", 0, null, null),
@@ -6925,8 +7432,8 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Binder offB = new Binder(packFresh("sff_pack_off", s), List.of(Rep.INT), false);
     Expr writeCase = new CaseE(
-        new OpE(packPrimop("writeWord8Array#"),
-            List.of(new VarArg(loop.mbaW().id()), new VarArg(offB.id()), byteArg,
+        new OpE(packPrimop("writeWord8OffAddr#"),
+            List.of(new VarArg(loop.addrW().id()), new VarArg(offB.id()), byteArg,
                 new VarArg(loop.voidId())),
             List.of(), null),
         sB, new AltType("multi", 0, null, null),
@@ -6938,6 +7445,62 @@ public final class StreamFoldFusionPass implements JstgPass {
             List.of(Rep.INT), null),
         offB, new AltType("prim", 0, null, Rep.INT),
         List.of(new Alt("default", null, null, List.of(), writeCase)));
+  }
+
+  /**
+   * Emit one equality-check byte for the {@code bytestring-pack-eq-sink}
+   * worker: read the expected byte from the other buffer with
+   * {@code indexWord8OffAddr#}, widen both sides with
+   * {@code word8ToWord#}, compare with {@code eqWord#} ({@code 1} continues
+   * to the shared loop tail, {@code 0} returns boolean false), and return
+   * boolean true when the index reaches {@code stop}.
+   */
+  private Expr packEmitEqByte(Arg byteArg, PackLoop loop, PackScope s) {
+    Binder expB = new Binder(packFresh("sff_pack_e", s), List.of(Rep.WORD8), false);
+    Binder wExpB = new Binder(packFresh("sff_pack_we", s), List.of(Rep.WORD), false);
+    Binder wGotB = new Binder(packFresh("sff_pack_wg", s), List.of(Rep.WORD), false);
+    Binder eqB = new Binder(packFresh("sff_pack_q", s), List.of(Rep.INT), false);
+    Expr eqCase = new CaseE(
+        new OpE(packPrimop("eqWord#"),
+            List.of(new VarArg(wExpB.id()), new VarArg(wGotB.id())),
+            List.of(Rep.INT), null),
+        eqB, new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, packIntLit(0), List.of(), new LitE(packIntLit(0))),
+            new Alt("default", null, null, List.of(), loop.tailT())));
+    Expr gotCase = new CaseE(
+        new OpE(packPrimop("word8ToWord#"), List.of(byteArg),
+            List.of(Rep.WORD), null),
+        wGotB, new AltType("prim", 0, null, Rep.WORD),
+        List.of(new Alt("default", null, null, List.of(), eqCase)));
+    Expr expCase = new CaseE(
+        new OpE(packPrimop("word8ToWord#"),
+            List.of(new VarArg(expB.id())), List.of(Rep.WORD), null),
+        wExpB, new AltType("prim", 0, null, Rep.WORD),
+        List.of(new Alt("default", null, null, List.of(), gotCase)));
+    if (loop.start() == 0) {
+      return new CaseE(
+          new OpE(packPrimop("indexWord8OffAddr#"),
+              List.of(new VarArg(loop.addrW().id()),
+                  new VarArg(loop.idxW().id())),
+              List.of(Rep.WORD8), null),
+          expB, new AltType("prim", 0, null, Rep.WORD8),
+          List.of(new Alt("default", null, null, List.of(), expCase)));
+    }
+    Binder offB = new Binder(packFresh("sff_pack_off", s), List.of(Rep.INT), false);
+    Expr readCase = new CaseE(
+        new OpE(packPrimop("indexWord8OffAddr#"),
+            List.of(new VarArg(loop.addrW().id()), new VarArg(offB.id())),
+            List.of(Rep.WORD8), null),
+        expB, new AltType("prim", 0, null, Rep.WORD8),
+        List.of(new Alt("default", null, null, List.of(), expCase)));
+    return new CaseE(
+        new OpE(packPrimop("-#"),
+            List.of(new VarArg(loop.idxW().id()),
+                new LitArg(packIntLit(loop.start()))),
+            List.of(Rep.INT), null),
+        offB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), readCase)));
   }
 
   /**
