@@ -1059,7 +1059,9 @@ public final class Wave28ES3AListIntrinsicCheck {
             x.infoNil, x.nilCon)
             == NO_PROGRESS
             && "sentinel-r0".equals(f.r[0]) && f.fuel == 0);
-    // "" ++ ys reuses ys with zero allocation.
+    // "" ++ ys reuses evaluated WHNF ys with zero allocation, unwraps indirections,
+    // and refuses unevaluated Thunk ys so STG enters ys to WHNF instead of publishing
+    // a Thunk in f.r[0] under Abi.RETURN.
     f = freshFiber(s);
     Object ys = str(x, "ab");
     long before = f.allocCounter.get();
@@ -1067,6 +1069,22 @@ public final class Wave28ES3AListIntrinsicCheck {
         x.infoNil, x.nilCon);
     check("append-nil", st == DONE && f.r[0] == ys && f.fuel == 100000L - 1
         && before == f.allocCounter.get(), "st=" + st);
+    f = freshFiber(s);
+    Thunk nilLazyYs = freshThunk("s3a-append-nil-lazyys");
+    before = f.allocCounter.get();
+    st = ghcjvm.rts.ThreadObserveOps.appendEvaluated(f, x.nilCon, nilLazyYs, x.infoCons,
+        x.infoNil, x.nilCon);
+    check("append-nil-lazy-ys-refuses", st == NO_PROGRESS && "sentinel-r0".equals(f.r[0])
+        && nilLazyYs.stateAcquire() == Thunk.UNEVALUATED && f.fuel == 100000L
+        && before == f.allocCounter.get(), "st=" + st);
+    f = freshFiber(s);
+    Thunk nilIndirYs = freshThunk("s3a-append-nil-indirys");
+    nilIndirYs.publish(ys);
+    before = f.allocCounter.get();
+    st = ghcjvm.rts.ThreadObserveOps.appendEvaluated(f, x.nilCon, nilIndirYs, x.infoCons,
+        x.infoNil, x.nilCon);
+    check("append-nil-indirection-ys-unwraps", st == DONE && f.r[0] == ys
+        && f.fuel == 100000L - 1 && before == f.allocCounter.get(), "st=" + st);
     // "5" ++ [] reuses the input cell with zero allocation.
     f = freshFiber(s);
     Object xs5 = str(x, "5");

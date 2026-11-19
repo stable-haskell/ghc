@@ -446,8 +446,15 @@ final class ListOps {
       return NO_PROGRESS;
     }
     if (isNil(cell0, infoNil, nilCon)) {
+      Object ysVal = unwrapIndirection(ys);
+      if (!(ysVal instanceof Con) && !(ysVal instanceof Pap)) {
+        // [] ++ ys returns ys as the WHNF result of (++): an unevaluated Thunk must
+        // fall through so STG enters ys on the explicit stack instead of publishing a
+        // non-WHNF closure in f.r[0] under Abi.RETURN.
+        return NO_PROGRESS;
+      }
       f.fuel--;
-      f.r[0] = ys;
+      f.r[0] = ysVal;
       return DONE;
     }
     Con.R2 cons0 = asCons(cell0, infoCons);

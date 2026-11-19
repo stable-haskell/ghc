@@ -131,9 +131,17 @@ final class JvmDirectWorkerLowering {
     return JvmDirectSupport.enabled();
   }
 
-  /** Current per-speculation depth bound (clamped to at least 1). */
+  /** Current per-speculation depth bound emitted at bridge entries (clamped to at least 1). */
   static int maxDepth() {
-    return JvmDirectSupport.maxDepth();
+    String raw = System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY);
+    if (raw != null) {
+      try {
+        return Math.max(1, Integer.parseInt(raw));
+      } catch (NumberFormatException ignored) {
+        return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
+      }
+    }
+    return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
   }
 
   /** Verdict for one same-module top-level {@code FUNCTION} closure. */
