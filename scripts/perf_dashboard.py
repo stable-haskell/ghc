@@ -454,9 +454,12 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`tail-sum:integer-tail` `0.10x`, 10 cells `<1.0x`)."
     ),
     "wave-33": (
-        "Graal Partial Escape Analysis + opt-in Valhalla `value class` "
-        "flattened `Con`/`Pap` carriers & contiguous arrays + Leyden Tier-4 "
-        "`-XX:AOTCache` code/profile pre-warming."
+        "Wave 28F/29G 32-step foreign join tiles (`unsafe-downcall` `-67.6%`, "
+        "`foreignptr-finalize` `-61.5%`), 2-chunk show tile (`bignum:show` `-33.5%`), "
+        "& `$jvmDirect` `ThreadId#` + Wave 33A/33B `Thunk.enterForCaseReturn`, "
+        "wide-loop `$direct` admission (`word-bitops:wrapper` `-83.4%` to `0.85x`), "
+        "local-thunk `smallFrame`, indy void apply & compact flat-`Pap` PIC "
+        "(`opaque-pap` `-49.2%`, `fusion` `-48.7%` to `1.05x`, 11 cells `<1.0x`)."
     ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
