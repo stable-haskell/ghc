@@ -1148,6 +1148,97 @@ public final class Wave28ECharBuilderSinkCheck {
     gate3TopLevelTailAndShadowing(pre);
     gate3IntercalateMismatchSep(pre);
     gate3LetNoEscapeJoinSink(pre);
+    gate3MultiCharTakeEqPrefix(pre);
+  }
+
+  // Regression for NoFib real/cacheprof (Main.go8#0): multi-char (>= 2) static
+  // take-eq-prefix must bind outer-to-inner rest variables in order (never
+  // scrutinizing an inner-bound w28_r before its binding CaseE) and must join
+  // compound miss expressions through a single Bool CaseE rather than pasting
+  // duplicate binders across 3*k default arms.
+  private static void gate3MultiCharTakeEqPrefix(Doc pre) throws Exception {
+    Ident len = topMain("w28eLen");
+    Ctx cx = ctxFor(pre, len);
+    Ident unsafeTake = findExt(pre, "$wunsafeTake", 2).id();
+    Ident eqString = findExt(pre, "eqString", 2).id();
+    Ident trueCon = findCon(pre, "True", 0).id();
+    Ident falseCon = findCon(pre, "False", 0).id();
+    Ident boolTy = findTycon(pre, "Bool");
+    AltType algBool = new AltType("alg", 0, boolTy, null);
+
+    Ident needleStr = new Ident(
+        "{\"entity\":\"string\",\"module\":\"Main\",\"name\":\"w28eAbcStr\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "string", "main", "Main", "v", "w28eAbcStr", null, -1);
+    StringItem needleItem = new StringItem(
+        new Binder(needleStr, List.of(Rep.ADDR), false), new byte[]{'a', 'b', 'c'});
+    Ident needleCaf = topMain("w28eAbcCaf");
+    Bind needleB = new Bind(new Binder(needleCaf, LIFTED1, false),
+        new Closure("updatable", "caf", List.of(), List.of(),
+            new App(cx.unpack1(), List.of(new VarArg(needleStr))), LIFTED1, false));
+
+    Ident s = lid("w28ePfxS");
+    Ident hitV = lid("w28ePfxHit");
+    Ident missBase = lid("w28ePfxMissBase");
+    Ident p1 = lid("w28ePfxP1");
+    Ident b1 = lid("w28ePfxB1");
+    Ident p2 = lid("w28ePfxP2");
+    Ident b2 = lid("w28ePfxB2");
+    Ident mTmp = lid("w28ePfxMTmp");
+
+    // Site 1: trivial miss (App) over 3-char needle "abc".
+    Expr site1 = new CaseE(
+        new App(unsafeTake, List.of(new LitArg(intLit("3")), new VarArg(s))),
+        new Binder(p1, LIFTED1, false), cx.algList(),
+        List.of(new Alt("default", null, null, List.of(),
+            new CaseE(new App(eqString, List.of(new VarArg(p1), new VarArg(needleCaf))),
+                new Binder(b1, LIFTED1, false), algBool,
+                List.of(
+                    new Alt("data", trueCon, null, List.of(), new App(hitV, List.of())),
+                    new Alt("data", falseCon, null, List.of(), new App(missBase, List.of())))))));
+
+    // Site 2: compound miss (CaseE with local binder mTmp) over 3-char needle "abc".
+    Expr compoundMiss = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(missBase), new LitArg(intLit("7"))), INT1, null),
+        new Binder(mTmp, INT1, false), primAlt(),
+        List.of(new Alt("default", null, null, List.of(), new App(mTmp, List.of()))));
+    Expr site2 = new CaseE(
+        new App(unsafeTake, List.of(new LitArg(intLit("3")), new VarArg(s))),
+        new Binder(p2, LIFTED1, false), cx.algList(),
+        List.of(new Alt("default", null, null, List.of(),
+            new CaseE(new App(eqString, List.of(new VarArg(p2), new VarArg(needleCaf))),
+                new Binder(b2, LIFTED1, false), algBool,
+                List.of(
+                    new Alt("data", trueCon, null, List.of(), site1),
+                    new Alt("data", falseCon, null, List.of(), compoundMiss))))));
+
+    Bind fnB = new Bind(new Binder(topMain("w28eMultiPfx"), INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(s, LIFTED1, false), new Binder(hitV, INT1, false),
+                new Binder(missBase, INT1, false)),
+            site2, INT1, false));
+
+    Doc base = minimalDoc(pre, List.of(lenBind(cx)), List.of(needleB, fnB));
+    List<Item> items = new ArrayList<>();
+    items.add(needleItem);
+    items.addAll(base.bindings());
+    Doc doc = new Doc(base.unit(), base.module(), base.requires(), List.copyOf(items),
+        base.constructors(), base.tycons(), base.externals(), base.iface());
+
+    OptCtx ctx = new OptCtx(true, 4);
+    Doc out;
+    try {
+      JstgVerify.verify(doc);
+      ok("w28e.multipfx-verify");
+      out = JstgOpt.runPasses(doc,
+          List.of(JstgOpt.forName("char-builder-sink")), ctx);
+      JstgVerify.verify(out);
+      ok("w28e.multipfx-post-verify");
+    } catch (Exception e) {
+      fail("w28e.multipfx-opt", String.valueOf(e));
+      return;
+    }
+    roundTrip("w28e.multipfx-post", out);
+    check(counterOf(ctx, "take-eq-prefix") == 2, "w28e.multipfx-both-sites-rewritten");
   }
 
   // Regression for NoFib real/grep: a builder body containing a recursive

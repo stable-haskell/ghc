@@ -4029,7 +4029,18 @@ public final class CharBuilderSinkPass implements JstgPass {
         return null;
       }
       ctx.recordRewrite(NAME, "take-eq-prefix");
-      return buildPrefixMatch(s.id(), needle, hit, miss);
+      boolean missTrivial =
+          miss instanceof App || miss instanceof ConE || miss instanceof LitE;
+      if (missTrivial) {
+        return buildPrefixMatch(s.id(), needle, hit, miss);
+      }
+      if (conTrue == null || conFalse == null) {
+        return null;
+      }
+      Expr boolExpr = buildPrefixMatch(s.id(), needle,
+          new ConE(conTrue, List.of(), List.of()),
+          new ConE(conFalse, List.of(), List.of()));
+      return new CaseE(boolExpr, inner.binder(), inner.altType(), inner.alts());
     }
     // Dynamic path: the needle or the take length (or both) is computed at
     // run time, so no inline unrolling applies. Synthesize the shared
@@ -4218,12 +4229,16 @@ public final class CharBuilderSinkPass implements JstgPass {
    * {@code miss} on any mismatch or short spine. Zero allocation.
    */
   private Expr buildPrefixMatch(Ident s, byte[] needle, Expr hit, Expr miss) {
+    Ident[] rests = new Ident[needle.length + 1];
+    rests[0] = s;
+    for (int i = 1; i <= needle.length; i++) {
+      rests[i] = freshLocal("w28_r");
+    }
     Expr out = hit;
-    Ident rest = s;
     for (int i = needle.length - 1; i >= 0; i--) {
       int b = needle[i] & 0xFF;
       Ident ci = freshLocal("w28_c");
-      Ident ri = freshLocal("w28_r");
+      Ident ri = rests[i + 1];
       Ident hi = freshLocal("w28_h");
       Ident ow = freshLocal("w28_ow");
       Ident cw = freshLocal("w28_cw");
@@ -4242,7 +4257,7 @@ public final class CharBuilderSinkPass implements JstgPass {
               new Alt("data", conCharU, null,
                   List.of(new Binder(hi, List.of(Rep.WORD), false)), ordCase),
               new Alt("default", null, null, List.of(), miss)));
-      out = new CaseE(new App(rest, List.of()),
+      out = new CaseE(new App(rests[i], List.of()),
           new Binder(sw, List.of(Rep.LIFTED), false),
           algAlt(tyList),
           List.of(
@@ -4251,7 +4266,6 @@ public final class CharBuilderSinkPass implements JstgPass {
                       new Binder(ri, List.of(Rep.LIFTED), false)),
                   charCase),
               new Alt("default", null, null, List.of(), miss)));
-      rest = ri;
     }
     return out;
   }
