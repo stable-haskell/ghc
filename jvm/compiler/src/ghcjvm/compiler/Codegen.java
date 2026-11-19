@@ -3477,7 +3477,12 @@ final class Codegen {
         throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
       }
       owner = b.owner;
-      clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+      // Wave 33D: THUNK bodies are public final so MethodHandles.publicLookup()
+      // can bind them directly (ApplyBootstrap's unevaluated-thunk PIC target).
+      clb.withMethodBody("b" + b.label, MT_BLOCK,
+          (b.kind == Abi.THUNK ? (ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL)
+              : ClassFile.ACC_PRIVATE),
+          b.body);
       b.bodyEmitted = true;
     }
     // W11-1 scalar entries: emitted after the fixpoint above so every b<N>
@@ -3507,7 +3512,11 @@ final class Codegen {
       } else if (!b.bodyEmitted) {
         b.bodyEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+        // Wave 33D: THUNK bodies are public final (see above).
+        clb.withMethodBody("b" + b.label, MT_BLOCK,
+            (b.kind == Abi.THUNK ? (ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL)
+                : ClassFile.ACC_PRIVATE),
+            b.body);
       }
     }
     // Wave 22B Gate-2: in-class static $sdirect forwarders (one per emitted
@@ -7394,7 +7403,11 @@ final class Codegen {
       if (b.body != null && !b.bodyEmitted) {
         b.bodyEmitted = true;
         owner = b.owner;
-        clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+        // Wave 33D: THUNK bodies are public final (see above).
+        clb.withMethodBody("b" + b.label, MT_BLOCK,
+            (b.kind == Abi.THUNK ? (ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL)
+                : ClassFile.ACC_PRIVATE),
+            b.body);
       }
     }
   }
@@ -13979,6 +13992,26 @@ final class Codegen {
   }
 
   /**
+   * Wave 33D: cold-fallback direct import call (mirrors {@link #callCold}).
+   * Runs the direct import call with the fallback flag held, so the
+   * synchronously registered return block (and every descendant block
+   * created when its deferred body later runs) never re-forks.
+   */
+  private void directImportCallCold(Ident f, Closure callee, List<Val> vals, Cont k, Method m)
+      throws Failure {
+    boolean prevFallback = m.inCallSiteFallback;
+    boolean prevInline = m.inlineReturnOk;
+    m.inCallSiteFallback = true;
+    m.inlineReturnOk = false;
+    try {
+      directImportCall(f, callee, vals, k, m);
+    } finally {
+      m.inCallSiteFallback = prevFallback;
+      m.inlineReturnOk = prevInline;
+    }
+  }
+
+  /**
    * Wave 32D follow-up: mark an already-registered cold bounce return
    * block so its deferred body (which has not executed yet) never
    * re-forks after its continuation was inlined into the hot method.
@@ -14199,6 +14232,24 @@ final class Codegen {
   }
 
   /**
+   * Wave 33D: unary {@code Integer -> Integer} opcodes for {@link
+   * #emitIntegerCallSite} (negate/abs/signum). Local to Codegen: the shared
+   * operator tables in {@link IntegerCallSiteIntrinsic} stay untouched.
+   */
+  private static int integerUnaryOp(String name) {
+    if ("integerNegate".equals(name)) {
+      return 0;
+    }
+    if ("integerAbs".equals(name)) {
+      return 1;
+    }
+    if ("integerSignum".equals(name)) {
+      return 2;
+    }
+    return -1;
+  }
+
+  /**
    * Wave 32C Pillar 3: saturated known-external {@code
    * ghc-internal:GHC.Internal.Bignum.Integer} call sites with an inline
    * {@code IS} fast path. Binary {@code IS -> IS -> IS} operators compute
@@ -14227,7 +14278,8 @@ final class Codegen {
     int frm = bin < 0 ? IntegerCallSiteIntrinsic.fromOp(f.name()) : -1;
     int cmp = bin < 0 && frm < 0 ? IntegerCallSiteIntrinsic.cmpOp(f.name()) : -1;
     int cnv = bin < 0 && frm < 0 && cmp < 0 ? IntegerCallSiteIntrinsic.toWordOp(f.name()) : -1;
-    if (bin < 0 && frm < 0 && cmp < 0 && cnv < 0) {
+    int una = bin < 0 && frm < 0 && cmp < 0 && cnv < 0 ? integerUnaryOp(f.name()) : -1;
+    if (bin < 0 && frm < 0 && cmp < 0 && cnv < 0 && una < 0) {
       return false;
     }
     if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(f)) {
@@ -14258,12 +14310,22 @@ final class Codegen {
     boolean binary = bin >= 0;
     boolean compare = cmp >= 0;
     boolean convert = cnv >= 0;
+    boolean unary = una >= 0;
     int arity = binary || compare ? 2 : 1;
     if (top.arity() != arity || callee.args().size() != arity || vals.size() != arity) {
       return false;
     }
     for (Binder a : callee.args()) {
-      if (a.reps().size() != 1 || a.reps().get(0).kind() != Rep.Kind.LIFTED) {
+      // Wave 33D: the unboxed constructions take unboxed formals
+      // (integerFromInt# takes Int#, integerFromWord# takes Word#); every
+      // other admitted shape (including the unary family) takes LIFTED.
+      Rep.Kind want = Rep.Kind.LIFTED;
+      if (frm == IntegerCallSiteIntrinsic.FROM_INT_SHARP) {
+        want = Rep.Kind.INT;
+      } else if (frm == IntegerCallSiteIntrinsic.FROM_WORD) {
+        want = Rep.Kind.WORD;
+      }
+      if (a.reps().size() != 1 || a.reps().get(0).kind() != want) {
         return false;
       }
     }
@@ -14274,7 +14336,7 @@ final class Codegen {
           results.add(r);
         }
       }
-      if (binary || frm >= 0) {
+      if (binary || unary || frm >= 0) {
         if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
           return false;
         }
@@ -14289,7 +14351,7 @@ final class Codegen {
       }
     }
     for (Val v : vals) {
-      if (binary || compare || convert || frm == IntegerCallSiteIntrinsic.FROM_INT) {
+      if (binary || compare || convert || unary || frm == IntegerCallSiteIntrinsic.FROM_INT) {
         if (!v.ref() || v.local() == null) {
           return false;
         }
@@ -14318,7 +14380,7 @@ final class Codegen {
     cb.astore(infoIS.slot());
     Local outRef = null;
     Local outWord = null;
-    if (binary || frm >= 0) {
+    if (binary || unary || frm >= 0) {
       outRef = m.alloc(true);
     } else {
       outWord = m.alloc(false);
@@ -14450,12 +14512,81 @@ final class Codegen {
       cb.lload(ta.slot());
       cb.lstore(outWord.slot());
       deliver(List.of(new Val(outWord, null)), k, m);
+    } else if (unary) {
+      // Wave 33D: LIFTED -> LIFTED unary family with IS result. Negate and
+      // abs bail to slow on the Long.MIN_VALUE overflow pair; signum folds
+      // to -1/0/1 with no fallback.
+      Local xa = vals.get(0).local();
+      Local ta = m.alloc(false);
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
+      Local r = m.alloc(false);
+      if (una == 2) {
+        Label neg = cb.newLabel();
+        Label pos = cb.newLabel();
+        Label sdone = cb.newLabel();
+        cb.lload(ta.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(neg);
+        // The iflt above consumed the comparison: reload before testing
+        // greater-than (an immediate ifgt would read an empty stack).
+        cb.lload(ta.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifgt(pos);
+        cb.lconst_0();
+        cb.lstore(r.slot());
+        cb.goto_(sdone);
+        cb.labelBinding(neg);
+        cb.ldc(-1L);
+        cb.lstore(r.slot());
+        cb.goto_(sdone);
+        cb.labelBinding(pos);
+        cb.lconst_1();
+        cb.lstore(r.slot());
+        cb.labelBinding(sdone);
+      } else {
+        cb.lload(ta.slot());
+        cb.ldc(Long.MIN_VALUE);
+        cb.lcmp();
+        cb.ifeq(slow);
+        if (una == 0) {
+          cb.lload(ta.slot());
+          cb.lneg();
+          cb.lstore(r.slot());
+        } else {
+          Label nonNeg = cb.newLabel();
+          Label adone = cb.newLabel();
+          cb.lload(ta.slot());
+          cb.lconst_0();
+          cb.lcmp();
+          cb.ifge(nonNeg);
+          cb.lload(ta.slot());
+          cb.lneg();
+          cb.lstore(r.slot());
+          cb.goto_(adone);
+          cb.labelBinding(nonNeg);
+          cb.lload(ta.slot());
+          cb.lstore(r.slot());
+          cb.labelBinding(adone);
+        }
+      }
+      emitBoxISCall(cb, r, outRef, infoIS, m);
+      m.knownWhnf.add(outRef);
+      deliver(List.of(new Val(outRef, null)), k, m);
     } else {
       Val arg = vals.get(0);
       Local r = m.alloc(false);
       if (frm == IntegerCallSiteIntrinsic.FROM_INT_SHARP) {
+        // Wave 33D: infallible construction, no slow edge: box and deliver,
+        // then return without binding the unreachable slow label (a dead
+        // slow label leaves Throwable frames Loader.check rejects).
         load(arg, cb);
         cb.lstore(r.slot());
+        emitBoxISCall(cb, r, outRef, infoIS, m);
+        m.knownWhnf.add(outRef);
+        deliver(List.of(new Val(outRef, null)), k, m);
+        return true;
       } else if (frm == IntegerCallSiteIntrinsic.FROM_WORD) {
         load(arg, cb);
         cb.lstore(r.slot());
@@ -14480,7 +14611,15 @@ final class Codegen {
       cb.ldc(Abi.CONTINUE);
       cb.ireturn();
     } else {
-      callCold(vals, importLoad(f, callee), k, m);
+      // Wave 33D: the carry-overflow IP-shaped slow path (wordWidth = 2^64)
+      // lands here 100% of the time, so run it as a direct import call when
+      // the budget and lane shapes allow, under the fallback flag (see
+      // directImportCallCold); otherwise keep the bouncing cold call.
+      if (directCallBudgetOk(callee, vals, k, m) && importDirectShapeOk(vals)) {
+        directImportCallCold(f, callee, vals, k, m);
+      } else {
+        callCold(vals, importLoad(f, callee), k, m);
+      }
     }
     return true;
   }
@@ -15155,6 +15294,12 @@ final class Codegen {
         cb.lconst_0();
         cb.lcmp();
         cb.iflt(neg);
+        // Wave 33D: the iflt above consumed the comparison result: reload
+        // before testing greater-than (an immediate ifgt would read an
+        // empty operand stack).
+        cb.lload(t.slot());
+        cb.lconst_0();
+        cb.lcmp();
         cb.ifgt(pos);
         cb.lconst_0();
         cb.lstore(r.slot());
@@ -15206,6 +15351,15 @@ final class Codegen {
       Local r = m.alloc(false);
       load(dv, cb);
       cb.lstore(r.slot());
+      if ("integerFromWord#".equals(name)) {
+        // Wave 33D: a negative payload is an IP-shaped value, not IS:
+        // re-check the sign at emission (the entry guard already proved it,
+        // but the fallback join must stay reachable for the verifier).
+        cb.lload(r.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.iflt(fallback);
+      }
       emitBoxISCall(cb, r, out, infoIS, m);
       return;
     }

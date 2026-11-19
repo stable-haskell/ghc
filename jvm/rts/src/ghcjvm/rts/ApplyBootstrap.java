@@ -136,6 +136,29 @@ public final class ApplyBootstrap {
       Fiber.class, Object.class, long.class);
 
   /**
+   * Wave 33D: link-time method types of the unevaluated-thunk guards and
+   * targets. The guard proves {@code target instanceof Thunk} with the
+   * cached {@code Info}; the target re-forces (or reuses) the evaluation
+   * and enters the saturated direct entry, exactly like the sibling {@code
+   * direct*} methods.
+   */
+  private static final MethodType MT_THUNK_TEST_REF = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, Info.class);
+  private static final MethodType MT_THUNK_TARGET_REF = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, Info.class, MethodHandle.class, Info.class,
+      int.class, int.class, MethodHandle.class);
+  private static final MethodType MT_THUNK_TEST_WORD = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, Info.class);
+  private static final MethodType MT_THUNK_TARGET_WORD = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, Info.class, MethodHandle.class, Info.class,
+      int.class, int.class, MethodHandle.class);
+  private static final MethodType MT_THUNK_TEST_VOID = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Info.class);
+  private static final MethodType MT_THUNK_TARGET_VOID = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Info.class, MethodHandle.class, Info.class,
+      int.class, int.class, MethodHandle.class);
+
+  /**
    * W16-2: per-PIC-site state registry for test seams. Weak keys so a
    * collected call site never survives through this map; values are the
    * site's own state (alive exactly while the site is reachable).
@@ -305,11 +328,22 @@ public final class ApplyBootstrap {
     }
   }
 
+  /**
+   * Wave 33D: one cached unevaluated-thunk shape: the thunk's own {@link
+   * Info} plus the guard/target pair that forces it once and enters the
+   * settled Pap's bound direct entry. Held separately from {@link
+   * Pic#entries} so unevaluated-thunk specialization never pollutes the
+   * settled-Pap PIC the Wave 30E legs assert stays empty.
+   */
+  private record ThunkEntry(Info thunkInfo, MethodHandle test, MethodHandle target) {}
+
   /** Per-site PIC state; mutated only under its own monitor. */
   private abstract static sealed class Pic
       permits VoidPic, RefPic, WordPic, RRPic, RWPic, WRPic, WWPic, RVPic, WVPic {
     final MutableCallSite site;
     final List<Entry> entries = new ArrayList<>();
+    /** Wave 33D: the linked unevaluated-thunk specialization, if any. */
+    ThunkEntry thunkEntry;
     boolean megamorphic;
     /** The state-bound fallback; the guard chain tail until megamorphic. */
     MethodHandle fallback;
@@ -1949,6 +1983,504 @@ public final class ApplyBootstrap {
     return st;
   }
 
+  // --------------------------------------- Wave 33D unevaluated-thunk targets
+  //
+  // When every call allocates a FRESH unevaluated updating Thunk (never the
+  // same Pap twice), the Pap PIC can never hit and the site spins on
+  // fallback forever. The specialization below caches the thunk's own Info:
+  // the guard proves the target is still that unevaluated shape, the target
+  // forces it once (or reuses the settled value) and enters the settled
+  // Pap's bound direct entry, exactly like the sibling direct* methods
+  // (same BLOCK/grant discipline, same register clearing and fuel).
+  //
+  // The guard's Info comparison is exact: a thunk that already settled to
+  // a Pap misses here (the guardPap-based Pap guards serve it) and an
+  // evaluated thunk takes the normal path, so memoization and
+  // single-evaluation stay with the thunk protocol, never the PIC.
+
+  /**
+   * Resolve the bound block handle for a compiled thunk body: the public
+   * final {@code b<label>(Fiber)} method Codegen emits for THUNK blocks.
+   * Returns null for hand-written RTS Code subclasses (synthetic tests have
+   * no such method), which keeps those paths on the exact legacy fallback.
+   */
+  private static MethodHandle resolveThunkBlockHandle(Info thunkInfo) {
+    if (thunkInfo == null || thunkInfo.kind != Abi.THUNK || thunkInfo.code == null) {
+      return null;
+    }
+    try {
+      return MethodHandles.publicLookup()
+          .findVirtual(thunkInfo.code.getClass(), "b" + thunkInfo.label,
+              MethodType.methodType(int.class, Fiber.class))
+          .bindTo(thunkInfo.code);
+    } catch (NoSuchMethodException | IllegalAccessException ex) {
+      return null;
+    }
+  }
+
+  /**
+   * The bound {@code $direct} entry for a saturated lane image, or null
+   * when the callee exposes no exact-typed entry (same eligibility the
+   * sibling {@code direct*} guard targets use: identity plus the exact
+   * {@code (Fiber, lanes...)int} type).
+   */
+  private static MethodHandle adaptedDirectEntry(Info fun, int words, int refs) {
+    if (fun == null) {
+      return null;
+    }
+    MethodHandle e = fun.directEntry();
+    if (e != null && e.type().equals(expectedEntryType(words, refs))) {
+      return e;
+    }
+    return null;
+  }
+
+  static boolean testThunkRef(Fiber f, Object target, Object arg, Info thunkInfo) {
+    return target instanceof Thunk t && t.info == thunkInfo;
+  }
+
+  static boolean testThunkWord(Fiber f, Object target, long arg, Info thunkInfo) {
+    return target instanceof Thunk t && t.info == thunkInfo;
+  }
+
+  static boolean testThunkVoid(Fiber f, Object target, Info thunkInfo) {
+    return target instanceof Thunk t && t.info == thunkInfo;
+  }
+
+  /**
+   * Bound-entry saturation for the reference site over an unevaluated thunk
+   * target. The guard proved the exact thunk Info; a settled value reuses
+   * the sibling {@code directRef} path (fresh grant), otherwise the body
+   * runs under this grant with the surplus argument and the UPDATE frame
+   * already pushed (INV-STACK-002/003) and the settled Pap's direct entry
+   * invoked with the exact 6-shape dispatch of {@link #directRef}.
+   */
+  static int directThunkRef(Fiber f, Object target, Object arg, Info thunkInfo,
+      MethodHandle thunkMh, Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
+    Thunk t = (Thunk) target;
+    if (CausalJfrTelemetry.isEnabledFast() || !Apply.drainGateOpen(f) || f.fuel <= 3
+        || !f.reserve(0, 5) || !f.tryEnterDirect()) {
+      return Apply.apply1R(f, target, arg);
+    }
+    Object settled = t.unwrapWhnfOrNull();
+    if (settled != null) {
+      f.leaveDirect();
+      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+          && p.arityLeft == 1) {
+        return directRef(f, p, arg, fun, cw, cr, funMh);
+      }
+      return Apply.apply1R(f, target, arg);
+    }
+    if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
+      f.leaveDirect();
+      return Apply.apply1R(f, target, arg);
+    }
+    f.pushR(arg);
+    f.pushInfo(ApplyFrame.ref());
+    if (!t.tryClaimUnevaluated(f)) {
+      f.leaveDirect();
+      f.r[0] = t;
+      return Abi.ENTER;
+    }
+    f.pushR(t);
+    f.pushInfo(ThunkUpdate.frame());
+    int updateDepth = f.stackDepthRefs();
+    t.loadEnv(f);
+    --f.fuel;
+    int st;
+    try {
+      st = (int) thunkMh.invokeExact(f);
+    } catch (Throwable ex) {
+      f.leaveDirect();
+      throw ex;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
+        || f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return st == Abi.RETURN ? Abi.ENTER : st;
+    }
+    Object popped = f.popThunkUpdatee();
+    f.dropTopSpecialIf(ThunkUpdate.frame());
+    if (popped != t) {
+      f.leaveDirect();
+      return f.fault("directThunkRef popped foreign update");
+    }
+    Object val = f.r[0];
+    t.publish(val);
+    f.r[0] = val;
+    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+        && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
+      f.popR();
+      f.popR();
+      int tw = cw;
+      int tr = cr + 1;
+      int st2;
+      try {
+        if (tw == 0 && tr == 1) {
+          st2 = callDirect(f, arg, funMh);
+        } else if (tw == 0 && tr == 2) {
+          st2 = callDirect(f, refAt(p, 0), arg, funMh);
+        } else if (tw == 0 && tr == 3) {
+          st2 = callDirect(f, refAt(p, 0), refAt(p, 1), arg, funMh);
+        } else if (tw == 1 && tr == 1) {
+          st2 = callDirect(f, wordAt(p, 0), arg, funMh);
+        } else if (tw == 1 && tr == 2) {
+          st2 = callDirect(f, wordAt(p, 0), refAt(p, 0), arg, funMh);
+        } else if (tw == 2 && tr == 1) {
+          st2 = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, funMh);
+        } else {
+          f.leaveDirect();
+          return Pap.enterWithRef(f, p, arg);
+        }
+      } catch (Throwable th) {
+        f.leaveDirect();
+        throw th;
+      }
+      if (st2 != Abi.BLOCK) {
+        f.leaveDirect();
+      }
+      return st2;
+    }
+    f.popR();
+    Object a = f.popR();
+    f.leaveDirect();
+    return Apply.apply1R(f, val, a);
+  }
+
+  /**
+   * Bound-entry saturation for the word site over an unevaluated thunk
+   * target (word-lane mirror of {@link #directThunkRef}, with the {@link
+   * #directWord} 6-shape dispatch and word-slot stack geometry).
+   */
+  static int directThunkWord(Fiber f, Object target, long arg, Info thunkInfo,
+      MethodHandle thunkMh, Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
+    Thunk t = (Thunk) target;
+    if (CausalJfrTelemetry.isEnabledFast() || !Apply.drainGateOpen(f) || f.fuel <= 3
+        || !f.reserve(1, 4) || !f.tryEnterDirect()) {
+      return Apply.apply1W(f, target, arg);
+    }
+    Object settled = t.unwrapWhnfOrNull();
+    if (settled != null) {
+      f.leaveDirect();
+      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+          && p.arityLeft == 1) {
+        return directWord(f, p, arg, fun, cw, cr, funMh);
+      }
+      return Apply.apply1W(f, target, arg);
+    }
+    if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
+      f.leaveDirect();
+      return Apply.apply1W(f, target, arg);
+    }
+    f.pushW(arg);
+    f.pushInfo(ApplyFrame.word());
+    if (!t.tryClaimUnevaluated(f)) {
+      f.leaveDirect();
+      f.r[0] = t;
+      return Abi.ENTER;
+    }
+    f.pushR(t);
+    f.pushInfo(ThunkUpdate.frame());
+    int updateDepth = f.stackDepthRefs();
+    t.loadEnv(f);
+    --f.fuel;
+    int st;
+    try {
+      st = (int) thunkMh.invokeExact(f);
+    } catch (Throwable ex) {
+      f.leaveDirect();
+      throw ex;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
+        || f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return st == Abi.RETURN ? Abi.ENTER : st;
+    }
+    Object popped = f.popThunkUpdatee();
+    f.dropTopSpecialIf(ThunkUpdate.frame());
+    if (popped != t) {
+      f.leaveDirect();
+      return f.fault("directThunkWord popped foreign update");
+    }
+    Object val = f.r[0];
+    t.publish(val);
+    f.r[0] = val;
+    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+        && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
+      f.popR();
+      f.popW();
+      int tw = cw + 1;
+      int tr = cr;
+      int st2;
+      try {
+        if (tr == 0 && tw == 1) {
+          st2 = callDirect(f, arg, funMh);
+        } else if (tr == 0 && tw == 2) {
+          st2 = callDirect(f, wordAt(p, 0), arg, funMh);
+        } else if (tr == 0 && tw == 3) {
+          st2 = callDirect(f, wordAt(p, 0), wordAt(p, 1), arg, funMh);
+        } else if (tw == 1 && tr == 1) {
+          st2 = callDirect(f, arg, refAt(p, 0), funMh);
+        } else if (tw == 2 && tr == 1) {
+          st2 = callDirect(f, wordAt(p, 0), arg, refAt(p, 0), funMh);
+        } else if (tw == 1 && tr == 2) {
+          st2 = callDirect(f, arg, refAt(p, 0), refAt(p, 1), funMh);
+        } else {
+          f.leaveDirect();
+          return Pap.enterWithWord(f, p, arg);
+        }
+      } catch (Throwable th) {
+        f.leaveDirect();
+        throw th;
+      }
+      if (st2 != Abi.BLOCK) {
+        f.leaveDirect();
+      }
+      return st2;
+    }
+    f.popR();
+    long a = f.popW();
+    f.leaveDirect();
+    return Apply.apply1W(f, val, a);
+  }
+
+  /**
+   * Bound-entry saturation for the void site over an unevaluated thunk
+   * target (marker-frame mirror of {@link #directThunkRef}, with the {@link
+   * #directVoid} dispatch and no argument slot).
+   */
+  static int directThunkVoid(Fiber f, Object target, Info thunkInfo,
+      MethodHandle thunkMh, Info fun, int cw, int cr, MethodHandle funMh) throws Throwable {
+    Thunk t = (Thunk) target;
+    if (CausalJfrTelemetry.isEnabledFast() || !Apply.drainGateOpen(f) || f.fuel <= 3
+        || !f.reserve(0, 4) || !f.tryEnterDirect()) {
+      return Apply.applyVoid(f, target);
+    }
+    Object settled = t.unwrapWhnfOrNull();
+    if (settled != null) {
+      f.leaveDirect();
+      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+          && p.arityLeft == 1) {
+        return directVoid(f, p, fun, cw, cr, funMh);
+      }
+      return Apply.applyVoid(f, target);
+    }
+    if (t instanceof Thunk.SingleEntry || t instanceof Thunk.Selector) {
+      f.leaveDirect();
+      return Apply.applyVoid(f, target);
+    }
+    f.pushInfo(ApplyFrame.voidFrame());
+    if (!t.tryClaimUnevaluated(f)) {
+      f.leaveDirect();
+      f.r[0] = t;
+      return Abi.ENTER;
+    }
+    f.pushR(t);
+    f.pushInfo(ThunkUpdate.frame());
+    int updateDepth = f.stackDepthRefs();
+    t.loadEnv(f);
+    --f.fuel;
+    int st;
+    try {
+      st = (int) thunkMh.invokeExact(f);
+    } catch (Throwable ex) {
+      f.leaveDirect();
+      throw ex;
+    }
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
+        || f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return st == Abi.RETURN ? Abi.ENTER : st;
+    }
+    Object popped = f.popThunkUpdatee();
+    f.dropTopSpecialIf(ThunkUpdate.frame());
+    if (popped != t) {
+      f.leaveDirect();
+      return f.fault("directThunkVoid popped foreign update");
+    }
+    Object val = f.r[0];
+    t.publish(val);
+    f.r[0] = val;
+    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+        && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
+      f.popR();
+      int st2;
+      try {
+        if (cw == 0 && cr == 0) {
+          st2 = callDirect(f, funMh);
+        } else if (cr == 0 && cw >= 1 && cw <= 3) {
+          if (cw == 1) {
+            st2 = callDirect(f, wordAt(p, 0), funMh);
+          } else if (cw == 2) {
+            st2 = callDirect(f, wordAt(p, 0), wordAt(p, 1), funMh);
+          } else {
+            st2 = callDirect(f, wordAt(p, 0), wordAt(p, 1), wordAt(p, 2), funMh);
+          }
+        } else if (cw == 0 && cr >= 1 && cr <= 3) {
+          if (cr == 1) {
+            st2 = callDirect(f, refAt(p, 0), funMh);
+          } else if (cr == 2) {
+            st2 = callDirect(f, refAt(p, 0), refAt(p, 1), funMh);
+          } else {
+            st2 = callDirect(f, refAt(p, 0), refAt(p, 1), refAt(p, 2), funMh);
+          }
+        } else if (cw == 1 && cr == 1) {
+          st2 = callDirect(f, wordAt(p, 0), refAt(p, 0), funMh);
+        } else if (cw == 2 && cr == 1) {
+          st2 = callDirect(f, wordAt(p, 0), wordAt(p, 1), refAt(p, 0), funMh);
+        } else if (cw == 1 && cr == 2) {
+          st2 = callDirect(f, wordAt(p, 0), refAt(p, 0), refAt(p, 1), funMh);
+        } else {
+          f.leaveDirect();
+          return Pap.enterWithVoid(f, p);
+        }
+      } catch (Throwable th) {
+        f.leaveDirect();
+        throw th;
+      }
+      if (st2 != Abi.BLOCK) {
+        f.leaveDirect();
+      }
+      return st2;
+    }
+    f.popR();
+    f.leaveDirect();
+    return Apply.applyVoid(f, val);
+  }
+
+  /**
+   * Link one unevaluated-thunk specialization onto the site (RefPic,
+   * WordPic, or VoidPic only; the other sites never call this). The new
+   * guard rides outermost in {@link #rebuildChain}, alongside the Pap
+   * entries. No-op when a specialization is already linked or the site went
+   * megamorphic. Lookup failures keep the fallback chain with identical
+   * semantics. Must hold the site monitor (callers synchronize on the
+   * site); re-checks the link state under it.
+   */
+  private static void installThunkEntry(Pic st, ThunkEntry te, String fastName,
+      MethodType fastType, String directName, MethodType directType) {
+    synchronized (st) {
+      if (st.thunkEntry != null || st.megamorphic) {
+        return;
+      }
+      try {
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        MethodHandle fast = lookup.findStatic(ApplyBootstrap.class, fastName, fastType);
+        MethodHandle direct = lookup.findStatic(ApplyBootstrap.class, directName, directType);
+        st.thunkEntry = te;
+        st.site.setTarget(rebuildChain(st, fastName, fast, fastType.parameterCount() - 1, direct,
+            directType));
+      } catch (ReflectiveOperationException ex) {
+        // Keep the fallback chain: identical semantics without the specialization.
+      }
+    }
+  }
+
+  private static void noteThunkRef(RefPic st, Thunk unforced) {
+    Object settled = unforced.unwrapWhnfOrNull();
+    if (!(settled instanceof Pap p) || p.fun == null || p.arityLeft != 1
+        || wordCountOf(p) != p.fun.wordArgs || refCountOf(p) + 1 != p.fun.refArgs
+        || !isDirectShape(p.fun.wordArgs, p.fun.refArgs)) {
+      return;
+    }
+    MethodHandle thunkMh = resolveThunkBlockHandle(unforced.info);
+    if (thunkMh == null) {
+      return;
+    }
+    MethodHandle funMh = adaptedDirectEntry(p.fun, p.fun.wordArgs, p.fun.refArgs);
+    if (funMh == null) {
+      return;
+    }
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
+    try {
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      MethodHandle test =
+          lookup.findStatic(ApplyBootstrap.class, "testThunkRef", MT_THUNK_TEST_REF);
+      test = MethodHandles.insertArguments(test, 3, unforced.info);
+      MethodHandle tgt =
+          lookup.findStatic(ApplyBootstrap.class, "directThunkRef", MT_THUNK_TARGET_REF);
+      tgt = MethodHandles.insertArguments(tgt, 3, unforced.info, thunkMh, p.fun, cw, cr, funMh);
+      installThunkEntry(st, new ThunkEntry(unforced.info, test, tgt), "fastRef",
+          MT_FALLBACK_REF_FAST, "directRef", MT_FALLBACK_REF_DIRECT);
+    } catch (ReflectiveOperationException ex) {
+      // Keep the fallback chain: identical semantics without the specialization.
+    }
+  }
+
+  private static void noteThunkWord(WordPic st, Thunk unforced) {
+    Object settled = unforced.unwrapWhnfOrNull();
+    if (!(settled instanceof Pap p) || p.fun == null || p.arityLeft != 1
+        || wordCountOf(p) + 1 != p.fun.wordArgs || refCountOf(p) != p.fun.refArgs
+        || !isDirectShape(p.fun.wordArgs, p.fun.refArgs)) {
+      return;
+    }
+    MethodHandle thunkMh = resolveThunkBlockHandle(unforced.info);
+    if (thunkMh == null) {
+      return;
+    }
+    MethodHandle funMh = adaptedDirectEntry(p.fun, p.fun.wordArgs, p.fun.refArgs);
+    if (funMh == null) {
+      return;
+    }
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
+    try {
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      MethodHandle test =
+          lookup.findStatic(ApplyBootstrap.class, "testThunkWord", MT_THUNK_TEST_WORD);
+      test = MethodHandles.insertArguments(test, 3, unforced.info);
+      MethodHandle tgt =
+          lookup.findStatic(ApplyBootstrap.class, "directThunkWord", MT_THUNK_TARGET_WORD);
+      tgt = MethodHandles.insertArguments(tgt, 3, unforced.info, thunkMh, p.fun, cw, cr, funMh);
+      installThunkEntry(st, new ThunkEntry(unforced.info, test, tgt), "fastWord",
+          MT_FALLBACK_WORD_FAST, "directWord", MT_FALLBACK_WORD_DIRECT);
+    } catch (ReflectiveOperationException ex) {
+      // Keep the fallback chain: identical semantics without the specialization.
+    }
+  }
+
+  private static void noteThunkVoid(VoidPic st, Thunk unforced) {
+    Object settled = unforced.unwrapWhnfOrNull();
+    if (!(settled instanceof Pap p) || p.fun == null || p.arityLeft != 1
+        || wordCountOf(p) != p.fun.wordArgs || refCountOf(p) != p.fun.refArgs
+        || !isDirectShape(p.fun.wordArgs, p.fun.refArgs)) {
+      return;
+    }
+    MethodHandle thunkMh = resolveThunkBlockHandle(unforced.info);
+    if (thunkMh == null) {
+      return;
+    }
+    MethodHandle funMh = adaptedDirectEntry(p.fun, p.fun.wordArgs, p.fun.refArgs);
+    if (funMh == null) {
+      return;
+    }
+    int cw = wordCountOf(p);
+    int cr = refCountOf(p);
+    try {
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      MethodHandle test =
+          lookup.findStatic(ApplyBootstrap.class, "testThunkVoid", MT_THUNK_TEST_VOID);
+      test = MethodHandles.insertArguments(test, 2, unforced.info);
+      MethodHandle tgt =
+          lookup.findStatic(ApplyBootstrap.class, "directThunkVoid", MT_THUNK_TARGET_VOID);
+      tgt = MethodHandles.insertArguments(tgt, 2, unforced.info, thunkMh, p.fun, cw, cr, funMh);
+      installThunkEntry(st, new ThunkEntry(unforced.info, test, tgt), "fastVoid",
+          MT_FALLBACK_VOID_FAST, "directVoid", MT_FALLBACK_VOID_DIRECT);
+    } catch (ReflectiveOperationException ex) {
+      // Keep the fallback chain: identical semantics without the specialization.
+    }
+  }
+
   // --------------------------------------- Wave 33B exact-class direct targets
   //
   // One tiny specialization per (site, flat Pap subclass): the exact-class
@@ -2671,7 +3203,17 @@ public final class ApplyBootstrap {
 
   static int fallbackVoid(VoidPic st, Fiber f, Object target) throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 0, 1);
+    // Wave 33D: capture a fresh unevaluated updating thunk BEFORE the apply
+    // evaluates it, so the post-apply settlement below can link the
+    // unevaluated-thunk specialization into its own slot (entries stay
+    // untouched for unevaluated thunks).
+    Thunk unforced = (FAST_RUNTIME && !f.checking && !st.megamorphic && st.thunkEntry == null
+        && target instanceof Thunk t && !(t instanceof Thunk.SingleEntry)
+        && !(t instanceof Thunk.Selector) && t.unwrapWhnfOrNull() == null) ? t : null;
     int result = Apply.applyVoid(f, target);
+    if (unforced != null) {
+      noteThunkVoid(st, unforced);
+    }
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testVoid", MT_FALLBACK_VOID_TEST,
@@ -2683,7 +3225,15 @@ public final class ApplyBootstrap {
 
   static int fallbackRef(RefPic st, Fiber f, Object target, Object arg) throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 0, 3);
+    // Wave 33D: capture a fresh unevaluated updating thunk BEFORE the apply
+    // evaluates it (see fallbackVoid).
+    Thunk unforced = (FAST_RUNTIME && !f.checking && !st.megamorphic && st.thunkEntry == null
+        && target instanceof Thunk t && !(t instanceof Thunk.SingleEntry)
+        && !(t instanceof Thunk.Selector) && t.unwrapWhnfOrNull() == null) ? t : null;
     int result = Apply.apply1R(f, target, arg);
+    if (unforced != null) {
+      noteThunkRef(st, unforced);
+    }
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testRef", MT_FALLBACK_REF_TEST,
@@ -2695,7 +3245,15 @@ public final class ApplyBootstrap {
 
   static int fallbackWord(WordPic st, Fiber f, Object target, long arg) throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 1, 2);
+    // Wave 33D: capture a fresh unevaluated updating thunk BEFORE the apply
+    // evaluates it (see fallbackVoid).
+    Thunk unforced = (FAST_RUNTIME && !f.checking && !st.megamorphic && st.thunkEntry == null
+        && target instanceof Thunk t && !(t instanceof Thunk.SingleEntry)
+        && !(t instanceof Thunk.Selector) && t.unwrapWhnfOrNull() == null) ? t : null;
     int result = Apply.apply1W(f, target, arg);
+    if (unforced != null) {
+      noteThunkWord(st, unforced);
+    }
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testWord", MT_FALLBACK_WORD_TEST,
@@ -2972,6 +3530,13 @@ public final class ApplyBootstrap {
         }
       }
       chain = MethodHandles.guardWithTest(test, boundTarget, chain);
+    }
+    // Wave 33D: the unevaluated-thunk specialization (RefPic/WordPic/VoidPic
+    // only) rides outermost, alongside the Pap entries: both direct Paps and
+    // unevaluated thunks of the cached Info hit in O(1).
+    if (st.thunkEntry != null) {
+      ThunkEntry te = st.thunkEntry;
+      chain = MethodHandles.guardWithTest(te.test(), te.target(), chain);
     }
     return chain;
   }

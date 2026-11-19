@@ -140,6 +140,7 @@ public final class CatchFrame extends Code {
     f.popR(); // trampoline Info
     f.popR(); // handler closure
     f.popW(); // savedMask word
+    f.dropTopSpecialIf(COMPILED);
     if (f.pollFlags != 0 || f.hasPendingAsync()) {
       f.fuel = 0L;
       return false;
@@ -217,81 +218,115 @@ public final class CatchFrame extends Code {
     // carrier) — zero StackView allocation on this hot path.
     int depth = f.committedR + f.rsp;
     int above = depth - expectedDepthRefs;
-    if (above < 0 || above > 64) {
-      return Integer.MIN_VALUE;
-    }
-    int localCatch = expectedDepthRefs - f.committedR;
-    if (localCatch < 4 || localCatch > f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    Object[] rsView = f.rs;
-    if (rsView == null || rsView.length < f.rsp) {
-      return Integer.MIN_VALUE;
-    }
-    if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
-      return Integer.MIN_VALUE;
-    }
-    if (!(rsView[localCatch - 3] instanceof Info)) {
-      return Integer.MIN_VALUE;
-    }
     Info maskFrame = MaskFrame.frame();
-    int maskRefs = maskFrame.refSlots;
-    int maskWords = maskFrame.wordSlots;
-    int idx = f.rsp - 1;
-    int remaining = above;
-    int wordsAbove = 0;
-    while (remaining > 0) {
-      if (idx < localCatch || idx < 0) {
+    if (above == -1) {
+      // Wave 33D: post-unwindRangeFast() entry. raiseUser -> raise ->
+      // unwindRangeFast() already unwound every frame above COMPILED
+      // (including popCatch) and stopped with COMPILED on top at depth ==
+      // expectedDepthRefs - 1. Accept only that exact fused geometry under a
+      // prompt-free switch, then pop the fused catch like Compiled.unwind.
+      if (!RtsSwitchPoints.isNoPrompts()) {
         return Integer.MIN_VALUE;
       }
-      if (!(rsView[idx] instanceof Info cur)) {
+      int catchBase = expectedDepthRefs - f.committedR;
+      if (catchBase < 4 || f.rsp != catchBase - 1) {
         return Integer.MIN_VALUE;
       }
-      if (cur == maskFrame) {
-        idx -= 1 + maskRefs;
-        remaining -= 1 + maskRefs;
-        wordsAbove += maskWords;
-      } else if (cur.code != null && cur.code.defaultUnwind) {
-        int refs = cur.refSlots;
-        int words = cur.wordSlots;
-        if (refs < 0 || words < 0) {
+      Object[] rsFast = f.rs;
+      if (rsFast == null || rsFast.length < f.rsp) {
+        return Integer.MIN_VALUE;
+      }
+      if (rsFast[catchBase - 2] != COMPILED) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsFast[catchBase - 3] instanceof Info)) {
+        return Integer.MIN_VALUE;
+      }
+      if (f.stackDepthWords() < 1) {
+        return Integer.MIN_VALUE;
+      }
+      f.popR(); // COMPILED
+      f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
+      f.popR(); // handler closure (reloaded from the catch# site's own local)
+      f.popW(); // saved install word: storage only, never the handler mask.
+      f.dropTopSpecialIf(COMPILED);
+    } else {
+      if (above < 0 || above > 64) {
+        return Integer.MIN_VALUE;
+      }
+      int localCatch = expectedDepthRefs - f.committedR;
+      if (localCatch < 4 || localCatch > f.rsp) {
+        return Integer.MIN_VALUE;
+      }
+      Object[] rsView = f.rs;
+      if (rsView == null || rsView.length < f.rsp) {
+        return Integer.MIN_VALUE;
+      }
+      if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsView[localCatch - 3] instanceof Info)) {
+        return Integer.MIN_VALUE;
+      }
+      int maskRefs = maskFrame.refSlots;
+      int maskWords = maskFrame.wordSlots;
+      int idx = f.rsp - 1;
+      int remaining = above;
+      int wordsAbove = 0;
+      while (remaining > 0) {
+        if (idx < localCatch || idx < 0) {
           return Integer.MIN_VALUE;
         }
-        idx -= 1 + refs;
-        remaining -= 1 + refs;
-        wordsAbove += words;
-      } else {
+        if (!(rsView[idx] instanceof Info cur)) {
+          return Integer.MIN_VALUE;
+        }
+        if (cur == maskFrame) {
+          idx -= 1 + maskRefs;
+          remaining -= 1 + maskRefs;
+          wordsAbove += maskWords;
+        } else if (cur.code != null && cur.code.defaultUnwind) {
+          int refs = cur.refSlots;
+          int words = cur.wordSlots;
+          if (refs < 0 || words < 0) {
+            return Integer.MIN_VALUE;
+          }
+          idx -= 1 + refs;
+          remaining -= 1 + refs;
+          wordsAbove += words;
+        } else {
+          return Integer.MIN_VALUE;
+        }
+      }
+      // Word floor uses the total word depth, not the current segment's: word
+      // and ref banks spill independently, so the above frames' words may live
+      // in older word segments while the frames themselves are all in the
+      // current ref segment (shown above). The commit pops via Fiber.popW,
+      // which crosses segments; with no poll/async/checking activity nothing
+      // can concurrently pop, so the total cannot underflow mid-commit.
+      if (idx != localCatch - 1 || wordsAbove < 0
+          || f.stackDepthWords() < wordsAbove + 1) {
         return Integer.MIN_VALUE;
       }
-    }
-    // Word floor uses the total word depth, not the current segment's: word
-    // and ref banks spill independently, so the above frames' words may live
-    // in older word segments while the frames themselves are all in the
-    // current ref segment (shown above). The commit pops via Fiber.popW,
-    // which crosses segments; with no poll/async/checking activity nothing
-    // can concurrently pop, so the total cannot underflow mid-commit.
-    if (idx != localCatch - 1 || wordsAbove < 0
-        || f.stackDepthWords() < wordsAbove + 1) {
-      return Integer.MIN_VALUE;
-    }
-    // Geometry verified with zero mutation; commit exactly like
-    // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
-    while (f.stackDepthRefs() > expectedDepthRefs) {
-      Info top = f.topInfo();
-      if (top == maskFrame) {
-        f.popR();
-        f.mask = (int) f.popW();
-      } else if (top.code != null && top.code.defaultUnwind) {
-        f.popFrame(top);
-      } else {
-        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+      // Geometry verified with zero mutation; commit exactly like
+      // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
+      while (f.stackDepthRefs() > expectedDepthRefs) {
+        Info top = f.topInfo();
+        if (top == maskFrame) {
+          f.popR();
+          f.mask = (int) f.popW();
+        } else if (top.code != null && top.code.defaultUnwind) {
+          f.popFrame(top);
+        } else {
+          throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+        }
       }
+      f.popR(); // expectedPopCatch
+      f.popR(); // COMPILED
+      f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
+      f.popR(); // handler closure (reloaded from the catch# site's own local)
+      f.popW(); // saved install word: storage only, never the handler mask.
+      f.dropTopSpecialIf(COMPILED);
     }
-    f.popR(); // expectedPopCatch
-    f.popR(); // COMPILED
-    f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
-    f.popR(); // handler closure (reloaded from the catch# site's own local)
-    f.popW(); // saved install word: storage only, never the handler mask.
     Object argument = handlerArgument(raised);
     Object resolved = Compiled.resolveRtsExceptionCaf(argument);
     if (resolved != null) {
@@ -364,6 +399,7 @@ public final class CatchFrame extends Code {
     }
     Info handler = (Info) f.popR();
     f.popW(); // saved install word: storage only, never the handler mask.
+    f.dropTopSpecialIf(FRAME);
     // Pinned native rule (Exception.cmm:579-620, T23513): the handler runs
     // masked at least interruptibly, and the raise-context (pre-catch) mask
     // is restored exactly when it returns.
@@ -462,6 +498,7 @@ public final class CatchFrame extends Code {
       Info trampoline = (Info) f.popR();
       Object closure = f.popR();
       f.popW(); // saved install word: storage only, never the handler mask.
+      f.dropTopSpecialIf(COMPILED);
       // The trampoline reads the handler closure from r1 (0W2R/arity2, no
       // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
       // push 1W+1R). The install cannot fail.

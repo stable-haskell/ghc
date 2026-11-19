@@ -3403,6 +3403,17 @@ public sealed class Thunk implements Blocker
     return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, new ContendedBlackhole());
   }
 
+  /**
+   * Wave 33D: package-private single-word CAS claim for {@link
+   * ApplyBootstrap}'s unevaluated-thunk PIC target: installs the claiming
+   * fiber exactly like the enter path's claim, so at most one claimant
+   * evaluates. False when already claimed or settled (the caller falls back
+   * to the normal apply path).
+   */
+  boolean tryClaimUnevaluated(Fiber f) {
+    return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f);
+  }
+
   /** Test/harness: push the UPDATE frame and point {@code f} at the body. */
   void installUpdateFrameForTest(Fiber f) {
     if (!f.reserve(0, 2)) {

@@ -245,9 +245,11 @@ public final class Fiber implements Stack {
    * an unrecognised frame can never be silently skipped.
    */
   private int[] specialWsp;
-  private int[] specialRsp;
-  private Info[] specialInfo;
-  private int specialTop;
+  // Wave 33D: package-visible (see rs above) for the AsyncUnwind
+  // zero-capture probe (same package, same carrier, no copy).
+  int[] specialRsp;
+  Info[] specialInfo;
+  int specialTop;
   /**
    * Post-push {@code rsp} of the lowest recorded {@code CatchFrame} entry,
    * or {@link Integer#MAX_VALUE} when no catch is recorded. While this is
@@ -1279,6 +1281,26 @@ public final class Fiber implements Stack {
     lowestCatchRsp = Integer.MAX_VALUE;
   }
 
+  /**
+   * Wave 33D: O(1) non-loop drop of a stale top side-stack entry (CatchFrame
+   * pop paths). When the top entry names {@code expected} but sits above the
+   * current top (its frame was just popped, so it can never go live again),
+   * null it and pop the top, repairing {@link #lowestCatchRsp} when the
+   * stack drained past it. Anything else (empty stack, live entry, foreign
+   * top) is a no-op. Zero branches on the hot normal-call path: only the
+   * explicit pop/unwind sites above call this.
+   */
+  void dropTopSpecialIf(Info expected) {
+    int top = specialTop - 1;
+    if (top >= 0 && specialInfo[top] == expected && specialRsp[top] > rsp) {
+      specialInfo[top] = null;
+      specialTop = top;
+      if (top == 0 || lowestCatchRsp > rsp) {
+        lowestCatchRsp = Integer.MAX_VALUE;
+      }
+    }
+  }
+
   public long popW() {
     return ws[--wsp];
   }
@@ -2113,6 +2135,13 @@ public final class Fiber implements Stack {
       // The special frame is on top: pop its entry and run its real unwind.
       specialInfo[top] = null;
       specialTop = top;
+      if (target == MaskFrame.frame()) {
+        // Wave 33D: inline the mask restore (exactly MaskFrame.unwind, minus
+        // the virtual dispatch): the entry above is already popped.
+        popR();
+        mask = (int) popW();
+        continue;
+      }
       int status = target.code.unwind(this);
       if (status == Abi.RAISE) {
         continue;
@@ -2139,6 +2168,65 @@ public final class Fiber implements Stack {
       }
     }
     return false;
+  }
+
+  /**
+   * Wave 33D: true when an unwind walk may consult the range-unwind side
+   * stack instead of scanning raw slots. Requires a prompt-free switch (no
+   * CoW/shared-prefix risk), a live (non-checking) fiber, a single top
+   * segment (no committed banks the side stack cannot see), and a tracked
+   * catch entry. Trims stale top entries first, exactly like {@link
+   * #unwindRangeFast}.
+   */
+  boolean canUseSpecialUnwindIndex() {
+    if (!RtsSwitchPoints.isNoPrompts() || checking || !isTopSegmentOnly()) {
+      return false;
+    }
+    trimSpecials();
+    return hasCatchEntry();
+  }
+
+  /**
+   * Wave 33D: bulk-clear default-unwind frames above the nearest live
+   * special entry, mirroring {@link #unwindRangeFast}'s jump ({@link
+   * #trimSpecials} plus a {@link #clearRefs} range with the {@code (wsp, rsp)}
+   * jump and the causal truncation). Stops with the special on top for the
+   * caller's loop to drive; drops slot-stale entries and re-resolves, like
+   * the pre-pass. Returns true when a bulk skip ran (the caller re-drives
+   * the loop), false when the side stack is empty, an entry proved unusable,
+   * or the special is already on top. Never runs a {@link Code#unwind}
+   * override and never touches a live special frame.
+   */
+  boolean skipDefaultFramesToNextSpecial() {
+    for (;;) {
+      trimSpecials();
+      if (specialTop <= 0) {
+        return false;
+      }
+      int top = specialTop - 1;
+      int targetRsp = specialRsp[top];
+      int targetWsp = specialWsp[top];
+      Info target = specialInfo[top];
+      if (target == null || targetRsp <= 0 || targetRsp > rsp || targetWsp > wsp) {
+        return false;
+      }
+      if (rs[targetRsp - 1] != target) {
+        // Stale entry (frame popped, slot reused by a default frame): drop
+        // it and re-resolve from the next entry down.
+        specialInfo[top] = null;
+        specialTop = top;
+        continue;
+      }
+      if (targetRsp >= rsp) {
+        // The special frame is on top: the caller's loop drives it.
+        return false;
+      }
+      clearRefs(rs, targetRsp, rsp);
+      rsp = targetRsp;
+      wsp = targetWsp;
+      truncateCausalToRsp(committedR + rsp);
+      return true;
+    }
   }
 
   /**

@@ -25,6 +25,28 @@ public final class AsyncUnwind {
    * a missing or negative stack snapshot captures.
    */
   private static boolean needsApStackCapture(Fiber f) {
+    // Wave 33D: when the side-stack index is usable, resolve the walk from
+    // the nearest live special instead of scanning raw slots: the first live
+    // entry top-down decides (an update/segment boundary above forces the
+    // capturing walk; a catch decides the zero-allocation walk). Stale
+    // entries (frame popped, slot reused) are skipped exactly like the
+    // pre-pass skips them. No live catch among the specials (or an unusable
+    // index) falls back to the exact legacy scan below.
+    if (f.canUseSpecialUnwindIndex()) {
+      for (int k = f.specialTop - 1; k >= 0; k--) {
+        Info target = f.specialInfo[k];
+        int tr = f.specialRsp[k];
+        if (target == null || tr <= 0 || tr > f.rsp || f.rs[tr - 1] != target) {
+          continue;
+        }
+        if (target == ThunkUpdate.frame() || target == UnderflowFrame.frame()) {
+          return true;
+        }
+        if (CatchFrame.isFrame(target)) {
+          return false;
+        }
+      }
+    }
     Object[] rs = f.rs;
     int rsp = f.rsp;
     if (rs == null || rsp < 0) {
@@ -54,6 +76,14 @@ public final class AsyncUnwind {
    */
   private static int unwindWithoutCapture(Fiber f) {
     while (f.stackDepthRefs() > 0) {
+      // Wave 33D: bulk-clear default frames above the nearest live special
+      // in one step (64 default frames above a CatchFrame/MaskFrame clear
+      // without 64 per-frame pops). The helper never runs an unwind
+      // override, so per-frame effects stay identical.
+      if (RtsSwitchPoints.isNoPrompts() && !f.checking && f.isTopSegmentOnly()
+          && f.skipDefaultFramesToNextSpecial()) {
+        continue;
+      }
       Info top = f.peekTopInfo();
       if (top == null || top.code == null) {
         return f.fault("async unwind: non-Info stack top");
