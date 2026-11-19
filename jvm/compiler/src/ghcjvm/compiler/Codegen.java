@@ -6688,7 +6688,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(spec.label).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     setNext(infoLoad(spec.label), m);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
@@ -13351,7 +13351,7 @@ final class Codegen {
       }
       cb.aload(1);
       infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     }
     pushKnownOversatFrames(callee, surplus, m);
     writeArgs(vals, m);
@@ -13516,7 +13516,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     Local retDepth = m.alloc(false);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
@@ -14007,7 +14007,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     // Wave32B: the fiber and the post-push ref depth ride the operand stack
     // across the transfer (no extra locals), so the unknown-return epilogue
     // can attempt a direct resume past it.
@@ -14291,7 +14291,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     writeArgs(vals, m);
     setNext(target, m);
     cb.ldc(Abi.CONTINUE);
@@ -16789,7 +16789,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     // W11-1 scalar $direct: when the target has a scalar entry with matching
     // lanes, grant depth/fuel/inbox clearance BEFORE touching the registers,
     // then pass the values as JVM arguments (zero f.w[]/f.r[] stores, zero
@@ -16969,7 +16969,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     int nw = 0;
     int nr = 0;
     for (Val v : vals) {
@@ -17987,7 +17987,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
   /**
@@ -20260,7 +20260,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
   /**
@@ -20315,7 +20315,7 @@ final class Codegen {
     }
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     return new PushedReturnFrame(returnLabel, results);
   }
 
@@ -21579,7 +21579,7 @@ final class Codegen {
       }
       cb.aload(1);
       infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+      cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     }
     return returnLabel;
   }

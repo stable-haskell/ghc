@@ -1183,6 +1183,33 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Push a compiler-generated {@link Abi#RETURN_POINT} continuation frame.
+   *
+   * <p>Wave 29H: identical to {@link #pushInfo} except it skips the
+   * unwind-kind side-stack check. The caller guarantees
+   * {@code i.unwindKind == Info.UNWIND_NORMAL} (a compile-time invariant:
+   * every generated return block uses the default {@link Code#unwind}), so
+   * {@link #noteSpecialPushSlow} would be a no-op. In {@code checking} mode
+   * a special frame is rejected loudly instead of silently skipping the
+   * record. Keep {@link #pushInfo} for every RTS special frame
+   * ({@code CatchFrame}, {@code MaskFrame}, {@code ThunkUpdate}, {@code
+   * ApplyFrame}, ...).
+   */
+  public void pushContinuation(Info i) {
+    if (checking && i.unwindKind != 0) {
+      throw new IllegalStateException(
+          "pushContinuation of special frame " + i + " (unwindKind=" + i.unwindKind + ")");
+    }
+    int p = rsp;
+    rs[p++] = i;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
+    }
+    framesPushed++;
+  }
+
+  /**
    * Whether {@code i} carries an unwind effect beyond the default
    * pop-and-raise ({@link Code#unwind}). Reads the precomputed {@link
    * Info#unwindKind}, which covers every override in the RTS (16 sites;
@@ -2831,6 +2858,39 @@ public final class Fiber implements Stack {
   public static final int MAX_DIRECT_DEPTH = 24;
 
   /**
+   * Wave 29H: depth bound for {@link Apply} direct-IO entries
+   * ({@code maskAsyncExceptions#}/{@code catch#}/{@code unmaskAsyncExceptions#}
+   * saturation chains). A 64-deep {@code bracket_} nest needs ~192 Java frames
+   * (3 hops per level), well under {@code MAX_JVM_DIRECT_DEPTH}; the
+   * {@link #MAX_DIRECT_DEPTH} (24) cap exists only for generated same-module
+   * direct calls asserted by {@code Wave4DirectCallPerfCheck} and {@code
+   * Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck}, which keep using {@link
+   * #tryEnterDirect} unchanged.
+   */
+  public static final int MAX_APPLY_DIRECT_DEPTH = 256;
+
+  /**
+   * Wave 29H: depth bound for {@link Thunk} inline force chains (600-stage lazy
+   * stream pipelines such as {@code thunk-sieve} and {@code wheel-sieve1}),
+   * separate from {@link #MAX_APPLY_DIRECT_DEPTH} (256) so deep {@code Apply}
+   * chains do not over-stack non-tail IO loops.
+   */
+  public static final int MAX_THUNK_DIRECT_DEPTH = 640;
+
+  /**
+   * Wave 29H: folded once at class load from the startup-time flag, exactly
+   * like {@code CatchFrame} fast-path gating. The live {@link
+   * Scheduler#isAllowUserFfi} fallback preserves mid-JVM property toggles
+   * when {@code ghcjvm.fastRuntime} is unset.
+   */
+  static final boolean FAST_RUNTIME = Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /** Wave 29H: fast gates open now (startup fold) or live (FFI toggle). */
+  static boolean isFastOrAllowUserFfi() {
+    return FAST_RUNTIME || Scheduler.isAllowUserFfi();
+  }
+
+  /**
    * Current nesting of direct block-to-block calls above the dispatcher.
    * Zero at every dispatcher iteration: the generated direct-call sequence
    * pairs each successful {@link #tryEnterDirect} with a {@link #leaveDirect}
@@ -2871,6 +2931,56 @@ public final class Fiber implements Stack {
     if (directDepth > 0) {
       directDepth--;
     }
+  }
+
+  /**
+   * Wave 29H: grant for an {@link Apply} direct-IO entry. Identical
+   * discipline to {@link #tryEnterDirect} (fuel, inbox, depth accounting on
+   * the same {@link #directDepth} field, paired with the same {@link
+   * #leaveDirect}), except the depth cap is {@link #MAX_APPLY_DIRECT_DEPTH}
+   * (256) once the fast gates ({@link #isFastOrAllowUserFfi}) are open, so
+   * a 64-deep {@code bracket_} ({@code mask}/{@code catch#}/{@code unmask}
+   * saturation chain) stays inline on the Java stack. With the gates closed
+   * the cap is exactly {@link #MAX_DIRECT_DEPTH}, i.e. behavior is
+   * bit-for-bit {@link #tryEnterDirect}.
+   */
+  public boolean tryEnterApplyDirect() {
+    int cap = isFastOrAllowUserFfi() ? MAX_APPLY_DIRECT_DEPTH : MAX_DIRECT_DEPTH;
+    if (directDepth >= cap) {
+      return false;
+    }
+    if (fuel <= 1) {
+      fuel = 0;
+      return false;
+    }
+    if (inboxPending()) {
+      return false;
+    }
+    fuel--;
+    directDepth++;
+    return true;
+  }
+
+  /**
+   * Wave 29H: grant for a {@link Thunk} inline force entry, capped at
+   * {@link #MAX_THUNK_DIRECT_DEPTH} (640) when fast gates are open and
+   * {@link #MAX_DIRECT_DEPTH} (24) otherwise.
+   */
+  public boolean tryEnterThunkDirect() {
+    int cap = isFastOrAllowUserFfi() ? MAX_THUNK_DIRECT_DEPTH : MAX_DIRECT_DEPTH;
+    if (directDepth >= cap) {
+      return false;
+    }
+    if (fuel <= 1) {
+      fuel = 0;
+      return false;
+    }
+    if (inboxPending()) {
+      return false;
+    }
+    fuel--;
+    directDepth++;
+    return true;
   }
 
   /**

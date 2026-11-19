@@ -6,7 +6,6 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,17 +70,10 @@ public final class Scheduler implements Waker {
 
   public final List<Capability> caps = new ArrayList<>();
 
-  /**
-   * D-014: per-capability ADMINISTRATIVE in-dispatch marker. Names the
-   * fiber currently inside {@code Dispatcher.run} on each capability.
-   * All reads and writes take {@link RtsLock#LOCK}, and the lock is
-   * never held across {@code Dispatcher.run}. This carries no Haskell
-   * state and is not a semantic root: it only lets inbox application
-   * refuse to requeue the dispatching fiber and lets the entry points
-   * refuse recursive carrier runs. Set before the dispatch call,
-   * cleared in a finally for normal/Exception/Error returns.
-   */
-  private final HashMap<Integer, Fiber> inDispatchFiber = new HashMap<>();
+  // Wave 29H: the D-014 per-capability ADMINISTRATIVE in-dispatch marker now
+  // lives directly on Capability.dispatchingFiber (same record, same
+  // RtsLock.LOCK guard, zero Integer boxing and zero hashing per dispatch).
+  // All helpers below keep their exact contracts.
 
   /**
    * D-015 deferred migration requests: per-fiber FIFO of destination
@@ -103,10 +95,10 @@ public final class Scheduler implements Waker {
    */
   private boolean markDispatchBegin(Capability c, Fiber f) {
     synchronized (RtsLock.LOCK) {
-      if (inDispatchFiber.containsKey(c.id)) {
+      if (c.dispatchingFiber != null) {
         return false;
       }
-      inDispatchFiber.put(c.id, f);
+      c.dispatchingFiber = f;
       return true;
     }
   }
@@ -117,21 +109,28 @@ public final class Scheduler implements Waker {
    */
   private void markDispatchEnd(Capability c, Fiber f) {
     synchronized (RtsLock.LOCK) {
-      inDispatchFiber.remove(c.id, f);
+      if (c.dispatchingFiber == f) {
+        c.dispatchingFiber = null;
+      }
     }
   }
 
   /** True when the fiber is the recorded dispatch on any capability. */
   private boolean isDispatchingFiber(Fiber f) {
     synchronized (RtsLock.LOCK) {
-      return inDispatchFiber.containsValue(f);
+      for (Capability c : caps) {
+        if (c.dispatchingFiber == f) {
+          return true;
+        }
+      }
+      return false;
     }
   }
 
   /** True when the capability already has a live dispatch record. */
   private boolean isDispatchOccupied(Capability c) {
     synchronized (RtsLock.LOCK) {
-      return inDispatchFiber.containsKey(c.id);
+      return c.dispatchingFiber != null;
     }
   }
 
@@ -145,7 +144,7 @@ public final class Scheduler implements Waker {
   private boolean carrierDispatchesOnAnyCap(Thread self) {
     synchronized (RtsLock.LOCK) {
       for (Capability c : caps) {
-        if (c.carrier == self && inDispatchFiber.containsKey(c.id)) {
+        if (c.carrier == self && c.dispatchingFiber != null) {
           return true;
         }
       }

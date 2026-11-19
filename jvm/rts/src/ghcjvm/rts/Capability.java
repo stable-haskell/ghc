@@ -206,6 +206,19 @@ public final class Capability {
   volatile Thread carrier;
 
   /**
+   * Wave 29H: per-capability ADMINISTRATIVE in-dispatch marker. Names the
+   * fiber currently inside {@code Dispatcher.run} on this capability (the
+   * same record {@code Scheduler} used to keep in a {@code Map<Integer,
+   * Fiber>}, now a direct field: zero boxing, zero hashing). Guarded by
+   * {@link RtsLock#LOCK}; the lock is never held across {@code
+   * Dispatcher.run}. Carries no Haskell state and is not a semantic root:
+   * it only lets inbox application refuse to requeue the dispatching fiber
+   * and lets the entry points refuse recursive carrier runs. Set before the
+   * dispatch call, cleared in a finally for normal/Exception/Error returns.
+   */
+  Fiber dispatchingFiber;
+
+  /**
    * D-015 deferred-migration owner-activity registration (administrative,
    * like the D-014 dispatch marker on {@link Scheduler}). The holder thread
    * and nesting depth of the current owner activity on this capability.

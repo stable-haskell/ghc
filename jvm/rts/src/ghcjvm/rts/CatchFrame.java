@@ -218,7 +218,6 @@ public final class CatchFrame extends Code {
     // carrier) — zero StackView allocation on this hot path.
     int depth = f.committedR + f.rsp;
     int above = depth - expectedDepthRefs;
-    Info maskFrame = MaskFrame.frame();
     if (above == -1) {
       // Wave 33D: post-unwindRangeFast() entry. raiseUser -> raise ->
       // unwindRangeFast() already unwound every frame above COMPILED
@@ -251,82 +250,106 @@ public final class CatchFrame extends Code {
       f.popW(); // saved install word: storage only, never the handler mask.
       f.dropTopSpecialIf(COMPILED);
     } else {
-      if (above < 0 || above > 64) {
-        return Integer.MIN_VALUE;
-      }
-      int localCatch = expectedDepthRefs - f.committedR;
-      if (localCatch < 4 || localCatch > f.rsp) {
-        return Integer.MIN_VALUE;
-      }
-      Object[] rsView = f.rs;
-      if (rsView == null || rsView.length < f.rsp) {
-        return Integer.MIN_VALUE;
-      }
-      if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
-        return Integer.MIN_VALUE;
-      }
-      if (!(rsView[localCatch - 3] instanceof Info)) {
-        return Integer.MIN_VALUE;
-      }
-      int maskRefs = maskFrame.refSlots;
-      int maskWords = maskFrame.wordSlots;
-      int idx = f.rsp - 1;
-      int remaining = above;
-      int wordsAbove = 0;
-      while (remaining > 0) {
-        if (idx < localCatch || idx < 0) {
-          return Integer.MIN_VALUE;
-        }
-        if (!(rsView[idx] instanceof Info cur)) {
-          return Integer.MIN_VALUE;
-        }
-        if (cur == maskFrame) {
-          idx -= 1 + maskRefs;
-          remaining -= 1 + maskRefs;
-          wordsAbove += maskWords;
-        } else if (cur.code != null && cur.code.defaultUnwind) {
-          int refs = cur.refSlots;
-          int words = cur.wordSlots;
-          if (refs < 0 || words < 0) {
-            return Integer.MIN_VALUE;
-          }
-          idx -= 1 + refs;
-          remaining -= 1 + refs;
-          wordsAbove += words;
-        } else {
-          return Integer.MIN_VALUE;
-        }
-      }
-      // Word floor uses the total word depth, not the current segment's: word
-      // and ref banks spill independently, so the above frames' words may live
-      // in older word segments while the frames themselves are all in the
-      // current ref segment (shown above). The commit pops via Fiber.popW,
-      // which crosses segments; with no poll/async/checking activity nothing
-      // can concurrently pop, so the total cannot underflow mid-commit.
-      if (idx != localCatch - 1 || wordsAbove < 0
-          || f.stackDepthWords() < wordsAbove + 1) {
-        return Integer.MIN_VALUE;
-      }
-      // Geometry verified with zero mutation; commit exactly like
-      // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
-      while (f.stackDepthRefs() > expectedDepthRefs) {
-        Info top = f.topInfo();
-        if (top == maskFrame) {
-          f.popR();
-          f.mask = (int) f.popW();
-        } else if (top.code != null && top.code.defaultUnwind) {
-          f.popFrame(top);
-        } else {
-          throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
-        }
-      }
-      f.popR(); // expectedPopCatch
-      f.popR(); // COMPILED
-      f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
-      f.popR(); // handler closure (reloaded from the catch# site's own local)
-      f.popW(); // saved install word: storage only, never the handler mask.
-      f.dropTopSpecialIf(COMPILED);
+      return tryUnwindSyncRaiseScanSlow(f, expectedPopCatch, expectedDepthRefs, raised, above);
     }
+    return finishRaiseInline(f, raised);
+  }
+
+  /**
+   * Wave 29H: cold above-catch scan + commit, outlined so {@link
+   * #tryUnwindSyncRaiseInline} (guards + post-{@code unwindRangeFast} fast
+   * path + shared tail) stays under HotSpot's {@code FreqInlineSize} and
+   * inlines at every {@code catch#} call site. Byte-identical geometry and
+   * commit to the previously inline {@code else} branch.
+   */
+  private static int tryUnwindSyncRaiseScanSlow(
+      Fiber f, Info expectedPopCatch, int expectedDepthRefs, HsException raised, int above) {
+    Info maskFrame = MaskFrame.frame();
+    if (above < 0 || above > 64) {
+      return Integer.MIN_VALUE;
+    }
+    int localCatch = expectedDepthRefs - f.committedR;
+    if (localCatch < 4 || localCatch > f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsView[localCatch - 1] != expectedPopCatch || rsView[localCatch - 2] != COMPILED) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsView[localCatch - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    int maskRefs = maskFrame.refSlots;
+    int maskWords = maskFrame.wordSlots;
+    int idx = f.rsp - 1;
+    int remaining = above;
+    int wordsAbove = 0;
+    while (remaining > 0) {
+      if (idx < localCatch || idx < 0) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsView[idx] instanceof Info cur)) {
+        return Integer.MIN_VALUE;
+      }
+      if (cur == maskFrame) {
+        idx -= 1 + maskRefs;
+        remaining -= 1 + maskRefs;
+        wordsAbove += maskWords;
+      } else if (cur.code != null && cur.code.defaultUnwind) {
+        int refs = cur.refSlots;
+        int words = cur.wordSlots;
+        if (refs < 0 || words < 0) {
+          return Integer.MIN_VALUE;
+        }
+        idx -= 1 + refs;
+        remaining -= 1 + refs;
+        wordsAbove += words;
+      } else {
+        return Integer.MIN_VALUE;
+      }
+    }
+    // Word floor uses the total word depth, not the current segment's: word
+    // and ref banks spill independently, so the above frames' words may live
+    // in older word segments while the frames themselves are all in the
+    // current ref segment (shown above). The commit pops via Fiber.popW,
+    // which crosses segments; with no poll/async/checking activity nothing
+    // can concurrently pop, so the total cannot underflow mid-commit.
+    if (idx != localCatch - 1 || wordsAbove < 0
+        || f.stackDepthWords() < wordsAbove + 1) {
+      return Integer.MIN_VALUE;
+    }
+    // Geometry verified with zero mutation; commit exactly like
+    // Dispatcher.unwindRaise, then the fused catch like Compiled.unwind.
+    while (f.stackDepthRefs() > expectedDepthRefs) {
+      Info top = f.topInfo();
+      if (top == maskFrame) {
+        f.popR();
+        f.mask = (int) f.popW();
+      } else if (top.code != null && top.code.defaultUnwind) {
+        f.popFrame(top);
+      } else {
+        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+      }
+    }
+    f.popR(); // expectedPopCatch
+    f.popR(); // COMPILED
+    f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
+    f.popR(); // handler closure (reloaded from the catch# site's own local)
+    f.popW(); // saved install word: storage only, never the handler mask.
+    f.dropTopSpecialIf(COMPILED);
+    return finishRaiseInline(f, raised);
+  }
+
+  /**
+   * Wave 29H: shared raise-install tail of {@link #tryUnwindSyncRaiseInline}
+   * (handler-argument resolve, raise-context mask transition, delivery).
+   * Called by both the post-{@code unwindRangeFast} fast path and {@link
+   * #tryUnwindSyncRaiseScanSlow}; keeping one copy keeps both callers small.
+   */
+  private static int finishRaiseInline(Fiber f, HsException raised) {
     Object argument = handlerArgument(raised);
     Object resolved = Compiled.resolveRtsExceptionCaf(argument);
     if (resolved != null) {
@@ -336,7 +359,7 @@ public final class CatchFrame extends Code {
     boolean pushedMaskRestore = false;
     if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
       f.pushW(raiseMask);
-      f.pushInfo(maskFrame);
+      f.pushInfo(MaskFrame.frame());
       pushedMaskRestore = true;
     }
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;

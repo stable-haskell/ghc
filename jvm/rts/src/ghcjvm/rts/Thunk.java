@@ -3851,7 +3851,7 @@ public sealed class Thunk implements Blocker
         || !(scrut instanceof Thunk root)
         || !Apply.drainGateOpen(f)
         || f.fuel <= 2
-        || !f.tryEnterDirect()) {
+        || !f.tryEnterThunkDirect()) {
       f.r[0] = scrut;
       return Abi.ENTER;
     }
@@ -4024,7 +4024,7 @@ public sealed class Thunk implements Blocker
         || !FAST_RUNTIME
         || !Apply.drainGateOpen(f)
         || f.fuel <= 2
-        || !f.tryEnterDirect()) {
+        || !f.tryEnterThunkDirect()) {
       return Abi.ENTER;
     }
     try {
@@ -4260,7 +4260,7 @@ public sealed class Thunk implements Blocker
         || !(target instanceof Thunk root)
         || !Apply.drainGateOpen(f)
         || f.fuel <= 2
-        || !f.tryEnterDirect()) {
+        || !f.tryEnterThunkDirect()) {
       f.r[0] = target;
       return Abi.ENTER;
     }

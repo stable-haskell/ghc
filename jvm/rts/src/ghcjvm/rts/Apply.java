@@ -1020,7 +1020,7 @@ public final class Apply {
    * shape, {@code directEntry}, grant) are all checked before any lane is
    * read. The explicit stack is untouched (a saturating apply pushes nothing)
    * and no unique live Haskell state sits only in JVM arguments
-   * (INV-STACK-001/002/003); the {@link Fiber#tryEnterDirect} grant bounds
+   * (INV-STACK-001/002/003); the {@link Fiber#tryEnterApplyDirect} grant bounds
    * Java nesting and consumes one fuel unit exactly like the codegen
    * direct-call path, and {@link Abi#BLOCK} returns immediately without
    * touching the fiber (park already zeroed the depth).
@@ -1057,7 +1057,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1117,7 +1117,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1165,7 +1165,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1214,7 +1214,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1257,7 +1257,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1300,7 +1300,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
@@ -1342,7 +1342,7 @@ public final class Apply {
     if (fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    if (!f.tryEnterDirect()) {
+    if (!f.tryEnterApplyDirect()) {
       return Integer.MIN_VALUE;
     }
     int st;
