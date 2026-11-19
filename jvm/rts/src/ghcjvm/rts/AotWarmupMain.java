@@ -161,6 +161,10 @@ public final class AotWarmupMain {
     // entries, and the 64-limb modulus.
     Con ovfA = new Con.W1(infoIS, 6364136223846793005L);
     Con ovfB = new Con.W1(infoIS, 9223372036854775783L);
+    // Wave 34A: the carry-overflow probe divisor (2^64 as a 2-limb IP),
+    // shared by the in-loop div/mod training below.
+    Con twoPow64 = new Con.R1(infoIP,
+        BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(64)));
     Con twoLimbIP = new Con.R1(infoIP, pool[2]);
     Con twoLimbIPB = new Con.R1(infoIP, pool[3]);
     ByteArray twoLimbA = pool[2];
@@ -379,6 +383,117 @@ public final class AotWarmupMain {
       checksum += wZero.info.tag + wZ4.info.tag * 3 + w2p.info.tag * 7
           + w2n.info.tag * 11 + w22.info.tag * 13 + w42.info.tag * 17;
       checksum += addD.info.tag + subD.info.tag * 3 + mulD.info.tag * 7 + directToInt;
+      // Wave 34A: div/fromWord/toWord/abs/negate/signum/cmp/quotRem/
+      // divMod register-helper training (past C2 with balanced IS/IP/IN
+      // shapes, so the Leyden AOTCache carries hot Tier-4 MDO profiles
+      // for the carry-overflow and integer-divmod hot loops). Every pair
+      // below is parity-checked against its eager leg.
+      Con divD = BigNatOps.integerDivDirect(f, ma, mb);
+      if (divD == null) {
+        throw new IllegalStateException("warmup integerDivDirect refused at round " + i);
+      }
+      if (!BigNatOps.integerDiv(f, ma, mb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], divD)) {
+        throw new IllegalStateException("warmup integerDivDirect mismatch at round " + i);
+      }
+      checksum += divD.info.tag * 19;
+      if ((i & 1) == 0) {
+        Con div64D = BigNatOps.integerDivDirect(f, twoLimbIP, twoPow64);
+        Con mod64D = BigNatOps.integerModDirect(f, twoLimbIP, twoPow64);
+        if (div64D == null || mod64D == null) {
+          throw new IllegalStateException("warmup 2-limb div/mod 2^64 refused at round " + i);
+        }
+        if (!BigNatOps.integerDiv(f, twoLimbIP, twoPow64, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], div64D)) {
+          throw new IllegalStateException("warmup 2-limb div 2^64 mismatch at round " + i);
+        }
+        if (!BigNatOps.integerMod(f, twoLimbIP, twoPow64, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], mod64D)) {
+          throw new IllegalStateException("warmup 2-limb mod 2^64 mismatch at round " + i);
+        }
+        checksum += div64D.info.tag * 23 + BigNatOps.integerShowLength(mod64D);
+        Con fwPos = BigNatOps.integerFromWordDirect(f, 42L);
+        Con fwMax = BigNatOps.integerFromWordDirect(f, -1L);
+        if (fwPos == null || fwMax == null) {
+          throw new IllegalStateException("warmup integerFromWordDirect refused at round " + i);
+        }
+        if (!BigNatOps.integerFromWord(f, 42L, infoIS, infoIP)
+            || !conEquals((Con) f.r[0], fwPos)) {
+          throw new IllegalStateException("warmup integerFromWordDirect mismatch at round " + i);
+        }
+        if (!BigNatOps.integerFromWord(f, -1L, infoIS, infoIP)
+            || !conEquals((Con) f.r[0], fwMax)) {
+          throw new IllegalStateException("warmup integerFromWordDirect maxBound mismatch at " + i);
+        }
+        if (fwMax.info == null || fwMax.info.tag != 2) {
+          throw new IllegalStateException("warmup integerFromWordDirect maxBound not IP at " + i);
+        }
+        checksum += fwPos.info.tag + fwMax.info.tag * 3;
+        long twD = BigNatOps.integerToWordDirect(f, ma);
+        if (f.jvmDirectAbort) {
+          throw new IllegalStateException("warmup integerToWordDirect aborted at round " + i);
+        }
+        f.jvmDirectAbort = false;
+        if (!BigNatOps.integerToWord(f, ma)) {
+          throw new IllegalStateException("warmup integerToWord refused at round " + i);
+        }
+        if (f.w[0] != twD) {
+          throw new IllegalStateException("warmup integerToWordDirect mismatch at round " + i);
+        }
+        checksum += twD;
+        Con absD = BigNatOps.integerAbsDirect(f, ma);
+        Con negD = BigNatOps.integerNegateDirect(f, ma);
+        Con sgnD = BigNatOps.integerSignumDirect(f, ma);
+        if (absD == null || negD == null || sgnD == null) {
+          throw new IllegalStateException("warmup abs/negate/signum direct refused at round " + i);
+        }
+        if (!BigNatOps.integerAbs(f, ma, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], absD)) {
+          throw new IllegalStateException("warmup integerAbsDirect mismatch at round " + i);
+        }
+        if (!BigNatOps.integerNegate(f, ma, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], negD)) {
+          throw new IllegalStateException("warmup integerNegateDirect mismatch at round " + i);
+        }
+        if (!BigNatOps.integerSignum(f, ma, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], sgnD)) {
+          throw new IllegalStateException("warmup integerSignumDirect mismatch at round " + i);
+        }
+        checksum += absD.info.tag + negD.info.tag * 3 + sgnD.info.tag * 7;
+        long eqD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_EQ);
+        long ltD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_LT);
+        long gtD = BigNatOps.integerCmpDirect(f, ma, mb, BigNatOps.CMP_GT);
+        if (f.jvmDirectAbort) {
+          throw new IllegalStateException("warmup integerCmpDirect aborted at round " + i);
+        }
+        f.jvmDirectAbort = false;
+        if (!BigNatOps.integerEq(f, ma, mb) || f.w[0] != eqD) {
+          throw new IllegalStateException("warmup integerCmpDirect EQ mismatch at round " + i);
+        }
+        if (!BigNatOps.integerLt(f, ma, mb) || f.w[0] != ltD) {
+          throw new IllegalStateException("warmup integerCmpDirect LT mismatch at round " + i);
+        }
+        if (!BigNatOps.integerGt(f, ma, mb) || f.w[0] != gtD) {
+          throw new IllegalStateException("warmup integerCmpDirect GT mismatch at round " + i);
+        }
+        checksum += eqD + ltD * 3 + gtD * 7;
+        UnboxedRet.RetRR qrD = BigNatOps.integerQuotRemDirect(f, ma, mb);
+        UnboxedRet.RetRR dmD = BigNatOps.integerDivModDirect(f, ma, mb);
+        if (qrD == null || dmD == null) {
+          throw new IllegalStateException("warmup quotRem/divMod direct refused at round " + i);
+        }
+        if (!BigNatOps.integerQuotRem(f, ma, mb, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], (Con) qrD.r0)
+            || !conEquals((Con) f.r[1], (Con) qrD.r1)) {
+          throw new IllegalStateException("warmup integerQuotRemDirect mismatch at round " + i);
+        }
+        if (!BigNatOps.integerDivMod(f, ma, mb, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0], (Con) dmD.r0)
+            || !conEquals((Con) f.r[1], (Con) dmD.r1)) {
+          throw new IllegalStateException("warmup integerDivModDirect mismatch at round " + i);
+        }
+        checksum += ((Con) qrD.r0).info.tag + ((Con) dmD.r1).info.tag * 3;
+      }
       // W28F: $w$spowImpl1 register-helper training (past C2 with balanced
       // <32- and >=32-limb profiles): O(1) pow2 on alternating 4096/20-bit
       // exponents every round; eager parity + show length every 16th round.
@@ -559,6 +674,55 @@ public final class AotWarmupMain {
       }
       checksum += BigNatOps.integerShowLength(modW) + quotW.info.tag + remW.info.tag;
     }
+    // Wave 34A: quotRem/divMod register-helper training over 2..4-limb
+    // shapes (past C2 alongside the IS/IS in-loop legs above), plus the
+    // listIndexDirect spine lane. No extra Fiber is created (the shared
+    // warmup fiber is reused), so isSingleFiberUnbounded() stays true.
+    for (int i = 0; i < 32; i++) {
+      Object qa = ints[(i + 3) & 7];
+      Object qb = ints[(i + 5) & 7];
+      UnboxedRet.RetRR qrW = BigNatOps.integerQuotRemDirect(f, qa, qb);
+      UnboxedRet.RetRR dmW = BigNatOps.integerDivModDirect(f, qa, qb);
+      if (qrW == null || dmW == null) {
+        throw new IllegalStateException("warmup 4-limb quotRem/divMod refused at " + i);
+      }
+      if (!BigNatOps.integerQuotRem(f, qa, qb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], (Con) qrW.r0)
+          || !conEquals((Con) f.r[1], (Con) qrW.r1)) {
+        throw new IllegalStateException("warmup 4-limb quotRem mismatch at " + i);
+      }
+      if (!BigNatOps.integerDivMod(f, qa, qb, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], (Con) dmW.r0)
+          || !conEquals((Con) f.r[1], (Con) dmW.r1)) {
+        throw new IllegalStateException("warmup 4-limb divMod mismatch at " + i);
+      }
+      checksum += ((Con) qrW.r0).info.tag * 29 + ((Con) dmW.r0).info.tag * 31;
+    }
+    // The (:) spine lane: link-canonical in a linked program, null during
+    // standalone RTS warmup (then listIndexDirect safely answers null).
+    // Either way the abort flags are reset afterwards.
+    Info consInfo = ListOps.canonicalConsInfo();
+    if (consInfo != null) {
+      Con e0 = new Con.W1(infoIS, 11L);
+      Con e1 = new Con.W1(infoIS, 22L);
+      Con e2 = new Con.W1(infoIS, 33L);
+      Object spine = new Con.R2(consInfo, e0,
+          new Con.R2(consInfo, e1,
+              new Con.R2(consInfo, e2, new Con.W1(infoIS, 0L))));
+      Object g0 = ThreadObserveOps.listIndexDirect(f, spine, 0L);
+      Object g2 = ThreadObserveOps.listIndexDirect(f, spine, 2L);
+      if (g0 != e0 || g2 != e2) {
+        throw new IllegalStateException("warmup listIndexDirect mismatch");
+      }
+      if (ThreadObserveOps.listIndexDirect(f, spine, 3L) != null) {
+        throw new IllegalStateException("warmup listIndexDirect OOB answered");
+      }
+      checksum += 7;
+    } else if (ThreadObserveOps.listIndexDirect(f, twoLimbIP, 0L) != null) {
+      throw new IllegalStateException("warmup listIndexDirect answered without canonical cons");
+    }
+    f.jvmDirectAbort = false;
+    f.jvmDirectCooldown = 0;
     // W28F: 65-limb decimalBytesFromMag (plus64 = 2^4096 + seed) against
     // BigInteger.toString.
     long[] mag65 = new long[65];

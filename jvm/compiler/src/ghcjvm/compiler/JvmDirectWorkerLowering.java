@@ -277,13 +277,32 @@ final class JvmDirectWorkerLowering {
    */
   private static final String BIGNUM_INTEGER_MOD = "GHC.Internal.Bignum.Integer";
   private static final String BIGNUM_REAL_MOD = "GHC.Internal.Real";
+  private static final String BIGNUM_LIST_MOD = "GHC.Internal.List";
+
+  /**
+   * Wave 34A: an admitted two-result carry/overflow primop: two same-lane
+   * args and two word-lane results, bound by a {@code multi} unboxed-tuple
+   * {@code case} (never in value position). Lanes mirror the authoritative
+   * shapes exactly (note {@code subWordC#}'s borrow-out is {@code INT},
+   * and {@code plusWord2#}'s high carry comes first).
+   */
+  record MultiDef(Rep.Kind in0, Rep.Kind in1, Rep.Kind out0, Rep.Kind out1) {}
+
+  /** Wave 34A: every two-result carry/overflow primop admitted in {@code $jvmDirect} multi cases. */
+  private static final Map<String, MultiDef> MULTI_OPS = Map.of(
+      "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
+      "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
+      "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
 
   static boolean isBignumDirectCall(Ident fun) {
     if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
       return false;
     }
     return switch (fun.name()) {
-      case "integerAdd", "integerSub", "integerMul", "integerMod", "integerQuot", "integerRem" ->
+      case "integerAdd", "integerSub", "integerMul", "integerMod", "integerQuot", "integerRem",
+          "integerDiv" ->
         true;
       default -> false;
     };
@@ -292,6 +311,87 @@ final class JvmDirectWorkerLowering {
   static boolean isBignumToIntCall(Ident fun) {
     return fun != null && BIGNUM_INTEGER_MOD.equals(fun.module())
         && "integerToInt#".equals(fun.name());
+  }
+
+  /**
+   * Wave 34A: single-result {@code Integer} unary workers ({@code
+   * integerAbs}, {@code integerNegate}, {@code integerSignum} in {@code
+   * GHC.Internal.Bignum.Integer}): one lifted argument to a lifted
+   * {@code Integer}, routed to the {@code BigNatOps} register helpers.
+   */
+  static boolean isBignumUnaryCall(Ident fun) {
+    if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
+      return false;
+    }
+    return switch (fun.name()) {
+      case "integerAbs", "integerNegate", "integerSignum" -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Wave 34A: {@code integerFromWord#} in {@code
+   * GHC.Internal.Bignum.Integer} (unsigned {@code Word#} to {@code
+   * Integer}): one non-ref word/int argument (bound formal or numeric
+   * literal) to a lifted {@code Integer}.
+   */
+  static boolean isBignumFromWordCall(Ident fun) {
+    return fun != null && BIGNUM_INTEGER_MOD.equals(fun.module())
+        && "integerFromWord#".equals(fun.name());
+  }
+
+  /**
+   * Wave 34A: {@code integerToWord#} in {@code
+   * GHC.Internal.Bignum.Integer} ({@code Integer} to {@code Word#}): one
+   * lifted argument to a word lane.
+   */
+  static boolean isBignumToWordCall(Ident fun) {
+    return fun != null && BIGNUM_INTEGER_MOD.equals(fun.module())
+        && "integerToWord#".equals(fun.name());
+  }
+
+  /**
+   * Wave 34A: signed {@code Integer} comparison workers ({@code
+   * integerEq#}, {@code integerNe#}, {@code integerLt#}, {@code
+   * integerLe#}, {@code integerGt#}, {@code integerGe#} in {@code
+   * GHC.Internal.Bignum.Integer}): two lifted arguments to an {@code
+   * Int#}, routed to {@code BigNatOps.integerCmpDirect} with the
+   * matching {@code CMP_*} selector.
+   */
+  static boolean isBignumCmpCall(Ident fun) {
+    if (fun == null || !BIGNUM_INTEGER_MOD.equals(fun.module())) {
+      return false;
+    }
+    return switch (fun.name()) {
+      case "integerEq#", "integerNe#", "integerLt#", "integerLe#", "integerGt#",
+          "integerGe#" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Wave 34A: {@code GHC.Internal.List.$w!!} (worker of {@code (!!)}):
+   * three arguments (error thunk, spine, index) to the lifted element,
+   * routed to {@code ThreadObserveOps.listIndexDirect} (the error thunk
+   * is verified but never loaded: the helper raises through the eager
+   * path on out-of-bounds).
+   */
+  static boolean isListIndexCall(Ident fun) {
+    return fun != null && BIGNUM_LIST_MOD.equals(fun.module())
+        && "$w!!".equals(fun.name());
+  }
+
+  /**
+   * Wave 34A: two-result {@code Integer} pair workers ({@code
+   * integerQuotRem#}, {@code integerDivMod#} in {@code
+   * GHC.Internal.Bignum.Integer}). They appear only as the scrutinee of
+   * a two-result {@code (#,#)} {@code multi} case (never in bare
+   * callValue/callTail, since they answer an unboxed pair).
+   */
+  static boolean isBignumPairCall(Ident fun) {
+    return fun != null && BIGNUM_INTEGER_MOD.equals(fun.module())
+        && ("integerQuotRem#".equals(fun.name()) || "integerDivMod#".equals(fun.name()));
   }
 
   static boolean isDivZeroCall(Ident fun) {
@@ -1219,7 +1319,10 @@ final class JvmDirectWorkerLowering {
         return true;
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
-          || isPowImplCall(app.fun())) {
+          || isPowImplCall(app.fun())
+          || isBignumUnaryCall(app.fun()) || isBignumFromWordCall(app.fun())
+          || isBignumToWordCall(app.fun()) || isBignumCmpCall(app.fun())
+          || isListIndexCall(app.fun())) {
         return true;
       }
       // A bare local load (empty-arg app of a name no worker owns) is a
@@ -2431,6 +2534,10 @@ final class JvmDirectWorkerLowering {
     s.addAll(ARRAY_READ_RESULT.keySet());
     s.addAll(Set.of("compareByteArrays#", "sizeofMutableByteArray#", "tagToEnum#",
         "dataToTagSmall#", "reallyUnsafePtrEquality#"));
+    // Wave 34A: the two-result carry/overflow primops replay exactly
+    // (pure inline arithmetic, no mutation or allocation), so they bar
+    // no higher-order replay unit.
+    s.addAll(Set.of("addIntC#", "subIntC#", "plusWord2#", "subWordC#", "timesWord2#"));
     return Set.copyOf(s);
   }
 
@@ -2556,7 +2663,10 @@ final class JvmDirectWorkerLowering {
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
           || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())
-          || isOverflowCall(app.fun())) {
+          || isOverflowCall(app.fun())
+          || isBignumUnaryCall(app.fun()) || isBignumFromWordCall(app.fun())
+          || isBignumToWordCall(app.fun()) || isBignumCmpCall(app.fun())
+          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())) {
         return null;
       }
       Rep funRep = scope.get(app.fun().key());
@@ -2938,12 +3048,20 @@ final class JvmDirectWorkerLowering {
       }
       // W28F-2: declared lanes of the admitted external Integer workers
       // (mirrors the register-helper contract in appRef above).
+      // Wave 34A: the unary/from-word workers answer lifted Integers,
+      // integerToWord# answers a WORD, the comparison workers answer an
+      // INT, and $w!! answers the lifted element.
       if (e instanceof App app2) {
-        if (isBignumDirectCall(app2.fun()) || isPowImplCall(app2.fun())) {
+        if (isBignumDirectCall(app2.fun()) || isPowImplCall(app2.fun())
+            || isBignumUnaryCall(app2.fun()) || isBignumFromWordCall(app2.fun())
+            || isListIndexCall(app2.fun())) {
           return Rep.LIFTED;
         }
-        if (isBignumToIntCall(app2.fun())) {
+        if (isBignumToIntCall(app2.fun()) || isBignumCmpCall(app2.fun())) {
           return Rep.INT;
+        }
+        if (isBignumToWordCall(app2.fun())) {
+          return Rep.WORD;
         }
         if ((isDivZeroCall(app2.fun()) || isOverflowCall(app2.fun()))
             && app2.args().isEmpty()) {
@@ -3393,15 +3511,26 @@ final class JvmDirectWorkerLowering {
      * shape the register helpers peek). Anything else refuses fail-closed.
      */
     boolean bignumDirectArgs(App app, Map<String, Rep> scope) {
-      int want = isBignumToIntCall(app.fun()) ? 1 : 2;
-      if (app.args() == null || app.args().size() != want) {
+      if (isBignumToIntCall(app.fun())) {
+        return bignumUnaryRefArgs(app, scope);
+      }
+      return bignumBinaryRefArgs(app, scope);
+    }
+
+    /**
+     * Wave 34A: argument lanes of an admitted binary lifted worker (two
+     * lifted {@code Integer} references, exactly the shape the register
+     * helpers peek). Anything else refuses fail-closed.
+     */
+    boolean bignumBinaryRefArgs(App app, Map<String, Rep> scope) {
+      if (app.args() == null || app.args().size() != 2) {
         if (traceArmed) {
           System.err.println("W24WHY bignum " + app.fun().name() + " arity got="
-              + (app.args() == null ? -1 : app.args().size()) + " want=" + want);
+              + (app.args() == null ? -1 : app.args().size()) + " want=2");
         }
         return false;
       }
-      for (int i = 0; i < app.args().size(); i++) {
+      for (int i = 0; i < 2; i++) {
         Arg a = app.args().get(i);
         if (!(a instanceof VarArg)) {
           if (traceArmed) {
@@ -3418,6 +3547,104 @@ final class JvmDirectWorkerLowering {
         }
       }
       return true;
+    }
+
+    /**
+     * Wave 34A: argument lanes of an admitted unary lifted worker (one
+     * lifted {@code Integer} reference). Anything else refuses
+     * fail-closed.
+     */
+    boolean bignumUnaryRefArgs(App app, Map<String, Rep> scope) {
+      if (app.args() == null || app.args().size() != 1) {
+        if (traceArmed) {
+          System.err.println("W24WHY bignum " + app.fun().name() + " arity got="
+              + (app.args() == null ? -1 : app.args().size()) + " want=1");
+        }
+        return false;
+      }
+      Arg a = app.args().get(0);
+      if (!(a instanceof VarArg)) {
+        if (traceArmed) {
+          System.err.println("W24WHY bignum " + app.fun().name() + " arg0 non-var");
+        }
+        return false;
+      }
+      Rep r = argRep(a, scope);
+      if (r == null || r.kind() != Rep.Kind.LIFTED) {
+        if (traceArmed) {
+          System.err.println("W24WHY bignum " + app.fun().name() + " arg0 lane=" + r);
+        }
+        return false;
+      }
+      return true;
+    }
+
+    /**
+     * Wave 34A: argument lanes of an admitted {@code integerFromWord#}
+     * worker: one non-ref word/int argument (an already-bound formal or
+     * a numeric literal; {@code Word#} is unsigned, so this lane is
+     * deliberately distinct from the signed {@code IS} word environment).
+     * Anything else refuses fail-closed.
+     */
+    boolean bignumFromWordArgs(App app, Map<String, Rep> scope) {
+      if (app.args() == null || app.args().size() != 1) {
+        return false;
+      }
+      Arg a = app.args().get(0);
+      if (a instanceof LitArg lit && lit.lit() != null
+          && "number".equals(lit.lit().kind())) {
+        return true;
+      }
+      if (!(a instanceof VarArg)) {
+        return false;
+      }
+      Rep r = argRep(a, scope);
+      return r != null && !r.isRef() && !r.isVoid();
+    }
+
+    /**
+     * Wave 34A: argument lanes of an admitted {@code GHC.Internal.List.$w!!}
+     * worker: the error thunk (a lifted reference, or a lifted
+     * nullary/static reference such as a top-level error CAF), the spine
+     * (a lifted reference), and the index (a numeric literal or a
+     * non-ref, non-void word/int lane). The result lane is lifted.
+     * Anything else refuses fail-closed.
+     */
+    boolean listIndexArgs(App app, Map<String, Rep> scope) {
+      if (app.args() == null || app.args().size() != 3) {
+        return false;
+      }
+      Arg a0 = app.args().get(0);
+      if (!(a0 instanceof VarArg va0)) {
+        return false;
+      }
+      Rep r0 = argRep(a0, scope);
+      boolean ok0 = r0 != null && r0.kind() == Rep.Kind.LIFTED;
+      if (!ok0) {
+        Rep sr = nullaryOrStaticRefLane(va0.id());
+        ok0 = sr != null && sr.kind() == Rep.Kind.LIFTED;
+      }
+      if (!ok0) {
+        return false;
+      }
+      Arg a1 = app.args().get(1);
+      if (!(a1 instanceof VarArg)) {
+        return false;
+      }
+      Rep r1 = argRep(a1, scope);
+      if (r1 == null || r1.kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+      Arg a2 = app.args().get(2);
+      if (a2 instanceof LitArg lit && lit.lit() != null
+          && "number".equals(lit.lit().kind())) {
+        return true;
+      }
+      if (!(a2 instanceof VarArg)) {
+        return false;
+      }
+      Rep r2 = argRep(a2, scope);
+      return r2 != null && !r2.isRef() && !r2.isVoid();
     }
 
     /**
@@ -3455,6 +3682,22 @@ final class JvmDirectWorkerLowering {
       // helper contract) and the divZeroError deopt edge.
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())) {
         return bignumDirectArgs(app, scope);
+      }
+      // Wave 34A: the unary, from-word, to-word, comparison, and list
+      // indexing workers (pure by the register-helper contract). The
+      // two-result pair workers never reach here: they appear only as
+      // multi-case scrutinees.
+      if (isBignumUnaryCall(app.fun()) || isBignumToWordCall(app.fun())) {
+        return bignumUnaryRefArgs(app, scope);
+      }
+      if (isBignumFromWordCall(app.fun())) {
+        return bignumFromWordArgs(app, scope);
+      }
+      if (isBignumCmpCall(app.fun())) {
+        return bignumBinaryRefArgs(app, scope);
+      }
+      if (isListIndexCall(app.fun())) {
+        return listIndexArgs(app, scope);
       }
       if (isPowImplCall(app.fun())) {
         return powImplArgs(app, scope);
@@ -3582,11 +3825,101 @@ final class JvmDirectWorkerLowering {
     Rep multiLane(CaseE c, Map<String, Rep> scope) {
       Alt data = multiArm(c);
       if (data == null) {
-        return null;
+        return pairMultiLane(c, scope);
       }
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
       bindMulti(inner, c, data);
       return laneOf(data.rhs(), inner);
+    }
+
+    /**
+     * Wave 34A: the single sequencing arm of a two-result {@code (#,#)}
+     * {@code multi} case: exactly one {@code data} alternative over the
+     * {@code GHC.Internal.Types.(#,#)} constructor with two binders, and
+     * no default. The existing {@link #multiArm} keeps serving the
+     * state/thread sequencing shapes ({@code (##)} / {@code MkSolo#}).
+     */
+    Alt pairMultiArm(CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (!"(#,#)".equals(a.con().name())) {
+        return null;
+      }
+      if (a.binders() == null || a.binders().size() != 2) {
+        return null;
+      }
+      return a;
+    }
+
+    /**
+     * Wave 34A: validate a two-result {@code (#,#)} {@code multi} pair
+     * scrutinee and bind its two result components into {@code inner}.
+     * A primop scrutinee must be an admitted {@link #MULTI_OPS} op with
+     * two arguments and two results whose lanes match the table, and
+     * both binders carry the matching single non-ref reps. An {@code
+     * App} scrutinee must be an admitted {@link #isBignumPairCall} with
+     * two lifted arguments, and both binders are lifted (the {@code
+     * RetRR} fields are guaranteed WHNF {@code Con}s). The case binder
+     * itself names the unboxed pair (two reps) and takes no scope slot.
+     * Returns false on any shape mismatch (fail-closed).
+     */
+    boolean bindPairMulti(Map<String, Rep> inner, CaseE c, Alt a, Map<String, Rep> scope) {
+      if (c.scrut() instanceof OpE op && "primop".equals(op.op().k())
+          && MULTI_OPS.containsKey(op.op().name())) {
+        MultiDef md = MULTI_OPS.get(op.op().name());
+        if (op.args() == null || op.args().size() != 2) {
+          return false;
+        }
+        if (op.resultReps() == null || op.resultReps().size() != 2) {
+          return false;
+        }
+        if (argKind(op.args().get(0), scope) != md.in0()
+            || argKind(op.args().get(1), scope) != md.in1()) {
+          return false;
+        }
+        for (int i = 0; i < 2; i++) {
+          List<Rep> breps = a.binders().get(i).reps();
+          Rep.Kind want = i == 0 ? md.out0() : md.out1();
+          if (breps == null || breps.size() != 1 || breps.get(0).isVoid()
+              || breps.get(0).isRef() || breps.get(0).kind() != want) {
+            return false;
+          }
+          inner.put(a.binders().get(i).id().key(), breps.get(0));
+        }
+        return true;
+      }
+      if (c.scrut() instanceof App app && isBignumPairCall(app.fun())) {
+        if (!bignumBinaryRefArgs(app, scope)) {
+          return false;
+        }
+        for (int i = 0; i < 2; i++) {
+          List<Rep> breps = a.binders().get(i).reps();
+          if (breps == null || !breps.equals(List.of(Rep.LIFTED))) {
+            return false;
+          }
+          inner.put(a.binders().get(i).id().key(), Rep.LIFTED);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    /** Wave 34A: value lane of a two-result {@code (#,#)} multi case. */
+    Rep pairMultiLane(CaseE c, Map<String, Rep> scope) {
+      Alt a = pairMultiArm(c);
+      if (a == null) {
+        return null;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      if (!bindPairMulti(inner, c, a, scope)) {
+        return null;
+      }
+      return laneOf(a.rhs(), inner);
     }
 
     /**
@@ -3701,7 +4034,7 @@ final class JvmDirectWorkerLowering {
     boolean multiCase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
       Alt a = multiArm(c);
       if (a == null) {
-        return false;
+        return pairMultiCase(c, scope, eval);
       }
       if (!(c.scrut() instanceof OpE op)) {
         return false;
@@ -3734,6 +4067,34 @@ final class JvmDirectWorkerLowering {
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
       Set<String> innerEval = new HashSet<>(eval);
       bindMulti(inner, c, a);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * Wave 34A: admit a two-result {@code (#,#)} {@code multi} case over
+     * an admitted carry/overflow primop or a {@code BigNatOps} pair
+     * worker. Both result components bind into the inner scope (and the
+     * evaluated set: {@code RetRR} fields are guaranteed WHNF {@code
+     * Con}s), and the arm body carries the case value.
+     */
+    boolean pairMultiCase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
+      Alt a = pairMultiArm(c);
+      if (a == null) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (!bindPairMulti(inner, c, a, scope)) {
+        return false;
+      }
       for (String k : inner.keySet()) {
         if (!scope.containsKey(k)) {
           innerEval.add(k);
@@ -5367,6 +5728,27 @@ final class JvmDirectWorkerLowering {
   /** W28F: {@code integerPowIntDirect} register helper (see section contract). */
   private static final MethodTypeDesc MT_BIGNUM_POW =
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
+  /** Wave 34A: {@code ThreadObserveOps} handle for the {@code $w!!} fast path. */
+  private static final ClassDesc CD_THREAD_OBS =
+      ClassDesc.of("ghcjvm.rts.ThreadObserveOps");
+  /** Wave 34A: the ephemeral unboxed pair carrier. */
+  private static final ClassDesc CD_UNBOXED_RR =
+      ClassDesc.of("ghcjvm.rts.UnboxedRet$RetRR");
+  /** Wave 34A: {@code (Fiber, Object) -> Con} (unary Integer workers). */
+  private static final MethodTypeDesc MT_BIGNUM_UNARY =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object);
+  /** Wave 34A: {@code (Fiber, long) -> Con} ({@code integerFromWord#}). */
+  private static final MethodTypeDesc MT_BIGNUM_FROMWORD =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_long);
+  /** Wave 34A: {@code (Fiber, Object, Object, int) -> long} (comparisons). */
+  private static final MethodTypeDesc MT_BIGNUM_CMP =
+      MethodTypeDesc.of(CD_long, CD_FIBER, CD_Object, CD_Object, CD_int);
+  /** Wave 34A: {@code (Fiber, Object, Object) -> RetRR} (pair workers). */
+  private static final MethodTypeDesc MT_BIGNUM_PAIR_DIRECT =
+      MethodTypeDesc.of(CD_UNBOXED_RR, CD_FIBER, CD_Object, CD_Object);
+  /** Wave 34A: {@code (Fiber, Object, long) -> Object} ({@code $w!!}). */
+  private static final MethodTypeDesc MT_LIST_INDEX =
+      MethodTypeDesc.of(CD_Object, CD_FIBER, CD_Object, CD_long);
   /**
    * W28F-3E: fused word-lane {@code BigNatOps} register helpers (see the
    * section contract): {@code integerMulWordDirect}/{@code
@@ -6083,7 +6465,10 @@ final class JvmDirectWorkerLowering {
       }
       if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
           || isPowImplCall(app.fun()) || isDivZeroCall(app.fun())
-          || isOverflowCall(app.fun())) {
+          || isOverflowCall(app.fun())
+          || isBignumUnaryCall(app.fun()) || isBignumFromWordCall(app.fun())
+          || isBignumToWordCall(app.fun()) || isBignumCmpCall(app.fun())
+          || isBignumPairCall(app.fun()) || isListIndexCall(app.fun())) {
         return false;
       }
       Codegen.Local f = env.get(app.fun().key());
@@ -6427,6 +6812,7 @@ final class JvmDirectWorkerLowering {
         case "integerMod" -> "integerModDirect";
         case "integerQuot" -> "integerQuotDirect";
         case "integerRem" -> "integerRemDirect";
+        case "integerDiv" -> "integerDivDirect";
         default -> throw new Codegen.Failure("jvmDirect: bad bignum call " + app.fun());
       };
       if (app.args() == null || app.args().size() != 2) {
@@ -6459,6 +6845,124 @@ final class JvmDirectWorkerLowering {
       m.cb.goto_(thunkAbortLab);
       terminal();
       bind("bignum-direct", ok, branchLive);
+      if (tail) {
+        returnRaw();
+      }
+    }
+
+    /**
+     * Wave 34A: call an {@code Integer} unary worker ({@code integerAbs},
+     * {@code integerNegate}, {@code integerSignum}) through its {@code
+     * BigNatOps} register helper. The helper already answered a non-null
+     * {@code Con} on success, so the shared post-call null check applies.
+     */
+    void bignumUnary(App app, boolean tail) throws Codegen.Failure {
+      String method = switch (app.fun().name()) {
+        case "integerAbs" -> "integerAbsDirect";
+        case "integerNegate" -> "integerNegateDirect";
+        case "integerSignum" -> "integerSignumDirect";
+        default -> throw new Codegen.Failure("jvmDirect: bad bignum unary call " + app.fun());
+      };
+      if (app.args() == null || app.args().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bignum unary arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      m.cb.invokestatic(CD_BIGNATOPS, method, MT_BIGNUM_UNARY);
+      bignumNullCheck(tail);
+    }
+
+    /**
+     * Wave 34A: call {@code integerFromWord#} through its register
+     * helper. The unsigned word lane rides a long local (never the
+     * signed {@code IS} word environment). The shared post-call null
+     * check applies (null only when the link lacks the descriptors).
+     */
+    void bignumFromWord(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: fromWord arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      m.cb.invokestatic(CD_BIGNATOPS, "integerFromWordDirect", MT_BIGNUM_FROMWORD);
+      bignumNullCheck(tail);
+    }
+
+    /**
+     * Wave 34A: call {@code integerToWord#} through its register helper.
+     * An invalid peek aborts inside the helper (flag set, {@code 0L}
+     * answer, dead on the abort path), so the flag propagates exactly
+     * like {@code integerToInt#}.
+     */
+    void bignumToWord(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: toWord arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      m.cb.invokestatic(CD_BIGNATOPS, "integerToWordDirect", MT_BIGNUM_TOINT);
+      flagPropagate(Rep.WORD);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
+     * Wave 34A: call an {@code Integer} comparison worker through {@code
+     * BigNatOps.integerCmpDirect} with the matching {@code CMP_*}
+     * selector. An invalid peek aborts inside the helper (flag set,
+     * {@code 0L} answer, dead on the abort path), so the flag propagates
+     * exactly like the other word-lane helpers.
+     */
+    void bignumCmp(App app, boolean tail) throws Codegen.Failure {
+      int cmpOp = switch (app.fun().name()) {
+        case "integerEq#" -> BigNatOps.CMP_EQ;
+        case "integerNe#" -> BigNatOps.CMP_NE;
+        case "integerLt#" -> BigNatOps.CMP_LT;
+        case "integerLe#" -> BigNatOps.CMP_LE;
+        case "integerGt#" -> BigNatOps.CMP_GT;
+        case "integerGe#" -> BigNatOps.CMP_GE;
+        default -> throw new Codegen.Failure("jvmDirect: bad bignum cmp call " + app.fun());
+      };
+      if (app.args() == null || app.args().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: bignum cmp arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      loadArg(app.args().get(1));
+      m.cb.ldc(cmpOp);
+      m.cb.invokestatic(CD_BIGNATOPS, "integerCmpDirect", MT_BIGNUM_CMP);
+      flagPropagate(Rep.INT);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
+     * Wave 34A: call {@code GHC.Internal.List.$w!!} through {@code
+     * ThreadObserveOps.listIndexDirect} (the error thunk is verified by
+     * admission but never loaded: the helper raises through the eager
+     * path on out-of-bounds). The helper sets the abort flag itself on
+     * every refusal (thunk peek, anti-retry cooldown, or cooperative
+     * yield), so the null check returns the worker dummy directly
+     * without touching the cooldown. On success the helper already
+     * answered the element in WHNF; tail position returns it raw.
+     */
+    void listIndexDirect(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 3) {
+        throw new Codegen.Failure("jvmDirect: listIndex arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(1));
+      loadArg(app.args().get(2));
+      m.cb.invokestatic(CD_THREAD_OBS, "listIndexDirect", MT_LIST_INDEX);
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      returnDummy();
+      bind("list-index", ok, branchLive);
       if (tail) {
         returnRaw();
       }
@@ -6531,6 +7035,29 @@ final class JvmDirectWorkerLowering {
         bignumToInt(app, false);
         return;
       }
+      // Wave 34A: the unary, from-word, to-word, comparison, and list
+      // indexing workers (the two-result pair workers never reach value
+      // position: they appear only as multi-case scrutinees).
+      if (isBignumUnaryCall(app.fun())) {
+        bignumUnary(app, false);
+        return;
+      }
+      if (isBignumFromWordCall(app.fun())) {
+        bignumFromWord(app, false);
+        return;
+      }
+      if (isBignumToWordCall(app.fun())) {
+        bignumToWord(app, false);
+        return;
+      }
+      if (isBignumCmpCall(app.fun())) {
+        bignumCmp(app, false);
+        return;
+      }
+      if (isListIndexCall(app.fun())) {
+        listIndexDirect(app, false);
+        return;
+      }
       if (isPowImplCall(app.fun())) {
         bignumPow(app, false);
         return;
@@ -6594,6 +7121,28 @@ final class JvmDirectWorkerLowering {
       }
       if (isBignumToIntCall(app.fun())) {
         bignumToInt(app, true);
+        return;
+      }
+      // Wave 34A: tail calls to the unary, from-word, to-word,
+      // comparison, and list indexing workers.
+      if (isBignumUnaryCall(app.fun())) {
+        bignumUnary(app, true);
+        return;
+      }
+      if (isBignumFromWordCall(app.fun())) {
+        bignumFromWord(app, true);
+        return;
+      }
+      if (isBignumToWordCall(app.fun())) {
+        bignumToWord(app, true);
+        return;
+      }
+      if (isBignumCmpCall(app.fun())) {
+        bignumCmp(app, true);
+        return;
+      }
+      if (isListIndexCall(app.fun())) {
+        listIndexDirect(app, true);
         return;
       }
       if (isPowImplCall(app.fun())) {
@@ -7737,6 +8286,256 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * Wave 34A: the single sequencing arm of a two-result {@code (#,#)}
+     * {@code multi} case (emitter side): exactly one {@code data}
+     * alternative over the {@code GHC.Internal.Types.(#,#)} constructor
+     * with two binders, and no default. Admission already proved the
+     * scrutinee and binder lanes in the analysis pass; this only
+     * re-checks the sequencing shape fail-closed.
+     */
+    Alt pairMultiArm(CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (!"(#,#)".equals(a.con().name())) {
+        return null;
+      }
+      if (a.binders() == null || a.binders().size() != 2) {
+        return null;
+      }
+      return a;
+    }
+
+    /**
+     * Wave 34A: lower a two-result {@code (#,#)} {@code multi} case:
+     * exact inline arithmetic for an admitted carry/overflow primop, or
+     * a {@code BigNatOps} pair-helper call for {@code integerQuotRem#} /
+     * {@code integerDivMod#}. Both components bind into scope for the
+     * arm body (restored in {@code finally} so dead/live tracking stays
+     * exact), and the arm lowers in tail or value position.
+     */
+    void multiPair(CaseE c, Alt a, boolean tail) throws Codegen.Failure {
+      if (c.scrut() instanceof OpE op && "primop".equals(op.op().k())
+          && MULTI_OPS.containsKey(op.op().name())) {
+        multiPairPrim(c, a, op, tail);
+        return;
+      }
+      if (c.scrut() instanceof App app && isBignumPairCall(app.fun())) {
+        multiPairApp(c, a, app, tail);
+        return;
+      }
+      throw new Codegen.Failure("jvmDirect: bad multi pair scrutinee");
+    }
+
+    /**
+     * Wave 34A: exact inline arithmetic for an admitted two-result
+     * carry/overflow primop, mirroring the eager family emitters
+     * bit-for-bit (signed overflow via the double-xor test, unsigned
+     * carry/borrow via {@code Long.compareUnsigned}, the wide multiply
+     * via {@code Math.unsignedMultiplyHigh} plus the truncated product;
+     * {@code plusWord2#} binds the carry first and the sum second).
+     */
+    void multiPairPrim(CaseE c, Alt a, OpE op, boolean tail)
+        throws Codegen.Failure {
+      if (op.args() == null || op.args().size() != 2
+          || op.resultReps() == null || op.resultReps().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: bad multi pair primop "
+            + op.op().name());
+      }
+      List<Rep> rep0 = a.binders().get(0).reps();
+      List<Rep> rep1 = a.binders().get(1).reps();
+      if (rep0 == null || rep0.size() != 1 || rep0.get(0).isVoid() || rep0.get(0).isRef()
+          || rep1 == null || rep1.size() != 1 || rep1.get(0).isVoid() || rep1.get(0).isRef()) {
+        throw new Codegen.Failure("jvmDirect: bad multi pair binders "
+            + op.op().name());
+      }
+      Codegen.Local x = tmp(Rep.INT);
+      Codegen.Local y = tmp(Rep.INT);
+      loadArg(op.args().get(0));
+      storeLocal(x);
+      loadArg(op.args().get(1));
+      storeLocal(y);
+      Codegen.Local r0 = tmp(rep0.get(0));
+      Codegen.Local r1 = tmp(rep1.get(0));
+      String name = op.op().name();
+      switch (name) {
+        case "addIntC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lxor();
+          m.cb.ldc(-1L);
+          m.cb.lxor();
+          loadLocal(x);
+          loadLocal(r0);
+          m.cb.lxor();
+          m.cb.land();
+          m.cb.bipush(63);
+          m.cb.lushr();
+          storeLocal(r1);
+        }
+        case "subIntC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lsub();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lxor();
+          loadLocal(x);
+          loadLocal(r0);
+          m.cb.lxor();
+          m.cb.land();
+          m.cb.bipush(63);
+          m.cb.lushr();
+          storeLocal(r1);
+        }
+        case "plusWord2#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r1);
+          loadLocal(r1);
+          loadLocal(x);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r0);
+        }
+        case "subWordC#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lsub();
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r1);
+        }
+        case "timesWord2#" -> {
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.invokestatic(CD_MATH, "unsignedMultiplyHigh", EmitterSupport.JJ_J);
+          storeLocal(r0);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.lmul();
+          storeLocal(r1);
+        }
+        default -> throw new Codegen.Failure("jvmDirect: bad multi pair primop " + name);
+      }
+      String k0 = a.binders().get(0).id().key();
+      String k1 = a.binders().get(1).id().key();
+      Codegen.Local p0 = env.put(k0, r0);
+      Codegen.Local p1 = env.put(k1, r1);
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        if (p0 == null) {
+          env.remove(k0);
+        } else {
+          env.put(k0, p0);
+        }
+        if (p1 == null) {
+          env.remove(k1);
+        } else {
+          env.put(k1, p1);
+        }
+      }
+    }
+
+    /**
+     * Wave 34A: lower a {@code (#,#)} {@code multi} case over {@code
+     * integerQuotRem#} / {@code integerDivMod#} through the matching
+     * {@code BigNatOps} pair helper. The helper sets the abort flag
+     * itself on every refusal, so the null check returns the worker
+     * dummy directly without touching the cooldown. On success the
+     * {@code RetRR} fields bind into scope for the arm body.
+     */
+    void multiPairApp(CaseE c, Alt a, App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: bad multi pair call " + app.fun());
+      }
+      for (int i = 0; i < 2; i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || !breps.equals(List.of(Rep.LIFTED))) {
+          throw new Codegen.Failure("jvmDirect: bad multi pair binders " + app.fun());
+        }
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      loadArg(app.args().get(1));
+      if ("integerQuotRem#".equals(app.fun().name())) {
+        m.cb.invokestatic(CD_BIGNATOPS, "integerQuotRemDirect", MT_BIGNUM_PAIR_DIRECT);
+      } else if ("integerDivMod#".equals(app.fun().name())) {
+        m.cb.invokestatic(CD_BIGNATOPS, "integerDivModDirect", MT_BIGNUM_PAIR_DIRECT);
+      } else {
+        throw new Codegen.Failure("jvmDirect: bad multi pair call " + app.fun());
+      }
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      returnDummy();
+      bind("bignum-pair", ok, branchLive);
+      m.cb.dup();
+      m.cb.getfield(CD_UNBOXED_RR, "r0", CD_Object);
+      Codegen.Local qLoc = tmp(Rep.LIFTED);
+      storeLocal(qLoc);
+      m.cb.getfield(CD_UNBOXED_RR, "r1", CD_Object);
+      Codegen.Local rLoc = tmp(Rep.LIFTED);
+      storeLocal(rLoc);
+      String k0 = a.binders().get(0).id().key();
+      String k1 = a.binders().get(1).id().key();
+      Codegen.Local p0 = env.put(k0, qLoc);
+      Codegen.Local p1 = env.put(k1, rLoc);
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        if (p0 == null) {
+          env.remove(k0);
+        } else {
+          env.put(k0, p0);
+        }
+        if (p1 == null) {
+          env.remove(k1);
+        } else {
+          env.put(k1, p1);
+        }
+      }
+    }
+
+    /**
      * W24b: sequence one stateful primop through its {@code multi} case.
      * The primop executes inline (statement or single value); result
      * components bind to fresh temps (plus the case binder for
@@ -7745,6 +8544,13 @@ final class JvmDirectWorkerLowering {
      * loudly instead of mis-sequencing state.
      */
     void multi(CaseE c, boolean tail) throws Codegen.Failure {
+      // Wave 34A: two-result (#,#) multi cases (carry/overflow primops and
+      // BigNatOps pair workers) bind both components and lower the arm.
+      Alt pair = pairMultiArm(c);
+      if (pair != null) {
+        multiPair(c, pair, tail);
+        return;
+      }
       if (!(c.scrut() instanceof OpE op)) {
         throw new Codegen.Failure("jvmDirect: multi case needs an op scrutinee");
       }

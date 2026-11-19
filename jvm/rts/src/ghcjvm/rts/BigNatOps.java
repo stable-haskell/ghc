@@ -11608,6 +11608,10 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
+    return integerQuotLimbsDirect(f, a, b, ca, cb);
+  }
+
+  private static Con integerQuotLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb) {
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
     Info in = directInfo(ca, cb, 3);
@@ -11712,6 +11716,33 @@ public final class BigNatOps {
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return null;
     }
+    // Wave 34A: O(1) 2^64 (IP([0L, 1L])) floor-mod fast path for
+    // non-negative ca (the carry-overflow probe divides/mods 1-2 limb
+    // values by wordWidth = 2^64 every iteration): below the modulus the
+    // answer is ca itself (uncharged); wider shapes keep only the
+    // unsigned low limb (zero division, zero scratch long[]).
+    if (isTwoPow64Con(cb) && isNonNegValid(ca)) {
+      if (isSmallWord(ca) || magEffOfValid(ca) == 1) {
+        return ca;
+      }
+      long l0 = magLimbOfValid(ca, 0);
+      if (l0 >= 0L) {
+        Info is0 = directInfo(ca, cb, 1);
+        if (is0 == null) {
+          return null;
+        }
+        return boxISDirect(f, l0, is0);
+      }
+      Info ip = directInfo(ca, cb, 2);
+      if (ip == null) {
+        return null;
+      }
+      return packUnsignedWordIPDirect(f, l0, ip);
+    }
+    return integerModLimbsDirect(f, a, b, ca, cb);
+  }
+
+  private static Con integerModLimbsDirect(Fiber f, Object a, Object b, Con ca, Con cb) {
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
     Info in = directInfo(ca, cb, 3);
@@ -11887,7 +11918,559 @@ public final class BigNatOps {
     if (s == 0) {
       return 0L;
     }
-    long lo = magLimbsCons(ca)[0];
+    long lo = magLimbOfValid(ca, 0);
     return s > 0 ? lo : -lo;
+  }
+
+  // ---------------- Wave 34A $jvmDirect Integer helpers -----------------
+  //
+  // Zero-BigInteger fast paths for the carry-overflow and integer-divmod
+  // hot loops (see the section contract above for the commit/charge
+  // discipline: binary helpers take no Info arguments, resolve operand-
+  // first with the static fallback, accumulate one constructor charge
+  // into f.jvmDirectCharge per fresh result, and answer null on any
+  // refusal so the emitter aborts to the eager path).
+
+  /**
+   * True for exactly the {@code 2^64} divisor ({@code IP([0L, 1L])}:
+   * tag 2 with two effective limbs {@code [0, 1]}. Call only after
+   * {@link #isValidIntCon} on {@code cb}.
+   */
+  private static boolean isTwoPow64Con(Con cb) {
+    return cb.info != null && cb.info.tag == 2
+        && magEffOfValid(cb) == 2
+        && magLimbOfValid(cb, 0) == 0L
+        && magLimbOfValid(cb, 1) == 1L;
+  }
+
+  /**
+   * True for a valid non-negative {@code Integer} {@code Con}: {@code IP}
+   * (tag 2) or a non-negative {@code IS}. Call only after {@link
+   * #isValidIntCon} on {@code ca}.
+   */
+  private static boolean isNonNegValid(Con ca) {
+    if (ca instanceof Con.W1 w) {
+      return ca.info != null && ca.info.tag == 1 && w.w0 >= 0L;
+    }
+    return ca.info != null && ca.info.tag == 2;
+  }
+
+  /**
+   * Pack an unsigned 64-bit word as a canonical 1-limb {@code IP}
+   * (zero {@code BigInteger}). Call only with a non-zero {@code uword}
+   * whose unsigned value is at least {@code 2^63} (so the single limb
+   * is canonical); every caller below guarantees this.
+   */
+  private static Con packUnsignedWordIPDirect(Fiber f, long uword, Info ip) {
+    Con r = new Con.R1(ip, ByteArray.wrapWords(new long[] {uword}, 8));
+    chargeDirect(f, r, null, null);
+    return r;
+  }
+
+  /**
+   * {@code integerDiv} (floor) register helper; null on divisor zero
+   * (with the anti-retry cooldown, so the eager path raises
+   * {@code divZeroError} exactly) or on any unevaluated/invalid operand
+   * (transient, so the eager path forces exactly).
+   */
+  public static Con integerDivDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        f.jvmDirectAbort = true;
+        f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        return null;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Info is0 = directInfo(ca, cb, 1);
+        if (is0 == null) {
+          return null;
+        }
+        return boxISDirect(f, Math.floorDiv(x, y), is0);
+      }
+    }
+    if (isSmallVsWide(ca, cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        return null;
+      }
+      return boxISDirect(f, 0L, is0);
+    }
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      return null;
+    }
+    // Small and single-limb ca provably answered above (non-negative IS
+    // and narrower IP shapes satisfy isSmallVsWide against two limbs, and
+    // negative shapes skip this block), so only the exact two-limb shape
+    // stays inline; wider magnitudes fall to the cold helper.
+    if (isTwoPow64Con(cb) && isNonNegValid(ca) && magEffOfValid(ca) == 2) {
+      long l1 = magLimbOfValid(ca, 1);
+      if (l1 >= 0L) {
+        Info is1 = directInfo(ca, cb, 1);
+        if (is1 == null) {
+          return null;
+        }
+        return boxISDirect(f, l1, is1);
+      }
+      Info ip = directInfo(ca, cb, 2);
+      if (ip == null) {
+        return null;
+      }
+      return packUnsignedWordIPDirect(f, l1, ip);
+    }
+    return integerDivLimbsDirect(f, ca, cb);
+  }
+
+  /**
+   * Cold multi-limb/BigInteger leg of {@link #integerDivDirect}
+   * (outlined so the hot entry stays under the inline budget).
+   */
+  private static Con integerDivLimbsDirect(Fiber f, Con ca, Con cb) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (intSignOfValid(cb) == 0) {
+      f.jvmDirectAbort = true;
+      f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+      return null;
+    }
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    Con[] s = floorShortCon(null, ca, cb, NEED_Q, is, ip, in);
+    if (s != null) {
+      chargeDirect(f, s[0], ca, cb);
+      return s[0];
+    }
+    Con[] k = floorKnuthCon(null, ca, cb, NEED_Q, is, ip, in);
+    if (k != null) {
+      chargeDirect(f, k[0], ca, cb);
+      return k[0];
+    }
+    BigInteger av = integerValue(ca);
+    BigInteger bv = integerValue(cb);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return null;
+    }
+    Con r = packIntegerDirect(divFloor(av, bv), is, ip, in);
+    chargeDirect(f, r, ca, cb);
+    return r;
+  }
+
+  /**
+   * {@code integerFromWord#} register helper: the unsigned word as a
+   * canonical {@code Integer} (zero {@code BigInteger}). Non-negative
+   * words pack as {@code IS}, the rest ({@code 2^63..2^64 - 1}) as a
+   * 1-limb {@code IP}; {@code maxBound :: Word} ({@code -1L}) is a
+   * positive 1-limb {@code IP}, never a negative {@code IS}.
+   */
+  public static Con integerFromWordDirect(Fiber f, long uword) {
+    if (uword >= 0L) {
+      Info is = DIRECT_IS;
+      if (is == null) {
+        return null;
+      }
+      return boxISDirect(f, uword, is);
+    }
+    Info ip = DIRECT_IP;
+    if (ip == null) {
+      return null;
+    }
+    return packUnsignedWordIPDirect(f, uword, ip);
+  }
+
+  /**
+   * {@code integerToWord#} register helper: low 64 bits, reinterpreted
+   * unsigned ({@code IS} payload, {@code IP} low limb, {@code IN}
+   * negated low limb, zero for zero). Never forces: a non-{@code Con}
+   * (or invalid-shape) peek aborts the speculation via {@link
+   * JvmDirectSupport#abortThunkPeek} and answers {@code 0L} (dead on
+   * the abort path), so the eager path forces/raises exactly.
+   */
+  public static long integerToWordDirect(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (ca == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    if (ca instanceof Con.W1 w && ca.info != null && ca.info.tag == 1) {
+      return w.w0;
+    }
+    if (!isValidIntCon(ca)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    int s = intSignOfValid(ca);
+    if (s == 0) {
+      return 0L;
+    }
+    long lo = magLimbOfValid(ca, 0);
+    return s > 0 ? lo : -lo;
+  }
+
+  /**
+   * {@code integerAbs} register helper (zero {@code BigInteger}).
+   * Non-negative inputs answer the input {@code Con} itself, uncharged
+   * (mirrors the {@code chargeDirect} identity).
+   */
+  public static Con integerAbsDirect(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (ca == null || !isValidIntCon(ca)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (ca instanceof Con.W1 w && ca.info != null && ca.info.tag == 1) {
+      long x = w.w0;
+      if (x >= 0L) {
+        return ca;
+      }
+      if (x != Long.MIN_VALUE) {
+        return boxISDirect(f, -x, ca.info);
+      }
+      Info ip = DIRECT_IP;
+      if (ip == null) {
+        return null;
+      }
+      Con r = new Con.R1(ip, ByteArray.wrapWords(new long[] {Long.MIN_VALUE}, 8));
+      chargeDirect(f, r, ca, null);
+      return r;
+    }
+    if (ca.info != null && ca.info.tag == 2) {
+      return ca;
+    }
+    Info ip = DIRECT_IP;
+    if (ip == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    Con r = new Con.R1(ip, ((Con.R1) ca).r0);
+    chargeDirect(f, r, ca, null);
+    return r;
+  }
+
+  /**
+   * {@code integerNegate} register helper (zero {@code BigInteger}).
+   * The {@code IP([Long.MIN_VALUE])} ({@code +2^63}) canonical check
+   * packs its negation as {@code IS(Long.MIN_VALUE)}, never {@code IN}.
+   */
+  public static Con integerNegateDirect(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (ca == null || !isValidIntCon(ca)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (ca instanceof Con.W1 w && ca.info != null && ca.info.tag == 1) {
+      long x = w.w0;
+      if (x == 0L) {
+        return ca;
+      }
+      if (x != Long.MIN_VALUE) {
+        return boxISDirect(f, -x, ca.info);
+      }
+      Info ip = DIRECT_IP;
+      if (ip == null) {
+        return null;
+      }
+      Con r = new Con.R1(ip, ByteArray.wrapWords(new long[] {Long.MIN_VALUE}, 8));
+      chargeDirect(f, r, ca, null);
+      return r;
+    }
+    if (ca.info != null && ca.info.tag == 2) {
+      if (magEffOfValid(ca) == 1 && magLimbOfValid(ca, 0) == Long.MIN_VALUE) {
+        Info is = DIRECT_IS;
+        if (is == null) {
+          return null;
+        }
+        return boxISDirect(f, Long.MIN_VALUE, is);
+      }
+      Info in = DIRECT_IN;
+      if (in == null) {
+        return null;
+      }
+      Con r = new Con.R1(in, ((Con.R1) ca).r0);
+      chargeDirect(f, r, ca, null);
+      return r;
+    }
+    Info ip = DIRECT_IP;
+    if (ip == null) {
+      return null;
+    }
+    Con r = new Con.R1(ip, ((Con.R1) ca).r0);
+    chargeDirect(f, r, ca, null);
+    return r;
+  }
+
+  /**
+   * {@code integerSignum} register helper (zero {@code BigInteger}):
+   * {@code -1}, {@code 0} or {@code 1} as {@code IS}.
+   */
+  public static Con integerSignumDirect(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (ca == null || !isValidIntCon(ca)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (ca instanceof Con.W1 w && ca.info != null && ca.info.tag == 1) {
+      return boxISDirect(f, Long.signum(w.w0), ca.info);
+    }
+    Info is = DIRECT_IS;
+    if (is == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    return boxISDirect(f, (long) intSignOfValid(ca), is);
+  }
+
+  /** {@code integerCmpDirect} comparison selector: equality. */
+  public static final int CMP_EQ = 0;
+  /** {@code integerCmpDirect} comparison selector: inequality. */
+  public static final int CMP_NE = 1;
+  /** {@code integerCmpDirect} comparison selector: signed less-than. */
+  public static final int CMP_LT = 2;
+  /** {@code integerCmpDirect} comparison selector: signed less-or-equal. */
+  public static final int CMP_LE = 3;
+  /** {@code integerCmpDirect} comparison selector: signed greater-than. */
+  public static final int CMP_GT = 4;
+  /** {@code integerCmpDirect} comparison selector: signed greater-or-equal. */
+  public static final int CMP_GE = 5;
+
+  /**
+   * Fold a signed comparison result under a {@code CMP_*} selector to
+   * the {@code Int#} {@code 1}/{@code 0} answer (zero {@code BigInteger}).
+   */
+  private static long evalCmp(int c, int cmpOp) {
+    switch (cmpOp) {
+      case CMP_EQ:
+        return c == 0 ? 1L : 0L;
+      case CMP_NE:
+        return c != 0 ? 1L : 0L;
+      case CMP_LT:
+        return c < 0 ? 1L : 0L;
+      case CMP_LE:
+        return c <= 0 ? 1L : 0L;
+      case CMP_GT:
+        return c > 0 ? 1L : 0L;
+      default:
+        return c >= 0 ? 1L : 0L;
+    }
+  }
+
+  /**
+   * {@code integerEq#/Ne#/Lt#/Le#/Gt#/Ge#} register helper (zero {@code
+   * BigInteger}): the {@code Int#} {@code 1}/{@code 0} answer selected
+   * by {@code cmpOp}. Never forces: a non-{@code Con} (or invalid-shape)
+   * peek aborts the speculation and answers {@code 0L} (dead on the
+   * abort path), so the eager path forces exactly.
+   */
+  public static long integerCmpDirect(Fiber f, Object a, Object b, int cmpOp) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      return evalCmp(Long.compare(smallWord(ca), smallWord(cb)), cmpOp);
+    }
+    return integerCmpLimbsDirect(f, ca, cb, cmpOp);
+  }
+
+  /**
+   * Cold limb-comparison leg of {@link #integerCmpDirect} (outlined so
+   * the hot entry stays under the inline budget).
+   */
+  private static long integerCmpLimbsDirect(Fiber f, Con ca, Con cb, int cmpOp) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return 0L;
+    }
+    int sa = intSignOfValid(ca);
+    int sb = intSignOfValid(cb);
+    int c;
+    if (sa != sb) {
+      c = Integer.compare(sa, sb);
+    } else if (sa == 0) {
+      c = 0;
+    } else {
+      int mc = compareMagCons(ca, cb);
+      c = sa > 0 ? mc : -mc;
+    }
+    return evalCmp(c, cmpOp);
+  }
+
+  /**
+   * {@code integerQuotRem#} register helper: the truncating pair as an
+   * ephemeral unboxed {@link UnboxedRet.RetRR} carrier (never charged).
+   * Null on divisor zero (with the anti-retry cooldown) or on any
+   * unevaluated/invalid operand (transient).
+   */
+  public static UnboxedRet.RetRR integerQuotRemDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        f.jvmDirectAbort = true;
+        f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        return null;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Info is0 = ca.info;
+        return new UnboxedRet.RetRR(
+            boxISDirect(f, x / y, is0), boxISDirect(f, x % y, is0));
+      }
+    }
+    if (isSmallVsWide(ca, cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        JvmDirectSupport.abortThunkPeek(f);
+        return null;
+      }
+      return new UnboxedRet.RetRR(boxISDirect(f, 0L, is0), ca);
+    }
+    return integerQuotRemLimbsDirect(f, ca, cb);
+  }
+
+  /**
+   * Cold multi-limb/BigInteger leg of {@link #integerQuotRemDirect}
+   * (outlined so the hot entry stays under the inline budget).
+   */
+  private static UnboxedRet.RetRR integerQuotRemLimbsDirect(Fiber f, Con ca, Con cb) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (intSignOfValid(cb) == 0) {
+      f.jvmDirectAbort = true;
+      f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+      return null;
+    }
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    Con[] qr = truncShortCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    if (qr == null) {
+      qr = truncKnuthCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    }
+    if (qr != null) {
+      chargeDirect(f, qr[0], ca, cb);
+      chargeDirect(f, qr[1], ca, cb);
+      return new UnboxedRet.RetRR(qr[0], qr[1]);
+    }
+    BigInteger av = integerValue(ca);
+    BigInteger bv = integerValue(cb);
+    if (av == null || bv == null || bv.signum() == 0) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    BigInteger[] t = quotRemTrunc(av, bv);
+    Con q = packIntegerDirect(t[0], is, ip, in);
+    Con r = packIntegerDirect(t[1], is, ip, in);
+    chargeDirect(f, q, ca, cb);
+    chargeDirect(f, r, ca, cb);
+    return new UnboxedRet.RetRR(q, r);
+  }
+
+  /**
+   * {@code integerDivMod#} register helper: the flooring pair as an
+   * ephemeral unboxed {@link UnboxedRet.RetRR} carrier (never charged).
+   * Null on divisor zero (with the anti-retry cooldown) or on any
+   * unevaluated/invalid operand (transient).
+   */
+  public static UnboxedRet.RetRR integerDivModDirect(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (ca == null || cb == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        f.jvmDirectAbort = true;
+        f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        return null;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Info is0 = ca.info;
+        return new UnboxedRet.RetRR(
+            boxISDirect(f, Math.floorDiv(x, y), is0),
+            boxISDirect(f, Math.floorMod(x, y), is0));
+      }
+    }
+    if (isSmallVsWide(ca, cb)) {
+      Info is0 = directInfo(ca, cb, 1);
+      if (is0 == null) {
+        JvmDirectSupport.abortThunkPeek(f);
+        return null;
+      }
+      return new UnboxedRet.RetRR(boxISDirect(f, 0L, is0), ca);
+    }
+    return integerDivModLimbsDirect(f, ca, cb);
+  }
+
+  /**
+   * Cold multi-limb/BigInteger leg of {@link #integerDivModDirect}
+   * (outlined so the hot entry stays under the inline budget).
+   */
+  private static UnboxedRet.RetRR integerDivModLimbsDirect(Fiber f, Con ca, Con cb) {
+    if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    if (intSignOfValid(cb) == 0) {
+      f.jvmDirectAbort = true;
+      f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+      return null;
+    }
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    Con[] qr = floorShortCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    if (qr == null) {
+      qr = floorKnuthCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
+    }
+    if (qr != null) {
+      chargeDirect(f, qr[0], ca, cb);
+      chargeDirect(f, qr[1], ca, cb);
+      return new UnboxedRet.RetRR(qr[0], qr[1]);
+    }
+    BigInteger av = integerValue(ca);
+    BigInteger bv = integerValue(cb);
+    if (av == null || bv == null || bv.signum() == 0) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    BigInteger[] t = divModFloor(av, bv);
+    Con q = packIntegerDirect(t[0], is, ip, in);
+    Con r = packIntegerDirect(t[1], is, ip, in);
+    chargeDirect(f, q, ca, cb);
+    chargeDirect(f, r, ca, cb);
+    return new UnboxedRet.RetRR(q, r);
   }
 }

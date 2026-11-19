@@ -472,4 +472,19 @@ public final class ThreadObserveOps {
     return ListOps.wspanEvaluated(f, pred, xs, infoCons, infoNil, nilCon,
         infoChar != null ? infoChar : ListOps.canonicalCharInfo());
   }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.$w!!} fast path
+   * (Wave 34A): index an already-evaluated {@code (:)} spine by a
+   * non-negative {@code Int#} offset, answering the element in WHNF.
+   * The only allowlisted RTS entry for this loop; the loop itself lives
+   * in the package-private {@link ListOps}. Returns the WHNF element,
+   * or null on any refusal (abort flag set: transient thunk-peek, eager
+   * STG raises exactly, or cooperative yield). See {@link
+   * ListOps#indexEvaluatedDirect} for the exact laziness, fuel, and
+   * safe-point contract.
+   */
+  public static Object listIndexDirect(Fiber f, Object xs, long idx) {
+    return ListOps.indexEvaluatedDirect(f, xs, idx);
+  }
 }

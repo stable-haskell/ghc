@@ -99,6 +99,169 @@ final class ListOps {
     return LinkerCondyBootstrap.publishedInfoForTest(CHAR_BOX_KEY);
   }
 
+  /**
+   * Canonical constructor key of the {@code (:)} constructor
+   * ({@code GHC.Internal.Types.:}), byte-identical to
+   * {@code ConcSyncIntrinsic.conKey(UNIT, TYPES_MODULE, ":")}. Used
+   * only for the link-canonical fallback in {@link #canonicalConsInfo}:
+   * the owning module's own doc may not name {@code (:)} at all, while
+   * the linked program still publishes the canonical descriptor.
+   */
+  static final String CONS_KEY;
+
+  static {
+    java.util.LinkedHashMap<String, Object> id = new java.util.LinkedHashMap<>();
+    id.put("entity", "constructor");
+    id.put("module", "GHC.Internal.Types");
+    id.put("name", ":");
+    id.put("ns", "d");
+    id.put("unit", "ghc-internal");
+    CONS_KEY = Json.render(id);
+  }
+
+  private static volatile Info cachedConsInfo;
+
+  /**
+   * The link-canonical {@code (:)} descriptor when some linked module
+   * published it, else null. Identity-compares equal to the {@code info}
+   * of every genuine {@code (:)} cell built through the same {@link
+   * Linker} (one interned {@link Info} per constructor key per link).
+   * Fail-closed: null when {@code (:)} was never linked.
+   */
+  static Info canonicalConsInfo() {
+    return LinkerCondyBootstrap.publishedInfoForTest(CONS_KEY);
+  }
+
+  private static Info resolveConsInfo(Object xs) {
+    Info c = cachedConsInfo;
+    if (c != null && xs instanceof Con.R2 r2 && r2.info == c) {
+      return c;
+    }
+    Info fresh = LinkerCondyBootstrap.publishedInfoForTest(CONS_KEY);
+    cachedConsInfo = fresh;
+    return fresh;
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.$w!!} fast path
+   * (Wave 34A): index an already-evaluated {@code (:)} spine by a
+   * non-negative {@code Int#} offset, answering the element in WHNF
+   * (STG {@code sub (y:ys) 0#} tail-enters {@code y}, so the result is
+   * the head value itself in WHNF).
+   *
+   * <p>Kept compact below HotSpot's {@code FreqInlineSize} for clean
+   * {@code < 4096}-step {@link Con.R2} spines with {@link Con} elements;
+   * indirections, long spines, preemption, and error/thunk aborts delegate
+   * to {@link #indexEvaluatedSlow}.
+   *
+   * @return the WHNF element, or null on any refusal (abort flag set)
+   */
+  static Object indexEvaluatedDirect(Fiber f, Object xs, long idx) {
+    if (f != null && xs != null && Long.compareUnsigned(idx, 4096L) < 0
+        && !f.checking && f.pollFlags == 0) {
+      Info infoCons = resolveConsInfo(xs);
+      if (infoCons != null) {
+        Object cur = xs;
+        for (long rem = idx; rem > 0L; rem--) {
+          if (!(cur instanceof Con.R2 c2) || c2.info != infoCons) {
+            return indexEvaluatedSlow(f, xs, idx);
+          }
+          cur = c2.r1;
+        }
+        if (cur instanceof Con.R2 cons && cons.info == infoCons) {
+          Object h = cons.r0;
+          if (h instanceof Con) {
+            if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
+              f.fuel -= idx;
+            }
+            return h;
+          }
+        }
+      }
+    }
+    return indexEvaluatedSlow(f, xs, idx);
+  }
+
+  private static Object indexEvaluatedSlow(Fiber f, Object xs, long idx) {
+    if (f == null || xs == null) {
+      if (f != null) {
+        JvmDirectSupport.abortThunkPeek(f);
+      }
+      return null;
+    }
+    if (idx < 0L) {
+      f.jvmDirectAbort = true;
+      f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+      return null;
+    }
+    Info infoCons = canonicalConsInfo();
+    if (infoCons == null) {
+      JvmDirectSupport.abortThunkPeek(f);
+      return null;
+    }
+    long rem = idx;
+    Object cur = xs;
+    long steps = 0L;
+    while (true) {
+      if (!f.checking && f.pollFlags == 0 && !f.hasPendingAsync() && rem > 0L
+          && cur instanceof Con.R2 cons && cons.info == infoCons) {
+        int chunk = 0;
+        while (chunk < 64 && rem > 0L
+            && cur instanceof Con.R2 c2 && c2.info == infoCons) {
+          cur = c2.r1;
+          rem--;
+          steps++;
+          chunk++;
+        }
+        if (steps >= 4096L && (steps & 4095L) == 0L && yieldNow(f)) {
+          if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
+            f.fuel--;
+          }
+          JvmDirectSupport.abortYield(f);
+          return null;
+        }
+        continue;
+      }
+      if (steps >= 4096L && (steps & 4095L) == 0L && yieldNow(f)) {
+        if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
+          f.fuel--;
+        }
+        JvmDirectSupport.abortYield(f);
+        return null;
+      }
+      Object cell = cur instanceof Con.R2 c0 && c0.info == infoCons
+          ? c0 : unwrapIndirection(cur);
+      if (cell == null) {
+        JvmDirectSupport.abortThunkPeek(f);
+        return null;
+      }
+      if (!(cell instanceof Con.R2 cons) || cons.info != infoCons) {
+        f.jvmDirectAbort = true;
+        f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        return null;
+      }
+      if (rem == 0L) {
+        Object head = unwrapIndirection(cons.r0);
+        if (head == null) {
+          JvmDirectSupport.abortThunkPeek(f);
+          return null;
+        }
+        if (head instanceof Thunk.RaiseClosure || head instanceof ApStack) {
+          f.jvmDirectAbort = true;
+          f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+          return null;
+        }
+        if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
+          f.fuel -= steps;
+        }
+        return head;
+      }
+      rem--;
+      steps++;
+      cur = cons.r1;
+    }
+  }
+
   /** Refused: run the normal STG body with the original arguments (registers untouched). */
   static final int NO_PROGRESS = 0;
   /**
