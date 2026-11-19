@@ -31,6 +31,7 @@ import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -202,6 +203,28 @@ import java.util.Set;
  * the existing {@code builder-sink} counters (thunk descent is a sub-step
  * of the enclosing site, counted once at that site); the prefix rules carry
  * their own {@code take-eq-prefix} / {@code elem-static} counters.
+ *
+ * <ol>
+ *   <li value="13"><b>{@code span-strict}.</b> {@code case ($wspan p xs) of
+ *       (# ys, zs #) -> rhs} where the suffix {@code zs} (the second binder)
+ *       is syntactically strictly demanded on every non-raising path of
+ *       {@code rhs} (immediate case scrutiny, case on the prefix with a
+ *       demanding cons arm, or a helper call that immediately scrutinizes the
+ *       argument) rewrites to {@code case (cbs_spanStrict p xs []) of
+ *       (ys, zs) -> rhs}. The shared closed worker accumulates the prefix
+ *       strictly with zero selector thunks. Shapes that return the pair
+ *       without forcing the suffix (such as a bare {@code Right (ys, zs)}
+ *       wrap) or that ignore the suffix (such as {@code fst} projections
+ *       over infinite lists) are refused.</li>
+ *   <li value="14"><b>{@code finite-acc-reverse}.</b> In a self-recursive
+ *       function {@code f(..., acc)} with a provably finite accumulator
+ *       (every call-site argument is {@code []}, a threaded formal, a
+ *       cons-built spine, or a case-bound sub-spine), {@code let t =
+ *       updatable (reverse acc) in body} (or the {@code reverse1 acc []}
+ *       variant) rewrites to {@code case cbs_rev acc [] of t -> body},
+ *       removing the heap thunk and the updatable {@code LetE} blocking
+ *       {@code $jvmDirect} admission.</li>
+ * </ol>
  */
 public final class CharBuilderSinkPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -255,6 +278,15 @@ public final class CharBuilderSinkPass implements JstgPass {
   /** W29G: elem-threadid workers, minted once per module (see below). */
   private Ident threadElemWorker;
   private Ident threadElemLoopWorker;
+  /** Slice A: strict-suffix span worker, minted once per module (see below). */
+  private Ident spanStrictWorker;
+  /** Slice A: finite-accumulator reverse worker, minted once per module. */
+  private Ident revWorker;
+  /** Slice A: Bool tycon for the predicate-result case in cbs_spanStrict. */
+  private Ident tyBool;
+  /** Slice A: boxed pair constructor/tycon for cbs_spanStrict results. */
+  private Ident pairCon;
+  private Ident pairTycon;
   /** Module-top-level worker binds appended as one trailing group. */
   private List<Bind> pendingTopWorkers;
   /** Owning document identity: synthesized top-level workers need global idents. */
@@ -330,6 +362,17 @@ public final class CharBuilderSinkPass implements JstgPass {
     dropWhileWorkers = new LinkedHashMap<>();
     threadElemWorker = null;
     threadElemLoopWorker = null;
+    spanStrictWorker = null;
+    revWorker = null;
+    tyBool = findTycon("Bool");
+    pairCon = findCon("(,)", 2);
+    pairTycon = null;
+    if (pairCon != null) {
+      Constructor pc = ctors.get(pairCon.key());
+      if (pc != null) {
+        pairTycon = pc.tycon();
+      }
+    }
     pendingTopWorkers = new ArrayList<>();
     int groupIdx = 0;
     for (Item item : doc.bindings()) {
@@ -477,6 +520,7 @@ public final class CharBuilderSinkPass implements JstgPass {
       } else {
         out = b;
       }
+      out = finishTopFun(ctx, out);
       rewrittenTop.put(b.binder().id().key(), out);
       return out;
     }
@@ -528,6 +572,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       Expr inter = tryIntercalateMapSink(ctx, out);
       if (inter != null) {
         return inter;
+      }
+      Expr span = trySpanStrict(ctx, out);
+      if (span != null) {
+        return span;
       }
       return out;
     }
@@ -4547,6 +4595,1017 @@ public final class CharBuilderSinkPass implements JstgPass {
             new Alt("data", conCharU, null,
                 List.of(new Binder(hi, List.of(Rep.WORD), false)), chain),
             new Alt("default", null, null, List.of(), miss)));
+  }
+
+  // --------------------------------------------- Slice A: span-strict ($wspan)
+  //
+  // <p>JFR on {@code json-parse-render} shows
+  // {@code GHC.Internal.List.$wspan} plus selector thunks among the top JVM
+  // allocators. {@code $wspan} is the strict worker behind {@code span}: it
+  // walks the list while the predicate holds. The stock compilation builds
+  // the taken prefix through lazy selector thunks ({@code Thunk.ofRef2} /
+  // {@code Thunk.selector}). When the case continuation strictly demands the
+  // suffix on every non-raising path, the whole walk is forced anyway, so
+  // the lazy walk is replaced with a closed strict worker that accumulates
+  // the prefix in a local reversed buffer (zero thunks) and reverses it once
+  // at the end:
+  //
+  // <pre>
+  //   case ($wspan p xs) of (# ys, zs #) -&gt; rhs   (zs strictly demanded)
+  //     =&gt;
+  //   case (cbs_spanStrict p xs []) of (ys, zs) -&gt; rhs
+  // </pre>
+  //
+  // <p>{@code cbs_spanStrict} returns a strict boxed pair (single
+  // {@code LIFTED} result, all-{@code LIFTED} parameters, reentrant, no free
+  // variables), which is directly {@code $jvmDirect}-admissible. The worker
+  // forces no more than the lazy program would under a strictly-demanding
+  // continuation (see {@link #demandedStrictly}), so laziness is preserved;
+  // in particular the shape {@code take 2 (fst (span (const True) infinite))}
+  // is refused because the suffix binder is unused.
+
+  /** Enclosing function context for the finite-accumulator walk. */
+  private record FunScope(String key, List<Binder> formals, Expr body) {}
+
+  private static int formalIndex(FunScope scope, String key) {
+    List<Binder> fs = scope.formals();
+    for (int i = 0; i < fs.size(); i++) {
+      if (fs.get(i).id().key().equals(key)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private static FunScope lookupScope(ArrayDeque<FunScope> stack, String key) {
+    for (FunScope s : stack) {
+      if (formalIndex(s, key) >= 0) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  private static boolean isLiftedBinder(Binder b) {
+    return b.reps() != null && b.reps().equals(List.of(Rep.LIFTED));
+  }
+
+  private boolean isWspanFun(App a) {
+    if (!"$wspan".equals(a.fun().name()) || a.args().size() != 2) {
+      return false;
+    }
+    External e = exts.get(a.fun().key());
+    if (e == null || e.arity() != 2) {
+      return false;
+    }
+    String mod = a.fun().module();
+    return "GHC.Internal.List".equals(mod) || "GHC.List".equals(mod)
+        || "Data.OldList".equals(mod);
+  }
+
+  private boolean isReverseFun(App a) {
+    if (!"reverse".equals(a.fun().name()) || a.args().size() != 1) {
+      return false;
+    }
+    External e = exts.get(a.fun().key());
+    if (e == null || e.arity() != 1) {
+      return false;
+    }
+    String mod = a.fun().module();
+    return "GHC.Internal.List".equals(mod) || "GHC.List".equals(mod)
+        || "Data.OldList".equals(mod);
+  }
+
+  private boolean isReverse1Fun(App a) {
+    if (!"reverse1".equals(a.fun().name()) || a.args().size() != 2) {
+      return false;
+    }
+    External e = exts.get(a.fun().key());
+    if (e == null || e.arity() != 2) {
+      return false;
+    }
+    String mod = a.fun().module();
+    return "GHC.Internal.List".equals(mod) || "GHC.List".equals(mod)
+        || "Data.OldList".equals(mod);
+  }
+
+  private boolean isConsCon(Ident con) {
+    return con != null && consColon != null && con.key().equals(consColon.key());
+  }
+
+  /** Case scrutinee with tick wrappers removed. */
+  private static Expr unwrapTick(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  private Expr trySpanStrict(OptCtx ctx, CaseE c) {
+    CaseE innerPrefix = null;
+    Expr rawScrut = unwrapTick(c.scrut());
+    if (rawScrut instanceof CaseE inner
+        && inner.alts().size() == 1
+        && inner.alts().get(0).con() == null
+        && inner.alts().get(0).lit() == null
+        && inner.alts().get(0).binders().isEmpty()) {
+      innerPrefix = inner;
+      rawScrut = unwrapTick(inner.alts().get(0).rhs());
+    }
+    if (!(rawScrut instanceof App wspan)) {
+      return null;
+    }
+    if (!isWspanFun(wspan)) {
+      return null;
+    }
+    if (!(wspan.args().get(0) instanceof VarArg pred)
+        || !(wspan.args().get(1) instanceof VarArg xs)) {
+      return null;
+    }
+    if (c.alts().size() != 1) {
+      return null;
+    }
+    Alt a = c.alts().get(0);
+    if (a.binders().size() != 2) {
+      return null;
+    }
+    if (a.con() == null || !"(#,#)".equals(a.con().name())) {
+      return null;
+    }
+    Binder ysB = a.binders().get(0);
+    Binder zsB = a.binders().get(1);
+    if (!isLiftedBinder(ysB) || !isLiftedBinder(zsB)) {
+      return null;
+    }
+    String ysK = ysB.id().key();
+    String zsK = zsB.id().key();
+    if (ysK.equals(zsK)) {
+      return null;
+    }
+    // The old binder scrutinized an unboxed tuple; the new binder a boxed
+    // pair. If the continuation mentions the old binder, the values differ.
+    if (c.binder() != null && countUses(a.rhs(), c.binder().id().key()) > 0) {
+      return null;
+    }
+    // Shadow guard: rebound predicate/list names would be captured.
+    if (bindsKey(a.rhs(), pred.id().key()) || bindsKey(a.rhs(), xs.id().key())) {
+      return null;
+    }
+    if (innerPrefix != null && innerPrefix.binder() != null) {
+      String bk = innerPrefix.binder().id().key();
+      if (bk.equals(ysK) || bk.equals(zsK)
+          || (c.binder() != null && bk.equals(c.binder().id().key()))
+          || countUses(a.rhs(), bk) > 0
+          || bindsKey(a.rhs(), bk)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, "span-strict");
+    if (!demandedStrictly(a.rhs(), ysK, zsK, 0)) {
+      return null;
+    }
+    Ident worker = ensureSpanStrictWorker();
+    if (worker == null) {
+      return null;
+    }
+    Binder pairBinder = new Binder(
+        c.binder() != null ? c.binder().id() : freshLocal("cbs_ssPair"),
+        List.of(Rep.LIFTED), false);
+    CaseE out = new CaseE(
+        new App(worker, List.of(new VarArg(pred.id()), new VarArg(xs.id()),
+            new VarArg(nilValue))),
+        pairBinder, algAlt(pairTycon),
+        List.of(new Alt("data", pairCon, null, List.of(ysB, zsB), a.rhs())));
+    Expr res = out;
+    if (innerPrefix != null) {
+      Alt ia = innerPrefix.alts().get(0);
+      res = new CaseE(innerPrefix.scrut(), innerPrefix.binder(),
+          innerPrefix.altType(),
+          List.of(new Alt(ia.c(), ia.con(), ia.lit(), ia.binders(), out)));
+    }
+    ctx.recordRewrite(NAME, "span-strict");
+    return res;
+  }
+
+  /**
+   * True when {@code rhs} strictly demands the suffix {@code zs} on every
+   * non-raising path. {@code ysK} is the taken-prefix binder (nullable once
+   * the prefix has been opened: only the suffix still matters).
+   */
+  private boolean demandedStrictly(Expr e, String ysK, String zsK, int depth) {
+    if (depth > 8 || e == null) {
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = unwrapTick(c.scrut());
+      if (scrut instanceof App s && s.args().isEmpty()) {
+        String sk = s.fun().key();
+        if (sk.equals(zsK)) {
+          return true;
+        }
+        if (ysK != null && sk.equals(ysK)) {
+          for (Alt a : c.alts()) {
+            if (a.con() != null && isConsCon(a.con()) && a.binders().size() == 2) {
+              if (!demandedStrictly(a.rhs(), null, zsK, depth + 1)) {
+                return false;
+              }
+            } else if (a.con() != null && consNilCon != null
+                && a.con().key().equals(consNilCon.key())) {
+              // [] arm: the prefix is empty, so the worker forced nothing
+              // beyond the first cell; any arm (error or const) is safe.
+              continue;
+            } else if (a.con() == null && a.lit() == null) {
+              if (!demandedStrictly(a.rhs(), null, zsK, depth + 1)) {
+                return false;
+              }
+            } else {
+              return false;
+            }
+          }
+          return true;
+        }
+      }
+      boolean live = false;
+      for (Alt a : c.alts()) {
+        if (isRaising(a.rhs())) {
+          continue;
+        }
+        live = true;
+        for (Binder x : a.binders()) {
+          if (x.id().key().equals(zsK)
+              || (ysK != null && x.id().key().equals(ysK))) {
+            return false;
+          }
+        }
+        if (c.binder() != null && (c.binder().id().key().equals(zsK)
+            || (ysK != null && c.binder().id().key().equals(ysK)))) {
+          return false;
+        }
+        if (!demandedStrictly(a.rhs(), ysK, zsK, depth + 1)) {
+          return false;
+        }
+      }
+      return live;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(zsK)
+            || (ysK != null && b.binder().id().key().equals(ysK))) {
+          return false;
+        }
+      }
+      return demandedStrictly(l.body(), ysK, zsK, depth + 1);
+    }
+    if (e instanceof TickE t) {
+      return demandedStrictly(t.body(), ysK, zsK, depth + 1);
+    }
+    if (e instanceof App app) {
+      Bind hb = currentTop(app.fun().key());
+      if (hb == null || !(hb.rhs() instanceof Closure h) || h.args().isEmpty()) {
+        return false;
+      }
+      if (app.args().size() != h.args().size()) {
+        return false;
+      }
+      for (int i = 0; i < app.args().size(); i++) {
+        if (!(app.args().get(i) instanceof VarArg v)) {
+          continue;
+        }
+        if (v.id().key().equals(zsK)) {
+          return immediatelyScrutinizes(h.body(), h.args().get(i).id().key());
+        }
+        if (ysK != null && v.id().key().equals(ysK)) {
+          String zFormal = null;
+          for (int j = 0; j < app.args().size(); j++) {
+            if (app.args().get(j) instanceof VarArg w
+                && w.id().key().equals(zsK)) {
+              zFormal = h.args().get(j).id().key();
+            }
+          }
+          if (zFormal == null) {
+            return false;
+          }
+          return helperScrutinizesPrefix(h.body(),
+              h.args().get(i).id().key(), zFormal, depth + 1);
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /** Helper body is (modulo ticks) a case directly on the formal. */
+  private static boolean immediatelyScrutinizes(Expr body, String formalK) {
+    Expr b = unwrapTick(body);
+    if (!(b instanceof CaseE c)) {
+      return false;
+    }
+    Expr scrut = unwrapTick(c.scrut());
+    return scrut instanceof App s && s.args().isEmpty()
+        && s.fun().key().equals(formalK);
+  }
+
+  /**
+   * Helper body cases directly on the prefix formal; every cons/default arm
+   * strictly demands the suffix formal (nil arms are safe: an empty prefix
+   * forced nothing beyond the first cell).
+   */
+  private boolean helperScrutinizesPrefix(Expr body, String yFormal,
+      String zFormal, int depth) {
+    Expr b = unwrapTick(body);
+    if (!(b instanceof CaseE c)) {
+      return false;
+    }
+    Expr scrut = unwrapTick(c.scrut());
+    if (!(scrut instanceof App s) || !s.args().isEmpty()
+        || !s.fun().key().equals(yFormal)) {
+      return false;
+    }
+    for (Alt a : c.alts()) {
+      if (a.con() != null && isConsCon(a.con()) && a.binders().size() == 2) {
+        if (!demandedStrictly(a.rhs(), null, zFormal, depth)) {
+          return false;
+        }
+      } else if (a.con() != null && consNilCon != null
+          && a.con().key().equals(consNilCon.key())) {
+        continue;
+      } else if (a.con() == null && a.lit() == null) {
+        if (!demandedStrictly(a.rhs(), null, zFormal, depth)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Calls to error-like bottoms (error/undefined/patError/throw/...). */
+  private static boolean isRaising(Expr e) {
+    e = unwrapTick(e);
+    if (e instanceof App a) {
+      String n = a.fun().name();
+      return n.contains("error") || n.contains("Error")
+          || n.contains("undefined") || n.contains("panic")
+          || n.contains("throw") || n.equals("raise#") || n.equals("raiseIO#");
+    }
+    return false;
+  }
+
+  /**
+   * Mint (once per module) the shared strict worker
+   * {@code cbs_spanStrict(pred :: *, xs :: [*], acc :: [*])}: while
+   * {@code pred x} holds, accumulate {@code x} onto the reversed buffer
+   * {@code acc} with zero thunks; at the end (or at the first miss) reverse
+   * {@code acc} once via {@link #ensureRevWorker} and return the strict
+   * boxed pair {@code (ys, zs)}. Denotationally exactly {@code $wspan}
+   * followed by pair construction.
+   */
+  private Ident ensureSpanStrictWorker() {
+    if (spanStrictWorker != null) {
+      return spanStrictWorker;
+    }
+    if (consColon == null || consNilCon == null || conTrue == null
+        || conFalse == null || tyList == null || tyBool == null
+        || pairCon == null || pairTycon == null || nilValue == null) {
+      return null;
+    }
+    if (ensureRevWorker() == null) {
+      return null;
+    }
+    List<Rep> lifted = List.of(Rep.LIFTED);
+    Ident worker = freshTop("cbs_spanStrict");
+    Binder predB = new Binder(freshLocal("cbs_ssPred"), lifted, false);
+    Binder xsB = new Binder(freshLocal("cbs_ssXs"), lifted, false);
+    Binder accB = new Binder(freshLocal("cbs_ssAcc"), lifted, false);
+    Ident wXs = freshLocal("cbs_ssW");
+    Ident xB = freshLocal("cbs_ssX");
+    Ident xtB = freshLocal("cbs_ssXt");
+    Ident wP = freshLocal("cbs_ssP");
+    Ident wR1 = freshLocal("cbs_ssR");
+    Ident wR2 = freshLocal("cbs_ssR");
+    Ident acc2B = freshLocal("cbs_ssAcc2");
+    Expr epiNil = new CaseE(
+        new App(revWorker,
+            List.of(new VarArg(accB.id()), new VarArg(nilValue))),
+        new Binder(wR1, lifted, false), algAlt(tyList),
+        List.of(new Alt("default", null, null, List.of(),
+            new ConE(pairCon,
+                List.of(new VarArg(wR1), new VarArg(nilValue)), List.of()))));
+    Expr epiMiss = new CaseE(
+        new App(revWorker,
+            List.of(new VarArg(accB.id()), new VarArg(nilValue))),
+        new Binder(wR2, lifted, false), algAlt(tyList),
+        List.of(new Alt("default", null, null, List.of(),
+            new ConE(pairCon,
+                List.of(new VarArg(wR2), new VarArg(wXs)), List.of()))));
+    Expr goOn = new LetE(false, false,
+        List.of(new Bind(new Binder(acc2B, lifted, false),
+            new ConRhs("current", consColon,
+                List.of(new VarArg(xB), new VarArg(accB.id())), List.of()))),
+        new App(worker, List.of(new VarArg(predB.id()), new VarArg(xtB),
+            new VarArg(acc2B))));
+    Expr consArm = new CaseE(
+        new App(predB.id(), List.of(new VarArg(xB))),
+        new Binder(wP, lifted, false), algAlt(tyBool),
+        List.of(
+            new Alt("data", conTrue, null, List.of(), goOn),
+            new Alt("data", conFalse, null, List.of(), epiMiss)));
+    Expr body = new CaseE(new App(xsB.id(), List.of()),
+        new Binder(wXs, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), epiNil),
+            new Alt("data", consColon, null,
+                List.of(new Binder(xB, lifted, false),
+                    new Binder(xtB, lifted, false)),
+                consArm)));
+    Closure cl = new Closure("reentrant", "current", List.of(),
+        List.of(predB, xsB, accB), body, List.of(Rep.LIFTED), false);
+    pendingTopWorkers.add(
+        new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
+    spanStrictWorker = worker;
+    return worker;
+  }
+
+  /**
+   * Mint (once per module) {@code cbs_rev(xs :: [*], acc :: [*])}: the
+   * closed strict tail-recursive reversal used by both Slice A rules.
+   * Single {@code LIFTED} result, all-{@code LIFTED} parameters, reentrant,
+   * no free variables: {@code $jvmDirect}-admissible.
+   */
+  private Ident ensureRevWorker() {
+    if (revWorker != null) {
+      return revWorker;
+    }
+    if (consColon == null || consNilCon == null || tyList == null) {
+      return null;
+    }
+    List<Rep> lifted = List.of(Rep.LIFTED);
+    Ident worker = freshTop("cbs_rev");
+    Binder xsB = new Binder(freshLocal("cbs_revXs"), lifted, false);
+    Binder accB = new Binder(freshLocal("cbs_revAcc"), lifted, false);
+    Ident wB = freshLocal("cbs_revW");
+    Ident yB = freshLocal("cbs_revY");
+    Ident ysB = freshLocal("cbs_revYs");
+    Ident acc2B = freshLocal("cbs_revAcc2");
+    Expr rec = new App(worker,
+        List.of(new VarArg(ysB), new VarArg(acc2B)));
+    Expr consBody = new LetE(false, false,
+        List.of(new Bind(new Binder(acc2B, lifted, false),
+            new ConRhs("current", consColon,
+                List.of(new VarArg(yB), new VarArg(accB.id())), List.of()))),
+        rec);
+    Expr body = new CaseE(new App(xsB.id(), List.of()),
+        new Binder(wB, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(),
+                new App(accB.id(), List.of())),
+            new Alt("data", consColon, null,
+                List.of(new Binder(yB, lifted, false),
+                    new Binder(ysB, lifted, false)),
+                consBody)));
+    Closure cl = new Closure("reentrant", "current", List.of(),
+        List.of(xsB, accB), body, List.of(Rep.LIFTED), false);
+    pendingTopWorkers.add(
+        new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
+    revWorker = worker;
+    return worker;
+  }
+
+  // --------------------------------------- Slice A: finite-accumulator walk
+
+  /**
+   * Post-pass over one finished top-level closure body. Every
+   * {@code let t = updatable (reverse acc) in body} with a provably finite
+   * accumulator becomes {@code case cbs_rev acc [] of t -> body}, so no
+   * heap {@code Thunk} is allocated and no updatable {@code LetE} blocks
+   * {@code $jvmDirect} admission.
+   */
+  private Bind finishTopFun(OptCtx ctx, Bind b) {
+    if (!(b.rhs() instanceof Closure c) || c.args().isEmpty()) {
+      return b;
+    }
+    if (!containsApp(c.body(), b.binder().id().key())) {
+      return b;
+    }
+    ArrayDeque<FunScope> stack = new ArrayDeque<>();
+    stack.push(new FunScope(b.binder().id().key(), List.copyOf(c.args()),
+        c.body()));
+    Expr body2 = finiteAccWalk(ctx, c.body(), stack, new LinkedHashSet<>());
+    if (body2 == c.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+        c.args(), body2, c.typeReps(), c.deadEnd()));
+  }
+
+  private Expr finiteAccWalk(OptCtx ctx, Expr e, ArrayDeque<FunScope> stack,
+      Set<String> bound) {
+    if (e instanceof CaseE c) {
+      Expr scrut = finiteAccWalk(ctx, c.scrut(), stack, bound);
+      Set<String> inner = new LinkedHashSet<>(bound);
+      inner.add(c.binder().id().key());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Set<String> altBound = new LinkedHashSet<>(inner);
+        for (Binder x : a.binders()) {
+          altBound.add(x.id().key());
+        }
+        Expr rhs = finiteAccWalk(ctx, a.rhs(), stack, altBound);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Expr trial = tryFiniteAccLet(ctx, l, stack, bound);
+      if (trial != null) {
+        return finiteAccWalk(ctx, trial, stack, bound);
+      }
+      Set<String> bb = new LinkedHashSet<>(bound);
+      for (Bind b : l.binds()) {
+        bb.add(b.binder().id().key());
+      }
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c && !c.args().isEmpty()) {
+          Set<String> cb = new LinkedHashSet<>(bb);
+          for (Binder p : c.args()) {
+            cb.add(p.id().key());
+          }
+          if (containsApp(c.body(), b.binder().id().key())) {
+            stack.push(new FunScope(b.binder().id().key(),
+                List.copyOf(c.args()), c.body()));
+            Expr nbBody = finiteAccWalk(ctx, c.body(), stack, cb);
+            stack.pop();
+            if (nbBody != c.body()) {
+              nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+                  c.free(), c.args(), nbBody, c.typeReps(), c.deadEnd()));
+            }
+          } else {
+            Expr nbBody = finiteAccWalk(ctx, c.body(), stack, cb);
+            if (nbBody != c.body()) {
+              nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+                  c.free(), c.args(), nbBody, c.typeReps(), c.deadEnd()));
+            }
+          }
+        } else if (b.rhs() instanceof Closure c) {
+          Expr nbBody = finiteAccWalk(ctx, c.body(), stack, bb);
+          if (nbBody != c.body()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(),
+                c.free(), c.args(), nbBody, c.typeReps(), c.deadEnd()));
+          }
+        }
+        if (nb != b) {
+          changed = true;
+        }
+        binds.add(nb);
+      }
+      Expr body = finiteAccWalk(ctx, l.body(), stack, bb);
+      if (body != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = finiteAccWalk(ctx, t.body(), stack, bound);
+      if (inner == t.body()) {
+        return t;
+      }
+      return new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  /**
+   * Rewrite one {@code let t = updatable (reverse acc) in body} (or the
+   * {@code reverse1 acc []} variant) into
+   * {@code case cbs_rev acc [] of t -> body}. Fail-closed: the accumulator
+   * must be a {@code LIFTED} formal of the innermost enclosing function, the
+   * function must be self-recursive, every call site must provably carry a
+   * finite spine (see {@link #isFiniteAcc}), and the bound value must be
+   * used.
+   */
+  private Expr tryFiniteAccLet(OptCtx ctx, LetE l, ArrayDeque<FunScope> stack,
+      Set<String> bound) {
+    if (l.rec() || stack.isEmpty()) {
+      return null;
+    }
+    if (tyList == null || nilValue == null || consColon == null
+        || consNilCon == null) {
+      return null;
+    }
+    for (int i = 0; i < l.binds().size(); i++) {
+      Bind b = l.binds().get(i);
+      if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+        continue;
+      }
+      if (!"updatable".equals(c.update())) {
+        continue;
+      }
+      if (!(c.body() instanceof App rev)) {
+        continue;
+      }
+      Arg accArg = null;
+      if (isReverseFun(rev) && rev.args().get(0) instanceof VarArg) {
+        accArg = rev.args().get(0);
+      } else if (isReverse1Fun(rev) && rev.args().get(0) instanceof VarArg
+          && rev.args().get(1) instanceof VarArg tail
+          && isNilRef(tail.id().key())) {
+        accArg = rev.args().get(0);
+      } else {
+        continue;
+      }
+      String accKey = ((VarArg) accArg).id().key();
+      String tKey = b.binder().id().key();
+      if (bound.contains(accKey) || bound.contains(tKey)) {
+        continue;
+      }
+      FunScope scope = lookupScope(stack, accKey);
+      if (scope == null) {
+        continue;
+      }
+      int pos = formalIndex(scope, accKey);
+      Binder formal = scope.formals().get(pos);
+      if (!isLiftedBinder(formal)) {
+        continue;
+      }
+      if (!containsApp(scope.body(), scope.key())) {
+        continue;
+      }
+      ctx.recordMatch(NAME, "finite-acc-reverse");
+      if (!isFiniteAcc(scope, pos)) {
+        continue;
+      }
+      Ident revW = ensureRevWorker();
+      if (revW == null) {
+        continue;
+      }
+      List<Bind> rest = new ArrayList<>(l.binds());
+      rest.remove(i);
+      Expr tail = l.body();
+      if (!rest.isEmpty()) {
+        tail = new LetE(l.noEscape(), false, List.copyOf(rest), tail);
+      }
+      if (countUses(tail, tKey) < 1) {
+        continue;
+      }
+      CaseE out = new CaseE(
+          new App(revW, List.of(accArg, new VarArg(nilValue))),
+          b.binder(), algAlt(tyList),
+          List.of(new Alt("default", null, null, List.of(), tail)));
+      ctx.recordRewrite(NAME, "finite-acc-reverse");
+      return out;
+    }
+    return null;
+  }
+
+  // --------------------------------- Slice A: finiteness proof + Expr walks
+
+  /**
+   * Every value ever bound to formal {@code pos} of {@code scope} is a finite
+   * list spine: external call sites pass {@code []} or finite-built values,
+   * self-recursive sites thread the formal or extend it with cons cells, and
+   * case-bound sub-spines of finite values stay finite. Scans the pre-pass
+   * snapshot (a superset of current call sites: this pass only removes or
+   * renames call sites, never creates new argument vectors), so a pass here
+   * stays valid after rewriting.
+   */
+  private boolean isFiniteAcc(FunScope scope, int pos) {
+    int arity = scope.formals().size();
+    List<List<Arg>> selfArgs = new ArrayList<>();
+    if (!collectCalls(scope.body(), scope.key(), arity, selfArgs)) {
+      return false;
+    }
+    List<List<Arg>> extArgs = new ArrayList<>();
+    if (!collectExternalCalls(scope.key(), arity, extArgs)) {
+      return false;
+    }
+    if (selfArgs.isEmpty() && extArgs.isEmpty()) {
+      return false;
+    }
+    Map<String, Arg> tails = new LinkedHashMap<>();
+    Map<String, String> scruts = new LinkedHashMap<>();
+    collectConsFacts(scope.body(), tails, scruts);
+    Set<String> visiting = new LinkedHashSet<>();
+    for (List<Arg> a : extArgs) {
+      if (!isFiniteArg(a.get(pos), scope, selfArgs, extArgs, tails, scruts, 0,
+          visiting)) {
+        return false;
+      }
+    }
+    for (List<Arg> a : selfArgs) {
+      if (!isFiniteArg(a.get(pos), scope, selfArgs, extArgs, tails, scruts, 0,
+          visiting)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean isFiniteArg(Arg a, FunScope scope, List<List<Arg>> selfArgs,
+      List<List<Arg>> extArgs, Map<String, Arg> tails,
+      Map<String, String> scruts, int depth, Set<String> visiting) {
+    if (depth > 12 || !(a instanceof VarArg v)) {
+      return false;
+    }
+    return isFiniteVar(v.id().key(), scope, selfArgs, extArgs, tails, scruts,
+        depth, visiting);
+  }
+
+  private boolean isFiniteVar(String k, FunScope scope,
+      List<List<Arg>> selfArgs, List<List<Arg>> extArgs,
+      Map<String, Arg> tails, Map<String, String> scruts, int depth,
+      Set<String> visiting) {
+    if (depth > 12) {
+      return false;
+    }
+    if (isNilRef(k)) {
+      return true;
+    }
+    int fj = formalIndex(scope, k);
+    if (fj >= 0) {
+      if (!visiting.add(scope.key() + "#" + fj)) {
+        return true;
+      }
+      for (List<Arg> s : selfArgs) {
+        if (!isFiniteArg(s.get(fj), scope, selfArgs, extArgs, tails, scruts,
+            depth + 1, visiting)) {
+          return false;
+        }
+      }
+      for (List<Arg> s : extArgs) {
+        if (!isFiniteArg(s.get(fj), scope, selfArgs, extArgs, tails, scruts,
+            depth + 1, visiting)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    Arg tail = tails.get(k);
+    if (tail != null) {
+      return isFiniteArg(tail, scope, selfArgs, extArgs, tails, scruts,
+          depth + 1, visiting);
+    }
+    String scrut = scruts.get(k);
+    if (scrut != null) {
+      return isFiniteVar(scrut, scope, selfArgs, extArgs, tails, scruts,
+          depth + 1, visiting);
+    }
+    Bind tb = topBinds.get(k);
+    if (tb != null && tb.rhs() instanceof ConRhs cr && isConsCon(cr.con())
+        && cr.args().size() == 2) {
+      return isFiniteArg(cr.args().get(1), scope, selfArgs, extArgs, tails,
+          scruts, depth + 1, visiting);
+    }
+    return false;
+  }
+
+  /**
+   * Collect every application of {@code fKey} with exactly {@code arity}
+   * arguments. Refuses (returns false) on arity mismatch or on any bare
+   * {@code VarArg} escape, so unseen call shapes can never slip through.
+   */
+  private boolean collectCalls(Expr e, String fKey, int arity,
+      List<List<Arg>> out) {
+    if (e instanceof CaseE c) {
+      if (!collectCalls(c.scrut(), fKey, arity, out)) {
+        return false;
+      }
+      for (Alt a : c.alts()) {
+        if (!collectCalls(a.rhs(), fKey, arity, out)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          if (!collectCalls(cl.body(), fKey, arity, out)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof ConRhs cr) {
+          if (!collectArgsEscape(cr.args(), fKey)) {
+            return false;
+          }
+        }
+      }
+      return collectCalls(l.body(), fKey, arity, out);
+    }
+    if (e instanceof TickE t) {
+      return collectCalls(t.body(), fKey, arity, out);
+    }
+    if (e instanceof App a) {
+      if (a.fun().key().equals(fKey)) {
+        if (a.args().size() != arity) {
+          return false;
+        }
+        out.add(List.copyOf(a.args()));
+      }
+      return collectArgsEscape(a.args(), fKey);
+    }
+    if (e instanceof ConE ce) {
+      return collectArgsEscape(ce.args(), fKey);
+    }
+    if (e instanceof OpE op) {
+      return collectArgsEscape(op.args(), fKey);
+    }
+    return true;
+  }
+
+  private static boolean collectArgsEscape(List<Arg> args, String fKey) {
+    for (Arg a : args) {
+      if (a instanceof VarArg v && v.id().key().equals(fKey)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Finite-construction facts inside one function body: {@code let}-bound
+   * cons tails and case-bound sub-spines (cons-alt binders and default-alt
+   * aliases of the scrutinee).
+   */
+  private void collectConsFacts(Expr e, Map<String, Arg> tails,
+      Map<String, String> scruts) {
+    if (e instanceof CaseE c) {
+      collectConsFacts(c.scrut(), tails, scruts);
+      String scrutVar = null;
+      Expr s = unwrapTick(c.scrut());
+      if (s instanceof App app && app.args().isEmpty()) {
+        scrutVar = app.fun().key();
+      }
+      for (Alt a : c.alts()) {
+        if (scrutVar != null && a.con() != null && isConsCon(a.con())) {
+          for (Binder x : a.binders()) {
+            scruts.putIfAbsent(x.id().key(), scrutVar);
+          }
+        } else if (scrutVar != null && a.con() == null && a.lit() == null) {
+          for (Binder x : a.binders()) {
+            scruts.putIfAbsent(x.id().key(), scrutVar);
+          }
+        }
+        collectConsFacts(a.rhs(), tails, scruts);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectConsFacts(cl.body(), tails, scruts);
+        } else if (b.rhs() instanceof ConRhs cr && isConsCon(cr.con())
+            && cr.args().size() == 2) {
+          tails.putIfAbsent(b.binder().id().key(), cr.args().get(1));
+        }
+      }
+      collectConsFacts(l.body(), tails, scruts);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectConsFacts(t.body(), tails, scruts);
+      return;
+    }
+    if (e instanceof App a) {
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg) {
+          continue;
+        }
+      }
+    }
+  }
+
+  /**
+   * External call sites of {@code fKey}: every top-level closure body from
+   * the pre-pass snapshot (a superset of current sites for top-level
+   * functions), or the enclosing top bind for local functions, plus workers
+   * minted so far (closed by construction, scanned for uniformity).
+   */
+  private boolean collectExternalCalls(String fKey, int arity,
+      List<List<Arg>> out) {
+    if (topBinds.containsKey(fKey)) {
+      for (String k : topBinds.keySet()) {
+        Bind b = currentTop(k);
+        if (b != null && b.rhs() instanceof Closure c) {
+          if (!collectCalls(c.body(), fKey, arity, out)) {
+            return false;
+          }
+        }
+      }
+    } else {
+      Bind enc = currentTop(curGroupKey);
+      if (enc == null) {
+        enc = topBinds.get(curGroupKey);
+      }
+      if (enc != null && enc.rhs() instanceof Closure c) {
+        if (!collectCalls(c.body(), fKey, arity, out)) {
+          return false;
+        }
+      }
+    }
+    for (Bind b : pendingTopWorkers) {
+      if (b.rhs() instanceof Closure c) {
+        if (!collectCalls(c.body(), fKey, arity, out)) {
+          return false;
+        }
+      }
+    }
+    for (PendingSink p : pendingSinks) {
+      if (p.bind().rhs() instanceof Closure c) {
+        if (!collectCalls(c.body(), fKey, arity, out)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Any application of the variable {@code key} (self-recursion check). */
+  private static boolean containsApp(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      if (containsApp(c.scrut(), key)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsApp(a.rhs(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsApp(cl.body(), key)) {
+          return true;
+        }
+      }
+      return containsApp(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return containsApp(t.body(), key);
+    }
+    if (e instanceof App a) {
+      return a.fun().key().equals(key);
+    }
+    return false;
+  }
+
+  /** Any binder in the expression tree claiming {@code key}. */
+  private static boolean bindsKey(Expr e, String key) {
+    if (e instanceof CaseE c) {
+      if (c.binder().id().key().equals(key)) {
+        return true;
+      }
+      if (bindsKey(c.scrut(), key)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        for (Binder x : a.binders()) {
+          if (x.id().key().equals(key)) {
+            return true;
+          }
+        }
+        if (bindsKey(a.rhs(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key)) {
+          return true;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder p : cl.args()) {
+            if (p.id().key().equals(key)) {
+              return true;
+            }
+          }
+          if (bindsKey(cl.body(), key)) {
+            return true;
+          }
+        }
+      }
+      return bindsKey(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return bindsKey(t.body(), key);
+    }
+    return false;
   }
 
   // ------------------------------------------------------- rules: app sites
