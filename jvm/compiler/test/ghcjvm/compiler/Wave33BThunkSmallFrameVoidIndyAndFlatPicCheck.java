@@ -122,8 +122,13 @@ public final class Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck {
     voidNonTailEpilogue();
     voidKillSwitch();
     voidRtsParity();
-    flatExactPaths();
-    flatExactGeneralize();
+    PropGuard optIn = new PropGuard("ghcjvm.rts.flatExactPic", "true");
+    try {
+      flatExactPaths();
+      flatExactGeneralize();
+    } finally {
+      optIn.close();
+    }
     flatExactSizes();
     return FAILURES.size();
   }
@@ -1976,11 +1981,21 @@ public final class Wave33BThunkSmallFrameVoidIndyAndFlatPicCheck {
         bytes = in.readAllBytes();
       }
       int guardLen = codeLengthOf(bytes, "testExactPap");
+      int guardVoidLen = codeLengthOf(bytes, "testExactVoid");
+      int guardRefLen = codeLengthOf(bytes, "testExactRef");
+      int guardWordLen = codeLengthOf(bytes, "testExactWord");
       int directLen = codeLengthOf(bytes, "directRefW2");
       System.out.println("w33b testExactPap code length = " + guardLen);
+      System.out.println("w33b testExactRef code length = " + guardRefLen);
       System.out.println("w33b directRefW2 code length = " + directLen);
       check("w33b: testExactPap stays tiny", guardLen >= 0 && guardLen <= 40,
           "len=" + guardLen);
+      check("w33b: testExactVoid stays tiny", guardVoidLen >= 0 && guardVoidLen <= 45,
+          "len=" + guardVoidLen);
+      check("w33b: testExactRef stays tiny", guardRefLen >= 0 && guardRefLen <= 45,
+          "len=" + guardRefLen);
+      check("w33b: testExactWord stays tiny", guardWordLen >= 0 && guardWordLen <= 45,
+          "len=" + guardWordLen);
       check("w33b: directRefW2 stays tiny", directLen >= 0 && directLen <= 80,
           "len=" + directLen);
     } catch (Throwable t) {

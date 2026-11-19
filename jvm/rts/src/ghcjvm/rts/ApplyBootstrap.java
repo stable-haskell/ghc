@@ -229,19 +229,14 @@ public final class ApplyBootstrap {
   // ---------------------------------------------------------------- states
 
   /**
-   * Wave 33B: flat exact-class PIC guard. Kill switch {@code
-   * -Dghcjvm.rts.flatExactPic} (default {@code true}); read only at
-   * link/miss time ({@link #addLocked}/{@link #rebuildChain}), so the hot
-   * guarded path pays zero overhead. When enabled, an entry whose cached
-   * shape is a flat {@code Pap} subclass (never {@code N}, never a bare
-   * {@code Info} image) with a bound {@code $direct} target guards on the
-   * exact runtime class plus {@code fun}/{@code arityLeft} (see {@link
-   * #testExactPap}) and jumps straight to a tiny specialization (direct
-   * field loads, no {@code tableswitch}, no {@code guardPap} re-check),
-   * keeping the guarded transfer under HotSpot C2's {@code FreqInlineSize}.
+   * Wave 33B: opt-in flat exact-class PIC guard ({@code
+   * -Dghcjvm.rts.flatExactPic=true}, default {@code false} so the shared
+   * AOT-warmed {@code test*}/{@code direct*} helpers stay unified across
+   * shapes without per-subclass Tier-3 warmup overhead); read only at
+   * link/miss time ({@link #addLocked}/{@link #rebuildChain}).
    */
   static boolean flatExactPicEnabled() {
-    return !"false".equals(System.getProperty("ghcjvm.rts.flatExactPic", "true"));
+    return Boolean.getBoolean("ghcjvm.rts.flatExactPic");
   }
 
   /**
@@ -607,13 +602,15 @@ public final class ApplyBootstrap {
   }
 
   /**
-   * Wave 33B: tiny exact-class PIC guard (~25 bytes of bytecode, zero {@code
-   * tableswitch}). For every flat {@code Pap} subclass the runtime class
-   * uniquely pins {@code (cw, cr)}; there are no {@code Thunk} indirections
-   * (a {@code Thunk} target fails the class check and falls through to the
-   * {@link Apply} fallback) and {@code fun}/{@code arityLeft} are checked
-   * directly on final fields. Sound for the specialized direct targets
-   * below, which cast to the proven class.
+   * Wave 33B: tiny exact-class PIC guards (~28 bytes of bytecode, zero {@code
+   * tableswitch}, zero {@code dropArguments} combinators). For every flat
+   * {@code Pap} subclass the runtime class uniquely pins {@code (cw, cr)};
+   * there are no {@code Thunk} indirections (a {@code Thunk} target fails the
+   * class check and falls through to the {@link Apply} fallback) and
+   * {@code fun}/{@code arityLeft} are checked directly on final fields. Each
+   * site signature has its own exact-prefix guard so {@link #exactTestHandle}
+   * uses a single {@link MethodHandles#insertArguments} with no extra
+   * {@code BoundMethodHandle} reinvoker frames.
    */
   static boolean testExactPap(Object target, Class<?> cls, Info fun, int arityLeft) {
     return target != null
@@ -622,28 +619,64 @@ public final class ApplyBootstrap {
         && ((Pap) target).arityLeft == arityLeft;
   }
 
-  /** Link-time method type of {@link #testExactPap} (for handle synthesis). */
-  private static final MethodType MT_EXACT_TEST = MethodType.methodType(boolean.class,
-      Object.class, Class.class, Info.class, int.class);
+  static boolean testExactVoid(Fiber f, Object target, Class<?> cls, Info fun, int arityLeft) {
+    return target != null
+        && target.getClass() == cls
+        && ((Pap) target).fun == fun
+        && ((Pap) target).arityLeft == arityLeft;
+  }
+
+  static boolean testExactRef(
+      Fiber f, Object target, Object arg, Class<?> cls, Info fun, int arityLeft) {
+    return target != null
+        && target.getClass() == cls
+        && ((Pap) target).fun == fun
+        && ((Pap) target).arityLeft == arityLeft;
+  }
+
+  static boolean testExactWord(
+      Fiber f, Object target, long arg, Class<?> cls, Info fun, int arityLeft) {
+    return target != null
+        && target.getClass() == cls
+        && ((Pap) target).fun == fun
+        && ((Pap) target).arityLeft == arityLeft;
+  }
+
+  /** Link-time method types of the exact-prefix guards (0 {@code dropArguments}). */
+  private static final MethodType MT_EXACT_VOID_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Class.class, Info.class, int.class);
+
+  private static final MethodType MT_EXACT_REF_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, Object.class, Class.class, Info.class, int.class);
+
+  private static final MethodType MT_EXACT_WORD_TEST = MethodType.methodType(boolean.class,
+      Fiber.class, Object.class, long.class, Class.class, Info.class, int.class);
 
   /**
-   * Wave 33B: synthesize the per-entry exact-class guard handle of the
-   * caller's site type: bind {@code (cls, fun, arityLeft)}, prepend the
-   * dropped {@code Fiber} receiver, and drop trailing site arguments. Link
-   * time only (called from {@link #rebuildChain}).
+   * Wave 33B: synthesize the per-entry exact-class guard handle matching the
+   * caller's site type via a single trailing {@link MethodHandles#insertArguments}
+   * (zero {@code dropArguments} {@code LambdaForm} frames). Link time only
+   * (called from {@link #rebuildChain}).
    */
   private static MethodHandle exactTestHandle(MethodType siteType, Class<?> cls, Info fun,
       int arityLeft) throws ReflectiveOperationException {
-    MethodHandle mh = MethodHandles.lookup().findStatic(
-        ApplyBootstrap.class, "testExactPap", MT_EXACT_TEST);
-    mh = MethodHandles.insertArguments(mh, 1, cls, fun, arityLeft);
-    mh = MethodHandles.dropArguments(mh, 0, Fiber.class);
-    if (siteType.parameterCount() > 2) {
-      mh = MethodHandles.dropArguments(mh, 2,
-          siteType.parameterList().subList(2, siteType.parameterCount())
-              .toArray(new Class<?>[0]));
+    int n = siteType.parameterCount();
+    String guardName;
+    MethodType guardType;
+    if (n == 2) {
+      guardName = "testExactVoid";
+      guardType = MT_EXACT_VOID_TEST;
+    } else if (n == 3 && siteType.parameterType(2) == Object.class) {
+      guardName = "testExactRef";
+      guardType = MT_EXACT_REF_TEST;
+    } else if (n == 3 && siteType.parameterType(2) == long.class) {
+      guardName = "testExactWord";
+      guardType = MT_EXACT_WORD_TEST;
+    } else {
+      throw new NoSuchMethodException("unsupported exact PIC site type: " + siteType);
     }
-    return mh;
+    MethodHandle mh = MethodHandles.lookup().findStatic(ApplyBootstrap.class, guardName, guardType);
+    return MethodHandles.insertArguments(mh, n, cls, fun, arityLeft);
   }
 
   // ---------------------------------------------------------------- fast paths
