@@ -229,6 +229,22 @@ public final class ApplyBootstrap {
   // ---------------------------------------------------------------- states
 
   /**
+   * Wave 33B: flat exact-class PIC guard. Kill switch {@code
+   * -Dghcjvm.rts.flatExactPic} (default {@code true}); read only at
+   * link/miss time ({@link #addLocked}/{@link #rebuildChain}), so the hot
+   * guarded path pays zero overhead. When enabled, an entry whose cached
+   * shape is a flat {@code Pap} subclass (never {@code N}, never a bare
+   * {@code Info} image) with a bound {@code $direct} target guards on the
+   * exact runtime class plus {@code fun}/{@code arityLeft} (see {@link
+   * #testExactPap}) and jumps straight to a tiny specialization (direct
+   * field loads, no {@code tableswitch}, no {@code guardPap} re-check),
+   * keeping the guarded transfer under HotSpot C2's {@code FreqInlineSize}.
+   */
+  static boolean flatExactPicEnabled() {
+    return !"false".equals(System.getProperty("ghcjvm.rts.flatExactPic", "true"));
+  }
+
+  /**
    * One cached Pap shape: function entry plus captured lane counts plus the
    * target's remaining arity. Two PAPs can share {@code (fun, cw, cr)} with
    * different {@code arityLeft} (a consumed trailing {@code void} costs
@@ -244,13 +260,27 @@ public final class ApplyBootstrap {
    * <p>P2: the cached dictionary is held weakly (identity hash stored
    * alongside) so PIC entries never strongly root the captured guest heap.
    * Cleared entries miss and are evicted; guards compare via {@code get()}.
+   *
+   * <p>Wave 33B: {@code exactPapClass} is the flat {@code Pap} subclass for
+   * shapes cached from {@code Pap} targets ({@code null} for {@code N} and
+   * bare-{@code Info} images); {@code generalTest} is the class-agnostic
+   * bound guard the entry falls back to when a second exact class arrives.
    */
   private record Entry(Info fun, int cw, int cr, int arityLeft,
-      java.lang.ref.WeakReference<Object> dictRef, int dictHash, MethodHandle test) {
+      java.lang.ref.WeakReference<Object> dictRef, int dictHash, Class<?> exactPapClass,
+      MethodHandle test, MethodHandle generalTest) {
     Entry(Info fun, int cw, int cr, int arityLeft, Object dict, MethodHandle test) {
       this(fun, cw, cr, arityLeft,
           dict == null ? null : new java.lang.ref.WeakReference<>(dict),
-          dict == null ? 0 : System.identityHashCode(dict), test);
+          dict == null ? 0 : System.identityHashCode(dict), null, test, test);
+    }
+
+    Entry(Info fun, int cw, int cr, int arityLeft, Object dict, Class<?> exactPapClass,
+        MethodHandle test, MethodHandle generalTest) {
+      this(fun, cw, cr, arityLeft,
+          dict == null ? null : new java.lang.ref.WeakReference<>(dict),
+          dict == null ? 0 : System.identityHashCode(dict), exactPapClass, test,
+          generalTest);
     }
 
     /** Live dictionary referent, or null when absent/cleared. */
@@ -574,6 +604,46 @@ public final class ApplyBootstrap {
   static boolean testWV(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 1, 3);
     return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+  }
+
+  /**
+   * Wave 33B: tiny exact-class PIC guard (~25 bytes of bytecode, zero {@code
+   * tableswitch}). For every flat {@code Pap} subclass the runtime class
+   * uniquely pins {@code (cw, cr)}; there are no {@code Thunk} indirections
+   * (a {@code Thunk} target fails the class check and falls through to the
+   * {@link Apply} fallback) and {@code fun}/{@code arityLeft} are checked
+   * directly on final fields. Sound for the specialized direct targets
+   * below, which cast to the proven class.
+   */
+  static boolean testExactPap(Object target, Class<?> cls, Info fun, int arityLeft) {
+    return target != null
+        && target.getClass() == cls
+        && ((Pap) target).fun == fun
+        && ((Pap) target).arityLeft == arityLeft;
+  }
+
+  /** Link-time method type of {@link #testExactPap} (for handle synthesis). */
+  private static final MethodType MT_EXACT_TEST = MethodType.methodType(boolean.class,
+      Object.class, Class.class, Info.class, int.class);
+
+  /**
+   * Wave 33B: synthesize the per-entry exact-class guard handle of the
+   * caller's site type: bind {@code (cls, fun, arityLeft)}, prepend the
+   * dropped {@code Fiber} receiver, and drop trailing site arguments. Link
+   * time only (called from {@link #rebuildChain}).
+   */
+  private static MethodHandle exactTestHandle(MethodType siteType, Class<?> cls, Info fun,
+      int arityLeft) throws ReflectiveOperationException {
+    MethodHandle mh = MethodHandles.lookup().findStatic(
+        ApplyBootstrap.class, "testExactPap", MT_EXACT_TEST);
+    mh = MethodHandles.insertArguments(mh, 1, cls, fun, arityLeft);
+    mh = MethodHandles.dropArguments(mh, 0, Fiber.class);
+    if (siteType.parameterCount() > 2) {
+      mh = MethodHandles.dropArguments(mh, 2,
+          siteType.parameterList().subList(2, siteType.parameterCount())
+              .toArray(new Class<?>[0]));
+    }
+    return mh;
   }
 
   // ---------------------------------------------------------------- fast paths
@@ -1846,6 +1916,623 @@ public final class ApplyBootstrap {
     return st;
   }
 
+  // --------------------------------------- Wave 33B exact-class direct targets
+  //
+  // One tiny specialization per (site, flat Pap subclass): the exact-class
+  // guard ({@link #testExactPap}) already proved {@code target.getClass() ==
+  // Pap.<Sub>.class} plus {@code fun}/{@code arityLeft}, so the cast below
+  // cannot fail and {@code (cw, cr)} is pinned by the class (no
+  // {@code tableswitch}, no {@code guardPap} re-check, no lane re-checks).
+  // The {@code $direct} ABI is words-first: every invocation below passes
+  // captured words, then the new word lane (word sites only), then captured
+  // refs, then the new ref lane (ref sites only) — mirroring the sibling
+  // {@code direct*} methods exactly. Fallbacks mirror the sibling {@code
+  // direct*} register path ({@code Pap.enterWith*} with identical clearing
+  // and fuel discipline); {@code Abi.BLOCK} preserves post-park isolation by
+  // never touching the fiber after a park. The trailing {@code entry}
+  // handle is bound per entry in {@link #specializedDirectTarget}. Every
+  // helper stays well under ~65 bytes of bytecode.
+
+  static int directVoidC0(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.C0 p = (Pap.C0) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidW1(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.W1 p = (Pap.W1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidW2(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.W2 p = (Pap.W2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidR1(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.R1 p = (Pap.R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidR2(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.R2 p = (Pap.R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0, p.r1);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidW1R1(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.W1R1 p = (Pap.W1R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidW2R1(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.W2R1 p = (Pap.W2R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directVoidW1R2(Fiber f, Object target, MethodHandle entry) throws Throwable {
+    Pap.W1R2 p = (Pap.W1R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithVoid(f, p);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.r0, p.r1);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefC0(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.C0 p = (Pap.C0) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefW1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1 p = (Pap.W1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefW2(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W2 p = (Pap.W2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefR1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R1 p = (Pap.R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefR2(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R2 p = (Pap.R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0, p.r1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRefW1R1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1R1 p = (Pap.W1R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.r0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordC0(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.C0 p = (Pap.C0) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordW1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1 p = (Pap.W1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordW2(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W2 p = (Pap.W2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordR1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R1 p = (Pap.R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordR2(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R2 p = (Pap.R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg, p.r0, p.r1);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWordW1R1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1R1 p = (Pap.W1R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVC0(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.C0 p = (Pap.C0) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVW1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1 p = (Pap.W1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVW2(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W2 p = (Pap.W2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVR1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R1 p = (Pap.R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVR2(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R2 p = (Pap.R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.r0, p.r1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directRVW1R1(Fiber f, Object target, Object arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1R1 p = (Pap.W1R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithRef(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.r0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVC0(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.C0 p = (Pap.C0) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVW1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1 p = (Pap.W1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVW2(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W2 p = (Pap.W2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, p.w1, arg);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVR1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R1 p = (Pap.R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVR2(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.R2 p = (Pap.R2) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, arg, p.r0, p.r1);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
+  static int directWVW1R1(Fiber f, Object target, long arg, MethodHandle entry)
+      throws Throwable {
+    Pap.W1R1 p = (Pap.W1R1) target;
+    if (!Apply.drainGateOpen(f) || !f.tryEnterDirect()) {
+      return Pap.enterWithWord(f, p, arg);
+    }
+    int st;
+    try {
+      st = (int) entry.invokeExact(f, p.w0, arg, p.r0);
+    } catch (Throwable t) {
+      f.leaveDirect();
+      throw t;
+    }
+    if (st != Abi.BLOCK) {
+      f.leaveDirect();
+    }
+    return st;
+  }
+
   // ------------------------------------------------- register fallbacks
   //
   // Allocation-free saturation without a direct grant: copy the flat captures
@@ -1954,8 +2641,8 @@ public final class ApplyBootstrap {
     int result = Apply.applyVoid(f, target);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testVoid", MT_FALLBACK_VOID_TEST, "fastVoid",
-          MT_FALLBACK_VOID_FAST, "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid",
+      noteShape(st, shapeTarget, target instanceof Thunk, "testVoid", MT_FALLBACK_VOID_TEST,
+          "fastVoid", MT_FALLBACK_VOID_FAST, "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid",
           MT_FALLBACK_VOID_APPLY);
     }
     return result;
@@ -1966,8 +2653,9 @@ public final class ApplyBootstrap {
     int result = Apply.apply1R(f, target, arg);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testRef", MT_FALLBACK_REF_TEST, "fastRef", MT_FALLBACK_REF_FAST,
-          "directRef", MT_FALLBACK_REF_DIRECT, "apply1R", MT_FALLBACK_REF_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testRef", MT_FALLBACK_REF_TEST,
+          "fastRef", MT_FALLBACK_REF_FAST, "directRef", MT_FALLBACK_REF_DIRECT, "apply1R",
+          MT_FALLBACK_REF_APPLY);
     }
     return result;
   }
@@ -1977,8 +2665,8 @@ public final class ApplyBootstrap {
     int result = Apply.apply1W(f, target, arg);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testWord", MT_FALLBACK_WORD_TEST, "fastWord",
-          MT_FALLBACK_WORD_FAST, "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W",
+      noteShape(st, shapeTarget, target instanceof Thunk, "testWord", MT_FALLBACK_WORD_TEST,
+          "fastWord", MT_FALLBACK_WORD_FAST, "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W",
           MT_FALLBACK_WORD_APPLY);
     }
     return result;
@@ -1990,8 +2678,9 @@ public final class ApplyBootstrap {
     int result = Apply.apply2RR(f, target, a0, a1);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testRR", MT_FALLBACK_RR_TEST, "fastRR", MT_FALLBACK_RR_FAST,
-          "directRR", MT_FALLBACK_RR_DIRECT, "apply2RR", MT_FALLBACK_RR_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testRR", MT_FALLBACK_RR_TEST, "fastRR",
+          MT_FALLBACK_RR_FAST, "directRR", MT_FALLBACK_RR_DIRECT, "apply2RR",
+          MT_FALLBACK_RR_APPLY);
     }
     return result;
   }
@@ -2002,8 +2691,9 @@ public final class ApplyBootstrap {
     int result = Apply.apply2RW(f, target, a0, a1);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testRW", MT_FALLBACK_RW_TEST, "fastRW", MT_FALLBACK_RW_FAST,
-          "directRW", MT_FALLBACK_RW_DIRECT, "apply2RW", MT_FALLBACK_RW_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testRW", MT_FALLBACK_RW_TEST, "fastRW",
+          MT_FALLBACK_RW_FAST, "directRW", MT_FALLBACK_RW_DIRECT, "apply2RW",
+          MT_FALLBACK_RW_APPLY);
     }
     return result;
   }
@@ -2014,8 +2704,9 @@ public final class ApplyBootstrap {
     int result = Apply.apply2WR(f, target, a0, a1);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testWR", MT_FALLBACK_WR_TEST, "fastWR", MT_FALLBACK_WR_FAST,
-          "directWR", MT_FALLBACK_WR_DIRECT, "apply2WR", MT_FALLBACK_WR_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testWR", MT_FALLBACK_WR_TEST, "fastWR",
+          MT_FALLBACK_WR_FAST, "directWR", MT_FALLBACK_WR_DIRECT, "apply2WR",
+          MT_FALLBACK_WR_APPLY);
     }
     return result;
   }
@@ -2026,8 +2717,9 @@ public final class ApplyBootstrap {
     int result = Apply.apply2WW(f, target, a0, a1);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testWW", MT_FALLBACK_WW_TEST, "fastWW", MT_FALLBACK_WW_FAST,
-          "directWW", MT_FALLBACK_WW_DIRECT, "apply2WW", MT_FALLBACK_WW_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testWW", MT_FALLBACK_WW_TEST, "fastWW",
+          MT_FALLBACK_WW_FAST, "directWW", MT_FALLBACK_WW_DIRECT, "apply2WW",
+          MT_FALLBACK_WW_APPLY);
     }
     return result;
   }
@@ -2038,8 +2730,9 @@ public final class ApplyBootstrap {
     int result = Apply.applyRefVoid(f, target, arg);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testRV", MT_FALLBACK_RV_TEST, "fastRV", MT_FALLBACK_RV_FAST,
-          "directRV", MT_FALLBACK_RV_DIRECT, "applyRefVoid", MT_FALLBACK_RV_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testRV", MT_FALLBACK_RV_TEST, "fastRV",
+          MT_FALLBACK_RV_FAST, "directRV", MT_FALLBACK_RV_DIRECT, "applyRefVoid",
+          MT_FALLBACK_RV_APPLY);
     }
     return result;
   }
@@ -2050,19 +2743,26 @@ public final class ApplyBootstrap {
     int result = Apply.applyWordVoid(f, target, arg);
     if (shapeTarget instanceof Pap
         || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
-      noteShape(st, shapeTarget, "testWV", MT_FALLBACK_WV_TEST, "fastWV", MT_FALLBACK_WV_FAST,
-          "directWV", MT_FALLBACK_WV_DIRECT, "applyWordVoid", MT_FALLBACK_WV_APPLY);
+      noteShape(st, shapeTarget, target instanceof Thunk, "testWV", MT_FALLBACK_WV_TEST, "fastWV",
+          MT_FALLBACK_WV_FAST, "directWV", MT_FALLBACK_WV_DIRECT, "applyWordVoid",
+          MT_FALLBACK_WV_APPLY);
     }
     return result;
   }
 
   /** Cacheable Pap shape, or null for Thunk/Con/other targets (fallback only). */
-  private record Shape(Info fun, int cw, int cr, int arityLeft, Object dict) {}
+  private record Shape(Info fun, int cw, int cr, int arityLeft, Object dict,
+      Class<?> exactPapClass) {}
 
-  private static Shape shapeOf(Object target) {
+  private static Shape shapeOf(Object target, boolean wasThunk) {
     if (target instanceof Pap p && p.fun != null) {
+      // Wave 33B: flat subclasses pin (cw, cr) by class ONLY when the raw
+      // receiver at the call site is itself a direct Pap (never a settled
+      // Thunk indirection or bare Info, which need the unwrapping guardPap
+      // test instead of target.getClass() == Pap.<Sub>.class).
+      Class<?> exact = (!wasThunk && p.shapeTag != Pap.TAG_N) ? p.getClass() : null;
       return new Shape(p.fun, wordCountOf(p), refCountOf(p), p.arityLeft,
-          PapSpecializer.dictionaryOf(p));
+          PapSpecializer.dictionaryOf(p), exact);
     }
     // Wave 32C: bare FUNCTION Info targets cache like their zero-capture
     // Pap.ofFunction image so fallback sites transition instead of missing
@@ -2071,21 +2771,21 @@ public final class ApplyBootstrap {
       Pap p = Pap.ofFunction(info);
       if (p.fun != null) {
         return new Shape(p.fun, wordCountOf(p), refCountOf(p), p.arityLeft,
-            PapSpecializer.dictionaryOf(p));
+            PapSpecializer.dictionaryOf(p), null);
       }
     }
     return null;
   }
 
   private static void noteShape(
-      Pic st, Object target, String testName, MethodType testType, String fastName,
-      MethodType fastType, String directName, MethodType directType, String applyName,
-      MethodType applyType)
+      Pic st, Object target, boolean wasThunk, String testName, MethodType testType,
+      String fastName, MethodType fastType, String directName, MethodType directType,
+      String applyName, MethodType applyType)
       throws Throwable {
     // W15-1: every fallback miss feeds the hot-shape profiler (threshold
     // synthesis happens here; guard hits are counted in the fast* paths).
     PapSpecializer.observeTarget(target);
-    Shape shape = shapeOf(target);
+    Shape shape = shapeOf(target, wasThunk);
     if (shape == null) {
       return;
     }
@@ -2112,7 +2812,10 @@ public final class ApplyBootstrap {
     // never match a live shape again.
     st.entries.removeIf(Entry::dictCleared);
     for (Entry e : st.entries) {
-      if (e.sameShape(shape)) {
+      // Wave 33B: an exact-class mismatch is not a hit even when the
+      // (fun, cw, cr, arityLeft, dict) key matches, so the second loop below
+      // can generalize the entry to the class-agnostic guard.
+      if (e.sameShape(shape) && e.exactPapClass() == shape.exactPapClass()) {
         return;
       }
     }
@@ -2145,16 +2848,31 @@ public final class ApplyBootstrap {
           && e.cw() == shape.cw()
           && e.cr() == shape.cr()
           && e.arityLeft() == shape.arityLeft()) {
-        if (e.dict() == null) {
-          // Already general: serves every dictionary instance.
+        if (e.dict() == null && e.exactPapClass() == shape.exactPapClass()) {
+          // Already general: serves every dictionary instance and class.
           return;
         }
-        if (e.dict() != shape.dict()) {
-          st.entries.set(
-              i, new Entry(e.fun(), e.cw(), e.cr(), e.arityLeft(), null, e.test()));
-          st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+        // Wave 33B: generalize each dimension independently toward null.
+        // A second distinct dictionary generalizes the dictionary (W15
+        // behavior, unchanged); a second distinct exact class (e.g. an N
+        // shape or bare Info image arriving at a flat-class entry)
+        // generalizes the exact class to null and swaps the entry back to
+        // the general bound test.
+        Object newDict = e.dict();
+        if (newDict != null && newDict != shape.dict()) {
+          newDict = null;
+        }
+        Class<?> newExact = e.exactPapClass();
+        if (newExact != shape.exactPapClass()) {
+          newExact = null;
+        }
+        if (newDict == e.dict() && newExact == e.exactPapClass()) {
           return;
         }
+        st.entries.set(i, new Entry(e.fun(), e.cw(), e.cr(), e.arityLeft(), newDict, newExact,
+            e.generalTest(), e.generalTest()));
+        st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+        return;
       }
     }
     if (st.entries.size() >= MAX_DEPTH) {
@@ -2169,9 +2887,8 @@ public final class ApplyBootstrap {
     int bindPos = testType.parameterCount() - 3;
     MethodHandle boundTest =
         MethodHandles.insertArguments(test, bindPos, shape.fun(), shape.cw(), shape.cr());
-    st.entries.add(
-        new Entry(
-            shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(), shape.dict(), boundTest));
+    st.entries.add(new Entry(shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(),
+        shape.dict(), shape.exactPapClass(), boundTest, boundTest));
     st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
   }
 
@@ -2186,23 +2903,155 @@ public final class ApplyBootstrap {
       Entry e = st.entries.get(i);
       MethodHandle boundTarget = directTargetFor(
           fastName, fast, fastBindPos, direct, directType, e);
-      // W15-1: a hot hidden-class specialization replaces the fast
-      // guard target (its own guard re-checks arity and dictionary identity
-      // and falls back to Apply with identical semantics on mismatch, so C2
-      // constant-folds the hidden MethodHandle in the PIC guard chain).
-      // W15-fix: a bound $direct scalar handle is already the fastest guard
-      // target, so hidden-class specialization must not overwrite it with a
-      // register-array + dispatcher bounce.
-      if (!hasDirectTarget(fastName, e)) {
-        MethodHandle specialized = PapSpecializer.siteTargetFor(
-            fastName, e.fun(), e.cw(), e.cr(), e.dict(), e.arityLeft(), st.site.type());
-        if (specialized != null) {
-          boundTarget = specialized;
+      // Wave 33B: a flat exact-class entry with a bound $direct target takes
+      // the tiny exact guard plus the specialized direct target (link time
+      // only; the hot path stays guard-plus-entry with no tableswitch).
+      // Otherwise the general guard serves, exactly as before.
+      MethodHandle test = e.generalTest();
+      boolean exact = false;
+      if (flatExactPicEnabled()) {
+        MethodHandle exactTarget = specializedDirectTarget(fastName, e);
+        if (exactTarget != null) {
+          try {
+            test = exactTestHandle(
+                st.site.type(), e.exactPapClass(), e.fun(), e.arityLeft());
+            boundTarget = exactTarget;
+            exact = true;
+          } catch (ReflectiveOperationException ex) {
+            // Keep the general guard and target: identical semantics.
+          }
         }
       }
-      chain = MethodHandles.guardWithTest(e.test(), boundTarget, chain);
+      if (!exact) {
+        // W15-1: a hot hidden-class specialization replaces the fast
+        // guard target (its own guard re-checks arity and dictionary identity
+        // and falls back to Apply with identical semantics on mismatch, so C2
+        // constant-folds the hidden MethodHandle in the PIC guard chain).
+        // W15-fix: a bound $direct scalar handle is already the fastest guard
+        // target, so hidden-class specialization must not overwrite it with a
+        // register-array + dispatcher bounce.
+        if (!hasDirectTarget(fastName, e)) {
+          MethodHandle specialized = PapSpecializer.siteTargetFor(
+              fastName, e.fun(), e.cw(), e.cr(), e.dict(), e.arityLeft(), st.site.type());
+          if (specialized != null) {
+            boundTarget = specialized;
+          }
+        }
+      }
+      chain = MethodHandles.guardWithTest(test, boundTarget, chain);
     }
     return chain;
+  }
+
+  /** Link-time method type of the void exact specializations. */
+  private static final MethodType MT_SPEC_VOID = MethodType.methodType(int.class,
+      Fiber.class, Object.class, MethodHandle.class);
+
+  /** Link-time method type of the ref/RV exact specializations. */
+  private static final MethodType MT_SPEC_REF = MethodType.methodType(int.class,
+      Fiber.class, Object.class, Object.class, MethodHandle.class);
+
+  /** Link-time method type of the word/WV exact specializations. */
+  private static final MethodType MT_SPEC_WORD = MethodType.methodType(int.class,
+      Fiber.class, Object.class, long.class, MethodHandle.class);
+
+  /**
+   * Wave 33B: the bound exact-class specialization for one cached entry, or
+   * null when the entry is not eligible (null or {@code N} class, no bound
+   * {@code $direct} target, or an uncovered flat shape). Callers additionally
+   * gate on {@link #flatExactPicEnabled()}. The returned handle already has
+   * the entry's {@code $direct}
+   * handle bound as the trailing constant and matches the caller's site
+   * type. Decided once per shape at link time; the hot path only re-checks
+   * the exact-class guard. A lookup failure returns null (the general path
+   * below preserves identical semantics).
+   */
+  private static MethodHandle specializedDirectTarget(String fastName, Entry e) {
+    Class<?> exact = e.exactPapClass();
+    if (exact == null || !hasDirectTarget(fastName, e)) {
+      return null;
+    }
+    String simple = exact.getSimpleName();
+    String helper;
+    MethodType mt;
+    switch (fastName) {
+      case "fastVoid" -> {
+        mt = MT_SPEC_VOID;
+        helper = switch (simple) {
+          case "C0" -> "directVoidC0";
+          case "W1" -> "directVoidW1";
+          case "W2" -> "directVoidW2";
+          case "R1" -> "directVoidR1";
+          case "R2" -> "directVoidR2";
+          case "W1R1" -> "directVoidW1R1";
+          case "W2R1" -> "directVoidW2R1";
+          case "W1R2" -> "directVoidW1R2";
+          default -> null;
+        };
+      }
+      case "fastRef" -> {
+        mt = MT_SPEC_REF;
+        helper = switch (simple) {
+          case "C0" -> "directRefC0";
+          case "W1" -> "directRefW1";
+          case "W2" -> "directRefW2";
+          case "R1" -> "directRefR1";
+          case "R2" -> "directRefR2";
+          case "W1R1" -> "directRefW1R1";
+          default -> null;
+        };
+      }
+      case "fastWord" -> {
+        mt = MT_SPEC_WORD;
+        helper = switch (simple) {
+          case "C0" -> "directWordC0";
+          case "W1" -> "directWordW1";
+          case "W2" -> "directWordW2";
+          case "R1" -> "directWordR1";
+          case "R2" -> "directWordR2";
+          case "W1R1" -> "directWordW1R1";
+          default -> null;
+        };
+      }
+      case "fastRV" -> {
+        mt = MT_SPEC_REF;
+        helper = switch (simple) {
+          case "C0" -> "directRVC0";
+          case "W1" -> "directRVW1";
+          case "W2" -> "directRVW2";
+          case "R1" -> "directRVR1";
+          case "R2" -> "directRVR2";
+          case "W1R1" -> "directRVW1R1";
+          default -> null;
+        };
+      }
+      case "fastWV" -> {
+        mt = MT_SPEC_WORD;
+        helper = switch (simple) {
+          case "C0" -> "directWVC0";
+          case "W1" -> "directWVW1";
+          case "W2" -> "directWVW2";
+          case "R1" -> "directWVR1";
+          case "R2" -> "directWVR2";
+          case "W1R1" -> "directWVW1R1";
+          default -> null;
+        };
+      }
+      default -> {
+        return null;
+      }
+    }
+    if (helper == null) {
+      return null;
+    }
+    try {
+      MethodHandle mh =
+          MethodHandles.lookup().findStatic(ApplyBootstrap.class, helper, mt);
+      return MethodHandles.insertArguments(
+          mh, mh.type().parameterCount() - 1, e.fun().directEntry());
+    } catch (ReflectiveOperationException ex) {
+      return null;
+    }
   }
 
   /**

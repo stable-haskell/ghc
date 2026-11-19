@@ -4858,6 +4858,31 @@ final class Codegen {
     return SelectorThunkLowering.enabled();
   }
 
+  /**
+   * Wave 33B: local-thunk small-frame gate: {@code
+   * -Dghcjvm.codegen.localThunkSmallFrame} (default {@code true}). When
+   * enabled, local {@code Abi.THUNK} bodies snapshot {@code
+   * spec.inCallSiteFallback} and set {@code tm.smallFrame =
+   * isSmallFrameTarget(cl)} plus {@code tm.allowInlineCase =
+   * !spec.inCallSiteFallback}; when {@code false}, both keep the legacy
+   * {@code false} (direct-call budget miss and boxed case dispatch).
+   */
+  static boolean localThunkSmallFrameEnabled() {
+    return !"false".equals(System.getProperty("ghcjvm.codegen.localThunkSmallFrame", "true"));
+  }
+
+  /**
+   * Wave 33B: single-void unknown-apply gate: {@code
+   * -Dghcjvm.codegen.voidUnknownIndy} (default {@code true}). When enabled,
+   * the exact single-{@code void#} unknown apply routes through {@code
+   * indyApply(..., "applyVoid", ...)} (plus the unknown-return epilogue on
+   * non-tail continuations); when {@code false}, it keeps the legacy {@code
+   * Queue2VoidApply.applyVoids} emission.
+   */
+  static boolean voidUnknownIndyEnabled() {
+    return !"false".equals(System.getProperty("ghcjvm.codegen.voidUnknownIndy", "true"));
+  }
+
   /** Whether any directCapable entry has exactly {@code (words, refs)} lanes. */
   private boolean hasDirectShape(int words, int refs) {
     for (BlockSpec b : blocks) {
@@ -10165,6 +10190,8 @@ final class Codegen {
             // and allocate the lazy Thunk otherwise (divZeroError laziness
             // preserved: an unused zero-divisor bind never throws).
             BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+            // Wave 33B: cold-subtree propagation into the deferred thunk body.
+            gspec.inCallSiteFallback = m.inCallSiteFallback;
             gspec.captureWordsFullWidth =
                 captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
             Label fallback = m.cb.newLabel();
@@ -10294,6 +10321,8 @@ final class Codegen {
         }
       }
       BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      // Wave 33B: cold-subtree propagation into the deferred thunk body.
+      spec.inCallSiteFallback = m.inCallSiteFallback;
       spec.captureWordsFullWidth =
           captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
       boolean filled = emitLazyThunkAlloc(cb, p, spec, words, refs, envLocals, m,
@@ -10342,6 +10371,10 @@ final class Codegen {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
         // Wave 32D follow-up: cold return subtrees never re-fork.
         tm.inCallSiteFallback = spec.inCallSiteFallback;
+        // Wave 33B: local thunks get the same small-frame direct-call budget
+        // and inline-case dispatch as top-level thunks (gated: legacy false).
+        tm.smallFrame = localThunkSmallFrameEnabled() && isSmallFrameTarget(cl);
+        tm.allowInlineCase = localThunkSmallFrameEnabled() && !spec.inCallSiteFallback;
         tm.callerKey = m.callerKey;
         tm.topOwner = m.topOwner;
         Counter c = new Counter();
@@ -13025,19 +13058,45 @@ final class Codegen {
     if (passing.isEmpty()) {
       // Q2 (S2 flips th; ka10 $fMonadIO1/$wrunFinalizerBatch): exact unknown
       // single-VOID — one zero-width actual against a function-valued ref
-      // local — lowers through Queue2VoidApply.applyVoids with voids=1
-      // (exact-one-VOID contract; the helper faults on anything else before
-      // any mutation). Return frame first (tail no-op), then the helper
-      // call; the status propagates. Two-or-more all-void actuals, and a
-      // non-ref target, keep the owned refusal.
+      // local. Wave 33B (gated, default on): tail transfers route through
+      // the polymorphic inline-cache indy {@code applyVoid} (monomorphic /
+      // polymorphic bound {@code $direct} invocation) instead of the legacy
+      // {@code Queue2VoidApply.applyVoids} helper; non-tail transfers push
+      // the return frame for inline resume and run the unknown-return
+      // epilogue, mirroring the [REF,VOID]/[WORD,VOID] path below. Two-or-
+      // more all-void actuals, and a non-ref target, keep the owned refusal.
+      // Slot safety: an App with one argument charges {@code 2 * 1 + 4 = 6}
+      // slots; the epilogue allocates one 2-slot {@code stSlot} local and an
+      // inlined 1-result continuation loads at most 2 slots (covered).
       if (args.size() == 1 && target.ref()) {
-        pushReturnFrameIfNeeded(k, m);
+        if (!voidUnknownIndyEnabled()) {
+          pushReturnFrameIfNeeded(k, m);
+          CodeBuilder cb = m.cb;
+          cb.aload(1);
+          load(target, cb);
+          cb.ldc(1);
+          cb.invokestatic(CD_QUEUE2_VOID_APPLY, "applyVoids", MT_QUEUE2_VOID_APPLY);
+          cb.ireturn();
+          return;
+        }
+        if (k instanceof Tail) {
+          CodeBuilder cb = m.cb;
+          cb.aload(1);
+          load(target, cb);
+          indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+          cb.ireturn();
+          return;
+        }
+        PushedReturnFrame frame = pushReturnFrameForInline(k, m);
         CodeBuilder cb = m.cb;
+        Local stSlot = m.alloc(false);
+        cb.aload(1);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
         cb.aload(1);
         load(target, cb);
-        cb.ldc(1);
-        cb.invokestatic(CD_QUEUE2_VOID_APPLY, "applyVoids", MT_QUEUE2_VOID_APPLY);
-        cb.ireturn();
+        indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+        emitUnknownReturnEpilogue(frame, stSlot, k, m);
         return;
       }
       // VV (UNKNOWN EXACT, Goal 0024 revision 2026-10-19): exact unknown
@@ -14369,6 +14428,8 @@ final class Codegen {
         cb.astore(infoIBox.slot());
       }
       BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      // Wave 33B: cold-subtree propagation into the deferred thunk body.
+      gspec.inCallSiteFallback = m.inCallSiteFallback;
       gspec.captureWordsFullWidth =
           captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
       Label fallback = m.cb.newLabel();
