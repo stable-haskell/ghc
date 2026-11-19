@@ -3610,6 +3610,169 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (!loopFree.isEmpty()) {
       return null;
     }
+    // W29G: 16-byte inner tile worker. The loop above runs
+    // {@code len} byte steps in one self-tail-recursive
+    // {@code $jvmDirect} method; at 5 warmup invocations x 1234 digits it
+    // stays in the Tier-0 interpreter. Outlining the byte stepping into a
+    // closed top-level {@code reentrant} worker
+    // {@code sff_show_tile(tBytes, tIdx, tEnd, tAcc)} (exact 1-byte
+    // {@code tIdx <# tEnd} loop with a self-call per step) gives the tile
+    // {@code ceil(len/16)} invocations per show plus one backedge per byte,
+    // so the tile compiles to Tier-4 C2 while the outer loop keeps its
+    // exact name, 4-arg shape, and call site. The outer loop dispatches:
+    // {@code wIdx <# wLen} else return; {@code rem = wLen -# wIdx};
+    // {@code rem ># 16} runs a full 16-byte tile then tail-recurses, else a
+    // partial tile to {@code wLen} whose result is returned directly (the
+    // loop would return it unchanged). Both indices stay non-negative
+    // (entry calls with 0 and bumps by 1), and {@code rem ># 16} implies
+    // {@code wIdx +# 16 <# wLen}, so no signed overflow is possible.
+    // Any tile refusal falls back to the untiled loop above, so
+    // {@code show-fold} still fires exactly as before.
+    Ident tileId = topIdent("sff_show_tile", s.doc, s.taken, s.topKeys);
+    Binder tBytes = new Binder(showFresh("sff_tbytes", s), List.of(Rep.UNLIFTED), false);
+    Binder tIdx = new Binder(showFresh("sff_ti", s), List.of(Rep.INT), false);
+    Binder tEnd = new Binder(showFresh("sff_te", s), List.of(Rep.INT), false);
+    Binder tAcc = new Binder(showFresh("sff_tacc", s), List.of(Rep.INT), false);
+    Binder tW8 = new Binder(showFresh("sff_tw8", s), List.of(Rep.WORD8), false);
+    Binder tWw = new Binder(showFresh("sff_tww", s), List.of(Rep.WORD), false);
+    Binder tWi = new Binder(showFresh("sff_twi", s), List.of(Rep.INT), false);
+    Binder tCw = new Binder(showFresh("sff_tc", s), List.of(Rep.WORD), false);
+    Binder tT = new Binder(showFresh("sff_tt", s), List.of(Rep.INT), false);
+    Binder tiB = new Binder(showFresh("sff_tb", s), List.of(Rep.INT), false);
+    Binder remB = new Binder(showFresh("sff_trem", s), List.of(Rep.INT), false);
+    Binder tstB = new Binder(showFresh("sff_ttst", s), List.of(Rep.INT), false);
+    Binder endB = new Binder(showFresh("sff_tend", s), List.of(Rep.INT), false);
+    Binder nxB = new Binder(showFresh("sff_tnx", s), List.of(Rep.INT), false);
+    Binder nxB2 = new Binder(showFresh("sff_tnx2", s), List.of(Rep.INT), false);
+    Closure tileCl = null;
+    Expr tiledLoop = null;
+    {
+      Map<String, VarArg> tileSub = Map.of(
+          wBytes.id().key(), new VarArg(tBytes.id()),
+          wIdx.id().key(), new VarArg(tIdx.id()),
+          wLen.id().key(), new VarArg(tEnd.id()),
+          wAcc.id().key(), new VarArg(tAcc.id()),
+          w8B.id().key(), new VarArg(tW8.id()),
+          wwB.id().key(), new VarArg(tWw.id()),
+          wiB.id().key(), new VarArg(tWi.id()),
+          cwB.id().key(), new VarArg(tCw.id()));
+      Set<String> tileKeys = Set.of(
+          wBytes.id().key(), wIdx.id().key(), wLen.id().key(), wAcc.id().key(),
+          w8B.id().key(), wwB.id().key(), wiB.id().key(), cwB.id().key());
+      Expr tileStepA = substShowVars(step3, tileSub, new HashSet<>(tileKeys));
+      List<App> tileSelfs = new ArrayList<>();
+      collectSelfCalls(tileStepA, topId.key(), tileSelfs);
+      if (tileSelfs.size() == 1 && tileSelfs.get(0).args() != null
+          && tileSelfs.get(0).args().size() == 4) {
+        Arg tA0 = tileSelfs.get(0).args().get(3);
+        Expr tileBump = new CaseE(
+            new OpE(showPrimop("+#"),
+                List.of(new VarArg(tIdx.id()), new LitArg(showIntLit(1))),
+                List.of(Rep.INT), null),
+            tiB, primIntAlt(),
+            List.of(new Alt("default", null, null, List.of(),
+                new App(tileId, List.of(new VarArg(tBytes.id()), new VarArg(tiB.id()),
+                    new VarArg(tEnd.id()), tA0)))));
+        Expr tileStep2 = replaceShowNode(tileStepA, tileSelfs.get(0), tileBump);
+        Expr tileIdxStep = new CaseE(
+            new OpE(showPrimop("indexWord8Array#"),
+                List.of(new VarArg(tBytes.id()), new VarArg(tIdx.id())),
+                List.of(Rep.WORD8), null),
+            tW8, new AltType("prim", 0, null, Rep.WORD8),
+            List.of(new Alt("default", null, null, List.of(),
+                new CaseE(
+                    new OpE(showPrimop("word8ToWord#"), List.of(new VarArg(tW8.id())),
+                        List.of(Rep.WORD), null),
+                    tWw, new AltType("prim", 0, null, Rep.WORD),
+                    List.of(new Alt("default", null, null, List.of(),
+                        new CaseE(
+                            new OpE(showPrimop("word2Int#"), List.of(new VarArg(tWw.id())),
+                                List.of(Rep.INT), null),
+                            tWi, primIntAlt(),
+                            List.of(new Alt("default", null, null, List.of(),
+                                new CaseE(
+                                    new OpE(showPrimop("chr#"), List.of(new VarArg(tWi.id())),
+                                        List.of(Rep.WORD), null),
+                                    tCw, new AltType("prim", 0, null, Rep.WORD),
+                                    List.of(new Alt("default", null, null, List.of(),
+                                        tileStep2))))))))))));
+        Expr tileBody = new CaseE(
+            new OpE(showPrimop("<#"),
+                List.of(new VarArg(tIdx.id()), new VarArg(tEnd.id())),
+                List.of(Rep.INT), null),
+            tT, primIntAlt(),
+            List.of(
+                new Alt("lit", null, showIntLit(1), List.of(), tileIdxStep),
+                new Alt("default", null, null, List.of(), new App(tAcc.id(), List.of()))));
+        Set<String> tileFree = freeShowKeys(tileBody);
+        tileFree.remove(tBytes.id().key());
+        tileFree.remove(tIdx.id().key());
+        tileFree.remove(tEnd.id().key());
+        tileFree.remove(tAcc.id().key());
+        tileFree.remove(tileId.key());
+        tileFree.remove(topId.key());
+        if (tileFree.isEmpty()) {
+          tileCl = new Closure("reentrant", cd.cl().ccs(), List.of(),
+              List.of(tBytes, tIdx, tEnd, tAcc), tileBody, List.of(Rep.INT), false);
+          Expr fullCont = new CaseE(
+              new App(tileId, List.of(new VarArg(wBytes.id()), new VarArg(wIdx.id()),
+                  new VarArg(endB.id()), new VarArg(wAcc.id()))),
+              nxB, primIntAlt(),
+              List.of(new Alt("default", null, null, List.of(),
+                  new App(topId, List.of(new VarArg(wBytes.id()), new VarArg(endB.id()),
+                      new VarArg(wLen.id()), new VarArg(nxB.id()))))));
+          Expr fullArm = new CaseE(
+              new OpE(showPrimop("+#"),
+                  List.of(new VarArg(wIdx.id()), new LitArg(showIntLit(16))),
+                  List.of(Rep.INT), null),
+              endB, primIntAlt(),
+              List.of(new Alt("default", null, null, List.of(), fullCont)));
+          Expr partCont = new CaseE(
+              new App(tileId, List.of(new VarArg(wBytes.id()), new VarArg(wIdx.id()),
+                  new VarArg(wLen.id()), new VarArg(wAcc.id()))),
+              nxB2, primIntAlt(),
+              List.of(new Alt("default", null, null, List.of(),
+                  new App(nxB2.id(), List.of()))));
+          Expr remTest = new CaseE(
+              new OpE(showPrimop(">#"),
+                  List.of(new VarArg(remB.id()), new LitArg(showIntLit(16))),
+                  List.of(Rep.INT), null),
+              tstB, primIntAlt(),
+              List.of(
+                  new Alt("lit", null, showIntLit(1), List.of(), fullArm),
+                  new Alt("default", null, null, List.of(), partCont)));
+          Expr remBind = new CaseE(
+              new OpE(showPrimop("-#"),
+                  List.of(new VarArg(wLen.id()), new VarArg(wIdx.id())),
+                  List.of(Rep.INT), null),
+              remB, primIntAlt(),
+              List.of(new Alt("default", null, null, List.of(), remTest)));
+          Expr candLoop = new CaseE(
+              new OpE(showPrimop("<#"),
+                  List.of(new VarArg(wIdx.id()), new VarArg(wLen.id())),
+                  List.of(Rep.INT), null),
+              tB, primIntAlt(),
+              List.of(
+                  new Alt("lit", null, showIntLit(1), List.of(), remBind),
+                  new Alt("default", null, null, List.of(), new App(wAcc.id(), List.of()))));
+          Set<String> candFree = freeShowKeys(candLoop);
+          candFree.remove(wAcc.id().key());
+          candFree.remove(wIdx.id().key());
+          candFree.remove(wBytes.id().key());
+          candFree.remove(wLen.id().key());
+          candFree.remove(topId.key());
+          candFree.remove(tileId.key());
+          if (candFree.isEmpty()) {
+            tiledLoop = candLoop;
+          } else {
+            tileCl = null;
+          }
+        }
+      }
+    }
+    if (tiledLoop != null) {
+      loopBody = tiledLoop;
+    }
     // M3: the floated worker always returns its accumulator, so it is never
     // a dead end, even when the consumer it was fused from was one.
     Closure loopCl = new Closure("reentrant", cd.cl().ccs(), List.of(),
@@ -3659,6 +3822,9 @@ public final class StreamFoldFusionPass implements JstgPass {
     ctx.recordRewrite(NAME, "show-fold");
     // V2: register the worker only on the successful return, so no refusal
     // can leave an unreferenced top-level binding behind.
+    if (tileCl != null) {
+      s.pendingTop.add(new Bind(new Binder(tileId, List.of(Rep.LIFTED), false), tileCl));
+    }
     s.pendingTop.add(new Bind(new Binder(topId, List.of(Rep.LIFTED), false), loopCl));
     if (caseProd != null) {
       s.sunkCaseBinders.add(listKey);
@@ -4358,11 +4524,413 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (next == null || hooked[0] == 0) {
       return null;
     }
+    // W29G: 32-step inner tile for foreign counted loops (see
+    // tryOutlineForeignTile). The tile lives on the exact non-speculative
+    // $direct tier, so side-effecting C calls replay exactly once per step.
+    ForeignTile ft = tryOutlineForeignTile(workerBody, workerArgs, workerId,
+        cl, j, taken, topKeys, doc);
+    Expr finalBody = workerBody;
+    if (ft != null) {
+      pendingTop.add(new Bind(new Binder(ft.tileId(), List.of(Rep.LIFTED), false),
+          ft.tileCl()));
+      finalBody = ft.loopBody();
+      ctx.recordRewrite(NAME, "outline-join-foreign-tile");
+    }
     pendingTop.add(new Bind(new Binder(workerId, List.of(Rep.LIFTED), false),
         new Closure("reentrant", cl.ccs(), List.of(), List.copyOf(workerArgs),
-            workerBody, j.param().reps(), false)));
+            finalBody, j.param().reps(), false)));
     ctx.recordRewrite(NAME, "outline-join-loop");
     return next;
+  }
+
+  /** W29G: result of tiling a foreign {@code sff_jloop} with a 32-step inner worker. */
+  private record ForeignTile(Ident tileId, Closure tileCl, Expr loopBody) {}
+
+  /** W29G: pure RTS thread helpers that already lower on the {@code $jvmDirect} tier (never tiled). */
+  private static final Set<String> FOREIGN_TILE_PURE_THREADS =
+      Set.of("eq_thread", "cmp_thread", "rts_getThreadId");
+
+  /** W29G: a {@code +# 1} counter bump found in a foreign loop step. */
+  private record ForeignBump(String formal, String binder) {}
+
+  /**
+   * W29G: try to tile an outlined foreign counted loop with a 32-step inner
+   * worker {@code sff_jtile}. Null on any refusal (the plain
+   * {@code sff_jloop} outline above is kept).
+   *
+   * <p>Fires only when the outlined worker is an {@code Int#} counted loop
+   * whose body contains at least one non-pure-thread foreign call, whose
+   * header is a canonical {@code >=#}/{@code <#} counter-vs-bound test, and
+   * whose single tail self-call threads exactly one {@code +# 1}-bumped
+   * counter plus 0 or 1 accumulator (every other formal passes through).
+   * The tile is a pure renaming of the worker (header bound slot becomes
+   * the tile end, self-calls retargeted), so each C call still executes
+   * exactly once per step on the non-replaying tier. The loop keeps its
+   * header and dispatches each entry to a full 32-step tile while
+   * {@code idx <=# MAX-32} (so {@code idx +# 32} cannot overflow) and the
+   * candidate end is below the bound, else a partial tile to the bound;
+   * above {@code MAX-32} the bound needs no arithmetic at all. Every arm
+   * makes progress and stops at or below the bound. {@code ==#} headers
+   * refuse: stepping is only entered below the bound for the canonical
+   * comparisons.
+   */
+  private ForeignTile tryOutlineForeignTile(Expr workerBody, List<Binder> workerArgs,
+      Ident workerId, Closure cl, JoinExit j, Set<String> taken, Set<String> topKeys,
+      Doc doc) {
+    if (!(workerBody instanceof CaseE header) || header.alts() == null
+        || header.alts().size() != 2 || !"prim".equals(header.altType().t())) {
+      return null;
+    }
+    if (!(header.scrut() instanceof OpE cmp) || !"primop".equals(cmp.op().k())
+        || cmp.args() == null || cmp.args().size() != 2
+        || !(cmp.args().get(0) instanceof VarArg lhs)
+        || !(cmp.args().get(1) instanceof VarArg rhsVar)) {
+      return null;
+    }
+    String cmpName = cmp.op().name();
+    boolean isGe = ">=#".equals(cmpName);
+    boolean isLt = "<#".equals(cmpName);
+    if (!isGe && !isLt) {
+      return null;
+    }
+    Map<String, Integer> pos = new HashMap<>();
+    for (int i = 0; i < workerArgs.size(); i++) {
+      pos.put(workerArgs.get(i).id().key(), i);
+    }
+    Integer lhsPos = pos.get(lhs.id().key());
+    Integer rhsPos = pos.get(rhsVar.id().key());
+    if (lhsPos == null || rhsPos == null || !isIntBinder(workerArgs.get(lhsPos))
+        || !isIntBinder(workerArgs.get(rhsPos))) {
+      return null;
+    }
+    // The step arm is the one holding the single tail self-call; the exit
+    // arm holds none. Canonical mapping keeps step entry below the bound.
+    Alt stepArm = null;
+    Alt exitArm = null;
+    App stepSelf = null;
+    for (Alt a : header.alts()) {
+      List<App> selfs = new ArrayList<>();
+      collectSelfCalls(a.rhs(), workerId.key(), selfs);
+      if (selfs.isEmpty()) {
+        if (exitArm != null) {
+          return null;
+        }
+        exitArm = a;
+      } else if (selfs.size() == 1) {
+        if (stepArm != null) {
+          return null;
+        }
+        stepArm = a;
+        stepSelf = selfs.get(0);
+      } else {
+        return null;
+      }
+    }
+    if (stepArm == null || exitArm == null) {
+      return null;
+    }
+    boolean stepIsDefault = "default".equals(stepArm.c());
+    boolean exitIsLit1 = "lit".equals(exitArm.c()) && exitArm.lit() != null
+        && "1".equals(exitArm.lit().value());
+    if (isGe) {
+      if (!stepIsDefault || !exitIsLit1) {
+        return null;
+      }
+    } else {
+      boolean stepIsLit1 = "lit".equals(stepArm.c()) && stepArm.lit() != null
+          && "1".equals(stepArm.lit().value());
+      if (!stepIsLit1 || !"default".equals(exitArm.c())) {
+        return null;
+      }
+    }
+    if (!hasTiledForeign(workerBody)) {
+      return null;
+    }
+    Set<String> headerKeys = Set.of(lhs.id().key(), rhsVar.id().key());
+    ForeignBump bump = findIntBump(stepArm.rhs(), headerKeys);
+    if (bump == null) {
+      return null;
+    }
+    String counterKey =
+        bump.formal().equals(lhs.id().key()) ? lhs.id().key() : rhsVar.id().key();
+    String boundKey =
+        counterKey.equals(lhs.id().key()) ? rhsVar.id().key() : lhs.id().key();
+    int counterPos = pos.get(counterKey);
+    int boundPos = pos.get(boundKey);
+    if (!(exitArm.rhs() instanceof App exitApp) || !exitApp.args().isEmpty()) {
+      return null;
+    }
+    String accKey = exitApp.fun().key();
+    Integer accPos = pos.get(accKey);
+    if (accPos == null || accPos == counterPos || accPos == boundPos
+        || !isIntBinder(workerArgs.get(accPos))) {
+      return null;
+    }
+    if (stepSelf.args() == null || stepSelf.args().size() != workerArgs.size()) {
+      return null;
+    }
+    for (int i = 0; i < workerArgs.size(); i++) {
+      Arg sa = stepSelf.args().get(i);
+      if (i == counterPos) {
+        if (!(sa instanceof VarArg v) || !v.id().key().equals(bump.binder())) {
+          return null;
+        }
+      } else if (i == accPos) {
+        if (!(sa instanceof VarArg) && !(sa instanceof LitArg)) {
+          return null;
+        }
+      } else {
+        if (!(sa instanceof VarArg v)
+            || !v.id().key().equals(workerArgs.get(i).id().key())) {
+          return null;
+        }
+      }
+    }
+    for (Binder w : workerArgs) {
+      if (w.reps() == null || w.reps().size() != 1 || w.reps().get(0).isVoid()) {
+        return null;
+      }
+    }
+    if (j.param() == null || j.param().reps() == null || j.param().reps().size() != 1
+        || j.param().reps().get(0).kind() != Rep.Kind.INT) {
+      return null;
+    }
+    // The tile is a pure renaming of the worker: the bound slot becomes the
+    // tile end, self-calls retarget to the tile. Same arity, same types.
+    Ident tileId = topIdent("sff_jtile", doc, taken, topKeys);
+    List<Binder> tileFormals = new ArrayList<>(workerArgs.size());
+    Map<String, Ident> tileSub = new HashMap<>();
+    Map<String, Ident> formalByKey = new HashMap<>();
+    for (int i = 0; i < workerArgs.size(); i++) {
+      Binder w = workerArgs.get(i);
+      Ident nid = freshLocalId(i == boundPos ? "sff_jtend" : "sff_jt", taken);
+      taken.add(nid.key());
+      tileFormals.add(new Binder(nid, w.reps(), false));
+      tileSub.put(w.id().key(), nid);
+      formalByKey.put(nid.key(), nid);
+    }
+    Expr tileBody = substLoopBody(workerBody, tileSub, workerId.key(), tileId,
+        List.of(), j.key(), formalByKey);
+    if (tileBody == null) {
+      return null;
+    }
+    List<App> tileSelfs = new ArrayList<>();
+    collectSelfCalls(tileBody, tileId.key(), tileSelfs);
+    List<App> staleSelfs = new ArrayList<>();
+    collectSelfCalls(tileBody, workerId.key(), staleSelfs);
+    if (tileSelfs.isEmpty() || !staleSelfs.isEmpty() || !hasTiledForeign(tileBody)) {
+      return null;
+    }
+    Set<String> tileFree = freeShowKeys(tileBody);
+    for (Binder t : tileFormals) {
+      tileFree.remove(t.id().key());
+    }
+    tileFree.remove(tileId.key());
+    if (!tileFree.isEmpty()) {
+      return null;
+    }
+    Closure tileCl = new Closure("reentrant", cl.ccs(), List.of(),
+        List.copyOf(tileFormals), tileBody, j.param().reps(), false);
+    // Overflow-free tile end: idx <=# MAX-32 admits idx +# 32 (cand), which
+    // runs a full tile while cand <# bound, else a partial tile to bound;
+    // above MAX-32 the bound needs no arithmetic at all. Every arm makes
+    // progress (tile end strictly above idx) and stops at or below bound.
+    Ident counterId = workerArgs.get(counterPos).id();
+    Ident accId = workerArgs.get(accPos).id();
+    Ident boundId = workerArgs.get(boundPos).id();
+    Binder candB = tileBinder(taken, "sff_jtcand");
+    Binder nxB = tileBinder(taken, "sff_jtnx");
+    Binder nx2B = tileBinder(taken, "sff_jtnx2");
+    Binder w1B = tileBinder(taken, "sff_jtw1");
+    Binder w2B = tileBinder(taken, "sff_jtw2");
+    Op intLe = new Op("primop", "<=#", null, null, null, null, null);
+    Op intLt = new Op("primop", "<#", null, null, null, null, null);
+    Op intAdd = new Op("primop", "+#", null, null, null, null, null);
+    AltType intAlt = new AltType("prim", 0, null, Rep.INT);
+    Lit one = new Lit("number", "int", "1", null, null, null, null, null);
+    Lit thirtyTwo = new Lit("number", "int", "32", null, null, null, null, null);
+    Lit maxM32 =
+        new Lit("number", "int", "9223372036854775775", null, null, null, null, null);
+    Expr partTile = new CaseE(
+        new App(tileId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
+            counterId, accId, new VarArg(boundId))),
+        nx2B, intAlt,
+        List.of(new Alt("default", null, null, List.of(),
+            new App(workerId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
+                new VarArg(boundId), new VarArg(nx2B.id()))))));
+    Expr fullTile = new CaseE(
+        new App(tileId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
+            counterId, accId, new VarArg(candB.id()))),
+        nxB, intAlt,
+        List.of(new Alt("default", null, null, List.of(),
+            new App(workerId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
+                new VarArg(candB.id()), new VarArg(nxB.id()))))));
+    Expr candTest = new CaseE(
+        new OpE(intLt, List.of(new VarArg(candB.id()), new VarArg(boundId)),
+            List.of(Rep.INT), null),
+        w2B, intAlt,
+        List.of(new Alt("lit", null, one, List.of(), fullTile),
+            new Alt("default", null, null, List.of(), partTile)));
+    Expr fullArm = new CaseE(
+        new OpE(intAdd, List.of(new VarArg(counterId), new LitArg(thirtyTwo)),
+            List.of(Rep.INT), null),
+        candB, intAlt,
+        List.of(new Alt("default", null, null, List.of(), candTest)));
+    Expr dispatch = new CaseE(
+        new OpE(intLe, List.of(new VarArg(counterId), new LitArg(maxM32)),
+            List.of(Rep.INT), null),
+        w1B, intAlt,
+        List.of(new Alt("lit", null, one, List.of(), fullArm),
+            new Alt("default", null, null, List.of(), partTile)));
+    List<Alt> newAlts = new ArrayList<>();
+    for (Alt a : header.alts()) {
+      newAlts.add(a == stepArm
+          ? new Alt(a.c(), a.con(), a.lit(), a.binders(), dispatch)
+          : a);
+    }
+    Expr newLoopBody = new CaseE(header.scrut(), header.binder(), header.altType(),
+        List.copyOf(newAlts));
+    Set<String> dispFree = freeShowKeys(newLoopBody);
+    for (Binder w : workerArgs) {
+      dispFree.remove(w.id().key());
+    }
+    dispFree.remove(workerId.key());
+    dispFree.remove(tileId.key());
+    if (!dispFree.isEmpty()) {
+      return null;
+    }
+    return new ForeignTile(tileId, tileCl, newLoopBody);
+  }
+
+  /** W29G: single non-void scalar {@code Int} formal check. */
+  private static boolean isIntBinder(Binder b) {
+    return b.reps() != null && b.reps().size() == 1
+        && b.reps().get(0).kind() == Rep.Kind.INT;
+  }
+
+  /** W29G: mint a fresh single-{@code Int} case binder for tile dispatch. */
+  private Binder tileBinder(Set<String> taken, String base) {
+    Ident nid = freshLocalId(base, taken);
+    taken.add(nid.key());
+    return new Binder(nid, List.of(Rep.INT), false);
+  }
+
+  /** W29G: tile invocation args (counter/acc live, bound slot holds the tile end). */
+  private static List<Arg> tileCallArgs(List<Binder> workerArgs, int counterPos,
+      int accPos, int boundPos, Ident counterId, Ident accId, Arg boundSlot) {
+    List<Arg> out = new ArrayList<>(workerArgs.size());
+    for (int i = 0; i < workerArgs.size(); i++) {
+      if (i == counterPos) {
+        out.add(new VarArg(counterId));
+      } else if (i == accPos) {
+        out.add(new VarArg(accId));
+      } else if (i == boundPos) {
+        out.add(boundSlot);
+      } else {
+        out.add(new VarArg(workerArgs.get(i).id()));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** W29G: loop tail-call args after a tile (counter at the tile end, acc updated). */
+  private static List<Arg> loopCallArgs(List<Binder> workerArgs, int counterPos,
+      int accPos, int boundPos, Arg newIdx, Arg newAcc) {
+    List<Arg> out = new ArrayList<>(workerArgs.size());
+    for (int i = 0; i < workerArgs.size(); i++) {
+      if (i == counterPos) {
+        out.add(newIdx);
+      } else if (i == accPos) {
+        out.add(newAcc);
+      } else {
+        out.add(new VarArg(workerArgs.get(i).id()));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** W29G: true when the worker steps through a non-pure-thread foreign call. */
+  private static boolean hasTiledForeign(Expr e) {
+    if (e instanceof OpE o) {
+      return o.op() != null && "foreign".equals(o.op().k())
+          && !FOREIGN_TILE_PURE_THREADS.contains(o.op().name());
+    }
+    if (e instanceof CaseE c) {
+      if (hasTiledForeign(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasTiledForeign(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasTiledForeign(cl.body())) {
+          return true;
+        }
+      }
+      return hasTiledForeign(l.body());
+    }
+    if (e instanceof TickE t) {
+      return hasTiledForeign(t.body());
+    }
+    return false;
+  }
+
+  /** W29G: find a {@code +# formal 1} counter bump case in a loop step. */
+  private static ForeignBump findIntBump(Expr e, Set<String> headerKeys) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof OpE o && o.op() != null && "primop".equals(o.op().k())
+          && "+#".equals(o.op().name()) && o.args() != null && o.args().size() == 2
+          && c.binder() != null) {
+        String f = bumpFormal(o.args().get(0), o.args().get(1));
+        if (f != null && headerKeys.contains(f)) {
+          return new ForeignBump(f, c.binder().id().key());
+        }
+      }
+      ForeignBump inScrut = findIntBump(c.scrut(), headerKeys);
+      if (inScrut != null) {
+        return inScrut;
+      }
+      for (Alt a : c.alts()) {
+        ForeignBump inRhs = findIntBump(a.rhs(), headerKeys);
+        if (inRhs != null) {
+          return inRhs;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          ForeignBump inCl = findIntBump(cl.body(), headerKeys);
+          if (inCl != null) {
+            return inCl;
+          }
+        }
+      }
+      return findIntBump(l.body(), headerKeys);
+    }
+    if (e instanceof TickE t) {
+      return findIntBump(t.body(), headerKeys);
+    }
+    return null;
+  }
+
+  /** W29G: the bumped formal of {@code +# x 1} / {@code +# 1 x}, else null. */
+  private static String bumpFormal(Arg a0, Arg a1) {
+    if (a0 instanceof VarArg v && a1 instanceof LitArg l && l.lit() != null
+        && "1".equals(l.lit().value())) {
+      return v.id().key();
+    }
+    if (a1 instanceof VarArg v && a0 instanceof LitArg l && l.lit() != null
+        && "1".equals(l.lit().value())) {
+      return v.id().key();
+    }
+    return null;
   }
 
   // --------------------------------------- W28F SpeculativeIsLoop preserve

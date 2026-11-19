@@ -9134,6 +9134,34 @@ public final class BigNatOps {
   }
 
   /**
+   * W29G: one 2-chunk base-{@code 10^19} division pass over {@code w[0..top)}:
+   * computes {@code w = q * 10^38 + rem1 * 10^19 + rem0} in place (two
+   * chained {@link #divQuot1e19} remainder chains per inner step),
+   * appends the two 19-digit chunks, and returns the trimmed quotient
+   * top. Callers hold {@code top >= 2} with {@code w[top - 1] != 0}, so
+   * {@code w >= 2^64 > 10^19}, {@code q0 >= 1}, and the second chunk is
+   * never a spurious leading zero.
+   */
+  static int divPass2Chunks(long[] w, int top, long[] chunks, int nc) {
+    long rem0 = 0L;
+    long rem1 = 0L;
+    for (int i = top - 1; i >= 0; i--) {
+      long limb = w[i];
+      long q0 = divQuot1e19(rem0, limb);
+      rem0 = limb - q0 * DEC_CHUNK;
+      long q1 = divQuot1e19(rem1, q0);
+      rem1 = q0 - q1 * DEC_CHUNK;
+      w[i] = q1;
+    }
+    chunks[nc] = rem0;
+    chunks[nc + 1] = rem1;
+    while (top > 0 && w[top - 1] == 0L) {
+      top--;
+    }
+    return top;
+  }
+
+  /**
    * W11-2 base case (W28F: the only limb-direct decimal engine for
    * {@code 1..256} limbs): repeated in-place division by {@code 10^19}
    * ({@link #divQuot1e19}) over a single {@code long[]} copy, each
@@ -9160,30 +9188,9 @@ public final class BigNatOps {
     long[] chunks = new long[2 * eff + 4];
     int nc = 0;
     int top = eff;
-    while (top >= 4) {
-      long rem0 = 0L;
-      long rem1 = 0L;
-      long rem2 = 0L;
-      long rem3 = 0L;
-      for (int i = top - 1; i >= 0; i--) {
-        long limb = w[i];
-        long q0 = divQuot1e19(rem0, limb);
-        rem0 = limb - q0 * DEC_CHUNK;
-        long q1 = divQuot1e19(rem1, q0);
-        rem1 = q0 - q1 * DEC_CHUNK;
-        long q2 = divQuot1e19(rem2, q1);
-        rem2 = q1 - q2 * DEC_CHUNK;
-        long q3 = divQuot1e19(rem3, q2);
-        rem3 = q2 - q3 * DEC_CHUNK;
-        w[i] = q3;
-      }
-      chunks[nc++] = rem0;
-      chunks[nc++] = rem1;
-      chunks[nc++] = rem2;
-      chunks[nc++] = rem3;
-      while (top > 0 && w[top - 1] == 0L) {
-        top--;
-      }
+    while (top >= 2) {
+      top = divPass2Chunks(w, top, chunks, nc);
+      nc += 2;
     }
     while (top > 0) {
       long rem = 0L;

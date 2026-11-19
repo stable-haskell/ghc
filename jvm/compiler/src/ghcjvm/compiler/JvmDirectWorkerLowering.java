@@ -383,6 +383,10 @@ final class JvmDirectWorkerLowering {
    * (unknown effect vocabulary refuses rather than admits).
    */
   static boolean hasHoBarrier(Expr e) {
+    if (e instanceof OpE op && op.op() != null && isThreadForeignOp(op)) {
+      // W29G: pure RTS ThreadId# foreign reads replay exactly.
+      return false;
+    }
     if (e instanceof OpE op && op.op() != null
         && (!"primop".equals(op.op().k())
             || !HO_REPLAY_SAFE_PRIMOPS.contains(op.op().name()))) {
@@ -1188,6 +1192,10 @@ final class JvmDirectWorkerLowering {
       PureWorkerLowering.Verdict tv =
           pureVerdicts.getOrDefault(t, PureWorkerLowering.Verdict.NONE);
       if (tv.leaf() && tv.pureSig() && !tv.pureGuarded() && pureCalled.contains(t)) {
+        return true;
+      }
+      if (isBignumDirectCall(app.fun()) || isBignumToIntCall(app.fun())
+          || isPowImplCall(app.fun())) {
         return true;
       }
       // A bare local load (empty-arg app of a name no worker owns) is a
@@ -2064,11 +2072,12 @@ final class JvmDirectWorkerLowering {
       freeKeys.add(f.key());
       freeReps.add(rep);
     }
-    // W24d: join-shaped candidates (void-only formals: pure control
-    // blocks, no data arity) may close over more context; their workers
-    // are outlined blocks like the eager join machine emits. The cap
-    // stays tight for value-carrying functions.
-    boolean joinShaped = values == 0;
+    // W24d/W29G: join-shaped candidates (void-only formals or let-no-escape
+    // join points such as bignum-arith-show's $j2/$j3) may close over more
+    // context; their workers are outlined blocks like the eager join machine
+    // emits (transitive merge stays capped at 24 slots in closeTransitiveFrees).
+    // The cap stays tight for heap-allocated value-carrying functions.
+    boolean joinShaped = values == 0 || c.noEscape();
     if (freeKeys.size() > (joinShaped ? 16 : 6)) {
       liftDbg(c, "refuse >" + (joinShaped ? 16 : 6) + " frees");
       return null;
@@ -2204,7 +2213,13 @@ final class JvmDirectWorkerLowering {
       // Producers mask to width; conversions re-establish the canonical
       // masked form exactly like the eager narrowValue paths.
       Map.entry("word8ToWord#", def(SOp.CONV, Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD)),
-      Map.entry("wordToWord8#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD8)));
+      Map.entry("wordToWord8#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD8)),
+      Map.entry("int32ToInt#", def(SOp.CONV, Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT)),
+      Map.entry("intToInt32#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT32)),
+      Map.entry("word32ToWord#", def(SOp.CONV, Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD)),
+      Map.entry("wordToWord32#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD32)),
+      Map.entry("word64ToWord#", def(SOp.CONV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.WORD)),
+      Map.entry("wordToWord64#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD64)));
 
   /** W24: unsigned guarded-division primops (emitted via divideUnsigned). */
   static final Set<String> DIV_UNSIGNED = Set.of("quotWord#", "remWord#");
@@ -2331,6 +2346,47 @@ final class JvmDirectWorkerLowering {
    */
   static boolean isMbaContentsOp(String name) {
     return "mutableByteArrayContents#".equals(name);
+  }
+
+  /**
+   * W29G: whether an {@code OpE} is a pure RTS {@code ThreadId#} foreign op:
+   * {@code foreign static} {@code eq_thread} / {@code cmp_thread} /
+   * {@code rts_getThreadId} with one scalar word/int result lane. Structural
+   * shape only (no scope): arities are {@code [t1]} or {@code [t1, void#]}
+   * for {@code rts_getThreadId}, {@code [t1, t2]} or {@code [t1, t2, void#]}
+   * for the comparisons. Full reference-lane checks run with scope in
+   * {@code Scan.threadOp}; admission and emission consult that gate.
+   */
+  static boolean isThreadForeignOp(OpE op) {
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())
+        || !"static".equals(op.op().target())) {
+      return false;
+    }
+    String label = op.op().name();
+    boolean two = "eq_thread".equals(label) || "cmp_thread".equals(label);
+    boolean one = "rts_getThreadId".equals(label);
+    if (!two && !one) {
+      return false;
+    }
+    if (op.resultReps() == null || op.resultReps().size() != 1) {
+      return false;
+    }
+    Rep res = op.resultReps().get(0);
+    if (res == null || res.isVoid() || res.isRef()) {
+      return false;
+    }
+    switch (res.kind()) {
+      case INT, WORD, WORD8, INT32, WORD32, INT64, WORD64 -> {
+      }
+      default -> {
+        return false;
+      }
+    }
+    if (op.args() == null) {
+      return false;
+    }
+    int n = op.args().size();
+    return two ? (n == 2 || n == 3) : (n == 1 || n == 2);
   }
 
   /**
@@ -3035,6 +3091,9 @@ final class JvmDirectWorkerLowering {
     }
 
     boolean primOp(OpE op, Map<String, Rep> scope) {
+      if (isThreadForeignOp(op)) {
+        return threadOp(op, scope);
+      }
       if (!"primop".equals(op.op().k())) {
         return false;
       }
@@ -3212,6 +3271,34 @@ final class JvmDirectWorkerLowering {
       }
       Rep arr = argRep(op.args().get(0), scope);
       return arr != null && arr.isRef();
+    }
+
+    /**
+     * W29G: admit a pure RTS {@code ThreadId#} foreign op: every reference
+     * argument is an {@code UNLIFTED} lane (peeked at runtime; the second
+     * peek runs on an empty operand stack, see the emitter), an optional
+     * trailing argument is the erased state token only, and the declared
+     * result is exactly one scalar word/int lane. Sequencing happens
+     * through a {@code multi} case over {@code MkSolo#}, never by value.
+     */
+    boolean threadOp(OpE op, Map<String, Rep> scope) {
+      if (!isThreadForeignOp(op)) {
+        return false;
+      }
+      boolean two = !"rts_getThreadId".equals(op.op().name());
+      int refs = two ? 2 : 1;
+      for (int i = 0; i < refs; i++) {
+        Rep got = argRep(op.args().get(i), scope);
+        if (got == null || got.kind() != Rep.Kind.UNLIFTED) {
+          return false;
+        }
+      }
+      for (int i = refs; i < op.args().size(); i++) {
+        if (!argIsVoid(op.args().get(i), scope)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**
@@ -3463,7 +3550,14 @@ final class JvmDirectWorkerLowering {
 
     /** W24b: bind a multi-case arm's result components into scope. */
     void bindMulti(Map<String, Rep> inner, CaseE c, Alt a) {
-      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+      if (!(c.scrut() instanceof OpE op)) {
+        return;
+      }
+      if (isThreadForeignOp(op)) {
+        bindThreadMulti(inner, c, a, op);
+        return;
+      }
+      if (!"primop".equals(op.op().k())) {
         return;
       }
       StateDef def = STATE_OPS.get(op.op().name());
@@ -3485,6 +3579,61 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W29G: bind a {@code multi}-case arm over a pure RTS {@code ThreadId#}
+     * foreign op: the single arm binder carries the declared scalar result
+     * lane, and the case binder (when it names the same lane) aliases it.
+     */
+    void bindThreadMulti(Map<String, Rep> inner, CaseE c, Alt a, OpE op) {
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return;
+      }
+      Rep res = op.resultReps().get(0);
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && c.binder().reps().get(0).equals(res)) {
+        inner.put(c.binder().id().key(), res);
+      }
+      if (a.binders() != null && a.binders().size() == 1) {
+        List<Rep> breps = a.binders().get(0).reps();
+        if (breps != null && breps.size() == 1 && breps.get(0).equals(res)) {
+          inner.put(a.binders().get(0).id().key(), res);
+        }
+      }
+    }
+
+    /**
+     * W29G: admit a {@code multi} case sequencing a pure RTS {@code
+     * ThreadId#} foreign op. The single arm binds exactly the scalar
+     * result lane (matching the declared result), and the arm body
+     * carries the case value.
+     */
+    boolean threadCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!threadOp(op, scope)) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        return false;
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      bindThreadMulti(inner, c, a, op);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
      * W24b: admit a {@code multi} case sequencing one stateful primop.
      * The scrutinee must be an admitted state op; the single arm binds
      * exactly the non-state results (in order, lanes matching) and the
@@ -3496,7 +3645,15 @@ final class JvmDirectWorkerLowering {
       if (a == null) {
         return false;
       }
-      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+      if (!(c.scrut() instanceof OpE op)) {
+        return false;
+      }
+      // W29G: pure ThreadId# foreign reads sequence through a multi case
+      // over MkSolo# with the scalar result lane bound to the single arm.
+      if (isThreadForeignOp(op)) {
+        return threadCase(c, a, op, scope, eval);
+      }
+      if (!"primop".equals(op.op().k())) {
         return false;
       }
       // W28G: touch# sequences through a multi case with no results.
@@ -4018,6 +4175,12 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
+  /** W29G: pure RTS {@code ThreadId#} foreign helpers (see section contract). */
+  private static final ClassDesc CD_MALLOCOPS = ClassDesc.of("ghcjvm.rts.MallocOps");
+  private static final MethodTypeDesc MT_THREAD_OO_J =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_THREAD_O_J =
+      MethodTypeDesc.of(CD_long, CD_Object);
   /** W28G: {@code Addr} carrier for OffAddr emitters (see section contract). */
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   private static final MethodTypeDesc MT_ADDR_PLUS =
@@ -5012,8 +5175,8 @@ final class JvmDirectWorkerLowering {
       Label ok = m.cb.newLabel();
       m.cb.ifnonnull(ok);
       m.cb.pop();
-      refAbort();
-      m.cb.goto_(abortLab);
+      refThunk();
+      m.cb.goto_(thunkAbortLab);
       terminal();
       bind("bignum-direct", ok, branchLive);
       if (tail) {
@@ -5060,8 +5223,8 @@ final class JvmDirectWorkerLowering {
       Label ok = m.cb.newLabel();
       m.cb.ifnonnull(ok);
       m.cb.pop();
-      refAbort();
-      m.cb.goto_(abortLab);
+      refThunk();
+      m.cb.goto_(thunkAbortLab);
       terminal();
       bind("bignum-pow", ok, branchLive);
       if (tail) {
@@ -5578,12 +5741,24 @@ final class JvmDirectWorkerLowering {
         }
         case CONV -> {
           // Conversions between word lanes are bitwise identities, except
-          // into sub-word lanes which re-establish the canonical mask
-          // exactly like the eager narrowValue paths.
+          // into sub-word lanes which re-establish the canonical mask/sign
+          // extension exactly like the eager narrowValue paths.
           loadArg(op.args().get(0));
-          if (name.equals("wordToWord8#")) {
-            m.cb.ldc(0xffL);
-            m.cb.land();
+          switch (name) {
+            case "wordToWord8#" -> {
+              m.cb.ldc(0xffL);
+              m.cb.land();
+            }
+            case "wordToWord32#", "word32ToWord#" -> {
+              m.cb.ldc(0xffff_ffffL);
+              m.cb.land();
+            }
+            case "intToInt32#", "int32ToInt#" -> {
+              m.cb.l2i();
+              m.cb.i2l();
+            }
+            default -> {
+            }
           }
         }
         case NEGNOT -> {
@@ -5809,6 +5984,18 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W29G: evaluate a {@code ThreadId#}-typed argument. The carrier object
+     * itself is a plain reference; the shared WHNF peek aborts (to the
+     * thunk-peek block, with no cooldown) on an unevaluated thunk, exactly
+     * like the array path.
+     */
+    void loadThreadArg(Arg a) throws Codegen.Failure {
+      loadArg(a);
+      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+      peekOrAbort();
+    }
+
+    /**
      * W28G: {@code touch#} multi-case emission. Loads the kept-alive
      * reference and runs the RTS reachability fence (which never runs
      * user code and never throws); no value is delivered and no local
@@ -5832,6 +6019,123 @@ final class JvmDirectWorkerLowering {
         tail(a.rhs());
       } else {
         value(a.rhs());
+      }
+    }
+
+    /**
+     * W29G: sequence a pure RTS {@code ThreadId#} foreign op through its
+     * {@code multi} case over {@code MkSolo#}. Both reference arguments are
+     * peeked into local temporaries before either is pushed for the call,
+     * so a second-peek bailout to {@code thunkAbortLab} always runs on an
+     * empty operand stack. Narrow result lanes are masked to canonical
+     * form exactly like the eager narrow paths. The arm then runs
+     * straight-line with no dispatch.
+     */
+    void threadMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: thread foreign needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"MkSolo#".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad thread foreign alternative");
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad thread foreign results");
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad thread foreign binders");
+      }
+      threadForeignOp(op);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      Codegen.Local resultTmp = tmp(res);
+      storeLocal(resultTmp);
+      added.add(a.binders().get(0).id().key());
+      prevs.add(env.put(a.binders().get(0).id().key(), resultTmp));
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid() && c.binder().reps().get(0).equals(res)) {
+        Codegen.Local t = tmp(res);
+        loadLocal(resultTmp);
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+      }
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W29G: call a pure RTS {@code ThreadId#} foreign helper. Reference
+     * operands ride {@code Object} locals; every refusal lives in the
+     * helper exactly like the eager fast path ({@code Codegen} routes the
+     * same labels to the same helpers), so committed behavior is
+     * identical. Narrow lanes are masked to canonical form.
+     */
+    void threadForeignOp(OpE op) throws Codegen.Failure {
+      String name = op.op().name();
+      boolean two = !"rts_getThreadId".equals(name);
+      int refs = two ? 2 : 1;
+      if (op.args() == null || (op.args().size() != refs && op.args().size() != refs + 1)) {
+        throw new Codegen.Failure("jvmDirect: thread foreign arity mismatch for " + name);
+      }
+      // Peek both references into temporaries first: every peekOrAbort
+      // runs on an empty operand stack, so a second-peek bailout to
+      // thunkAbortLab never carries a stale value (the StackMapTable
+      // invariant for the shared abort block).
+      Codegen.Local t0 = tmp(Rep.UNLIFTED);
+      loadThreadArg(op.args().get(0));
+      storeLocal(t0);
+      Codegen.Local t1 = null;
+      if (two) {
+        t1 = tmp(Rep.UNLIFTED);
+        loadThreadArg(op.args().get(1));
+        storeLocal(t1);
+      }
+      loadLocal(t0);
+      if (two) {
+        loadLocal(t1);
+      }
+      switch (name) {
+        case "eq_thread" -> m.cb.invokestatic(CD_MALLOCOPS, "eqThreadFast", MT_THREAD_OO_J);
+        case "cmp_thread" -> m.cb.invokestatic(CD_MALLOCOPS, "cmpThreadFast", MT_THREAD_OO_J);
+        case "rts_getThreadId" ->
+          m.cb.invokestatic(CD_MALLOCOPS, "rtsGetThreadIdFast", MT_THREAD_O_J);
+        default -> throw new Codegen.Failure("jvmDirect: bad thread foreign " + name);
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad thread foreign results");
+      }
+      Rep.Kind k = op.resultReps().get(0).kind();
+      switch (k) {
+        case WORD8 -> {
+          m.cb.ldc(0xFFL);
+          m.cb.land();
+        }
+        case INT32 -> {
+          m.cb.l2i();
+          m.cb.i2l();
+        }
+        case WORD32 -> {
+          m.cb.ldc(0xFFFF_FFFFL);
+          m.cb.land();
+        }
+        default -> {
+        }
       }
     }
 
@@ -6127,7 +6431,16 @@ final class JvmDirectWorkerLowering {
      * loudly instead of mis-sequencing state.
      */
     void multi(CaseE c, boolean tail) throws Codegen.Failure {
-      if (!(c.scrut() instanceof OpE op) || !"primop".equals(op.op().k())) {
+      if (!(c.scrut() instanceof OpE op)) {
+        throw new Codegen.Failure("jvmDirect: multi case needs an op scrutinee");
+      }
+      // W29G: pure ThreadId# foreign reads sequence through a multi case
+      // over MkSolo# with the scalar result lane bound to the single arm.
+      if (isThreadForeignOp(op)) {
+        threadMulti(c, op, tail);
+        return;
+      }
+      if (!"primop".equals(op.op().k())) {
         throw new Codegen.Failure("jvmDirect: multi case needs a primop scrutinee");
       }
       // W28G: touch# sequences through a multi case with no results.

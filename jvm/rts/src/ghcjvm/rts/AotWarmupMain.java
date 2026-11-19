@@ -378,6 +378,17 @@ public final class AotWarmupMain {
         }
         checksum += BigNatOps.nLimbs(bigPow);
       }
+      // W29G: integerToStringBytes decimal training (375 calls at 12000
+      // rounds) so integerToStringBytes, decimalBytesFromMag,
+      // decimalBytesBase, divPass2Chunks, and write19 carry hot Tier-4
+      // MDO profiles in Leyden -XX:AOTCache.
+      if ((i & 31) == 0) {
+        byte[] showBytes = BigNatOps.integerToStringBytes(bigIP2);
+        if (showBytes == null || showBytes.length < 1200) {
+          throw new IllegalStateException("warmup integerToStringBytes failed at round " + i);
+        }
+        checksum += showBytes[i & 15];
+      }
     }
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
     // arith limb shape: no ArithmeticException, exact packSignedLimbs
