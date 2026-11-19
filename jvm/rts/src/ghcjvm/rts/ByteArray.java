@@ -506,6 +506,27 @@ public final class ByteArray {
   }
 
   /**
+   * W28F-3E: zero-volatile canonical limb view for {@code BigNat#} values:
+   * the raw {@code words[]} when this array is an unpinned-birth array on a
+   * little-endian host with a whole number of 64-bit limbs whose backing
+   * length exactly matches the capacity (the canonical {@code BigNat#}
+   * shape {@link #wrapWords} produces), else {@code null} (pinned, ragged,
+   * or capacity-mismatched backings take the exact per-limb fallback).
+   * Additive package-private helper: existing {@code SP_NO_PIN_OR_SHRINK} /
+   * {@code unpinnedBirthFast} / {@code Pin} / {@code shrink} invariants are
+   * untouched.
+   */
+  long[] canonicalBigNatWordsOrNull() {
+    if (HEAP_WORDS_LE && unpinnedBirthFast() && (capacity & 7) == 0) {
+      long[] w = words;
+      if (w.length == (capacity >>> 3)) {
+        return w;
+      }
+    }
+    return null;
+  }
+
+  /**
    * W28F: fast effective-limb count scanned directly over {@code words[]},
    * or {@code -1} when the caller must take the exact {@code readInt64}
    * loop. Gated on {@link #HEAP_WORDS_LE} plus an unpinned fast lane

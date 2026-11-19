@@ -178,6 +178,19 @@ public final class AotWarmupMain {
       throw new IllegalStateException("warmup tiny-shape pool changed");
     }
     long checksum = 0;
+    // W28F-3F: train the counted Integer recurrence runner past HotSpot's
+    // 15,000-invocation Tier-4 C2 threshold (16,000 calls x 16 rounds =
+    // 256,000 backedges at BIGNAT_WARMUP_ROUNDS=12000; scaled down for fast
+    // unit tests) so JEP 515 archives hot Tier-4 MDOs for runCountedIntegerLoop
+    // and its helpers at the very top of BigNatOps.class.
+    int countedRounds = Math.min(Math.max(rounds, rounds * 2), 16000);
+    for (int i = 0; i < countedRounds; i++) {
+      Con loopD = trainCountedLoop(f, ints, bigIP, i);
+      if (loopD == null) {
+        throw new IllegalStateException("warmup counted loop refused at pre-round " + i);
+      }
+      checksum += loopD.info.tag;
+    }
     for (int i = 0; i < rounds; i++) {
       ByteArray a = pool[i & 7];
       ByteArray b = pool[(i + 3) & 7];
@@ -198,17 +211,19 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup quotRem failed at round " + i);
       }
       checksum += BigNatOps.nLimbs((ByteArray) f.r[0]) + BigNatOps.nLimbs((ByteArray) f.r[1]);
-      ByteArray base = pool[(i + 1) & 7];
-      ByteArray exp = pool[(i + 2) & 7];
-      ByteArray mod = pool[5 + (i & 1)];
-      if (!BigNatOps.bigNatPowMod(f, base, exp, mod) || !(f.r[0] instanceof ByteArray powR)) {
-        throw new IllegalStateException("warmup powMod failed at round " + i);
+      if ((i & 7) == 0) {
+        ByteArray base = pool[(i + 1) & 7];
+        ByteArray exp = pool[(i + 2) & 7];
+        ByteArray mod = pool[5 + (i & 1)];
+        if (!BigNatOps.bigNatPowMod(f, base, exp, mod) || !(f.r[0] instanceof ByteArray powR)) {
+          throw new IllegalStateException("warmup powMod failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs(powR);
+        if (!BigNatOps.bigNatGcd(f, a, b) || !(f.r[0] instanceof ByteArray gcdR)) {
+          throw new IllegalStateException("warmup gcd failed at round " + i);
+        }
+        checksum += BigNatOps.nLimbs(gcdR);
       }
-      checksum += BigNatOps.nLimbs(powR);
-      if (!BigNatOps.bigNatGcd(f, a, b) || !(f.r[0] instanceof ByteArray gcdR)) {
-        throw new IllegalStateException("warmup gcd failed at round " + i);
-      }
-      checksum += BigNatOps.nLimbs(gcdR);
       Object ma = ints[i & 7];
       Object mb = ints[(i + 1) & 7];
       if (!BigNatOps.integerMod(f, ma, mb, infoIS, infoIP, infoIN)
@@ -304,6 +319,62 @@ public final class AotWarmupMain {
       if (wZero == null || wZ4 == null || w2p == null || w2n == null
           || w22 == null || w42 == null) {
         throw new IllegalStateException("warmup tiny-shape direct refused at round " + i);
+      }
+      // W28F-3E: fused Word / MulAdd helper training over representative
+      // IS, 2-limb IP and 4-limb IP shapes (non-null and parity-checked
+      // every 64th round), so all 6 helpers plus the isSmallVsWide
+      // canonical-words lane and mulMag2x2 compile to Tier 4 C2 during
+      // -XX:AOTMode=record. W28F-3F: the per-round MulAdd pair runs every
+      // 8th round (1500 calls at 12000 rounds) so the warmup stays fast.
+      Con mwD = BigNatOps.integerMulWordDirect(f, 104729L, ints[(i + 3) & 7]);
+      Con m2D = BigNatOps.integerMul2WordsDirect(f, 6364136223846793005L, 1442695040888963407L);
+      Con awD = BigNatOps.integerAddWordDirect(f, -42L, ints[i & 7]);
+      Con a2D = BigNatOps.integerAdd2WordsDirect(f, 104729L, -42L);
+      if (mwD == null || m2D == null || awD == null || a2D == null) {
+        throw new IllegalStateException("warmup fused word direct refused at round " + i);
+      }
+      checksum += mwD.info.tag + m2D.info.tag * 3 + awD.info.tag * 7 + a2D.info.tag * 11;
+      if ((i & 7) == 0) {
+        Con mwaD = BigNatOps.integerMulWordAddDirect(f, 104729L, ints[(i + 3) & 7], ints[(i + 5) & 7]);
+        Con maD = BigNatOps.integerMulAddDirect(f, ints[i & 7], ints[(i + 1) & 7], ints[(i + 2) & 7]);
+        if (mwaD == null || maD == null) {
+          throw new IllegalStateException("warmup fused muladd direct refused at round " + i);
+        }
+        checksum += mwaD.info.tag * 13 + maD.info.tag * 17;
+      }
+      if ((i & 63) == 0) {
+        Object one = new Con.W1(infoIS, 1L);
+        // The (1 * x) / (0 + x) forms isolate the fused input lanes while
+        // staying exactly on the eager legs.
+        if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0],
+                BigNatOps.integerMulWordDirect(f, 1L, ints[(i + 3) & 7]))) {
+          throw new IllegalStateException("warmup mulWord parity mismatch at round " + i);
+        }
+        if (!BigNatOps.integerAdd(f, isZero, ints[(i + 1) & 7], infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0],
+                BigNatOps.integerAddWordDirect(f, 0L, ints[(i + 1) & 7]))) {
+          throw new IllegalStateException("warmup addWord parity mismatch at round " + i);
+        }
+        if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)) {
+          throw new IllegalStateException("warmup mulWordAdd eager mul refused at round " + i);
+        }
+        Object prod = f.r[0];
+        if (!BigNatOps.integerAdd(f, prod, isZero, infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0],
+                BigNatOps.integerMulWordAddDirect(f, 1L, ints[(i + 3) & 7], isZero))) {
+          throw new IllegalStateException("warmup mulWordAdd parity mismatch at round " + i);
+        }
+        if (!BigNatOps.integerMul(f, one, ints[(i + 3) & 7], infoIS, infoIP, infoIN)) {
+          throw new IllegalStateException("warmup mulAdd eager mul refused at round " + i);
+        }
+        Object prod2 = f.r[0];
+        if (!BigNatOps.integerAdd(f, prod2, ints[(i + 5) & 7], infoIS, infoIP, infoIN)
+            || !conEquals((Con) f.r[0],
+                BigNatOps.integerMulAddDirect(f, one, ints[(i + 3) & 7], ints[(i + 5) & 7]))) {
+          throw new IllegalStateException("warmup mulAdd parity mismatch at round " + i);
+        }
+        checksum += 1;
       }
       checksum += wZero.info.tag + wZ4.info.tag * 3 + w2p.info.tag * 7
           + w2n.info.tag * 11 + w22.info.tag * 13 + w42.info.tag * 17;
@@ -512,6 +583,60 @@ public final class AotWarmupMain {
   }
 
   /**
+   * W28F-3F: one counted {@code Integer} loop runner training call (16
+   * rounds of accumulate-and-reduce): {@code acc = (acc + twolimb^2 +
+   * (twolimb + fourth) + sel(r)) mod modulus} with a round-dependent
+   * {@code SEL} word, exercising {@code OP_W_ADD}/{@code MUL}/{@code
+   * CMP_GE}/{@code SEL}, {@code OP_INT_FROM_W}, {@code OP_INT_MUL} 1x1
+   * and 2x2, {@code OP_INT_ADD} 2-limb and 4-limb, and {@code OP_INT_MOD}
+   * small-vs-64-limb. The hoisted invariant products/sums live in {@code
+   * preProg} (computed once per call); only the accumulator step, the
+   * counter bump, and the select stay in {@code bodyProg}.
+   */
+  private static final String WARMUP_COUNTED_PRE_PROG = BigNatOps.encodeCountedProg(
+      BigNatOps.COUNTED_OP_W_CMP_GE, 32, 2, 3,
+      BigNatOps.COUNTED_OP_W_NEG, 33, 2, 0,
+      BigNatOps.COUNTED_OP_W_SEL, 34, 32, (2 << 6) | 33,
+      BigNatOps.COUNTED_OP_W_ADD, 35, 34, 4,
+      BigNatOps.COUNTED_OP_INT_FROM_W, 32, 35, 0,
+      BigNatOps.COUNTED_OP_INT_MUL, 33, 32, 2,
+      BigNatOps.COUNTED_OP_INT_ADD, 34, 33, 4);
+
+  private static final String WARMUP_COUNTED_BODY_PROG = BigNatOps.encodeCountedProg(
+      BigNatOps.COUNTED_OP_W_CMP_GE, 36, 0, 5,
+      BigNatOps.COUNTED_OP_W_NEG, 37, 0, 0,
+      BigNatOps.COUNTED_OP_W_SEL, 38, 36, (0 << 6) | 37,
+      BigNatOps.COUNTED_OP_INT_FROM_W, 35, 0, 0,
+      BigNatOps.COUNTED_OP_INT_MUL, 36, 35, 3,
+      BigNatOps.COUNTED_OP_INT_ADD, 37, 34, 36,
+      BigNatOps.COUNTED_OP_INT_MOD, 38, 37, 1,
+      BigNatOps.COUNTED_OP_W_ADD, 39, 0, 4,
+      BigNatOps.COUNTED_OP_INT_FROM_W, 39, 39, 0,
+      BigNatOps.COUNTED_OP_INT_MUL, 40, 39, 3,
+      BigNatOps.COUNTED_OP_INT_ADD, 41, 34, 40,
+      BigNatOps.COUNTED_OP_INT_MOD, 42, 41, 1,
+      BigNatOps.COUNTED_OP_INT_MUL, 43, 38, 42,
+      BigNatOps.COUNTED_OP_INT_ADD, 44, 0, 43,
+      BigNatOps.COUNTED_OP_INT_SUB, 45, 44, 5,
+      BigNatOps.COUNTED_OP_INT_MOD, 0, 45, 1,
+      BigNatOps.COUNTED_OP_W_MOV, 0, 39, 0);
+
+  private static Con trainCountedLoop(Fiber f, Con[] ints, Con bigIP, int i) {
+    Object[] invRefs = {
+      bigIP,
+      ints[0],
+      ints[1],
+      ints[2],
+      ints[(i + 1) & 7]
+    };
+    long seed = (i & 1) == 0 ? (long) i + 42L : -(long) i - 7L;
+    long[] invWords = {0L, 16L, seed, 0L, 1L, 8L};
+    return BigNatOps.runCountedIntegerLoop(
+        f, BigNatOps.COUNTED_CMP_GE, ints[i & 7], invRefs, invWords,
+        WARMUP_COUNTED_PRE_PROG, WARMUP_COUNTED_BODY_PROG);
+  }
+
+  /**
    * W28F-2: exact value equality of two evaluated {@code Integer}
    * {@link Con}s (same constructor tag and same payload: {@code w0} for
    * {@code IS}, unsigned magnitude for {@code IP}/{@code IN}).
@@ -652,23 +777,32 @@ public final class AotWarmupMain {
     if (linker == null) {
       throw new IllegalStateException("Linker construction produced null");
     }
+    boolean singleFiberBefore = RtsSwitchPoints.isSingleFiberUnbounded();
     // One block-recursive dispatcher turn (Dispatcher/Fiber/Stop/Abi/Code).
-    long acc = runWarmEntry(entry, WARMUP_N);
+    // Reuse the SAME Fiber across both turns so firstDispatchedFiber stays
+    // unique and spSingleFiberUnbounded is NEVER invalidated during
+    // -XX:AOTMode=record (otherwise HotSpot marks C2 methods speculating on
+    // isSingleFiberUnbounded() not-entrant right before saving the AOTCache).
+    Fiber warmFiber = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    long acc = runWarmEntry(warmFiber, entry, WARMUP_N);
     long want = WARMUP_N * (WARMUP_N + 1) / 2;
     if (acc != want) {
       throw new IllegalStateException("warm dispatcher turn mismatch: " + acc + " want " + want);
     }
-    // A second tiny turn so a resumed-fiber path also trains.
-    long acc2 = runWarmEntry(entry, 100L);
+    // A second tiny turn on the same fiber so a resumed-fiber path also trains.
+    long acc2 = runWarmEntry(warmFiber, entry, 100L);
     if (acc2 != 100L * 101L / 2L) {
       throw new IllegalStateException("warm dispatcher retry mismatch: " + acc2);
+    }
+    if (singleFiberBefore && !RtsSwitchPoints.isSingleFiberUnbounded()) {
+      throw new IllegalStateException("aot-warmup invalidated singleFiberUnbounded");
     }
     return 1;
   }
 
   /** Block-recursive countdown: adds {@code n..1} into {@code w[1]}. */
-  private static long runWarmEntry(Info entry, long n) {
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+  private static long runWarmEntry(Fiber f, Info entry, long n) {
+    f.fuel = Abi.DEFAULT_FUEL;
     f.pushInfo(Stop.frame(1, 0));
     f.w[0] = n;
     f.w[1] = 0;

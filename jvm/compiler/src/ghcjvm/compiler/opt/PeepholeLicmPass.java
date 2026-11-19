@@ -93,6 +93,14 @@ public final class PeepholeLicmPass implements JstgPass {
   private int freshSeq;
   private Set<String> takenKeys;
   private Map<String, ConInfo> topEnv;
+  private Set<String> totalTopKeys;
+  private Map<String, Integer> totalTopArities;
+  /**
+   * W28F-3E: eligible small non-recursive top-level workers for {@code
+   * inline-loop-worker} (phase 2 of {@link #apply}, over rewritten
+   * bindings). Null outside that phase.
+   */
+  private Map<String, Closure> loopWorkers;
 
   @Override
   public String name() {
@@ -114,6 +122,7 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     topEnv = top;
+    computeTotalTopBindings(doc, top.keySet());
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -126,10 +135,461 @@ public final class PeepholeLicmPass implements JstgPass {
         items.add(item);
       }
     }
+    // W28F-3E phase 2: inline small non-recursive workers into recursive
+    // loop bodies (top-level Rec groups and nested rec lets) over the
+    // rewritten bindings, then redrive the simplifier on each result.
+    List<Item> inlined = inlineLoopWorkers(ctx, items);
     takenKeys = null;
     topEnv = null;
-    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+    totalTopKeys = null;
+    totalTopArities = null;
+    loopWorkers = null;
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(inlined),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  // ---------------- W28F-3E inline-loop-worker ----------------
+  //
+  // Small non-recursive top-level workers inlined into recursive loop
+  // bodies. A worker {@code f} is eligible when its RHS is a function
+  // closure (non-updatable update, at least one formal), its body is tiny
+  // (<= 24 nodes), it binds no escaping function/thunk closures itself
+  // (join-point {@code jumped-to} closures inline soundly with freshening,
+  // exactly the {@code $wlimb}/{$j1} shape), and it never calls itself.
+  // Each recursive closure body of <= 120 nodes inlines up to 4 saturated
+  // calls, both in standalone value position and as a {@code CaseE}
+  // scrutinee (substituting into the scrutinee is valid JSTG, and the
+  // redrive folds the resulting case-of-case/let shapes). Every local
+  // binder of the inlined copy is freshened first, so multiple call sites
+  // in one loop never collide.
+
+  /** W28F-3E: phase-2 driver over rewritten top-level bindings. */
+  private List<Item> inlineLoopWorkers(OptCtx ctx, List<Item> items) {
+    Map<String, Closure> workers = new LinkedHashMap<>();
+    for (Item item : items) {
+      if (item instanceof BindGroup g && !g.rec() && g.binds().size() == 1) {
+        Bind b = g.binds().get(0);
+        if (b.rhs() instanceof Closure c
+            && isLoopWorkerCandidate(b.binder().id().key(), c)) {
+          workers.put(b.binder().id().key(), c);
+        }
+      }
+    }
+    if (workers.isEmpty()) {
+      return items;
+    }
+    loopWorkers = workers;
+    try {
+      List<Item> out = new ArrayList<>(items.size());
+      boolean changed = false;
+      for (Item item : items) {
+        if (item instanceof BindGroup g) {
+          List<Bind> binds = new ArrayList<>(g.binds().size());
+          boolean gChanged = false;
+          for (Bind b : g.binds()) {
+            Bind nb = inlineInTopBind(ctx, g.rec(), b);
+            binds.add(nb);
+            gChanged |= nb != b;
+          }
+          out.add(gChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+          changed |= gChanged;
+        } else {
+          out.add(item);
+        }
+      }
+      return changed ? out : items;
+    } finally {
+      loopWorkers = null;
+    }
+  }
+
+  /** W28F-3E: inline workers into one top-level closure body. */
+  private Bind inlineInTopBind(OptCtx ctx, boolean groupRec, Bind b) {
+    if (!(b.rhs() instanceof Closure c)) {
+      return b;
+    }
+    Expr body = c.body();
+    boolean changed = false;
+    if (groupRec) {
+      Expr inlined = tryInlineLoopWorkerBody(ctx, body);
+      if (inlined != body) {
+        body = inlined;
+        changed = true;
+      }
+    }
+    Expr nested = inlineInNestedRecLets(ctx, body);
+    if (nested != body) {
+      body = nested;
+      changed = true;
+    }
+    if (!changed) {
+      return b;
+    }
+    Closure nc =
+        new Closure(c.update(), c.ccs(), c.free(), c.args(), body,
+            c.typeReps(), c.deadEnd());
+    return new Bind(b.binder(), nc);
+  }
+
+  /**
+   * W28F-3E: walk an expression for nested {@code rec} lets and inline
+   * workers into each recursive closure body (up to 4 sites each), with
+   * free-list maintenance for the newly referenced worker frees.
+   */
+  private Expr inlineInNestedRecLets(OptCtx ctx, Expr e) {
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          if (l.rec()) {
+            Expr inlined = tryInlineLoopWorkerBody(ctx, c.body());
+            if (inlined != c.body()) {
+              nb = new Bind(b.binder(), withExtendedFrees(c, inlined));
+            }
+          } else {
+            Expr inner = inlineInNestedRecLets(ctx, c.body());
+            if (inner != c.body()) {
+              nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                  c.args(), inner, c.typeReps(), c.deadEnd()));
+            }
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = inlineInNestedRecLets(ctx, l.body());
+      changed |= body != l.body();
+      if (!changed) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = inlineInNestedRecLets(ctx, c.scrut());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = inlineInNestedRecLets(ctx, a.rhs());
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof TickE t) {
+      Expr body = inlineInNestedRecLets(ctx, t.body());
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * W28F-3E: inline up to 4 saturated worker calls in one recursive closure
+   * body and redrive the simplifier so the resulting case/let shapes fold.
+   * Returns the original body when no site fires or the body is too large.
+   */
+  private Expr tryInlineLoopWorkerBody(OptCtx ctx, Expr body) {
+    if (loopWorkers == null || loopWorkers.isEmpty()) {
+      return body;
+    }
+    if (astNodes(body) > 160) {
+      return body;
+    }
+    int[] budget = {4};
+    Expr inlined = inlineWorkerCalls(ctx, body, budget);
+    if (inlined == body) {
+      return body;
+    }
+    return rewriteExpr(ctx, inlined, Map.of(), Map.of(), Set.of(), 0);
+  }
+
+  /**
+   * W28F-3E: rewrite saturated worker calls (standalone or {@code CaseE}
+   * scrutinee position) with freshened, substituted worker bodies.
+   */
+  private Expr inlineWorkerCalls(OptCtx ctx, Expr e, int[] budget) {
+    if (budget[0] <= 0) {
+      return e;
+    }
+    if (e instanceof App app) {
+      Closure w = loopWorkers.get(app.fun().key());
+      if (w != null && app.args().size() == w.args().size()) {
+        Expr inlined = inlineWorkerAtSite(app.args(), w);
+        if (inlined != null) {
+          budget[0]--;
+          ctx.recordMatch(NAME, "inline-loop-worker");
+          ctx.recordRewrite(NAME, "inline-loop-worker");
+          return inlined;
+        }
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = c.scrut();
+      Expr newScrut = scrut;
+      if (scrut instanceof App app) {
+        Closure w = loopWorkers.get(app.fun().key());
+        if (w != null && budget[0] > 0 && app.args().size() == w.args().size()) {
+          Expr inlined = inlineWorkerAtSite(app.args(), w);
+          if (inlined != null) {
+            budget[0]--;
+            ctx.recordMatch(NAME, "inline-loop-worker");
+            ctx.recordRewrite(NAME, "inline-loop-worker");
+            newScrut = inlined;
+          }
+        }
+      } else {
+        newScrut = inlineWorkerCalls(ctx, scrut, budget);
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = newScrut != scrut;
+      for (Alt a : c.alts()) {
+        Expr rhs = inlineWorkerCalls(ctx, a.rhs(), budget);
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(newScrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      // Nested closure bodies are separate units; only the straight-line
+      // loop body inlines here.
+      Expr body = inlineWorkerCalls(ctx, l.body(), budget);
+      if (body == l.body()) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), l.binds(), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = inlineWorkerCalls(ctx, t.body(), budget);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * W28F-3E: freshen every local binder of the worker body, then substitute
+   * the call args for its formals. Null when substitution cannot be sound.
+   */
+  private Expr inlineWorkerAtSite(List<Arg> callArgs, Closure w) {
+    Closure fresh = alphaCloneClosure(w, Map.of());
+    if (fresh == null) {
+      return null;
+    }
+    Expr body = flattenSingleArgTailJoin(fresh.body());
+    Map<String, Arg> sub = new HashMap<>();
+    List<Binder> fargs = fresh.args();
+    for (int i = 0; i < fargs.size(); i++) {
+      sub.put(fargs.get(i).id().key(), callArgs.get(i));
+    }
+    return Substitution.apply(sub, body);
+  }
+
+  /**
+   * W28F-3E: convert {@code let-no-escape j (x :: primRep) = jBody in outer}
+   * where every tail of {@code outer} jumps to {@code j arg} into
+   * {@code case outer[j arg -> arg] of x { default -> jBody }} so inlined
+   * workers introduce zero local join closures into {@code $jvmDirect} loops.
+   */
+  private static Expr flattenSingleArgTailJoin(Expr e) {
+    if (!(e instanceof LetE l) || !l.noEscape() || l.rec() || l.binds().size() != 1) {
+      return e;
+    }
+    Bind jb = l.binds().get(0);
+    if (!(jb.rhs() instanceof Closure jc) || !"jumped-to".equals(jc.update())
+        || jc.args().size() != 1) {
+      return e;
+    }
+    Binder xb = jc.args().get(0);
+    if (xb.reps() == null || xb.reps().size() != 1
+        || xb.reps().get(0).isRef() || xb.reps().get(0).isVoid()) {
+      return e;
+    }
+    String jKey = jb.binder().id().key();
+    if (occursFree(jc.body(), jKey, Set.of(xb.id().key()))) {
+      return e;
+    }
+    Expr flatOuter = rewriteTailJumpsToArg(l.body(), jKey, Set.of());
+    if (flatOuter == null) {
+      return e;
+    }
+    return new CaseE(flatOuter, xb, new AltType("prim", 0, null, xb.reps().get(0)),
+        List.of(new Alt("default", null, null, List.of(), jc.body())));
+  }
+
+  private static Expr rewriteTailJumpsToArg(Expr e, String jKey, Set<String> shadowed) {
+    if (e instanceof TickE t) {
+      Expr b = rewriteTailJumpsToArg(t.body(), jKey, shadowed);
+      return b == null ? null : new TickE(t.tick(), b);
+    }
+    if (e instanceof App a) {
+      if (shadowed.contains(a.fun().key()) || !a.fun().key().equals(jKey)
+          || a.args().size() != 1 || argsFree(a.args(), jKey, shadowed)) {
+        return null;
+      }
+      Arg arg = a.args().get(0);
+      if (arg instanceof VarArg va) {
+        return new App(va.id(), List.of());
+      }
+      if (arg instanceof LitArg la) {
+        return new LitE(la.lit());
+      }
+      return null;
+    }
+    if (e instanceof CaseE c) {
+      if (occursFree(c.scrut(), jKey, shadowed)) {
+        return null;
+      }
+      Set<String> armShadow = new HashSet<>(shadowed);
+      armShadow.add(c.binder().id().key());
+      List<Alt> out = new ArrayList<>(c.alts().size());
+      for (Alt a : c.alts()) {
+        Set<String> altShadow = new HashSet<>(armShadow);
+        for (Binder bd : a.binders()) {
+          altShadow.add(bd.id().key());
+        }
+        Expr nr = rewriteTailJumpsToArg(a.rhs(), jKey, altShadow);
+        if (nr == null) {
+          return null;
+        }
+        out.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), nr));
+      }
+      return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(out));
+    }
+    return null;
+  }
+
+  /** W28F-3E: eligibility for loop-worker inlining. */
+  private static boolean isLoopWorkerCandidate(String key, Closure cl) {
+    // "N" is the spec tag for a non-updatable function closure; the
+    // pipeline spells it "reentrant".
+    if (!"N".equals(cl.update()) && !"reentrant".equals(cl.update())) {
+      return false;
+    }
+    if (cl.args().isEmpty()) {
+      return false;
+    }
+    if (astNodes(cl.body()) > 64) {
+      return false;
+    }
+    if (hasClosureInLet(cl.body())) {
+      return false;
+    }
+    return !occursFree(cl.body(), key, new HashSet<>());
+  }
+
+  /** W28F-3E: true when a non-join closure is bound inside any let. */
+  private static boolean hasClosureInLet(Expr e) {
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          // Join points (jumped-to) are case-merge binders, not escaping
+          // functions: they inline soundly with the freshening above
+          // (the $wlimb/$j1 shape). Anything else stays out of line.
+          if (!"jumped-to".equals(c.update())) {
+            return true;
+          }
+          if (hasClosureInLet(c.body())) {
+            return true;
+          }
+        }
+      }
+      return hasClosureInLet(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (hasClosureInLet(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (hasClosureInLet(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof TickE t) {
+      return hasClosureInLet(t.body());
+    }
+    return false;
+  }
+
+  /** W28F-3E: node count of an expression (binders and args included). */
+  private static int astNodes(Expr e) {
+    if (e instanceof App a) {
+      return 1 + a.args().size();
+    }
+    if (e instanceof ConE c) {
+      return 1 + c.args().size();
+    }
+    if (e instanceof OpE o) {
+      return 1 + o.args().size();
+    }
+    if (e instanceof LitE) {
+      return 1;
+    }
+    if (e instanceof TickE t) {
+      return 1 + astNodes(t.body());
+    }
+    if (e instanceof CaseE c) {
+      int n = 2 + astNodes(c.scrut());
+      for (Alt a : c.alts()) {
+        n += 1 + a.binders().size() + astNodes(a.rhs());
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      int n = 1;
+      for (Bind b : l.binds()) {
+        n += 1;
+        if (b.rhs() instanceof Closure c) {
+          n += c.args().size() + astNodes(c.body());
+        } else if (b.rhs() instanceof ConRhs cr) {
+          n += cr.args().size();
+        }
+      }
+      return n + astNodes(l.body());
+    }
+    return 1;
+  }
+
+  /**
+   * W28F-3E: extend a nested closure's free list with newly referenced
+   * worker frees (pruning dead entries), keeping verifier-accepted lists.
+   */
+  private Closure withExtendedFrees(Closure c, Expr newBody) {
+    Set<String> argKeys = argKeySet(c.args());
+    List<Ident> frees = new ArrayList<>();
+    Set<String> have = new HashSet<>();
+    for (Ident f : c.free()) {
+      if (occursFree(newBody, f.key(), argKeys) && have.add(f.key())) {
+        frees.add(f);
+      }
+    }
+    if (loopWorkers != null) {
+      for (Closure w : loopWorkers.values()) {
+        for (Ident f : w.free()) {
+          if (f.isLocal() && !argKeys.contains(f.key()) && !have.contains(f.key())
+              && occursFree(newBody, f.key(), argKeys)) {
+            frees.add(f);
+            have.add(f.key());
+          }
+        }
+      }
+    }
+    if (frees.equals(c.free())) {
+      return new Closure(c.update(), c.ccs(), c.free(), c.args(), newBody,
+          c.typeReps(), c.deadEnd());
+    }
+    return new Closure(c.update(), c.ccs(), List.copyOf(frees), c.args(), newBody,
+        c.typeReps(), c.deadEnd());
   }
 
   private record ConInfo(Ident con, List<Arg> args) {}
@@ -797,6 +1257,13 @@ public final class PeepholeLicmPass implements JstgPass {
           unswitchDepth);
       if (rewrittenRhs != null) {
         didUnswitch = true;
+        if (c.alts().size() == 1
+            && "default".equals(alt.c())
+            && alt.binders().isEmpty()
+            && isTotalHelperCallScrut(c.scrut())
+            && !occursFree(rewrittenRhs, cbKey, Set.of())) {
+          return rewrittenRhs;
+        }
         newAlts.add(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rewrittenRhs));
       } else {
         newAlts.add(alt);
@@ -873,8 +1340,17 @@ public final class PeepholeLicmPass implements JstgPass {
     if (foldsAfter <= foldsBefore) {
       return null;
     }
-    Expr redirectedFirstIter =
-        Substitution.apply(Map.of(gKey, new VarArg(gHotBinder.id())), dataAlt.rhs());
+    Expr redirectedFirstIter;
+    if (isPureGuardSpineToTarget(cl.body(), innerCase, argKeySet(cl.args()))) {
+      List<Arg> callArgs = new ArrayList<>(cl.args().size());
+      for (Binder b : cl.args()) {
+        callArgs.add(new VarArg(b.id()));
+      }
+      redirectedFirstIter = new App(gHotBinder.id(), List.copyOf(callArgs));
+    } else {
+      redirectedFirstIter =
+          Substitution.apply(Map.of(gKey, new VarArg(gHotBinder.id())), dataAlt.rhs());
+    }
     if (redirectedFirstIter == null) {
       return null;
     }
@@ -885,6 +1361,350 @@ public final class PeepholeLicmPass implements JstgPass {
     LetE hotLet = new LetE(noEscape, hotSelfRec, List.of(new Bind(gHotBinder, clHot)), redirectedFirstIter);
     Alt newDataAlt = new Alt(dataAlt.c(), dataAlt.con(), dataAlt.lit(), dataAlt.binders(), hotLet);
     return new CaseE(innerCase.scrut(), innerCase.binder(), innerCase.altType(), List.of(newDataAlt));
+  }
+
+  private static boolean isPureGuardSpineToTarget(
+      Expr cur, CaseE target, Set<String> formalKeys) {
+    while (cur instanceof TickE t) {
+      cur = t.body();
+    }
+    if (cur == target) {
+      return true;
+    }
+    if (!(cur instanceof CaseE c) || c.alts() == null) {
+      return false;
+    }
+    Expr scrut = c.scrut();
+    while (scrut instanceof TickE t) {
+      scrut = t.body();
+    }
+    boolean okScrut = false;
+    if (scrut instanceof App a
+        && a.args() != null
+        && a.args().isEmpty()
+        && formalKeys.contains(a.fun().key())
+        && c.alts().size() == 1
+        && "default".equals(c.alts().get(0).c())) {
+      okScrut = true;
+    } else if (scrut instanceof OpE op
+        && op.op() != null
+        && "primop".equals(op.op().k())
+        && "prim".equals(c.altType().t())) {
+      String n = op.op().name();
+      okScrut = ">=#".equals(n) || ">#".equals(n) || "<=#".equals(n)
+          || "<#".equals(n) || "==#".equals(n) || "/=#".equals(n);
+    }
+    if (!okScrut) {
+      return false;
+    }
+    for (Alt alt : c.alts()) {
+      if (containsCaseIdentity(alt.rhs(), target)) {
+        return isPureGuardSpineToTarget(alt.rhs(), target, formalKeys);
+      }
+    }
+    return false;
+  }
+
+  private static boolean containsCaseIdentity(Expr cur, CaseE target) {
+    if (cur == target) {
+      return true;
+    }
+    if (cur instanceof TickE t) {
+      return containsCaseIdentity(t.body(), target);
+    }
+    if (cur instanceof CaseE c && c.alts() != null) {
+      for (Alt a : c.alts()) {
+        if (containsCaseIdentity(a.rhs(), target)) {
+          return true;
+        }
+      }
+    }
+    if (cur instanceof LetE l) {
+      return containsCaseIdentity(l.body(), target);
+    }
+    return false;
+  }
+
+  private void computeTotalTopBindings(Doc doc, Set<String> conKeys) {
+    Set<String> total = new HashSet<>(conKeys);
+    Map<String, Integer> arities = new HashMap<>();
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (Item item : doc.bindings()) {
+        if (!(item instanceof BindGroup g) || g.rec()) {
+          continue;
+        }
+        for (Bind b : g.binds()) {
+          String k = b.binder().id().key();
+          if (total.contains(k) || !(b.rhs() instanceof Closure c)) {
+            continue;
+          }
+          if (c.args().isEmpty()) {
+            if (isTotalCafBody(c.body(), total, Set.of())) {
+              total.add(k);
+              changed = true;
+            }
+          } else if (!"updatable".equals(c.update()) && astNodes(c.body()) <= 96) {
+            Set<String> scope = argKeySet(c.args());
+            if (isTotalWorkerBody(c.body(), total, scope)) {
+              total.add(k);
+              arities.put(k, c.args().size());
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+    totalTopKeys = total;
+    totalTopArities = arities;
+  }
+
+  private static boolean isTotalCafBody(Expr e, Set<String> totalTop, Set<String> locals) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    if (e instanceof LitE || e instanceof ConE) {
+      return true;
+    }
+    if (e instanceof App a) {
+      if (a.args().isEmpty()) {
+        return locals.contains(a.fun().key()) || totalTop.contains(a.fun().key());
+      }
+      return isTotalBignumFn(a.fun()) && allArgsSafe(a.args(), totalTop, locals);
+    }
+    if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())) {
+      String n = op.op().name();
+      return ("newByteArray#".equals(n)
+          || "copyAddrToByteArray#".equals(n)
+          || "unsafeFreezeByteArray#".equals(n)
+          || isTotalArithOrCmpPrimop(n));
+    }
+    if (e instanceof CaseE c && c.alts() != null && !c.alts().isEmpty()) {
+      if (!isTotalCafBody(c.scrut(), totalTop, locals)) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(locals);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> altS = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          altS.add(b.id().key());
+        }
+        if (!isTotalCafBody(a.rhs(), totalTop, altS)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean isTotalWorkerBody(Expr e, Set<String> totalTop, Set<String> scope) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    if (e instanceof LitE) {
+      return true;
+    }
+    if (e instanceof ConE ce) {
+      return allArgsSafe(ce.args(), totalTop, scope);
+    }
+    if (e instanceof App a) {
+      if (a.args().isEmpty()) {
+        return scope.contains(a.fun().key()) || totalTop.contains(a.fun().key());
+      }
+      if (scope.contains(a.fun().key())) {
+        return allArgsSafe(a.args(), totalTop, scope);
+      }
+      return isTotalBignumFn(a.fun()) && allArgsSafe(a.args(), totalTop, scope);
+    }
+    if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())) {
+      return isTotalArithOrCmpPrimop(op.op().name())
+          && allArgsSafe(op.args(), totalTop, scope);
+    }
+    if (e instanceof LetE l && !l.rec()) {
+      Set<String> inner = new HashSet<>(scope);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs cr) {
+          if (!allArgsSafe(cr.args(), totalTop, scope)) {
+            return false;
+          }
+          inner.add(b.binder().id().key());
+        } else if (l.noEscape()
+            && b.rhs() instanceof Closure jc
+            && "jumped-to".equals(jc.update())) {
+          Set<String> jScope = new HashSet<>(scope);
+          for (Binder jb : jc.args()) {
+            jScope.add(jb.id().key());
+          }
+          if (!isTotalWorkerBody(jc.body(), totalTop, jScope)) {
+            return false;
+          }
+          inner.add(b.binder().id().key());
+        } else {
+          return false;
+        }
+      }
+      return isTotalWorkerBody(l.body(), totalTop, inner);
+    }
+    if (e instanceof CaseE c && c.alts() != null && !c.alts().isEmpty()) {
+      if (!isTotalWorkerBody(c.scrut(), totalTop, scope)) {
+        return false;
+      }
+      Set<String> inner = new HashSet<>(scope);
+      inner.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        Set<String> altS = new HashSet<>(inner);
+        for (Binder b : a.binders()) {
+          altS.add(b.id().key());
+        }
+        if (!isTotalWorkerBody(a.rhs(), totalTop, altS)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean isTotalBignumFn(Ident fn) {
+    if (fn == null || !"GHC.Internal.Bignum.Integer".equals(fn.module())) {
+      return false;
+    }
+    String n = fn.name();
+    return "integerAdd".equals(n) || "integerSub".equals(n) || "integerMul".equals(n);
+  }
+
+  private static boolean isTotalArithOrCmpPrimop(String n) {
+    return "+#".equals(n) || "-#".equals(n) || "*#".equals(n) || "negateInt#".equals(n)
+        || ">=#".equals(n) || ">#".equals(n) || "<=#".equals(n) || "<#".equals(n)
+        || "==#".equals(n) || "/=#".equals(n);
+  }
+
+  private static boolean allArgsSafe(List<Arg> args, Set<String> totalTop, Set<String> scope) {
+    if (args == null) {
+      return true;
+    }
+    for (Arg a : args) {
+      if (a instanceof VarArg va) {
+        String k = va.id().key();
+        if (!scope.contains(k)
+            && !totalTop.contains(k)
+            && !("void#".equals(va.id().name()) && "GHC.Internal.Prim".equals(va.id().module()))
+            && !("realWorld#".equals(va.id().name())
+                && "GHC.Internal.Prim".equals(va.id().module()))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private boolean isTotalHelperCallScrut(Expr scrut) {
+    while (scrut instanceof TickE t) {
+      scrut = t.body();
+    }
+    if (!(scrut instanceof App a) || totalTopArities == null) {
+      return false;
+    }
+    Integer ar = totalTopArities.get(a.fun().key());
+    return ar != null && a.args() != null && a.args().size() == ar;
+  }
+
+  private boolean isPureGuardOrTotalHelperPrefixToLet(
+      Expr cur, LetE target, Set<String> formalKeys) {
+    while (cur instanceof TickE t) {
+      cur = t.body();
+    }
+    if (cur == target) {
+      return true;
+    }
+    if (!(cur instanceof CaseE c) || c.alts() == null) {
+      return false;
+    }
+    Expr scrut = c.scrut();
+    while (scrut instanceof TickE t) {
+      scrut = t.body();
+    }
+    boolean okScrut = false;
+    if (scrut instanceof App a
+        && a.args() != null
+        && a.args().isEmpty()
+        && formalKeys.contains(a.fun().key())
+        && c.alts().size() == 1
+        && "default".equals(c.alts().get(0).c())) {
+      okScrut = true;
+    } else if (scrut instanceof OpE op
+        && op.op() != null
+        && "primop".equals(op.op().k())
+        && "prim".equals(c.altType().t())
+        && isTotalArithOrCmpPrimop(op.op().name())) {
+      okScrut = true;
+    } else if (isTotalHelperCallScrut(scrut)
+        && c.alts().size() == 1
+        && "default".equals(c.alts().get(0).c())
+        && c.alts().get(0).binders().isEmpty()) {
+      okScrut = true;
+    }
+    if (!okScrut) {
+      return false;
+    }
+    for (Alt alt : c.alts()) {
+      if (containsLetIdentity(alt.rhs(), target)) {
+        return isPureGuardOrTotalHelperPrefixToLet(alt.rhs(), target, formalKeys);
+      }
+    }
+    return false;
+  }
+
+  private static boolean containsLetIdentity(Expr cur, LetE target) {
+    if (cur == target) {
+      return true;
+    }
+    if (cur instanceof TickE t) {
+      return containsLetIdentity(t.body(), target);
+    }
+    if (cur instanceof CaseE c && c.alts() != null) {
+      for (Alt a : c.alts()) {
+        if (containsLetIdentity(a.rhs(), target)) {
+          return true;
+        }
+      }
+    }
+    if (cur instanceof LetE l) {
+      return containsLetIdentity(l.body(), target);
+    }
+    return false;
+  }
+
+  private static CaseE rewriteNonZeroGuardToDirectCall(CaseE guardCase, App directCall) {
+    List<Alt> outAlts = new ArrayList<>(guardCase.alts().size());
+    for (Alt a : guardCase.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && "IS".equals(a.con().name())) {
+        Expr isRhs = stripTicks(a.rhs());
+        if (!(isRhs instanceof CaseE inner)) {
+          return null;
+        }
+        List<Alt> innerAlts = new ArrayList<>(inner.alts().size());
+        for (Alt ia : inner.alts()) {
+          if ("lit".equals(ia.c()) && ia.lit() != null && "0".equals(ia.lit().value())) {
+            innerAlts.add(ia);
+          } else if ("default".equals(ia.c()) && ia.binders().isEmpty()) {
+            innerAlts.add(new Alt(ia.c(), ia.con(), ia.lit(), ia.binders(), directCall));
+          } else {
+            return null;
+          }
+        }
+        CaseE newInner = new CaseE(inner.scrut(), inner.binder(), inner.altType(),
+            List.copyOf(innerAlts));
+        outAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), newInner));
+      } else {
+        outAlts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), directCall));
+      }
+    }
+    return new CaseE(guardCase.scrut(), guardCase.binder(), guardCase.altType(),
+        List.copyOf(outAlts));
   }
 
   private static int worstCaseLanes(Closure cl, List<Binder> extraBinders) {
@@ -2372,7 +3192,18 @@ public final class PeepholeLicmPass implements JstgPass {
     if (foldsAfter <= foldsBefore) {
       return null;
     }
-    Expr redirected = Substitution.apply(Map.of(gKey, new VarArg(gNzBinder.id())), spineLet);
+    Expr redirected = null;
+    if (isPureGuardOrTotalHelperPrefixToLet(cl.body(), spineLet, argKeySet(cl.args()))) {
+      List<Arg> callArgs = new ArrayList<>(cl.args().size());
+      for (Binder b : cl.args()) {
+        callArgs.add(new VarArg(b.id()));
+      }
+      redirected = rewriteNonZeroGuardToDirectCall(
+          guardCase, new App(gNzBinder.id(), List.copyOf(callArgs)));
+    }
+    if (redirected == null) {
+      redirected = Substitution.apply(Map.of(gKey, new VarArg(gNzBinder.id())), spineLet);
+    }
     if (redirected == null) {
       return null;
     }

@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_String;
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_byte;
 import static java.lang.constant.ConstantDescs.CD_char;
@@ -28,6 +29,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.BigNatOps;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.JvmDirectSupport;
 import java.lang.classfile.CodeBuilder;
@@ -1003,15 +1005,12 @@ final class JvmDirectWorkerLowering {
           continue;
         }
         if (lifted.containsKey(m) && !(lifted.get(m).selfRec() && hasCaller(m, succ, callerSucc))) {
-          // Acyclic lifted: needs an admitted caller.
-          boolean fromAdmitted = false;
-          for (String n : all.keySet()) {
-            if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
-              fromAdmitted = true;
-              break;
-            }
-          }
-          if (!fromAdmitted) {
+          // Acyclic lifted: needs an admitted caller, OR (W28F-3F) is an
+          // unswitched/peeled entry wrapper with a live caller that calls
+          // into an already-admitted worker.
+          boolean linked = callsFromAdmitted(m, all, succ, rec)
+              || (hasCaller(m, succ, callerSucc) && callsAdmitted(m, succ, rec));
+          if (!linked) {
             continue;
           }
         } else if (!lifted.containsKey(m)) {
@@ -1046,7 +1045,7 @@ final class JvmDirectWorkerLowering {
     // path that returns a value or tail-calls an admitted helper/join that
     // commits). Loops whose every exit deoptimizes can never commit and
     // would only burn iterations before aborting (O(N^2) re-entry risk).
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic,
+    enforceCommitExits(all, lifted, succ, callerSucc, rec, pureVerdicts, pureCalled, alias, cyclic,
         hoCommit);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
@@ -1063,11 +1062,33 @@ final class JvmDirectWorkerLowering {
    * orphan helpers left without an admitted caller, to a fixpoint. A
    * worker is recursive when it self-loops or sits in a multi-node SCC.
    */
+  private static boolean callsFromAdmitted(
+      String m, Map<String, Closure> all, Map<String, Set<String>> succ, Map<String, Boolean> rec) {
+    for (String n : all.keySet()) {
+      if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean callsAdmitted(
+      String m, Map<String, Set<String>> succ, Map<String, Boolean> rec) {
+    for (String n : succ.getOrDefault(m, Set.of())) {
+      if (Boolean.TRUE.equals(rec.get(n))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static void enforceCommitExits(Map<String, Closure> all,
-      Map<String, Lifted> lifted, Map<String, Set<String>> succ, Map<String, Boolean> rec,
+      Map<String, Lifted> lifted, Map<String, Set<String>> succ,
+      Map<String, Set<String>> callerSucc, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
       Map<String, String> alias, Map<String, Boolean> cyclic,
       Map<String, Set<App>> hoCommit) {
+    boolean firstPass = true;
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -1089,8 +1110,10 @@ final class JvmDirectWorkerLowering {
           }
         }
       }
-      if (changed) {
-        // Orphan helpers: admitted non-recursive nodes with no admitted caller.
+      if (changed || firstPass) {
+        firstPass = false;
+        // Orphan helpers: admitted non-recursive nodes with neither an
+        // admitted caller nor a live wrapper link into an admitted callee.
         boolean orphanChanged = true;
         while (orphanChanged) {
           orphanChanged = false;
@@ -1101,18 +1124,11 @@ final class JvmDirectWorkerLowering {
             if (Boolean.TRUE.equals(cyclic.get(k))) {
               continue;
             }
-            boolean fromAdmitted = false;
-            for (String n : all.keySet()) {
-              if (Boolean.TRUE.equals(rec.get(n))
-                  && succ.getOrDefault(n, Set.of()).contains(k)) {
-                fromAdmitted = true;
-                break;
-              }
-            }
-            // Helpers without callers drop. Lifted helpers always need an
-            // admitted caller; cyclic members (roots or SCC loops) keep
-            // their admission per the check above.
-            if (!fromAdmitted && lifted.containsKey(k)) {
+            boolean keep = callsFromAdmitted(k, all, succ, rec)
+                || (lifted.containsKey(k)
+                    && hasCaller(k, succ, callerSucc)
+                    && callsAdmitted(k, succ, rec));
+            if (!keep && lifted.containsKey(k)) {
               rec.put(k, false);
               orphanChanged = true;
             }
@@ -1264,14 +1280,12 @@ final class JvmDirectWorkerLowering {
         }
         // W24d: no cyclic veto here either (see the rooted path above):
         // admission grows only from already-admitted callers.
-        boolean fromAdmitted = false;
-        for (String n : all.keySet()) {
-          if (Boolean.TRUE.equals(rec.get(n)) && succ.getOrDefault(n, Set.of()).contains(m)) {
-            fromAdmitted = true;
-            break;
-          }
-        }
-        if (!fromAdmitted) {
+        boolean linked = callsFromAdmitted(m, all, succ, rec)
+            || (lifted.containsKey(m)
+                && !Boolean.TRUE.equals(cyclic.get(m))
+                && hasCaller(m, succ, callerSucc)
+                && callsAdmitted(m, succ, rec));
+        if (!linked) {
           continue;
         }
         if (targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit)) {
@@ -1283,7 +1297,7 @@ final class JvmDirectWorkerLowering {
     // W24c: same dead-dispatch guard as the rooted path (lifted loops
     // with scrutinee deopts refuse identically).
     validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
-    enforceCommitExits(all, lifted, succ, rec, pureVerdicts, pureCalled, alias, cyclic,
+    enforceCommitExits(all, lifted, succ, callerSucc, rec, pureVerdicts, pureCalled, alias, cyclic,
         hoCommit);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
@@ -4101,6 +4115,19 @@ final class JvmDirectWorkerLowering {
     emitter.qFuel = m.alloc(false);
     m.cb.ldc((long) JvmDirectSupport.JVM_DIRECT_QUANTUM);
     emitter.storeLocal(emitter.qFuel);
+    // W28F-3F: counted Integer recurrence loops lower to one pre-trained
+    // RTS loop runner (zero per-round allocation). Anything the planner
+    // refuses falls through to the normal worker below, so a planner
+    // miss is a missed optimization, never a miscompile. Disabled with
+    // the toggle (legacy byte shapes).
+    if (!info.wordResult() && countedIntegerLoopEnabled()) {
+      CountedIntegerLoopPlan counted = CountedIntegerLoopPlan.tryPlanQuiet(cl, ctx, info, emitter.env);
+      if (counted != null) {
+        counted.emit(emitter);
+        emitEpilogue(emitter);
+        return;
+      }
+    }
     // W31: hoist loop-invariant higher-order resolutions before the
     // loop header (outside the fuel-counted loop): one resolve per
     // entry, so the hot loop carries only the monomorphic handle load.
@@ -4134,6 +4161,15 @@ final class JvmDirectWorkerLowering {
     // provably unreferenced (arm-end transfers emit only on live
     // fallthrough, and tail joins never transfer), so {@link #bindJoin}
     // drops them instead of deferring.
+    emitEpilogue(emitter);
+  }
+
+  /**
+   * W28F-3F: shared worker-method tail (abort-block binding discipline,
+   * see the {@code emitJvmDirect} tail note). Extracted so the counted
+   * {@code Integer} loop path commits through the identical epilogue.
+   */
+  static void emitEpilogue(Emitter emitter) {
     if (!emitter.thunkAbortEdgeLive && emitter.thunkRefd) {
       emitter.deferred.add(emitter.thunkAbortLab);
     }
@@ -4150,10 +4186,10 @@ final class JvmDirectWorkerLowering {
     boolean abortHere = emitter.abortEdgeLive;
     if (emitter.thunkAbortEdgeLive) {
       emitter.live = true;
-      m.cb.labelBinding(emitter.thunkAbortLab);
+      emitter.m.cb.labelBinding(emitter.thunkAbortLab);
       if (!abortHere) {
         for (Label d : emitter.deferred) {
-          m.cb.labelBinding(d);
+          emitter.m.cb.labelBinding(d);
         }
         emitter.deferred.clear();
       }
@@ -4161,10 +4197,10 @@ final class JvmDirectWorkerLowering {
     }
     if (emitter.yieldAbortEdgeLive) {
       emitter.live = true;
-      m.cb.labelBinding(emitter.yieldAbortLab);
+      emitter.m.cb.labelBinding(emitter.yieldAbortLab);
       if (!abortHere && !emitter.deferred.isEmpty()) {
         for (Label d : emitter.deferred) {
-          m.cb.labelBinding(d);
+          emitter.m.cb.labelBinding(d);
         }
         emitter.deferred.clear();
       }
@@ -4172,9 +4208,9 @@ final class JvmDirectWorkerLowering {
     }
     if (abortHere) {
       emitter.live = true;
-      m.cb.labelBinding(emitter.abortLab);
+      emitter.m.cb.labelBinding(emitter.abortLab);
       for (Label d : emitter.deferred) {
-        m.cb.labelBinding(d);
+        emitter.m.cb.labelBinding(d);
       }
       emitter.emitAbort();
     } else {
@@ -4183,12 +4219,1126 @@ final class JvmDirectWorkerLowering {
       // after them (see the abortHere note); leaving a referenced label
       // unbound fails the build even when the reference is dead.
       if (emitter.abortRefd) {
-        m.cb.labelBinding(emitter.abortLab);
+        emitter.m.cb.labelBinding(emitter.abortLab);
       }
       for (Label d : emitter.deferred) {
-        m.cb.labelBinding(d);
+        emitter.m.cb.labelBinding(d);
       }
       emitter.deferred.clear();
+    }
+  }
+
+  /**
+   * W28F-3F: lowering plan for one general self-recursive counted {@code
+   * Integer} recurrence loop to {@link BigNatOps#runCountedIntegerLoop}.
+   *
+   * <p>Shape (fail-closed {@code null} on anything else): {@code cl} takes
+   * an accumulator ({@code LIFTED}) and a counter ({@code INT}/{@code WORD}
+   * lane) in either order with optional extra formals passed unchanged at
+   * the self-tail call; an optional leading {@code case acc of acc1
+   * { default -> ... }} WHNF unwrap; a header {@code case r `cmp` limit}
+   * with one exit arm (no self call) and one step arm; a step body of
+   * nested ticks, {@code IS} {@code ConRhs} lets, single-default word
+   * and lifted cases, two-arm scalar conditional selects, and {@code
+   * integerAdd/Sub/Mul/Mod/Quot/Rem} applications ending at the unique
+   * self-tail call.
+   *
+   * <p>Word and int instructions partition into a hoisted pre-round
+   * program and the per-round program by a taint analysis: counter
+   * register 0 and accumulator register 0 start tainted, invariant
+   * inputs start clean, and every fresh register defaults tainted. An
+   * instruction whose destinations and sources are all clean and which
+   * cannot fault ({@code MOD}/{@code QUOT}/{@code REM} always stay in
+   * the per-round program) is appended to the pre-round program;
+   * everything else goes per-round and taints its destination. Fresh
+   * registers are allocated monotonically (at most one write each), so
+   * an untainted register provably carries a loop-invariant value.
+   */
+  static final class CountedIntegerLoopPlan {
+    /** One {@code long[]} initializer: a literal or a word local. */
+    record WordInit(boolean isLit, long lit, Ident var) {}
+
+    /** Fail-closed planner refusal (caught in {@link #tryPlanQuiet}). */
+    static final class PlanFail extends RuntimeException {
+      @java.io.Serial
+      private static final long serialVersionUID = 1L;
+    }
+
+    int cmpOp;
+    Expr exitRhs;
+    boolean exitUsesR;
+    Ident accIdent;
+    String accKey;
+    String accAliasKey;
+    Ident rIdent;
+    String rKey;
+    final List<Ident> invRefIdents = new ArrayList<>();
+    final List<WordInit> wordInits = new ArrayList<>();
+    String preProg = "";
+    String bodyProg = "";
+
+    private Ctx ctx;
+    private RecInfo info;
+    private Map<String, Codegen.Local> env;
+    private Closure cl;
+    private final Map<String, Integer> wordEnv = new HashMap<>();
+    private final Map<String, Integer> intEnv = new HashMap<>();
+    private final Map<String, Integer> invWordVarRegs = new HashMap<>();
+    private final Map<Long, Integer> invWordLitRegs = new HashMap<>();
+    private final Map<String, Integer> invRefRegs = new HashMap<>();
+    private final List<int[]> pre = new ArrayList<>();
+    private final List<int[]> body = new ArrayList<>();
+    private final boolean[] wTainted = new boolean[64];
+    private final boolean[] iTainted = new boolean[64];
+    // [0..31] hold loop-carried reg 0 + loop-invariant init slots (1-to-1
+    // with wordInits / invRefIdents); [32..63] hold temporaries.
+    private int wInvNext = 2;
+    private int wTmpNext = 32;
+    private int iInvNext = 1;
+    private int iTmpNext = 32;
+
+    /** Fail-closed entry: any refusal or error means the normal worker. */
+    static CountedIntegerLoopPlan tryPlanQuiet(Closure cl, Ctx ctx, RecInfo info,
+        Map<String, Codegen.Local> env) {
+      try {
+        return tryPlan(cl, ctx, info, env);
+      } catch (PlanFail e) {
+        return null;
+      } catch (RuntimeException e) {
+        if (System.getProperty("jvmDirect.debug") != null) {
+          System.err.println("W28F-3F counted-loop miss " + info.selfKey() + ": " + e);
+        }
+        return null;
+      }
+    }
+
+    static CountedIntegerLoopPlan tryPlan(Closure cl, Ctx ctx, RecInfo info,
+        Map<String, Codegen.Local> env) {
+      CountedIntegerLoopPlan p = new CountedIntegerLoopPlan();
+      p.ctx = ctx;
+      p.info = info;
+      p.env = env;
+      p.cl = cl;
+      List<Binder> nonVoid = new ArrayList<>();
+      for (Binder b : cl.args()) {
+        if (!isVoidFormal(b)) {
+          nonVoid.add(b);
+        }
+      }
+      Binder accB = null;
+      Binder rB = null;
+      for (Binder b : nonVoid) {
+        Rep rep = singleRep(b);
+        if (rep == null || rep.isVoid()) {
+          throw new PlanFail();
+        }
+        if (rep.isRef() && accB == null) {
+          accB = b;
+        } else if (isWordKind(rep.kind()) && rB == null) {
+          rB = b;
+        }
+      }
+      if (accB == null || rB == null || accB == rB) {
+        throw new PlanFail();
+      }
+      if (accB.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        throw new PlanFail();
+      }
+      p.accIdent = accB.id();
+      p.accKey = p.accIdent.key();
+      p.rIdent = rB.id();
+      p.rKey = p.rIdent.key();
+      Expr body = skipTicks(cl.body());
+      if (body instanceof CaseE cu
+          && cu.scrut() instanceof App au
+          && au.args().isEmpty()
+          && au.fun().key().equals(p.accKey)
+          && cu.alts() != null
+          && cu.alts().size() == 1
+          && "default".equals(cu.alts().get(0).c())) {
+        Rep abr = singleRep(cu.binder());
+        if (abr != null && !abr.isVoid() && !abr.isRef()) {
+          throw new PlanFail();
+        }
+        if (abr != null && !abr.isVoid()) {
+          p.accAliasKey = cu.binder().id().key();
+        }
+        body = skipTicks(cu.alts().get(0).rhs());
+      }
+      if (!(body instanceof CaseE hc)) {
+        throw new PlanFail();
+      }
+      if (!(hc.scrut() instanceof OpE cmp) || cmp.op() == null
+          || !"primop".equals(cmp.op().k())) {
+        throw new PlanFail();
+      }
+      int base = baseCmp(cmp.op().name());
+      if (cmp.args() == null || cmp.args().size() != 2) {
+        throw new PlanFail();
+      }
+      Arg a0 = cmp.args().get(0);
+      Arg a1 = cmp.args().get(1);
+      boolean rOnLeft;
+      Arg limitArg;
+      if (isVarKey(a0, p.rKey)) {
+        rOnLeft = true;
+        limitArg = a1;
+      } else if (isVarKey(a1, p.rKey)) {
+        rOnLeft = false;
+        limitArg = a0;
+      } else {
+        throw new PlanFail();
+      }
+      Long limitLit = litArgValue(limitArg);
+      Ident limitIdent = null;
+      if (limitLit == null) {
+        if (!(limitArg instanceof VarArg va)) {
+          throw new PlanFail();
+        }
+        String k = va.id().key();
+        if (k.equals(p.rKey) || k.equals(p.accKey)
+            || (p.accAliasKey != null && k.equals(p.accAliasKey))) {
+          throw new PlanFail();
+        }
+        Codegen.Local l = env.get(k);
+        if (l == null || l.ref()) {
+          throw new PlanFail();
+        }
+        limitIdent = va.id();
+      }
+      if (hc.alts() == null || hc.alts().size() != 2) {
+        throw new PlanFail();
+      }
+      Alt dAlt = null;
+      Alt lAlt = null;
+      for (Alt a : hc.alts()) {
+        if ("default".equals(a.c())) {
+          if (dAlt != null) {
+            throw new PlanFail();
+          }
+          dAlt = a;
+        } else if ("lit".equals(a.c()) && a.lit() != null) {
+          if (lAlt != null) {
+            throw new PlanFail();
+          }
+          lAlt = a;
+        } else {
+          throw new PlanFail();
+        }
+      }
+      if (dAlt == null || lAlt == null) {
+        throw new PlanFail();
+      }
+      long litVal;
+      try {
+        litVal = Emitter.litWord(lAlt.lit());
+      } catch (Codegen.Failure e) {
+        throw new PlanFail();
+      }
+      if (litVal != 0L && litVal != 1L) {
+        throw new PlanFail();
+      }
+      String selfKey = info.selfKey();
+      boolean dSelf = containsSelfCall(dAlt.rhs(), ctx, selfKey);
+      boolean lSelf = containsSelfCall(lAlt.rhs(), ctx, selfKey);
+      Expr stepRhs;
+      boolean exitIsLit;
+      if (dSelf && !lSelf) {
+        stepRhs = dAlt.rhs();
+        p.exitRhs = lAlt.rhs();
+        exitIsLit = true;
+      } else if (lSelf && !dSelf) {
+        stepRhs = lAlt.rhs();
+        p.exitRhs = dAlt.rhs();
+        exitIsLit = false;
+      } else {
+        throw new PlanFail();
+      }
+      boolean needTrue = exitIsLit ? litVal == 1L : litVal != 1L;
+      int dir = rOnLeft ? base : flipCmp(base);
+      p.cmpOp = needTrue ? dir : negCmp(dir);
+      p.exitUsesR = containsVarRef(p.exitRhs, p.rKey);
+      p.wordEnv.put(p.rKey, 0);
+      p.intEnv.put(p.accKey, 0);
+      if (p.accAliasKey != null) {
+        p.intEnv.put(p.accAliasKey, 0);
+      }
+      p.wTainted[0] = true;
+      p.iTainted[0] = true;
+      p.wordInits.add(new WordInit(false, 0L, p.rIdent));
+      if (limitLit != null) {
+        p.wordInits.add(new WordInit(true, limitLit, null));
+      } else {
+        p.wordInits.add(new WordInit(false, 0L, limitIdent));
+      }
+      p.compileStep(skipTicks(stepRhs), nonVoid);
+      p.preProg = encodeQuads(p.pre);
+      p.bodyProg = encodeQuads(p.body);
+      return p;
+    }
+
+    // W28F-3F: step compilers (ticks, IS lets, single-default cases,
+    // two-arm scalar selects, bignum applications, self-tail calls).
+
+    void compileStep(Expr e, List<Binder> nonVoid) {
+      if (e instanceof TickE t) {
+        compileStep(t.body(), nonVoid);
+        return;
+      }
+      if (e instanceof LetE l) {
+        if (l.rec() || l.noEscape()) {
+          throw new PlanFail();
+        }
+        if (l.binds() == null) {
+          throw new PlanFail();
+        }
+        for (Bind b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            throw new PlanFail();
+          }
+          int wsrc = isWordConRhs(cr);
+          int dst = freshI();
+          emitIFromW(dst, wsrc);
+          intEnv.put(b.binder().id().key(), dst);
+        }
+        compileStep(l.body(), nonVoid);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        if (containsSelfCall(c.scrut(), ctx, info.selfKey())) {
+          throw new PlanFail();
+        }
+        if (c.alts() == null || c.alts().size() != 1
+            || !"default".equals(c.alts().get(0).c())) {
+          throw new PlanFail();
+        }
+        Binder b = c.binder();
+        Rep br = singleRep(b);
+        if (br == null || br.isVoid()) {
+          compileStep(c.alts().get(0).rhs(), nonVoid);
+          return;
+        }
+        if (isWordKind(br.kind())) {
+          wordEnv.put(b.id().key(), compileWordExpr(c.scrut()));
+          compileStep(c.alts().get(0).rhs(), nonVoid);
+          return;
+        }
+        if (br.isRef()) {
+          intEnv.put(b.id().key(), compileIntExpr(c.scrut()));
+          compileStep(c.alts().get(0).rhs(), nonVoid);
+          return;
+        }
+        throw new PlanFail();
+      }
+      if (e instanceof App app) {
+        compileSelfTail(app, nonVoid);
+        return;
+      }
+      throw new PlanFail();
+    }
+
+    void compileSelfTail(App app, List<Binder> nonVoid) {
+      if (!ctx.resolveKey(app.fun().key()).equals(info.selfKey())) {
+        throw new PlanFail();
+      }
+      if (app.args() == null
+          || app.args().size() + info.freeCount() != info.formalReps().size()) {
+        throw new PlanFail();
+      }
+      int ai = 0;
+      int nextAcc = -1;
+      int nextR = -1;
+      for (Binder fb : cl.args()) {
+        if (isVoidFormal(fb)) {
+          continue;
+        }
+        if (ai >= app.args().size()) {
+          throw new PlanFail();
+        }
+        Arg actual = app.args().get(ai++);
+        String fk = fb.id().key();
+        if (fk.equals(accKey)) {
+          nextAcc = resolveIntArg(actual);
+        } else if (fk.equals(rKey)) {
+          nextR = resolveWordArg(actual);
+        } else if (!(actual instanceof VarArg va) || !va.id().key().equals(fk)) {
+          throw new PlanFail();
+        }
+      }
+      if (ai != app.args().size() || nextAcc < 0 || nextR < 0) {
+        throw new PlanFail();
+      }
+      if (nextAcc != 0) {
+        emitIntMov(0, nextAcc);
+      }
+      if (nextR != 0) {
+        emitWMov(0, nextR);
+      }
+    }
+
+    int compileWordExpr(Expr e) {
+      if (e instanceof TickE t) {
+        return compileWordExpr(t.body());
+      }
+      if (e instanceof LitE le) {
+        long v;
+        try {
+          v = Emitter.litWord(le.lit());
+        } catch (Codegen.Failure ex) {
+          throw new PlanFail();
+        }
+        return internWordLit(v);
+      }
+      if (e instanceof App app && app.args() != null && app.args().isEmpty()) {
+        Integer r = wordEnv.get(app.fun().key());
+        if (r != null) {
+          return r;
+        }
+        Codegen.Local l = env.get(app.fun().key());
+        if (l != null && !l.ref()) {
+          return internWordVar(app.fun());
+        }
+        throw new PlanFail();
+      }
+      if (e instanceof OpE op && op.op() != null && "primop".equals(op.op().k())) {
+        if (op.args() == null) {
+          throw new PlanFail();
+        }
+        String n = op.op().name();
+        if ("+#".equals(n) || "-#".equals(n) || "*#".equals(n)) {
+          if (op.args().size() != 2) {
+            throw new PlanFail();
+          }
+          int a = resolveWordArg(op.args().get(0));
+          int b = resolveWordArg(op.args().get(1));
+          int dst = freshW();
+          int wop = "+#".equals(n) ? BigNatOps.COUNTED_OP_W_ADD
+              : "-#".equals(n) ? BigNatOps.COUNTED_OP_W_SUB : BigNatOps.COUNTED_OP_W_MUL;
+          emitW2(wop, dst, a, b);
+          return dst;
+        }
+        if ("negateInt#".equals(n)) {
+          if (op.args().size() != 1) {
+            throw new PlanFail();
+          }
+          int a = resolveWordArg(op.args().get(0));
+          int dst = freshW();
+          emitW1(BigNatOps.COUNTED_OP_W_NEG, dst, a);
+          return dst;
+        }
+        int wop = cmpWordOp(n);
+        if (wop < 0 || op.args().size() != 2) {
+          throw new PlanFail();
+        }
+        int a = resolveWordArg(op.args().get(0));
+        int b = resolveWordArg(op.args().get(1));
+        int dst = freshW();
+        emitW2(wop, dst, a, b);
+        return dst;
+      }
+      if (e instanceof CaseE c) {
+        if (containsSelfCall(c.scrut(), ctx, info.selfKey())) {
+          throw new PlanFail();
+        }
+        if (c.alts() != null && c.alts().size() == 1
+            && "default".equals(c.alts().get(0).c())) {
+          Binder b = c.binder();
+          Rep br = singleRep(b);
+          if (br != null && !br.isVoid() && !isWordKind(br.kind())) {
+            throw new PlanFail();
+          }
+          int r = compileWordExpr(c.scrut());
+          if (br != null && !br.isVoid()) {
+            wordEnv.put(b.id().key(), r);
+          }
+          return compileWordExpr(c.alts().get(0).rhs());
+        }
+        return compileWordSel(c);
+      }
+      throw new PlanFail();
+    }
+
+    int compileWordSel(CaseE c) {
+      if (!(c.scrut() instanceof OpE op) || op.op() == null
+          || !"primop".equals(op.op().k())) {
+        throw new PlanFail();
+      }
+      int wop = cmpWordOp(op.op().name());
+      if (wop < 0 || op.args() == null || op.args().size() != 2) {
+        throw new PlanFail();
+      }
+      if (c.alts() == null || c.alts().size() != 2) {
+        throw new PlanFail();
+      }
+      Alt dAlt = null;
+      Alt lAlt = null;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          if (dAlt != null) {
+            throw new PlanFail();
+          }
+          dAlt = a;
+        } else if ("lit".equals(a.c()) && a.lit() != null) {
+          if (lAlt != null) {
+            throw new PlanFail();
+          }
+          lAlt = a;
+        } else {
+          throw new PlanFail();
+        }
+      }
+      if (dAlt == null || lAlt == null) {
+        throw new PlanFail();
+      }
+      long litVal;
+      try {
+        litVal = Emitter.litWord(lAlt.lit());
+      } catch (Codegen.Failure e) {
+        throw new PlanFail();
+      }
+      if (litVal != 0L && litVal != 1L) {
+        throw new PlanFail();
+      }
+      int ca = resolveWordArg(op.args().get(0));
+      int cb = resolveWordArg(op.args().get(1));
+      int cond = freshW();
+      emitW2(wop, cond, ca, cb);
+      Rep br = singleRep(c.binder());
+      if (br != null && !br.isVoid()) {
+        if (!isWordKind(br.kind())) {
+          throw new PlanFail();
+        }
+        wordEnv.put(c.binder().id().key(), cond);
+      }
+      int tReg = compileWordExpr(litVal == 1L ? lAlt.rhs() : dAlt.rhs());
+      int fReg = compileWordExpr(litVal == 1L ? dAlt.rhs() : lAlt.rhs());
+      int dst = freshW();
+      emitWSel(dst, cond, tReg, fReg);
+      return dst;
+    }
+
+    int compileIntExpr(Expr e) {
+      if (e instanceof TickE t) {
+        return compileIntExpr(t.body());
+      }
+      if (e instanceof LetE l) {
+        if (l.rec() || l.noEscape()) {
+          throw new PlanFail();
+        }
+        if (l.binds() == null) {
+          throw new PlanFail();
+        }
+        for (Bind b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs cr)) {
+            throw new PlanFail();
+          }
+          int wsrc = isWordConRhs(cr);
+          int dst = freshI();
+          emitIFromW(dst, wsrc);
+          intEnv.put(b.binder().id().key(), dst);
+        }
+        return compileIntExpr(l.body());
+      }
+      if (e instanceof CaseE c) {
+        if (containsSelfCall(c.scrut(), ctx, info.selfKey())) {
+          throw new PlanFail();
+        }
+        if (c.alts() == null || c.alts().size() != 1
+            || !"default".equals(c.alts().get(0).c())) {
+          throw new PlanFail();
+        }
+        Binder b = c.binder();
+        Rep br = singleRep(b);
+        if (br == null || br.isVoid()) {
+          return compileIntExpr(c.alts().get(0).rhs());
+        }
+        if (isWordKind(br.kind())) {
+          wordEnv.put(b.id().key(), compileWordExpr(c.scrut()));
+          return compileIntExpr(c.alts().get(0).rhs());
+        }
+        if (br.isRef()) {
+          intEnv.put(b.id().key(), compileIntExpr(c.scrut()));
+          return compileIntExpr(c.alts().get(0).rhs());
+        }
+        throw new PlanFail();
+      }
+      if (e instanceof ConE ce) {
+        int wsrc = isWordConE(ce);
+        int dst = freshI();
+        emitIFromW(dst, wsrc);
+        return dst;
+      }
+      if (e instanceof App app) {
+        if (app.args() == null) {
+          throw new PlanFail();
+        }
+        if (app.args().isEmpty()) {
+          Integer r = intEnv.get(app.fun().key());
+          if (r != null) {
+            return r;
+          }
+          if (isInvariantRef(app.fun())) {
+            return internRefVar(app.fun());
+          }
+          throw new PlanFail();
+        }
+        if (isBignumDirectCall(app.fun()) && app.args().size() == 2) {
+          int ra = resolveIntArg(app.args().get(0));
+          int rb = resolveIntArg(app.args().get(1));
+          int dst = freshI();
+          emitIBin(bignumIntOp(app.fun().name()), dst, ra, rb);
+          return dst;
+        }
+        throw new PlanFail();
+      }
+      throw new PlanFail();
+    }
+
+    int resolveWordArg(Arg a) {
+      if (a instanceof VarArg va) {
+        Integer r = wordEnv.get(va.id().key());
+        if (r != null) {
+          return r;
+        }
+        Codegen.Local l = env.get(va.id().key());
+        if (l != null && !l.ref()) {
+          return internWordVar(va.id());
+        }
+        throw new PlanFail();
+      }
+      if (a instanceof LitArg la) {
+        long v;
+        try {
+          v = Emitter.litWord(la.lit());
+        } catch (Codegen.Failure e) {
+          throw new PlanFail();
+        }
+        return internWordLit(v);
+      }
+      throw new PlanFail();
+    }
+
+    int resolveIntArg(Arg a) {
+      if (a instanceof VarArg va) {
+        Integer r = intEnv.get(va.id().key());
+        if (r != null) {
+          return r;
+        }
+        if (isInvariantRef(va.id())) {
+          return internRefVar(va.id());
+        }
+        throw new PlanFail();
+      }
+      if (a instanceof LitArg la) {
+        long v;
+        try {
+          v = Emitter.litWord(la.lit());
+        } catch (Codegen.Failure e) {
+          throw new PlanFail();
+        }
+        int w = internWordLit(v);
+        int dst = freshI();
+        emitIFromW(dst, w);
+        return dst;
+      }
+      throw new PlanFail();
+    }
+
+    boolean isInvariantRef(Ident id) {
+      Codegen.Local l = env.get(id.key());
+      if (l != null) {
+        return l.ref();
+      }
+      String key = ctx.resolveKey(id.key());
+      if (ctx.sharedNullaryIndex(key) != null) {
+        return true;
+      }
+      if (ctx.staticClosureIndex(key) != null) {
+        return true;
+      }
+      String conKey = conKeyOrNull(id);
+      return conKey != null && ctx.sharedNullaryIndex(conKey) != null;
+    }
+
+    int internWordVar(Ident id) {
+      Integer prev = invWordVarRegs.get(id.key());
+      if (prev != null) {
+        return prev;
+      }
+      if (wInvNext >= 32) {
+        throw new PlanFail();
+      }
+      int reg = wInvNext++;
+      wTainted[reg] = false;
+      wordInits.add(new WordInit(false, 0L, id));
+      invWordVarRegs.put(id.key(), reg);
+      return reg;
+    }
+
+    int internWordLit(long v) {
+      Integer prev = invWordLitRegs.get(v);
+      if (prev != null) {
+        return prev;
+      }
+      if (wInvNext >= 32) {
+        throw new PlanFail();
+      }
+      int reg = wInvNext++;
+      wTainted[reg] = false;
+      wordInits.add(new WordInit(true, v, null));
+      invWordLitRegs.put(v, reg);
+      return reg;
+    }
+
+    int internRefVar(Ident id) {
+      Integer prev = invRefRegs.get(id.key());
+      if (prev != null) {
+        return prev;
+      }
+      if (iInvNext >= 32) {
+        throw new PlanFail();
+      }
+      int reg = iInvNext++;
+      iTainted[reg] = false;
+      invRefIdents.add(id);
+      invRefRegs.put(id.key(), reg);
+      return reg;
+    }
+
+    int freshW() {
+      if (wTmpNext >= 64) {
+        throw new PlanFail();
+      }
+      int r = wTmpNext++;
+      wTainted[r] = true;
+      return r;
+    }
+
+    int freshI() {
+      if (iTmpNext >= 64) {
+        throw new PlanFail();
+      }
+      int r = iTmpNext++;
+      iTainted[r] = true;
+      return r;
+    }
+
+    static int[] quad(int op, int dst, int a, int b) {
+      return new int[] {op, dst, a, b};
+    }
+
+    void emitWMov(int dst, int src) {
+      emitW1(BigNatOps.COUNTED_OP_W_MOV, dst, src);
+    }
+
+    void emitW1(int op, int dst, int a) {
+      if (dst != 0 && !wTainted[a]) {
+        pre.add(quad(op, dst, a, 0));
+        wTainted[dst] = false;
+      } else {
+        body.add(quad(op, dst, a, 0));
+        wTainted[dst] = true;
+      }
+    }
+
+    void emitW2(int op, int dst, int a, int b) {
+      if (dst != 0 && !wTainted[a] && !wTainted[b]) {
+        pre.add(quad(op, dst, a, b));
+        wTainted[dst] = false;
+      } else {
+        body.add(quad(op, dst, a, b));
+        wTainted[dst] = true;
+      }
+    }
+
+    void emitWSel(int dst, int cond, int t, int f) {
+      if (((t << 6) | f) > 0xFFF) {
+        throw new PlanFail();
+      }
+      if (dst != 0 && !wTainted[cond] && !wTainted[t] && !wTainted[f]) {
+        pre.add(quad(BigNatOps.COUNTED_OP_W_SEL, dst, cond, (t << 6) | f));
+        wTainted[dst] = false;
+      } else {
+        body.add(quad(BigNatOps.COUNTED_OP_W_SEL, dst, cond, (t << 6) | f));
+        wTainted[dst] = true;
+      }
+    }
+
+    void emitIntMov(int dst, int src) {
+      if (dst != 0 && !iTainted[src]) {
+        pre.add(quad(BigNatOps.COUNTED_OP_INT_MOV, dst, src, 0));
+        iTainted[dst] = false;
+      } else {
+        body.add(quad(BigNatOps.COUNTED_OP_INT_MOV, dst, src, 0));
+        iTainted[dst] = true;
+      }
+    }
+
+    void emitIFromW(int dst, int wsrc) {
+      if (dst != 0 && !wTainted[wsrc]) {
+        pre.add(quad(BigNatOps.COUNTED_OP_INT_FROM_W, dst, wsrc, 0));
+        iTainted[dst] = false;
+      } else {
+        body.add(quad(BigNatOps.COUNTED_OP_INT_FROM_W, dst, wsrc, 0));
+        iTainted[dst] = true;
+      }
+    }
+
+    void emitIBin(int op, int dst, int a, int b) {
+      boolean faults = op == BigNatOps.COUNTED_OP_INT_MOD
+          || op == BigNatOps.COUNTED_OP_INT_QUOT
+          || op == BigNatOps.COUNTED_OP_INT_REM;
+      if (!faults && dst != 0 && !iTainted[a] && !iTainted[b]) {
+        pre.add(quad(op, dst, a, b));
+        iTainted[dst] = false;
+      } else {
+        body.add(quad(op, dst, a, b));
+        iTainted[dst] = true;
+      }
+    }
+
+    // W28F-3F: bytecode emission (invRefs/invWords arrays, runner call,
+    // null check, carrier stores, exit tail).
+
+    void emit(Emitter e) throws Codegen.Failure {
+      Codegen.Method m = e.m;
+      Codegen.Local accLocal = e.env.get(accKey);
+      Codegen.Local rLocal = e.env.get(rKey);
+      if (accLocal == null || rLocal == null || !accLocal.ref() || rLocal.ref()) {
+        throw new Codegen.Failure("counted-loop: loop carriers not in scope");
+      }
+      m.cb.aload(1);
+      m.cb.ldc(cmpOp);
+      e.loadArg(new VarArg(accIdent));
+      m.cb.ldc(invRefIdents.size());
+      m.cb.anewarray(CD_Object);
+      for (int i = 0; i < invRefIdents.size(); i++) {
+        m.cb.dup();
+        m.cb.ldc(i);
+        e.loadArg(new VarArg(invRefIdents.get(i)));
+        m.cb.aastore();
+      }
+      m.cb.ldc(wordInits.size());
+      m.cb.newarray(java.lang.classfile.TypeKind.LONG);
+      for (int i = 0; i < wordInits.size(); i++) {
+        WordInit wi = wordInits.get(i);
+        m.cb.dup();
+        m.cb.ldc(i);
+        if (wi.isLit()) {
+          m.cb.ldc(wi.lit());
+        } else {
+          e.loadArg(new VarArg(wi.var()));
+        }
+        m.cb.lastore();
+      }
+      Codegen.Local wordsTmp = null;
+      if (exitUsesR) {
+        m.cb.dup();
+        wordsTmp = e.tmp(Rep.LIFTED);
+        e.storeLocal(wordsTmp);
+      }
+      m.cb.ldc(preProg);
+      m.cb.ldc(bodyProg);
+      m.cb.invokestatic(CD_BIGNATOPS, "runCountedIntegerLoop", MT_COUNTED_LOOP);
+      boolean branchLive = e.live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      m.cb.aconst_null();
+      m.cb.areturn();
+      e.terminal();
+      e.bind("counted-loop", ok, branchLive);
+      e.storeLocal(accLocal);
+      if (accAliasKey != null) {
+        e.env.put(accAliasKey, accLocal);
+      }
+      if (exitUsesR && wordsTmp != null) {
+        e.loadLocal(wordsTmp);
+        m.cb.ldc(0);
+        m.cb.laload();
+        e.storeLocal(rLocal);
+      }
+      try {
+        e.tail(exitRhs);
+      } catch (DeadCode d) {
+        // The exit RHS ended terminally on every path (a whole-body
+        // deopt or return): the live prefix plus any deopt jump already
+        // emitted stay; the shared epilogue binds the abort labels.
+      }
+    }
+
+    static Expr skipTicks(Expr e) {
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      return e;
+    }
+
+    static boolean isVarKey(Arg a, String key) {
+      return a instanceof VarArg va && va.id().key().equals(key);
+    }
+
+    static Rep singleRep(Binder b) {
+      if (b.reps() == null || b.reps().isEmpty()) {
+        return null;
+      }
+      if (b.reps().size() != 1) {
+        throw new PlanFail();
+      }
+      return b.reps().get(0);
+    }
+
+    static Long litArgValue(Arg a) {
+      if (!(a instanceof LitArg la)) {
+        return null;
+      }
+      try {
+        return Emitter.litWord(la.lit());
+      } catch (Codegen.Failure e) {
+        throw new PlanFail();
+      }
+    }
+
+    static int baseCmp(String name) {
+      if (">=#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_GE;
+      }
+      if (">#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_GT;
+      }
+      if ("<=#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_LE;
+      }
+      if ("<#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_LT;
+      }
+      if ("==#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_EQ;
+      }
+      if ("/=#".equals(name)) {
+        return BigNatOps.COUNTED_CMP_NE;
+      }
+      throw new PlanFail();
+    }
+
+    static int flipCmp(int c) {
+      if (c == BigNatOps.COUNTED_CMP_GE) {
+        return BigNatOps.COUNTED_CMP_LE;
+      }
+      if (c == BigNatOps.COUNTED_CMP_LE) {
+        return BigNatOps.COUNTED_CMP_GE;
+      }
+      if (c == BigNatOps.COUNTED_CMP_GT) {
+        return BigNatOps.COUNTED_CMP_LT;
+      }
+      if (c == BigNatOps.COUNTED_CMP_LT) {
+        return BigNatOps.COUNTED_CMP_GT;
+      }
+      return c;
+    }
+
+    static int negCmp(int c) {
+      if (c == BigNatOps.COUNTED_CMP_GE) {
+        return BigNatOps.COUNTED_CMP_LT;
+      }
+      if (c == BigNatOps.COUNTED_CMP_LT) {
+        return BigNatOps.COUNTED_CMP_GE;
+      }
+      if (c == BigNatOps.COUNTED_CMP_GT) {
+        return BigNatOps.COUNTED_CMP_LE;
+      }
+      if (c == BigNatOps.COUNTED_CMP_LE) {
+        return BigNatOps.COUNTED_CMP_GT;
+      }
+      if (c == BigNatOps.COUNTED_CMP_EQ) {
+        return BigNatOps.COUNTED_CMP_NE;
+      }
+      if (c == BigNatOps.COUNTED_CMP_NE) {
+        return BigNatOps.COUNTED_CMP_EQ;
+      }
+      throw new PlanFail();
+    }
+
+    static int cmpWordOp(String name) {
+      if (">=#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_GE;
+      }
+      if (">#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_GT;
+      }
+      if ("<=#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_LE;
+      }
+      if ("<#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_LT;
+      }
+      if ("==#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_EQ;
+      }
+      if ("/=#".equals(name)) {
+        return BigNatOps.COUNTED_OP_W_CMP_NE;
+      }
+      return -1;
+    }
+
+    static int bignumIntOp(String name) {
+      if ("integerAdd".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_ADD;
+      }
+      if ("integerSub".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_SUB;
+      }
+      if ("integerMul".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_MUL;
+      }
+      if ("integerMod".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_MOD;
+      }
+      if ("integerQuot".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_QUOT;
+      }
+      if ("integerRem".equals(name)) {
+        return BigNatOps.COUNTED_OP_INT_REM;
+      }
+      throw new PlanFail();
+    }
+
+    static boolean isIntegerIsCon(Ident con) {
+      if (con == null || con.name() == null) {
+        return false;
+      }
+      String nm = con.name();
+      if ("IS".equals(nm)) {
+        String mod = con.module();
+        return mod != null && mod.endsWith("Bignum.Integer");
+      }
+      return nm.endsWith(".IS") || nm.endsWith(":GHC.Internal.Bignum.Integer.IS");
+    }
+
+    int isWordConRhs(ConRhs cr) {
+      if (!isIntegerIsCon(cr.con()) || cr.args() == null || cr.args().size() != 1) {
+        throw new PlanFail();
+      }
+      return resolveWordArg(cr.args().get(0));
+    }
+
+    int isWordConE(ConE ce) {
+      if (!isIntegerIsCon(ce.con()) || ce.args() == null || ce.args().size() != 1) {
+        throw new PlanFail();
+      }
+      return resolveWordArg(ce.args().get(0));
+    }
+
+    static boolean containsSelfCall(Expr e, Ctx ctx, String selfKey) {
+      if (e instanceof App app) {
+        return ctx.resolveKey(app.fun().key()).equals(selfKey);
+      }
+      if (e instanceof CaseE c) {
+        if (c.scrut() != null && containsSelfCall(c.scrut(), ctx, selfKey)) {
+          return true;
+        }
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a.rhs() != null && containsSelfCall(a.rhs(), ctx, selfKey)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cc && containsSelfCall(cc.body(), ctx, selfKey)) {
+              return true;
+            }
+          }
+        }
+        return l.body() != null && containsSelfCall(l.body(), ctx, selfKey);
+      }
+      if (e instanceof TickE t) {
+        return t.body() != null && containsSelfCall(t.body(), ctx, selfKey);
+      }
+      return false;
+    }
+
+    static boolean containsVarRef(Expr e, String key) {
+      if (e instanceof App app) {
+        if (app.fun() != null && app.fun().key().equals(key)) {
+          return true;
+        }
+        if (app.args() != null) {
+          for (Arg a : app.args()) {
+            if (a instanceof VarArg va && va.id().key().equals(key)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof CaseE c) {
+        if (c.scrut() != null && containsVarRef(c.scrut(), key)) {
+          return true;
+        }
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (a.rhs() != null && containsVarRef(a.rhs(), key)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cc) {
+              if (containsVarRef(cc.body(), key)) {
+                return true;
+              }
+            } else if (b.rhs() instanceof ConRhs cr && cr.args() != null) {
+              for (Arg a : cr.args()) {
+                if (a instanceof VarArg va && va.id().key().equals(key)) {
+                  return true;
+                }
+              }
+            }
+          }
+        }
+        return l.body() != null && containsVarRef(l.body(), key);
+      }
+      if (e instanceof TickE t) {
+        return t.body() != null && containsVarRef(t.body(), key);
+      }
+      if (e instanceof ConE ce && ce.args() != null) {
+        for (Arg a : ce.args()) {
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            return true;
+          }
+        }
+      }
+      if (e instanceof OpE op && op.args() != null) {
+        for (Arg a : op.args()) {
+          if (a instanceof VarArg va && va.id().key().equals(key)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    static String encodeQuads(List<int[]> quads) {
+      StringBuilder sb = new StringBuilder(quads.size() * 4);
+      for (int[] q : quads) {
+        for (int v : q) {
+          if (v < 0 || v > 0xFFF) {
+            throw new PlanFail();
+          }
+          sb.append((char) (0x100 + v));
+        }
+      }
+      return sb.toString();
     }
   }
 
@@ -4217,6 +5367,41 @@ final class JvmDirectWorkerLowering {
   /** W28F: {@code integerPowIntDirect} register helper (see section contract). */
   private static final MethodTypeDesc MT_BIGNUM_POW =
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
+  /**
+   * W28F-3E: fused word-lane {@code BigNatOps} register helpers (see the
+   * section contract): {@code integerMulWordDirect}/{@code
+   * integerAddWordDirect} take one unboxed word plus one {@code Integer}
+   * reference, the {@code 2Words} pair takes two unboxed words, and the
+   * {@code MulAdd} pair fuses the product with the addend.
+   */
+  private static final MethodTypeDesc MT_BIGNUM_WORD_DIRECT =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_long, CD_Object);
+  private static final MethodTypeDesc MT_BIGNUM_2WORDS_DIRECT =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_long, CD_long);
+  private static final MethodTypeDesc MT_BIGNUM_MULWORDADD =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_long, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_BIGNUM_MULADD =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_Object, CD_Object);
+  /**
+   * W28F-3F: counted {@code Integer} recurrence loop runner ({@code
+   * BigNatOps.runCountedIntegerLoop}): {@code
+   * (Fiber, int, Object, Object[], long[], String, String) -> Con}.
+   * Every descriptor rides the Loader allowlist ({@code Object},
+   * {@code String}, {@code BigNatOps}, {@code Con}, {@code Fiber},
+   * {@code [Ljava/lang/Object;}, {@code [J}); the two programs travel as
+   * biased-char {@code ldc} {@code String} constants with zero
+   * {@code <clinit>} and zero per-call allocation.
+   */
+  private static final MethodTypeDesc MT_COUNTED_LOOP =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_int, CD_Object,
+          Codegen.CD_OBJECT_ARR, CD_long.arrayType(), CD_String, CD_String);
+
+  /** W28F-3F: kill switch for counted {@code Integer} loop lowering (default true). */
+  static final String COUNTED_LOOP_PROPERTY = "ghcjvm.jvmDirect.countedIntegerLoop";
+
+  static boolean countedIntegerLoopEnabled() {
+    return Boolean.parseBoolean(System.getProperty(COUNTED_LOOP_PROPERTY, "true"));
+  }
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   /** W29G: pure RTS {@code ThreadId#} foreign helpers (see section contract). */
@@ -4386,6 +5571,15 @@ final class JvmDirectWorkerLowering {
      */
     record HoKey(String fun, int nWords, int nRefs, boolean wordResult) {}
     final Map<HoKey, Codegen.Local> hoCaches = new HashMap<>();
+    /**
+     * W28F-3E: single-use unboxed {@code IS(w#)} word locals. When a {@code
+     * let}-bound {@code Con.W1(IS, w)} is consumed only as a word argument
+     * of admitted {@code integerAdd}/{@code integerMul} calls, the emitter
+     * skips the {@code Con.W1} allocation and binds the unboxed word here;
+     * {@link #bignumDirect} routes those sites to the fused word-lane
+     * helpers. Restored on {@code let} exit.
+     */
+    final Map<String, Codegen.Local> isWordEnv = new HashMap<>();
     /**
      * W24: whether {@code depth > 0} is proven on the current
      * straight-line spine (same discipline as {@code $pureRec}: the depth
@@ -5195,7 +6389,38 @@ final class JvmDirectWorkerLowering {
      * In tail position the answered value is the worker result.
      */
     void bignumDirect(App app, boolean tail) throws Codegen.Failure {
-      String method = switch (app.fun().name()) {
+      String name = app.fun().name();
+      boolean isAdd = "integerAdd".equals(name);
+      boolean isMul = "integerMul".equals(name);
+      // W28F-3E: unboxed word lanes (see isWordEnv): + and * are
+      // commutative, so the word rides first and the reference second.
+      if ((isAdd || isMul) && app.args() != null && app.args().size() == 2) {
+        Codegen.Local w0 = isWordEnv.get(varKeyOrNull(app.args().get(0)));
+        Codegen.Local w1 = isWordEnv.get(varKeyOrNull(app.args().get(1)));
+        if (w0 != null && w1 != null) {
+          m.cb.aload(1);
+          loadLocal(w0);
+          loadLocal(w1);
+          m.cb.invokestatic(CD_BIGNATOPS,
+              isMul ? "integerMul2WordsDirect" : "integerAdd2WordsDirect",
+              MT_BIGNUM_2WORDS_DIRECT);
+          bignumNullCheck(tail);
+          return;
+        }
+        if (w0 != null || w1 != null) {
+          Codegen.Local w = w0 != null ? w0 : w1;
+          Arg other = w0 != null ? app.args().get(1) : app.args().get(0);
+          m.cb.aload(1);
+          loadLocal(w);
+          loadArg(other);
+          m.cb.invokestatic(CD_BIGNATOPS,
+              isMul ? "integerMulWordDirect" : "integerAddWordDirect",
+              MT_BIGNUM_WORD_DIRECT);
+          bignumNullCheck(tail);
+          return;
+        }
+      }
+      String method = switch (name) {
         case "integerAdd" -> "integerAddDirect";
         case "integerSub" -> "integerSubDirect";
         case "integerMul" -> "integerMulDirect";
@@ -5211,6 +6436,17 @@ final class JvmDirectWorkerLowering {
       loadArg(app.args().get(0));
       loadArg(app.args().get(1));
       m.cb.invokestatic(CD_BIGNATOPS, method, MT_BIGNUM_DIRECT);
+      bignumNullCheck(tail);
+    }
+
+    /**
+     * W28F-3E: shared post-call null check for {@code BigNatOps} register
+     * helpers (a null answer aborts to the shared block so the eager path
+     * forces and raises exactly). In tail position the helper already
+     * answered a non-null {@code Con}, so the value returns directly
+     * ({@link #returnRaw}) instead of re-peeking it.
+     */
+    void bignumNullCheck(boolean tail) {
       // W24c: the null check continues emission (binds the ok label for
       // the fall-through), exactly like the fellow-worker flag check, so
       // scrutinee-spine calls keep every dispatch label live.
@@ -5224,8 +6460,13 @@ final class JvmDirectWorkerLowering {
       terminal();
       bind("bignum-direct", ok, branchLive);
       if (tail) {
-        returnResult();
+        returnRaw();
       }
+    }
+
+    /** W28F-3E: the variable key of an argument, or null for literals. */
+    static String varKeyOrNull(Arg a) {
+      return a instanceof VarArg va ? va.id().key() : null;
     }
 
     /**
@@ -6683,8 +7924,19 @@ final class JvmDirectWorkerLowering {
     void let(LetE l, boolean tail) throws Codegen.Failure {
       List<String> keys = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
+      List<Codegen.Local> wordPrevs = new ArrayList<>();
       for (var b : l.binds()) {
         if (b.rhs() instanceof ConRhs cr) {
+          // W28F-3E: single-use IS(w#) unboxing (see isWordEnv): a Con.W1
+          // that is only consumed as a word argument of admitted bignum
+          // calls never materializes; its payload rides an unboxed local.
+          Codegen.Local unboxed = tryUnboxIsWord(b, cr, l);
+          if (unboxed != null) {
+            keys.add(b.binder().id().key());
+            prevs.add(env.put(b.binder().id().key(), unboxed));
+            wordPrevs.add(isWordEnv.put(b.binder().id().key(), unboxed));
+            continue;
+          }
           con(cr.con().key(), cr.args());
         } else if (b.rhs() instanceof Closure) {
           // W24b: a lambda-lifted loop/helper. Its worker method is
@@ -6697,6 +7949,7 @@ final class JvmDirectWorkerLowering {
           }
           keys.add(b.binder().id().key());
           prevs.add(null);
+          wordPrevs.add(null);
           continue;
         } else {
           throw new Codegen.Failure("jvmDirect: non-value let");
@@ -6709,6 +7962,7 @@ final class JvmDirectWorkerLowering {
         storeLocal(t);
         keys.add(b.binder().id().key());
         prevs.add(env.put(b.binder().id().key(), t));
+        wordPrevs.add(null);
       }
       try {
         if (tail) {
@@ -6723,8 +7977,217 @@ final class JvmDirectWorkerLowering {
           } else {
             env.put(keys.get(i), prevs.get(i));
           }
+          Codegen.Local wp = wordPrevs.get(i);
+          if (wp == null) {
+            isWordEnv.remove(keys.get(i));
+          } else {
+            isWordEnv.put(keys.get(i), wp);
+          }
         }
       }
+    }
+
+    /**
+     * W28F-3E: unbox a single-use {@code IS(w#)} word binding. Returns the
+     * unboxed word local when {@code b} binds {@code ConRhs(IS, [w])} with
+     * a word-lane payload whose every use is a word argument of an
+     * admitted {@code integerAdd}/{@code integerMul} call, else null (the
+     * caller emits the normal constructor). The payload evaluates exactly
+     * once here; every consumer reads the local.
+     */
+    Codegen.Local tryUnboxIsWord(Bind b, ConRhs cr, LetE l) throws Codegen.Failure {
+      if (!isIsWordCon(cr)) {
+        return null;
+      }
+      if (b.binder().reps() == null || b.binder().reps().size() != 1
+          || b.binder().reps().get(0).isVoid()) {
+        return null;
+      }
+      String key = b.binder().id().key();
+      if (!isOnlyBignumWordArg(key, l.binds(), b, l.body())) {
+        return null;
+      }
+      Arg w = cr.args().get(0);
+      Codegen.Local wLocal = tmp(Rep.INT);
+      if (w instanceof LitArg la) {
+        m.cb.ldc(litWord(la.lit()));
+      } else {
+        loadArg(w);
+      }
+      storeLocal(wLocal);
+      return wLocal;
+    }
+
+    /** W28F-3E: whether a {@code ConRhs} is the single-word {@code IS} box. */
+    boolean isIsWordCon(ConRhs cr) {
+      if (cr.args() == null || cr.args().size() != 1) {
+        return false;
+      }
+      boolean isName = "GHC.Internal.Bignum.Integer.IS".equals(cr.con().name())
+          || (cr.con().key() != null && cr.con().key().contains("\"name\":\"IS\""));
+      if (!isName) {
+        return false;
+      }
+      Arg w = cr.args().get(0);
+      if (w instanceof LitArg) {
+        return true;
+      }
+      if (w instanceof VarArg va) {
+        Codegen.Local loc = env.get(va.id().key());
+        return loc != null && !loc.ref();
+      }
+      return false;
+    }
+
+    /**
+     * W28F-3E: whether {@code key} (bound by {@code self} in this let)
+     * occurs at least once, is never shadowed, and every occurrence is a
+     * word-lane argument of an admitted {@code integerAdd}/{@code
+     * integerMul} call: never in a constructor, primop, scrutinee,
+     * function position, or nested closure.
+     */
+    boolean isOnlyBignumWordArg(String key, List<Bind> binds, Bind self, Expr body) {
+      int[] state = {0, 0};
+      for (Bind b : binds) {
+        if (b == self) {
+          continue;
+        }
+        if (!scanWordUses(b.binder().id().key(), key, state)) {
+          return false;
+        }
+        if (b.rhs() instanceof ConRhs cr) {
+          if (!scanWordArgs(cr.args(), false, key, state)) {
+            return false;
+          }
+        } else if (b.rhs() instanceof Closure cl) {
+          if (!scanWordClosure(cl, key, state)) {
+            return false;
+          }
+        }
+      }
+      if (!scanWordExpr(body, false, key, state)) {
+        return false;
+      }
+      return state[0] >= 1 && state[1] == 0;
+    }
+
+    /**
+     * W28F-3E: scan one argument list. Word-lane {@code integerAdd}/
+     * {@code integerMul} arguments count as uses ({@code state[0]}); any
+     * other occurrence poisons ({@code state[1]}). Nested closures always
+     * poison (the unboxed local has no {@code Con} there).
+     */
+    boolean scanWordArgs(List<Arg> args, boolean inAdmitted, String key, int[] state) {
+      if (args == null) {
+        return true;
+      }
+      for (Arg a : args) {
+        if (a instanceof VarArg v && v.id().key().equals(key)) {
+          if (inAdmitted) {
+            state[0]++;
+          } else {
+            state[1]++;
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    /** W28F-3E: scan a binder definition for shadowing of {@code key}. */
+    boolean scanWordUses(String binderKey, String key, int[] state) {
+      if (binderKey != null && binderKey.equals(key)) {
+        state[1]++;
+        return false;
+      }
+      return true;
+    }
+
+    /** W28F-3E: scan a nested closure (any reference poisons). */
+    boolean scanWordClosure(Closure cl, String key, int[] state) {
+      for (Binder a : cl.args()) {
+        if (!scanWordUses(a.id().key(), key, state)) {
+          return false;
+        }
+      }
+      for (Ident fi : cl.free()) {
+        if (fi.key().equals(key)) {
+          state[1]++;
+          return false;
+        }
+      }
+      return scanWordExpr(cl.body(), true, key, state);
+    }
+
+    /** W28F-3E: scope-aware use scan; {@code inClosure} poisons any hit. */
+    boolean scanWordExpr(Expr e, boolean inClosure, String key, int[] state) {
+      if (e instanceof App a) {
+        if (a.fun().key().equals(key)) {
+          state[1]++;
+          return false;
+        }
+        boolean admitted = !inClosure && isBignumWordCall(a);
+        return scanWordArgs(a.args(), admitted, key, state);
+      }
+      if (e instanceof ConE ce) {
+        return scanWordArgs(ce.args(), false, key, state);
+      }
+      if (e instanceof OpE o) {
+        return scanWordArgs(o.args(), false, key, state);
+      }
+      if (e instanceof CaseE ce) {
+        if (!scanWordExpr(ce.scrut(), inClosure, key, state)) {
+          return false;
+        }
+        if (!scanWordUses(ce.binder().id().key(), key, state)) {
+          return false;
+        }
+        for (Alt al : ce.alts()) {
+          for (Binder bd : al.binders()) {
+            if (!scanWordUses(bd.id().key(), key, state)) {
+              return false;
+            }
+          }
+          if (!scanWordExpr(al.rhs(), inClosure, key, state)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (e instanceof LetE le) {
+        for (Bind b : le.binds()) {
+          if (!scanWordUses(b.binder().id().key(), key, state)) {
+            return false;
+          }
+        }
+        for (Bind b : le.binds()) {
+          if (b.rhs() instanceof ConRhs cr) {
+            if (!scanWordArgs(cr.args(), false, key, state)) {
+              return false;
+            }
+          } else if (b.rhs() instanceof Closure cl) {
+            if (!scanWordClosure(cl, key, state)) {
+              return false;
+            }
+          }
+        }
+        return scanWordExpr(le.body(), inClosure, key, state);
+      }
+      if (e instanceof TickE te) {
+        return scanWordExpr(te.body(), inClosure, key, state);
+      }
+      return true;
+    }
+
+    /** W28F-3E: admitted word-fusion call shape (binary add/mul). */
+    boolean isBignumWordCall(App a) {
+      if (a.fun() == null || a.args() == null || a.args().size() != 2) {
+        return false;
+      }
+      if (!isBignumDirectCall(a.fun())) {
+        return false;
+      }
+      return "integerAdd".equals(a.fun().name()) || "integerMul".equals(a.fun().name());
     }
 
     void kase(CaseE c, boolean tail) throws Codegen.Failure {
@@ -6856,6 +8319,263 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W28F-3E: whether a lifted scrutinee expression is a guaranteed
+     * non-null {@code Con}: an admitted {@code BigNatOps} bignum-direct
+     * call (its own null check settled it) or a manifest non-state,
+     * non-tuple constructor. Such scrutinees skip the redundant {@code
+     * Thunk.unwrapWhnf} plus peek in default-only cases.
+     */
+    boolean isSettledConScrut(Expr scrut) {
+      if (scrut instanceof App app) {
+        return isBignumDirectCall(app.fun());
+      }
+      if (scrut instanceof ConE c) {
+        if (ctx.isTupleCon(c.con().key())) {
+          return false;
+        }
+        return !isStateCon(c.con().name());
+      }
+      return false;
+    }
+
+    /** W28F-3E: whether an application is an admitted 2-arg bignum call. */
+    boolean isAdmittedBignumApp(App app, String name) {
+      if (app == null || app.fun() == null || !name.equals(app.fun().name())) {
+        return false;
+      }
+      if (!isBignumDirectCall(app.fun())) {
+        return false;
+      }
+      return app.args() != null && app.args().size() == 2;
+    }
+
+    /**
+     * W28F-3E: fused {@code (a * b) + addend} over a default-only case.
+     * The scrutinee must be an admitted {@code integerMul} call binding
+     * {@code p}, and the default arm must add {@code p} once (directly in
+     * tail position, or as the scrutinee of a single-default lifted case
+     * whose body does not otherwise use {@code p}). The word lane fuses
+     * through {@code integerMulWordAddDirect} when exactly one product
+     * operand is unboxed (commutative, word first), else the reference
+     * lane uses {@code integerMulAddDirect}. Emits the call, its null
+     * check, and the arm continuation, returning true. The {@code aload},
+     * {@code loadLocal}, and {@code loadArg} prefix emits no branches or
+     * labels, and the null check pops before jumping to {@code
+     * thunkAbortLab}, so the abort stack stays empty like every other
+     * {@code bignumDirect} site.
+     */
+    boolean tryFusedMulAdd(CaseE c, boolean tail, Alt dflt) throws Codegen.Failure {
+      if (dflt.binders() != null && !dflt.binders().isEmpty()) {
+        return false;
+      }
+      if (!(c.scrut() instanceof App mulApp) || !isAdmittedBignumApp(mulApp, "integerMul")) {
+        return false;
+      }
+      String pKey = c.binder().id().key();
+      App addApp = null;
+      CaseE inner = null;
+      if (dflt.rhs() instanceof App add && isAdmittedBignumApp(add, "integerAdd")) {
+        addApp = add;
+      } else if (dflt.rhs() instanceof CaseE ic
+          && ic.alts() != null && ic.alts().size() == 1
+          && "default".equals(ic.alts().get(0).c())
+          && ic.alts().get(0).binders() != null
+          && ic.alts().get(0).binders().isEmpty()
+          && ic.scrut() instanceof App add && isAdmittedBignumApp(add, "integerAdd")) {
+        Rep innerRep = altRep(ic);
+        if (innerRep == null || !innerRep.isRef()) {
+          return false;
+        }
+        addApp = add;
+        inner = ic;
+      } else {
+        return false;
+      }
+      String a0 = varKeyOrNull(addApp.args().get(0));
+      String a1 = varKeyOrNull(addApp.args().get(1));
+      boolean lhsIsP = pKey.equals(a0);
+      boolean rhsIsP = pKey.equals(a1);
+      if (lhsIsP == rhsIsP) {
+        return false;
+      }
+      String addendKey = lhsIsP ? a1 : a0;
+      Arg addend = lhsIsP ? addApp.args().get(1) : addApp.args().get(0);
+      if (pKey.equals(addendKey) || isWordEnv.containsKey(addendKey)) {
+        return false;
+      }
+      if (inner != null) {
+        String innerBinder =
+            inner.binder() == null ? null : inner.binder().id().key();
+        if (innerBinder != null && !innerBinder.equals(pKey)
+            && occursFreeIn(inner.alts().get(0).rhs(), pKey, innerBinder)) {
+          return false;
+        }
+      }
+      String m0 = varKeyOrNull(mulApp.args().get(0));
+      String m1 = varKeyOrNull(mulApp.args().get(1));
+      Codegen.Local w0 = m0 == null ? null : isWordEnv.get(m0);
+      Codegen.Local w1 = m1 == null ? null : isWordEnv.get(m1);
+      if (w0 != null && w1 != null) {
+        return false;
+      }
+      m.cb.aload(1);
+      if (w0 == null && w1 == null) {
+        loadArg(mulApp.args().get(0));
+        loadArg(mulApp.args().get(1));
+        loadArg(addend);
+        m.cb.invokestatic(CD_BIGNATOPS, "integerMulAddDirect", MT_BIGNUM_MULADD);
+      } else if (w0 != null) {
+        loadLocal(w0);
+        loadArg(mulApp.args().get(1));
+        loadArg(addend);
+        m.cb.invokestatic(CD_BIGNATOPS, "integerMulWordAddDirect", MT_BIGNUM_MULWORDADD);
+      } else {
+        loadLocal(w1);
+        loadArg(mulApp.args().get(0));
+        loadArg(addend);
+        m.cb.invokestatic(CD_BIGNATOPS, "integerMulWordAddDirect", MT_BIGNUM_MULWORDADD);
+      }
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      refThunk();
+      m.cb.goto_(thunkAbortLab);
+      terminal();
+      bind("bignum-muladd", ok, branchLive);
+      if (inner == null) {
+        if (tail) {
+          returnRaw();
+        }
+        return true;
+      }
+      Codegen.Local t = tmp(Rep.LIFTED);
+      storeLocal(t);
+      Label end = m.cb.newLabel();
+      final CaseE innerFin = inner;
+      final boolean tailFin = tail;
+      try {
+        Codegen.Local fin = t;
+        scoped(innerFin.binder().id().key(), fin, () -> {
+          if (tailFin) {
+            tail(innerFin.alts().get(0).rhs());
+          } else {
+            value(innerFin.alts().get(0).rhs());
+          }
+        });
+      } catch (DeadCode d) {
+        depthProven = false;
+      }
+      boolean joinLive = live;
+      if (!tail && live) {
+        m.cb.goto_(end);
+        terminal();
+      }
+      bindJoin("ref-end-muladd", end, joinLive);
+      return true;
+    }
+
+    /**
+     * W28F-3E: whether {@code key} occurs free in {@code e} outside the
+     * shadow of {@code shadow} (a single shadowing binder key).
+     */
+    boolean occursFreeIn(Expr e, String key, String shadow) {
+      Set<String> bound = new HashSet<>();
+      if (shadow != null) {
+        bound.add(shadow);
+      }
+      return occursFreeExpr(e, key, bound);
+    }
+
+    /** W28F-3E: scope-aware free occurrence check for one key. */
+    boolean occursFreeExpr(Expr e, String key, Set<String> bound) {
+      if (e instanceof App a) {
+        if (!bound.contains(a.fun().key()) && a.fun().key().equals(key)) {
+          return true;
+        }
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v && !bound.contains(v.id().key())
+              && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof ConE ce) {
+        for (Arg arg : ce.args()) {
+          if (arg instanceof VarArg v && !bound.contains(v.id().key())
+              && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof OpE o) {
+        for (Arg arg : o.args()) {
+          if (arg instanceof VarArg v && !bound.contains(v.id().key())
+              && v.id().key().equals(key)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof CaseE ce) {
+        if (occursFreeExpr(ce.scrut(), key, bound)) {
+          return true;
+        }
+        Set<String> inner = new HashSet<>(bound);
+        inner.add(ce.binder().id().key());
+        for (Alt al : ce.alts()) {
+          Set<String> alt = new HashSet<>(inner);
+          for (Binder b : al.binders()) {
+            alt.add(b.id().key());
+          }
+          if (occursFreeExpr(al.rhs(), key, alt)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE le) {
+        Set<String> rhsScope = new HashSet<>(bound);
+        if (le.rec()) {
+          for (Bind b : le.binds()) {
+            rhsScope.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : le.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            Set<String> inner = new HashSet<>(rhsScope);
+            for (Binder a : cl.args()) {
+              inner.add(a.id().key());
+            }
+            for (Ident fi : cl.free()) {
+              if (!inner.contains(fi.key()) && fi.key().equals(key)) {
+                return true;
+              }
+            }
+            if (occursFreeExpr(cl.body(), key, inner)) {
+              return true;
+            }
+          }
+        }
+        Set<String> bodyScope = new HashSet<>(bound);
+        for (Bind b : le.binds()) {
+          bodyScope.add(b.binder().id().key());
+        }
+        return occursFreeExpr(le.body(), key, bodyScope);
+      }
+      if (e instanceof TickE te) {
+        return occursFreeExpr(te.body(), key, bound);
+      }
+      if (e instanceof LitE) {
+        return false;
+      }
+      return false;
+    }
+
+    /**
      * W24: case over a lifted scrutinee. The scrutinee is peeked with
      * {@code Thunk.unwrapWhnf} (single acquire): an unevaluated thunk
      * bails out to the eager machine (which forces it through the update
@@ -6877,6 +8597,13 @@ final class JvmDirectWorkerLowering {
           throw new Codegen.Failure("jvmDirect: bad data alternative");
         }
       }
+      // W28F-3E: fused (a * b) + addend over a default-only case whose
+      // scrutinee is an admitted integerMul call and whose arm adds the
+      // bound product once. Zero intermediate ByteArray/Con for the
+      // product on the common paths (see BigNatOps MulAdd helpers).
+      if (datas.isEmpty() && dflt != null && tryFusedMulAdd(c, tail, dflt)) {
+        return;
+      }
       // W24x: a bare loop-local scrutinee ({@code case xs of} over a
       // reference formal or field) loads directly so the single peek below
       // settles it. Routing through value() would peek twice: value() emits
@@ -6893,8 +8620,16 @@ final class JvmDirectWorkerLowering {
       } else {
         value(c.scrut());
       }
-      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
-      peekOrAbort();
+      // W28F-3E: a guaranteed non-null Con scrutinee (an admitted
+      // bignum-direct call, which null-checks itself, or a manifest
+      // non-state, non-tuple constructor) skips the redundant unwrapWhnf
+      // plus peek: the value on the stack is already settled WHNF.
+      if (datas.isEmpty() && isSettledConScrut(c.scrut())) {
+        // Skip the peek; fall through to the t binding below.
+      } else {
+        m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+        peekOrAbort();
+      }
       // W24c: capture dispatch liveness after the scrutinee (the analysis
       // refuses scrutinee deopts, so the dispatch below is live exactly
       // when the scrutinee point was).

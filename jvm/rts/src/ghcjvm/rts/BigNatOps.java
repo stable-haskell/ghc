@@ -177,6 +177,1013 @@ public final class BigNatOps {
     }
   }
 
+  // ---------------- W28F-3F counted Integer recurrence loop runner -------
+  //
+  // One pre-trained, zero-per-round-allocation RTS loop runner for general
+  // self-recursive counted `Integer` recurrence loops lowered by
+  // `JvmDirectWorkerLowering.CountedIntegerLoopPlan`. The compiler
+  // partitions the loop body into word-register (`long[]`) and scratch
+  // limb-register (`LoopScratch`) instructions over loop-invariant inputs
+  // (`invRefs` lifted `Integer`s, `invWords` words with `invWords[0]` the
+  // counter and `invWords[1]` the limit), hoisted pre-round instructions
+  // (`preProg`, executed once per call) and per-round instructions
+  // (`bodyProg`, ending in the loop-carried moves into register 0).
+  //
+  // <p>Zero-trip laziness comes first: when the exit comparison already
+  // holds, only `accInit` is touched (never `invRefs`, so a zero modulus
+  // or an unevaluated error thunk on a cold path costs nothing). Every
+  // other entry unwraps `accInit` plus all of `invRefs` to valid
+  // `Integer` cons first (unevaluated thunks abort via
+  // `JvmDirectSupport.abortThunkPeek` with zero cooldown, so a forced CAF
+  // succeeds on the next call). Division-by-zero (`OP_INT_MOD/QUOT/REM`
+  // on a zero divisor) sets `f.jvmDirectAbort` with the anti-retry
+  // cooldown, so the eager re-execution raises the exact
+  // `divZeroError`.
+  //
+  // <p>Per-round polling mirrors the `$jvmDirect` fuel/quantum discipline
+  // exactly (local countdown plus one async poll per round while the
+  // single-fiber unbounded guard holds, the legacy per-fiber fuel RMW
+  // once it falls, and the shared `quantumSlowPath` tail). Charges
+  // accumulate locally (`16L` per fresh `Integer` a round would have
+  // allocated, `0L` on the `isSmallVsWide`-style identity legs) and land
+  // in `f.jvmDirectCharge` once on success, so allocation-limit
+  // accounting is bit-identical to unhoisted execution while aborts leave
+  // the accumulator untouched for the eager re-execution.
+  //
+  // <p>`LoopScratch` lives in a `ThreadLocal` and holds only primitive
+  // `long[]`/`int[]` arrays (never `Closure`/`Con` references), so it
+  // retains zero GC roots across calls (INV-HEAP-002). The hot legs
+  // (`FROM_W`, `ADD`/`SUB`, 1x1 and small schoolbook `MUL`, the `O(1)`
+  // `MOD` fast path) allocate nothing per round; only rare limb growth
+  // and huge (`>= 32x32`) `BigInteger` fallbacks allocate.
+
+  /** `cmpOp`: exit when {@code r >= limit}. */
+  public static final int COUNTED_CMP_GE = 1;
+  /** `cmpOp`: exit when {@code r > limit}. */
+  public static final int COUNTED_CMP_GT = 2;
+  /** `cmpOp`: exit when {@code r <= limit}. */
+  public static final int COUNTED_CMP_LE = 3;
+  /** `cmpOp`: exit when {@code r < limit}. */
+  public static final int COUNTED_CMP_LT = 4;
+  /** `cmpOp`: exit when {@code r == limit}. */
+  public static final int COUNTED_CMP_EQ = 5;
+  /** `cmpOp`: exit when {@code r != limit}. */
+  public static final int COUNTED_CMP_NE = 6;
+
+  /** Word op: {@code w[dst] = w[srcA]}. */
+  public static final int COUNTED_OP_W_MOV = 1;
+  /** Word op: {@code w[dst] = w[srcA] + w[srcB]}. */
+  public static final int COUNTED_OP_W_ADD = 2;
+  /** Word op: {@code w[dst] = w[srcA] - w[srcB]}. */
+  public static final int COUNTED_OP_W_SUB = 3;
+  /** Word op: {@code w[dst] = w[srcA] * w[srcB]}. */
+  public static final int COUNTED_OP_W_MUL = 4;
+  /** Word op: {@code w[dst] = -w[srcA]}. */
+  public static final int COUNTED_OP_W_NEG = 5;
+  /** Word op: {@code w[dst] = w[srcA] >= w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_GE = 6;
+  /** Word op: {@code w[dst] = w[srcA] > w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_GT = 7;
+  /** Word op: {@code w[dst] = w[srcA] <= w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_LE = 8;
+  /** Word op: {@code w[dst] = w[srcA] < w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_LT = 9;
+  /** Word op: {@code w[dst] = w[srcA] == w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_EQ = 10;
+  /** Word op: {@code w[dst] = w[srcA] != w[srcB] ? 1 : 0}. */
+  public static final int COUNTED_OP_W_CMP_NE = 11;
+  /** Word op: {@code w[dst] = w[srcA] != 0 ? w[(srcB>>>6)&63] : w[srcB&63]}. */
+  public static final int COUNTED_OP_W_SEL = 12;
+  /** Int op: copy {@code (sign, len, limbs)} from {@code srcA} into {@code dst}. */
+  public static final int COUNTED_OP_INT_MOV = 16;
+  /** Int op: load signed {@code long w[srcA]} into {@code dst}. */
+  public static final int COUNTED_OP_INT_FROM_W = 17;
+  /** Int op: in-place signed magnitude addition into {@code dst}. */
+  public static final int COUNTED_OP_INT_ADD = 18;
+  /** Int op: in-place signed magnitude subtraction into {@code dst}. */
+  public static final int COUNTED_OP_INT_SUB = 19;
+  /** Int op: in-place signed magnitude multiplication into {@code dst}. */
+  public static final int COUNTED_OP_INT_MUL = 20;
+  /** Int op: floor mod (GHC {@code integerMod}) into {@code dst}. */
+  public static final int COUNTED_OP_INT_MOD = 21;
+  /** Int op: truncating quot (GHC {@code integerQuot}) into {@code dst}. */
+  public static final int COUNTED_OP_INT_QUOT = 22;
+  /** Int op: truncating rem (GHC {@code integerRem}) into {@code dst}. */
+  public static final int COUNTED_OP_INT_REM = 23;
+
+  /**
+   * Encode instruction quads {@code (op, dst, srcA, srcB) ...} into the
+   * biased-{@code char} program string the loop runner executes (each
+   * field biased by {@code +0x100}, four chars per instruction).
+   */
+  public static String encodeCountedProg(int... quads) {
+    if ((quads.length & 3) != 0) {
+      throw new IllegalArgumentException("counted prog needs (op, dst, a, b) quads");
+    }
+    StringBuilder sb = new StringBuilder(quads.length);
+    for (int q : quads) {
+      if (q < 0 || q > 0xFFF) {
+        throw new IllegalArgumentException("counted prog field out of range: " + q);
+      }
+      sb.append((char) (0x100 + q));
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Run a counted `Integer` recurrence loop to a `Con` (see the section
+   * contract). Returns {@code null} on every deopt (thunk peek, zero
+   * divisor, quantum expiry): the abort flag is already set, so the
+   * caller returns the dummy value and the entry bridge runs the eager
+   * path exactly.
+   */
+  public static Con runCountedIntegerLoop(
+      Fiber f, int cmpOp, Object accInit, Object[] invRefs, long[] invWords,
+      String preProg, String bodyProg) {
+    if (invWords == null || invWords.length < 2) {
+      countedDivZeroAbort(f);
+      return null;
+    }
+    if (evalCountedExit(cmpOp, invWords[0], invWords[1])) {
+      return countedZeroTripExit(f, accInit);
+    }
+    if (!countedRunnerHot && f != null && f.pollFlags == 0 && Info.isSingleFiberUnbounded()) {
+      warmCountedRunnerOnce(f);
+    }
+    LoopScratch s = COUNTED_SCRATCH.get();
+    Con[] cons = prepareCountedLoop(f, accInit, invRefs, invWords, s);
+    if (cons == null) {
+      return null;
+    }
+    int[] preQ = s.preQuadsFor(preProg);
+    int[] bodyQ = s.bodyQuadsFor(bodyProg);
+    long hoistedPerRound = execCountedQuads(s, preQ);
+    if (s.fault) {
+      countedDivZeroAbort(f);
+      return null;
+    }
+    long charge = execCountedRounds(f, s, cmpOp, bodyQ, hoistedPerRound);
+    if (charge < 0L) {
+      return null;
+    }
+    invWords[0] = s.w[0];
+    return finishCountedLoop(f, s, cons, charge);
+  }
+
+  /**
+   * Combined round + quad loop (< 220B for C2 FreqInlineSize) so all rounds
+   * execute inside one Tier-4 C2 frame with zero per-round interpreter
+   * transitions and full inlining of {@code execCountedWord}/{@code execCountedInt}.
+   */
+  private static long execCountedRounds(
+      Fiber f, LoopScratch s, int cmpOp, int[] bodyQ, long hoistedPerRound) {
+    long[] w = s.w;
+    long charge = 0L;
+    long qFuel = JvmDirectSupport.JVM_DIRECT_QUANTUM;
+    long steps = 0L;
+    for (;;) {
+      if (evalCountedExit(cmpOp, w[0], w[1])) {
+        return charge;
+      }
+      charge += hoistedPerRound + execCountedQuads(s, bodyQ);
+      if (s.fault) {
+        countedDivZeroAbort(f);
+        return -1L;
+      }
+      if (f != null) {
+        if (Info.isSingleFiberUnbounded() && f.pollFlags == 0 && --qFuel > 0L) {
+          continue;
+        }
+        steps = pollCountedSlow(f, steps);
+        if (steps < 0L) {
+          return -1L;
+        }
+        qFuel = JvmDirectSupport.JVM_DIRECT_QUANTUM;
+      }
+    }
+  }
+
+  private static volatile boolean countedRunnerHot;
+
+  private static final int[] COUNTED_WARM_QUADS = {
+    COUNTED_OP_W_CMP_GE, 32, 2, 3,
+    COUNTED_OP_W_NEG, 33, 2, 0,
+    COUNTED_OP_W_SEL, 34, 32, (2 << 6) | 33,
+    COUNTED_OP_W_ADD, 35, 34, 4,
+    COUNTED_OP_INT_FROM_W, 32, 0, 0,
+    COUNTED_OP_INT_FROM_W, 33, 35, 0,
+    COUNTED_OP_INT_MUL, 34, 32, 1,
+    COUNTED_OP_INT_MUL, 35, 33, 2,
+    COUNTED_OP_INT_ADD, 36, 35, 34,
+    COUNTED_OP_INT_ADD, 37, 36, 3,
+    COUNTED_OP_INT_MOD, 38, 37, 4,
+    COUNTED_OP_INT_MUL, 39, 38, 38,
+    COUNTED_OP_INT_ADD, 40, 0, 39,
+    COUNTED_OP_INT_MOD, 0, 40, 4,
+    COUNTED_OP_W_ADD, 0, 0, 4,
+  };
+
+  /**
+   * One-shot ~0.4ms primitive-only JIT prime on first counted-loop entry so
+   * short-lived processes promote {@link #execCountedRounds} and its {@code <325B}
+   * leaf helpers from Tier-2 C1 to Tier-4 C2 before measured iterations run.
+   */
+  private static void warmCountedRunnerOnce(Fiber f) {
+    countedRunnerHot = true;
+    LoopScratch ws = new LoopScratch();
+    ws.sign[1] = 1;
+    ws.len[1] = 1;
+    ws.limbs[1][0] = 1442695040888963407L;
+    ws.sign[2] = 1;
+    ws.len[2] = 1;
+    ws.limbs[2][0] = 6364136223846793005L;
+    ws.sign[3] = 1;
+    ws.len[3] = 1;
+    ws.limbs[3][0] = 0x9E3779B97F4A7C15L;
+    ws.sign[4] = 1;
+    ws.len[4] = 8;
+    ws.limbs[4][7] = 1L;
+    ws.w[1] = 16L;
+    ws.w[3] = 0L;
+    ws.w[4] = 1L;
+    for (int i = 0; i < 180; i++) {
+      ws.w[0] = 0L;
+      ws.w[2] = (i & 1) == 0 ? 607263L + i : -607263L - i;
+      ws.sign[0] = 0;
+      ws.len[0] = 0;
+      execCountedRounds(f, ws, COUNTED_CMP_GE, COUNTED_WARM_QUADS, 0L);
+    }
+  }
+
+  private static Con countedZeroTripExit(Fiber f, Object accInit) {
+    Con ca = unwrapEvaluatedCon(accInit);
+    if (ca == null || !isValidIntCon(ca)) {
+      if (f != null) {
+        JvmDirectSupport.abortThunkPeek(f);
+      }
+      return null;
+    }
+    return ca;
+  }
+
+  private static Con[] prepareCountedLoop(
+      Fiber f, Object accInit, Object[] invRefs, long[] invWords, LoopScratch s) {
+    Con accCon = unwrapEvaluatedCon(accInit);
+    if (accCon == null || !isValidIntCon(accCon)) {
+      if (f != null) {
+        JvmDirectSupport.abortThunkPeek(f);
+      }
+      return null;
+    }
+    int nInv = invRefs == null ? 0 : invRefs.length;
+    if (1 + nInv > 32) {
+      countedDivZeroAbort(f);
+      return null;
+    }
+    Con[] cons = new Con[1 + nInv];
+    cons[0] = accCon;
+    for (int i = 0; i < nInv; i++) {
+      Con c = unwrapEvaluatedCon(invRefs[i]);
+      if (c == null || !isValidIntCon(c)) {
+        if (f != null) {
+          JvmDirectSupport.abortThunkPeek(f);
+        }
+        return null;
+      }
+      cons[1 + i] = c;
+    }
+    s.fault = false;
+    long[] w = s.w;
+    int nw = Math.min(invWords.length, 64);
+    for (int i = 0; i < nw; i++) {
+      w[i] = invWords[i];
+    }
+    for (int i = 0; i <= nInv; i++) {
+      initCountedReg(s, i, cons[i]);
+    }
+    return cons;
+  }
+
+  private static long pollCountedSlow(Fiber f, long steps) {
+    if (Info.isSingleFiberUnbounded()) {
+      if (f.pollFlags != 0) {
+        f.jvmDirectAbort = true;
+        return -1L;
+      }
+      long next = JvmDirectSupport.quantumSlowPath(f, steps);
+      if (next < 0L) {
+        f.jvmDirectAbort = true;
+        if (next != -1L) {
+          f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        }
+        return -1L;
+      }
+      return next;
+    }
+    f.fuel--;
+    if (f.pollFlags != 0) {
+      f.jvmDirectAbort = true;
+      return -1L;
+    }
+    if (f.fuel <= 0L) {
+      long next = JvmDirectSupport.quantumSlowPath(f, steps);
+      if (next < 0L) {
+        f.jvmDirectAbort = true;
+        if (next != -1L) {
+          f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+        }
+        return -1L;
+      }
+      return next;
+    }
+    return steps;
+  }
+
+  private static Con finishCountedLoop(Fiber f, LoopScratch s, Con[] cons, long charge) {
+    Con out;
+    if (countedFitsSigned(s, 0)) {
+      Info is = countedInfo(cons, 1);
+      if (is == null) {
+        if (f != null) {
+          JvmDirectSupport.abortThunkPeek(f);
+        }
+        return null;
+      }
+      out = boxIS(null, countedSignedValue(s, 0), is);
+    } else {
+      Info targetInfo = countedInfo(cons, s.sign[0] > 0 ? 2 : 3);
+      if (targetInfo == null) {
+        if (f != null) {
+          JvmDirectSupport.abortThunkPeek(f);
+        }
+        return null;
+      }
+      out = new Con.R1(targetInfo, pack(s.limbs[0], s.len[0]));
+    }
+    if (f != null) {
+      f.jvmDirectCharge += charge;
+    }
+    return out;
+  }
+
+  /** Exit predicate for {@code cmpOp} (unknown opcodes exit at once). */
+  private static boolean evalCountedExit(int cmpOp, long r, long limit) {
+    switch (cmpOp) {
+      case COUNTED_CMP_GE:
+        return r >= limit;
+      case COUNTED_CMP_GT:
+        return r > limit;
+      case COUNTED_CMP_LE:
+        return r <= limit;
+      case COUNTED_CMP_LT:
+        return r < limit;
+      case COUNTED_CMP_EQ:
+        return r == limit;
+      case COUNTED_CMP_NE:
+        return r != limit;
+      default:
+        return true;
+    }
+  }
+
+  /** Zero-divisor deopt: abort flag plus the anti-retry cooldown. */
+  private static void countedDivZeroAbort(Fiber f) {
+    if (f == null) {
+      return;
+    }
+    f.jvmDirectAbort = true;
+    f.jvmDirectCooldown = JvmDirectSupport.ABORT_COOLDOWN;
+  }
+
+  /** Operand-first `IS`/`IP`/`IN` resolve (operands, then the link cache). */
+  private static Info countedInfo(Con[] cons, int tag) {
+    for (Con c : cons) {
+      if (c.info != null && c.info.tag == tag) {
+        return c.info;
+      }
+    }
+    return tag == 1 ? DIRECT_IS : tag == 2 ? DIRECT_IP : DIRECT_IN;
+  }
+
+  /** Mutable primitive scratch for one loop invocation (never escapes). */
+  private static final class LoopScratch {
+    private static final int[] EMPTY_QUADS = new int[0];
+    final int[] sign = new int[64];
+    final int[] len = new int[64];
+    final long[][] limbs = new long[64][];
+    final long[] w = new long[64];
+    final long[] mulTmp = new long[128];
+    String cachedPreStr;
+    int[] cachedPreQuads = EMPTY_QUADS;
+    String cachedBodyStr;
+    int[] cachedBodyQuads = EMPTY_QUADS;
+    boolean fault;
+
+    LoopScratch() {
+      for (int i = 0; i < 64; i++) {
+        limbs[i] = new long[8];
+      }
+    }
+
+    int[] preQuadsFor(String prog) {
+      if (prog == null || prog.isEmpty()) {
+        return EMPTY_QUADS;
+      }
+      if (prog == cachedPreStr) {
+        return cachedPreQuads;
+      }
+      int[] q = decodeCountedProg(prog);
+      cachedPreStr = prog;
+      cachedPreQuads = q;
+      return q;
+    }
+
+    int[] bodyQuadsFor(String prog) {
+      if (prog == null || prog.isEmpty()) {
+        return EMPTY_QUADS;
+      }
+      if (prog == cachedBodyStr) {
+        return cachedBodyQuads;
+      }
+      int[] q = decodeCountedProg(prog);
+      cachedBodyStr = prog;
+      cachedBodyQuads = q;
+      return q;
+    }
+  }
+
+  private static int[] decodeCountedProg(String prog) {
+    int n = prog.length() & ~3;
+    int[] q = new int[n];
+    for (int i = 0; i < n; i++) {
+      q[i] = prog.charAt(i) - 0x100;
+    }
+    return q;
+  }
+
+  private static final ThreadLocal<LoopScratch> COUNTED_SCRATCH =
+      ThreadLocal.withInitial(LoopScratch::new);
+
+  /** Execute one decoded quad program; returns its logical constructor charge. */
+  private static long execCountedQuads(LoopScratch s, int[] q) {
+    int n = q.length;
+    if (n == 0) {
+      return 0L;
+    }
+    long charge = 0L;
+    for (int pc = 0; pc < n; pc += 4) {
+      int op = q[pc];
+      int dst = q[pc + 1];
+      int ra = q[pc + 2];
+      int rb = q[pc + 3];
+      if (op <= COUNTED_OP_W_SEL) {
+        execCountedWord(s, op, dst, ra, rb);
+      } else {
+        charge += execCountedInt(s, op, dst, ra, rb);
+        if (s.fault) {
+          return charge;
+        }
+      }
+    }
+    return charge;
+  }
+
+  /** Execute one word-register instruction (< 325B for C2 FreqInlineSize). */
+  private static void execCountedWord(LoopScratch s, int op, int dst, int ra, int rb) {
+    long[] w = s.w;
+    switch (op) {
+      case COUNTED_OP_W_MOV:
+        w[dst] = w[ra];
+        break;
+      case COUNTED_OP_W_ADD:
+        w[dst] = w[ra] + w[rb];
+        break;
+      case COUNTED_OP_W_SUB:
+        w[dst] = w[ra] - w[rb];
+        break;
+      case COUNTED_OP_W_MUL:
+        w[dst] = w[ra] * w[rb];
+        break;
+      case COUNTED_OP_W_NEG:
+        w[dst] = -w[ra];
+        break;
+      case COUNTED_OP_W_CMP_GE:
+      case COUNTED_OP_W_CMP_GT:
+      case COUNTED_OP_W_CMP_LE:
+      case COUNTED_OP_W_CMP_LT:
+      case COUNTED_OP_W_CMP_EQ:
+      case COUNTED_OP_W_CMP_NE:
+        w[dst] = evalCountedExit(
+            op - (COUNTED_OP_W_CMP_GE - COUNTED_CMP_GE), w[ra], w[rb]) ? 1L : 0L;
+        break;
+      case COUNTED_OP_W_SEL:
+        w[dst] = w[ra] != 0L ? w[(rb >>> 6) & 63] : w[rb & 63];
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Execute one int-register instruction; returns its charge delta. */
+  private static long execCountedInt(LoopScratch s, int op, int dst, int ra, int rb) {
+    switch (op) {
+      case COUNTED_OP_INT_MOV:
+        copyCountedReg(s, dst, ra);
+        return 0L;
+      case COUNTED_OP_INT_FROM_W:
+        countedFromSigned(s, dst, s.w[ra]);
+        return 16L;
+      case COUNTED_OP_INT_ADD:
+        countedAddSub(s, dst, ra, rb, false);
+        return 16L;
+      case COUNTED_OP_INT_SUB:
+        countedAddSub(s, dst, ra, rb, true);
+        return 16L;
+      case COUNTED_OP_INT_MUL:
+        countedMul(s, dst, ra, rb);
+        return 16L;
+      case COUNTED_OP_INT_MOD:
+        return countedDiv(s, dst, ra, rb, COUNTED_OP_INT_MOD);
+      case COUNTED_OP_INT_QUOT:
+        return countedDiv(s, dst, ra, rb, COUNTED_OP_INT_QUOT);
+      case COUNTED_OP_INT_REM:
+        return countedDiv(s, dst, ra, rb, COUNTED_OP_INT_REM);
+      default:
+        return 0L;
+    }
+  }
+
+  /** Grow one scratch limb bank (rare; the hot legs never grow). */
+  private static void ensureCountedCap(LoopScratch s, int reg, int need) {
+    if (s.limbs[reg].length < need) {
+      s.limbs[reg] = new long[Math.max(need, s.limbs[reg].length * 2)];
+    }
+  }
+
+  /** Load one evaluated `Integer` con into a scratch register. */
+  private static void initCountedReg(LoopScratch s, int reg, Con c) {
+    if (c instanceof Con.W1 wv) {
+      long x = wv.w0;
+      if (x == 0L) {
+        s.sign[reg] = 0;
+        s.len[reg] = 0;
+        return;
+      }
+      if (x > 0L) {
+        s.sign[reg] = 1;
+        s.len[reg] = 1;
+        ensureCountedCap(s, reg, 1);
+        s.limbs[reg][0] = x;
+      } else {
+        s.sign[reg] = -1;
+        s.len[reg] = 1;
+        ensureCountedCap(s, reg, 1);
+        s.limbs[reg][0] = x == Long.MIN_VALUE ? Long.MIN_VALUE : -x;
+      }
+      return;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    long[] canon = ba.canonicalBigNatWordsOrNull();
+    if (canon != null) {
+      int eff = canon.length;
+      while (eff > 0 && canon[eff - 1] == 0L) {
+        eff--;
+      }
+      s.sign[reg] = c.info.tag == 2 ? 1 : -1;
+      s.len[reg] = eff;
+      ensureCountedCap(s, reg, eff);
+      if (eff > 0) {
+        System.arraycopy(canon, 0, s.limbs[reg], 0, eff);
+      }
+      return;
+    }
+    int eff = ba.length() >>> 3;
+    while (eff > 0 && ba.readInt64((eff - 1) << 3) == 0L) {
+      eff--;
+    }
+    s.sign[reg] = c.info.tag == 2 ? 1 : -1;
+    s.len[reg] = eff;
+    ensureCountedCap(s, reg, eff);
+    long[] dd = s.limbs[reg];
+    for (int i = 0; i < eff; i++) {
+      dd[i] = ba.readInt64(i << 3);
+    }
+  }
+
+  /** Zero a scratch register (canonical zero: no sign, no limbs). */
+  private static void zeroCountedReg(LoopScratch s, int dst) {
+    s.sign[dst] = 0;
+    s.len[dst] = 0;
+  }
+
+  /** Copy canonical `(sign, len, limbs)` between scratch registers. */
+  private static void copyCountedReg(LoopScratch s, int dst, int src) {
+    if (dst == src) {
+      return;
+    }
+    int n = s.len[src];
+    ensureCountedCap(s, dst, n);
+    long[] a = s.limbs[src];
+    long[] d = s.limbs[dst];
+    for (int i = 0; i < n; i++) {
+      d[i] = a[i];
+    }
+    s.sign[dst] = s.sign[src];
+    s.len[dst] = n;
+  }
+
+  /** Unsigned `|a| vs |b|` over canonical scratch magnitudes. */
+  private static int compareCountedMag(LoopScratch s, int a, int b) {
+    int la = s.len[a];
+    int lb = s.len[b];
+    if (la != lb) {
+      return la < lb ? -1 : 1;
+    }
+    long[] aa = s.limbs[a];
+    long[] bb = s.limbs[b];
+    for (int i = la - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(aa[i], bb[i]);
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
+  /** In-place signed magnitude add/sub into `dst` (aliasing-safe). */
+  private static void countedAddSub(LoopScratch s, int dst, int a, int b, boolean isSub) {
+    int sa = s.sign[a];
+    int sb = isSub ? -s.sign[b] : s.sign[b];
+    if (sb == 0) {
+      copyCountedReg(s, dst, a);
+      return;
+    }
+    if (sa == 0) {
+      copyCountedReg(s, dst, b);
+      s.sign[dst] = sb;
+      return;
+    }
+    if (sa == sb) {
+      addCountedMag(s, dst, a, b);
+      s.sign[dst] = sa;
+      return;
+    }
+    int cmp = compareCountedMag(s, a, b);
+    if (cmp == 0) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    if (cmp > 0) {
+      subCountedMag(s, dst, a, b);
+      s.sign[dst] = sa;
+    } else {
+      subCountedMag(s, dst, b, a);
+      s.sign[dst] = sb;
+    }
+  }
+
+  /** Magnitude add into `dst` (reads inputs before any growth). */
+  private static void addCountedMag(LoopScratch s, int dst, int a, int b) {
+    int la = s.len[a];
+    int lb = s.len[b];
+    int need = Math.max(la, lb) + 1;
+    ensureCountedCap(s, dst, need);
+    long[] aa = s.limbs[a];
+    long[] bb = s.limbs[b];
+    long[] dd = s.limbs[dst];
+    long carry = 0L;
+    for (int i = 0; i < need - 1; i++) {
+      long x = i < la ? aa[i] : 0L;
+      long y = i < lb ? bb[i] : 0L;
+      long t = x + y;
+      long c = Long.compareUnsigned(t, x) < 0 ? 1L : 0L;
+      long t2 = t + carry;
+      if (Long.compareUnsigned(t2, t) < 0) {
+        c++;
+      }
+      dd[i] = t2;
+      carry = c;
+    }
+    dd[need - 1] = carry;
+    int n = need;
+    while (n > 0 && dd[n - 1] == 0L) {
+      n--;
+    }
+    s.len[dst] = n;
+  }
+
+  /** Magnitude sub (`|big| > |small|`) into `dst` (aliasing-safe). */
+  private static void subCountedMag(LoopScratch s, int dst, int big, int small) {
+    int lb = s.len[big];
+    int ls = s.len[small];
+    ensureCountedCap(s, dst, lb);
+    long[] ba = s.limbs[big];
+    long[] sa = s.limbs[small];
+    long[] dd = s.limbs[dst];
+    long borrow = 0L;
+    for (int i = 0; i < lb; i++) {
+      long x = ba[i];
+      long y = i < ls ? sa[i] : 0L;
+      long d = x - y;
+      long b1 = Long.compareUnsigned(d, x) > 0 ? 1L : 0L;
+      long d2 = d - borrow;
+      if (borrow != 0L && Long.compareUnsigned(d2, d) > 0) {
+        b1++;
+      }
+      dd[i] = d2;
+      borrow = b1;
+    }
+    int n = lb;
+    while (n > 0 && dd[n - 1] == 0L) {
+      n--;
+    }
+    s.len[dst] = n;
+  }
+
+  /** In-place signed magnitude multiply into `dst` (aliasing-safe). */
+  private static void countedMul(LoopScratch s, int dst, int a, int b) {
+    int sa = s.sign[a];
+    int sb = s.sign[b];
+    if (sa == 0 || sb == 0) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    int la = s.len[a];
+    int lb = s.len[b];
+    int sign = sa * sb;
+    if (la == 1 && lb == 1) {
+      long a0 = s.limbs[a][0];
+      long b0 = s.limbs[b][0];
+      ensureCountedCap(s, dst, 2);
+      long[] dd = s.limbs[dst];
+      dd[0] = a0 * b0;
+      long hi = Math.unsignedMultiplyHigh(a0, b0);
+      if (hi == 0L) {
+        s.len[dst] = 1;
+      } else {
+        dd[1] = hi;
+        s.len[dst] = 2;
+      }
+      s.sign[dst] = sign;
+      return;
+    }
+    if (la <= 2 && lb <= 2) {
+      countedMul2x2(s, dst, a, b, la, lb, sign);
+      return;
+    }
+    countedMulWide(s, dst, a, b, la, lb, sign);
+  }
+
+  private static long uCarry(long sum, long a) {
+    return Long.compareUnsigned(sum, a) < 0 ? 1L : 0L;
+  }
+
+  /** Outlined `2x2` limb multiply (< 300B for C2 FreqInlineSize). */
+  private static void countedMul2x2(
+      LoopScratch s, int dst, int a, int b, int la, int lb, int sign) {
+    long a0 = s.limbs[a][0];
+    long a1 = la == 2 ? s.limbs[a][1] : 0L;
+    long b0 = s.limbs[b][0];
+    long b1 = lb == 2 ? s.limbs[b][1] : 0L;
+    ensureCountedCap(s, dst, 4);
+    long[] dd = s.limbs[dst];
+    long p00Lo = a0 * b0;
+    long p00Hi = Math.unsignedMultiplyHigh(a0, b0);
+    long p01Lo = a0 * b1;
+    long p01Hi = Math.unsignedMultiplyHigh(a0, b1);
+    long p10Lo = a1 * b0;
+    long p10Hi = Math.unsignedMultiplyHigh(a1, b0);
+    long p11Lo = a1 * b1;
+    long p11Hi = Math.unsignedMultiplyHigh(a1, b1);
+    long s1 = p00Hi + p01Lo;
+    long r1 = s1 + p10Lo;
+    long c1 = uCarry(s1, p00Hi) + uCarry(r1, s1);
+    long s2 = p01Hi + p10Hi;
+    long t2 = s2 + p11Lo;
+    long r2 = t2 + c1;
+    long c2 = uCarry(s2, p01Hi) + uCarry(t2, s2) + uCarry(r2, t2);
+    long r3 = p11Hi + c2;
+    dd[0] = p00Lo;
+    dd[1] = r1;
+    dd[2] = r2;
+    dd[3] = r3;
+    s.len[dst] = r3 != 0L ? 4 : r2 != 0L ? 3 : r1 != 0L ? 2 : 1;
+    s.sign[dst] = sign;
+  }
+
+  /** Outlined `> 2`-limb counted multiply so `countedMul` stays `< 325B`. */
+  private static void countedMulWide(
+      LoopScratch s, int dst, int a, int b, int la, int lb, int sign) {
+    if ((long) la * lb < 1024L && la + lb <= 128) {
+      int need = la + lb;
+      ensureCountedCap(s, dst, need);
+      long[] aa = s.limbs[a];
+      long[] bb = s.limbs[b];
+      long[] dd = s.limbs[dst];
+      long[] tmp = s.mulTmp;
+      for (int i = 0; i < need; i++) {
+        tmp[i] = 0L;
+      }
+      for (int i = 0; i < la; i++) {
+        long carry = 0L;
+        long ai = aa[i];
+        for (int j = 0; j < lb; j++) {
+          int k = i + j;
+          long lo = ai * bb[j];
+          long hi = Math.unsignedMultiplyHigh(ai, bb[j]);
+          long t = tmp[k] + lo;
+          long c = hi + (Long.compareUnsigned(t, tmp[k]) < 0 ? 1L : 0L);
+          long t2 = t + carry;
+          c += Long.compareUnsigned(t2, t) < 0 ? 1L : 0L;
+          tmp[k] = t2;
+          carry = c;
+        }
+        tmp[i + lb] = carry;
+      }
+      for (int i = 0; i < need; i++) {
+        dd[i] = tmp[i];
+      }
+      int n = need;
+      while (n > 0 && dd[n - 1] == 0L) {
+        n--;
+      }
+      s.len[dst] = n;
+      s.sign[dst] = n == 0 ? 0 : sign;
+      return;
+    }
+    regFromCountedBig(s, dst, regToCountedBig(s, a).multiply(regToCountedBig(s, b)));
+  }
+
+  /**
+   * Floor `MOD` / truncating `QUOT` / `REM` into `dst`. Sets
+   * `s.fault` on a zero divisor (the runner deopts to the exact eager
+   * `divZeroError` arm); returns the logical charge delta.
+   */
+  private static long countedDiv(LoopScratch s, int dst, int a, int b, int which) {
+    if (s.len[b] == 0) {
+      s.fault = true;
+      return 0L;
+    }
+    if (which == COUNTED_OP_INT_MOD) {
+      int sa = s.sign[a];
+      if (sa == 0) {
+        zeroCountedReg(s, dst);
+        return 0L;
+      }
+      if (sa > 0 && s.sign[b] > 0 && compareCountedMag(s, a, b) < 0) {
+        copyCountedReg(s, dst, a);
+        return 0L;
+      }
+    }
+    return countedDivSlow(s, dst, a, b, which);
+  }
+
+  /** Outlined general `MOD`/`QUOT`/`REM` path so `countedDiv` stays `< 120B`. */
+  private static long countedDivSlow(LoopScratch s, int dst, int a, int b, int which) {
+    if (which != COUNTED_OP_INT_MOD && compareCountedMag(s, a, b) < 0) {
+      if (which == COUNTED_OP_INT_QUOT) {
+        zeroCountedReg(s, dst);
+        return 16L;
+      }
+      copyCountedReg(s, dst, a);
+      return 0L;
+    }
+    if (countedFitsSigned(s, a) && countedFitsSigned(s, b)) {
+      long va = countedSignedValue(s, a);
+      long vb = countedSignedValue(s, b);
+      if (which == COUNTED_OP_INT_MOD) {
+        countedFromSigned(s, dst, Math.floorMod(va, vb));
+        return 16L;
+      }
+      if (which == COUNTED_OP_INT_QUOT) {
+        if (va == Long.MIN_VALUE && vb == -1L) {
+          regFromCountedBig(s, dst, regToCountedBig(s, a).divide(regToCountedBig(s, b)));
+          return 16L;
+        }
+        countedFromSigned(s, dst, va / vb);
+        return 16L;
+      }
+      countedFromSigned(s, dst, va % vb);
+      return 16L;
+    }
+    BigInteger ba = regToCountedBig(s, a);
+    BigInteger bb = regToCountedBig(s, b);
+    BigInteger v = which == COUNTED_OP_INT_MOD ? modFloor(ba, bb)
+        : which == COUNTED_OP_INT_QUOT ? ba.divide(bb) : ba.remainder(bb);
+    regFromCountedBig(s, dst, v);
+    return 16L;
+  }
+
+  /** True when the scratch value fits a signed 64-bit `long`. */
+  private static boolean countedFitsSigned(LoopScratch s, int k) {
+    int n = s.len[k];
+    if (n == 0) {
+      return true;
+    }
+    if (n > 1) {
+      return false;
+    }
+    long m = s.limbs[k][0];
+    return s.sign[k] > 0 ? m >= 0L : (m > 0L || m == Long.MIN_VALUE);
+  }
+
+  /** Signed value of a `countedFitsSigned` scratch register. */
+  private static long countedSignedValue(LoopScratch s, int k) {
+    if (s.len[k] == 0) {
+      return 0L;
+    }
+    long m = s.limbs[k][0];
+    if (s.sign[k] > 0) {
+      return m;
+    }
+    return m == Long.MIN_VALUE ? Long.MIN_VALUE : -m;
+  }
+
+  /** Load a signed `long` into a scratch register (canonical). */
+  private static void countedFromSigned(LoopScratch s, int dst, long v) {
+    if (v == 0L) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    ensureCountedCap(s, dst, 1);
+    if (v > 0L) {
+      s.sign[dst] = 1;
+      s.len[dst] = 1;
+      s.limbs[dst][0] = v;
+    } else {
+      s.sign[dst] = -1;
+      s.len[dst] = 1;
+      s.limbs[dst][0] = v == Long.MIN_VALUE ? Long.MIN_VALUE : -v;
+    }
+  }
+
+  /** Scratch value as a `BigInteger` (cold paths only). */
+  private static BigInteger regToCountedBig(LoopScratch s, int k) {
+    int sign = s.sign[k];
+    int n = s.len[k];
+    if (sign == 0 || n == 0) {
+      return BigInteger.ZERO;
+    }
+    if (n == 1) {
+      long m = s.limbs[k][0];
+      return sign > 0 ? unsignedWordToBigInteger(m) : unsignedWordToBigInteger(m).negate();
+    }
+    long[] limbs = s.limbs[k];
+    byte[] be = new byte[n * 8];
+    for (int i = 0; i < n; i++) {
+      long w = limbs[n - 1 - i];
+      for (int j = 0; j < 8; j++) {
+        be[i * 8 + j] = (byte) (w >>> (56 - 8 * j));
+      }
+    }
+    int p = 0;
+    while (p < be.length && be[p] == 0) {
+      p++;
+    }
+    byte[] mag = p == 0 ? be : Arrays.copyOfRange(be, p, be.length);
+    return new BigInteger(sign, mag);
+  }
+
+  /** Load a `BigInteger` into a scratch register (canonical, cold paths). */
+  private static void regFromCountedBig(LoopScratch s, int dst, BigInteger v) {
+    if (v.signum() == 0) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    byte[] mag = v.abs().toByteArray();
+    int p = 0;
+    while (p < mag.length && mag[p] == 0) {
+      p++;
+    }
+    int m = mag.length - p;
+    int nl = (m + 7) >>> 3;
+    if (nl == 0) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    ensureCountedCap(s, dst, nl);
+    long[] dd = s.limbs[dst];
+    for (int i = 0; i < nl; i++) {
+      long w = 0L;
+      for (int j = 0; j < 8; j++) {
+        int idx = mag.length - 1 - (i * 8 + j);
+        byte bv = idx >= p ? mag[idx] : 0;
+        w |= (bv & 0xFFL) << (j * 8);
+      }
+      dd[i] = w;
+    }
+    int n = nl;
+    while (n > 0 && dd[n - 1] == 0L) {
+      n--;
+    }
+    if (n == 0) {
+      zeroCountedReg(s, dst);
+      return;
+    }
+    s.len[dst] = n;
+    s.sign[dst] = v.signum() > 0 ? 1 : -1;
+  }
+
   // ------------------------------------------------------------ conversions
 
   /** Number of canonical 64-bit limbs ({@code length()} is a byte count). */
@@ -6336,6 +7343,17 @@ public final class BigNatOps {
       }
       return packTrimmed(f, aSign * bSign, q, eff, infoIS, infoIP, infoIN);
     }
+    return mulMagSchoolbook4x4(f, a, b, aSign, bSign, an, bn,
+        infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W28F-3E: cold general schoolbook leg of {@link #mulMagFast} (3..8 limbs
+   * per side). Outlined so the hot {@code <= 2}-by-{@code <= 2} entry stays
+   * under the inline budget.
+   */
+  private static Con mulMagSchoolbook4x4(Fiber f, Con a, Con b, int aSign, int bSign,
+      int an, int bn, Info infoIS, Info infoIP, Info infoIN) {
     long[] p = new long[an + bn];
     for (int i = 0; i < an; i++) {
       long ai = magLimbOfValid(a, i);
@@ -6381,6 +7399,33 @@ public final class BigNatOps {
       eff--;
     }
     return packTrimmed(f, aSign * bSign, p, eff, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W28F-3E: cold unsigned 128-bit pack of an overflowing {@code IS * IS}
+   * product (single allocation, exact-size wrap). Outlined from {@link
+   * #integerMulDirect} so the hot entry stays under the inline budget.
+   */
+  private static Con integerMulSmallOverflowDirect(Fiber f, Con ca, Con cb,
+      long x, long y) {
+    // W28F: single-allocation unsigned 128-bit pack (no Info[3], no
+    // unsignedProduct long[]: the exact-size array wraps directly).
+    Info isO = directInfo(ca, cb, 1);
+    Info ipO = directInfo(ca, cb, 2);
+    Info inO = directInfo(ca, cb, 3);
+    if (isO == null || ipO == null || inO == null) {
+      return null;
+    }
+    // Branchless magnitude: -Long.MIN_VALUE == Long.MIN_VALUE, so the
+    // MIN_VALUE-as-2^63 unsigned magnitude falls out with no extra leg.
+    long ux = x < 0 ? -x : x;
+    long uy = y < 0 ? -y : y;
+    long ulo = ux * uy;
+    long uhi = Math.unsignedMultiplyHigh(ux, uy);
+    Con r = packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
+        uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi}, isO, ipO, inO);
+    chargeDirect(f, r, ca, cb);
+    return r;
   }
 
   private static Con doAddLimbsCon(Fiber f, Con a, Con b,
@@ -6988,6 +8033,33 @@ public final class BigNatOps {
    * and {@code rem(-3, 5) == -3} never take this lane.
    */
   static boolean isSmallVsWide(Con ca, Con cb) {
+    // W28F-3E: zero-volatile canonical fast path (branchless, inlinable):
+    // a canonical positive IP modulus answers from raw words[] alone.
+    if (cb instanceof Con.R1 rb && cb.info != null && cb.info.tag == 2
+        && rb.r0 instanceof ByteArray bm) {
+      long[] mw = bm.canonicalBigNatWordsOrNull();
+      if (mw != null && mw.length > 0 && mw[mw.length - 1] != 0L) {
+        if (ca instanceof Con.W1 wa && ca.info != null && ca.info.tag == 1) {
+          return wa.w0 >= 0L
+              && (mw.length >= 2 || Long.compareUnsigned(wa.w0, mw[0]) < 0);
+        }
+        if (ca instanceof Con.R1 ra && ca.info != null && ca.info.tag == 2
+            && ra.r0 instanceof ByteArray ba) {
+          long[] aw = ba.canonicalBigNatWordsOrNull();
+          if (aw != null && aw.length > 0 && aw[aw.length - 1] != 0L) {
+            if (aw.length != mw.length) {
+              return aw.length < mw.length;
+            }
+            return Long.compareUnsigned(aw[aw.length - 1], mw[mw.length - 1]) < 0;
+          }
+        }
+      }
+    }
+    return isSmallVsWideFallback(ca, cb);
+  }
+
+  /** W28F-3E: cold general leg of {@link #isSmallVsWide} (out of line). */
+  private static boolean isSmallVsWideFallback(Con ca, Con cb) {
     if (ca == null || cb == null || ca.info == null || cb.info == null) {
       return false;
     }
@@ -9872,16 +10944,20 @@ public final class BigNatOps {
     }
     // S3: the small-word leg needs only IS, so it runs above the
     // three-Info gate (a missing IP/IN must not refuse small operands).
+    // W28F-3E: branchless overflow check (no ArithmeticException): the sum
+    // overflows exactly when both operands share the sum's complement sign.
     if (isSmallWord(ca) && isSmallWord(cb)) {
       Info is0 = directInfo(ca, cb, 1);
       if (is0 == null) {
         return null;
       }
-      try {
-        return boxISDirect(f, Math.addExact(smallWord(ca), smallWord(cb)), is0);
-      } catch (ArithmeticException overflow) {
-        // Fall through to the limb leg.
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      long s = x + y;
+      if (((x ^ s) & (y ^ s)) >= 0L) {
+        return boxISDirect(f, s, is0);
       }
+      // Fall through to the limb leg.
     }
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
@@ -9903,16 +10979,21 @@ public final class BigNatOps {
     }
     // S3: the small-word leg needs only IS, so it runs above the
     // three-Info gate (see integerAddDirect).
+    // W28F-3E: branchless overflow check (no ArithmeticException): the
+    // difference overflows exactly when the operands' signs disagree and
+    // the difference takes the subtrahend's sign.
     if (isSmallWord(ca) && isSmallWord(cb)) {
       Info is0 = directInfo(ca, cb, 1);
       if (is0 == null) {
         return null;
       }
-      try {
-        return boxISDirect(f, Math.subtractExact(smallWord(ca), smallWord(cb)), is0);
-      } catch (ArithmeticException overflow) {
-        // Fall through to the limb leg.
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      long d = x - y;
+      if (((x ^ y) & (x ^ d)) >= 0L) {
+        return boxISDirect(f, d, is0);
       }
+      // Fall through to the limb leg.
     }
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
@@ -9935,6 +11016,8 @@ public final class BigNatOps {
     // Branchless IS * IS (no ArithmeticException storm): signed-high
     // decides fit, and overflow packs the unsigned 128-bit product
     // directly (see integerMul). The small leg needs only IS.
+    // W28F-3E: the overflow pack is outlined (cold) so the hot entry stays
+    // under the inline budget.
     if (isSmallWord(ca) && isSmallWord(cb)) {
       Info is0 = directInfo(ca, cb, 1);
       if (is0 == null) {
@@ -9946,22 +11029,7 @@ public final class BigNatOps {
       if (Math.multiplyHigh(x, y) == (lo >> 63)) {
         return boxISDirect(f, lo, is0);
       }
-      // W28F: single-allocation unsigned 128-bit pack (no Info[3], no
-      // unsignedProduct long[]: the exact-size array wraps directly).
-      Info isO = directInfo(ca, cb, 1);
-      Info ipO = directInfo(ca, cb, 2);
-      Info inO = directInfo(ca, cb, 3);
-      if (isO == null || ipO == null || inO == null) {
-        return null;
-      }
-      long ux = x < 0 ? -x : x;
-      long uy = y < 0 ? -y : y;
-      long ulo = ux * uy;
-      long uhi = Math.unsignedMultiplyHigh(ux, uy);
-      Con r = packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
-          uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi}, isO, ipO, inO);
-      chargeDirect(f, r, ca, cb);
-      return r;
+      return integerMulSmallOverflowDirect(f, ca, cb, x, y);
     }
     Info is = directInfo(ca, cb, 1);
     Info ip = directInfo(ca, cb, 2);
@@ -9972,6 +11040,540 @@ public final class BigNatOps {
     Con r = tryMulLimbsCon(null, ca, cb, is, ip, in);
     chargeDirect(f, r, ca, cb);
     return r;
+  }
+
+  // ---------------- W28F-3E fused Word / MulAdd $jvmDirect helpers -------
+  //
+  // Each helper fuses one or two {@code IS} word allocations and (for the
+  // {@code MulAdd} pair) the intermediate product {@code Con} away, so the
+  // $jvmDirect unboxed-IS + fused-MulAdd emission keeps zero intermediate
+  // {@code ByteArray}/{@code Con} on the common paths while charging
+  // exactly what the skipped allocations would have charged (every
+  // {@code Integer} constructor charges 16L; see {@link Info#chargeBytes}).
+  // Parity with the eager legs is exact for all signs and limb shapes
+  // (including {@code Long.MIN_VALUE}-as-{@code 2^63}, zero, negative
+  // {@code IN}, and cancellation into {@code IS}); a {@code null}
+  // (unevaluated/invalid operand or missing {@code Info}) aborts to the
+  // eager path, which forces/raises exactly.
+
+  /**
+   * {@code IS(x) * b} without allocating {@code Con.W1(IS, x)}. Charges
+   * {@code 16L} (fused input) plus the result charge on non-null return.
+   */
+  public static Con integerMulWordDirect(Fiber f, long x, Object b) {
+    Con cb = unwrapEvaluatedCon(b);
+    if (cb == null || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info is = directInfo(null, cb, 1);
+    Info ip = directInfo(null, cb, 2);
+    Info in = directInfo(null, cb, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    Con r = mulWordCore(x, cb, is, ip, in);
+    if (r == null) {
+      return null;
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 16L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /** {@code IS(x) * IS(y)} without allocating either input. Charges {@code 32L} plus result. */
+  public static Con integerMul2WordsDirect(Fiber f, long x, long y) {
+    Info is = DIRECT_IS;
+    Info ip = DIRECT_IP;
+    Info in = DIRECT_IN;
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    long lo = x * y;
+    Con r;
+    if (Math.multiplyHigh(x, y) == (lo >> 63)) {
+      r = boxIS(null, lo, is);
+    } else {
+      long ux = x < 0 ? -x : x;
+      long uy = y < 0 ? -y : y;
+      long ulo = ux * uy;
+      long uhi = Math.unsignedMultiplyHigh(ux, uy);
+      r = packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
+          uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi}, is, ip, in);
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 32L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /**
+   * {@code IS(x) + b} without allocating {@code Con.W1(IS, x)}. Charges
+   * {@code 16L} (fused input) plus the result charge on non-null return.
+   */
+  public static Con integerAddWordDirect(Fiber f, long x, Object b) {
+    Con cb = unwrapEvaluatedCon(b);
+    if (cb == null || !isValidIntCon(cb)) {
+      return null;
+    }
+    Info is = directInfo(null, cb, 1);
+    Info ip = directInfo(null, cb, 2);
+    Info in = directInfo(null, cb, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    Con r = addWordCore(x, cb, is, ip, in);
+    if (r == null) {
+      return null;
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 16L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /** {@code IS(x) + IS(y)} without allocating either input. Charges {@code 32L} plus result. */
+  public static Con integerAdd2WordsDirect(Fiber f, long x, long y) {
+    Info is = DIRECT_IS;
+    Info ip = DIRECT_IP;
+    Info in = DIRECT_IN;
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    long s = x + y;
+    Con r;
+    if (((x ^ s) & (y ^ s)) >= 0L) {
+      r = boxIS(null, s, is);
+    } else {
+      r = packIntegerDirect(BigInteger.valueOf(x).add(BigInteger.valueOf(y)), is, ip, in);
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 32L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /**
+   * {@code (IS(x) * b) + addend} with zero intermediate {@code ByteArray} /
+   * {@code Con} for the product on every shape (single-row schoolbook into
+   * one product array, then one fused add into the single result array).
+   * Charges {@code 16L} (fused input) plus the intermediate product charge
+   * ({@code 16L}) plus the final result charge on non-null return.
+   */
+  public static Con integerMulWordAddDirect(Fiber f, long x, Object b, Object addend) {
+    Con cb = unwrapEvaluatedCon(b);
+    Con cd = unwrapEvaluatedCon(addend);
+    if (cb == null || cd == null || !isValidIntCon(cb) || !isValidIntCon(cd)) {
+      return null;
+    }
+    Info is = pickDirectInfo(cb, cd, 1);
+    Info ip = pickDirectInfo(cb, cd, 2);
+    Info in = pickDirectInfo(cb, cd, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    Con r = mulWordAddCore(x, cb, cd, is, ip, in);
+    if (r == null) {
+      return null;
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 32L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /**
+   * {@code (a * b) + addend} with zero intermediate {@code ByteArray} /
+   * {@code Con} for the product (the {@code <= 2}-by-{@code <= 2} product
+   * runs through {@link #mulMag2x2} into stack locals, then the
+   * {@code <= 4}-limb addend folds directly into the single trimmed result
+   * array; wider shapes accumulate over caller-owned {@code long[]} only).
+   * Charges the intermediate product charge ({@code 16L}) plus the final
+   * result charge on non-null return.
+   */
+  public static Con integerMulAddDirect(Fiber f, Object a, Object b, Object addend) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    Con cd = unwrapEvaluatedCon(addend);
+    if (ca == null || cb == null || cd == null
+        || !isValidIntCon(ca) || !isValidIntCon(cb) || !isValidIntCon(cd)) {
+      return null;
+    }
+    Info is = pickDirectInfo3(ca, cb, cd, 1);
+    Info ip = pickDirectInfo3(ca, cb, cd, 2);
+    Info in = pickDirectInfo3(ca, cb, cd, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    Con r = mulAddCore(ca, cb, cd, is, ip, in);
+    if (r == null) {
+      return null;
+    }
+    if (f != null) {
+      f.jvmDirectCharge += 16L;
+      chargeDirect(f, r, null, null);
+    }
+    return r;
+  }
+
+  /** Operand-first {@code Info} over two candidate {@code Con}s plus the static fallback. */
+  private static Info pickDirectInfo(Con a, Con b, int t) {
+    if (a != null && a.info != null && a.info.tag == t) {
+      return a.info;
+    }
+    if (b != null && b.info != null && b.info.tag == t) {
+      return b.info;
+    }
+    return t == 1 ? DIRECT_IS : t == 2 ? DIRECT_IP : DIRECT_IN;
+  }
+
+  /** Operand-first {@code Info} over three candidate {@code Con}s plus the static fallback. */
+  private static Info pickDirectInfo3(Con a, Con b, Con c, int t) {
+    if (a != null && a.info != null && a.info.tag == t) {
+      return a.info;
+    }
+    if (b != null && b.info != null && b.info.tag == t) {
+      return b.info;
+    }
+    if (c != null && c.info != null && c.info.tag == t) {
+      return c.info;
+    }
+    return t == 1 ? DIRECT_IS : t == 2 ? DIRECT_IP : DIRECT_IN;
+  }
+
+  /**
+   * Core of {@link #integerMulWordDirect}: {@code IS(x) * cb} with no input
+   * allocation. The {@code IS x IS} leg is branchless; wider magnitudes run
+   * one single-row schoolbook pass straight from {@code cb}'s limbs (no
+   * {@code magLimbsCons} copy). Call only after validation.
+   */
+  private static Con mulWordCore(long x, Con cb, Info is, Info ip, Info in) {
+    if (cb instanceof Con.W1 w && cb.info != null && cb.info.tag == 1) {
+      long y = w.w0;
+      long lo = x * y;
+      if (Math.multiplyHigh(x, y) == (lo >> 63)) {
+        return boxIS(null, lo, is);
+      }
+      long ux = x < 0 ? -x : x;
+      long uy = y < 0 ? -y : y;
+      long ulo = ux * uy;
+      long uhi = Math.unsignedMultiplyHigh(ux, uy);
+      return packSignedLimbs(null, (x ^ y) >= 0 ? 1 : -1,
+          uhi == 0L ? new long[]{ulo} : new long[]{ulo, uhi}, is, ip, in);
+    }
+    int bSign = intSignOfValid(cb);
+    if (x == 0L || bSign == 0) {
+      return newIS(null, 0L, is);
+    }
+    int aSign = x > 0L ? 1 : -1;
+    // Branchless magnitude: -Long.MIN_VALUE == Long.MIN_VALUE, so the
+    // MIN_VALUE-as-2^63 unsigned magnitude falls out with no extra leg.
+    long ax = aSign > 0 ? x : -x;
+    int bn = magEffOfValid(cb);
+    long[] out = new long[bn + 1];
+    long carry = 0L;
+    for (int i = 0; i < bn; i++) {
+      long bi = magLimbOfValid(cb, i);
+      long lo = ax * bi;
+      // umulh tops out at 2^64 - 2 (max exact product is (2^64-1)^2), so
+      // hi + c (c in {0,1}) never wraps: the carry stays exact.
+      long hi = Math.unsignedMultiplyHigh(ax, bi);
+      long s = lo + carry;
+      long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
+      out[i] = s;
+      carry = hi + c;
+    }
+    out[bn] = carry;
+    return packSignedLimbs(null, aSign * bSign, out, is, ip, in);
+  }
+
+  /**
+   * Core of {@link #integerAddWordDirect}: {@code IS(x) + cb} with no input
+   * allocation. Same-sign magnitudes add in one pass, differing signs
+   * subtract once ({@code |cb| >= 2^64} strictly dominates a word). Call
+   * only after validation.
+   */
+  private static Con addWordCore(long x, Con cb, Info is, Info ip, Info in) {
+    if (cb instanceof Con.W1 w && cb.info != null && cb.info.tag == 1) {
+      long y = w.w0;
+      long s = x + y;
+      if (((x ^ s) & (y ^ s)) >= 0L) {
+        return boxIS(null, s, is);
+      }
+      return packIntegerDirect(
+          BigInteger.valueOf(x).add(BigInteger.valueOf(y)), is, ip, in);
+    }
+    int bSign = intSignOfValid(cb);
+    int aSign = Long.signum(x);
+    if (aSign == 0) {
+      return copyMagFresh(cb, bSign, is, ip, in);
+    }
+    if (bSign == 0) {
+      return boxIS(null, x, is);
+    }
+    long ax = aSign > 0 ? x : -x;
+    int bn = magEffOfValid(cb);
+    if (aSign == bSign) {
+      long[] out = new long[bn + 1];
+      long carry = 0L;
+      for (int i = 0; i < bn; i++) {
+        long bi = magLimbOfValid(cb, i);
+        long ai = i == 0 ? ax : 0L;
+        long s = ai + bi;
+        long c = Long.compareUnsigned(s, ai) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = c;
+      }
+      out[bn] = carry;
+      return packSignedLimbs(null, aSign, out, is, ip, in);
+    }
+    if (bn >= 2) {
+      // |cb| >= 2^64 strictly exceeds any word: answer bSign * (|cb| - ax).
+      long[] out = new long[bn];
+      long b0 = magLimbOfValid(cb, 0);
+      out[0] = b0 - ax;
+      long borrow = Long.compareUnsigned(b0, ax) < 0 ? 1L : 0L;
+      int i = 1;
+      while (borrow != 0L && i < bn) {
+        long bi = magLimbOfValid(cb, i);
+        out[i] = bi - 1L;
+        borrow = bi == 0L ? 1L : 0L;
+        i++;
+      }
+      for (; i < bn; i++) {
+        out[i] = magLimbOfValid(cb, i);
+      }
+      return packSignedLimbs(null, bSign, out, is, ip, in);
+    }
+    long b0 = magLimbOfValid(cb, 0);
+    int cmp = Long.compareUnsigned(ax, b0);
+    if (cmp == 0) {
+      return newIS(null, 0L, is);
+    }
+    if (cmp > 0) {
+      return packSignedLimbs(null, aSign, new long[]{ax - b0}, is, ip, in);
+    }
+    return packSignedLimbs(null, bSign, new long[]{b0 - ax}, is, ip, in);
+  }
+
+  /**
+   * Fresh canonical copy of a valid wide {@code Con}'s magnitude (the
+   * {@code 0 + b} leg). Call only after validation with the live sign.
+   */
+  private static Con copyMagFresh(Con c, int sign, Info is, Info ip, Info in) {
+    int n = magEffOfValid(c);
+    if (n == 0 || sign == 0) {
+      return newIS(null, 0L, is);
+    }
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = magLimbOfValid(c, i);
+    }
+    return packTrimmed(null, sign, out, n, is, ip, in);
+  }
+
+  /**
+   * Core of {@link #integerMulWordAddDirect}: {@code (IS(x) * cb) + cd} with
+   * zero intermediate {@code ByteArray}/{@code Con} on every shape. The
+   * product runs one single-row schoolbook pass into a caller-owned array;
+   * the addend folds in with the exact {@link #doAddLimbsCon} sign rules.
+   * Call only after validation.
+   */
+  private static Con mulWordAddCore(long x, Con cb, Con cd,
+      Info is, Info ip, Info in) {
+    int bSign = intSignOfValid(cb);
+    int xSign = Long.signum(x);
+    int pSign;
+    long[] pMag;
+    int pEff;
+    if (xSign == 0 || bSign == 0) {
+      pSign = 0;
+      pMag = new long[0];
+      pEff = 0;
+    } else {
+      long ax = xSign > 0 ? x : -x;
+      int bn = magEffOfValid(cb);
+      long[] p = new long[bn + 1];
+      long carry = 0L;
+      for (int i = 0; i < bn; i++) {
+        long bi = magLimbOfValid(cb, i);
+        long lo = ax * bi;
+        long hi = Math.unsignedMultiplyHigh(ax, bi);
+        long s = lo + carry;
+        long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
+        p[i] = s;
+        carry = hi + c;
+      }
+      p[bn] = carry;
+      pEff = bn + 1;
+      while (pEff > 0 && p[pEff - 1] == 0L) {
+        pEff--;
+      }
+      pSign = pEff == 0 ? 0 : xSign * bSign;
+      pMag = p;
+    }
+    return addMagToLimbs(pSign, pMag, pEff, cd, is, ip, in);
+  }
+
+  /**
+   * Core of {@link #integerMulAddDirect}: {@code (ca * cb) + cd} with zero
+   * intermediate {@code ByteArray}/{@code Con}. The {@code <= 2}-by-{@code
+   * <= 2} product runs through {@link #mulMag2x2}; wider products use the
+   * exact {@link #mulLimbs} schoolbook/Karatsuba leg over caller-owned
+   * {@code long[]} only. Call only after validation.
+   */
+  private static Con mulAddCore(Con ca, Con cb, Con cd,
+      Info is, Info ip, Info in) {
+    int aSign = intSignOfValid(ca);
+    int bSign = intSignOfValid(cb);
+    int an = magEffOfValid(ca);
+    int bn = magEffOfValid(cb);
+    if (aSign == 0 || bSign == 0 || an == 0 || bn == 0) {
+      return addMagToCon(0, null, 0, cd, is, ip, in);
+    }
+    if (an <= 2 && bn <= 2) {
+      long[] q = mulMag2x2(magLimbOfValid(ca, 0), magLimbOfValid(ca, 1),
+          magLimbOfValid(cb, 0), magLimbOfValid(cb, 1));
+      int pEff = 4;
+      while (pEff > 0 && q[pEff - 1] == 0L) {
+        pEff--;
+      }
+      int pSign = pEff == 0 ? 0 : aSign * bSign;
+      return addMagToLimbs(pSign, q, pEff, cd, is, ip, in);
+    }
+    long[] ma = magLimbsCons(ca);
+    long[] mb = magLimbsCons(cb);
+    long[] p = mulLimbs(ma, an, mb, bn);
+    int pEff = p.length;
+    while (pEff > 0 && p[pEff - 1] == 0L) {
+      pEff--;
+    }
+    int pSign = pEff == 0 ? 0 : aSign * bSign;
+    return addMagToLimbs(pSign, p, pEff, cd, is, ip, in);
+  }
+
+  /**
+   * Add a valid {@code Integer Con} to an explicit {@code (sign, mag[0..eff))}
+   * product with the exact {@code integerAdd} sign rules, packing the single
+   * result (fresh canonical {@code Con}, zero intermediate {@code
+   * ByteArray}/{@code Con}). The magnitude array may be longer than
+   * {@code eff} (only the prefix reads).
+   */
+  private static Con addMagToLimbs(int pSign, long[] pMag, int pEff, Con cd,
+      Info is, Info ip, Info in) {
+    int dSign = intSignOfValid(cd);
+    int dEff = magEffOfValid(cd);
+    if (pSign == 0 || pEff == 0) {
+      return copyMagFresh(cd, dSign, is, ip, in);
+    }
+    if (dSign == 0 || dEff == 0) {
+      return packTrimmed(null, pSign, Arrays.copyOf(pMag, pEff), pEff, is, ip, in);
+    }
+    if (pSign == dSign) {
+      int n = Math.max(pEff, dEff);
+      long[] out = new long[n + 1];
+      long carry = 0L;
+      for (int i = 0; i < n; i++) {
+        long pi = i < pEff ? pMag[i] : 0L;
+        long di = i < dEff ? magLimbOfValid(cd, i) : 0L;
+        long s = pi + di;
+        long c = Long.compareUnsigned(s, pi) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = c;
+      }
+      out[n] = carry;
+      int eff = n + 1;
+      while (eff > 0 && out[eff - 1] == 0L) {
+        eff--;
+      }
+      return packTrimmed(null, pSign, out, eff, is, ip, in);
+    }
+    int cmp = compareLimbsPrefix(pMag, pEff, cd, dEff);
+    if (cmp == 0) {
+      return newIS(null, 0L, is);
+    }
+    if (cmp > 0) {
+      return subLimbsPrefix(pMag, pEff, cd, dEff, pSign, is, ip, in);
+    }
+    return subConMinusLimbs(cd, pMag, pEff, dSign, is, ip, in);
+  }
+
+  /** Add a valid {@code Integer Con} to an empty product (the zero-product leg). */
+  private static Con addMagToCon(int pSign, long[] pMag, int pEff, Con cd,
+      Info is, Info ip, Info in) {
+    return addMagToLimbs(0, new long[0], 0, cd, is, ip, in);
+  }
+
+  /**
+   * Unsigned {@code |pMag[0..pEff)|} vs {@code |cd|}: {@code -1}/{@code 0}/
+   * {@code 1}. Both sides are trimmed before comparing, exactly like {@link
+   * #compareMagCons}.
+   */
+  private static int compareLimbsPrefix(long[] pMag, int pEff, Con cd, int dEff) {
+    if (pEff != dEff) {
+      return pEff < dEff ? -1 : 1;
+    }
+    for (int i = pEff - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(pMag[i], magLimbOfValid(cd, i));
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * {@code |pMag[0..pEff)| - |cd|} packed with {@code sign} (requires
+   * {@code |p| > |d|}). Single borrow chain plus tail copy, exactly like the
+   * {@link #subMag4} general loop.
+   */
+  private static Con subLimbsPrefix(long[] pMag, int pEff, Con cd, int dEff,
+      int sign, Info is, Info ip, Info in) {
+    long[] out = new long[pEff];
+    long borrow = 0L;
+    for (int i = 0; i < pEff; i++) {
+      long di = i < dEff ? magLimbOfValid(cd, i) : 0L;
+      out[i] = pMag[i] - di - borrow;
+      borrow = Long.compareUnsigned(pMag[i], di) < 0
+          || (borrow != 0L && pMag[i] - di == 0L) ? 1L : 0L;
+    }
+    int eff = pEff;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(null, sign, out, eff, is, ip, in);
+  }
+
+  /**
+   * {@code |cd| - |pMag[0..pEff)|} packed with {@code sign} (requires
+   * {@code |d| > |p|}). Reads {@code cd} limb-by-limb without copying it.
+   */
+  private static Con subConMinusLimbs(Con cd, long[] pMag, int pEff,
+      int sign, Info is, Info ip, Info in) {
+    int dEff = magEffOfValid(cd);
+    long[] out = new long[dEff];
+    long borrow = 0L;
+    for (int i = 0; i < dEff; i++) {
+      long di = magLimbOfValid(cd, i);
+      long pi = i < pEff ? pMag[i] : 0L;
+      out[i] = di - pi - borrow;
+      borrow = Long.compareUnsigned(di, pi) < 0
+          || (borrow != 0L && di - pi == 0L) ? 1L : 0L;
+    }
+    int eff = dEff;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(null, sign, out, eff, is, ip, in);
   }
 
   /** {@code integerQuot} (truncation) register helper; null on divisor zero. */

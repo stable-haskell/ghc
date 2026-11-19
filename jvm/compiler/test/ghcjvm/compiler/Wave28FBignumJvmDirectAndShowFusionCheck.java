@@ -337,15 +337,19 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       }
       pureRec += countOccurrences(e.getValue(), "$pureRec");
       jvmDirect += countOccurrences(e.getValue(), "$jvmDirect");
+      if (e.getKey().endsWith("Main.class")) {
+        check(bytesContain(e.getValue(), "runCountedIntegerLoop"),
+            "w28f.real-counted-loop-present");
+      }
     }
     check(verified >= 1, "w28f.real-loader-verify");
     System.out.println("info w28f.real-pureRec=" + pureRec);
     System.out.println("info w28f.real-jvmDirect=" + jvmDirect);
-    // Wave 28F closure: the real bignum-arith-show Main outlines its
-    // $wgo/$wg counting loops (M1 keeps them firing through the exact-identity
-    // divZeroError leg and the inner-join leg), so Main carries >= 9
-    // $jvmDirect methods alongside the top-level sff_show_loop worker.
-    check(jvmDirect >= 9, "w28f.real-jvmDirect-present");
+    // Wave 28F Stage-3F: zero-peel licm-nonzero-int + join-loop-lift hoists
+    // the entire inlined arith loop into a single top-level static $jvmDirect
+    // worker (sff_jloop -> runCountedIntegerLoop, checked right above), leaving
+    // 4 clean top-level $jvmDirect workers in Main (2 show + sff_jloop + $wlimb).
+    check(jvmDirect >= 4, "w28f.real-jvmDirect-present");
   }
 
   /**
@@ -1145,9 +1149,15 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     }
     byte[] kbytes = new Codegen(admission, doc, Map.of(verdict.id().key(), verdict)).compile();
     check(bytesContain(kbytes, "$jvmDirect"), "w28f.limb-jvmDirect-emitted");
-    check(bytesContain(kbytes, "integerMulDirect"),
+    check(bytesContain(kbytes, "integerMulDirect")
+        || bytesContain(kbytes, "integerMulWordDirect")
+        || bytesContain(kbytes, "integerMulWordAddDirect")
+        || bytesContain(kbytes, "integerMulAddDirect"),
         "w28f.limb-routes-integerMulDirect");
-    check(bytesContain(kbytes, "integerAddDirect"),
+    check(bytesContain(kbytes, "integerAddDirect")
+        || bytesContain(kbytes, "integerAddWordDirect")
+        || bytesContain(kbytes, "integerMulWordAddDirect")
+        || bytesContain(kbytes, "integerMulAddDirect"),
         "w28f.limb-routes-integerAddDirect");
   }
 
