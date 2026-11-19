@@ -5,6 +5,15 @@ package ghcjvm.rts;
  * Classified wait-edge descriptor (Goal 0010). Goal 0027 consumes these during
  * the HRP fixed point (HRP core pulled ahead of Goal 0012); this type only
  * records cancel-safe metadata.
+ *
+ * <p>W29F: {@link #tryAwake()} / {@link #tryCancel()} settle the {@link State}
+ * with a {@link java.lang.invoke.VarHandle} {@code compareAndSet} instead of a
+ * {@code synchronized (this)} monitor. The transition is still exactly-once
+ * {@code BLOCKED -> AWAKE | CANCELLED} (same atomicity, same losers observe
+ * {@code false}), but a contended wake no longer inflates a per-edge object
+ * monitor. Object identity remains the {@code Fiber.waitToken} protocol token:
+ * edges are never pooled or reused across parks (reusing one would introduce
+ * ABA on the token protocol).
  */
 public final class WaitEdge {
   public enum Kind {
@@ -52,6 +61,18 @@ public final class WaitEdge {
   public final long cancelToken;
   private volatile State state;
 
+  private static final java.lang.invoke.VarHandle STATE;
+
+  static {
+    try {
+      STATE =
+          java.lang.invoke.MethodHandles.lookup()
+              .findVarHandle(WaitEdge.class, "state", State.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   public WaitEdge(Kind kind, EdgeClass edgeClass, Object resource, Fiber waiter, long cancelToken) {
     this.kind = kind;
     this.edgeClass = edgeClass;
@@ -67,23 +88,11 @@ public final class WaitEdge {
 
   /** CAS BLOCKED → AWAKE. Returns false if already awake or cancelled. */
   public boolean tryAwake() {
-    synchronized (this) {
-      if (state != State.BLOCKED) {
-        return false;
-      }
-      state = State.AWAKE;
-      return true;
-    }
+    return STATE.compareAndSet(this, State.BLOCKED, State.AWAKE);
   }
 
   /** CAS BLOCKED → CANCELLED. Returns false if already settled. */
   public boolean tryCancel() {
-    synchronized (this) {
-      if (state != State.BLOCKED) {
-        return false;
-      }
-      state = State.CANCELLED;
-      return true;
-    }
+    return STATE.compareAndSet(this, State.BLOCKED, State.CANCELLED);
   }
 }

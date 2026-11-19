@@ -303,6 +303,21 @@ public final class MVar implements Blocker {
   }
 
   /**
+   * W29F: episode-aware queue emptiness for callers already holding {@code c}
+   * under the monitor. Same predicate as {@link #queuesEmpty()} without the
+   * redundant volatile {@code state} re-reads inside {@link #hasTakeWaiters()}
+   * / {@link #hasPutWaiters()} (the single-waiter slots live on {@code c}
+   * itself). Precondition: caller holds the monitor and {@code state == c}.
+   */
+  private boolean queuesEmptyIn(Contended c) {
+    return (takeQ == null || takeQ.isEmpty())
+        && (putQ == null || putQ.isEmpty())
+        && (readQ == null || readQ.isEmpty())
+        && c.singleTaker == null
+        && c.singlePutter == null;
+  }
+
+  /**
    * Wrap the current flat state for a waiter episode (caller holds the
    * monitor). Installs by CAS — never a blind store — so a concurrent
    * lock-free {@code put}/{@code take} that won the word first makes this
@@ -358,7 +373,21 @@ public final class MVar implements Blocker {
    */
   private void maybeUninstallLocked() {
     Object s = state;
-    if (s instanceof Contended c && queuesEmpty()) {
+    if (s instanceof Contended c) {
+      maybeUninstallLocked(c);
+    }
+  }
+
+  /**
+   * W29F: episode-aware uninstall for callers already holding {@code c} under
+   * the per-MVar monitor. Skips the redundant volatile {@code state} re-read
+   * (callers observed this exact {@code Contended} under the same monitor
+   * acquisition, and lock-free fast paths never CAS a {@code Contended} word,
+   * so the word cannot have changed). Lock order, hysteresis, scrubbing, and
+   * trace behavior are identical to {@link #maybeUninstallLocked()}.
+   */
+  private void maybeUninstallLocked(Contended c) {
+    if (queuesEmptyIn(c)) {
       if (++c.emptyHandOffs < UNINSTALL_HYSTERESIS) {
         return;
       }
@@ -375,10 +404,15 @@ public final class MVar implements Blocker {
     }
   }
 
-  /** Null-safe head poll of the taker queue (W21-3: single slot is the head). */
-  private Waiter pollValidTaker() {
-    Object s = state;
-    if (s instanceof Contended c && c.singleTaker != null) {
+  /**
+   * W29F: episode-aware head poll of the taker queue for callers already
+   * holding {@code c} under the monitor. Identical order to the guarded poll
+   * (single slot is the head, deque is the tail) without the redundant
+   * volatile {@code state} re-read. Precondition: caller holds the monitor
+   * and {@code state == c}.
+   */
+  private Waiter pollTakerIn(Contended c) {
+    if (c.singleTaker != null) {
       Waiter w = c.singleTaker;
       c.singleTaker = null;
       return w;
@@ -386,10 +420,13 @@ public final class MVar implements Blocker {
     return takeQ == null ? null : takeQ.pollFirst();
   }
 
-  /** Null-safe head poll of the putter queue (W21-3: single slot is the head). */
-  private Waiter pollValidPutter() {
-    Object s = state;
-    if (s instanceof Contended c && c.singlePutter != null) {
+  /**
+   * W29F: episode-aware head poll of the putter queue for callers already
+   * holding {@code c} under the monitor. Same contract as {@link
+   * #pollTakerIn}.
+   */
+  private Waiter pollPutterIn(Contended c) {
+    if (c.singlePutter != null) {
       Waiter w = c.singlePutter;
       c.singlePutter = null;
       return w;
@@ -660,7 +697,7 @@ public final class MVar implements Blocker {
           if (!c.full) {
             putIntoEmptyLocked(v, c);
             consumePut(f);
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return Abi.CONTINUE;
           }
           return parkLocked(f, KIND_PUT, false, "mvar-block-put");
@@ -724,7 +761,7 @@ public final class MVar implements Blocker {
               f.r[0] = raw;
               f.r[1] = null;
               note("mvar-take");
-              maybeUninstallLocked();
+              maybeUninstallLocked(cc);
               return Abi.CONTINUE;
             }
             if (cur == EMPTY || cur instanceof Contended) {
@@ -753,7 +790,7 @@ public final class MVar implements Blocker {
             f.r[1] = null;
             note("mvar-take");
             wakePutterLocked(c);
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return Abi.CONTINUE;
           }
           // Flat FULL: claim it (a concurrent lock-free take may win first).
@@ -916,7 +953,7 @@ public final class MVar implements Blocker {
           Contended c = ensureContendedLocked();
           if (!c.full) {
             putIntoEmptyLocked(ev, c);
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return true;
           }
           return false;
@@ -966,7 +1003,7 @@ public final class MVar implements Blocker {
             c.full = false;
             note("mvar-take");
             wakePutterLocked(c);
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return raw;
           }
           if (s == EMPTY) {
@@ -1113,7 +1150,7 @@ public final class MVar implements Blocker {
             consumePut(f);
             f.w[0] = 1;
             note("mvar-try-put");
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return Abi.CONTINUE;
           }
           consumePut(f);
@@ -1198,7 +1235,7 @@ public final class MVar implements Blocker {
             f.w[0] = 1;
             note("mvar-try-take");
             wakePutterLocked(c);
-            maybeUninstallLocked();
+            maybeUninstallLocked(c);
             return Abi.CONTINUE;
           }
           if (STATE.compareAndSet(this, s, EMPTY)) {
@@ -1276,7 +1313,7 @@ public final class MVar implements Blocker {
   private void putIntoEmptyLocked(Object encodedV, Contended c) {
     Object raw = decode(encodedV);
     wakeAll(readQ, raw);
-    Waiter taker = pollValidTaker();
+    Waiter taker = pollTakerIn(c);
     if (taker != null) {
       // Hand off without publishing FULL — cell stays EMPTY.
       note("mvar-put");
@@ -1300,7 +1337,7 @@ public final class MVar implements Blocker {
    * putter.
    */
   private void wakePutterLocked(Contended c) {
-    Waiter putter = pollValidPutter();
+    Waiter putter = pollPutterIn(c);
     if (putter == null) {
       return;
     }

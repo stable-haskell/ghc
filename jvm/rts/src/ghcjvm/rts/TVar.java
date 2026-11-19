@@ -48,6 +48,19 @@ public final class TVar {
   private long version = 1L;
   private Object value;
   private final ArrayDeque<Watch> watchers = new ArrayDeque<>();
+  /**
+   * W29F lock-free watcher census. Incremented in {@link #link} and zeroed by
+   * the {@link #applyWriteLocked} drain (all under {@link RtsLock#LOCK}, which
+   * also mutates {@link #watchers}, so the count and the queue agree); read
+   * without the lock only by the {@link #applyWriteLocked} unwatched fast
+   * path. Every production insertion holds this TVar's {@link #commitLock}
+   * ({@code parkInline}/{@code parkUnderLocks} in {@link StmTxn}), which an
+   * {@code applyWriteLocked} caller also holds — so a volatile {@code 0} read
+   * there proves no watcher can appear for the rest of the method and the
+   * {@code RtsLock} drain can be skipped. Removals ({@link #cancelWatch}) only
+   * shrink the set and at worst send the fast path down the slow path.
+   */
+  private volatile int watcherCount;
   private final List<String> trace;
   private final List<WaitEdge> edges = new ArrayList<>();
 
@@ -152,9 +165,63 @@ public final class TVar {
   }
 
   /**
+   * W29F zero-allocation snapshot append into {@code txn}'s next inline slot
+   * (caller guarantees inline capacity). Executes the exact same
+   * VALUE/VERSION/VALUE acquire triple loop as {@link #snapshotSeam} with null
+   * hooks — same {@link #SNAPSHOT_OPTIMISTIC_TRIPLES} bound, same {@link
+   * #commitLock} fallback, same JMM ordering — but stores the (version, value)
+   * pair into the transaction's primitive inline slots via {@link
+   * StmTxn#appendSlotFast} instead of allocating a {@link Snapshot}.
+   */
+  void appendSnapshotInto(StmTxn txn) {
+    for (int attempt = 0; ; attempt++) {
+      Object val = VALUE.getAcquire(this);
+      long ver = (long) VERSION.getAcquire(this);
+      Object val2 = VALUE.getAcquire(this);
+      if (val == val2) {
+        txn.appendSlotFast(this, ver, val);
+        return;
+      }
+      if (attempt + 1 >= SNAPSHOT_OPTIMISTIC_TRIPLES) {
+        commitLock.lock();
+        try {
+          Object v = VALUE.getAcquire(this);
+          long g = (long) VERSION.getAcquire(this);
+          Object v2 = VALUE.getAcquire(this);
+          txn.appendSlotFast(this, g, v);
+        } finally {
+          commitLock.unlock();
+        }
+        return;
+      }
+    }
+  }
+
+  /**
+   * W29F: true when at least one retry watcher is registered. Lock-free
+   * volatile read; callers that hold this TVar's {@link #commitLock} observe a
+   * stable answer for insertions (every production insertion holds that same
+   * lock), so a {@code false} needs no re-check under {@link RtsLock#LOCK}.
+   */
+  boolean hasWatchers() {
+    return watcherCount != 0;
+  }
+
+  /**
    * Apply a write under {@link #commitLock}: payload then version, drain watchers
    * into {@code deferred} without readying (caller wakes after all commits).
    * Watcher-queue drain and trace under {@link RtsLock#LOCK} (Decision 3).
+   *
+   * <p>W29F unwatched fast path: when no watcher is registered (volatile
+   * census, sound without {@code RtsLock} because every production insertion
+   * holds the {@code commitLock} the caller holds here) and the cell runs over
+   * {@link StmTxn#NO_TRACE}, the {@code RtsLock} section is skipped entirely —
+   * zero monitor traffic and zero {@code ArrayList} growth. {@code deferred}
+   * may be {@code null} on exactly this path (nothing is drained into it);
+   * whenever watchers are present the caller passes a live list (checked under
+   * the same commit locks that exclude new insertions, so the drain cannot
+   * observe a {@code null} list). Traced cells still record {@code stm-write}
+   * under {@code RtsLock} for event-ordering parity.
    */
   boolean applyWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
     long cur = (long) VERSION.getAcquire(this);
@@ -163,11 +230,20 @@ public final class TVar {
     }
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
+    if (watcherCount == 0) {
+      if (trace != StmTxn.NO_TRACE) {
+        synchronized (RtsLock.LOCK) {
+          note("stm-write");
+        }
+      }
+      return true;
+    }
     synchronized (RtsLock.LOCK) {
       note("stm-write");
       while (!watchers.isEmpty()) {
         deferred.add(watchers.pollFirst());
       }
+      watcherCount = 0;
     }
     return true;
   }
@@ -205,6 +281,9 @@ public final class TVar {
   /** Link one watch; caller holds {@link RtsLock#LOCK}. */
   private void link(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
     watchers.addLast(new Watch(f, edge, canonical, group));
+    // W29F: census stays in step with the queue under the same lock, so the
+    // lock-free applyWriteLocked read agrees with the guarded queue.
+    watcherCount++;
     edges.add(edge);
     f.blockedOn = this;
     f.waitToken = canonical;
@@ -224,6 +303,8 @@ public final class TVar {
         Watch w = it.next();
         if (w.fiber == f && w.edge.cancelToken == token) {
           it.remove();
+          // W29F: keep the lock-free census in step with the guarded queue.
+          watcherCount--;
           if (w.edge.tryCancel()) {
             note("stm-cancel-watch");
           }

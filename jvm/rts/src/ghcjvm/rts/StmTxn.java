@@ -106,6 +106,23 @@ public final class StmTxn {
   private TVar.Snapshot s1;
   private TVar.Snapshot s2;
   private TVar.Snapshot s3;
+  /**
+   * W29F primitive inline snapshot payloads. The inline fast path stores the
+   * (version, value) pair directly here and leaves {@code s0..s3} null, so a
+   * 1–4 TVar transaction commits with zero {@code TVar.Snapshot} allocation.
+   * {@code s0..s3} materialize lazily in {@link #snapAt} only for white-box /
+   * GC-trace / overflow-merge readers; every hot reader ({@link #read} hits,
+   * validation, commit) uses the primitives directly. {@link #appendSlot}
+   * (slow path) fills both representations so the two never disagree.
+   */
+  private long sv0;
+  private long sv1;
+  private long sv2;
+  private long sv3;
+  private Object sr0;
+  private Object sr1;
+  private Object sr2;
+  private Object sr3;
   private Object w0;
   private Object w1;
   private Object w2;
@@ -190,10 +207,13 @@ public final class StmTxn {
     int n = inlineSize;
     int wm = writeMask;
     // Prefix-only scrub of the slots actually used (fall-through clears
-    // exactly 0..n-1; write slots only when the mask bit is set).
+    // exactly 0..n-1; write slots only when the mask bit is set). Reference
+    // snapshot payloads (sr) are always cleared so pooled transactions retain
+    // zero guest references (INV-HEAP-002); versions (sv) are primitives.
     if (n > 3) {
       t3 = null;
       s3 = null;
+      sr3 = null;
       if ((wm & 8) != 0) {
         w3 = null;
       }
@@ -201,6 +221,7 @@ public final class StmTxn {
     if (n > 2) {
       t2 = null;
       s2 = null;
+      sr2 = null;
       if ((wm & 4) != 0) {
         w2 = null;
       }
@@ -208,6 +229,7 @@ public final class StmTxn {
     if (n > 1) {
       t1 = null;
       s1 = null;
+      sr1 = null;
       if ((wm & 2) != 0) {
         w1 = null;
       }
@@ -215,6 +237,7 @@ public final class StmTxn {
     if (n > 0) {
       t0 = null;
       s0 = null;
+      sr0 = null;
       if ((wm & 1) != 0) {
         w0 = null;
       }
@@ -239,6 +262,7 @@ public final class StmTxn {
     if (n > 3) {
       t3 = null;
       s3 = null;
+      sr3 = null;
       if ((wm & 8) != 0) {
         w3 = null;
       }
@@ -246,6 +270,7 @@ public final class StmTxn {
     if (n > 2) {
       t2 = null;
       s2 = null;
+      sr2 = null;
       if ((wm & 4) != 0) {
         w2 = null;
       }
@@ -253,6 +278,7 @@ public final class StmTxn {
     if (n > 1) {
       t1 = null;
       s1 = null;
+      sr1 = null;
       if ((wm & 2) != 0) {
         w1 = null;
       }
@@ -260,6 +286,7 @@ public final class StmTxn {
     if (n > 0) {
       t0 = null;
       s0 = null;
+      sr0 = null;
       if ((wm & 1) != 0) {
         w0 = null;
       }
@@ -317,13 +344,14 @@ public final class StmTxn {
       int i = indexOf(tv);
       if (i >= 0) {
         note("stm-read");
-        return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapAt(i).value;
+        return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapValAt(i);
       }
       if (inlineSize < INLINE_CAP) {
-        TVar.Snapshot snap = tv.snapshot();
-        appendSlot(tv, snap);
+        // W29F: zero-allocation snapshot straight into the primitive slots.
+        int j = inlineSize;
+        tv.appendSnapshotInto(this);
         note("stm-read");
-        return snap.value;
+        return snapValAt(j);
       }
     }
     if (!hasRead(tv)) {
@@ -377,16 +405,84 @@ public final class StmTxn {
     }
   }
 
+  /**
+   * W29F: lazily materializing snapshot object view of slot {@code i}. Hot
+   * readers never call this (they use {@link #snapVerAt} / {@link #snapValAt});
+   * only white-box / GC-trace / overflow-merge readers do, where one
+   * object per slot is the pre-W29F shape exactly.
+   */
   private TVar.Snapshot snapAt(int i) {
     switch (i) {
       case 0:
+        if (s0 == null) {
+          s0 = new TVar.Snapshot(sv0, sr0);
+        }
         return s0;
       case 1:
+        if (s1 == null) {
+          s1 = new TVar.Snapshot(sv1, sr1);
+        }
         return s1;
       case 2:
+        if (s2 == null) {
+          s2 = new TVar.Snapshot(sv2, sr2);
+        }
         return s2;
       default:
+        if (s3 == null) {
+          s3 = new TVar.Snapshot(sv3, sr3);
+        }
         return s3;
+    }
+  }
+
+  /** W29F: primitive snapshot version of slot {@code i} (never allocates). */
+  private long snapVerAt(int i) {
+    switch (i) {
+      case 0:
+        return sv0;
+      case 1:
+        return sv1;
+      case 2:
+        return sv2;
+      default:
+        return sv3;
+    }
+  }
+
+  /** W29F: primitive snapshot value of slot {@code i} (never allocates). */
+  private Object snapValAt(int i) {
+    switch (i) {
+      case 0:
+        return sr0;
+      case 1:
+        return sr1;
+      case 2:
+        return sr2;
+      default:
+        return sr3;
+    }
+  }
+
+  /**
+   * W29F: snapshot version for {@code tv} without materializing any {@link
+   * TVar.Snapshot}. Falls back to a live version read only when the TVar has
+   * no read entry (commit paths call this only for written TVars, which
+   * always have one — same shape as the old {@code snapshotOf} null-guard).
+   */
+  private long snapshotVersionOf(TVar tv) {
+    switch (indexOf(tv)) {
+      case 0:
+        return sv0;
+      case 1:
+        return sv1;
+      case 2:
+        return sv2;
+      case 3:
+        return sv3;
+      default:
+        TVar.Snapshot s = overflowReads == null ? null : overflowReads.get(tv);
+        return s == null ? tv.version() : s.version;
     }
   }
 
@@ -421,18 +517,15 @@ public final class StmTxn {
   }
 
   private TVar.Snapshot snapshotOf(TVar tv) {
-    switch (indexOf(tv)) {
-      case 0:
-        return s0;
-      case 1:
-        return s1;
-      case 2:
-        return s2;
-      case 3:
-        return s3;
-      default:
-        return overflowReads == null ? null : overflowReads.get(tv);
+    // W29F: inline slots materialize through snapAt (one object per slot,
+    // shared with any child that inherits it — the pre-W29F identity shape).
+    // Hot readers use snapValAt/snapVerAt/snapshotVersionOf instead and never
+    // come here.
+    int i = indexOf(tv);
+    if (i >= 0) {
+      return snapAt(i);
     }
+    return overflowReads == null ? null : overflowReads.get(tv);
   }
 
   private Object writeOf(TVar tv) {
@@ -468,22 +561,64 @@ public final class StmTxn {
   }
 
   private void appendSlot(TVar tv, TVar.Snapshot snap) {
+    // W29F: the slow path fills both representations so the primitive slots
+    // and the object slots never disagree.
     switch (inlineSize) {
       case 0:
         t0 = tv;
         s0 = snap;
+        sv0 = snap.version;
+        sr0 = snap.value;
         break;
       case 1:
         t1 = tv;
         s1 = snap;
+        sv1 = snap.version;
+        sr1 = snap.value;
         break;
       case 2:
         t2 = tv;
         s2 = snap;
+        sv2 = snap.version;
+        sr2 = snap.value;
         break;
       default:
         t3 = tv;
         s3 = snap;
+        sv3 = snap.version;
+        sr3 = snap.value;
+        break;
+    }
+    inlineSize++;
+  }
+
+  /**
+   * W29F: append {@code tv} with a primitive (version, value) pair, leaving
+   * the object slot null. Called by {@link TVar#appendSnapshotInto} after its
+   * zero-allocation snapshot triple. Caller guarantees {@code inlineSize <
+   * 4}.
+   */
+  void appendSlotFast(TVar tv, long version, Object value) {
+    switch (inlineSize) {
+      case 0:
+        t0 = tv;
+        sv0 = version;
+        sr0 = value;
+        break;
+      case 1:
+        t1 = tv;
+        sv1 = version;
+        sr1 = value;
+        break;
+      case 2:
+        t2 = tv;
+        sv2 = version;
+        sr2 = value;
+        break;
+      default:
+        t3 = tv;
+        sv3 = version;
+        sr3 = value;
         break;
     }
     inlineSize++;
@@ -555,8 +690,9 @@ public final class StmTxn {
         return;
       }
       if (inlineSize < INLINE_CAP) {
+        // W29F: zero-allocation snapshot straight into the primitive slots.
         int j = inlineSize;
-        appendSlot(tv, tv.snapshot());
+        tv.appendSnapshotInto(this);
         setWriteAt(j, value);
         return;
       }
@@ -906,8 +1042,9 @@ public final class StmTxn {
 
   /** Caller holds the ordered commit locks. True when every read snapshot still matches. */
   private boolean readsValidLocked() {
+    // W29F: primitive version compare — no Snapshot materialization.
     for (int i = 0; i < inlineSize; i++) {
-      if (keyAt(i).version() != snapAt(i).version) {
+      if (keyAt(i).version() != snapVerAt(i)) {
         return false;
       }
     }
@@ -1093,17 +1230,18 @@ public final class StmTxn {
       return finishInline(fiber);
     }
     List<TVar> locked = lockOrder();
-    List<TVar.Watch> deferred = writeCount() == 0 ? null : new ArrayList<>(writeCount());
-    return commitUnderLocks(fiber, locked, deferred);
+    // W29F: the deferred list is allocated lazily inside commitUnderLocks
+    // only when a committed TVar actually has watchers to drain.
+    return commitUnderLocks(fiber, locked, null);
   }
 
   /**
    * Commit path for transactions that fit the inline log (at most 4 distinct
    * TVars). Locks at most 4 TVars in {@code lockOrderId} order using sorted
    * locals — no {@code IdentityHashMap}, no {@code ArrayList} for the lock
-   * set — and allocates the deferred-wake collection only when the
-   * transaction carries writes, and the wake collection only when a committed
-   * TVar actually drains watchers.
+   * set — and, since W29F, no deferred-wake collection at all unless a
+   * committed TVar actually has watchers to drain; the wake collection only
+   * when the drain is non-empty.
    */
   private Outcome finishInline(Fiber fiber) {
     TVar a = null;
@@ -1157,7 +1295,10 @@ public final class StmTxn {
         b = tmp;
       }
     }
-    List<TVar.Watch> deferred = writeMask == 0 ? null : new ArrayList<>(Integer.bitCount(writeMask));
+    // W29F: no eager ArrayList — allocated below only when a committed TVar
+    // actually has watchers to drain (checked under the commit locks that
+    // exclude new insertions, so a null list provably meets an empty queue).
+    List<TVar.Watch> deferred = null;
     List<MessageWakeup> pending = null;
     lockInline(a, b, c, d, n);
     try {
@@ -1170,8 +1311,11 @@ public final class StmTxn {
         if (!hasWrite(tv)) {
           continue;
         }
-        TVar.Snapshot base = snapshotOf(tv);
-        long expect = base == null ? tv.version() : base.version;
+        // W29F: primitive version read — no Snapshot materialization.
+        long expect = snapshotVersionOf(tv);
+        if (deferred == null && tv.hasWatchers()) {
+          deferred = new ArrayList<>(Integer.bitCount(writeMask));
+        }
         if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
           note("stm-abort");
           return Outcome.ABORTED;
@@ -1204,11 +1348,13 @@ public final class StmTxn {
         if (!hasWrite(tv)) {
           continue;
         }
-        if (deferred == null) {
+        // W29F: allocate the deferred list only when a committed TVar
+        // actually has watchers to drain (checked under the commit locks
+        // that exclude new insertions); primitive version read.
+        if (deferred == null && tv.hasWatchers()) {
           deferred = new ArrayList<>(writeCount());
         }
-        TVar.Snapshot base = snapshotOf(tv);
-        long expect = base == null ? tv.version() : base.version;
+        long expect = snapshotVersionOf(tv);
         if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
           note("stm-abort");
           return Outcome.ABORTED;
