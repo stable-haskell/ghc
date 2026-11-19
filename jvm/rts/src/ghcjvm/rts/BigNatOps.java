@@ -158,14 +158,21 @@ public final class BigNatOps {
   private static final long MASK32 = 0xFFFF_FFFFL;
 
   /**
-   * W11-2: ASCII digit pairs {@code 00..99} (200 bytes) for branch-free
-   * two-digits-at-a-time decimal formatting without {@code Long.toString}.
+   * W11-2 (W28E-S2B: named {@code DEC_PAIRS}): ASCII digit pairs {@code
+   * 00..99} (200 bytes) for branch-free two-digits-at-a-time decimal
+   * formatting without {@code Long.toString}. Every 19-digit base-{@code
+   * 10^19} chunk writer ({@link #write19} below, used by {@link
+   * #decimalBytesBase} and hence {@link #integerToStringBytes} and {@link
+   * #decimalStringFromMag}) consumes two digits per unsigned {@code / 100}
+   * step by indexing this table, handling both fixed-width 19-digit
+   * middle/low chunks and the variable-width leading chunk with
+   * byte-identical output to the old one-digit-per-division loops.
    */
-  private static final byte[] DIGIT_PAIRS = new byte[200];
+  private static final byte[] DEC_PAIRS = new byte[200];
   static {
     for (int i = 0; i < 100; i++) {
-      DIGIT_PAIRS[2 * i] = (byte) ('0' + i / 10);
-      DIGIT_PAIRS[2 * i + 1] = (byte) ('0' + i % 10);
+      DEC_PAIRS[2 * i] = (byte) ('0' + i / 10);
+      DEC_PAIRS[2 * i + 1] = (byte) ('0' + i % 10);
     }
   }
 
@@ -6404,6 +6411,58 @@ public final class BigNatOps {
     if (an <= 8 && bn <= 8) {
       return addMagFast(f, a, b, aSign, nbSign, an, bn, infoIS, infoIP, infoIN);
     }
+    // W28E-S2B: zero-copy single-pass `IP - IS` (the `modulus = 2^4096 -
+    // 159` shape): `a` is a positive `IP` (`info.tag == 2`) with `>= 2`
+    // effective limbs, `b` a positive `IS` word (`Con.W1`, `info.tag == 1`,
+    // `w0 > 0`). Since `an >= 2` gives `a >= 2^64 > Long.MAX_VALUE >= b`,
+    // `a > b` strictly and the result stays positive: read `a`'s backing
+    // directly (unpinned `words[]` when available, else per-limb `readInt64`
+    // — the same snapshot choice as `magLimbsCons`), subtract the word from
+    // limb 0, propagate the `0/1` borrow until it clears (copying the
+    // untouched tail with a single `System.arraycopy` when `words != null`),
+    // and pack the one result array directly. Total: one `long[an]`
+    // allocation, zero intermediate `long[]` (no `magLimbsCons(a)`,
+    // `magLimbsCons(b)`, `subMag` temporaries). `packSignedLimbs` trims the
+    // top the same way (so a 65-limb `2^4096` cleanly becomes 64 limbs).
+    if (an >= 2 && aSign > 0 && bSign > 0
+        && a instanceof Con.R1 ra && ra.r0 instanceof ByteArray aBa
+        && a.info != null && a.info.tag == 2
+        && b instanceof Con.W1 bw && b.info != null && b.info.tag == 1 && bw.w0 > 0L) {
+      // `an >= 2` implies `intBigBaOfValid(a)` is exactly this backing.
+      long[] words = aBa.wordsIfUnpinned();
+      long[] out = new long[an];
+      long borrow;
+      if (words != null) {
+        long x0 = words[0];
+        out[0] = x0 - bw.w0;
+        borrow = Long.compareUnsigned(x0, bw.w0) < 0 ? 1L : 0L;
+        int i = 1;
+        while (borrow != 0L && i < an) {
+          long x = words[i];
+          out[i] = x - 1L;
+          borrow = x == 0L ? 1L : 0L;
+          i++;
+        }
+        if (i < an) {
+          System.arraycopy(words, i, out, i, an - i);
+        }
+      } else {
+        long x0 = aBa.readInt64(0);
+        out[0] = x0 - bw.w0;
+        borrow = Long.compareUnsigned(x0, bw.w0) < 0 ? 1L : 0L;
+        int i = 1;
+        while (borrow != 0L && i < an) {
+          long x = aBa.readInt64(i << 3);
+          out[i] = x - 1L;
+          borrow = x == 0L ? 1L : 0L;
+          i++;
+        }
+        for (; i < an; i++) {
+          out[i] = aBa.readInt64(i << 3);
+        }
+      }
+      return packSignedLimbs(f, 1, out, infoIS, infoIP, infoIN);
+    }
     long[] ma = magLimbsCons(a);
     long[] mb = magLimbsCons(b);
     int sign;
@@ -9062,13 +9121,13 @@ public final class BigNatOps {
     return out;
   }
 
-  /** Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via {@link #DIGIT_PAIRS}. */
+  /** Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via {@link #DEC_PAIRS}. */
   private static void write19(byte[] buf, int off, long v) {
     for (int i = 18; i >= 1; i -= 2) {
       int pair = (int) Long.remainderUnsigned(v, 100L);
       v = Long.divideUnsigned(v, 100L);
-      buf[off + i - 1] = DIGIT_PAIRS[2 * pair];
-      buf[off + i] = DIGIT_PAIRS[2 * pair + 1];
+      buf[off + i - 1] = DEC_PAIRS[2 * pair];
+      buf[off + i] = DEC_PAIRS[2 * pair + 1];
     }
     buf[off] = (byte) ('0' + (int) v);
   }
@@ -9165,7 +9224,7 @@ public final class BigNatOps {
    * W11-2 base case (W28F: the only limb-direct decimal engine for
    * {@code 1..256} limbs): repeated in-place division by {@code 10^19}
    * ({@link #divQuot1e19}) over a single {@code long[]} copy, each
-   * 19-digit remainder chunk formatted backwards with {@link #DIGIT_PAIRS}
+   * 19-digit remainder chunk formatted backwards with {@link #DEC_PAIRS}
    * directly into a pre-sized ASCII buffer (no {@code Long.toString},
    * {@code StringBuilder}, or reversal allocs). Two allocations total
    * (the work copy plus the {@code 19}-digit chunk vector) besides the

@@ -2408,7 +2408,7 @@ final class JvmDirectWorkerLowering {
     Set<String> s = new HashSet<>(SCALAR_OPS.keySet());
     s.addAll(ARRAY_READ_RESULT.keySet());
     s.addAll(Set.of("compareByteArrays#", "sizeofMutableByteArray#", "tagToEnum#",
-        "dataToTagSmall#"));
+        "dataToTagSmall#", "reallyUnsafePtrEquality#"));
     return Set.copyOf(s);
   }
 
@@ -3113,6 +3113,9 @@ final class JvmDirectWorkerLowering {
       if (isMbaContentsOp(name)) {
         return mbaContentsOp(op, scope);
       }
+      if ("reallyUnsafePtrEquality#".equals(name)) {
+        return ptrEqOp(op, scope);
+      }
       if ("tagToEnum#".equals(name) || "dataToTagSmall#".equals(name)) {
         return tagOp(op, scope, name);
       }
@@ -3140,6 +3143,39 @@ final class JvmDirectWorkerLowering {
         case CONV, NEGNOT, BITOP -> op.args().size() == 1
             && argKind(op.args().get(0), scope) == def.in0();
       };
+    }
+
+    /**
+     * W28E: admit {@code reallyUnsafePtrEquality#}: two reference arguments
+     * ({@code LIFTED} or {@code UNLIFTED} lanes; raw closure identity, so
+     * thunks compare by reference and are never entered or unwrapped) with
+     * a single {@code INT} result ({@code 1} for identical references,
+     * {@code 0} otherwise). GHC STG tests raw pointer identity without
+     * evaluating or peeking indirections and falls through to normal
+     * evaluation and structural comparison on {@code 0}, so the raw {@code
+     * if_acmpeq} emission below is exactly the STG meaning. Pure reference
+     * comparison (zero mutation, deterministic), hence also a member of
+     * {@link #HO_REPLAY_SAFE_PRIMOPS}.
+     */
+    boolean ptrEqOp(OpE op, Map<String, Rep> scope) {
+      if (op.args() == null || op.args().size() != 2) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.kind() != Rep.Kind.INT) {
+        return false;
+      }
+      for (Arg a : op.args()) {
+        Rep r = argRep(a, scope);
+        if (r == null || !r.isRef()
+            || (r.kind() != Rep.Kind.LIFTED && r.kind() != Rep.Kind.UNLIFTED)) {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**
@@ -5693,6 +5729,10 @@ final class JvmDirectWorkerLowering {
         mbaContentsOp(op);
         return;
       }
+      if ("reallyUnsafePtrEquality#".equals(name)) {
+        ptrEqOp(op);
+        return;
+      }
       if ("tagToEnum#".equals(name)) {
         tagToEnum(op);
         return;
@@ -5961,6 +6001,31 @@ final class JvmDirectWorkerLowering {
     void mbaContentsOp(OpE op) throws Codegen.Failure {
       loadArrayArg(op.args().get(0));
       m.cb.invokestatic(CD_BA_OPS, "mutableByteArrayContents", MT_BA_ADDR);
+    }
+
+    /**
+     * W28E: {@code reallyUnsafePtrEquality#} emission. Both operands ride
+     * {@code Object} locals and load raw (no WHNF peek, no unwrap: STG
+     * tests raw closure identity, so thunks compare by reference and are
+     * never entered). {@code if_acmpeq} pushes {@code 1L} for identical
+     * references and {@code 0L} otherwise, joining exactly like the
+     * {@code CMP} {@code cmpBranch} (edge-liveness bound the same way).
+     */
+    void ptrEqOp(OpE op) throws Codegen.Failure {
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      // W24c: both joins are targeted from the branch below, so they take
+      // the branch point's liveness (exactly like cmpBranch).
+      boolean branchLive = live;
+      Label isTrue = m.cb.newLabel();
+      Label end = m.cb.newLabel();
+      m.cb.if_acmpeq(isTrue);
+      m.cb.lconst_0();
+      m.cb.goto_(end);
+      terminal();
+      bind("ptrEq-true", isTrue, branchLive);
+      m.cb.lconst_1();
+      bind("ptrEq-end", end, branchLive);
     }
 
     /**
