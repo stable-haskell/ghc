@@ -80,6 +80,7 @@ public final class Wave33EStreamForceAndGuardedOptEvalCheck {
     guardedBox3Rebuild();
     nestedLetEAndPap();
     pairFastPath();
+    nonTailScalarContinueInDirectThunk();
     return FAILURES.size();
   }
 
@@ -1715,6 +1716,130 @@ public final class Wave33EStreamForceAndGuardedOptEvalCheck {
         check("w33e: pair fast path", false, String.valueOf(t));
       }
     });
+  }
+
+  /**
+   * Regression for NoFib {@code real/hpg}: a thunk forced through {@code
+   * ApplyBootstrap.directThunkRef} whose body pushes an inner continuation
+   * frame and transfers via {@code Abi.CONTINUE} to a scalar-returning callee
+   * ({@code f.r[0] == null}, {@code st == Abi.RETURN}) must NOT chase the
+   * non-tail {@code CONTINUE} or rewrite a disturbed-stack {@code RETURN} into
+   * {@code ENTER} (which previously faulted with {@code ENTER of non-closure:
+   * null}).
+   */
+  private static final class NonTailScalarThunkCode extends Code {
+    final Pap resultPap;
+    final Info thunkEntry;
+    final Info scalarCallee;
+    final Info innerReturn;
+
+    NonTailScalarThunkCode(Pap resultPap) {
+      this.resultPap = resultPap;
+      this.thunkEntry = Info.thunk(this, 0, "w33e-hpg-thunk");
+      this.scalarCallee = Info.block(this, 1, Abi.FUNCTION, "w33e-hpg-scalar", 0, 0, 0, 0);
+      this.innerReturn = Info.block(this, 2, Abi.RETURN_POINT, "w33e-hpg-ret", 1, 0, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 0) {
+        if (!f.reserve(0, 1)) {
+          return f.reserveFailed();
+        }
+        f.pushInfo(innerReturn);
+        f.r[0] = null;
+        f.next = scalarCallee;
+        return Abi.CONTINUE;
+      }
+      if (label == 1) {
+        f.w[0] = 41L;
+        f.r[0] = null;
+        return Abi.RETURN;
+      }
+      if (f.w[0] != 41L) {
+        return f.fault("expected w0=41, got " + f.w[0]);
+      }
+      f.popFrame(innerReturn);
+      f.r[0] = resultPap;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return switch (label) {
+        case 0 -> thunkEntry;
+        case 1 -> scalarCallee;
+        case 2 -> innerReturn;
+        default -> throw new IllegalArgumentException("label=" + label);
+      };
+    }
+  }
+
+  private static void nonTailScalarContinueInDirectThunk() {
+    try {
+      Code refFun = new Code() {
+        final Info entry = Info.blockWithFormal(this, 0, Abi.FUNCTION, "w33e-hpg-fun", 0, 0, 1, 0, 1);
+        @Override
+        public int run(int label, Fiber f) {
+          Object a = f.takeR(0);
+          f.r[0] = intCon(conWord(a) + 1);
+          return Abi.RETURN;
+        }
+        @Override
+        public Info info(int label) {
+          return entry;
+        }
+      };
+      NopCode nop = new NopCode("w33e-hpg-papdesc");
+      Pap pap = Pap.of0(nop.entry, refFun.info(0), 1);
+      NonTailScalarThunkCode thunkCode = new NonTailScalarThunkCode(pap);
+      Thunk thunk = Thunk.of0(thunkCode.thunkEntry);
+
+      Fiber f = freshFiber();
+      if (!f.reserve(4, 12)) {
+        throw new IllegalStateException("reserve: " + f.faultMessage());
+      }
+      f.pushInfo(Stop.frame(0, 1));
+      ReturnSink sink = new ReturnSink("w33e-hpg-sink");
+      f.pushInfo(sink.frame);
+
+      Method m = bootstrapMethod("directThunkRef", Fiber.class, Object.class, Object.class,
+          Info.class, MethodHandle.class, Info.class, int.class, int.class, MethodHandle.class);
+      Object arg = intCon(99);
+      MethodHandle funMh = staticEntry("refFunEntry",
+          MethodType.methodType(int.class, Fiber.class, Object.class));
+      int st0 = (int) m.invoke(null, f, thunk, arg, thunkCode.thunkEntry, codeHandle(thunkCode),
+          refFun.info(0), 0, 0, funMh);
+      // Step into Dispatcher from st0 to finish the pushed inner continuation + ApplyFrame.
+      int status;
+      if (st0 == Abi.CONTINUE) {
+        status = runToDone(f);
+      } else if (st0 == Abi.ENTER) {
+        Info enterBootstrap = Info.block(new Code() {
+          @Override
+          public int run(int l, Fiber fb) {
+            return Abi.ENTER;
+          }
+          @Override
+          public Info info(int l) {
+            return null;
+          }
+        }, 0, Abi.FUNCTION, "w33e-hpg-enter", 0, 0, 0, 0);
+        f.next = enterBootstrap;
+        status = runToDone(f);
+      } else {
+        status = st0;
+      }
+      check("w33e: non-tail scalar thunk reaches DONE without null ENTER fault",
+          status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
+      check("w33e: non-tail scalar thunk delivers 100",
+          sink.delivered.size() == 1 && conWord(sink.delivered.get(0)) == 100L,
+          "delivered=" + sink.delivered);
+      check("w33e: non-tail scalar thunk leaves directDepth zero",
+          f.directDepth == 0, "directDepth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w33e: non-tail scalar thunk", false, String.valueOf(t));
+    }
   }
 }
 

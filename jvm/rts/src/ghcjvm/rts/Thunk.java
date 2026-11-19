@@ -3769,12 +3769,13 @@ public sealed class Thunk implements Blocker
    * f.next} in the same Java frame. Never touches {@link
    * Capability#TAIL_BUDGET}.
    */
-  static int runBodyBoundedContinue(Fiber f, Code code, int label) {
+  static int runBodyBoundedContinue(Fiber f, Code code, int label, int expectedDepth) {
     int st = code.run(label, f);
     for (int cont = 0;
         st == Abi.CONTINUE
             && cont < 8
             && f.directDepth <= 2
+            && f.stackDepthRefs() == expectedDepth
             && Apply.drainGateOpen(f)
             && f.fuel > 1;
         cont++) {
@@ -3790,15 +3791,18 @@ public sealed class Thunk implements Blocker
   /**
    * Wave 33E: {@link java.lang.invoke.MethodHandle} variant of {@link
    * #runBodyBoundedContinue} for the {@code ApplyBootstrap} direct-thunk
-   * forcers. Never touches {@link Capability#TAIL_BUDGET}.
+   * forcers. Never touches {@link Capability#TAIL_BUDGET}; only follows tail
+   * {@link Abi#CONTINUE} transfers that leave {@code f.stackDepthRefs() ==
+   * expectedDepth} (never non-tail calls that pushed an inner continuation).
    */
-  static int runMhBoundedContinue(Fiber f, MethodHandle thunkMh)
+  static int runMhBoundedContinue(Fiber f, MethodHandle thunkMh, int expectedDepth)
       throws Throwable {
     int st = (int) thunkMh.invokeExact(f);
     for (int cont = 0;
         st == Abi.CONTINUE
             && cont < 8
             && f.directDepth <= 2
+            && f.stackDepthRefs() == expectedDepth
             && Apply.drainGateOpen(f)
             && f.fuel > 1;
         cont++) {
@@ -3887,7 +3891,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label, expectedReturnDepth);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -3935,7 +3939,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label, updateDepth);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }
@@ -4061,7 +4065,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label, expectedDepthRefs);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -4127,7 +4131,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label, updateDepth);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }
@@ -4297,7 +4301,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label, entryDepth);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -4361,7 +4365,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label, updateDepth);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }

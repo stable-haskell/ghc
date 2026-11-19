@@ -2089,7 +2089,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = Thunk.runMhBoundedContinue(f, thunkMh);
+      st = Thunk.runMhBoundedContinue(f, thunkMh, updateDepth);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;
@@ -2097,10 +2097,13 @@ public final class ApplyBootstrap {
     if (st == Abi.BLOCK) {
       return Abi.BLOCK;
     }
-    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
-        || f.r[0] instanceof Thunk) {
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()) {
       f.leaveDirect();
-      return st == Abi.RETURN ? Abi.ENTER : st;
+      return st;
+    }
+    if (f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return Abi.ENTER;
     }
     Object popped = f.popThunkUpdatee();
     f.dropTopSpecialIf(ThunkUpdate.frame());
@@ -2189,7 +2192,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = Thunk.runMhBoundedContinue(f, thunkMh);
+      st = Thunk.runMhBoundedContinue(f, thunkMh, updateDepth);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;
@@ -2197,10 +2200,13 @@ public final class ApplyBootstrap {
     if (st == Abi.BLOCK) {
       return Abi.BLOCK;
     }
-    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
-        || f.r[0] instanceof Thunk) {
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()) {
       f.leaveDirect();
-      return st == Abi.RETURN ? Abi.ENTER : st;
+      return st;
+    }
+    if (f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return Abi.ENTER;
     }
     Object popped = f.popThunkUpdatee();
     f.dropTopSpecialIf(ThunkUpdate.frame());
@@ -2288,7 +2294,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = Thunk.runMhBoundedContinue(f, thunkMh);
+      st = Thunk.runMhBoundedContinue(f, thunkMh, updateDepth);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;
@@ -2296,10 +2302,13 @@ public final class ApplyBootstrap {
     if (st == Abi.BLOCK) {
       return Abi.BLOCK;
     }
-    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()
-        || f.r[0] instanceof Thunk) {
+    if (st != Abi.RETURN || f.stackDepthRefs() != updateDepth || f.topInfo() != ThunkUpdate.frame()) {
       f.leaveDirect();
-      return st == Abi.RETURN ? Abi.ENTER : st;
+      return st;
+    }
+    if (f.r[0] instanceof Thunk) {
+      f.leaveDirect();
+      return Abi.ENTER;
     }
     Object popped = f.popThunkUpdatee();
     f.dropTopSpecialIf(ThunkUpdate.frame());
