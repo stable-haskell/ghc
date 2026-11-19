@@ -446,8 +446,12 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "runtime higher-order `Pap` devirtualization, and `SimdVectorOps`."
     ),
     "wave-32": (
-        "Fault-reverting runtime force-rate `OptimisticEval` speculative thunk "
-        "elision under bounded fuel with exact non-strict `Thunk` fallback."
+        "Wave 28E `CharBuilderSinkPass` (`json-parse-render` `-40.3%`, `1.70s`) + "
+        "Wave 28G counted `BS.pack` deforestation & `$jvmDirect` `Addr#`/`touch#` "
+        "(`bytestring-builder-binary` `-62.0%`) + Wave 29F inline `StmTxn`/`TVar`, "
+        "`WaitEdge` CAS & `MVar` fast paths + Wave 32B..D fault-reverting "
+        "`OptimisticEval` speculative thunk elision (`thread-enumerate` `-46.0%`, "
+        "`tail-sum:integer-tail` `0.10x`, 10 cells `<1.0x`)."
     ),
     "wave-33": (
         "Graal Partial Escape Analysis + opt-in Valhalla `value class` "
