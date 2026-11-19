@@ -469,6 +469,13 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "wide updating `Thunk` envs & direct oversaturated `[VOID]` calls "
         "(`higher-order-pap:fusion` `-22.2%` to `0.82x`, 12 cells `<1.0x`, Graal warm `2.46x`)."
     ),
+    "wave-33d": (
+        "Wave 28E Stage-3A/3B `ListOps.appendEvaluated`/`wspanEvaluated` & call-site strict "
+        "`either-pair-span-strict` (`json-parse-render` `-40.1%` to `2.78x` / `0.897s`, Wave 28E "
+        "`<1.3s` target met!) + Wave 28G Stage-3C counted `BS.pack` Builder chunk sink "
+        "(`bytestring-builder-binary` `-9.7%` to `2.17x` Temurin / `1.99x` Graal) + Wave 33D "
+        "sync-catch range unwind, `ThunkEntry` PIC & 256-deep `$jvmDirect` (`exception:sync` `-4.5%`)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
