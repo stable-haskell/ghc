@@ -225,6 +225,13 @@ public final class PeepholeLicmPass implements JstgPass {
     if (!changed) {
       return b;
     }
+    Map<String, Ident> scope = new LinkedHashMap<>();
+    for (Binder a : c.args()) {
+      if (a.id().isLocal()) {
+        scope.put(a.id().key(), a.id());
+      }
+    }
+    body = syncLocalClosureFrees(body, scope);
     Closure nc =
         new Closure(c.update(), c.ccs(), c.free(), c.args(), body,
             c.typeReps(), c.deadEnd());

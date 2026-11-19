@@ -387,13 +387,55 @@ public final class Wave28FS3EBignumArithSub8xCheck {
             INT1, false));
     Bind wB = new Bind(new Binder(w, INT1, true),
         wWorker(wLocal("wa"), wLocal("wb"), wLocal("wtw")));
+    // 2-arg join-point worker inlined into a top-level Rec binding (reproducer
+    // for NoFib real/anna & real/infer: flattenSingleArgTailJoin leaves 2-arg
+    // joins intact, and inlineInTopBind must sync the cloned join's free list
+    // against the caller's outer locals).
+    Ident wj2 = wId("wj2", module, unit);
+    Ident topRec = wId("topRec", module, unit);
+    Ident ja = wLocal("ja");
+    Ident jb = wLocal("jb");
+    Ident j2 = wLocal("j2");
+    Ident ju = wLocal("ju");
+    Ident jv = wLocal("jv");
+    Ident jsum = wLocal("jsum");
+    Closure j2Cl = new Closure("jumped-to", "none", List.of(jb),
+        List.of(new Binder(ju, INT1, false), new Binder(jv, INT1, false)),
+        new CaseE(
+            new OpE(wPrimop("+#"), List.of(new VarArg(ju), new VarArg(jb)), INT1, null),
+            new Binder(jsum, INT1, false), wPrimAlt(),
+            List.of(new Alt("default", null, null, List.of(), new App(jsum, List.of())))),
+        INT1, false);
+    Bind wj2B = new Bind(new Binder(wj2, INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(ja, INT1, false), new Binder(jb, INT1, false)),
+            new LetE(true, false, List.of(new Bind(new Binder(j2, INT1, false), j2Cl)),
+                new App(j2, List.of(new VarArg(ja), new VarArg(ja)))),
+            INT1, false));
+    Ident tx = wLocal("tx");
+    Ident ty = wLocal("ty");
+    Ident tt = wLocal("tt");
+    Bind topRecB = new Bind(new Binder(topRec, INT1, true),
+        new Closure("reentrant", "none", List.of(),
+            List.of(new Binder(tx, INT1, false), new Binder(ty, INT1, false)),
+            new CaseE(
+                new App(tx, List.of()),
+                new Binder(tt, INT1, false), wPrimAlt(),
+                List.of(
+                    new Alt("lit", null, wIntLit("0"), List.of(),
+                        new App(wj2, List.of(new VarArg(tx), new VarArg(ty)))),
+                    new Alt("default", null, null, List.of(),
+                        new App(topRec, List.of(new VarArg(ty), new VarArg(tx)))))),
+            INT1, false));
     Bind bigB = new Bind(new Binder(big, INT1, true),
         bigWorker(wLocal("bwa"), wLocal("bwb")));
     Bind recB = new Bind(new Binder(rec, INT1, true), recWorker(rec, ra, rb, rt));
     List<Item> items = List.of(
         new BindGroup(false, List.of(wB)),
+        new BindGroup(false, List.of(wj2B)),
         new BindGroup(false, List.of(bigB)),
         new BindGroup(true, List.of(recB)),
+        new BindGroup(true, List.of(topRecB)),
         new BindGroup(false, List.of(entryB)),
         new BindGroup(false, List.of(entry2B)),
         new BindGroup(false, List.of(entry3B)));
