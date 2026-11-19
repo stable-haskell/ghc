@@ -2089,7 +2089,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = (int) thunkMh.invokeExact(f);
+      st = Thunk.runMhBoundedContinue(f, thunkMh);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;
@@ -2189,7 +2189,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = (int) thunkMh.invokeExact(f);
+      st = Thunk.runMhBoundedContinue(f, thunkMh);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;
@@ -2288,7 +2288,7 @@ public final class ApplyBootstrap {
     --f.fuel;
     int st;
     try {
-      st = (int) thunkMh.invokeExact(f);
+      st = Thunk.runMhBoundedContinue(f, thunkMh);
     } catch (Throwable ex) {
       f.leaveDirect();
       throw ex;

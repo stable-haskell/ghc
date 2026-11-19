@@ -25,6 +25,8 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.SpeculationProfiler;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -78,7 +80,7 @@ public final class OptimisticEval {
   private OptimisticEval() {}
 
   /** Tier-1 node budget: non-looping case trees above this size stay lazy. */
-  public static final int TIER1_NODE_BUDGET = 8;
+  public static final int TIER1_NODE_BUDGET = 12;
 
   /**
    * Wave 32A Tier-2 node budget: inlined unboxed-worker trees above this
@@ -113,12 +115,29 @@ public final class OptimisticEval {
   }
 
   /**
+   * Wave 33E: a runtime check the emitter must prove before running an
+   * otherwise-unevaluated eager tree. {@code conOrNull != null} is a {@code
+   * ConGuard}: at runtime {@code var} must be an evaluated {@code Con} of
+   * exactly that constructor's shape and {@code Info}; {@code conOrNull ==
+   * null} is a {@code WhnfGuard}: at runtime {@code var} must be non-null
+   * and not a {@code Thunk}. A guarded tree never forces the guarded
+   * variable on the fallback path, so bottom is preserved bit-for-bit.
+   */
+  public record RuntimeGuard(Ident var, Ident conOrNull) {}
+
+  /**
    * Outcome plus a short machine-readable reason, recorded per site for
    * tests. An eager decision carries the exact tree to emit: the original
    * body for Tier 1, the inlined tree for Tier 2 (the original call must
-   * never be emitted).
+   * never be emitted). A guarded eager decision additionally carries the
+   * runtime checks the emitter must prove (empty for unconditional trees).
    */
-  public record Decision(Outcome outcome, String reason, Expr tree) {
+  public record Decision(Outcome outcome, String reason, Expr tree,
+      List<RuntimeGuard> runtimeGuards) {
+    public Decision(Outcome outcome, String reason, Expr tree) {
+      this(outcome, reason, tree, List.of());
+    }
+
     public boolean eager() {
       return outcome() != Outcome.LAZY;
     }
@@ -313,27 +332,191 @@ public final class OptimisticEval {
         return integerLet;
       }
       Expr inlined = inlineHeadCall(body, ctx);
-      if (inlined == null) {
-        return Decision.lazy("non-total-shape");
+      if (inlined != null) {
+        if (mentions(inlined, ctx.selfKey())) {
+          return Decision.lazy("speculation-self");
+        }
+        int[] fuel2 = {TIER2_NODE_BUDGET};
+        if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
+          return Decision.tier2("speculated-total", inlined);
+        }
       }
-      if (mentions(inlined, ctx.selfKey())) {
-        return Decision.lazy("speculation-self");
+      // Wave 33E: runtime-WHNF-guarded Tier-1. The tree is total provided
+      // one or two outer locals are WHNF (or a proven constructor) at
+      // runtime; the emitter checks each guard around the eager tree and
+      // allocates the lazy Thunk on any miss, so bottom is preserved.
+      Decision guarded = classifyGuardedTier1(body, ctx);
+      if (guarded != null) {
+        return guarded;
       }
-      int[] fuel2 = {TIER2_NODE_BUDGET};
-      if (isEagerRef(inlined, Map.of(), ctx, fuel2)) {
-        return Decision.tier2("speculated-total", inlined);
-      }
-      return Decision.lazy("speculation-abort");
+      return Decision.lazy(inlined == null ? "non-total-shape" : "speculation-abort");
     } catch (RuntimeException e) {
       return Decision.lazy("analysis-error");
     }
   }
 
+  /**
+   * Wave 33E: admit an eager tree guarded by at most two runtime WHNF
+   * checks over otherwise-unevaluated outer locals. Returns the eager
+   * decision, or null when no 1..2-guard cover admits the tree (the caller
+   * stays lazy).
+   */
+  private static Decision classifyGuardedTier1(Expr body, Ctx ctx) {
+    Map<String, RuntimeGuard> guards = new LinkedHashMap<>();
+    if (!collectGuards(body, ctx, guards)) {
+      return null;
+    }
+    if (guards.size() < 1 || guards.size() > 2) {
+      return null;
+    }
+    Map<String, Alias> guardedEnv = new HashMap<>();
+    for (RuntimeGuard g : guards.values()) {
+      guardedEnv.put(g.var().key(),
+          new Alias(false, true, g.conOrNull() == null ? null : g.conOrNull().key(),
+              Set.of(), Map.of()));
+    }
+    int[] gfuel = {TIER1_NODE_BUDGET};
+    if (isEagerRef(body, guardedEnv, ctx, gfuel)) {
+      return new Decision(Outcome.EAGER_TIER1, "tier1:guarded-whnf", body,
+          List.copyOf(guards.values()));
+    }
+    return null;
+  }
+
+  /**
+   * Wave 33E: walk a thunk body collecting runtime-guard candidates over
+   * unevaluated outer local references. Every bare variable use and every
+   * algebraic-case scrutinee over such a variable proposes a guard (a
+   * {@code ConGuard} when a single-constructor dispatch proves the exact
+   * constructor shape, else a {@code WhnfGuard}); constructor arguments and
+   * saturated calls never propose. Conflicting constructor proofs on one
+   * variable abort to lazy (returns false).
+   */
+  private static boolean collectGuards(Expr e, Ctx ctx, Map<String, RuntimeGuard> out) {
+    if (e instanceof App app && app.args().isEmpty()) {
+      if (!isGuardedCandidate(app.fun(), ctx)) {
+        return true;
+      }
+      return proposeGuard(out, app.fun(), null);
+    }
+    if (e instanceof CaseE c && c.scrut() instanceof App s && s.args().isEmpty()) {
+      if (isGuardedCandidate(s.fun(), ctx) && ("alg".equals(c.altType().t())
+          || "poly".equals(c.altType().t()))) {
+        List<Alt> datas = new ArrayList<>();
+        Alt deflt = null;
+        for (Alt alt : c.alts()) {
+          if (alt.c().equals("data")) {
+            datas.add(alt);
+          } else if (alt.c().equals("default")) {
+            if (deflt != null) {
+              return true;
+            }
+            deflt = alt;
+          } else {
+            return true;
+          }
+        }
+        if ("alg".equals(c.altType().t())
+            && datas.size() == 1 && deflt == null && datas.get(0).con() != null) {
+          Constructor desc;
+          try {
+            desc = ctx.ctors().get(datas.get(0).con().key());
+          } catch (RuntimeException ex) {
+            return true;
+          }
+          if (desc != null && desc.unboxed() == null && desc.fieldReps() != null) {
+            boolean voidField = false;
+            int nw = 0;
+            int nr = 0;
+            for (Rep fr : desc.fieldReps()) {
+              if (fr == null || fr.isVoid()) {
+                voidField = true;
+                break;
+              }
+              if (fr.isRef()) {
+                nr++;
+              } else {
+                nw++;
+              }
+            }
+            if (!voidField && ghcjvm.rts.Con.shape(nw, nr) != ghcjvm.rts.Con.Shape.N) {
+              if (!proposeGuard(out, s.fun(), datas.get(0).con())) {
+                return false;
+              }
+            } else if (!proposeGuard(out, s.fun(), null)) {
+              return false;
+            }
+          } else if (!proposeGuard(out, s.fun(), null)) {
+            return false;
+          }
+        } else if (datas.isEmpty() && deflt != null) {
+          if (!proposeGuard(out, s.fun(), null)) {
+            return false;
+          }
+        }
+      }
+      for (Alt alt : c.alts()) {
+        if (!collectGuards(alt.rhs(), ctx, out)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof CaseE c2) {
+      for (Alt alt : c2.alts()) {
+        if (!collectGuards(alt.rhs(), ctx, out)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (e instanceof LetE let) {
+      return collectGuards(let.body(), ctx, out);
+    }
+    return true;
+  }
+
+  /** True for an outer local reference not yet proven evaluated. */
+  private static boolean isGuardedCandidate(Ident var, Ctx ctx) {
+    return var.isLocal()
+        && ctx.availableKeys().contains(var.key())
+        && Boolean.TRUE.equals(ctx.refOf().get(var.key()))
+        && !ctx.evaluatedKeys().contains(var.key());
+  }
+
+  /**
+   * Record a guard, merging with any existing guard on the same variable:
+   * {@code null + con} upgrades to {@code con}; two different constructors
+   * abort (returns false).
+   */
+  private static boolean proposeGuard(Map<String, RuntimeGuard> out, Ident var, Ident conOrNull) {
+    RuntimeGuard prev = out.get(var.key());
+    if (prev == null) {
+      out.put(var.key(), new RuntimeGuard(var, conOrNull));
+      return true;
+    }
+    if (prev.conOrNull() == null && conOrNull == null) {
+      return true;
+    }
+    if (prev.conOrNull() != null && conOrNull != null
+        && prev.conOrNull().key().equals(conOrNull.key())) {
+      return true;
+    }
+    if (prev.conOrNull() == null) {
+      out.put(var.key(), new RuntimeGuard(var, conOrNull));
+      return true;
+    }
+    if (conOrNull == null) {
+      return true;
+    }
+    return false;
+  }
+
   /** Value knowledge for case binders inside the analysed tree. */
-  private record Alias(boolean word, String ctorKey, Set<Integer> whnfFields,
+  private record Alias(boolean word, boolean evaluated, String ctorKey, Set<Integer> whnfFields,
       Map<Integer, String> fieldCtors) {
     Alias(boolean word, String ctorKey) {
-      this(word, ctorKey, Set.of(), Map.of());
+      this(word, true, ctorKey, Set.of(), Map.of());
     }
   }
 
@@ -353,14 +536,25 @@ public final class OptimisticEval {
     }
     if (e instanceof App app) {
       if (!app.args().isEmpty()) {
-        return false;
+        return isEagerUndersatPap(app, env, ctx);
       }
       Alias a = env.get(app.fun().key());
       if (a != null) {
-        return !a.word();
+        return !a.word() && a.evaluated();
       }
       if (!app.fun().isLocal()) {
-        return false;
+        // A static constructor worker load is total; any other non-local
+        // (CAF, function) stays lazy.
+        if (!ctx.staticRefs().contains(app.fun().key())) {
+          return false;
+        }
+        try {
+          Constructor cdesc = ctx.ctors().get(Admission.conKeyOfWorker(app.fun()));
+          return cdesc != null && cdesc.unboxed() == null
+              && cdesc.fieldReps() != null && cdesc.fieldReps().isEmpty();
+        } catch (RuntimeException ex) {
+          return false;
+        }
       }
       if (!ctx.evaluatedKeys().contains(app.fun().key())) {
         return false;
@@ -368,10 +562,144 @@ public final class OptimisticEval {
       Boolean ref = ctx.refOf().get(app.fun().key());
       return Boolean.TRUE.equals(ref);
     }
+    if (e instanceof LetE let) {
+      return isEagerConLet(let, env, ctx, fuel);
+    }
     if (e instanceof CaseE c) {
       return isEagerCase(c, env, ctx, fuel);
     }
     return false;
+  }
+
+  /**
+   * Wave 33E: a partial application {@code f a b} with {@code 0 < args <
+   * callee formals} never invokes {@code f}: it constructs a WHNF {@code
+   * Pap}. Admit it when the same-module callee is known, no formal (supplied
+   * or remaining) is void, and every supplied actual matches its formal's
+   * bank. Evaluating an actual a local thunk would be forcing it: {@link
+   * #checkArg} only passes available (evaluated, static, or literal) values.
+   */
+  private static boolean isEagerUndersatPap(App app, Map<String, Alias> env, Ctx ctx) {
+    if (ctx.callees() == null) {
+      return false;
+    }
+    Closure callee;
+    try {
+      callee = ctx.callees().apply(app.fun().key());
+    } catch (RuntimeException e) {
+      return false;
+    }
+    if (callee == null || callee.args().isEmpty()
+        || app.args().size() >= callee.args().size()) {
+      return false;
+    }
+    for (Binder formal : callee.args()) {
+      if (Codegen.isVoidFormal(formal) || formal.reps().size() != 1) {
+        return false;
+      }
+    }
+    for (int i = 0; i < app.args().size(); i++) {
+      if (!checkArg(app.args().get(i), callee.args().get(i).reps().get(0).isRef(), env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Wave 33E: a non-recursive {@code LetE} of {@code ConRhs} bindings (the
+   * STG/JSTG ANF shape binding intermediate boxes) around an eager body.
+   * Each bound box is WHNF by construction; at most four binds keep the
+   * tree bounded.
+   */
+  private static boolean isEagerConLet(LetE let, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (let.rec() || let.noEscape() || let.binds().isEmpty() || let.binds().size() > 4) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    for (Bind b : let.binds()) {
+      if (fuel[0]-- <= 0) {
+        return false;
+      }
+      if (!(b.rhs() instanceof ConRhs con)) {
+        return false;
+      }
+      if (b.binder().reps().size() != 1 || b.binder().reps().get(0).isVoid()
+          || !b.binder().reps().get(0).isRef()) {
+        return false;
+      }
+      if (!isEagerCon(new ConE(con.con(), con.args(), List.of()), inner, ctx)) {
+        return false;
+      }
+      inner.put(b.binder().id().key(), new Alias(false, true, con.con().key(),
+          whnfFieldsOfConArgs(con, inner, ctx), fieldCtorsOfConArgs(con, inner, ctx)));
+    }
+    return isEagerRef(let.body(), inner, ctx, fuel);
+  }
+
+  /** Proven-WHNF reference-field indices for a freshly built {@code ConRhs} box. */
+  private static Set<Integer> whnfFieldsOfConArgs(ConRhs con, Map<String, Alias> env, Ctx ctx) {
+    Set<Integer> out = new HashSet<>();
+    Constructor desc;
+    try {
+      desc = ctx.ctors().get(con.con().key());
+    } catch (RuntimeException e) {
+      return Set.of();
+    }
+    if (desc == null || desc.fieldReps() == null) {
+      return Set.of();
+    }
+    for (int i = 0; i < con.args().size() && i < desc.fieldReps().size(); i++) {
+      if (desc.fieldReps().get(i) == null || !desc.fieldReps().get(i).isRef()) {
+        continue;
+      }
+      Arg arg = con.args().get(i);
+      if (arg instanceof LitArg la) {
+        if (litBank(la.lit()) == 1) {
+          out.add(i);
+        }
+      } else if (arg instanceof VarArg va) {
+        Alias a = env.get(va.id().key());
+        if (a != null) {
+          if (!a.word() && a.evaluated()) {
+            out.add(i);
+          }
+        } else if (!va.id().isLocal()) {
+          if (ctx.staticRefs().contains(va.id().key())) {
+            out.add(i);
+          }
+        } else if (ctx.evaluatedKeys().contains(va.id().key())
+            && Boolean.TRUE.equals(ctx.refOf().get(va.id().key()))) {
+          out.add(i);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Proven field constructors for a freshly built {@code ConRhs} box. */
+  private static Map<Integer, String> fieldCtorsOfConArgs(ConRhs con, Map<String, Alias> env,
+      Ctx ctx) {
+    Map<Integer, String> out = new HashMap<>();
+    for (int i : whnfFieldsOfConArgs(con, env, ctx)) {
+      Arg arg = con.args().get(i);
+      if (!(arg instanceof VarArg va)) {
+        continue;
+      }
+      Alias a = env.get(va.id().key());
+      if (a != null && a.ctorKey() != null) {
+        out.put(i, a.ctorKey());
+        continue;
+      }
+      try {
+        Ident ck = ctx.ctorOf().apply(va.id().key());
+        if (ck != null) {
+          out.put(i, ck.key());
+        }
+      } catch (RuntimeException ignored) {
+      }
+    }
+    return out;
   }
 
   /** True for a boxed constructor allocation over available arguments. */
@@ -535,13 +863,16 @@ public final class OptimisticEval {
         // P1: the binder aliases the scrutinee object, so it inherits the
         // scrutinee's per-field WHNF provenance.
         inner.put(c.binder().id().key(),
-            new Alias(false, scrutCtor, Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
+            new Alias(false, true, scrutCtor,
+                Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
                 Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx))));
       }
       return deflt != null && isEagerRef(deflt.rhs(), inner, ctx, fuel);
     }
-    // Selector: exactly one data alternative for the proven constructor,
-    // right-hand side a copy of one of its field binders.
+    // Single-constructor dispatch over a proven constructor: either the
+    // legacy direct-copy selector fast path, or (Wave 33E) any total
+    // right-hand side over the pattern binders (e.g. a rebuilt box over
+    // incremented fields or swapped fields).
     if (datas.size() != 1 || scrutCtor == null) {
       return false;
     }
@@ -550,7 +881,7 @@ public final class OptimisticEval {
       return false;
     }
     Constructor desc = ctx.ctors().get(scrutCtor);
-    if (desc == null || desc.fieldReps() == null
+    if (desc == null || desc.unboxed() != null || desc.fieldReps() == null
         || data.binders().size() != desc.fieldReps().size()) {
       return false;
     }
@@ -563,26 +894,58 @@ public final class OptimisticEval {
         return false;
       }
     }
-    if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
-      return false;
-    }
-    int selIdx = -1;
-    for (int i = 0; i < data.binders().size(); i++) {
-      Binder binder = data.binders().get(i);
-      if (binder.id().key().equals(rhs.fun().key())) {
-        if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
+    if (data.rhs() instanceof App rhs && rhs.args().isEmpty()) {
+      int selIdx = -1;
+      for (int i = 0; i < data.binders().size(); i++) {
+        Binder binder = data.binders().get(i);
+        if (binder.id().key().equals(rhs.fun().key())) {
+          if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
+            return false;
+          }
+          selIdx = i;
+        }
+      }
+      if (selIdx >= 0) {
+        // P1: a reference-field selector is total only when that specific
+        // field was proven WHNF at construction; a lazy field stays lazy
+        // so a later case cannot cast a Thunk to Con.
+        if (!provenFields(scrut.fun().key(), env, ctx).contains(selIdx)) {
           return false;
         }
-        selIdx = i;
+        return deflt == null || isEagerRef(deflt.rhs(), env, ctx, fuel);
       }
     }
-    if (selIdx < 0) {
-      return false;
+    // Wave 33E generalized proven single-constructor case: the case binder
+    // aliases the scrutinee object (inheriting its per-field provenance)
+    // and every pattern field binds with its own evaluated knowledge —
+    // unboxed scalars are always evaluated, reference fields only when
+    // proven WHNF at construction. Any total right-hand side is then
+    // accepted (rebuilding a box over lazy field references is total: the
+    // box stores the references without forcing them).
+    Map<String, Alias> inner = new HashMap<>(env);
+    if (isValueBinder(c.binder())) {
+      if (c.binder().reps().size() != 1 || !c.binder().reps().get(0).isRef()) {
+        return false;
+      }
+      inner.put(c.binder().id().key(),
+          new Alias(false, true, scrutCtor, Set.copyOf(provenFields(scrut.fun().key(), env, ctx)),
+              Map.copyOf(provenFieldCtors(scrut.fun().key(), env, ctx))));
     }
-    // P1: a reference-field selector is total only when that specific field
-    // was proven WHNF at construction; a lazy field stays lazy so a later
-    // case cannot cast a Thunk to Con.
-    if (!provenFields(scrut.fun().key(), env, ctx).contains(selIdx)) {
+    for (int i = 0; i < data.binders().size(); i++) {
+      Binder binder = data.binders().get(i);
+      Rep field = desc.fieldReps().get(i);
+      if (!isValueBinder(binder)) {
+        continue;
+      }
+      if (!field.isRef()) {
+        inner.put(binder.id().key(), new Alias(true, true, null, Set.of(), Map.of()));
+        continue;
+      }
+      boolean fieldEval = provenFields(scrut.fun().key(), env, ctx).contains(i);
+      String fCtor = fieldEval ? provenFieldCtors(scrut.fun().key(), env, ctx).get(i) : null;
+      inner.put(binder.id().key(), new Alias(false, fieldEval, fCtor, Set.of(), Map.of()));
+    }
+    if (!isEagerRef(data.rhs(), inner, ctx, fuel)) {
       return false;
     }
     return deflt == null || isEagerRef(deflt.rhs(), env, ctx, fuel);
@@ -596,7 +959,7 @@ public final class OptimisticEval {
   private static boolean isEvaluatedRef(String key, Map<String, Alias> env, Ctx ctx) {
     Alias a = env.get(key);
     if (a != null) {
-      return !a.word();
+      return !a.word() && a.evaluated();
     }
     return ctx.evaluatedKeys().contains(key) && Boolean.TRUE.equals(ctx.refOf().get(key));
   }

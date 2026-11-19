@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.Reference;
@@ -3751,6 +3752,66 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Wave 33E Pillar 1: bound on iterative {@link Abi#CONTINUE} tail transfers
+   * inside the direct forcers below. Stream tail thunks return {@code
+   * CONTINUE} (with {@code f.next} set) instead of {@code RETURN}; each
+   * {@code CONTINUE} step runs iteratively in the same Java frame while the
+   * direct grant is already held, so Java-stack growth stays zero
+   * (INV-STACK-001..005). Gated per step on {@link Apply#drainGateOpen} and
+   * {@code f.fuel > 1}; any non-{@code CONTINUE} status exits immediately
+   * and is handled exactly like a direct single-step result.
+   */
+  static final int MAX_CONTINUE_STEPS = 8;
+
+  /**
+   * Wave 33E: run a {@link Code} body, then iteratively drain up to {@link
+   * #MAX_CONTINUE_STEPS} {@link Abi#CONTINUE} tail transfers through {@code
+   * f.next} in the same Java frame. Never touches {@link
+   * Capability#TAIL_BUDGET}.
+   */
+  static int runBodyBoundedContinue(Fiber f, Code code, int label) {
+    int st = code.run(label, f);
+    for (int cont = 0;
+        st == Abi.CONTINUE
+            && cont < 8
+            && f.directDepth <= 2
+            && Apply.drainGateOpen(f)
+            && f.fuel > 1;
+        cont++) {
+      Info nxt = f.next;
+      if (nxt == null) {
+        break;
+      }
+      st = nxt.code.run(nxt.label, f);
+    }
+    return st;
+  }
+
+  /**
+   * Wave 33E: {@link java.lang.invoke.MethodHandle} variant of {@link
+   * #runBodyBoundedContinue} for the {@code ApplyBootstrap} direct-thunk
+   * forcers. Never touches {@link Capability#TAIL_BUDGET}.
+   */
+  static int runMhBoundedContinue(Fiber f, MethodHandle thunkMh)
+      throws Throwable {
+    int st = (int) thunkMh.invokeExact(f);
+    for (int cont = 0;
+        st == Abi.CONTINUE
+            && cont < 8
+            && f.directDepth <= 2
+            && Apply.drainGateOpen(f)
+            && f.fuel > 1;
+        cont++) {
+      Info nxt = f.next;
+      if (nxt == null) {
+        break;
+      }
+      st = nxt.code.run(nxt.label, f);
+    }
+    return st;
+  }
+
+  /**
    * Wave 32A: bounded direct forcing of a case scrutinee, called from the
    * {@code CaseE} slow path immediately after the caller has pushed its
    * {@code expectedReturnInfo} continuation frame
@@ -3826,7 +3887,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = se.info.code.run(se.info.label, f);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -3874,7 +3935,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = cur.info.code.run(cur.info.label, f);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }
@@ -3892,6 +3953,7 @@ public sealed class Thunk implements Blocker
           return Abi.ENTER;
         }
         Object popped = f.popThunkUpdatee();
+        f.dropTopSpecialIf(ThunkUpdate.frame());
         if (popped != cur) {
           f.leaveDirect();
           return f.fault("direct force popped a foreign update frame");
@@ -3999,7 +4061,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = se.info.code.run(se.info.label, f);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -4065,7 +4127,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = cur.info.code.run(cur.info.label, f);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }
@@ -4090,6 +4152,7 @@ public sealed class Thunk implements Blocker
           // body owns the stack and its status stands.
           if (f.stackDepthRefs() == updateDepth && f.topInfo() == ThunkUpdate.frame()) {
             Object popped = f.popThunkUpdatee();
+            f.dropTopSpecialIf(ThunkUpdate.frame());
             if (popped != cur) {
               return f.fault("direct force popped a foreign update frame");
             }
@@ -4107,6 +4170,7 @@ public sealed class Thunk implements Blocker
           return Abi.ENTER;
         }
         Object popped = f.popThunkUpdatee();
+        f.dropTopSpecialIf(ThunkUpdate.frame());
         if (popped != cur) {
           f.leaveDirect();
           return f.fault("direct force popped a foreign update frame");
@@ -4182,6 +4246,10 @@ public sealed class Thunk implements Blocker
       f.r[0] = u;
       return Abi.RETURN;
     }
+    return enterForCaseReturnSlow(f, target);
+  }
+
+  private static int enterForCaseReturnSlow(Fiber f, Object target) {
     if (CausalJfrTelemetry.isEnabledFast()
         || !directThunkForceEnabled()
         || !FAST_RUNTIME
@@ -4229,7 +4297,7 @@ public sealed class Thunk implements Blocker
           se.loadEnv(f);
           se.clearEnv();
           --f.fuel;
-          int st = se.info.code.run(se.info.label, f);
+          int st = runBodyBoundedContinue(f, se.info.code, se.info.label);
           if (st == Abi.BLOCK) {
             return Abi.BLOCK;
           }
@@ -4293,7 +4361,7 @@ public sealed class Thunk implements Blocker
         int updateDepth = f.stackDepthRefs();
         cur.loadEnv(f);
         --f.fuel;
-        int st = cur.info.code.run(cur.info.label, f);
+        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label);
         if (st == Abi.BLOCK) {
           return Abi.BLOCK;
         }
@@ -4318,6 +4386,7 @@ public sealed class Thunk implements Blocker
           // body owns the stack and its status stands.
           if (f.stackDepthRefs() == updateDepth && f.topInfo() == ThunkUpdate.frame()) {
             Object popped = f.popThunkUpdatee();
+            f.dropTopSpecialIf(ThunkUpdate.frame());
             if (popped != cur) {
               return f.fault("direct force popped a foreign update frame");
             }
@@ -4335,6 +4404,7 @@ public sealed class Thunk implements Blocker
           return Abi.ENTER;
         }
         Object popped = f.popThunkUpdatee();
+        f.dropTopSpecialIf(ThunkUpdate.frame());
         if (popped != cur) {
           f.leaveDirect();
           return f.fault("direct force popped a foreign update frame");

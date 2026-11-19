@@ -10255,11 +10255,19 @@ final class Codegen {
             continue;
           }
           List<Arg> guardDivisors = guardedDivisors(optimistic.tree());
-          if (!guardDivisors.isEmpty()) {
-            // W20-3 guarded division: the tree divides by an outer word
-            // local, so evaluate eagerly only when every divisor is non-zero
-            // and allocate the lazy Thunk otherwise (divZeroError laziness
-            // preserved: an unused zero-divisor bind never throws).
+          List<OptimisticEval.RuntimeGuard> runtimeGuards = optimistic.runtimeGuards() == null
+              ? List.of()
+              : optimistic.runtimeGuards();
+          boolean runtimeBudgetOk =
+              runtimeGuards.isEmpty() || (!m.inCallSiteFallback && m.next <= 48);
+          boolean needsGuard = !guardDivisors.isEmpty() || !runtimeGuards.isEmpty();
+          if (needsGuard && runtimeBudgetOk) {
+            // W20-3 guarded division plus Wave 33E runtime WHNF guards: the
+            // tree is eager only when every divisor is non-zero and every
+            // guarded variable is WHNF (of its proven shape); otherwise the
+            // lazy Thunk is allocated (divZeroError and unevaluated-thunk
+            // laziness preserved bit-for-bit: an unused guarded bind never
+            // forces).
             BlockSpec gspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
             // Wave 33B: cold-subtree propagation into the deferred thunk body.
             gspec.inCallSiteFallback = m.inCallSiteFallback;
@@ -10267,6 +10275,52 @@ final class Codegen {
                 captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
             Label fallback = m.cb.newLabel();
             Label done = m.cb.newLabel();
+            for (OptimisticEval.RuntimeGuard g : runtimeGuards) {
+              Local gs = m.locals.get(g.var().key());
+              if (gs == null || !gs.ref()) {
+                throw new Failure(
+                    "optimistic runtime guard has no reference slot: " + g.var());
+              }
+              if (g.conOrNull() == null) {
+                m.cb.aload(gs.slot());
+                m.cb.ifnull(fallback);
+                m.cb.aload(gs.slot());
+                m.cb.instanceOf(CD_THUNK);
+                m.cb.ifne(fallback);
+              } else {
+                Constructor gdesc = doc.constructors().get(g.conOrNull().key());
+                if (gdesc == null || gdesc.unboxed() != null || gdesc.fieldReps() == null) {
+                  throw new Failure(
+                      "optimistic runtime guard has no descriptor: " + g.conOrNull());
+                }
+                int gnw = 0;
+                int gnr = 0;
+                for (Rep fr : gdesc.fieldReps()) {
+                  if (fr == null || fr.isVoid()) {
+                    throw new Failure("optimistic runtime guard has a void field");
+                  }
+                  if (fr.isRef()) {
+                    gnr++;
+                  } else {
+                    gnw++;
+                  }
+                }
+                if (Con.shape(gnw, gnr) == Con.Shape.N) {
+                  throw new Failure("optimistic runtime guard has a wide shape");
+                }
+                ClassDesc gcls = shapeClass(Con.shape(gnw, gnr));
+                int gci = cons.computeIfAbsent(g.conOrNull().key(), x -> cons.size());
+                m.cb.aload(gs.slot());
+                m.cb.instanceOf(gcls);
+                m.cb.ifeq(fallback);
+                m.cb.aload(gs.slot());
+                m.cb.checkcast(gcls);
+                m.cb.getfield(CD_CON, "info", CD_INFO);
+                loadConsInfo(gdesc.id().unit(), gdesc.id().module(), g.conOrNull().key(), gci,
+                    m.cb);
+                m.cb.if_acmpne(fallback);
+              }
+            }
             for (Arg d : guardDivisors) {
               Val dv;
               try {
@@ -10284,10 +10338,29 @@ final class Codegen {
               m.cb.lcmp();
               m.cb.ifeq(fallback);
             }
-            emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
-            // The zero path stores a Thunk, so the slot is NOT proven WHNF:
-            // scrub any per-slot provenance the eager emission recorded so
-            // later selectors revalidate instead of trusting it.
+            Map<Local, Ident> savedCtors = new IdentityHashMap<>();
+            for (OptimisticEval.RuntimeGuard g : runtimeGuards) {
+              Local gs = m.locals.get(g.var().key());
+              savedCtors.put(gs, m.optimisticCtors.get(gs));
+              if (g.conOrNull() != null) {
+                m.optimisticCtors.put(gs, g.conOrNull());
+              }
+            }
+            try {
+              emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
+            } finally {
+              for (Map.Entry<Local, Ident> se : savedCtors.entrySet()) {
+                if (se.getValue() == null) {
+                  m.optimisticCtors.remove(se.getKey());
+                } else {
+                  m.optimisticCtors.put(se.getKey(), se.getValue());
+                }
+              }
+            }
+            // The fallback path stores a Thunk, so the slot is NOT proven
+            // WHNF: scrub any per-slot provenance the eager emission
+            // recorded so later selectors revalidate instead of trusting it.
+            m.optimisticCtors.remove(p.slot());
             m.optimisticWhnfFields.remove(p.slot());
             m.optimisticFieldCtors.remove(p.slot());
             m.optimisticFieldLocals.remove(p.slot());
@@ -10303,25 +10376,29 @@ final class Codegen {
               gfilled = true;
             }
             m.cb.labelBinding(done);
+            String gsuffix = (!guardDivisors.isEmpty() ? "+guarded-div" : "")
+                + (!runtimeGuards.isEmpty() ? "+guarded-whnf" : "");
             optimisticSites.put(doc.module() + "::" + bindKey,
-                optimistic.reason() + "+guarded-div");
+                optimistic.reason() + gsuffix);
             available.add(bindKey);
             optimisticRefOf.put(bindKey, true);
             plans.set(i, new ThunkPlan(p.bind(), gspec, p.slot(), p.free(), gfilled));
             continue;
           }
-          Ident produced = emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
-          // W8-3 Cause A: the slot now holds a direct WHNF value, so later
-          // uses skip ENTER through the proven path.
-          m.knownWhnf.add(p.slot());
-          if (produced != null) {
-            m.optimisticCtors.put(p.slot(), produced);
+          if (!needsGuard) {
+            Ident produced = emitOptimisticEager(p.bind(), p.slot(), optimistic.tree(), ctx, m);
+            // W8-3 Cause A: the slot now holds a direct WHNF value, so later
+            // uses skip ENTER through the proven path.
+            m.knownWhnf.add(p.slot());
+            if (produced != null) {
+              m.optimisticCtors.put(p.slot(), produced);
+            }
+            available.add(bindKey);
+            optimisticRefOf.put(bindKey, true);
+            optimisticEvaluated.add(bindKey);
+            plans.set(i, new ThunkPlan(p.bind(), null, p.slot(), p.free(), true));
+            continue;
           }
-          available.add(bindKey);
-          optimisticRefOf.put(bindKey, true);
-          optimisticEvaluated.add(bindKey);
-          plans.set(i, new ThunkPlan(p.bind(), null, p.slot(), p.free(), true));
-          continue;
         }
       } else if (p.slot() != null) {
         optimisticSites.put(doc.module() + "::" + bindKey,
@@ -10576,6 +10653,14 @@ final class Codegen {
       return con.con();
     }
     if (e instanceof App app && app.args().isEmpty()) {
+      if (!app.fun().isLocal()) {
+        String conKey = Admission.conKeyOfWorker(app.fun());
+        Constructor desc = doc.constructors().get(conKey);
+        if (desc == null || desc.fieldReps() == null || !desc.fieldReps().isEmpty()) {
+          throw new Failure("optimistic static copy is not a nullary constructor: " + app.fun());
+        }
+        return emitEagerRef(new ConE(desc.id(), List.of(), List.of()), slot, ctx, m);
+      }
       Local src = m.local(app.fun());
       if (!src.ref() || !slot.ref()) {
         throw new Failure("optimistic copy bank mismatch for " + app.fun());
@@ -10592,10 +10677,72 @@ final class Codegen {
       m.optimisticFieldLocals.put(slot, sl == null ? new HashMap<>() : new HashMap<>(sl));
       return optimisticCtorOf(app.fun().key(), m);
     }
+    if (e instanceof App app && !app.args().isEmpty()) {
+      // Wave 33E: an undersaturated same-module application constructs a
+      // WHNF Pap without invoking its callee (revalidated here; any shape
+      // surprise fails the compile instead of running).
+      Admission.Top top = admission.top(app.fun());
+      if (top == null || app.args().size() >= top.arity()) {
+        throw new Failure("optimistic undersaturated Pap has no callee: " + app.fun());
+      }
+      Val pv = undersatPap(app.fun(), top, app.args(), m);
+      load(pv, m.cb);
+      store(slot, m.cb);
+      m.optimisticWhnfFields.put(slot, Set.of());
+      m.optimisticFieldCtors.put(slot, new HashMap<>());
+      m.optimisticFieldLocals.put(slot, new HashMap<>());
+      return null;
+    }
+    if (e instanceof LetE let) {
+      return emitEagerConLet(let, slot, ctx, m);
+    }
     if (e instanceof CaseE c) {
       return emitEagerCase(c, slot, ctx, m);
     }
     throw new Failure("optimistic evaluation reached a non-eager shape: " + e);
+  }
+
+  /**
+   * Wave 33E: emit a non-recursive {@code LetE} of {@code ConRhs} bindings
+   * around an eager body. Each bound box allocates directly into a fresh
+   * local (marked WHNF for the body emission); temporaries are scrubbed
+   * afterwards so sibling scopes never observe them.
+   */
+  private Ident emitEagerConLet(LetE let, Local slot, OptimisticEval.Ctx ctx, Method m)
+      throws Failure {
+    if (let.rec() || let.noEscape() || let.binds().isEmpty() || let.binds().size() > 4) {
+      throw new Failure("optimistic constructor let has a bad shape");
+    }
+    Map<String, Local> savedLocals = new HashMap<>(m.locals);
+    Map<String, Rep> savedReps = new HashMap<>(m.repEnv);
+    List<Local> temps = new ArrayList<>();
+    try {
+      for (Bind b : let.binds()) {
+        if (!(b.rhs() instanceof ConRhs con)) {
+          throw new Failure("optimistic constructor let binds a non-constructor");
+        }
+        Local l = m.bind(b.binder());
+        if (l == null || !l.ref()) {
+          throw new Failure("optimistic constructor let binds a void or word slot");
+        }
+        emitEagerRef(new ConE(con.con(), con.args(), List.of()), l, ctx, m);
+        m.knownWhnf.add(l);
+        temps.add(l);
+      }
+      return emitEagerRef(let.body(), slot, ctx, m);
+    } finally {
+      for (Local l : temps) {
+        m.knownWhnf.remove(l);
+        m.optimisticWhnfFields.remove(l);
+        m.optimisticFieldCtors.remove(l);
+        m.optimisticFieldLocals.remove(l);
+        m.optimisticCtors.remove(l);
+      }
+      m.locals.clear();
+      m.locals.putAll(savedLocals);
+      m.repEnv.clear();
+      m.repEnv.putAll(savedReps);
+    }
   }
 
   /**
@@ -10748,7 +10895,7 @@ final class Codegen {
       throw new Failure("optimistic selector has no proven constructor");
     }
     Constructor desc = doc.constructors().get(ctor.key());
-    if (desc == null || desc.fieldReps() == null
+    if (desc == null || desc.unboxed() != null || desc.fieldReps() == null
         || data.binders().size() != desc.fieldReps().size()) {
       throw new Failure("optimistic selector has no descriptor");
     }
@@ -10760,6 +10907,24 @@ final class Codegen {
           || binder.reps().get(0).isRef() != field.isRef()) {
         throw new Failure("optimistic selector field " + i + " mismatches its binder");
       }
+    }
+    // Wave 33E: a direct copy of one proven reference-field binder keeps the
+    // exact legacy provenance-propagating selector emission; any other
+    // right-hand side over the proven constructor takes the generalized
+    // straight-line path below.
+    boolean selectorCopy = false;
+    if (data.rhs() instanceof App copy && copy.args().isEmpty()) {
+      for (Binder binder : data.binders()) {
+        if (binder.id().key().equals(copy.fun().key())) {
+          if (binder.reps().size() != 1 || !binder.reps().get(0).isRef()) {
+            throw new Failure("optimistic selector copies a word field");
+          }
+          selectorCopy = true;
+        }
+      }
+    }
+    if (!selectorCopy) {
+      return emitEagerAlgGeneral(c, data, src, desc, slot, ctx, m);
     }
     if (!(data.rhs() instanceof App rhs) || !rhs.args().isEmpty()) {
       throw new Failure("optimistic selector copies no field");
@@ -10846,6 +11011,70 @@ final class Codegen {
     }
     m.cb.labelBinding(done);
     return produced;
+  }
+
+  /**
+   * Wave 33E: generalized proven single-constructor algebraic case. The
+   * scrutinee constructor is proven (live-slot provenance or a runtime
+   * {@code ConGuard} installed around this emission), so the dispatch is
+   * dead: bind the case binder as an alias of the scrutinee, read every
+   * pattern field, seed proven reference fields as WHNF for the right-hand
+   * emission, and emit the right-hand side straight-line. Provenance seeded
+   * here is scrubbed afterwards so sibling scopes never observe it.
+   */
+  private Ident emitEagerAlgGeneral(CaseE c, Alt data, Local src, Constructor desc, Local slot,
+      OptimisticEval.Ctx ctx, Method m) throws Failure {
+    Local bound = bindEagerBinder(c.binder(), m);
+    if (bound != null) {
+      if (!bound.ref()) {
+        throw new Failure("optimistic algebraic case binds a word");
+      }
+      load(new Val(src, null), m.cb);
+      store(bound, m.cb);
+      Ident scrutCtor = optimisticCtorOf(
+          ((App) c.scrut()).fun().key(), m);
+      if (scrutCtor != null) {
+        m.optimisticCtors.put(bound, scrutCtor);
+      }
+      Set<Integer> sw = m.optimisticWhnfFields.get(src);
+      Map<Integer, Ident> sc = m.optimisticFieldCtors.get(src);
+      Map<Integer, Local> sl = m.optimisticFieldLocals.get(src);
+      m.optimisticWhnfFields.put(bound, sw == null ? Set.of() : new HashSet<>(sw));
+      m.optimisticFieldCtors.put(bound, sc == null ? new HashMap<>() : new HashMap<>(sc));
+      m.optimisticFieldLocals.put(bound, sl == null ? new HashMap<>() : new HashMap<>(sl));
+    }
+    readFields(src, desc, data.binders(), m);
+    Set<Local> addedWhnf = new HashSet<>();
+    Set<Local> addedCtors = new HashSet<>();
+    try {
+      Set<Integer> proven = m.optimisticWhnfFields.get(src);
+      Map<Integer, Ident> fctors = m.optimisticFieldCtors.get(src);
+      if (proven != null) {
+        for (int i : proven) {
+          if (i < 0 || i >= data.binders().size()) {
+            continue;
+          }
+          Local bl = m.locals.get(data.binders().get(i).id().key());
+          if (bl == null || !bl.ref()) {
+            continue;
+          }
+          if (m.knownWhnf.add(bl)) {
+            addedWhnf.add(bl);
+          }
+          Ident fc = fctors == null ? null : fctors.get(i);
+          if (fc != null && !m.optimisticCtors.containsKey(bl)) {
+            m.optimisticCtors.put(bl, fc);
+            addedCtors.add(bl);
+          }
+        }
+      }
+      return emitEagerRef(data.rhs(), slot, ctx, m);
+    } finally {
+      m.knownWhnf.removeAll(addedWhnf);
+      for (Local bl : addedCtors) {
+        m.optimisticCtors.remove(bl);
+      }
+    }
   }
 
   /**
@@ -11031,6 +11260,11 @@ final class Codegen {
       for (Alt alt : c.alts()) {
         collectGuardedDivisors(alt.rhs(), out);
       }
+      return;
+    }
+    if (e instanceof LetE let) {
+      // Wave 33E: Tier-1 trees may nest a ConRhs let around a guarded case.
+      collectGuardedDivisors(let.body(), out);
       return;
     }
     // ConE, App, LitE and TickE carry no nested Exprs.
@@ -14250,6 +14484,22 @@ final class Codegen {
   }
 
   /**
+   * Wave 33E Pillar 3: unboxed-pair operator for {@code
+   * ghc-internal:GHC.Internal.Bignum.Integer} workers returning {@code (#,
+   * Integer, Integer #)}: {@code integerQuotRem#} (0, truncating) and {@code
+   * integerDivMod#} (1, flooring). Any other name returns -1.
+   */
+  private static int integerPairOp(String name) {
+    if ("integerQuotRem#".equals(name)) {
+      return 0;
+    }
+    if ("integerDivMod#".equals(name)) {
+      return 1;
+    }
+    return -1;
+  }
+
+  /**
    * Wave 32C Pillar 3: saturated known-external {@code
    * ghc-internal:GHC.Internal.Bignum.Integer} call sites with an inline
    * {@code IS} fast path. Binary {@code IS -> IS -> IS} operators compute
@@ -14279,7 +14529,8 @@ final class Codegen {
     int cmp = bin < 0 && frm < 0 ? IntegerCallSiteIntrinsic.cmpOp(f.name()) : -1;
     int cnv = bin < 0 && frm < 0 && cmp < 0 ? IntegerCallSiteIntrinsic.toWordOp(f.name()) : -1;
     int una = bin < 0 && frm < 0 && cmp < 0 && cnv < 0 ? integerUnaryOp(f.name()) : -1;
-    if (bin < 0 && frm < 0 && cmp < 0 && cnv < 0 && una < 0) {
+    int pair = bin < 0 && frm < 0 && cmp < 0 && cnv < 0 && una < 0 ? integerPairOp(f.name()) : -1;
+    if (bin < 0 && frm < 0 && cmp < 0 && cnv < 0 && una < 0 && pair < 0) {
       return false;
     }
     if (!IntegerCallSiteIntrinsic.isKnownIntegerFun(f)) {
@@ -14311,7 +14562,8 @@ final class Codegen {
     boolean compare = cmp >= 0;
     boolean convert = cnv >= 0;
     boolean unary = una >= 0;
-    int arity = binary || compare ? 2 : 1;
+    boolean isPair = pair >= 0;
+    int arity = binary || compare || isPair ? 2 : 1;
     if (top.arity() != arity || callee.args().size() != arity || vals.size() != arity) {
       return false;
     }
@@ -14340,6 +14592,12 @@ final class Codegen {
         if (results.size() != 1 || results.get(0).kind() != Rep.Kind.LIFTED) {
           return false;
         }
+      } else if (isPair) {
+        // Wave 33E: an unboxed pair returns two lifted values.
+        if (results.size() != 2 || results.get(0).kind() != Rep.Kind.LIFTED
+            || results.get(1).kind() != Rep.Kind.LIFTED) {
+          return false;
+        }
       } else if (compare || cnv == IntegerCallSiteIntrinsic.TO_INT) {
         if (results.size() != 1 || results.get(0).kind() != Rep.Kind.INT) {
           return false;
@@ -14351,11 +14609,27 @@ final class Codegen {
       }
     }
     for (Val v : vals) {
-      if (binary || compare || convert || unary || frm == IntegerCallSiteIntrinsic.FROM_INT) {
+      if (binary || compare || convert || unary || isPair
+          || frm == IntegerCallSiteIntrinsic.FROM_INT) {
         if (!v.ref() || v.local() == null) {
           return false;
         }
       } else if (v.ref() || (v.local() == null && v.word() == null)) {
+        return false;
+      }
+    }
+    if (isPair && !(k instanceof Tail)) {
+      // Wave 33E: a pair continuation receives exactly two lifted values.
+      // Tail continuations declare no fixed values (writeResults handles
+      // them), so the check applies to block/case continuations only.
+      List<Rep> pairResults;
+      try {
+        pairResults = valueReps(k);
+      } catch (Failure e) {
+        return false;
+      }
+      if (pairResults.size() != 2 || pairResults.get(0).kind() != Rep.Kind.LIFTED
+          || pairResults.get(1).kind() != Rep.Kind.LIFTED) {
         return false;
       }
     }
@@ -14380,7 +14654,7 @@ final class Codegen {
     cb.astore(infoIS.slot());
     Local outRef = null;
     Local outWord = null;
-    if (binary || unary || frm >= 0) {
+    if (binary || unary || frm >= 0 || isPair) {
       outRef = m.alloc(true);
     } else {
       outWord = m.alloc(false);
@@ -14505,6 +14779,62 @@ final class Codegen {
         m.knownWhnf.add(outRef);
         deliver(List.of(new Val(outRef, null)), k, m);
       }
+    } else if (isPair) {
+      // Wave 33E: (# Integer, Integer #) fast path for integerQuotRem#
+      // (truncating) and integerDivMod# (flooring). Both boxes are guarded
+      // IS, the divisor is non-zero, and the Long.MIN_VALUE / -1 pair bails
+      // out (its quotient overflows a long); any miss runs the normal
+      // imported call on the slow path.
+      Local xa = vals.get(0).local();
+      Local xb = vals.get(1).local();
+      Local ta = m.alloc(false);
+      Local tb = m.alloc(false);
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
+      emitIntegerBoxGuard(cb, xb, infoIS, tb, slow, m);
+      cb.lload(tb.slot());
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifeq(slow);
+      cb.lload(ta.slot());
+      cb.ldc(Long.MIN_VALUE);
+      cb.lcmp();
+      Label noPairOverflow = cb.newLabel();
+      cb.ifne(noPairOverflow);
+      cb.lload(tb.slot());
+      cb.ldc(-1L);
+      cb.lcmp();
+      cb.ifeq(slow);
+      cb.labelBinding(noPairOverflow);
+      Local rq = m.alloc(false);
+      Local rr = m.alloc(false);
+      if (pair == 0) {
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        cb.ldiv();
+        cb.lstore(rq.slot());
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        cb.lrem();
+        cb.lstore(rr.slot());
+      } else {
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorDiv",
+            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.lstore(rq.slot());
+        cb.lload(ta.slot());
+        cb.lload(tb.slot());
+        cb.invokestatic(ClassDesc.of("java.lang.Math"), "floorMod",
+            MethodTypeDesc.of(CD_long, CD_long, CD_long));
+        cb.lstore(rr.slot());
+      }
+      Local outQ = outRef;
+      Local outR = m.alloc(true);
+      emitBoxISCall(cb, rq, outQ, infoIS, m);
+      emitBoxISCall(cb, rr, outR, infoIS, m);
+      m.knownWhnf.add(outQ);
+      m.knownWhnf.add(outR);
+      deliver(List.of(new Val(outQ, null), new Val(outR, null)), k, m);
     } else if (convert) {
       Local xa = vals.get(0).local();
       Local ta = m.alloc(false);
