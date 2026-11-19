@@ -2033,7 +2033,17 @@ final class JvmDirectWorkerLowering {
       }
       for (var b : l.binds()) {
         if (b.rhs() instanceof Closure c) {
-          collectFellowCalls(c.body(), alias, owner, liftedKeys, inner, out, edgeBound);
+          String bKey =
+              alias.getOrDefault(scopedLocalKey(owner, b.binder().id().key()),
+                  b.binder().id().key());
+          if (liftedKeys.contains(bKey)) {
+            continue;
+          }
+          Set<String> cBound = new LinkedHashSet<>(inner);
+          for (var a : c.args()) {
+            cBound.add(a.id().key());
+          }
+          collectFellowCalls(c.body(), alias, owner, liftedKeys, cBound, out, edgeBound);
         }
       }
       collectFellowCalls(l.body(), alias, owner, liftedKeys, inner, out, edgeBound);

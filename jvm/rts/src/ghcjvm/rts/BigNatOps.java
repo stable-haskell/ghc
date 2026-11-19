@@ -11786,8 +11786,23 @@ public final class BigNatOps {
   private static final ThreadLocal<ByteArray[]> POW2_CACHE_MAGS =
       ThreadLocal.withInitial(() -> new ByteArray[2]);
 
-  /** W28F: probe the {@code pow2} magnitude cache (zero allocation on hit). */
+  private static final ByteArray[] POW2_SMALL_MAGS = new ByteArray[513];
+
+  /** W28F/W34A: probe the {@code pow2} magnitude cache (zero allocation on hit). */
   private static ByteArray pow2CacheLookup(long exp) {
+    if (exp >= 63L && exp <= 512L) {
+      ByteArray small = POW2_SMALL_MAGS[(int) exp];
+      if (small != null) {
+        return small;
+      }
+      int limb = (int) (exp >>> 6);
+      int bit = (int) (exp & 63L);
+      long[] mag = new long[limb + 1];
+      mag[limb] = 1L << bit;
+      ByteArray fresh = ByteArray.wrapWords(mag, (limb + 1) << 3);
+      POW2_SMALL_MAGS[(int) exp] = fresh;
+      return fresh;
+    }
     if (exp < 64L || exp > 16384L) {
       return null;
     }
@@ -11871,6 +11886,19 @@ public final class BigNatOps {
     }
     Info is = directInfo(cb, null, 1);
     Info ip = directInfo(cb, null, 2);
+    if (isSmallWord(cb) && smallWord(cb) == 2L) {
+      if (exp < 63L) {
+        return is == null ? null : boxISDirect(f, 1L << (int) exp, is);
+      }
+      if (ip == null) {
+        return null;
+      }
+      Con r2 = pow2Integer(null, 2L, exp, is, ip);
+      if (r2 != null) {
+        chargeDirect(f, r2, cb, null);
+      }
+      return r2;
+    }
     Info in = directInfo(cb, null, 3);
     if (is == null || ip == null || in == null) {
       return null;
