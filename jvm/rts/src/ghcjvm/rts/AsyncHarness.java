@@ -46,6 +46,11 @@ public final class AsyncHarness {
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
+  /** Wave 29V: scheduler DONE fast path probes this without touching trace state. */
+  static boolean isFastRuntime() {
+    return FAST_RUNTIME;
+  }
+
   public List<String> events() {
     return List.copyOf(events);
   }
@@ -94,17 +99,25 @@ public final class AsyncHarness {
       throw new NullPointerException("enqueuePrepared");
     }
     if (req.state() == AsyncReq.State.REVOKED) {
-      record("skip-revoked " + req);
+      // Wave 29V: guarded so fast runtime allocates no StringBuilder/req string.
+      if (!FAST_RUNTIME) {
+        record("skip-revoked " + req);
+      }
       return;
     }
     target.enqueueAsync(req);
-    synchronized (all) {
-      if (all.size() >= MAX_RETAINED) {
-        all.removeFirst();
+    // Wave 29V: the retention queue has no readers; skipping it in fast
+    // runtime drops the monitor enter/exit plus the 1024-entry dead
+    // AsyncReq/Fiber retention. Default mode stays bit-for-bit identical.
+    if (!FAST_RUNTIME) {
+      synchronized (all) {
+        if (all.size() >= MAX_RETAINED) {
+          all.removeFirst();
+        }
+        all.addLast(req);
       }
-      all.addLast(req);
+      record("enqueue " + req);
     }
-    record("enqueue " + req);
   }
 
   /** True when a deferred or pending request exists and the mask permits delivery. */
@@ -218,7 +231,10 @@ public final class AsyncHarness {
         f.raised = req.exception;
         f.deferredLostToken = null;
         lastRaised = req;
-        record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+        // Wave 29V: guarded so fast runtime allocates no event string.
+        if (!FAST_RUNTIME) {
+          record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+        }
         releaseSenderAtRaise(f, req);
         return Abi.RAISE;
       }
@@ -234,21 +250,29 @@ public final class AsyncHarness {
       }
       CancelResult result = f.clearBlockForAsync();
       int status = Dispatcher.applyCancelResult(f, req, result, site);
+      // Wave 29V: guarded so fast runtime allocates no event strings here.
+      if (!FAST_RUNTIME) {
+        if (status == Abi.RAISE) {
+          record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
+        } else if (result == CancelResult.LOST) {
+          record("defer-lost " + req + " at " + site);
+        } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
+          record("keep-pending " + req + " at " + site);
+        }
+      }
       if (status == Abi.RAISE) {
         lastRaised = req;
-        record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
         // applyCancelResult already released the sender (TD-1).
-      } else if (result == CancelResult.LOST) {
-        record("defer-lost " + req + " at " + site);
-      } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
-        record("keep-pending " + req + " at " + site);
       }
       return status;
     }
   }
 
   public void noteDeath(Fiber f) {
-    record("death pending=" + f.pendingAsyncCount());
+    // Wave 29V: guarded so fast runtime allocates no event string.
+    if (!FAST_RUNTIME) {
+      record("death pending=" + f.pendingAsyncCount());
+    }
   }
 
   /** Raise-site release (TD-1): wake the request's sender when claimRaised wins. */

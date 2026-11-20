@@ -174,10 +174,54 @@ public final class TimerService {
    * publication (a stale read only delays a fire to the next tick).
    */
   private volatile long nextDeadline = Long.MAX_VALUE;
+  /**
+   * Wave 29V: {@link #nextDeadline} pre-multiplied into absolute nanos
+   * ({@code realEpoch + min * 1_000_000L}), published under {@link RtsLock#LOCK}
+   * alongside it so the scheduler ingress can probe due-ness with one
+   * subtraction and one compare (no division, no allocation, no lock).
+   * Valid only when {@link #nextDeadlineNanosValid} is true; any other shape
+   * (VIRTUAL mode, empty queue, non-positive or huge deadlines, or a
+   * {@code realEpoch} sum that would overflow) falls back to the exact
+   * {@code now() >= min} formula.
+   *
+   * <p>Publication order is nanos, valid flag, then {@link #nextDeadline};
+   * the lock-free reader observes them in the reverse order, so observing
+   * the newest deadline implies observing its matching nanos snapshot. A
+   * merely stale read behaves exactly like the pre-29V stale
+   * {@code nextDeadline} read (a fire delayed to the next tick at most);
+   * {@link #fireDue} always re-checks under the lock with the exact formula.
+   */
+  private volatile long nextDeadlineNanos = Long.MAX_VALUE;
+  private volatile boolean nextDeadlineNanosValid = false;
 
   /** Caller holds {@link RtsLock#LOCK}. */
   private void refreshNextDeadlineLocked() {
-    nextDeadline = q.isEmpty() ? Long.MAX_VALUE : q.peek().deadline;
+    if (q.isEmpty()) {
+      nextDeadlineNanosValid = false;
+      nextDeadlineNanos = Long.MAX_VALUE;
+      nextDeadline = Long.MAX_VALUE;
+      return;
+    }
+    long min = q.peek().deadline;
+    // Exact-equivalence guard: for min >= 1 the truncation in
+    // (t - realEpoch) / 1_000_000L >= min (non-negative dividend) holds iff
+    // t - realEpoch >= min * 1_000_000L, provided the product cannot
+    // overflow. Non-positive or huge minima, VIRTUAL mode, and a realEpoch
+    // sum that would overflow all keep the exact now() >= min fallback.
+    if (mode == Mode.REAL
+        && min >= 1
+        && min <= (Long.MAX_VALUE / 1_000_000L) - 1) {
+      long mult = min * 1_000_000L;
+      if (realEpoch >= 0 && mult <= Long.MAX_VALUE - realEpoch) {
+        nextDeadlineNanos = realEpoch + mult;
+        nextDeadlineNanosValid = true;
+        nextDeadline = min;
+        return;
+      }
+    }
+    nextDeadlineNanosValid = false;
+    nextDeadlineNanos = Long.MAX_VALUE;
+    nextDeadline = min;
   }
 
   /** Append one trace event unless this service runs over {@link StmTxn#NO_TRACE}. */
@@ -196,6 +240,14 @@ public final class TimerService {
     long min = nextDeadline;
     if (min == Long.MAX_VALUE) {
       return false;
+    }
+    // Wave 29V: REAL-mode division-free probe. nanoTime is monotonic past
+    // the captured epoch, so nano >= realEpoch + min * 1_000_000L iff
+    // (nano - realEpoch) / 1_000_000L >= min for min >= 1 (non-negative
+    // dividend, truncation toward zero) — bit-for-bit the now() formula.
+    if (mode == Mode.REAL && nextDeadlineNanosValid) {
+      long end = nextDeadlineNanos;
+      return System.nanoTime() >= end;
     }
     return now() >= min;
   }
@@ -453,8 +505,17 @@ public final class TimerService {
     }
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. Removes exactly {@code e} by identity. */
+  /**
+   * Caller holds {@link RtsLock#LOCK}. Removes {@code e} by identity. Wave
+   * 29V: backward indexed loop — zero allocation (no lambda, no
+   * {@code BitSet}), O(1) for the common 1-element {@code timeout} case, and
+   * every identity match is removed in one pass.
+   */
   private void pruneEdgeLocked(WaitEdge e) {
-    edges.removeIf(x -> x == e);
+    for (int i = edges.size() - 1; i >= 0; i--) {
+      if (edges.get(i) == e) {
+        edges.remove(i);
+      }
+    }
   }
 }

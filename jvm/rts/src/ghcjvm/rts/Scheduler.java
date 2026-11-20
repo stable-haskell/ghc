@@ -3297,9 +3297,97 @@ public final class Scheduler implements Waker {
         f = next;
         continue;
       }
+      // Wave 29V: fused single-lock DONE chain. Batch entry already
+      // established the fast runtime (like the BLOCK/YIELD chain above,
+      // which never re-probes it per hop); the helper filters the rest and
+      // either chains under the same lock section, ends the batch, or runs
+      // the exact slow finish for waiters/late async/fresh inbox.
+      if (st == Abi.DONE) {
+        ran++;
+        f = finishDoneAndChain(c, f, act, self, root, stopOnRootDone, ran, maxSteps);
+        if (f == null) {
+          return ran;
+        }
+        continue;
+      }
       finishFastDispatchSlow(c, f, act, st);
       return ran + 1;
     }
+  }
+
+  /**
+   * Wave 29V: fused single-lock DONE finish for {@link #runFastDispatchBatch}.
+   * The batch calls this for every {@code Abi.DONE} hop (the fast runtime is
+   * established once at batch entry). Publishes DONE and chains to the next
+   * ready fiber under ONE {@link RtsLock#LOCK} section; a drained queue or a
+   * stop ends the batch under that same section; waiters, late async, or a
+   * fresh inbox run the exact slow finish outside the fused section.
+   *
+   * <p>Async and waiter state is re-verified under the lock: async may have
+   * arrived between the batch probe and this section, and waiter parks index
+   * under {@link RtsLock#LOCK}. Parked {@code throwTo} senders are never
+   * dropped. D-014 holds (the marker clears before any later drain), Goal
+   * 0024 D1 holds (root status records before publish, exactly as in runOne),
+   * and DONE needs no weak-boundary service on any profile.
+   *
+   * @return the next fiber to dispatch (the activity stays open and D-128 is
+   *     already observed), or {@code null} when the batch ends — either
+   *     cleanly (the activity is closed here) or through the exact slow
+   *     finish, which also closes the activity
+   */
+  private Fiber finishDoneAndChain(
+      Capability c, Fiber f, OwnerActivity act, Thread self,
+      Fiber root, boolean stopOnRootDone, int ran, int maxSteps) {
+    // Fast-path filters (unconstrained size here): only a quiescent DONE
+    // takes the fused chain; anything else needs the exact slow finish.
+    boolean fused = !c.inboxPending
+        && !Weak.isPendingPass()
+        && f.deferredAsync == null
+        && !f.hasPendingAsync();
+    Fiber next = null;
+    boolean needSlow;
+    synchronized (RtsLock.LOCK) {
+      if (c.dispatchingFiber == f) {
+        c.dispatchingFiber = null;
+      }
+      // Goal 0024 D1: raw root status before publish, exactly as in runOne.
+      recordRootStatusLocked(f, Abi.DONE);
+      // Single publish (publishDoneLocked sets DONE and bumps the census);
+      // storage release mirrors the slow pre-publish, and the deferred token
+      // is dropped exactly as the slow death drain does.
+      publishDoneLocked(f);
+      if (isFastRuntime()) {
+        f.releaseDoneStorage();
+      }
+      f.deferredLostToken = null;
+      needSlow = !fused
+          || f.deferredAsync != null
+          || f.hasPendingAsync()
+          || (!throwToWaitIndex.isEmpty() && throwToWaitIndex.hasWaiters(f))
+          || c.inboxPending;
+      if (!needSlow) {
+        // Default-mode harness still observes the death event on the fused
+        // path (a guarded no-op record in fast runtime).
+        if (f.asyncHarness != null && !AsyncHarness.isFastRuntime()) {
+          f.asyncHarness.noteDeath(f);
+        }
+        next = tryChainNextLocked(c, self, root, stopOnRootDone, ran, maxSteps);
+        if (next != null) {
+          // D-128: the chained hop invalidates the retained set.
+          lastCensusRetained = null;
+          return next;
+        }
+        act.markNormal();
+        act.close();
+        return null;
+      }
+    }
+    // Waiters, late async, or a fresh inbox: the exact slow finish outside
+    // the fused section (D-014: the marker already cleared above). The slow
+    // re-publish is idempotent, and its ack/conditional-drain plus activity
+    // close match the pre-29V DONE shape exactly.
+    finishFastDispatchSlow(c, f, act, Abi.DONE);
+    return null;
   }
 
   /**
@@ -3434,29 +3522,29 @@ public final class Scheduler implements Waker {
       if (c.inboxPending) {
         drainOwnerInbox(c);
       }
+      // Wave 29V: the terminal pre-publish above already sets DONE (via
+      // publishDoneLocked) and bumps the census exactly once, so these arms
+      // keep only their distinguishing work: revert (D-101/D-170, required on
+      // every profile for FAULT/EXIT_REQUEST), the waiter/pending death
+      // drain, and the post-ack drain only when the ack actually raised the
+      // inbox (released senders post wake messages).
       if (st == Abi.DONE) {
-        synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
-        }
         ackThrowers(f, "dead");
-        drainOwnerInbox(c);
+        if (c.inboxPending) {
+          drainOwnerInbox(c);
+        }
       } else if (st == Abi.FAULT) {
-        synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
-        }
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
-        drainOwnerInbox(c);
+        if (c.inboxPending) {
+          drainOwnerInbox(c);
+        }
       } else if (st == Abi.EXIT_REQUEST) {
-        synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
-        }
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
-        drainOwnerInbox(c);
+        if (c.inboxPending) {
+          drainOwnerInbox(c);
+        }
       }
       if (st == Abi.YIELD) {
         serviceYieldBoundaryPass(c, f);

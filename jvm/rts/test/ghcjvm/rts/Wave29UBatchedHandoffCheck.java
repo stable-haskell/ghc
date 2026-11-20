@@ -617,7 +617,13 @@ public final class Wave29UBatchedHandoffCheck {
           check("w29u-term-warmup-" + k, s.stepCapability(0), "warmup refused");
         }
         int ran = s.stepCapabilityBatch(0, null, false, 100);
-        check("w29u-term-stop-" + k, ran == 1, "ran=" + ran);
+        if (k == 0 && FAST_MODE) {
+          // Wave 29V: clean DONE in fast mode fuses and chains directly into
+          // the next ready fiber until the tick-64 ingress boundary.
+          check("w29u-term-stop-" + k, ran > 1 && ran <= 63, "ran=" + ran);
+        } else {
+          check("w29u-term-stop-" + k, ran == 1, "ran=" + ran);
+        }
         check("w29u-term-done-" + k, term.state == FiberState.DONE,
             "state=" + term.state);
         check("w29u-term-next-queued-" + k, y.runQueueCap == 0,
