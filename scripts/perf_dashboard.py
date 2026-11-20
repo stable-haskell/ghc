@@ -485,11 +485,20 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "(`carry-overflow` `-79.9%` to `1.75x`, `integer-divmod` `-69.6%` to `3.11x`; Temurin warm "
         "`1.92x < 2.0x`! Graal warm `2.12x`!)."
     ),
+    "wave-34b": (
+        "Wave 34B structural-subterm speculative pure-thunk elision in `$jvmDirect` + "
+        "`sink-base-case-thunk` & `strict-consumed-map` (`rb-tree-map` `-72.2%` to `2.24x` Temurin / "
+        "`-75.2%` to `1.99x` Graal!) + Wave 34C `remInt#` non-zero `modInt# == 0` sign-adjust tower fold "
+        "(`thunk-sieve` `-5.9%` to `9.46x`) + Wave 29H 256-deep `Apply` / 640-deep `Thunk` direct budgets, "
+        "sub-325B sync unwind, `pushContinuation`, & `Capability.dispatchingFiber` (`exception:async` "
+        "`-8.5%`, `atomic-primops-cas` `-8.2%`, `mvar-pingpong` `-7.4%`; Temurin warm `1.80x`! Graal warm "
+        "`2.05x` [`18/35 < 2.0x`]!)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
 WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
-WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34a"]
+WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34b"]
 
 
 def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
@@ -523,7 +532,7 @@ WAVE_ORDER: list[str] = (
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
     + [f"wave-{n}" for n in range(29, 35)]
-    + ["wave-34a"]
+    + ["wave-34a", "wave-34b"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
