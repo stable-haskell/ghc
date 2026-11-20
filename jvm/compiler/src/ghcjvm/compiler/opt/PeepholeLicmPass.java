@@ -12,8 +12,10 @@ import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
 import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
@@ -22,6 +24,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
@@ -34,6 +37,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Wave 28B + 29C pass ({@code "peephole-licm"}): sound post-STG
@@ -100,6 +104,16 @@ public final class PeepholeLicmPass implements JstgPass {
   private int freshSeq;
   private Set<String> takenKeys;
   private Map<String, ConInfo> topEnv;
+  /**
+   * W34F: resolved {@code integerToInt#} external and {@code IS}
+   * constructor for the {@code integer-mod-pow2-ring} lowering. Null
+   * when the document does not declare them (fail-closed); set in
+   * {@link #apply} alongside {@code topEnv}.
+   */
+  private Ident curIntegerToInt;
+  private Ident curIntegerIS;
+  /** W34F: {@code ghcjvm.opt.integerModPow2Ring} gate, read in {@link #apply}. */
+  private boolean pow2RingEnabled;
   private Set<String> totalTopKeys;
   private Map<String, Integer> totalTopArities;
   /**
@@ -129,6 +143,10 @@ public final class PeepholeLicmPass implements JstgPass {
       }
     }
     topEnv = top;
+    pow2RingEnabled =
+        Boolean.parseBoolean(System.getProperty("ghcjvm.opt.integerModPow2Ring", "true"));
+    curIntegerToInt = findIntegerExternal(doc, "integerToInt#");
+    curIntegerIS = findIntegerConstructor(doc, "IS");
     computeTotalTopBindings(doc, top.keySet());
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
@@ -148,6 +166,9 @@ public final class PeepholeLicmPass implements JstgPass {
     List<Item> inlined = inlineLoopWorkers(ctx, items);
     takenKeys = null;
     topEnv = null;
+    curIntegerToInt = null;
+    curIntegerIS = null;
+    pow2RingEnabled = false;
     totalTopKeys = null;
     totalTopArities = null;
     loopWorkers = null;
@@ -661,6 +682,12 @@ public final class PeepholeLicmPass implements JstgPass {
             : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
       }
       CaseE rebuilt = changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+      if (pow2RingEnabled) {
+        Expr ringFolded = tryFoldIntegerModPow2Ring(ctx, rebuilt, env);
+        if (ringFolded != null) {
+          return ringFolded;
+        }
+      }
       Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
         Expr remFolded = tryFoldRemSignAdjustZero(ctx, rebuilt);
@@ -2883,6 +2910,395 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  // ---------------- W34F integer-mod-pow2-ring ----------------
+  //
+  // Two tiny composable bottom-up rules, exact on the ring homomorphism
+  // Z -> Z/2^64Z -> Z/2^kZ for a positive power-of-two IS modulus.
+  //
+  // Rule A (integerMod base): `case integerMod(x, 2^k) of s ->
+  // case integerToInt#(s) of d -> rest` folds to
+  // `projectLow64(x, v -> case andI#(v, 2^k - 1) of d -> rest)`.
+  // Without a direct toInt consumer it folds to
+  // `projectLow64(x, v -> case andI#(v, 2^k - 1) of w ->
+  // let s = IS(w) in afterMod)`.
+  //
+  // Rule B (integerToInt# ring pushdown):
+  // `case ringOp(a, b) of t -> body` where body carries exactly one use
+  // of `t`, namely `case integerToInt#(t) of d -> rest` along the
+  // unconditional single-default spine (up to 6 prefix levels), folds to
+  // `projectLow64(a, wa -> projectLow64(b, wb ->
+  // case primRingOp(wa, wb) of w -> prefix -> rest[d := w]))`.
+  // The projections are emitted before the prefix, so the forcing order
+  // (a, b, then the prefix scrutinees) is exactly preserved.
+  //
+  // ONLY integerMod folds: Haskell `mod` floors toward -infinity, so the
+  // residue is the non-negative ring element even for negative dividends
+  // (e.g. (-1) mod 2^31 == 2147483647 == (-1L) & 2147483647L), while
+  // `integerRem` truncates and must never match. Two's-complement 64-bit
+  // wrapping +#, -#, *#, negateInt# are exact ring homomorphisms mod 2^64
+  // (2^k divides 2^64 for k <= 62), and integerToInt# is the exact
+  // projection Z -> Z/2^64Z on IS, IP and IN alike. Every shape
+  // deviation fails closed (null).
+
+  /** W34F: find an Integer external's identity in this document. */
+  private static Ident findIntegerExternal(Doc doc, String name) {
+    if (doc == null || doc.externals() == null) {
+      return null;
+    }
+    for (External e : doc.externals().values()) {
+      if (e != null && e.id() != null
+          && "GHC.Internal.Bignum.Integer".equals(e.id().module())
+          && name.equals(e.id().name())) {
+        return e.id();
+      }
+    }
+    return null;
+  }
+
+  /** W34F: find an Integer constructor's identity in this document. */
+  private static Ident findIntegerConstructor(Doc doc, String name) {
+    if (doc == null || doc.constructors() == null) {
+      return null;
+    }
+    for (Constructor c : doc.constructors().values()) {
+      if (c != null && c.id() != null
+          && "GHC.Internal.Bignum.Integer".equals(c.id().module())
+          && name.equals(c.id().name())) {
+        return c.id();
+      }
+    }
+    return null;
+  }
+
+  private static boolean isIntegerFun(Ident fun, String name) {
+    return fun != null && "GHC.Internal.Bignum.Integer".equals(fun.module())
+        && name.equals(fun.name());
+  }
+
+  private static boolean isLiftedBinder(Binder b) {
+    return b != null && b.reps() != null && b.reps().size() == 1
+        && Rep.LIFTED.equals(b.reps().get(0));
+  }
+
+  private static boolean isIntBinder(Binder b) {
+    return b != null && b.reps() != null && b.reps().size() == 1
+        && Rep.INT.equals(b.reps().get(0));
+  }
+
+  /** W34F: a tick-peeled expression plus its ticks, outermost-first. */
+  private record TickPeel(Expr expr, List<String> ticks) {}
+
+  private static TickPeel peelTicks(Expr e) {
+    List<String> ticks = new ArrayList<>();
+    while (e instanceof TickE t) {
+      ticks.add(t.tick());
+      e = t.body();
+    }
+    return new TickPeel(e, ticks);
+  }
+
+  private static Expr rewrapTicks(List<String> ticks, Expr e) {
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      e = new TickE(ticks.get(i), e);
+    }
+    return e;
+  }
+
+  private static OpE intPrimOp(String name, List<Arg> args) {
+    return new OpE(new Op("primop", name, null, null, null, null, null),
+        List.copyOf(args), List.of(Rep.INT), null);
+  }
+
+  private static AltType primIntAlt() {
+    return new AltType("prim", 0, null, Rep.INT);
+  }
+
+  private static Lit intLit(long value) {
+    return new Lit("number", "int", Long.toString(value), null, null, null, null, null);
+  }
+
+  /** W34F: Rule A and Rule B driver (called bottom-up, children first). */
+  private Expr tryFoldIntegerModPow2Ring(OptCtx ctx, CaseE c, Map<String, ConInfo> env) {
+    Expr base = tryFoldIntegerModPow2Base(ctx, c, env);
+    if (base != null) {
+      return base;
+    }
+    return tryPushIntegerToIntThroughRing(ctx, c, env);
+  }
+
+  /**
+   * W34F Rule A: fold `case integerMod(x, 2^k) of s -> afterMod`.
+   * Only `integerMod` (never `integerRem`) with a positive power-of-two
+   * `IS` modulus (`1 <= k <= 62`, including `k == 0` whose mask is `0`).
+   */
+  private Expr tryFoldIntegerModPow2Base(OptCtx ctx, CaseE c, Map<String, ConInfo> env) {
+    if (!"alg".equals(c.altType().t()) || c.alts().size() != 1) {
+      return null;
+    }
+    Alt alt = c.alts().get(0);
+    if (!"default".equals(alt.c()) || !alt.binders().isEmpty()
+        || !isLiftedBinder(c.binder())) {
+      return null;
+    }
+    TickPeel scrutPeel = peelTicks(c.scrut());
+    if (!(scrutPeel.expr() instanceof App app) || !isIntegerFun(app.fun(), "integerMod")
+        || app.args().size() != 2) {
+      return null;
+    }
+    Long pow2 = pow2IsValue(app.args().get(1), env);
+    if (pow2 == null) {
+      return null;
+    }
+    long mask = pow2 - 1L;
+    String modKey = c.binder().id().key();
+    TickPeel afterPeel = peelTicks(alt.rhs());
+    if (afterPeel.expr() instanceof CaseE tc && "prim".equals(tc.altType().t())
+        && tc.alts().size() == 1) {
+      Alt ta = tc.alts().get(0);
+      TickPeel toIntPeel = peelTicks(tc.scrut());
+      if ("default".equals(ta.c()) && ta.binders().isEmpty()
+          && toIntPeel.expr() instanceof App tapp
+          && isIntegerFun(tapp.fun(), "integerToInt#")
+          && tapp.args().size() == 1
+          && tapp.args().get(0) instanceof VarArg vv
+          && vv.id().key().equals(modKey)
+          && isIntBinder(tc.binder())
+          && !occursFree(ta.rhs(), modKey, Set.of())) {
+        Expr built = projectLow64(app.args().get(0), env, tapp.fun(),
+            v -> rewrapTicks(toIntPeel.ticks(),
+                new CaseE(intPrimOp("andI#", List.of(v, new LitArg(intLit(mask)))),
+                    tc.binder(), tc.altType(),
+                    List.of(new Alt("default", null, null, List.of(), ta.rhs())))));
+        if (built == null) {
+          return null;
+        }
+        ctx.recordMatch(NAME, "integer-mod-pow2-ring");
+        ctx.recordRewrite(NAME, "integer-mod-pow2-ring");
+        return rewrapTicks(scrutPeel.ticks(), rewrapTicks(afterPeel.ticks(), built));
+      }
+    }
+    if (curIntegerIS == null || !occursFree(afterPeel.expr(), modKey, Set.of())) {
+      return null;
+    }
+    Expr built = projectLow64(app.args().get(0), env, curIntegerToInt, v -> {
+      Binder tmpW = new Binder(freshLocal("pow2ring"), List.of(Rep.INT), false);
+      return new CaseE(intPrimOp("andI#", List.of(v, new LitArg(intLit(mask)))), tmpW,
+          primIntAlt(),
+          List.of(new Alt("default", null, null, List.of(),
+              new LetE(false, false,
+                  List.of(new Bind(c.binder(),
+                      new ConRhs("none", curIntegerIS, List.of(new VarArg(tmpW.id())),
+                          List.of()))),
+                  afterPeel.expr()))));
+    });
+    if (built == null) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "integer-mod-pow2-ring");
+    ctx.recordRewrite(NAME, "integer-mod-pow2-ring");
+    return rewrapTicks(scrutPeel.ticks(), rewrapTicks(afterPeel.ticks(), built));
+  }
+
+  /**
+   * W34F: read a positive power-of-two `IS` modulus value from an
+   * argument resolved through the known-constructor environments.
+   */
+  private Long pow2IsValue(Arg modArg, Map<String, ConInfo> env) {
+    ConInfo ci = null;
+    if (modArg instanceof VarArg v) {
+      ci = env.get(v.id().key());
+      if (ci == null && topEnv != null) {
+        ci = topEnv.get(v.id().key());
+      }
+    } else {
+      return null;
+    }
+    if (ci == null || ci.con() == null
+        || !"GHC.Internal.Bignum.Integer".equals(ci.con().module())
+        || !"IS".equals(ci.con().name())
+        || ci.args().size() != 1
+        || !(ci.args().get(0) instanceof LitArg la)
+        || la.lit() == null) {
+      return null;
+    }
+    Lit lit = la.lit();
+    if (!"number".equals(lit.kind()) || !"int".equals(lit.type())) {
+      return null;
+    }
+    long val;
+    try {
+      val = Long.parseLong(lit.value());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    if (val < 1L || (val & (val - 1L)) != 0L) {
+      return null;
+    }
+    return val;
+  }
+
+  /**
+   * W34F: project an `Integer` argument to its low 64 bits. A manifest
+   * `IS` value fast-paths to its field with zero calls; anything else is
+   * forced once through `integerToInt#` (exact on `IS`, `IP` and `IN`).
+   * Returns null when a runtime projection is needed but no `integerToInt#`
+   * identity is available (fail-closed).
+   */
+  private Expr projectLow64(Arg arg, Map<String, ConInfo> env, Ident toIntFun,
+      Function<Arg, Expr> k) {
+    if (arg instanceof VarArg v) {
+      ConInfo ci = env.get(v.id().key());
+      if (ci == null && topEnv != null) {
+        ci = topEnv.get(v.id().key());
+      }
+      if (ci != null && ci.con() != null
+          && "GHC.Internal.Bignum.Integer".equals(ci.con().module())
+          && "IS".equals(ci.con().name())
+          && ci.args().size() == 1) {
+        Expr body = k.apply(ci.args().get(0));
+        if (body == null) {
+          return null;
+        }
+        return body;
+      }
+      if (toIntFun == null) {
+        return null;
+      }
+      Binder w = new Binder(freshLocal(v.id().name() + "_p64"), List.of(Rep.INT), false);
+      Expr body = k.apply(new VarArg(w.id()));
+      if (body == null) {
+        return null;
+      }
+      return new CaseE(new App(toIntFun, List.of(new VarArg(v.id()))), w, primIntAlt(),
+          List.of(new Alt("default", null, null, List.of(), body)));
+    }
+    if (arg instanceof LitArg) {
+      Expr body = k.apply(arg);
+      if (body == null) {
+        return null;
+      }
+      return body;
+    }
+    return null;
+  }
+
+  /**
+   * W34F Rule B: push `integerToInt#` through a ring op. On
+   * `case ringOp(a[, b]) of t -> body` where `body` uses `t` exactly
+   * once — as `case integerToInt#(t) of d -> rest` along the
+   * unconditional single-default spine (at most 6 prefix levels) — the
+   * ring computation moves to unboxed primops over the projected leaves.
+   * Projections are emitted before the prefix, preserving the exact
+   * forcing order. `ringOp` is `integerAdd`/`integerSub`/`integerMul`
+   * (arity 2) or `integerNegate` (arity 1); `integerRem` never matches.
+   */
+  private Expr tryPushIntegerToIntThroughRing(OptCtx ctx, CaseE c, Map<String, ConInfo> env) {
+    if (!"alg".equals(c.altType().t()) || c.alts().size() != 1) {
+      return null;
+    }
+    Alt alt = c.alts().get(0);
+    if (!"default".equals(alt.c()) || !alt.binders().isEmpty()
+        || !isLiftedBinder(c.binder())) {
+      return null;
+    }
+    TickPeel scrutPeel = peelTicks(c.scrut());
+    if (!(scrutPeel.expr() instanceof App app)) {
+      return null;
+    }
+    String primName;
+    if (isIntegerFun(app.fun(), "integerAdd") && app.args().size() == 2) {
+      primName = "+#";
+    } else if (isIntegerFun(app.fun(), "integerSub") && app.args().size() == 2) {
+      primName = "-#";
+    } else if (isIntegerFun(app.fun(), "integerMul") && app.args().size() == 2) {
+      primName = "*#";
+    } else if (isIntegerFun(app.fun(), "integerNegate") && app.args().size() == 1) {
+      primName = "negateInt#";
+    } else {
+      return null;
+    }
+    String tmpKey = c.binder().id().key();
+    List<CaseE> prefix = new ArrayList<>();
+    List<List<String>> prefixTicks = new ArrayList<>();
+    Expr cur = alt.rhs();
+    while (true) {
+      List<String> levelTicks = new ArrayList<>();
+      while (cur instanceof TickE t) {
+        levelTicks.add(t.tick());
+        cur = t.body();
+      }
+      if (!(cur instanceof CaseE cc) || cc.alts().size() != 1) {
+        return null;
+      }
+      Alt ca = cc.alts().get(0);
+      if (!"default".equals(ca.c()) || !ca.binders().isEmpty()) {
+        return null;
+      }
+      TickPeel levelPeel = peelTicks(cc.scrut());
+      if (levelPeel.expr() instanceof App tapp && isIntegerFun(tapp.fun(), "integerToInt#")
+          && tapp.args().size() == 1 && tapp.args().get(0) instanceof VarArg vv
+          && vv.id().key().equals(tmpKey)) {
+        if (prefix.size() > 6 || !isIntBinder(cc.binder())) {
+          return null;
+        }
+        String dstKey = cc.binder().id().key();
+        if (dstKey.equals(tmpKey) || occursFree(ca.rhs(), tmpKey, Set.of())) {
+          return null;
+        }
+        Set<String> prefixBound = new HashSet<>();
+        for (CaseE p : prefix) {
+          prefixBound.add(p.binder().id().key());
+        }
+        if (prefixBound.contains(tmpKey) || prefixBound.contains(dstKey)) {
+          return null;
+        }
+        Binder wTmp = new Binder(freshLocal("pow2ring"), List.of(Rep.INT), false);
+        Expr newRest = Substitution.apply(Map.of(dstKey, new VarArg(wTmp.id())), ca.rhs());
+        if (newRest == null) {
+          return null;
+        }
+        Expr tail = rewrapTicks(levelTicks,
+            rewrapTicks(levelPeel.ticks(), newRest));
+        for (int i = prefix.size() - 1; i >= 0; i--) {
+          CaseE p = prefix.get(i);
+          tail = rewrapTicks(prefixTicks.get(i),
+              new CaseE(p.scrut(), p.binder(), p.altType(),
+                  List.of(new Alt("default", null, null, List.of(), tail))));
+        }
+        Expr primTail = tail;
+        String pn = primName;
+        Ident projFun = tapp.fun();
+        Expr built;
+        if (app.args().size() == 2) {
+          Arg aArg = app.args().get(0);
+          Arg bArg = app.args().get(1);
+          built = projectLow64(aArg, env, projFun,
+              wa -> projectLow64(bArg, env, projFun,
+                  wb -> new CaseE(intPrimOp(pn, List.of(wa, wb)), wTmp, primIntAlt(),
+                      List.of(new Alt("default", null, null, List.of(), primTail)))));
+        } else {
+          Arg aArg = app.args().get(0);
+          built = projectLow64(aArg, env, projFun,
+              wa -> new CaseE(intPrimOp(pn, List.of(wa)), wTmp, primIntAlt(),
+                  List.of(new Alt("default", null, null, List.of(), primTail))));
+        }
+        if (built == null) {
+          return null;
+        }
+        ctx.recordMatch(NAME, "integer-mod-pow2-ring");
+        ctx.recordRewrite(NAME, "integer-mod-pow2-ring");
+        return rewrapTicks(scrutPeel.ticks(), built);
+      }
+      if (prefix.size() >= 6 || cc.binder().id().key().equals(tmpKey)
+          || occursFree(levelPeel.expr(), tmpKey, Set.of())) {
+        return null;
+      }
+      prefix.add(cc);
+      prefixTicks.add(levelTicks);
+      cur = ca.rhs();
+    }
   }
 
   // ---------------- W34C rem-sign-adjust-zero ----------------
