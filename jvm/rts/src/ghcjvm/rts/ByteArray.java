@@ -342,8 +342,8 @@ public final class ByteArray {
     this.capacity = capacity;
     this.lengthOwner = lengthOwner;
     this.frozen = frozen;
-    // W21-5: aliases share the owner's birth state (the fast lane always
-    // consults lengthOwner.unpinnedAtBirth).
+    // W21-5: aliases share the owner's birth state (the fast lane reads the
+    // local final copy, which permanently equals lengthOwner.unpinnedAtBirth).
     this.unpinnedAtBirth = lengthOwner.unpinnedAtBirth;
     // Shared lazily on lengthOwner via ensurePin(); never installed here.
     this.pin = null;
@@ -453,9 +453,11 @@ public final class ByteArray {
    * writes) falls through to the epoch or the exact D2 locked body.
    */
   private boolean zeroFence() {
-    return lengthOwner.pin == null
-        && RtsSwitchPoints.isSingleCapability()
-        && RtsSwitchPoints.isNoPinOrShrink();
+    // W29R: birth-fast leg first (1 plain final load + 0-instruction folded
+    // MCS, zero lengthOwner chase, zero volatiles); the pin-chase leg is the
+    // exact legacy gate via the single folded conjunction.
+    return unpinnedBirthFast()
+        || (lengthOwner.pin == null && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink());
   }
 
   /**
@@ -469,7 +471,12 @@ public final class ByteArray {
    * stays lazily allocated only for multi-capability / unaligned / FFM callers.
    */
   private boolean singleCapWords() {
-    return lengthOwner.pin == null && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink();
+    // W29R: intentionally the same gate as zeroFence (birth-fast leg, else
+    // the exact legacy pin-chase leg). Callers differ (words[] RMW lanes vs
+    // segment lanes) but the lifecycle predicate is identical: born pinned
+    // (pin != null) or a fallen SP_NO_PIN_OR_SHRINK both read false here.
+    return unpinnedBirthFast()
+        || (lengthOwner.pin == null && RtsSwitchPoints.isSingleCapabilityAndNoPinOrShrink());
   }
 
   /**
@@ -482,12 +489,15 @@ public final class ByteArray {
    * four volatile reads and bound against {@code capacity} directly.
    */
   private boolean unpinnedBirthFast() {
-    return lengthOwner.unpinnedAtBirth && RtsSwitchPoints.fastSingleCapNoPinOrShrink();
+    // W29R: local final load + folded MCS only. Zero lengthOwner chase, zero
+    // volatile loads. Sound: unpinnedAtBirth is final and aliases copy the
+    // owner's value at construction, so this == lengthOwner.unpinnedAtBirth.
+    return unpinnedAtBirth && RtsSwitchPoints.fastSingleCapNoPinOrShrink();
   }
 
   /** W21-5: test-visible birth flag (aliases report the owner's value). */
   boolean isUnpinnedAtBirth() {
-    return lengthOwner.unpinnedAtBirth;
+    return unpinnedAtBirth;
   }
 
   /** W20-1: plain pin check for hoisted counted loops (1 volatile read). */
@@ -502,7 +512,9 @@ public final class ByteArray {
    * per-limb {@code readInt64} volatile/FFM traffic.
    */
   long[] wordsIfUnpinned() {
-    return lengthOwner.pin == null ? words : null;
+    // W29R: the birth-fast leg implies lengthOwner.pin is provably null, so
+    // skip the volatile pin load and the lengthOwner chase on hot BigNat paths.
+    return (unpinnedBirthFast() || lengthOwner.pin == null) ? words : null;
   }
 
   /**
@@ -537,13 +549,21 @@ public final class ByteArray {
    * scan agrees with the per-limb loop exactly.
    */
   int unpinnedEffLimbsOrNeg(int rawLimbs) {
-    if (!HEAP_WORDS_LE || !(unpinnedBirthFast() || singleCapWords())) {
+    // W29R: single-pass bound selection (one unpinnedBirthFast evaluation,
+    // no second chase). Birth-fast arrays bound against the final capacity
+    // (no shrink/resize ever ran); other single-capability arrays bound
+    // against the owner's live inline length.
+    if (!HEAP_WORDS_LE || rawLimbs < 0) {
       return -1;
     }
-    if (rawLimbs < 0) {
+    int bound;
+    if (unpinnedBirthFast()) {
+      bound = capacity;
+    } else if (singleCapWords()) {
+      bound = lengthOwner.inlineLength;
+    } else {
       return -1;
     }
-    int bound = unpinnedBirthFast() ? capacity : lengthOwner.inlineLength;
     if (((long) rawLimbs << 3) > (long) bound) {
       return -1;
     }
@@ -1960,9 +1980,29 @@ public final class ByteArray {
    * lane on LE hosts (BA-L1/L2/L3).
    */
   private int enterAtomicWordsFast(int i) {
+    // W29R: tiny single-capability zero-fence leg first (~45 B, always
+    // inlinable). Under unpinnedBirthFast() the pin is provably null and
+    // inlineLength provably equals the final capacity, so bound against
+    // capacity with zero volatile reads and zero lengthOwner chase.
     if (!HEAP_WORDS_LE || frozen) {
       return -1;
     }
+    if (unpinnedBirthFast()) {
+      if (i < 0 || (i & 7) != 0 || (long) i + 8L > (long) capacity) {
+        return -1;
+      }
+      return -2;
+    }
+    return enterAtomicWordsSlow(i);
+  }
+
+  /**
+   * W29R: cold outline of {@link #enterAtomicWordsFast}: the exact legacy
+   * volatile-{@code inlineLength} check, pin-chase gate, and multi-capability
+   * {@code EPOCH} enrollment leg, bit-for-bit. Kept out of line so the fast
+   * leg above stays tiny and C2-inlinable at every atomic call site.
+   */
+  private int enterAtomicWordsSlow(int i) {
     int len = lengthOwner.inlineLength;
     if (i < 0 || (i & 7) != 0 || (long) i + 8 > len) {
       return -1;
