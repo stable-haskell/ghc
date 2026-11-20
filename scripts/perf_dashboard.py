@@ -3448,31 +3448,44 @@ table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 th, td { border: 1px solid #e5e7eb; padding: 4px 8px; text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 th { background: #f3f4f6; }
-.ab-table-wrap { max-width: 1760px; width: 100%; margin: 16px auto;
-  overflow-x: auto; }
+.ab-table-wrap { max-width: 1760px; width: 100%; margin: 16px auto; }
 table.ab-table { width: 100%; margin: 0 auto; }
-table.ab-table { max-width: 1120px; table-layout: fixed; }
-table.ab-table col.ab-col-id { width: 14%; }
-table.ab-table col.ab-col-slot { width: 21.5%; }
-table.ab-table th, table.ab-table td { vertical-align: top; padding: 7px 10px;
+table.ab-table { max-width: 1280px; table-layout: fixed; }
+table.ab-table col.ab-col-slot { width: 25%; }
+table.ab-table th, table.ab-table td { vertical-align: top; padding: 8px 12px;
   overflow-wrap: anywhere; }
 table.ab-table th.col-left, table.ab-table td.col-left { text-align: left; }
 table.ab-table th.col-center, table.ab-table td.col-center { text-align: center; }
 table.ab-table tbody.ab-entry { border-top: 2px solid #cbd5e1; }
-table.ab-table td.ab-id { text-align: left; background: #f8fafc;
-  border-right: 1px solid #cbd5e1; white-space: nowrap; }
-table.ab-table tbody.ab-entry:nth-of-type(even) td.ab-id { background: #f1f5f9; }
+table.ab-table tbody.ab-entry:nth-of-type(even) td.ab-exp,
+table.ab-table tbody.ab-entry:nth-of-type(even) td.ab-commit,
+table.ab-table tbody.ab-entry:nth-of-type(even) td.ab-verdict { background: #f8fafc; }
 table.ab-table td.ab-exp { text-align: left; font-weight: 600; background: #fcfcfd; }
+table.ab-table td.ab-exp .ab-title { cursor: help;
+  border-bottom: 1px dotted #94a3b8; }
 table.ab-table td.ab-commit, table.ab-table td.ab-verdict { background: #fcfcfd; }
 table.ab-table td.ab-metric { text-align: left; background: #ffffff; }
 table.ab-table td.ab-reconsider { text-align: left; background: #fafaf9; color: #374151; }
 table.ab-table td.ab-notes { text-align: left; background: #ffffff; color: #374151; }
 .ab-field-label { display: block; font-size: 0.70rem; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;
-  margin-bottom: 2px; }
+  margin-bottom: 3px; }
 .ab-inline-label { display: inline; font-size: 0.72rem; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;
   margin-right: 6px; }
+.ab-drift-badge { position: relative; display: inline-block; cursor: help;
+  background: #fef3c7; color: #92400e; padding: 1px 6px; border-radius: 4px;
+  font-size: 0.76rem; margin-top: 3px; border: 1px solid #fde68a; }
+.ab-drift-popover { display: none; position: absolute; left: 0; top: calc(100% + 4px);
+  z-index: 30; min-width: 240px; max-width: 420px; width: max-content;
+  background: #1f2937; color: #f9fafb; padding: 8px 10px; border-radius: 6px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22); font-size: 0.76rem;
+  font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; }
+.ab-drift-popover code { background: rgba(255, 255, 255, 0.14); color: #fde68a; }
+table.ab-table tr.ab-row-metrics td:last-child .ab-drift-popover { left: auto; right: 0; }
+.ab-drift-badge:hover .ab-drift-popover,
+.ab-drift-badge:focus .ab-drift-popover,
+.ab-drift-badge:focus-within .ab-drift-popover { display: block; }
 .num { font-variant-numeric: tabular-nums; }
 svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
@@ -4713,11 +4726,19 @@ def _ab_crash_badge_html(cells: list[str]) -> str:
 
 
 def _ab_drift_badge_html(cells: list[str]) -> str:
-    """``<strong>native drift &gt;2%</strong> (<code>a</code>, ...)``."""
+    """Compact hover-box badge listing >2% native-drifted cells on hover."""
     if not cells:
         return ""
-    names = ", ".join(f"<code>{xml_escape(c)}</code>" for c in cells)
-    return f"<strong>native drift &gt;2%</strong> ({names})"
+    noun = "cell" if len(cells) == 1 else "cells"
+    plain_list = ", ".join(cells)
+    code_list = ", ".join(f"<code>{xml_escape(c)}</code>" for c in cells)
+    return (
+        f'<span class="ab-drift-badge" tabindex="0" '
+        f'title="Drifted cells (&gt;2%): {xml_escape(plain_list)}">'
+        f"<strong>native drift &gt;2%</strong> ({len(cells)} {noun})"
+        f'<span class="ab-drift-popover"><strong>Drifted (&gt;2%):</strong> '
+        f"{code_list}</span></span>"
+    )
 
 
 def _ab_metric_cell_html(metric: object) -> str:
@@ -4899,11 +4920,13 @@ def render_ab_html(experiments: list[dict]) -> str:
         crash_badge = _ab_crash_badge_html(_ab_entry_crashed_cells(entry))
         if crash_badge:
             notes_cell = f"{crash_badge}<br>{notes_cell}"
+        exp_id = xml_escape(str(entry.get("id", "")))
         rows.append(
-            "<tbody class='ab-entry'>"
+            f"<tbody class='ab-entry' data-ab-id='{exp_id}'>"
             "<tr class='ab-row-head'>"
-            f"<td class='col-left ab-id' rowspan='4'><code>{xml_escape(str(entry.get('id')))}</code></td>"
-            f"<td class='ab-exp' colspan='2'>{format_inline_html(str(entry.get('label', '')))}</td>"
+            f"<td class='ab-exp' colspan='2' title='ID: {exp_id}'>"
+            f"<span class='ab-title' title='ID: {exp_id}'>"
+            f"{format_inline_html(str(entry.get('label', '')))}</span></td>"
             f"<td class='col-center ab-commit'><code>{xml_escape(str(entry.get('commit')))}</code></td>"
             f"<td class='col-center ab-verdict'>{_ab_verdict_badge_html(verdict)}</td>"
             "</tr>"
@@ -4930,7 +4953,8 @@ def render_ab_html(experiments: list[dict]) -> str:
         "<strong>CRASHED / INVALID</strong> flags cells the experiment arm "
         "unilaterally dropped; "
         "<strong>native drift &gt;2%</strong> flags native-denominator "
-        "drift. Hover any bar for the exact delta.</p>"
+        "drift (hover for drifted cells). Hover an experiment title for its "
+        "ID, or any bar for the exact delta.</p>"
         f"{svg_ab_diverging(experiments)}"
         '<p class="legend">'
         '<span class="swatch" style="background:#16a34a"></span>speedup '
@@ -4940,11 +4964,9 @@ def render_ab_html(experiments: list[dict]) -> str:
         '<span class="swatch" style="background:#b91c1c"></span>'
         "slowdown &gt; +5%</p>"
         '<div class="ab-table-wrap"><table class="ab-table">'
-        '<colgroup><col class="ab-col-id"><col class="ab-col-slot">'
-        '<col class="ab-col-slot"><col class="ab-col-slot">'
-        '<col class="ab-col-slot"></colgroup>'
+        '<colgroup><col class="ab-col-slot"><col class="ab-col-slot">'
+        '<col class="ab-col-slot"><col class="ab-col-slot"></colgroup>'
         "<thead><tr>"
-        "<th class='col-left'>ID</th>"
         "<th class='col-left' colspan='2'>Experiment</th>"
         "<th class='col-center'>Commit</th>"
         "<th class='col-center'>Verdict</th>"
