@@ -951,16 +951,29 @@ public final class MVar implements Blocker {
       return false;
     }
     Object ev = encode(v);
-    // W17-4 / W33J lock-free claim; traced and contended paths are outlined so
-    // the hot entry stays far below C2 FreqInlineSize (325B).
+    // W17-4 / W33J / W33M lock-free claim + fast-miss bailout; traced and
+    // contended hand-off paths are outlined so the hot entry stays far below
+    // C2 FreqInlineSize (325B). Returning false on flat FULL (or single-cap
+    // Contended.full) skips acquiring RtsLock+monitor twice before put() parks.
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        if (state == EMPTY) {
+        Object cur = state;
+        if (cur == EMPTY) {
           STATE.setRelease(this, ev);
           return true;
         }
-      } else if (STATE.compareAndSet(this, EMPTY, ev)) {
-        return true;
+        if (!(cur instanceof Contended) || ((Contended) cur).full) {
+          return false;
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur == EMPTY) {
+          if (STATE.compareAndSet(this, EMPTY, ev)) {
+            return true;
+          }
+        } else if (!(cur instanceof Contended)) {
+          return false;
+        }
       }
     }
     return tryPutSyncSlow(ev);
@@ -1011,18 +1024,30 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
-    // W17-4 / W33J lock-free claim; traced and contended paths are outlined so
-    // the hot entry stays far below C2 FreqInlineSize (325B).
+    // W17-4 / W33J / W33M lock-free claim + fast-miss bailout; traced and
+    // contended refill paths are outlined so the hot entry stays far below C2
+    // FreqInlineSize (325B). Returning FAST_MISS on EMPTY (or single-cap
+    // !Contended.full) skips acquiring RtsLock+monitor twice before take() parks.
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
         Object cur = state;
-        if (cur != EMPTY && !(cur instanceof Contended)) {
+        if (cur == EMPTY) {
+          return FAST_MISS;
+        }
+        if (cur instanceof Contended c) {
+          if (!c.full) {
+            return FAST_MISS;
+          }
+        } else {
           STATE.setRelease(this, EMPTY);
           return decode(cur);
         }
       } else {
         Object cur = STATE.getAcquire(this);
-        if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+        if (cur == EMPTY) {
+          return FAST_MISS;
+        }
+        if (!(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
           return decode(cur);
         }
       }
@@ -1080,16 +1105,21 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
-    // W17-4 / W33J lock-free read (uncontended production cells only; a
-    // Contended word misses exactly like a queued waiter did before).
+    // W17-4 / W33J / W33M lock-free read on flat FULL; fast-miss on EMPTY or
+    // single-cap !Contended.full; contended FULL delegates to tryReadSyncSlow
+    // without disturbing queued putters.
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
-          ? state
-          : STATE.getAcquire(this);
-      if (cur != EMPTY && !(cur instanceof Contended)) {
+      boolean single = f.mountedCap != null && RtsSwitchPoints.isSingleCapability();
+      Object cur = single ? state : STATE.getAcquire(this);
+      if (cur == EMPTY) {
+        return FAST_MISS;
+      }
+      if (!(cur instanceof Contended)) {
         return decode(cur);
       }
-      return FAST_MISS;
+      if (single && !((Contended) cur).full) {
+        return FAST_MISS;
+      }
     }
     return tryReadSyncSlow();
   }
@@ -1097,7 +1127,14 @@ public final class MVar implements Blocker {
   private Object tryReadSyncSlow() {
     synchronized (this) {
       Object s = state;
-      if (s != EMPTY && !(s instanceof Contended)) {
+      if (s instanceof Contended c) {
+        if (c.full) {
+          note("mvar-read");
+          return decode(c.val);
+        }
+        return FAST_MISS;
+      }
+      if (s != EMPTY) {
         note("mvar-read");
         return decode(s);
       }
@@ -1172,19 +1209,34 @@ public final class MVar implements Blocker {
 
   public int tryPut(Fiber f) {
     Object v = encode(f.r[1]);
-    // W17-4 / W33J lock-free claim (uncontended production cells only).
+    // W17-4 / W33J / W33M lock-free claim + flat-FULL fast fail.
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        if (state == EMPTY) {
+        Object cur = state;
+        if (cur == EMPTY) {
           STATE.setRelease(this, v);
           consumePut(f);
           f.w[0] = 1;
           return Abi.CONTINUE;
         }
-      } else if (STATE.compareAndSet(this, EMPTY, v)) {
-        consumePut(f);
-        f.w[0] = 1;
-        return Abi.CONTINUE;
+        if (!(cur instanceof Contended)) {
+          consumePut(f);
+          f.w[0] = 0;
+          return Abi.CONTINUE;
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur == EMPTY) {
+          if (STATE.compareAndSet(this, EMPTY, v)) {
+            consumePut(f);
+            f.w[0] = 1;
+            return Abi.CONTINUE;
+          }
+        } else if (!(cur instanceof Contended)) {
+          consumePut(f);
+          f.w[0] = 0;
+          return Abi.CONTINUE;
+        }
       }
     }
     return tryPutSlow(f, v);
@@ -1256,12 +1308,23 @@ public final class MVar implements Blocker {
     Object v = encode(rawVal);
     if (trace == StmTxn.NO_TRACE) {
       if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        if (state == EMPTY) {
+        Object cur = state;
+        if (cur == EMPTY) {
           STATE.setRelease(this, v);
           return 1L;
         }
-      } else if (STATE.compareAndSet(this, EMPTY, v)) {
-        return 1L;
+        if (!(cur instanceof Contended)) {
+          return 0L;
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur == EMPTY) {
+          if (STATE.compareAndSet(this, EMPTY, v)) {
+            return 1L;
+          }
+        } else if (!(cur instanceof Contended)) {
+          return 0L;
+        }
       }
     }
     f.r[1] = rawVal;
