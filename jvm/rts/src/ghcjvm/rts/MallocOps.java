@@ -5445,9 +5445,10 @@ public final class MallocOps {
     if (single != null && single != Thread.currentThread()) {
       RtsSwitchPoints.invalidateSingleCapability();
     }
-    // P2-5: C ran immediately before this upcall entry; mark then drain.
-    markCStdioDirty();
-    flushCStdioIfNeeded();
+    // P2-5/W29J follow-up: C ran immediately before this upcall entry.
+    // Entry marking, the entry-sequence snapshot, and the conditional exit
+    // drain all live in evalUpcallClosure: a pure callback adds no native
+    // fflush, while a C downcall inside still drains before returning to C.
     Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
     char retChar = typeDesc.isEmpty() ? 'v' : typeDesc.charAt(0);
     String argChars = typeDesc.length() > 1 ? typeDesc.substring(1) : "";
@@ -5487,32 +5488,30 @@ public final class MallocOps {
         boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
       }
     }
-    try {
-      Object resClosure = evalUpcallClosure(closure, boxedArgs);
-      long outBits = unboxUpcallWord(resClosure);
-      return switch (retChar) {
-        case 'v' -> null;
-        case 'L', 'l', 'p' -> Long.valueOf(outBits);
-        case 'W', 'w' -> Integer.valueOf((int) outBits);
-        case 'S' -> Short.valueOf((short) outBits);
-        case 's' -> Character.valueOf((char) outBits);
-        case 'B', 'b' -> Byte.valueOf((byte) outBits);
-        case 'f' -> Float.valueOf(Float.intBitsToFloat((int) outBits));
-        case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
-        default -> Long.valueOf(outBits);
-      };
-    } finally {
-      // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
-      // putchar FFI); drain before returning to native C.
-      flushCStdioIfNeeded();
-    }
+    // The conditional exit drain lives in evalUpcallClosure's finally (it
+    // marks at entry and flushes only when the callback dirtied C stdio);
+    // unboxUpcallWord below is pure Java inspection of Con, so no second
+    // drain is needed here.
+    Object resClosure = evalUpcallClosure(closure, boxedArgs);
+    long outBits = unboxUpcallWord(resClosure);
+    return switch (retChar) {
+      case 'v' -> null;
+      case 'L', 'l', 'p' -> Long.valueOf(outBits);
+      case 'W', 'w' -> Integer.valueOf((int) outBits);
+      case 'S' -> Short.valueOf((short) outBits);
+      case 's' -> Character.valueOf((char) outBits);
+      case 'B', 'b' -> Byte.valueOf((byte) outBits);
+      case 'f' -> Float.valueOf(Float.intBitsToFloat((int) outBits));
+      case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
+      default -> Long.valueOf(outBits);
+    };
   }
 
   private static Object invokeForeignExport(
       Object exportClosure, String[] rawArgReps, int startIdx, String resRep, Object[] args) {
-    // P2-5: C ran immediately before this upcall entry; mark then drain.
-    markCStdioDirty();
-    flushCStdioIfNeeded();
+    // P2-5/W29J follow-up: C ran immediately before this upcall entry.
+    // Entry marking, the entry-sequence snapshot, and the conditional exit
+    // drain all live in evalUpcallClosure below.
     int arity = rawArgReps.length - startIdx;
     Object[] boxedArgs = new Object[arity];
     for (int i = 0; i < arity; i++) {
@@ -5548,10 +5547,9 @@ public final class MallocOps {
         boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
       }
     }
+    // The conditional exit drain lives in evalUpcallClosure's finally (it
+    // marks at entry and flushes only when the callback dirtied C stdio).
     Object resClosure = evalUpcallClosure(exportClosure, boxedArgs);
-    // P2-5: Haskell ran inside the callback; re-mark before draining on exit.
-    markCStdioDirty();
-    flushCStdioIfNeeded();
     if ("void".equals(resRep)) {
       return null;
     }
@@ -5886,9 +5884,15 @@ public final class MallocOps {
   }
 
   private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
-    // P2-5: C ran immediately before this upcall entry; mark then drain.
+    // P2-5/W29J follow-up: C ran immediately before this upcall entry; mark
+    // dirty but elide the entry drain. A pure callback then adds zero native
+    // fflush calls (the exit drain below skips an unchanged sequence, e.g.
+    // haskellFn in ffi-downcall-upcall:callback), while isCStdioDirty()
+    // stays true for any later Haskell fd write or shutdown flush. Fd output
+    // inside the callback already drains directly, and a C downcall inside
+    // marks again, so ordering is unchanged.
     markCStdioDirty();
-    flushCStdioIfNeeded();
+    long cStdioSeqAtUpcallEntry = CSTDIO_DIRTY_SEQ.get();
     Fiber callingFiber = DeviceErrno.BOUND.get();
     Scheduler subSched = UPCALL_SCHEDULER.get();
     if (callingFiber != null && callingFiber.scheduler != null) {
@@ -6014,8 +6018,13 @@ public final class MallocOps {
         subSched.finishUpcallFiber(sub);
       }
       // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
-      // putchar FFI); drain before returning to native C.
-      flushCStdioIfNeeded();
+      // putchar FFI); drain before returning to native C. W29J: skip the
+      // drain when the sequence is unchanged since upcall entry: fd writers
+      // inside the callback drained directly, and only a C downcall inside
+      // the callback can dirty the cell again.
+      if (CSTDIO_DIRTY_SEQ.get() != cStdioSeqAtUpcallEntry) {
+        flushCStdioIfNeeded();
+      }
     }
   }
 
