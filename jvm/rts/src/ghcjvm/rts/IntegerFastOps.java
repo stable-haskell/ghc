@@ -4,7 +4,7 @@ package ghcjvm.rts;
 import java.math.BigInteger;
 
 /**
- * Wave 33F Pillar 1: synchronous pure-Java fast paths for evaluated
+ * Wave 33F Pillar 1 / Wave 33K: synchronous pure-Java fast paths for evaluated
  * {@code Integer} values ({@code IS}/{@code IP}/{@code IN}).
  *
  * <p>Every entry point unwraps its arguments with {@link
@@ -17,12 +17,16 @@ import java.math.BigInteger;
  * zero divisor ({@code IS 0}) always declines so the standard {@code
  * divZeroError} imported call runs.
  *
- * <p>Canonical packing goes through {@link BigNatOps#packInteger} (shared
- * {@code -128..255} cache, exact {@link AllocationCharge}); the few
- * single-constructor flips that need no {@link BigInteger} build the result
- * with {@link Con#make} and charge exactly one constructor via {@link
- * AllocationCharge#chargeAfterSuccess}. Returning an existing input {@link
- * Con} charges nothing and allocates nothing.
+ * <p>Wave 33K removes the per-call {@code View} and eager {@link BigInteger}
+ * conversions from all hot paths: {@link #evalCompare}, {@link #evalToWord},
+ * and {@link #evalUnaryOrNull} operate directly on {@code Con.W1} words and
+ * {@code ByteArray} limbs with zero {@link BigInteger} allocations;
+ * {@link #evalBinaryOrNull} and {@link #evalPairToScratch} run branchless
+ * 64-bit {@code long} arithmetic for {@code IS}/{@code IS}, O(1) {@code 2^64}
+ * limb extraction for {@code carry-overflow}, and delegate multi-limb
+ * arithmetic directly to {@link BigNatOps}'s pure-limb kernels (restoring
+ * {@code f.r[0]} on binary calls so no stale scratch root escapes,
+ * INV-HEAP-002).
  *
  * <p>Opcode numbering mirrors {@code ghcjvm.compiler.IntegerCallSiteIntrinsic}
  * (the RTS cannot depend on the compiler): binary {@code ADD=0}, {@code
@@ -60,63 +64,80 @@ public final class IntegerFastOps {
   public static final int QUOT_REM = 0;
   public static final int DIV_MOD = 1;
 
-  /** An evaluated {@code Integer} operand: sign plus unsigned magnitude. */
-  private static final class View {
-    /** -1, 0, or 1. */
-    final int sign;
-    /** Canonical input constructor (for zero-copy success legs). */
-    final Con con;
-    /** Exact value (null only for the zero-copy legs that never read it). */
-    final BigInteger value;
-    /** Limb array for {@code IP}/{@code IN} (null for {@code IS}). */
-    final ByteArray limbs;
-
-    View(int sign, Con con, BigInteger value, ByteArray limbs) {
-      this.sign = sign;
-      this.con = con;
-      this.value = value;
-      this.limbs = limbs;
-    }
-  }
+  private static final BigInteger TWO_POW_63 = BigInteger.ONE.shiftLeft(63);
 
   /**
-   * Classified view of one evaluated {@code Integer}, or {@code null} for
-   * every shape {@link BigNatOps#unwrapEvaluatedCon} cannot certify (a
-   * {@link Thunk}, a {@link Pap}, or a constructor of another type). Never
-   * forces: an unevaluated argument declines.
+   * Unwrap and certify one evaluated {@code Integer} constructor against the
+   * exact {@code isInfo}/{@code ipInfo}/{@code inInfo} descriptors without
+   * allocating a {@link BigInteger} or wrapper object.
    */
-  private static View view(Object obj, Info isInfo, Info ipInfo, Info inInfo) {
+  private static Con unwrapValid(Object obj, Info isInfo, Info ipInfo, Info inInfo) {
     Con c = BigNatOps.unwrapEvaluatedCon(obj);
     if (c == null || c.info == null) {
       return null;
     }
-    if (c.info == isInfo) {
-      if (!(c instanceof Con.W1)) {
-        return null;
-      }
-      long w = c.word(0);
-      int sign = Long.signum(w);
-      return new View(sign, c, BigInteger.valueOf(w), null);
+    Info info = c.info;
+    if (info == isInfo) {
+      return c instanceof Con.W1 ? c : null;
     }
-    if (c.info == ipInfo || c.info == inInfo) {
-      if (!(c instanceof Con.R1)) {
+    if (info == ipInfo || info == inInfo) {
+      if (!(c instanceof Con.R1 r) || !(r.r0 instanceof ByteArray ba)) {
         return null;
       }
-      Object payload = c.ref(0);
-      if (!(payload instanceof ByteArray ba)) {
+      int byteLen = ba.length();
+      if (byteLen == 0 || (byteLen & 7) != 0) {
         return null;
       }
-      if (ba.length() == 0 || (ba.length() & 7) != 0) {
-        return null;
-      }
-      BigInteger mag = BigNatOps.toBigInteger(ba);
-      if (mag.signum() == 0) {
-        return null;
-      }
-      boolean neg = c.info == inInfo;
-      return new View(neg ? -1 : 1, c, neg ? mag.negate() : mag, ba);
+      return effLimbs(ba, byteLen >>> 3) > 0 ? c : null;
     }
     return null;
+  }
+
+  /** Effective (non-zero-trimmed) limb count of a validated limb array. */
+  private static int effLimbs(ByteArray ba, int n) {
+    long[] limbs = BigNatOps.limbsDirect(ba);
+    int eff = n;
+    while (eff > 0 && limbs[eff - 1] == 0L) {
+      eff--;
+    }
+    return eff;
+  }
+
+  /** Sign (-1, 0, 1) of an already-validated {@code Integer} constructor. */
+  private static int signOf(Con c, Info isInfo, Info ipInfo) {
+    if (c.info == isInfo) {
+      return Long.signum(((Con.W1) c).w0);
+    }
+    return c.info == ipInfo ? 1 : -1;
+  }
+
+  /** True when {@code isInfo}/{@code ipInfo}/{@code inInfo} have GHC's standard tags 1/2/3. */
+  private static boolean standardTags(Info isInfo, Info ipInfo, Info inInfo) {
+    return isInfo != null && ipInfo != null && inInfo != null
+        && isInfo.tag == 1 && ipInfo.tag == 2 && inInfo.tag == 3;
+  }
+
+  /** Convert an already-validated {@code Integer} constructor to {@link BigInteger} (cold fallback). */
+  private static BigInteger toBigInteger(Con c, Info isInfo, Info inInfo) {
+    if (c.info == isInfo) {
+      return BigInteger.valueOf(((Con.W1) c).w0);
+    }
+    BigInteger mag = BigNatOps.toBigInteger((ByteArray) ((Con.R1) c).r0);
+    return c.info == inInfo ? mag.negate() : mag;
+  }
+
+  /** True when a validated {@code IP} constructor equals {@code 2^64} ({@code [0L, 1L]}). */
+  private static boolean isTwoPow64IP(Con c, Info ipInfo) {
+    if (c.info != ipInfo) {
+      return false;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    int eff = effLimbs(ba, ba.length() >>> 3);
+    if (eff != 2) {
+      return false;
+    }
+    long[] limbs = BigNatOps.limbsDirect(ba);
+    return limbs[0] == 0L && limbs[1] == 1L;
   }
 
   /**
@@ -129,27 +150,128 @@ public final class IntegerFastOps {
    */
   public static Con evalBinaryOrNull(
       Fiber f, int binOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
-    View va = view(a, isInfo, ipInfo, inInfo);
-    View vb = view(b, isInfo, ipInfo, inInfo);
-    if (va == null || vb == null) {
+    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
+    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
+    if (ca == null || cb == null) {
       return null;
     }
-    if (vb.sign == 0 && (binOp == QUOT || binOp == REM || binOp == DIV || binOp == MOD)) {
+    if (ca.info == isInfo && cb.info == isInfo) {
+      Con small = evalBinarySmall(f, binOp, ((Con.W1) ca).w0, ((Con.W1) cb).w0, isInfo);
+      if (small != null) {
+        return small;
+      }
+      if ((((Con.W1) cb).w0 == 0L && binOp >= QUOT && binOp <= MOD) || binOp < ADD || binOp > MOD) {
+        return null;
+      }
+    }
+    return evalBinaryWide(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
+  }
+
+  /** Fast 64-bit {@code IS op IS} leg; returns {@code null} on overflow, div-by-zero, or unknown op. */
+  private static Con evalBinarySmall(Fiber f, int binOp, long x, long y, Info isInfo) {
+    switch (binOp) {
+      case ADD -> {
+        long s = x + y;
+        return ((x ^ s) & (y ^ s)) >= 0L ? BigNatOps.boxIS(f, s, isInfo) : null;
+      }
+      case SUB -> {
+        long d = x - y;
+        return ((x ^ y) & (x ^ d)) >= 0L ? BigNatOps.boxIS(f, d, isInfo) : null;
+      }
+      case MUL -> {
+        long lo = x * y;
+        return Math.multiplyHigh(x, y) == (lo >> 63) ? BigNatOps.boxIS(f, lo, isInfo) : null;
+      }
+      case XOR -> {
+        return BigNatOps.boxIS(f, x ^ y, isInfo);
+      }
+      case AND -> {
+        return BigNatOps.boxIS(f, x & y, isInfo);
+      }
+      case OR -> {
+        return BigNatOps.boxIS(f, x | y, isInfo);
+      }
+      case QUOT -> {
+        return (y != 0L && (x != Long.MIN_VALUE || y != -1L))
+            ? BigNatOps.boxIS(f, x / y, isInfo) : null;
+      }
+      case REM -> {
+        return y != 0L ? BigNatOps.boxIS(f, x % y, isInfo) : null;
+      }
+      case DIV -> {
+        return (y != 0L && (x != Long.MIN_VALUE || y != -1L))
+            ? BigNatOps.boxIS(f, Math.floorDiv(x, y), isInfo) : null;
+      }
+      case MOD -> {
+        return y != 0L ? BigNatOps.boxIS(f, Math.floorMod(x, y), isInfo) : null;
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  /** Outlined multi-limb / overflow binary path (keeps {@link #evalBinaryOrNull} sub-325B). */
+  private static Con evalBinaryWide(
+      Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    if (cb.info == isInfo && ((Con.W1) cb).w0 == 0L
+        && binOp >= QUOT && binOp <= MOD) {
       return null;
     }
-    // Fast special case for the carry-overflow shape: a non-negative small
-    // dividend under a single-limb positive divisor (0 <= a < 2^63 <= b)
-    // has quotient 0 and remainder a with zero allocation.
-    if ((binOp == QUOT || binOp == DIV) && va.sign >= 0 && vb.con != null
-        && vb.con.info == ipInfo && va.limbs == null) {
-      return BigNatOps.boxIS(f, 0L, isInfo);
+    // Fast special cases for carry-overflow / small-vs-wide:
+    // (1) 0 <= a < 2^63 <= b => quot=div=0, rem=mod=a.
+    if (binOp >= QUOT && binOp <= MOD && cb.info == ipInfo) {
+      if (ca.info == isInfo && ((Con.W1) ca).w0 >= 0L) {
+        return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
+      }
+      // (2) Non-negative a divided/modded by 2^64 (IP([0L, 1L])): O(1) limb extraction.
+      if (ca.info == ipInfo && isTwoPow64IP(cb, ipInfo)) {
+        ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
+        int eff = effLimbs(ba, ba.length() >>> 3);
+        if (eff == 1) {
+          return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
+        }
+        if (eff == 2) {
+          long[] limbs = BigNatOps.limbsDirect(ba);
+          return (binOp == QUOT || binOp == DIV)
+              ? evalFromWord(f, limbs[1], isInfo, ipInfo)
+              : evalFromWord(f, limbs[0], isInfo, ipInfo);
+        }
+      }
     }
-    if ((binOp == REM || binOp == MOD) && va.sign >= 0 && vb.con != null
-        && vb.con.info == ipInfo && va.limbs == null) {
-      return va.con;
+    if (standardTags(isInfo, ipInfo, inInfo)) {
+      return evalBinaryBigNat(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
     }
-    BigInteger ba = va.value;
-    BigInteger bb = vb.value;
+    return evalBinaryBigInteger(f, binOp, ca, cb, isInfo, ipInfo, inInfo);
+  }
+
+  /** Pure-limb delegation to {@link BigNatOps} with exact {@code f.r[0]} restoration (INV-HEAP-002). */
+  private static Con evalBinaryBigNat(
+      Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    Object savedR0 = f.r[0];
+    boolean ok = switch (binOp) {
+      case ADD -> BigNatOps.integerAdd(f, ca, cb, isInfo, ipInfo, inInfo);
+      case SUB -> BigNatOps.integerSub(f, ca, cb, isInfo, ipInfo, inInfo);
+      case MUL -> BigNatOps.integerMul(f, ca, cb, isInfo, ipInfo, inInfo);
+      case XOR -> BigNatOps.integerXor(f, ca, cb, isInfo, ipInfo, inInfo);
+      case AND -> BigNatOps.integerAnd(f, ca, cb, isInfo, ipInfo, inInfo);
+      case OR -> BigNatOps.integerOr(f, ca, cb, isInfo, ipInfo, inInfo);
+      case QUOT -> BigNatOps.integerQuot(f, ca, cb, isInfo, ipInfo, inInfo);
+      case REM -> BigNatOps.integerRem(f, ca, cb, isInfo, ipInfo, inInfo);
+      case DIV -> BigNatOps.integerDiv(f, ca, cb, isInfo, ipInfo, inInfo);
+      case MOD -> BigNatOps.integerMod(f, ca, cb, isInfo, ipInfo, inInfo);
+      default -> false;
+    };
+    Object res = ok ? f.r[0] : null;
+    f.r[0] = savedR0;
+    return res instanceof Con con ? con : null;
+  }
+
+  /** Cold BigInteger fallback (only for synthetic tests with non-standard Info tags). */
+  private static Con evalBinaryBigInteger(
+      Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    BigInteger ba = toBigInteger(ca, isInfo, inInfo);
+    BigInteger bb = toBigInteger(cb, isInfo, inInfo);
     BigInteger r;
     switch (binOp) {
       case ADD -> r = ba.add(bb);
@@ -187,27 +309,51 @@ public final class IntegerFastOps {
    */
   public static boolean evalPairToScratch(
       Fiber f, int pairOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
-    View va = view(a, isInfo, ipInfo, inInfo);
-    View vb = view(b, isInfo, ipInfo, inInfo);
-    if (va == null || vb == null || vb.sign == 0) {
+    if (pairOp != QUOT_REM && pairOp != DIV_MOD) {
       return false;
     }
-    BigInteger q;
-    BigInteger r;
-    if (pairOp == QUOT_REM) {
-      BigInteger[] qr = va.value.divideAndRemainder(vb.value);
-      q = qr[0];
-      r = qr[1];
-    } else if (pairOp == DIV_MOD) {
-      BigInteger[] qr = va.value.divideAndRemainder(vb.value);
-      q = qr[0];
-      r = qr[1];
-      if (r.signum() != 0 && ((r.signum() < 0) != (vb.value.signum() < 0))) {
-        q = q.subtract(BigInteger.ONE);
-        r = r.add(vb.value);
-      }
-    } else {
+    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
+    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
+    if (ca == null || cb == null) {
       return false;
+    }
+    if (cb.info == isInfo) {
+      long y = ((Con.W1) cb).w0;
+      if (y == 0L) {
+        return false;
+      }
+      if (ca.info == isInfo) {
+        long x = ((Con.W1) ca).w0;
+        if (x != Long.MIN_VALUE || y != -1L) {
+          if (pairOp == QUOT_REM) {
+            f.r[0] = BigNatOps.boxIS(f, x / y, isInfo);
+            f.r[1] = BigNatOps.boxIS(f, x % y, isInfo);
+          } else {
+            f.r[0] = BigNatOps.boxIS(f, Math.floorDiv(x, y), isInfo);
+            f.r[1] = BigNatOps.boxIS(f, Math.floorMod(x, y), isInfo);
+          }
+          return true;
+        }
+      }
+    }
+    return evalPairWide(f, pairOp, ca, cb, isInfo, ipInfo, inInfo);
+  }
+
+  private static boolean evalPairWide(
+      Fiber f, int pairOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
+    if (standardTags(isInfo, ipInfo, inInfo)) {
+      return pairOp == QUOT_REM
+          ? BigNatOps.integerQuotRem(f, ca, cb, isInfo, ipInfo, inInfo)
+          : BigNatOps.integerDivMod(f, ca, cb, isInfo, ipInfo, inInfo);
+    }
+    BigInteger ba = toBigInteger(ca, isInfo, inInfo);
+    BigInteger bb = toBigInteger(cb, isInfo, inInfo);
+    BigInteger[] qr = ba.divideAndRemainder(bb);
+    BigInteger q = qr[0];
+    BigInteger r = qr[1];
+    if (pairOp == DIV_MOD && r.signum() != 0 && ((r.signum() < 0) != (bb.signum() < 0))) {
+      q = q.subtract(BigInteger.ONE);
+      r = r.add(bb);
     }
     f.r[0] = BigNatOps.packInteger(f, q, isInfo, ipInfo, inInfo);
     f.r[1] = BigNatOps.packInteger(f, r, isInfo, ipInfo, inInfo);
@@ -217,62 +363,59 @@ public final class IntegerFastOps {
   /**
    * Three-way comparison of two evaluated {@code Integer} values, or {@code
    * Integer.MIN_VALUE} when either side is not an evaluated {@code IS}/
-   * {@code IP}/{@code IN}. Sign differences decide in O(1) without touching
-   * limbs; same-sign {@code IS} values compare as signed longs, same-sign
-   * {@code IP} values compare raw limbs unsigned, same-sign {@code IN}
-   * values compare raw limbs reversed, and a small value of the lesser
-   * magnitude class ({@code IS} under {@code IP}, {@code IN} under {@code
-   * IS} for negatives) decides by class alone.
+   * {@code IP}/{@code IN}. Zero allocation on every path: sign differences
+   * decide in O(1), same-sign {@code IS} values compare as signed longs,
+   * {@code IS} vs {@code IP}/{@code IN} decides by magnitude class, and
+   * same-sign {@code IP}/{@code IN} values compare raw limbs directly.
    */
   public static int evalCompare(Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
-    View va = view(a, isInfo, ipInfo, inInfo);
-    View vb = view(b, isInfo, ipInfo, inInfo);
-    if (va == null || vb == null) {
+    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
+    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
+    if (ca == null || cb == null) {
       return Integer.MIN_VALUE;
     }
-    if (va.sign != vb.sign) {
-      return Integer.compare(va.sign, vb.sign);
-    }
-    if (va.sign == 0) {
-      return 0;
-    }
-    boolean aSmall = va.limbs == null;
-    boolean bSmall = vb.limbs == null;
+    boolean aSmall = ca.info == isInfo;
+    boolean bSmall = cb.info == isInfo;
     if (aSmall && bSmall) {
-      return Long.compare(va.value.longValue(), vb.value.longValue());
+      return Long.compare(((Con.W1) ca).w0, ((Con.W1) cb).w0);
+    }
+    int sa = signOf(ca, isInfo, ipInfo);
+    int sb = signOf(cb, isInfo, ipInfo);
+    if (sa != sb) {
+      return Integer.compare(sa, sb);
     }
     if (aSmall != bSmall) {
-      // Same non-zero sign, different magnitude classes: the small class
-      // is closer to zero (|IS| < 2^63 <= |IP| = |IN|).
-      return va.sign > 0 ? (aSmall ? -1 : 1) : (aSmall ? 1 : -1);
+      // Same non-zero sign, different magnitude classes: |IS| < 2^63 <= |IP| = |IN|.
+      return sa > 0 ? (aSmall ? -1 : 1) : (aSmall ? 1 : -1);
     }
-    int cmp = BigNatOps.compareRawLimbs(va.limbs, vb.limbs);
-    return va.sign > 0 ? cmp : -cmp;
+    int cmp = BigNatOps.compareRawLimbs(
+        (ByteArray) ((Con.R1) ca).r0, (ByteArray) ((Con.R1) cb).r0);
+    return sa > 0 ? cmp : -cmp;
   }
 
   /**
    * Evaluated {@code integerToWord#} ({@code cnvOp == 31}) and {@code
    * integerToInt#} ({@code cnvOp == 30}): identical low-64-bit
    * two's-complement truncation. {@code IS} reads the word; {@code IP}
-   * reads the low limb ({@code 0} when empty); {@code IN} negates the low
-   * limb ({@code 0} when empty). Writes {@code f.w[0]} and returns {@code
-   * true}, or {@code false} when unevaluated.
+   * reads the low limb; {@code IN} negates the low limb. Writes {@code f.w[0]}
+   * and returns {@code true}, or {@code false} when unevaluated.
    */
   public static boolean evalToWord(
       Fiber f, int cnvOp, Object a, Info isInfo, Info ipInfo, Info inInfo) {
     if (cnvOp != TO_INT && cnvOp != TO_WORD) {
       return false;
     }
-    View v = view(a, isInfo, ipInfo, inInfo);
-    if (v == null) {
+    Con c = unwrapValid(a, isInfo, ipInfo, inInfo);
+    if (c == null) {
       return false;
     }
     long w;
-    if (v.limbs == null) {
-      w = v.value.longValue();
+    if (c.info == isInfo) {
+      w = ((Con.W1) c).w0;
     } else {
-      long lo = BigNatOps.nLimbs(v.limbs) > 0 ? BigNatOps.limbsDirect(v.limbs)[0] : 0L;
-      w = v.sign < 0 ? -lo : lo;
+      ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+      long lo = BigNatOps.limbsDirect(ba)[0];
+      w = c.info == inInfo ? -lo : lo;
     }
     f.w[0] = w;
     return true;
@@ -281,51 +424,55 @@ public final class IntegerFastOps {
   /**
    * Evaluated {@code integerNegate} ({@code unaOp == 0}), {@code
    * integerAbs} ({@code 1}), {@code integerSignum} ({@code 2}), or {@code
-   * null} to run the normal imported call. Limb-backed legs need no {@link
-   * BigInteger}: negation flips the constructor, absolute value of a
-   * positive value returns the input unchanged, and signum boxes {@code
-   * +/-1}. {@code IS(Long.MIN_VALUE)} negation/absolute packs {@code
-   * 2^63} via {@link BigNatOps#packInteger}.
+   * null} to run the normal imported call. Zero {@link BigInteger} and zero
+   * wrapper allocation on every hot leg.
    */
   public static Con evalUnaryOrNull(
       Fiber f, int unaOp, Object a, Info isInfo, Info ipInfo, Info inInfo) {
-    View v = view(a, isInfo, ipInfo, inInfo);
-    if (v == null) {
+    Con c = unwrapValid(a, isInfo, ipInfo, inInfo);
+    if (c == null) {
       return null;
     }
-    if (unaOp == SIGNUM) {
-      return BigNatOps.boxIS(f, v.sign, isInfo);
-    }
-    if (unaOp == NEGATE) {
-      if (v.limbs == null) {
-        long w = v.value.longValue();
+    if (c.info == isInfo) {
+      long w = ((Con.W1) c).w0;
+      if (unaOp == SIGNUM) {
+        return BigNatOps.boxIS(f, Long.signum(w), isInfo);
+      }
+      if (unaOp == ABS) {
+        if (w >= 0L) {
+          return c;
+        }
         if (w == Long.MIN_VALUE) {
-          return BigNatOps.packInteger(f, BigInteger.ONE.shiftLeft(63), isInfo, ipInfo, inInfo);
+          return BigNatOps.packInteger(f, TWO_POW_63, isInfo, ipInfo, inInfo);
         }
         return BigNatOps.boxIS(f, -w, isInfo);
       }
-      if (v.sign > 0 && isExactlyTwoPow63(v.limbs)) {
-        // -2^63 is IS-representable (Long.MIN_VALUE): keep the canonical
-        // small form instead of a non-canonical single-limb IN.
-        return BigNatOps.boxIS(f, Long.MIN_VALUE, isInfo);
+      if (unaOp == NEGATE) {
+        if (w == Long.MIN_VALUE) {
+          return BigNatOps.packInteger(f, TWO_POW_63, isInfo, ipInfo, inInfo);
+        }
+        return BigNatOps.boxIS(f, -w, isInfo);
       }
-      Info flipped = v.sign > 0 ? inInfo : ipInfo;
-      Con out = Con.make(flipped, Con.EMPTY_WORDS, new Object[] {v.limbs});
+      return null;
+    }
+    boolean positive = c.info == ipInfo;
+    if (unaOp == SIGNUM) {
+      return BigNatOps.boxIS(f, positive ? 1L : -1L, isInfo);
+    }
+    if (unaOp == ABS) {
+      if (positive) {
+        return c;
+      }
+      Con out = new Con.R1(ipInfo, ((Con.R1) c).r0);
       AllocationCharge.chargeAfterSuccess(f, 24L);
       return out;
     }
-    if (unaOp == ABS) {
-      if (v.sign >= 0) {
-        return v.con;
+    if (unaOp == NEGATE) {
+      ByteArray limbs = (ByteArray) ((Con.R1) c).r0;
+      if (positive && isExactlyTwoPow63(limbs)) {
+        return BigNatOps.boxIS(f, Long.MIN_VALUE, isInfo);
       }
-      if (v.limbs == null) {
-        long w = v.value.longValue();
-        if (w == Long.MIN_VALUE) {
-          return BigNatOps.packInteger(f, BigInteger.ONE.shiftLeft(63), isInfo, ipInfo, inInfo);
-        }
-        return BigNatOps.boxIS(f, -w, isInfo);
-      }
-      Con out = Con.make(ipInfo, Con.EMPTY_WORDS, new Object[] {v.limbs});
+      Con out = new Con.R1(positive ? inInfo : ipInfo, limbs);
       AllocationCharge.chargeAfterSuccess(f, 24L);
       return out;
     }
@@ -334,7 +481,8 @@ public final class IntegerFastOps {
 
   /** True when the limb array holds exactly the magnitude 2^63. */
   private static boolean isExactlyTwoPow63(ByteArray limbs) {
-    return BigNatOps.nLimbs(limbs) == 1 && BigNatOps.limbsDirect(limbs)[0] == Long.MIN_VALUE;
+    return effLimbs(limbs, limbs.length() >>> 3) == 1
+        && BigNatOps.limbsDirect(limbs)[0] == Long.MIN_VALUE;
   }
 
   /**
@@ -343,11 +491,11 @@ public final class IntegerFastOps {
    * single limb as {@code IP}.
    */
   public static Con evalFromWord(Fiber f, long w, Info isInfo, Info ipInfo) {
-    if (w >= 0) {
+    if (w >= 0L) {
       return BigNatOps.boxIS(f, w, isInfo);
     }
     ByteArray ba = BigNatOps.pack(new long[] {w}, 1);
     AllocationCharge.chargeAfterSuccess(f, 48L);
-    return Con.make(ipInfo, Con.EMPTY_WORDS, new Object[] {ba});
+    return new Con.R1(ipInfo, ba);
   }
 }
