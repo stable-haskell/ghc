@@ -1298,28 +1298,105 @@ public final class Fiber implements Stack {
    * entries).
    */
   private void noteSpecialPushSlow(Info i, int postPushRsp) {
-    if (lowestCatchRsp != Integer.MAX_VALUE && postPushRsp <= lowestCatchRsp) {
-      trimSpecialsFrom(0);
-      lowestCatchRsp = Integer.MAX_VALUE;
-    }
-    if (i.unwindKind != Info.UNWIND_CATCH && lowestCatchRsp == Integer.MAX_VALUE) {
+    // Wave 29P: single-leg hot path. The common append (inside a catch#,
+    // above the lowest catch, no stale entries, capacity available) is
+    // straight-line after one cold predicate: one specialTop load, one
+    // lowestCatchRsp load, three array stores, two field stores. Every
+    // deviation (wholesale reset, stale trim, non-catch with empty side
+    // stack, growth) routes to noteSpecialPushCold, which replicates the
+    // exact original body. The method stays tiny (<= 110B) and C2-inlinable
+    // into pushInfo on the exception-catch-unwind trajectory.
+    int low = lowestCatchRsp;
+    int top = specialTop;
+    if (noteSpecialNeedsCold(i, top, postPushRsp, low)) {
+      noteSpecialPushCold(i, postPushRsp);
       return;
     }
-    while (specialTop > 0 && specialRsp[specialTop - 1] >= postPushRsp) {
-      specialTop--;
-      specialInfo[specialTop] = null;
-    }
-    int[] sw = specialWsp;
-    if (sw == null || specialTop == sw.length) {
-      ensureSpecialCapacity();
-    }
-    specialWsp[specialTop] = wsp;
-    specialRsp[specialTop] = postPushRsp;
-    specialInfo[specialTop] = i;
-    specialTop++;
-    if (i.unwindKind == Info.UNWIND_CATCH && postPushRsp < lowestCatchRsp) {
+    specialWsp[top] = wsp;
+    specialRsp[top] = postPushRsp;
+    specialInfo[top] = i;
+    specialTop = top + 1;
+    // Hot path implies NOT (non-catch && low == MAX), so low == MAX implies
+    // a catch push: recording it as the new lowest catch is exact (writing
+    // MAX when postPushRsp == MAX is a same-value no-op).
+    if (low == Integer.MAX_VALUE) {
       lowestCatchRsp = postPushRsp;
     }
+  }
+
+  /**
+   * Wave 29P cold predicate for {@link #noteSpecialPushSlow}: true when the
+   * push needs anything but a straight-line append (push at/below the lowest
+   * catch, stale entries at/above the push depth, a non-catch frame with an
+   * empty side stack, or no bank capacity). Small and single-caller, so C2
+   * inlines it back into the hot path.
+   */
+  private boolean noteSpecialNeedsCold(Info i, int top, int postPushRsp, int low) {
+    if (low != Integer.MAX_VALUE && postPushRsp <= low) {
+      return true;
+    }
+    if (top > 0 && specialRsp[top - 1] >= postPushRsp) {
+      return true;
+    }
+    if (i.unwindKind != Info.UNWIND_CATCH && low == Integer.MAX_VALUE) {
+      return true;
+    }
+    int[] sw = specialWsp;
+    return sw == null || top == sw.length;
+  }
+
+  /**
+   * Wave 29P cold body for {@link #noteSpecialPushSlow}: the exact original
+   * record path (wholesale reset, stale trim, empty-stack early return,
+   * growth, append, lowest-catch maintenance). Runs only when {@link
+   * #noteSpecialNeedsCold} fires, so its size never taxes the hot path.
+   */
+  private void noteSpecialPushCold(Info i, int postPushRsp) {
+    int low = lowestCatchRsp;
+    int top = specialTop;
+    if (low != Integer.MAX_VALUE && postPushRsp <= low) {
+      trimSpecialsFrom(0);
+      lowestCatchRsp = Integer.MAX_VALUE;
+      low = Integer.MAX_VALUE;
+      top = 0;
+    } else if (top > 0 && specialRsp[top - 1] >= postPushRsp) {
+      top = trimSpecialsForPush(postPushRsp, top);
+    }
+    specialTop = top;
+    if (i.unwindKind != Info.UNWIND_CATCH && low == Integer.MAX_VALUE) {
+      return;
+    }
+    int[] sw = specialWsp;
+    if (sw == null || top == sw.length) {
+      ensureSpecialCapacity();
+      sw = specialWsp;
+    }
+    sw[top] = wsp;
+    specialRsp[top] = postPushRsp;
+    specialInfo[top] = i;
+    specialTop = top + 1;
+    if (i.unwindKind == Info.UNWIND_CATCH && postPushRsp < low) {
+      lowestCatchRsp = postPushRsp;
+    }
+  }
+
+  /**
+   * Wave 29P cold leg of {@link #noteSpecialPushSlow}: pop stale side-stack
+   * entries at or above {@code postPushRsp} (an equal-depth re-push replaces
+   * the dead entry instead of appending a second copy), nulling every popped
+   * reference (INV-HEAP-002). Outlined so the common append path stays
+   * straight-line and register-hoisted.
+   *
+   * @return the trimmed top
+   */
+  private int trimSpecialsForPush(int postPushRsp, int top) {
+    int[] sr = specialRsp;
+    Info[] si = specialInfo;
+    while (top > 0 && sr[top - 1] >= postPushRsp) {
+      top--;
+      si[top] = null;
+    }
+    return top;
   }
 
   /**
@@ -1939,12 +2016,59 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 29P v2: record a foreign inbox post in {@link #pollFlags} with zero
+   * RMWs and zero {@code caps.get(id)} walks (called by {@link
+   * Capability.PendingInbox#raised} through the mounted back-pointer, after
+   * it already volatile-stored {@code inboxPending = true}).
+   *
+   * <p>Fast shared-read bailout: when {@link #POLL_INBOX_BIT} is already
+   * visible, the post is already published — one volatile read, zero stores,
+   * zero RMWs, zero cache-line bouncing across capability cores. Otherwise
+   * recompute the word with the inbox bit set (same legs as {@link
+   * #refreshPollFlags}, minus the capability walk: the caller just published
+   * {@code inboxPending = true}) and publish it with a plain volatile store.
+   *
+   * <p>INV-RTS-004: the word stays a hint, never ground truth. The
+   * authoritative post signal is the {@code inboxPending} volatile plus the
+   * queue itself (both ordered by the caller's release store before this
+   * call); the owner drains through {@link Capability#drainInbox} and
+   * re-syncs via {@link #refreshPollFlags}, and a stale-false word is
+   * bounded by the retained 1024-tick periodic fresh-drain backstop.
+   */
+  void markInboxPending() {
+    // Fast shared-read bailout: if POLL_INBOX_BIT is already visible in
+    // pollFlags and inboxPending was already published before calling us,
+    // avoid any MESI exclusive write / RMW cache-line bounce across cores.
+    // Otherwise recompute pollFlags with pending=true directly (no
+    // mountedCap / scheduler.caps.get(id) walk) and write only if changed.
+    if ((pollFlags & POLL_INBOX_BIT) != 0) {
+      return;
+    }
+    int p = POLL_INBOX_BIT;
+    if (deliveringAsync) {
+      p |= POLL_DELIVERING_BIT;
+    }
+    if (allocLimitEnabled) {
+      p |= POLL_LIMIT_BIT;
+    }
+    if (skipAsyncPoll) {
+      p |= POLL_SKIP_BIT;
+    }
+    if (deferredAsync != null || !this.pending.isEmpty()) {
+      p |= POLL_QUEUED_BIT;
+    }
+    pollFlags = p;
+  }
+
+  /**
    * Wave 19 Track 4: recompute {@link #pollFlags} from current state and
-   * publish it (volatile store). Owner-only, except for foreign inbox posts
-   * via {@link Capability} (which only ever <em>set</em> the inbox bit
-   * through this same recompute, never clear bits). Reads the mounted
-   * capability when available (one volatile load) instead of the
-   * scheduler walk; every other leg is owner-local or lock-guarded.
+   * publish it (volatile store). Owner-only: foreign inbox posts set the
+   * inbox bit through {@link #markInboxPending}, never through this
+   * recompute. Reads the mounted capability when available (one volatile
+   * load) instead of the scheduler walk; every other leg is owner-local or
+   * lock-guarded. Wave 29P v2: the store is skipped when the word is
+   * unchanged, so steady-state refreshes cost one shared volatile read with
+   * no MESI exclusive write.
    *
    * @return the refreshed summary word
    */
@@ -1978,7 +2102,9 @@ public final class Fiber implements Stack {
     if (deferredAsync != null || !this.pending.isEmpty()) {
       p |= POLL_QUEUED_BIT;
     }
-    pollFlags = p;
+    if (pollFlags != p) {
+      pollFlags = p;
+    }
     return p;
   }
 

@@ -79,6 +79,16 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Wave 29P: sender label for async-request diagnostics. The label is only
+   * observed through {@link AsyncHarness#events} / {@link AsyncReq#toString},
+   * both discarded under {@code FAST_RUNTIME}; when tracing is off pass a
+   * constant so disabled tracing allocates no {@code "fiber" + id} string.
+   */
+  private String throwToSource(Fiber sender) {
+    return recordTrace ? "fiber" + sender.id : "fiber";
+  }
+
+  /**
    * Wave 29I: true when deferred migrations are pending. Caller holds
    * {@link RtsLock#LOCK} (the map is guarded by it).
    */
@@ -161,7 +171,14 @@ public final class Scheduler implements Waker {
    */
   private boolean carrierDispatchesOnAnyCap(Thread self) {
     synchronized (RtsLock.LOCK) {
-      for (Capability c : caps) {
+      // Wave 29P: indexed loop (zero Iterator allocation); single-cap
+      // schedulers avoid loop overhead entirely.
+      if (caps.size() == 1) {
+        Capability only = caps.get(0);
+        return only.carrier == self && only.dispatchingFiber != null;
+      }
+      for (int i = 0, n = caps.size(); i < n; i++) {
+        Capability c = caps.get(i);
         if (c.carrier == self && c.dispatchingFiber != null) {
           return true;
         }
@@ -1045,7 +1062,7 @@ public final class Scheduler implements Waker {
       h = target.asyncHarness != null ? target.asyncHarness : c.async;
       msg = new MessageThrowTo(target, sender, ex, true);
     }
-    AsyncReq req = h.prepare(ex, "fiber" + sender.id, sender);
+    AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
     ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
     throwToRequests.put(msg, req);
     ThrowToBlocker.arrangePark(sender, blocker);
@@ -1308,23 +1325,33 @@ public final class Scheduler implements Waker {
       Capability c = caps.get(f.capId);
       Thread owner = c.carrier;
       if (owner == null) {
-        trace.add("ready-refuse-unbound " + f.id);
+        if (recordTrace) {
+          trace.add("ready-refuse-unbound " + f.id);
+        }
         return false;
       }
       if (owner != Thread.currentThread()) {
-        trace.add("ready-refuse-foreign " + f.id);
+        if (recordTrace) {
+          trace.add("ready-refuse-foreign " + f.id);
+        }
         return false;
       }
       if (f.state == FiberState.DONE) {
-        trace.add("ready-refuse-done " + f.id);
+        if (recordTrace) {
+          trace.add("ready-refuse-done " + f.id);
+        }
         return false;
       }
       if (f.state == FiberState.BLOCKED || f.waitToken != null) {
-        trace.add("ready-refuse-blocked " + f.id);
+        if (recordTrace) {
+          trace.add("ready-refuse-blocked " + f.id);
+        }
         return false;
       }
       if (enqueueLocked(f)) {
-        trace.add("ready " + f.id);
+        if (recordTrace) {
+          trace.add("ready " + f.id);
+        }
       }
       return true;
     }
@@ -1476,7 +1503,9 @@ public final class Scheduler implements Waker {
         // when the current owner is idle. A newer request never commits
         // ahead of older accepted heads.
         backlog.addLast(to);
-        trace.add("migrate-defer " + f.id + " cap=" + to);
+        if (recordTrace) {
+          trace.add("migrate-defer " + f.id + " cap=" + to);
+        }
         return;
       }
       if (from.ownerActivityDepth == 0) {
@@ -1489,7 +1518,9 @@ public final class Scheduler implements Waker {
       ArrayDeque<Integer> q = new ArrayDeque<>(4);
       q.addLast(to);
       pendingMigrations.put(f, q);
-      trace.add("migrate-defer " + f.id + " cap=" + to);
+      if (recordTrace) {
+        trace.add("migrate-defer " + f.id + " cap=" + to);
+      }
     }
   }
 
@@ -1521,7 +1552,9 @@ public final class Scheduler implements Waker {
       dest.runq.addLast(f);
       f.runQueueCap = to;
     }
-    trace.add("migrate " + f.id + " cap=" + to);
+    if (recordTrace) {
+      trace.add("migrate " + f.id + " cap=" + to);
+    }
   }
 
   /**
@@ -1560,7 +1593,9 @@ public final class Scheduler implements Waker {
           }
           int cur = f.capId;
           if (cur < 0 || cur >= caps.size() || to < 0 || to >= caps.size()) {
-            trace.add("migrate-stall " + f.id);
+            if (recordTrace) {
+              trace.add("migrate-stall " + f.id);
+            }
             break;
           }
           Capability curCap = caps.get(cur);
@@ -1599,7 +1634,9 @@ public final class Scheduler implements Waker {
         int fid = f.id;
         if (current == c.id) {
           it.remove();
-          trace.add("migrate-abort " + fid);
+          if (recordTrace) {
+            trace.add("migrate-abort " + fid);
+          }
         }
       }
     }
@@ -1653,12 +1690,16 @@ public final class Scheduler implements Waker {
         int current = target.capId;
         if (current != self.id) {
           if (current < 0 || current >= caps.size()) {
-            trace.add("forward-drop bad-cap " + target.id);
+            if (recordTrace) {
+              trace.add("forward-drop bad-cap " + target.id);
+            }
           } else {
             Capability dest = caps.get(current);
             dest.inbox.addLast(msg);
-            trace.add(
-                "forward " + msg.getClass().getSimpleName() + " " + target.id + " → " + dest.id);
+            if (recordTrace) {
+              trace.add(
+                  "forward " + msg.getClass().getSimpleName() + " " + target.id + " → " + dest.id);
+            }
           }
           stale = true;
         } else {
@@ -1695,7 +1736,9 @@ public final class Scheduler implements Waker {
   private void applyWake(Fiber fiber, Object token, String kind) {
     synchronized (RtsLock.LOCK) {
       if (fiber.state == FiberState.DONE) {
-        trace.add(kind + "-refuse-done " + fiber.id);
+        if (recordTrace) {
+          trace.add(kind + "-refuse-done " + fiber.id);
+        }
         // D-126: a completion for an already-dead fiber still unlinks its
         // lane waiter (exact token), so the lane keeps no waiter for a
         // DONE fiber. Lane afterWake implementations only drop the exact
@@ -1708,12 +1751,16 @@ public final class Scheduler implements Waker {
       }
       if (fiber.state != FiberState.BLOCKED) {
         // Decision 1: not BLOCKED → no-op (no credits).
-        trace.add(kind + "-noop " + fiber.id + " state=" + fiber.state);
+        if (recordTrace) {
+          trace.add(kind + "-noop " + fiber.id + " state=" + fiber.state);
+        }
         return;
       }
       if (fiber.waitToken == null || fiber.waitToken != token) {
         staleWakeRefused++;
-        trace.add(kind + "-stale " + fiber.id);
+        if (recordTrace) {
+          trace.add(kind + "-stale " + fiber.id);
+        }
         return;
       }
       Object blocker = fiber.blockedOn;
@@ -1732,7 +1779,9 @@ public final class Scheduler implements Waker {
       if (blocker instanceof Blocker b2) {
         b2.afterWake(fiber, token);
       }
-      trace.add(kind + " " + fiber.id);
+      if (recordTrace) {
+        trace.add(kind + " " + fiber.id);
+      }
     }
   }
 
@@ -1764,8 +1813,10 @@ public final class Scheduler implements Waker {
     AsyncHarness h = harnessOf(target);
     if (prepared != null) {
       if (prepared.state() == AsyncReq.State.REVOKED) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
+          }
         }
         return;
       }
@@ -1779,12 +1830,16 @@ public final class Scheduler implements Waker {
       // its wakeup is the dispatch itself. Pending enqueue, raise
       // commit, and sender ack proceed untouched.
       if (isDispatchingFiber(target)) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+          }
         }
       } else if (!ready(target)) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("ready-refuse-after-throwto-msg " + target.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-after-throwto-msg " + target.id);
+          }
         }
       }
     } else if (AsyncHarness.deliverable(target)) {
@@ -1795,12 +1850,16 @@ public final class Scheduler implements Waker {
         // D-014: same dispatching-fiber guard as above; no
         // reject-all-RUNNING — queued fibers and YIELD need that state.
         if (isDispatchingFiber(target)) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+          if (recordTrace) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+            }
           }
         } else if (!ready(target)) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("ready-refuse-after-throwto-msg " + target.id);
+          if (recordTrace) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("ready-refuse-after-throwto-msg " + target.id);
+            }
           }
         }
       }
@@ -1809,8 +1868,10 @@ public final class Scheduler implements Waker {
       // which re-syncs at mount).
       target.refreshPollFlags();
     }
-    synchronized (RtsLock.LOCK) {
-      trace.add("throwto-msg " + sender.id + " → " + target.id);
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-msg " + sender.id + " → " + target.id);
+      }
     }
   }
 
@@ -1819,7 +1880,9 @@ public final class Scheduler implements Waker {
     Object msgToken = msg.token();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.DONE) {
-        trace.add("blocked-indef-refuse-done " + target.id);
+        if (recordTrace) {
+          trace.add("blocked-indef-refuse-done " + target.id);
+        }
         return;
       }
       if (msgToken != null) {
@@ -1828,12 +1891,16 @@ public final class Scheduler implements Waker {
         // A null token keeps the legacy unconditional path (generic
         // compatibility for producers that predate token tracking).
         if (target.state != FiberState.BLOCKED) {
-          trace.add("close-noop " + target.id + " state=" + target.state);
+          if (recordTrace) {
+            trace.add("close-noop " + target.id + " state=" + target.state);
+          }
           return;
         }
         if (target.waitToken == null || target.waitToken != msgToken) {
           staleWakeRefused++;
-          trace.add("close-stale " + target.id);
+          if (recordTrace) {
+            trace.add("close-stale " + target.id);
+          }
           return;
         }
       }
@@ -1857,7 +1924,9 @@ public final class Scheduler implements Waker {
         // owner close still unlinks exactly. Null-token path unchanged.
         b2.afterWake(target, token);
       }
-      trace.add("blocked-indef " + target.id);
+      if (recordTrace) {
+        trace.add("blocked-indef " + target.id);
+      }
     }
   }
 
@@ -1874,16 +1943,22 @@ public final class Scheduler implements Waker {
     Object token = msg.token();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.DONE) {
-        trace.add("fdready-refuse-done " + target.id);
+        if (recordTrace) {
+          trace.add("fdready-refuse-done " + target.id);
+        }
         return;
       }
       if (target.state != FiberState.BLOCKED) {
-        trace.add("fdready-noop " + target.id + " state=" + target.state);
+        if (recordTrace) {
+          trace.add("fdready-noop " + target.id + " state=" + target.state);
+        }
         return;
       }
       if (target.waitToken == null || target.waitToken != token) {
         staleWakeRefused++;
-        trace.add("fdready-stale " + target.id);
+        if (recordTrace) {
+          trace.add("fdready-stale " + target.id);
+        }
         return;
       }
       Object blocker = target.blockedOn;
@@ -1908,7 +1983,9 @@ public final class Scheduler implements Waker {
       if (blocker instanceof Blocker b2) {
         b2.afterWake(target, token);
       }
-      trace.add("fdready-" + msg.result() + " " + target.id);
+      if (recordTrace) {
+        trace.add("fdready-" + msg.result() + " " + target.id);
+      }
     }
   }
 
@@ -1931,16 +2008,22 @@ public final class Scheduler implements Waker {
     Object token = msg.token();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.DONE) {
-        trace.add("fd-refuse-done " + target.id);
+        if (recordTrace) {
+          trace.add("fd-refuse-done " + target.id);
+        }
         return;
       }
       if (target.state != FiberState.BLOCKED) {
-        trace.add("fd-noop " + target.id + " state=" + target.state);
+        if (recordTrace) {
+          trace.add("fd-noop " + target.id + " state=" + target.state);
+        }
         return;
       }
       if (target.waitToken == null || target.waitToken != token) {
         staleWakeRefused++;
-        trace.add("fd-stale " + target.id);
+        if (recordTrace) {
+          trace.add("fd-stale " + target.id);
+        }
         return;
       }
       Object blocker = target.blockedOn;
@@ -1984,7 +2067,9 @@ public final class Scheduler implements Waker {
       if (blocker instanceof Blocker b2) {
         b2.afterWake(target, token);
       }
-      trace.add("fd-" + msg.outcome().name().toLowerCase() + " " + target.id);
+      if (recordTrace) {
+        trace.add("fd-" + msg.outcome().name().toLowerCase() + " " + target.id);
+      }
     }
   }
 
@@ -2003,16 +2088,22 @@ public final class Scheduler implements Waker {
     Object token = msg.token();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.DONE) {
-        trace.add("safeio-refuse-done " + target.id);
+        if (recordTrace) {
+          trace.add("safeio-refuse-done " + target.id);
+        }
         return;
       }
       if (target.state != FiberState.BLOCKED) {
-        trace.add("safeio-noop " + target.id + " state=" + target.state);
+        if (recordTrace) {
+          trace.add("safeio-noop " + target.id + " state=" + target.state);
+        }
         return;
       }
       if (target.waitToken == null || target.waitToken != token) {
         staleWakeRefused++;
-        trace.add("safeio-stale " + target.id);
+        if (recordTrace) {
+          trace.add("safeio-stale " + target.id);
+        }
         return;
       }
       Object blocker = target.blockedOn;
@@ -2040,7 +2131,9 @@ public final class Scheduler implements Waker {
       if (blocker instanceof Blocker b2) {
         b2.afterWake(target, token);
       }
-      trace.add("safeio-" + (failure != null ? "failed" : msg.result()) + " " + target.id);
+      if (recordTrace) {
+        trace.add("safeio-" + (failure != null ? "failed" : msg.result()) + " " + target.id);
+      }
     }
   }
 
@@ -2074,7 +2167,9 @@ public final class Scheduler implements Waker {
       if (wokenBlocker instanceof Blocker b2 && wokenToken != null) {
         b2.afterWake(target, wokenToken);
       }
-      trace.add("shutdown-msg " + target.id);
+      if (recordTrace) {
+        trace.add("shutdown-msg " + target.id);
+      }
     }
   }
 
@@ -2110,7 +2205,9 @@ public final class Scheduler implements Waker {
         if (sender.state != FiberState.DONE) {
           enqueueLocked(sender);
         }
-        trace.add("throwto-ack " + sender.id + " " + ack);
+        if (recordTrace) {
+          trace.add("throwto-ack " + sender.id + " " + ack);
+        }
         return;
       }
     }
@@ -2138,8 +2235,10 @@ public final class Scheduler implements Waker {
         }
       }
     }
-    synchronized (RtsLock.LOCK) {
-      trace.add("throwto-ack " + sender.id + " " + ack);
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-ack " + sender.id + " " + ack);
+      }
     }
   }
 
@@ -2665,7 +2764,9 @@ public final class Scheduler implements Waker {
         // exactly like any other spawn (caller holds RtsLock.LOCK).
         bumpThreadCensusLocked();
         enqueueLocked(fin);
-        trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
+        if (recordTrace) {
+          trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
+        }
         spawned++;
       }
       if (spawned > 0 && resumeAfter != null && c.runq.remove(resumeAfter)) {
@@ -2697,8 +2798,10 @@ public final class Scheduler implements Waker {
     // terminal state or leave a stale queue. Pure check, no marker
     // mutation; the atomic begin below still guards the actual dispatch.
     if (isDispatchOccupied(c)) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+        }
       }
       return;
     }
@@ -2723,7 +2826,9 @@ public final class Scheduler implements Waker {
       recordRootStatus(f, Abi.FAULT);
       synchronized (RtsLock.LOCK) {
         publishDoneLocked(f);
-        trace.add("fault " + f.id);
+        if (recordTrace) {
+          trace.add("fault " + f.id);
+        }
       }
       f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
@@ -2739,8 +2844,10 @@ public final class Scheduler implements Waker {
     // nested refusal can never destroy the outer record. Not an
     // exception-type blocker: a refused nested entry simply returns.
     if (!markDispatchBegin(c, f)) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+        }
       }
       runNormal = true;
       return;
@@ -2757,7 +2864,9 @@ public final class Scheduler implements Waker {
         recordRootStatus(f, Abi.FAULT);
         synchronized (RtsLock.LOCK) {
           publishDoneLocked(f);
-          trace.add("fault " + f.id);
+          if (recordTrace) {
+            trace.add("fault " + f.id);
+          }
         }
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
@@ -2800,8 +2909,10 @@ public final class Scheduler implements Waker {
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {
       if (!ready(f)) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("ready-refuse-yield " + f.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-yield " + f.id);
+          }
         }
       }
       if (recordTrace) {
@@ -2908,6 +3019,12 @@ public final class Scheduler implements Waker {
    */
   private FastDispatch tryBeginFastDispatch(Capability c) {
     synchronized (RtsLock.LOCK) {
+      // Wave 29P: the single-cap prologue skipped the bind; re-verify
+      // ownership under the lock before dispatching (falls back to null,
+      // i.e. the exact slow path, when the binding is gone).
+      if (c.carrier != Thread.currentThread()) {
+        return null;
+      }
       if (c.runq.isEmpty()) {
         return null;
       }
@@ -2979,7 +3096,9 @@ public final class Scheduler implements Waker {
         recordRootStatus(f, Abi.FAULT);
         synchronized (RtsLock.LOCK) {
           publishDoneLocked(f);
-          trace.add("fault " + f.id);
+          if (recordTrace) {
+            trace.add("fault " + f.id);
+          }
         }
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
@@ -3051,7 +3170,9 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         if (st == Abi.YIELD) {
           if (!ready(f)) {
-            trace.add("ready-refuse-yield " + f.id);
+            if (recordTrace) {
+              trace.add("ready-refuse-yield " + f.id);
+            }
           }
         }
         markDispatchEnd(c, f);
@@ -3082,16 +3203,34 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(capId);
     Thread self = Thread.currentThread();
+    // Wave 29P: lock-free single-cap prologue. When this thread already owns
+    // the only capability and no dispatch is live, all three ownership probes
+    // below are no-ops by construction and are skipped:
+    // - carrierDispatchesOnAnyCap would return false (the single cap shows
+    //   carrier == self with dispatchingFiber == null);
+    // - unbindOtherCaps has no other cap to release (size == 1);
+    // - bindCarrier is idempotent when carrier == self.
+    // Safety: O2T-D1 (casBind) hard-faults any second live carrier, and only
+    // the owning carrier writes dispatchingFiber, so c.carrier == self pins
+    // both reads (a dead-carrier steal needs !isAlive, impossible for self).
+    // tryBeginFastDispatch and the slow path still re-check c.carrier == self
+    // and dispatchingFiber under RtsLock.LOCK before dispatching.
+    boolean singleCapOwned =
+        caps.size() == 1 && c.carrier == self && c.dispatchingFiber == null;
     // D-014: refuse an unsupported recursive carrier run before it can
     // unbind the outer capability. Queues and bindings stay untouched.
-    if (carrierDispatchesOnAnyCap(self)) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("recursive-carrier-refuse stepCapability cap=" + capId);
+    if (!singleCapOwned && carrierDispatchesOnAnyCap(self)) {
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("recursive-carrier-refuse stepCapability cap=" + capId);
+        }
       }
       return false;
     }
-    unbindOtherCaps(c, self);
-    bindCarrier(capId);
+    if (!singleCapOwned) {
+      unbindOtherCaps(c, self);
+      bindCarrier(capId);
+    }
     // Wave 10: apply already-posted owner wakes BEFORE deciding the run
     // queue is empty, so a putMVar#/throwTo wake sitting in c.inbox becomes
     // runnable without an unconditional pollIngress() -> NioWait selectNow()
@@ -3120,6 +3259,14 @@ public final class Scheduler implements Waker {
     }
     boolean runqEmpty;
     synchronized (RtsLock.LOCK) {
+      // Wave 29P: the single-cap prologue skipped the bind; re-verify
+      // ownership under this lock section. A lost binding restores the full
+      // bind sequence instead of dispatching unowned (unreachable while the
+      // carrier thread is alive — O2T-D1 — but enforced, not assumed).
+      if (c.carrier != self) {
+        unbindOtherCaps(c, self);
+        bindCarrier(capId);
+      }
       runqEmpty = c.runq.isEmpty();
     }
     if (runqEmpty) {
@@ -3199,8 +3346,10 @@ public final class Scheduler implements Waker {
     // pollIngress, drains, or dequeues. Queues and bindings stay
     // untouched; this is not Haskell recursion.
     if (carrierDispatchesOnAnyCap(Thread.currentThread())) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("recursive-carrier-refuse step");
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("recursive-carrier-refuse step");
+        }
       }
       return false;
     }
@@ -3344,19 +3493,21 @@ public final class Scheduler implements Waker {
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
       // Never mutate shared AsyncHarness / target.pending (R-3).
-      AsyncReq req = h.prepare(ex, "fiber" + sender.id, sender);
+      AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
       ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
       throwToRequests.put(msg, req);
       ThrowToBlocker.arrangePark(sender, blocker);
-      synchronized (RtsLock.LOCK) {
-        trace.add("throwto-block " + sender.id + " target=" + target.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-block " + sender.id + " target=" + target.id);
+        }
       }
       return "blocked";
     }
     String result;
     boolean throwNormal = false;
     try {
-      AsyncReq mine = h.throwTo(target, ex, "fiber" + sender.id, sender);
+      AsyncReq mine = h.throwTo(target, ex, throwToSource(sender), sender);
       boolean deliveredNow = false;
       if (AsyncHarness.deliverable(target)) {
         boolean wasBlocked = target.blockedOn != null;
@@ -3387,8 +3538,10 @@ public final class Scheduler implements Waker {
         // Still pending: park on throwTo Blocker (owner already enqueued; no post).
         ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
         ThrowToBlocker.arrangePark(sender, blocker);
-        synchronized (RtsLock.LOCK) {
-          trace.add("throwto-block " + sender.id + " target=" + target.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("throwto-block " + sender.id + " target=" + target.id);
+          }
         }
         result = "blocked";
       }
@@ -3408,8 +3561,10 @@ public final class Scheduler implements Waker {
    */
   private String selfThrow(Fiber self, HsException ex) {
     if (targetDone(self)) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("throwto-ack " + self.id + " dead");
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-ack " + self.id + " dead");
+        }
       }
       return "dead";
     }
@@ -3418,8 +3573,10 @@ public final class Scheduler implements Waker {
       throw new IllegalStateException("self-throw claim failed");
     }
     if (self.raised != null && self.raised != ex) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("throwto-self-refuse-overwrite " + self.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-self-refuse-overwrite " + self.id);
+        }
       }
       return "blocked";
     }
@@ -3428,8 +3585,10 @@ public final class Scheduler implements Waker {
     if (self.asyncHarness != null) {
       self.asyncHarness.record("self-throw " + req + " mask=" + self.mask);
     }
-    synchronized (RtsLock.LOCK) {
-      trace.add("throwto-ack " + self.id + " delivered");
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-ack " + self.id + " delivered");
+      }
     }
     return "delivered";
   }
@@ -3516,7 +3675,7 @@ public final class Scheduler implements Waker {
       if (target.asyncHarness != null) {
         target.asyncHarness.noteDeath(target);
       }
-      if (!allowUserFfi) {
+      if (!allowUserFfi && recordTrace) {
         trace.add("throwto-release " + target.id + " " + ack);
       }
     }
@@ -3540,12 +3699,16 @@ public final class Scheduler implements Waker {
       for (Capability c : caps) {
         for (Fiber f : c.runq) {
           if (f.inAccelerator) {
-            trace.add("safepoint-incident");
+            if (recordTrace) {
+              trace.add("safepoint-incident");
+            }
             return false;
           }
         }
       }
-      trace.add("safepoint-ok");
+      if (recordTrace) {
+        trace.add("safepoint-ok");
+      }
       return true;
     }
   }
@@ -3621,7 +3784,9 @@ public final class Scheduler implements Waker {
         // Messages posted after the final drain are applied or left; do not
         // clear (freeze: dropping the inbox is not defined).
       }
-      trace.add("shutdown");
+      if (recordTrace) {
+        trace.add("shutdown");
+      }
     }
   }
 

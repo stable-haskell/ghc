@@ -131,14 +131,18 @@ public final class Capability {
 
     private void raised() {
       inboxPending = true;
-      // Wave 19 Track 4: refresh the mounted fiber's poll word so its hot
-      // summary check observes the post promptly (volatile chain:
-      // poster's store release-pairs with the owner's acquire load).
+      // Wave 29P v2: record the post in the mounted fiber's summary word
+      // with zero RMWs and zero scheduler/caps walks (one shared volatile
+      // read on the steady-state burst path, one plain volatile store on
+      // the first post after a drain) so the hot summary check observes the
+      // post promptly without bouncing the line across capability cores.
       // Missing the mount (unmounted/queued fiber) is safe: dispatch entry
-      // drains with a fresh inbox read before running the fiber.
+      // drains with a fresh inbox read before running the fiber (INV-RTS-004:
+      // the inboxPending volatile release-store above orders the post; the
+      // summary word is only a hint with the 1024-tick drain backstop).
       Fiber mounted = mountedFiber;
       if (mounted != null) {
-        mounted.refreshPollFlags();
+        mounted.markInboxPending();
       }
     }
 
