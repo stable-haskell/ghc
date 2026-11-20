@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import static java.lang.constant.ConstantDescs.CD_boolean;
+
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.rts.Abi;
@@ -205,7 +207,8 @@ public final class ThreadFamily implements PrimopFamilySpi {
     }
 
     boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
+    Codegen cg = m.codegen();
+    Codegen.PushedReturnFrame retFrame = nonTail ? cg.pushReturnFrameForInline(k, m) : null;
 
     CodeBuilder cb = m.cb;
     // Normalize the VOID result extent: live values are already preserved
@@ -234,17 +237,27 @@ public final class ThreadFamily implements PrimopFamilySpi {
     cb.if_icmpne(raised);
     cb.ireturn(); // RAISE — unwind now; the raise is already armed
     cb.labelBinding(raised);
-    cb.pop(); // CONTINUE
-    // Re-normalize before returning into the VOID continuation.
-    clearResultBank(cb);
+    cb.pop(); // CONTINUE (KillThreadOps never writes f.r[], so bank stays clear)
 
     if (nonTail) {
+      if (retFrame != null) {
+        Label bounceRet = cb.newLabel();
+        cb.aload(1);
+        cb.invokestatic(CD_KILLTHREADOPS, "canResumeInline",
+            MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER));
+        cb.ifeq(bounceRet);
+        cg.emitBoundedTailReturnBlock(retFrame.returnLabel(), m);
+        cb.labelBinding(bounceRet);
+      }
+      // Cold / checking fallback re-normalizes before returning Abi.RETURN.
+      clearResultBank(cb);
       cb.ldc(Abi.RETURN);
       cb.ireturn();
       return;
     }
 
     // Tail: killThread# results are all VOID (no lanes); deliver nothing.
+    clearResultBank(cb);
     ctx.deliver(List.of(), k, m);
   }
 }

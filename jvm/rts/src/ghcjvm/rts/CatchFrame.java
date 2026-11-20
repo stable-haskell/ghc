@@ -113,10 +113,13 @@ public final class CatchFrame extends Code {
       return false;
     }
     f.pushW(savedMask);
-    f.pushR(handlerClosure);
-    f.pushR(trampoline);
+    int p = f.rsp;
+    Object[] rs = f.rs;
+    rs[p] = handlerClosure;
+    rs[p + 1] = trampoline;
+    f.rsp = p + 2;
     f.pushInfo(COMPILED);
-    f.pushInfo(popCatch);
+    f.pushContinuation(popCatch);
     return true;
   }
 
@@ -135,10 +138,21 @@ public final class CatchFrame extends Code {
     if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != expectedPopCatch) {
       return false;
     }
-    f.popR(); // pop-catch Info
-    f.popR(); // compiledCatch Info
-    f.popR(); // trampoline Info
-    f.popR(); // handler closure
+    int p = f.rsp;
+    if (p >= 4) {
+      Object[] rs = f.rs;
+      int base = p - 4;
+      rs[base] = null;
+      rs[base + 1] = null;
+      rs[base + 2] = null;
+      rs[base + 3] = null;
+      f.rsp = base;
+    } else {
+      f.popR(); // pop-catch Info
+      f.popR(); // compiledCatch Info
+      f.popR(); // trampoline Info
+      f.popR(); // handler closure
+    }
     f.popW(); // savedMask word
     f.dropTopSpecialIf(COMPILED);
     if (f.pollFlags != 0 || f.hasPendingAsync()) {
@@ -244,9 +258,11 @@ public final class CatchFrame extends Code {
       if (f.stackDepthWords() < 1) {
         return Integer.MIN_VALUE;
       }
-      f.popR(); // COMPILED
-      f.popR(); // trampoline (bypassed: the catch# site applies the handler directly)
-      f.popR(); // handler closure (reloaded from the catch# site's own local)
+      int base = f.rsp - 3;
+      rsFast[base] = null;
+      rsFast[base + 1] = null;
+      rsFast[base + 2] = null;
+      f.rsp = base;
       f.popW(); // saved install word: storage only, never the handler mask.
       f.dropTopSpecialIf(COMPILED);
     } else {

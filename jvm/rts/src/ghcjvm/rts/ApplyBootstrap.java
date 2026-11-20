@@ -589,50 +589,90 @@ public final class ApplyBootstrap {
     return null;
   }
 
+  /**
+   * Wave 33L: packed 4-bit nibble table mapping {@code (cw << 2) | cr} (for
+   * {@code cw in 0..2, cr in 0..2}) to its flat {@link Pap} {@code shapeTag}
+   * ({@code 0..8}), with {@code 0xF} sentinel for invalid {@code cr == 3}.
+   * Keeps {@link #matchesCounts} under HotSpot C2 {@code MaxInlineSize} (35B)
+   * with zero array loads or nested branches so C2 folds link-time constant
+   * {@code (cw, cr)} to one byte compare ({@code p.shapeTag == CONST}).
+   */
+  private static final long FLAT_TAG_NIBBLES =
+      ((long) Pap.TAG_C0)
+          | ((long) Pap.TAG_R1 << 4)
+          | ((long) Pap.TAG_R2 << 8)
+          | (0xFL << 12)
+          | ((long) Pap.TAG_W1 << 16)
+          | ((long) Pap.TAG_W1R1 << 20)
+          | ((long) Pap.TAG_W1R2 << 24)
+          | (0xFL << 28)
+          | ((long) Pap.TAG_W2 << 32)
+          | ((long) Pap.TAG_W2R1 << 36)
+          | ((long) Pap.TAG_W2R2 << 40)
+          | (0xFL << 44);
+
+  /**
+   * Wave 33L: O(1) replacement for {@code wordCountOf(p) == cw && refCountOf(p) == cr}
+   * on hot PIC guards and {@code direct*}/{@code directThunk*} targets.
+   */
+  private static boolean matchesCounts(Pap p, int cw, int cr) {
+    int tag = p.shapeTag;
+    if (tag != Pap.TAG_N) {
+      return ((cw | cr) & ~3) == 0
+          && cw <= 2
+          && tag == (int) ((FLAT_TAG_NIBBLES >>> (((cw << 2) | cr) << 2)) & 0xFL);
+    }
+    return matchesCountsN((Pap.N) p, cw, cr);
+  }
+
+  private static boolean matchesCountsN(Pap.N n, int cw, int cr) {
+    return n.words.length == cw && n.refs.length == cr;
+  }
+
   static boolean testVoid(Fiber f, Object target, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 0, 1);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testRef(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 0, 3);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testWord(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 1, 2);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testRR(
       Fiber f, Object target, Object a0, Object a1, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 0, 5);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testRW(Fiber f, Object target, Object a0, long a1, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 1, 4);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testWR(Fiber f, Object target, long a0, Object a1, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 1, 4);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testWW(Fiber f, Object target, long a0, long a1, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 2, 3);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testRV(Fiber f, Object target, Object arg, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 0, 4);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   static boolean testWV(Fiber f, Object target, long arg, Info fun, int cw, int cr) {
     Pap p = guardPap(f, target, 1, 3);
-    return p != null && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr;
+    return p != null && p.fun == fun && matchesCounts(p, cw, cr);
   }
 
   /**
@@ -1518,8 +1558,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 0, 1);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 1) {
       return Apply.applyVoid(f, target);
     }
@@ -1582,8 +1621,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 0, 3);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 1) {
       return Apply.applyRef(f, target, arg);
     }
@@ -1636,8 +1674,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 1, 2);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 1) {
       return Apply.applyWord(f, target, arg);
     }
@@ -1690,8 +1727,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 0, 5);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyRR(f, target, a0, a1);
     }
@@ -1738,8 +1774,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 1, 4);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyRW(f, target, a0, a1);
     }
@@ -1786,8 +1821,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 1, 4);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyWR(f, target, a0, a1);
     }
@@ -1834,8 +1868,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 0, 4);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyRefVoid(f, target, arg);
     }
@@ -1888,8 +1921,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 1, 3);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyWordVoid(f, target, arg);
     }
@@ -1942,8 +1974,7 @@ public final class ApplyBootstrap {
     Pap p = guardPap(f, target, 2, 3);
     if (p == null
         || p.fun != fun
-        || wordCountOf(p) != cw
-        || refCountOf(p) != cr
+        || !matchesCounts(p, cw, cr)
         || p.arityLeft != 2) {
       return Apply.applyWW(f, target, a0, a1);
     }
@@ -2065,7 +2096,7 @@ public final class ApplyBootstrap {
     Object settled = t.unwrapWhnfOrNull();
     if (settled != null) {
       f.leaveDirect();
-      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+      if (settled instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
           && p.arityLeft == 1) {
         return directRef(f, p, arg, fun, cw, cr, funMh);
       }
@@ -2114,7 +2145,7 @@ public final class ApplyBootstrap {
     Object val = f.r[0];
     t.publish(val);
     f.r[0] = val;
-    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+    if (val instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
         && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
       f.popR();
       f.popR();
@@ -2168,7 +2199,7 @@ public final class ApplyBootstrap {
     Object settled = t.unwrapWhnfOrNull();
     if (settled != null) {
       f.leaveDirect();
-      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+      if (settled instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
           && p.arityLeft == 1) {
         return directWord(f, p, arg, fun, cw, cr, funMh);
       }
@@ -2217,7 +2248,7 @@ public final class ApplyBootstrap {
     Object val = f.r[0];
     t.publish(val);
     f.r[0] = val;
-    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+    if (val instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
         && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
       f.popR();
       f.popW();
@@ -2271,7 +2302,7 @@ public final class ApplyBootstrap {
     Object settled = t.unwrapWhnfOrNull();
     if (settled != null) {
       f.leaveDirect();
-      if (settled instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+      if (settled instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
           && p.arityLeft == 1) {
         return directVoid(f, p, fun, cw, cr, funMh);
       }
@@ -2319,7 +2350,7 @@ public final class ApplyBootstrap {
     Object val = f.r[0];
     t.publish(val);
     f.r[0] = val;
-    if (val instanceof Pap p && p.fun == fun && wordCountOf(p) == cw && refCountOf(p) == cr
+    if (val instanceof Pap p && p.fun == fun && matchesCounts(p, cw, cr)
         && p.arityLeft == 1 && Apply.drainGateOpen(f) && f.fuel > 1) {
       f.popR();
       int st2;

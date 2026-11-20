@@ -3253,22 +3253,36 @@ public sealed class Thunk implements Blocker
    * chain that does not settle on a {@link Con}) returns {@code x} itself.
    */
   public static Object unwrapIfCon(Object x) {
-    Object cur = x;
-    for (int i = 0; i < 4; i++) {
+    if (x instanceof Con) {
+      return x;
+    }
+    if (x instanceof Thunk t) {
+      Object p = t.unwrapWhnfOrNull();
+      if (p instanceof Con) {
+        return p;
+      }
+      return p instanceof Thunk ? unwrapIfConChain(x, p) : x;
+    }
+    return x;
+  }
+
+  /** Outlined multi-hop indirection chain (hops 2..4) so {@link #unwrapIfCon} stays tiny. */
+  private static Object unwrapIfConChain(Object orig, Object cur) {
+    for (int i = 1; i < 4; i++) {
       if (cur instanceof Con) {
         return cur;
       }
       if (cur instanceof Thunk t) {
         Object p = t.unwrapWhnfOrNull();
         if (p == null) {
-          return x;
+          return orig;
         }
         cur = p;
       } else {
-        return x;
+        return orig;
       }
     }
-    return cur instanceof Con ? cur : x;
+    return cur instanceof Con ? cur : orig;
   }
 
   /**

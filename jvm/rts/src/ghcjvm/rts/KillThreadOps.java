@@ -76,6 +76,20 @@ package ghcjvm.rts;
 public final class KillThreadOps {
   private KillThreadOps() {}
 
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /**
+   * Wave 33L: gate for bounded-tail inline continuation resume after a
+   * synchronous {@link #killThread} ({@link Abi#CONTINUE}). Declines in
+   * checking mode, without fast runtime, or when any poll/async delivery is
+   * armed so checking fibers keep exercising the exact {@code Abi.RETURN}
+   * boundary and pending async work drains promptly (INV-RTS-002).
+   */
+  public static boolean canResumeInline(Fiber f) {
+    return FAST_RUNTIME && !f.checking && f.pollFlags == 0 && !f.hasPendingAsync();
+  }
+
   /**
    * Deliver {@code exceptionClosure} to the thread named by {@code tidArg},
    * blocking the sender until the target raises it (pinned {@code throwTo}

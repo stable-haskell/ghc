@@ -73,6 +73,7 @@ public final class MaskFrame extends Code {
       }
       f.popR();
       f.mask = (int) f.popW();
+      f.dropTopSpecialIf(FRAME);
     } else if (expectedSkipTop != null) {
       int expectedDepth = -signedDepth;
       if (f.stackDepthRefs() != expectedDepth || f.topInfo() != expectedSkipTop) {
