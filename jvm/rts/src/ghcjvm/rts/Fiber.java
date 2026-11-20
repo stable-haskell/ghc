@@ -1426,12 +1426,69 @@ public final class Fiber implements Stack {
    * {@code Arrays.fill(refs, null)} (every slot null), keeping the exact
    * INV-HEAP-002 zero-retention semantics while the common sparse-bank path
    * (a few live result registers out of 256) writes only live slots.
+   *
+   * <p>Wave 29N: 8-wide non-short-circuiting chunked scan. The hot loop
+   * tests 8 slots with a single branch (the {@code |} keeps C2 from
+   * splitting the null tests into 8 branches) and only enters the cold
+   * {@link #clearChunk8} helper when the chunk holds a live reference, so
+   * the steady-state all-null 256-slot scrub is ~32 branch checks with zero
+   * reference writes and zero G1GC barriers — and {@code clearRefsGuarded}
+   * itself stays well under HotSpot's 325-byte {@code FreqInlineSize}, so
+   * C2 inlines the hot loop at every call site.
    */
   private static void clearRefsGuarded(Object[] refs) {
-    for (int i = 0, len = refs.length; i < len; i++) {
+    int i = 0;
+    int len = refs.length;
+    int limit = len - 7;
+    for (; i < limit; i += 8) {
+      if ((refs[i] != null)
+          | (refs[i + 1] != null)
+          | (refs[i + 2] != null)
+          | (refs[i + 3] != null)
+          | (refs[i + 4] != null)
+          | (refs[i + 5] != null)
+          | (refs[i + 6] != null)
+          | (refs[i + 7] != null)) {
+        clearChunk8(refs, i);
+      }
+    }
+    for (; i < len; i++) {
       if (refs[i] != null) {
         refs[i] = null;
       }
+    }
+  }
+
+  /**
+   * Wave 29N: cold half of {@link #clearRefsGuarded} — nulls one 8-slot
+   * chunk that the hot loop proved non-all-null. Outlined so the hot loop
+   * above stays small enough to inline while the rare non-null chunk still
+   * writes only live slots (zero G1GC barriers on already-null slots).
+   */
+  private static void clearChunk8(Object[] refs, int i) {
+    if (refs[i] != null) {
+      refs[i] = null;
+    }
+    if (refs[i + 1] != null) {
+      refs[i + 1] = null;
+    }
+    if (refs[i + 2] != null) {
+      refs[i + 2] = null;
+    }
+    if (refs[i + 3] != null) {
+      refs[i + 3] = null;
+    }
+    if (refs[i + 4] != null) {
+      refs[i + 4] = null;
+    }
+    if (refs[i + 5] != null) {
+      refs[i + 5] = null;
+    }
+    if (refs[i + 6] != null) {
+      refs[i + 6] = null;
+    }
+    if (refs[i + 7] != null) {
+      refs[i + 7] = null;
     }
   }
 

@@ -1500,7 +1500,10 @@ public final class MallocOps {
       CriticalHeapLink heapCritical,
       boolean verifiedErrnoFreeLeaf,
       boolean touchesStdio,
-      boolean smallMemDirect) {}
+      boolean smallMemDirect,
+      boolean libcHeapAllocator,
+      java.lang.invoke.MethodHandle rawAddrPrimMh,
+      int addrArgMask) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -1600,6 +1603,8 @@ public final class MallocOps {
   private static final java.lang.invoke.MethodHandle MH_MASK_WORD8_LONG;
   private static final java.lang.invoke.MethodHandle MH_MASK_WORD16_LONG;
   private static final java.lang.invoke.MethodHandle MH_MASK_WORD32_LONG;
+  /** W29N: {@code long -> ADDRESS} lane adapter for the raw-addr fast path. */
+  private static final java.lang.invoke.MethodHandle MH_ADDR_WORD_TO_SEG;
   static {
     try {
       java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
@@ -1613,10 +1618,108 @@ public final class MallocOps {
       MH_MASK_WORD8_LONG = lk.findStatic(MallocOps.class, "maskWord8Long", longToLong);
       MH_MASK_WORD16_LONG = lk.findStatic(MallocOps.class, "maskWord16Long", longToLong);
       MH_MASK_WORD32_LONG = lk.findStatic(MallocOps.class, "maskWord32Long", longToLong);
+      MH_ADDR_WORD_TO_SEG =
+          lk.findStatic(
+              MallocOps.class,
+              "addrWordToSegment",
+              java.lang.invoke.MethodType.methodType(
+                  java.lang.foreign.MemorySegment.class, long.class));
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
   }
+
+  /**
+   * W29N: an unowned raw {@code Addr} token as the FFM {@code ADDRESS}
+   * carrier, mirroring {@link #toNativeAddress} for {@code PURE} addresses
+   * ({@code 0 -> NULL}, otherwise {@code ofAddress(token)}). Used as the
+   * per-address-lane {@code filterArguments} adapter in {@link
+   * #rawAddrPrimMhFor}, so the raw-addr+primitive fast path passes
+   * bit-identical segment values to the same downcall handle. Kept as a named
+   * static method (not a lambda) so HotSpot C2 folds the combinator.
+   */
+  private static java.lang.foreign.MemorySegment addrWordToSegment(long addr) {
+    return addr == 0L
+        ? java.lang.foreign.MemorySegment.NULL
+        : java.lang.foreign.MemorySegment.ofAddress(addr);
+  }
+
+  /**
+   * W29N: pre-adapted zero-alloc handle for the raw-addr+primitive downcall
+   * fast path (arities 1..4), or {@code null} when the plan is not eligible.
+   * Every argument is a pure integer/word lane (adapted exactly like {@link
+   * #unboxedMhFor}, including the GP-register {@code word8} char-carrier
+   * pre-filter) or an unowned raw {@code Addr} (adapted from {@code long} to
+   * the FFM {@code ADDRESS} carrier via {@link #addrWordToSegment}), and the
+   * result is {@code void} (constant {@code 0L}) or a pure integer/word lane
+   * (sign-extended by the explicit cast, unsigned narrow lanes zero-extended
+   * by the same return filters {@link #unboxedMhFor} uses, so every consumer
+   * observes canonical values). Final exact signature is {@code
+   * (MemorySegment, long x arity) -> long}, or {@code (long x arity) -> long}
+   * for verified leaves (no capture segment).
+   */
+  private static java.lang.invoke.MethodHandle rawAddrPrimMhFor(
+      java.lang.invoke.MethodHandle mh,
+      String resRep,
+      String[] rawArgReps,
+      int[] gp,
+      int arity,
+      boolean noCapture) {
+    try {
+      java.lang.invoke.MethodHandle h = mh;
+      int segSlots = noCapture ? 0 : 1;
+      for (int i = 0; i < arity; i++) {
+        if ("addr".equals(rawArgReps[i])) {
+          h =
+              java.lang.invoke.MethodHandles.filterArguments(
+                  h, segSlots + i, MH_ADDR_WORD_TO_SEG);
+        } else if ("word8".equals(rawArgReps[i]) && gp[i] >= 0 && gp[i] < 8) {
+          h =
+              java.lang.invoke.MethodHandles.filterArguments(
+                  h, segSlots + i, MH_MASK_WORD8_GP_TO_CHAR);
+        }
+      }
+      if ("void".equals(resRep)) {
+        h =
+            java.lang.invoke.MethodHandles.filterReturnValue(
+                h, java.lang.invoke.MethodHandles.constant(long.class, 0L));
+      }
+      if (arity < 1 || arity > 4) {
+        return null;
+      }
+      Class<?>[] params = new Class<?>[arity + segSlots];
+      if (!noCapture) {
+        params[0] = java.lang.foreign.MemorySegment.class;
+      }
+      for (int i = 0; i < arity; i++) {
+        params[segSlots + i] = long.class;
+      }
+      java.lang.invoke.MethodHandle adapted =
+          java.lang.invoke.MethodHandles.explicitCastArguments(
+              h, java.lang.invoke.MethodType.methodType(long.class, params));
+      java.lang.invoke.MethodHandle resFilter =
+          switch (resRep) {
+            case "word8" -> MH_MASK_WORD8_LONG;
+            case "word16" -> MH_MASK_WORD16_LONG;
+            case "word32" -> MH_MASK_WORD32_LONG;
+            default -> null;
+          };
+      if (resFilter != null) {
+        adapted = java.lang.invoke.MethodHandles.filterReturnValue(adapted, resFilter);
+      }
+      return adapted;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  /**
+   * W29N: allocation-free raw-addr+primitive downcall miss sentinel. A miss
+   * (owned/freed/non-Addr pointer lane, non-{@code Number} scalar, short
+   * argument vector) runs the generic pointer path below with zero state
+   * change — identical borrow/lease/errno semantics.
+   */
+  private static final Object RAW_PRIM_MISS = new Object();
 
   private static java.lang.invoke.MethodHandle unboxedMhFor(
       java.lang.invoke.MethodHandle mh,
@@ -1714,6 +1817,11 @@ public final class MallocOps {
 
   static boolean hasUnboxed6L(Object planObj) {
     return planObj instanceof DowncallPlan p && p.mh6L() != null;
+  }
+
+  /** W29N: whether the plan carries the raw-addr+primitive zero-alloc handle. */
+  static boolean hasRawAddrPrim(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.rawAddrPrimMh() != null;
   }
 
   /** W11-3: whether the plan's handle was built with {@code critical(false)}. */
@@ -2637,6 +2745,14 @@ public final class MallocOps {
   private static final class CarrierFfiState {
     /** Thread-confined capture segment (the F4 errno-capture parameter). */
     final java.lang.foreign.MemorySegment captureState;
+    /**
+     * W29N: the carrier's pooled-upcall slot, unified here from the retired
+     * {@code UPCALL_POOL} ThreadLocal. The state is already thread-confined
+     * per carrier thread and reached through the 64-stripe {@code
+     * FFI_STRIPES} cache, so upcall entry skips one {@code ThreadLocalMap}
+     * probe per callback.
+     */
+    final PooledUpcall upcallPool = new PooledUpcall();
     /**
      * The OS thread's native {@code errno} cell reinterpreted to 4 bytes,
      * or {@code null} when resolution failed (falls back to {@link
@@ -3921,6 +4037,10 @@ public final class MallocOps {
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
     boolean planFdOrdering = isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym);
+    // W29N: computed once per plan (not per invocation): libc-heap
+    // allocators take the wrapping result path and never any unboxed or
+    // raw-addr fast path. Per-invocation code reads plan.libcHeapAllocator().
+    boolean libcHeapAllocator = isLibcHeapAllocator(cleanSym);
     // W16-1: static binary-verified errno-free leaf (ADR 0005 amendment).
     // Grants critical(false) with NO CAPTURE_ERRNO only to user-library
     // symbols mechanically proven to be bounded straight-line leaves;
@@ -3929,7 +4049,7 @@ public final class MallocOps {
     boolean verifiedLeaf =
         !isCapiPrintf
             && !planFdOrdering
-            && !isLibcHeapAllocator(cleanSym)
+            && !libcHeapAllocator
             && isVerifiedUserLeaf(target);
     // W11-3: JDK 25 critical(false) leaf fast path (keeps CAPTURE_ERRNO).
     // W11-8 (P1-2): critical only on verified unshadowed defaultLookup()
@@ -3970,7 +4090,7 @@ public final class MallocOps {
     boolean unboxedEligible =
         !isCapiPrintf
             && !ptrArgs
-            && !isLibcHeapAllocator(cleanSym)
+            && !libcHeapAllocator
             && ("void".equals(resRep) || isPureIntWordRep(resRep));
     if (unboxedEligible) {
       for (int i = 0; i < arity; i++) {
@@ -4009,11 +4129,48 @@ public final class MallocOps {
     boolean heapArmed =
         heapSpec != null
             && !isCapiPrintf
-            && !isLibcHeapAllocator(cleanSym)
+            && !libcHeapAllocator
             && !planFdOrdering
             && rawArgReps.length == 3
             && ("void".equals(resRep) || isPureIntWordRep(resRep))
             && isFromUnshadowedDefaultLookup(cleanSym, targetSeg);
+    // W29N: zero-alloc raw-addr+primitive fast path (arities 1..4): every
+    // argument is a pure integer/word lane or an unowned raw Addr (at
+    // least one Addr, hence hasPointerArgs), the result is void or a pure
+    // integer/word lane, and the symbol is non-variadic and not a libc-heap
+    // allocator. The handle is pre-adapted once here; per-invocation
+    // dispatch only verifies the lanes (PURE Addr tokens, Number scalars).
+    boolean rawAddrEligible =
+        !isCapiPrintf
+            && !libcHeapAllocator
+            && ptrArgs
+            && arity >= 1
+            && arity <= 4
+            && ("void".equals(resRep) || isPureIntWordRep(resRep));
+    int addrArgMask = 0;
+    if (rawAddrEligible) {
+      for (int i = 0; i < arity; i++) {
+        if ("addr".equals(rawArgReps[i])) {
+          addrArgMask |= (1 << i);
+        } else if (!isPureIntWordRep(rawArgReps[i])) {
+          rawAddrEligible = false;
+          break;
+        }
+      }
+      if (addrArgMask == 0) {
+        rawAddrEligible = false;
+      }
+    }
+    java.lang.invoke.MethodHandle freshRawPrimMh = null;
+    if (rawAddrEligible) {
+      freshRawPrimMh = rawAddrPrimMhFor(fresh, resRep, rawArgReps, gp, arity, verifiedLeaf);
+      if (freshRawPrimMh == null) {
+        rawAddrEligible = false;
+      }
+    }
+    if (!rawAddrEligible) {
+      addrArgMask = 0;
+    }
     DowncallKey planKey = new DowncallKey(cleanSym, sig);
     DowncallPlan freshPlan =
         new DowncallPlan(
@@ -4043,8 +4200,10 @@ public final class MallocOps {
             new CriticalHeapLink(),
             verifiedLeaf,
             !verifiedLeaf,
-            isSmallMemIntrinsic(cleanSym)
-                && resolvesToDefaultLibc(cleanSym, targetSeg));
+            isSmallMemIntrinsic(cleanSym) && resolvesToDefaultLibc(cleanSym, targetSeg),
+            libcHeapAllocator,
+            freshRawPrimMh,
+            addrArgMask);
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -5014,7 +5173,10 @@ public final class MallocOps {
               new CriticalHeapLink(),
               false,
               true,
-              false);
+              false,
+              false,
+              null,
+              0);
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
   }
@@ -5074,6 +5236,17 @@ public final class MallocOps {
     if (plan.touchesStdio()) {
       markCStdioDirty();
     }
+    // W29N: zero-alloc raw-addr+primitive fast path. Runs after the
+    // heap-critical/small-mem early returns and the stdio pre-mark above, so
+    // a miss falls through to the generic pointer path bit-for-bit as
+    // before. The P2-5 pre-mark above already ran; the errno publish/capture
+    // and post-mark below mirror the generic path exactly.
+    if (!fdOrdering && !plan.heapCriticalArmed()) {
+      Object rawPrim = tryRawAddrPrim(plan, symbol, args);
+      if (rawPrim != RAW_PRIM_MISS) {
+        return rawPrim;
+      }
+    }
     java.lang.invoke.MethodHandle spreaderMh = plan.spreaderMh();
     String resRep = plan.resRep();
     String[] rawArgReps = plan.rawArgReps();
@@ -5130,24 +5303,35 @@ public final class MallocOps {
           }
         }
       } else {
-        java.util.List<ByteArray> pinned = new java.util.ArrayList<>();
+        // W29N: lazy conversion roots — no eager ArrayList/IdentityHashMap.
+        // Pure integer/word lanes never touch the lists, so a pointer-shaped
+        // plan whose pointer lanes all miss to scalars (or whose conversion
+        // throws first) allocates nothing here. The lists materialize on the
+        // first addr/unlifted lane, before any pin, so the D-171 finally
+        // below still unpins every ByteArray pinned before a later
+        // argument's conversion throws. Converted lanes land directly in
+        // the spreader argument vector (one array, no copy).
+        java.util.List<ByteArray> pinned = null;
         // INV-FFI-002: every temporary owner materialized while converting
         // arguments (auto arenas, ephemeral buffers, pointer tables) stays
         // reachable through call completion; repeated references share one
         // materialization through aliases.
-        java.util.List<Object> alive = new java.util.ArrayList<>();
-        java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases =
-            new java.util.IdentityHashMap<>();
-        // D-171: publish the conversion lists BEFORE the loop so the
-        // finally below unpins every ByteArray pinned before a later
-        // argument's conversion throws.
-        pinnedTemp = pinned;
-        keepAlive = alive;
-        Object[] callArgs = new Object[arity];
+        java.util.List<Object> alive = null;
+        java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases = null;
+        capturedArgs = new Object[arity + segSlots];
         for (int i = 0; i < arity; i++) {
           String rep = rawArgReps[startIdx + i];
+          if (("addr".equals(rep) || "unlifted".equals(rep)) && aliases == null) {
+            pinned = new java.util.ArrayList<>();
+            alive = new java.util.ArrayList<>();
+            aliases = new java.util.IdentityHashMap<>();
+            // D-171: publish BEFORE any pin so the finally below unpins
+            // every ByteArray pinned before a later conversion throws.
+            pinnedTemp = pinned;
+            keepAlive = alive;
+          }
           if (isCapiPrintf && i >= varargStart) {
-            callArgs[i] =
+            capturedArgs[i + segSlots] =
                 switch (rep) {
                   case "int8" -> Integer.valueOf((byte) ((Number) args[startIdx + i]).longValue());
                   case "word8" ->
@@ -5164,12 +5348,10 @@ public final class MallocOps {
                           rep, gpIndices[i], args[startIdx + i], pinned, alive, aliases);
                 };
           } else {
-            callArgs[i] =
+            capturedArgs[i + segSlots] =
                 convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinned, alive, aliases);
           }
         }
-        capturedArgs = new Object[callArgs.length + segSlots];
-        System.arraycopy(callArgs, 0, capturedArgs, segSlots, callArgs.length);
       }
       // D-052/F4: publish the Haskell errno to the native cell after
       // argument conversion — conversion can allocate native memory or touch
@@ -5220,10 +5402,16 @@ public final class MallocOps {
         }
       } // W20-2: verified leaves elide the post-call mark (touchesStdio
       // == false: proven call/syscall/global-free, cannot touch FILE*).
-      Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
+      // W29N: the libc-heap check is plan-time (no per-call
+      // isLibcHeapAllocator/String.hashCode); non-allocator plans skip the
+      // wrapper entirely.
+      Object libcHeap =
+          plan.libcHeapAllocator()
+              ? wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx)
+              : null;
       Object conv =
           libcHeap != null ? libcHeap : convertResultForRep(resRep, res, args, startIdx, arity);
-      Fiber curFiber = DeviceErrno.BOUND.get();
+      Fiber curFiber = DeviceErrno.getBound();
       if (curFiber != null
           && (curFiber.raised != null
               || (curFiber.scheduler != null && curFiber.scheduler.exitRequest != null))) {
@@ -5248,6 +5436,136 @@ public final class MallocOps {
       if (keepAlive != null) {
         java.lang.ref.Reference.reachabilityFence(keepAlive);
       }
+    }
+  }
+
+  /**
+   * W29N: zero-alloc raw-addr+primitive downcall fast path. Engages only when
+   * the plan carries a pre-adapted {@code rawAddrPrimMh} (arities 1..4, every
+   * lane a pure integer/word or an unowned raw {@code Addr}, void/int/word
+   * result, non-variadic, non-heap-allocator) and every per-call lane verifies
+   * with zero side effects: {@code addr} lanes must be unowned raw native
+   * addresses ({@code Addr} with {@code owner == null}, i.e. the {@code PURE}
+   * profile — the token is the native address word, mapped to the FFM {@code
+   * ADDRESS} carrier exactly as {@link #toNativeAddress} maps it: {@code 0 ->
+   * NULL}, otherwise {@code ofAddress(token)}); scalar lanes must be {@code
+   * Number}. Anything else (owned {@code Addr}, {@code null}, {@code
+   * ByteArray}, foreign pointers, stable pointers, non-{@code Number}
+   * scalars, short vectors) misses to {@link #RAW_PRIM_MISS} with zero state
+   * change, and the generic pointer path runs bit-for-bit as before.
+   *
+   * <p>On hit the errno publish/capture and C-stdio post-mark mirror {@link
+   * #executePlan} exactly (the P2-5 pre-mark already ran at the dispatch
+   * site); the verified-leaf shape skips the carrier lookup and the whole
+   * errno protocol exactly like the generic path. The result conversion
+   * matches {@code convertResultForRep} for the eligible reps: the adapted
+   * handle already sign-extends signed narrow returns and zero-extends
+   * unsigned narrow returns, so the plan {@code wordResMask} is the exact
+   * (idempotent) second layer — the same expression the {@code
+   * invokeForeignPlan<N>L} paths use. No {@code ArrayList}, no {@code
+   * IdentityHashMap}, no {@code Object[]} argument vectors, no boxing, no
+   * {@code isLibcHeapAllocator} on hit.
+   */
+  private static Object tryRawAddrPrim(DowncallPlan plan, String symbol, Object[] args) {
+    java.lang.invoke.MethodHandle mh = plan.rawAddrPrimMh();
+    if (mh == null) {
+      return RAW_PRIM_MISS;
+    }
+    int arity = plan.arity();
+    int startIdx = plan.startIdx();
+    if (arity < 1 || arity > 4) {
+      return RAW_PRIM_MISS;
+    }
+    if (args == null || args.length < startIdx + arity) {
+      return RAW_PRIM_MISS;
+    }
+    String[] reps = plan.rawArgReps();
+    if (reps == null || reps.length < startIdx + arity) {
+      return RAW_PRIM_MISS;
+    }
+    int mask = plan.addrArgMask();
+    long a0 = 0L;
+    long a1 = 0L;
+    long a2 = 0L;
+    long a3 = 0L;
+    for (int i = 0; i < arity; i++) {
+      Object arg = args[startIdx + i];
+      long w;
+      if ((mask & (1 << i)) != 0) {
+        if (!(arg instanceof Addr a) || a.owner != null) {
+          return RAW_PRIM_MISS;
+        }
+        w = a.token;
+      } else {
+        if (!(arg instanceof Number n)) {
+          return RAW_PRIM_MISS;
+        }
+        w = n.longValue();
+      }
+      if (i == 0) {
+        a0 = w;
+      } else if (i == 1) {
+        a1 = w;
+      } else if (i == 2) {
+        a2 = w;
+      } else {
+        a3 = w;
+      }
+    }
+    try {
+      boolean leaf = plan.verifiedErrnoFreeLeaf();
+      java.lang.foreign.MemorySegment errnoState = null;
+      java.lang.foreign.MemorySegment errnoCell = null;
+      if (!leaf) {
+        CarrierFfiState ffi = fastCarrierState();
+        errnoState = ffi.captureState;
+        int preErrno = DeviceErrno.get();
+        errnoCell = Thread.currentThread().isVirtual() ? null : carrierErrnoCell(ffi);
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, preErrno);
+        } else {
+          setNativeErrno(preErrno);
+        }
+      }
+      long raw;
+      if (leaf) {
+        if (arity == 1) {
+          raw = (long) mh.invokeExact(a0);
+        } else if (arity == 2) {
+          raw = (long) mh.invokeExact(a0, a1);
+        } else if (arity == 3) {
+          raw = (long) mh.invokeExact(a0, a1, a2);
+        } else {
+          raw = (long) mh.invokeExact(a0, a1, a2, a3);
+        }
+      } else {
+        if (arity == 1) {
+          raw = (long) mh.invokeExact(errnoState, a0);
+        } else if (arity == 2) {
+          raw = (long) mh.invokeExact(errnoState, a0, a1);
+        } else if (arity == 3) {
+          raw = (long) mh.invokeExact(errnoState, a0, a1, a2);
+        } else {
+          raw = (long) mh.invokeExact(errnoState, a0, a1, a2, a3);
+        }
+      }
+      if (!leaf) {
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        markCStdioDirty();
+        if (errnoCell != null) {
+          errnoCell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, postErrno);
+        } else {
+          setNativeErrno(postErrno);
+        }
+      }
+      String resRep = plan.resRep();
+      if ("void".equals(resRep)) {
+        return null;
+      }
+      return Long.valueOf(raw & plan.wordResMask());
+    } catch (Throwable t) {
+      throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
     }
   }
 
@@ -5910,9 +6228,6 @@ public final class MallocOps {
    */
   private static final Info UPCALL_STOP_0_1 = Stop.frame(0, 1);
 
-  private static final ThreadLocal<PooledUpcall> UPCALL_POOL =
-      ThreadLocal.withInitial(PooledUpcall::new);
-
   /** W21-4 observability: pooled-fiber checkouts reusing the carrier fiber. */
   private static long upcallPoolHits;
 
@@ -6277,12 +6592,12 @@ public final class MallocOps {
 
   /** Test seam: the carrier pool fiber currently installed, or null. */
   static Fiber pooledUpcallFiberForTest() {
-    return UPCALL_POOL.get().fiber;
+    return fastCarrierState().upcallPool.fiber;
   }
 
   /** Test seam: whether the carrier pool fiber is currently checked out. */
   static boolean pooledUpcallInUseForTest() {
-    return UPCALL_POOL.get().inUse;
+    return fastCarrierState().upcallPool.inUse;
   }
 
   /** Test seam: pooled checkouts since the last reset. */
@@ -6312,7 +6627,7 @@ public final class MallocOps {
    * (used to isolate test sections). No-op while checked out.
    */
   static void retireUpcallPoolForTest() {
-    PooledUpcall slot = UPCALL_POOL.get();
+    PooledUpcall slot = fastCarrierState().upcallPool;
     if (slot.inUse || slot.fiber == null) {
       return;
     }
@@ -6359,7 +6674,9 @@ public final class MallocOps {
     if (!isCStdioDirty()) {
       markCStdioDirty();
     }
-    PooledUpcall slot = UPCALL_POOL.get();
+    // W29N: the carrier slot lives in the stripe-cached CarrierFfiState
+    // (one fewer ThreadLocalMap probe per callback than UPCALL_POOL).
+    PooledUpcall slot = fastCarrierState().upcallPool;
     // W29M: outermost entries reuse the carrier slot's session (allocated
     // once per carrier thread); only nested re-entrant callbacks allocate.
     UpcallEnter e;
@@ -6384,8 +6701,8 @@ public final class MallocOps {
     // W29M: single ThreadLocal read for the whole entry: the previous
     // binding doubles as the calling fiber (scheduler propagation below)
     // and the restore point (exit unbind), so the set below needs no
-    // second BOUND.get.
-    Fiber callingFiber = DeviceErrno.BOUND.get();
+    // second get. W29N: the stripe-cached getBound skips ThreadLocalMap.
+    Fiber callingFiber = DeviceErrno.getBound();
     e.callingFiber = callingFiber;
     if (callingFiber != null && callingFiber.scheduler != null) {
       subSched.programName = callingFiber.scheduler.programName;
@@ -6438,7 +6755,7 @@ public final class MallocOps {
     }
     e.sub = sub;
     e.pooled = pooled;
-    DeviceErrno.BOUND.set(sub);
+    DeviceErrno.setBound(sub);
     e.prevBound = callingFiber;
     return e;
   }
@@ -6771,7 +7088,7 @@ public final class MallocOps {
     }
     // D-075/D-076: propagate the calling/main scheduler's limit before the
     // flush root inherits it.
-    Fiber callingFiber = DeviceErrno.BOUND.get();
+    Fiber callingFiber = DeviceErrno.getBound();
     if (callingFiber != null && callingFiber.scheduler != null) {
       subSched.setConfiguredStackLimit(callingFiber.scheduler.configuredStackLimit());
     } else if (subSched.configuredStackLimit() == Abi.DEFAULT_STACK_LIMIT

@@ -16,6 +16,15 @@ package ghcjvm.rts;
  * restores the previous binding on return. With no fiber bound (harness
  * probes, unbound carriers) the calling host thread's cell is used, matching
  * C {@code errno}. {@code __hscore_set_errno} is not a version-3 row.
+ *
+ * <p>W29N: the per-thread cell ({@code bound} fiber plus host-thread
+ * fallback errno) sits behind a 64-stripe direct-mapped {@code Thread ->
+ * CarrierErrno} cache (same pattern as {@code MallocOps.FFI_STRIPES}),
+ * backed by one {@code ThreadLocal<CarrierErrno>} on stripe miss. Hits skip
+ * {@code ThreadLocalMap} hash probing on every {@code get}/{@code set} and
+ * on the per-downcall errno publish/capture in {@link MallocOps}. Stripe
+ * entries are immutable {@code (thread, cell)} pairs matched by reference;
+ * a stale slot only costs one {@code ThreadLocal} hit.
  */
 public final class DeviceErrno {
   private DeviceErrno() {}
@@ -61,11 +70,71 @@ public final class DeviceErrno {
     return System.getProperty("os.name", "").startsWith("Mac") ? 69 : 122;
   }
 
-  /** The calling host thread's cell, used when no fiber is bound. */
-  private static final ThreadLocal<Integer> HOST = ThreadLocal.withInitial(() -> Integer.valueOf(0));
+  /**
+   * W29N: the calling thread's errno cell. The bound fiber doubles as the
+   * "is a Haskell thread bound" flag: a non-null bound selects the fiber's
+   * {@code deviceErrno}, a null bound selects the host-thread fallback
+   * (matching C {@code errno} for unbound carriers and harness probes).
+   */
+  private static final class CarrierErrno {
+    Fiber bound;
+    int hostErrno;
+  }
 
-  /** The fiber running on the calling carrier, or null when unbound. */
-  static final ThreadLocal<Fiber> BOUND = new ThreadLocal<>();
+  /** W29N: per-thread cell backing the stripe cache below. */
+  private static final ThreadLocal<CarrierErrno> CELLS =
+      ThreadLocal.withInitial(CarrierErrno::new);
+
+  /** W29N: direct-mapped stripe entries (immutable, reference-matched). */
+  private static final class ErrnoStripe {
+    final Thread thread;
+    final CarrierErrno cell;
+
+    ErrnoStripe(Thread thread, CarrierErrno cell) {
+      this.thread = thread;
+      this.cell = cell;
+    }
+  }
+
+  /** W29N: at most 64 entries retained; carriers are process-lifetime platform threads. */
+  private static final ErrnoStripe[] STRIPES = new ErrnoStripe[64];
+
+  /** W29N: stripe-cached calling-thread cell (one array load + ref compare on hit). */
+  private static CarrierErrno carrierCell() {
+    Thread t = Thread.currentThread();
+    int idx = (System.identityHashCode(t) >>> 4) & 63;
+    ErrnoStripe s = STRIPES[idx];
+    if (s != null && s.thread == t) {
+      return s.cell;
+    }
+    CarrierErrno c = CELLS.get();
+    STRIPES[idx] = new ErrnoStripe(t, c);
+    return c;
+  }
+
+  /**
+   * The fiber running on the calling carrier, or null when unbound. Legacy
+   * view kept for harness/test compatibility: it delegates to the stripe
+   * cell, so reads never probe {@code ThreadLocalMap}. Production code
+   * calls {@link #getBound}/{@link #setBound} directly.
+   */
+  static final ThreadLocal<Fiber> BOUND =
+      new ThreadLocal<>() {
+        @Override
+        public Fiber get() {
+          return getBound();
+        }
+
+        @Override
+        public void set(Fiber f) {
+          setBound(f);
+        }
+
+        @Override
+        public void remove() {
+          setBound(null);
+        }
+      };
 
   /**
    * Bind {@code f} as the calling carrier's running fiber. Returns the
@@ -73,18 +142,25 @@ public final class DeviceErrno {
    * ({@link Dispatcher#run}) only.
    */
   static Fiber bindFiber(Fiber f) {
-    Fiber prev = BOUND.get();
-    BOUND.set(f);
+    CarrierErrno c = carrierCell();
+    Fiber prev = c.bound;
+    c.bound = f;
     return prev;
   }
 
   /** Restore the binding saved by {@link #bindFiber}. Touches no Fiber field. */
   static void unbindFiber(Fiber prev) {
-    if (prev == null) {
-      BOUND.remove();
-    } else {
-      BOUND.set(prev);
-    }
+    carrierCell().bound = prev;
+  }
+
+  /** W29N: the fiber bound on the calling carrier, or null when unbound. */
+  static Fiber getBound() {
+    return carrierCell().bound;
+  }
+
+  /** W29N: set the fiber bound on the calling carrier (null to unbind). */
+  static void setBound(Fiber f) {
+    carrierCell().bound = f;
   }
 
   /**
@@ -93,8 +169,9 @@ public final class DeviceErrno {
    * sets it. Sets nothing.
    */
   public static int get() {
-    Fiber f = BOUND.get();
-    return f != null ? f.deviceErrno : HOST.get().intValue();
+    CarrierErrno c = carrierCell();
+    Fiber f = c.bound;
+    return f != null ? f.deviceErrno : c.hostErrno;
   }
 
   /**
@@ -103,11 +180,12 @@ public final class DeviceErrno {
    * Production shims only.
    */
   public static void set(int errno) {
-    Fiber f = BOUND.get();
+    CarrierErrno c = carrierCell();
+    Fiber f = c.bound;
     if (f != null) {
       f.deviceErrno = errno;
     } else {
-      HOST.set(Integer.valueOf(errno));
+      c.hostErrno = errno;
     }
   }
 }
