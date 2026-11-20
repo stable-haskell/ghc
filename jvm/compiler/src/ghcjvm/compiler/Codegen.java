@@ -2826,6 +2826,16 @@ final class Codegen {
      * with its allocated {@code Pap} slot.
      */
     final Map<String, LocalDirectClosure> localDirectClosures = new HashMap<>();
+    /**
+     * Wave 33G Fix 2: single-use mask-wrapper actions in this method
+     * (action binder key to the inlined mask toggle plus the wrapped inner
+     * action). Populated alongside {@link #localDirectClosures} by {@link
+     * Codegen#allocateLocalFunValues}; consulted first by {@link
+     * Codegen#emitInvokeActionVoid}. Child block methods start empty, so a
+     * wrapper is only ever inlined in the method whose {@code LetE}
+     * registered it.
+     */
+    final Map<String, MaskedDirectAction> maskedDirectActions = new HashMap<>();
 
     /**
      * W12-4: shared block label of the multi-join state machine this method
@@ -3024,6 +3034,23 @@ final class Codegen {
       return formalRef.size() == 1 && formalRef.get(0);
     }
   }
+
+  /**
+   * Wave 33G Fix 2: a single-use {@code [VOID]} local action whose body is
+   * exactly one mask primop over an inner action ({@code action = \s ->
+   * maskPrim inner s}, unwrapping {@code TickE}). The use site (a {@code
+   * catch#}/{@code mask*#} primop naming this action as its action
+   * argument) inlines the mask toggle around {@link
+   * #emitInvokeActionVoid} of the inner argument instead of calling a
+   * {@code b_action$direct} worker, saving one Java frame per level plus
+   * the inner {@code Pap} allocation and {@code applyVoid} dispatch when
+   * the inner action is itself a directly-invoked local. {@code newMask}
+   * is the requested mask ({@link ghcjvm.rts.Abi#UNMASKED}, {@link
+   * ghcjvm.rts.Abi#MASKED_INTERRUPTIBLE}, or {@link
+   * ghcjvm.rts.Abi#MASKED_UNINTERRUPTIBLE}); {@code inner} names the wrapped
+   * action argument verbatim.
+   */
+  record MaskedDirectAction(int newMask, Ident inner) {}
 
   // ================================================================ compile
 
@@ -11598,7 +11625,12 @@ final class Codegen {
    * never inside a {@code Closure} right-hand side or a case alternative).
    */
   private static boolean isSingleUseMaskOrCatchAction(Ident id, java.util.List<Bind> binds,
-      Expr body) {
+      Expr body, LocalFunctions known) {
+    return isSingleUseMaskOrCatchAction(id, binds, body, known, true);
+  }
+
+  private static boolean isSingleUseMaskOrCatchAction(Ident id, java.util.List<Bind> binds,
+      Expr body, LocalFunctions known, boolean allowMaskWrap) {
     String key = id.key();
     int self = -1;
     for (int i = 0; i < binds.size(); i++) {
@@ -11611,12 +11643,13 @@ final class Codegen {
       return false;
     }
     for (int i = 0; i < binds.size(); i++) {
-      if (i != self && rhsCapturesKey(binds.get(i).rhs(), key)) {
+      if (i != self && (rhsCapturesKey(binds.get(i).rhs(), key)
+          || bindBodyUsesKey(binds.get(i), id) > 0)) {
         return false;
       }
     }
     int[] counts = new int[2];
-    spineUses(id, body, counts);
+    spineUses(id, body, counts, known, allowMaskWrap);
     return counts[0] == 1 && counts[1] == 0;
   }
 
@@ -11640,7 +11673,8 @@ final class Codegen {
     return false;
   }
 
-  private static void spineUses(Ident id, Expr body, int[] counts) {
+  private static void spineUses(Ident id, Expr body, int[] counts, LocalFunctions known,
+      boolean allowMaskWrap) {
     String key = id.key();
     Expr cur = body;
     while (true) {
@@ -11649,13 +11683,30 @@ final class Codegen {
         continue;
       }
       if (cur instanceof LetE l) {
+        boolean matchedWrap = false;
         for (Bind b : l.binds()) {
-          if (rhsCapturesKey(b.rhs(), key)) {
+          if (rhsCapturesKey(b.rhs(), key) || bindBodyUsesKey(b, id) > 0) {
+            if (!l.rec() && allowMaskWrap
+                && b.rhs() instanceof Closure actionCl
+                && !known.contains(b.binder().id())
+                && Admission.isFunValueShape(actionCl)
+                && hasOnlyVoidFormals(actionCl)
+                && actionCl.free().size() <= 4) {
+              MaskWrapper w = matchMaskWrapper(actionCl);
+              if (w != null && w.inner().id().key().equals(key)
+                  && bindBodyUsesKey(b, id) == 1
+                  && isSingleUseMaskOrCatchAction(
+                      b.binder().id(), l.binds(), l.body(), known, false)) {
+                counts[0]++;
+                matchedWrap = true;
+                continue;
+              }
+            }
             counts[1]++;
             return;
           }
         }
-        if (l.rec()) {
+        if (l.rec() || matchedWrap) {
           counts[1] += countAll(id, l.body());
           return;
         }
@@ -11739,6 +11790,106 @@ final class Codegen {
       }
     }
     return n;
+  }
+
+  /**
+   * Wave 33G Fix 2: mask primops whose 1-node wrapper ({@code action = \s
+   * -> maskPrim inner s}) is inlined at the {@code catch#}/{@code mask*#}
+   * use site instead of going through a {@code b_action$direct} worker.
+   */
+  private static final java.util.Set<String> MASK_WRAPPER_OPS = java.util.Set.of(
+      "unmaskAsyncExceptions#", "maskAsyncExceptions#", "maskUninterruptible#");
+
+  /** Wave 33G Fix 2: requested mask for a wrapper primop, or {@code Integer.MIN_VALUE}. */
+  private static int maskWrapperNewMask(String primName) {
+    return switch (primName) {
+      case "unmaskAsyncExceptions#" -> Abi.UNMASKED;
+      case "maskAsyncExceptions#" -> Abi.MASKED_INTERRUPTIBLE;
+      case "maskUninterruptible#" -> Abi.MASKED_UNINTERRUPTIBLE;
+      default -> Integer.MIN_VALUE;
+    };
+  }
+
+  /** Wave 33G Fix 2: an action body that is exactly one mask primop over an inner action. */
+  private record MaskWrapper(VarArg inner, int newMask) {}
+
+  private static boolean hasOnlyVoidFormals(Closure cl) {
+    for (Binder a : cl.args()) {
+      if (!isVoidFormal(a)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Wave 33G Fix 2: match {@code action = \voids -> maskPrim inner s}
+   * (unwrapping {@code TickE}). Every non-action argument must name one of
+   * the closure's own void formals (the state token lanes take no JVM
+   * slot), and the wrapped argument must differ from them. Returns null
+   * for any other body shape.
+   */
+  private static MaskWrapper matchMaskWrapper(Closure cl) {
+    Expr body = cl.body();
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    if (!(body instanceof OpE op)) {
+      return null;
+    }
+    if (!MASK_WRAPPER_OPS.contains(op.op().name()) || op.args().isEmpty()) {
+      return null;
+    }
+    int newMask = maskWrapperNewMask(op.op().name());
+    if (newMask == Integer.MIN_VALUE) {
+      return null;
+    }
+    if (!(op.args().get(0) instanceof VarArg inner)) {
+      return null;
+    }
+    java.util.Set<String> voidFormals = new java.util.HashSet<>();
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        voidFormals.add(a.id().key());
+      }
+    }
+    for (int i = 1; i < op.args().size(); i++) {
+      if (!(op.args().get(i) instanceof VarArg va)) {
+        return null;
+      }
+      String key = va.id().key();
+      if (key.equals(inner.id().key())) {
+        return null;
+      }
+      // GHC's STG unariser passes the global void# token (GHC.Internal.Prim.void#)
+      // rather than the closure's local void formal for State# RealWorld.
+      boolean isGlobalVoid = "void#".equals(va.id().name())
+          && ("GHC.Internal.Prim".equals(va.id().module())
+              || "GHC.Prim".equals(va.id().module()));
+      if (!voidFormals.contains(key) && !isGlobalVoid) {
+        return null;
+      }
+    }
+    return new MaskWrapper(inner, newMask);
+  }
+
+  /**
+   * Wave 33G Fix 2: occurrences of {@code id} in one sibling bind's
+   * right-hand side (body-based, so a stale free list fails closed to a
+   * higher count rather than an unsound elision).
+   */
+  private static int bindBodyUsesKey(Bind b, Ident id) {
+    if (b.rhs() instanceof Closure cl) {
+      return countAll(id, cl.body());
+    }
+    if (b.rhs() instanceof ConRhs cr) {
+      int n = 0;
+      for (Arg a : cr.args()) {
+        n += countArg(id, a);
+      }
+      return n;
+    }
+    return 0;
   }
 
   private List<FunPlan> allocateLocalFunValues(LetE let, Method m) throws Failure {
@@ -11836,7 +11987,8 @@ final class Codegen {
         if (!allVoidFormals) {
           continue;
         }
-        if (!isSingleUseMaskOrCatchAction(p.bind().binder().id(), let.binds(), let.body())) {
+        if (!isSingleUseMaskOrCatchAction(
+            p.bind().binder().id(), let.binds(), let.body(), m.known)) {
           continue;
         }
         java.util.List<Rep> freeReps = new java.util.ArrayList<>();
@@ -11851,6 +12003,97 @@ final class Codegen {
           continue;
         }
         elidedDirects.add(p.bind().binder().id().key());
+      }
+    }
+    // Wave 33G Fix 2: 1-level mask-wrapper inlining. For every elided
+    // single-use [VOID] action whose body is exactly one mask primop over
+    // an inner action, record the inlined toggle so the catch#/mask* use
+    // site calls the inner action directly (no b_action$direct worker on
+    // the hot path). Same-LetE single-use [VOID] inner closures additionally
+    // join elidedDirects (their heap Pap is built lazily only in the cold
+    // !tryEnterApplyDirect arm); every other inner shape (materialized
+    // local, outer parameter, top-level function, multi-use sibling) keeps
+    // its normal value while the wrapper toggle still inlines around the
+    // existing emitInvokeActionVoid path.
+    if (!let.rec()) {
+      java.util.Map<String, FunPlan> planByKey = new java.util.HashMap<>();
+      for (FunPlan p : plans) {
+        planByKey.put(p.bind().binder().id().key(), p);
+      }
+      for (FunPlan p : plans) {
+        String actionKey = p.bind().binder().id().key();
+        if (!elidedDirects.contains(actionKey) || m.maskedDirectActions.containsKey(actionKey)) {
+          continue;
+        }
+        if (!(p.bind().rhs() instanceof Closure actionCl)) {
+          continue;
+        }
+        MaskWrapper w = matchMaskWrapper(actionCl);
+        if (w == null) {
+          continue;
+        }
+        String innerKey = w.inner().id().key();
+        if (innerKey.equals(actionKey)) {
+          continue;
+        }
+        FunPlan innerPlan = planByKey.get(innerKey);
+        if (innerPlan != null) {
+          // Same-LetE inner: only a [VOID] closure can be wrapped.
+          if (!(innerPlan.bind().rhs() instanceof Closure innerCl)
+              || !hasOnlyVoidFormals(innerCl)) {
+            continue;
+          }
+          m.maskedDirectActions.put(actionKey, new MaskedDirectAction(w.newMask(), w.inner().id()));
+          // Elide the inner Pap only when the inner closure is single-use
+          // (its sole occurrence in this scope is inside the action body),
+          // small (<= 8 free values), and direct-capable (<= 4 lanes each).
+          if (innerPlan.free().size() > 8) {
+            continue;
+          }
+          java.util.List<Rep> innerFreeReps = new java.util.ArrayList<>();
+          for (Ident v : innerPlan.free()) {
+            innerFreeReps.add(m.locals.get(v.key()).ref() ? Rep.LIFTED : Rep.INT);
+          }
+          for (Binder a : innerCl.args()) {
+            innerFreeReps.addAll(a.reps());
+          }
+          int[] innerLanes = laneCountsOfReps(innerFreeReps);
+          if (innerLanes[0] > 4 || innerLanes[1] > 4) {
+            continue;
+          }
+          int otherUses = countAll(w.inner().id(), let.body());
+          if (otherUses != 0) {
+            continue;
+          }
+          for (Bind b : let.binds()) {
+            String bk = b.binder().id().key();
+            if (bk.equals(actionKey) || bk.equals(innerKey)) {
+              continue;
+            }
+            otherUses += bindBodyUsesKey(b, w.inner().id());
+            if (otherUses != 0) {
+              break;
+            }
+          }
+          if (otherUses == 0) {
+            elidedDirects.add(innerKey);
+          }
+        } else {
+          // Enclosing-scope, outer-parameter, or top-level inner: inline
+          // the toggle around the existing path (direct when the inner
+          // action is already registered, including an elided single-use
+          // outer LetE inner whose Pap is materialized lazily in the cold
+          // !tryEnterDirect arm, or applyVoid otherwise).
+          LocalDirectClosure registered = m.localDirectClosures.get(innerKey);
+          if (registered != null) {
+            if (!registered.isVoidAction()) {
+              continue;
+            }
+          } else if (!m.locals.containsKey(innerKey)) {
+            continue;
+          }
+          m.maskedDirectActions.put(actionKey, new MaskedDirectAction(w.newMask(), w.inner().id()));
+        }
       }
     }
     // Phase 1 (CG-1): allocate shared env arrays and construct every Pap over
@@ -21025,18 +21268,24 @@ final class Codegen {
   }
 
   /**
-   * Wave 33F Pillar 2: invoke a {@code [VOID]} mask/catch action. A
-   * registered direct closure runs its {@code b<label>$direct} worker under
-   * a {@code tryEnterDirect}/{@code leaveDirect} bracket ({@code
-   * MAX_DIRECT_DEPTH == 24}; {@code leaveDirect} is skipped when the status
-   * is {@code Abi.BLOCK}, exactly like every other direct-call epilogue).
-   * The cold {@code !tryEnterDirect} arm applies the heap {@code Pap}
-   * (materialized lazily for elided actions) through {@code applyVoid}.
-   * Unregistered arguments keep the existing {@code emitApplyVoidStatus}
-   * path bit-identical.
+   * Wave 33G: invoke a {@code [VOID]} mask/catch action. A masked-direct
+   * action (see {@link MaskedDirectAction}) inlines its mask toggle around
+   * the inner invocation; otherwise a registered direct closure runs its
+   * {@code b<label>$direct} worker under a {@code
+   * tryEnterApplyDirect}/{@code leaveDirect} bracket (256-deep under fast
+   * gates, 24-deep otherwise; {@code leaveDirect} is skipped when the
+   * status is {@code Abi.BLOCK}, exactly like every other direct-call
+   * epilogue). The cold {@code !tryEnterApplyDirect} arm applies the heap
+   * {@code Pap} (materialized lazily for elided actions) through {@code
+   * applyVoid}. Unregistered arguments keep the existing {@code
+   * emitApplyVoidStatus} path bit-identical.
    */
   int emitInvokeActionVoid(Arg actionArg, Method m) throws Failure {
     if (actionArg instanceof VarArg va) {
+      MaskedDirectAction masked = m.maskedDirectActions.get(va.id().key());
+      if (masked != null) {
+        return emitMaskedDirectAction(masked, m);
+      }
       LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
       if (ldc != null && ldc.isVoidAction()) {
         DirectCallSite site = emitDirectCallHead(ldc, List.of(), List.of(), m);
@@ -21055,6 +21304,69 @@ final class Codegen {
       throw new Failure("mask/catch action expects a reference-lane action local");
     }
     return emitApplyVoidStatus(io.local().slot(), m);
+  }
+
+  /**
+   * Wave 33G Fix 2: invoke a 1-level mask-wrapper action inline. Emits the
+   * exact Wave 29A/30G {@code MaskFrame} toggle around {@link
+   * #emitInvokeActionVoid} of the wrapped inner action: on an identity mask
+   * the push is skipped (negative signed depth, zero frames); otherwise
+   * {@code MaskFrame.push} plus the mask store precede the inner call and
+   * {@code MaskFrame.finishInline} restores on {@code Abi.RETURN}. The
+   * status stays in the returned slot so the enclosing {@code catch#} (or
+   * {@code mask*#}) handles {@code RETURN}, {@code RAISE}, and every other
+   * status exactly as if a {@code b_action$direct} worker had run: on
+   * {@code RAISE} the pushed {@code MaskFrame} sits above {@code popCatch}
+   * and {@code CatchFrame.tryUnwindSyncRaiseInline} unwinds it with the
+   * mask restore, and a failed push exits via {@code reserveFailed} exactly
+   * like the worker path.
+   */
+  private int emitMaskedDirectAction(MaskedDirectAction masked, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    Local signedDepth = m.alloc(false);
+    Label skipMask = cb.newLabel();
+    Label afterMaskSetup = cb.newLabel();
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "mask", CD_int);
+    cb.ldc(masked.newMask());
+    cb.if_icmpeq(skipMask);
+    cb.aload(1);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "mask", CD_int);
+    cb.invokestatic(CD_MASK_FRAME, "push",
+        MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_int));
+    Label okPush = cb.newLabel();
+    cb.ifne(okPush);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(okPush);
+    cb.aload(1);
+    cb.ldc(masked.newMask());
+    cb.putfield(CD_FIBER, "mask", CD_int);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.istore(signedDepth.slot());
+    cb.goto_(afterMaskSetup);
+    cb.labelBinding(skipMask);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+    cb.ineg();
+    cb.istore(signedDepth.slot());
+    cb.labelBinding(afterMaskSetup);
+    int stSlot = emitInvokeActionVoid(new VarArg(masked.inner()), m);
+    cb.iload(stSlot);
+    cb.ldc(Abi.RETURN);
+    Label nonReturn = cb.newLabel();
+    cb.if_icmpne(nonReturn);
+    cb.aload(1);
+    cb.iload(signedDepth.slot());
+    cb.aconst_null();
+    cb.invokestatic(CD_MASK_FRAME, "finishInline",
+        MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_int, CD_INFO));
+    cb.pop();
+    cb.labelBinding(nonReturn);
+    return stSlot;
   }
 
   /**
@@ -21103,13 +21415,17 @@ final class Codegen {
   }
 
   /**
-   * Wave 33F Pillar 2: the direct half of a {@code $direct} invocation.
-   * Emits the {@code tryEnterDirect} guard and the worker call with free
-   * word lanes, formal word lanes, free reference lanes, then formal
-   * reference lanes (the {@code $direct} parameter order), stores the
-   * status, releases the grant unless the status is {@code Abi.BLOCK}, jumps
-   * over the cold arm, and binds the cold label. The caller emits the cold
-   * arm next and binds the returned join label.
+   * Wave 33G Fix 1: the direct half of a {@code $direct} mask/catch
+   * invocation. Emits the {@code tryEnterApplyDirect} guard (256-deep under
+   * fast gates, bit-for-bit {@code tryEnterDirect} otherwise) and the worker
+   * call with free word lanes, formal word lanes, free reference lanes,
+   * then formal reference lanes (the {@code $direct} parameter order),
+   * stores the status, releases the grant unless the status is {@code
+   * Abi.BLOCK}, jumps over the cold arm, and binds the cold label. The
+   * caller emits the cold arm next and binds the returned join label. Used
+   * only by {@link #emitInvokeActionVoid} and {@link
+   * #emitInvokeHandlerRefVoid}, so general same-module direct calls keep
+   * their {@code tryEnterDirect} (24-deep) discipline.
    */
   private record DirectCallSite(Local st, Label joined) {}
 
@@ -21162,8 +21478,8 @@ final class Codegen {
   }
 
   /**
-   * Wave 33F Pillar 2: materialize the heap {@code Pap} for an elided
-   * action inside the cold {@code !tryEnterDirect} fallback arm, replaying
+   * Wave 33G: materialize the heap {@code Pap} for an elided action inside
+   * the cold {@code !tryEnterApplyDirect} fallback arm, replaying
    * the phase-1 construction (flat {@code Pap.of*} overloads for small
    * captures, shared env arrays plus fill and seal otherwise). Runs only
    * when the direct depth is exhausted, so the synchronous fast path stays
@@ -21273,9 +21589,10 @@ final class Codegen {
    * tail continuations pop the frame via {@code Fiber.popFrame} and lower
    * inline with {@code m.inlineReturnOk = false} (zero nested AST
    * duplication), while larger or multi-step continuations invoke {@code
-   * this.b<returnLabel>(f)} inside a {@link ghcjvm.rts.Fiber#tryEnterDirect}
-   * / {@code leaveDirect} bracket (O(1) bytecode, bounded Java stack per
-   * INV-STACK-004/005, C2/Graal-inlined). Falls through when {@code
+   * this.b<returnLabel>(f)} inside a {@link
+   * ghcjvm.rts.Fiber#tryEnterApplyDirect} / {@code leaveDirect} bracket
+   * (O(1) bytecode, bounded Java stack per INV-STACK-004/005,
+   * C2/Graal-inlined). Falls through when {@code
    * tryEnterDirect} declines so the caller returns {@link Abi#RETURN} cleanly
    * to {@code Dispatcher.runInner}.
    */
@@ -21320,9 +21637,13 @@ final class Codegen {
       }
       return;
     }
-    // Wave 32C: same release-before-resume discipline as the direct-call
-    // epilogue above; on a declined tail grant the transfer status returns
-    // with the frame still pushed for the dispatcher.
+    // Wave 33G: same release-before-resume discipline as the direct-call
+    // epilogue above, but under the apply-direct grant (256-deep under fast
+    // gates) so a catch#/mask* return continuation at bracket_ depth 25..64
+    // resumes inline instead of bouncing. On a declined tail grant the
+    // transfer status returns with the frame still pushed for the
+    // dispatcher. Wave32C pins stay green: they check emitDirectReturnEpilogue,
+    // not this method.
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(ghcjvm_boolean()));
     Label skipDirect = cb.newLabel();

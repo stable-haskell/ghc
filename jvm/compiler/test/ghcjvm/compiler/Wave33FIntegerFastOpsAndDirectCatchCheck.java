@@ -353,7 +353,7 @@ public final class Wave33FIntegerFastOpsAndDirectCatchCheck {
           continue;
         }
         String name = inv.method().name().stringValue();
-        if (name.equals("tryEnterDirect")) {
+        if (name.equals("tryEnterDirect") || name.equals("tryEnterApplyDirect")) {
           armed = true;
         } else if (armed && name.endsWith("$direct")) {
           windows++;

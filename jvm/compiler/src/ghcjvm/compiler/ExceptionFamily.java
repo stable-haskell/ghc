@@ -179,7 +179,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     if (!handler.ref() || handler.local() == null) {
       throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 384);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 512);
 
     int trampoline = ctx.catchHandlerTrampoline();
     int popCatch = ctx.catchPopFrame(op.resultReps());
@@ -344,7 +344,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
       }
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 384);
+    ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 512);
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;
