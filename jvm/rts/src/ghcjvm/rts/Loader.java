@@ -248,6 +248,9 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/CafBootstrap",
       "ghcjvm/rts/LinkerCondyBootstrap",
       "ghcjvm/rts/BigNatOps",
+      // Wave 33F: synchronous evaluated-IS/IP/IN helpers called by the
+      // emitIntegerCallSite medium path (pure Java, no new capabilities).
+      "ghcjvm/rts/IntegerFastOps",
       "ghcjvm/rts/ByteStringPackOps",
       // Wave 23: pure-<init> multi-result return carriers. The outer
       // entry covers exact references; the explicit startsWith rule in

@@ -163,17 +163,26 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    Codegen.Val io = ctx.argVal(op.args().get(0), m);
+    Codegen cg = m.codegen();
+    // Wave 33F: an elided single-use action names no slot, so it is never
+    // resolved with argVal; it is invoked directly at the apply site below.
+    // The handler Pap is always materialized (it rides in the pushed
+    // CatchFrame), so it resolves exactly as before.
+    boolean elidedAction = cg.hasElidedLocalAction(op.args().get(0), m);
+    if (!elidedAction) {
+      Codegen.Val io = ctx.argVal(op.args().get(0), m);
+      if (!io.ref() || io.local() == null) {
+        throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
+      }
+    }
     Codegen.Val handler = ctx.argVal(op.args().get(1), m);
-    if (!io.ref() || io.local() == null || !handler.ref() || handler.local() == null) {
+    if (!handler.ref() || handler.local() == null) {
       throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 384);
 
     int trampoline = ctx.catchHandlerTrampoline();
     int popCatch = ctx.catchPopFrame(op.resultReps());
-
-    Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
@@ -207,7 +216,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
     cb.istore(depthSlot.slot());
-    int stSlot = cg.emitApplyVoidStatus(io.local().slot(), m);
+    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();
@@ -255,18 +264,12 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.ldc(Abi.RAISE);
     cb.ireturn();
     cb.labelBinding(handlerInline);
-    // arg = f.takeR(0) (clears the register: no stale root survives the
-    // handler's incoming lanes); st = Apply.applyRefVoid(f, handler, arg).
-    // The handler closure is reloaded from its own local; both values ride
-    // the operand stack, so no extra local is allocated.
-    cb.aload(1);
-    cb.aload(handler.local().slot());
-    cb.aload(1);
-    cb.ldc(0);
-    cb.invokevirtual(Codegen.CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
-    Codegen.indyApply(cb, "applyRefVoid", Codegen.MT_APPLY_RV, Codegen.BSM_RV);
-    cb.istore(stSlot);
-    cb.iload(stSlot);
+    // Wave 33F: a registered [REF, VOID] handler runs its b<label>$direct
+    // worker with the popped exception; otherwise applyRefVoid applies the
+    // handler Pap. Either way the exception is popped from f.r[0] into a
+    // fresh local first (clearing the register, like the legacy sequence).
+    int handlerStSlot = cg.emitInvokeHandlerRefVoid(op.args().get(1), handler, m);
+    cb.iload(handlerStSlot);
     cb.ldc(Abi.RETURN);
     Label handlerNonReturn = cb.newLabel();
     cb.if_icmpne(handlerNonReturn);
@@ -286,7 +289,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     } else {
       Label bounceRet = cb.newLabel();
       cb.ifeq(bounceRet);
-      cg.finishInlineReturnFrame(retFrame, stSlot, k, m);
+      cg.finishInlineReturnFrame(retFrame, handlerStSlot, k, m);
       cb.labelBinding(bounceRet);
       cb.ldc(Abi.RETURN);
       cb.ireturn();
@@ -294,11 +297,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.labelBinding(handlerNonReturn);
     // CONTINUE/ENTER arm the bounced-handler poll skip, then bounce; any
     // other status (e.g. BLOCK) bounces as-is.
-    cb.iload(stSlot);
+    cb.iload(handlerStSlot);
     cb.ldc(Abi.CONTINUE);
     Label armPoll = cb.newLabel();
     cb.if_icmpeq(armPoll);
-    cb.iload(stSlot);
+    cb.iload(handlerStSlot);
     cb.ldc(Abi.ENTER);
     Label bounceSt = cb.newLabel();
     cb.if_icmpne(bounceSt);
@@ -306,10 +309,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.invokestatic(Codegen.CD_CATCH_FRAME, "armBouncedHandlerPollSkip",
         MethodTypeDesc.of(CD_void, Codegen.CD_FIBER));
-    cb.iload(stSlot);
+    cb.iload(handlerStSlot);
     cb.ireturn();
     cb.labelBinding(bounceSt);
-    cb.iload(stSlot);
+    cb.iload(handlerStSlot);
     cb.ireturn();
     cb.labelBinding(notRaise);
     cb.iload(stSlot);
@@ -331,13 +334,17 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitMask(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx, int newMask)
       throws Codegen.Failure {
-    Codegen.Val action = ctx.argVal(op.args().get(0), m);
-    if (!action.ref() || action.local() == null) {
-      throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
+    Codegen cg = m.codegen();
+    // Wave 33F: an elided single-use action names no slot, so it is never
+    // resolved with argVal; it is invoked directly at the apply site below.
+    boolean elidedAction = cg.hasElidedLocalAction(op.args().get(0), m);
+    if (!elidedAction) {
+      Codegen.Val action = ctx.argVal(op.args().get(0), m);
+      if (!action.ref() || action.local() == null) {
+        throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
+      }
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty(op.op().name()), 384);
-
-    Codegen cg = m.codegen();
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;
@@ -380,7 +387,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // expected top frame restores the mask inline (when pushed) and either
     // tails or resumes the pushed continuation frame; an inner ApplyFrame
     // return or any non-RETURN status keeps the Dispatcher bounce path.
-    int stSlot = cg.emitApplyVoidStatus(action.local().slot(), m);
+    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();

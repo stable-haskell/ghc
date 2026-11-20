@@ -2819,6 +2819,15 @@ final class Codegen {
     boolean inCallSiteFallback = false;
 
     /**
+     * Wave 33F Pillar 2: local closures with an emitted {@code
+     * b<label>$direct} worker, by binder key. Single-use {@code [VOID]}
+     * mask/catch actions register with {@code papLocal == null} (heap
+     * {@code Pap} elided); every other direct-capable fun-value registers
+     * with its allocated {@code Pap} slot.
+     */
+    final Map<String, LocalDirectClosure> localDirectClosures = new HashMap<>();
+
+    /**
      * W12-4: shared block label of the multi-join state machine this method
      * emits, or {@code -1} in ordinary methods. Jumps whose target carries
      * a non-negative {@link Join#state} and whose label equals this field
@@ -2989,6 +2998,30 @@ final class Codegen {
   record Val(Local local, Long word) {
     boolean ref() {
       return local != null && local.ref();
+    }
+  }
+
+  /**
+   * Wave 33F Pillar 2: a local closure binding whose {@code b<label>$direct}
+   * worker was emitted. {@code freeLocals} are the captured free lanes in
+   * {@code $direct} parameter order (words first only at emission; stored
+   * here in the sorted free order shared with the Pap env layout).
+   * {@code formalRef} records, per non-void formal rep in order, whether it
+   * is a reference lane ({@code [VOID]} actions record an empty list, {@code
+   * [REF, VOID]} handlers record {@code [true]}). {@code papLocal} is the
+   * heap {@code Pap} slot, or {@code null} for an elided single-use action
+   * whose {@code Pap} is materialized lazily only in the cold {@code
+   * !tryEnterDirect} fallback arm. {@code arityLeft} and {@code descPretty}
+   * replay the phase-1 Pap construction for that lazy materialization.
+   */
+  record LocalDirectClosure(int label, List<Local> freeLocals, List<Boolean> formalRef,
+      Local papLocal, int arityLeft, String descPretty) {
+    boolean isVoidAction() {
+      return formalRef.isEmpty();
+    }
+
+    boolean isRefVoidHandler() {
+      return formalRef.size() == 1 && formalRef.get(0);
     }
   }
 
@@ -10259,7 +10292,7 @@ final class Codegen {
               ? List.of()
               : optimistic.runtimeGuards();
           boolean runtimeBudgetOk =
-              runtimeGuards.isEmpty() || (!m.inCallSiteFallback && m.next <= 48);
+              runtimeGuards.isEmpty() || (!m.inCallSiteFallback && m.next <= 160);
           boolean needsGuard = !guardDivisors.isEmpty() || !runtimeGuards.isEmpty();
           if (needsGuard && runtimeBudgetOk) {
             // W20-3 guarded division plus Wave 33E runtime WHNF guards: the
@@ -11546,6 +11579,168 @@ final class Codegen {
    */
   private record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free, boolean flat) {}
 
+  /**
+   * Wave 33F Pillar 2: mask/catch action primops whose first argument may
+   * name an elided single-use {@code [VOID]} action.
+   */
+  private static final java.util.Set<String> MASK_CATCH_OPS = java.util.Set.of("catch#",
+      "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#");
+
+  /**
+   * Wave 33F Pillar 2: true iff {@code id} is a single-use {@code [VOID]}
+   * mask/catch action in a non-recursive {@code LetE}: zero occurrences in
+   * the sibling binds, and exactly one occurrence in the body, sitting as
+   * {@code op.args().get(0)} (a {@code VarArg}) of a {@code catch#}/
+   * {@code maskAsyncExceptions#}/{@code maskUninterruptible#}/
+   * {@code unmaskAsyncExceptions#} operation reachable along the spine
+   * (through {@code TickE}, non-recursive {@code LetE} bodies, or
+   * {@code CaseE} scrutinees — real code always scrutinizes these primops —,
+   * never inside a {@code Closure} right-hand side or a case alternative).
+   */
+  private static boolean isSingleUseMaskOrCatchAction(Ident id, java.util.List<Bind> binds,
+      Expr body) {
+    String key = id.key();
+    int self = -1;
+    for (int i = 0; i < binds.size(); i++) {
+      if (binds.get(i).binder().id().key().equals(key)) {
+        self = i;
+        break;
+      }
+    }
+    if (self < 0) {
+      return false;
+    }
+    for (int i = 0; i < binds.size(); i++) {
+      if (i != self && rhsCapturesKey(binds.get(i).rhs(), key)) {
+        return false;
+      }
+    }
+    int[] counts = new int[2];
+    spineUses(id, body, counts);
+    return counts[0] == 1 && counts[1] == 0;
+  }
+
+  private static boolean rhsCapturesKey(Rhs rhs, String key) {
+    if (rhs instanceof Closure cl) {
+      for (Ident fv : cl.free()) {
+        if (fv.key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg va && va.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  private static void spineUses(Ident id, Expr body, int[] counts) {
+    String key = id.key();
+    Expr cur = body;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+        continue;
+      }
+      if (cur instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (rhsCapturesKey(b.rhs(), key)) {
+            counts[1]++;
+            return;
+          }
+        }
+        if (l.rec()) {
+          counts[1] += countAll(id, l.body());
+          return;
+        }
+        cur = l.body();
+        continue;
+      }
+      if (cur instanceof OpE op) {
+        if (MASK_CATCH_OPS.contains(op.op().name()) && !op.args().isEmpty()
+            && op.args().get(0) instanceof VarArg va && va.id().key().equals(key)) {
+          counts[0]++;
+          for (int i = 1; i < op.args().size(); i++) {
+            counts[1] += countArg(id, op.args().get(i));
+          }
+          return;
+        }
+        for (Arg a : op.args()) {
+          counts[1] += countArg(id, a);
+        }
+        return;
+      }
+      if (cur instanceof CaseE c) {
+        // The scrutinee is evaluated exactly once in order, so a mask/catch
+        // use there stays on the spine; anything in an alternative runs
+        // after the primop and needs the materialized Pap, so it
+        // disqualifies.
+        for (Alt a : c.alts()) {
+          counts[1] += countAll(id, a.rhs());
+        }
+        if (counts[1] > 0) {
+          return;
+        }
+        cur = c.scrut();
+        continue;
+      }
+      counts[1] += countAll(id, cur);
+      return;
+    }
+  }
+
+  private static int countArg(Ident id, Arg a) {
+    return a instanceof VarArg va && va.id().key().equals(id.key()) ? 1 : 0;
+  }
+
+  private static int countAll(Ident id, Expr e) {
+    int n = 0;
+    switch (e) {
+      case App app -> {
+        for (Arg a : app.args()) {
+          n += countArg(id, a);
+        }
+      }
+      case LitE ignored -> {}
+      case ConE c -> {
+        for (Arg a : c.args()) {
+          n += countArg(id, a);
+        }
+      }
+      case OpE op -> {
+        for (Arg a : op.args()) {
+          n += countArg(id, a);
+        }
+      }
+      case TickE t -> n += countAll(id, t.body());
+      case CaseE c -> {
+        n += countAll(id, c.scrut());
+        for (Alt alt : c.alts()) {
+          n += countAll(id, alt.rhs());
+        }
+      }
+      case LetE l -> {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            n += countAll(id, cl.body());
+          } else if (b.rhs() instanceof ConRhs cr) {
+            for (Arg a : cr.args()) {
+              n += countArg(id, a);
+            }
+          }
+        }
+        n += countAll(id, l.body());
+      }
+    }
+    return n;
+  }
+
   private List<FunPlan> allocateLocalFunValues(LetE let, Method m) throws Failure {
     List<Bind> funs = new ArrayList<>();
     for (Bind b : let.binds()) {
@@ -11614,12 +11809,60 @@ final class Codegen {
       withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), flat));
     }
     plans = withFree;
+    // Wave 33F Pillar 2: elision set for single-use [VOID] mask/catch
+    // actions (heap Pap omitted; the $direct worker is still emitted
+    // below). Computed from the final free lists before phase-1 runs.
+    java.util.Set<String> elidedDirects = new java.util.HashSet<>();
+    if (!let.rec()) {
+      for (FunPlan p : plans) {
+        if (!(p.bind().rhs() instanceof Closure cl)) {
+          continue;
+        }
+        if (p.free().size() > 8) {
+          continue;
+        }
+        boolean allVoidFormals = true;
+        for (Binder a : cl.args()) {
+          for (Rep rp : a.reps()) {
+            if (!rp.isVoid()) {
+              allVoidFormals = false;
+              break;
+            }
+          }
+          if (!allVoidFormals) {
+            break;
+          }
+        }
+        if (!allVoidFormals) {
+          continue;
+        }
+        if (!isSingleUseMaskOrCatchAction(p.bind().binder().id(), let.binds(), let.body())) {
+          continue;
+        }
+        java.util.List<Rep> freeReps = new java.util.ArrayList<>();
+        for (Ident v : p.free()) {
+          freeReps.add(m.locals.get(v.key()).ref() ? Rep.LIFTED : Rep.INT);
+        }
+        for (Binder a : cl.args()) {
+          freeReps.addAll(a.reps());
+        }
+        int[] el = laneCountsOfReps(freeReps);
+        if (el[0] > 4 || el[1] > 4) {
+          continue;
+        }
+        elidedDirects.add(p.bind().binder().id().key());
+      }
+    }
     // Phase 1 (CG-1): allocate shared env arrays and construct every Pap over
     // those final array references before any free-ref aload of a sibling.
     // Wave 30D: non-recursive small-capture plans build through the flat
     // Pap.of* overloads (no arrays, no seal); recursive groups and wide
     // captures keep unsafeSharingEnv + fill + seal below.
+    // Wave 33F: elided single-use actions skip Pap allocation entirely.
     for (FunPlan p : plans) {
+      if (elidedDirects.contains(p.bind().binder().id().key())) {
+        continue;
+      }
       int nw = 0;
       int nr = 0;
       for (Ident v : p.free()) {
@@ -11754,6 +11997,26 @@ final class Codegen {
         spec.directCapable = true;
         spec.directWords = lanes[0];
         spec.directRefs = lanes[1];
+        // Wave 33F Pillar 2: register the direct worker for mask/catch
+        // invocation. Elided single-use actions keep a null Pap slot (the
+        // Pap is materialized lazily in the cold fallback arm only).
+        List<Local> directFrees = new ArrayList<>(freeList.size());
+        for (Ident v : freeList) {
+          directFrees.add(envLocals.get(v.key()));
+        }
+        List<Boolean> directFormalRef = new ArrayList<>();
+        for (Binder a : formals) {
+          for (Rep rp : a.reps()) {
+            if (!rp.isVoid()) {
+              directFormalRef.add(rp.isRef());
+            }
+          }
+        }
+        Local directPap = elidedDirects.contains(p.bind().binder().id().key()) ? null : p.slot();
+        m.localDirectClosures.put(p.bind().binder().id().key(),
+            new LocalDirectClosure(spec.label, List.copyOf(directFrees),
+                List.copyOf(directFormalRef), directPap, formals.size(),
+                p.bind().binder().id().pretty() + "/pap"));
         spec.body = cb -> guarded(() -> {
           Method fm = new Method(cb, Map.of(), fnsForBody, known);
           // Wave 32D follow-up: cold return subtrees never re-fork.
@@ -11892,6 +12155,18 @@ final class Codegen {
         cb.labelBinding(fm.loopHead);
         expr(cl.body(), new Tail(), fm);
       });
+    }
+    // Wave 33F Pillar 2: elided single-use actions allocated no Pap, so the
+    // env-fill pass must not touch their (uninitialized) slots. Their
+    // $direct bodies were still emitted above.
+    if (!elidedDirects.isEmpty()) {
+      List<FunPlan> kept = new ArrayList<>(plans.size());
+      for (FunPlan p : plans) {
+        if (!elidedDirects.contains(p.bind().binder().id().key())) {
+          kept.add(p);
+        }
+      }
+      return kept;
     }
     return plans;
   }
@@ -14112,7 +14387,7 @@ final class Codegen {
    * path instead: O(1) blocks per level, identical semantics).
    * Small loop nests stay under the node bound and keep every fast path.
    */
-  private static final int CALL_SITE_FORK_MAX_NODES = 64;
+  private static final int CALL_SITE_FORK_MAX_NODES = 256;
 
   /**
    * Transitive node count of {@code e}, saturating past {@code budget}
@@ -14183,6 +14458,27 @@ final class Codegen {
     return n;
   }
 
+  /**
+   * Wave 33F: bound on slow call sites in the enclosing top-level method. A
+   * fork duplicates its continuation suffix, so a long call chain would fan
+   * out quadratically even when every suffix fits {@link
+   * #CALL_SITE_FORK_MAX_NODES} (Wave 32D cold chains measure up to ~50
+   * suffix calls). Non-recursive methods above this bound take the normal
+   * call path at every site (fail-closed, identical semantics): the whole
+   * chain stays slow and compact instead of a fast/slow mix. Self-recursive
+   * methods (loops) are exempt — a forked loop body pays off over its
+   * iterations (Wave 33A wide loop). The bound sits above every hot probe
+   * method (Wave 33F pipelines peak at ~16 calls) while catching 24-deep
+   * swap chains and 48-deep integer chains, keeping Wave 32D cold modules
+   * compact. Per-site suffix mixes would flip the parity-sensitive swap
+   * identity (module-B identity fallback vs inlined involution), so the
+   * decision is deliberately all-or-nothing per method.
+   */
+  private static final int CALL_SITE_FORK_MAX_TOTAL_CALLS = 20;
+
+  /** Wave 33F: memoized slow-call totals by top-level binding key. */
+  private final Map<String, Integer> methodTotalCallCache = new HashMap<>();
+
   private boolean callSiteForkDeclined(Cont k, Method m) {
     if (k instanceof Tail) {
       return false;
@@ -14193,7 +14489,111 @@ final class Codegen {
     // per level and identical semantics (fail-closed).
     return m.inCallSiteFallback
         || blocks.size() > 2048
-        || forkSuffixNodes(k, CALL_SITE_FORK_MAX_NODES) > CALL_SITE_FORK_MAX_NODES;
+        || forkSuffixNodes(k, CALL_SITE_FORK_MAX_NODES) > CALL_SITE_FORK_MAX_NODES
+        || methodTotalCalls(m) > CALL_SITE_FORK_MAX_TOTAL_CALLS;
+  }
+
+  /**
+   * Wave 33F: slow call sites ({@code App} and primop {@code OpE} nodes) in
+   * the enclosing top-level method body, memoized by binding key. Methods
+   * without a resolvable top-level closure (worker/block scopes with no
+   * recorded owner) count zero and keep the existing per-site behavior.
+   */
+  private int methodTotalCalls(Method m) {
+    String key = m.topOwner;
+    if (key == null) {
+      return 0;
+    }
+    Integer known = methodTotalCallCache.get(key);
+    if (known != null) {
+      return known;
+    }
+    int n = 0;
+    if (doc != null && doc.bindings() != null) {
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.rhs() instanceof Closure cl && b.binder().id().key().equals(key)) {
+              if (hasSelfCall(cl.body(), key)) {
+                methodTotalCallCache.put(key, 0);
+                return 0;
+              }
+              n = countBodyCalls(cl.body(), CALL_SITE_FORK_MAX_TOTAL_CALLS);
+            }
+          }
+        }
+      }
+    }
+    methodTotalCallCache.put(key, n);
+    return n;
+  }
+
+  /** Wave 33F: true iff the body applies the binding itself (a loop backedge). */
+  private static boolean hasSelfCall(Expr body, String key) {
+    java.util.ArrayDeque<Expr> work = new java.util.ArrayDeque<>();
+    work.add(body);
+    while (!work.isEmpty()) {
+      Expr cur = work.removeFirst();
+      switch (cur) {
+        case App a -> {
+          if (a.fun().key().equals(key)) {
+            return true;
+          }
+        }
+        case TickE t -> work.add(t.body());
+        case CaseE ce -> {
+          work.add(ce.scrut());
+          for (Alt a : ce.alts()) {
+            work.add(a.rhs());
+          }
+        }
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              work.add(cl.body());
+            }
+          }
+          work.add(l.body());
+        }
+        default -> {}
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 33F: budgeted slow-call count for a whole method body. Nested
+   * {@code Closure} right-hand sides are separate compilation units (their
+   * own workers/methods gate themselves), so only the enclosing body counts.
+   */
+  private static int countBodyCalls(Expr body, int budget) {
+    int n = 0;
+    java.util.ArrayDeque<Expr> work = new java.util.ArrayDeque<>();
+    work.add(body);
+    while (!work.isEmpty()) {
+      Expr cur = work.removeFirst();
+      switch (cur) {
+        case App ignored -> n++;
+        case OpE o -> {
+          if ("primop".equals(o.op().k())) {
+            n++;
+          }
+        }
+        case TickE t -> work.add(t.body());
+        case CaseE ce -> {
+          work.add(ce.scrut());
+          for (Alt a : ce.alts()) {
+            work.add(a.rhs());
+          }
+        }
+        case LetE l -> work.add(l.body());
+        default -> {}
+      }
+      if (n > budget) {
+        return n;
+      }
+    }
+    return n;
   }
 
   /**
@@ -14258,7 +14658,12 @@ final class Codegen {
   }
 
   private void call(List<Val> vals, java.util.function.Consumer<CodeBuilder> target, Cont k, Method m) throws Failure {
-    List<Ident> saved = List.copyOf(freeCont(k, m));
+    // Wave 33F: a zero-width (void/State#) continuation free has no local to
+    // spill; drop it exactly like the let-spill path drops non-locals (see
+    // trySpillLet). The resumed block re-resolves it through returnBlock's
+    // inherited zero-width set.
+    List<Ident> saved = new ArrayList<>(freeCont(k, m));
+    saved.removeIf(v -> m.zeroWidth.contains(v.key()));
     List<Rep> results = valueReps(k);
     int returnLabel = returnBlock(k, saved, results, m);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -14516,7 +14921,30 @@ final class Codegen {
    * bit-identical. The result local joins {@code knownWhnf} and is delivered
    * inline. Fail-closed: any shape surprise returns false and the normal
    * path runs unchanged.
+   *
+   * <p>Wave 33F adds the {@code IntegerFastOps} medium path: when the
+   * document carries {@code IP}/{@code IN} descriptors, an {@code IS} guard
+   * miss jumps to a {@code medium} label (instead of straight to {@code
+   * slow}) which invokes the matching synchronous helper. A helper hit
+   * joins a shared {@code done} label with the inline fast path for a
+   * single {@code deliver}; a helper miss (unevaluated argument, zero
+   * divisor) jumps to {@code slow}. The infallible {@code integerFromWord#}
+   * leg binds no {@code slow} label at all.
    */
+  static final ClassDesc CD_INTEGERFASTOPS = ClassDesc.of("ghcjvm.rts.IntegerFastOps");
+  static final MethodTypeDesc MT_IFAST_BINARY = MethodTypeDesc.of(CD_CON, CD_FIBER, CD_int,
+      CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_PAIR = MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_int,
+      CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_CMP =
+      MethodTypeDesc.of(CD_int, CD_Object, CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_TOWORD = MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_int,
+      CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_UNARY = MethodTypeDesc.of(CD_CON, CD_FIBER, CD_int,
+      CD_Object, CD_INFO, CD_INFO, CD_INFO);
+  static final MethodTypeDesc MT_IFAST_FROMWORD =
+      MethodTypeDesc.of(CD_CON, CD_FIBER, CD_long, CD_INFO, CD_INFO);
+
   private boolean emitIntegerCallSite(Ident f, Admission.Top top, Closure callee, List<Val> vals,
       Cont k, Method m) throws Failure {
     // Wave 32D follow-up: a cold fallback subtree (or a past-cap module)
@@ -14542,7 +14970,7 @@ final class Codegen {
     if (!ImportDirectLowering.isImportBootstrapDoc(doc)) {
       return false;
     }
-    if (m.next > 44) {
+    if (m.next > 256) {
       return false;
     }
     Constructor isCon = null;
@@ -14558,6 +14986,23 @@ final class Codegen {
     if (isCon == null) {
       return false;
     }
+    // Wave 33F: optional IP/IN descriptors for the IntegerFastOps medium
+    // path. Absent in documents without Bignum Integer support; the IS-only
+    // inline path below then keeps its exact legacy shape.
+    Constructor ipCon = null;
+    Constructor inCon = null;
+    for (Constructor c : doc.constructors().values()) {
+      if ("ghc-internal".equals(c.id().unit())
+          && "GHC.Internal.Bignum.Integer".equals(c.id().module())
+          && "d".equals(c.id().ns())) {
+        if ("IP".equals(c.id().name())) {
+          ipCon = c;
+        } else if ("IN".equals(c.id().name())) {
+          inCon = c;
+        }
+      }
+    }
+    boolean hasIPIN = ipCon != null && inCon != null;
     boolean binary = bin >= 0;
     boolean compare = cmp >= 0;
     boolean convert = cnv >= 0;
@@ -14652,6 +15097,22 @@ final class Codegen {
     Local infoIS = m.alloc(true);
     loadConsInfo(isCon.id().unit(), isCon.id().module(), isCon.id().key(), ci, cb);
     cb.astore(infoIS.slot());
+    // Wave 33F: medium-path Infos. The binary/compare/pair/convert/unary
+    // legs need all three; integerFromWord# needs only IP.
+    Local infoIP = null;
+    Local infoIN = null;
+    if (ipCon != null) {
+      int cip = cons.computeIfAbsent(ipCon.id().key(), x -> cons.size());
+      infoIP = m.alloc(true);
+      loadConsInfo(ipCon.id().unit(), ipCon.id().module(), ipCon.id().key(), cip, cb);
+      cb.astore(infoIP.slot());
+    }
+    if (inCon != null) {
+      int cin = cons.computeIfAbsent(inCon.id().key(), x -> cons.size());
+      infoIN = m.alloc(true);
+      loadConsInfo(inCon.id().unit(), inCon.id().module(), inCon.id().key(), cin, cb);
+      cb.astore(infoIN.slot());
+    }
     Local outRef = null;
     Local outWord = null;
     if (binary || unary || frm >= 0 || isPair) {
@@ -14664,8 +15125,18 @@ final class Codegen {
       Local xb = vals.get(1).local();
       Local ta = m.alloc(false);
       Local tb = m.alloc(false);
-      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
-      emitIntegerBoxGuard(cb, xb, infoIS, tb, slow, m);
+      // Wave 33F: an IS guard miss (or an IS-range overflow/zero-divisor
+      // below) runs the IntegerFastOps medium path when IP/IN are present.
+      Label missBC = slow;
+      Label mediumBC = null;
+      Label doneBC = null;
+      if (hasIPIN) {
+        mediumBC = cb.newLabel();
+        doneBC = cb.newLabel();
+        missBC = mediumBC;
+      }
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, missBC, m);
+      emitIntegerBoxGuard(cb, xb, infoIS, tb, missBC, m);
       if (compare) {
         cb.lload(ta.slot());
         cb.lload(tb.slot());
@@ -14693,6 +15164,13 @@ final class Codegen {
         cb.lconst_1();
         cb.lstore(outWord.slot());
         cb.labelBinding(done);
+        if (hasIPIN) {
+          cb.goto_(doneBC);
+          cb.labelBinding(mediumBC);
+          emitIntegerFastCompare(cb, cmp, xa, xb, outWord, infoIS, infoIP, infoIN, slow,
+              doneBC, m);
+          cb.labelBinding(doneBC);
+        }
         deliver(List.of(new Val(outWord, null)), k, m);
       } else {
         Local r = m.alloc(false);
@@ -14722,7 +15200,7 @@ final class Codegen {
           cb.land();
           cb.lconst_0();
           cb.lcmp();
-          cb.iflt(slow);
+          cb.iflt(missBC);
         } else if (bin == IntegerCallSiteIntrinsic.SUB) {
           cb.lload(ta.slot());
           cb.lload(tb.slot());
@@ -14733,7 +15211,7 @@ final class Codegen {
           cb.land();
           cb.lconst_0();
           cb.lcmp();
-          cb.iflt(slow);
+          cb.iflt(missBC);
         } else if (bin == IntegerCallSiteIntrinsic.MUL) {
           cb.lload(ta.slot());
           cb.lload(tb.slot());
@@ -14743,13 +15221,13 @@ final class Codegen {
           cb.ldc(63);
           cb.lshr();
           cb.lcmp();
-          cb.ifne(slow);
+          cb.ifne(missBC);
         } else if (bin == IntegerCallSiteIntrinsic.QUOT || bin == IntegerCallSiteIntrinsic.REM
             || bin == IntegerCallSiteIntrinsic.DIV || bin == IntegerCallSiteIntrinsic.MOD) {
           cb.lload(tb.slot());
           cb.lconst_0();
           cb.lcmp();
-          cb.ifeq(slow);
+          cb.ifeq(missBC);
           cb.lload(ta.slot());
           cb.ldc(Long.MIN_VALUE);
           cb.lcmp();
@@ -14758,7 +15236,7 @@ final class Codegen {
           cb.lload(tb.slot());
           cb.ldc(-1L);
           cb.lcmp();
-          cb.ifeq(slow);
+          cb.ifeq(missBC);
           cb.labelBinding(noOverflow);
           cb.lload(ta.slot());
           cb.lload(tb.slot());
@@ -14776,6 +15254,13 @@ final class Codegen {
           cb.lstore(r.slot());
         }
         emitBoxISCall(cb, r, outRef, infoIS, m);
+        if (hasIPIN) {
+          cb.goto_(doneBC);
+          cb.labelBinding(mediumBC);
+          emitIntegerFastBinary(cb, bin, xa, xb, outRef, infoIS, infoIP, infoIN, slow, doneBC,
+              m);
+          cb.labelBinding(doneBC);
+        }
         m.knownWhnf.add(outRef);
         deliver(List.of(new Val(outRef, null)), k, m);
       }
@@ -14789,12 +15274,22 @@ final class Codegen {
       Local xb = vals.get(1).local();
       Local ta = m.alloc(false);
       Local tb = m.alloc(false);
-      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
-      emitIntegerBoxGuard(cb, xb, infoIS, tb, slow, m);
+      // Wave 33F: IS guard/overflow misses run the IntegerFastOps medium
+      // path when IP/IN are present.
+      Label missPR = slow;
+      Label mediumPR = null;
+      Label donePR = null;
+      if (hasIPIN) {
+        mediumPR = cb.newLabel();
+        donePR = cb.newLabel();
+        missPR = mediumPR;
+      }
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, missPR, m);
+      emitIntegerBoxGuard(cb, xb, infoIS, tb, missPR, m);
       cb.lload(tb.slot());
       cb.lconst_0();
       cb.lcmp();
-      cb.ifeq(slow);
+      cb.ifeq(missPR);
       cb.lload(ta.slot());
       cb.ldc(Long.MIN_VALUE);
       cb.lcmp();
@@ -14803,7 +15298,7 @@ final class Codegen {
       cb.lload(tb.slot());
       cb.ldc(-1L);
       cb.lcmp();
-      cb.ifeq(slow);
+      cb.ifeq(missPR);
       cb.labelBinding(noPairOverflow);
       Local rq = m.alloc(false);
       Local rr = m.alloc(false);
@@ -14832,15 +15327,38 @@ final class Codegen {
       Local outR = m.alloc(true);
       emitBoxISCall(cb, rq, outQ, infoIS, m);
       emitBoxISCall(cb, rr, outR, infoIS, m);
+      if (hasIPIN) {
+        cb.goto_(donePR);
+        cb.labelBinding(mediumPR);
+        emitIntegerFastPair(cb, pair, xa, xb, outQ, outR, infoIS, infoIP, infoIN, slow, donePR,
+            m);
+        cb.labelBinding(donePR);
+      }
       m.knownWhnf.add(outQ);
       m.knownWhnf.add(outR);
       deliver(List.of(new Val(outQ, null), new Val(outR, null)), k, m);
     } else if (convert) {
       Local xa = vals.get(0).local();
       Local ta = m.alloc(false);
-      emitIntegerUnboxedGuard(cb, xa, ta, slow, m);
+      // Wave 33F: the unboxed guard admits exactly tag-1 W1 (see
+      // emitIntegerUnboxedGuard); an IP/IN box misses to the medium path.
+      Label missCV = slow;
+      Label mediumCV = null;
+      Label doneCV = null;
+      if (hasIPIN) {
+        mediumCV = cb.newLabel();
+        doneCV = cb.newLabel();
+        missCV = mediumCV;
+      }
+      emitIntegerUnboxedGuard(cb, xa, ta, missCV, m);
       cb.lload(ta.slot());
       cb.lstore(outWord.slot());
+      if (hasIPIN) {
+        cb.goto_(doneCV);
+        cb.labelBinding(mediumCV);
+        emitIntegerFastToWord(cb, cnv, xa, outWord, infoIS, infoIP, infoIN, slow, doneCV, m);
+        cb.labelBinding(doneCV);
+      }
       deliver(List.of(new Val(outWord, null)), k, m);
     } else if (unary) {
       // Wave 33D: LIFTED -> LIFTED unary family with IS result. Negate and
@@ -14848,7 +15366,17 @@ final class Codegen {
       // to -1/0/1 with no fallback.
       Local xa = vals.get(0).local();
       Local ta = m.alloc(false);
-      emitIntegerBoxGuard(cb, xa, infoIS, ta, slow, m);
+      // Wave 33F: IS guard/overflow misses run the IntegerFastOps medium
+      // path when IP/IN are present.
+      Label missUN = slow;
+      Label mediumUN = null;
+      Label doneUN = null;
+      if (hasIPIN) {
+        mediumUN = cb.newLabel();
+        doneUN = cb.newLabel();
+        missUN = mediumUN;
+      }
+      emitIntegerBoxGuard(cb, xa, infoIS, ta, missUN, m);
       Local r = m.alloc(false);
       if (una == 2) {
         Label neg = cb.newLabel();
@@ -14879,7 +15407,7 @@ final class Codegen {
         cb.lload(ta.slot());
         cb.ldc(Long.MIN_VALUE);
         cb.lcmp();
-        cb.ifeq(slow);
+        cb.ifeq(missUN);
         if (una == 0) {
           cb.lload(ta.slot());
           cb.lneg();
@@ -14902,6 +15430,12 @@ final class Codegen {
         }
       }
       emitBoxISCall(cb, r, outRef, infoIS, m);
+      if (hasIPIN) {
+        cb.goto_(doneUN);
+        cb.labelBinding(mediumUN);
+        emitIntegerFastUnary(cb, una, xa, outRef, infoIS, infoIP, infoIN, slow, doneUN, m);
+        cb.labelBinding(doneUN);
+      }
       m.knownWhnf.add(outRef);
       deliver(List.of(new Val(outRef, null)), k, m);
     } else {
@@ -14914,6 +15448,31 @@ final class Codegen {
         load(arg, cb);
         cb.lstore(r.slot());
         emitBoxISCall(cb, r, outRef, infoIS, m);
+        m.knownWhnf.add(outRef);
+        deliver(List.of(new Val(outRef, null)), k, m);
+        return true;
+      } else if (frm == IntegerCallSiteIntrinsic.FROM_WORD && ipCon != null) {
+        // Wave 33F: infallible construction via IntegerFastOps.evalFromWord
+        // (handles w < 0 as single-limb IP): no slow label is bound, exactly
+        // like the FROM_INT_SHARP leg above.
+        load(arg, cb);
+        cb.lstore(r.slot());
+        Label noNegFW = cb.newLabel();
+        Label doneFW = cb.newLabel();
+        cb.lload(r.slot());
+        cb.lconst_0();
+        cb.lcmp();
+        cb.ifge(noNegFW);
+        cb.aload(1);
+        cb.lload(r.slot());
+        cb.aload(infoIS.slot());
+        cb.aload(infoIP.slot());
+        cb.invokestatic(CD_INTEGERFASTOPS, "evalFromWord", MT_IFAST_FROMWORD);
+        cb.astore(outRef.slot());
+        cb.goto_(doneFW);
+        cb.labelBinding(noNegFW);
+        emitBoxISCall(cb, r, outRef, infoIS, m);
+        cb.labelBinding(doneFW);
         m.knownWhnf.add(outRef);
         deliver(List.of(new Val(outRef, null)), k, m);
         return true;
@@ -14996,7 +15555,7 @@ final class Codegen {
     if (!ImportDirectLowering.isImportBootstrapDoc(doc)) {
       return false;
     }
-    if (m.next > 44) {
+    if (m.next > 256) {
       return false;
     }
     if (top.arity() != 1 || callee.args().size() != 1 || vals.size() != 1) {
@@ -15260,6 +15819,121 @@ final class Codegen {
     cb.aload(infoIS.slot());
     cb.invokestatic(BigNatIntrinsic.CD_BIGNATOPS, "boxIS", BigNatIntrinsic.MT_BOXIS);
     cb.astore(out.slot());
+  }
+
+  /**
+   * Wave 33F: medium-path emitters for {@code emitIntegerCallSite}. Each runs
+   * at a {@code medium} label reached with an empty operand stack from an
+   * {@code IS} guard miss; a helper hit stores the result and jumps to {@code
+   * done}, a helper miss (unevaluated argument, zero divisor, foreign box)
+   * jumps to {@code slow}. Every path leaves an empty stack at its jump.
+   */
+  private void emitIntegerFastBinary(CodeBuilder cb, int bin, Local xa, Local xb, Local out,
+      Local infoIS, Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    cb.aload(1);
+    cb.ldc(bin);
+    cb.aload(xa.slot());
+    cb.aload(xb.slot());
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    cb.invokestatic(CD_INTEGERFASTOPS, "evalBinaryOrNull", MT_IFAST_BINARY);
+    cb.astore(out.slot());
+    cb.aload(out.slot());
+    cb.ifnull(slow);
+    cb.goto_(done);
+  }
+
+  private void emitIntegerFastPair(CodeBuilder cb, int pair, Local xa, Local xb, Local outQ,
+      Local outR, Local infoIS, Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    cb.aload(1);
+    cb.ldc(pair);
+    cb.aload(xa.slot());
+    cb.aload(xb.slot());
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    cb.invokestatic(CD_INTEGERFASTOPS, "evalPairToScratch", MT_IFAST_PAIR);
+    cb.ifeq(slow);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(outQ.slot());
+    cb.aload(1);
+    cb.ldc(1);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(outR.slot());
+    cb.goto_(done);
+  }
+
+  private void emitIntegerFastCompare(CodeBuilder cb, int cmp, Local xa, Local xb, Local outWord,
+      Local infoIS, Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    cb.aload(xa.slot());
+    cb.aload(xb.slot());
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    cb.invokestatic(CD_INTEGERFASTOPS, "evalCompare", MT_IFAST_CMP);
+    Local cr = m.alloc(false);
+    cb.istore(cr.slot());
+    cb.iload(cr.slot());
+    cb.ldc(Integer.MIN_VALUE);
+    cb.if_icmpeq(slow);
+    Label isTrue = cb.newLabel();
+    cb.iload(cr.slot());
+    if (cmp == IntegerCallSiteIntrinsic.CMP_EQ) {
+      cb.ifeq(isTrue);
+    } else if (cmp == IntegerCallSiteIntrinsic.CMP_NE) {
+      cb.ifne(isTrue);
+    } else if (cmp == IntegerCallSiteIntrinsic.CMP_LT) {
+      cb.iflt(isTrue);
+    } else if (cmp == IntegerCallSiteIntrinsic.CMP_LE) {
+      cb.ifle(isTrue);
+    } else if (cmp == IntegerCallSiteIntrinsic.CMP_GT) {
+      cb.ifgt(isTrue);
+    } else {
+      cb.ifge(isTrue);
+    }
+    cb.lconst_0();
+    cb.lstore(outWord.slot());
+    cb.goto_(done);
+    cb.labelBinding(isTrue);
+    cb.lconst_1();
+    cb.lstore(outWord.slot());
+    cb.goto_(done);
+  }
+
+  private void emitIntegerFastToWord(CodeBuilder cb, int cnv, Local xa, Local outWord,
+      Local infoIS, Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    cb.aload(1);
+    cb.ldc(cnv);
+    cb.aload(xa.slot());
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    cb.invokestatic(CD_INTEGERFASTOPS, "evalToWord", MT_IFAST_TOWORD);
+    cb.ifeq(slow);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.ldc(0);
+    cb.laload();
+    cb.lstore(outWord.slot());
+    cb.goto_(done);
+  }
+
+  private void emitIntegerFastUnary(CodeBuilder cb, int una, Local xa, Local out, Local infoIS,
+      Local infoIP, Local infoIN, Label slow, Label done, Method m) {
+    cb.aload(1);
+    cb.ldc(una);
+    cb.aload(xa.slot());
+    cb.aload(infoIS.slot());
+    cb.aload(infoIP.slot());
+    cb.aload(infoIN.slot());
+    cb.invokestatic(CD_INTEGERFASTOPS, "evalUnaryOrNull", MT_IFAST_UNARY);
+    cb.astore(out.slot());
+    cb.aload(out.slot());
+    cb.ifnull(slow);
+    cb.goto_(done);
   }
 
   /**
@@ -20336,6 +21010,262 @@ final class Codegen {
   }
 
   /**
+   * Wave 33F Pillar 2: true when {@code actionArg} names an elided
+   * single-use {@code [VOID]} action (heap {@code Pap} omitted, direct
+   * worker only). Callers must not resolve such an argument with {@code
+   * argVal} (it names no slot); they invoke it with {@link
+   * #emitInvokeActionVoid}.
+   */
+  boolean hasElidedLocalAction(Arg actionArg, Method m) {
+    if (!(actionArg instanceof VarArg va)) {
+      return false;
+    }
+    LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+    return ldc != null && ldc.papLocal() == null;
+  }
+
+  /**
+   * Wave 33F Pillar 2: invoke a {@code [VOID]} mask/catch action. A
+   * registered direct closure runs its {@code b<label>$direct} worker under
+   * a {@code tryEnterDirect}/{@code leaveDirect} bracket ({@code
+   * MAX_DIRECT_DEPTH == 24}; {@code leaveDirect} is skipped when the status
+   * is {@code Abi.BLOCK}, exactly like every other direct-call epilogue).
+   * The cold {@code !tryEnterDirect} arm applies the heap {@code Pap}
+   * (materialized lazily for elided actions) through {@code applyVoid}.
+   * Unregistered arguments keep the existing {@code emitApplyVoidStatus}
+   * path bit-identical.
+   */
+  int emitInvokeActionVoid(Arg actionArg, Method m) throws Failure {
+    if (actionArg instanceof VarArg va) {
+      LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+      if (ldc != null && ldc.isVoidAction()) {
+        DirectCallSite site = emitDirectCallHead(ldc, List.of(), List.of(), m);
+        CodeBuilder cb = m.cb;
+        Local pap = ldc.papLocal() != null ? ldc.papLocal() : emitMaterializeDirectPap(ldc, m);
+        cb.aload(1);
+        cb.aload(pap.slot());
+        indyApply(cb, "applyVoid", MT_APPLY_VOID, BSM_VOID);
+        cb.istore(site.st().slot());
+        cb.labelBinding(site.joined());
+        return site.st().slot();
+      }
+    }
+    Val io = argVal(actionArg, m);
+    if (!io.ref() || io.local() == null) {
+      throw new Failure("mask/catch action expects a reference-lane action local");
+    }
+    return emitApplyVoidStatus(io.local().slot(), m);
+  }
+
+  /**
+   * Wave 33F Pillar 2: invoke a {@code [REF, VOID]} catch handler on the
+   * synchronous inline path. The exception is popped from {@code f.r[0]}
+   * into a fresh reference local first (clearing the register, like the
+   * legacy sequence); a registered direct handler then runs its {@code
+   * b<label>$direct} worker with the captured free lanes plus the
+   * exception, otherwise {@code applyRefVoid} applies the handler {@code
+   * Pap}. The handler {@code Pap} is always materialized (it rides in the
+   * pushed {@code CatchFrame}), so no lazy materialization runs here.
+   */
+  int emitInvokeHandlerRefVoid(Arg handlerArg, Val handlerVal, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    Local exSlot = m.alloc(true);
+    cb.aload(1);
+    cb.ldc(0);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.astore(exSlot.slot());
+    if (handlerArg instanceof VarArg va) {
+      LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+      if (ldc != null && ldc.isRefVoidHandler()) {
+        DirectCallSite site = emitDirectCallHead(ldc, List.of(), List.of(exSlot), m);
+        cb.aload(1);
+        if (handlerVal.local() == null) {
+          throw new Failure("catch# handler expects a reference-lane handler local");
+        }
+        cb.aload(handlerVal.local().slot());
+        cb.aload(exSlot.slot());
+        indyApply(cb, "applyRefVoid", MT_APPLY_RV, BSM_RV);
+        cb.istore(site.st().slot());
+        cb.labelBinding(site.joined());
+        return site.st().slot();
+      }
+    }
+    if (handlerVal.local() == null) {
+      throw new Failure("catch# handler expects a reference-lane handler local");
+    }
+    Local st = m.alloc(false);
+    cb.aload(1);
+    cb.aload(handlerVal.local().slot());
+    cb.aload(exSlot.slot());
+    indyApply(cb, "applyRefVoid", MT_APPLY_RV, BSM_RV);
+    cb.istore(st.slot());
+    return st.slot();
+  }
+
+  /**
+   * Wave 33F Pillar 2: the direct half of a {@code $direct} invocation.
+   * Emits the {@code tryEnterDirect} guard and the worker call with free
+   * word lanes, formal word lanes, free reference lanes, then formal
+   * reference lanes (the {@code $direct} parameter order), stores the
+   * status, releases the grant unless the status is {@code Abi.BLOCK}, jumps
+   * over the cold arm, and binds the cold label. The caller emits the cold
+   * arm next and binds the returned join label.
+   */
+  private record DirectCallSite(Local st, Label joined) {}
+
+  private DirectCallSite emitDirectCallHead(LocalDirectClosure ldc, List<Local> formalWords,
+      List<Local> formalRefs, Method m) {
+    CodeBuilder cb = m.cb;
+    int words = formalWords.size();
+    int refs = formalRefs.size();
+    for (Local fl : ldc.freeLocals()) {
+      if (fl.ref()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    Local st = m.alloc(false);
+    Label cold = cb.newLabel();
+    Label joined = cb.newLabel();
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect", MethodTypeDesc.of(CD_boolean));
+    cb.ifeq(cold);
+    cb.aload(0);
+    cb.aload(1);
+    for (Local fl : ldc.freeLocals()) {
+      if (!fl.ref()) {
+        cb.lload(fl.slot());
+      }
+    }
+    for (Local fw : formalWords) {
+      cb.lload(fw.slot());
+    }
+    for (Local fl : ldc.freeLocals()) {
+      if (fl.ref()) {
+        cb.aload(fl.slot());
+      }
+    }
+    for (Local fr : formalRefs) {
+      cb.aload(fr.slot());
+    }
+    cb.invokevirtual(thisClass, "b" + ldc.label() + "$direct", directMt(words, refs));
+    cb.istore(st.slot());
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpeq(joined);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.goto_(joined);
+    cb.labelBinding(cold);
+    return new DirectCallSite(st, joined);
+  }
+
+  /**
+   * Wave 33F Pillar 2: materialize the heap {@code Pap} for an elided
+   * action inside the cold {@code !tryEnterDirect} fallback arm, replaying
+   * the phase-1 construction (flat {@code Pap.of*} overloads for small
+   * captures, shared env arrays plus fill and seal otherwise). Runs only
+   * when the direct depth is exhausted, so the synchronous fast path stays
+   * allocation-free.
+   */
+  private Local emitMaterializeDirectPap(LocalDirectClosure ldc, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Local> words = new ArrayList<>();
+    List<Local> refs = new ArrayList<>();
+    List<Byte> repTemplate = new ArrayList<>();
+    for (Local fl : ldc.freeLocals()) {
+      (fl.ref() ? refs : words).add(fl);
+      repTemplate.add(fl.ref() ? Abi.REP_REF : Abi.REP_INT);
+    }
+    Local out = m.alloc(true);
+    if (words.size() <= 2 && refs.size() <= 2) {
+      loadPapDescriptor(cb, papDescriptorIndex(ldc.descPretty()));
+      infoLoad(ldc.label()).accept(cb);
+      for (Local w : words) {
+        cb.lload(w.slot());
+      }
+      for (Local r : refs) {
+        cb.aload(r.slot());
+      }
+      String ofName = words.isEmpty() && refs.isEmpty() ? "of0"
+          : "of" + (words.isEmpty() ? "" : "W" + words.size())
+              + (refs.isEmpty() ? "" : "R" + refs.size());
+      List<ClassDesc> ofParams = new ArrayList<>();
+      ofParams.add(CD_INFO);
+      ofParams.add(CD_INFO);
+      for (int i = 0; i < words.size(); i++) {
+        ofParams.add(CD_long);
+      }
+      for (int i = 0; i < refs.size(); i++) {
+        ofParams.add(CD_Object);
+      }
+      if (!ofName.equals("of0")) {
+        loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
+        ofParams.add(CD_byte.arrayType());
+      }
+      ofParams.add(CD_int);
+      cb.ldc(ldc.arityLeft());
+      cb.invokestatic(CD_PAP, ofName, MethodTypeDesc.of(CD_PAP, ofParams.toArray(new ClassDesc[0])));
+      cb.astore(out.slot());
+    } else {
+      loadPapDescriptor(cb, papDescriptorIndex(ldc.descPretty()));
+      infoLoad(ldc.label()).accept(cb);
+      if (words.isEmpty()) {
+        loadEmptyWords(cb);
+      } else {
+        cb.ldc(words.size());
+        cb.newarray(java.lang.classfile.TypeKind.LONG);
+      }
+      if (refs.isEmpty()) {
+        loadEmptyRefs(cb);
+      } else {
+        cb.ldc(refs.size());
+        cb.anewarray(CD_Object);
+      }
+      if (words.isEmpty() && refs.isEmpty()) {
+        loadEmptyReps(cb);
+      } else {
+        loadPapRepTemplate(cb, papRepIndexFor(repTemplate));
+      }
+      cb.ldc(ldc.arityLeft());
+      cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
+      cb.astore(out.slot());
+      Local wordsArr = null;
+      Local refsArr = null;
+      if (!words.isEmpty()) {
+        wordsArr = m.alloc(true);
+        cb.aload(out.slot());
+        cb.checkcast(CD_PAP_N);
+        cb.getfield(CD_PAP_N, "words", CD_long.arrayType());
+        cb.astore(wordsArr.slot());
+      }
+      if (!refs.isEmpty()) {
+        refsArr = m.alloc(true);
+        cb.aload(out.slot());
+        cb.checkcast(CD_PAP_N);
+        cb.getfield(CD_PAP_N, "refs", CD_OBJECT_ARR);
+        cb.astore(refsArr.slot());
+      }
+      for (int i = 0; i < words.size(); i++) {
+        cb.aload(wordsArr.slot());
+        cb.ldc(i);
+        cb.lload(words.get(i).slot());
+        cb.lastore();
+      }
+      for (int i = 0; i < refs.size(); i++) {
+        cb.aload(refsArr.slot());
+        cb.ldc(i);
+        cb.aload(refs.get(i).slot());
+        cb.aastore();
+      }
+      cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
+    }
+    m.knownWhnf.add(out);
+    return out;
+  }
+
+  /**
    * Wave 30G: resumes a non-tail continuation after the guarded action
    * completed synchronously ({@link Abi#RETURN}) and its catch/mask frames
    * were popped inline. Follows the exact ISO-02b two-tier discipline as
@@ -20363,7 +21293,7 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     if (ImmediateContAndTailLowering.immediateReturnCont()
         && m.inlineReturnOk
-        && m.next <= 32
+        && m.next <= 160
         && k instanceof Scrut s
         && s.outer() instanceof Tail
         && ImmediateContAndTailLowering.immediateReturnEligible(
@@ -21539,7 +22469,12 @@ final class Codegen {
     // flush first so neither path loses the straight-line prefix bytes.
     flushAllocCharge(m);
     Cont after = new Scrut(c, outer);
-    List<Ident> saved = List.copyOf(freeCont(after, m));
+    // Wave 33F: a zero-width (void/State#) continuation free has no local to
+    // spill; drop it exactly like the let-spill path drops non-locals (see
+    // trySpillLet). The resumed block re-resolves it through
+    // enterReturnBlock's inherited zero-width set.
+    List<Ident> saved = new ArrayList<>(freeCont(after, m));
+    saved.removeIf(v -> m.zeroWidth.contains(v.key()));
     List<Rep> results = List.of(Rep.LIFTED);
     int returnLabel = enterReturnBlock(c, outer, saved, results, m);
     int[] savedLanes = laneCountsOfIdents(saved, m);
@@ -21659,11 +22594,17 @@ final class Codegen {
   private int enterReturnBlock(CaseE c, Cont outer, List<Ident> saved, List<Rep> results, Method m)
       throws Failure {
     requireNoPlusEscape(saved, m, "enter then case " + c.binder().id().pretty());
+    // Wave 33F: a zero-width (void/State#) continuation free has no value to
+    // spill and no local to restore; drop it exactly like the let-spill path
+    // drops non-locals (see trySpillLet). The resumed block re-resolves such
+    // names through the inherited zero-width set below.
+    List<Ident> live = new ArrayList<>(saved);
+    live.removeIf(v -> m.zeroWidth.contains(v.key()));
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<enter then case " + c.binder().id().pretty() + ">");
     // Wave 32D follow-up: snapshot the cold-subtree flag (see returnBlock).
     spec.inCallSiteFallback = m.inCallSiteFallback;
     int[] resultLanes = laneCountsOfReps(results);
-    int[] savedLanes = laneCountsOfIdents(saved, m);
+    int[] savedLanes = laneCountsOfIdents(live, m);
     spec.wordArgs = resultLanes[0];
     spec.refArgs = resultLanes[1];
     spec.wordSlots = savedLanes[0];
@@ -21680,6 +22621,10 @@ final class Codegen {
       Method rm = new Method(cb, joins, fns, known);
       // Wave 32D follow-up: cold return subtrees never re-fork.
       rm.inCallSiteFallback = spec.inCallSiteFallback;
+      // Wave 33F: the resumed continuation may name zero-width (void/State#)
+      // values dropped from the spill set above; they re-resolve through the
+      // inherited set, mirroring other sub-method scopes.
+      rm.zeroWidth.addAll(m.zeroWidth);
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       cb.aload(1);
@@ -21687,7 +22632,7 @@ final class Codegen {
       cb.pop(); // the return Info itself
       List<Ident> refs = new ArrayList<>();
       List<Ident> words = new ArrayList<>();
-      for (Ident v : saved) {
+      for (Ident v : live) {
         (outerLocals.get(v.key()).ref() ? refs : words).add(v);
       }
       for (int i = refs.size() - 1; i >= 0; i--) {
@@ -21727,7 +22672,7 @@ final class Codegen {
       // parser/lattice case avoids a second spill round-trip. Deeper
       // nesting or a large continuation keeps the legacy false.
       // P1: snapshot enterWhnf taken at enter emission.
-      propagateWhnf(enterWhnf, rm, outerLocals, saved);
+      propagateWhnf(enterWhnf, rm, outerLocals, live);
       rm.allowInlineCase = allowResumeInlineCase(c, outer, m);
       if (rm.allowInlineCase) {
         rm.inlinedCases = 2;
@@ -22438,12 +23383,18 @@ final class Codegen {
   /** A return block for a non-tail call continuing with {@code k}. */
   private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
     requireNoPlusEscape(saved, m, "return to " + describe(k));
+    // Wave 33F: a zero-width (void/State#) continuation free has no value to
+    // spill and no local to restore; drop it exactly like the let-spill path
+    // drops non-locals (see trySpillLet). The resumed block re-resolves such
+    // names through the inherited zero-width set below.
+    List<Ident> live = new ArrayList<>(saved);
+    live.removeIf(v -> m.zeroWidth.contains(v.key()));
     BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
     // Wave 32D follow-up: snapshot the cold-subtree flag synchronously; the
     // deferred body copies it into its child method (never re-forks cold).
     spec.inCallSiteFallback = m.inCallSiteFallback;
     int[] resultLanes = laneCountsOfReps(results);
-    int[] savedLanes = laneCountsOfIdents(saved, m);
+    int[] savedLanes = laneCountsOfIdents(live, m);
     spec.wordArgs = resultLanes[0];
     spec.refArgs = resultLanes[1];
     spec.wordSlots = savedLanes[0];
@@ -22457,7 +23408,7 @@ final class Codegen {
     // restores every saved local plus the call results, and the resume
     // dispatches the continuation inline, so the block is small exactly
     // when the continuation's entire body fits the remaining slots.
-    int returnBase = 2 + 2 * saved.size() + 2 * results.size();
+    int returnBase = 2 + 2 * live.size() + 2 * results.size();
     boolean returnSmallFrame =
         returnBase <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - returnBase) >= 0;
     // P1: snapshot WHNF with the outerLocals copy: the resume restores the
@@ -22467,6 +23418,10 @@ final class Codegen {
       Method rm = new Method(cb, joins, fns, known);
       // Wave 32D follow-up: cold return subtrees never re-fork.
       rm.inCallSiteFallback = spec.inCallSiteFallback;
+      // Wave 33F: the resumed continuation may name zero-width (void/State#)
+      // values dropped from the spill set above; they re-resolve through the
+      // inherited set, mirroring other sub-method scopes.
+      rm.zeroWidth.addAll(m.zeroWidth);
       rm.callerKey = m.callerKey;
       rm.topOwner = m.topOwner;
       rm.smallFrame = returnSmallFrame;
@@ -22475,7 +23430,7 @@ final class Codegen {
       cb.pop(); // the return Info itself
       List<Ident> refs = new ArrayList<>();
       List<Ident> words = new ArrayList<>();
-      for (Ident v : saved) {
+      for (Ident v : live) {
         (outerLocals.get(v.key()).ref() ? refs : words).add(v);
       }
       for (int i = refs.size() - 1; i >= 0; i--) {
@@ -22504,7 +23459,7 @@ final class Codegen {
       // W8-3: restored saved locals carry the same values; keep WHNF status
       // so a proven case resuming here skips its ENTER (Cause C).
       // P1: snapshot returnWhnf taken at call emission.
-      propagateWhnf(returnWhnf, rm, outerLocals, saved);
+      propagateWhnf(returnWhnf, rm, outerLocals, live);
       switch (k) {
         case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), rm);
         case ToBlock tb -> transfer(tb.label(), vals, tb.free(), rm, Abi.CONTINUE);
