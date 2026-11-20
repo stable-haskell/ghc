@@ -4347,6 +4347,19 @@ final class PureWorkerLowering {
      */
     boolean depthProven;
     /**
+     * W34E: remaining covered sibling calls on the current straight-line
+     * spine. The head case handler charges {@code fuelQuantum(k)} once and
+     * sets this to {@code k}; each of the {@code k} dominated sibling sites
+     * below (head included) consumes one unit and skips its own quantum.
+     * Scoped exactly like {@link
+     * #depthProven}: multi-arm forks reset it to zero in every arm and at the
+     * join, and self-tail loop-backs reset it (every iteration pays its own
+     * tick). Only set for non-{@link #useLocalFuel} workers under {@link
+     * #pureRecAmortizeEnabled()}; multi-result workers never set it (their
+     * recursive sites always charge singly and clear it).
+     */
+    int fuelDebt;
+    /**
      * W23: declared multi lanes when emitting a carrier-returning worker
      * ({@code $unboxed} or carrier {@code $pureRec}); null for single-lane
      * workers. Switches the abort dummies to null (the bounce) and selects
@@ -4764,8 +4777,8 @@ final class PureWorkerLowering {
     /** W16-5a: shared abort block: set the flag, return a dummy value. */
     void emitAbort() {
       loadLocal(rec.flag());
-      m.cb.ldc(0);
-      m.cb.ldc(1);
+      m.cb.iconst_0();
+      m.cb.iconst_1();
       m.cb.iastore();
       returnDummy();
     }
@@ -4787,8 +4800,11 @@ final class PureWorkerLowering {
       if (payload.size() != t.params().size()) {
         throw new Codegen.Failure("pure worker: call arity mismatch");
       }
-      fuelQuantum();
       if (t.recursive()) {
+        // W34E: straight-line sibling amortization: a covered call consumes
+        // one prepaid tick instead of emitting its own quantum (the depth
+        // guard below is untouched).
+        fuelSpineSite();
         depthCheck();
         m.cb.aload(0);
         m.cb.aload(1);
@@ -4796,7 +4812,7 @@ final class PureWorkerLowering {
           loadArg(a);
         }
         m.cb.iload(rec.depth().slot());
-        m.cb.ldc(1);
+        m.cb.iconst_1();
         m.cb.isub();
         loadLocal(rec.flag());
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
@@ -4804,6 +4820,7 @@ final class PureWorkerLowering {
         flagPropagate();
         return;
       }
+      fuelQuantum();
       m.cb.aload(0);
       m.cb.aload(1);
       for (Arg a : payload) {
@@ -4910,7 +4927,12 @@ final class PureWorkerLowering {
           m.cb.goto_(tileCont);
           return;
         }
-        fuelQuantum();
+        // W34E: the loop-back consumes one prepaid spine tick when covered
+        // by the head quantum (the next iteration re-enters loopHead with
+        // fuelDebt == 0 and re-emits the whole body); otherwise it charges
+        // singly. Either way it ends any open spine.
+        fuelSpineSite();
+        fuelDebt = 0;
         for (int i = 0; i < tmps.size(); i++) {
           if (invariant.get(i)) {
             continue;
@@ -4921,7 +4943,8 @@ final class PureWorkerLowering {
         m.cb.goto_(loopHead);
         return;
       }
-      fuelQuantum();
+      // W34E: mutual-tail end of a possible spine (never a loop-back).
+      fuelSpineSite();
       depthCheck();
       m.cb.aload(0);
       m.cb.aload(1);
@@ -4929,7 +4952,7 @@ final class PureWorkerLowering {
         loadArg(a);
       }
       m.cb.iload(rec.depth().slot());
-      m.cb.ldc(1);
+      m.cb.iconst_1();
       m.cb.isub();
       loadLocal(rec.flag());
       m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
@@ -4960,6 +4983,19 @@ final class PureWorkerLowering {
      * per-fiber flags below.
      */
     void fuelQuantum() {
+      fuelQuantum(1);
+    }
+
+    /**
+     * W34E: heap-quantum charge of {@code ticks} fiber-fuel ticks with a
+     * single-load fast path. The decrement keeps the loaded value on the
+     * stack across the store ({@code dup2_x1}), so the quantum poll needs no
+     * second {@code getfield f.fuel} reload; the cold refill adds (rather
+     * than overwrites) a fresh quantum, which keeps multi-tick spine charges
+     * exact to the single tick. The activation-local path is unchanged (it
+     * always charges one backedge tick).
+     */
+    void fuelQuantum(int ticks) {
       // W31: activation-local countdown for leaf self-tail workers: two
       // local JVM instructions per backedge, zero heap traffic. P1-6: at
       // local exhaustion the worker first draws min(f.fuel, PURE_QUANTUM)
@@ -5037,14 +5073,20 @@ final class PureWorkerLowering {
         m.cb.labelBinding(cont);
         return;
       }
+      // W34E: single-load decrement: keep the new fuel value on the stack
+      // across the store (dup2_x1), so the quantum poll below needs no
+      // second getfield reload. Multi-tick spine heads pass ticks > 1.
       m.cb.aload(1);
       m.cb.dup();
       m.cb.getfield(CD_FIBER, "fuel", CD_long);
-      m.cb.lconst_1();
+      if (ticks == 1) {
+        m.cb.lconst_1();
+      } else {
+        m.cb.ldc((long) ticks);
+      }
       m.cb.lsub();
+      m.cb.dup2_x1();
       m.cb.putfield(CD_FIBER, "fuel", CD_long);
-      m.cb.aload(1);
-      m.cb.getfield(CD_FIBER, "fuel", CD_long);
       m.cb.lconst_0();
       m.cb.lcmp();
       Label cont = m.cb.newLabel();
@@ -5053,17 +5095,24 @@ final class PureWorkerLowering {
       abortIfSet("deliveringAsync");
       abortIfSet("allocLimitEnabled");
       abortIfSet("yieldToScheduler");
+      // W34E: additive refill: f.fuel += PURE_QUANTUM. A head charge that
+      // crossed the boundary (f.fuel in (k - PURE_QUANTUM, 0] after a k-tick
+      // charge) lands exactly where k single charges would, so amortized
+      // spines keep fuel accounting exact to the single tick.
       m.cb.aload(1);
+      m.cb.dup();
+      m.cb.getfield(CD_FIBER, "fuel", CD_long);
       m.cb.ldc((long) PURE_QUANTUM);
+      m.cb.ladd();
       m.cb.putfield(CD_FIBER, "fuel", CD_long);
       loadLocal(rec.flag());
-      m.cb.ldc(1);
+      m.cb.iconst_1();
       m.cb.iaload();
       m.cb.ldc(PURE_QUANTUM);
       m.cb.iadd();
       m.cb.istore(rec.tmp().slot());
       loadLocal(rec.flag());
-      m.cb.ldc(1);
+      m.cb.iconst_1();
       m.cb.iload(rec.tmp().slot());
       m.cb.iastore();
       m.cb.iload(rec.tmp().slot());
@@ -5322,11 +5371,202 @@ final class PureWorkerLowering {
     void flagPropagate() {
       Label ok = m.cb.newLabel();
       loadLocal(rec.flag());
-      m.cb.ldc(0);
+      m.cb.iconst_0();
       m.cb.iaload();
       m.cb.ifeq(ok);
       returnDummy();
       m.cb.labelBinding(ok);
+    }
+
+    /**
+     * W34E: whether {@code e} is a direct recursive SCC call in the current
+     * worker (mirrors the dispatch in {@link #value}: a zero-arg call naming
+     * a bound local is a load, not a call; anything without a recursive
+     * worker target is not a sibling). Tick wrappers are transparent, exactly
+     * as in {@link #value}/{@link #tail}.
+     */
+    boolean isSibCall(Expr e) {
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (!(e instanceof App app) || rec == null) {
+        return false;
+      }
+      if (app.args().isEmpty() && env.get(app.fun().key()) != null) {
+        return false;
+      }
+      RecTarget t = ctx.recTarget(app.fun().key());
+      return t != null && t.recursive();
+    }
+
+    /**
+     * W34E: whether {@code c} is a single-arm case (one default arm, or one
+     * data arm with no default), mirroring the single-arm fast paths in
+     * {@link #wordCase} and {@link #dataCase}. A single arm keeps the
+     * straight-line spine; anything else forks it.
+     */
+    boolean singleArmCase(CaseE c) {
+      int lits = 0;
+      int datas = 0;
+      boolean dflt = false;
+      for (Alt a : c.alts()) {
+        if ("default".equals(a.c())) {
+          dflt = true;
+        } else if ("lit".equals(a.c())) {
+          lits++;
+        } else if ("data".equals(a.c())) {
+          datas++;
+        } else {
+          return false;
+        }
+      }
+      if (datas > 0) {
+        return datas == 1 && !dflt;
+      }
+      return dflt && lits == 0;
+    }
+
+    /** W34E: the single arm body of a {@link #singleArmCase}. */
+    Expr singleArmBody(CaseE c) {
+      for (Alt a : c.alts()) {
+        if (!"default".equals(a.c()) && !"data".equals(a.c())) {
+          continue;
+        }
+        if ("data".equals(a.c())) {
+          int datas = 0;
+          for (Alt b : c.alts()) {
+            if ("data".equals(b.c())) {
+              datas++;
+            }
+          }
+          if (datas != 1) {
+            continue;
+          }
+        }
+        return a.rhs();
+      }
+      throw new IllegalStateException("pure worker: single-arm case has no arm");
+    }
+
+    /**
+     * W34E: whether {@code e} is a pure straight-line spine step that never
+     * emits its own fuel charge: a constructor allocation, a zero-arg local
+     * load (not a call), or a total word primop. Division and remainder
+     * primops are excluded: they emit an abort guard. Tick wrappers are
+     * transparent, exactly as in {@link #value}/{@link #tail}.
+     */
+    boolean isPureSpineStep(Expr e) {
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (e instanceof ConE) {
+        return true;
+      }
+      if (e instanceof App app) {
+        return app.args().isEmpty() && env.get(app.fun().key()) != null;
+      }
+      if (e instanceof OpE op) {
+        String name = op.op() == null ? null : op.op().name();
+        if (name == null) {
+          return false;
+        }
+        return !name.contains("quot") && !name.contains("rem") && !name.contains("div")
+            && !name.contains("mod");
+      }
+      return false;
+    }
+
+    /**
+     * W34E: number of consecutive recursive sibling calls starting with the
+     * scrutinee of {@code c}, along the unconditional straight-line spine:
+     * the scrutinee call (when direct) plus, through single-arm chains only,
+     * the suffix. A single-arm case over a pure spine step (an interleaved
+     * decrement between sibling calls, as in real GHC {@code $wtak}) passes
+     * the spine through instead of breaking it. Returns 0 when the scrutinee
+     * is neither a direct call nor a pure step through a single arm, so only
+     * genuine spine heads preset a multi-tick charge. Multi-arm cases, lets,
+     * and non-call tails stop the count (conservative: those sites charge
+     * singly). A self-tail loop-back in tail position is counted: it consumes
+     * one prepaid spine tick at the backedge (see {@link #callTail}).
+     */
+    int spineCalls(CaseE c, boolean tail) {
+      if (rec == null) {
+        return 0;
+      }
+      if (isSibCall(c.scrut())) {
+        return singleArmCase(c) ? 1 + spineBody(singleArmBody(c), tail) : 1;
+      }
+      if (singleArmCase(c) && isPureSpineStep(c.scrut())) {
+        return spineBody(singleArmBody(c), tail);
+      }
+      return 0;
+    }
+
+    /**
+     * W34E: suffix of a straight-line spine inside an arm body. A nested case
+     * contributes its own spine when its scrutinee is a direct call or a pure
+     * spine step through a single arm (a nested-case scrutinee is handled by
+     * that case's own handler at emission time, so it is not double-counted
+     * here).
+     */
+    int spineBody(Expr e, boolean tailPos) {
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (rec == null) {
+        return 0;
+      }
+      if (e instanceof CaseE c) {
+        return spineCalls(c, tailPos);
+      }
+      if (e instanceof LetE) {
+        return 0;
+      }
+      if (e instanceof App app) {
+        if (!isSibCall(app)) {
+          return 0;
+        }
+        // W34E: a self-tail loop-back in tail position consumes one prepaid
+        // spine tick at the backedge (the next iteration re-enters loopHead
+        // with fuelDebt == 0), so it counts like any other spine call.
+        return 1;
+      }
+      return 0;
+    }
+
+    /**
+     * W34E: charge the head of a straight-line sibling spine once, covering
+     * the whole spine. Called by the single-lane case handlers before the
+     * scrutinee emits: when the spine holds {@code k >= 2} calls, {@code
+     * fuelQuantum(k)} replaces {@code k} single-tick blocks and the
+     * {@code k} dominated sites below (spine head included) skip theirs (see
+     * {@link #fuelSpineSite}). At most a {@code k - 1} over-charge on an early abort
+     * (monotonic and harmless: the fallback simply sees less fuel), and the
+     * additive refill keeps the completed-spine total exact to the tick.
+     */
+    void fuelSpineHead(CaseE c, boolean tail) {
+      if (rec == null || useLocalFuel || !pureRecAmortizeEnabled() || fuelDebt != 0) {
+        return;
+      }
+      int k = spineCalls(c, tail);
+      if (k >= 2) {
+        fuelQuantum(k);
+        fuelDebt = k;
+      }
+    }
+
+    /**
+     * W34E: emit (or skip) the fuel charge at one recursive call site on a
+     * possible spine. A covered sibling consumes one unit of {@link #fuelDebt}
+     * and skips its quantum; every other recursive call charges one tick.
+     * The depth guard is untouched (it has its own amortization).
+     */
+    void fuelSpineSite() {
+      if (!useLocalFuel && pureRecAmortizeEnabled() && fuelDebt > 0) {
+        fuelDebt--;
+        return;
+      }
+      fuelQuantum(1);
     }
 
     void con(String key, List<Arg> args) throws Codegen.Failure {
@@ -6026,7 +6266,11 @@ final class PureWorkerLowering {
         throw new Codegen.Failure("pure worker: multi call arity mismatch");
       }
       if (rec != null) {
-        fuelQuantum();
+        // W34E: multi workers never open spines: always charge singly and end
+        // any spine a nested single-lane case may have opened (conservative:
+        // later sites charge singly, keeping the total exact).
+        fuelQuantum(1);
+        fuelDebt = 0;
       }
       // The depth guard must run with an empty operand stack: every abort
       // edge merges at the shared bounce block, so a guard fired above
@@ -6265,7 +6509,9 @@ final class PureWorkerLowering {
           storeLocal(tmp);
           tmps.add(tmp);
         }
-        fuelQuantum();
+        // W34E: multi loop-backs always charge singly (see invokeUnboxed).
+        fuelQuantum(1);
+        fuelDebt = 0;
         for (int i = 0; i < tmps.size(); i++) {
           loadLocal(tmps.get(i));
           storeLocal(rec.formals().get(i));
@@ -6758,6 +7004,8 @@ final class PureWorkerLowering {
       // (dcmpl/fcmpl), so NaN matches nothing — exactly like compareLiteral.
       Rep scrutLane = c.altType() != null ? c.altType().rep() : Rep.INT;
       boolean fp = isFloatKind(scrutLane.kind());
+      // W34E: charge a straight-line sibling spine once before its head call.
+      fuelSpineHead(c, tail);
       value(c.scrut());
       Codegen.Local t = tmp(fp ? scrutLane : Rep.INT);
       storeLocal(t);
@@ -6799,9 +7047,15 @@ final class PureWorkerLowering {
       // join keeps the proof only when every arm preserves it.
       boolean afterScrut = depthProven;
       boolean joinProven = true;
+      // W34E: a multi-arm fork ends the fuel spine (each arm takes a
+      // disjoint path, so no single charge can cover them); a lone default
+      // arm keeps the spine. Mirrors the depthProven fork discipline.
+      boolean singleArm = lits.isEmpty();
+      int afterDebt = fuelDebt;
       for (int i = 0; i < lits.size(); i++) {
         m.cb.labelBinding(arms.get(i));
         depthProven = afterScrut;
+        fuelDebt = 0;
         altBody(c, lits.get(i), t, tail);
         joinProven &= depthProven;
         if (!tail) {
@@ -6812,12 +7066,16 @@ final class PureWorkerLowering {
       for (Alt a : c.alts()) {
         if ("default".equals(a.c())) {
           depthProven = afterScrut;
+          fuelDebt = singleArm ? afterDebt : 0;
           altBody(c, a, t, tail);
           joinProven &= depthProven;
           break;
         }
       }
       depthProven = afterScrut && joinProven;
+      if (!singleArm) {
+        fuelDebt = 0;
+      }
       // Tail arms return or loop back, so the join is unreachable on that
       // path; bind it anyway to keep the label table well-formed.
       m.cb.labelBinding(end);
@@ -6851,6 +7109,8 @@ final class PureWorkerLowering {
     }
 
     void dataCase(CaseE c, boolean tail) throws Codegen.Failure {
+      // W34E: charge a straight-line sibling spine once before its head call.
+      fuelSpineHead(c, tail);
       value(c.scrut());
       Codegen.Local t = tmp(Rep.LIFTED);
       storeLocal(t);
@@ -6897,9 +7157,12 @@ final class PureWorkerLowering {
       // discipline as primitive alternatives (see wordCase).
       boolean afterScrutData = depthProven;
       boolean joinProvenData = true;
+      // W34E: a multi-arm fork ends the fuel spine (see wordCase). The
+      // single-data-arm fast path above keeps the spine flowing untouched.
       for (int i = 0; i < datas.size(); i++) {
         m.cb.labelBinding(arms.get(i));
         depthProven = afterScrutData;
+        fuelDebt = 0;
         dataArm(c, t, datas.get(i), tail);
         joinProvenData &= depthProven;
         if (!tail) {
@@ -6909,10 +7172,12 @@ final class PureWorkerLowering {
       m.cb.labelBinding(dfltLabel);
       if (dflt != null) {
         depthProven = afterScrutData;
+        fuelDebt = 0;
         altBody(c, dflt, t, tail);
         joinProvenData &= depthProven;
       }
       depthProven = afterScrutData && joinProvenData;
+      fuelDebt = 0;
       // Tail arms return or loop back; bind the join to keep labels well-formed.
       m.cb.labelBinding(end);
     }
