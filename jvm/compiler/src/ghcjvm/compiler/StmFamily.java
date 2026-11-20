@@ -130,7 +130,7 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!action.ref() || action.local() == null) {
       throw new Codegen.Failure("atomically# expects a reference-lane action local");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 320);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("atomically#"), 384);
     Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
@@ -145,16 +145,17 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    // Wave 29E: record post-push ref depth, then branch on applyVoid status.
-    // A direct RETURN pops the atomically frame inline (commit, reenter, or
-    // park) and either tails or resumes the pushed continuation frame; an
-    // inner ApplyFrame/UnderflowFrame return or any non-RETURN status keeps
-    // the exact Dispatcher bounce path.
+    // Wave 29E / Wave 33I: record post-push ref depth, then invoke the action
+    // directly when it is a registered local [VOID] closure (Pap stays
+    // materialized for AtomicallyFrame retry/conflict re-entry) or through
+    // applyVoid otherwise. A direct RETURN pops the atomically frame inline
+    // (commit, reenter, or park) and either tails or resumes the pushed
+    // continuation frame.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
     cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
     cb.istore(depthSlot.slot());
-    int stSlot = cg.emitApplyVoidStatus(action.local().slot(), m);
+    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();
@@ -210,7 +211,7 @@ public final class StmFamily implements PrimopFamilySpi {
     if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {
       throw new Codegen.Failure("catchRetry# expects reference-lane left and right locals");
     }
-    ClassLimits.requireMethodCode(ctx.ownerPretty("catchRetry#"), 320);
+    ClassLimits.requireMethodCode(ctx.ownerPretty("catchRetry#"), 384);
     Codegen cg = m.codegen();
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
@@ -226,16 +227,14 @@ public final class StmFamily implements PrimopFamilySpi {
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
-    // Wave 29E: record post-push ref depth, then branch on applyVoid status.
-    // A direct RETURN merges the child transaction inline and either tails
-    // or resumes the pushed continuation frame; an inner ApplyFrame/
-    // UnderflowFrame return or any non-RETURN status keeps the exact
-    // Dispatcher bounce path.
+    // Wave 29E / Wave 33I: record post-push ref depth, then invoke left
+    // directly when it is a registered local [VOID] closure or through
+    // applyVoid otherwise.
     Codegen.Local depthSlot = m.alloc(false);
     cb.aload(1);
     cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
     cb.istore(depthSlot.slot());
-    int stSlot = cg.emitApplyVoidStatus(left.local().slot(), m);
+    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();

@@ -198,6 +198,50 @@ public final class TVar {
   }
 
   /**
+   * Wave 33I: single-capability zero-allocation snapshot append into
+   * {@code txn}'s next inline slot. Valid only while
+   * {@link RtsSwitchPoints#isSingleCapability()} holds and the caller runs on
+   * the single mounted capability thread (zero concurrent writers can
+   * interleave between reading {@code value} and {@code version}, eliminating
+   * the 3-read acquire-triple loop).
+   */
+  void appendSnapshotIntoSingleCap(StmTxn txn) {
+    txn.appendSlotFast(this, version, value);
+  }
+
+  /** Wave 33I: plain version read for the single-capability inline commit fast path. */
+  long versionPlain() {
+    return version;
+  }
+
+  /**
+   * Wave 33I: single-capability unwatched/watched commit write without
+   * acquiring {@link #commitLock}. Valid only while
+   * {@link RtsSwitchPoints#isSingleCapability()} holds on the single mounted
+   * capability thread and {@code trace == NO_TRACE}. Still publishes via
+   * {@code VALUE.setRelease} and {@code VERSION.setRelease} so any future
+   * capability started after a {@code SP_SINGLE_CAPABILITY} safepoint
+   * invalidation observes every committed write in release order.
+   */
+  boolean applyWriteSingleCap(long expectedVersion, Object newValue, List<Watch> deferred) {
+    if (version != expectedVersion) {
+      return false;
+    }
+    VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
+    if (watcherCount == 0) {
+      return true;
+    }
+    synchronized (RtsLock.LOCK) {
+      while (!watchers.isEmpty()) {
+        deferred.add(watchers.pollFirst());
+      }
+      watcherCount = 0;
+    }
+    return true;
+  }
+
+  /**
    * W29F: true when at least one retry watcher is registered. Lock-free
    * volatile read; callers that hold this TVar's {@link #commitLock} observe a
    * stable answer for insertions (every production insertion holds that same

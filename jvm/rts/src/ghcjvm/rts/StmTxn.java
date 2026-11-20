@@ -139,6 +139,16 @@ public final class StmTxn {
   private boolean retryRequested;
   /** Inconsistent nested observations condemn this transaction and its ancestors. */
   private boolean condemned;
+  /**
+   * Wave 33I: true when acquired on a mounted single-capability fiber with
+   * {@code trace == NO_TRACE} while {@link RtsSwitchPoints#isSingleCapability()}
+   * held. Every fast-path read/commit re-checks {@code isSingleCapability()}
+   * (constant-folded to zero instructions while valid; safepoint-invalidated
+   * before any 2nd capability, bound thread, or foreign upcall enters RTS),
+   * and direct Java tests with {@code fiber == null || fiber.mountedCap == null}
+   * always keep {@code false} and stay on the full locked path.
+   */
+  private boolean singleCapMounted;
   private static final AtomicLong NEXT_TOKEN = new AtomicLong(1L);
 
   public StmTxn(List<String> trace) {
@@ -163,13 +173,18 @@ public final class StmTxn {
    * survives capability migration.
    */
   public static StmTxn acquire(Fiber fiber, List<String> trace) {
+    boolean singleCap = fiber != null && fiber.mountedCap != null
+        && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability();
     StmTxn t = fiber.stmTxnCache;
     if (t != null) {
       fiber.stmTxnCache = null;
       t.reset(trace);
+      t.singleCapMounted = singleCap;
       return t;
     }
-    return new StmTxn(trace);
+    StmTxn fresh = new StmTxn(trace);
+    fresh.singleCapMounted = singleCap;
+    return fresh;
   }
 
   /**
@@ -347,9 +362,13 @@ public final class StmTxn {
         return (writeMask & (1 << i)) != 0 ? writeAt(i) : snapValAt(i);
       }
       if (inlineSize < INLINE_CAP) {
-        // W29F: zero-allocation snapshot straight into the primitive slots.
+        // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
         int j = inlineSize;
-        tv.appendSnapshotInto(this);
+        if (singleCapMounted && RtsSwitchPoints.isSingleCapability()) {
+          tv.appendSnapshotIntoSingleCap(this);
+        } else {
+          tv.appendSnapshotInto(this);
+        }
         note("stm-read");
         return snapValAt(j);
       }
@@ -690,9 +709,13 @@ public final class StmTxn {
         return;
       }
       if (inlineSize < INLINE_CAP) {
-        // W29F: zero-allocation snapshot straight into the primitive slots.
+        // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
         int j = inlineSize;
-        tv.appendSnapshotInto(this);
+        if (singleCapMounted && RtsSwitchPoints.isSingleCapability()) {
+          tv.appendSnapshotIntoSingleCap(this);
+        } else {
+          tv.appendSnapshotInto(this);
+        }
         setWriteAt(j, value);
         return;
       }
@@ -1244,11 +1267,14 @@ public final class StmTxn {
    * when the drain is non-empty.
    */
   private Outcome finishInline(Fiber fiber) {
+    int n = inlineSize;
+    if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability()) {
+      return finishInlineSingleCap(n);
+    }
     TVar a = null;
     TVar b = null;
     TVar c = null;
     TVar d = null;
-    int n = inlineSize;
     if (n > 0) {
       a = t0;
     }
@@ -1306,19 +1332,37 @@ public final class StmTxn {
         note("stm-abort");
         return Outcome.ABORTED;
       }
-      for (int i = 0; i < n; i++) {
-        TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
-        if (!hasWrite(tv)) {
-          continue;
+      if (trace == NO_TRACE) {
+        // Wave 33I: all n commit locks are already held; iterate inline slots
+        // 0..n-1 directly by writeMask instead of 3x indexOf scans per TVar.
+        int wm = writeMask;
+        for (int i = 0; i < n; i++) {
+          if ((wm & (1 << i)) == 0) {
+            continue;
+          }
+          TVar tv = keyAt(i);
+          if (deferred == null && tv.hasWatchers()) {
+            deferred = new ArrayList<>(Integer.bitCount(wm));
+          }
+          if (!tv.applyWriteLocked(snapVerAt(i), writeAt(i), deferred)) {
+            return Outcome.ABORTED;
+          }
         }
-        // W29F: primitive version read — no Snapshot materialization.
-        long expect = snapshotVersionOf(tv);
-        if (deferred == null && tv.hasWatchers()) {
-          deferred = new ArrayList<>(Integer.bitCount(writeMask));
-        }
-        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-          note("stm-abort");
-          return Outcome.ABORTED;
+      } else {
+        for (int i = 0; i < n; i++) {
+          TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
+          if (!hasWrite(tv)) {
+            continue;
+          }
+          // W29F: primitive version read — no Snapshot materialization.
+          long expect = snapshotVersionOf(tv);
+          if (deferred == null && tv.hasWatchers()) {
+            deferred = new ArrayList<>(Integer.bitCount(writeMask));
+          }
+          if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
+            note("stm-abort");
+            return Outcome.ABORTED;
+          }
         }
       }
       note("stm-commit");
@@ -1332,6 +1376,70 @@ public final class StmTxn {
     // D-028: owner wake posts only after the commit locks are released.
     if (pending != null && !pending.isEmpty()) {
       TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  /**
+   * Wave 33I: lock-free single-capability inline commit for parentless
+   * {@code <= 4}-TVar transactions over {@link #NO_TRACE}. Runs only when
+   * {@code singleCapMounted && RtsSwitchPoints.isSingleCapability()} holds
+   * (single OS thread executing Haskell/STM code; safepoint-invalidated before
+   * any 2nd capability, bound thread, or foreign upcall enters RTS). Eliminates
+   * per-TVar {@code commitLock} acquire/release, {@code lockOrderId} sorting,
+   * and {@code indexOf} linear scans while preserving release-store publication
+   * and D-028 post-commit watcher wakeups.
+   */
+  private Outcome finishInlineSingleCap(int n) {
+    if ((n > 0 && t0.versionPlain() != sv0)
+        || (n > 1 && t1.versionPlain() != sv1)
+        || (n > 2 && t2.versionPlain() != sv2)
+        || (n > 3 && t3.versionPlain() != sv3)) {
+      return Outcome.ABORTED;
+    }
+    int wm = writeMask;
+    if (wm == 0) {
+      return Outcome.COMMITTED;
+    }
+    List<TVar.Watch> deferred = null;
+    if ((wm & 1) != 0) {
+      if (t0.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t0.applyWriteSingleCap(sv0, w0, deferred)) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 2) != 0) {
+      if (deferred == null && t1.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t1.applyWriteSingleCap(sv1, w1, deferred)) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 4) != 0) {
+      if (deferred == null && t2.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t2.applyWriteSingleCap(sv2, w2, deferred)) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 8) != 0) {
+      if (deferred == null && t3.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t3.applyWriteSingleCap(sv3, w3, deferred)) {
+        return Outcome.ABORTED;
+      }
+    }
+    if (deferred != null && !deferred.isEmpty()) {
+      List<MessageWakeup> pending = new ArrayList<>();
+      TVar.collectRetryWakes(deferred, pending);
+      if (!pending.isEmpty()) {
+        TVar.postRetryWakes(pending, trace);
+      }
     }
     return Outcome.COMMITTED;
   }
