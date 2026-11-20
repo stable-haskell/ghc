@@ -212,6 +212,77 @@ public final class JvmDirectSupport {
   }
 
   /**
+   * W34I: single-fiber unbounded probe for {@code $pureRec} workers.
+   * Generated code cannot name {@link RtsSwitchPoints} (it is deliberately
+   * absent from the {@code Loader} allowlist), so workers gate through this
+   * already-allowlisted owner instead. While valid, HotSpot C2 folds the
+   * underlying {@code SwitchPoint} guard to zero instructions.
+   */
+  public static boolean isSingleFiberUnbounded() {
+    return RtsSwitchPoints.isSingleFiberUnboundedFast();
+  }
+
+  /**
+   * W34I: elision gate for the {@code $pureRec} fuel quantum. Returns true
+   * exactly when {@code f} is a scheduled program fiber running under the
+   * single-fiber unbounded speculation, in which case the worker skips the
+   * whole per-head {@code f.fuel} decrement plus the quantum refill: no
+   * heap load/store traffic on the hot path and no 4,096-step abort on the
+   * permanent birth {@code yieldToScheduler} flag. Standalone harness
+   * fibers ({@code new Fiber(...)} is never scheduled) always return false,
+   * so every existing unit test keeps bit-identical fuel accounting and
+   * abort behavior regardless of guard state or test order. A scheduled
+   * fiber observed after the guard has fallen (genuine multi-fiber, timer,
+   * or async-active scheduling) also returns false and takes the legacy
+   * quantum with its abort gates intact.
+   */
+  public static boolean skipPureRecFuel(Fiber f) {
+    return f.scheduled && !f.checking && RtsSwitchPoints.isSingleFiberUnboundedFast();
+  }
+
+  /**
+   * W34I: outlined {@code $pureRec} cold step-budget refill. The worker
+   * keeps the four abort-gate polls and the additive {@code f.fuel}
+   * refill inline (Wave 31 / Wave 34E pin the inline shape: single-load
+   * {@code dup2_x1} decrement, additive {@code ladd} refill, all four
+   * {@code Fiber} gate polls in the worker method); this helper owns the
+   * step-counter accumulation plus the {@code maxSteps} bound so the cold
+   * region shrinks to one static call. Returns true when the worker must
+   * abort to the shared abort block (which runs the explicit-stack
+   * fallback exactly), false to continue.
+   *
+   * <p>The gate rechecks narrow the poll-to-commit race: the worker polls
+   * the transient gates just before the call, and a concurrent async
+   * delivery, limit arming, or scheduler kick landing in between still
+   * aborts outward instead of committing steps past it. The {@code
+   * yieldToScheduler} recheck uses scheduled-fiber fix semantics (the W24
+   * {@code quantumSlowPath} rule): a pending yield aborts only for a
+   * standalone harness fiber (which arms it explicitly to simulate
+   * preemption) or for a scheduled fiber observed after the single-fiber
+   * unbounded guard has fallen. A scheduled fiber's permanent birth flag
+   * alone never aborts here; the production fast path additionally skips
+   * the whole quantum via {@link #skipPureRecFuel}.
+   *
+   * @param f the running fiber (already gate-polled by the worker)
+   * @param flag the worker's abort/step cell; {@code flag[1]} accumulates
+   *     one {@code quantum} per refill
+   * @param quantum steps credited per refill ({@code PURE_QUANTUM})
+   * @param maxSteps total-step bound ({@code PURE_MAX_STEPS})
+   * @return true when the worker must abort, false to continue
+   */
+  public static boolean refillPureRecFuel(Fiber f, int[] flag, int quantum, int maxSteps) {
+    if (f.checking || f.deliveringAsync || AllocationCounterOps.isLimitEnabled(f)) {
+      return true;
+    }
+    if (f.yieldToScheduler && (!f.scheduled || !RtsSwitchPoints.isSingleFiberUnbounded())) {
+      return true;
+    }
+    int next = flag[1] + quantum;
+    flag[1] = next;
+    return next > maxSteps;
+  }
+
+  /**
    * W24b: cold fuel-replenish path for {@code $jvmDirect} workers,
    * outlined so the hot loop keeps only the countdown and the quantum
    * boundary branch. Refills {@code f.fuel} to {@link

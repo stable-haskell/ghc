@@ -4298,6 +4298,18 @@ final class PureWorkerLowering {
 
   /** W16-5a: runtime linkage reachable from generated {@code $pureRec} bodies. */
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  /**
+   * W34I: {@code $pureRec} cold-step refill and elision gate. {@code
+   * JvmDirectSupport} is on the {@code Loader} runtime allowlist, so
+   * generated workers may call these static probes directly.
+   */
+  private static final ClassDesc CD_JVM_DIRECT_SUPPORT =
+      ClassDesc.of("ghcjvm.rts.JvmDirectSupport");
+  private static final ClassDesc CD_INT_ARRAY = ClassDesc.ofDescriptor("[I");
+  private static final MethodTypeDesc MT_REFILL_PURE_REC_FUEL =
+      MethodTypeDesc.of(CD_boolean, CD_FIBER, CD_INT_ARRAY, CD_int, CD_int);
+  private static final MethodTypeDesc MT_SKIP_PURE_REC_FUEL =
+      MethodTypeDesc.of(CD_boolean, CD_FIBER);
   /** W23: pure-{@code <init>} multi-result carriers (see {@code UnboxedRet}). */
   static final ClassDesc CD_UNBOXED_RET = ClassDesc.of("ghcjvm.rts.UnboxedRet");
   private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
@@ -5048,20 +5060,17 @@ final class PureWorkerLowering {
         abortIfSet("deliveringAsync");
         abortIfSet("allocLimitEnabled");
         abortIfSet("yieldToScheduler");
+        // W34I: outlined step-budget refill. The four gate polls stay
+        // inline (Wave 31 / Wave 34E pin them in the worker); the helper
+        // accumulates flag[1] and enforces PURE_MAX_STEPS with identical
+        // int arithmetic, returning true on exhaustion.
+        m.cb.aload(1);
         loadLocal(rec.flag());
-        m.cb.ldc(1);
-        m.cb.iaload();
         m.cb.ldc(PURE_QUANTUM);
-        m.cb.iadd();
-        m.cb.istore(rec.tmp().slot());
-        loadLocal(rec.flag());
-        m.cb.ldc(1);
-        m.cb.iload(rec.tmp().slot());
-        m.cb.iastore();
-        m.cb.iload(rec.tmp().slot());
         m.cb.ldc(PURE_MAX_STEPS);
-        m.cb.isub();
-        m.cb.ifgt(abortLab);
+        m.cb.invokestatic(
+            CD_JVM_DIRECT_SUPPORT, "refillPureRecFuel", MT_REFILL_PURE_REC_FUEL);
+        m.cb.ifne(abortLab);
         if (inTile) {
           tileAbortTaken = true;
         }
@@ -5076,6 +5085,15 @@ final class PureWorkerLowering {
       // W34E: single-load decrement: keep the new fuel value on the stack
       // across the store (dup2_x1), so the quantum poll below needs no
       // second getfield reload. Multi-tick spine heads pass ticks > 1.
+      // W34I: scheduled single-fiber-unbounded runs skip the whole quantum
+      // (zero f.fuel heap traffic, no abort on the permanent birth
+      // yieldToScheduler flag); standalone and fallen-scheduler fibers fall
+      // through to the bit-identical legacy quantum below.
+      Label cont = m.cb.newLabel();
+      m.cb.aload(1);
+      m.cb.invokestatic(
+          CD_JVM_DIRECT_SUPPORT, "skipPureRecFuel", MT_SKIP_PURE_REC_FUEL);
+      m.cb.ifne(cont);
       m.cb.aload(1);
       m.cb.dup();
       m.cb.getfield(CD_FIBER, "fuel", CD_long);
@@ -5089,7 +5107,6 @@ final class PureWorkerLowering {
       m.cb.putfield(CD_FIBER, "fuel", CD_long);
       m.cb.lconst_0();
       m.cb.lcmp();
-      Label cont = m.cb.newLabel();
       m.cb.ifgt(cont);
       abortIfSet("checking");
       abortIfSet("deliveringAsync");
@@ -5105,20 +5122,15 @@ final class PureWorkerLowering {
       m.cb.ldc((long) PURE_QUANTUM);
       m.cb.ladd();
       m.cb.putfield(CD_FIBER, "fuel", CD_long);
+      // W34I: outlined step-budget refill (same helper as the local-fuel
+      // refill above; the additive f.fuel refill stays inline per Wave 34E).
+      m.cb.aload(1);
       loadLocal(rec.flag());
-      m.cb.iconst_1();
-      m.cb.iaload();
       m.cb.ldc(PURE_QUANTUM);
-      m.cb.iadd();
-      m.cb.istore(rec.tmp().slot());
-      loadLocal(rec.flag());
-      m.cb.iconst_1();
-      m.cb.iload(rec.tmp().slot());
-      m.cb.iastore();
-      m.cb.iload(rec.tmp().slot());
       m.cb.ldc(PURE_MAX_STEPS);
-      m.cb.isub();
-      m.cb.ifgt(abortLab);
+      m.cb.invokestatic(
+          CD_JVM_DIRECT_SUPPORT, "refillPureRecFuel", MT_REFILL_PURE_REC_FUEL);
+      m.cb.ifne(abortLab);
       if (inTile) {
         tileAbortTaken = true;
       }
