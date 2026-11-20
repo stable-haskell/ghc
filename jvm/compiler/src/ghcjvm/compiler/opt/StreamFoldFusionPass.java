@@ -4611,10 +4611,15 @@ public final class StreamFoldFusionPass implements JstgPass {
 
   /**
    * W34L: foreign-tile stride (steps per {@code sff_jtile} tile).
-   * Selected by benchmarking {@code ffi-downcall-upcall}; the tile dispatch
-   * below and {@link #FOREIGN_TILE_MAX_SAFE} derive from this single value.
+   * Kept at 32 so 10,000-call foreign loops reach HotSpot's
+   * {@code Tier4MinInvocationThreshold} (600) within 5 warmup iterations
+   * (5 * 312 = 1,560 >= 600); larger strides like 512 (5 * 20 = 100 < 600)
+   * starved C2 Tier-4 promotion under {@code -XX:ActiveProcessorCount=4}
+   * (5-fork darwin-4 check: unsafe-downcall 0.166ms vs 0.409ms,
+   * foreignptr-finalize 0.193ms vs 0.529ms). The tile dispatch below and
+   * {@link #FOREIGN_TILE_MAX_SAFE} derive from this single value.
    */
-  static final long FOREIGN_TILE_STRIDE = 512L;
+  static final long FOREIGN_TILE_STRIDE = 32L;
 
   /**
    * W34L: overflow-free dispatch guard ({@code Long.MAX_VALUE - STRIDE}, so
