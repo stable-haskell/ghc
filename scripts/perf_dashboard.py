@@ -3451,13 +3451,28 @@ th { background: #f3f4f6; }
 .ab-table-wrap { max-width: 1760px; width: 100%; margin: 16px auto;
   overflow-x: auto; }
 table.ab-table { width: 100%; margin: 0 auto; }
-table.ab-table th, table.ab-table td { vertical-align: top; padding: 6px 10px; }
+table.ab-table { max-width: 1120px; table-layout: fixed; }
+table.ab-table col.ab-col-id { width: 14%; }
+table.ab-table col.ab-col-slot { width: 21.5%; }
+table.ab-table th, table.ab-table td { vertical-align: top; padding: 7px 10px;
+  overflow-wrap: anywhere; }
 table.ab-table th.col-left, table.ab-table td.col-left { text-align: left; }
 table.ab-table th.col-center, table.ab-table td.col-center { text-align: center; }
-table.ab-table td.ab-exp { text-align: left; min-width: 175px; }
-table.ab-table td.ab-metric { min-width: 120px; }
-table.ab-table td.ab-reconsider { text-align: left; min-width: 225px; width: 19%; }
-table.ab-table td.ab-notes { text-align: left; min-width: 280px; width: 27%; }
+table.ab-table tbody.ab-entry { border-top: 2px solid #cbd5e1; }
+table.ab-table td.ab-id { text-align: left; background: #f8fafc;
+  border-right: 1px solid #cbd5e1; white-space: nowrap; }
+table.ab-table tbody.ab-entry:nth-of-type(even) td.ab-id { background: #f1f5f9; }
+table.ab-table td.ab-exp { text-align: left; font-weight: 600; background: #fcfcfd; }
+table.ab-table td.ab-commit, table.ab-table td.ab-verdict { background: #fcfcfd; }
+table.ab-table td.ab-metric { text-align: left; background: #ffffff; }
+table.ab-table td.ab-reconsider { text-align: left; background: #fafaf9; color: #374151; }
+table.ab-table td.ab-notes { text-align: left; background: #ffffff; color: #374151; }
+.ab-field-label { display: block; font-size: 0.70rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;
+  margin-bottom: 2px; }
+.ab-inline-label { display: inline; font-size: 0.72rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280;
+  margin-right: 6px; }
 .num { font-variant-numeric: tabular-nums; }
 svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
@@ -4885,18 +4900,26 @@ def render_ab_html(experiments: list[dict]) -> str:
         if crash_badge:
             notes_cell = f"{crash_badge}<br>{notes_cell}"
         rows.append(
-            "<tr>"
-            f"<td class='col-left' style='white-space:nowrap'><code>{xml_escape(str(entry.get('id')))}</code></td>"
-            f"<td class='ab-exp'>{format_inline_html(str(entry.get('label', '')))}</td>"
-            f"<td class='col-center'><code>{xml_escape(str(entry.get('commit')))}</code></td>"
-            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('temurin_warm'))}</td>"
-            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('graal_warm'))}</td>"
-            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('temurin_nofib'))}</td>"
-            f"<td class='num ab-metric'>{_ab_metric_cell_html(entry.get('graal_nofib'))}</td>"
-            f"<td class='col-center'>{_ab_verdict_badge_html(verdict)}</td>"
-            f"<td class='ab-reconsider'>{reconsider_html}</td>"
-            f"<td class='ab-notes'>{notes_cell}</td>"
+            "<tbody class='ab-entry'>"
+            "<tr class='ab-row-head'>"
+            f"<td class='col-left ab-id' rowspan='4'><code>{xml_escape(str(entry.get('id')))}</code></td>"
+            f"<td class='ab-exp' colspan='2'>{format_inline_html(str(entry.get('label', '')))}</td>"
+            f"<td class='col-center ab-commit'><code>{xml_escape(str(entry.get('commit')))}</code></td>"
+            f"<td class='col-center ab-verdict'>{_ab_verdict_badge_html(verdict)}</td>"
             "</tr>"
+            "<tr class='ab-row-metrics'>"
+            f"<td class='num ab-metric'><span class='ab-field-label'>Temurin Warm</span>{_ab_metric_cell_html(entry.get('temurin_warm'))}</td>"
+            f"<td class='num ab-metric'><span class='ab-field-label'>GraalVM Warm</span>{_ab_metric_cell_html(entry.get('graal_warm'))}</td>"
+            f"<td class='num ab-metric'><span class='ab-field-label'>Temurin NoFib</span>{_ab_metric_cell_html(entry.get('temurin_nofib'))}</td>"
+            f"<td class='num ab-metric'><span class='ab-field-label'>GraalVM NoFib</span>{_ab_metric_cell_html(entry.get('graal_nofib'))}</td>"
+            "</tr>"
+            "<tr class='ab-row-reconsider'>"
+            f"<td class='ab-reconsider' colspan='4'><span class='ab-inline-label'>Reconsider when</span>{reconsider_html}</td>"
+            "</tr>"
+            "<tr class='ab-row-notes'>"
+            f"<td class='ab-notes' colspan='4'><span class='ab-inline-label'>Notes</span>{notes_cell}</td>"
+            "</tr>"
+            "</tbody>"
         )
     return (
         "<h2>Isolated &amp; Feature-Toggle A/B Experiments</h2>"
@@ -4917,15 +4940,15 @@ def render_ab_html(experiments: list[dict]) -> str:
         '<span class="swatch" style="background:#b91c1c"></span>'
         "slowdown &gt; +5%</p>"
         '<div class="ab-table-wrap"><table class="ab-table">'
-        "<tr><th class='col-left'>ID</th><th class='col-left'>Experiment</th>"
+        '<colgroup><col class="ab-col-id"><col class="ab-col-slot">'
+        '<col class="ab-col-slot"><col class="ab-col-slot">'
+        '<col class="ab-col-slot"></colgroup>'
+        "<thead><tr>"
+        "<th class='col-left'>ID</th>"
+        "<th class='col-left' colspan='2'>Experiment</th>"
         "<th class='col-center'>Commit</th>"
-        "<th>Temurin Warm (Base -&gt; Exp, Δ%)</th>"
-        "<th>GraalVM Warm (Base -&gt; Exp, Δ%)</th>"
-        "<th>Temurin NoFib (Base -&gt; Exp, Δ%)</th>"
-        "<th>GraalVM NoFib (Base -&gt; Exp, Δ%)</th>"
         "<th class='col-center'>Verdict</th>"
-        "<th class='col-left'>Reconsider when</th>"
-        "<th class='col-left'>Key Cell Deltas / Notes</th></tr>"
+        "</tr></thead>"
         f"{''.join(rows)}</table></div>"
     )
 

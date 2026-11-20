@@ -2358,6 +2358,15 @@ class AbRenderTests(unittest.TestCase):
         self.assertIn(".ab-table-wrap { max-width: 1760px;", html)
         self.assertIn("margin: 16px auto;", html)
         self.assertIn("table.ab-table { width: 100%; margin: 0 auto; }", html)
+        self.assertIn("<tbody class='ab-entry'>", html)
+        self.assertIn("class='col-left ab-id' rowspan='4'", html)
+        self.assertIn("class='ab-exp' colspan='2'", html)
+        self.assertIn("<span class='ab-field-label'>Temurin Warm</span>", html)
+        self.assertIn("<span class='ab-field-label'>GraalVM Warm</span>", html)
+        self.assertIn("<span class='ab-field-label'>Temurin NoFib</span>", html)
+        self.assertIn("<span class='ab-field-label'>GraalVM NoFib</span>", html)
+        self.assertIn("class='ab-reconsider' colspan='4'", html)
+        self.assertIn("class='ab-notes' colspan='4'", html)
 
         # 3. CLI --ab-reconsider-when round-trips and survives subsequent
         #    re-ingest when --ab-reconsider-when is omitted; non-string fails.
