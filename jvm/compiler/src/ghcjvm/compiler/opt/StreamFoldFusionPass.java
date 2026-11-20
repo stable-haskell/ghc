@@ -27,6 +27,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
@@ -120,6 +121,17 @@ public final class StreamFoldFusionPass implements JstgPass {
   /** W28F: closed workers floated while rewriting one top-level binding. */
   private final List<Bind> pendingTop = new ArrayList<>();
 
+  /** W34D: set when bounded-coinductive-sieve synthesizes GHC's (##) / Unit#. */
+  private boolean needUnitCon;
+
+  private static final Ident SYNTH_UNIT_CON_ID = new Ident(
+      "{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"(##)\",\"ns\":\"d\",\"unit\":\"ghc-internal\"}",
+      "constructor", "ghc-internal", "GHC.Internal.Types", "d", "(##)", null, -1);
+
+  private static final Ident SYNTH_UNIT_TYCON_ID = new Ident(
+      "{\"entity\":\"tycon\",\"module\":\"GHC.Internal.Types\",\"name\":\"Unit#\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}",
+      "tycon", "ghc-internal", "GHC.Internal.Types", "t", "Unit#", null, -1);
+
   @Override
   public String name() {
     return NAME;
@@ -129,6 +141,7 @@ public final class StreamFoldFusionPass implements JstgPass {
   public Doc apply(OptCtx ctx, Doc doc) {
     freshSeq = 0;
     pendingTop.clear();
+    needUnitCon = false;
     Map<String, Constructor> ctors = doc.constructors() == null
         ? Map.of() : doc.constructors();
     Map<String, ghcjvm.compiler.Jstg.External> exts = doc.externals() == null
@@ -142,12 +155,24 @@ public final class StreamFoldFusionPass implements JstgPass {
         }
       }
     }
+    // W34D: sibling top-level closures for the bounded-coinductive-sieve
+    // match (gen/sieve/filter workers live in sibling bindings).
+    Map<String, Closure> topClosures = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl) {
+            topClosures.put(b.binder().id().key(), cl);
+          }
+        }
+      }
+    }
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b, ctors, exts, topKeys, doc));
+          binds.add(rewriteTopBind(ctx, b, ctors, exts, topKeys, doc, topClosures));
         }
         items.add(new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
@@ -162,16 +187,37 @@ public final class StreamFoldFusionPass implements JstgPass {
           ((Closure) b.rhs()).body(), b.binder().id().key(), new HashSet<>());
       items.add(new BindGroup(selfRec, List.of(b)));
     }
+    Map<String, Constructor> outCtors = doc.constructors();
+    Map<String, TyConEntry> outTycons = doc.tycons();
+    if (needUnitCon) {
+      Map<String, Constructor> mc = new LinkedHashMap<>(outCtors == null ? Map.of() : outCtors);
+      mc.putIfAbsent(SYNTH_UNIT_CON_ID.key(),
+          new Constructor(SYNTH_UNIT_CON_ID, SYNTH_UNIT_TYCON_ID, 1, 0, null, "tuple"));
+      outCtors = Map.copyOf(mc);
+      Map<String, TyConEntry> mt = new LinkedHashMap<>(outTycons == null ? Map.of() : outTycons);
+      mt.putIfAbsent(SYNTH_UNIT_TYCON_ID.key(),
+          new TyConEntry(SYNTH_UNIT_TYCON_ID, List.of(SYNTH_UNIT_CON_ID), List.of(1)));
+      outTycons = Map.copyOf(mt);
+    }
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
-        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+        outCtors, outTycons, doc.externals(), doc.iface());
   }
 
   private Bind rewriteTopBind(OptCtx ctx, Bind b, Map<String, Constructor> ctors,
-      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys, Doc doc) {
+      Map<String, ghcjvm.compiler.Jstg.External> exts, Set<String> topKeys, Doc doc,
+      Map<String, Closure> topClosures) {
     if (!(b.rhs() instanceof Closure c)) {
       return b;
     }
     Expr body = rewriteExpr(ctx, c.body(), ctors, exts, topKeys, doc);
+    // W34D: bounded co-inductive sieve (enumFrom + sieve + take + foldl')
+    // fuses to one 6-arg $jvmDirect worker BEFORE outlineJoinLoops outlines
+    // the local $s$wgo1 join-exiting fold loop.
+    Expr sieveFused = tryFuseBoundedCoinductiveSieve(ctx, c, body, ctors, exts,
+        topClosures, topKeys, doc);
+    if (sieveFused != body) {
+      body = sieveFused;
+    }
     // W28F-2: fuse inlined foldl'-over-show loops after the structural
     // rewrites above (disjoint shapes; nested/pair return null here).
     Expr showFused = fuseShowFold(ctx, c, body, topKeys, doc, pendingTop);
@@ -10295,5 +10341,1488 @@ public final class StreamFoldFusionPass implements JstgPass {
     Binder fb = new Binder(strictFresh(proto.id().name(), taken), proto.reps(), false);
     sub.put(proto.id().key(), fb.id());
     return fb;
+  }
+
+  // ------------------------------------------- W34D bounded sieve fusion
+  //
+  // Bounded co-inductive stream self-filter (`sieve`) fusion: an
+  // `enumFrom`-style generator (`genFn(x#)`, step >= 1, MAX == Long.MAX_VALUE)
+  // piped through a recursive `sieveFn` (remInt#-based filter) and consumed
+  // by a strict `foldGo(acc#, rem#, list)` loop rewrites the tail `foldGo`
+  // call into runtime guards (`lo# >= 1`, `1 <= count# <= 65536`) around a
+  // 6-argument top-level self-recursive worker (`sff_sieve`, floated via
+  // `pendingTop`, later `$jvmDirect`-lowered). The worker stores accepted
+  // candidates in a fresh `newByteArray#` buffer via `writeIntArray#` and
+  // re-tests candidates via `readIntArray#` + `remInt#`. Guards fail closed
+  // to the verbatim original call, so `lo# < 1`, `count# <= 0`,
+  // `count# > 65536`, double-used sieve lists, and any shape mismatch keep
+  // 100% identical behavior. `lo# >= 1` + `step# >= 1` proves every stored
+  // `p#` is `>= 1`, so `divZeroError`/`-1#` paths are unreachable on the
+  // fast path.
+
+  /** W34D: validated enumFrom-style generator. */
+  private record GenInfo(long step) {}
+
+  /** W34D: validated strict fold worker call site. */
+  private record FoldInfo(String foldKey, String accOpName, Ident exitFun,
+      List<Arg> exitArgs, String boxKey, String boxCcs, List<String> boxTicks) {}
+
+  /** W34D: lexical scope threaded through the sieve search. */
+  private static final class SieveScope {
+    final Closure topCl;
+    final Map<String, Constructor> ctors;
+    final Map<String, External> exts;
+    final Map<String, Closure> topClosures;
+    final Set<String> topKeys;
+    final Doc doc;
+    final Ident iCon;
+    final Ident mkSoloCon;
+    final Ident unitCon;
+    final Ident tokId;
+    final Set<String> taken;
+
+    SieveScope(Closure topCl, Map<String, Constructor> ctors,
+        Map<String, External> exts, Map<String, Closure> topClosures,
+        Set<String> topKeys, Doc doc, Ident iCon, Ident mkSoloCon,
+        Ident unitCon, Ident tokId, Set<String> taken) {
+      this.topCl = topCl;
+      this.ctors = ctors;
+      this.exts = exts;
+      this.topClosures = topClosures;
+      this.topKeys = topKeys;
+      this.doc = doc;
+      this.iCon = iCon;
+      this.mkSoloCon = mkSoloCon;
+      this.unitCon = unitCon;
+      this.tokId = tokId;
+      this.taken = taken;
+    }
+  }
+
+  /** W34D entry: fail-closed search for the sieve site inside one body. */
+  private Expr tryFuseBoundedCoinductiveSieve(OptCtx ctx, Closure topCl, Expr body,
+      Map<String, Constructor> ctors, Map<String, External> exts,
+      Map<String, Closure> topClosures, Set<String> topKeys, Doc doc) {
+    Ident iCon = findConIdent(ctors, "I#");
+    Ident mkSoloCon = findConIdent(ctors, "MkSolo#");
+    Ident foundUnit = findConIdent(ctors, "(##)");
+    Ident unitCon = foundUnit != null ? foundUnit : SYNTH_UNIT_CON_ID;
+    if (iCon == null || mkSoloCon == null) {
+      return body;
+    }
+    Ident realWorldId = findPackExternal(doc, "realWorld#");
+    Ident voidId = findPackExternal(doc, "void#");
+    Ident tokId = realWorldId != null ? realWorldId : voidId;
+    if (tokId == null) {
+      return body;
+    }
+    Set<String> taken = new HashSet<>(topKeys);
+    taken.addAll(topClosures.keySet());
+    if (exts != null) {
+      taken.addAll(exts.keySet());
+    }
+    for (Binder a : topCl.args()) {
+      taken.add(a.id().key());
+    }
+    collectSieveKeys(body, taken);
+    SieveScope s = new SieveScope(topCl, ctors, exts, topClosures, topKeys,
+        doc, iCon, mkSoloCon, unitCon, tokId, taken);
+    Expr res = sieveWalk(ctx, s, body);
+    if (res != body && foundUnit == null) {
+      needUnitCon = true;
+    }
+    return res;
+  }
+
+  /** W34D: collect binder keys so fresh names cannot collide. */
+  private static void collectSieveKeys(Expr e, Set<String> taken) {
+    if (e instanceof App a) {
+      taken.add(a.fun().key());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          taken.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      taken.add(c.binder().id().key());
+      collectSieveKeys(c.scrut(), taken);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          taken.add(b.id().key());
+        }
+        collectSieveKeys(a.rhs(), taken);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        taken.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            taken.add(a.id().key());
+          }
+          collectSieveKeys(cl.body(), taken);
+        }
+      }
+      collectSieveKeys(l.body(), taken);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectSieveKeys(t.body(), taken);
+    }
+  }
+
+  /** W34D: recursive walk; nested LetE closure RHSs are visited too. */
+  private Expr sieveWalk(OptCtx ctx, SieveScope s, Expr e) {
+    if (e instanceof CaseE c) {
+      Expr matched = matchSieveSite(ctx, s, c);
+      if (matched != null) {
+        return matched;
+      }
+      Expr scrut = sieveWalk(ctx, s, c.scrut());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = sieveWalk(ctx, s, a.rhs());
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      if (!changed) {
+        return c;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Expr nb = sieveWalk(ctx, s, cl.body());
+          if (nb != cl.body()) {
+            changed = true;
+            binds.add(new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                cl.free(), cl.args(), nb, cl.typeReps(), cl.deadEnd())));
+          } else {
+            binds.add(b);
+          }
+        } else {
+          binds.add(b);
+        }
+      }
+      Expr nb = sieveWalk(ctx, s, l.body());
+      if (nb != l.body()) {
+        changed = true;
+      }
+      if (!changed) {
+        return l;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), nb);
+    }
+    if (e instanceof TickE t) {
+      Expr nb = sieveWalk(ctx, s, t.body());
+      return nb == t.body() ? t : new TickE(t.tick(), nb);
+    }
+    return e;
+  }
+
+  private static boolean isDefaultAlt(Alt a) {
+    return a != null && "default".equals(a.c());
+  }
+
+  /** W34D: total textual occurrences of {@code key} (null-safe). */
+  private static int countKeyRefs(Expr e, String key) {
+    int[] n = {0};
+    countKeyRefsInto(e, key, n);
+    return n[0];
+  }
+
+  private static void countKeyRefsInto(Expr e, String key, int[] n) {
+    if (e == null || key == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (key.equals(a.fun().key())) {
+        n[0]++;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && key.equals(v.id().key())) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && key.equals(v.id().key())) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && key.equals(v.id().key())) {
+          n[0]++;
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      countKeyRefsInto(c.scrut(), key, n);
+      for (Alt a : c.alts()) {
+        countKeyRefsInto(a.rhs(), key, n);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          countKeyRefsInto(cl.body(), key, n);
+        }
+      }
+      countKeyRefsInto(l.body(), key, n);
+      return;
+    }
+    if (e instanceof TickE t) {
+      countKeyRefsInto(t.body(), key, n);
+    }
+  }
+
+  /** W34D: mint a taken-set-checked fresh local identity. */
+  private Ident sffFresh(String base, SieveScope s) {
+    Ident id = freshLocalId(base, s.taken);
+    s.taken.add(id.key());
+    return id;
+  }
+
+  /** W34D: match the outer gen/sieve/fold nesting; null when it refuses. */
+  private Expr matchSieveSite(OptCtx ctx, SieveScope s, CaseE outer) {
+    if (outer.alts() == null || outer.alts().size() != 1) {
+      return null;
+    }
+    Alt oAlt = outer.alts().get(0);
+    if (!isDefaultAlt(oAlt)) {
+      return null;
+    }
+    if (!(outer.scrut() instanceof App genApp) || genApp.args().size() != 1) {
+      return null;
+    }
+    Closure genCl = s.topClosures.get(genApp.fun().key());
+    if (genCl == null) {
+      return null;
+    }
+    GenInfo gen = matchGenFn(s, genApp.fun().key(), genCl);
+    if (gen == null) {
+      return null;
+    }
+    if (!isLiftedBinder(outer.binder())) {
+      return null;
+    }
+    String s3 = outer.binder().id().key();
+    if (!(oAlt.rhs() instanceof CaseE inner)) {
+      return null;
+    }
+    if (inner.alts() == null || inner.alts().size() != 1) {
+      return null;
+    }
+    Alt iAlt = inner.alts().get(0);
+    if (!isDefaultAlt(iAlt)) {
+      return null;
+    }
+    if (!(inner.scrut() instanceof App sieveApp) || sieveApp.args().size() != 1) {
+      return null;
+    }
+    if (!(sieveApp.args().get(0) instanceof VarArg s3v)
+        || !s3v.id().key().equals(s3)) {
+      return null;
+    }
+    Closure sieveCl = s.topClosures.get(sieveApp.fun().key());
+    if (sieveCl == null) {
+      return null;
+    }
+    if (!matchSieveFn(s, sieveApp.fun().key(), sieveCl)) {
+      return null;
+    }
+    if (!isLiftedBinder(inner.binder())) {
+      return null;
+    }
+    String s4 = inner.binder().id().key();
+    if (countKeyRefs(oAlt.rhs(), s3) != 1) {
+      return null;
+    }
+    if (countKeyRefs(iAlt.rhs(), s4) != 1) {
+      return null;
+    }
+    Expr rewritten = rewriteFoldTail(ctx, s, iAlt.rhs(), s4, gen,
+        genApp.args().get(0));
+    if (rewritten == null || rewritten == iAlt.rhs()) {
+      return null;
+    }
+    CaseE newInner = new CaseE(inner.scrut(), inner.binder(), inner.altType(),
+        List.of(new Alt(iAlt.c(), iAlt.con(), iAlt.lit(), iAlt.binders(), rewritten)));
+    return new CaseE(outer.scrut(), outer.binder(), outer.altType(),
+        List.of(new Alt(oAlt.c(), oAlt.con(), oAlt.lit(), oAlt.binders(), newInner)));
+  }
+
+  /** W34D: validate the enumFrom-style generator closure. */
+  private GenInfo matchGenFn(SieveScope s, String genKey, Closure genCl) {
+    if (genCl.args() == null || genCl.args().size() != 1) {
+      return null;
+    }
+    Binder xB = genCl.args().get(0);
+    if (!isIntBinder(xB)) {
+      return null;
+    }
+    String xKey = xB.id().key();
+    List<Bind> genBinds = new ArrayList<>();
+    Expr genCur = genCl.body();
+    while (genCur instanceof LetE gl && !gl.rec()) {
+      if (gl.binds() != null) {
+        genBinds.addAll(gl.binds());
+      }
+      genCur = gl.body();
+    }
+    if (genBinds.size() != 2) {
+      return null;
+    }
+    if (!(genCur instanceof ConE cons) || cons.args() == null
+        || cons.args().size() != 2) {
+      return null;
+    }
+    if (!":".equals(cons.con().name())) {
+      return null;
+    }
+    Bind satBind = null;
+    Bind headBind = null;
+    for (Bind b : genBinds) {
+      if (b.binder().id().key().equals(argKey(cons.args().get(0)))
+          && b.rhs() instanceof ConRhs cr
+          && "I#".equals(cr.con().name())
+          && cr.args() != null && cr.args().size() == 1
+          && cr.args().get(0) instanceof VarArg xv
+          && xv.id().key().equals(xKey)) {
+        headBind = b;
+      } else if (b.binder().id().key().equals(argKey(cons.args().get(1)))
+          && b.rhs() instanceof Closure) {
+        satBind = b;
+      }
+    }
+    if (satBind == null || headBind == null) {
+      return null;
+    }
+    Closure sat = (Closure) satBind.rhs();
+    if (sat.args() != null && !sat.args().isEmpty()) {
+      return null;
+    }
+    if (!(sat.body() instanceof CaseE sc)) {
+      return null;
+    }
+    if (!(sc.scrut() instanceof App sx) || !sx.fun().key().equals(xKey)
+        || !sx.args().isEmpty()) {
+      return null;
+    }
+    if (!isIntBinder(sc.binder()) || sc.alts() == null || sc.alts().size() != 2) {
+      return null;
+    }
+    Alt maxArm = null;
+    Alt defArm = null;
+    for (Alt a : sc.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null
+          && "9223372036854775807".equals(a.lit().value())) {
+        maxArm = a;
+      } else if (isDefaultAlt(a)) {
+        defArm = a;
+      }
+    }
+    if (maxArm == null || defArm == null) {
+      return null;
+    }
+    if (!(maxArm.rhs() instanceof ConE nil) || nil.args() == null
+        || !nil.args().isEmpty() || !"[]".equals(nil.con().name())) {
+      return null;
+    }
+    if (!(defArm.rhs() instanceof CaseE plus) || !(plus.scrut() instanceof OpE op)
+        || !"+#".equals(op.op().name()) || op.args() == null
+        || op.args().size() != 2) {
+      return null;
+    }
+    if (!(op.args().get(0) instanceof VarArg wv)
+        || !wv.id().key().equals(sc.binder().id().key())) {
+      return null;
+    }
+    long step;
+    if (op.args().get(1) instanceof LitArg sl && sl.lit() != null
+        && "int".equals(sl.lit().type())) {
+      try {
+        step = Long.parseLong(sl.lit().value());
+      } catch (NumberFormatException ex) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    if (step < 1) {
+      return null;
+    }
+    if (!isIntBinder(plus.binder()) || plus.alts() == null
+        || plus.alts().size() != 1 || !isDefaultAlt(plus.alts().get(0))) {
+      return null;
+    }
+    Expr tail = plus.alts().get(0).rhs();
+    if (!(tail instanceof App rec) || !rec.fun().key().equals(genKey)
+        || rec.args() == null || rec.args().size() != 1
+        || !(rec.args().get(0) instanceof VarArg nv)
+        || !nv.id().key().equals(plus.binder().id().key())) {
+      return null;
+    }
+    return new GenInfo(step);
+  }
+
+  private static String argKey(Arg a) {
+    return a instanceof VarArg v ? v.id().key() : null;
+  }
+
+  /** W34D: validate the recursive sieve closure (list filter). */
+  private boolean matchSieveFn(SieveScope s, String sieveKey, Closure sieveCl) {
+    if (sieveCl.args() == null || sieveCl.args().size() != 1) {
+      return false;
+    }
+    Binder dsB = sieveCl.args().get(0);
+    if (!isLiftedBinder(dsB)) {
+      return false;
+    }
+    if (!(sieveCl.body() instanceof CaseE c)) {
+      return false;
+    }
+    if (!(c.scrut() instanceof App ds) || !ds.fun().key().equals(dsB.id().key())
+        || !ds.args().isEmpty()) {
+      return false;
+    }
+    if (c.alts() == null || c.alts().size() != 2) {
+      return false;
+    }
+    Alt nilArm = null;
+    Alt consArm = null;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c()) && a.con() != null
+          && "[]".equals(a.con().name())) {
+        nilArm = a;
+      } else if ("data".equals(a.c()) && a.con() != null
+          && ":".equals(a.con().name())
+          && a.binders() != null && a.binders().size() == 2) {
+        consArm = a;
+      }
+    }
+    if (nilArm == null || consArm == null) {
+      return false;
+    }
+    if (!(nilArm.rhs() instanceof ConE nil) || nil.args() == null
+        || !nil.args().isEmpty() || !"[]".equals(nil.con().name())) {
+      return false;
+    }
+    Binder pB = consArm.binders().get(0);
+    Binder xsB = consArm.binders().get(1);
+    if (!(consArm.rhs() instanceof LetE let) || let.rec()) {
+      return false;
+    }
+    if (let.binds() == null || let.binds().size() != 1) {
+      return false;
+    }
+    Bind satBind = let.binds().get(0);
+    if (!(let.body() instanceof ConE cons) || cons.args() == null
+        || cons.args().size() != 2) {
+      return false;
+    }
+    if (!":".equals(cons.con().name())) {
+      return false;
+    }
+    if (!(cons.args().get(0) instanceof VarArg pv)
+        || !pv.id().key().equals(pB.id().key())) {
+      return false;
+    }
+    if (!(cons.args().get(1) instanceof VarArg sv)
+        || !sv.id().key().equals(satBind.binder().id().key())) {
+      return false;
+    }
+    if (!(satBind.rhs() instanceof Closure sat)) {
+      return false;
+    }
+    if (sat.args() != null && !sat.args().isEmpty()) {
+      return false;
+    }
+    return matchSieveTail(s, sieveKey, sat.body(), pB.id().key(),
+        xsB.id().key());
+  }
+
+  /**
+   * W34D: validate the sieve tail: a filter call on the tail whose result
+   * feeds the recursive sieve call. The filter is either a local
+   * {@code let rec go1(ds1)} or a Pass-1-lifted {@code go1_hot_licm*(p#, ds1)}
+   * top-level closure; both must case {@code remInt#} against {@code lit:0}
+   * with a rejecting arm (recurse, possibly via a local {@code $j} join)
+   * and a keeping arm (a {@code (:)} cons around the recursion).
+   */
+  private boolean matchSieveTail(SieveScope s, String sieveKey, Expr satBody,
+      String pKey, String xsKey) {
+    if (!mentionsKey(satBody, pKey) || !mentionsKey(satBody, xsKey)) {
+      return false;
+    }
+    // Collect local filter closures bound anywhere inside the tail.
+    Map<String, Closure> locals = new LinkedHashMap<>();
+    collectClosures(satBody, locals);
+    // The recursive sieve call must be present (the tail is productive).
+    if (!containsAppKey(satBody, sieveKey)) {
+      return false;
+    }
+    // Candidate 1: a local go1 applied to the tail.
+    for (Map.Entry<String, Closure> e : locals.entrySet()) {
+      Closure cl = e.getValue();
+      if (cl.args() != null && cl.args().size() == 1
+          && isLiftedBinder(cl.args().get(0))
+          && containsFilterCall(satBody, e.getKey(), xsKey)
+          && matchFilterBody(cl.body(), e.getKey(), locals)) {
+        return true;
+      }
+    }
+    // Candidate 2: a Pass-1-lifted go1_hot_licm*(p#, ds1) sibling.
+    for (Map.Entry<String, Closure> e : s.topClosures.entrySet()) {
+      Closure cl = e.getValue();
+      if (cl.args() != null && cl.args().size() == 2
+          && isIntBinder(cl.args().get(0)) && isLiftedBinder(cl.args().get(1))
+          && containsFilterCall(satBody, e.getKey(), xsKey)
+          && matchFilterBody(cl.body(), e.getKey(), locals)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** W34D: whether {@code satBody} applies {@code fun} to the tail. */
+  private static boolean containsFilterCall(Expr e, String fun, String xsKey) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(fun)) {
+        for (Arg arg : a.args()) {
+          if (arg instanceof VarArg v && v.id().key().equals(xsKey)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (containsFilterCall(c.scrut(), fun, xsKey)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsFilterCall(a.rhs(), fun, xsKey)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl
+            && containsFilterCall(cl.body(), fun, xsKey)) {
+          return true;
+        }
+      }
+      return containsFilterCall(l.body(), fun, xsKey);
+    }
+    if (e instanceof TickE t) {
+      return containsFilterCall(t.body(), fun, xsKey);
+    }
+    return false;
+  }
+
+  /** W34D: validate one filter body around a remInt# zero test. */
+  private boolean matchFilterBody(Expr body, String filterKey,
+      Map<String, Closure> locals) {
+    return matchFilterBodySeen(body, filterKey, locals, new HashSet<>());
+  }
+
+  /**
+   * W34D: validate one filter body, following one level of hot-loop
+   * delegation ({@code go1} head-test delegating the tail to a local
+   * {@code go1_hot_licm*} that itself filters). Divisor continuity (the
+   * delegate tests the same {@code p#}) is enforced structurally.
+   */
+  private boolean matchFilterBodySeen(Expr body, String filterKey,
+      Map<String, Closure> locals, Set<String> seen) {
+    CaseE rem = findRemIntCase(body);
+    if (rem == null || rem.alts() == null || rem.alts().size() != 2) {
+      return false;
+    }
+    Alt zeroArm = null;
+    Alt defArm = null;
+    for (Alt a : rem.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null
+          && "0".equals(a.lit().value())) {
+        zeroArm = a;
+      } else if (isDefaultAlt(a)) {
+        defArm = a;
+      }
+    }
+    if (zeroArm == null || defArm == null) {
+      return false;
+    }
+    if (!(rem.scrut() instanceof OpE remOp) || remOp.args() == null) {
+      return false;
+    }
+    Set<String> zT = new HashSet<>();
+    collectAppKeys(zeroArm.rhs(), zT);
+    Set<String> dT = new HashSet<>();
+    collectAppKeys(defArm.rhs(), dT);
+    // Direct recursion: reject arm recurses (directly or via a $j join),
+    // keep arm is a (:) cons around the recursion.
+    boolean zeroDirect = zT.contains(filterKey)
+        || rejectsViaJoin(zeroArm.rhs(), filterKey, locals);
+    if (zeroDirect && dT.contains(filterKey) && containsCons(defArm.rhs())) {
+      return true;
+    }
+    // Delegation: a common local hot loop in both arms that itself filters
+    // with divisor continuity.
+    for (String h : zT) {
+      if (h.equals(filterKey) || !dT.contains(h) || !seen.add(h)) {
+        continue;
+      }
+      Closure hc = locals.get(h);
+      if (hc == null) {
+        continue;
+      }
+      if (!containsCons(defArm.rhs())) {
+        continue;
+      }
+      if (!matchFilterBodySeen(hc.body(), h, locals, seen)) {
+        continue;
+      }
+      if (divisorContinuous(remOp.args(), zeroArm.rhs(), defArm.rhs(), body, hc, h)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W34D: the delegate hot loop must test the same divisor {@code p#} as
+   * the head test: either received through an {@code INT} formal (passed
+   * at a delegation call and used by the delegate's own {@code remInt#}),
+   * or captured (in the delegate's free list and used by its
+   * {@code remInt#}).
+   */
+  private static boolean divisorContinuous(List<Arg> remArgs, Expr zeroRhs,
+      Expr defRhs, Expr fBody, Closure hc, String hKey) {
+    CaseE hRem = findRemIntCase(hc.body());
+    if (hRem == null || !(hRem.scrut() instanceof OpE hOp)
+        || hOp.args() == null) {
+      return false;
+    }
+    // Case binders merely rename the scrutinee value; canonicalize keys
+    // across both bodies so renamings (e.g. `case x of w`) still line up.
+    Map<String, String> alias = new HashMap<>();
+    collectCaseAliases(fBody, alias);
+    collectCaseAliases(hc.body(), alias);
+    Set<String> hDivisorVars = new HashSet<>();
+    for (Arg a : hOp.args()) {
+      if (a instanceof VarArg v) {
+        hDivisorVars.add(canonKey(alias, v.id().key()));
+      }
+    }
+    Set<String> hFree = new HashSet<>();
+    if (hc.free() != null) {
+      for (Ident f : hc.free()) {
+        hFree.add(canonKey(alias, f.key()));
+      }
+    }
+    List<String> hFormalKeys = new ArrayList<>();
+    if (hc.args() != null) {
+      for (Binder b : hc.args()) {
+        hFormalKeys.add(b.id().key());
+      }
+    }
+    List<List<Arg>> calls = new ArrayList<>();
+    collectAppArgs(zeroRhs, hKey, calls);
+    collectAppArgs(defRhs, hKey, calls);
+    for (Arg a : remArgs) {
+      if (!(a instanceof VarArg v)) {
+        continue;
+      }
+      String d = canonKey(alias, v.id().key());
+      // Formal path: passed positionally into an INT formal, used inside.
+      for (List<Arg> actuals : calls) {
+        if (hc.args() == null || actuals.size() != hc.args().size()) {
+          continue;
+        }
+        for (int i = 0; i < actuals.size(); i++) {
+          if (actuals.get(i) instanceof VarArg av
+              && canonKey(alias, av.id().key()).equals(d)
+              && isIntBinder(hc.args().get(i))
+              && hDivisorVars.contains(hFormalKeys.get(i))) {
+            return true;
+          }
+        }
+      }
+      // Capture path: in the delegate's free list and used inside.
+      if (hFree.contains(d) && hDivisorVars.contains(d)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** W34D: union `case v of w` renamings (the binder aliases the value). */
+  private static void collectCaseAliases(Expr e, Map<String, String> parent) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof App v && v.args().isEmpty()) {
+        unionKey(parent, c.binder().id().key(), v.fun().key());
+      }
+      collectCaseAliases(c.scrut(), parent);
+      for (Alt a : c.alts()) {
+        collectCaseAliases(a.rhs(), parent);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectCaseAliases(cl.body(), parent);
+        }
+      }
+      collectCaseAliases(l.body(), parent);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectCaseAliases(t.body(), parent);
+    }
+  }
+
+  private static void unionKey(Map<String, String> parent, String a, String b) {
+    String ra = canonKey(parent, a);
+    String rb = canonKey(parent, b);
+    if (!ra.equals(rb)) {
+      parent.put(ra, rb);
+    }
+  }
+
+  private static String canonKey(Map<String, String> parent, String k) {
+    String cur = k;
+    Set<String> seen = new HashSet<>();
+    while (parent.containsKey(cur) && seen.add(cur)) {
+      cur = parent.get(cur);
+    }
+    return cur;
+  }
+
+  /** W34D: actual argument lists of every call to {@code funKey}. */
+  private static void collectAppArgs(Expr e, String funKey, List<List<Arg>> out) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(funKey)) {
+        out.add(a.args() == null ? List.of() : a.args());
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectAppArgs(c.scrut(), funKey, out);
+      for (Alt a : c.alts()) {
+        collectAppArgs(a.rhs(), funKey, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectAppArgs(cl.body(), funKey, out);
+        }
+      }
+      collectAppArgs(l.body(), funKey, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectAppArgs(t.body(), funKey, out);
+    }
+  }
+
+  /**
+   * W34D: outermost remInt# case at the current filter level
+   * (tower-tolerant). Nested closure bodies are deliberately not searched:
+   * they belong to delegates (hot loops), which the delegation check
+   * validates explicitly with divisor continuity.
+   */
+  private static CaseE findRemIntCase(Expr e) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof OpE op && "remInt#".equals(op.op().name())) {
+        return c;
+      }
+      CaseE found = findRemIntCase(c.scrut());
+      if (found != null) {
+        return found;
+      }
+      for (Alt a : c.alts()) {
+        found = findRemIntCase(a.rhs());
+        if (found != null) {
+          return found;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE l) {
+      return findRemIntCase(l.body());
+    }
+    if (e instanceof TickE t) {
+      return findRemIntCase(t.body());
+    }
+    return null;
+  }
+
+  /** W34D: whether an arm jumps to a local join that recurses. */
+  private static boolean rejectsViaJoin(Expr arm, String filterKey,
+      Map<String, Closure> locals) {
+    Set<String> joins = new HashSet<>();
+    collectAppKeys(arm, joins);
+    for (String j : joins) {
+      Closure cl = locals.get(j);
+      if (cl != null && containsAppKey(cl.body(), filterKey)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void collectAppKeys(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      out.add(a.fun().key());
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectAppKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectAppKeys(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectAppKeys(cl.body(), out);
+        }
+      }
+      collectAppKeys(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectAppKeys(t.body(), out);
+    }
+  }
+
+  private static boolean containsAppKey(Expr e, String key) {
+    Set<String> found = new HashSet<>();
+    collectAppKeys(e, found);
+    return found.contains(key);
+  }
+
+  private static boolean mentionsKey(Expr e, String key) {
+    return countKeyRefs(e, key) > 0;
+  }
+
+  private static void collectClosures(Expr e, Map<String, Closure> out) {
+    if (e instanceof CaseE c) {
+      collectClosures(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectClosures(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          out.putIfAbsent(b.binder().id().key(), cl);
+          collectClosures(cl.body(), out);
+        }
+      }
+      collectClosures(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectClosures(t.body(), out);
+    }
+  }
+
+  private static boolean containsCons(Expr e) {
+    if (e instanceof ConE c) {
+      if (":".equals(c.con().name())) {
+        return true;
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (containsCons(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsCons(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsCons(cl.body())) {
+          return true;
+        }
+      }
+      return containsCons(l.body());
+    }
+    if (e instanceof TickE t) {
+      return containsCons(t.body());
+    }
+    return false;
+  }
+
+  /** W34D: match the strict fold worker and its tail call site. */
+  private FoldInfo matchFoldWorker(SieveScope s, String foldKey, Closure foldCl,
+      List<Bind> chain) {
+    if (foldCl.args() == null || foldCl.args().size() != 3) {
+      return null;
+    }
+    Binder accB = foldCl.args().get(0);
+    Binder remB = foldCl.args().get(1);
+    Binder listB = foldCl.args().get(2);
+    if (!isIntBinder(accB) || !isIntBinder(remB) || !isLiftedBinder(listB)) {
+      return null;
+    }
+    if (!(foldCl.body() instanceof CaseE c)) {
+      return null;
+    }
+    if (!(c.scrut() instanceof App ls) || !ls.fun().key().equals(listB.id().key())
+        || !ls.args().isEmpty()) {
+      return null;
+    }
+    if (c.alts() == null || c.alts().size() != 2) {
+      return null;
+    }
+    Alt nilArm = null;
+    Alt consArm = null;
+    for (Alt a : c.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && "[]".equals(a.con().name())) {
+        nilArm = a;
+      } else if ("data".equals(a.c()) && a.con() != null
+          && ":".equals(a.con().name())
+          && a.binders() != null && a.binders().size() == 2) {
+        consArm = a;
+      }
+    }
+    if (nilArm == null || consArm == null) {
+      return null;
+    }
+    if (!(nilArm.rhs() instanceof LetE box)
+        || box.rec() || box.binds() == null || box.binds().size() != 1) {
+      return null;
+    }
+    Bind boxBind = box.binds().get(0);
+    if (!(boxBind.rhs() instanceof ConRhs cr) || !"I#".equals(cr.con().name())
+        || cr.args() == null || cr.args().size() != 1
+        || !(cr.args().get(0) instanceof VarArg accV)
+        || !accV.id().key().equals(accB.id().key())) {
+      return null;
+    }
+    if (!(box.body() instanceof App exitApp)) {
+      return null;
+    }
+    if (exitApp.args() == null || exitApp.args().size() != 1
+        || !(exitApp.args().get(0) instanceof VarArg bv)
+        || !bv.id().key().equals(boxBind.binder().id().key())) {
+      return null;
+    }
+    Binder yB = consArm.binders().get(0);
+    Binder ysB = consArm.binders().get(1);
+    if (!isLiftedBinder(yB) || !isLiftedBinder(ysB)) {
+      return null;
+    }
+    if (!(consArm.rhs() instanceof CaseE rc)) {
+      return null;
+    }
+    if (!(rc.scrut() instanceof App rv) || !rv.fun().key().equals(remB.id().key())
+        || !rv.args().isEmpty()) {
+      return null;
+    }
+    if (!isIntBinder(rc.binder()) || rc.alts() == null || rc.alts().size() != 2) {
+      return null;
+    }
+    Alt oneArm = null;
+    Alt defArm = null;
+    for (Alt a : rc.alts()) {
+      if ("lit".equals(a.c()) && a.lit() != null && "1".equals(a.lit().value())) {
+        oneArm = a;
+      } else if (isDefaultAlt(a)) {
+        defArm = a;
+      }
+    }
+    if (oneArm == null || defArm == null) {
+      return null;
+    }
+    String sexitKey = null;
+    if (oneArm.rhs() instanceof CaseE yc && yc.alts() != null
+        && yc.alts().size() == 1 && isDefaultAlt(yc.alts().get(0))) {
+      if (yc.scrut() instanceof App yv && yv.fun().key().equals(yB.id().key())
+          && yv.args().isEmpty()
+          && yc.alts().get(0).rhs() instanceof App se
+          && se.args() != null && se.args().size() == 2
+          && se.args().get(0) instanceof VarArg yAv
+          && (yAv.id().key().equals(yB.id().key())
+              || yAv.id().key().equals(yc.binder().id().key()))
+          && se.args().get(1) instanceof VarArg accAv
+          && accAv.id().key().equals(accB.id().key())) {
+        sexitKey = se.fun().key();
+      }
+    }
+    if (sexitKey == null) {
+      return null;
+    }
+    if (!(defArm.rhs() instanceof CaseE yu) || yu.alts() == null
+        || yu.alts().size() != 1) {
+      return null;
+    }
+    Alt unbox = yu.alts().get(0);
+    if (!"data".equals(unbox.c()) || unbox.con() == null
+        || !"I#".equals(unbox.con().name()) || unbox.binders() == null
+        || unbox.binders().size() != 1
+        || !isIntBinder(unbox.binders().get(0))) {
+      return null;
+    }
+    if (!(yu.scrut() instanceof App ySc) || !ySc.fun().key().equals(yB.id().key())
+        || !ySc.args().isEmpty()) {
+      return null;
+    }
+    Binder y1B = unbox.binders().get(0);
+    // The accumulator step and the remainder decrement nest in either
+    // order (frontend/LICM vary); identify each by operator and lanes.
+    Binder nextAccB = null;
+    Binder nextRemB = null;
+    String accOpName = null;
+    Expr cur = unbox.rhs();
+    for (int i = 0; i < 2; i++) {
+      if (!(cur instanceof CaseE cc) || !(cc.scrut() instanceof OpE op)
+          || cc.alts() == null || cc.alts().size() != 1
+          || !isDefaultAlt(cc.alts().get(0)) || !isIntBinder(cc.binder())) {
+        return null;
+      }
+      if (op.args() == null || op.args().size() != 2) {
+        return null;
+      }
+      if (op.args().get(0) instanceof VarArg accW
+          && accW.id().key().equals(accB.id().key())
+          && op.args().get(1) instanceof VarArg y1W
+          && y1W.id().key().equals(y1B.id().key())
+          && nextAccB == null) {
+        nextAccB = cc.binder();
+        accOpName = op.op().name();
+      } else if ("-#".equals(op.op().name())
+          && op.args().get(0) instanceof VarArg remW
+          && remW.id().key().equals(rc.binder().id().key())
+          && op.args().get(1) instanceof LitArg oneL && oneL.lit() != null
+          && "1".equals(oneL.lit().value())
+          && nextRemB == null) {
+        nextRemB = cc.binder();
+      } else {
+        return null;
+      }
+      cur = cc.alts().get(0).rhs();
+    }
+    if (nextAccB == null || nextRemB == null || accOpName == null) {
+      return null;
+    }
+    Expr forceE = cur;
+    if (!(forceE instanceof CaseE fc) || fc.alts() == null
+        || fc.alts().size() != 1 || !isDefaultAlt(fc.alts().get(0))) {
+      return null;
+    }
+    if (!(fc.scrut() instanceof App ysSc)
+        || !ysSc.fun().key().equals(ysB.id().key()) || !ysSc.args().isEmpty()) {
+      return null;
+    }
+    Expr tailE = fc.alts().get(0).rhs();
+    if (!(tailE instanceof App tail) || !tail.fun().key().equals(foldKey)
+        || tail.args() == null || tail.args().size() != 3
+        || !(tail.args().get(0) instanceof VarArg nAcc)
+        || !nAcc.id().key().equals(nextAccB.id().key())
+        || !(tail.args().get(1) instanceof VarArg nRem)
+        || !nRem.id().key().equals(nextRemB.id().key())
+        || !(tail.args().get(2) instanceof VarArg nYs)
+        || (!nYs.id().key().equals(ysB.id().key())
+            && !nYs.id().key().equals(fc.binder().id().key()))) {
+      return null;
+    }
+    Bind sexitBind = null;
+    for (Bind b : chain) {
+      if (b.binder().id().key().equals(sexitKey) && b.rhs() instanceof Closure) {
+        sexitBind = b;
+        break;
+      }
+    }
+    if (sexitBind == null) {
+      return null;
+    }
+    Map<String, Closure> chainCls = new LinkedHashMap<>();
+    for (Bind b : chain) {
+      if (b.rhs() instanceof Closure cl) {
+        chainCls.putIfAbsent(b.binder().id().key(), cl);
+      }
+    }
+    if (!sexitComputes(sexitBind, accOpName, chainCls, new HashSet<>())) {
+      return null;
+    }
+    return new FoldInfo(foldKey, accOpName, exitApp.fun(),
+        List.copyOf(exitApp.args()), boxBind.binder().id().key(),
+        cr.ccs(), cr.ticks() == null ? List.of() : List.copyOf(cr.ticks()));
+  }
+
+  /** W34D: the $sexit join (transitively) applies {@code accOp}. */
+  private static boolean sexitComputes(Bind sexitBind, String accOpName,
+      Map<String, Closure> chainCls, Set<String> seen) {
+    if (!(sexitBind.rhs() instanceof Closure cl)) {
+      return false;
+    }
+    if (containsOp(cl.body(), accOpName)) {
+      return true;
+    }
+    if (!seen.add(sexitBind.binder().id().key())) {
+      return false;
+    }
+    Set<String> calls = new HashSet<>();
+    collectAppKeys(cl.body(), calls);
+    for (String k : calls) {
+      Closure inner = chainCls.get(k);
+      if (inner != null && containsOp(inner.body(), accOpName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean containsOp(Expr e, String op) {
+    if (e instanceof OpE o) {
+      return op.equals(o.op().name());
+    }
+    if (e instanceof CaseE c) {
+      if (containsOp(c.scrut(), op)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (containsOp(a.rhs(), op)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsOp(cl.body(), op)) {
+          return true;
+        }
+      }
+      return containsOp(l.body(), op);
+    }
+    if (e instanceof TickE t) {
+      return containsOp(t.body(), op);
+    }
+    return false;
+  }
+
+  /**
+   * W34D: locate the tail {@code foldGo(acc0#, count#, s4)} call at the end
+   * of the {@code let-no-escape} chain and replace it with the guarded fast
+   * path (fallback: the verbatim original call). The tight placement keeps
+   * the exit join in scope for the fast-path result delivery.
+   */
+  private Expr rewriteFoldTail(OptCtx ctx, SieveScope s, Expr region, String s4,
+      GenInfo gen, Arg loArg) {
+    List<Bind> chain = new ArrayList<>();
+    Expr cur = region;
+    while (cur instanceof LetE l && l.noEscape()) {
+      chain.addAll(l.binds());
+      cur = l.body();
+    }
+    if (!(cur instanceof App tail) || tail.args() == null
+        || tail.args().size() != 3) {
+      return null;
+    }
+    if (!(tail.args().get(2) instanceof VarArg lv)
+        || !lv.id().key().equals(s4)) {
+      return null;
+    }
+    Bind foldBind = null;
+    for (Bind b : chain) {
+      if (b.binder().id().key().equals(tail.fun().key())
+          && b.rhs() instanceof Closure) {
+        foldBind = b;
+        break;
+      }
+    }
+    if (foldBind == null) {
+      return null;
+    }
+    FoldInfo f = matchFoldWorker(s, tail.fun().key(), (Closure) foldBind.rhs(),
+        chain);
+    if (f == null) {
+      return null;
+    }
+    Expr fast = buildSieveFast(ctx, s, gen, f, tail, loArg);
+    if (fast == null) {
+      return null;
+    }
+    return spliceTail(region, tail, fast);
+  }
+
+  /** W34D: rebuild the noEscape spine with the tail call replaced. */
+  private static Expr spliceTail(Expr region, App tail, Expr replacement) {
+    if (region instanceof LetE l && l.noEscape()) {
+      Expr nb = spliceTail(l.body(), tail, replacement);
+      if (nb == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), l.binds(), nb);
+    }
+    return region == tail ? replacement : null;
+  }
+
+  /** W34D: a variable reference as an expression. */
+  private static App varRef(Ident id) {
+    return new App(id, List.of());
+  }
+
+  /** W34D: an argument (var or literal) as an expression. */
+  private static Expr argToExpr(Arg a) {
+    if (a instanceof VarArg v) {
+      return varRef(v.id());
+    }
+    if (a instanceof LitArg l) {
+      return new LitE(l.lit());
+    }
+    return null;
+  }
+
+  private static AltType primIntAltSieve() {
+    return new AltType("prim", 0, null, Rep.INT);
+  }
+
+  private static Alt litAltSieve(long v, Expr rhs) {
+    return new Alt("lit", null, packIntLit(v), List.of(), rhs);
+  }
+
+  private static Alt defAltSieve(Expr rhs) {
+    return new Alt("default", null, null, List.of(), rhs);
+  }
+
+  private static CaseE primCaseSieve(Expr scrut, Binder b, Expr rhs) {
+    return new CaseE(scrut, b, primIntAltSieve(), List.of(defAltSieve(rhs)));
+  }
+
+  /**
+   * W34D: advance {@code cur#} (checking the {@code MAX} boundary first),
+   * then tail-call the worker with the given emitted/accumulator lanes.
+   */
+  private Expr buildSieveAdvance(SieveScope s, Ident workerTop, Binder arrB,
+      Binder countB, Binder curB, Arg emittedUse, Arg accUse, long step) {
+    Binder advB = new Binder(sffFresh("sff_sieve_adv", s), List.of(Rep.INT), false);
+    Binder nextB = new Binder(sffFresh("sff_sieve_next", s), List.of(Rep.INT), false);
+    Expr accE = argToExpr(accUse);
+    if (accE == null) {
+      return null;
+    }
+    Expr rec = new App(workerTop, List.of(new VarArg(arrB.id()), emittedUse,
+        new VarArg(countB.id()), new VarArg(nextB.id()),
+        new LitArg(packIntLit(0)), accUse));
+    Expr bump = new CaseE(
+        new OpE(packPrimop("+#"),
+            List.of(new VarArg(curB.id()), new LitArg(packIntLit(step))),
+            List.of(Rep.INT), null),
+        nextB, primIntAltSieve(), List.of(defAltSieve(rec)));
+    return new CaseE(varRef(curB.id()), advB, primIntAltSieve(),
+        List.of(new Alt("lit", null, packIntLit(Long.MAX_VALUE), List.of(), accE),
+            defAltSieve(bump)));
+  }
+
+  /**
+   * W34D: build the guarded fast path for one sieve site. The fallback in
+   * every guard arm is the verbatim original tail call.
+   */
+  private Expr buildSieveFast(OptCtx ctx, SieveScope s, GenInfo gen, FoldInfo f,
+      App tail, Arg loArg) {
+    Arg acc0Arg = tail.args().get(0);
+    Arg countArg = tail.args().get(1);
+    Binder arrB = new Binder(sffFresh("sff_sieve_arr", s),
+        List.of(Rep.UNLIFTED), false);
+    Binder emittedB = new Binder(sffFresh("sff_sieve_emitted", s),
+        List.of(Rep.INT), false);
+    Binder countB = new Binder(sffFresh("sff_sieve_count", s),
+        List.of(Rep.INT), false);
+    Binder curB = new Binder(sffFresh("sff_sieve_cur", s),
+        List.of(Rep.INT), false);
+    Binder idxB = new Binder(sffFresh("sff_sieve_idx", s),
+        List.of(Rep.INT), false);
+    Binder accB = new Binder(sffFresh("sff_sieve_acc", s),
+        List.of(Rep.INT), false);
+    Ident workerTop = topIdent("sff_sieve", s.doc, s.taken, s.topKeys);
+    LitArg zero = new LitArg(packIntLit(0));
+    LitArg one = new LitArg(packIntLit(1));
+    VarArg arrV = new VarArg(arrB.id());
+    VarArg emittedV = new VarArg(emittedB.id());
+    VarArg countV = new VarArg(countB.id());
+    VarArg curV = new VarArg(curB.id());
+    VarArg idxV = new VarArg(idxB.id());
+    VarArg accV = new VarArg(accB.id());
+    VarArg tokV = new VarArg(s.tokId);
+    Binder wildB = new Binder(sffFresh("sff_sieve_rd", s),
+        List.of(Rep.UNLIFTED), false);
+    Binder pB = new Binder(sffFresh("sff_sieve_p", s), List.of(Rep.INT), false);
+    Binder remB = new Binder(sffFresh("sff_sieve_rem", s),
+        List.of(Rep.INT), false);
+    Binder nextIdxB = new Binder(sffFresh("sff_sieve_nextidx", s),
+        List.of(Rep.INT), false);
+    // Worker order is (arr, emitted, count, cur, idx, acc): keep testing
+    // cur# against the next stored prime on the DEFAULT (keep) arm.
+    Expr testNext = new CaseE(
+        new OpE(packPrimop("+#"), List.of(idxV, one), List.of(Rep.INT), null),
+        nextIdxB, primIntAltSieve(),
+        List.of(defAltSieve(new App(workerTop,
+            List.of(arrV, emittedV, countV, curV,
+                new VarArg(nextIdxB.id()), accV)))));
+    Expr advanceReject = buildSieveAdvance(s, workerTop, arrB, countB, curB,
+        emittedV, accV, gen.step());
+    if (advanceReject == null) {
+      return null;
+    }
+    Expr remCase = new CaseE(
+        new OpE(packPrimop("remInt#"), List.of(curV, new VarArg(pB.id())),
+            List.of(Rep.INT), null),
+        remB, primIntAltSieve(),
+        List.of(litAltSieve(0, advanceReject), defAltSieve(testNext)));
+    Expr readPath = new CaseE(
+        new OpE(packPrimop("readIntArray#"), List.of(arrV, idxV, tokV),
+            List.of(Rep.INT), null),
+        wildB, new AltType("multi", 1, null, null),
+        List.of(new Alt("data", s.mkSoloCon, null, List.of(pB), remCase)));
+    Binder nextAccB = new Binder(sffFresh("sff_sieve_nextacc", s),
+        List.of(Rep.INT), false);
+    Binder nextEmittedB = new Binder(sffFresh("sff_sieve_nextem", s),
+        List.of(Rep.INT), false);
+    Binder eqB = new Binder(sffFresh("sff_sieve_eq", s),
+        List.of(Rep.INT), false);
+    Expr advanceAccept = buildSieveAdvance(s, workerTop, arrB, countB, curB,
+        new VarArg(nextEmittedB.id()), new VarArg(nextAccB.id()), gen.step());
+    if (advanceAccept == null) {
+      return null;
+    }
+    Binder sB = new Binder(sffFresh("sff_sieve_st", s), List.of(), false);
+    Expr writePath = new CaseE(
+        new OpE(packPrimop("writeIntArray#"),
+            List.of(arrV, emittedV, curV, tokV), List.of(), null),
+        sB, new AltType("multi", 0, null, null),
+        List.of(new Alt("data", s.unitCon, null, List.of(), advanceAccept)));
+    Expr eqCase = new CaseE(
+        new OpE(packPrimop("==#"),
+            List.of(new VarArg(nextEmittedB.id()), countV),
+            List.of(Rep.INT), null),
+        eqB, primIntAltSieve(),
+        List.of(litAltSieve(1, varRef(nextAccB.id())), defAltSieve(writePath)));
+    Expr emitCase = primCaseSieve(
+        new OpE(packPrimop("+#"), List.of(emittedV, one), List.of(Rep.INT), null),
+        nextEmittedB, eqCase);
+    Expr acceptPath = primCaseSieve(
+        new OpE(packPrimop(f.accOpName()), List.of(accV, curV),
+            List.of(Rep.INT), null),
+        nextAccB, emitCase);
+    Binder ltB = new Binder(sffFresh("sff_sieve_lt", s),
+        List.of(Rep.INT), false);
+    Expr loopBody = new CaseE(
+        new OpE(packPrimop("<#"), List.of(idxV, emittedV), List.of(Rep.INT), null),
+        ltB, primIntAltSieve(),
+        List.of(litAltSieve(1, readPath), defAltSieve(acceptPath)));
+    Closure workerCl = new Closure("reentrant", "dont-care", List.of(),
+        List.of(arrB, emittedB, countB, curB, idxB, accB), loopBody,
+        List.of(Rep.INT), false);
+    Binder bytesB = new Binder(sffFresh("sff_sieve_bytes", s),
+        List.of(Rep.INT), false);
+    Binder dummyB = new Binder(sffFresh("sff_sieve_buf", s),
+        List.of(Rep.UNLIFTED), false);
+    Binder arrHoldB = new Binder(sffFresh("sff_sieve_hold", s),
+        List.of(Rep.UNLIFTED), false);
+    Binder finalB = new Binder(sffFresh("sff_sieve_final", s),
+        List.of(Rep.INT), false);
+    Binder boxB = new Binder(sffFresh("sff_sieve_box", s),
+        List.of(Rep.LIFTED), false);
+    List<Arg> exitArgs = new ArrayList<>();
+    for (Arg a : f.exitArgs()) {
+      if (a instanceof VarArg v && v.id().key().equals(f.boxKey())) {
+        exitArgs.add(new VarArg(boxB.id()));
+      } else {
+        exitArgs.add(a);
+      }
+    }
+    Expr boxLet = new LetE(false, false,
+        List.of(new Bind(boxB,
+            new ConRhs(f.boxCcs(), s.iCon, List.of(new VarArg(finalB.id())),
+                f.boxTicks()))),
+        new App(f.exitFun(), List.copyOf(exitArgs)));
+    Expr callCase = primCaseSieve(
+        new App(workerTop,
+            List.of(new VarArg(arrHoldB.id()), zero, countArg, loArg, zero,
+                acc0Arg)),
+        finalB, boxLet);
+    Expr newArrCase = new CaseE(
+        new OpE(packPrimop("newByteArray#"),
+            List.of(new VarArg(bytesB.id()), tokV), List.of(Rep.UNLIFTED), null),
+        dummyB, new AltType("multi", 1, null, null),
+        List.of(new Alt("data", s.mkSoloCon, null, List.of(arrHoldB), callCase)));
+    Expr fastPath = primCaseSieve(
+        new OpE(packPrimop("*#"), List.of(countArg, new LitArg(packIntLit(8))),
+            List.of(Rep.INT), null),
+        bytesB, newArrCase);
+    Binder gLoB = new Binder(sffFresh("sff_sieve_glo", s),
+        List.of(Rep.INT), false);
+    Binder gCountB = new Binder(sffFresh("sff_sieve_gct", s),
+        List.of(Rep.INT), false);
+    Binder gMaxB = new Binder(sffFresh("sff_sieve_gmx", s),
+        List.of(Rep.INT), false);
+    Expr g3 = new CaseE(
+        new OpE(packPrimop("<=#"),
+            List.of(countArg, new LitArg(packIntLit(65536))),
+            List.of(Rep.INT), null),
+        gMaxB, primIntAltSieve(),
+        List.of(litAltSieve(1, fastPath), defAltSieve(tail)));
+    Expr g2 = new CaseE(
+        new OpE(packPrimop(">=#"), List.of(countArg, one), List.of(Rep.INT), null),
+        gCountB, primIntAltSieve(),
+        List.of(litAltSieve(1, g3), defAltSieve(tail)));
+    Expr g1 = new CaseE(
+        new OpE(packPrimop(">=#"), List.of(loArg, one), List.of(Rep.INT), null),
+        gLoB, primIntAltSieve(),
+        List.of(litAltSieve(1, g2), defAltSieve(tail)));
+    ctx.recordRewrite(NAME, "bounded-coinductive-sieve");
+    pendingTop.add(
+        new Bind(new Binder(workerTop, List.of(Rep.LIFTED), false), workerCl));
+    return g1;
   }
 }

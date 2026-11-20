@@ -2425,6 +2425,14 @@ final class JvmDirectWorkerLowering {
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD8, Rep.VOID), List.of())),
       Map.entry("writeInt8Array#",
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.VOID), List.of())),
+      // W34D: 8-byte Int# element load/store (sieve array fast path).
+      // The idx lane is an element index (byteOffset = idx * 8); the
+      // emitter pre-checks overflow and byte bounds before calling
+      // ByteArrayOps.indexInt/writeInt.
+      Map.entry("readIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.INT))),
+      Map.entry("writeIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of())),
       Map.entry("compareByteArrays#",
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT),
               List.of(Rep.INT))),
@@ -8477,6 +8485,39 @@ final class JvmDirectWorkerLowering {
           m.cb.l2i();
           m.cb.i2b();
           m.cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8);
+        }
+        // W34D: 8-byte Int# element load/store. The idx lane is an
+        // element index while boundsCheck works on byte offsets, so
+        // guard element overflow/out-of-bounds first (idx < 0 or
+        // idx > Long.MAX_VALUE >>> 3 aborts to the eager machine),
+        // then check the byte window [idx << 3, +8) before calling
+        // ByteArrayOps.indexInt/writeInt with the element index.
+        case "readIntArray#", "writeIntArray#" -> {
+          Codegen.Local arr = checkedBA(op.args().get(0));
+          Codegen.Local idx = intTmp(op.args().get(1));
+          refAbort();
+          loadLocal(idx);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          m.cb.iflt(abortLab);
+          loadLocal(idx);
+          m.cb.ldc(Long.MAX_VALUE >>> 3);
+          m.cb.lcmp();
+          m.cb.ifgt(abortLab);
+          Codegen.Local byteOff = tmp(Rep.INT);
+          loadLocal(idx);
+          m.cb.ldc(3);
+          m.cb.lshl();
+          storeLocal(byteOff);
+          boundsCheck(arr, byteOff, 8);
+          loadLocal(arr);
+          loadLocal(idx);
+          if (name.equals("readIntArray#")) {
+            m.cb.invokestatic(CD_BA_OPS, "indexInt", MT_BAJ_J);
+          } else {
+            loadArg(op.args().get(2));
+            m.cb.invokestatic(CD_BA_OPS, "writeInt", MT_BAJJ_V);
+          }
         }
         default -> throw new Codegen.Failure("jvmDirect: bad state primop " + name);
       }
