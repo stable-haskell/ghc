@@ -494,11 +494,21 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`-8.5%`, `atomic-primops-cas` `-8.2%`, `mvar-pingpong` `-7.4%`; Temurin warm `1.80x`! Graal warm "
         "`2.05x` [`18/35 < 2.0x`]!)."
     ),
+    "wave-34d": (
+        "Wave 34D bounded co-inductive `remInt#` sieve fusion (`thunk-sieve` `-92.8%` to `0.68x` Temurin / "
+        "`0.67x` Graal — `1.46x` faster than `ghc -O2`!) + Wave 29I fused `Scheduler.stepCapability` fast "
+        "path, lock-free `TimerService` deadline lane, & `OwnerActivity` pool + Wave 33F/33G inline "
+        "uncontended `MVar` fast paths, 1-level `mask` wrapper inlining, & nested-`LetE` inner `Pap` "
+        "elision (`atomic-primops-cas` `-32.6%` to `3.73x`, `mvar-pingpong` `-20.2%` to `7.08x`, "
+        "`exception:cancel-O0` `-9.7%` to `13.89x`, `exception:sync` `-7.2%` to `14.36x`, `thread-ring` "
+        "`3.95x < 4.0x`, `integer-divmod` `-8.3%` to `2.67x`; Temurin warm `1.64x` [`18/35 < 2.0x`, "
+        "`12/35 < 1.0x`]! Graal warm `1.85x < 2.0x` [`19/35 < 2.0x`, `12/35 < 1.0x`]!)."
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
 WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
-WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34b"]
+WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34d"]
 
 
 def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
@@ -532,7 +542,7 @@ WAVE_ORDER: list[str] = (
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
     + [f"wave-{n}" for n in range(29, 35)]
-    + ["wave-34a", "wave-34b"]
+    + ["wave-34a", "wave-34b", "wave-34d"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
