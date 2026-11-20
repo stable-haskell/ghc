@@ -332,6 +332,7 @@ public final class Fiber implements Stack {
     rsp = 0;
     rhw = 0;
     clearSpecials();
+    releaseSpecialArraysToPool();
     clearCausal();
     committedW = 0;
     committedR = 0;
@@ -351,7 +352,9 @@ public final class Fiber implements Stack {
     }
     ws = EMPTY_WORDS_0;
     rs = EMPTY_REFS_0;
-    Arrays.fill(r, null);
+    // Wave 29L: guarded scrub (identical zero-retention post-state, no
+    // barrier on already-null slots). The word lane has no barriers.
+    clearRefsGuarded(r);
     Arrays.fill(w, 0L);
     parkW0 = 0L;
     parkW1 = 0L;
@@ -388,7 +391,11 @@ public final class Fiber implements Stack {
     wsp = 0; rsp = 0; rhw = 0;
     clearSpecials(); clearCausal();
     allocatedStackSlots = (long) ws.length + (long) rs.length;
-    java.util.Arrays.fill(r, null);
+    // Wave 29L: guarded scrub (identical zero-retention post-state, no
+    // barrier on already-null slots). The word lane has no barriers.
+    // The side-stack banks stay fiber-private for the next pooled upcall
+    // (no pool round-trip on this hot reuse path).
+    clearRefsGuarded(r);
     java.util.Arrays.fill(w, 0L);
     java.util.Arrays.fill(rs, null);
     parkW0 = 0L; parkW1 = 0L; parkR0 = null; parkR1 = null;
@@ -1279,16 +1286,8 @@ public final class Fiber implements Stack {
       specialInfo[specialTop] = null;
     }
     int[] sw = specialWsp;
-    if (sw == null) {
-      specialWsp = new int[16];
-      specialRsp = new int[16];
-      specialInfo = new Info[16];
-      sw = specialWsp;
-    } else if (specialTop == sw.length) {
-      int n = sw.length * 2;
-      specialWsp = Arrays.copyOf(sw, n);
-      specialRsp = Arrays.copyOf(specialRsp, n);
-      specialInfo = Arrays.copyOf(specialInfo, n);
+    if (sw == null || specialTop == sw.length) {
+      ensureSpecialCapacity();
     }
     specialWsp[specialTop] = wsp;
     specialRsp[specialTop] = postPushRsp;
@@ -1296,6 +1295,119 @@ public final class Fiber implements Stack {
     specialTop++;
     if (i.unwindKind == Info.UNWIND_CATCH && postPushRsp < lowestCatchRsp) {
       lowestCatchRsp = postPushRsp;
+    }
+  }
+
+  /**
+   * Wave 29L cold path: allocate or grow the range-unwind side-stack banks.
+   * Outlined from {@link #noteSpecialPushSlow} so the record path stays well
+   * under HotSpot C2 {@code FreqInlineSize} (325B) and remains C2-inlinable
+   * on the {@code exception-catch-unwind} trajectory. Exact-16 bundles are
+   * recycled through the per-thread {@link #SPECIAL_POOL}; grown bundles stay
+   * fiber-private (as before) and are never pooled.
+   */
+  private void ensureSpecialCapacity() {
+    int[] sw = specialWsp;
+    if (sw == null) {
+      SpecialBundle pooled = acquireSpecialBundle();
+      if (pooled != null) {
+        specialWsp = pooled.wsp;
+        specialRsp = pooled.rsp;
+        specialInfo = pooled.info;
+      } else {
+        specialWsp = new int[16];
+        specialRsp = new int[16];
+        specialInfo = new Info[16];
+      }
+    } else if (specialTop == sw.length) {
+      int n = sw.length * 2;
+      specialWsp = Arrays.copyOf(sw, n);
+      specialRsp = Arrays.copyOf(specialRsp, n);
+      specialInfo = Arrays.copyOf(specialInfo, n);
+    }
+  }
+
+  /**
+   * Wave 29L recycle unit for the range-unwind side-stack banks: one
+   * exact-16 triple, always fully scrubbed (every {@code Info} slot null)
+   * while pooled, so reuse never observes a stale frame (INV-HEAP-002).
+   * Bundles are fungible across fibers on the same thread; never a semantic
+   * root (pooled bundles are always all-null on the reference lane).
+   */
+  private static final class SpecialBundle {
+    final int[] wsp;
+    final int[] rsp;
+    final Info[] info;
+
+    SpecialBundle(int[] wsp, int[] rsp, Info[] info) {
+      this.wsp = wsp;
+      this.rsp = rsp;
+      this.info = info;
+    }
+  }
+
+  /** Wave 29L per-thread cap on pooled exact-16 side-stack bundles. */
+  private static final int MAX_POOLED_SPECIAL_BUNDLES = 4;
+
+  /**
+   * Wave 29L per-thread pool of exact-16 side-stack bundles. Thread-local
+   * (lock-free on the catch-install path), entirely inside {@link Fiber} so
+   * no other owner changes: short-lived forked fibers that install a catch
+   * reuse the previous fiber's bundle instead of allocating {@code new
+   * int[16]} x2 plus {@code new Info[16]} per fiber.
+   */
+  private static final ThreadLocal<ArrayDeque<SpecialBundle>> SPECIAL_POOL =
+      ThreadLocal.withInitial(ArrayDeque::new);
+
+  /** Wave 29L: take a scrubbed exact-16 bundle, or null when the pool is empty. */
+  private static SpecialBundle acquireSpecialBundle() {
+    return SPECIAL_POOL.get().pollFirst();
+  }
+
+  /**
+   * Wave 29L: return exact-16 side-stack banks to the per-thread pool at
+   * fiber teardown. The caller ({@link #releaseDoneStorage}) runs {@link
+   * #clearSpecials} first, so {@code [0..specialTop)} is already nulled; the
+   * full defensive scrub below additionally covers every slot above the top
+   * (all null by construction: every pop path nulls as it decrements), so
+   * the pooled bundle retains zero stale {@link Info} references
+   * (INV-HEAP-002). Grown bundles and a full pool keep the previous
+   * behavior (cleared banks stay on the dead fiber for GC).
+   */
+  private void releaseSpecialArraysToPool() {
+    int[] sw = specialWsp;
+    int[] sr = specialRsp;
+    Info[] si = specialInfo;
+    if (sw == null || sr == null || si == null) {
+      return;
+    }
+    if (sw.length != 16 || sr.length != 16 || si.length != 16) {
+      return;
+    }
+    ArrayDeque<SpecialBundle> pool = SPECIAL_POOL.get();
+    if (pool.size() >= MAX_POOLED_SPECIAL_BUNDLES) {
+      return;
+    }
+    clearRefsGuarded(si);
+    pool.offerFirst(new SpecialBundle(sw, sr, si));
+    specialWsp = null;
+    specialRsp = null;
+    specialInfo = null;
+  }
+
+  /**
+   * Wave 29L guarded reference-bank scrub: nulls exactly the non-null slots,
+   * so already-null slots execute no reference write and no G1GC
+   * write barrier (card-table dirtying + SATB). Post-state is identical to
+   * {@code Arrays.fill(refs, null)} (every slot null), keeping the exact
+   * INV-HEAP-002 zero-retention semantics while the common sparse-bank path
+   * (a few live result registers out of 256) writes only live slots.
+   */
+  private static void clearRefsGuarded(Object[] refs) {
+    for (int i = 0, len = refs.length; i < len; i++) {
+      if (refs[i] != null) {
+        refs[i] = null;
+      }
     }
   }
 
@@ -3303,12 +3415,21 @@ public final class Fiber implements Stack {
    * cleared here — that is {@link #releaseDoneStorage}'s job at DONE.
    */
   public void clearResultBank() {
-    java.util.Arrays.fill(r, null);
+    // Wave 29L: guarded scrub — every slot still ends null (exact
+    // INV-HEAP-002 post-state), but already-null slots execute no reference
+    // write and therefore no G1GC write barrier (card-table dirtying +
+    // SATB), which the unconditional 256-slot fill paid on every call.
+    clearRefsGuarded(r);
     // W13-3: the unboxed Addr return scratch never survives a safe point
     // unless the $addr2 consumer already moved it into r[0]/w[0].
-    retAddrOwner = null;
-    retAddrOffset = 0L;
-    hasUnboxedAddrReturn = false;
+    // Wave 29L: the triple is only dirty while a $addr2 result is in
+    // flight (every producer/consumer sets or clears all three together),
+    // so skip the stores on the already-clear fast path.
+    if (hasUnboxedAddrReturn) {
+      retAddrOwner = null;
+      retAddrOffset = 0L;
+      hasUnboxedAddrReturn = false;
+    }
   }
 
   /**
