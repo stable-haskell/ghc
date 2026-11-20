@@ -1313,7 +1313,18 @@ public final class Fiber implements Stack {
     // stack, growth) routes to noteSpecialPushCold, which replicates the
     // exact original body. The method stays tiny (<= 110B) and C2-inlinable
     // into pushInfo on the exception-catch-unwind trajectory.
+    //
+    // Wave 29T: the dominant record shape (a ThunkUpdate/MaskFrame pushed
+    // with no catch# on the stack) returns before the cold predicate: two
+    // loads and one fused bound/kind check, never entering
+    // noteSpecialNeedsCold/noteSpecialPushCold. Reachable-state exactness:
+    // every lowestCatchRsp -> MAX_VALUE transition either empties the side
+    // stack or leaves entries strictly below any future push depth, so the
+    // skipped cold legs (wholesale reset, stale trim) cannot fire here.
     int low = lowestCatchRsp;
+    if (low == Integer.MAX_VALUE && i.unwindKind != Info.UNWIND_CATCH) {
+      return;
+    }
     int top = specialTop;
     if (noteSpecialNeedsCold(i, top, postPushRsp, low)) {
       noteSpecialPushCold(i, postPushRsp);
@@ -2451,6 +2462,20 @@ public final class Fiber implements Stack {
    * bail with the stack left well-formed for the dispatcher loop.
    */
   private int unwindRangeFast() {
+    // Wave 29T: the raise hot prefix. Guards, one stale-top trim, the
+    // handler-presence check (fast top identity plus a top-down fallback —
+    // the nearest CatchFrame in nested bracket_/catch sits at the top or
+    // one below a MaskFrame), and the handler-on-top immediate return all
+    // live here; the general below-top walk is the unbudgeted {@link
+    // #unwindRangeFastWalk} (reached only when frames sit above the
+    // handler). Split this way the prefix stays <= 260B, under HotSpot C2
+    // FreqInlineSize (325B), so C2 inlines it into Fiber.raise, while the
+    // walk keeps every fast-path optimization (register hoists, immediate
+    // catch stop with no wasted re-resolve iteration, zero-call inline
+    // MaskFrame pops, outlined slow specials). Causal truncation is
+    // deferred to the walk tail (pops only lower the depth, so one
+    // truncate to the final depth is exact) and to the slow helper (which
+    // truncates before invoking the real unwind).
     if (checking || deliveringAsync) {
       return Abi.RAISE;
     }
@@ -2460,81 +2485,214 @@ public final class Fiber implements Stack {
     if (!isTopSegmentOnly()) {
       return Abi.RAISE;
     }
-    trimSpecials();
-    if (!hasCatchEntry()) {
+    if (lowestCatchRsp > rsp) {
+      // Every recorded catch was popped (hasCatchEntry fails fast the same
+      // way): leave the stack fully untouched for the frame-by-frame loop,
+      // repairing only the drained bound exactly as trimSpecials would.
+      lowestCatchRsp = Integer.MAX_VALUE;
+      return Abi.RAISE;
+    }
+    int[] sRsp = specialRsp;
+    Info[] sInfo = specialInfo;
+    Object[] refs = rs;
+    Info catchDirect = CatchFrame.frame();
+    Info catchCompiled = CatchFrame.compiledFrame();
+    int curRsp = rsp;
+    int top = specialTop;
+    while (top > 0 && sRsp[top - 1] > curRsp) {
+      top--;
+      sInfo[top] = null;
+    }
+    specialTop = top;
+    if (top == 0) {
+      lowestCatchRsp = Integer.MAX_VALUE;
+      return Abi.RAISE;
+    }
+    // The low > rsp case already returned above, so a missing handler here
+    // needs no bound repair: the trimmed top above is already written back.
+    int idx = top - 1;
+    Info topInfo = sInfo[idx];
+    if ((topInfo != catchDirect && topInfo != catchCompiled)
+        && !unwindRangeFastScanCatch(sInfo, top, catchDirect, catchCompiled)) {
       // Handler-less trajectory: leave the stack fully untouched for the
       // frame-by-frame loop (manual unwind drivers observe the armed
       // state exactly as before).
       return Abi.RAISE;
     }
+    // The writer invariant (every recorded postPushRsp >= 1) plus the
+    // equality below makes the slot load safe: it runs only when the top
+    // entry names a catch exactly at the current depth. The walk
+    // re-validates the full geometry (including the word lane) on any
+    // fall-through, and a word-skewed on-top catch returns here or bails
+    // there with the stack equally untouched.
+    if ((topInfo == catchDirect || topInfo == catchCompiled)
+        && sRsp[idx] == curRsp
+        && refs[sRsp[idx] - 1] == topInfo) {
+      // The handler is on top: stop and let the dispatcher loop install
+      // it (arm-then-drive contract preserved). Anything else falls
+      // through to the walk, which drops stale entries or bulk-skips to
+      // the live handler and stops immediately (no wasted re-resolve
+      // iteration).
+      return Abi.RAISE;
+    }
+    return unwindRangeFastWalk();
+  }
+
+  /**
+   * Wave 29T top-down fallback of the handler-presence check: the top entry
+   * is known not to be a catch, so the scan starts below it. Pure existence
+   * check; the verdict matches the old bottom-up scan exactly. Outlined so
+   * the {@link #unwindRangeFast} prefix stays under HotSpot C2 {@code
+   * FreqInlineSize}.
+   */
+  private boolean unwindRangeFastScanCatch(Info[] sInfo, int top, Info direct, Info compiled) {
+    for (int i = top - 2; i >= 0; i--) {
+      if (sInfo[i] == direct || sInfo[i] == compiled) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 29T general below-top walk of {@link #unwindRangeFast}: entered
+   * only when validated frames sit above the handler. Register-hoisted;
+   * stops immediately on the handler (no wasted re-resolve iteration);
+   * MaskFrame pops run inline on locals with zero calls (exact {@link
+   * MaskFrame#unwind} semantics, INV-HEAP-002 nulling, causal truncation
+   * deferred to the shared tail or the slow sync); every other special
+   * outlines to {@link #unwindRangeFastSlowStep}. Unbudgeted by design —
+   * only the raise prefix above must fit C2's inline budget.
+   */
+  private int unwindRangeFastWalk() {
+    int[] sRsp = specialRsp;
+    int[] sWsp = specialWsp;
+    Info[] sInfo = specialInfo;
+    Object[] refs = rs;
+    long[] wsl = ws;
+    Info catchDirect = CatchFrame.frame();
+    Info catchCompiled = CatchFrame.compiledFrame();
+    Info maskFrame = MaskFrame.frame();
+    int curRsp = rsp;
+    int curWsp = wsp;
+    int top = specialTop;
     for (;;) {
       if (deliveringAsync) {
-        return Abi.RAISE;
+        break;
       }
-      if (rsp == 0) {
+      if (curRsp == 0) {
         // The handler entry proved stale and the stack drained: same
         // outcome the slow loop reaches, via the slow loop.
-        return Abi.RAISE;
+        break;
       }
-      trimSpecials();
-      if (specialTop == 0) {
-        return Abi.RAISE;
+      if (top <= 0) {
+        break;
       }
-      int top = specialTop - 1;
-      int targetRsp = specialRsp[top];
-      int targetWsp = specialWsp[top];
-      Info target = specialInfo[top];
-      if (target == null || targetRsp <= 0 || targetRsp > rsp || targetWsp > wsp) {
-        return Abi.RAISE;
+      int idx = top - 1;
+      int targetRsp = sRsp[idx];
+      int targetWsp = sWsp[idx];
+      Info target = sInfo[idx];
+      if (target == null
+          || targetRsp <= 0
+          || targetRsp > curRsp
+          || targetWsp > curWsp) {
+        break;
       }
-      if (rs[targetRsp - 1] != target) {
+      if (refs[targetRsp - 1] != target) {
         // Stale entry (frame popped, slot reused by a default frame):
         // drop it and continue from the next entry down.
-        specialInfo[top] = null;
-        specialTop = top;
+        sInfo[idx] = null;
+        top = idx;
         continue;
       }
-      if (target == CatchFrame.frame() || target == CatchFrame.compiledFrame()) {
-        if (targetRsp == rsp) {
-          // The handler is on top: stop and let the dispatcher loop
-          // install it (arm-then-drive contract preserved).
-          return Abi.RAISE;
+      if (target == catchDirect || target == catchCompiled) {
+        if (targetRsp < curRsp) {
+          // Default-unwind frames above the handler: bulk-skip them, then
+          // stop with the handler on top for the dispatcher loop (the
+          // shared tail writes back and truncates once): no wasted
+          // re-resolve iteration.
+          clearRefs(refs, targetRsp, curRsp);
+          curRsp = targetRsp;
+          curWsp = targetWsp;
+          unwindFastJumps++;
         }
-        // Default-unwind frames above the handler: bulk-skip them, then
-        // re-resolve (the handler's slots are verified again below).
-        clearRefs(rs, targetRsp, rsp);
-        rsp = targetRsp;
-        wsp = targetWsp;
-        truncateCausalToRsp(committedR + rsp);
-        unwindFastJumps++;
-        continue;
+        break;
       }
-      if (targetRsp < rsp) {
+      if (targetRsp < curRsp) {
         // Default-unwind frames above the special: bulk-skip them. Word
         // slots hold no references (same as discardWords); the reference
         // range is nulled exactly like per-slot popR (INV-HEAP-002).
-        clearRefs(rs, targetRsp, rsp);
-        rsp = targetRsp;
-        truncateCausalToRsp(committedR + rsp);
-        wsp = targetWsp;
+        clearRefs(refs, targetRsp, curRsp);
+        curRsp = targetRsp;
+        curWsp = targetWsp;
         unwindFastJumps++;
       }
-      // The special frame is on top: pop its entry and run its real unwind.
-      specialInfo[top] = null;
+      // The special frame is on top: pop its side-stack entry, then run
+      // its real effect.
+      sInfo[idx] = null;
+      top = idx;
+      if (target == maskFrame && targetWsp > 0) {
+        // Zero-call inline MaskFrame pop: exactly MaskFrame.unwind on
+        // locals (popR nulls the Info slot with causal truncation
+        // deferred to the tail/slow sync; popW restores the mask).
+        refs[targetRsp - 1] = null;
+        curRsp = targetRsp - 1;
+        curWsp = targetWsp - 1;
+        mask = (int) wsl[curWsp];
+        continue;
+      }
+      // A malformed MaskFrame (empty word lane) or any other special
+      // (ThunkUpdate, AtomicallyFrame, PromptFrame, ...): outline the
+      // field sync, causal truncate, and virtual unwind.
+      rsp = curRsp;
+      wsp = curWsp;
       specialTop = top;
-      if (target == MaskFrame.frame()) {
-        // Wave 33D: inline the mask restore (exactly MaskFrame.unwind, minus
-        // the virtual dispatch): the entry above is already popped.
-        popR();
-        mask = (int) popW();
-        continue;
+      int status = unwindRangeFastSlowStep(target);
+      if (status != Abi.RAISE) {
+        return status;
       }
-      int status = target.code.unwind(this);
-      if (status == Abi.RAISE) {
-        continue;
+      curRsp = rsp;
+      curWsp = wsp;
+      refs = rs;
+      wsl = ws;
+      sRsp = specialRsp;
+      sWsp = specialWsp;
+      sInfo = specialInfo;
+      top = specialTop;
+      while (top > 0 && sRsp[top - 1] > curRsp) {
+        top--;
+        sInfo[top] = null;
       }
-      return status;
     }
+    // Shared RAISE tail: one write-back, one bound repair (exactly the
+    // trimSpecials post-state), and at most one causal truncate (only when
+    // pops lowered the stack).
+    if (curRsp != rsp) {
+      truncateCausalToRsp(committedR + curRsp);
+    }
+    specialTop = top;
+    rsp = curRsp;
+    wsp = curWsp;
+    if (top == 0 || lowestCatchRsp > curRsp) {
+      lowestCatchRsp = Integer.MAX_VALUE;
+    }
+    return Abi.RAISE;
+  }
+
+  /**
+   * Wave 29T cold leg of {@link #unwindRangeFast}: run one non-catch,
+   * non-mask special frame's real {@link Code#unwind} (ThunkUpdate blackhole
+   * settlement, AtomicallyFrame abort/retry, PromptFrame transparency,
+   * UnderflowFrame restore, ...). The caller syncs the fields first; the
+   * truncate drops causal entries for the already-skipped range before the
+   * override observes them. Returns the override status verbatim; on {@link
+   * Abi#RAISE} the caller re-syncs its locals and re-trims stale top
+   * entries. Outlined so the fast loop stays under HotSpot C2 {@code
+   * FreqInlineSize} and inlines into {@link #raise}.
+   */
+  private int unwindRangeFastSlowStep(Info target) {
+    truncateCausalToRsp(committedR + rsp);
+    return target.code.unwind(this);
   }
 
   /**
@@ -2544,12 +2702,16 @@ public final class Fiber implements Stack {
    * identical with or without the bound.
    */
   private boolean hasCatchEntry() {
+    // Wave 29T: top-down scan. In nested bracket_/catch stacks the nearest
+    // CatchFrame sits at the top or one below a MaskFrame, so the common
+    // verdict resolves on the first iterations; the verdict is identical to
+    // the old bottom-up scan (pure existence check).
     if (lowestCatchRsp > rsp) {
       return false;
     }
     Info direct = CatchFrame.frame();
     Info compiled = CatchFrame.compiledFrame();
-    for (int i = 0; i < specialTop; i++) {
+    for (int i = specialTop - 1; i >= 0; i--) {
       if (specialInfo[i] == direct || specialInfo[i] == compiled) {
         return true;
       }
@@ -2585,33 +2747,54 @@ public final class Fiber implements Stack {
    * override and never touches a live special frame.
    */
   boolean skipDefaultFramesToNextSpecial() {
+    // Wave 29T: register-hoisted single trim. Stale top entries are dropped
+    // once up front (re-resolving after a slot-stale drop only walks
+    // entries already at or below the untouched rsp, so no per-iteration
+    // re-trim can fire); specialTop is written back on every exit.
+    int[] sRsp = specialRsp;
+    int[] sWsp = specialWsp;
+    Info[] sInfo = specialInfo;
+    Object[] refs = rs;
+    int curRsp = rsp;
+    int top = specialTop;
+    while (top > 0 && sRsp[top - 1] > curRsp) {
+      top--;
+      sInfo[top] = null;
+    }
+    specialTop = top;
+    if (top == 0 || lowestCatchRsp > curRsp) {
+      lowestCatchRsp = Integer.MAX_VALUE;
+    }
     for (;;) {
-      trimSpecials();
-      if (specialTop <= 0) {
+      if (top <= 0) {
         return false;
       }
-      int top = specialTop - 1;
-      int targetRsp = specialRsp[top];
-      int targetWsp = specialWsp[top];
-      Info target = specialInfo[top];
-      if (target == null || targetRsp <= 0 || targetRsp > rsp || targetWsp > wsp) {
+      int idx = top - 1;
+      int targetRsp = sRsp[idx];
+      int targetWsp = sWsp[idx];
+      Info target = sInfo[idx];
+      if (target == null || targetRsp <= 0 || targetRsp > curRsp || targetWsp > wsp) {
+        specialTop = top;
         return false;
       }
-      if (rs[targetRsp - 1] != target) {
+      if (refs[targetRsp - 1] != target) {
         // Stale entry (frame popped, slot reused by a default frame): drop
         // it and re-resolve from the next entry down.
-        specialInfo[top] = null;
+        sInfo[idx] = null;
+        top = idx;
         specialTop = top;
         continue;
       }
-      if (targetRsp >= rsp) {
+      if (targetRsp >= curRsp) {
         // The special frame is on top: the caller's loop drives it.
+        specialTop = top;
         return false;
       }
-      clearRefs(rs, targetRsp, rsp);
+      clearRefs(refs, targetRsp, curRsp);
       rsp = targetRsp;
       wsp = targetWsp;
-      truncateCausalToRsp(committedR + rsp);
+      truncateCausalToRsp(committedR + targetRsp);
+      specialTop = top;
       return true;
     }
   }
