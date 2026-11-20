@@ -1,5 +1,67 @@
 # TODO
 
+## Roadmap Dependency Graph
+
+Solid arrows (`-->`) mark hard prerequisites; dashed arrows (`-.->`) mark synergistic integrations.
+
+```mermaid
+flowchart TB
+    subgraph T0["Tier 0 · Shipped Foundations"]
+        D_PERF["JVM Perf Waves 1..34I (1.64x Temurin / 1.85x Graal)"]
+        D_CAS134["CAS Slices 1, 3, 4 (H_mstg, JFR, Core H_sem)"]
+        D_LLVMA["LLVM Phase A (Pure-Haskell .bc Writer)"]
+    end
+
+    subgraph T1["Tier 1 · Ready Now / Immediate Unlocks"]
+        P_TAIL["JVM Perf Tail (Waves 29, 32, 33)"]
+        A_CAS2["CAS Slice 2 (ADR 0031 + Weak Hidden Eval)"]
+        A_ABI["ArtifactABI Stamps (--reuse-abi / --regen-codegen)"]
+        M_P0["Driver §5 & Phase 0 (MSTG 3.0 + Mstg.Opt + ClassFileWriter)"]
+    end
+
+    subgraph T2["Tier 2 · Unlocked Ecosystem, Multi-Target & Native Backends"]
+        P_T5["Tier-5 Real-World Suite (Measure L1 + Build L2)"]
+        C_P1["CLR Phase 1 (CilDllWriter + GhcClr.Rts)"]
+        L_PB["LLVM Phase B (MSTG-Opt to LLVM SSA .bc)"]
+        A_IR["Resumable IRs (Freeze/Thaw + opt :: IR -> IR)"]
+    end
+
+    subgraph T3["Tier 3 · Full Target Qualification & Architecture Payoffs"]
+        C_P24["CLR Phases 2-4 (Boot.dll -> FFI -> NoFib / NativeAOT)"]
+        A_DECL["Module-Free DeclSCC (Kill .hs-boot + All-Core Build)"]
+        A_IMG["Direct Native Images (ELF / Mach-O / PE-COFF)"]
+    end
+
+    subgraph T4["Independent Upstream GHC Track"]
+        direction TB
+        R_P0["ARMv7-A NCG Phase 0 (Toolchain, RTS Guards, liblink, QEMU)"]
+        R_P1["ARMv7-A NCG Phase 1 (Skeleton, LinearRA, 32-bit Core)"]
+        R_P24["ARMv7-A NCG Phases 2-4 (64-bit, Atomics, VFP/SOFT, Thumb-2)"]
+        R_P56["ARMv7-A NCG Phases 5-6 (Peephole, GraphRA, Stage-2)"]
+        R_P0 --> R_P1 --> R_P24 --> R_P56
+    end
+
+    D_PERF --> P_TAIL
+    P_TAIL -- "<2.0x gate" --> P_T5
+    P_TAIL -. "ABIs settled" .-> M_P0
+
+    D_CAS134 --> A_CAS2
+    A_ABI -. "H_mstg key" .-> D_CAS134
+
+    M_P0 --> C_P1
+    M_P0 --> L_PB
+    D_LLVMA --> L_PB
+    M_P0 --> A_IR
+    A_ABI -. "regen .bmstg" .-> A_IR
+
+    C_P1 --> C_P24
+    A_CAS2 --> A_DECL
+    A_CAS2 --> A_IMG
+    L_PB -. "CodeAtom" .-> A_IMG
+
+    A_IMG ~~~ R_P0
+```
+
 ## Compiler driver
 
 The design is [`docs/architecture/UNIFIED-DESIGN.md`](docs/architecture/UNIFIED-DESIGN.md).
