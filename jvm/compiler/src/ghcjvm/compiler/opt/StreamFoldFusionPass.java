@@ -4583,7 +4583,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (next == null || hooked[0] == 0) {
       return null;
     }
-    // W29G: 32-step inner tile for foreign counted loops (see
+    // W29G/W34L: stride-step inner tile for foreign counted loops (see
     // tryOutlineForeignTile). The tile lives on the exact non-speculative
     // $direct tier, so side-effecting C calls replay exactly once per step.
     ForeignTile ft = tryOutlineForeignTile(workerBody, workerArgs, workerId,
@@ -4602,18 +4602,31 @@ public final class StreamFoldFusionPass implements JstgPass {
     return next;
   }
 
-  /** W29G: result of tiling a foreign {@code sff_jloop} with a 32-step inner worker. */
+  /** W29G: result of tiling a foreign {@code sff_jloop} with a stride-step inner worker. */
   private record ForeignTile(Ident tileId, Closure tileCl, Expr loopBody) {}
 
   /** W29G: pure RTS thread helpers that already lower on the {@code $jvmDirect} tier (never tiled). */
   private static final Set<String> FOREIGN_TILE_PURE_THREADS =
       Set.of("eq_thread", "cmp_thread", "rts_getThreadId");
 
+  /**
+   * W34L: foreign-tile stride (steps per {@code sff_jtile} tile).
+   * Selected by benchmarking {@code ffi-downcall-upcall}; the tile dispatch
+   * below and {@link #FOREIGN_TILE_MAX_SAFE} derive from this single value.
+   */
+  static final long FOREIGN_TILE_STRIDE = 512L;
+
+  /**
+   * W34L: overflow-free dispatch guard ({@code Long.MAX_VALUE - STRIDE}, so
+   * {@code idx +# STRIDE} cannot wrap when {@code idx <=# MAX_SAFE}).
+   */
+  static final long FOREIGN_TILE_MAX_SAFE = Long.MAX_VALUE - FOREIGN_TILE_STRIDE;
+
   /** W29G: a {@code +# 1} counter bump found in a foreign loop step. */
   private record ForeignBump(String formal, String binder) {}
 
   /**
-   * W29G: try to tile an outlined foreign counted loop with a 32-step inner
+   * W29G: try to tile an outlined foreign counted loop with a stride-step inner
    * worker {@code sff_jtile}. Null on any refusal (the plain
    * {@code sff_jloop} outline above is kept).
    *
@@ -4625,10 +4638,10 @@ public final class StreamFoldFusionPass implements JstgPass {
    * The tile is a pure renaming of the worker (header bound slot becomes
    * the tile end, self-calls retargeted), so each C call still executes
    * exactly once per step on the non-replaying tier. The loop keeps its
-   * header and dispatches each entry to a full 32-step tile while
-   * {@code idx <=# MAX-32} (so {@code idx +# 32} cannot overflow) and the
+   * header and dispatches each entry to a full stride-step tile while
+   * {@code idx <=# MAX_SAFE} (so {@code idx +# STRIDE} cannot overflow) and the
    * candidate end is below the bound, else a partial tile to the bound;
-   * above {@code MAX-32} the bound needs no arithmetic at all. Every arm
+   * above {@code MAX_SAFE} the bound needs no arithmetic at all. Every arm
    * makes progress and stops at or below the bound. {@code ==#} headers
    * refuse: stepping is only entered below the bound for the canonical
    * comparisons.
@@ -4790,10 +4803,10 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     Closure tileCl = new Closure("reentrant", cl.ccs(), List.of(),
         List.copyOf(tileFormals), tileBody, j.param().reps(), false);
-    // Overflow-free tile end: idx <=# MAX-32 admits idx +# 32 (cand), which
-    // runs a full tile while cand <# bound, else a partial tile to bound;
-    // above MAX-32 the bound needs no arithmetic at all. Every arm makes
-    // progress (tile end strictly above idx) and stops at or below bound.
+    // Overflow-free tile end: idx <=# MAX_SAFE admits idx +# STRIDE (cand),
+    // which runs a full tile while cand <# bound, else a partial tile to
+    // bound; above MAX_SAFE the bound needs no arithmetic at all. Every arm
+    // makes progress (tile end strictly above idx) and stops at or below bound.
     Ident counterId = workerArgs.get(counterPos).id();
     Ident accId = workerArgs.get(accPos).id();
     Ident boundId = workerArgs.get(boundPos).id();
@@ -4807,9 +4820,11 @@ public final class StreamFoldFusionPass implements JstgPass {
     Op intAdd = new Op("primop", "+#", null, null, null, null, null);
     AltType intAlt = new AltType("prim", 0, null, Rep.INT);
     Lit one = new Lit("number", "int", "1", null, null, null, null, null);
-    Lit thirtyTwo = new Lit("number", "int", "32", null, null, null, null, null);
-    Lit maxM32 =
-        new Lit("number", "int", "9223372036854775775", null, null, null, null, null);
+    Lit strideLit = new Lit("number", "int", Long.toString(FOREIGN_TILE_STRIDE),
+        null, null, null, null, null);
+    Lit maxSafeLit =
+        new Lit("number", "int", Long.toString(FOREIGN_TILE_MAX_SAFE),
+            null, null, null, null, null);
     Expr partTile = new CaseE(
         new App(tileId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
             counterId, accId, new VarArg(boundId))),
@@ -4831,12 +4846,12 @@ public final class StreamFoldFusionPass implements JstgPass {
         List.of(new Alt("lit", null, one, List.of(), fullTile),
             new Alt("default", null, null, List.of(), partTile)));
     Expr fullArm = new CaseE(
-        new OpE(intAdd, List.of(new VarArg(counterId), new LitArg(thirtyTwo)),
+        new OpE(intAdd, List.of(new VarArg(counterId), new LitArg(strideLit)),
             List.of(Rep.INT), null),
         candB, intAlt,
         List.of(new Alt("default", null, null, List.of(), candTest)));
     Expr dispatch = new CaseE(
-        new OpE(intLe, List.of(new VarArg(counterId), new LitArg(maxM32)),
+        new OpE(intLe, List.of(new VarArg(counterId), new LitArg(maxSafeLit)),
             List.of(Rep.INT), null),
         w1B, intAlt,
         List.of(new Alt("lit", null, one, List.of(), fullArm),
