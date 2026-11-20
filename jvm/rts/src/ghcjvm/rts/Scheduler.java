@@ -68,6 +68,24 @@ public final class Scheduler implements Waker {
   private final boolean recordTrace =
       !(Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime"));
 
+  /**
+   * Wave 29I: package-private read of {@link #recordTrace} for event
+   * services (e.g. {@link StartupEvents}) that must run silent over
+   * {@link StmTxn#NO_TRACE} in production instead of appending to the
+   * discarding scheduler trace on every arm/fire.
+   */
+  boolean recordsTrace() {
+    return recordTrace;
+  }
+
+  /**
+   * Wave 29I: true when deferred migrations are pending. Caller holds
+   * {@link RtsLock#LOCK} (the map is guarded by it).
+   */
+  boolean hasPendingMigrationsLocked() {
+    return !pendingMigrations.isEmpty();
+  }
+
   public final List<Capability> caps = new ArrayList<>();
 
   // Wave 29H: the D-014 per-capability ADMINISTRATIVE in-dispatch marker now
@@ -2783,6 +2801,191 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Wave 29I fused fast-path dispatch bundle: the owner activity and the
+   * dequeued fiber from {@link #tryBeginFastDispatch}, or null when the
+   * slow path must run instead.
+   */
+  private static final class FastDispatch {
+    final OwnerActivity act;
+    final Fiber f;
+
+    FastDispatch(OwnerActivity act, Fiber f) {
+      this.act = act;
+      this.f = f;
+    }
+  }
+
+  /**
+   * Wave 29I fast-path entry: empty check, tick bump, owner-activity
+   * open, dequeue, and dispatch-marker record in ONE
+   * {@link RtsLock#LOCK} section. Returns null (with depth and queue
+   * exactly restored) when anything is non-trivial: empty queue (slow
+   * path runs the full ingress), a raised inbox, pending migrations, a
+   * faulted fiber, an armed STM resume, or an occupied dispatch record
+   * (the slow path keeps the exact nested-refuse trace and behavior).
+   * The tick cadence is preserved exactly: the bump happens only on the
+   * success path, so every non-empty step increments once.
+   */
+  private FastDispatch tryBeginFastDispatch(Capability c) {
+    synchronized (RtsLock.LOCK) {
+      if (c.runq.isEmpty()) {
+        return null;
+      }
+      OwnerActivity act = OwnerActivity.begin(this, c);
+      if (c.inboxPending || !pendingMigrations.isEmpty()) {
+        act.markNormal();
+        act.close();
+        return null;
+      }
+      Fiber f = c.runq.pollFirst();
+      // Mirror takeNext: the dequeued fiber is off-queue (keeps enqueueLocked
+      // O(1) and block()/migration-commit observations identical to runOne).
+      if (f != null) {
+        f.runQueueCap = -1;
+      }
+      if (f == null
+          || f.faultMessage() != null
+          || f.stmResumeBody != null
+          || f.stmResumeTrace != null
+          || c.dispatchingFiber != null) {
+        if (f != null) {
+          c.runq.addFirst(f);
+          f.runQueueCap = c.id;
+        }
+        act.markNormal();
+        act.close();
+        return null;
+      }
+      c.ingressTick++;
+      c.dispatchingFiber = f;
+      return new FastDispatch(act, f);
+    }
+  }
+
+  /**
+   * Wave 29I fused fast-path dispatch: runs {@code fd.f} outside the
+   * lock and finishes BLOCK/YIELD in fused lock sections. Every other
+   * outcome replicates the {@link #runOne} arms verbatim (terminal
+   * pre-publish, drains, ack/revert, fault arm); only the Error escape
+   * differs structurally (cleanup then rethrow, like runOne's
+   * finally/abort pair).
+   *
+   * <p>Ordering mirrors runOne exactly: record-root-status, terminal
+   * pre-publish, marker clear, shared drain (the D-014
+   * dispatching-fiber guard in {@code applyThrowToMessage} must observe
+   * the cleared marker, exactly as in runOne), status arms, fused
+   * ready/close, then the weak-boundary service.
+   */
+  private boolean runFastDispatch(Capability c, FastDispatch fd) {
+    Fiber f = fd.f;
+    OwnerActivity act = fd.act;
+    f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+    // runOne shape: the body ends with runNormal=true; the single
+    // finally below owns markNormal/close, so close runs exactly once
+    // even when the normal-path settle throws loudly.
+    boolean runNormal = false;
+    int st = Abi.CONTINUE;
+    try {
+      try {
+        st = Dispatcher.run(f);
+      } catch (Exception e) {
+        // Exact runOne carrier-loop fault arm (fault publish, revert,
+        // ack, drain with f already DONE); the finally pair below
+        // clears the marker and closes normally, as in runOne.
+        String msg = String.valueOf(e);
+        System.err.println("ghc-jvm: fault: " + msg);
+        f.fault(msg);
+        exitStatus = Abi.EXIT_FAULT;
+        recordRootStatus(f, Abi.FAULT);
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
+          trace.add("fault " + f.id);
+        }
+        f.revertOwnedBlackholes();
+        ackThrowers(f, "dead");
+        drainOwnerInbox(c);
+        runNormal = true;
+        return true;
+      } finally {
+        markDispatchEnd(c, f);
+      }
+      // Goal 0024 D1: record the raw root status BEFORE any drain.
+      recordRootStatus(f, st);
+      if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+        // D-014 terminal pre-publish under the lock BEFORE the drain,
+        // with the D-101/D-170 revert-before-release ordering.
+        if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && isFastRuntime()) {
+          f.revertOwnedBlackholes();
+        }
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
+          if (isFastRuntime()) {
+            f.releaseDoneStorage();
+          }
+        }
+      }
+      // Shared drain (same-tick semantics as runOne): apply completions
+      // posted during the dispatch; the marker is already cleared, so
+      // the drain's throwTo guard behaves exactly as in runOne. Skipped
+      // only when the volatile shows nothing arrived (a straggler is
+      // drained at the next step, as in the slow path).
+      if (c.inboxPending) {
+        drainOwnerInbox(c);
+      }
+      if (st == Abi.DONE) {
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
+        }
+        ackThrowers(f, "dead");
+        drainOwnerInbox(c);
+      } else if (st == Abi.FAULT) {
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
+        }
+        f.revertOwnedBlackholes();
+        ackThrowers(f, "dead");
+        drainOwnerInbox(c);
+      } else if (st == Abi.EXIT_REQUEST) {
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          bumpThreadCensusLocked();
+        }
+        f.revertOwnedBlackholes();
+        ackThrowers(f, "dead");
+        drainOwnerInbox(c);
+      }
+      if (st == Abi.YIELD) {
+        serviceYieldBoundaryPass(c, f);
+      } else if (st == Abi.BLOCK) {
+        serviceBlockBoundaryPass(f);
+      }
+      runNormal = true;
+      return true;
+    } finally {
+      // Fused finish: YIELD ready plus normal/abort close in ONE lock
+      // section (the reentrant ready/close calls never release it
+      // between ops). markDispatchEnd is idempotent (already cleared
+      // above) and keeps the fused op set complete.
+      synchronized (RtsLock.LOCK) {
+        if (st == Abi.YIELD) {
+          if (!ready(f)) {
+            trace.add("ready-refuse-yield " + f.id);
+          }
+        }
+        markDispatchEnd(c, f);
+        if (runNormal) {
+          act.markNormal();
+        }
+        act.close();
+      }
+    }
+  }
+
+  /**
    * Run one runnable fiber on {@code capId} only (Addition A / O2R-10 / O2T-D2).
    * Binds the current thread as carrier for the capability <em>loop</em> and
    * leaves the binding in place after return (unbind via {@link #unbindCarrier(int)}
@@ -2819,6 +3022,23 @@ public final class Scheduler implements Waker {
     // all live in the drain/apply path, unchanged.
     if (c.inboxPending) {
       drainOwnerInbox(c);
+    }
+    // Wave 29I fused fast path: production profile, off-cadence tick,
+    // no timers due, no tracing, and no owed weak pass collapse the
+    // empty-check, tick bump, activity open, dequeue, and marker record
+    // into one lock section (see tryBeginFastDispatch). Any non-trivial
+    // shape returns null and runs the exact slow path below.
+    if (isFastRuntime()
+        && !recordTrace
+        && ((c.ingressTick + 1) & 63) != 1
+        && (timers == null || !timers.hasDueFast())
+        && !Weak.isPendingPass()) {
+      FastDispatch fd = tryBeginFastDispatch(c);
+      if (fd != null) {
+        // D-128 (slow-path order): a step invalidates the retained set.
+        lastCensusRetained = null;
+        return runFastDispatch(c, fd);
+      }
     }
     boolean runqEmpty;
     synchronized (RtsLock.LOCK) {

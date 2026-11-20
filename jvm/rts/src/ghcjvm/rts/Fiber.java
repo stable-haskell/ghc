@@ -2025,10 +2025,19 @@ public final class Fiber implements Stack {
    * #raised} intact — holds exactly as before.
    */
   public int raise(HsException ex) {
+    // Wave 29I: refreshPollFlags recomputes only deliveringAsync (plus
+    // legs this method never touches), so the synchronous raise#/raiseIO#
+    // path — deliveringAsync already false — skips the volatile load and
+    // the volatile store. Every deliveringAsync=true write site pairs
+    // with its own refresh (or runs before a raise that now refreshes),
+    // so the word cannot be stale when !wasDelivering.
+    boolean wasDelivering = deliveringAsync;
     deliveringAsync = false;
     raised = ex;
-    // Wave 19 Track 4: the delivering leg of the poll word changes here.
-    refreshPollFlags();
+    if (wasDelivering) {
+      // Wave 19 Track 4: the delivering leg of the poll word changes here.
+      refreshPollFlags();
+    }
     return unwindRangeFast();
   }
 

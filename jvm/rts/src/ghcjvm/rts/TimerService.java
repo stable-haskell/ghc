@@ -80,6 +80,7 @@ public final class TimerService {
       }
       service.q.add(this);
       service.edges.add(edge);
+      service.refreshNextDeadlineLocked();
     }
 
     /**
@@ -111,7 +112,7 @@ public final class TimerService {
         edge.tryCancel();
         svc.removeHandle(this);
         svc.pruneEdgeLocked(edge);
-        svc.trace.add("timer-cancel");
+        svc.note("timer-cancel");
         return CancelResult.REMOVED;
       }
     }
@@ -164,6 +165,45 @@ public final class TimerService {
   private long virtualNow;
   private final AtomicLong nextId = new AtomicLong(1L);
   private long realEpoch = System.nanoTime();
+  /**
+   * Wave 29I: earliest deadline in {@link #q}, or {@link Long#MAX_VALUE}
+   * when empty. Updated under {@link RtsLock#LOCK} on every queue
+   * mutation; read lock-free by {@link #fireDue} and {@link #hasDueFast}
+   * so the scheduler ingress skips the clock, the allocation, and the
+   * lock on the empty/not-due fast path. Volatile for safe lock-free
+   * publication (a stale read only delays a fire to the next tick).
+   */
+  private volatile long nextDeadline = Long.MAX_VALUE;
+
+  /** Caller holds {@link RtsLock#LOCK}. */
+  private void refreshNextDeadlineLocked() {
+    nextDeadline = q.isEmpty() ? Long.MAX_VALUE : q.peek().deadline;
+  }
+
+  /** Append one trace event unless this service runs over {@link StmTxn#NO_TRACE}. */
+  private void note(String ev) {
+    if (trace != null && trace != StmTxn.NO_TRACE) {
+      trace.add(ev);
+    }
+  }
+
+  /**
+   * Wave 29I: lock-free due probe for the scheduler ingress. True when a
+   * deadline is armed and the clock has reached it; false when empty or
+   * nothing is due yet. Takes no lock and allocates nothing.
+   */
+  boolean hasDueFast() {
+    long min = nextDeadline;
+    if (min == Long.MAX_VALUE) {
+      return false;
+    }
+    return now() >= min;
+  }
+
+  /** Test hook: the earliest armed deadline, or {@link Long#MAX_VALUE} when empty. */
+  long peekNextDeadline() {
+    return nextDeadline;
+  }
 
   public TimerService(Mode mode, List<String> trace) {
     this.mode = mode;
@@ -210,7 +250,7 @@ public final class TimerService {
       return;
     }
     synchronized (RtsLock.LOCK) {
-      trace.add("timer-refuse-foreign " + fiber.id);
+      note("timer-refuse-foreign " + fiber.id);
     }
     throw new IllegalStateException("timer: foreign carrier parks fiber " + fiber.id);
   }
@@ -249,10 +289,10 @@ public final class TimerService {
       boolean settled = false;
       synchronized (RtsLock.LOCK) {
         Fiber.park(fiber, h, edge);
-        trace.add("timer-arm");
+        note("timer-arm");
         if (!h.cancelled && h.edge.tryAwake()) {
           removeHandle(h);
-          trace.add("timer-fire");
+          note("timer-fire");
           settled = true;
         }
       }
@@ -263,7 +303,7 @@ public final class TimerService {
     }
     synchronized (RtsLock.LOCK) {
       Fiber.park(fiber, h, edge);
-      trace.add("timer-arm");
+      note("timer-arm");
     }
     return h;
   }
@@ -279,6 +319,7 @@ public final class TimerService {
     } else {
       q.remove(h);
     }
+    refreshNextDeadlineLocked();
   }
 
   /**
@@ -297,7 +338,7 @@ public final class TimerService {
       if (svc != null) {
         svc.removeHandle(h);
       }
-      trace.add("timer-cancel");
+      note("timer-cancel");
     }
     postWake(h);
     return true;
@@ -310,8 +351,17 @@ public final class TimerService {
    * completion stays in traced service state until the owner applies it.
    */
   public int fireDue() {
+    // Wave 29I: lock-free/alloc-free fast path — empty or nothing due yet
+    // skips the lock and the batch allocation entirely.
+    long min = nextDeadline;
+    if (min == Long.MAX_VALUE) {
+      return 0;
+    }
     long t = now();
-    List<Handle> due = new ArrayList<>();
+    if (t < min) {
+      return 0;
+    }
+    List<Handle> due = null;
     synchronized (RtsLock.LOCK) {
       while (!q.isEmpty() && q.peek().deadline <= t) {
         Handle h = q.poll();
@@ -321,18 +371,23 @@ public final class TimerService {
         if (!h.edge.tryAwake()) {
           continue;
         }
-        trace.add("timer-fire");
+        note("timer-fire");
+        if (due == null) {
+          due = new ArrayList<>(4);
+        }
         due.add(h);
       }
+      refreshNextDeadlineLocked();
+    }
+    if (due == null) {
+      return 0;
     }
     for (Handle h : due) {
       postWake(h);
     }
-    if (!due.isEmpty()) {
-      // Wave 19 Track 4: a fired timeout is an interrupt of the unbounded
-      // lane; invalidate before the posted wakes are applied.
-      RtsSwitchPoints.invalidateSingleFiberUnbounded();
-    }
+    // Wave 19 Track 4: a fired timeout is an interrupt of the unbounded
+    // lane; invalidate before the posted wakes are applied.
+    RtsSwitchPoints.invalidateSingleFiberUnbounded();
     return due.size();
   }
 
@@ -368,6 +423,7 @@ public final class TimerService {
         pending.add(h);
         it.remove();
       }
+      refreshNextDeadlineLocked();
     }
     for (Handle h : pending) {
       postClosed(h);

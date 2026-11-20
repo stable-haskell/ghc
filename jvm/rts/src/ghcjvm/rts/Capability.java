@@ -231,6 +231,16 @@ public final class Capability {
   Thread ownerActivityThread;
   int ownerActivityDepth;
 
+  /**
+   * Wave 29I: per-depth {@link OwnerActivity} token pool (administrative,
+   * like the depth registration above). Slot {@code i} caches the token
+   * for nesting depth {@code i}; closed slots are rearmed and reused by
+   * {@link OwnerActivity#begin}, so the steady-state dispatch/drain path
+   * allocates nothing. Guarded by {@link RtsLock#LOCK}; carries no Haskell
+   * state and is not a semantic root.
+   */
+  final OwnerActivity[] activityPool = new OwnerActivity[4];
+
   /** Back-reference for apply / forward; set by {@link Scheduler}. */
   Scheduler scheduler;
 

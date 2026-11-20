@@ -34,10 +34,10 @@ import java.util.Objects;
  * {@code finally} with a pending failure should be aware of that).
  */
 final class OwnerActivity implements AutoCloseable {
-  private final Scheduler scheduler;
+  private Scheduler scheduler;
   private final Capability capability;
-  private final Thread ownerThread;
-  private final int entryDepth;
+  private Thread ownerThread;
+  private int entryDepth;
   private boolean normal;
   private boolean closed;
 
@@ -50,10 +50,30 @@ final class OwnerActivity implements AutoCloseable {
   }
 
   /**
+   * Rearm a pooled token for reuse. Caller holds {@link RtsLock#LOCK} via
+   * {@link #begin}; the token must be closed (fully unwound).
+   */
+  private void rearm(Scheduler scheduler, Thread ownerThread, int entryDepth) {
+    this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+    this.ownerThread = Objects.requireNonNull(ownerThread, "ownerThread");
+    this.entryDepth = entryDepth;
+    this.normal = false;
+    this.closed = false;
+  }
+
+  /**
    * Open an activity on {@code capability} for the current thread. Nests when
    * this thread already owns one; another thread's live activity refuses.
+   *
+   * <p>Wave 29I: per-capability token pool. A closed pooled slot for the
+   * entry depth is rearmed and reused (no allocation, no state retained);
+   * a live pooled slot (a leaked token that was never closed) is never
+   * clobbered — a fresh token is allocated so the leaked token keeps its
+   * exact depth integrity for the out-of-order/double-close checks.
    */
   static OwnerActivity begin(Scheduler scheduler, Capability capability) {
+    Objects.requireNonNull(scheduler, "scheduler");
+    Objects.requireNonNull(capability, "capability");
     synchronized (RtsLock.LOCK) {
       Thread self = Thread.currentThread();
       Thread owner = capability.ownerActivityThread;
@@ -62,6 +82,31 @@ final class OwnerActivity implements AutoCloseable {
             "owner activity owned by another thread cap=" + capability.id);
       }
       int entry = capability.ownerActivityDepth;
+      if (entry >= 0 && entry < capability.activityPool.length) {
+        OwnerActivity slot = capability.activityPool[entry];
+        if (slot == null) {
+          // Allocate the token BEFORE registering depth: allocation
+          // failure cannot leak a registration.
+          OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
+          capability.activityPool[entry] = token;
+          capability.ownerActivityThread = self;
+          capability.ownerActivityDepth = entry + 1;
+          return token;
+        }
+        if (slot.closed) {
+          slot.rearm(scheduler, self, entry);
+          capability.ownerActivityThread = self;
+          capability.ownerActivityDepth = entry + 1;
+          return slot;
+        }
+        // Live pooled slot: an unclosed leaked token. Allocate fresh so
+        // the leaked token's state (!closed, entryDepth) is never
+        // clobbered; the registration discipline below is unchanged.
+        OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
+        capability.ownerActivityThread = self;
+        capability.ownerActivityDepth = entry + 1;
+        return token;
+      }
       // Allocate the token BEFORE registering depth: allocation failure
       // cannot leak a registration.
       OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
@@ -104,6 +149,12 @@ final class OwnerActivity implements AutoCloseable {
       }
       capability.ownerActivityThread = null;
       if (normal) {
+        // Wave 29I: the empty-migration case (99.999%) skips the
+        // redundant settle step (and its lock acquisition) entirely;
+        // settling an empty map is a no-op by contract.
+        if (!scheduler.hasPendingMigrationsLocked()) {
+          return;
+        }
         // Normal-path settlement failure propagates loudly by contract.
         scheduler.settleOwnerActivity(capability);
         return;

@@ -60,7 +60,10 @@ public final class StartupEvents {
     if (scheduler == null) {
       throw new NullPointerException("scheduler");
     }
-    TimerService timers = new TimerService(TimerService.Mode.REAL, scheduler.trace);
+    TimerService timers =
+        new TimerService(
+            TimerService.Mode.REAL,
+            scheduler.recordsTrace() ? scheduler.trace : StmTxn.NO_TRACE);
     scheduler.attachTimers(timers);
     NioWait nio = new NioWait(scheduler.trace);
     scheduler.attachNio(nio);
