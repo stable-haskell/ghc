@@ -374,6 +374,31 @@ public final class Fiber implements Stack {
     cachedUserException = null;
   }
 
+  /** W29K: retain small idle banks across upcall pool checkins (INV-HEAP-002). */
+  boolean resetForUpcallPoolReuse() {
+    if (ws == null || ws.length < INITIAL_BANK_SLOTS || ws.length > 256
+        || rs == null || rs.length < INITIAL_BANK_SLOTS || rs.length > 256
+        || cachedSpillWs != null || cachedSpillRs != null
+        || stackDepthWords() != 0 || stackDepthRefs() != 0) {
+      releaseDoneStorage();
+      return false;
+    }
+    flushNurseryAlloc();
+    nurseryBufferingActive = false;
+    wsp = 0; rsp = 0; rhw = 0;
+    clearSpecials(); clearCausal();
+    allocatedStackSlots = (long) ws.length + (long) rs.length;
+    java.util.Arrays.fill(r, null);
+    java.util.Arrays.fill(w, 0L);
+    java.util.Arrays.fill(rs, null);
+    parkW0 = 0L; parkW1 = 0L; parkR0 = null; parkR1 = null;
+    savedW = null; savedR = null;
+    retAddrOwner = null; retAddrOffset = 0L; hasUnboxedAddrReturn = false;
+    if (mvarWaiterCache != null) { mvarWaiterCache.edge = null; mvarWaiterLive = false; }
+    cachedUserException = null;
+    return true;
+  }
+
   /**
    * W20-3: return default-sized overflow banks to the owning capability's
    * {@link StackBankPool}. Best-effort: schedulerless fibers, foreign

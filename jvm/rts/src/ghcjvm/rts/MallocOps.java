@@ -2814,6 +2814,114 @@ public final class MallocOps {
     }
   }
 
+  /** W29K: specialized unboxed 1-arg {@code int -> int} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_INT1 =
+      initHandleUpcallInt1();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallInt1() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallInt1",
+              java.lang.invoke.MethodType.methodType(
+                  int.class, Object.class, boolean.class, boolean.class, int.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** W29K: specialized unboxed 1-arg {@code long -> long} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_LONG1 =
+      initHandleUpcallLong1();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallLong1() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallLong1",
+              java.lang.invoke.MethodType.methodType(
+                  long.class, Object.class, boolean.class, long.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** W29K: specialized unboxed 2-arg {@code (int, int) -> int} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_INT2 =
+      initHandleUpcallInt2();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallInt2() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallInt2",
+              java.lang.invoke.MethodType.methodType(
+                  int.class,
+                  Object.class,
+                  boolean.class,
+                  boolean.class,
+                  boolean.class,
+                  int.class,
+                  int.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** W29K: specialized unboxed 2-arg {@code (long, long) -> long} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_LONG2 =
+      initHandleUpcallLong2();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallLong2() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallLong2",
+              java.lang.invoke.MethodType.methodType(
+                  long.class, Object.class, boolean.class, long.class, long.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** W29K: specialized unboxed 1-arg {@code int -> void} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_VOID_INT1 =
+      initHandleUpcallVoidInt1();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallVoidInt1() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallVoidInt1",
+              java.lang.invoke.MethodType.methodType(
+                  void.class, Object.class, boolean.class, boolean.class, int.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** W29K: specialized unboxed 1-arg {@code long -> void} FFM upcall target. */
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL_VOID_LONG1 =
+      initHandleUpcallVoidLong1();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcallVoidLong1() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcallVoidLong1",
+              java.lang.invoke.MethodType.methodType(
+                  void.class, Object.class, boolean.class, long.class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   /**
    * P2: thread-safe demand-materialization hook registered by {@code Linker}
    * when lazy shards defer cold auxiliaries (including {@code foreign
@@ -5423,6 +5531,16 @@ public final class MallocOps {
         retChar == 'v'
             ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
             : java.lang.foreign.FunctionDescriptor.of(layoutForTypeChar(retChar), paramLayouts);
+    // W29K: unboxed 1-2 arg int/long upcalls bind a specialized primitive
+    // target (zero Object[] boxing, zero substring) when the typeDesc matches.
+    java.lang.invoke.MethodHandle fast =
+        fastUpcallTarget(closureOrHptr, isStablePtr, typeDesc);
+    if (fast != null) {
+      java.lang.foreign.MemorySegment fastStub =
+          java.lang.foreign.Linker.nativeLinker()
+              .upcallStub(fast.asType(desc.toMethodType()), desc, arena);
+      return NativeSegment.borrowExternal(fastStub.reinterpret(Long.MAX_VALUE)).addr(0);
+    }
     java.lang.invoke.MethodHandle bound =
         java.lang.invoke.MethodHandles.insertArguments(
             MH_HANDLE_UPCALL, 0, closureOrHptr, isStablePtr, typeDesc);
@@ -5505,6 +5623,132 @@ public final class MallocOps {
       case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
       default -> Long.valueOf(outBits);
     };
+  }
+
+  /**
+   * W29K: bind a specialized unboxed upcall target when {@code typeDesc} is a
+   * 1-2 arg int/long shape, else {@code null} (the caller keeps the exact
+   * legacy boxed {@code MH_HANDLE_UPCALL} path). Unsigned flags ride as bound
+   * leading args, so the stub sees only primitive lanes: zero
+   * {@code Object[]} allocation, zero {@code substring}, zero box/unbox.
+   */
+  private static java.lang.invoke.MethodHandle fastUpcallTarget(
+      Object closureOrHptr, boolean isStablePtr, String typeDesc) {
+    return switch (typeDesc) {
+      case "ww", "WW", "wW", "Ww" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_INT1, 0, closureOrHptr, isStablePtr, typeDesc.charAt(1) == 'w');
+      case "LL", "ll", "Ll", "lL" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_LONG1, 0, closureOrHptr, isStablePtr);
+      case "www", "WWW" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_INT2,
+              0,
+              closureOrHptr,
+              isStablePtr,
+              typeDesc.charAt(1) == 'w',
+              typeDesc.charAt(2) == 'w');
+      case "LLL", "lll" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_LONG2, 0, closureOrHptr, isStablePtr);
+      case "vw", "vW" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_VOID_INT1, 0, closureOrHptr, isStablePtr, typeDesc.charAt(1) == 'w');
+      case "vl", "vL" ->
+          java.lang.invoke.MethodHandles.insertArguments(
+              MH_HANDLE_UPCALL_VOID_LONG1, 0, closureOrHptr, isStablePtr);
+      default -> null;
+    };
+  }
+
+  /**
+   * W29K: unboxed 1-arg {@code int -> int} upcall ({@code "ww"}, {@code "WW"},
+   * {@code "wW"}, {@code "Ww"}). Entry-marking, single-capability invalidation,
+   * stable-pointer dereference, and conditional exit-flush parity with {@link
+   * #handleUpcall} is preserved by routing through {@link
+   * #evalUpcallClosure1}; only the boxing layers are gone.
+   */
+  static int handleUpcallInt1(
+      Object closureOrHptr, boolean isStablePtr, boolean unsignedArg, int raw0) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    long wordBits = unsignedArg ? Integer.toUnsignedLong(raw0) : (long) raw0;
+    Object resClosure = evalUpcallClosure1(closure, new Con.W1(BOXED_WORD_INFO, wordBits));
+    return (int) unboxUpcallWord(resClosure);
+  }
+
+  /** W29K: unboxed 1-arg {@code long -> long} upcall ({@code "LL"}, ...). */
+  static long handleUpcallLong1(Object closureOrHptr, boolean isStablePtr, long raw0) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    Object resClosure = evalUpcallClosure1(closure, new Con.W1(BOXED_WORD_INFO, raw0));
+    return unboxUpcallWord(resClosure);
+  }
+
+  /** W29K: unboxed 2-arg {@code (int, int) -> int} upcall ({@code "www"}, {@code "WWW"}). */
+  static int handleUpcallInt2(
+      Object closureOrHptr,
+      boolean isStablePtr,
+      boolean unsignedArg0,
+      boolean unsignedArg1,
+      int raw0,
+      int raw1) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    long wordBits0 = unsignedArg0 ? Integer.toUnsignedLong(raw0) : (long) raw0;
+    long wordBits1 = unsignedArg1 ? Integer.toUnsignedLong(raw1) : (long) raw1;
+    Object resClosure =
+        evalUpcallClosure2(
+            closure,
+            new Con.W1(BOXED_WORD_INFO, wordBits0),
+            new Con.W1(BOXED_WORD_INFO, wordBits1));
+    return (int) unboxUpcallWord(resClosure);
+  }
+
+  /** W29K: unboxed 2-arg {@code (long, long) -> long} upcall ({@code "LLL"}, {@code "lll"}). */
+  static long handleUpcallLong2(
+      Object closureOrHptr, boolean isStablePtr, long raw0, long raw1) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    Object resClosure =
+        evalUpcallClosure2(
+            closure, new Con.W1(BOXED_WORD_INFO, raw0), new Con.W1(BOXED_WORD_INFO, raw1));
+    return unboxUpcallWord(resClosure);
+  }
+
+  /** W29K: unboxed 1-arg {@code int -> void} upcall ({@code "vW"}, {@code "vw"}). */
+  static void handleUpcallVoidInt1(
+      Object closureOrHptr, boolean isStablePtr, boolean unsignedArg, int raw0) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    long wordBits = unsignedArg ? Integer.toUnsignedLong(raw0) : (long) raw0;
+    evalUpcallClosure1(closure, new Con.W1(BOXED_WORD_INFO, wordBits));
+  }
+
+  /** W29K: unboxed 1-arg {@code long -> void} upcall ({@code "vL"}, {@code "vl"}). */
+  static void handleUpcallVoidLong1(Object closureOrHptr, boolean isStablePtr, long raw0) {
+    Thread single = RtsSwitchPoints.singleCarrierThread();
+    if (single != null && single != Thread.currentThread()) {
+      RtsSwitchPoints.invalidateSingleCapability();
+    }
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    evalUpcallClosure1(closure, new Con.W1(BOXED_WORD_INFO, raw0));
   }
 
   private static Object invokeForeignExport(
@@ -5627,6 +5871,10 @@ public final class MallocOps {
   private static final class PooledUpcall {
     Fiber fiber;
     boolean inUse;
+    /** W29K: true when the idle fiber retains its small stack banks (no regrow). */
+    boolean hasStorage;
+    /** W29K: cached carrier scheduler (saves one ThreadLocal.get per callback). */
+    Scheduler sched;
   }
 
   private static final ThreadLocal<PooledUpcall> UPCALL_POOL =
@@ -5648,10 +5896,12 @@ public final class MallocOps {
   private static Fiber checkoutUpcallFiber(Scheduler subSched, PooledUpcall slot) {
     Fiber pooled = slot.fiber;
     if (pooled == null) {
+      slot.hasStorage = false;
       return null;
     }
     if (pooled.scheduler != subSched || pooled.stackLimit() != subSched.configuredStackLimit()) {
       slot.fiber = null;
+      slot.hasStorage = false;
       try {
         subSched.finishUpcallFiber(pooled);
       } catch (RuntimeException | Error ignored) {
@@ -5686,25 +5936,54 @@ public final class MallocOps {
     pooled.yields = 0L;
     pooled.framesPushed = 0L;
     pooled.stmTxnCache = null;
-    pooled.drainPendingAsync();
-    // Explicit-stack banks were returned by {@code releaseDoneStorage} at
-    // checkin; restore the fresh-fiber initial window. Fail-closed: a fiber
-    // that no longer fits is retired and the caller allocates fresh.
+     pooled.drainPendingAsync();
+    // Explicit-stack banks were retained by {@code resetForUpcallPoolReuse}
+    // at checkin when small and idle (W29K: no regrow); otherwise they were
+    // returned by {@code releaseDoneStorage} and the fresh-fiber initial
+    // window is restored here. Fail-closed: a fiber that no longer fits is
+    // retired and the caller allocates fresh.
     // All poll ground state above is cleared (delivering/skip/deferred/
-    // queue/limit), so republish the summary word: a stale SKIP/QUEUED bit
-    // would otherwise survive into the next callback's first poll check
-    // (INV-RTS-002). Reads only volatile/owner state; no locks.
-    pooled.refreshPollFlags();
-    if (!pooled.reserve(64, 64)) {
-      slot.fiber = null;
-      try {
-        subSched.finishUpcallFiber(pooled);
-      } catch (RuntimeException | Error ignored) {
-        // Best effort: the stale fiber is dropped either way.
+    // queue/limit), so republish the summary word when it may be stale: a
+    // stale SKIP/QUEUED bit would otherwise survive into the next callback's
+    // first poll check (INV-RTS-002). Skipped only when the summary is
+    // already zero and every leg recomputes zero (no observable change).
+    if (upcallPollRefreshNeeded(pooled, subSched)) {
+      pooled.refreshPollFlags();
+    }
+    if (!slot.hasStorage) {
+      if (!pooled.reserve(64, 64)) {
+        slot.fiber = null;
+        slot.hasStorage = false;
+        try {
+          subSched.finishUpcallFiber(pooled);
+        } catch (RuntimeException | Error ignored) {
+          // Best effort: the stale fiber is dropped either way.
+        }
+        return null;
       }
-      return null;
     }
     return pooled;
+  }
+
+  /**
+   * W29K: true when {@link Fiber#refreshPollFlags} may change the summary
+   * word. The pooled fiber is carrier-confined while idle, so every leg is
+   * owner-local except the capability inbox (standalone fibers never mount,
+   * hence the scheduler-caps leg). Skipping a recompute that yields the
+   * current zero is observably identical.
+   */
+  private static boolean upcallPollRefreshNeeded(Fiber f, Scheduler s) {
+    if (f.pollFlags != 0
+        || f.deliveringAsync
+        || f.skipAsyncPoll
+        || f.allocLimitEnabled
+        || f.yieldToScheduler
+        || f.deferredAsync != null
+        || f.hasPendingAsync()) {
+      return true;
+    }
+    int id = f.capId;
+    return id >= 0 && id < s.caps.size() && s.caps.get(id).inboxPending;
   }
 
   /**
@@ -5715,23 +5994,43 @@ public final class MallocOps {
    * wait cancelled first so no live waiter can corrupt the next checkout.
    */
   private static void checkinUpcallFiber(Scheduler subSched, Fiber sub, PooledUpcall slot) {
-    try {
-      if (sub.state == FiberState.BLOCKED || sub.blockedOn != null || sub.waitToken != null) {
-        sub.clearBlockForAsync();
-      }
-    } catch (RuntimeException | Error ignored) {
-      // Best effort: the clears below still detach every reference.
-    }
-    synchronized (RtsLock.LOCK) {
+    // W29K: a callback that completed synchronously on the pooled fiber with
+    // no waiters and no async residue publishes DONE + dead-ack exactly as
+    // the locked path (the unlink is a proven no-op here: blockedOn null and
+    // no stale wait-index edge), skipping both RtsLock acquisitions. Any
+    // block, waiter, or async residue takes the exact legacy locked path.
+    boolean syncFast =
+        RtsSwitchPoints.isSingleCapability()
+            && sub.state == FiberState.RUNNING
+            && sub.blockedOn == null
+            && sub.waitToken == null
+            && sub.lastThrowToWaitIndex == null
+            && sub.deferredAsync == null
+            && !sub.hasPendingAsync()
+            && !subSched.throwToWaitIndex.hasWaiters(sub);
+    if (syncFast) {
       sub.state = FiberState.DONE;
-      subSched.unlinkThrowToWaiter(sub.blockedOn, sub);
+    } else {
+      try {
+        if (sub.state == FiberState.BLOCKED || sub.blockedOn != null || sub.waitToken != null) {
+          sub.clearBlockForAsync();
+        }
+      } catch (RuntimeException | Error ignored) {
+        // Best effort: the clears below still detach every reference.
+      }
+      synchronized (RtsLock.LOCK) {
+        sub.state = FiberState.DONE;
+        subSched.unlinkThrowToWaiter(sub.blockedOn, sub);
+      }
     }
     try {
       subSched.ackThrowers(sub, "dead");
     } catch (RuntimeException | Error ignored) {
       // Best effort: waiter acknowledgement never blocks pool return.
     }
-    sub.releaseDoneStorage();
+    // W29K: retain small idle banks (skips the per-callback free + regrow);
+    // grown/spilled/non-empty fibers keep the exact legacy release.
+    slot.hasStorage = sub.resetForUpcallPoolReuse();
     try {
       sub.drainPendingAsync();
     } catch (RuntimeException | Error ignored) {
@@ -5752,8 +6051,11 @@ public final class MallocOps {
     sub.deviceErrno = 0;
     // Publish the cleared poll summary now (see the checkout note): the
     // slot may sit idle across callbacks, and no reader should observe a
-    // stale SKIP/QUEUED bit from the finished callback.
-    sub.refreshPollFlags();
+    // stale SKIP/QUEUED bit from the finished callback. Skipped only when
+    // the summary is already zero and every leg recomputes zero.
+    if (upcallPollRefreshNeeded(sub, subSched)) {
+      sub.refreshPollFlags();
+    }
     slot.inUse = false;
   }
 
@@ -5765,8 +6067,10 @@ public final class MallocOps {
    * single return frame and invoke it with the full lanes at once instead
    * of one {@code Stop.frame} + generic {@code Apply} per argument. Boxes
    * travel whole in the reference lanes exactly as the saturated
-   * {@code Apply.tryDirectRef} path passes them (the callee unwraps); only
-   * the pure reference shapes {@code (0,1..3)} engage. Gates ({@link
+   * {@code Apply.tryDirectRef} path passes them (the callee unwraps); both
+   * the pure reference shapes {@code (0,1..3)} and the {@code IO} shapes
+   * {@code (0,1..3)} plus one trailing erased {@code void#} formal engage.
+   * Gates ({@link
    * Apply#drainGateOpen}, arity, lane shape, entry, grant) and the grant
    * protocol mirror {@code Apply.tryDirectVoid} exactly; any
    * non-{@code RETURN} status flows through the shared
@@ -5782,6 +6086,43 @@ public final class MallocOps {
     if (n < 1 || n > 3) {
       return Integer.MIN_VALUE;
     }
+    return tryDirectUpcallCore(
+        sub,
+        head,
+        boxedArgs[0],
+        n > 1 ? boxedArgs[1] : null,
+        n > 2 ? boxedArgs[2] : null,
+        n);
+  }
+
+  /**
+   * W29K: allocation-free {@code $direct} probe for the 1-2 arg specialized
+   * FFM entries (no {@code Object[]} assembly). Shares the exact gate with
+   * {@link #tryDirectUpcall} via {@link #tryDirectUpcallCore}.
+   *
+   * @return the direct status, or {@link Integer#MIN_VALUE} on miss
+   */
+  private static int tryDirectUpcallN(Fiber sub, Object head, Object a0, Object a1, int n) {
+    if (n < 1 || n > 2) {
+      return Integer.MIN_VALUE;
+    }
+    return tryDirectUpcallCore(sub, head, a0, a1, null, n);
+  }
+
+  /**
+   * W29K: shared {@code $direct} gate for the array and allocation-free
+   * probes. Both the pure reference shapes {@code (0,1..3)} and the {@code
+   * IO} shapes {@code (0,1..3)} plus one trailing erased {@code void#} formal
+   * engage: an {@code IO} callback's {@code pap.arityLeft == n + 1} with
+   * {@code fun.formalArity == n + 1} saturates the same {@code $direct} entry
+   * (the void actual is erased at the {@code $direct} level, exactly as
+   * {@code Apply.tryDirectVoid} saturates it). {@code Info} carries no
+   * per-formal representation (void formals occupy no lane), so the {@code
+   * IO} shape is proven by the lane/formal counts: zero captured lanes plus
+   * exactly one zero-width trailing formal.
+   */
+  private static int tryDirectUpcallCore(
+      Fiber sub, Object head, Object a0, Object a1, Object a2, int n) {
     Object target = head;
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {
       target = Pap.ofFunction(info);
@@ -5789,17 +6130,32 @@ public final class MallocOps {
     if (!(target instanceof Pap pap)) {
       return Integer.MIN_VALUE;
     }
-    if (pap.wordCount() != 0 || pap.refCount() != 0 || pap.arityLeft != n) {
+    if (pap.wordCount() != 0 || pap.refCount() != 0) {
+      return Integer.MIN_VALUE;
+    }
+    boolean ioArity;
+    if (pap.arityLeft == n) {
+      ioArity = false;
+    } else if (pap.arityLeft == n + 1) {
+      ioArity = true;
+    } else {
       return Integer.MIN_VALUE;
     }
     Info fun = pap.fun;
     if (fun == null || fun.wordArgs != 0 || fun.refArgs != n || fun.directEntry() == null) {
       return Integer.MIN_VALUE;
     }
-    for (Object a : boxedArgs) {
-      if (!(a instanceof Con)) {
-        return Integer.MIN_VALUE;
-      }
+    if (ioArity && fun.formalArity != n + 1) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(a0 instanceof Con)) {
+      return Integer.MIN_VALUE;
+    }
+    if (n > 1 && !(a1 instanceof Con)) {
+      return Integer.MIN_VALUE;
+    }
+    if (n > 2 && !(a2 instanceof Con)) {
+      return Integer.MIN_VALUE;
     }
     if (!Apply.drainGateOpen(sub)) {
       return Integer.MIN_VALUE;
@@ -5811,11 +6167,11 @@ public final class MallocOps {
     int st;
     try {
       if (n == 1) {
-        st = fun.invokeDirectR1(sub, boxedArgs[0]);
+        st = fun.invokeDirectR1(sub, a0);
       } else if (n == 2) {
-        st = fun.invokeDirectR2(sub, boxedArgs[0], boxedArgs[1]);
+        st = fun.invokeDirectR2(sub, a0, a1);
       } else {
-        st = fun.invokeDirectR3(sub, boxedArgs[0], boxedArgs[1], boxedArgs[2]);
+        st = fun.invokeDirectR3(sub, a0, a1, a2);
       }
     } catch (RuntimeException | Error t) {
       sub.leaveDirect();
@@ -5883,7 +6239,28 @@ public final class MallocOps {
     }
   }
 
-  private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
+  /**
+   * W29K: shared upcall session for the array and allocation-free bodies. The
+   * carrier slot, scheduler, fibers, and entry stdio sequence travel here so
+   * entry and exit stay identical for every specialized FFM shape.
+   */
+  private static final class UpcallEnter {
+    Scheduler subSched;
+    PooledUpcall slot;
+    Fiber sub;
+    boolean pooled;
+    Fiber callingFiber;
+    Fiber prevBound;
+    long entrySeq;
+  }
+
+  /**
+   * W29K: shared upcall entry (moved verbatim from {@link #evalUpcallClosure}).
+   * Marks C stdio dirty, resolves the carrier scheduler (cached in the pool
+   * slot after the first callback on this carrier), refuses C-finalizer
+   * re-entry, checks out the pool fiber, and binds it.
+   */
+  private static UpcallEnter enterUpcall() {
     // P2-5/W29J follow-up: C ran immediately before this upcall entry; mark
     // dirty but elide the entry drain. A pure callback then adds zero native
     // fflush calls (the exit drain below skips an unchanged sequence, e.g.
@@ -5892,14 +6269,21 @@ public final class MallocOps {
     // inside the callback already drains directly, and a C downcall inside
     // marks again, so ordering is unchanged.
     markCStdioDirty();
-    long cStdioSeqAtUpcallEntry = CSTDIO_DIRTY_SEQ.get();
-    Fiber callingFiber = DeviceErrno.BOUND.get();
-    Scheduler subSched = UPCALL_SCHEDULER.get();
-    if (callingFiber != null && callingFiber.scheduler != null) {
-      subSched.programName = callingFiber.scheduler.programName;
+    UpcallEnter e = new UpcallEnter();
+    e.entrySeq = CSTDIO_DIRTY_SEQ.get();
+    e.callingFiber = DeviceErrno.BOUND.get();
+    e.slot = UPCALL_POOL.get();
+    Scheduler subSched = e.slot.sched;
+    if (subSched == null) {
+      subSched = UPCALL_SCHEDULER.get();
+      e.slot.sched = subSched;
+    }
+    e.subSched = subSched;
+    if (e.callingFiber != null && e.callingFiber.scheduler != null) {
+      subSched.programName = e.callingFiber.scheduler.programName;
       // D-075/D-076: propagate the calling scheduler's stack limit so upcall
       // fibers keep the program's --stack-limit shape.
-      subSched.setConfiguredStackLimit(callingFiber.scheduler.configuredStackLimit());
+      subSched.setConfiguredStackLimit(e.callingFiber.scheduler.configuredStackLimit());
     } else if (subSched.programName == null) {
       subSched.programName = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
     }
@@ -5924,108 +6308,253 @@ public final class MallocOps {
     }
     // W21-4: outermost callback reuses the carrier pool fiber; a nested
     // re-entrant callback observes inUse and takes the exact legacy path.
-    PooledUpcall slot = UPCALL_POOL.get();
     Fiber sub;
     boolean pooled;
-    if (!slot.inUse) {
-      Fiber reuse = checkoutUpcallFiber(subSched, slot);
+    if (!e.slot.inUse) {
+      Fiber reuse = checkoutUpcallFiber(subSched, e.slot);
       if (reuse != null) {
         sub = reuse;
         upcallPoolHits++;
       } else {
         sub = subSched.newUpcallFiber();
-        slot.fiber = sub;
+        e.slot.fiber = sub;
+        e.slot.hasStorage = false;
       }
-      slot.inUse = true;
+      e.slot.inUse = true;
       pooled = true;
     } else {
       sub = subSched.newUpcallFiber();
       pooled = false;
     }
-    Fiber prevBound = DeviceErrno.bindFiber(sub);
+    e.sub = sub;
+    e.pooled = pooled;
+    e.prevBound = DeviceErrno.bindFiber(sub);
+    return e;
+  }
+
+  /**
+   * W29K: shared upcall exit (moved verbatim from {@link #evalUpcallClosure}).
+   * Unbinds, checks the pool fiber back in (or finishes the nested one), and
+   * drains C stdio only when the callback dirtied it past the entry sequence.
+   */
+  private static void exitUpcall(UpcallEnter e) {
+    DeviceErrno.unbindFiber(e.prevBound);
+    if (e.pooled) {
+      checkinUpcallFiber(e.subSched, e.sub, e.slot);
+    } else {
+      e.subSched.finishUpcallFiber(e.sub);
+    }
+    // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
+    // putchar FFI); drain before returning to native C. W29J: skip the
+    // drain when the sequence is unchanged since upcall entry: fd writers
+    // inside the callback drained directly, and only a C downcall inside
+    // the callback can dirty the cell again.
+    if (CSTDIO_DIRTY_SEQ.get() != e.entrySeq) {
+      flushCStdioIfNeeded();
+    }
+  }
+
+  private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
+    UpcallEnter e = enterUpcall();
     try {
-      Object val = closure;
+      return runUpcallArray(e, closure, boxedArgs);
+    } finally {
+      exitUpcall(e);
+    }
+  }
+
+  /**
+   * W29K: 1-arg allocation-free upcall body (no {@code Object[1]} assembly).
+   * The specialized {@code handleUpcallInt1}/{@code handleUpcallLong1} (and
+   * void) entries route here; abort, nesting, masking, and exit-flush
+   * semantics are identical to {@link #evalUpcallClosure} via the shared
+   * session and tail.
+   */
+  private static Object evalUpcallClosure1(Object closure, Object arg0) {
+    return evalUpcallClosureN(closure, arg0, null, 1);
+  }
+
+  /**
+   * W29K: 2-arg allocation-free upcall body. The specialized {@code
+   * handleUpcallInt2}/{@code handleUpcallLong2} entries route here.
+   */
+  private static Object evalUpcallClosure2(Object closure, Object a0, Object a1) {
+    return evalUpcallClosureN(closure, a0, a1, 2);
+  }
+
+  /** W29K: shared 1-2 arg body behind {@link #evalUpcallClosure1/2}. */
+  private static Object evalUpcallClosureN(Object closure, Object a0, Object a1, int n) {
+    UpcallEnter e = enterUpcall();
+    try {
+      return runUpcallN(e, closure, a0, a1, n);
+    } finally {
+      exitUpcall(e);
+    }
+  }
+
+  /**
+   * W29K package seam: allocate a real FFM upcall stub (global arena) for the
+   * Gate-1 round-trip. Production wrapper/export paths bind their own arenas.
+   */
+  static Addr allocateUpcallStubForTest(
+      Object closureOrHptr, boolean isStablePtr, String typeDesc) {
+    return allocateUpcallStub(closureOrHptr, isStablePtr, typeDesc);
+  }
+
+  /**
+   * W29K: array-args upcall body (moved verbatim from {@link
+   * #evalUpcallClosure}, with the shared tail factored into {@link
+   * #finishUpcallValue}).
+   */
+  private static Object runUpcallArray(UpcallEnter e, Object closure, Object[] boxedArgs) {
+    Fiber sub = e.sub;
+    Scheduler subSched = e.subSched;
+    Object val = closure;
       if (val instanceof Info info && info.kind == Abi.FUNCTION) {
         val = Pap.ofFunction(info);
       }
-      if (val instanceof Thunk || val instanceof ApStack) {
-        int rc = forceThunk(sub, subSched, val);
-        if (rc != Abi.DONE) {
-          propagateSubAbort(sub, subSched, callingFiber);
-          return null;
-        }
-        val = sub.r[0];
+    if (val instanceof Thunk || val instanceof ApStack) {
+      int rc = forceThunk(sub, subSched, val);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
       }
-      int directStatus = tryDirectUpcall(sub, val, boxedArgs);
-      if (directStatus != Integer.MIN_VALUE) {
-        upcallDirectHits++;
-        int rc = runApplyStatus(sub, subSched, directStatus);
-        if (rc != Abi.DONE) {
-          propagateSubAbort(sub, subSched, callingFiber);
-          return null;
-        }
-        val = sub.r[0];
-      } else {
-        for (Object arg : boxedArgs) {
-          if (val instanceof Info info && info.kind == Abi.FUNCTION) {
-            val = Pap.ofFunction(info);
-          }
-          sub.pushInfo(Stop.frame(0, 1));
-          int st = Apply.applyRef(sub, val, arg);
-          int rc = runApplyStatus(sub, subSched, st);
-          if (rc != Abi.DONE) {
-            propagateSubAbort(sub, subSched, callingFiber);
-            return null;
-          }
-          val = sub.r[0];
-        }
+      val = sub.r[0];
+    }
+    int directStatus = tryDirectUpcall(sub, val, boxedArgs);
+    if (directStatus != Integer.MIN_VALUE) {
+      upcallDirectHits++;
+      int rc = runApplyStatus(sub, subSched, directStatus);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
       }
-      if (val instanceof Thunk || val instanceof ApStack) {
-        int rc = forceThunk(sub, subSched, val);
-        if (rc != Abi.DONE) {
-          propagateSubAbort(sub, subSched, callingFiber);
-          return null;
+      val = sub.r[0];
+    } else {
+      for (Object arg : boxedArgs) {
+        if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+          val = Pap.ofFunction(info);
         }
-        val = sub.r[0];
-      }
-      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
-        val = Pap.ofFunction(info);
-      }
-      if (val instanceof Pap) {
         sub.pushInfo(Stop.frame(0, 1));
-        int st = Apply.applyVoid(sub, val);
+        int st = Apply.applyRef(sub, val, arg);
         int rc = runApplyStatus(sub, subSched, st);
         if (rc != Abi.DONE) {
-          propagateSubAbort(sub, subSched, callingFiber);
+          propagateSubAbort(sub, subSched, e.callingFiber);
           return null;
         }
         val = sub.r[0];
-        if (val instanceof Thunk || val instanceof ApStack) {
-          int rc2 = forceThunk(sub, subSched, val);
-          if (rc2 != Abi.DONE) {
-            propagateSubAbort(sub, subSched, callingFiber);
-            return null;
-          }
-          val = sub.r[0];
-        }
-      }
-      return val;
-    } finally {
-      DeviceErrno.unbindFiber(prevBound);
-      if (pooled) {
-        checkinUpcallFiber(subSched, sub, slot);
-      } else {
-        subSched.finishUpcallFiber(sub);
-      }
-      // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
-      // putchar FFI); drain before returning to native C. W29J: skip the
-      // drain when the sequence is unchanged since upcall entry: fd writers
-      // inside the callback drained directly, and only a C downcall inside
-      // the callback can dirty the cell again.
-      if (CSTDIO_DIRTY_SEQ.get() != cStdioSeqAtUpcallEntry) {
-        flushCStdioIfNeeded();
       }
     }
+    return finishUpcallValue(e, val);
+  }
+
+  /**
+   * W29K: 1-2 arg upcall body without any {@code Object[]} assembly. The
+   * {@code $direct} probe, the 1-2 {@code applyRef} fallback, and the abort
+   * protocol mirror {@link #runUpcallArray} exactly; the value tail is the
+   * shared {@link #finishUpcallValue}.
+   */
+  private static Object runUpcallN(UpcallEnter e, Object closure, Object a0, Object a1, int n) {
+    Fiber sub = e.sub;
+    Scheduler subSched = e.subSched;
+    Object val = closure;
+    if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+      val = Pap.ofFunction(info);
+    }
+    if (val instanceof Thunk || val instanceof ApStack) {
+      int rc = forceThunk(sub, subSched, val);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+    }
+    int directStatus = tryDirectUpcallN(sub, val, a0, a1, n);
+    if (directStatus != Integer.MIN_VALUE) {
+      upcallDirectHits++;
+      int rc = runApplyStatus(sub, subSched, directStatus);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+    } else if (n == 1) {
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      sub.pushInfo(Stop.frame(0, 1));
+      int st = Apply.applyRef(sub, val, a0);
+      int rc = runApplyStatus(sub, subSched, st);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+    } else {
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      sub.pushInfo(Stop.frame(0, 1));
+      int st = Apply.applyRef(sub, val, a0);
+      int rc = runApplyStatus(sub, subSched, st);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+      if (val instanceof Info info2 && info2.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info2);
+      }
+      sub.pushInfo(Stop.frame(0, 1));
+      int st2 = Apply.applyRef(sub, val, a1);
+      int rc2 = runApplyStatus(sub, subSched, st2);
+      if (rc2 != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+    }
+    return finishUpcallValue(e, val);
+  }
+
+  /**
+   * W29K: shared value tail (moved verbatim from {@link #evalUpcallClosure}):
+   * force a returned thunk, wrap a bare function, and apply the trailing
+   * {@code void#} formal when the callback result is still unsaturated.
+   */
+  private static Object finishUpcallValue(UpcallEnter e, Object val) {
+    Fiber sub = e.sub;
+    Scheduler subSched = e.subSched;
+    if (val instanceof Thunk || val instanceof ApStack) {
+      int rc = forceThunk(sub, subSched, val);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+    }
+    if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+      val = Pap.ofFunction(info);
+    }
+    if (val instanceof Pap) {
+      sub.pushInfo(Stop.frame(0, 1));
+      int st = Apply.applyVoid(sub, val);
+      int rc = runApplyStatus(sub, subSched, st);
+      if (rc != Abi.DONE) {
+        propagateSubAbort(sub, subSched, e.callingFiber);
+        return null;
+      }
+      val = sub.r[0];
+      if (val instanceof Thunk || val instanceof ApStack) {
+        int rc2 = forceThunk(sub, subSched, val);
+        if (rc2 != Abi.DONE) {
+          propagateSubAbort(sub, subSched, e.callingFiber);
+          return null;
+        }
+        val = sub.r[0];
+      }
+    }
+    return val;
   }
 
   /** Linked {@code GHC.Internal.TopHandler.flushStdHandles} entry, when the
