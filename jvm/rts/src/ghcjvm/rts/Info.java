@@ -204,6 +204,14 @@ public final class Info {
    * frame).
    */
   public final boolean isUnwindSpecial;
+  /**
+   * Wave 33J: precomputed {@code MVar.hasGeneratedReturnFrame} bit, computed
+   * once per {@code Code} class in the canonical constructor so contended
+   * {@code MVar.take} parks read a single final boolean instead of running
+   * {@code getClass().getName().startsWith(...)} plus 5 {@code instanceof}
+   * checks inside the {@code RtsLock -> MVar} critical section.
+   */
+  public final boolean mvarTakeResumable;
   /** Lazily bound or linker-attached scalar {@code b<label>$direct} handle (W12-0/W12-4). */
   private volatile java.lang.invoke.MethodHandle directEntry;
   private volatile boolean directEntryResolved;
@@ -539,6 +547,26 @@ public final class Info {
     this.semanticReps = semanticReps == null ? null : semanticReps.clone();
     this.chargeBytes = chargeBytesOf(kind, wordArgs, refArgs, this.fieldReps, this.semanticReps);
     this.isUnwindSpecial = computeUnwindSpecial(code, kind);
+    this.mvarTakeResumable = computeMVarTakeResumable(code);
+  }
+
+  private static final ClassValue<Boolean> CODE_MVAR_TAKE_RESUMABLE =
+      new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> c) {
+          String cls = c.getName();
+          return cls.startsWith("hs.")
+              || cls.startsWith("ghcjvm.gen.")
+              || ThunkUpdate.class.isAssignableFrom(c)
+              || CatchFrame.class.isAssignableFrom(c)
+              || MaskFrame.class.isAssignableFrom(c)
+              || UnderflowFrame.class.isAssignableFrom(c)
+              || Stop.class.isAssignableFrom(c);
+        }
+      };
+
+  private static boolean computeMVarTakeResumable(Code code) {
+    return code != null && CODE_MVAR_TAKE_RESUMABLE.get(code.getClass());
   }
 
   /**

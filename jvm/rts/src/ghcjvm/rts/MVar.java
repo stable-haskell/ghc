@@ -662,16 +662,28 @@ public final class MVar implements Blocker {
    */
   public int put(Fiber f) {
     Object v = encode(f.r[1]);
-    // W17-4 lock-free fast path: EMPTY implies waiter-free by the queue
-    // invariant, so one CAS publishes value and FULL atomically — no
-    // monitor, linearizable under -N1..N. Observed traces stay on the
-    // monitor path so every event is recorded under the lock.
+    // W17-4 / W33J lock-free fast path: EMPTY implies waiter-free by the queue
+    // invariant, so one CAS (or release store on single mounted capability)
+    // publishes value and FULL atomically — no monitor, linearizable under
+    // -N1..N. Slow/traced paths are outlined so the hot entry stays well under
+    // C2 FreqInlineSize (325B).
     if (trace == StmTxn.NO_TRACE) {
-      if (STATE.compareAndSet(this, EMPTY, v)) {
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        if (state == EMPTY) {
+          STATE.setRelease(this, v);
+          consumePut(f);
+          return Abi.CONTINUE;
+        }
+      } else if (STATE.compareAndSet(this, EMPTY, v)) {
         consumePut(f);
         return Abi.CONTINUE;
       }
-    } else {
+    }
+    return putSlow(f, v);
+  }
+
+  private int putSlow(Fiber f, Object v) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
           note("mvar-put");
@@ -711,31 +723,37 @@ public final class MVar implements Blocker {
       return false;
     }
     Info top = f.topInfo();
-    if (top == null || top.code == null) {
-      return false;
-    }
-    String cls = top.code.getClass().getName();
-    return cls.startsWith("hs.")
-        || cls.startsWith("ghcjvm.gen.")
-        || top.code instanceof ThunkUpdate
-        || top.code instanceof CatchFrame
-        || top.code instanceof MaskFrame
-        || top.code instanceof UnderflowFrame
-        || top.code instanceof Stop;
+    return top != null && top.mvarTakeResumable;
   }
 
   public int take(Fiber f) {
-    // W17-4 lock-free fast path: a flat FULL word implies waiter-free by
-    // the queue invariant, so one CAS takes value and empties atomically.
-    // The payload IS the word (no separate value read, no O2T-4 window).
+    // W17-4 / W33J lock-free fast path: a flat FULL word implies waiter-free by
+    // the queue invariant, so one CAS (or release store on single mounted
+    // capability) takes value and empties atomically. Slow/traced paths are
+    // outlined so the hot entry stays well under C2 FreqInlineSize (325B).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
-      if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
-        f.r[0] = decode(cur);
-        f.r[1] = null;
-        return Abi.CONTINUE;
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        Object cur = state;
+        if (cur != EMPTY && !(cur instanceof Contended)) {
+          STATE.setRelease(this, EMPTY);
+          f.r[0] = decode(cur);
+          f.r[1] = null;
+          return Abi.CONTINUE;
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+          f.r[0] = decode(cur);
+          f.r[1] = null;
+          return Abi.CONTINUE;
+        }
       }
-    } else {
+    }
+    return takeSlow(f);
+  }
+
+  private int takeSlow(Fiber f) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         Object s = state;
         if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
@@ -897,6 +915,11 @@ public final class MVar implements Blocker {
    * MVar hit.
    */
   private static boolean inboxPending(Fiber f) {
+    Capability c = f.mountedCap;
+    return c != null ? c.inboxPending : inboxPendingSlow(f);
+  }
+
+  private static boolean inboxPendingSlow(Fiber f) {
     Scheduler s = f.scheduler;
     if (s == null) {
       return false;
@@ -928,15 +951,28 @@ public final class MVar implements Blocker {
       return false;
     }
     Object ev = encode(v);
-    // W17-4 lock-free claim (uncontended production cells only; observed
-    // traces keep the noting monitor path below).
-    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, ev)) {
-      return true;
-    }
-    synchronized (this) {
-      if (state == EMPTY && STATE.compareAndSet(this, EMPTY, ev)) {
-        note("mvar-put");
+    // W17-4 / W33J lock-free claim; traced and contended paths are outlined so
+    // the hot entry stays far below C2 FreqInlineSize (325B).
+    if (trace == StmTxn.NO_TRACE) {
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        if (state == EMPTY) {
+          STATE.setRelease(this, ev);
+          return true;
+        }
+      } else if (STATE.compareAndSet(this, EMPTY, ev)) {
         return true;
+      }
+    }
+    return tryPutSyncSlow(ev);
+  }
+
+  private boolean tryPutSyncSlow(Object ev) {
+    if (trace != StmTxn.NO_TRACE) {
+      synchronized (this) {
+        if (state == EMPTY && STATE.compareAndSet(this, EMPTY, ev)) {
+          note("mvar-put");
+          return true;
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
@@ -975,13 +1011,27 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
-    // W17-4 lock-free claim (uncontended production cells only).
+    // W17-4 / W33J lock-free claim; traced and contended paths are outlined so
+    // the hot entry stays far below C2 FreqInlineSize (325B).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
-      if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
-        return decode(cur);
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        Object cur = state;
+        if (cur != EMPTY && !(cur instanceof Contended)) {
+          STATE.setRelease(this, EMPTY);
+          return decode(cur);
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur != EMPTY && !(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+          return decode(cur);
+        }
       }
-    } else {
+    }
+    return tryTakeSyncSlow();
+  }
+
+  private Object tryTakeSyncSlow() {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         Object s = state;
         if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
@@ -1030,15 +1080,21 @@ public final class MVar implements Blocker {
     if (!fastSyncGate(f)) {
       return FAST_MISS;
     }
-    // W17-4 lock-free read (uncontended production cells only; a
+    // W17-4 / W33J lock-free read (uncontended production cells only; a
     // Contended word misses exactly like a queued waiter did before).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
+      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
+          ? state
+          : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         return decode(cur);
       }
       return FAST_MISS;
     }
+    return tryReadSyncSlow();
+  }
+
+  private Object tryReadSyncSlow() {
     synchronized (this) {
       Object s = state;
       if (s != EMPTY && !(s instanceof Contended)) {
@@ -1050,17 +1106,24 @@ public final class MVar implements Blocker {
   }
 
   public int read(Fiber f) {
-    // W17-4 lock-free read: a flat FULL word is waiter-free by the queue
-    // invariant. Reads never consume, so concurrent fast readers each
-    // observe the same published payload.
+    // W17-4 / W33J lock-free read: a flat FULL word is waiter-free by the queue
+    // invariant. Reads never consume, so concurrent fast readers each observe
+    // the same published payload.
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
+      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
+          ? state
+          : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);
         f.r[1] = null;
         return Abi.CONTINUE;
       }
-    } else {
+    }
+    return readSlow(f);
+  }
+
+  private int readSlow(Fiber f) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         Object s = state;
         if (s != EMPTY && !(s instanceof Contended)) {
@@ -1109,26 +1172,41 @@ public final class MVar implements Blocker {
 
   public int tryPut(Fiber f) {
     Object v = encode(f.r[1]);
-    // W17-4 lock-free claim (uncontended production cells only).
-    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
-      consumePut(f);
-      f.w[0] = 1;
-      return Abi.CONTINUE;
-    }
-    synchronized (this) {
-      Object s = state;
-      if (s == EMPTY) {
-        if (STATE.compareAndSet(this, EMPTY, v)) {
+    // W17-4 / W33J lock-free claim (uncontended production cells only).
+    if (trace == StmTxn.NO_TRACE) {
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        if (state == EMPTY) {
+          STATE.setRelease(this, v);
           consumePut(f);
           f.w[0] = 1;
-          note("mvar-try-put");
           return Abi.CONTINUE;
         }
-      } else if (!(s instanceof Contended)) {
+      } else if (STATE.compareAndSet(this, EMPTY, v)) {
         consumePut(f);
-        f.w[0] = 0;
-        note("mvar-try-put-fail");
+        f.w[0] = 1;
         return Abi.CONTINUE;
+      }
+    }
+    return tryPutSlow(f, v);
+  }
+
+  private int tryPutSlow(Fiber f, Object v) {
+    if (trace != StmTxn.NO_TRACE) {
+      synchronized (this) {
+        Object s = state;
+        if (s == EMPTY) {
+          if (STATE.compareAndSet(this, EMPTY, v)) {
+            consumePut(f);
+            f.w[0] = 1;
+            note("mvar-try-put");
+            return Abi.CONTINUE;
+          }
+        } else if (!(s instanceof Contended)) {
+          consumePut(f);
+          f.w[0] = 0;
+          note("mvar-try-put-fail");
+          return Abi.CONTINUE;
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
@@ -1176,8 +1254,15 @@ public final class MVar implements Blocker {
    */
   public long tryPutDirect(Fiber f, Object rawVal) {
     Object v = encode(rawVal);
-    if (trace == StmTxn.NO_TRACE && STATE.compareAndSet(this, EMPTY, v)) {
-      return 1L;
+    if (trace == StmTxn.NO_TRACE) {
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        if (state == EMPTY) {
+          STATE.setRelease(this, v);
+          return 1L;
+        }
+      } else if (STATE.compareAndSet(this, EMPTY, v)) {
+        return 1L;
+      }
     }
     f.r[1] = rawVal;
     tryPut(f);
@@ -1185,20 +1270,39 @@ public final class MVar implements Blocker {
   }
 
   public int tryTake(Fiber f) {
-    // W17-4 lock-free claim (uncontended production cells only; an EMPTY
-    // acquire pre-check still skips the wasted RMW on the empty path).
+    // W17-4 / W33J lock-free claim (uncontended production cells only; an EMPTY
+    // pre-check skips the wasted RMW on the empty path).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
-      if (cur == EMPTY) {
-        f.w[0] = 0;
-        return Abi.CONTINUE;
+      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
+        Object cur = state;
+        if (cur == EMPTY) {
+          f.w[0] = 0;
+          return Abi.CONTINUE;
+        }
+        if (!(cur instanceof Contended)) {
+          STATE.setRelease(this, EMPTY);
+          f.r[0] = decode(cur);
+          f.w[0] = 1;
+          return Abi.CONTINUE;
+        }
+      } else {
+        Object cur = STATE.getAcquire(this);
+        if (cur == EMPTY) {
+          f.w[0] = 0;
+          return Abi.CONTINUE;
+        }
+        if (!(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
+          f.r[0] = decode(cur);
+          f.w[0] = 1;
+          return Abi.CONTINUE;
+        }
       }
-      if (!(cur instanceof Contended) && STATE.compareAndSet(this, cur, EMPTY)) {
-        f.r[0] = decode(cur);
-        f.w[0] = 1;
-        return Abi.CONTINUE;
-      }
-    } else {
+    }
+    return tryTakeSlow(f);
+  }
+
+  private int tryTakeSlow(Fiber f) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         Object s = state;
         if (s == EMPTY) {
@@ -1254,9 +1358,11 @@ public final class MVar implements Blocker {
    * {@code f.r[0]=value} when FULL; flag {@code 0} when EMPTY (no park).
    */
   public int tryRead(Fiber f) {
-    // W17-4 lock-free read (uncontended production cells only).
+    // W17-4 / W33J lock-free read (uncontended production cells only).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = STATE.getAcquire(this);
+      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
+          ? state
+          : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);
         f.w[0] = 1;
@@ -1266,7 +1372,12 @@ public final class MVar implements Blocker {
         f.w[0] = 0;
         return Abi.CONTINUE;
       }
-    } else {
+    }
+    return tryReadSlow(f);
+  }
+
+  private int tryReadSlow(Fiber f) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         Object s = state;
         if (s == EMPTY) {
