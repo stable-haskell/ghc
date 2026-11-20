@@ -618,6 +618,13 @@ public final class Fiber implements Stack {
   /** When set, {@link Abi#YIELD} returns to the scheduler instead of resuming. */
   public boolean yieldToScheduler;
   /**
+   * Wave 29S: true only for startup roots registered in {@link
+   * Scheduler#rootStatus}. Fast guard so per-turn {@code recordRootStatus}
+   * returns without acquiring {@link RtsLock#LOCK} for the 99.99% of
+   * fibers that are never roots. Set once at root publication; never reset.
+   */
+  boolean isRootFiber;
+  /**
    * Wave 34K: O(1) membership bit mirroring {@code Scheduler.censusEligible}
    * (guarded by {@link RtsLock#LOCK}). Avoids O(N) {@code ArrayList.contains}
    * on fiber completion in high-churn workloads ({@code cancel-O0}, {@code async}).

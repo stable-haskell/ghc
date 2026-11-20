@@ -93,7 +93,7 @@ public final class Scheduler implements Waker {
    * {@link RtsLock#LOCK} (the map is guarded by it).
    */
   boolean hasPendingMigrationsLocked() {
-    return !pendingMigrations.isEmpty();
+    return pendingMigrationCount != 0;
   }
 
   public final List<Capability> caps = new ArrayList<>();
@@ -114,6 +114,15 @@ public final class Scheduler implements Waker {
    */
   private final IdentityHashMap<Fiber, ArrayDeque<Integer>> pendingMigrations =
       new IdentityHashMap<>();
+
+  /**
+   * Wave 29S: O(1) mirror of {@link #pendingMigrations}{@code .size()}.
+   * Mutated only under {@link RtsLock#LOCK}, on every put/remove of the map,
+   * so {@code pendingMigrationCount == pendingMigrations.size()} always holds.
+   * Read by {@link #hasPendingMigrationsLocked} and the fast dispatch entry
+   * with zero {@code IdentityHashMap} dereference.
+   */
+  private int pendingMigrationCount;
 
   /**
    * Record the dispatching fiber. Returns false when the capability
@@ -1228,6 +1237,9 @@ public final class Scheduler implements Waker {
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
       }
+      // Wave 29S: mark the root BEFORE the status publication so the
+      // isRootFiber fast guard admits exactly the registered roots.
+      f.isRootFiber = true;
       rootStatus.put(f, Abi.CONTINUE);
     }
     return f;
@@ -1300,10 +1312,24 @@ public final class Scheduler implements Waker {
 
   /** Record the raw status of a root dispatch; non-roots are never recorded. */
   private void recordRootStatus(Fiber f, int st) {
+    // Wave 29S: 99.99% of fibers are never roots — skip the lock and the
+    // IdentityHashMap probe entirely for them.
+    if (!f.isRootFiber) {
+      return;
+    }
     synchronized (RtsLock.LOCK) {
-      if (rootStatus.containsKey(f)) {
-        rootStatus.put(f, st);
-      }
+      recordRootStatusLocked(f, st);
+    }
+  }
+
+  /**
+   * Wave 29S: lock-held half of {@link #recordRootStatus} for fused single-lock
+   * epilogues. Caller holds {@link RtsLock#LOCK}. Keeps the exact
+   * contains-then-put semantics (Goal 0024 D1 bit-for-bit).
+   */
+  private void recordRootStatusLocked(Fiber f, int st) {
+    if (f.isRootFiber && rootStatus.containsKey(f)) {
+      rootStatus.put(f, st);
     }
   }
 
@@ -1517,7 +1543,10 @@ public final class Scheduler implements Waker {
       // is recorded and the fiber is untouched (no empty record to clean).
       ArrayDeque<Integer> q = new ArrayDeque<>(4);
       q.addLast(to);
-      pendingMigrations.put(f, q);
+      // Wave 29S: count exactly the new keys (a present key keeps its size).
+      if (pendingMigrations.put(f, q) == null) {
+        pendingMigrationCount++;
+      }
       if (recordTrace) {
         trace.add("migrate-defer " + f.id + " cap=" + to);
       }
@@ -1577,7 +1606,7 @@ public final class Scheduler implements Waker {
    */
   void settleOwnerActivity(Capability c) {
     synchronized (RtsLock.LOCK) {
-      if (pendingMigrations.isEmpty()) {
+      if (pendingMigrationCount == 0) {
         return;
       }
       java.util.Iterator<java.util.Map.Entry<Fiber, ArrayDeque<Integer>>> it =
@@ -1608,6 +1637,7 @@ public final class Scheduler implements Waker {
         }
         if (q.isEmpty()) {
           it.remove();
+          pendingMigrationCount--;
         }
       }
     }
@@ -1622,7 +1652,7 @@ public final class Scheduler implements Waker {
    */
   void abortOwnerActivity(Capability c) {
     synchronized (RtsLock.LOCK) {
-      if (pendingMigrations.isEmpty()) {
+      if (pendingMigrationCount == 0) {
         return;
       }
       java.util.Iterator<java.util.Map.Entry<Fiber, ArrayDeque<Integer>>> it =
@@ -1634,6 +1664,7 @@ public final class Scheduler implements Waker {
         int fid = f.id;
         if (current == c.id) {
           it.remove();
+          pendingMigrationCount--;
           if (recordTrace) {
             trace.add("migrate-abort " + fid);
           }
@@ -1663,6 +1694,43 @@ public final class Scheduler implements Waker {
         throw new IllegalArgumentException("postToOwner: bad capId " + id);
       }
       Capability c = caps.get(id);
+      // Wave 29S v2 direct same-cap owner-carrier wake bypass: a
+      // MessageHandOffComplete for an MVar-parked fiber, posted by the
+      // sole capability's owning carrier while it is dispatching with an
+      // empty inbox and no pending migration, applies directly onto the
+      // run queue. MVar.postWake already unlinked the waiter from its
+      // queues under RtsLock + MVar monitor and MVar.afterWake is a
+      // no-op, the empty inbox keeps strict FIFO, and this thread owns
+      // the sole capability — so the already-committed wake skips the
+      // c.inbox / drainAtSafePoint / drainInbox round-trip. RtsLock is
+      // already held; no MVar monitor and no Blocker hook is touched
+      // (zero lock-order risk). Any other shape falls through bit-for-bit
+      // to the inbox append below.
+      if (isFastRuntime()
+          && !recordTrace
+          && caps.size() == 1
+          && c.carrier == Thread.currentThread()
+          && c.dispatchingFiber != null
+          && c.inbox.isEmpty()
+          && !c.inboxPending
+          && pendingMigrationCount == 0
+          && message instanceof MessageHandOffComplete hc) {
+        Object token = hc.token();
+        if (fiber.state == FiberState.BLOCKED
+            && fiber.waitToken == token
+            && fiber.blockedOn instanceof MVar) {
+          if (token instanceof WaitEdge edge) {
+            edge.tryAwake();
+          }
+          Object blocker = fiber.blockedOn;
+          fiber.blockedOn = null;
+          fiber.waitToken = null;
+          fiber.state = FiberState.READY;
+          unlinkThrowToWaiter(blocker, fiber);
+          enqueueLocked(fiber);
+          return;
+        }
+      }
       c.inbox.addLast(message);
       if (recordTrace) {
         trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
@@ -2992,21 +3060,6 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Wave 29I fused fast-path dispatch bundle: the owner activity and the
-   * dequeued fiber from {@link #tryBeginFastDispatch}, or null when the
-   * slow path must run instead.
-   */
-  private static final class FastDispatch {
-    final OwnerActivity act;
-    final Fiber f;
-
-    FastDispatch(OwnerActivity act, Fiber f) {
-      this.act = act;
-      this.f = f;
-    }
-  }
-
-  /**
    * Wave 29I fast-path entry: empty check, tick bump, owner-activity
    * open, dequeue, and dispatch-marker record in ONE
    * {@link RtsLock#LOCK} section. Returns null (with depth and queue
@@ -3016,8 +3069,15 @@ public final class Scheduler implements Waker {
    * (the slow path keeps the exact nested-refuse trace and behavior).
    * The tick cadence is preserved exactly: the bump happens only on the
    * success path, so every non-empty step increments once.
+   *
+   * <p>Wave 29S: returns the dequeued fiber directly (zero allocation).
+   * The pooled owner activity is stashed in {@link
+   * Capability#fastDispatchAct} for {@link #runFastDispatch} to consume
+   * and clear — never a retained {@code Fiber} reference past dispatch
+   * exit (INV-HEAP-002: only the activity, which holds no Haskell state,
+   * is stashed, and it is cleared on every exit path).
    */
-  private FastDispatch tryBeginFastDispatch(Capability c) {
+  private Fiber tryBeginFastDispatch(Capability c) {
     synchronized (RtsLock.LOCK) {
       // Wave 29P: the single-cap prologue skipped the bind; re-verify
       // ownership under the lock before dispatching (falls back to null,
@@ -3029,7 +3089,7 @@ public final class Scheduler implements Waker {
         return null;
       }
       OwnerActivity act = OwnerActivity.begin(this, c);
-      if (c.inboxPending || !pendingMigrations.isEmpty()) {
+      if (c.inboxPending || pendingMigrationCount != 0) {
         act.markNormal();
         act.close();
         return null;
@@ -3055,12 +3115,13 @@ public final class Scheduler implements Waker {
       }
       c.ingressTick++;
       c.dispatchingFiber = f;
-      return new FastDispatch(act, f);
+      c.fastDispatchAct = act;
+      return f;
     }
   }
 
   /**
-   * Wave 29I fused fast-path dispatch: runs {@code fd.f} outside the
+   * Wave 29I fused fast-path dispatch: runs the dequeued fiber outside the
    * lock and finishes BLOCK/YIELD in fused lock sections. Every other
    * outcome replicates the {@link #runOne} arms verbatim (terminal
    * pre-publish, drains, ack/revert, fault arm); only the Error escape
@@ -3072,50 +3133,144 @@ public final class Scheduler implements Waker {
    * dispatching-fiber guard in {@code applyThrowToMessage} must observe
    * the cleared marker, exactly as in runOne), status arms, fused
    * ready/close, then the weak-boundary service.
+   *
+   * <p>Wave 29S: the fiber arrives directly (zero-alloc entry) with its
+   * pooled activity in {@link Capability#fastDispatchAct}, consumed and
+   * cleared here on every exit path (INV-HEAP-002). The hot BLOCK/YIELD
+   * turn with an empty inbox and no owed weak pass fuses marker clear,
+   * root-status record, YIELD requeue, and activity close into ONE
+   * {@link RtsLock#LOCK} section; the DONE leg fuses marker clear,
+   * root-status record, pre-publish, and storage release into one.
+   *
+   * <p>Wave 29S v2: cold arms are outlined into {@link
+   * #handleFastDispatchFault}, {@link #abortFastDispatch}, and {@link
+   * #finishFastDispatchSlow} so this hot method stays well under
+   * HotSpot's {@code FreqInlineSize} and inlines into
+   * {@code stepCapability}. The pooled activity slot is consumed (nulled)
+   * on entry, so EVERY exit path — normal, {@code Exception}, or {@code
+   * Error} — retains nothing (entry clear dominates the old exit clear).
    */
-  private boolean runFastDispatch(Capability c, FastDispatch fd) {
-    Fiber f = fd.f;
-    OwnerActivity act = fd.act;
+  private boolean runFastDispatch(Capability c, Fiber f) {
+    // Consume up front: clearing on entry covers normal, Exception, and
+    // Error exits with no finally. The slot is carrier-private (written
+    // by tryBeginFastDispatch on this carrier, read only here), so the
+    // early clear is unobservable mid-dispatch.
+    OwnerActivity act = c.fastDispatchAct;
+    c.fastDispatchAct = null;
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
-    // runOne shape: the body ends with runNormal=true; the single
-    // finally below owns markNormal/close, so close runs exactly once
-    // even when the normal-path settle throws loudly.
-    boolean runNormal = false;
-    int st = Abi.CONTINUE;
+    final int st;
     try {
-      try {
-        st = Dispatcher.run(f);
-      } catch (Exception e) {
-        // Exact runOne carrier-loop fault arm (fault publish, revert,
-        // ack, drain with f already DONE); the finally pair below
-        // clears the marker and closes normally, as in runOne.
-        String msg = String.valueOf(e);
-        System.err.println("ghc-jvm: fault: " + msg);
-        f.fault(msg);
-        exitStatus = Abi.EXIT_FAULT;
-        recordRootStatus(f, Abi.FAULT);
-        synchronized (RtsLock.LOCK) {
-          publishDoneLocked(f);
-          if (recordTrace) {
-            trace.add("fault " + f.id);
-          }
+      st = Dispatcher.run(f);
+    } catch (Exception e) {
+      return handleFastDispatchFault(c, f, act, e);
+    } catch (Throwable t) {
+      abortFastDispatch(c, f, act);
+      throw t;
+    }
+    // Hot straight-line BLOCK/YIELD fused single-lock epilogue: plain
+    // BLOCK/YIELD return, empty inbox (no drain owed), and no weak pass
+    // owed (both boundary services are proven no-ops then:
+    // serviceYieldBoundaryPass returns null on !isPendingPass,
+    // servicePassIfOwed likewise, so skipping them is unobservable).
+    // Marker clear, root record, YIELD requeue, and activity close fuse
+    // into ONE lock section; the marker is still cleared BEFORE any
+    // later drain/apply, so D-014/ADR-0019 ordering holds bit-for-bit.
+    if ((st == Abi.BLOCK || st == Abi.YIELD)
+        && !c.inboxPending
+        && !Weak.isPendingPass()) {
+      synchronized (RtsLock.LOCK) {
+        if (c.dispatchingFiber == f) {
+          c.dispatchingFiber = null;
         }
-        f.revertOwnedBlackholes();
-        ackThrowers(f, "dead");
-        drainOwnerInbox(c);
-        runNormal = true;
-        return true;
-      } finally {
-        markDispatchEnd(c, f);
+        recordRootStatusLocked(f, st);
+        if (st == Abi.YIELD && !ready(f) && recordTrace) {
+          trace.add("ready-refuse-yield " + f.id);
+        }
+        act.markNormal();
+        act.close();
       }
+      return true;
+    }
+    // Any other outcome delegates to the outlined exact slow path.
+    return finishFastDispatchSlow(c, f, act, st);
+  }
+
+  /**
+   * Wave 29S v2 outlined fault arm of {@link #runFastDispatch}: the exact
+   * runOne carrier-loop fault arm (fault publish, revert, ack, drain with
+   * f already DONE), with the marker cleared first (as before) and the
+   * normal/abort close owned here. {@code st} never assigned on this
+   * path, so no YIELD ready is owed — the original outer finally saw
+   * {@code st == CONTINUE} and skipped it too.
+   */
+  private boolean handleFastDispatchFault(Capability c, Fiber f, OwnerActivity act, Exception e) {
+    boolean runNormal = false;
+    try {
+      markDispatchEnd(c, f);
+      String msg = String.valueOf(e);
+      System.err.println("ghc-jvm: fault: " + msg);
+      f.fault(msg);
+      exitStatus = Abi.EXIT_FAULT;
+      recordRootStatus(f, Abi.FAULT);
+      synchronized (RtsLock.LOCK) {
+        publishDoneLocked(f);
+        if (recordTrace) {
+          trace.add("fault " + f.id);
+        }
+      }
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+      runNormal = true;
+      return true;
+    } finally {
+      synchronized (RtsLock.LOCK) {
+        markDispatchEnd(c, f);
+        if (runNormal) {
+          act.markNormal();
+        }
+        act.close();
+      }
+    }
+  }
+
+  /**
+   * Wave 29S v2 outlined {@code Error} escape of {@link #runFastDispatch}:
+   * the original outer-finally abort shape (marker clear, abort close
+   * without markNormal, rethrow). The activity slot is already consumed
+   * (nulled on entry), so nothing is retained.
+   */
+  private void abortFastDispatch(Capability c, Fiber f, OwnerActivity act) {
+    markDispatchEnd(c, f);
+    synchronized (RtsLock.LOCK) {
+      act.close();
+    }
+  }
+
+  /**
+   * Wave 29S v2 outlined non-fused path of {@link #runFastDispatch}: the
+   * exact pre-existing ordering (marker clear, then Goal 0024 D1 root
+   * record, both before any drain or boundary service), terminal
+   * pre-publish with D-101/D-170 revert-before-release, the shared
+   * same-tick drain, the DONE/FAULT/EXIT_REQUEST arms, the weak-boundary
+   * service, and the exact original outer-finally finish (YIELD ready
+   * plus normal/abort close in ONE lock section).
+   */
+  private boolean finishFastDispatchSlow(Capability c, Fiber f, OwnerActivity act, int st) {
+    boolean runNormal = false;
+    try {
+      markDispatchEnd(c, f);
       // Goal 0024 D1: record the raw root status BEFORE any drain.
       recordRootStatus(f, st);
       if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
         // D-014 terminal pre-publish under the lock BEFORE the drain,
-        // with the D-101/D-170 revert-before-release ordering.
+        // with the D-101/D-170 revert-before-release ordering. The
+        // revert stays between root record and publish exactly as before.
         if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && isFastRuntime()) {
           f.revertOwnedBlackholes();
         }
+        // Pre-publish plus storage release in ONE lock section
+        // (publishDoneLocked already sets DONE and bumps the census).
         synchronized (RtsLock.LOCK) {
           publishDoneLocked(f);
           if (isFastRuntime()) {
@@ -3163,7 +3318,7 @@ public final class Scheduler implements Waker {
       runNormal = true;
       return true;
     } finally {
-      // Fused finish: YIELD ready plus normal/abort close in ONE lock
+      // Non-fused finish: YIELD ready plus normal/abort close in ONE lock
       // section (the reentrant ready/close calls never release it
       // between ops). markDispatchEnd is idempotent (already cleared
       // above) and keeps the fused op set complete.
@@ -3250,11 +3405,11 @@ public final class Scheduler implements Waker {
         && ((c.ingressTick + 1) & 63) != 1
         && (timers == null || !timers.hasDueFast())
         && !Weak.isPendingPass()) {
-      FastDispatch fd = tryBeginFastDispatch(c);
-      if (fd != null) {
+      Fiber fast = tryBeginFastDispatch(c);
+      if (fast != null) {
         // D-128 (slow-path order): a step invalidates the retained set.
         lastCensusRetained = null;
-        return runFastDispatch(c, fd);
+        return runFastDispatch(c, fast);
       }
     }
     boolean runqEmpty;

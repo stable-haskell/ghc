@@ -245,6 +245,19 @@ public final class Capability {
    */
   final OwnerActivity[] activityPool = new OwnerActivity[4];
 
+  /**
+   * Wave 29S: reusable fast-dispatch activity slot. {@link
+   * Scheduler#tryBeginFastDispatch} stashes the (pooled, zero-alloc) owner
+   * activity here and returns the fiber directly, so the hot dispatch turn
+   * allocates no bundle object. Written under {@link RtsLock#LOCK} by the
+   * owning carrier in {@code tryBeginFastDispatch}; consumed (read and
+   * nulled) by the same carrier on {@code runFastDispatch} entry, so every
+   * exit path — normal, {@code Exception}, or {@code Error} — retains no
+   * {@code Fiber} or activity reference past dispatch (INV-HEAP-002).
+   * Never a semantic root.
+   */
+  OwnerActivity fastDispatchAct;
+
   /** Back-reference for apply / forward; set by {@link Scheduler}. */
   Scheduler scheduler;
 
