@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.Reference;
 import java.util.ArrayList;
@@ -700,7 +701,6 @@ public sealed class Thunk implements Blocker
   }
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
-  private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static final AtomicLong NEXT_EDGE = new AtomicLong(1L);
 
@@ -1901,6 +1901,9 @@ public sealed class Thunk implements Blocker
       if (cur != UNEVAL_SENTINEL) {
         return super.enter(f);
       }
+      if (tryShorten()) {
+        return super.enter(f);
+      }
       Object s = slot0;
       if (s instanceof Thunk) {
         // Evaluate the target under a SelectorFrame, preserving the full
@@ -1918,12 +1921,9 @@ public sealed class Thunk implements Blocker
         return Abi.ENTER;
       }
       // Settled target (the allocation-time peek kept a Con whose field
-      // was still lazy): shorten in place when the field is settled, else
-      // drive the lazy field under the normal update frame (single frame,
-      // never a raw thunk payload).
-      if (tryShorten()) {
-        return super.enter(f);
-      }
+      // was still lazy) whose field is still unevaluated after tryShorten()
+      // above: drive the lazy field under the normal update frame (single
+      // frame, never a raw thunk payload).
       Con con = unwrapWhnfCon(s);
       if (con == null) {
         return f.fault("selector target is neither a thunk nor an evaluated constructor");
@@ -3257,11 +3257,17 @@ public sealed class Thunk implements Blocker
       return x;
     }
     if (x instanceof Thunk t) {
-      Object p = t.unwrapWhnfOrNull();
-      if (p instanceof Con) {
-        return p;
+      // Wave 33O: direct single-acquire read; boxIfNeeded never wraps Con or
+      // Thunk in BoxedPayload, so UNEVAL_SENTINEL exits with zero klass load
+      // and evaluated Con resolves with one instanceof (INV-RTS-004 intact).
+      Object cur = STATE_OR_PAYLOAD.getAcquire(t);
+      if (cur == UNEVAL_SENTINEL) {
+        return x;
       }
-      return p instanceof Thunk ? unwrapIfConChain(x, p) : x;
+      if (cur instanceof Con) {
+        return cur;
+      }
+      return cur instanceof Thunk ? unwrapIfConChain(x, cur) : x;
     }
     return x;
   }
@@ -3269,20 +3275,16 @@ public sealed class Thunk implements Blocker
   /** Outlined multi-hop indirection chain (hops 2..4) so {@link #unwrapIfCon} stays tiny. */
   private static Object unwrapIfConChain(Object orig, Object cur) {
     for (int i = 1; i < 4; i++) {
-      if (cur instanceof Con) {
-        return cur;
+      Object p = STATE_OR_PAYLOAD.getAcquire((Thunk) cur);
+      if (p instanceof Con) {
+        return p;
       }
-      if (cur instanceof Thunk t) {
-        Object p = t.unwrapWhnfOrNull();
-        if (p == null) {
-          return orig;
-        }
-        cur = p;
-      } else {
+      if (!(p instanceof Thunk)) {
         return orig;
       }
+      cur = p;
     }
-    return cur instanceof Con ? cur : orig;
+    return orig;
   }
 
   /**
@@ -3615,6 +3617,21 @@ public sealed class Thunk implements Blocker
    * never-published black hole, whose environment is intact.)
    */
   public void publish(Object value) {
+    // Wave 33O: Con is already WHNF and never collides with internal slot
+    // sentinels (boxIfNeeded is identity), so skip unwrapWhnfDeep + 7 checks.
+    if (value instanceof Con) {
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur instanceof Fiber && STATE_OR_PAYLOAD.compareAndSet(this, cur, value)) {
+        clearEnv();
+        return;
+      }
+      slowPublish(value);
+      return;
+    }
+    publishGeneral(value);
+  }
+
+  private void publishGeneral(Object value) {
     Object v = boxIfNeeded(unwrapWhnfDeep(value));
     Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (cur instanceof Fiber
@@ -3701,6 +3718,10 @@ public sealed class Thunk implements Blocker
     if (cur == UNEVAL_SENTINEL) {
       return claimUnevaluated(f);
     }
+    if (cur instanceof Con) {
+      f.r[0] = cur;
+      return Abi.RETURN;
+    }
     if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return parkWaiter(f);
     }
@@ -3743,24 +3764,40 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * Wave 32B: whether the bounded direct-forcing path may run. Kill switch
-   * {@code -Dghcjvm.rts.directThunkForce} (default {@code true}). When the
-   * fast runtime was granted at class-load ({@link #FAST_GRANTED}) the flag
-   * is cached and refreshed via {@link #refreshDirectThunkForceFlag} so
-   * in-JVM harnesses can still toggle the path mid-JVM without reloading the
-   * class; otherwise it is read dynamically on every call.
+   * Wave 32B / Wave 33O: whether the bounded direct-forcing path may run.
+   * Kill switch {@code -Dghcjvm.rts.directThunkForce} (default {@code true}).
+   * Under {@link #FAST_RUNTIME} (both {@code ghcjvm.fastRuntime} and packaged /
+   * NoFib {@code ghcjvm.allowUserFfi} launches), production reads go through
+   * {@code static final INVOKER_DIRECT_THUNK_FORCE.invokeExact()} (same W21-5
+   * {@link MutableCallSite} pattern as {@link RtsSwitchPoints}), which C2 and
+   * GraalVM 25 fold to zero instructions while valid; {@link
+   * #refreshDirectThunkForceFlag} updates and syncs the call site for in-JVM
+   * test toggles.
    */
   private static volatile boolean directThunkForceCached =
       Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
 
+  private static final MutableCallSite MCS_DIRECT_THUNK_FORCE =
+      new MutableCallSite(MethodHandles.constant(boolean.class, directThunkForceCached));
+
+  private static final MethodHandle INVOKER_DIRECT_THUNK_FORCE =
+      MCS_DIRECT_THUNK_FORCE.dynamicInvoker();
+
   public static void refreshDirectThunkForceFlag() {
-    directThunkForceCached =
+    boolean next =
         Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
+    directThunkForceCached = next;
+    MCS_DIRECT_THUNK_FORCE.setTarget(MethodHandles.constant(boolean.class, next));
+    MutableCallSite.syncAll(new MutableCallSite[] {MCS_DIRECT_THUNK_FORCE});
   }
 
   private static boolean directThunkForceEnabled() {
-    if (FAST_GRANTED) {
-      return directThunkForceCached;
+    if (FAST_RUNTIME) {
+      try {
+        return (boolean) INVOKER_DIRECT_THUNK_FORCE.invokeExact();
+      } catch (Throwable t) {
+        return directThunkForceCached;
+      }
     }
     return Boolean.parseBoolean(System.getProperty("ghcjvm.rts.directThunkForce", "true"));
   }
@@ -3778,43 +3815,40 @@ public sealed class Thunk implements Blocker
   static final int MAX_CONTINUE_STEPS = 8;
 
   /**
-   * Wave 33E: run a {@link Code} body, then iteratively drain up to {@link
-   * #MAX_CONTINUE_STEPS} {@link Abi#CONTINUE} tail transfers through {@code
-   * f.next} in the same Java frame. Never touches {@link
-   * Capability#TAIL_BUDGET}.
+   * Wave 33E / Wave 33O: run a {@link Code} body, returning immediately with
+   * zero {@link Capability} loads/stores when the thunk finishes in one step
+   * ({@code st != Abi.CONTINUE}), and delegating multi-step tail transfers to
+   * {@link #drainBoundedContinue} so callers keep a tiny bytecode footprint.
    */
   static int runBodyBoundedContinue(Fiber f, Code code, int label, int expectedDepth) {
     int st = code.run(label, f);
-    for (int cont = 0;
-        st == Abi.CONTINUE
-            && cont < 8
-            && f.directDepth <= 2
-            && f.stackDepthRefs() == expectedDepth
-            && Apply.drainGateOpen(f)
-            && f.fuel > 1;
-        cont++) {
-      Info nxt = f.next;
-      if (nxt == null) {
-        break;
-      }
-      st = nxt.code.run(nxt.label, f);
+    if (st != Abi.CONTINUE) {
+      return st;
     }
-    return st;
+    return drainBoundedContinue(f, expectedDepth);
   }
 
   /**
-   * Wave 33E: {@link java.lang.invoke.MethodHandle} variant of {@link
-   * #runBodyBoundedContinue} for the {@code ApplyBootstrap} direct-thunk
-   * forcers. Never touches {@link Capability#TAIL_BUDGET}; only follows tail
-   * {@link Abi#CONTINUE} transfers that leave {@code f.stackDepthRefs() ==
-   * expectedDepth} (never non-tail calls that pushed an inner continuation).
+   * Wave 33E / Wave 33O: {@link java.lang.invoke.MethodHandle} variant of
+   * {@link #runBodyBoundedContinue} for the {@code ApplyBootstrap} direct-thunk
+   * forcers.
    */
   static int runMhBoundedContinue(Fiber f, MethodHandle thunkMh, int expectedDepth)
       throws Throwable {
     int st = (int) thunkMh.invokeExact(f);
+    if (st != Abi.CONTINUE) {
+      return st;
+    }
+    return drainBoundedContinue(f, expectedDepth);
+  }
+
+  private static int drainBoundedContinue(Fiber f, int expectedDepth) {
+    Capability cap = f.mountedCap;
+    int savedBudget = cap != null ? cap.tailBudget : 0;
+    int st = Abi.CONTINUE;
     for (int cont = 0;
         st == Abi.CONTINUE
-            && cont < 8
+            && cont < MAX_CONTINUE_STEPS
             && f.directDepth <= 2
             && f.stackDepthRefs() == expectedDepth
             && Apply.drainGateOpen(f)
@@ -3824,7 +3858,13 @@ public sealed class Thunk implements Blocker
       if (nxt == null) {
         break;
       }
+      if (cap != null) {
+        cap.tailBudget = savedBudget > 0 ? Capability.TAIL_BUDGET : 8;
+      }
       st = nxt.code.run(nxt.label, f);
+    }
+    if (cap != null && st != Abi.BLOCK) {
+      cap.tailBudget = savedBudget;
     }
     return st;
   }
@@ -3872,31 +3912,35 @@ public sealed class Thunk implements Blocker
     try {
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object settled = cur.unwrapWhnfOrNull();
-        if (settled != null) {
-          if (settled instanceof Thunk next) {
-            cur = next;
-            continue;
-          }
-          if (settled instanceof Con) {
+        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        if (raw != UNEVAL_SENTINEL) {
+          if (raw instanceof Con) {
             if (f.stackDepthRefs() == expectedReturnDepth
                 && f.topInfo() == expectedReturnInfo
                 && Apply.drainGateOpen(f)
                 && f.fuel > 1) {
               f.popFrame(expectedReturnInfo);
               f.leaveDirect();
-              f.r[0] = settled;
+              f.r[0] = raw;
               return Integer.MIN_VALUE;
             }
             f.leaveDirect();
-            f.r[0] = settled;
+            f.r[0] = raw;
             return Abi.RETURN;
+          }
+          if (raw instanceof Thunk next) {
+            cur = next;
+            continue;
           }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (cur instanceof Selector) {
+        if (cur instanceof Selector sel) {
+          if (sel.tryShorten()) {
+            step--;
+            continue;
+          }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
@@ -3943,7 +3987,7 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (!f.reserve(0, 2)) {
+        if (!f.reserveCurrentSegment(0, 2)) {
           cur.revertBlackhole();
           f.leaveDirect();
           return f.reserveFailed();
@@ -4044,20 +4088,16 @@ public sealed class Thunk implements Blocker
     try {
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object settled = cur.unwrapWhnfOrNull();
-        if (settled != null) {
-          if (settled instanceof Thunk next) {
-            cur = next;
-            continue;
-          }
-          if (settled instanceof Pap
-              || (settled instanceof Info info && info.kind == Abi.FUNCTION)) {
+        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        if (raw != UNEVAL_SENTINEL) {
+          if (raw instanceof Pap
+              || (raw instanceof Info info && info.kind == Abi.FUNCTION)) {
             if (f.stackDepthRefs() == expectedDepthRefs
                 && f.topInfo() == expectedTopFrame
                 && Apply.drainGateOpen(f)
                 && f.fuel > 1) {
               f.leaveDirect();
-              f.r[0] = settled;
+              f.r[0] = raw;
               return Integer.MIN_VALUE;
             }
             // Disturbed stack: decline so the caller never pops a frame it
@@ -4066,11 +4106,19 @@ public sealed class Thunk implements Blocker
             f.r[0] = cur;
             return Abi.ENTER;
           }
+          if (raw instanceof Thunk next) {
+            cur = next;
+            continue;
+          }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (cur instanceof Selector) {
+        if (cur instanceof Selector sel) {
+          if (sel.tryShorten()) {
+            step--;
+            continue;
+          }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
@@ -4135,7 +4183,7 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (!f.reserve(0, 2)) {
+        if (!f.reserveCurrentSegment(0, 2)) {
           cur.revertBlackhole();
           f.leaveDirect();
           return f.reserveFailed();
@@ -4283,30 +4331,34 @@ public sealed class Thunk implements Blocker
       Info entryTop = f.topInfo();
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object settled = cur.unwrapWhnfOrNull();
-        if (settled != null) {
-          if (settled instanceof Thunk next) {
-            cur = next;
-            continue;
-          }
-          if (settled instanceof Con || settled instanceof Pap) {
+        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        if (raw != UNEVAL_SENTINEL) {
+          if (raw instanceof Con || raw instanceof Pap) {
             if (f.stackDepthRefs() == entryDepth
                 && f.topInfo() == entryTop
                 && Apply.drainGateOpen(f)
                 && f.fuel > 1) {
               f.leaveDirect();
-              f.r[0] = settled;
+              f.r[0] = raw;
               return Abi.RETURN;
             }
             f.leaveDirect();
             f.r[0] = cur;
             return Abi.ENTER;
           }
+          if (raw instanceof Thunk next) {
+            cur = next;
+            continue;
+          }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (cur instanceof Selector) {
+        if (cur instanceof Selector sel) {
+          if (sel.tryShorten()) {
+            step--;
+            continue;
+          }
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
@@ -4369,7 +4421,7 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (!f.reserve(0, 2)) {
+        if (!f.reserveCurrentSegment(0, 2)) {
           cur.revertBlackhole();
           f.leaveDirect();
           return f.reserveFailed();
