@@ -428,6 +428,7 @@ public final class MVarFamily implements PrimopFamilySpi {
     // non-tail continuation probes only when small (see fastProbeOk),
     // otherwise only the single slow path is emitted.
     Label slow = cb.newLabel();
+    boolean pushedReturnFrame = false;
     if (fastProbeOk(k)) {
       cb.aload(mvar.local().slot());
       cb.checkcast(Codegen.CD_MVAR);
@@ -469,10 +470,59 @@ public final class MVarFamily implements PrimopFamilySpi {
         cb.labelBinding(slowPop);
         cb.pop();
       }
+    } else {
+      // Wave 33H: zero-duplication fast path for large non-tail continuations
+      // (modifyMVar_, withMVar, Handle locks, multi-MVar do-blocks). Push the
+      // shared return frame ONCE before probing; on hit stage the payload into
+      // f.r[0] (when consumed) and resume b<retLabel> directly under
+      // tryEnterBoundedTail() with zero AST duplication, zero MVar monitor,
+      // zero ContinueResume/MVarPutResume, and zero Dispatcher round trip. On
+      // miss the return frame is already pushed and control falls straight into
+      // the exact unmodified slow path below.
+      Codegen cg = m.codegen();
+      Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
+      if (retFrame != null) {
+        pushedReturnFrame = true;
+        cb.aload(mvar.local().slot());
+        cb.checkcast(Codegen.CD_MVAR);
+        cb.aload(1);
+        if (isPut) {
+          cb.aload(putArg.local().slot());
+          cb.invokevirtual(Codegen.CD_MVAR, "tryPutSyncFast", MT_TRY_PUT_SYNC_FAST);
+          cb.ifeq(slow);
+          cg.emitBoundedTailReturnBlock(retFrame.returnLabel(), m);
+        } else {
+          if ("readMVar#".equals(name)) {
+            cb.invokevirtual(Codegen.CD_MVAR, "tryReadSyncFast", MT_TRY_SYNC_FAST);
+          } else {
+            cb.invokevirtual(Codegen.CD_MVAR, "tryTakeSyncFast", MT_TRY_SYNC_FAST);
+          }
+          Label slowPop = cb.newLabel();
+          cb.dup();
+          cb.getstatic(Codegen.CD_MVAR, "FAST_MISS", CD_Object);
+          cb.if_acmpeq(slowPop);
+          if (fastResultUsed(k)) {
+            Codegen.Local r = m.alloc(true);
+            cb.astore(r.slot());
+            cb.aload(1);
+            cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+            cb.iconst_0();
+            cb.aload(r.slot());
+            cb.aastore();
+          } else {
+            cb.pop();
+          }
+          cg.emitBoundedTailReturnBlock(retFrame.returnLabel(), m);
+          cb.labelBinding(slowPop);
+          cb.pop();
+        }
+      }
     }
     cb.labelBinding(slow);
 
-    ctx.pushReturnFrameIfNeeded(k, m);
+    if (!pushedReturnFrame) {
+      ctx.pushReturnFrameIfNeeded(k, m);
+    }
 
     // The caller's live state is now explicit, before the staging bank resets.
     if (isPut) {

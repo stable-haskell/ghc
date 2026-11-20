@@ -21674,6 +21674,41 @@ final class Codegen {
   }
 
   /**
+   * Wave 33H: directly resume an already-pushed return block under the
+   * bounded-tail budget ({@link ghcjvm.rts.Fiber#tryEnterBoundedTail} /
+   * {@code leaveBoundedTail}, releasing unless {@link Abi#BLOCK} per P1 BLOCK
+   * isolation). On a declined tail grant returns {@link Abi#RETURN} with the
+   * return frame still pushed for {@code Dispatcher.runInner}. Used by
+   * {@link MVarFamily} for large non-tail continuations so
+   * {@code tryTakeSyncFast}/{@code tryPutSyncFast}/{@code tryReadSyncFast}
+   * run lock-free with zero AST duplication and zero dispatcher round trip.
+   */
+  void emitBoundedTailReturnBlock(int returnLabel, Method m) {
+    CodeBuilder cb = m.cb;
+    Label bounce = cb.newLabel();
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterBoundedTail", MethodTypeDesc.of(ghcjvm_boolean()));
+    cb.ifeq(bounce);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+    Local st = m.alloc(false);
+    cb.istore(st.slot());
+    Label done = cb.newLabel();
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpeq(done);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveBoundedTail", MethodTypeDesc.of(CD_void));
+    cb.labelBinding(done);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+  }
+
+  /**
    * Wave32B: unknown-return eligibility for the {@link #genericApply} non-tail
    * epilogue. The shared immediate-return shape gate; the small-frame,
    * single-ref, and slot-budget refinements live at the use site in {@link
