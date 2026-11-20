@@ -5488,14 +5488,69 @@ public final class MallocOps {
     long a1 = 0L;
     long a2 = 0L;
     long a3 = 0L;
+    // W29O: live NativeSegment owners (malloc/calloc/ForeignPtr storage and
+    // FunPtr adjustor stubs, which are borrowExternal segments) resolve to raw
+    // longs here instead of missing to the allocating generic pointer path.
+    // The base segments and their owners stay in locals (zero array/list
+    // allocation) and are fenced through call completion (INV-FFI-002); the
+    // FFM scope rides the base segment object itself.
+    Object keepNs0 = null;
+    Object keepNs1 = null;
+    Object keepNs2 = null;
+    Object keepNs3 = null;
+    Object keepBase0 = null;
+    Object keepBase1 = null;
+    Object keepBase2 = null;
+    Object keepBase3 = null;
+    // Phase 1: validate every lane with zero side effects, so a later miss
+    // falls back to the generic path (which throws the exact legacy errors)
+    // without having touched anything.
     for (int i = 0; i < arity; i++) {
       Object arg = args[startIdx + i];
       long w;
       if ((mask & (1 << i)) != 0) {
-        if (!(arg instanceof Addr a) || a.owner != null) {
+        if (arg == null) {
+          // Matches toNativeAddress(null) == MemorySegment.NULL.
+          w = 0L;
+        } else if (arg instanceof Addr a) {
+          Object owner = a.owner;
+          if (owner == null) {
+            w = a.token;
+          } else if (owner instanceof NativeSegment ns) {
+            if (ns.isClosed()) {
+              return RAW_PRIM_MISS;
+            }
+            java.lang.foreign.MemorySegment base;
+            try {
+              base = ns.segment();
+            } catch (RuntimeException e) {
+              return RAW_PRIM_MISS;
+            }
+            long tok = a.token;
+            long size = base.byteSize();
+            if (tok < 0L || tok > size) {
+              return RAW_PRIM_MISS;
+            }
+            w = base.address() + tok;
+            if (i == 0) {
+              keepNs0 = ns;
+              keepBase0 = base;
+            } else if (i == 1) {
+              keepNs1 = ns;
+              keepBase1 = base;
+            } else if (i == 2) {
+              keepNs2 = ns;
+              keepBase2 = base;
+            } else {
+              keepNs3 = ns;
+              keepBase3 = base;
+            }
+          } else {
+            return RAW_PRIM_MISS;
+          }
+        } else {
           return RAW_PRIM_MISS;
         }
-        w = a.token;
       } else {
         if (!(arg instanceof Number n)) {
           return RAW_PRIM_MISS;
@@ -5510,6 +5565,32 @@ public final class MallocOps {
         a2 = w;
       } else {
         a3 = w;
+      }
+    }
+    // Phase 2: the hit path owns the call — sticky D-109/D-137 marks, exactly
+    // as the generic path's toNativeAddress would apply them.
+    if (keepNs0 != null) {
+      try {
+        ((NativeSegment) keepNs0).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs1 != null) {
+      try {
+        ((NativeSegment) keepNs1).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs2 != null) {
+      try {
+        ((NativeSegment) keepNs2).markNativeTouched();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (keepNs3 != null) {
+      try {
+        ((NativeSegment) keepNs3).markNativeTouched();
+      } catch (RuntimeException ignored) {
       }
     }
     try {
@@ -5560,10 +5641,24 @@ public final class MallocOps {
         }
       }
       String resRep = plan.resRep();
+      Object out;
       if ("void".equals(resRep)) {
-        return null;
+        out = null;
+      } else {
+        out = Long.valueOf(raw & plan.wordResMask());
       }
-      return Long.valueOf(raw & plan.wordResMask());
+      // INV-FFI-002: every owner and scope stays strongly reachable through
+      // native call completion (reachabilityFence is a zero-cost JIT intrinsic).
+      java.lang.ref.Reference.reachabilityFence(args);
+      java.lang.ref.Reference.reachabilityFence(keepNs0);
+      java.lang.ref.Reference.reachabilityFence(keepNs1);
+      java.lang.ref.Reference.reachabilityFence(keepNs2);
+      java.lang.ref.Reference.reachabilityFence(keepNs3);
+      java.lang.ref.Reference.reachabilityFence(keepBase0);
+      java.lang.ref.Reference.reachabilityFence(keepBase1);
+      java.lang.ref.Reference.reachabilityFence(keepBase2);
+      java.lang.ref.Reference.reachabilityFence(keepBase3);
+      return out;
     } catch (Throwable t) {
       throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
     }

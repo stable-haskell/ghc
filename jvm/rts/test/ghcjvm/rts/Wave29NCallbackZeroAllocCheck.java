@@ -88,6 +88,11 @@ public final class Wave29NCallbackZeroAllocCheck {
       check("w29n-miss-ran", false, String.valueOf(t));
     }
     try {
+      rawNativeSegmentHit();
+    } catch (Throwable t) {
+      check("w29o-hit-ran", false, String.valueOf(t));
+    }
+    try {
       errnoAndStdio();
     } catch (Throwable t) {
       check("w29n-errno-ran", false, String.valueOf(t));
@@ -532,8 +537,10 @@ public final class Wave29NCallbackZeroAllocCheck {
       Field missF = MallocOps.class.getDeclaredField("RAW_PRIM_MISS");
       missF.setAccessible(true);
       Object miss = missF.get(null);
+      // NOTE: a Java null addr lane now HITS the gate (w = 0L), and a hit
+      // performs the native call, so null is never probed on strlen here
+      // (strlen(NULL) would segfault); W29O covers it on free(NULL).
       Object[][] matrix = {
-        {new Object[] {null}, "null", Boolean.TRUE},
         {new Object[] {pure}, "pure-hit-control", Boolean.FALSE},
         {new Object[] {Integer.valueOf(5)}, "number-as-addr", Boolean.TRUE},
         {new Object[] {"hello"}, "string-as-addr", Boolean.TRUE},
@@ -552,6 +559,212 @@ public final class Wave29NCallbackZeroAllocCheck {
       }
       Object nullArgs = gate.invoke(null, plan, "strlen", (Object) null);
       check("w29n-miss-gate-nullvec", nullArgs == miss, "null vector hit");
+    }
+  }
+
+  // ---------------------------------------------------------- Wave 29O:
+  // live NativeSegment-backed Addr (malloc/calloc/ForeignPtr storage and the
+  // exact borrowExternal FunPtr adjustor shape) hits tryRawAddrPrim.
+
+  private static void rawNativeSegmentHit() throws Exception {
+    Method gate =
+        MallocOps.class.getDeclaredMethod(
+            "tryRawAddrPrim",
+            Class.forName("ghcjvm.rts.MallocOps$DowncallPlan"),
+            String.class,
+            Object[].class);
+    gate.setAccessible(true);
+    Field missF = MallocOps.class.getDeclaredField("RAW_PRIM_MISS");
+    missF.setAccessible(true);
+    Object miss = missF.get(null);
+    try (Arena arena = Arena.ofShared()) {
+      MemorySegment helloSeg = cstring(arena, "hello");
+      Object plan = MallocOps.resolveDowncallPlan("strlen", "addr->word64");
+      // Exact createAdjustorStub FunPtr shape: borrowExternal over a
+      // reinterpret(Long.MAX_VALUE) stub, offset 0.
+      Addr adjustorShaped =
+          NativeSegment.borrowExternal(helloSeg.reinterpret(Long.MAX_VALUE)).addr(0);
+      check(
+          "w29o-adjustor-gate-hit",
+          gate.invoke(null, plan, "strlen", new Object[] {adjustorShaped}) != miss,
+          "adjustor-shaped Addr missed");
+      Object adjustorRes =
+          MallocOps.invokeForeignPlan(
+              plan, "strlen", "addr->word64", new Object[] {adjustorShaped});
+      check("w29o-adjustor-strlen", Long.valueOf(5L).equals(adjustorRes), "got " + adjustorRes);
+
+      NativeSegment ownedNs = new NativeSegment(64);
+      try {
+        for (int i = 0; i < 5; i++) {
+          ownedNs.setByte(i, (byte) "hello".charAt(i));
+        }
+        ownedNs.setByte(5, (byte) 0);
+        check("w29o-owned-untouched-before", !ownedNs.isNativeTouched(), "pre-touched");
+        Addr base = ownedNs.addr(0);
+        check(
+            "w29o-owned-gate-hit",
+            gate.invoke(null, plan, "strlen", new Object[] {base}) != miss,
+            "owned Addr missed");
+        Object r0 =
+            MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", new Object[] {base});
+        check("w29o-owned-strlen", Long.valueOf(5L).equals(r0), "got " + r0);
+        check("w29o-owned-touched", ownedNs.isNativeTouched(), "D-109/D-137 mark missing");
+        // Interior offset on the same owner.
+        Addr interior = ownedNs.addr(2);
+        check(
+            "w29o-interior-gate-hit",
+            gate.invoke(null, plan, "strlen", new Object[] {interior}) != miss,
+            "interior Addr missed");
+        Object r2 =
+            MallocOps.invokeForeignPlan(
+                plan, "strlen", "addr->word64", new Object[] {interior});
+        check("w29o-interior-strlen", Long.valueOf(3L).equals(r2), "got " + r2);
+        // Two addr lanes, mixed pure + NativeSegment (bench_call_cb shape).
+        Object strncmp = MallocOps.resolveDowncallPlan("strncmp", "addr,addr,word64->int32");
+        Object[] mixed = {Addr.pure(helloSeg.address()), base, 5L};
+        check(
+            "w29o-strncmp-gate-hit",
+            gate.invoke(null, strncmp, "strncmp", mixed) != miss,
+            "mixed lanes missed");
+        Object eq = MallocOps.invokeForeignPlan(strncmp, "strncmp", "addr,addr,word64->int32", mixed);
+        check("w29o-strncmp-mixed", Long.valueOf(0L).equals(eq), "got " + eq);
+        // Errno preservation + P2-5 stdio bumps on the NativeSegment hit path.
+        Fiber savedBound = DeviceErrno.bindFiber(null);
+        int savedHost;
+        try {
+          savedHost = DeviceErrno.get();
+          long before = MallocOps.stdioDirtyCount();
+          DeviceErrno.set(41);
+          Object rr =
+              MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", new Object[] {base});
+          long after = MallocOps.stdioDirtyCount();
+          check("w29o-errno-value", Long.valueOf(5L).equals(rr), "got " + rr);
+          check("w29o-errno-preserved", DeviceErrno.get() == 41, "errno=" + DeviceErrno.get());
+          long wantBumps = MallocOps.planIsVerifiedLeaf(plan) ? 0L : 2L;
+          check("w29o-errno-stdiobumps", after - before == wantBumps, "bumps=" + (after - before));
+          DeviceErrno.set(savedHost);
+        } finally {
+          DeviceErrno.unbindFiber(savedBound);
+        }
+        // A later-lane miss leaves earlier lanes untouched (zero side effects).
+        NativeSegment freshNs = new NativeSegment(16);
+        try {
+          Addr freshAddr = freshNs.addr(0);
+          Object strcmpPlan = MallocOps.resolveDowncallPlan("strcmp", "addr,addr->int32");
+          Object bad = Integer.valueOf(7);
+          Object m1 = gate.invoke(null, strcmpPlan, "strcmp", new Object[] {freshAddr, bad});
+          Object m2 = gate.invoke(null, strcmpPlan, "strcmp", new Object[] {bad, freshAddr});
+          check(
+              "w29o-miss-no-touch",
+              m1 == miss && m2 == miss && !freshNs.isNativeTouched(),
+              "m1miss=" + (m1 == miss) + " m2miss=" + (m2 == miss));
+        } finally {
+          freshNs.close();
+        }
+      } finally {
+        ownedNs.close();
+      }
+
+      // Closed owner: gate miss + identical refusal through the generic path.
+      NativeSegment dead = new NativeSegment(16);
+      Addr deadAddr = dead.addr(0);
+      dead.close();
+      check(
+          "w29o-closed-gate-miss",
+          gate.invoke(null, plan, "strlen", new Object[] {deadAddr}) == miss,
+          "closed owner hit");
+      boolean refused = false;
+      try {
+        MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", new Object[] {deadAddr});
+      } catch (IllegalStateException e) {
+        refused = String.valueOf(e.getMessage()).contains("FFI call to strlen failed");
+      }
+      check("w29o-closed-refusal", refused, "closed owner did not refuse");
+
+      // Out-of-bounds tokens miss the gate (never invoked: wild pointers).
+      // The upper boundary is probed safely: tok == size-1 hits with an
+      // in-bounds single-NUL read (strlen == 0); tok > size only misses.
+      NativeSegment span = new NativeSegment(64);
+      try {
+        span.setByte(63, (byte) 0);
+        Addr neg = span.addr(-1);
+        Addr past = span.addr(65);
+        Addr last = span.addr(63);
+        check(
+            "w29o-oob-neg-miss",
+            gate.invoke(null, plan, "strlen", new Object[] {neg}) == miss,
+            "negative token hit");
+        check(
+            "w29o-oob-past-miss",
+            gate.invoke(null, plan, "strlen", new Object[] {past}) == miss,
+            "over-size token hit");
+        check("w29o-oob-no-touch", !span.isNativeTouched(), "miss touched the owner");
+        check(
+            "w29o-last-hit",
+            gate.invoke(null, plan, "strlen", new Object[] {last}) != miss,
+            "last-byte token missed");
+        Object lastRes =
+            MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", new Object[] {last});
+        check("w29o-last-strlen", Long.valueOf(0L).equals(lastRes), "got " + lastRes);
+      } finally {
+        span.close();
+      }
+
+      // Java null in an addr lane passes NULL (0L): gate hit + free(NULL) no-op.
+      Object freePlan = MallocOps.resolveDowncallPlan("free", "addr->void");
+      check(
+          "w29o-null-gate-hit",
+          gate.invoke(null, freePlan, "free", new Object[] {null}) != miss,
+          "null missed");
+      Object fr =
+          MallocOps.invokeForeignPlan(freePlan, "free", "addr->void", new Object[] {null});
+      check("w29o-null-free", fr == null, "free(NULL) answered " + fr);
+
+      // Allocation freedom on the NativeSegment hit path: 0 B / 50,000 calls.
+      NativeSegment allocNs = new NativeSegment(64);
+      try {
+        for (int i = 0; i < 5; i++) {
+          allocNs.setByte(i, (byte) "hello".charAt(i));
+        }
+        allocNs.setByte(5, (byte) 0);
+        Object[] hitArgs = {allocNs.addr(0)};
+        for (int i = 0; i < 20_000; i++) {
+          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", hitArgs);
+        }
+        com.sun.management.ThreadMXBean mx;
+        try {
+          java.lang.management.ThreadMXBean base =
+              java.lang.management.ManagementFactory.getThreadMXBean();
+          if (!(base instanceof com.sun.management.ThreadMXBean sun)
+              || !sun.isThreadAllocatedMemorySupported()) {
+            check("w29o-alloc-skip", true, "alloc accounting unavailable");
+            return;
+          }
+          mx = sun;
+          mx.setThreadAllocatedMemoryEnabled(true);
+        } catch (Throwable t) {
+          check("w29o-alloc-skip", true, "alloc accounting unavailable: " + t);
+          return;
+        }
+        int iters = 50_000;
+        long t0 = mx.getThreadAllocatedBytes(Thread.currentThread().threadId());
+        for (int i = 0; i < iters; i++) {
+          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", hitArgs);
+        }
+        long hitBytes = mx.getThreadAllocatedBytes(Thread.currentThread().threadId()) - t0;
+        System.out.println(
+            "ok w29o-alloc-bytes native=" + hitBytes + "B over " + iters + " calls");
+        if (Boolean.getBoolean("ghcjvm.fastRuntime")) {
+          check("w29o-alloc-zero", hitBytes == 0L, "allocated " + hitBytes + "B");
+        } else {
+          check(
+              "w29o-alloc-bounded",
+              hitBytes <= (long) iters * 64L,
+              "allocated " + hitBytes + "B");
+        }
+      } finally {
+        allocNs.close();
+      }
     }
   }
 
@@ -612,10 +825,17 @@ public final class Wave29NCallbackZeroAllocCheck {
         Addr owned = ownedNs.addr(0);
         Object plan = MallocOps.resolveDowncallPlan("strlen", "addr->word64");
         Object[] fastArgs = {pure};
-        Object[] slowArgs = {owned};
+        // W29O: NativeSegment-backed Addr now hits the raw path too, so the
+        // generic-path control is a pinned ByteArray (still a gate miss).
+        ByteArray genericBa = new ByteArray(8);
+        genericBa.pin().put("hello\0".getBytes(StandardCharsets.UTF_8)).flip();
+        Object[] genericArgs = {genericBa};
+        Object ownedRes =
+            MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", new Object[] {owned});
+        check("w29n-alloc-owned-hit", Long.valueOf(5L).equals(ownedRes), "got " + ownedRes);
         for (int i = 0; i < 20_000; i++) {
           MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", fastArgs);
-          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", slowArgs);
+          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", genericArgs);
         }
         int iters = 50_000;
         long t0 = mx.getThreadAllocatedBytes(Thread.currentThread().threadId());
@@ -625,7 +845,7 @@ public final class Wave29NCallbackZeroAllocCheck {
         long fastBytes = mx.getThreadAllocatedBytes(Thread.currentThread().threadId()) - t0;
         long t1 = mx.getThreadAllocatedBytes(Thread.currentThread().threadId());
         for (int i = 0; i < iters; i++) {
-          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", slowArgs);
+          MallocOps.invokeForeignPlan(plan, "strlen", "addr->word64", genericArgs);
         }
         long slowBytes = mx.getThreadAllocatedBytes(Thread.currentThread().threadId()) - t1;
         System.out.println(
