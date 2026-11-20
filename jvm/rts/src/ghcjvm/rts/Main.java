@@ -582,9 +582,15 @@ public final class Main {
         try {
           while (d.steps < stepCap
               && s.exitRequest == null
-              && (!stopOnRootDone || f.state != FiberState.DONE)
-              && (d.more = s.stepCapability(0))) {
-            d.steps++;
+              && (!stopOnRootDone || f.state != FiberState.DONE)) {
+            // Wave 29U: chained single-lock batch — up to stepCap - d.steps
+            // hops per driver round-trip (D-114: steps + ran <= stepCap).
+            int ran = s.stepCapabilityBatch(0, f, stopOnRootDone, stepCap - d.steps);
+            d.more = ran > 0;
+            if (ran == 0) {
+              break;
+            }
+            d.steps += ran;
           }
           if (!stopOnRootDone || f.state != FiberState.DONE) {
             awaitForeignRoot(s, f, d);

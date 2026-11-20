@@ -3196,6 +3196,154 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Wave 29U: chained single-lock fast dispatch batch. Runs up to {@code
+   * maxSteps} hops without returning to the driver: each {@link Abi#BLOCK} /
+   * {@link Abi#YIELD} turn with an empty inbox and no owed weak pass chains
+   * directly to the next ready fiber under the SAME {@link RtsLock#LOCK}
+   * section that closed the previous hop, saving one lock enter/exit, one
+   * {@link OwnerActivity} close/begin pair, and one driver round-trip per
+   * hop. Any other outcome (terminal statuses, faults, escaping {@link
+   * Error}) ends the batch through the exact {@link #runFastDispatch} arms.
+   *
+   * <p>Guards mirror {@link #stepCapability} exactly: single-step fallback
+   * on the first non-trivial shape (production fast runtime only, untraced,
+   * single capability, off-cadence tick, no due timers, no owed weak pass).
+   * The chain additionally stops at {@code maxSteps} (so {@code steps + ran
+   * <= stepCap} always holds for the {@link Main} driver), on {@link
+   * #stopped}, on a published {@link #exitRequest}, when a {@code
+   * stopOnRootDone} root reaches {@link FiberState#DONE}, on a pending
+   * migration, and at the exact 64-tick ingress cadence boundary (so the
+   * periodic ingress still runs on its tick).
+   *
+   * @return the number of fibers dispatched ({@code 0} when nothing ran)
+   */
+  int stepCapabilityBatch(int capId, Fiber root, boolean stopOnRootDone, int maxSteps) {
+    if (maxSteps <= 0 || stopped) {
+      return 0;
+    }
+    if (maxSteps == 1 || !isFastRuntime() || recordTrace || caps.size() != 1) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    if (capId != 0) {
+      // Single-cap batch only: any other id takes the exact slow path,
+      // which rejects it exactly like stepCapability does.
+      return stepCapability(capId) ? 1 : 0;
+    }
+    Capability c = caps.get(0);
+    Thread self = Thread.currentThread();
+    if (c.carrier != self
+        || c.dispatchingFiber != null
+        || c.inboxPending
+        || ((c.ingressTick + 1) & 63) == 1
+        || (timers != null && timers.hasDueFast())
+        || Weak.isPendingPass()) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    Fiber f = tryBeginFastDispatch(c);
+    if (f == null) {
+      return stepCapability(capId) ? 1 : 0;
+    }
+    // D-128: each dispatched step invalidates the retained set.
+    lastCensusRetained = null;
+    return runFastDispatchBatch(c, f, self, root, stopOnRootDone, maxSteps);
+  }
+
+  /**
+   * Wave 29U: the chained fast dispatch loop. The pooled activity is
+   * consumed (nulled) on entry, so EVERY exit path — normal, {@code
+   * Exception}, or {@code Error} — retains nothing (INV-HEAP-002). Kept
+   * small enough to stay well under HotSpot's {@code FreqInlineSize}: the
+   * chain-eligibility probe lives in {@link #tryChainNextLocked}.
+   */
+  private int runFastDispatchBatch(
+      Capability c, Fiber f, Thread self, Fiber root, boolean stopOnRootDone, int maxSteps) {
+    OwnerActivity act = c.fastDispatchAct;
+    c.fastDispatchAct = null;
+    int ran = 0;
+    for (;;) {
+      f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+      final int st;
+      try {
+        st = Dispatcher.run(f);
+      } catch (Exception e) {
+        handleFastDispatchFault(c, f, act, e);
+        return ran + 1;
+      } catch (Throwable t) {
+        abortFastDispatch(c, f, act);
+        throw t;
+      }
+      if ((st == Abi.BLOCK || st == Abi.YIELD)
+          && !c.inboxPending
+          && !Weak.isPendingPass()) {
+        ran++;
+        Fiber next;
+        synchronized (RtsLock.LOCK) {
+          if (c.dispatchingFiber == f) {
+            c.dispatchingFiber = null;
+          }
+          recordRootStatusLocked(f, st);
+          if (st == Abi.YIELD && !ready(f) && recordTrace) {
+            trace.add("ready-refuse-yield " + f.id);
+          }
+          next = tryChainNextLocked(c, self, root, stopOnRootDone, ran, maxSteps);
+          if (next == null) {
+            act.markNormal();
+            act.close();
+            return ran;
+          }
+        }
+        // D-128: each dispatched step invalidates the retained set.
+        lastCensusRetained = null;
+        f = next;
+        continue;
+      }
+      finishFastDispatchSlow(c, f, act, st);
+      return ran + 1;
+    }
+  }
+
+  /**
+   * Wave 29U: chain-eligibility probe for {@link #runFastDispatchBatch}.
+   * Caller holds {@link RtsLock#LOCK}; the fused epilogue and the next
+   * dequeue stay one atomic section. Returns the next fiber with its tick
+   * bumped and dispatch marker recorded (mirroring {@link
+   * #tryBeginFastDispatch}), or null to end the batch. A refused candidate
+   * (faulted or STM-armed) is restored to the queue head untouched.
+   */
+  private Fiber tryChainNextLocked(
+      Capability c, Thread self, Fiber root, boolean stopOnRootDone, int ran, int maxSteps) {
+    if (ran >= maxSteps
+        || stopped
+        || exitRequest != null
+        || (stopOnRootDone && root != null && root.state == FiberState.DONE)
+        || caps.size() != 1
+        || c.carrier != self
+        || c.dispatchingFiber != null
+        || c.inboxPending
+        || pendingMigrationCount != 0
+        || ((c.ingressTick + 1) & 63) == 1
+        || (timers != null && timers.hasDueFast())
+        || Weak.isPendingPass()
+        || c.runq.isEmpty()) {
+      return null;
+    }
+    Fiber cand = c.runq.pollFirst();
+    if (cand == null) {
+      return null;
+    }
+    if (cand.faultMessage() == null
+        && cand.stmResumeBody == null
+        && cand.stmResumeTrace == null) {
+      cand.runQueueCap = -1;
+      c.ingressTick++;
+      c.dispatchingFiber = cand;
+      return cand;
+    }
+    c.runq.addFirst(cand);
+    return null;
+  }
+
+  /**
    * Wave 29S v2 outlined fault arm of {@link #runFastDispatch}: the exact
    * runOne carrier-loop fault arm (fault publish, revert, ack, drain with
    * f already DONE), with the marker cleared first (as before) and the
