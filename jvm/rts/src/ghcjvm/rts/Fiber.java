@@ -617,6 +617,12 @@ public final class Fiber implements Stack {
   int runQueueCap = -1;
   /** When set, {@link Abi#YIELD} returns to the scheduler instead of resuming. */
   public boolean yieldToScheduler;
+  /**
+   * Wave 34K: O(1) membership bit mirroring {@code Scheduler.censusEligible}
+   * (guarded by {@link RtsLock#LOCK}). Avoids O(N) {@code ArrayList.contains}
+   * on fiber completion in high-churn workloads ({@code cancel-O0}, {@code async}).
+   */
+  boolean inCensusEligible;
   /** Test/handshake: fiber still inside an accelerator frame. */
   public boolean inAccelerator;
   /** Owning scheduler, or null. */

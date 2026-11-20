@@ -446,6 +446,17 @@ final class ListOps {
       return NO_PROGRESS;
     }
     Object cur = list;
+    // Wave 34K: the live list is usually an updated INDIRECTION to the cons
+    // spine; unwrap the head once so the fast loop below matches on step 0
+    // instead of breaking out to the slow lane on every call. Laziness is
+    // exact: an unevaluated/black-holed head still refuses without forcing.
+    if (cur instanceof Thunk) {
+      Object unwrapped = unwrapIndirection(cur);
+      if (unwrapped == null) {
+        return NO_PROGRESS;
+      }
+      cur = unwrapped;
+    }
     boolean advanced = false;
     while (true) {
       if (yieldNow(f)) {

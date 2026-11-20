@@ -226,6 +226,21 @@ public final class Scheduler implements Waker {
    */
   private final ArrayList<Fiber> censusEligible = new ArrayList<>();
   /**
+   * Wave 34K demand-driven ADR-0019 semantic reclamation for {@code listThreads}
+   * workloads (thread-enumerate): counts registered fibers that transitioned to
+   * {@link FiberState#DONE} since the last published semantic collection, and
+   * records whether any {@code listThreads} census read ever happened. When the
+   * backlog reaches {@link #DONE_CENSUS_THRESHOLD} on a single-cap scheduler
+   * that has served {@code listThreads}, the DONE transition (or the next
+   * census read) arms one {@link Weak#requestPass} so the next BLOCK/YIELD
+   * boundary runs a real {@link ThreadCensus} collection and drops unreachable
+   * DONE fibers from {@link #censusEligible} (never dropped directly, never via
+   * {@code System.gc} or {@code WeakReference}). Guarded by {@link RtsLock#LOCK}.
+   */
+  static final int DONE_CENSUS_THRESHOLD = 32;
+  private boolean listThreadsObserved = false;
+  private int unclassifiedDoneSinceCensus = 0;
+  /**
    * W21-3 epoch-cached census snapshot (thread-enumerate fast path):
    * incremented on every fiber spawn and fiber termination (DONE
    * publication), so repeated {@code listThreads#} calls with unchanged
@@ -607,6 +622,11 @@ public final class Scheduler implements Waker {
    */
   List<Fiber> censusEligibleSnapshot() {
     synchronized (RtsLock.LOCK) {
+      // Wave 34K: any listThreads census read observes; arm one owed pass when
+      // enough DONE fibers piled up since the last published collection (the
+      // first listThreads call after a silent DONE backlog).
+      listThreadsObserved = true;
+      maybeRequestDoneCensusLocked();
       // W21-3 epoch cache: reuse the snapshot array while membership is
       // unchanged, avoiding ArrayList rebuilds across repeated listThreads#
       // calls. The returned list is read-only for callers (ThreadObserveOps
@@ -633,6 +653,10 @@ public final class Scheduler implements Waker {
    */
   Object[] threadIdSnapshot() {
     synchronized (RtsLock.LOCK) {
+      // Wave 34K: the epoch-cache fast path bypasses censusEligibleSnapshot, so
+      // observe and arm here too (same single-cap/threshold rule; idempotent).
+      listThreadsObserved = true;
+      maybeRequestDoneCensusLocked();
       if (cachedTidSnapshot != null && cachedCensusEpoch == threadCensusEpoch) {
         return cachedTidSnapshot;
       }
@@ -661,6 +685,51 @@ public final class Scheduler implements Waker {
     threadCensusEpoch++;
     cachedCensusSnapshot = null;
     cachedTidSnapshot = null;
+  }
+
+  /**
+   * Wave 34K demand-driven arm: when a {@code listThreads} census read has
+   * been served and enough DONE fibers are still unclassified since the last
+   * published collection, owe one {@link Weak} pass for the next BLOCK/YIELD
+   * boundary. Single-cap only: {@link #serviceBlockBoundaryPass} and {@link
+   * #serviceYieldBoundaryPass} never service a pass on multi-cap, so arming
+   * there would strand a dangling {@code pendingPass}. Idempotent. Caller
+   * holds {@link RtsLock#LOCK}.
+   */
+  private void maybeRequestDoneCensusLocked() {
+    if (caps.size() == 1
+        && listThreadsObserved
+        && unclassifiedDoneSinceCensus >= DONE_CENSUS_THRESHOLD) {
+      Weak.requestPass();
+    }
+  }
+
+  /**
+   * Wave 34K: publish one registered fiber DONE and account it toward the
+   * next demand-driven census. Counts exactly one unclassified DONE per fiber:
+   * only when the transition is fresh ({@code RUNNING/BLOCKED/READY ->
+   * DONE}), the fiber opts into scheduler dispatch ({@link Fiber#yieldToScheduler},
+   * false only for upcall fibers, which census-drain through {@code
+   * finishUpcallFiber}/pool checkin instead), and the fiber is still census
+   * eligible (detached, foreign, or already-removed fibers never count).
+   * Still bumps the epoch exactly like before. Caller holds {@link
+   * RtsLock#LOCK}.
+   */
+  private void publishDoneLocked(Fiber f) {
+    boolean freshDone = f.state != FiberState.DONE;
+    f.state = FiberState.DONE;
+    if (freshDone && f.yieldToScheduler && f.inCensusEligible && f.scheduler == this) {
+      unclassifiedDoneSinceCensus++;
+      maybeRequestDoneCensusLocked();
+    }
+    bumpThreadCensusLocked();
+  }
+
+  /** Wave 34K test seam: unclassified DONE backlog (caller holds no lock). */
+  int unclassifiedDoneSinceCensusForTest() {
+    synchronized (RtsLock.LOCK) {
+      return unclassifiedDoneSinceCensus;
+    }
   }
 
   /** W21-3 test seam: current thread-census epoch (caller holds the lock or not). */
@@ -729,12 +798,20 @@ public final class Scheduler implements Waker {
           censusEligibility.remove(f);
         }
       }
+      for (Fiber prev : censusEligible) {
+        prev.inCensusEligible = false;
+      }
       censusEligible.clear();
       for (Fiber reg : registry) {
         if (reg.state != FiberState.DONE || censusEligibility.getOrDefault(reg, Boolean.TRUE)) {
           censusEligible.add(reg);
+          reg.inCensusEligible = true;
         }
       }
+      // Wave 34K: a published semantic collection classifies every DONE fiber
+      // (retained or dropped alike), so the unclassified backlog empties even
+      // when every DONE fiber stays retained — no infinite re-trigger loop.
+      unclassifiedDoneSinceCensus = 0;
       // W21-3: eligibility changed; drop the cached snapshot.
       bumpThreadCensusLocked();
       return true;
@@ -869,6 +946,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       registry.add(f);
       censusEligible.add(f);
+      f.inCensusEligible = true;
       bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
@@ -917,6 +995,7 @@ public final class Scheduler implements Waker {
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       censusEligible.add(f);
+      f.inCensusEligible = true;
       bumpThreadCensusLocked();
     }
     return f;
@@ -930,6 +1009,7 @@ public final class Scheduler implements Waker {
       unlinkThrowToWaiter(f.blockedOn, f);
       registry.remove(f);
       censusEligible.remove(f);
+      f.inCensusEligible = false;
       // W21-3: invalidate immediately so a stale snapshot never retains this fiber.
       bumpThreadCensusLocked();
     }
@@ -1062,6 +1142,7 @@ public final class Scheduler implements Waker {
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       censusEligible.add(f);
+      f.inCensusEligible = true;
       bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
@@ -1124,6 +1205,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       registry.add(f);
       censusEligible.add(f);
+      f.inCensusEligible = true;
       bumpThreadCensusLocked();
       enqueueLocked(f);
       if (recordTrace) {
@@ -2578,6 +2660,7 @@ public final class Scheduler implements Waker {
         fin.threadId = ThreadId.forFiber(fin);
         registry.add(fin);
         censusEligible.add(fin);
+        fin.inCensusEligible = true;
         // W21-3 epoch cache: a spawned finalizer changes census membership
         // exactly like any other spawn (caller holds RtsLock.LOCK).
         bumpThreadCensusLocked();
@@ -2639,8 +2722,7 @@ public final class Scheduler implements Waker {
       exitStatus = Abi.EXIT_FAULT;
       recordRootStatus(f, Abi.FAULT);
       synchronized (RtsLock.LOCK) {
-        f.state = FiberState.DONE;
-        bumpThreadCensusLocked();
+        publishDoneLocked(f);
         trace.add("fault " + f.id);
       }
       f.revertOwnedBlackholes();
@@ -2674,8 +2756,7 @@ public final class Scheduler implements Waker {
         exitStatus = Abi.EXIT_FAULT;
         recordRootStatus(f, Abi.FAULT);
         synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
+          publishDoneLocked(f);
           trace.add("fault " + f.id);
         }
         f.revertOwnedBlackholes();
@@ -2707,8 +2788,7 @@ public final class Scheduler implements Waker {
         f.revertOwnedBlackholes();
       }
       synchronized (RtsLock.LOCK) {
-        f.state = FiberState.DONE;
-        bumpThreadCensusLocked();
+        publishDoneLocked(f);
         if (isFastRuntime()) {
           f.releaseDoneStorage();
         }
@@ -2898,8 +2978,7 @@ public final class Scheduler implements Waker {
         exitStatus = Abi.EXIT_FAULT;
         recordRootStatus(f, Abi.FAULT);
         synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
+          publishDoneLocked(f);
           trace.add("fault " + f.id);
         }
         f.revertOwnedBlackholes();
@@ -2919,8 +2998,7 @@ public final class Scheduler implements Waker {
           f.revertOwnedBlackholes();
         }
         synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          bumpThreadCensusLocked();
+          publishDoneLocked(f);
           if (isFastRuntime()) {
             f.releaseDoneStorage();
           }
